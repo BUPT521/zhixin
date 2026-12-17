@@ -12,10 +12,10 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'design/haptics.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 import 'design/zhixin_toast.dart';
 

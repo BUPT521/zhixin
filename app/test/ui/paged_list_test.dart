@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/paged_list.dart';
+import 'package:zhixin/ui/shared/paged_list.dart';
 
 class _Row {
   const _Row(this.id);

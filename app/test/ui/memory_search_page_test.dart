@@ -6,7 +6,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/memory_page.dart';
 import 'package:zhixin/ui/memory_search_page.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';

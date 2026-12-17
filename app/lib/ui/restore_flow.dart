@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../domain/models/restore_inspection.dart';
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'design/theme.dart';
 import 'design/zhixin_dialog.dart';
 

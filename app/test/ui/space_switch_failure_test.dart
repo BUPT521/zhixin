@@ -11,7 +11,7 @@ import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/ui/home_shell.dart';
 import 'package:zhixin/ui/navigation.dart';
 import 'package:zhixin/ui/settings_page.dart';
-import 'package:zhixin/ui/space_switch_guard.dart';
+import 'package:zhixin/ui/shared/space_switch_guard.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/app_scope_teardown.dart';

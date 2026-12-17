@@ -3,7 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_glass.dart';
 import 'design/zhixin_header.dart';
 

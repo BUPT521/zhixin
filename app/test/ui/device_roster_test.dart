@@ -12,7 +12,7 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/account_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/fake_server.dart';
 import '../support/ui_harness.dart';

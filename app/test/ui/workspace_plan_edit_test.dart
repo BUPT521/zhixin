@@ -2,8 +2,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/goal_picker.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/goal_picker.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 

@@ -6,8 +6,8 @@ import '../application/plan_search.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/time_policy.dart' show naturalDay;
 import 'design/date_time_dialogs.dart';
-import 'format.dart';
-import 'workspace_widgets.dart';
+import 'shared/format.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_sheet.dart';
 import 'design/zhixin_sheet_options.dart';
 

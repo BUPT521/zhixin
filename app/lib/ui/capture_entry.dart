@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../app_scope.dart';
 import '../domain/rules/attachments.dart';
-import 'image_preview.dart';
+import 'shared/image_preview.dart';
 import 'navigation.dart';
 import 'question_crop_page.dart' show shrinkCaptureImage;
 import 'design/theme.dart';

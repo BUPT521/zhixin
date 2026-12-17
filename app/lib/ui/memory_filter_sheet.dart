@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../application/memory_service.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_sheet.dart';
 import 'design/zhixin_sheet_options.dart';
 

@@ -8,12 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import 'account_login_form.dart';
 import 'design/accent_picker.dart';
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'navigation.dart';
 import 'onboarding_consent.dart';
 import 'onboarding_controller.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_glass.dart';
 import 'design/zhixin_toast.dart';
 

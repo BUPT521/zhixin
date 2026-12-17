@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/study.dart';
 import '../domain/rules/text.dart';
-import 'goal_picker.dart';
+import 'shared/goal_picker.dart';
 import 'design/theme.dart';
 import 'design/zhixin_dialog.dart';
 import 'design/zhixin_form.dart';

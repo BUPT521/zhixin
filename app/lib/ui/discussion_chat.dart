@@ -11,8 +11,8 @@ import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
-import 'answer_notice.dart';
-import 'buddy_flows.dart';
+import 'shared/answer_notice.dart';
+import 'shared/buddy_flows.dart';
 import 'buddy_timeline.dart';
 import 'design/companion_badge.dart';
 import 'discussion_composer.dart';
@@ -21,10 +21,10 @@ import 'discussion_header.dart';
 import 'discussion_search.dart';
 import 'discussion_source.dart';
 import 'design/dot_paper_background.dart';
-import 'live_view.dart';
+import 'shared/live_view.dart';
 import 'navigation.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_toast.dart';
 
 /// 同一条讨论的聊天页：文字或图片发起、继续、接受下一步、选择归属。

@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_scope.dart';
 import '../platform/app_info.dart';
 import 'design/haptics.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 import 'design/zhixin_toast.dart';
 

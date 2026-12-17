@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_toast.dart';
 
 /// 设置页与开发者页面的一段操作：结果挂在触发它的那一段卡片下方，长页里也能就近看到。

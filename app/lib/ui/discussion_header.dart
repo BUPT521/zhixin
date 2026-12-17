@@ -7,7 +7,7 @@ import '../domain/models/study.dart';
 import 'focus_timer_sheet.dart';
 import 'design/haptics.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 import 'design/zhixin_menu.dart';
 

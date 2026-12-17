@@ -2,9 +2,9 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../application/account_service.dart';
-import 'format.dart';
+import 'shared/format.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_dialog.dart';
 import 'design/zhixin_form.dart';
 

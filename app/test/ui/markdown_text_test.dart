@@ -4,8 +4,8 @@ import 'package:gpt_markdown/gpt_markdown.dart'
     show GptMarkdownBlockEntrance, LinkTextSpan;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
-import 'package:zhixin/ui/markdown_text.dart';
-import 'package:zhixin/ui/streaming_markdown.dart';
+import 'package:zhixin/ui/shared/markdown_text.dart';
+import 'package:zhixin/ui/shared/streaming_markdown.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
 Widget app(

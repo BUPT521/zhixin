@@ -10,7 +10,7 @@ import '../application/memory_view.dart';
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/memory.dart' show MemorySourceKind;
 import 'discussion_message.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 
 /// 讨论里三类卡片共用的外边距：与消息列同宽，左右对齐页面边距。
 EdgeInsets discussionCardMargin(ZhixinTheme theme) => EdgeInsets.fromLTRB(

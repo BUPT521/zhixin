@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../ai/llm_client.dart';
-import 'streaming_reply.dart';
+import 'shared/streaming_reply.dart';
 
 /// 讨论页的流式回答状态：正文缓冲、回答阶段、生成标志与取消信号。
 ///

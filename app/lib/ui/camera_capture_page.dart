@@ -13,7 +13,7 @@ import 'design/haptics.dart';
 import 'design/theme.dart';
 import 'design/zhixin_icon_button.dart';
 import 'design/zhixin_toast.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 
 /// 应用内拍照：按下快门直接回到框选页，不再经过系统相机的确认界面。
 ///

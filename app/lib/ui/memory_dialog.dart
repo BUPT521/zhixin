@@ -9,7 +9,7 @@ import '../app_scope.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/memory_draft.dart';
 import 'design/date_time_dialogs.dart';
-import 'format.dart';
+import 'shared/format.dart';
 import 'design/zhixin_dialog.dart';
 import 'design/zhixin_form.dart';
 import 'design/zhixin_switch.dart';

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/platform/data_package_export.dart';

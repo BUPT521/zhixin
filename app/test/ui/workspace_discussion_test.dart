@@ -2,7 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
@@ -15,7 +15,7 @@ import 'package:zhixin/ui/learning_page.dart';
 import 'package:zhixin/ui/now_page.dart';
 import 'package:zhixin/ui/now_widgets.dart';
 import 'package:zhixin/ui/records_page.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 

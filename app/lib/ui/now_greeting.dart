@@ -6,7 +6,7 @@
 library;
 
 import '../application/continue_service.dart';
-import 'format.dart';
+import 'shared/format.dart';
 
 /// 日期戳“12月12日 周六”：给下面那句问候一个时间锚点，读的人知道“今天”是哪天。
 String nowDateStamp(DateTime now) => dayLabel(now);

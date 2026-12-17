@@ -1,9 +1,9 @@
 import 'package:flutter/widgets.dart';
 
 import 'failure_feedback.dart';
-import 'design/theme.dart';
+import '../design/theme.dart';
 import 'workspace_widgets.dart';
-import 'design/zhixin_header.dart';
+import '../design/zhixin_header.dart';
 
 /// 三个整页查找共用的页框：标题栏、搜索框、附加控件、读取状态与结果区。
 ///

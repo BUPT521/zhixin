@@ -8,7 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../app_scope.dart';
 import 'capture_entry.dart';
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'design/zhixin_dialog.dart';
 import 'design/zhixin_toast.dart';
 

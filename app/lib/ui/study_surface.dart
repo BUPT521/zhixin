@@ -15,7 +15,7 @@ import 'capture_entry.dart';
 import 'focus_timer_sheet.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_sheet.dart';
 import 'design/zhixin_toast.dart';
 

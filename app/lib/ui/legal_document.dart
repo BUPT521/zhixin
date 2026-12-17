@@ -8,12 +8,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_scope.dart';
 import '../application/failure_notice.dart';
 import '../application/legal_document_service.dart';
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'legal_links.dart';
-import 'markdown_text.dart';
+import 'shared/markdown_text.dart';
 import 'navigation.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 import 'design/zhixin_toast.dart';
 

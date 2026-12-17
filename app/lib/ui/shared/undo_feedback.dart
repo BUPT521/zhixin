@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../app_scope.dart';
+import '../../app_scope.dart';
 import 'failure_feedback.dart';
-import 'design/haptics.dart';
-import 'design/zhixin_toast.dart';
+import '../design/haptics.dart';
+import '../design/zhixin_toast.dart';
 
 /// 撤销一条提交：读出撤销结果、提示用户，必要时再让调用方重读自己的列表。
 ///

@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
-import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ui/learning_page.dart';
 
 import 'workspace_support.dart';

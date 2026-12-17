@@ -3,7 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_icon_button.dart';
 
 /// 讨论页顶部的查找条：输入关键词，下面一行看命中数与提示，跳到上一处或下一处。

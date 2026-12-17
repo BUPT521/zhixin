@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_scope.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/study.dart';
-import 'failure_feedback.dart';
-import 'goal_picker.dart';
+import 'shared/failure_feedback.dart';
+import 'shared/goal_picker.dart';
 import 'design/zhixin_dialog.dart';
 import 'design/zhixin_toast.dart';
 

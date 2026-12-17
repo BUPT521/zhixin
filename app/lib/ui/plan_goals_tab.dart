@@ -6,7 +6,7 @@ import 'design/theme.dart';
 import '../application/plan_service.dart';
 import '../domain/models/study.dart';
 import 'plan_actions.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_list_actions.dart';
 import 'design/zhixin_menu.dart';
 

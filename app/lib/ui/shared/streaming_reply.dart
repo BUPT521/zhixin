@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
-import '../ai/llm_client.dart';
+import '../../ai/llm_client.dart';
 
 /// 回答阶段在界面内的简短提示文案；首字之前与停顿查资料期间共用同一口径。
 String answerPhaseLabel(AnswerPhase phase) => switch (phase) {

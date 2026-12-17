@@ -7,12 +7,12 @@ import 'design/theme.dart';
 import '../app_scope.dart';
 import '../application/memory_service.dart';
 import '../domain/models/memory.dart';
-import 'copy.dart';
-import 'failure_feedback.dart';
-import 'live_view.dart';
+import 'shared/copy.dart';
+import 'shared/failure_feedback.dart';
+import 'shared/live_view.dart';
 import 'memory_actions.dart';
 import 'navigation.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 
 /// 记忆：搭子记得什么，可改、可删、可补一条。

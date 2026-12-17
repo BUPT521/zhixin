@@ -10,8 +10,8 @@ import '../app_scope.dart';
 import '../domain/models/server_models.dart';
 import '../domain/rules/package_budget.dart';
 import 'account_dialogs.dart';
-import 'failure_feedback.dart';
-import 'format.dart';
+import 'shared/failure_feedback.dart';
+import 'shared/format.dart';
 import 'navigation.dart';
 import 'restore_flow.dart';
 import 'design/zhixin_dialog.dart';
@@ -19,7 +19,7 @@ import 'design/zhixin_header.dart';
 import 'design/zhixin_list_actions.dart';
 import 'design/zhixin_menu.dart';
 import 'design/zhixin_toast.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 
 /// 云端备份：列出这个账号在服务端保存的整库备份，上传当前版本库，下载后恢复到本机。
 ///

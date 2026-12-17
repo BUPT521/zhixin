@@ -11,7 +11,7 @@ import 'package:zhixin/platform/app_info.dart';
 import 'package:zhixin/ui/developer_page.dart';
 import 'package:zhixin/ui/model_api_keys_page.dart';
 import 'package:zhixin/ui/settings_page.dart';
-import 'package:zhixin/ui/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_select.dart';
 
 import '../support/fake_server.dart';

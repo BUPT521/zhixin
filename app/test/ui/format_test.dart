@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/format.dart';
+import 'package:zhixin/ui/shared/format.dart';
 
 void main() {
   test('天数十以下保留一位小数，十以上取整', () {

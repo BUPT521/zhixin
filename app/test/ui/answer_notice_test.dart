@@ -7,7 +7,7 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/rules/notices.dart';
-import 'package:zhixin/ui/answer_notice.dart';
+import 'package:zhixin/ui/shared/answer_notice.dart';
 
 void main() {
   AnswerOutcome outcome({

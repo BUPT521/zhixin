@@ -5,7 +5,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'date_time_dialogs.dart';
-import '../format.dart';
+import '../shared/format.dart';
 import 'theme.dart';
 
 /// 表单字段的标题与错误行，样式与 [forui.FTextField] 的 label、error 保持一致。

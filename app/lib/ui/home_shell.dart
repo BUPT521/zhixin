@@ -8,7 +8,7 @@ import '../app_scope.dart';
 import '../application/active_report_service.dart';
 import '../application/update_check_service.dart';
 import '../platform/share_intake_channel.dart';
-import 'copy.dart';
+import 'shared/copy.dart';
 import 'focus_surface.dart';
 import 'design/haptics.dart';
 import 'mine_page.dart';

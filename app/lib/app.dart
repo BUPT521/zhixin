@@ -19,7 +19,7 @@ import 'ui/active_beat.dart';
 import 'ui/onboarding_consent.dart';
 import 'ui/onboarding_controller.dart';
 import 'ui/onboarding_page.dart';
-import 'ui/space_switch_guard.dart';
+import 'ui/shared/space_switch_guard.dart';
 import 'ui/design/theme.dart';
 import 'ui/design/theme_preference_controller.dart';
 import 'ui/design/zhixin_toast.dart';

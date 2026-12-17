@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
-import '../workspace_widgets.dart';
+import '../shared/workspace_widgets.dart';
 import 'zhixin_form.dart';
 import 'zhixin_segmented.dart';
 

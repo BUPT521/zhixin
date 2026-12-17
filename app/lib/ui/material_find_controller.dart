@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../domain/models/material.dart';
 import '../domain/rules/search_terms.dart';
-import 'format.dart';
+import 'shared/format.dart';
 
 /// 材料正文里的一处命中：第几页、从第几个字符开始、有多长。
 class MaterialPageMatch {

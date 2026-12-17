@@ -20,11 +20,11 @@ import '../domain/models/diagnostics.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
 import '../platform/app_info.dart';
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'navigation.dart';
 import 'design/theme.dart';
 import 'design/zhixin_switch.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 
 /// 反馈正文与服务端口径一致：去掉两端空白后 1 至 4000 字。

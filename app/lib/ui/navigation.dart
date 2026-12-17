@@ -35,7 +35,7 @@ import 'plan_search_page.dart';
 import 'question_crop_page.dart';
 import 'records_search_page.dart';
 import 'settings_page.dart';
-import 'space_switch_guard.dart';
+import 'shared/space_switch_guard.dart';
 import 'study_stats_page.dart';
 import 'design/theme.dart';
 import 'trash_page.dart';

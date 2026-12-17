@@ -5,12 +5,12 @@ import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
-import 'copy.dart';
+import 'shared/copy.dart';
 import 'legal_links.dart';
 import 'navigation.dart';
 import 'onboarding_controller.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_dialog.dart';
 import 'design/zhixin_switch.dart';
 

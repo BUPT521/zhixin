@@ -4,10 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_scope.dart';
 import '../domain/models/conversation.dart';
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'navigation.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_sheet.dart';
 import 'design/zhixin_toast.dart';
 

@@ -7,7 +7,7 @@ import '../app_scope.dart';
 import '../application/user_failure.dart';
 import '../domain/models/question.dart' show QuestionMastery;
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_header.dart';
 import 'design/zhixin_toast.dart';
 

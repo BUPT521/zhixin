@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_sheet.dart';
 import 'design/zhixin_sheet_options.dart';
 

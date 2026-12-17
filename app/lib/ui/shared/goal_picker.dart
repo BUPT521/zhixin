@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'workspace_widgets.dart';
-import 'design/zhixin_sheet.dart';
-import 'design/zhixin_sheet_options.dart';
+import '../design/zhixin_sheet.dart';
+import '../design/zhixin_sheet_options.dart';
 
-import '../domain/models/study.dart';
+import '../../domain/models/study.dart';
 
 /// 没有归属时的统一写法；00 与 02 文档都写“无归属”，界面不再写“单独记录”。
 const goalUnassigned = '无归属';

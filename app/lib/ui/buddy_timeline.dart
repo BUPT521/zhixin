@@ -9,13 +9,13 @@ import '../application/discussion_service.dart';
 import '../application/memory_view.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/material.dart' show Citation;
-import 'copy.dart';
+import 'shared/copy.dart';
 import 'discussion_cards.dart';
 import 'discussion_message.dart';
-import 'markdown_text.dart';
-import 'streaming_reply.dart';
+import 'shared/markdown_text.dart';
+import 'shared/streaming_reply.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 
 import '../domain/rules/text.dart';
 

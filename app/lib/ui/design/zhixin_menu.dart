@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'haptics.dart';
 import 'zhixin_glass.dart';
 import 'zhixin_icon_button.dart';
-import '../workspace_widgets.dart';
+import '../shared/workspace_widgets.dart';
 
 /// 一项菜单：文字、选中状态与禁用时仍要显示的说明。
 class ZhixinMenuItem {

@@ -7,7 +7,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ui/copy.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/platform/share_intake_channel.dart';

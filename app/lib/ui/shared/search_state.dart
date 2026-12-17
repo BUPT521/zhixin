@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../application/paged_result.dart';
-import '../application/request_gate.dart';
+import '../../application/paged_result.dart';
+import '../../application/request_gate.dart';
 import 'format.dart';
 
 /// 取一页结果：参数是这一页的起点，页大小由调用方的服务决定。

@@ -21,13 +21,13 @@ import 'account_dialogs.dart';
 import 'account_login_form.dart';
 import 'navigation.dart';
 import 'quota_purchase_panel.dart';
-import 'quota_text.dart';
+import 'shared/quota_text.dart';
 import 'cloud_sync_prompts.dart';
-import 'failure_feedback.dart';
-import 'format.dart';
+import 'shared/failure_feedback.dart';
+import 'shared/format.dart';
 import 'design/haptics.dart';
 import 'design/zhixin_header.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_form.dart';
 import 'design/zhixin_toast.dart';
 

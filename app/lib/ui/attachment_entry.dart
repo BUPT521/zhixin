@@ -11,8 +11,8 @@ import '../application/text_import.dart';
 import '../application/user_failure.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/text.dart';
-import 'failure_feedback.dart';
-import 'workspace_widgets.dart';
+import 'shared/failure_feedback.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_sheet.dart';
 import 'design/zhixin_toast.dart';
 

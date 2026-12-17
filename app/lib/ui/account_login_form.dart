@@ -10,10 +10,10 @@ import '../application/account_login_flow.dart';
 import '../application/account_service.dart';
 import '../domain/models/server_models.dart';
 import '../domain/rules/time_format.dart' show waitText;
-import 'failure_feedback.dart';
+import 'shared/failure_feedback.dart';
 import 'legal_links.dart';
 import 'design/theme.dart';
-import 'workspace_widgets.dart';
+import 'shared/workspace_widgets.dart';
 import 'design/zhixin_form.dart';
 
 /// 登录与注册表单：账号页与首次启动引导共用这一份。

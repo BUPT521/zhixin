@@ -1,14 +1,14 @@
 import 'package:flutter/widgets.dart';
 
-import '../app_scope.dart';
-import '../application/failure_notice.dart';
-import '../domain/models/result.dart';
-import 'design/zhixin_toast.dart';
+import '../../app_scope.dart';
+import '../../application/failure_notice.dart';
+import '../../domain/models/result.dart';
+import '../design/zhixin_toast.dart';
 
 // 失败之后“可以再试一次”“可以点重试再读一次”这几句只从
 // application/failure_notice.dart 取；页面已经通过这里的 [describeFailure]
 // 用上它们，再转出一次，调用方不必多导一个 application 层的文件。
-export '../application/failure_notice.dart'
+export '../../application/failure_notice.dart'
     show
         retryAgain,
         retryAtTop,
