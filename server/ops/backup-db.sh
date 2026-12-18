@@ -66,6 +66,7 @@ bk=$(sed -n 's/^ZHIXIN_S3_BUCKET=//p' "$env_file")
 backup_one() {
   label=$1
   source=$2
+  if [ "$label" = "zhixin" ]; then archive_label=""; else archive_label="$label-"; fi
   part="$dir/.$label-$ts.dump.part"
   enc="$dir/.$label-$ts.dump.gcm"
   saved="$dir/$label-$ts.dump"
@@ -75,13 +76,13 @@ backup_one() {
   pg pg_dump -Fc "$source" > "$part" || die "pg_dump $source failed"
   mv "$part" "$saved"
 
-  if [ "$(date +%u)" = "7" ]; then cp -p "$saved" "$dir/$label-weekly-$ts.dump"; fi
-  if [ "$(date +%d)" = "01" ]; then cp -p "$saved" "$dir/$label-monthly-$ts.dump"; fi
+  if [ "$(date +%u)" = "7" ]; then cp -p "$saved" "$dir/weekly-$archive_label$ts.dump"; fi
+  if [ "$(date +%d)" = "01" ]; then cp -p "$saved" "$dir/monthly-$archive_label$ts.dump"; fi
 
   # 保留期限见运维手册 §4.3：每日 14 天、每周 3 个月、每月 12 个月。
   find "$dir" -maxdepth 1 -name "$label-*.dump" -mtime +14 -delete
-  find "$dir" -maxdepth 1 -name "$label-weekly-*.dump" -mtime +90 -delete
-  find "$dir" -maxdepth 1 -name "$label-monthly-*.dump" -mtime +365 -delete
+  find "$dir" -maxdepth 1 -name "weekly-$archive_label*.dump" -mtime +90 -delete
+  find "$dir" -maxdepth 1 -name "monthly-$archive_label*.dump" -mtime +365 -delete
 
   # 加密之后先认证解密回读，再核对归档目录，通过之后才上传。
   python3 -I "$crypt" encrypt "$key" "$saved" "$enc" || die "encrypt $saved failed"
