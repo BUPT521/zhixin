@@ -178,6 +178,9 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	if cfg.NowPay != nil && cfg.DatabaseURL == "" {
 		return nil, errors.New("ZHIXIN_NOWPAY_PRODUCT_ID requires PostgreSQL")
 	}
+	if !setup {
+		retireLegacyEmbeddingCache(ctx, st.Cache, st.Settings, log)
+	}
 	startup, err := prepareStartup(ctx, cfg, st.Catalog, log, rand.Reader, setup)
 	if err != nil {
 		return nil, err

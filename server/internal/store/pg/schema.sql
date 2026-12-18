@@ -422,13 +422,15 @@ CREATE TABLE attachment (
   PRIMARY KEY (user_id, sha256)
 );
 
--- 模型来源：一个 OpenAI 兼容的基础地址与一把 key，由管理后台维护（ADR-0029、
--- ADR-0035）。key 只存 AES-256-GCM 密文，密钥是环境变量 ZHIXIN_SECRET_KEY，
--- 不在库里；key_hint 是末四位，列表不用解密。
+-- 模型来源：一个基础地址、接口协议与一把 key，由管理后台维护（ADR-0029、
+-- ADR-0035、ADR-0133）。protocol 为 dashscope 时走百炼原生文本向量接口，只用于
+-- 嵌入模型；默认的 openai 走 OpenAI 兼容接口。key 只存 AES-256-GCM 密文，密钥是
+-- 环境变量 ZHIXIN_SECRET_KEY，不在库里；key_hint 是末四位，列表不用解密。
 CREATE TABLE llm_provider (
   id             TEXT PRIMARY KEY CHECK (id ~ '^[a-z0-9][a-z0-9_-]{0,31}$'),
   name           TEXT NOT NULL DEFAULT '',
   base_url       TEXT NOT NULL,
+  protocol       TEXT NOT NULL DEFAULT 'openai' CHECK (protocol IN ('openai', 'dashscope')),
   api_key_sealed TEXT NOT NULL DEFAULT '',
   key_hint       TEXT NOT NULL DEFAULT '',
   enabled        BOOLEAN NOT NULL DEFAULT true,

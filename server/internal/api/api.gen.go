@@ -109,6 +109,24 @@ func (e AdminRouteState) Valid() bool {
 	}
 }
 
+// Defines values for EmbeddingPurpose.
+const (
+	Document EmbeddingPurpose = "document"
+	Query    EmbeddingPurpose = "query"
+)
+
+// Valid indicates whether the value is a known member of the EmbeddingPurpose enum.
+func (e EmbeddingPurpose) Valid() bool {
+	switch e {
+	case Document:
+		return true
+	case Query:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	HealthStatusOk HealthStatus = "ok"
@@ -229,6 +247,24 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeUnavailable:
 		return true
 	case ProblemCodeUpstreamFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderProtocol.
+const (
+	Dashscope ProviderProtocol = "dashscope"
+	Openai    ProviderProtocol = "openai"
+)
+
+// Valid indicates whether the value is a known member of the ProviderProtocol enum.
+func (e ProviderProtocol) Valid() bool {
+	switch e {
+	case Dashscope:
+		return true
+	case Openai:
 		return true
 	default:
 		return false
@@ -730,10 +766,15 @@ type AdminProvider struct {
 	Id      string      `json:"id"`
 
 	// KeyHint key 的末四位
-	KeyHint   *string    `json:"key_hint,omitempty"`
-	Name      string     `json:"name"`
-	Note      string     `json:"note"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	KeyHint *string `json:"key_hint,omitempty"`
+	Name    string  `json:"name"`
+	Note    string  `json:"note"`
+
+	// Protocol `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
+	// 向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
+	// 来源时为 `openai`。
+	Protocol  ProviderProtocol `json:"protocol"`
+	UpdatedAt *time.Time       `json:"updated_at,omitempty"`
 }
 
 // AdminProviderInput defines model for AdminProviderInput.
@@ -741,7 +782,7 @@ type AdminProviderInput struct {
 	// ApiKey 省略时保留原值，空字符串表示清除
 	ApiKey *string `json:"api_key,omitempty"`
 
-	// BaseUrl OpenAI 兼容的基础地址，例如 https://api.deepseek.com/v1
+	// BaseUrl 来源的基础地址。OpenAI 兼容来源一般以 /v1 结尾；百炼原生来源填 /api/v1 结尾的地址，例如 https://dashscope.aliyuncs.com/api/v1
 	BaseUrl string `json:"base_url"`
 	Enabled *bool  `json:"enabled,omitempty"`
 
@@ -749,6 +790,11 @@ type AdminProviderInput struct {
 	Id   *string `json:"id,omitempty"`
 	Name *string `json:"name,omitempty"`
 	Note *string `json:"note,omitempty"`
+
+	// Protocol `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
+	// 向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
+	// 来源时为 `openai`。
+	Protocol *ProviderProtocol `json:"protocol,omitempty"`
 }
 
 // AdminProviderList defines model for AdminProviderList.
@@ -833,7 +879,7 @@ type AdminRoute struct {
 	// SupportsTools 按实际调用核对过函数调用；请求带 tools 时只走这类路由
 	SupportsTools bool `json:"supports_tools"`
 
-	// UpstreamModel 来源侧的模型名，例如 BAAI/bge-m3
+	// UpstreamModel 来源侧的模型名，例如 qwen3.7-text-embedding-flash
 	UpstreamModel string `json:"upstream_model"`
 
 	// Weight 同一优先级内按权重分流
@@ -1109,12 +1155,26 @@ type EmbeddingLookupVector struct {
 	Hash string `json:"hash"`
 }
 
+// EmbeddingPurpose `query` 表示用户发出的检索查询，`document` 表示材料、题目等进入索引的文本。
+// 两者使用同一个嵌入模型，但服务端按用途传递来源侧的查询与文档角色。
+type EmbeddingPurpose string
+
 // EmbeddingRequest defines model for EmbeddingRequest.
 type EmbeddingRequest struct {
+	// Dimensions 期望的向量维度；模型配置了维度时必须与配置一致
+	Dimensions *int `json:"dimensions,omitempty"`
+
+	// EncodingFormat 可选值为 `float` 或 `base64`；百炼原生接口固定返回浮点数组，`base64` 由服务端转换
+	EncodingFormat *string `json:"encoding_format,omitempty"`
+
 	// Input 一段文本或文本数组
-	Input                EmbeddingRequest_Input `json:"input"`
-	Model                string                 `json:"model"`
-	AdditionalProperties map[string]any         `json:"-"`
+	Input EmbeddingRequest_Input `json:"input"`
+	Model string                 `json:"model"`
+
+	// Purpose `query` 表示用户发出的检索查询，`document` 表示材料、题目等进入索引的文本。
+	// 两者使用同一个嵌入模型，但服务端按用途传递来源侧的查询与文档角色。
+	Purpose              EmbeddingPurpose `json:"purpose"`
+	AdditionalProperties map[string]any   `json:"-"`
 }
 
 // EmbeddingRequestInput0 defines model for EmbeddingRequest.Input.0.
@@ -1297,6 +1357,11 @@ type Problem struct {
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
+
+// ProviderProtocol `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
+// 向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
+// 来源时为 `openai`。
+type ProviderProtocol string
 
 // QuotaBalance defines model for QuotaBalance.
 type QuotaBalance struct {
@@ -1690,12 +1755,13 @@ type DeleteV1CloudJSONBody struct {
 
 // PostV1LlmEmbeddingsParams defines parameters for PostV1LlmEmbeddings.
 type PostV1LlmEmbeddingsParams struct {
-	// XZhixinEmbeddingCache 值为 `1` 时把这次嵌入的结果写入按账号隔离的向量缓存
+	// XZhixinEmbeddingCache 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
 	XZhixinEmbeddingCache *string `json:"X-Zhixin-Embedding-Cache,omitempty"`
 
 	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
 	// 这类可以等的后台批次；后台批次在账号并发与实例内存上只能用前台之外的
 	// 剩余容量，占不到时返回 429，由客户端稍后重试。省略时按 `query` 处理。
+	// 这个请求头只影响调度，不改变请求体里 `purpose` 决定的向量用途。
 	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
 }
 
@@ -1933,6 +1999,22 @@ func (a *EmbeddingRequest) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	if raw, found := object["dimensions"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Dimensions)
+		if err != nil {
+			return fmt.Errorf("error reading 'dimensions': %w", err)
+		}
+		delete(object, "dimensions")
+	}
+
+	if raw, found := object["encoding_format"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.EncodingFormat)
+		if err != nil {
+			return fmt.Errorf("error reading 'encoding_format': %w", err)
+		}
+		delete(object, "encoding_format")
+	}
+
 	if raw, found := object["input"]; found {
 		err = runtime.JSONUnmarshal(raw, &a.Input)
 		if err != nil {
@@ -1947,6 +2029,14 @@ func (a *EmbeddingRequest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'model': %w", err)
 		}
 		delete(object, "model")
+	}
+
+	if raw, found := object["purpose"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Purpose)
+		if err != nil {
+			return fmt.Errorf("error reading 'purpose': %w", err)
+		}
+		delete(object, "purpose")
 	}
 
 	if len(object) != 0 {
@@ -1968,6 +2058,20 @@ func (a EmbeddingRequest) MarshalJSON() ([]byte, error) {
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Dimensions != nil {
+		object["dimensions"], err = runtime.JSONMarshal(a.Dimensions)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'dimensions': %w", err)
+		}
+	}
+
+	if a.EncodingFormat != nil {
+		object["encoding_format"], err = runtime.JSONMarshal(a.EncodingFormat)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'encoding_format': %w", err)
+		}
+	}
+
 	object["input"], err = runtime.JSONMarshal(a.Input)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'input': %w", err)
@@ -1976,6 +2080,11 @@ func (a EmbeddingRequest) MarshalJSON() ([]byte, error) {
 	object["model"], err = runtime.JSONMarshal(a.Model)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'model': %w", err)
+	}
+
+	object["purpose"], err = runtime.JSONMarshal(a.Purpose)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'purpose': %w", err)
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -2254,7 +2363,7 @@ type ServerInterface interface {
 	// PostV1Feedback 提交一条应用内反馈
 	// (POST /v1/feedback)
 	PostV1Feedback(w http.ResponseWriter, r *http.Request)
-	// PostV1LlmEmbeddings OpenAI Embeddings 代理，支持批量
+	// PostV1LlmEmbeddings Embeddings 代理，支持批量与查询、文档用途
 	// (POST /v1/llm/embeddings)
 	PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsParams)
 	// PostV1LlmEmbeddingsLookup 批量查找已缓存的嵌入向量

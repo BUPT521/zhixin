@@ -997,7 +997,7 @@ func TestEmbeddingsSplitAndMerge(t *testing.T) {
 	token := signIn(t, env.authSvc, "e@b.cn")
 
 	var out embedOut
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "zhixin-embed", "input": inputs(5)}, &out); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "zhixin-embed", "input": inputs(5), "purpose": "document"}, &out); code != http.StatusOK {
 		t.Fatalf("embeddings: %d", code)
 	}
 	if src.calls.Load() != 3 {
@@ -1043,7 +1043,7 @@ func TestEmbeddingsSplitAndMerge(t *testing.T) {
 	}
 
 	// 单个字符串也接受。
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "zhixin-embed", "input": "text-9"}, &out); code != http.StatusOK || len(out.Data) != 1 {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "zhixin-embed", "input": "text-9", "purpose": "document"}, &out); code != http.StatusOK || len(out.Data) != 1 {
 		t.Fatalf("single input: %d %+v", code, out)
 	}
 	// 聊天接口不接受嵌入模型。
@@ -1067,7 +1067,7 @@ func TestEmbeddingsFailoverRedoesWholeRequest(t *testing.T) {
 	})
 	token := signIn(t, env.authSvc, "ef@b.cn")
 	var out embedOut
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": inputs(4)}, &out); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": inputs(4), "purpose": "document"}, &out); code != http.StatusOK {
 		t.Fatalf("embeddings: %d", code)
 	}
 	for _, d := range out.Data {
@@ -1101,7 +1101,7 @@ func TestEmbeddingsSharedCredentialFailureLeavesAttemptForBackup(t *testing.T) {
 	})
 	token := signIn(t, env.authSvc, "embed-retry@example.test")
 	var out embedOut
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": inputs(1)}, &out); code != http.StatusOK || len(out.Data) != 1 || len(out.Data[0].Embedding) != 4 || out.Data[0].Embedding[0] != 2 {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": inputs(1), "purpose": "document"}, &out); code != http.StatusOK || len(out.Data) != 1 || len(out.Data[0].Embedding) != 4 || out.Data[0].Embedding[0] != 2 {
 		t.Fatalf("共享密钥被拒后应切换到备用来源：%d %+v", code, out)
 	}
 	if rejected.Load() != 1 || backup.calls.Load() != 1 {
@@ -1121,7 +1121,7 @@ func TestEmbeddingsDimensionMismatchTriesNextSource(t *testing.T) {
 	})
 	token := signIn(t, env.authSvc, "ed@b.cn")
 	var out embedOut
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": inputs(2)}, &out); code != http.StatusOK || out.Data[0].Embedding[0] != 2 {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": inputs(2), "purpose": "document"}, &out); code != http.StatusOK || out.Data[0].Embedding[0] != 2 {
 		t.Fatalf("维度不符应换来源：%d %+v", code, out)
 	}
 	if h := env.proxy.router.health.view(healthKey{provider: "wrong", model: "emb", upstream: "m", kind: KindEmbedding}); h.failures != 1 || !strings.Contains(h.lastError, "dimensions") {
@@ -1138,7 +1138,7 @@ func TestEmbeddingsInputValidation(t *testing.T) {
 	token := signIn(t, env.authSvc, "ev@b.cn")
 	for _, in := range []any{nil, "", []string{}, []string{"a", ""}, []int{1, 2}, inputs(9)} {
 		var p testutil.Problem
-		body := map[string]any{"model": "emb"}
+		body := map[string]any{"model": "emb", "purpose": "document"}
 		if in != nil {
 			body["input"] = in
 		}
@@ -1167,7 +1167,7 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 
 	var out embedOut
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token,
-		map[string]any{"model": "emb", "input": []string{"text-1", "text-22"}}, &out); code != http.StatusOK {
+		map[string]any{"model": "emb", "input": []string{"text-1", "text-22"}, "purpose": "document"}, &out); code != http.StatusOK {
 		t.Fatalf("embeddings: %d", code)
 	}
 	if out.Usage.TotalTokens != 0 {
@@ -1231,7 +1231,7 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 
 			var p testutil.Problem
 			if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token,
-				map[string]any{"model": "emb", "input": inputs(4)}, &p); code != http.StatusBadGateway {
+				map[string]any{"model": "emb", "input": inputs(4), "purpose": "document"}, &p); code != http.StatusBadGateway {
 				t.Fatalf("三批都失败时应回 502：%d %+v", code, p)
 			}
 			var q struct {
@@ -1269,7 +1269,7 @@ func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	if err := env.quota.Settle(context.Background(), tokens.UserID, env.proxy.day(), KindChat, "", 0, 10, Usage{}, attemptOf(false)); err != nil {
 		t.Fatal(err)
 	}
-	body := map[string]any{"model": "emb", "input": inputs(2)}
+	body := map[string]any{"model": "emb", "input": inputs(2), "purpose": "document"}
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, body, nil); code != http.StatusOK {
 		t.Fatalf("first: %d", code)
 	}
@@ -1354,13 +1354,13 @@ func TestEmbeddingsRejectConflictingDimensions(t *testing.T) {
 	})
 	token := signIn(t, env.authSvc, "dm@b.cn")
 	var p testutil.Problem
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": "text-1", "dimensions": 3}, &p); code != http.StatusBadRequest {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": "text-1", "purpose": "document", "dimensions": 3}, &p); code != http.StatusBadRequest {
 		t.Fatalf("与配置不一致的 dimensions 应 400：%d %+v", code, p)
 	}
 	if src.calls.Load() != 0 {
 		t.Fatal("不应转发")
 	}
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": "text-1", "dimensions": 4}, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{"model": "emb", "input": "text-1", "purpose": "document", "dimensions": 4}, nil); code != http.StatusOK {
 		t.Fatalf("一致的 dimensions 可以通过：%d", code)
 	}
 }

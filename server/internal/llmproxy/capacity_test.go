@@ -127,7 +127,7 @@ func TestBackgroundEmbeddingsYieldToForeground(t *testing.T) {
 	env.proxy.cfg.ForegroundReserved = 1
 	token := signIn(t, env.authSvc, "capacity@b.cn")
 
-	embedBody := []byte(`{"model":"emb","input":["text-1"]}`)
+	embedBody := []byte(`{"model":"emb","input":["text-1"],"purpose":"document"}`)
 	done := make(chan int, 1)
 	go func() {
 		resp := env.c.Do(http.MethodPost, "/v1/llm/embeddings", token,

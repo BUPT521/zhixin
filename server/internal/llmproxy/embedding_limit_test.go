@@ -45,7 +45,7 @@ func TestEmbeddingsResponseTooLargeDoesNotFailOver(t *testing.T) {
 
 	var p testutil.Problem
 	code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token,
-		map[string]any{"model": "zhixin-embed", "input": "hello"}, &p)
+		map[string]any{"model": "zhixin-embed", "input": "hello", "purpose": "document"}, &p)
 	if code != http.StatusBadGateway {
 		t.Fatalf("超过上限应回 502，得到 %d %+v", code, p)
 	}
@@ -94,7 +94,7 @@ func TestEmbeddingsMergedResponseTooLargeDoesNotFailOver(t *testing.T) {
 
 	var p testutil.Problem
 	code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token,
-		map[string]any{"model": "zhixin-embed", "input": []string{"a", "b"}}, &p)
+		map[string]any{"model": "zhixin-embed", "input": []string{"a", "b"}, "purpose": "document"}, &p)
 	if code != http.StatusBadGateway {
 		t.Fatalf("合并正文超过上限应回 502，得到 %d %+v", code, p)
 	}

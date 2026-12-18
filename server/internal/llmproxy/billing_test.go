@@ -370,8 +370,9 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 		t.Fatalf("chat status = %d", code)
 	}
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, map[string]any{
-		"model": "zhixin-embed",
-		"input": []string{"hello"},
+		"model":   "zhixin-embed",
+		"input":   []string{"hello"},
+		"purpose": "document",
 	}, nil); code != http.StatusOK {
 		t.Fatalf("embed status = %d", code)
 	}

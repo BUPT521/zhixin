@@ -176,7 +176,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">上游来源</h1>
-          <p class="hint">配置 OpenAI 兼容的服务地址和密钥。密钥在服务端加密保存，列表仅展示末四位。</p>
+          <p class="hint">配置模型来源的接口协议、地址和密钥。密钥在服务端加密保存，列表仅展示末四位。</p>
         </div>
         <div class="panel-actions">
           <button id="refresh-providers" type="button" class="ghost">刷新</button>
@@ -569,7 +569,14 @@
         <h3>连接设置</h3>
         <label>基础地址
           <input name="base_url" required maxlength="512" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
-          <span class="field-hint">OpenAI 兼容地址，一般以 /v1 结尾；不要带 /responses 或 /embeddings</span>
+          <span class="field-hint">OpenAI 兼容来源一般以 /v1 结尾；百炼原生来源以 /api/v1 结尾。不要带具体接口路径</span>
+        </label>
+        <label>接口协议
+          <select name="protocol">
+            <option value="openai">OpenAI 兼容（聊天、嵌入）</option>
+            <option value="dashscope">百炼原生文本向量（只用于嵌入）</option>
+          </select>
+          <span class="field-hint">百炼原生协议会把查询与文档的用途传给模型；已有路由引用时不能修改协议</span>
         </label>
         <label>API key
           <input name="api_key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" placeholder="sk-…">

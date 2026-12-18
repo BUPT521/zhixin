@@ -128,6 +128,7 @@ type LlmProvider struct {
 	ID           string
 	Name         string
 	BaseUrl      string
+	Protocol     string
 	ApiKeySealed string
 	KeyHint      string
 	Enabled      bool

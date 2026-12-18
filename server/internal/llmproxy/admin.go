@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,8 +52,9 @@ func (a *Admin) providerView(p *liveProvider) api.AdminProvider {
 		health.State = api.AdminHealthStateKeyError
 	}
 	v := api.AdminProvider{
-		Id: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Enabled: p.Enabled,
-		HasKey: p.APIKeySealed != "" || p.APIKey != "", Note: p.Note,
+		Id: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Protocol: api.ProviderProtocol(normalizeProviderProtocol(p.Protocol)),
+		Enabled: p.Enabled,
+		HasKey:  p.APIKeySealed != "" || p.APIKey != "", Note: p.Note,
 		Health: health,
 	}
 	if p.KeyHint != "" {
@@ -238,6 +240,28 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 	}
 	rec.ID = id
 	rec.BaseURL = base
+	protocol := normalizeProviderProtocol(rec.Protocol)
+	if in.Protocol != nil {
+		protocol = ProviderProtocol(strings.TrimSpace(string(*in.Protocol)))
+	}
+	if !validProviderProtocol(protocol) {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "protocol: openai or dashscope")
+		return
+	}
+	if rec.ID != "" && protocol != normalizeProviderProtocol(rec.Protocol) {
+		models, err := a.catalog.Models(r.Context())
+		if err != nil {
+			httpx.WriteInternal(w, r, a.proxy.log, err)
+			return
+		}
+		if names := ModelsUsingProvider(models, id); len(names) > 0 {
+			httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+				"protocol cannot be changed while routes use this provider",
+				map[string]any{"models": names})
+			return
+		}
+	}
+	rec.Protocol = protocol
 	rec.Name = strings.TrimSpace(httpx.Deref(in.Name, ""))
 	if rec.Name == "" {
 		rec.Name = id
@@ -335,6 +359,10 @@ func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string) 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	start := time.Now()
+	if p.Protocol == ProviderProtocolDashScope {
+		a.testDashScopeProvider(w, r, snap, p, out)
+		return
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL+"/models", nil)
 	if err != nil {
 		httpx.WriteInternal(w, r, a.proxy.log, err)
@@ -387,6 +415,87 @@ func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string) 
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
+// testDashScopeProvider 用一条指向这个来源的嵌入路由发送最小原生文本向量请求。
+// 百炼原生接口没有 OpenAI 兼容的 /models 列表，因此不能用 TestProvider 的通用
+// 探测；这里只检查地址、密钥与响应形状，不写用量，也不占账号额度。
+func (a *Admin) testDashScopeProvider(w http.ResponseWriter, r *http.Request, snap *snapshot, p *liveProvider, out api.AdminProbe) {
+	var model *liveModel
+	var route liveRoute
+	for _, m := range snap.models {
+		if m.Kind != KindEmbedding {
+			continue
+		}
+		for _, rt := range m.Live {
+			if rt.ProviderID == p.ID {
+				model, route = m, rt
+				break
+			}
+		}
+		if model != nil {
+			break
+		}
+	}
+	if model == nil {
+		msg := "dashscope protocol only applies to embedding models; configure an embedding route for this provider first"
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	body, err := buildDashScopeEmbeddingRequest(route.UpstreamModel, EmbeddingPurposeDocument, model.Dimensions, []string{"知新：测试连接"})
+	if err != nil {
+		msg := "无法构造嵌入探测请求"
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+dashScopeEmbeddingPath, bytes.NewReader(body))
+	if err != nil {
+		msg := "无法构造嵌入探测请求"
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if p.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	}
+	start := time.Now()
+	resp, err := a.proxy.sendToProvider(req, p)
+	out.LatencyMs = time.Since(start).Milliseconds()
+	if err != nil {
+		msg := "无法连接模型来源"
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	defer resp.Body.Close()
+	status := resp.StatusCode
+	out.Status = &status
+	if status >= 300 {
+		msg := fmt.Sprintf("HTTP %d", status)
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	raw, err := readResponse(resp.Body, 4<<20)
+	if err != nil {
+		msg := "无法读取来源的嵌入响应"
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	if _, err := parseEmbedChunkByProtocol(ProviderProtocolDashScope, raw, 1, model.Dimensions); err != nil {
+		msg := "来源未返回有效的嵌入响应"
+		out.Error = &msg
+		httpx.WriteJSON(w, http.StatusOK, out)
+		return
+	}
+	out.Ok = true
+	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
 func (a *Admin) ListModels(w http.ResponseWriter, r *http.Request) {
 	snap, ok := a.fresh(w, r)
 	if !ok {
@@ -419,7 +528,7 @@ func (a *Admin) CreateModel(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "model already exists; edit it instead")
 		return
 	}
-	a.saveModel(w, r, name, nil, in, true)
+	a.saveModel(w, r, name, snap, nil, in, true)
 }
 
 // PutModel 修改一个已有的对外模型，名称不存在时返回 404。新建模型请用
@@ -446,19 +555,24 @@ func (a *Admin) PutModel(w http.ResponseWriter, r *http.Request, name string) {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
 	}
-	a.saveModel(w, r, name, old, in, false)
+	a.saveModel(w, r, name, snap, old, in, false)
 }
 
-func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, old *liveModel, in api.AdminModelInput, created bool) {
+func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, snap *snapshot, old *liveModel, in api.AdminModelInput, created bool) {
 	rec, detail := modelRecord(name, in, a.now().UTC())
 	if detail != "" {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
 		return
 	}
-	// 改维度或改用途之后旧向量不再可用：先删这个模型的缓存，再保存。缓存删除
-	// 失败时模型还没改，重试仍然会走清理；同名模型必须是同一个向量空间，换部署
-	// 要换对外模型名，这条约束见 ADR-0029（ADR-0030 第 7 条）。
-	if old != nil && (old.Kind != rec.Kind || old.Dimensions != rec.Dimensions) {
+	if detail := checkModelProviderProtocols(snap, rec); detail != "" {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
+		return
+	}
+	// 改维度、用途、来源协议或上游模型之后旧向量不再可用：先删这个模型的缓存，
+	// 再保存。缓存删除失败时模型还没改，重试仍然会走清理；同名模型必须是同一个
+	// 向量空间，换部署要换对外模型名，这条约束见 ADR-0029（ADR-0030 第 7 条）。
+	if old != nil && (old.Kind != rec.Kind || old.Dimensions != rec.Dimensions ||
+		embeddingSpaceSignature(snap, old.ModelRecord) != embeddingSpaceSignature(snap, rec)) {
 		if err := a.proxy.DeleteEmbeddingCache(r.Context(), name); err != nil {
 			httpx.WriteInternal(w, r, a.proxy.log, err)
 			return
@@ -486,6 +600,53 @@ func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, o
 		status = http.StatusCreated
 	}
 	httpx.WriteJSON(w, status, a.modelView(snap, saved))
+}
+
+// checkModelProviderProtocols 核对模型的路由与来源协议是否相容。百炼原生协议只
+// 用于嵌入模型；同一个嵌入模型的全部路由必须使用同一种协议，否则查询与文档
+// 角色在备用路由上的处理不同，向量空间也会不一致。
+func checkModelProviderProtocols(snap *snapshot, rec ModelRecord) string {
+	var protocol ProviderProtocol
+	for _, rt := range rec.Routes {
+		p, ok := snap.byID[rt.ProviderID]
+		if !ok {
+			return "routes: provider_id does not exist"
+		}
+		got := normalizeProviderProtocol(p.Protocol)
+		if rec.Kind != KindEmbedding && got != ProviderProtocolOpenAI {
+			return "routes: dashscope protocol only applies to embedding models"
+		}
+		if rec.Kind != KindEmbedding {
+			continue
+		}
+		if protocol == "" {
+			protocol = got
+		} else if protocol != got {
+			return "routes: embedding routes must use the same provider protocol"
+		}
+	}
+	return ""
+}
+
+// embeddingSpaceSignature 汇总一个嵌入模型的来源协议与上游模型，用来判断保存
+// 改动是否改变了查询与文档的输入规则或向量空间。结果按固定次序排列，可直接
+// 比较；路由的优先级、权重与启停不影响它。
+func embeddingSpaceSignature(snap *snapshot, m ModelRecord) string {
+	if m.Kind != KindEmbedding {
+		return ""
+	}
+	seen := map[string]bool{}
+	for _, rt := range m.Routes {
+		if p, ok := snap.byID[rt.ProviderID]; ok {
+			seen[string(normalizeProviderProtocol(p.Protocol))+"\x00"+rt.UpstreamModel] = true
+		}
+	}
+	parts := make([]string, 0, len(seen))
+	for part := range seen {
+		parts = append(parts, part)
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, "\x01")
 }
 
 // modelRecord 校验请求体并组装保存用的模型记录；第二个返回值是错误说明，为空
@@ -656,7 +817,7 @@ func (a *Admin) TestModel(w http.ResponseWriter, r *http.Request, name string, p
 	start := time.Now()
 	if m.Kind == KindEmbedding {
 		input, _ := json.Marshal([]string{"知新：把学过的内容找回来"})
-		fields := map[string]json.RawMessage{"input": input}
+		fields := map[string]json.RawMessage{"input": input, "purpose": json.RawMessage(`"document"`)}
 		res := a.proxy.embed(ctx, &plan, fields, []string{"知新：把学过的内容找回来"})
 		out.LatencyMs = time.Since(start).Milliseconds()
 		if res.route.Provider != nil {

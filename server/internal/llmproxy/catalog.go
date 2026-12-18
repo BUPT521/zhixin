@@ -25,12 +25,36 @@ var (
 	ErrUnknownProvider = errors.New("llmproxy: route references an unknown provider")
 )
 
-// ProviderRecord 是存储里的一个模型来源：一个 OpenAI 兼容的基础地址与一把
-// key。key 只以密文保存（secretbox），明文只在路由快照里出现。
+// ProviderProtocol 是一个模型来源的调用协议。openai 走 OpenAI 兼容的 /responses
+// 与 /embeddings；dashscope 走百炼原生的文本向量接口，供嵌入模型传递查询与文档
+// 角色（ADR-0133）。
+type ProviderProtocol string
+
+const (
+	ProviderProtocolOpenAI    ProviderProtocol = "openai"
+	ProviderProtocolDashScope ProviderProtocol = "dashscope"
+)
+
+// normalizeProviderProtocol 把从旧配置读到的空协议按 OpenAI 兼容处理。
+func normalizeProviderProtocol(protocol ProviderProtocol) ProviderProtocol {
+	if protocol == "" {
+		return ProviderProtocolOpenAI
+	}
+	return protocol
+}
+
+// validProviderProtocol 报告协议是否是当前支持的一种。
+func validProviderProtocol(protocol ProviderProtocol) bool {
+	return protocol == ProviderProtocolOpenAI || protocol == ProviderProtocolDashScope
+}
+
+// ProviderRecord 是存储里的一个模型来源：一个基础地址、调用协议与一把 key。
+// key 只以密文保存（secretbox），明文只在路由快照里出现。
 type ProviderRecord struct {
 	ID           string
 	Name         string
 	BaseURL      string
+	Protocol     ProviderProtocol
 	APIKeySealed string
 	// KeyHint 是 key 的末四位，保存时算好，列表不需要解密。
 	KeyHint   string
@@ -101,7 +125,7 @@ func ValidProviderID(id string) bool {
 }
 
 // ValidModelName 报告对外模型名是否合法。不允许斜杠，因为它要出现在管理接口
-// 的路径里；来源侧的模型名（例如 BAAI/bge-m3）不受这个限制。
+// 的路径里；来源侧的模型名（例如 qwen3.7-text-embedding-flash）不受这个限制。
 func ValidModelName(name string) bool { return modelNamePattern.MatchString(name) }
 
 func cloneInt64(p *int64) *int64 {

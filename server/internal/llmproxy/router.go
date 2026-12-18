@@ -179,6 +179,7 @@ func (r *Router) build(providers []ProviderRecord, models []ModelRecord) *snapsh
 
 	for _, rec := range providers {
 		p := &liveProvider{ProviderRecord: rec}
+		p.Protocol = normalizeProviderProtocol(rec.Protocol)
 		if rec.APIKeySealed != "" {
 			if r.box == nil {
 				p.KeyBroken = true
