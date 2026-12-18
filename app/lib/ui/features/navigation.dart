@@ -224,6 +224,27 @@ Future<void> openMaterial(
   ),
 );
 
+/// 宽屏学习库右栏里的题目页：与 [openLearning] 和 [openLearningRedo] 打开的是
+/// 同一个页面，只是放进右栏自己的导航里（界面重设计方案第 6 节）。
+Widget questionDetailPane(String questionId, {bool redo = false}) =>
+    SpaceSwitchGuard(
+      child: redo
+          ? LearningPage(
+              questionId: questionId,
+              reviewMode: true,
+              startRedo: true,
+            )
+          : LearningPage(questionId: questionId),
+    );
+
+/// 宽屏学习库右栏里的材料页，与 [openMaterial] 不带页码时相同。
+Widget materialDetailPane(String materialId) =>
+    SpaceSwitchGuard(child: MaterialDetailPage(materialId: materialId));
+
+/// 宽屏学习库右栏里的讨论页，与 [openDiscussion] 相同。
+Widget discussionDetailPane(String conversationId) =>
+    SpaceSwitchGuard(child: DiscussionPage(conversationId: conversationId));
+
 /// 打开一条学习事项的详情；安排页本身仍是底栏页，详情走这个入口。
 Future<void> openPlanDetail(BuildContext context, String itemId) =>
     _push<void>(context, (_) => PlanPage.detail(itemId: itemId));

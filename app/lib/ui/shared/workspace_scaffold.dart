@@ -153,6 +153,7 @@ class DetailScaffold extends StatelessWidget {
     this.header,
     this.primaryScrollController,
     this.safeBottom = true,
+    this.maxContentWidth,
     required this.child,
   });
 
@@ -162,18 +163,26 @@ class DetailScaffold extends StatelessWidget {
   /// 是否消费底部系统安全区；自带底部悬浮输入条的页面传假，使列表与胶囊透到
   /// Home Indicator 后方。
   final bool safeBottom;
+
+  /// 放宽正文与标题栏的最大宽度；为空时按单栏阅读宽度。
+  final double? maxContentWidth;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => _ScrollTrackedScaffold(
-    header: header,
-    primaryScrollController: primaryScrollController,
-    child: SafeArea(
-      top: false,
-      bottom: safeBottom,
-      child: PageWidth(child: child),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final scaffold = _ScrollTrackedScaffold(
+      header: header,
+      primaryScrollController: primaryScrollController,
+      child: SafeArea(
+        top: false,
+        bottom: safeBottom,
+        child: PageWidth(child: child),
+      ),
+    );
+    final maxWidth = maxContentWidth;
+    if (maxWidth == null) return scaffold;
+    return PageWidthScope(maxWidth: maxWidth, child: scaffold);
+  }
 }
 
 /// 详情页首读的骨架与正文切换：加载期间保留标题栏，内容区按卡片高度摆骨架，

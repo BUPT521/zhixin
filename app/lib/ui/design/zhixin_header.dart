@@ -21,14 +21,49 @@ class PageWidth extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final space = context.zhixin.space;
+    final maxWidth = PageWidthScope.maybeOf(context) ?? space.maxWidth;
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: space.maxWidth + space.page * 2),
+        constraints: BoxConstraints(maxWidth: maxWidth + space.page * 2),
         child: child,
       ),
     );
   }
+}
+
+/// 给一页放宽 [PageWidth] 的正文最大宽度；标题栏与正文都在这一层之下，
+/// 两者按同一宽度对齐。宽屏分栏的页面（例如题目页两栏）用它，其余页面
+/// 仍按单栏的阅读宽度。
+class PageWidthScope extends InheritedWidget {
+  const PageWidthScope({
+    super.key,
+    required this.maxWidth,
+    required super.child,
+  });
+
+  final double maxWidth;
+
+  static double? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PageWidthScope>()?.maxWidth;
+
+  @override
+  bool updateShouldNotify(PageWidthScope oldWidget) =>
+      oldWidget.maxWidth != maxWidth;
+}
+
+/// 标记宽屏分栏右侧的第一页：这一页的返回按钮画成关闭。
+///
+/// 右栏有自己的导航，第一页下面只有空白说明；从这一页继续打开的页面不在这个
+/// 标记之内，仍然显示返回。
+class ZhixinPaneRoot extends InheritedWidget {
+  const ZhixinPaneRoot({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ZhixinPaneRoot>() != null;
+
+  @override
+  bool updateShouldNotify(ZhixinPaneRoot oldWidget) => false;
 }
 
 /// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。
@@ -233,15 +268,17 @@ class ZhixinHeader extends StatelessWidget {
       actionStyle: _actionStyleDelta,
     );
 
+    // 宽屏右栏里的第一页没有“上一页”，返回改写成关闭，退回右栏的空白说明。
+    final paneRoot = ZhixinPaneRoot.of(context);
     final leading = <Widget>[
       if (showBack)
         _HeaderGlassCircle(
           child: forui.FHeaderAction(
             key: const ValueKey('zhixin-header-back'),
-            icon: const Icon(FLucideIcons.arrowLeft),
+            icon: Icon(paneRoot ? FLucideIcons.x : FLucideIcons.arrowLeft),
             onPress: onBack ?? () => Navigator.maybePop(context),
-            semanticsLabel: '返回',
-            semanticsTooltip: '返回',
+            semanticsLabel: paneRoot ? '关闭' : '返回',
+            semanticsTooltip: paneRoot ? '关闭' : '返回',
           ),
         ),
       if (prefixes.isNotEmpty) _wrapActionGroup(prefixes),

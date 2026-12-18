@@ -37,6 +37,13 @@ import 'learning_question_widgets.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
 
+/// 题目页按左右两栏排的宽度门槛（界面重设计方案第 6 节），按页面自己拿到的
+/// 宽度判断：宽屏学习库右栏较窄时仍是一列。
+const double learningWideBreakpoint = 740;
+
+/// 题目页两栏时正文与标题栏的最大宽度：每栏仍接近单栏的阅读宽度。
+const double learningMaxWidth = 1120;
+
 /// 学习中：读题、写草稿、按提示推进，提交后在同一页切换为订正视图。
 ///
 /// 题卡、草稿、提示、检查与订正分层排列；防剧透时参考解法、历次作答和来源讨论
@@ -119,6 +126,9 @@ class _LearningPageState extends State<LearningPage>
   final _draftFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
 
+  /// 宽屏右栏（草稿与订正）的滚动；窄屏时不挂在任何列表上。
+  final ScrollController _workScroll = ScrollController();
+
   /// 草稿的保存状态：最近一次落库的草稿、是否正在保存、是否失败。
   AnswerDraft _lastSavedDraft = const AnswerDraft();
   DraftSaveStatus _draftSaveState = DraftSaveStatus.idle;
@@ -199,6 +209,7 @@ class _LearningPageState extends State<LearningPage>
       ..removeListener(_onDraftChanged)
       ..dispose();
     _scroll.dispose();
+    _workScroll.dispose();
     super.dispose();
   }
 
@@ -1690,17 +1701,20 @@ class _LearningPageState extends State<LearningPage>
 
   void _scrollToTop() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      if (context.reduceMotion) {
-        _scroll.jumpTo(0);
-      } else {
-        unawaited(
-          _scroll.animateTo(
-            0,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-          ),
-        );
+      if (!mounted) return;
+      for (final controller in [_scroll, _workScroll]) {
+        if (!controller.hasClients) continue;
+        if (context.reduceMotion) {
+          controller.jumpTo(0);
+        } else {
+          unawaited(
+            controller.animateTo(
+              0,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+            ),
+          );
+        }
       }
     });
   }
@@ -1726,6 +1740,8 @@ class _LearningPageState extends State<LearningPage>
           },
           child: DetailScaffold(
             primaryScrollController: _scroll,
+            // 宽屏两栏时正文放宽到 [learningMaxWidth]；窄屏时不受影响。
+            maxContentWidth: learningMaxWidth,
             header: ZhixinHeader(
               title: ZhixinHero(
                 tag: ZhixinHeroTags.continueEntry(widget.questionId),
@@ -1808,16 +1824,21 @@ class _LearningPageState extends State<LearningPage>
     final theme = context.zhixin;
     final editing = !_submittedView;
     final hidden = _isSpoilerHidden(view);
-    final children = <Widget>[];
+    final images = [
+      for (final hash in view.question.imageHashes)
+        AppScope.of(context).paths.resolveImage(hash),
+    ];
+    // 题卡与提示一组（读题、看提示），草稿与订正一组（写、确认）。窄屏按原来
+    // 的次序排成一列；宽屏（界面重设计方案第 6 节）左栏放前一组，右栏放后一组
+    // 并把底部操作条收在右栏下方，两栏各自滚动。
+    final card = <Widget>[];
+    final study = <Widget>[];
+    final work = <Widget>[];
     if (editing) {
-      final images = [
-        for (final hash in view.question.imageHashes)
-          AppScope.of(context).paths.resolveImage(hash),
-      ];
       final lastAttempt = view.attempts
           .where((attempt) => attempt.submitted)
           .firstOrNull;
-      children.add(
+      card.add(
         QuizQuestionCard(
           question: view.question,
           hidden: hidden,
@@ -1833,11 +1854,10 @@ class _LearningPageState extends State<LearningPage>
         ),
       );
       if (AppScope.of(context).broughtSources.length > 0) {
-        children.add(SizedBox(height: theme.space.gap));
-        children.add(_broughtSourcesRow(theme));
+        card.add(SizedBox(height: theme.space.gap));
+        card.add(_broughtSourcesRow(theme));
       }
-      children.add(SizedBox(height: theme.space.section));
-      children.add(
+      work.add(
         QuizDraftEditor(
           controller: _answerDraft,
           focusNode: _draftFocus,
@@ -1849,7 +1869,7 @@ class _LearningPageState extends State<LearningPage>
         ),
       );
       if (_hint != null) {
-        children.add(
+        work.add(
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: InlineNotice(
@@ -1861,21 +1881,20 @@ class _LearningPageState extends State<LearningPage>
         );
       }
       if (_failure != null && !_failureIsHelp) {
-        children.add(
+        work.add(
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: _failureNotice(),
           ),
         );
       }
-      children.add(SizedBox(height: theme.space.section));
-      children.add(QuizHintLadder(level: view.openAttempt?.maxHintLevel ?? 0));
-      children.addAll(_helpCards(context, view));
+      study.add(QuizHintLadder(level: view.openAttempt?.maxHintLevel ?? 0));
+      study.addAll(_helpCards(context, view));
       final memoryItems = view.memoryItems;
       if (memoryItems.isNotEmpty) {
-        children.add(SizedBox(height: theme.space.md));
+        study.add(SizedBox(height: theme.space.md));
         for (final item in memoryItems) {
-          children.add(
+          study.add(
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: MemoryCard(
@@ -1888,15 +1907,11 @@ class _LearningPageState extends State<LearningPage>
           );
         }
       }
-      children.add(SizedBox(height: theme.space.section));
-      children.add(_arrangeReviewRow(theme, view));
-      children.add(const SizedBox(height: 16));
+      study.add(SizedBox(height: theme.space.section));
+      study.add(_arrangeReviewRow(theme, view));
+      study.add(const SizedBox(height: 16));
     } else {
-      final images = [
-        for (final hash in view.question.imageHashes)
-          AppScope.of(context).paths.resolveImage(hash),
-      ];
-      children.add(
+      card.add(
         QuizQuestionCard(
           question: view.question,
           hidden: false,
@@ -1910,23 +1925,100 @@ class _LearningPageState extends State<LearningPage>
           onEditTags: null,
         ),
       );
-      children.add(SizedBox(height: theme.space.section));
-      children.add(_correctionBody(context, view));
-      children.add(const SizedBox(height: 24));
+      work.add(_correctionBody(context, view));
+      work.add(const SizedBox(height: 24));
     }
-    return Column(
+    final bottom = _bottomArea(context, view);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= learningWideBreakpoint) {
+          return _wideBody(
+            context,
+            theme,
+            [
+              ...card,
+              if (study.isNotEmpty) SizedBox(height: theme.space.section),
+              ...study,
+            ],
+            work,
+            bottom,
+          );
+        }
+        final children = editing
+            ? [
+                ...card,
+                SizedBox(height: theme.space.section),
+                ...work,
+                SizedBox(height: theme.space.section),
+                ...study,
+              ]
+            : [...card, SizedBox(height: theme.space.section), ...work];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ListView(
+                key: const ValueKey('learning-scroll'),
+                controller: _scroll,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: theme.space.scrollInsets(context, bottom: 16),
+                children: children,
+              ),
+            ),
+            bottom,
+          ],
+        );
+      },
+    );
+  }
+
+  /// 宽屏两栏：左栏题卡与提示，右栏草稿或订正，底部操作条只占右栏宽度。
+  ///
+  /// 左栏沿用 [_scroll]，标题栏的收起跟着它走；右栏另用一条控制器，两栏的
+  /// 滚动位置互不牵连。两栏之间按页边距留白，不画分隔线。
+  Widget _wideBody(
+    BuildContext context,
+    ZhixinTheme theme,
+    List<Widget> left,
+    List<Widget> right,
+    Widget bottom,
+  ) {
+    final insets = theme.space.scrollInsets(context, bottom: 16);
+    return Row(
+      key: const ValueKey('learning-wide'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
+          flex: 5,
           child: ListView(
             key: const ValueKey('learning-scroll'),
             controller: _scroll,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: theme.space.scrollInsets(context, bottom: 16),
-            children: children,
+            padding: insets.copyWith(right: theme.space.page / 2),
+            children: left,
           ),
         ),
-        _bottomArea(context, view),
+        Expanded(
+          flex: 6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: ListView(
+                  key: const ValueKey('learning-work-scroll'),
+                  controller: _workScroll,
+                  primary: false,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: insets.copyWith(left: theme.space.page / 2),
+                  children: right,
+                ),
+              ),
+              bottom,
+            ],
+          ),
+        ),
       ],
     );
   }

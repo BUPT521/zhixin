@@ -1,0 +1,258 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
+import 'zhixin_bottom_bar.dart';
+import 'zhixin_glass.dart';
+
+/// 宽屏导航（界面重设计方案第 6 节）：宽度达到 [wideBreakpoint] 时底栏移到左侧
+/// 竖排，栏目与底栏相同。
+///
+/// 竖排胶囊贴左缘、竖直居中，仍是悬浮液态玻璃；选中块与底栏同一种中性面层，
+/// 主题色只给图标与文字。宽屏多半有键盘与指针，这里不做底栏那种横向拖动切栏，
+/// 只接点按、方向键与回车。系统开减少动态效果时选中块直接跳位。
+class ZhixinSideRail extends StatelessWidget {
+  const ZhixinSideRail({
+    super.key,
+    required this.index,
+    required this.items,
+    required this.onChange,
+  }) : assert(items.length > 0);
+
+  /// 左侧竖排导航与分栏布局共用的宽度门槛，与今天页分栏同一档。
+  static const double wideBreakpoint = 740;
+
+  /// 当前窗口是否按宽屏排：分屏变窄时回到底栏与单栏。
+  static bool isWide(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= wideBreakpoint;
+
+  /// 胶囊宽度。
+  static const double railWidth = 76;
+
+  /// 胶囊离屏幕左缘的距离。
+  static const double _edgeMargin = 12;
+
+  /// 胶囊右侧到内容区的留白。
+  static const double _contentGap = 8;
+
+  /// 每一栏的高度；不小于 48 的点按区域，留出图标与两字标签。
+  static const double _slotHeight = 64;
+
+  /// 胶囊与内部选中块之间的内边距。
+  static const double _innerPadding = 4;
+
+  /// 内容区左侧需要让出的宽度（不含系统左侧安全区）。
+  static const double clearance = _edgeMargin + railWidth + _contentGap;
+
+  final int index;
+  final List<ZhixinBottomBarItem> items;
+  final ValueChanged<int> onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final light = context.isLight;
+    final reduceTransparency = context.reduceTransparency;
+    final safe = MediaQuery.viewPaddingOf(context);
+    final duration = context.motionOf(const ZhixinMotion().emphasized);
+    final count = items.length;
+    final trackHeight = _slotHeight * count;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: safe.left + _edgeMargin,
+        top: safe.top,
+        bottom: safe.bottom,
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: railWidth,
+          height: trackHeight + _innerPadding * 2,
+          child: RepaintBoundary(
+            child: ZhixinLiquidGlass(
+              borderRadius: BorderRadius.circular(railWidth / 2),
+              child: Padding(
+                padding: const EdgeInsets.all(_innerPadding),
+                child: Stack(
+                  children: [
+                    AnimatedPositioned(
+                      duration: duration,
+                      curve: const ZhixinMotion().springSnappy,
+                      top: _slotHeight * index.clamp(0, count - 1),
+                      left: 0,
+                      right: 0,
+                      height: _slotHeight,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          key: const ValueKey('side-rail-selection'),
+                          decoration: ShapeDecoration(
+                            color: reduceTransparency
+                                ? (light
+                                      ? theme.colors.surfaceContainerHigh
+                                      : theme.colors.surfaceSelected)
+                                : ZhixinGlass.faceOn(
+                                    theme.colors.surface,
+                                    light: light,
+                                  ),
+                            shadows: reduceTransparency
+                                ? null
+                                : ZhixinGlass.outerShadows(
+                                    light: light,
+                                    reduceTransparency: false,
+                                    subtle: true,
+                                  ),
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: BorderRadius.circular(
+                                (railWidth - _innerPadding * 2) / 2,
+                              ),
+                              side: reduceTransparency
+                                  ? BorderSide(
+                                      color: theme.colors.outlineVariant,
+                                      width: 0.75,
+                                    )
+                                  : BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Column(
+                      children: [
+                        for (final (i, item) in items.indexed)
+                          SizedBox(
+                            height: _slotHeight,
+                            child: _RailSlot(
+                              key: ValueKey('side-rail-$i'),
+                              item: item,
+                              selected: i == index,
+                              onTap: () => onChange(i),
+                              onStep: (delta) {
+                                final next = (i + delta).clamp(0, count - 1);
+                                if (next != i) onChange(next);
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RailSlot extends StatefulWidget {
+  const _RailSlot({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.onTap,
+    required this.onStep,
+  });
+
+  final ZhixinBottomBarItem item;
+  final bool selected;
+  final VoidCallback onTap;
+  final ValueChanged<int> onStep;
+
+  @override
+  State<_RailSlot> createState() => _RailSlotState();
+}
+
+class _RailSlotState extends State<_RailSlot> {
+  bool _focusHighlight = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final color = widget.selected
+        ? theme.colors.primary
+        : theme.colors.onSurfaceVariant;
+    final duration = context.motionOf(const ZhixinMotion().fast);
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      inMutuallyExclusiveGroup: true,
+      label: widget.item.label,
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        shortcuts: const {
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowUp): _StepIntent(-1),
+          SingleActivator(LogicalKeyboardKey.arrowDown): _StepIntent(1),
+        },
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+          _StepIntent: CallbackAction<_StepIntent>(
+            onInvoke: (intent) {
+              widget.onStep(intent.delta);
+              return null;
+            },
+          ),
+        },
+        onShowFocusHighlight: (show) {
+          if (_focusHighlight != show) setState(() => _focusHighlight = show);
+        },
+        child: forui.FFocusedOutline(
+          focused: _focusHighlight,
+          style: forui.FFocusedOutlineStyle(
+            color: theme.colors.onSurface,
+            borderRadius: BorderRadius.circular(ZhixinSideRail.railWidth / 2),
+            width: 2,
+            spacing: -2,
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: color),
+                  duration: duration,
+                  builder: (context, value, _) =>
+                      Icon(widget.item.icon, size: 22, color: value),
+                ),
+                const SizedBox(height: 3),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      widget.item.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: theme.text.labelSmall.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StepIntent extends Intent {
+  const _StepIntent(this.delta);
+
+  final int delta;
+}

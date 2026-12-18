@@ -1,0 +1,112 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_side_rail.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/features/library_detail_pane.dart';
+import 'package:zhixin/ui/features/records_page.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+
+import '../support/app_settle.dart';
+import 'workspace_support.dart';
+
+/// 平板与横屏（界面重设计方案第 6 节）：左侧竖排导航、学习库左右分栏、题目页
+/// 两栏，以及分屏变窄时退回单栏。
+void main() {
+  registerWorkspaceTests();
+
+  const tablet = Size(1180, 820);
+  const phone = Size(390, 844);
+
+  Finder inPane(Finder finder) =>
+      find.descendant(of: find.byType(LibraryDetailPane), matching: finder);
+
+  Future<void> resize(WidgetTester tester, Size size) async {
+    tester.view.physicalSize = size;
+    await settle(tester);
+  }
+
+  Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
+    for (var round = 0; round < 200; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (finder.evaluate().isNotEmpty) return;
+    }
+    fail('等待界面出现超时：$finder');
+  }
+
+  testWidgets('宽屏左侧竖排导航，学习库点题在右栏打开，关闭回到空白说明', (tester) async {
+    await openApp(tester, size: tablet);
+    await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '求极限 lim(x→0) sin x / x'),
+    );
+    await settle(tester);
+
+    expect(find.byType(ZhixinSideRail), findsOneWidget);
+    expect(find.byType(ZhixinBottomBar), findsNothing);
+    await preview(tester, 'wide-now');
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinSideRail),
+        matching: find.byKey(const ValueKey('side-rail-1')),
+      ),
+    );
+    await settle(tester);
+    expect(find.byType(RecordsPage), findsOneWidget);
+    expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
+
+    await tester.tap(find.text('求极限 lim(x→0) sin x / x').first);
+    await pumpUntil(tester, inPane(find.byType(LearningPage)));
+    await settle(tester);
+    // 题目页留在右栏，列表仍在左边，选中的那一行垫了浅底。
+    expect(inPane(find.byType(LearningPage)), findsOneWidget);
+    expect(find.byKey(const ValueKey('records-row-selected')), findsOneWidget);
+    expect(find.byKey(const ValueKey('records-questions-list')), findsOne);
+    await preview(tester, 'wide-library-question');
+
+    // 右栏第一页的返回画成关闭，关掉回到空白说明。
+    final close = inPane(find.byKey(const ValueKey('zhixin-header-back')));
+    expect(find.bySemanticsLabel('关闭'), findsWidgets);
+    await tester.tap(close);
+    await settle(tester);
+    expect(inPane(find.byType(LearningPage)), findsNothing);
+    expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
+    expect(find.byKey(const ValueKey('records-row-selected')), findsNothing);
+  });
+
+  testWidgets('分屏变窄时右栏的题目改为整页打开，再变宽时题目页排成两栏', (tester) async {
+    await openApp(tester, size: tablet);
+    await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '计算定积分 ∫0^1 x dx'),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    await tester.tap(find.text('计算定积分 ∫0^1 x dx').first);
+    await pumpUntil(tester, inPane(find.byType(LearningPage)));
+    await settle(tester);
+
+    await resize(tester, phone);
+    await pumpUntil(tester, find.byType(LearningPage));
+    await settle(tester);
+    expect(find.byType(LibraryDetailPane), findsNothing);
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('learning-wide')), findsNothing);
+
+    await resize(tester, tablet);
+    expect(find.byKey(const ValueKey('learning-wide')), findsOneWidget);
+    expect(find.byKey(const ValueKey('learning-work-scroll')), findsOneWidget);
+    await preview(tester, 'wide-learning-two-columns');
+
+    // 回到学习库，底栏已经换成侧栏，列表仍在。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')).last);
+    await settle(tester);
+    expect(find.byType(ZhixinSideRail), findsOneWidget);
+    expect(find.text(tabLearning), findsWidgets);
+  });
+}

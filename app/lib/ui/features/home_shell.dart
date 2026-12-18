@@ -22,6 +22,7 @@ import '../design/theme.dart';
 import 'update_notice.dart';
 import '../design/zhixin_bottom_bar.dart';
 import '../design/zhixin_glass.dart';
+import '../design/zhixin_side_rail.dart';
 import '../design/zhixin_toast.dart';
 
 /// 底部三栏（界面重设计方案第 3 节）：今天 / 学习库 / 我的；账号、设置与其余
@@ -399,12 +400,23 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // [_KeyboardArea] 单独读取，本页、四栏与底栏在键盘动画期间保持同一份 widget
     // 实例，不跟着每一帧的 insets 重建。
     final viewPadding = MediaQuery.viewPaddingOf(context);
-    final restingPadding = EdgeInsets.fromLTRB(
-      viewPadding.left,
-      viewPadding.top,
-      viewPadding.right,
-      viewPadding.bottom + ZhixinBottomBar.clearanceFor(context),
-    );
+    // 宽屏（界面重设计方案第 6 节）：底栏移到左侧竖排，内容区让出左侧，底部
+    // 只留系统安全区；分屏变窄时回到底栏。各栏页面仍是同一份实例，切换宽窄
+    // 只换内边距，筛选、输入与滚动位置都留着。
+    final wide = ZhixinSideRail.isWide(context);
+    final restingPadding = wide
+        ? EdgeInsets.fromLTRB(
+            viewPadding.left + ZhixinSideRail.clearance,
+            viewPadding.top,
+            viewPadding.right,
+            viewPadding.bottom,
+          )
+        : EdgeInsets.fromLTRB(
+            viewPadding.left,
+            viewPadding.top,
+            viewPadding.right,
+            viewPadding.bottom + ZhixinBottomBar.clearanceFor(context),
+          );
     return forui.FScaffold(
       resizeToAvoidBottomInset: false,
       child: BackdropGroup(
@@ -431,19 +443,34 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: ValueListenableBuilder<int>(
-                valueListenable: _index,
-                builder: (context, index, _) => ZhixinBottomBar(
-                  index: index,
-                  items: _items,
-                  onChange: _open,
+            if (wide)
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _index,
+                  builder: (context, index, _) => ZhixinSideRail(
+                    index: index,
+                    items: _items,
+                    onChange: _open,
+                  ),
+                ),
+              )
+            else
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _index,
+                  builder: (context, index, _) => ZhixinBottomBar(
+                    index: index,
+                    items: _items,
+                    onChange: _open,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),
