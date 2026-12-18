@@ -140,7 +140,8 @@ Future<void> main() async {
     options.sendDefaultPii = false;
     options.tracesSampleRate = 0;
     options.environment = kReleaseMode ? 'release' : 'dev';
-    options.enableAutoSessionTracking = true;
+    // GlitchTip 不接收 Sentry sessions，只保留错误事件。
+    options.enableAutoSessionTracking = false;
     options.enableNativeCrashHandling = false;
     options.enableAutoNativeBreadcrumbs = false;
     options.enablePrintBreadcrumbs = false;

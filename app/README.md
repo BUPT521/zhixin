@@ -211,12 +211,12 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 | `RELEASE_KEYSTORE_PASSWORD` | keystore 口令 |
 | `RELEASE_KEY_ALIAS` | 密钥别名 |
 | `RELEASE_KEY_PASSWORD` | 密钥口令 |
-| `SENTRY_DSN` | 自建 Bugsink 项目 DSN，例如 `https://<key>@zhixin.chensiyuan.work/errors/1`；只用于错误上报，缺失时发版失败 |
+| `SENTRY_DSN` | 自建 GlitchTip 项目 DSN，例如 `https://<key>@zhixin.chensiyuan.work/errors/1`；只用于错误上报，缺失时发版失败 |
 
 keystore 与口令由发版人保管，仓库与本机工程目录都不放：CI 把还原出来的 keystore 写到 runner 的临时目录，
 `key.properties` 里用绝对路径引用它，发版结束随 runner 一起销毁。发版任务在构建之后用 `apksigner` 核对证书
 与已发布的 0.5.0 安装包的证书 SHA-256 指纹一致，并核对 APK 里 arm64 目录下的 zvec C 库与桥接层动态依赖，随后对包体记录版本、提交与 SHA-256，再用 Ed25519 与 ML-DSA-65 私钥签发清单。发版任务还把仓库 Secret
-`SENTRY_DSN` 与 `crash_reporting_default` 选项通过 `--dart-define` 传给 `flutter build apk`（[release.yml](../.github/workflows/release.yml) 的“构建 release APK”步骤）；缺失 DSN 时这一步直接失败。自建实例是运行在 `https://zhixin.chensiyuan.work/errors/` 的 Bugsink，兼容 `sentry_flutter` 的协议，事件字段仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md) 脱敏。内测包把 `CRASH_REPORTING_DEFAULT` 设为 `true`，新安装同意须知后默认上报；公开包在手动触发发版时选 `false`。用户在设置里关闭后，应用不初始化 Sentry，也不发出上报请求。发版任务先复用 [app-verify.yml](../.github/workflows/app-verify.yml) 的静态检查与单元测试，通过之后再构建。
+`SENTRY_DSN` 与 `crash_reporting_default` 选项通过 `--dart-define` 传给 `flutter build apk`（[release.yml](../.github/workflows/release.yml) 的“构建 release APK”步骤）；缺失 DSN 时这一步直接失败。自建实例是运行在 `https://zhixin.chensiyuan.work/errors/` 的 GlitchTip 7.0.1，兼容 `sentry_flutter` 的错误事件协议，项目 DSN 带 `/errors/1` 路径前缀；事件字段仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md) 脱敏。GlitchTip 不接收 Sentry sessions，所以初始化时 `enableAutoSessionTracking = false`；`tracesSampleRate = 0`、`sendDefaultPii = false`、原生崩溃处理关闭与 `beforeSend = prepareCrashReport` 保持不变（[ADR-0136](../docs/adr/0136-错误上报改用自建GlitchTip.md)）。内测包把 `CRASH_REPORTING_DEFAULT` 设为 `true`，新安装同意须知后默认上报；公开包在手动触发发版时选 `false`。用户在设置里关闭后，应用不初始化 Sentry，也不发出上报请求。发版任务先复用 [app-verify.yml](../.github/workflows/app-verify.yml) 的静态检查与单元测试，通过之后再构建。
 
 ### 发布清单签名
 
