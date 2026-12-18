@@ -339,6 +339,17 @@ void main() {
     await tester.tap(find.text('保存材料'));
     await waitFor(tester, find.byType(MaterialDetailPage));
 
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'after-docx-import',
+        'text': 'Word 保存后仍可立即接收新分享',
+      }),
+    );
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Word 保存后仍可立即接收新分享'), findsWidgets);
+
     final materials = await tester.runAsync(
       () => scope!.library.material.list(),
     );
@@ -408,6 +419,17 @@ void main() {
     await tester.ensureVisible(find.text('导入为材料'));
     await tester.tap(find.text('导入为材料'));
     await waitFor(tester, find.byType(MaterialDetailPage));
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'after-md-material-import',
+        'text': 'Markdown 保存后仍可立即接收新分享',
+      }),
+    );
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Markdown 保存后仍可立即接收新分享'), findsWidgets);
 
     final materials = await tester.runAsync(
       () => scope!.library.material.list(),

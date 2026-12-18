@@ -161,7 +161,8 @@ Future<bool> _handleDocxShare(
     );
     if (!context.mounted) return true;
     showToast(context, '已保存为材料');
-    await openMaterial(context, materialId);
+    // 与普通文本分享相同：保存并打开材料后立即结束接收，不等待用户退出页面。
+    unawaited(openMaterial(context, materialId));
     return true;
   } catch (error, stack) {
     await _deleteTempFile(doc.path);
@@ -233,16 +234,19 @@ Future<bool> _handleTextFileShare(
   if (outcome == null || !context.mounted) return false;
   switch (outcome) {
     case _ShareToDiscussion(:final text, :final imagePaths):
-      await openNewDiscussion(
-        context,
-        initialText: text,
-        initialImages: [for (final path in imagePaths) XFile(path)],
-        autoSend: false,
+      // 文件分享与普通文本共用确认面板，打开目标页后也必须立即释放接收流程。
+      unawaited(
+        openNewDiscussion(
+          context,
+          initialText: text,
+          initialImages: [for (final path in imagePaths) XFile(path)],
+          autoSend: false,
+        ),
       );
       return true;
     case _ShareToMaterial(:final materialId):
       showToast(context, '已保存为材料');
-      await openMaterial(context, materialId);
+      unawaited(openMaterial(context, materialId));
       return true;
   }
 }
