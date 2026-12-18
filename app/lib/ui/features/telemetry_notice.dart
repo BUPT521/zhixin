@@ -20,9 +20,8 @@ Future<void> showTelemetryNoticeIfNeeded(
     context: context,
     title: '关于使用统计',
     content: const Text(
-      '知新在不登录时每天最多向服务端上报一次匿名活跃：一个$telemetryCollected；'
-      '$telemetrySignedIn。当天首次使用新功能时只补报尚未发送的功能名称，'
-      '不写匿名活跃。\n\n'
+      '知新每天最多向服务端上报一次活跃：一个$telemetryCollected；'
+      '$telemetryDeviceActive\n\n'
       '采集范围、用途与保存期限见《隐私政策》第二部分；可以随时在“设置 → 诊断与隐私”里关闭，'
       '关闭之后不再上报，已经上报的记录保留。',
     ),

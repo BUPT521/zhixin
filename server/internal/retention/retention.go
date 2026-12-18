@@ -1,8 +1,11 @@
 // Package retention 记录留存统计所需的活跃数据：登录账号按服务端收到的请求日期
-// 记一行，未登录的设备匿名上报安装标识，服务端只保存它的 HMAC-SHA256 与日期。
+// 记一行；未登录设备的匿名活跃只保存安装标识的 HMAC-SHA256 与日期；登录与未登录
+// 设备的全设备日活另存安装哈希、日期、版本与平台，不与账号关联；当天功能位按
+// 安装哈希、日期与功能去重。
 //
-// 采集口径见 ADR-0019：不含学习内容，不保存原始安装标识、IP 与设备编号；匿名
-// 数据按 180 天滚动删除。后台的留存视图读同一批数据，见 report.go。
+// 采集口径见 ADR-0019、ADR-0138 与 ADR-0139：不含学习内容，不保存原始安装标识、
+// IP、设备编号或账号与设备的关联；匿名活跃、全设备日活与功能位按 180 天滚动删除。
+// 后台的留存视图读同一批数据，见 report.go。
 package retention
 
 import (
@@ -51,16 +54,22 @@ type Store interface {
 	// MarkInstallActive 保存一次匿名活跃。同一个安装标识在同一天重复上报只留
 	// 一行，交给存储的幂等写入处理。
 	MarkInstallActive(ctx context.Context, hash, day string) error
-	// RecordInstallActive 保存一次未登录活跃及其可选版本、平台与当天功能位；
-	// 活跃、版本平台与功能位在同一个事务里幂等写入。
+	// RecordInstallActive 保存一次未登录活跃、全设备日活及其版本、平台与当天
+	// 功能位；三张表在同一个事务里幂等写入。
 	RecordInstallActive(ctx context.Context, hash, day, appVersion, platform string, features []string) error
+	// RecordDeviceActive 保存一次登录设备的全设备日活、版本、平台与当天功能位；
+	// 只写 device_active 与 install_feature_active，不写 install_active 或
+	// user_active，供已登录设备的每日活跃上报使用。
+	RecordDeviceActive(ctx context.Context, hash, day, appVersion, platform string, features []string) error
 	// MarkInstallFeatures 只写功能表，不写 install_active 或 user_active，供登录
-	// 设备与当天新增功能位的补报使用。
+	// 设备与当天新增功能位的补报使用，也不补写 device_active。
 	MarkInstallFeatures(ctx context.Context, hash, day string, features []string) error
 	// MarkUserActive 保存一次登录账号的活跃，同样按天幂等。
 	MarkUserActive(ctx context.Context, userID, day string) error
 	// PruneInstallsBefore 删除日期早于 before 的匿名活跃行，before 为 YYYY-MM-DD。
 	PruneInstallsBefore(ctx context.Context, before string) error
+	// PruneDeviceActiveBefore 删除日期早于 before 的全设备日活行。
+	PruneDeviceActiveBefore(ctx context.Context, before string) error
 	// PruneInstallFeaturesBefore 删除保留期之外的功能使用位。
 	PruneInstallFeaturesBefore(ctx context.Context, before string) error
 	// PruneUsersBefore 删除日期早于 before 的登录账号活跃行，before 为 YYYY-MM-DD。

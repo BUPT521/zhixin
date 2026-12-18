@@ -26,7 +26,7 @@ func TestAdminRetentionShowsAnonymousAndAccountActivity(t *testing.T) {
 		{"hash-a", day(0)},
 		{"hash-b", day(0)},
 	} {
-		if err := h.stores.Retention.MarkInstallActive(ctx, row.hash, row.day); err != nil {
+		if err := h.stores.Retention.RecordInstallActive(ctx, row.hash, row.day, "", "", nil); err != nil {
 			t.Fatalf("mark install: %v", err)
 		}
 	}
@@ -41,8 +41,8 @@ func TestAdminRetentionShowsAnonymousAndAccountActivity(t *testing.T) {
 		t.Fatalf("应返回 7 天且每天一行，得到 days=%d rows=%d", report.Days, len(report.Daily))
 	}
 	last := report.Daily[6]
-	if last.Day.Time.Format("2006-01-02") != day(0) || last.Installs != 2 || last.Users != 1 {
-		t.Fatalf("今天应有两个匿名安装与一个登录账号，得到 %+v", last)
+	if last.Day.Time.Format("2006-01-02") != day(0) || last.Devices != 2 || last.Installs != 2 || last.Users != 1 {
+		t.Fatalf("今天应有两个全设备与匿名安装、一个登录账号，得到 %+v", last)
 	}
 	if first := report.Daily[0]; first.Day.Time.Format("2006-01-02") != day(-6) || first.Installs != 0 {
 		t.Fatalf("区间第一天应为空，得到 %+v", first)
@@ -90,9 +90,10 @@ func TestAdminRetentionEmpty(t *testing.T) {
 	}
 }
 
-// TestAdminRetentionShowsProfileFeatureUsageAndWindows 核对 ADR-0138 的派生统计：
-// 版本与平台按区间去重、功能使用率的安装级分母含仅上报功能的登录设备、固定
-// 7/28 天窗口与所选区间的逐日趋势都从同一份留存报告返回。
+// TestAdminRetentionShowsProfileFeatureUsageAndWindows 核对 ADR-0138 与 ADR-0139
+// 的派生统计：版本与平台按全设备日活区间去重，登录设备即使没有使用八项功能
+// 也在功能使用率分母中，固定 7/28 天窗口与所选区间的逐日趋势都从同一份留存
+// 报告返回。
 func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
 	ctx := context.Background()
@@ -110,9 +111,13 @@ func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 	if err := h.stores.Retention.RecordInstallActive(ctx, "install-b", day(0), "1.0.0", "ios", []string{"records"}); err != nil {
 		t.Fatalf("seed install-b: %v", err)
 	}
-	// 登录设备只上报功能位：不应写 install_active，但应进入功能使用率的分母与分子。
-	if err := h.stores.Retention.MarkInstallFeatures(ctx, "install-c", day(0), []string{"search"}); err != nil {
+	// 登录设备只写全设备日活与功能位：一个用了查找，另一个当天没有用八项功能；
+	// 两者都不写 install_active，但都在全设备日活与功能使用率分母里。
+	if err := h.stores.Retention.RecordDeviceActive(ctx, "install-c", day(0), "1.0.0", "android", []string{"search"}); err != nil {
 		t.Fatalf("seed logged-in feature report: %v", err)
+	}
+	if err := h.stores.Retention.RecordDeviceActive(ctx, "install-d", day(0), "1.0.0", "android", nil); err != nil {
+		t.Fatalf("seed logged-in idle device: %v", err)
 	}
 	h.register("retention-features@example.test")
 
@@ -120,40 +125,43 @@ func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 	if code := h.json("GET", "/admin/v1/retention?days=7", testAdminToken, nil, &report); code != http.StatusOK {
 		t.Fatalf("retention: %d", code)
 	}
-	if report.Days != 7 || len(report.Daily) != 7 || report.ActiveWindows.Installs7d != 2 || report.ActiveWindows.Installs28d != 2 {
+	if report.Days != 7 || len(report.Daily) != 7 || report.ActiveWindows.Devices7d != 4 || report.ActiveWindows.Devices28d != 4 {
+		t.Fatalf("全设备周月活不对：日活跃 %+v 窗口=%+v", report.Daily, report.ActiveWindows)
+	}
+	if report.ActiveWindows.Installs7d != 2 || report.ActiveWindows.Installs28d != 2 {
 		t.Fatalf("日活跃与周月活不对：%+v windows=%+v", report.Daily, report.ActiveWindows)
 	}
 	if report.ActiveWindows.Users7d != 1 || report.ActiveWindows.Users28d != 1 {
 		t.Fatalf("登录账号周月活不对：%+v", report.ActiveWindows)
 	}
-	if got := report.Daily[6]; got.Installs != 2 || got.Users != 1 {
-		t.Fatalf("今天应有两个匿名安装与一个登录账号，得到 %+v", got)
+	if got := report.Daily[6]; got.Devices != 4 || got.Installs != 2 || got.Users != 1 {
+		t.Fatalf("今天应有四个全设备、两个匿名安装与一个登录账号，得到 %+v", got)
 	}
 	versions := map[string]int64{}
 	for _, row := range report.Versions {
 		versions[row.Label] = row.Installs
 	}
-	if versions["1.0.0"] != 2 || versions["0.4.0"] != 1 || len(versions) != 2 {
+	if versions["1.0.0"] != 4 || versions["0.4.0"] != 1 || len(versions) != 2 {
 		t.Fatalf("版本分布不对：%+v", report.Versions)
 	}
 	platforms := map[string]int64{}
 	for _, row := range report.Platforms {
 		platforms[row.Label] = row.Installs
 	}
-	if platforms["android"] != 1 || platforms["ios"] != 1 || len(platforms) != 2 {
+	if platforms["android"] != 3 || platforms["ios"] != 1 || len(platforms) != 2 {
 		t.Fatalf("平台分布不对：%+v", report.Platforms)
 	}
 	features := map[string]api.AdminFeatureUsage{}
 	for _, row := range report.Features {
 		features[row.Feature] = row
 	}
-	if features["records"].UsedInstalls != 2 || features["records"].ActiveInstalls != 3 {
+	if features["records"].UsedInstalls != 2 || features["records"].ActiveInstalls != 4 {
 		t.Fatalf("records 使用率不对：%+v", features["records"])
 	}
-	if features["search"].UsedInstalls != 2 || features["search"].ActiveInstalls != 3 {
-		t.Fatalf("search 使用率不对（登录设备的功能位应计入分子分母）：%+v", features["search"])
+	if features["search"].UsedInstalls != 2 || features["search"].ActiveInstalls != 4 {
+		t.Fatalf("search 使用率不对：%+v", features["search"])
 	}
-	if features["ai_chat"].UsedInstalls != 0 || features["ai_chat"].ActiveInstalls != 3 {
+	if features["ai_chat"].UsedInstalls != 0 || features["ai_chat"].ActiveInstalls != 4 {
 		t.Fatalf("未使用的功能也应有分母与 0 分子：%+v", features["ai_chat"])
 	}
 	if len(report.FeatureWindows) != 2 || report.FeatureWindows[0].Days != 7 || report.FeatureWindows[1].Days != 28 {
@@ -166,8 +174,8 @@ func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 		t.Fatalf("功能逐日趋势应覆盖所选七天，得到 %d", len(report.FeatureDaily))
 	}
 	today := report.FeatureDaily[6]
-	if today.ActiveInstalls != 3 {
-		t.Fatalf("今天安装级分母应为 3（匿名两个与登录功能上报一个），得到 %+v", today)
+	if today.ActiveInstalls != 4 {
+		t.Fatalf("今天功能使用率分母应为 4（两个匿名安装与两个登录设备，含未使用八项功能的登录设备），得到 %+v", today)
 	}
 	todayUse := map[string]int64{}
 	for _, row := range today.Features {

@@ -95,6 +95,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   bool _followScheduled = false;
   bool _userDragging = false;
+  bool _telemetryRecorded = false;
 
   @override
   void initState() {
@@ -106,6 +107,10 @@ class _DiscussionChatState extends State<DiscussionChat> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_telemetryRecorded) {
+      _telemetryRecorded = true;
+      AppScope.maybeOf(context)?.recordTelemetryFeature('ai_chat');
+    }
     _controller.initialize(
       context,
       conversationId: widget.conversationId,

@@ -26,6 +26,7 @@ var publicOperations = []string{
 	"POST /v1/auth/password/reset",
 	"GET /v1/app/releases",
 	"POST /v1/telemetry/active",
+	"POST /v1/telemetry/device",
 	"POST /v1/telemetry/features",
 	"POST /v1/feedback",
 }

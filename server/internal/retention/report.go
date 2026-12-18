@@ -35,9 +35,11 @@ type Cohort struct {
 }
 
 // DayActive 是报告里的一天。没有活跃的日期也占一行，数字为 0，页面因此每天
-// 都能对齐。
+// 都能对齐。Devices 是登录与未登录设备合并的全设备日活，Installs 只含匿名
+// 安装，Users 只含登录账号，三者口径不同。
 type DayActive struct {
 	Day      time.Time
+	Devices  int64
 	Installs int64
 	Users    int64
 }
@@ -48,8 +50,11 @@ type ValueCount struct {
 	Installs int64
 }
 
-// ActiveWindows 是以今天为终点、往前 7 天与 28 天的不同安装/账号数。
+// ActiveWindows 是以今天为终点、往前 7 天与 28 天的不同设备/匿名安装/账号数。
+// Devices 来自全设备日活；Installs 与 Users 继续按各自原口径单列。
 type ActiveWindows struct {
+	Devices7d   int64
+	Devices28d  int64
 	Installs7d  int64
 	Installs28d int64
 	Users7d     int64
@@ -57,7 +62,7 @@ type ActiveWindows struct {
 }
 
 // FeatureUsage 是某个功能在所选区间或固定窗口内的安装数；ActiveInstalls 是
-// install_active 与 install_feature_active 的安装并集，作为使用率分母。
+// device_active 的全设备日活去重安装数，作为使用率分母。
 type FeatureUsage struct {
 	Feature        string
 	UsedInstalls   int64
@@ -98,7 +103,8 @@ type Report struct {
 	Timezone string
 	Daily    []DayActive
 	Cohorts  []Cohort
-	// 以下字段由 ADR-0138 加入，读取层与日报共用同一服务端时区。
+	// 以下字段由 ADR-0138 加入，并由 ADR-0139 改从全设备日活读取分布、分母与
+	// 设备周月活；读取层与日报共用同一服务端时区。
 	Versions       []ValueCount
 	Platforms      []ValueCount
 	Windows        ActiveWindows
@@ -114,17 +120,21 @@ type Reader interface {
 	DailyInstallActive(ctx context.Context, since string) ([]DayCount, error)
 	// DailyUserActive 返回 since 之后每天有鉴权请求的登录账号数。
 	DailyUserActive(ctx context.Context, since string) ([]DayCount, error)
+	// DailyDeviceActive 返回 since 之后每天的全设备日活数。
+	DailyDeviceActive(ctx context.Context, since string) ([]DayCount, error)
 	// InstallRetentionCohorts 返回首次出现日不早于 since 的匿名安装按首次出现
 	// 日分组的数量与一周、四周内的回访数量。
 	InstallRetentionCohorts(ctx context.Context, since string) ([]Cohort, error)
-	// InstallVersionSharesSince / InstallPlatformSharesSince 返回所选区间内非空
-	// 版本或平台的去重安装数。
-	InstallVersionSharesSince(ctx context.Context, since string) ([]ValueCount, error)
-	InstallPlatformSharesSince(ctx context.Context, since string) ([]ValueCount, error)
-	// DistinctInstallActiveSince / DistinctUserActiveSince 是周活、月活的去重计数。
+	// DeviceVersionSharesSince / DevicePlatformSharesSince 返回所选区间内全设备
+	// 日活中非空版本或平台的去重安装数。
+	DeviceVersionSharesSince(ctx context.Context, since string) ([]ValueCount, error)
+	DevicePlatformSharesSince(ctx context.Context, since string) ([]ValueCount, error)
+	// DistinctDeviceActiveSince / DistinctInstallActiveSince / DistinctUserActiveSince
+	// 分别是全设备、匿名安装与登录账号周活、月活的去重计数。
+	DistinctDeviceActiveSince(ctx context.Context, since string) (int64, error)
 	DistinctInstallActiveSince(ctx context.Context, since string) (int64, error)
 	DistinctUserActiveSince(ctx context.Context, since string) (int64, error)
-	// FeatureActiveInstallsSince 是功能使用率分母（匿名活跃与功能记录的安装并集）。
+	// FeatureActiveInstallsSince 是功能使用率分母（全设备日活的去重安装数）。
 	FeatureActiveInstallsSince(ctx context.Context, since string) (int64, error)
 	// FeatureUsedInstallsSince 返回区间内各功能使用安装数。
 	FeatureUsedInstallsSince(ctx context.Context, since string) ([]FeatureCount, error)
@@ -167,21 +177,31 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("read daily account activity: %w", err)
 	}
+	devices, err := r.reader.DailyDeviceActive(ctx, since)
+	if err != nil {
+		return Report{}, fmt.Errorf("read daily device activity: %w", err)
+	}
 	cohorts, err := r.reader.InstallRetentionCohorts(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read install retention: %w", err)
 	}
-	versions, err := r.reader.InstallVersionSharesSince(ctx, since)
+	versions, err := r.reader.DeviceVersionSharesSince(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read install versions: %w", err)
 	}
-	platforms, err := r.reader.InstallPlatformSharesSince(ctx, since)
+	platforms, err := r.reader.DevicePlatformSharesSince(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read install platforms: %w", err)
 	}
 	window7 := today.AddDate(0, 0, -6).Format(DayLayout)
 	window28 := today.AddDate(0, 0, -27).Format(DayLayout)
 	windows := ActiveWindows{}
+	if windows.Devices7d, err = r.reader.DistinctDeviceActiveSince(ctx, window7); err != nil {
+		return Report{}, fmt.Errorf("read 7 day active devices: %w", err)
+	}
+	if windows.Devices28d, err = r.reader.DistinctDeviceActiveSince(ctx, window28); err != nil {
+		return Report{}, fmt.Errorf("read 28 day active devices: %w", err)
+	}
 	if windows.Installs7d, err = r.reader.DistinctInstallActiveSince(ctx, window7); err != nil {
 		return Report{}, fmt.Errorf("read 7 day active installs: %w", err)
 	}
@@ -223,6 +243,11 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	for _, row := range installs {
 		if day, ok := byDay[row.Day.Format(DayLayout)]; ok {
 			day.Installs = row.Count
+		}
+	}
+	for _, row := range devices {
+		if day, ok := byDay[row.Day.Format(DayLayout)]; ok {
+			day.Devices = row.Count
 		}
 	}
 	for _, row := range users {

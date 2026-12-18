@@ -305,15 +305,24 @@ CREATE TABLE user_active (
   PRIMARY KEY (user_id, day)
 );
 
--- 未登录设备的匿名活跃：只保存安装标识的 HMAC-SHA256、日期与可选的版本、平台，
--- 原始标识不落库；按 180 天滚动删除（ADR-0019、ADR-0138）。保留期的每日清理按 day
--- 全表扫描，表在万行以下，不为它单建索引（审查 V4）。
+-- 未登录设备的匿名活跃：只保存安装标识的 HMAC-SHA256 与日期，原始标识不落库；
+-- 按 180 天滚动删除（ADR-0019、ADR-0139）。保留期的每日清理按 day 全表扫描，
+-- 表在万行以下，不为它单建索引（审查 V4）。
 CREATE TABLE install_active (
+  install_hash  TEXT NOT NULL,
+  day           DATE NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (install_hash, day)
+);
+
+-- 全设备日活（ADR-0139）：登录与未登录设备都写入，同一天一个安装哈希一行；
+-- 只保存可选的版本与平台，不保存账号，也不与 user_active 关联；按 180 天滚动删除，
+-- 每日清理按 day 全表扫描，不为它单建索引。
+CREATE TABLE device_active (
   install_hash  TEXT NOT NULL,
   day           DATE NOT NULL,
   app_version   TEXT,
   platform      TEXT,
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (install_hash, day)
 );
 

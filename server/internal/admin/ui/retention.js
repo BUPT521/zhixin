@@ -76,8 +76,8 @@ function renderRetentionKpis(daily, stats) {
     }),
     kpiCard({
       label: '最新日活',
-      value: latest ? `${number.format(latest.installs)} / ${number.format(latest.users)}` : '—',
-      subs: [latest ? `${latest.day} · 匿名安装 / 登录账号` : '暂无日活记录'],
+      value: latest ? number.format(latest.devices) : '—',
+      subs: [latest ? `${latest.day} · 全设备日活，按安装哈希去重` : '暂无日活记录'],
     }),
   );
 }
@@ -89,14 +89,11 @@ function renderRetentionChart(daily) {
     return;
   }
   renderBarChart(wrap, {
-    days: daily.map((d) => ({ day: d.day, installs: d.installs, users: d.users })),
-    series: [
-      { key: 'installs', className: 'chart-bar-chat' },
-      { key: 'users', className: 'chart-bar-emb' },
-    ],
+    days: daily.map((d) => ({ day: d.day, devices: d.devices })),
+    series: [{ key: 'devices', className: 'chart-bar-chat' }],
     stacked: false,
     formatValue: (v) => compactNumber.format(v),
-    tooltipText: (d) => `${d.day} · 匿名安装 ${number.format(d.installs)} · 登录账号 ${number.format(d.users)}`,
+    tooltipText: (d) => `${d.day} · 全设备日活 ${number.format(d.devices)}`,
   });
 }
 
@@ -166,6 +163,7 @@ function renderRetentionDaily(daily) {
   for (const day of [...daily].reverse()) {
     body.append(el('tr', {},
       el('td', { class: 'mono nowrap' }, day.day),
+      el('td', { class: 'numeric' }, number.format(day.devices)),
       el('td', { class: 'numeric' }, number.format(day.installs)),
       el('td', { class: 'numeric' }, number.format(day.users)),
     ));
@@ -176,14 +174,14 @@ function renderRetentionWindows(windows) {
   const w = windows || {};
   $('#retention-window-kpis').replaceChildren(
     kpiCard({
-      label: '近 7 天活跃安装',
-      value: number.format(w.installs_7d || 0),
-      subs: ['匿名安装去重 · 含今天'],
+      label: '近 7 天活跃设备',
+      value: number.format(w.devices_7d || 0),
+      subs: ['全设备日活去重 · 含今天'],
     }),
     kpiCard({
-      label: '近 28 天活跃安装',
-      value: number.format(w.installs_28d || 0),
-      subs: ['匿名安装去重 · 含今天'],
+      label: '近 28 天活跃设备',
+      value: number.format(w.devices_28d || 0),
+      subs: ['全设备日活去重 · 含今天'],
     }),
     kpiCard({
       label: '近 7 天活跃账号',
@@ -258,7 +256,7 @@ function renderRetentionFeatures(report) {
   const head = $('#retention-feature-daily-head');
   head.replaceChildren(
     el('th', { scope: 'col' }, '日期'),
-    el('th', { scope: 'col' }, '安装分母'),
+    el('th', { scope: 'col' }, '全设备日活分母'),
     ...featureIds.map((feature) => el('th', { scope: 'col' }, featureLabel(feature))),
   );
   const dailyBody = $('#retention-feature-daily-rows');

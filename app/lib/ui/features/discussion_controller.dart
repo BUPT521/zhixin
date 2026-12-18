@@ -551,7 +551,6 @@ class DiscussionController extends ChangeNotifier {
     final text = input.text.trim();
     final submittedDraft = input.text;
     if (text.isEmpty && attachments.picked.isEmpty) return;
-    AppScope.of(context).recordTelemetryFeature('ai_chat');
     ZhixinHaptics.light();
     final cancel = _beginReply(retrying: false);
     AnswerOutcome? outcome;

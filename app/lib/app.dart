@@ -197,7 +197,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
     );
   }
 
-  /// 引导走完之后补一次匿名上报。
+  /// 引导走完之后补一次每日活跃上报。
   ///
   /// 同意时只把说明状态与开关写进设备文件，不发请求；上报要在首页接上之后
   /// 才发出第一次上报，失败由服务静默写诊断。
@@ -216,7 +216,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
     );
   }
 
-  /// 回到前台时补一次匿名上报：启动时离线、失败两次后网络才恢复，或者在
+  /// 回到前台时补一次每日活跃上报：启动时离线、失败两次后网络才恢复，或者在
   /// 后台跨过服务端自然日时，不必等到下次启动或再次记录新功能。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {

@@ -759,18 +759,48 @@ class ServerClient {
     return ServerFeedbackReceipt.fromJson(json);
   }
 
-  /// 未登录设备每天上报一次匿名活跃，配合 ADR-0019 与 ADR-0138；可选的版本、
-  /// 平台与当天功能位不含学习内容。服务端按自然日去重，安装标识由调用方生成并
-  /// 保存在应用私有目录，属于统计分析，不进入学习记录与备份。
+  /// 未登录设备每天上报一次活跃，同时写入匿名安装活跃与全设备日活（ADR-0019、
+  /// ADR-0138、ADR-0139）；可选的版本、平台与当天进入过入口的功能位不含学习
+  /// 内容。服务端按自然日去重，安装标识由调用方生成并保存在应用私有目录，属于
+  /// 统计分析，不进入学习记录与备份。
   Future<TelemetryReceipt?> reportActive({
     required String installId,
     String appVersion = '',
     String platform = '',
     List<String> features = const [],
+  }) => _reportInstallActive(
+    '/v1/telemetry/active',
+    installId: installId,
+    appVersion: appVersion,
+    platform: platform,
+    features: features,
+  );
+
+  /// 登录设备每天上报一次全设备日活与当天功能位：只写 `device_active` 与功能表，
+  /// 不写匿名安装活跃或账号活跃，也不与账号关联（ADR-0139）。
+  Future<TelemetryReceipt?> reportDevice({
+    required String installId,
+    String appVersion = '',
+    String platform = '',
+    List<String> features = const [],
+  }) => _reportInstallActive(
+    '/v1/telemetry/device',
+    installId: installId,
+    appVersion: appVersion,
+    platform: platform,
+    features: features,
+  );
+
+  Future<TelemetryReceipt?> _reportInstallActive(
+    String path, {
+    required String installId,
+    required String appVersion,
+    required String platform,
+    required List<String> features,
   }) async {
     final response = await _raw(
       'POST',
-      '/v1/telemetry/active',
+      path,
       body: {
         'install_id': installId,
         if (appVersion.isNotEmpty) 'app_version': appVersion,
@@ -784,8 +814,8 @@ class ServerClient {
     return _telemetryReceipt(response);
   }
 
-  /// 只上报当天用过的功能位，供登录设备每日上报与稍后新增功能位的增量补报；
-  /// 不写匿名活跃、登录活跃或版本、平台。
+  /// 只上报当天新进入功能入口产生的功能位增量；不写匿名活跃、全设备日活、
+  /// 登录活跃或版本、平台，也不会把设备补进日活分母。
   Future<TelemetryReceipt?> reportFeatures({
     required String installId,
     required List<String> features,

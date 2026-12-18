@@ -59,6 +59,13 @@ type Backup struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type DeviceActive struct {
+	InstallHash string
+	Day         pgtype.Date
+	AppVersion  pgtype.Text
+	Platform    pgtype.Text
+}
+
 type EmbeddingCacheGeneration struct {
 	UserID     string
 	Generation int64
@@ -100,8 +107,6 @@ type Feedback struct {
 type InstallActive struct {
 	InstallHash string
 	Day         pgtype.Date
-	AppVersion  pgtype.Text
-	Platform    pgtype.Text
 	CreatedAt   pgtype.Timestamptz
 }
 

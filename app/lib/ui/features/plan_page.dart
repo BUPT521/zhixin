@@ -60,11 +60,15 @@ class _PlanPageState extends State<PlanPage> with FailureReporting<PlanPage> {
   String? _openFailure;
   bool _openedInitial = false;
   bool _refreshingItem = false;
+  bool _telemetryRecorded = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    AppScope.of(context).recordTelemetryFeature('review_plan');
+    if (!_telemetryRecorded) {
+      _telemetryRecorded = true;
+      AppScope.of(context).recordTelemetryFeature('review_plan');
+    }
     _stream ??= _watchOverview();
   }
 

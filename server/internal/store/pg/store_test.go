@@ -27,7 +27,7 @@ import (
 
 // dropSchemaTables 是重建测试库之前要删掉的表，与 schema.sql 的表一一对应。
 // 漏一张会让残留的旧表挡住下一次建表，testSchemaTables 在无数据库时也会核对。
-const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_route_usage, llm_route, llm_model, llm_provider, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
+const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_route_usage, llm_route, llm_model, llm_provider, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
 
 // newTestStore 连一个真实的 PostgreSQL 并整份建表。
 //
@@ -84,8 +84,8 @@ func TestDropListCoversSchema(t *testing.T) {
 	for _, name := range strings.Split(listed, ",") {
 		got = append(got, strings.TrimSpace(name))
 	}
-	if len(want) != 34 {
-		t.Fatalf("schema.sql 应有 34 张表，实际 %d: %v", len(want), want)
+	if len(want) != 35 {
+		t.Fatalf("schema.sql 应有 35 张表，实际 %d: %v", len(want), want)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("删表清单 %d 张，schema.sql %d 张: %v", len(got), len(want), got)
@@ -1076,8 +1076,9 @@ func TestPostgresFeedbackAdmin(t *testing.T) {
 	}
 }
 
-// TestPostgresRetention 核对活跃数据按天幂等、保留期之外的行会被清理，以及
-// 登录账号的活跃随删号级联删除。
+// TestPostgresRetention 核对匿名活跃、全设备日活与账号活跃按天幂等、全设备
+// 日活覆盖只报活跃的登录设备、保留期之外的行会被清理，以及登录账号的活跃随
+// 删号级联删除。
 func TestPostgresRetention(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -1089,30 +1090,40 @@ func TestPostgresRetention(t *testing.T) {
 		if err := st.MarkUserActive(ctx, "u1", "2026-11-18"); err != nil {
 			t.Fatalf("mark user active %d: %v", i+1, err)
 		}
-		if err := st.MarkInstallActive(ctx, "hash-1", "2026-11-18"); err != nil {
+		if err := st.RecordInstallActive(ctx, "hash-1", "2026-11-18", "1.0.0", "android", []string{"records"}); err != nil {
 			t.Fatalf("mark install active %d: %v", i+1, err)
 		}
 	}
-	if err := st.MarkInstallActive(ctx, "hash-old", "2026-01-01"); err != nil {
+	if err := st.RecordInstallActive(ctx, "hash-old", "2026-01-01", "0.9.0", "ios", nil); err != nil {
 		t.Fatalf("seed old install: %v", err)
 	}
 	// 同一个安装一周后再活跃一次，用来核对队列留存的日期比较。
-	if err := st.MarkInstallActive(ctx, "hash-1", "2026-11-25"); err != nil {
+	if err := st.RecordInstallActive(ctx, "hash-1", "2026-11-25", "1.1.0", "android", []string{"search"}); err != nil {
 		t.Fatalf("seed returning install: %v", err)
 	}
+	// 登录设备只写全设备日活与功能位，当天没有使用八项功能时也进入设备分母。
+	if err := st.RecordDeviceActive(ctx, "device-login", "2026-11-25", "1.1.0", "web", nil); err != nil {
+		t.Fatalf("seed logged-in device: %v", err)
+	}
 
-	var users, installs int
+	var users, installs, devices int
 	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM user_active WHERE user_id = 'u1'`).Scan(&users); err != nil {
 		t.Fatalf("count user_active: %v", err)
 	}
 	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM install_active`).Scan(&installs); err != nil {
 		t.Fatalf("count install_active: %v", err)
 	}
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM device_active`).Scan(&devices); err != nil {
+		t.Fatalf("count device_active: %v", err)
+	}
 	if users != 1 {
 		t.Fatalf("同一账号同一天应只有一行，得到 %d", users)
 	}
 	if installs != 3 {
 		t.Fatalf("两个安装标识三天应各留一行，重复上报不新增，得到 %d", installs)
+	}
+	if devices != 4 {
+		t.Fatalf("三个匿名安装日与一个登录设备日应留四行全设备日活，得到 %d", devices)
 	}
 
 	// 读取侧与写入侧共用同一批数据：每日活跃按日汇总，队列留存只统计区间内
@@ -1131,6 +1142,24 @@ func TestPostgresRetention(t *testing.T) {
 	}
 	if len(userDays) != 1 || userDays[0].Day.Format(retention.DayLayout) != "2026-11-18" || userDays[0].Count != 1 {
 		t.Fatalf("每日登录活跃不对：%+v", userDays)
+	}
+	deviceDays, err := st.DailyDeviceActive(ctx, "2026-11-01")
+	if err != nil {
+		t.Fatalf("daily device active: %v", err)
+	}
+	if len(deviceDays) != 2 || deviceDays[0].Day.Format(retention.DayLayout) != "2026-11-18" || deviceDays[0].Count != 1 ||
+		deviceDays[1].Day.Format(retention.DayLayout) != "2026-11-25" || deviceDays[1].Count != 2 {
+		t.Fatalf("每日全设备活跃不对：%+v", deviceDays)
+	}
+	if total, err := st.DistinctDeviceActiveSince(ctx, "2026-11-01"); err != nil || total != 3 {
+		t.Fatalf("全设备去重活跃应为三个安装（含只报活跃的登录设备），得到 total=%d err=%v", total, err)
+	}
+	versions, err := st.DeviceVersionSharesSince(ctx, "2026-11-01")
+	if err != nil {
+		t.Fatalf("device versions: %v", err)
+	}
+	if len(versions) != 3 {
+		t.Fatalf("全设备版本分布应含 1.0.0、1.1.0 与 0.9.0：%+v", versions)
 	}
 	cohorts, err := st.InstallRetentionCohorts(ctx, "2026-11-01")
 	if err != nil {
@@ -1152,6 +1181,15 @@ func TestPostgresRetention(t *testing.T) {
 	}
 	if installs != 2 {
 		t.Fatalf("保留期外的一行应被删除，留下 2 行，得到 %d", installs)
+	}
+	if err := st.PruneDeviceActiveBefore(ctx, "2026-05-22"); err != nil {
+		t.Fatalf("prune device active: %v", err)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM device_active`).Scan(&devices); err != nil {
+		t.Fatalf("count device_active after prune: %v", err)
+	}
+	if devices != 3 {
+		t.Fatalf("全设备日活保留期外的一行应被删除，留下 3 行，得到 %d", devices)
 	}
 
 	if err := st.DeleteUser(ctx, "u1"); err != nil {

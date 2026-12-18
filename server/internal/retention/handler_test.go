@@ -24,6 +24,7 @@ type testAPI struct {
 }
 
 func (a testAPI) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request)   { a.h.Report(w, r) }
+func (a testAPI) PostV1TelemetryDevice(w http.ResponseWriter, r *http.Request)   { a.h.Device(w, r) }
 func (a testAPI) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request) { a.h.Features(w, r) }
 
 func newTestServer(t *testing.T, store Store, limits *httpx.Limiter) *testutil.Client {
@@ -37,7 +38,12 @@ func newTestServer(t *testing.T, store Store, limits *httpx.Limiter) *testutil.C
 
 func report(t *testing.T, c *testutil.Client, body any) (int, []byte) {
 	t.Helper()
-	resp := c.Do(http.MethodPost, "/v1/telemetry/active", "", strings.NewReader(mustJSON(t, body)),
+	return postTelemetry(t, c, "/v1/telemetry/active", body)
+}
+
+func postTelemetry(t *testing.T, c *testutil.Client, path string, body any) (int, []byte) {
+	t.Helper()
+	resp := c.Do(http.MethodPost, path, "", strings.NewReader(mustJSON(t, body)),
 		map[string]string{"Content-Type": "application/json"})
 	return resp.StatusCode, testutil.ReadBody(t, resp)
 }
@@ -66,13 +72,16 @@ func TestReportStoresOneRowPerInstallPerDay(t *testing.T) {
 	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
 		t.Fatalf("同一标识同一天应只留一行，得到 %d", got)
 	}
+	if got := store.count(t, "SELECT count(*) FROM device_active"); got != 1 {
+		t.Fatalf("未登录活跃也应写入全设备日活一行，得到 %d", got)
+	}
 }
 
 func TestTelemetrySuccessReturnsServerDayWindow(t *testing.T) {
 	store := OpenTestStore(t, "u1", "user-1")
 	c := newTestServer(t, store, nil)
 	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
-	for _, path := range []string{"/v1/telemetry/active", "/v1/telemetry/features"} {
+	for _, path := range []string{"/v1/telemetry/active", "/v1/telemetry/device", "/v1/telemetry/features"} {
 		resp := c.Do(http.MethodPost, path, "",
 			strings.NewReader(mustJSON(t, map[string]any{
 				"install_id": id,
@@ -109,7 +118,7 @@ func TestReportStoresProfileAndDeduplicatedFeatures(t *testing.T) {
 	}
 	var version, platform string
 	if err := store.SQL.QueryRow(t.Context(),
-		"SELECT app_version, platform FROM install_active").Scan(&version, &platform); err != nil {
+		"SELECT app_version, platform FROM device_active").Scan(&version, &platform); err != nil {
 		t.Fatal(err)
 	}
 	if version != "0.5.0-dev+7" || platform != "android" {
@@ -117,6 +126,9 @@ func TestReportStoresProfileAndDeduplicatedFeatures(t *testing.T) {
 	}
 	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 2 {
 		t.Fatalf("重复功能应按主键去重，得到 %d 行", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
+		t.Fatalf("匿名活跃仍应保留一行，得到 %d", got)
 	}
 }
 
@@ -134,7 +146,7 @@ func TestReportOnlyInstallIDStillWorksAndProfileDoesNotRegress(t *testing.T) {
 		t.Fatalf("再只发 install_id 应返回 204，得到 %d：%s", code, resp)
 	}
 	var version, platform string
-	if err := store.SQL.QueryRow(t.Context(), "SELECT app_version, platform FROM install_active").Scan(&version, &platform); err != nil {
+	if err := store.SQL.QueryRow(t.Context(), "SELECT app_version, platform FROM device_active").Scan(&version, &platform); err != nil {
 		t.Fatal(err)
 	}
 	if version != "0.5.0" || platform != "android" {
@@ -158,6 +170,9 @@ func TestFeaturesEndpointWritesOnlyFeatureRows(t *testing.T) {
 	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 0 {
 		t.Fatalf("功能补报不应写 install_active，得到 %d 行", got)
 	}
+	if got := store.count(t, "SELECT count(*) FROM device_active"); got != 0 {
+		t.Fatalf("功能补报不应写 device_active，得到 %d 行", got)
+	}
 	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 2 {
 		t.Fatalf("功能补报应去重写入功能表，得到 %d 行", got)
 	}
@@ -180,6 +195,42 @@ func TestFeaturesEndpointWritesOnlyFeatureRows(t *testing.T) {
 	}
 }
 
+func TestDeviceEndpointWritesAllDeviceActiveWithoutAnonymousOrAccountActive(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	c := newTestServer(t, store, nil)
+	body := map[string]any{
+		"install_id":  "0f8fad5b-d9cb-469f-a165-70867728950e",
+		"app_version": "0.5.0-dev+7",
+		"platform":    "android",
+		"features":    []string{"ai_chat", "ai_chat"},
+	}
+	for i := 0; i < 2; i++ {
+		if code, resp := postTelemetry(t, c, "/v1/telemetry/device", body); code != http.StatusNoContent {
+			t.Fatalf("登录设备第 %d 次上报应返回 204，得到 %d：%s", i+1, code, resp)
+		}
+	}
+	var version, platform string
+	if err := store.SQL.QueryRow(t.Context(),
+		"SELECT app_version, platform FROM device_active").Scan(&version, &platform); err != nil {
+		t.Fatal(err)
+	}
+	if version != "0.5.0-dev+7" || platform != "android" {
+		t.Fatalf("登录设备版本平台不对：%q %q", version, platform)
+	}
+	if got := store.count(t, "SELECT count(*) FROM device_active"); got != 1 {
+		t.Fatalf("同一登录设备同一天只应有一行，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 1 {
+		t.Fatalf("登录设备功能位应去重保存，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 0 {
+		t.Fatalf("登录设备不应写匿名活跃，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM user_active"); got != 0 {
+		t.Fatalf("登录设备上报不应写账号活跃，得到 %d", got)
+	}
+}
+
 func TestReportRejectsInvalidProfileOrFeatures(t *testing.T) {
 	c := newTestServer(t, OpenTestStore(t, "u1", "user-1"), nil)
 	cases := []map[string]any{
@@ -188,9 +239,11 @@ func TestReportRejectsInvalidProfileOrFeatures(t *testing.T) {
 		{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "platform": "plan9"},
 		{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "features": []string{"unknown"}},
 	}
-	for _, body := range cases {
-		if code, resp := report(t, c, body); code != http.StatusBadRequest {
-			t.Fatalf("非法遥测字段应返回 400，得到 %d：%s", code, resp)
+	for _, path := range []string{"/v1/telemetry/active", "/v1/telemetry/device"} {
+		for _, body := range cases {
+			if code, resp := postTelemetry(t, c, path, body); code != http.StatusBadRequest {
+				t.Fatalf("%s 非法遥测字段应返回 400，得到 %d：%s", path, code, resp)
+			}
 		}
 	}
 }
@@ -283,6 +336,9 @@ func (failingStore) MarkInstallActive(context.Context, string, string) error {
 func (failingStore) RecordInstallActive(context.Context, string, string, string, string, []string) error {
 	return errors.New("db down")
 }
+func (failingStore) RecordDeviceActive(context.Context, string, string, string, string, []string) error {
+	return errors.New("db down")
+}
 func (failingStore) MarkInstallFeatures(context.Context, string, string, []string) error {
 	return errors.New("db down")
 }
@@ -290,6 +346,9 @@ func (failingStore) MarkUserActive(context.Context, string, string) error {
 	return errors.New("db down")
 }
 func (failingStore) PruneInstallsBefore(context.Context, string) error {
+	return errors.New("db down")
+}
+func (failingStore) PruneDeviceActiveBefore(context.Context, string) error {
 	return errors.New("db down")
 }
 func (failingStore) PruneInstallFeaturesBefore(context.Context, string) error {

@@ -210,6 +210,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
 
   Future<void> _exportBackup() async {
     if (_exportingBackup) return;
+    AppScope.of(context).recordTelemetryFeature('import_export');
     setState(() => _exportingBackup = true);
     try {
       final scope = AppScope.of(context);
@@ -219,7 +220,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       );
       if (!mounted) return;
       if (saved != null) {
-        AppScope.of(context).recordTelemetryFeature('import_export');
         showToast(context, '已导出本地备份包');
       }
     } catch (error, stack) {
@@ -247,6 +247,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   /// 只能提示包已损坏，所以这里要求至少八位并二次确认，减少输错后无处找回。
   Future<void> _exportEncryptedBackup() async {
     if (_exportingEncryptedBackup) return;
+    AppScope.of(context).recordTelemetryFeature('import_export');
     final password = await showEncryptedBackupPasswordDialog(context);
     if (password == null || !mounted) return;
     setState(() => _exportingEncryptedBackup = true);
@@ -259,7 +260,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       );
       if (!mounted) return;
       if (saved != null) {
-        AppScope.of(context).recordTelemetryFeature('import_export');
         showToast(context, '已导出加密备份包');
       }
     } catch (error, stack) {
@@ -282,9 +282,9 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   }
 
   Future<void> _restoreBackup() async {
+    AppScope.of(context).recordTelemetryFeature('import_export');
     final message = await runPackageRestore(context);
     if (!mounted || message == null) return;
-    AppScope.of(context).recordTelemetryFeature('import_export');
     showToast(context, message);
   }
 

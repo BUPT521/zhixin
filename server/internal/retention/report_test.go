@@ -29,9 +29,12 @@ func TestReporterFillsDaysAndGroupsCohorts(t *testing.T) {
 		{"install-c", "2026-10-31"}, // 早于区间，退出队列，但 11-02 仍算每日活跃
 		{"install-c", "2026-11-02"},
 	} {
-		if err := store.MarkInstallActive(ctx, row.hash, row.day); err != nil {
+		if err := store.RecordInstallActive(ctx, row.hash, row.day, "", "", nil); err != nil {
 			t.Fatalf("mark install %s %s: %v", row.hash, row.day, err)
 		}
+	}
+	if err := store.RecordDeviceActive(ctx, "device-only", "2026-11-30", "1.0.0", "ios", nil); err != nil {
+		t.Fatalf("mark logged-in device: %v", err)
 	}
 	if err := store.MarkUserActive(ctx, "user-1", "2026-11-30"); err != nil {
 		t.Fatalf("mark user: %v", err)
@@ -51,17 +54,23 @@ func TestReporterFillsDaysAndGroupsCohorts(t *testing.T) {
 	if report.Daily[0].Day.Format(DayLayout) != "2026-11-01" || report.Daily[29].Day.Format(DayLayout) != "2026-11-30" {
 		t.Fatalf("区间首尾不对：%s 至 %s", report.Daily[0].Day.Format(DayLayout), report.Daily[29].Day.Format(DayLayout))
 	}
-	if got := report.Daily[0]; got.Installs != 2 || got.Users != 0 {
-		t.Fatalf("11-01 应有两个安装、没有登录账号，得到 %+v", got)
+	if got := report.Daily[0]; got.Devices != 2 || got.Installs != 2 || got.Users != 0 {
+		t.Fatalf("11-01 应有两个全设备与匿名安装、没有登录账号，得到 %+v", got)
 	}
 	if got := report.Daily[1]; got.Installs != 1 {
 		t.Fatalf("11-02 应有一个安装（首次出现在 10-31 也算活跃），得到 %+v", got)
 	}
+	if got := report.Daily[1]; got.Devices != 1 {
+		t.Fatalf("11-02 应有一个全设备活跃，得到 %+v", got)
+	}
 	if got := report.Daily[10]; got.Installs != 0 {
 		t.Fatalf("11-11 没有上报，应补零，得到 %+v", got)
 	}
-	if got := report.Daily[29]; got.Users != 1 {
-		t.Fatalf("11-30 应有一个登录账号，得到 %+v", got)
+	if got := report.Daily[29]; got.Devices != 2 || got.Installs != 0 || got.Users != 1 {
+		t.Fatalf("11-30 应有两个全设备（含只报活跃的登录设备）、零个匿名安装与一个登录账号，得到 %+v", got)
+	}
+	if report.Windows.Devices7d != 2 || report.Windows.Devices28d != 2 {
+		t.Fatalf("全设备周月活应按最近 7 天与 28 天去重，得到 %+v", report.Windows)
 	}
 
 	if len(report.Cohorts) != 1 {
@@ -108,5 +117,44 @@ func TestReporterUsesServerDayBoundary(t *testing.T) {
 	}
 	if report.Daily[0].Installs != 1 {
 		t.Fatalf("12-01 应有一个安装，得到 %+v", report.Daily[0])
+	}
+}
+
+// TestReporterFeatureDenominatorUsesDeviceActiveOnly 守住 ADR-0139 的功能使用率
+// 分母：全设备日活里的登录设备即使没有使用任何功能也计入，而只写功能位的
+// /features 记录不能把安装补进分母。
+func TestReporterFeatureDenominatorUsesDeviceActiveOnly(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	ctx := context.Background()
+	if err := store.RecordInstallActive(ctx, "anon-1", "2026-11-30", "1.0.0", "android", []string{"records"}); err != nil {
+		t.Fatalf("seed anonymous active: %v", err)
+	}
+	if err := store.RecordDeviceActive(ctx, "login-idle", "2026-11-30", "1.0.0", "ios", nil); err != nil {
+		t.Fatalf("seed logged-in idle device: %v", err)
+	}
+	if err := store.MarkInstallFeatures(ctx, "feature-only", "2026-11-30", []string{"search"}); err != nil {
+		t.Fatalf("seed feature-only row: %v", err)
+	}
+
+	reporter := newTestReporter(store, time.UTC, time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
+	report, err := reporter.Report(ctx, 1)
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	if len(report.Daily) != 1 || report.Daily[0].Devices != 2 || report.Daily[0].Installs != 1 {
+		t.Fatalf("一天应有两个全设备日活与一个匿名安装，得到 %+v", report.Daily)
+	}
+	usage := map[string]FeatureUsage{}
+	for _, row := range report.Features {
+		usage[row.Feature] = row
+	}
+	if usage["records"].UsedInstalls != 1 || usage["records"].ActiveInstalls != 2 {
+		t.Fatalf("records 使用率应为 1 / 2（含未用功能的登录设备）：%+v", usage["records"])
+	}
+	if usage["search"].UsedInstalls != 1 || usage["search"].ActiveInstalls != 2 {
+		t.Fatalf("只有功能位的安装不应进入分母：%+v", usage["search"])
+	}
+	if len(report.FeatureDaily) != 1 || report.FeatureDaily[0].ActiveInstalls != 2 {
+		t.Fatalf("逐日功能分母应为两个全设备日活：%+v", report.FeatureDaily)
 	}
 }

@@ -4,14 +4,15 @@ import '../data/cloud/server_client.dart';
 import '../data/cloud/telemetry_store.dart';
 import '../data/diagnostics/crash_log.dart';
 
-/// 匿名遥测（ADR-0019、ADR-0138）：未登录设备每天最多一次活跃上报，带随机的
-/// 安装标识、应用版本、平台与当天用过的功能位；登录设备只上报功能位，不再
-/// 写匿名活跃，登录活跃仍由服务端按请求日期统计。
+/// 匿名遥测（ADR-0019、ADR-0138、ADR-0139）：登录与未登录设备每天最多一次
+/// 活跃上报，带随机安装标识、应用版本、平台与当天进入过功能入口的功能位。
+/// 未登录设备写入匿名安装活跃与全设备日活，登录设备只写入全设备日活；登录
+/// 账号活跃仍由服务端按请求日期统计，不写入遥测。
 ///
 /// 功能位只在本机按自然日记“今天用过”的枚举集合，不记次数、顺序、时长、内容
-/// 或页面路径。活跃上报成功一次后当天不再发；登录设备每日或当天稍后新增功能
-/// 位时，只把尚未发送的增量发给功能接口。所有失败静默重试一次，仍失败只写
-/// 本机诊断记录，不打断使用、不弹提示。
+/// 或页面路径。活跃上报成功一次后当天不再发；当天稍后新增功能位时，只把尚未
+/// 发送的增量发给功能接口。所有失败静默重试一次，仍失败只写本机诊断记录，
+/// 不打断使用、不弹提示。
 ///
 /// 是否已经报过当天活跃按服务端成功响应回传的自然日与剩余时间判断；设备
 /// 时区或日期与服务端不同时，不按本机日期跳过或重复发送。
@@ -32,7 +33,8 @@ class ActiveReportService {
 
   final TelemetryStore store;
 
-  /// 当前是否有登录账号；有账号时服务端已经按请求日期统计活跃，只发送功能位。
+  /// 当前是否有登录账号；决定走登录设备的全设备日活接口还是未登录设备的
+  /// 匿名活跃接口，登录状态本身不写入遥测。
   final Future<bool> Function() signedIn;
 
   /// 当前知新服务地址；匿名上报也发到同一个实例。
@@ -53,8 +55,8 @@ class ActiveReportService {
   /// 失败之后重试一次之前的等待；测试传零，避免真的等。
   final Duration retryDelay;
 
-  /// 申请一次上报：满足条件时发一次请求，同一天活跃成功过就不再发活跃；功能
-  /// 位还会在当天新出现时只补报尚未发送的增量。
+  /// 申请一次上报：满足条件时，不论登录与否都发一次当天的活跃；同一天活跃
+  /// 成功过就不再发活跃，当天新出现的功能位只补报尚未发送的增量。
   ///
   /// 由启动流程在首帧之后的空闲任务里调用；所有失败都在这里收住，只写诊断，
   /// 不向界面抛错。
@@ -107,16 +109,16 @@ class ActiveReportService {
       if (!await store.noticeSeen()) return true;
       final now = _clock();
       final localDay = _dayOf(now);
-      final signedInNow = await signedIn();
       final endsAtMs = await store.lastReportDayEndsAtMs();
       final reportedToday =
           endsAtMs != null && now.millisecondsSinceEpoch < endsAtMs;
-      if (!signedInNow && !reportedToday) {
+      if (!reportedToday) {
+        final signedInAtStart = await signedIn();
         final features = await store.usedFeatures(localDay);
         if (!_canUseNetwork ||
             !await store.enabled() ||
             !await store.noticeSeen() ||
-            await signedIn()) {
+            await signedIn() != signedInAtStart) {
           return true;
         }
         final installId = await store.installId();
@@ -124,23 +126,30 @@ class ActiveReportService {
         if (!_canUseNetwork ||
             !await store.enabled() ||
             !await store.noticeSeen() ||
-            await signedIn()) {
+            await signedIn() != signedInAtStart) {
           return true;
         }
         final receipt = await withServerClient(
           base,
           (client) => _sendWithRetry(
-            () => client.reportActive(
-              installId: installId,
-              appVersion: appVersion,
-              platform: platform(),
-              features: features.toList(),
-            ),
+            () => signedInAtStart
+                ? client.reportDevice(
+                    installId: installId,
+                    appVersion: appVersion,
+                    platform: platform(),
+                    features: features.toList(),
+                  )
+                : client.reportActive(
+                    installId: installId,
+                    appVersion: appVersion,
+                    platform: platform(),
+                    features: features.toList(),
+                  ),
             () async =>
                 _canUseNetwork &&
                 await store.enabled() &&
                 await store.noticeSeen() &&
-                !await signedIn(),
+                await signedIn() == signedInAtStart,
           ),
           clientFactory: clientFactory,
           disposeProvided: true,
@@ -203,8 +212,8 @@ class ActiveReportService {
     }
   }
 
-  /// 在功能入口真正使用时调用：只记下当天的一个功能位；统计关闭、首次说明
-  /// 没看过或未同意当前须知时不记录也不发送。失败只写本机诊断，不阻塞界面。
+  /// 进入功能入口时调用：只记下当天的一个功能位；统计关闭、首次说明没看过或
+  /// 未同意当前须知时不记录也不发送。失败只写本机诊断，不阻塞界面。
   Future<void> recordFeature(String feature) async {
     try {
       if (!_canUseNetwork) return;

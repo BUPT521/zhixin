@@ -115,13 +115,12 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 			t.Fatalf("rollback DDL %q: %v", ddl, err)
 		}
 	}
-
 	ran, err := st.Migrate(ctx)
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 9 {
-		t.Fatalf("应应用 9 个新迁移（0002 至 0010），实际 %d", ran)
+	if ran != 10 {
+		t.Fatalf("应应用 10 个新迁移（0002 至 0011），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -143,6 +142,95 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	// 第二次执行应幂等无操作。
 	if again, err := st.Migrate(ctx); err != nil || again != 0 {
 		t.Fatalf("重复执行 Migrate 应幂等返回 0: again=%d err=%v", again, err)
+	}
+}
+
+// TestMigrate0011BackfillsDeviceActiveAndDropsProfileColumns 核对 0011 把匿名
+// 安装的版本平台搬进全设备日活，为只有功能位的登录设备补空版本平台行，并把
+// install_active 上的两列删除；已有匿名行与功能位在迁移后保持不变。
+func TestMigrate0011BackfillsDeviceActiveAndDropsProfileColumns(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if _, err := st.pool.Exec(ctx, `DROP TABLE device_active`); err != nil {
+		t.Fatalf("rollback table: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`ALTER TABLE install_active ADD COLUMN app_version TEXT, ADD COLUMN platform TEXT`); err != nil {
+		t.Fatalf("rollback install_active columns: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 11`); err != nil {
+		t.Fatalf("rollback migration version: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO install_active (install_hash, day, app_version, platform)
+		 VALUES ('old-anon', '2026-12-01', '0.5.0', 'android'),
+		        ('old-empty', '2026-12-01', NULL, NULL)`); err != nil {
+		t.Fatalf("seed install_active: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO install_feature_active (install_hash, day, feature)
+		 VALUES ('old-login', '2026-12-01', 'search'),
+		        ('old-anon', '2026-12-01', 'records')`); err != nil {
+		t.Fatalf("seed install_feature_active: %v", err)
+	}
+
+	ran, err := st.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("应只应用 0011，实际 %d", ran)
+	}
+	if err := st.CheckSchema(ctx); err != nil {
+		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
+	}
+	var oldVersion, oldPlatform string
+	if err := st.pool.QueryRow(ctx,
+		`SELECT app_version, platform FROM device_active WHERE install_hash = 'old-anon' AND day = '2026-12-01'`,
+	).Scan(&oldVersion, &oldPlatform); err != nil {
+		t.Fatalf("read backfilled anonymous device: %v", err)
+	}
+	if oldVersion != "0.5.0" || oldPlatform != "android" {
+		t.Fatalf("匿名安装的版本平台应回填到 device_active：%q %q", oldVersion, oldPlatform)
+	}
+	var loginRows, emptyProfile int
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*), count(*) FILTER (WHERE app_version IS NULL AND platform IS NULL)
+		 FROM device_active WHERE install_hash = 'old-login' AND day = '2026-12-01'`,
+	).Scan(&loginRows, &emptyProfile); err != nil {
+		t.Fatalf("read backfilled logged-in device: %v", err)
+	}
+	if loginRows != 1 || emptyProfile != 1 {
+		t.Fatalf("只有功能位的登录设备应回填一行空版本平台：rows=%d empty=%d", loginRows, emptyProfile)
+	}
+	var total, installs, features, dropped int
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM device_active`).Scan(&total); err != nil {
+		t.Fatalf("count device_active: %v", err)
+	}
+	if total != 3 {
+		t.Fatalf("设备表应有三行（两个匿名安装日与一个登录功能安装），得到 %d", total)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM install_active`).Scan(&installs); err != nil {
+		t.Fatalf("count install_active: %v", err)
+	}
+	if installs != 2 {
+		t.Fatalf("匿名安装行迁移后应保持两行，得到 %d", installs)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM install_feature_active`).Scan(&features); err != nil {
+		t.Fatalf("count install_feature_active: %v", err)
+	}
+	if features != 2 {
+		t.Fatalf("功能位迁移后应保持两行，得到 %d", features)
+	}
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*) FROM information_schema.columns
+		 WHERE table_schema = current_schema() AND table_name = 'install_active'
+		   AND column_name IN ('app_version', 'platform')`,
+	).Scan(&dropped); err != nil {
+		t.Fatalf("check dropped columns: %v", err)
+	}
+	if dropped != 0 {
+		t.Fatalf("install_active 的版本与平台列应已移入 device_active，还剩 %d 列", dropped)
 	}
 }
 
