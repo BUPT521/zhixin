@@ -24,7 +24,7 @@ import '../shared/workspace_widgets.dart';
 /// 云端备份：列出这个账号在服务端保存的整库备份，上传当前版本库，下载后恢复到本机。
 ///
 /// 服务端每份备份是“备份版本库”生成的 zip，保留最近若干份；恢复走本机已有的
-/// 预检、确认与恢复点流程，下载的字节与文件包一样先校验再替换（ADR-0008 第一步）。
+/// 预检、确认与失败回滚流程，下载的字节与文件包一样先校验再替换（ADR-0008 第一步）。
 class CloudBackupPage extends StatefulWidget {
   const CloudBackupPage({super.key});
 
@@ -414,7 +414,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           ),
         SizedBox(height: theme.space.md),
         Text(
-          '下载恢复会先预检包内 HEAD、历史与附件，再让你确认；恢复前自动保存一份本机恢复点。',
+          '下载恢复会先预检包内 HEAD、历史与附件，再让你确认；恢复失败或中途退出时会退回恢复前的数据。',
           style: theme.text.bodySmall,
         ),
       ],
