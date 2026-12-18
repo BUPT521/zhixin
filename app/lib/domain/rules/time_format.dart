@@ -24,6 +24,18 @@ String formatDateTime(DateTime time) {
       '${three(utc.millisecond)}Z';
 }
 
+/// 两条存储的时刻文本是否表示同一时刻。
+///
+/// 同步回写可能把同一时刻写成 UTC 的 `Z` 或带本机偏移的 ISO-8601 文本，
+/// 数据库文本比较与撤销快照不能用写法差异判断记录是否被他人改过。
+bool sameStoredInstant(String? a, String? b) {
+  if (a == b) return true;
+  if (a == null || b == null) return false;
+  final left = DateTime.tryParse(a);
+  final right = DateTime.tryParse(b);
+  return left != null && right != null && left.isAtSameMomentAs(right);
+}
+
 /// 解析数据库中的必需时刻；坏值必须暴露，不能伪装成当前时间。
 DateTime requiredDateTime(String value) {
   final parsed = DateTime.tryParse(value);

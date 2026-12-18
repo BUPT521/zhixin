@@ -272,20 +272,35 @@ class ConversationRepository {
   }) async {
     final key = 'conversation_delete:$id';
     final record = (await txn.executor.rawQuery(
-      'SELECT a.value, a.updated_at FROM app_meta a JOIN conversation c ON c.deleted_at=a.updated_at WHERE a.key=? AND c.id=?',
-      [key, id],
+      'SELECT a.value, a.updated_at AS manifest_at, c.deleted_at '
+      'FROM app_meta a JOIN conversation c ON c.id=? WHERE a.key=?',
+      [id, key],
     )).singleOrNull;
     if (record == null) return false;
+    // 同步回写后的 deleted_at 可能带有本机时区偏移，与清单写入的 UTC 文本
+    // 表示同一时刻时仍属于这次删除；字符串不同不能直接判成不一致。
+    final manifestAt = record['manifest_at'] as String?;
+    if (!sameStoredInstant(manifestAt, record['deleted_at'] as String?)) {
+      return false;
+    }
     final manifest = jsonDecode(record['value'] as String) as Map;
     if (deletionId != null && deletionId != manifest['id']) return false;
     final ids = (manifest['messages'] as List).cast<String>().toSet();
     final rows = await txn.executor.rawQuery(
-      'SELECT id FROM message WHERE conversation_id=? AND deleted_at=?',
-      [id, record['updated_at']],
+      'SELECT id, deleted_at FROM message '
+      'WHERE conversation_id=? AND deleted_at IS NOT NULL',
+      [id],
     );
     final matching = rows
         .map((row) => row['id'] as String)
         .where(ids.contains)
+        .where(
+          (messageId) => rows.any(
+            (row) =>
+                row['id'] == messageId &&
+                sameStoredInstant(manifestAt, row['deleted_at'] as String?),
+          ),
+        )
         .toList();
     if (matching.length != ids.length) return false;
     await txn.restoreValues('conversation', id);

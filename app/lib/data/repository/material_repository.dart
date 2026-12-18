@@ -386,12 +386,18 @@ LIMIT ? OFFSET ?
     String? deletionId,
   }) async {
     final record = (await txn.executor.rawQuery(
-      'SELECT a.value, a.updated_at FROM app_meta a '
-      'JOIN material m ON m.deleted_at = a.updated_at '
-      'WHERE a.key = ? AND m.id = ?',
-      ['material_delete:$id', id],
+      'SELECT a.value, a.updated_at AS manifest_at, m.deleted_at '
+      'FROM app_meta a JOIN material m ON m.id = ? '
+      'WHERE a.key = ?',
+      [id, 'material_delete:$id'],
     )).singleOrNull;
     if (record == null) return false;
+    // 同步回写会把已删除的 material 与页码的 deleted_at 规范成本机时区文本，
+    // 而本机清单保留写入时的 UTC 文本；两者必须是同一时刻，不能按字符串相等。
+    final manifestAt = record['manifest_at'] as String?;
+    if (!sameStoredInstant(manifestAt, record['deleted_at'] as String?)) {
+      return false;
+    }
     final decoded = jsonDecode(record['value'] as String);
     if (decoded is! Map) return false;
     if (deletionId != null && decoded['id'] != deletionId) return false;
@@ -400,12 +406,20 @@ LIMIT ? OFFSET ?
         .toSet();
     if (ids.isEmpty) return false;
     final rows = await txn.executor.rawQuery(
-      'SELECT id FROM material_page WHERE material_id = ? AND deleted_at = ?',
-      [id, record['updated_at']],
+      'SELECT id, deleted_at FROM material_page '
+      'WHERE material_id = ? AND deleted_at IS NOT NULL',
+      [id],
     );
     final matching = rows
         .map((row) => row['id'] as String)
         .where(ids.contains)
+        .where(
+          (pageId) => rows.any(
+            (row) =>
+                row['id'] == pageId &&
+                sameStoredInstant(manifestAt, row['deleted_at'] as String?),
+          ),
+        )
         .toList();
     if (matching.length != ids.length) return false;
     await txn.executor.writeGenerated(

@@ -266,4 +266,49 @@ void main() {
     expect(await conversations.messages(conversationId), hasLength(2));
     expect(await trash.entries(), isEmpty);
   });
+
+  test('删除后同步回写等价的本地时间文本仍列出并还原讨论', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final conversations = ConversationRepository(rig.db, clock: clock.call);
+    final trash = _service(rig, clock);
+    final conversationId = await conversations.create(title: '积分练习');
+    await conversations.append(
+      conversationId,
+      role: MessageRole.user,
+      content: '先问一题',
+    );
+    await conversations.append(
+      conversationId,
+      role: MessageRole.assistant,
+      content: '先看定义',
+    );
+    await conversations.delete(conversationId);
+
+    // 服务端回写的删除时间使用本机时区文本，本机删除清单保留写入时的 UTC。
+    const normalized = '2026-12-01T17:00:00.000+08:00';
+    await updateRow(
+      rig.db,
+      'conversation',
+      {'deleted_at': normalized, 'updated_at': normalized},
+      where: 'id = ?',
+      whereArgs: [conversationId],
+    );
+    await updateRow(
+      rig.db,
+      'message',
+      {'deleted_at': normalized, 'updated_at': normalized},
+      where: 'conversation_id = ?',
+      whereArgs: [conversationId],
+    );
+
+    final entry = (await trash.entries()).single;
+    expect(entry.kind, TrashKind.conversation);
+    expect(entry.detail, '2 条消息');
+    await trash.restore(entry);
+    expect(await conversations.byId(conversationId), isNotNull);
+    expect(await conversations.messages(conversationId), hasLength(2));
+    expect(await trash.entries(), isEmpty);
+  });
 }

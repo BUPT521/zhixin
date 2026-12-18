@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../domain/rules/time_format.dart';
 import '../../domain/rules/uuid_v5.dart';
 import 'sql.dart';
 import 'write_transactions.dart';
@@ -33,9 +34,7 @@ class QuestionUndo {
   static bool _sameValue(String key, Object? a, Object? b) {
     if (a == b) return true;
     if (key.endsWith('_at') && a is String && b is String) {
-      final left = DateTime.tryParse(a);
-      final right = DateTime.tryParse(b);
-      if (left != null && right != null) return left.isAtSameMomentAs(right);
+      return sameStoredInstant(a, b);
     }
     return false;
   }

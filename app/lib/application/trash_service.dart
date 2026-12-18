@@ -387,14 +387,25 @@ class TrashService {
       _db,
       'conversation',
       columns: ['id', 'title', 'deleted_at'],
-      where:
-          'deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM app_meta a '
-          "WHERE a.key = 'conversation_delete:' || conversation.id "
-          'AND a.updated_at = conversation.deleted_at)',
+      where: 'deleted_at IS NOT NULL',
     );
     final entries = <TrashEntry>[];
     for (final row in rows) {
       final id = row['id'] as String;
+      final manifest = await selectRows(
+        _db,
+        'app_meta',
+        columns: ['updated_at'],
+        where: 'key = ?',
+        whereArgs: ['conversation_delete:$id'],
+      );
+      if (manifest.isEmpty ||
+          !sameStoredInstant(
+            manifest.single['updated_at'] as String?,
+            row['deleted_at'] as String?,
+          )) {
+        continue;
+      }
       final messages = await selectRows(
         _db,
         'message',
