@@ -18,7 +18,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if strings.Contains(terms.Markdown, "'''") || strings.Contains(terms.Markdown, "$legalUpdatedAt") {
 		t.Fatal("用户须知里残留 Dart 的字符串包裹或变量")
 	}
-	if !strings.Contains(terms.Markdown, "最后更新：2026-11-26") {
+	if !strings.Contains(terms.Markdown, "最后更新：2026-12-18") {
 		t.Fatal("用户须知里缺少写死的更新日期")
 	}
 	if !strings.Contains(terms.Markdown, "账号是可选的") {
@@ -35,7 +35,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if strings.Contains(privacy.Markdown, "'''") || strings.Contains(privacy.Markdown, "$legalUpdatedAt") {
 		t.Fatal("隐私政策里残留 Dart 的字符串包裹或变量")
 	}
-	if !strings.Contains(privacy.Markdown, "最后更新：2026-12-17") {
+	if !strings.Contains(privacy.Markdown, "最后更新：2026-12-18") {
 		t.Fatal("隐私政策里缺少写死的更新日期")
 	}
 	// 管道表格是两份正文里唯一需要按列解析的结构。
