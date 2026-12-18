@@ -159,6 +159,7 @@ void main() {
       final bytes = await packages.exportPackage();
       final inspection = await packages.inspectPackage(bytes);
       expect(inspection.expectedRows['learning_goal'], 40);
+      await inspection.dispose();
     } finally {
       timer.cancel();
     }

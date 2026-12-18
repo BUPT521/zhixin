@@ -253,38 +253,40 @@ void main() {
   testWidgets('加密备份包先问口令，口令不对可重输，正确后进入确认', (tester) async {
     await openApp(tester);
     const password = 'zhixin-password-8';
-    final encrypted = await tester.runAsync(() async {
+    late Directory work;
+    final encryptedPath = await tester.runAsync(() async {
       final zip = await scope!.data.exportPackage();
-      final work = await Directory.systemTemp.createTemp('zhixin_enc_restore_');
+      work = await Directory.systemTemp.createTemp('zhixin_enc_restore_');
+      final source = File('${work.path}/source.zip');
+      final target = File('${work.path}/source.zhixin.enc');
+      await source.writeAsBytes(zip, flush: true);
+      await const EncryptedPackage(
+        memoryKib: 8,
+        iterations: 1,
+        parallelism: 1,
+        chunkBytes: 4096,
+      ).encryptFile(
+        sourcePath: source.path,
+        targetPath: target.path,
+        password: password,
+      );
+      return target.path;
+    });
+    addTearDown(() async {
       try {
-        final source = File('${work.path}/source.zip');
-        final target = File('${work.path}/source.zhixin.enc');
-        await source.writeAsBytes(zip, flush: true);
-        await const EncryptedPackage(
-          memoryKib: 8,
-          iterations: 1,
-          parallelism: 1,
-          chunkBytes: 4096,
-        ).encryptFile(
-          sourcePath: source.path,
-          targetPath: target.path,
-          password: password,
-        );
-        return await target.readAsBytes();
-      } finally {
-        try {
-          await work.delete(recursive: true);
-        } on FileSystemException {
-          // 临时目录清理失败不影响断言。
-        }
+        if (await work.exists()) await work.delete(recursive: true);
+      } on FileSystemException {
+        // 临时目录清理失败不影响断言。
       }
     });
-    expect(encrypted, isNotNull);
+    expect(encryptedPath, isNotNull);
 
     await tester.tap(find.text(tabMine).last);
     await settle(tester);
     final context = tester.element(find.byType(MinePage));
-    final future = runPackageRestore(context, preset: encrypted);
+    final future = runPackageRestore(context, presetPath: encryptedPath);
+    var completed = false;
+    unawaited(future.then<void>((_) => completed = true));
 
     Future<void> waitFor(Finder finder) async {
       for (var i = 0; i < 120 && finder.evaluate().isEmpty; i++) {
@@ -316,6 +318,15 @@ void main() {
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await tester.pumpAndSettle();
+    // 取消后的暂存清理在后台 isolate 进行；真实事件循环完成之后还要 pump，
+    // 把完成回调送回测试的 fake async 区域。
+    for (var index = 0; index < 100 && !completed; index++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(completed, isTrue, reason: '取消后预检产物应当清理并返回');
     final result = await tester.runAsync(() => future);
     expect(result, isNull);
     expect(tester.takeException(), isNull);

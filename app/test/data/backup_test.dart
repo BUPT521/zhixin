@@ -68,13 +68,22 @@ Future<Uint8List> _packageBytes(String dbPath, List<List<int>> assets) async {
 }
 
 /// 一份只用于失败路径的预检产物：库字节打不开，行数为空。
-RestoreInspection _brokenInspection() => RestoreInspection(
-  schemaVersion: zhixinSchemaVersion,
-  appVersion: 'test',
-  exportedAt: DateTime.utc(2026, 11, 7).toIso8601String(),
-  databaseBytes: Uint8List.fromList([1, 2, 3, 4]),
-  expectedRows: const {},
-);
+RestoreInspection _brokenInspection(Directory dir) {
+  final stage = Directory(p.join(dir.path, '${restoreStagingPrefix}broken'))
+    ..createSync();
+  final database = File(p.join(stage.path, 'broken-staged.db'));
+  database.writeAsBytesSync([1, 2, 3, 4]);
+  return RestoreInspection(
+    schemaVersion: zhixinSchemaVersion,
+    appVersion: 'test',
+    exportedAt: DateTime.utc(2026, 11, 7).toIso8601String(),
+    stagingDirectory: stage.path,
+    databasePath: database.path,
+    databaseByteLength: 4,
+    databaseSha256: sha256.convert([1, 2, 3, 4]).toString(),
+    expectedRows: const {},
+  );
+}
 
 void main() {
   test('导出数据包能在新目录恢复，题目、讨论与归属一起带回', () async {
@@ -159,6 +168,7 @@ void main() {
     await db1.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
     final bytes = await service1.exportPackage();
     final inspection = await service1.inspectPackage(bytes);
+    final stagingDirectory = inspection.stagingDirectory;
     expect(inspection.schemaVersion, zhixinSchemaVersion);
     expect(inspection.exportedAt, isNotEmpty);
     expect(inspection.rowCount, greaterThan(0));
@@ -178,6 +188,11 @@ void main() {
       openDb: () => openZhixinDatabase(path: path2),
     );
     addTearDown(restored.close);
+    expect(
+      await Directory(stagingDirectory).exists(),
+      isFalse,
+      reason: '恢复成功后清理预检暂存目录',
+    );
 
     expect(await _recordStem(restored, recordId), '导出前的题目');
 
@@ -432,7 +447,7 @@ void main() {
     var opened = 0;
     await expectLater(
       service.restorePackage(
-        _brokenInspection(),
+        _brokenInspection(dir),
         currentDb: db,
         openDb: () async {
           opened++;
@@ -452,6 +467,12 @@ void main() {
     addTearDown(() async => reopened?.close());
 
     expect(opened, 2, reason: '回滚之后要重新打开一次确认可用');
+    expect(
+      await Directory(p.join(dir.path, '${restoreStagingPrefix}broken'))
+          .exists(),
+      isFalse,
+      reason: '恢复失败并回滚后也要清理预检暂存目录',
+    );
     expect(await File('${dir.path}/.restore-journal.json').exists(), isFalse);
     expect(await File('$path.incoming').exists(), isFalse);
     final rollbackDirs = await dir
@@ -488,7 +509,7 @@ void main() {
 
     await expectLater(
       service.restorePackage(
-        _brokenInspection(),
+        _brokenInspection(dir),
         currentDb: db,
         openDb: () => openZhixinDatabase(path: path),
       ),
@@ -621,16 +642,31 @@ void main() {
       appVersion: 'test',
       schemaVersion: zhixinSchemaVersion,
     );
-    final fakeHash = List.filled(64, 'a').join();
-    final zipPath = assetZipPath(fakeHash, sharded: true);
+    final payload = Uint8List.fromList([4, 5, 6]);
+    final actualHash = AssetStore.hashBytes(payload);
+    final sourcePath = p.join(dir.path, 'source.db');
+    final sourceDb = await openZhixinDatabase(path: sourcePath);
+    await AssetStore(filesDir: dir.path)
+        .putBytes(sourceDb, actualHash, payload);
+    await insertRow(sourceDb, 'material', {
+      'id': 'mat-inspect-asset',
+      'title': '用于校验附件哈希的材料',
+      'source_kind': 'pdf',
+      'source_file_hash': actualHash,
+      'created_at': '2026-12-16 09:00:00',
+      'updated_at': '2026-12-16 09:00:00',
+    });
+    await sourceDb.close();
+    final sourceBytes = await File(sourcePath).readAsBytes();
+    final zipPath = assetZipPath(actualHash, sharded: true);
 
-    Uint8List packageOf(int schemaVersion) {
+    Uint8List packageOf(int schemaVersion, {List<int>? storedAsset}) {
       final manifest = BackupManifest(
         schemaVersion: schemaVersion,
         appVersion: 'test',
         exportedAt: DateTime.now().toUtc().toIso8601String(),
         assetCount: 1,
-        assets: {zipPath: fakeHash},
+        assets: {zipPath: actualHash},
       );
       final archive = Archive()
         ..addFile(
@@ -639,8 +675,13 @@ void main() {
             utf8.encode(jsonEncode(manifest.toJson())),
           ),
         )
-        ..addFile(ArchiveFile.bytes(dbEntryName, Uint8List.fromList([1, 2, 3])))
-        ..addFile(ArchiveFile.bytes(zipPath, Uint8List.fromList([1, 2, 3])));
+        ..addFile(ArchiveFile.bytes(dbEntryName, sourceBytes))
+        ..addFile(
+          ArchiveFile.bytes(
+            zipPath,
+            Uint8List.fromList(storedAsset ?? payload),
+          ),
+        );
       return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
     }
 
@@ -655,7 +696,12 @@ void main() {
       ),
     );
     await expectLater(
-      service.inspectPackage(packageOf(zhixinSchemaVersion)),
+      service.inspectPackage(
+        packageOf(
+          zhixinSchemaVersion,
+          storedAsset: Uint8List.fromList([9, 9, 9]),
+        ),
+      ),
       throwsA(
         isA<BackupException>().having(
           (error) => error.message,
@@ -771,6 +817,7 @@ void main() {
     );
     final bytes = await packages.exportPackage();
     final inspection = await packages.inspectPackage(bytes);
+    addTearDown(inspection.dispose);
     expect(
       inspection.assets.keys,
       contains(assetZipPath(imageHash, sharded: true)),

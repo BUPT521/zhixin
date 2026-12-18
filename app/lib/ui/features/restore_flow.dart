@@ -1,11 +1,14 @@
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app_scope.dart';
+import '../../domain/models/backup_error.dart';
 import '../../domain/models/restore_inspection.dart';
+import '../../domain/rules/package_budget.dart';
 import '../shared/failure_feedback.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
@@ -65,84 +68,163 @@ Future<bool> showRestoreConfirmDialog(
 /// 套预检与确认；普通 zip 保持原来的路径，不弹口令输入。
 Future<String?> runPackageRestore(
   BuildContext context, {
-  Uint8List? preset,
+  String? presetPath,
   String? origin,
   void Function(String message)? onStatus,
 }) async {
   final scope = AppScope.of(context);
-  var candidateBytes = preset;
+  var packagePath = presetPath;
   var sourceLabel = origin ?? '本地备份包';
 
   while (true) {
-    if (candidateBytes == null) {
-      if (!context.mounted) return null;
-      final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
-      if (picked == null) return null;
-      sourceLabel = picked.name;
-      onStatus?.call('正在读取数据包…');
-      candidateBytes = await picked.readAsBytes();
-    }
-
-    if (!context.mounted) return null;
-    final bytes = candidateBytes;
-    final allowReselect = preset == null;
-    final encrypted = scope.data.isEncryptedPackage(bytes);
-    final attempt = encrypted
-        ? await _inspectEncryptedPackage(
-            context,
-            bytes,
-            allowReselect: allowReselect,
-            onStatus: onStatus,
-          )
-        : await _inspectPlainPackage(
-            context,
-            bytes,
-            allowReselect: allowReselect,
-            onStatus: onStatus,
-          );
-    final inspection = attempt.inspection;
-    if (inspection == null) {
-      if (!attempt.reselect) return null;
-      candidateBytes = null;
-      continue;
-    }
-
-    if (!context.mounted) return null;
-    final confirmed = await showRestoreConfirmDialog(
-      context,
-      prompt: RestorePrompt(
-        title: '确认整库恢复？',
-        sourceLines: [
-          '来源：$sourceLabel',
-          '版本：v${inspection.appVersion}（Schema ${inspection.schemaVersion}）',
-          '导出时间：${inspection.exportedAt}',
-          if (encrypted) '加密包：ZHIXIN-ENC-1，口令验证通过',
-        ],
-        impactLines: [
-          '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
-          '恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。',
-        ],
-        rollbackLine: '若已登录账号，恢复完成后将自动重建云端基线。',
-      ),
-    );
-    if (!confirmed) return null;
-
-    onStatus?.call('正在恢复到本机…');
+    Directory? copiedDirectory;
+    RestoreInspection? inspection;
     try {
-      await scope.data.restorePackage(inspection);
-      return '已恢复：${inspection.rowCount} 条记录，${inspection.assets.length} 个附件';
-    } catch (error, stack) {
+      if (packagePath == null) {
+        if (!context.mounted) return null;
+        final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
+        if (picked == null) return null;
+        sourceLabel = picked.name;
+        onStatus?.call('正在读取数据包…');
+        final localPath = picked.path;
+        if (localPath != null) {
+          packagePath = localPath;
+        } else {
+          // 选择器没有给出本地路径时按流复制到私有临时文件，不把整包读进内存。
+          copiedDirectory = await Directory.systemTemp.createTemp(
+            'zhixin_restore_pick_',
+          );
+          final copy = File(p.join(copiedDirectory.path, 'package.zip'));
+          try {
+            await _copyPickedPackage(
+              picked,
+              copy,
+              maxBytes: scope.data.packages.budget.maxPackageBytes,
+            );
+          } catch (error, stack) {
+            if (!context.mounted) return null;
+            final message = describeFailure(
+              context,
+              error,
+              stack,
+              action: '读取备份包',
+              kind: 'backup_pick',
+              kept: '本机当前学习数据未改动',
+              next: '请选择有效的 .zhixin.zip 备份包',
+            );
+            final retry = await _showRejectedPackage(
+              context,
+              message,
+              allowReselect: true,
+            );
+            if (!retry) return null;
+            packagePath = null;
+            continue;
+          }
+          packagePath = copy.path;
+        }
+      }
       if (!context.mounted) return null;
-      return describeFailure(
+      final allowReselect = presetPath == null;
+      final encrypted = await scope.data.isEncryptedPackageFile(packagePath);
+      if (!context.mounted) return null;
+      final attempt = encrypted
+          ? await _inspectEncryptedPackage(
+              context,
+              packagePath,
+              allowReselect: allowReselect,
+              onStatus: onStatus,
+            )
+          : await _inspectPlainPackage(
+              context,
+              packagePath,
+              allowReselect: allowReselect,
+              onStatus: onStatus,
+            );
+      inspection = attempt.inspection;
+      if (inspection == null) {
+        if (!attempt.reselect) return null;
+        packagePath = null;
+        continue;
+      }
+
+      if (!context.mounted) return null;
+      final confirmed = await showRestoreConfirmDialog(
         context,
-        error,
-        stack,
-        action: '恢复备份包',
-        kind: 'backup_restore',
-        kept: '已自动保留或退回原来的数据',
-        next: retryNext,
+        prompt: RestorePrompt(
+          title: '确认整库恢复？',
+          sourceLines: [
+            '来源：$sourceLabel',
+            '版本：v${inspection.appVersion}（Schema ${inspection.schemaVersion}）',
+            '导出时间：${inspection.exportedAt}',
+            if (encrypted) '加密包：ZHIXIN-ENC-1，口令验证通过',
+          ],
+          impactLines: [
+            '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
+            '恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。',
+          ],
+          rollbackLine: '若已登录账号，恢复完成后将自动重建云端基线。',
+        ),
       );
+      if (!confirmed) return null;
+
+      onStatus?.call('正在恢复到本机…');
+      try {
+        await scope.data.restorePackage(inspection);
+        return '已恢复：${inspection.rowCount} 条记录，${inspection.assets.length} 个附件';
+      } catch (error, stack) {
+        if (!context.mounted) return null;
+        return describeFailure(
+          context,
+          error,
+          stack,
+          action: '恢复备份包',
+          kind: 'backup_restore',
+          kept: '已自动保留或退回原来的数据',
+          next: retryNext,
+        );
+      }
+    } finally {
+      await inspection?.dispose();
+      if (copiedDirectory != null) {
+        try {
+          await copiedDirectory.delete(recursive: true);
+        } catch (_) {
+          // 选择器复制出的临时包删不掉不影响本次结果，系统会回收临时目录。
+        }
+      }
     }
+  }
+}
+
+/// 把没有本地路径的选择结果按块写到临时包，超过接收上限就停止并删除半成品。
+Future<void> _copyPickedPackage(
+  PlatformFile picked,
+  File target, {
+  required int maxBytes,
+}) async {
+  try {
+    final sink = target.openWrite();
+    var total = 0;
+    try {
+      await for (final chunk in picked.readAsByteStream()) {
+        total += chunk.length;
+        if (total > maxBytes) {
+          throw BackupException(dataPackageTooLargeMessage(total));
+        }
+        sink.add(chunk);
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+  } catch (_) {
+    try {
+      if (await target.exists()) await target.delete();
+    } catch (_) {
+      // 半成品留待临时目录整体清理。
+    }
+    rethrow;
   }
 }
 
@@ -152,14 +234,14 @@ typedef _InspectionAttempt = ({RestoreInspection? inspection, bool reselect});
 /// 普通 zip 的预检：失败仍按原来的方式提示，可以重选时交回调用方重新选择。
 Future<_InspectionAttempt> _inspectPlainPackage(
   BuildContext context,
-  Uint8List bytes, {
+  String path, {
   required bool allowReselect,
   void Function(String message)? onStatus,
 }) async {
   onStatus?.call('正在校验数据包…');
   try {
     final inspection = await AppScope.of(context).data
-        .inspectRestorePackage(bytes);
+        .inspectRestorePackageFile(path);
     return (inspection: inspection, reselect: false);
   } catch (error, stack) {
     if (!context.mounted) return (inspection: null, reselect: false);
@@ -184,7 +266,7 @@ Future<_InspectionAttempt> _inspectPlainPackage(
 /// 加密包的预检：先问口令再解密，口令不对时留在同一流程里重试或重新选择。
 Future<_InspectionAttempt> _inspectEncryptedPackage(
   BuildContext context,
-  Uint8List bytes, {
+  String path, {
   required bool allowReselect,
   void Function(String message)? onStatus,
 }) async {
@@ -196,8 +278,8 @@ Future<_InspectionAttempt> _inspectEncryptedPackage(
     if (password == null) return (inspection: null, reselect: false);
     onStatus?.call('正在解密并校验数据包…');
     try {
-      final inspection = await data.inspectEncryptedPackage(
-        bytes,
+      final inspection = await data.inspectEncryptedPackageFile(
+        path,
         password: password,
       );
       return (inspection: inspection, reselect: false);

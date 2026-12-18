@@ -188,11 +188,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           .download(backup.id);
       if (!mounted) return;
       _setProgress('正在校验云端备份…');
-      final bytes = await package.readAsBytes();
-      if (!mounted) return;
       final message = await runPackageRestore(
         context,
-        preset: bytes,
+        presetPath: package.path,
         origin:
             '云端备份（${timeText(backup.createdAt)}'
             '${backup.deviceName.isEmpty ? '' : '，${backup.deviceName}'}）',

@@ -157,6 +157,66 @@ void main() {
     expect(clear, plain);
   });
 
+  test('按文件流解密多分块与空明文，结果和整包解密一致', () async {
+    for (final length in [0, 1, 4096, 9000]) {
+      final plain = pattern(length);
+      final bytes = await encryptPlain(plain, chunkBytes: 4096);
+      final work = await Directory.systemTemp.createTemp('zhixin_decfile_');
+      try {
+        final source = File(p.join(work.path, 'package.enc'));
+        final target = File(p.join(work.path, 'package.zip'));
+        await source.writeAsBytes(bytes, flush: true);
+        await const EncryptedPackage().decryptFile(
+          sourcePath: source.path,
+          targetPath: target.path,
+          password: 'test-password-8',
+          maxPlaintextBytes: dataPackageMaxBytes,
+        );
+        expect(await target.readAsBytes(), plain, reason: '明文长度 $length');
+        expect(await source.readAsBytes(), bytes);
+      } finally {
+        await work.delete(recursive: true);
+      }
+    }
+  });
+
+  test('按文件流解密在末块认证失败时删除写出的半成品', () async {
+    final bytes = await encryptPlain(pattern(9000), chunkBytes: 4096);
+    final tampered = Uint8List.fromList(bytes);
+    tampered[tampered.length - 1] ^= 0x01;
+    final work = await Directory.systemTemp.createTemp('zhixin_decbad_');
+    addTearDown(() async {
+      if (await work.exists()) await work.delete(recursive: true);
+    });
+    final source = File(p.join(work.path, 'package.enc'));
+    final target = File(p.join(work.path, 'package.zip'));
+    await source.writeAsBytes(tampered, flush: true);
+
+    await expectLater(
+      const EncryptedPackage().decryptFile(
+        sourcePath: source.path,
+        targetPath: target.path,
+        password: 'test-password-8',
+        maxPlaintextBytes: dataPackageMaxBytes,
+      ),
+      corrupt(),
+    );
+    expect(await target.exists(), isFalse);
+    expect(await source.readAsBytes(), tampered);
+
+    // 明文超过调用方给出的上限时在写出目标文件之前就按损坏拒绝。
+    await expectLater(
+      const EncryptedPackage().decryptFile(
+        sourcePath: source.path,
+        targetPath: target.path,
+        password: 'test-password-8',
+        maxPlaintextBytes: 8999,
+      ),
+      corrupt(),
+    );
+    expect(await target.exists(), isFalse);
+  });
+
   test('每次导出的 salt 与基础 nonce 都不同', () async {
     final plain = pattern(64);
     final first = await encryptPlain(plain);
@@ -328,10 +388,11 @@ void main() {
       bytes,
       password: password,
     );
+    addTearDown(inspection.dispose);
     expect(inspection.schemaVersion, zhixinSchemaVersion);
     expect(inspection.appVersion, 'test');
     expect(inspection.rowCount, greaterThan(0));
-    expect(inspection.databaseBytes, isNotEmpty);
+    expect(inspection.databaseByteLength, greaterThan(0));
 
     await expectLater(
       service().inspectEncryptedPackage(bytes, password: 'wrong-password'),
@@ -353,15 +414,28 @@ void main() {
     expect(await out.list().map((entity) => p.basename(entity.path)).toList(), [
       'package.zhixin.enc',
     ]);
-    final inspection = await service().inspectEncryptedPackage(
-      await target.readAsBytes(),
+    expect(
+      await DataPackageService.isEncryptedPackageFile(target.path),
+      isTrue,
+    );
+    final inspection = await service().inspectEncryptedPackageFile(
+      target.path,
       password: password,
     );
+    addTearDown(inspection.dispose);
     expect(inspection.rowCount, greaterThan(0));
+    await expectLater(
+      service().inspectEncryptedPackageFile(
+        target.path,
+        password: 'wrong-password',
+      ),
+      corrupt(),
+    );
 
     final plain = await service().exportPackage();
     expect(DataPackageService.isEncryptedPackage(plain), isFalse);
     final plainInspection = await service().inspectPackage(plain);
+    addTearDown(plainInspection.dispose);
     expect(plainInspection.rowCount, inspection.rowCount);
   });
 

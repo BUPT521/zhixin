@@ -721,7 +721,7 @@ class AppComposition {
 
   Future<SyncResult?> _receiveCloud(
     RebaselineConfirmation confirmation,
-    Future<bool> Function(List<int>) saveBackup,
+    Future<bool> Function(String packagePath) saveBackup,
   ) async {
     final sync = _cloudSync!;
     final epoch = _operationEpoch;
@@ -738,15 +738,31 @@ class AppComposition {
       check();
       // 第一段停写不停读：导出与保存备份期间界面仍可读取旧库。备份基于
       // 这一段的同一个一致视图，之后拉取放在锁外，主库继续可读可写。
-      final prepared = await _gate.writeBarrier<({int changes})?>(() async {
-        check();
-        final backup = await _dataPackages.exportPackage();
-        await _dataPackages.inspectPackage(backup);
-        check();
-        if (!await saveBackup(backup)) return null;
-        check();
-        return (changes: _localDataChanges);
-      });
+      ({int changes})? prepared;
+      final backupTemp = await Directory.systemTemp.createTemp(
+        'zhixin_receive_backup_',
+      );
+      try {
+        final backupPath = '${backupTemp.path}/before-sync.zhixin.zip';
+        prepared = await _gate.writeBarrier<({int changes})?>(() async {
+          check();
+          await _dataPackages.exportPackageTo(backupPath);
+          final verification = await _dataPackages.inspectPackageFile(
+            backupPath,
+          );
+          await verification.dispose();
+          check();
+          if (!await saveBackup(backupPath)) return null;
+          check();
+          return (changes: _localDataChanges);
+        });
+      } finally {
+        try {
+          await backupTemp.delete(recursive: true);
+        } catch (_) {
+          // 临时备份删不掉不影响本次接收；残留文件由系统清理。
+        }
+      }
       if (prepared == null) return null;
       check();
 
@@ -784,54 +800,60 @@ class AppComposition {
               schemaVersion: zhixinSchemaVersion,
               clock: clock,
             );
-            final inspection = await packages.inspectPackage(
-              await packages.exportPackage(),
-            );
-            check();
-            final latest = await sync.prepareRebaseline();
-            check();
-            if (latest.state.generation != cursor.generation ||
-                latest.state.head < cursor.lastSeq) {
-              throw const SyncGenerationChanged();
-            }
-            if (latest.state.head > cursor.lastSeq) {
-              final more = await receiver.syncNow();
-              pulled = SyncResult(
-                pulledCommits: pulled.pulledCommits + more.pulledCommits,
-                downloadedAssets:
-                    pulled.downloadedAssets + more.downloadedAssets,
-              );
-              continue;
-            }
-            // 第三段独占换库：拉取期间允许用户写入，换库前复核旧库的
-            // 业务行没有被改过，改过就放弃这次接收并保留本机修改。
-            await _gate.exclusive<void>(() async {
+            RestoreInspection? inspection;
+            try {
+              final candidatePath = '${temp.path}/candidate.zhixin.zip';
+              await packages.exportPackageTo(candidatePath);
+              final ready = await packages.inspectPackageFile(candidatePath);
+              inspection = ready;
               check();
-              if (_localDataChanges != prepared.changes) {
-                throw StateError('接收期间本机数据有修改，这次没有替换本机数据；请核对后重新接收云端记录');
+              final latest = await sync.prepareRebaseline();
+              check();
+              if (latest.state.generation != cursor.generation ||
+                  latest.state.head < cursor.lastSeq) {
+                throw const SyncGenerationChanged();
               }
-              maintenance.cancelIndexTimer();
-              _searchIndexService?.invalidatePending();
-              await _searchIndexService?.release();
-              check();
-              await _dataPackages.restorePackage(
-                inspection,
-                currentDb: _connection!,
-                openDb: _open,
-                acceptCloud: (db) async {
-                  check();
-                  await SyncRepository(
-                    db,
-                    clock: clock,
-                  ).acceptCloud(cursor.lastSeq, cursor.generation);
-                  check();
-                },
-              );
-              _operationEpoch++;
-              await _attachmentCache.markPendingRebuild();
-            });
-            result = pulled;
-            break;
+              if (latest.state.head > cursor.lastSeq) {
+                final more = await receiver.syncNow();
+                pulled = SyncResult(
+                  pulledCommits: pulled.pulledCommits + more.pulledCommits,
+                  downloadedAssets:
+                      pulled.downloadedAssets + more.downloadedAssets,
+                );
+                continue;
+              }
+              // 第三段独占换库：拉取期间允许用户写入，换库前复核旧库的
+              // 业务行没有被改过，改过就放弃这次接收并保留本机修改。
+              await _gate.exclusive<void>(() async {
+                check();
+                if (_localDataChanges != prepared!.changes) {
+                  throw StateError('接收期间本机数据有修改，这次没有替换本机数据；请核对后重新接收云端记录');
+                }
+                maintenance.cancelIndexTimer();
+                _searchIndexService?.invalidatePending();
+                await _searchIndexService?.release();
+                check();
+                await _dataPackages.restorePackage(
+                  ready,
+                  currentDb: _connection!,
+                  openDb: _open,
+                  acceptCloud: (db) async {
+                    check();
+                    await SyncRepository(
+                      db,
+                      clock: clock,
+                    ).acceptCloud(cursor.lastSeq, cursor.generation);
+                    check();
+                  },
+                );
+                _operationEpoch++;
+                await _attachmentCache.markPendingRebuild();
+              });
+              result = pulled;
+              break;
+            } finally {
+              await inspection?.dispose();
+            }
           }
         } finally {
           await receiver.close();

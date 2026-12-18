@@ -86,11 +86,12 @@ import '../support/service_runtime.dart';
 ///   生命周期内的峰值工作集（含之前操作的残留峰值）。
 /// - 临时磁盘用同一个采样定时器扫描：操作专属临时目录取 `temp_peak_bytes`
 ///   （导出为系统临时目录里的 `zhixin_export_*` 加导出目标目录；预检为
-///   `zhixin_package_check_*`；索引为该模式的索引根目录）；`case_root_peak_bytes`
+///   `zhixin_package_check_*` 隔离暂存目录；索引为该模式的索引根目录）；`case_root_peak_bytes`
 ///   是整个基准 case 根目录（数据集、导出包与索引都放在系统临时目录下），
 ///   `total_disk_peak_bytes` 再加上不在 case 根目录内的临时目录。
-/// - 预检的暂存目录存活很短，采样可能错过；导出与预检另给确定的
-///   `temp_peak_estimate_bytes`（导出 = 包体 + 快照库副本，预检 = 暂存库字节）。
+/// - 预检的暂存目录在预检返回时仍存在，测量结束后由用例 dispose；导出与预检
+///   另给确定的 `temp_peak_estimate_bytes`（导出 = 包体 + 快照库副本，预检 =
+///   暂存库与全部附件解压后的字节数之和，附件按文件路径留在该目录）。
 ///   索引结果在服务关闭后从磁盘只读打开 collection，另报 `entries`（实际分块
 ///   条数）与 `stored_sources`，因为刷新结果里的 `chunked` 是来源数。
 /// - 冷打开是本进程第一次打开该库路径（空库含首次建表）；热打开是关闭后在同一
@@ -158,7 +159,7 @@ void main() {
           'failed_cases': cleanupFailures,
           'temp_leftovers': leftovers,
         },
-        'scope': 'Host Windows flutter_tester baseline for S2 section 5: cold/warm DB open, recordsView page, index refresh (text only and deterministic fake embedding), package export to path and restore precheck. UI frame timings, network request counts, sync and full restore are not covered.',
+        'scope': 'Host Windows flutter_tester baseline for S2 section 5: cold/warm DB open, recordsView page, index refresh (text only and deterministic fake embedding), package export to path and path-staged restore precheck. UI frame timings, network request counts, sync and full restore are not covered.',
       };
       // 一行 JSON，方便两次运行之间按字段比对；前缀固定，便于从测试日志中取出。
       // ignore: avoid_print
@@ -311,7 +312,7 @@ Map<String, Object?> _samplingDescription(_BenchConfig config) => {
       'ProcessInfo.currentRss sampled every ${config.sampleInterval.inMilliseconds} ms during each operation; on Windows this is the flutter_tester process working set, and database, zvec and package isolates all run in that process.',
   'process_peak': 'max_rss_after_mib is ProcessInfo.maxRss right after the operation (process-lifetime peak working set on Windows); rss_peak_mib is the sampled peak during that operation.',
   'shared_process': 'All operations of a case share one flutter_tester process and run in the order printed (open, records, index, export/precheck). Use rss_before_mib and rss_delta_mib together with rss_peak_mib.',
-  'temp_disk': 'temp_peak_bytes is the sampled peak of the operation temp targets: export = system-temp zhixin_export_* dirs plus the export target dir; restore_precheck = system-temp zhixin_package_check_* dirs; index = that mode index root. temp_peak_estimate_bytes is the deterministic payload size: export = package_bytes + database_bytes (the snapshot DB copy is still present when the package is full), restore_precheck = database_bytes (staged.db; the workdir is short-lived so sampling can miss it). case_root_peak_bytes is the whole benchmark case root under system temp (dataset, packages, indexes); total_disk_peak_bytes adds external temp dirs outside the case root.',
+  'temp_disk': 'temp_peak_bytes is the sampled peak of the operation temp targets: export = system-temp zhixin_export_* dirs plus the export target dir; restore_precheck = system-temp zhixin_package_check_* dirs; index = that mode index root. temp_peak_estimate_bytes is the deterministic payload size: export = package_bytes + database_bytes (the snapshot DB copy is still present when the package is full), restore_precheck = database bytes + all staged attachment bytes (the workdir is disposed after measurement). case_root_peak_bytes is the whole benchmark case root under system temp (dataset, packages, indexes); total_disk_peak_bytes adds external temp dirs outside the case root.',
   'cold_warm': 'cold = first open/refresh of this path in this process; warm = close and reopen, or refresh again on the same open store. The OS file cache is not flushed, so cold is not a disk-cold measurement.',
   'fake_embedding': 'The embedding path uses deterministic local vectors derived from text so the zvec vector write path is exercised without network calls; it does not measure real embedding latency or semantic quality.',
   'index_counts': 'For the text-only path the service reports embedded = text_written; compare content_read, chunked, text_written and cleared. For the embedding path embedded counts vector writes. content_read is the number of source bodies read for version checks, so a second refresh with unchanged sources should report 0.',
@@ -794,8 +795,9 @@ Future<Map<String, Object?>> _runCase({
       }
     }
 
-    // 4. 整包导出与恢复预检。导出走生产路径 exportPackageTo（文件流）；预检按
-    //    生产入口把包字节读进内存再 inspectPackage，所以包体本身也计入预检内存。
+    // 4. 整包导出与恢复预检。导出走生产路径 exportPackageTo（文件流）；预检走
+    //    inspectPackageFile，只在隔离暂存目录交接库与附件的路径，不在调用方
+    //    持有包体或附件字节。
     final exportInspect = <String, Object?>{};
     {
       final outDir = Directory(p.join(caseRootPath, 'export'))
@@ -826,20 +828,9 @@ Future<Map<String, Object?>> _runCase({
       };
       exportInspect['export'] = exportMetrics;
 
-      final readOp = await _measure(
-        config.sampleInterval,
-        () => target.readAsBytes(),
-      );
-      final bytes = readOp.value;
-      exportInspect['package_read'] = {
-        ...readOp.metrics,
-        'package_bytes': bytes.length,
-        'package_mib': _mib(bytes.length),
-      };
-
       final inspectOp = await _measure(
         config.sampleInterval,
-        () => service.inspectPackage(bytes),
+        () => service.inspectPackageFile(target.path),
         disk: _DiskSampler(
           rootPath: caseRootPath,
           tempPrefixes: const [_precheckTempPrefix],
@@ -847,11 +838,16 @@ Future<Map<String, Object?>> _runCase({
         ),
       );
       final inspection = inspectOp.value;
-      final databaseBytes = inspection.databaseBytes.length;
+      final databaseBytes = inspection.databaseByteLength;
+      final stagedAssetBytes = inspection.assets.values.fold<int>(
+        0,
+        (sum, asset) => sum + asset.bytes,
+      );
+      final stagedBytes = databaseBytes + stagedAssetBytes;
       // 导出把快照库副本留在临时目录里，直到改名发布后才删除；改名那一刻
       // 完整包体与快照库同时存在，因此这两个量之和就是导出临时磁盘的确定峰值。
-      // 预检的 zhixin_package_check_ 只写一份 staged.db，生产量就是 database_bytes；
-      // 该目录存活时间短，采样可能错过，所以另给确定值。
+      // 预检的 zhixin_package_check_ 同时保留暂存库与全部已校验附件；该目录
+      // 在测量结束后才 dispose，采样峰值与这里的确定值可以互相核对。
       exportMetrics['snapshot_db_bytes'] = databaseBytes;
       exportMetrics['temp_peak_estimate_bytes'] = packageBytes + databaseBytes;
       exportMetrics['temp_peak_estimate_mib'] = _mib(
@@ -859,17 +855,19 @@ Future<Map<String, Object?>> _runCase({
       );
       exportInspect['restore_precheck'] = {
         ...inspectOp.metrics,
-        'package_bytes': bytes.length,
+        'package_bytes': packageBytes,
         'schema_version': inspection.schemaVersion,
         'app_version': inspection.appVersion,
         'exported_at': inspection.exportedAt,
         'assets_count': inspection.assets.length,
         'row_count': inspection.rowCount,
         'database_bytes': databaseBytes,
-        'temp_peak_estimate_bytes': databaseBytes,
-        'temp_peak_estimate_mib': _mib(databaseBytes),
+        'staged_asset_bytes': stagedAssetBytes,
+        'temp_peak_estimate_bytes': stagedBytes,
+        'temp_peak_estimate_mib': _mib(stagedBytes),
         'expected_rows': inspection.expectedRows,
       };
+      await inspection.dispose();
     }
 
     caseWatch.stop();

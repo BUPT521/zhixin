@@ -55,7 +55,9 @@ class DataPackageService {
     required this.schemaVersion,
     this.budget = const PackageBudget(),
     this.clock = systemClock,
-  });
+    Future<Directory> Function()? createStagingDirectory,
+  }) : _createStagingDirectory =
+           createStagingDirectory ?? _createDefaultStagingDirectory;
 
   final String filesDir;
   final String dbPath;
@@ -65,6 +67,12 @@ class DataPackageService {
   /// 解压预算；在读取 manifest、数据库与附件之前执行。
   final PackageBudget budget;
   final Clock clock;
+
+  /// 每次预检创建一个隔离暂存目录；测试可注入一个受控目录来模拟写入失败。
+  final Future<Directory> Function() _createStagingDirectory;
+
+  static Future<Directory> _createDefaultStagingDirectory() =>
+      Directory.systemTemp.createTemp(restoreStagingPrefix);
 
   /// 把当前空间导出的 `.zhixin.zip` 直接写到 [path]。
   ///
@@ -218,6 +226,22 @@ class DataPackageService {
   static bool isEncryptedPackage(Uint8List bytes) =>
       EncryptedPackage.hasMagic(bytes);
 
+  /// 只读文件头的 magic，判断选中的文件是否为认证加密包。
+  static Future<bool> isEncryptedPackageFile(String path) async {
+    try {
+      if (!await File(path).exists()) return false;
+      final input = await File(path).open();
+      try {
+        final header = await input.read(encryptedPackageMagic.length);
+        return EncryptedPackage.hasMagic(Uint8List.fromList(header));
+      } finally {
+        await input.close();
+      }
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   /// 把当前空间导出成认证加密包写到 [path]（格式见 [EncryptedPackage]）。
   ///
   /// 先复用 [exportPackageTo] 生成临时 zip，再由后台隔离区按块加密；目标先写
@@ -272,67 +296,189 @@ class DataPackageService {
 
   /// 解密加密包并按 [inspectPackage] 的同一套规则预检。
   ///
-  /// 解密只校验格式、长度与认证；解出来的 zip 再交给现有预检，结构、版本、
-  /// 预算与附件哈希因此只有一份实现。认证失败与损坏统一抛
-  /// [BackupException]（[encryptedPackageCorruptMessage]）。
+  /// 兼容已经持有字节的调用方；整包先落成临时文件，解密与预检都按路径读取。
+  /// 认证失败与损坏统一抛 [BackupException]（[encryptedPackageCorruptMessage]）。
   Future<RestoreInspection> inspectEncryptedPackage(
     Uint8List bytes, {
     required String password,
   }) async {
-    final maxPlaintextBytes = budget.maxPackageBytes;
-    final plain = await Isolate.run(
-      () => const EncryptedPackage().decrypt(
-        bytes,
-        password: password,
-        maxPlaintextBytes: maxPlaintextBytes,
-      ),
+    final temp = await Directory.systemTemp.createTemp(
+      '${restoreStagingPrefix}bytes_',
     );
-    return inspectPackage(plain);
+    try {
+      final source = File(p.join(temp.path, 'package.zhixin.enc'));
+      await source.writeAsBytes(bytes, flush: true);
+      return await inspectEncryptedPackageFile(source.path, password: password);
+    } finally {
+      await _deleteQuietly(temp);
+    }
   }
 
-  Future<RestoreInspection> inspectPackage(Uint8List bytes) {
+  /// 解密文件形式的加密包，再把解出的普通 zip 交给同一个按路径预检。
+  ///
+  /// 解密按认证分块逐块落盘，明文临时 zip 在预检返回前删除；返回的预检产物
+  /// 只指向它自己的隔离暂存目录。解密只校验格式、长度与认证，包结构、版本、
+  /// 预算与附件哈希仍只有一份实现。
+  Future<RestoreInspection> inspectEncryptedPackageFile(
+    String path, {
+    required String password,
+  }) async {
+    final plain = await Directory.systemTemp.createTemp(
+      '${restoreStagingPrefix}decrypt_',
+    );
+    try {
+      final plainPath = p.join(plain.path, 'package.zip');
+      final maxPlaintextBytes = budget.maxPackageBytes;
+      await Isolate.run(
+        () => const EncryptedPackage().decryptFile(
+          sourcePath: path,
+          targetPath: plainPath,
+          password: password,
+          maxPlaintextBytes: maxPlaintextBytes,
+        ),
+      );
+      return await inspectPackageFile(plainPath);
+    } finally {
+      await _deleteQuietly(plain);
+    }
+  }
+
+  /// 兼容已经持有整包字节的调用方：先落成临时文件，再走 [inspectPackageFile]。
+  ///
+  /// 生产恢复与基准都走文件路径入口，不再为了预检把包留在内存里。
+  Future<RestoreInspection> inspectPackage(Uint8List bytes) async {
+    final temp = await Directory.systemTemp.createTemp(
+      '${restoreStagingPrefix}bytes_',
+    );
+    try {
+      final source = File(p.join(temp.path, 'package.zip'));
+      await source.writeAsBytes(bytes, flush: true);
+      return await inspectPackageFile(source.path);
+    } finally {
+      await _deleteQuietly(temp);
+    }
+  }
+
+  /// 按文件路径预检数据包：解包、校验版本与结构，并把库和附件留在隔离暂存目录。
+  ///
+  /// 返回的 [RestoreInspection] 只带路径与清单，不持有整包、数据库或附件字节。
+  /// 调用方在确认、取消或恢复结束之后调用 `dispose` 清理暂存目录；失败时这里
+  /// 自己删除。本次创建的暂存目录位于系统临时目录下，前缀为 [restoreStagingPrefix]。
+  Future<RestoreInspection> inspectPackageFile(String path) async {
     final currentSchema = schemaVersion;
     final currentBudget = budget;
     final now = clock().toUtc();
-    return Isolate.run(
-      () => _inspectPackageInIsolate(
-        bytes: bytes,
-        schemaVersion: currentSchema,
-        budget: currentBudget,
-        now: now,
-      ),
-    );
+    Directory? workDir;
+    try {
+      workDir = await _createStagingDirectory();
+      return await Isolate.run(
+        () => _inspectPackageInIsolate(
+          packagePath: path,
+          stagingPath: workDir!.path,
+          schemaVersion: currentSchema,
+          budget: currentBudget,
+          now: now,
+        ),
+      );
+    } catch (error) {
+      if (workDir != null) await _deleteQuietly(workDir);
+      if (error is BackupException) rethrow;
+      throw BackupException('数据包校验失败，原数据未改动。', detail: '$error');
+    }
   }
 
   static Future<RestoreInspection> _inspectPackageInIsolate({
-    required Uint8List bytes,
+    required String packagePath,
+    required String stagingPath,
     required int schemaVersion,
     required PackageBudget budget,
     required DateTime now,
   }) async {
-    final archive = _decodeArchiveWith(bytes, budget);
-    final manifest = _readManifest(archive);
-    if (manifest.schemaVersion != schemaVersion) {
-      final hint = manifest.schemaVersion > schemaVersion
-          ? '请先更新应用再恢复。'
-          : '请用当前版本重新导出。';
-      throw BackupException(
-        '数据包是 schema v${manifest.schemaVersion}，当前只接受 v$schemaVersion；$hint',
+    final source = File(packagePath);
+    if (!await source.exists()) {
+      throw const BackupException('找不到要恢复的数据包');
+    }
+    final packageBytes = await source.length();
+    if (packageBytes > budget.maxPackageBytes) {
+      final problem = budget.problem(
+        packageBytes: packageBytes,
+        entries: const [],
       );
+      if (problem != null) throw BackupException(problem);
     }
-    final dbFile = archive.findFile(dbEntryName);
-    final dbBytes = dbFile?.readBytes();
-    if (dbBytes == null || dbBytes.isEmpty) {
-      throw const BackupException('数据包中没有可用的 zhixin.db');
-    }
-    final assets = _readAssets(archive, manifest);
-
-    final workDir = await Directory.systemTemp.createTemp(
-      'zhixin_package_check_',
-    );
+    InputFileStream? input;
     try {
-      final stagedDbPath = p.join(workDir.path, 'staged.db');
-      await File(stagedDbPath).writeAsBytes(dbBytes, flush: true);
+      input = InputFileStream(packagePath);
+      final Archive archive;
+      try {
+        archive = ZipDecoder().decodeStream(input);
+      } catch (_) {
+        throw const BackupException('这个文件不是知新导出的 zip 数据包');
+      }
+      final problem = budget.problem(
+        packageBytes: packageBytes,
+        entries: archive.files.map(
+          (file) => PackageBudgetEntry(
+            name: file.name,
+            uncompressedBytes: file.size,
+            isDirectory: file.isDirectory,
+          ),
+        ),
+      );
+      if (problem != null) throw BackupException(problem);
+
+      // 只接受清单、数据库和清单逐项指明的附件条目。重复条目会改掉查找结果，
+      // 目录条目不解出；附件目标路径只由通过校验的内容哈希拼出。
+      final files = <String, ArchiveFile>{};
+      for (final file in archive.files) {
+        if (file.isDirectory) continue;
+        if (files.containsKey(file.name)) {
+          throw BackupException('数据包包含重复条目：${file.name}');
+        }
+        files[file.name] = file;
+      }
+      final manifestFile = files[manifestEntryName];
+      if (manifestFile == null) {
+        throw const BackupException('数据包中没有 manifest.json');
+      }
+      final manifest = _readManifestFile(manifestFile);
+      if (manifest.schemaVersion != schemaVersion) {
+        final hint = manifest.schemaVersion > schemaVersion
+            ? '请先更新应用再恢复。'
+            : '请用当前版本重新导出。';
+        throw BackupException(
+          '数据包是 schema v${manifest.schemaVersion}，当前只接受 v$schemaVersion；$hint',
+        );
+      }
+
+      final dbFile = files[dbEntryName];
+      if (dbFile == null || dbFile.size <= 0) {
+        throw const BackupException('数据包中没有可用的 zhixin.db');
+      }
+      final archiveAssets =
+          <String, ({ArchiveFile file, String sha256, String relativePath})>{};
+      for (final entry in files.entries) {
+        if (entry.key == manifestEntryName || entry.key == dbEntryName) {
+          continue;
+        }
+        final hash = manifest.assets[entry.key];
+        if (hash == null ||
+            !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
+            assetZipPath(hash, sharded: true) != entry.key) {
+          throw const BackupException('附件路径或清单不合法');
+        }
+        archiveAssets[entry.key] = (
+          file: entry.value,
+          sha256: hash,
+          relativePath: '$assetsEntryDir/${assetRelativePath(hash)}',
+        );
+      }
+      if (archiveAssets.length != manifest.assetCount) {
+        throw const BackupException('备份缺少附件');
+      }
+
+      final stagedDbPath = p.join(stagingPath, 'staged.db');
+      await _extractArchiveFile(dbFile, stagedDbPath);
       await StagedRestoreValidator(schemaVersion: schemaVersion).validate(
         path: stagedDbPath,
         manifestSchemaVersion: manifest.schemaVersion,
@@ -353,33 +499,109 @@ class DataPackageService {
         await checked.close();
       }
       final counts = await _countRows(stagedDbPath);
+      final databaseBytes = await File(stagedDbPath).length();
+      final databaseSha256 = await _sha256OfFile(File(stagedDbPath));
+      final stagedAssets = <String, RestoreAsset>{};
+      for (final entry in archiveAssets.entries) {
+        final target = _stagedAttachmentPath(
+          stagingPath,
+          entry.value.relativePath,
+        );
+        await _extractArchiveFile(entry.value.file, target);
+        if (await _sha256OfFile(File(target)) != entry.value.sha256) {
+          throw const BackupException('附件校验失败');
+        }
+        final actual = await File(target).length();
+        if (actual != entry.value.file.size) {
+          throw const BackupException('附件大小与清单不一致');
+        }
+        stagedAssets[entry.key] = RestoreAsset(
+          relativePath: entry.value.relativePath,
+          stagedPath: target,
+          bytes: actual,
+          sha256: entry.value.sha256,
+        );
+      }
       return RestoreInspection(
         schemaVersion: manifest.schemaVersion,
         appVersion: manifest.appVersion,
         exportedAt: manifest.exportedAt,
-        databaseBytes: dbBytes,
-        assets: assets,
+        stagingDirectory: stagingPath,
+        databasePath: stagedDbPath,
+        databaseByteLength: databaseBytes,
+        databaseSha256: databaseSha256,
+        assets: stagedAssets,
         expectedRows: counts,
       );
+    } on BackupException {
+      rethrow;
+    } on FormatException catch (error) {
+      throw BackupException('数据包校验失败，原数据未改动。', detail: '$error');
     } catch (error) {
-      if (error is BackupException) rethrow;
       throw BackupException('数据包校验失败，原数据未改动。', detail: '$error');
     } finally {
-      await _deleteQuietly(workDir);
+      try {
+        await input?.close();
+      } catch (_) {
+        // 输入句柄关闭失败不会让已经校验过的暂存文件失效，交给系统回收。
+      }
     }
   }
 
   /// 用预检过的包覆盖当前数据；失败时回滚到恢复前的库与图片。
   ///
-  /// [inspection] 是 [inspectPackage] 或版本库预检的产物：包已经解出并通过版本、
-  /// 结构与业务校验，这里只写入它的库字节与附件，不再解包或重跑校验。成功返回
-  /// 重新打开的连接，调用方用它替换旧的连接。期间把阶段写进 [RestoreJournal]，
-  /// 进程中断也能在下次启动回到恢复前的数据。
+  /// [inspection] 是 [inspectPackage] 或 [inspectPackageFile] 的产物：库与附件
+  /// 已经按同一套预算、路径与哈希规则校验并留在隔离暂存目录。恢复先重新核对
+  /// 暂存文件的长度与哈希，再按路径复制替换，不把文件整份读进内存。无论成功、
+  /// 失败还是调用方取消，返回前都会清理这个预检产物的暂存目录。
   ///
-  /// 失败分两种：替换开始之前失败时当前库没有被改过，只清阶段记录；正式库关闭
-  /// 之后失败时把回滚目录里的库与附件放回去，回滚也没有完成时把原因连同原始错误
-  /// 一起带进 [BackupException]，并保留阶段记录与回滚副本。
+  /// 成功返回重新打开的连接，调用方用它替换旧的连接。期间把阶段写进
+  /// [RestoreJournal]，进程中断也能在下次启动回到恢复前的数据。失败分两种：
+  /// 替换开始之前失败时当前库没有被改过，只清阶段记录；正式库关闭之后失败时
+  /// 把回滚目录里的库与附件放回去，回滚也没有完成时把原因连同原始错误一起带进
+  /// [BackupException]，并保留阶段记录与回滚副本。
   Future<RawDatabase> restorePackage(
+    RestoreInspection inspection, {
+    required RawDatabase currentDb,
+    Future<void> Function(RawDatabase)? acceptCloud,
+    required Future<RawDatabase> Function() openDb,
+  }) async {
+    try {
+      final databasePath = inspection.databasePath;
+      final databaseByteLength = inspection.databaseByteLength;
+      final databaseSha256 = inspection.databaseSha256;
+      final assets = {
+        for (final entry in inspection.assets.entries)
+          entry.key: (
+            path: entry.value.stagedPath,
+            bytes: entry.value.bytes,
+            sha256: entry.value.sha256,
+          ),
+      };
+      await Isolate.run(
+        () => _verifyStagedInspectionAt(
+          databasePath: databasePath,
+          databaseByteLength: databaseByteLength,
+          databaseSha256: databaseSha256,
+          assets: assets,
+        ),
+      );
+      return await _restorePackage(
+        inspection,
+        currentDb: currentDb,
+        acceptCloud: acceptCloud,
+        openDb: openDb,
+      );
+    } on BackupException {
+      rethrow;
+    } catch (error) {
+      throw BackupException('预检的暂存文件无法核对，原数据未改动；请重新选择数据包。', detail: '$error');
+    } finally {
+      await inspection.dispose();
+    }
+  }
+
+  Future<RawDatabase> _restorePackage(
     RestoreInspection inspection, {
     required RawDatabase currentDb,
     Future<void> Function(RawDatabase)? acceptCloud,
@@ -415,13 +637,16 @@ class DataPackageService {
       await currentDb.close();
       phase = _RestorePhase.replacing;
 
-      final nextDatabaseBytes = inspection.databaseBytes;
-      final nextAssets = inspection.assets;
+      final nextDatabasePath = inspection.databasePath;
+      final nextAssets = {
+        for (final entry in inspection.assets.entries)
+          entry.value.relativePath: entry.value.stagedPath,
+      };
       await Isolate.run(
         () => _replaceDatabaseAndImages(
           dbPath: currentDbPath,
           filesDir: currentFilesDir,
-          databaseBytes: nextDatabaseBytes,
+          databasePath: nextDatabasePath,
           assets: nextAssets,
         ),
       );
@@ -610,30 +835,8 @@ class DataPackageService {
     return true;
   }
 
-  static Archive _decodeArchiveWith(Uint8List bytes, PackageBudget budget) {
-    final Archive archive;
-    try {
-      archive = ZipDecoder().decodeBytes(bytes);
-    } catch (_) {
-      throw const BackupException('这个文件不是知新导出的 zip 数据包');
-    }
-    final problem = budget.problem(
-      packageBytes: bytes.length,
-      entries: archive.files.map(
-        (file) => PackageBudgetEntry(
-          name: file.name,
-          uncompressedBytes: file.size,
-          isDirectory: file.isDirectory,
-        ),
-      ),
-    );
-    if (problem != null) throw BackupException(problem);
-    return archive;
-  }
-
-  static BackupManifest _readManifest(Archive archive) {
-    final file = archive.findFile(manifestEntryName);
-    final bytes = file?.readBytes();
+  static BackupManifest _readManifestFile(ArchiveFile file) {
+    final bytes = file.readBytes();
     if (bytes == null) {
       throw const BackupException('数据包中没有 manifest.json');
     }
@@ -644,34 +847,31 @@ class DataPackageService {
     }
   }
 
-  static Map<String, Uint8List> _readAssets(
-    Archive archive,
-    BackupManifest manifest,
-  ) {
-    final result = <String, Uint8List>{};
-    for (final file in archive.files) {
-      if (file.isDirectory ||
-          file.name == manifestEntryName ||
-          file.name == dbEntryName) {
-        continue;
+  /// 把一个条目按文件流解到暂存路径；只写调用方选定的文件名，不使用包内路径。
+  static Future<void> _extractArchiveFile(ArchiveFile file, String path) async {
+    try {
+      await File(path).parent.create(recursive: true);
+      final output = OutputFileStream(path);
+      try {
+        file.writeContent(output);
+      } finally {
+        output.closeSync();
       }
-      final hash = manifest.assets[file.name];
-      if (hash == null ||
-          !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
-          assetZipPath(hash, sharded: true) != file.name ||
-          result.containsKey(file.name)) {
-        throw const BackupException('附件路径或清单不合法');
+      if (await File(path).length() != file.size) {
+        throw const FormatException('解压后的字节数与条目记录不一致');
       }
-      final bytes = file.readBytes();
-      if (bytes == null || sha256.convert(bytes).toString() != hash) {
-        throw const BackupException('附件校验失败');
-      }
-      result[file.name] = bytes;
+    } on FileSystemException catch (error) {
+      throw BackupException('数据包暂存写入失败，可能是磁盘空间不足；原数据未改动。', detail: '$error');
     }
-    if (result.length != manifest.assetCount) {
-      throw const BackupException('备份缺少附件');
+  }
+
+  static String _stagedAttachmentPath(String stagingPath, String relativePath) {
+    final root = p.normalize(p.absolute(stagingPath));
+    final target = p.normalize(p.absolute(p.join(root, relativePath)));
+    if (!p.isWithin(root, target)) {
+      throw BackupException('附件路径超出允许的暂存目录：$relativePath');
     }
-    return result;
+    return target;
   }
 
   static Future<Map<String, int>> _countRows(String path) async {
@@ -713,30 +913,51 @@ class DataPackageService {
     }
   }
 
+  static Future<void> _verifyStagedInspectionAt({
+    required String databasePath,
+    required int databaseByteLength,
+    required String databaseSha256,
+    required Map<String, ({String path, int bytes, String sha256})> assets,
+  }) async {
+    final database = File(databasePath);
+    if (!await database.exists() ||
+        await database.length() != databaseByteLength ||
+        await _sha256OfFile(database) != databaseSha256) {
+      throw const BackupException('预检的暂存数据库不完整，原数据未改动；请重新选择数据包。');
+    }
+    for (final entry in assets.entries) {
+      final file = File(entry.value.path);
+      if (!await file.exists() ||
+          await file.length() != entry.value.bytes ||
+          await _sha256OfFile(file) != entry.value.sha256) {
+        throw BackupException('预检的暂存附件不完整（${entry.key}），原数据未改动；请重新选择数据包。');
+      }
+    }
+  }
+
   static Future<void> _replaceDatabaseAndImages({
     required String dbPath,
     required String filesDir,
-    required Uint8List databaseBytes,
-    required Map<String, Uint8List> assets,
+    required String databasePath,
+    required Map<String, String> assets,
   }) async {
     await _installDatabaseAt(
       dbPath,
-      (incoming) => incoming.writeAsBytes(databaseBytes, flush: true),
+      (incoming) => File(databasePath).copy(incoming.path),
     );
     final imagesDir = Directory(p.join(filesDir, imagesEntryDir));
     if (await imagesDir.exists()) await imagesDir.delete(recursive: true);
     final assetsDir = Directory(p.join(filesDir, assetsEntryDir));
     if (await assetsDir.exists()) await assetsDir.delete(recursive: true);
+    final assetsRoot = p.normalize(p.absolute(assetsDir.path));
     for (final entry in assets.entries) {
-      final target = p.normalize(
-        p.joinAll([filesDir, ...entry.key.split('/')]),
-      );
-      if (!p.isWithin(p.normalize(assetsDir.path), target)) {
+      final target = p.normalize(p.absolute(p.join(filesDir, entry.key)));
+      if (!p.isWithin(assetsRoot, target)) {
         throw BackupException('恢复附件路径超出允许目录：${entry.key}');
       }
       final file = File(target);
       await file.parent.create(recursive: true);
-      await file.writeAsBytes(entry.value, flush: true);
+      await File(entry.value).copy(file.path);
     }
   }
 
@@ -744,7 +965,7 @@ class DataPackageService {
   /// 再重命名发布；任何时刻正式库要么是旧的完整文件，要么是新的完整文件，不会
   /// 出现“删掉了还没拷完”的空窗。
   ///
-  /// 恢复与回滚共用这一处，写入方式由 [write] 决定：恢复写预检产物里的字节，
+  /// 恢复与回滚共用这一处，写入方式由 [write] 决定：恢复复制预检产物里的暂存库，
   /// 回滚复制快照里的库。`.incoming` 与正式库在同一个目录，重命名因此是原子的。
   static Future<void> _installDatabaseAt(
     String dbPath,

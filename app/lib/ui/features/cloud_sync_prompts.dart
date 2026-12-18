@@ -50,11 +50,11 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
       if (!confirmed) return null;
       final result = await receive(
         confirmation,
-        (bytes) async =>
+        (packagePath) async =>
             await saveDataPackage(
               fileName: 'zhixin-before-sync.zhixin.zip',
               writePackage: (path) async {
-                await File(path).writeAsBytes(bytes, flush: true);
+                await File(packagePath).copy(path);
               },
             ) !=
             null,

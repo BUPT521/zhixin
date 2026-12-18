@@ -77,10 +77,17 @@ void main() {
     final inspection = await service().inspectPackage(
       await target.readAsBytes(),
     );
+    addTearDown(inspection.dispose);
     expect(inspection.assets, hasLength(1));
     expect(inspection.assets.keys.single, assetZipPath(hash, sharded: true));
-    expect(inspection.databaseBytes, isNotEmpty);
+    expect(inspection.databaseByteLength, greaterThan(0));
     expect(inspection.rowCount, greaterThan(0));
+    final stagedAsset = File(inspection.assets.values.single.stagedPath);
+    expect(
+      await stagedAsset.readAsBytes(),
+      Uint8List.fromList([1, 2, 3, 4, 5]),
+    );
+    expect(await File(inspection.databasePath).exists(), isTrue);
   });
 
   test('附件内容与哈希不符时拒绝导出，不留下半成品', () async {

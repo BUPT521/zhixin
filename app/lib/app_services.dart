@@ -153,13 +153,24 @@ class DataServices {
     actionKind: actionKind,
   );
 
-  /// 恢复整库前的预检：解包、核对版本与结构并列出内容，不改动当前数据。
+  /// 恢复整库前的预检：按文件路径解包并核对版本与结构，不改动当前数据。
+  ///
+  /// 返回的预检产物只指向隔离暂存目录。确认、取消或恢复结束之后调用它的
+  /// `dispose` 清理暂存文件。
+  Future<RestoreInspection> inspectRestorePackageFile(String path) =>
+      packages.inspectPackageFile(path);
+
+  /// 兼容已经持有包字节的预检入口；生产恢复走 [inspectRestorePackageFile]。
   Future<RestoreInspection> inspectRestorePackage(Uint8List bytes) =>
       packages.inspectPackage(bytes);
 
   /// 是否为 `ZHIXIN-ENC-1` 认证加密包；恢复入口据此先问口令。
   bool isEncryptedPackage(Uint8List bytes) =>
       DataPackageService.isEncryptedPackage(bytes);
+
+  /// 只读文件头判断选中的文件是否为认证加密包，不把整包读进内存。
+  Future<bool> isEncryptedPackageFile(String path) =>
+      DataPackageService.isEncryptedPackageFile(path);
 
   /// 导出认证加密包：界面只拿文件，不拿整包字节。
   Future<void> exportEncryptedPackageTo(
@@ -176,6 +187,12 @@ class DataServices {
     Uint8List bytes, {
     required String password,
   }) => packages.inspectEncryptedPackage(bytes, password: password);
+
+  /// 按文件路径解密加密包并预检；口令不对或包损坏时抛备份异常。
+  Future<RestoreInspection> inspectEncryptedPackageFile(
+    String path, {
+    required String password,
+  }) => packages.inspectEncryptedPackageFile(path, password: password);
 }
 
 /// 账号、云端备份与行级游标同步 v2。

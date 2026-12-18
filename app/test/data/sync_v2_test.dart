@@ -365,7 +365,10 @@ void main() {
       });
       final zip = await service.exportPackage();
       final inspection = await service.inspectPackage(zip);
-      expect(inspection.assets.values.single, data);
+      expect(
+        await File(inspection.assets.values.single.stagedPath).readAsBytes(),
+        data,
+      );
       db = await service.restorePackage(
         inspection,
         currentDb: db,

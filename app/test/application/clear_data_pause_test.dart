@@ -155,7 +155,10 @@ void main() {
     );
     expect(await sync.repo.pendingCount(), 1);
     fake.onPull = null;
-    await receive(confirmation, (bytes) async => bytes.isNotEmpty);
+    await receive(
+      confirmation,
+      (packagePath) async => await File(packagePath).length() > 0,
+    );
     expect(await sync.repo.cursor(), (generation: 2, lastSeq: 1));
     expect(await sync.repo.pendingCount(), 0);
     expect(await sync.repo.needsRebaseline(), isFalse);

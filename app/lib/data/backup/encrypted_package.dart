@@ -265,6 +265,93 @@ class EncryptedPackage {
     return clear;
   }
 
+  /// 按文件流解密到 [targetPath]，一次只保留一个分块大小的密文和明文。
+  ///
+  /// 调用方在加密包之外另行给出明文上限；文件长度、分块数与每块的认证标签
+  /// 都必须相符，任何不符或认证失败都按 [encryptedPackageCorruptMessage] 拒绝。
+  /// 失败时删除写了一半的目标文件，成功与否都不修改来源加密包。
+  Future<void> decryptFile({
+    required String sourcePath,
+    required String targetPath,
+    required String password,
+    required int maxPlaintextBytes,
+  }) async {
+    final source = File(sourcePath);
+    final target = File(targetPath);
+    RandomAccessFile? input;
+    RandomAccessFile? output;
+    var written = false;
+    try {
+      final sourceLength = source.lengthSync();
+      if (sourceLength < encryptedPackageHeaderBytes) throw _corrupt();
+      input = source.openSync(mode: FileMode.read);
+      final headerBytes = Uint8List(encryptedPackageHeaderBytes);
+      _readFullyOrCorrupt(input, headerBytes, headerBytes.length);
+      final header = _parseHeader(
+        headerBytes,
+        maxPlaintextBytes: maxPlaintextBytes,
+      );
+      final chunkCount = _chunkCount(header.plaintextLength, header.chunkBytes);
+      final expected =
+          encryptedPackageHeaderBytes +
+          header.plaintextLength +
+          chunkCount * encryptedPackageTagBytes;
+      if (sourceLength != expected) throw _corrupt();
+
+      final key = await _deriveKey(
+        password: password,
+        salt: header.salt,
+        memoryKib: header.memoryKib,
+        iterations: header.iterations,
+        parallelism: header.parallelism,
+      );
+      final algorithm = AesGcm.with256bits();
+      final buffer = Uint8List(
+        header.plaintextLength < header.chunkBytes
+            ? header.plaintextLength
+            : header.chunkBytes,
+      );
+      final tagBytes = Uint8List(encryptedPackageTagBytes);
+      output = target.openSync(mode: FileMode.write);
+      for (var index = 0; index < chunkCount; index++) {
+        final length = _chunkLength(
+          header.plaintextLength,
+          header.chunkBytes,
+          index,
+        );
+        _readFullyOrCorrupt(input, buffer, length);
+        _readFullyOrCorrupt(input, tagBytes, tagBytes.length);
+        final List<int> chunk;
+        try {
+          chunk = await algorithm.decrypt(
+            SecretBox(
+              Uint8List.sublistView(buffer, 0, length),
+              nonce: _nonce(header.baseNonce, index),
+              mac: Mac(tagBytes),
+            ),
+            secretKey: key,
+            aad: _aad(header.raw, index, length, last: index == chunkCount - 1),
+          );
+        } catch (_) {
+          // 口令不对、标签不符与被改过的密文对用户是同一件事。
+          throw _corrupt();
+        }
+        output.writeFromSync(chunk);
+      }
+      written = true;
+    } finally {
+      _closeQuietly(input);
+      _closeQuietly(output);
+      if (!written) {
+        try {
+          if (target.existsSync()) target.deleteSync();
+        } catch (_) {
+          // 删不掉半成品不影响错误结果，调用方还会清临时目录。
+        }
+      }
+    }
+  }
+
   /// 读文件头并核对 magic、版本、KDF 编号与参数上限。
   _Header _parseHeader(Uint8List bytes, {required int maxPlaintextBytes}) {
     if (!hasMagic(bytes) || bytes.length < encryptedPackageHeaderBytes) {
@@ -394,6 +481,20 @@ class EncryptedPackage {
       if (count <= 0) {
         throw const BackupException('导出失败，备份文件在加密期间被改动。');
       }
+      read += count;
+    }
+  }
+
+  /// 解密时读不满说明加密包在读取期间被截断或改动，统一按损坏处理。
+  void _readFullyOrCorrupt(
+    RandomAccessFile file,
+    Uint8List buffer,
+    int length,
+  ) {
+    var read = 0;
+    while (read < length) {
+      final count = file.readIntoSync(buffer, read, length);
+      if (count <= 0) throw _corrupt();
       read += count;
     }
   }

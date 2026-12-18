@@ -193,7 +193,7 @@ class SyncService {
   final SyncTimerFactory _timerFactory;
   final Future<SyncResult?> Function(
     RebaselineConfirmation confirmation,
-    Future<bool> Function(List<int>) saveBackup,
+    Future<bool> Function(String packagePath) saveBackup,
   )?
   receiveCloud;
   final bool pullOnly;

@@ -92,7 +92,10 @@ void main() {
       schemaVersion: 37,
       appVersion: '0.6.0',
       exportedAt: '2026-12-01T00:00:00.000Z',
-      databaseBytes: Uint8List.fromList([1, 2, 3]),
+      stagingDirectory: '',
+      databasePath: 'staged.db',
+      databaseByteLength: 3,
+      databaseSha256: 'unused',
       expectedRows: const {'material': 2, 'material_page': 5},
     );
     final packages = _RecordingPackages(inspection);
