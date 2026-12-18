@@ -257,7 +257,7 @@ class SyncService {
       baselineNeedsConfirmation:
           cursor.generation == 0 && (count > 0 || await repo.hasLocalRows()),
       firstPushInterrupted: firstPushInterrupted,
-      lastSyncedAt: _last,
+      lastSyncedAt: _last ?? await repo.lastSyncedAt(),
       lastError: _error,
     );
   }
@@ -798,7 +798,9 @@ class SyncService {
         }
       }
       check();
-      _last = clock();
+      final syncedAt = clock();
+      await repo.markSynced(syncedAt);
+      _last = syncedAt;
       _error = null;
       _retryCount = 0;
       _nextRetryDelay = null;

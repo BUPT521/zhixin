@@ -190,4 +190,52 @@ void main() {
     expect(await sync.repo.pendingCount(), 0);
     expect(scheduled, 1);
   });
+
+  test('同步成功时刻落库，服务重建后仍可显示且重置游标时清除', () async {
+    final server = FakeServer();
+    final dir = await Directory.systemTemp.createTemp('zhixin_last_sync_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    await account.register(
+      identifier: 'last-sync@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final syncedAt = DateTime.utc(2026, 12, 18, 20, 15);
+    SyncService build() => SyncService(
+      account: account,
+      database: rig.db,
+      assets: rig.assets,
+      cache: AttachmentCache(filesDir: () => dir.path),
+      clock: () => syncedAt,
+      recordFailure: (_, _, {required kind}) {},
+    );
+
+    final first = build();
+    addTearDown(first.close);
+    await first.syncNow(confirmBaseline: true);
+    expect((await first.status()).lastSyncedAt, syncedAt);
+
+    // 新进程的 SyncService 内存中没有上一时刻，账号卡仍应读到持久化的值。
+    final restarted = build();
+    addTearDown(restarted.close);
+    expect((await restarted.status()).lastSyncedAt, syncedAt);
+
+    await restarted.clearState(forgetPosition: true);
+    expect((await restarted.status()).lastSyncedAt, isNull);
+  });
 }

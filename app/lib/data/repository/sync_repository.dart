@@ -11,6 +11,7 @@ import '../../domain/rules/time_policy.dart';
 /// 同步游标所在 `app_meta` 键（01 第 8 章、ADR-0125 决定第 3 条）。
 const String syncLastSeqMetaKey = 'sync_last_seq';
 const String syncGenerationMetaKey = 'sync_generation';
+const String syncLastSyncedMetaKey = 'sync_last_synced_at';
 
 /// 首次同步已经开始分批上传。首批成功但回执丢失时游标仍为 0，重启之后靠这个
 /// 标记区分“其他设备已经写过云端”和“本机首推只完成了一部分”。
@@ -110,6 +111,26 @@ class SyncRepository {
 
   Future<({int lastSeq, int generation})> cursor() => _db.transaction(_cursor);
 
+  /// 最近一次完整同步成功的时刻；只用于账号卡与账号管理页显示，
+  /// 不属于同步业务行，也不参与 LWW 合并。
+  Future<DateTime?> lastSyncedAt() async {
+    final raw = await _db.selectGenerated(
+      (db) => db.appMetaValue(syncLastSyncedMetaKey).getSingleOrNull(),
+    );
+    return raw == null ? null : DateTime.tryParse(raw);
+  }
+
+  Future<void> markSynced(DateTime at) => _tx.run((txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.saveAppMetadata(
+        syncLastSyncedMetaKey,
+        at.toUtc().toIso8601String(),
+        txn.stamp,
+      ),
+    );
+    txn.touchTable('app_meta');
+  });
+
   Future<({int lastSeq, int generation})> _cursor(RawExecutor db) async {
     Future<int> read(String key) async {
       final value = await db.selectGenerated(
@@ -168,6 +189,9 @@ class SyncRepository {
     await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
       syncBaselinePushMetaKey,
     ]);
+    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+      syncLastSyncedMetaKey,
+    ]);
     txn.touchTable('sync_outbox');
     txn.touchTable('action_receipt');
     await _save(txn, 0, 0);
@@ -179,6 +203,9 @@ class SyncRepository {
   Future<void> resetCursor() => _tx.run((txn) async {
     await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
       syncBaselinePushMetaKey,
+    ]);
+    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+      syncLastSyncedMetaKey,
     ]);
     await _save(txn, 0, 0);
   });
