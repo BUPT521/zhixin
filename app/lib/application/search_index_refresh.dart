@@ -449,6 +449,7 @@ extension _SearchIndexRefresh on SearchIndexService {
                 try {
                   got = await embedder.embedBatch(
                     texts,
+                    purpose: EmbeddingPurpose.document,
                     writeCache: writeCache,
                   );
                   ok = got.length == texts.length;
@@ -473,6 +474,7 @@ extension _SearchIndexRefresh on SearchIndexService {
                 try {
                   vectors[job.hash] = await embedder.embed(
                     job.text,
+                    purpose: EmbeddingPurpose.document,
                     writeCache: writeCache,
                   );
                 } on EmbeddingSourceUnavailable catch (error) {
@@ -1027,6 +1029,7 @@ extension _SearchIndexRefresh on SearchIndexService {
                 try {
                   got = await embedder.embedBatch(
                     texts,
+                    purpose: EmbeddingPurpose.document,
                     writeCache: writeCache,
                   );
                   ok = got.length == texts.length;
@@ -1051,6 +1054,7 @@ extension _SearchIndexRefresh on SearchIndexService {
                 try {
                   vectors[job.hash] = await embedder.embed(
                     job.text,
+                    purpose: EmbeddingPurpose.document,
                     writeCache: writeCache,
                   );
                 } on EmbeddingSourceUnavailable catch (error) {

@@ -27,6 +27,19 @@ class EmbeddingSourceUnavailable extends EmbeddingUnavailable {
 /// 一次嵌入请求要用的接口地址与凭据；由账号服务在每次请求前给出。
 typedef EmbeddingEndpoint = ({String endpoint, String apiKey});
 
+/// 嵌入用途：查询向量与进入索引的材料、题目向量分开交给服务端。
+///
+/// 服务端把 `query` 与 `document` 作为原生模型的输入角色，并按用途决定是否
+/// 查找或写入文档共享池；调用方不能从缓存开关推断用途（ADR-0133）。
+enum EmbeddingPurpose {
+  query('query'),
+  document('document');
+
+  const EmbeddingPurpose(this.value);
+
+  final String value;
+}
+
 /// 嵌入接口的完整地址：前缀加 `/embeddings` 或 `/embeddings/lookup`。
 /// 前缀由账号服务的 `embeddingsEndpoint` 拼出，与对话地址
 /// `<服务地址>/v1/llm/responses` 是两条路。
@@ -48,18 +61,23 @@ abstract class EmbeddingClient {
 
   /// 生成一段文本的向量。
   ///
-  /// [writeCache] 为真时，知新服务会把这批向量写进这个账号的缓存；只有自动
-  /// 同步开启时的索引刷新才这样请求，检索查询与同步关闭时不写。
-  Future<List<double>> embed(String text, {bool writeCache = false});
+  /// [writeCache] 为真且 [purpose] 为文档时，知新服务会把这批向量写进共享池；
+  /// 只有自动同步开启时的索引刷新才这样请求，检索查询与同步关闭时不写。
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  });
 
   /// 一次生成多段文本的向量；默认逐条调用 [embed]，远程来源覆盖为一次请求。
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     final vectors = <List<double>>[];
     for (final text in texts) {
-      vectors.add(await embed(text, writeCache: writeCache));
+      vectors.add(await embed(text, purpose: purpose, writeCache: writeCache));
     }
     return vectors;
   }
@@ -90,7 +108,11 @@ class HashingEmbeddingClient extends EmbeddingClient {
   bool get usesNetwork => false;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     final vector = List<double>.filled(dim, 0);
     final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (normalized.isEmpty) return vector;
@@ -153,18 +175,23 @@ class RemoteEmbeddingClient extends EmbeddingClient {
   bool _lookupUnsupported = false;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
-    final vectors = await _embed([text], timeout, writeCache);
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
+    final vectors = await _embed([text], timeout, purpose, writeCache);
     return vectors.first;
   }
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     if (texts.isEmpty) return const [];
-    return _embed(texts, batchTimeout, writeCache);
+    return _embed(texts, batchTimeout, purpose, writeCache);
   }
 
   /// 按哈希批量查询服务端缓存，只返回命中的条目。
@@ -258,6 +285,7 @@ class RemoteEmbeddingClient extends EmbeddingClient {
   Future<List<List<double>>> _embed(
     List<String> texts,
     Duration wait,
+    EmbeddingPurpose purpose,
     bool writeCache,
   ) async {
     final source = credentials;
@@ -270,18 +298,22 @@ class RemoteEmbeddingClient extends EmbeddingClient {
       ..body = jsonEncode({
         'model': spec.id,
         'input': texts,
+        'purpose': purpose.value,
         'encoding_format': 'float',
       });
     if (target.apiKey.isNotEmpty) {
       request.headers['Authorization'] = 'Bearer ${target.apiKey}';
     }
-    // 只有知新服务有缓存表；这个头只在自动同步开启时的索引刷新里加上。
-    if (writeCache) {
+    // 只有知新服务有共享池；这个头只在自动同步开启时的文档索引刷新里加上，
+    // 服务端也不会用这个头推断用途。
+    if (purpose == EmbeddingPurpose.document && writeCache) {
       request.headers['X-Zhixin-Embedding-Cache'] = '1';
     }
     // 索引刷新与补算可以等，标成后台批次；检索查询是用户正在等的，按前台处理。
     // 服务端据此先压缩后台批次，前台请求不会被导入挤掉。
-    request.headers['X-Zhixin-Workload'] = writeCache ? 'batch' : 'query';
+    request.headers['X-Zhixin-Workload'] = purpose == EmbeddingPurpose.document
+        ? 'batch'
+        : 'query';
     final response = await _http
         .send(request)
         .then(http.Response.fromStream)

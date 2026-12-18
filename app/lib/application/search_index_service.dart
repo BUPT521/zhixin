@@ -463,7 +463,9 @@ class SearchIndexService {
       embedFailure = IndexFailure.error;
     } else if (embedding != null) {
       try {
-        vector = await embedding.embed(query).timeout(effectiveTimeout);
+        vector = await embedding
+            .embed(query, purpose: EmbeddingPurpose.query)
+            .timeout(effectiveTimeout);
       } catch (error) {
         if (generation != _generation || cancelToken?.cancelled == true) {
           return IndexResult(
@@ -821,7 +823,9 @@ class SearchIndexService {
       embedFailure = IndexFailure.error;
     } else {
       try {
-        vector = await embedding.embed(query).timeout(effectiveTimeout);
+        vector = await embedding
+            .embed(query, purpose: EmbeddingPurpose.query)
+            .timeout(effectiveTimeout);
       } catch (error) {
         if (generation != _generation || cancelToken?.cancelled == true) {
           return IndexResult(

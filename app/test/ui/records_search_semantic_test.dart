@@ -33,7 +33,11 @@ class _FailingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => _spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     throw const EmbeddingUnavailable('测试里的嵌入服务不可用');
   }
 

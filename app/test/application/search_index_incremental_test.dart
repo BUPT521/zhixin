@@ -305,17 +305,22 @@ class _FailableClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     if (failing.contains(text.trim())) {
       throw const EmbeddingUnavailable('测试里这一段没有算出来');
     }
     embedded.add(text.trim());
-    return inner.embed(text, writeCache: writeCache);
+    return inner.embed(text, purpose: purpose, writeCache: writeCache);
   }
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     for (final text in texts) {
@@ -324,7 +329,9 @@ class _FailableClient extends EmbeddingClient {
       }
     }
     embedded.addAll([for (final text in texts) text.trim()]);
-    return [for (final text in texts) await inner.embed(text)];
+    return [
+      for (final text in texts) await inner.embed(text, purpose: purpose),
+    ];
   }
 
   @override
@@ -339,8 +346,11 @@ class _AnyTextClient extends EmbeddingClient {
   final EmbeddingModelSpec spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async =>
-      const [1, 0, 0, 0];
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async => const [1, 0, 0, 0];
 
   @override
   void dispose() {}
@@ -357,20 +367,27 @@ class _LateWriteClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     await onEmbed(text.trim());
-    return inner.embed(text);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     for (final text in texts) {
       await onEmbed(text.trim());
     }
-    return [for (final text in texts) await inner.embed(text)];
+    return [
+      for (final text in texts) await inner.embed(text, purpose: purpose),
+    ];
   }
 
   @override

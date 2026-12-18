@@ -227,7 +227,7 @@ void main() {
     expect(chat.isChat, isTrue);
     expect(chat.dimensions, isNull);
     final embedding = models.singleWhere(
-      (model) => model.id == 'zhixin-embedding',
+      (model) => model.id == 'zhixin-embedding-v2',
     );
     expect(embedding.isEmbedding, isTrue);
     expect(embedding.dimensions, 4);
@@ -263,7 +263,7 @@ void main() {
 
     final client = RemoteEmbeddingClient(
       spec: const EmbeddingModelSpec(
-        id: 'zhixin-embedding',
+        id: 'zhixin-embedding-v2',
         dim: 4,
         provider: 'server',
       ),
@@ -271,19 +271,23 @@ void main() {
       httpClient: server.client,
     );
     addTearDown(client.dispose);
-    final vectors = await client.embedBatch(['熵', '导数是什么']);
+    final vectors = await client.embedBatch([
+      '熵',
+      '导数是什么',
+    ], purpose: EmbeddingPurpose.document);
     expect(vectors, hasLength(2));
     expect(server.embeddingTokens, [snapshot.session!.accessToken]);
+    expect(server.embeddingPurposes, ['document']);
 
     server.embeddingQuotaExceeded = true;
     await expectLater(
-      client.embed('熵'),
+      client.embed('熵', purpose: EmbeddingPurpose.query),
       throwsA(isA<EmbeddingSourceUnavailable>()),
     );
 
     await account.setServerBaseUrl('http://other-server.test');
     await expectLater(
-      client.embed('熵'),
+      client.embed('熵', purpose: EmbeddingPurpose.query),
       throwsA(isA<EmbeddingSourceUnavailable>()),
     );
     expect(

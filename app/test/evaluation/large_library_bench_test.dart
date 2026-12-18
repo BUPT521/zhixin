@@ -350,12 +350,16 @@ class _FakeEmbeddingClient extends EmbeddingClient {
   bool get usesNetwork => false;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async =>
-      _vectorFor(text);
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async => _vectorFor(text);
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async => [for (final text in texts) _vectorFor(text)];
 

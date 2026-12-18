@@ -187,11 +187,12 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       _serverModelsLoading = false;
       _serverModels = models;
       if (_provider == EmbeddingProvider.server.value) {
-        _applyServerModel(
-          _serverModel.isEmpty && models.isNotEmpty
-              ? models.first.id
-              : _serverModel,
-        );
+        final current = _serverModel;
+        final available = models.any((model) => model.id == current);
+        final selected = available || models.isEmpty
+            ? current
+            : models.first.id;
+        _applyServerModel(selected);
       }
     });
   }
