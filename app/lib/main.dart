@@ -150,7 +150,7 @@ Future<void> main() async {
     options.attachViewHierarchy = false;
     options.beforeSend = prepareCrashReport;
   }, appRunner: run);
-  // 发送通道就绪后补报此前因未初始化、断网或发送失败留在本机的条目。
+  // 发送通道就绪后补报此前因未初始化或交给上报 SDK 失败留在本机的条目。
   unawaited(crashLog?.replayPendingReports());
 }
 

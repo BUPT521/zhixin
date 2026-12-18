@@ -82,8 +82,9 @@ class CrashLog {
   /// 记一条错误。崩溃时进程可能马上结束，所以同步写盘，写完再返回。
   ///
   /// 符合上报条件的条目会同时在文件里记下待上报序号：本次上报成功才清除，
-  /// 通道尚未初始化、断网或发送失败时保留，由下次启动初始化后调用
-  /// [replayPendingReports] 补报。上报关闭或未同意时只写本机记录，不留待报。
+  /// 通道尚未初始化或交给上报 SDK 失败时保留，由下次启动初始化后调用
+  /// [replayPendingReports] 补报；Android 原生层已接收的离线事件由 SDK 自己
+  /// 缓存并在网络恢复后重发。上报关闭或未同意时只写本机记录，不留待报。
   void record(
     Object error,
     StackTrace? stack, {
@@ -145,8 +146,8 @@ class CrashLog {
 
   /// 补报本机文件里还没有成功发出的条目。
   ///
-  /// 只在允许上报且已经同意当前须知时运行；每条成功后立即清除待报标记，
-  /// 中途失败的下次启动还能继续，不会重复发送已经成功的条目。
+  /// 只在允许上报且已经同意当前须知时运行；每条交给上报 SDK 成功后立即清除
+  /// 待报标记，中途失败的下次启动还能继续，不会重复发送已经成功的条目。
   Future<void> replayPendingReports() async {
     if (!reportEnabled || !consentAllowed) return;
     final raw = _read()['crashes'];

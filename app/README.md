@@ -10,7 +10,7 @@ flutter run                 # 接一台 Android 设备或模拟器
 flutter build apk --debug   # 出调试包
 ```
 
-本机调试包默认开启崩溃报告开关，但只有构建时传入 `SENTRY_DSN`（[发布](#发布)一节的同名构建参数）才会初始化 GlitchTip 并真正上传。`tool/build_debug.ps1` 会读取环境变量 `SENTRY_DSN` 或参数 `-SentryDsn` 并传给 `--dart-define=SENTRY_DSN`，同时在 `build/debug/build.md` 里只记“已配置/未配置”而不写 DSN 的值；没有配置时构建仍可安装使用，错误只留在本机 `diagnostics.json`，脚本会给出警告。直接用 `flutter run` 或 `flutter build apk --debug` 调试时如果要看远端事件，需要自行加 `--dart-define=SENTRY_DSN=...`；发版流程缺少 DSN 时仍然直接失败。本机诊断文件里的条目在符合上报条件时会带待报标记，当次发送因通道未就绪、断网或服务端错误失败时保留，下次启动初始化上报通道后由 `CrashLog.replayPendingReports` 补报，成功后清除标记；关闭上报或未同意须知时不记录待报。
+本机调试包默认开启崩溃报告开关，但只有构建时传入 `SENTRY_DSN`（[发布](#发布)一节的同名构建参数）才会初始化 GlitchTip 并真正上传。`tool/build_debug.ps1` 会读取环境变量 `SENTRY_DSN` 或参数 `-SentryDsn` 并传给 `--dart-define=SENTRY_DSN`，同时在 `build/debug/build.md` 里只记“已配置/未配置”而不写 DSN 的值；没有配置时构建仍可安装使用，错误只留在本机 `diagnostics.json`，脚本会给出警告。直接用 `flutter run` 或 `flutter build apk --debug` 调试时如果要看远端事件，需要自行加 `--dart-define=SENTRY_DSN=...`；发版流程缺少 DSN 时仍然直接失败。本机诊断文件里的条目在符合上报条件时会带待报标记，如果当次上报通道尚未就绪或交给 SDK 失败则保留，下次启动初始化上报通道后由 `CrashLog.replayPendingReports` 补报，成功后清除标记；Android 原生 SDK 已接收的离线事件由 SDK 自己缓存并在网络恢复后重发；关闭上报或未同意须知时不记录待报。
 
 改界面或者逻辑时用热重载，不必每次出包再装到手机。`flutter run` 连上设备之后，改完代码在它的会话里按 `r`，一两秒后新代码就在设备上生效，按 `R` 热重启；模拟器与真机都支持，只有改了原生配置或者新增依赖时才需要重新构建安装。
 
