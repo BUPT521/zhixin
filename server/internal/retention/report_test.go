@@ -66,8 +66,8 @@ func TestReporterFillsDaysAndGroupsCohorts(t *testing.T) {
 	if got := report.Daily[10]; got.Installs != 0 {
 		t.Fatalf("11-11 没有上报，应补零，得到 %+v", got)
 	}
-	if got := report.Daily[29]; got.Devices != 2 || got.Installs != 0 || got.Users != 1 {
-		t.Fatalf("11-30 应有两个全设备（含只报活跃的登录设备）、零个匿名安装与一个登录账号，得到 %+v", got)
+	if got := report.Daily[29]; got.Devices != 1 || got.Installs != 0 || got.Users != 1 {
+		t.Fatalf("11-30 应有一个全设备（只报活跃的登录设备）、零个匿名安装与一个登录账号，得到 %+v", got)
 	}
 	if report.Windows.Devices7d != 2 || report.Windows.Devices28d != 2 {
 		t.Fatalf("全设备周月活应按最近 7 天与 28 天去重，得到 %+v", report.Windows)

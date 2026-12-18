@@ -1151,15 +1151,15 @@ func TestPostgresRetention(t *testing.T) {
 		deviceDays[1].Day.Format(retention.DayLayout) != "2026-11-25" || deviceDays[1].Count != 2 {
 		t.Fatalf("每日全设备活跃不对：%+v", deviceDays)
 	}
-	if total, err := st.DistinctDeviceActiveSince(ctx, "2026-11-01"); err != nil || total != 3 {
-		t.Fatalf("全设备去重活跃应为三个安装（含只报活跃的登录设备），得到 total=%d err=%v", total, err)
+	if total, err := st.DistinctDeviceActiveSince(ctx, "2026-11-01"); err != nil || total != 2 {
+		t.Fatalf("全设备去重活跃应为两个安装（匿名安装与只报活跃的登录设备），得到 total=%d err=%v", total, err)
 	}
 	versions, err := st.DeviceVersionSharesSince(ctx, "2026-11-01")
 	if err != nil {
 		t.Fatalf("device versions: %v", err)
 	}
-	if len(versions) != 3 {
-		t.Fatalf("全设备版本分布应含 1.0.0、1.1.0 与 0.9.0：%+v", versions)
+	if len(versions) != 2 {
+		t.Fatalf("区间内全设备版本分布应含 1.0.0 与 1.1.0，不含区间外的 0.9.0：%+v", versions)
 	}
 	cohorts, err := st.InstallRetentionCohorts(ctx, "2026-11-01")
 	if err != nil {

@@ -47,7 +47,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0009 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
-		`DROP TABLE IF EXISTS install_feature_active`,
+		`DROP TABLE IF EXISTS device_active, install_feature_active`,
+		`ALTER TABLE install_active ADD COLUMN IF NOT EXISTS app_version TEXT, ADD COLUMN IF NOT EXISTS platform TEXT`,
 		`CREATE TABLE sync_state (
 			user_id TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
 			head BIGINT NOT NULL DEFAULT 0,
