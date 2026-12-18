@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -132,12 +131,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
             ? LayoutBuilder(
                 builder: (context, track) {
                   final trackWidth = track.maxWidth;
-                  final isRtl = Directionality.of(context) == TextDirection.rtl;
-                  final slotW = trackWidth / count;
-                  final anim = Listenable.merge([
-                    _slider.position,
-                    _slider.lift,
-                  ]);
                   return Listener(
                     behavior: HitTestBehavior.translucent,
                     // 按住选中的那一项才抬起滑块，与底部四栏同一套物理：不必等
@@ -164,52 +157,55 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
+                          // 平底画在文字下面，透镜画在文字上面：按住与拖动时
+                          // 透过透镜看得见下面的页签。
                           Positioned.fill(
                             child: IgnorePointer(
-                              child: AnimatedBuilder(
-                                animation: anim,
-                                builder: (context, _) {
-                                  final pos = _slider.position.value;
-                                  final lift = Curves.easeOutCubic.transform(
-                                    _slider.lift.value,
-                                  );
-                                  final logicalX = pos * slotW;
-                                  final dx = isRtl
-                                      ? (trackWidth - slotW - logicalX)
-                                      : logicalX;
-                                  final stretchAmt =
-                                      _slider.stretch.abs() * 0.05 * lift;
-                                  final scaleX = 1.0 + 0.04 * lift + stretchAmt;
-                                  final scaleY =
-                                      1.0 + 0.06 * lift - stretchAmt * 0.45;
-                                  return Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Transform.translate(
-                                      offset: Offset(dx, 0),
-                                      child: Transform.scale(
-                                        scaleX: scaleX,
-                                        scaleY: scaleY,
-                                        child: SizedBox(
-                                          width: slotW,
-                                          height: double.infinity,
-                                          child: RepaintBoundary(
-                                            child: _LiquidSegmentedThumb(
-                                              theme: theme,
-                                              light: light,
-                                              reduceTransparency:
-                                                  reduceTransparency,
-                                              lift: lift,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
+                              child: ZhixinSlotCapsule(
+                                slider: _slider,
+                                trackWidth: trackWidth,
+                                count: count,
+                                grow: ZhixinGlassLens.segmentGrow,
+                                child: _SegmentedPlatter(
+                                  theme: theme,
+                                  light: light,
+                                  reduceTransparency: reduceTransparency,
+                                  lift: _slider.lift,
+                                ),
                               ),
                             ),
                           ),
                           row,
+                          if (!reduceTransparency)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: RepaintBoundary(
+                                  child: ZhixinSlotCapsule(
+                                    slider: _slider,
+                                    trackWidth: trackWidth,
+                                    count: count,
+                                    grow: ZhixinGlassLens.segmentGrow,
+                                    child: CustomPaint(
+                                      key: const ValueKey('segmented-lens'),
+                                      painter: ZhixinLensPainter(
+                                        lift: _slider.lift,
+                                        light: light,
+                                        borderRadius: theme.radius.control,
+                                        textDirection: Directionality.of(
+                                          context,
+                                        ),
+                                        pixelRatio:
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ),
+                                        solidBorderColor:
+                                            theme.colors.outlineVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -271,27 +267,30 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     return fits;
   }
 
-  // 分段条放不下、退回滚动排布或减少透明度时，选中项取轨道底色换算出来的玻璃面
-  // 颜色；等宽排布时这块底色由滑块自己绘制，并带切面高光与暗色轮廓。
+  // 分段条放不下、退回滚动排布或减少透明度时，选中项直接画成平底：与等宽排布
+  // 静息态的平底同一种颜色，不带投影；减少透明度时换成一圈实色描边。
   static ShapeDecoration _restingSelection(
     ZhixinTheme theme, {
     required bool selected,
     required bool light,
+    bool reduceTransparency = false,
   }) => ShapeDecoration(
     color: selected
-        ? ZhixinGlass.faceOn(theme.colors.surfaceContainerHigh, light: light)
+        ? ZhixinGlassLens.platterOnTrack(theme)
         : Colors.transparent,
-    shadows: selected
-        ? [
-            BoxShadow(
-              color: const Color(0xFF000000)
-                  .withValues(alpha: light ? 0.07 : 0.26),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ]
-        : null,
-    shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
+    shape: RoundedSuperellipseBorder(
+      borderRadius: theme.radius.control,
+      side: !selected
+          ? BorderSide.none
+          : reduceTransparency
+          ? BorderSide(color: theme.colors.outlineVariant, width: 0.75)
+          : light
+          ? BorderSide(
+              color: const Color(0xFF000000).withValues(alpha: 0.06),
+              width: 0.5,
+            )
+          : BorderSide.none,
+    ),
   );
 
   Widget _segment(
@@ -363,6 +362,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
           theme,
           selected: isSelected,
           light: light,
+          reduceTransparency: context.reduceTransparency,
         ),
         child: content,
       );
@@ -374,7 +374,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       behavior: HitTestBehavior.opaque,
       focusedOutlineStyle: forui.FFocusedOutlineStyle(
         color: theme.colors.onSurface,
-        borderRadius: theme.radius.card,
+        borderRadius: theme.radius.control,
         width: 2,
         spacing: -2,
       ),
@@ -422,14 +422,13 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
   }
 }
 
-/// 分段控件选中滑块：一块玻璃透镜，面层颜色由轨道底色按液态玻璃的面层传递算出，
-/// 切面高光与暗色轮廓由 [ZhixinGlassChromePainter] 绘制；浮起时阴影更远、切面更亮。
+/// 分段控件选中项的平底：静息时一块不带投影与切面的纯色，按住与拖动时淡出，
+/// 由文字上面那层透镜接手（[ZhixinLensPainter]）。
 ///
-/// 按下与拖动用同一套面层，不切换成真实背景采样：拖动时改采样会在按住与拖动之间
-/// 换一次底色，看起来像跳了一下；滑块下面本来只有轨道底色，算出来的面层与采样结果
-/// 也是同一个颜色，不必为一枚滑块多开一次离屏采样。
-class _LiquidSegmentedThumb extends StatelessWidget {
-  const _LiquidSegmentedThumb({
+/// 浅色下平底是纯白、轨道是浅灰，两者只差一档，另描一圈很淡的发丝边；深色下
+/// 两者差得开，不描边。减少透明度时退回带描边与轻投影的实色块。
+class _SegmentedPlatter extends StatelessWidget {
+  const _SegmentedPlatter({
     required this.theme,
     required this.light,
     required this.reduceTransparency,
@@ -439,68 +438,31 @@ class _LiquidSegmentedThumb extends StatelessWidget {
   final ZhixinTheme theme;
   final bool light;
   final bool reduceTransparency;
-  final double lift;
+  final Animation<double> lift;
 
   @override
   Widget build(BuildContext context) {
-    final radius = theme.radius.control;
     if (reduceTransparency) {
       return DecoratedBox(
+        key: const ValueKey('segmented-platter'),
         decoration: _ZhixinSegmentedState._restingSelection(
           theme,
           selected: true,
           light: light,
+          reduceTransparency: true,
         ),
       );
     }
-
-    final strength = lerpDouble(0.85, 1.2, lift)!;
-    final chrome = ZhixinGlassChromePainter(
-      borderRadius: radius,
-      textDirection: Directionality.of(context),
-      light: light,
-      reduceTransparency: false,
-      solidBorderColor: theme.colors.outlineVariant,
-      strength: strength,
-      pixelRatio: MediaQuery.devicePixelRatioOf(context),
-    );
-
-    // 滑块下面只有轨道底色，面层颜色可以直接算出来，不必为一枚滑块再采样一次
-    // 背景；按住与拖动用同一套面层，浮起过程里不会换色。
-    final face = DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(borderRadius: radius),
-        color: ZhixinGlass.faceOn(
-          theme.colors.surfaceContainerHigh,
-          light: light,
-        ),
-      ),
-      child: const SizedBox.expand(),
-    );
-
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(borderRadius: radius),
-        shadows: [
-          BoxShadow(
-            color: const Color(0xFF000000).withValues(
-              alpha: light
-                  ? lerpDouble(0.07, 0.14, lift)!
-                  : lerpDouble(0.26, 0.40, lift)!,
-            ),
-            blurRadius: lerpDouble(6, 16, lift)!,
-            offset: Offset(0, lerpDouble(2, 6, lift)!),
-          ),
-        ],
-      ),
-      // 切面叠在面层之上、不参与裁剪：高光跨在轮廓线上，轮廓压在轮廓之外。
-      child: Stack(
-        children: [
-          ClipRSuperellipse(borderRadius: radius, child: face),
-          Positioned.fill(
-            child: IgnorePointer(child: CustomPaint(painter: chrome)),
-          ),
-        ],
+    return CustomPaint(
+      key: const ValueKey('segmented-platter'),
+      painter: ZhixinLensPlatterPainter(
+        lift: lift,
+        color: ZhixinGlassLens.platterOnTrack(theme),
+        borderRadius: theme.radius.control,
+        textDirection: Directionality.of(context),
+        edgeColor: light
+            ? const Color(0xFF000000).withValues(alpha: 0.06)
+            : null,
       ),
     );
   }

@@ -78,6 +78,15 @@ class ZhixinMotion {
     damping: 41.3,
   );
 
+  /// 选中胶囊浮起成透镜、落回平底的弹簧：阻尼比约 0.62，按下时放大过冲约 8%，
+  /// 松手落回时略微缩过一点再回到原大小，像一滴液体落定。约 0.15 秒到峰，
+  /// 0.25 秒落定，比柔性反馈软，只用于底栏与分段控件的选中胶囊。
+  static const SpringDescription _lensSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 700.0,
+    damping: 32.8,
+  );
+
   /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
   /// 适合分段滑块、底栏选中反馈与菜单弹出。
   static final Curve _springSnappy = ZhixinSpringCurve(
@@ -150,6 +159,9 @@ class ZhixinMotion {
 
   /// 柔性反馈的物理参数：可打断的选中落位也用它。
   SpringDescription get flexSpringDescription => _flexSpring;
+
+  /// 选中胶囊浮起与落回的物理参数：带一次可见的过冲，见 [_lensSpring]。
+  SpringDescription get lensSpringDescription => _lensSpring;
 
   /// 柔性反馈的默认时长：让弹簧完整走完一次回弹。
   Duration get flexDuration => const Duration(milliseconds: 180);

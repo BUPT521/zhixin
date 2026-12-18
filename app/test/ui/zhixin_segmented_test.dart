@@ -4,7 +4,6 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/theme.dart';
-import 'package:zhixin/ui/design/zhixin_glass.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/design/zhixin_select.dart';
 
@@ -196,18 +195,8 @@ void main() {
       of: find.text('日程'),
       matching: find.byType(ConstrainedBox),
     );
-    // 静息态选中滑块的面层颜色由轨道底色换算而来，不启用离屏 BackdropFilter。
-    final colors = tester
-        .element(find.byType(ZhixinSegmented<String>))
-        .zhixin
-        .colors;
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is DecoratedBox &&
-          widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color ==
-              ZhixinGlass.faceOn(colors.surfaceContainerHigh, light: true),
-    );
+    // 静息态的选中项是一块平底，不带投影与切面，也不启用离屏 BackdropFilter。
+    final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
@@ -318,18 +307,8 @@ void main() {
     expect(widths.toSet().length, 1, reason: '四个页签应当等宽：$widths');
 
     // 选中面是一块，中心与当前项的中心对齐；切换之后跟着新的一项。
-    final trackColor = tester
-        .element(find.byType(ZhixinSegmented<int>))
-        .zhixin
-        .colors
-        .surfaceContainerHigh;
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is DecoratedBox &&
-          widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color ==
-              ZhixinGlass.faceOn(trackColor, light: true),
-    );
+    // 静息态的选中项是一块平底，不带投影与切面，也不启用离屏 BackdropFilter。
+    final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     expect(
       tester.getCenter(thumb).dx,
@@ -525,13 +504,8 @@ void main() {
         .element(find.byType(ZhixinSegmented<String>))
         .zhixin
         .colors;
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is DecoratedBox &&
-          widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color ==
-              ZhixinGlass.faceOn(colors.surfaceContainerHigh, light: true),
-    );
+    // 静息态的选中项是一块平底，不带投影与切面，也不启用离屏 BackdropFilter。
+    final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     final restRect = tester.getRect(thumb);
 

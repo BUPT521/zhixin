@@ -9,7 +9,7 @@ import 'zhixin_glass.dart';
 /// 宽屏导航（界面重设计方案第 6 节）：宽度达到 [wideBreakpoint] 时底栏移到左侧
 /// 竖排，栏目与底栏相同。
 ///
-/// 竖排胶囊贴左缘、竖直居中，仍是悬浮液态玻璃；选中块与底栏同一种中性面层，
+/// 竖排胶囊贴左缘、竖直居中，仍是悬浮液态玻璃；选中块与底栏静息态同一块平底，
 /// 主题色只给图标与文字。宽屏多半有键盘与指针，这里不做底栏那种横向拖动切栏，
 /// 只接点按、方向键与回车。系统开减少动态效果时选中块直接跳位。
 class ZhixinSideRail extends StatelessWidget {
@@ -91,16 +91,10 @@ class ZhixinSideRail extends StatelessWidget {
                                 ? (light
                                       ? theme.colors.surfaceContainerHigh
                                       : theme.colors.surfaceSelected)
-                                : ZhixinGlass.faceOn(
-                                    theme.colors.surface,
+                                // 与底栏静息态同一块平底：不带投影与切面。
+                                : ZhixinGlassLens.platterOnGlass(
+                                    theme,
                                     light: light,
-                                  ),
-                            shadows: reduceTransparency
-                                ? null
-                                : ZhixinGlass.outerShadows(
-                                    light: light,
-                                    reduceTransparency: false,
-                                    subtle: true,
                                   ),
                             shape: RoundedSuperellipseBorder(
                               borderRadius: BorderRadius.circular(

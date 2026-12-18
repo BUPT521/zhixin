@@ -4,8 +4,16 @@ part of 'zhixin_glass.dart';
 
 /// 等宽液态滑块物理引擎，由悬浮底栏与页内分段控件共用。
 ///
-/// 管理连续槽位坐标（含临界阻尼弹簧落位与松手速度延续）、拖动浮起放大进度、
-/// 横向速度拉伸因子与边缘橡皮筋阻尼。
+/// 管理连续槽位坐标（含临界阻尼弹簧落位与松手速度延续）、浮起进度、横向速度
+/// 拉伸因子与边缘橡皮筋阻尼。
+///
+/// 浮起进度 [lift] 由一枚带过冲的弹簧驱动（[ZhixinMotion.lensSpringDescription]），
+/// 数值会短暂越过 1 或落到 0 以下：按住时透镜放大过头一点再回来，松手时略缩一点
+/// 再落定。透明度这类量取 [liftProgress]（夹在 0 到 1），尺寸取原值。
+///
+/// 浮起有三种来源：按住当前项、横向拖动、点别的项切换。最后一种是“行进中的透镜”：
+/// 胶囊离开原位时浮起，快到目标时落回平底，与 iOS 26 的底栏一致；程序切换（页面
+/// 左右滑动带动的同步）不浮起。
 class ZhixinSlotSliderController {
   ZhixinSlotSliderController({
     required TickerProvider vsync,
@@ -22,12 +30,7 @@ class ZhixinSlotSliderController {
          vsync: vsync,
          value: initialIndex.toDouble(),
        ),
-       _lift = AnimationController(
-         vsync: vsync,
-         duration: const Duration(milliseconds: 120),
-         reverseDuration: const Duration(milliseconds: 150),
-         value: 0.0,
-       ),
+       _lift = AnimationController.unbounded(vsync: vsync, value: 0.0),
        _lastHapticSlot = initialIndex,
        _targetSlot = initialIndex {
     _position.addListener(_onPositionChanged);
@@ -57,8 +60,25 @@ class ZhixinSlotSliderController {
   double? _animatingTarget;
   bool _disposed = false;
 
+  /// 手指正按在当前项上。
+  bool _pressed = false;
+
+  /// 点按切换的透镜正在行进：快到目标时落回平底。
+  bool _transit = false;
+
+  /// 行进中的透镜浮到的高度：比按住低一档，跨一格时弹簧还没升满就开始落。
+  static const double _transitLift = 0.8;
+
+  /// 胶囊离目标还剩多少格时落回平底。
+  static const double _transitLandDistance = 0.3;
+
   Animation<double> get position => _position;
+
+  /// 浮起进度的原值，带弹簧过冲，可能略大于 1 或略小于 0。
   Animation<double> get lift => _lift;
+
+  /// 夹在 0 到 1 之间的浮起进度，给透明度与颜色用。
+  double get liftProgress => _lift.value.clamp(0.0, 1.0);
   double get stretch => _stretch;
   bool get dragging => _dragging;
 
@@ -78,6 +98,12 @@ class ZhixinSlotSliderController {
     final count = countProvider();
     _ensureSlotState(count);
     final pos = _position.value;
+    if (_transit &&
+        !_dragging &&
+        (pos - _targetSlot).abs() <= _transitLandDistance) {
+      _transit = false;
+      if (!_pressed) _setLift(false);
+    }
     if (_dragging) {
       for (var i = 0; i < count; i++) {
         final focus = _proximityFocus(i, pos);
@@ -151,17 +177,30 @@ class ZhixinSlotSliderController {
     _position.animateWith(simulation);
   }
 
-  void _setLift(bool active) {
+  void _setLift(bool active, {double height = 1.0}) {
+    final target = active ? height : 0.0;
     final reduce = contextProvider().reduceMotion;
     if (reduce) {
-      _lift.value = active ? 1.0 : 0.0;
+      _lift.value = target;
       return;
     }
-    if (active) {
-      _lift.forward();
-    } else {
-      _lift.reverse();
-    }
+    if (_lift.value == target && !_lift.isAnimating) return;
+    _lift.animateWith(
+      SpringSimulation(
+        const ZhixinMotion().lensSpringDescription,
+        _lift.value,
+        target,
+        _lift.velocity,
+        snapToEnd: true,
+      ),
+    );
+  }
+
+  /// 点别的项切换时，透镜从原位浮起，行进到目标附近再落回平底。
+  void _beginTransit() {
+    if (contextProvider().reduceMotion) return;
+    _transit = true;
+    if (!_pressed) _setLift(true, height: _transitLift);
   }
 
   double _rawSlotForDx(double dx, double trackWidth) {
@@ -201,8 +240,17 @@ class ZhixinSlotSliderController {
 
   /// 手指一按就抬起胶囊，不必等横向拖动识别；抬起后拖动仍然连续跟手。
   void press(bool active) {
+    if (!active) {
+      final wasPressed = _pressed;
+      _pressed = false;
+      // 松手时透镜还在行进就让行进自己落地；只有真的按住过当前项才在这里落回。
+      if (_dragging || _transit || !wasPressed) return;
+      _setLift(false);
+      return;
+    }
     if (_dragging) return;
-    _setLift(active);
+    _pressed = true;
+    _setLift(true);
   }
 
   /// 按下的位置落在当前选中项上时才抬起胶囊。
@@ -231,6 +279,7 @@ class ZhixinSlotSliderController {
     _dragStartSlot = indexProvider();
     _lastHapticSlot = _position.value.round().clamp(0, count - 1);
     _dragging = true;
+    _transit = false;
     _stretch = 0.0;
     _onPositionChanged();
     onDragStateChanged?.call();
@@ -282,9 +331,16 @@ class ZhixinSlotSliderController {
 
     _dragging = false;
     _stretch = 0.0;
+    _pressed = false;
     onDragStateChanged?.call();
-    _setLift(false);
     _setTransitionTarget(target);
+    // 松手时离目标还远，透镜保持浮起滑过去，到了再落回平底；已经在位就直接落。
+    if ((_position.value - target).abs() > _transitLandDistance &&
+        !contextProvider().reduceMotion) {
+      _transit = true;
+    } else {
+      _setLift(false);
+    }
     _animateToSlot(target.toDouble(), velocitySlotsPerSecond: velocitySlots);
 
     if (target != currentIndex) {
@@ -297,6 +353,8 @@ class ZhixinSlotSliderController {
     if (!_dragging) return;
     _dragging = false;
     _stretch = 0.0;
+    _pressed = false;
+    _transit = false;
     onDragStateChanged?.call();
     _setLift(false);
     final target = indexProvider();
@@ -308,6 +366,9 @@ class ZhixinSlotSliderController {
     final current = indexProvider();
     if (index != current || _targetSlot != index) {
       _setTransitionTarget(index);
+      if ((_position.value - index).abs() > _transitLandDistance) {
+        _beginTransit();
+      }
       _animateToSlot(index.toDouble());
     }
     onChange(index);

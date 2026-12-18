@@ -20,3 +20,4 @@ part 'zhixin_glass_surface.dart';
 part 'zhixin_glass_painters.dart';
 part 'zhixin_glass_decoration.dart';
 part 'zhixin_glass_slider.dart';
+part 'zhixin_glass_lens.dart';

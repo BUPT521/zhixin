@@ -1,5 +1,3 @@
-import 'dart:ui' show lerpDouble;
-
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -161,12 +159,53 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
               minHeight: ZhixinBottomBar._barMinHeight,
             ),
             // 底栏比 48 高的控件高一截，圆角取任意高度的胶囊档，两侧才不会各留
-            // 一段直边。
-            child: RepaintBoundary(
-              child: ZhixinLiquidGlass(
-                borderRadius: kCapsuleRadius,
-                child: track,
-              ),
+            // 一段直边。透镜画在玻璃底座外面的一层：底座要裁出形状给毛玻璃用，
+            // 透镜放大时越出底座上下缘，放在里面会被裁掉。
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                RepaintBoundary(
+                  child: ZhixinLiquidGlass(
+                    borderRadius: kCapsuleRadius,
+                    child: track,
+                  ),
+                ),
+                if (!reduceTransparency)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: RepaintBoundary(
+                        child: Padding(
+                          padding: const EdgeInsets.all(
+                            ZhixinBottomBar._innerPadding,
+                          ),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) =>
+                                ZhixinSlotCapsule(
+                                  slider: _slider,
+                                  trackWidth: constraints.maxWidth,
+                                  count: widget.items.length,
+                                  grow: ZhixinGlassLens.barGrow,
+                                  child: CustomPaint(
+                                    key: const ValueKey('bottom-bar-lens'),
+                                    painter: ZhixinLensPainter(
+                                      lift: _slider.lift,
+                                      light: light,
+                                      borderRadius: kCapsuleRadius,
+                                      textDirection: Directionality.of(context),
+                                      pixelRatio: MediaQuery.devicePixelRatioOf(
+                                        context,
+                                      ),
+                                      solidBorderColor:
+                                          theme.colors.outlineVariant,
+                                    ),
+                                  ),
+                                ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -182,258 +221,81 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
     required double trackWidth,
   }) {
     final count = widget.items.length;
-    final slotWidth = trackWidth / count;
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
-    final anim = Listenable.merge([_slider.position, _slider.lift]);
 
     return Stack(
       alignment: Alignment.center,
       children: [
-        // 可拖动滑动的液态玻璃选中胶囊。
+        // 选中胶囊的平底：画在图标下面，静息时只有这一块纯色；按住、拖动与点别的栏
+        // 切换时淡出，换成底座外面那层透镜。
         Positioned.fill(
           child: IgnorePointer(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              // 胶囊的外观只建一次：面层深浅、外投影与切面强度随抬起高度变化，
-              // 由画笔的 repaint 通道逐帧重画。这里每帧只换位移与拉伸的两个
-              // 变换，子树本身不重建。
-              child: AnimatedBuilder(
-                animation: anim,
-                child: SizedBox(
-                  width: slotWidth,
-                  height: double.infinity,
-                  child: _LiquidPill(
-                    theme: theme,
-                    light: light,
-                    reduceTransparency: reduceTransparency,
-                    lift: _slider.lift,
-                  ),
-                ),
-                builder: (context, child) {
-                  final pos = _slider.position.value;
-                  final lift = _liftCurve.transform(_slider.lift.value);
-                  final logicalX = pos * slotWidth;
-                  final dx = isRtl
-                      ? (trackWidth - slotWidth - logicalX)
-                      : logicalX;
-                  final stretchAmt = _slider.stretch.abs() * 0.05 * lift;
-                  final scaleX = 1.0 + 0.04 * lift + stretchAmt;
-                  final scaleY = 1.0 + 0.06 * lift - stretchAmt * 0.45;
-                  return Transform.translate(
-                    offset: Offset(dx, 0),
-                    child: Transform.scale(
-                      scaleX: scaleX,
-                      scaleY: scaleY,
-                      child: child,
+            child: ZhixinSlotCapsule(
+              slider: _slider,
+              trackWidth: trackWidth,
+              count: count,
+              grow: ZhixinGlassLens.barGrow,
+              child: reduceTransparency
+                  ? DecoratedBox(
+                      key: const ValueKey('bottom-bar-platter'),
+                      decoration: ShapeDecoration(
+                        // 选中块的底色取中性表面，主题色只出现在图标与文字上。
+                        color: light
+                            ? theme.colors.surfaceContainerHigh
+                            : theme.colors.surfaceSelected,
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: kCapsuleRadius,
+                          side: BorderSide(
+                            color: theme.colors.outlineVariant,
+                            width: 0.75,
+                          ),
+                        ),
+                      ),
+                    )
+                  : CustomPaint(
+                      key: const ValueKey('bottom-bar-platter'),
+                      painter: ZhixinLensPlatterPainter(
+                        lift: _slider.lift,
+                        color: ZhixinGlassLens.platterOnGlass(
+                          theme,
+                          light: light,
+                        ),
+                        borderRadius: kCapsuleRadius,
+                        textDirection: Directionality.of(context),
+                      ),
                     ),
-                  );
-                },
-              ),
             ),
           ),
         ),
         // 四栏图标与标签：拖动时随胶囊实时过渡；点按或程序跨栏切换只过渡起止两栏，
         // 中间经过的槽位保持未选中色与静息态。
-        Row(
-          children: [
-            for (final (i, item) in widget.items.indexed)
-              Expanded(
-                child: _BottomBarSlot(
-                  index: i,
-                  item: item,
-                  selected: i == widget.index,
-                  position: _slider.position,
-                  focusOf: _slider.focusOf,
-                  activeColor: theme.colors.primary,
-                  inactiveColor: theme.colors.onSurfaceVariant,
-                  onTap: () => _slider.handleTap(i),
+        // 四栏撑满底座的内框：平底与底座外那层透镜都按这块内框定位，两者一样大。
+        ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight:
+                ZhixinBottomBar._barMinHeight -
+                2 * ZhixinBottomBar._innerPadding,
+          ),
+          child: Row(
+            children: [
+              for (final (i, item) in widget.items.indexed)
+                Expanded(
+                  child: _BottomBarSlot(
+                    index: i,
+                    item: item,
+                    selected: i == widget.index,
+                    position: _slider.position,
+                    focusOf: _slider.focusOf,
+                    activeColor: theme.colors.primary,
+                    inactiveColor: theme.colors.onSurfaceVariant,
+                    onTap: () => _slider.handleTap(i),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ],
     );
   }
-}
-
-List<BoxShadow> _pillShadows({required bool light, required double lift}) {
-  final rest = ZhixinGlass.outerShadows(
-    light: light,
-    reduceTransparency: false,
-    subtle: true,
-  );
-  final lifted = ZhixinGlass.outerShadows(
-    light: light,
-    reduceTransparency: false,
-  );
-  return [
-    for (var i = 0; i < rest.length; i++)
-      BoxShadow.lerp(rest[i], lifted[i], lift) ?? rest[i],
-  ];
-}
-
-/// 抬起进度的插值曲线：按下与松手的浮起、落下都用这一条。
-const Curve _liftCurve = Curves.easeOutCubic;
-
-/// 选中的液态玻璃滑动胶囊。
-///
-/// 外观随抬起高度连续变化：面层深浅、外投影与切面强度都按 [lift] 插值。三项都由
-/// 画笔直接绘制并监听 [lift] 重画，组件本身在切栏与拖动期间不重建，避免每帧重排
-/// 一遍装饰与两级模糊阴影。
-class _LiquidPill extends StatelessWidget {
-  const _LiquidPill({
-    required this.theme,
-    required this.light,
-    required this.reduceTransparency,
-    required this.lift,
-  });
-
-  final ZhixinTheme theme;
-  final bool light;
-  final bool reduceTransparency;
-  final Animation<double> lift;
-
-  @override
-  Widget build(BuildContext context) {
-    final radius = kCapsuleRadius;
-    if (reduceTransparency) {
-      return DecoratedBox(
-        decoration: ShapeDecoration(
-          // 选中块的底色取中性表面，主题色只出现在图标与文字上。
-          color: light
-              ? theme.colors.surfaceContainerHigh
-              : theme.colors.surfaceSelected,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: radius,
-            side: BorderSide(color: theme.colors.outlineVariant, width: 0.75),
-          ),
-        ),
-      );
-    }
-
-    final direction = Directionality.of(context);
-    return CustomPaint(
-      // 面层：外投影与主题色底色，与其余悬浮控制层共用同一套外投影令牌——静息取
-      // 轻量那一组，浮起时插值到常规那一组。
-      painter: _PillFacePainter(
-        lift: lift,
-        theme: theme,
-        light: light,
-        radius: radius,
-        textDirection: direction,
-      ),
-      // 切面叠在面层之上、不参与裁剪：高光跨在轮廓线上，轮廓压在轮廓之外。胶囊的
-      // 面层是按底栏面层算出来的颜色，这里不再采一次背景。
-      foregroundPainter: _PillChromePainter(
-        lift: lift,
-        theme: theme,
-        light: light,
-        radius: radius,
-        textDirection: direction,
-        pixelRatio: MediaQuery.devicePixelRatioOf(context),
-      ),
-    );
-  }
-}
-
-/// 胶囊的面层与外投影，按抬起高度插值。
-class _PillFacePainter extends CustomPainter {
-  _PillFacePainter({
-    required this.lift,
-    required this.theme,
-    required this.light,
-    required this.radius,
-    required this.textDirection,
-  }) : super(repaint: lift);
-
-  final Animation<double> lift;
-  final ZhixinTheme theme;
-  final bool light;
-  final BorderRadius radius;
-  final TextDirection textDirection;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final rect = Offset.zero & size;
-    final silhouette = radius.resolve(textDirection).toRSuperellipse(rect);
-    final progress = _liftCurve.transform(lift.value.clamp(0.0, 1.0));
-
-    final shadows = _pillShadows(light: light, lift: progress);
-    for (final shadow in shadows) {
-      canvas.drawRSuperellipse(
-        silhouette.shift(shadow.offset),
-        shadow.toPaint(),
-      );
-    }
-
-    // 胶囊叠在底栏这块玻璃上，面层按底栏背后的页面底色只换算一次。底色不再叠
-    // 主题色：换主题色时只有图标与文字换色，选中块保持中性，浮起靠外投影说明。
-    final face = ZhixinGlass.faceOn(theme.colors.surface, light: light);
-    canvas.drawRSuperellipse(silhouette, Paint()..color = face);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PillFacePainter oldDelegate) =>
-      oldDelegate.lift != lift ||
-      oldDelegate.theme != theme ||
-      oldDelegate.light != light ||
-      oldDelegate.radius != radius ||
-      oldDelegate.textDirection != textDirection;
-}
-
-/// 胶囊的切面：浮起时高光增强，按抬起高度插值。
-///
-/// 强度按百分位取整，同一档复用同一个画笔：抬起过程里不会逐帧新建切面画笔，接上
-/// 着色器缓存之后也不会逐帧新建着色器实例，1% 的档差看不出来。
-class _PillChromePainter extends CustomPainter {
-  _PillChromePainter({
-    required this.lift,
-    required this.theme,
-    required this.light,
-    required this.radius,
-    required this.textDirection,
-    required this.pixelRatio,
-  }) : super(repaint: lift);
-
-  final Animation<double> lift;
-  final ZhixinTheme theme;
-  final bool light;
-  final BorderRadius radius;
-  final TextDirection textDirection;
-  final double pixelRatio;
-
-  ZhixinGlassChromePainter? _delegate;
-  int _step = -1;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final progress = _liftCurve.transform(lift.value.clamp(0.0, 1.0));
-    final step = (lerpDouble(0.9, 1.15, progress)! * 100).round();
-    if (step != _step) {
-      _step = step;
-      _delegate = ZhixinGlassChromePainter(
-        borderRadius: radius,
-        textDirection: textDirection,
-        light: light,
-        reduceTransparency: false,
-        solidBorderColor: theme.colors.outlineVariant,
-        strength: step / 100,
-        pixelRatio: pixelRatio,
-      );
-    }
-    _delegate!.paint(canvas, size);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PillChromePainter oldDelegate) =>
-      oldDelegate.lift != lift ||
-      oldDelegate.theme != theme ||
-      oldDelegate.light != light ||
-      oldDelegate.radius != radius ||
-      oldDelegate.textDirection != textDirection ||
-      oldDelegate.pixelRatio != pixelRatio;
 }
 
 /// 单个底栏槽位：支持点击、语义播报、选中瞬间弹簧微弹，以及随液态胶囊靠近
