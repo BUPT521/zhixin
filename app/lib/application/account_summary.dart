@@ -71,8 +71,9 @@ class AccountSummaryReader {
     if (snapshot.signedIn) {
       if (canNetwork && withQuota) quota = await readQuota();
       localDeviceId = await readDeviceId();
-      // 设备一节读同步服务缓存的名册；读取失败只记诊断，不阻塞这一页。
-      if (canNetwork) await sync.refreshDevices();
+      // 设备一节读同步服务缓存的名册；读取失败只记诊断，不阻塞这一页，
+      // 更不能让账号摘要整体失败后在界面上显示成未登录。
+      if (canNetwork) await sync.refreshDevices(bestEffort: true);
     }
     return AccountSummary(
       snapshot: snapshot,

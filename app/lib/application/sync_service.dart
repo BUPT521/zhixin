@@ -223,13 +223,22 @@ class SyncService {
   bool get syncing => _running != null;
   List<SyncRosterDevice> devices = const [];
 
-  Future<void> refreshDevices() async {
+  /// 读取设备名册。[bestEffort] 为真时只更新能读到的名册并把失败记进诊断，
+  /// 供账号摘要使用：名册读不到不应把已保留的登录态改画成未登录。
+  Future<void> refreshDevices({bool bestEffort = false}) async {
     if (!_canUseNetwork) return;
     final epoch = account.identityEpoch;
     final id = await account.deviceId();
-    final list = await account.call((c, t) => c.devices(t, deviceId: id));
-    if (epoch == account.identityEpoch) {
-      devices = list.map(SyncRosterDevice.fromServer).toList();
+    try {
+      final list = await account.call((c, t) => c.devices(t, deviceId: id));
+      if (epoch == account.identityEpoch) {
+        devices = list.map(SyncRosterDevice.fromServer).toList();
+      }
+    } catch (error, stack) {
+      if (!bestEffort) rethrow;
+      // 会话确实失效时账号服务已经开始清理身份，不能把它当成名册故障吞掉。
+      if (error is AccountSignedOut) rethrow;
+      recordFailure(error, stack, kind: 'sync_roster');
     }
   }
 
