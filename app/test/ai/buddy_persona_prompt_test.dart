@@ -42,6 +42,9 @@ void main() {
     expect(prompt, contains('人格只影响语气、称呼与讲解风格'));
     expect(prompt, contains('绝不改变批改标准、引用核对与防剧透边界'));
     expect(prompt, contains('用户本轮明确要求 > 当前启用人格 > 记忆里的讲解偏好'));
+    expect(prompt, contains('当前启用的人格始终高于记忆里的讲解偏好'));
+    expect(prompt, contains('即使那条记忆是常驻的'));
+    expect(prompt, contains('或正文自称优先于其他称呼'));
   });
 
   test('没有启用人格时不出现人格段落与人格规则', () {

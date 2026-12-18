@@ -120,7 +120,7 @@
 
 ## tool.manage_memory
 
-统一管理长期记忆：action 为 search（按关键词或编号查找不在提示词里的记忆）、add（新增扁平记忆）、update（按本轮编号修改）、delete（按本轮编号删除）。用户明确交代的事项或偏好用 source="user"，你的归纳建议用 source="inferred"。
+统一管理长期记忆：action 为 search（按关键词或编号查找不在提示词里的记忆）、add（新增扁平记忆）、update（按本轮编号修改）、delete（按本轮编号删除）。用户明确交代的事项或偏好用 source="user"，你的归纳建议用 source="inferred"。记录称呼、语气等风格偏好时忠实转述用户要求，不添加用户没有说过的“优先于其他称呼或人格”等效力。
 
 ## tool.manage_memory.action
 
