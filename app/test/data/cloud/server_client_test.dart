@@ -931,6 +931,36 @@ void main() {
       ),
     );
   });
+
+  test('登录设备活跃上报走设备接口并带版本、平台与功能位', () async {
+    final server = FakeServer();
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: server.client,
+    );
+
+    await client.reportDevice(
+      installId: '0f8fad5b-d9cb-469f-a165-70867728950e',
+      appVersion: '0.5.0-dev+7',
+      platform: 'android',
+      features: const ['ai_chat', 'records'],
+    );
+
+    expect(server.actives, isEmpty);
+    expect(
+      server.deviceActives.single['install_id'],
+      '0f8fad5b-d9cb-469f-a165-70867728950e',
+    );
+    expect(server.deviceActives.single['app_version'], '0.5.0-dev+7');
+    expect(server.deviceActives.single['platform'], 'android');
+    expect(server.deviceActives.single['features'], ['ai_chat', 'records']);
+
+    await client.reportFeatures(
+      installId: '0f8fad5b-d9cb-469f-a165-70867728950e',
+      features: const ['memory'],
+    );
+    expect(server.telemetryFeatures.single['features'], ['memory']);
+  });
   group('即刻收购买', () {
     test('概览读到 balance_unavailable 与 latest_purchase', () async {
       final client = ServerClient(

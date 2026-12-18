@@ -261,6 +261,10 @@ class FakeServer {
   /// 收到的匿名活跃上报；同样是公开接口。
   final List<Map<String, Object?>> actives = [];
 
+  /// 收到的登录设备全设备日活上报与功能位增量补报。
+  final List<Map<String, Object?>> deviceActives = [];
+  final List<Map<String, Object?>> telemetryFeatures = [];
+
   /// 嵌入请求带的访问令牌，按到达顺序记录；用来核对每次请求都换成了当前令牌。
   final List<String> embeddingTokens = [];
 
@@ -366,6 +370,18 @@ class FakeServer {
       final installId = (body['install_id'] as String? ?? '').trim();
       if (installId.length < 16) return _problem(400, 'invalid_request');
       actives.add(body);
+      return http.Response('', 204);
+    }
+    if (method == 'POST' && path == '/v1/telemetry/device') {
+      final installId = (body['install_id'] as String? ?? '').trim();
+      if (installId.length < 16) return _problem(400, 'invalid_request');
+      deviceActives.add(body);
+      return http.Response('', 204);
+    }
+    if (method == 'POST' && path == '/v1/telemetry/features') {
+      final installId = (body['install_id'] as String? ?? '').trim();
+      if (installId.length < 16) return _problem(400, 'invalid_request');
+      telemetryFeatures.add(body);
       return http.Response('', 204);
     }
 

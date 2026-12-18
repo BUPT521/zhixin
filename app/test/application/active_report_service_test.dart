@@ -113,7 +113,7 @@ void main() {
     expect(await store.lastReportDay(), '2026-11-19');
   });
 
-  test('关闭统计、没看过说明或已经登录时都不上报', () async {
+  test('关闭统计或没看过说明时都不上报', () async {
     var requests = 0;
     final client = MockClient((request) async {
       requests++;
@@ -127,10 +127,6 @@ void main() {
     await store.setEnabled(false);
     await service(client: client).reportIfDue(); // 关闭
     expect(requests, 0);
-
-    await store.setEnabled(true);
-    await service(client: client, signedIn: () async => true).reportIfDue();
-    expect(requests, 0); // 登录用户由服务端统计
   });
 
   test('第一次失败后静默重试一次，成功就记下当天', () async {
@@ -314,25 +310,76 @@ void main() {
     expect(await store.usedFeatures('2026-11-18'), {'records', 'search'});
   });
 
-  test('登录设备只发送功能位，不发送匿名活跃', () async {
+  test('登录设备每天上报一次全设备日活，稍后新增功能只补报增量', () async {
     final paths = <String>[];
     final bodies = <Map<String, Object?>>[];
     final client = MockClient((request) async {
       paths.add(request.url.path);
       bodies.add((jsonDecode(request.body) as Map).cast<String, Object?>());
-      return http.Response('', 204);
+      return telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
     await store.markNoticeSeen();
     final report = service(client: client, signedIn: () async => true);
 
     await report.reportIfDue();
-    expect(paths, isEmpty);
+    expect(paths, ['/v1/telemetry/device']);
+    expect(bodies.single.keys.toSet(), {
+      'install_id',
+      'app_version',
+      'platform',
+    });
+    expect(bodies.single['install_id'], hasLength(32));
+    expect(bodies.single['app_version'], '0.5.0-dev+1');
+    expect(bodies.single['platform'], 'android');
+    expect(await store.lastReportDay(), '2026-11-18');
+
     await report.recordFeature('ai_chat');
     await report.reportIfDue();
-    expect(paths, ['/v1/telemetry/features']);
-    expect(bodies.single['features'], ['ai_chat']);
-    expect(bodies.single.keys.toSet(), {'install_id', 'features'});
+    expect(paths, ['/v1/telemetry/device', '/v1/telemetry/features']);
+    expect(bodies.last['features'], ['ai_chat']);
+    expect(bodies.last.keys.toSet(), {'install_id', 'features'});
+
+    // 同一天再次申请不发活跃，已经补报过的功能也不重复发送。
+    await report.reportIfDue();
+    await report.recordFeature('ai_chat');
+    await report.reportIfDue();
+    expect(paths, hasLength(2));
+  });
+
+  test('登录状态在上报前改变时撤回，并按新状态选择接口', () async {
+    var signedIn = false;
+    var baseReads = 0;
+    final paths = <String>[];
+    final client = MockClient((request) async {
+      paths.add(request.url.path);
+      return http.Response('', 204);
+    });
+    await store.markNoticeSeen();
+    final report = ActiveReportService(
+      store: store,
+      signedIn: () async => signedIn,
+      serverBaseUrl: () async {
+        baseReads++;
+        // 第一次读取地址前还是未登录，读完地址前已登录，应撤回这次匿名上报。
+        if (baseReads == 1) signedIn = true;
+        return 'http://server.test';
+      },
+      crashLog: crashLog,
+      appVersion: '0.5.0-dev+1',
+      platform: () => 'android',
+      clock: () => DateTime(2026, 11, 18, 9, 30),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client),
+      retryDelay: Duration.zero,
+    );
+
+    await report.reportIfDue();
+    expect(paths, isEmpty);
     expect(await store.lastReportDay(), isNull);
+
+    await report.reportIfDue();
+    expect(paths, ['/v1/telemetry/device']);
+    expect(await store.lastReportDay(), '2026-11-18');
   });
 
   test('关闭统计或未看首次说明时不记录功能，也不发送', () async {

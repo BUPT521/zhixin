@@ -137,8 +137,8 @@ class AppScopeState extends State<AppScope> {
   DataServices get data => services.data;
   AccountServices get accountServices => services.account;
 
-  /// 在功能入口真正使用时记一个当天功能位；实际记录与发送由上报服务按同意
-  /// 状态、统计开关与白名单处理，页面只传固定编号（ADR-0138）。
+  /// 进入功能入口时记一个当天功能位；实际记录与发送由上报服务按同意状态、
+  /// 统计开关与白名单处理，页面只传固定编号（ADR-0138、ADR-0139）。
   void recordTelemetryFeature(String feature) {
     unawaited(accountServices.activeReport.recordFeature(feature));
   }
