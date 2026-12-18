@@ -244,6 +244,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(tester.takeException(), isNull, reason: '第 $frame 帧渐显');
     }
+    final pieces = _bodyRichTexts(tester)
+        .expand((rich) => _collectSpanAlphas(rich.text))
+        .toList();
+    final answerText = pieces.map((piece) => piece.$1).join();
+    expect(answerText, contains('11'));
+    expect(answerText, contains('验收船长'));
+    expect(pieces.every((piece) => piece.$2 > 0.99), isTrue);
   });
 
   testWidgets('未闭合行内公式与代码围栏头先暂存，闭合后再渲染', (tester) async {
