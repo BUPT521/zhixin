@@ -351,6 +351,13 @@ void main() {
 
     // 页面字号与 Material 原来的文本样式同值，改成 Forui 之后版面不变。
     expect(zhixin.text.bodySmall.fontSize, 12);
+    expect(zhixin.text.caption.fontSize, 13);
+    expect(zhixin.text.caption.fontWeight, FontWeight.w400);
+    expect(zhixin.text.bodyLarge.fontSize, 16);
+    expect(zhixin.text.questionStem.fontSize, 18);
+    expect(zhixin.text.questionStem.fontWeight, FontWeight.w500);
+    expect(zhixin.text.materialBody.fontSize, 17);
+    expect(zhixin.text.materialBody.height, 1.75);
     expect(zhixin.text.bodyMedium.fontSize, 14);
     expect(zhixin.text.bodyMedium.height, 1.5);
     // 控件里的字比正文大一档，与 48 的控件高度按同一比例。
@@ -364,7 +371,7 @@ void main() {
     expect(zhixin.text.headlineSmall.fontWeight, FontWeight.w600);
     expect(zhixin.text.titleLarge.fontSize, 20);
     expect(zhixin.text.titleLarge.fontWeight, FontWeight.w600);
-    expect(zhixin.text.pageTitle.fontSize, 26);
+    expect(zhixin.text.pageTitle.fontSize, 22);
     for (final style in [
       zhixin.text.headlineMedium,
       zhixin.text.headlineSmall,
@@ -375,6 +382,9 @@ void main() {
       zhixin.text.bodyLarge,
       zhixin.text.bodyMedium,
       zhixin.text.bodySmall,
+      zhixin.text.caption,
+      zhixin.text.questionStem,
+      zhixin.text.materialBody,
       zhixin.text.labelLarge,
       zhixin.text.labelMedium,
       zhixin.text.labelSmall,
@@ -386,7 +396,7 @@ void main() {
     expect(zhixin.colors.primary, zhixinTheme.colorScheme.primary);
     expect(zhixin.colors.error, zhixinTheme.colorScheme.error);
     expect(zhixin.colors.card, zhixinForuiTheme.colors.card);
-    expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(18)));
+    expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(20)));
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.xs2);
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.sm);
     expect(zhixin.radius.control, zhixinForuiTheme.style.borderRadius.md);

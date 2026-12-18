@@ -139,7 +139,7 @@ const ZhixinAccent kDefaultAccent = ZhixinAccent.blue;
 
 const _tagRadius = Radius.circular(6);
 const _controlRadius = Radius.circular(12);
-const _cardRadius = Radius.circular(18);
+const _cardRadius = Radius.circular(20);
 const _featureRadius = Radius.circular(24);
 
 /// 12 与 16 两档的常量形式：控件内边距这类 `const` 样式要在编译期取到它们，
@@ -184,6 +184,9 @@ class ZhixinTextStyles {
     required this.bodyLarge,
     required this.bodyMedium,
     required this.bodySmall,
+    required this.caption,
+    required this.questionStem,
+    required this.materialBody,
     required this.labelLarge,
     required this.labelMedium,
     required this.labelSmall,
@@ -206,6 +209,19 @@ class ZhixinTextStyles {
   final TextStyle bodyLarge;
   final TextStyle bodyMedium;
   final TextStyle bodySmall;
+
+  /// 辅助说明、来源与元信息这类 13 sp 的小字。
+  ///
+  /// 业务页面原先各自用 `bodySmall.copyWith(fontSize: 13)` 写出来，字号与行高
+  /// 因此有 12、13 两种叫法；这一档与 [bodySmall] 分开，叫法不再借用正文小号。
+  final TextStyle caption;
+
+  /// 题卡上的题干，18 sp、中等字重。
+  final TextStyle questionStem;
+
+  /// 材料阅读页的讲义正文，17 sp、较宽的行高。
+  final TextStyle materialBody;
+
   final TextStyle labelLarge;
   final TextStyle labelMedium;
   final TextStyle labelSmall;
@@ -517,7 +533,7 @@ ZhixinTextStyles _textStyles(_Palette palette) {
       weight: FontWeight.w600,
     ),
     pageTitle: style(
-      fontSize: 26,
+      fontSize: 22,
       height: 1.3,
       letterSpacing: 0,
       weight: FontWeight.w600,
@@ -543,6 +559,14 @@ ZhixinTextStyles _textStyles(_Palette palette) {
     bodyLarge: style(fontSize: 16, height: 1.55, letterSpacing: 0),
     bodyMedium: style(fontSize: 14, height: 1.5, letterSpacing: 0),
     bodySmall: style(fontSize: 12, height: 1.5, letterSpacing: 0),
+    caption: style(fontSize: 13, height: 1.5, letterSpacing: 0),
+    questionStem: style(
+      fontSize: 18,
+      height: 1.55,
+      letterSpacing: 0,
+      weight: FontWeight.w500,
+    ),
+    materialBody: style(fontSize: 17, height: 1.75, letterSpacing: 0),
     labelLarge: style(
       fontSize: 14,
       height: 1.43,
