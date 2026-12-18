@@ -186,6 +186,7 @@ const (
 	ProblemCodeConflict                ProblemCode = "conflict"
 	ProblemCodeContactUnverified       ProblemCode = "contact_unverified"
 	ProblemCodeEmailDomainNotAllowed   ProblemCode = "email_domain_not_allowed"
+	ProblemCodeErrorsNotConfigured     ProblemCode = "errors_not_configured"
 	ProblemCodeIdentifierTaken         ProblemCode = "identifier_taken"
 	ProblemCodeInternal                ProblemCode = "internal"
 	ProblemCodeInvalidCode             ProblemCode = "invalid_code"
@@ -213,6 +214,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeContactUnverified:
 		return true
 	case ProblemCodeEmailDomainNotAllowed:
+		return true
+	case ProblemCodeErrorsNotConfigured:
 		return true
 	case ProblemCodeIdentifierTaken:
 		return true
@@ -522,6 +525,88 @@ type AdminAccountUsage struct {
 
 	// PdfMicroYuan 云端 PDF 解析当天已结算的成本微元
 	PdfMicroYuan int64 `json:"pdf_micro_yuan"`
+}
+
+// AdminErrorEvent defines model for AdminErrorEvent.
+type AdminErrorEvent struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// EventId 客户端生成的事件编号
+	EventId string `json:"event_id"`
+
+	// Frames 按 GlitchTip 返回顺序排列的堆栈帧，不含 vars 或其他原始字段
+	Frames   []AdminErrorFrame `json:"frames"`
+	Id       string            `json:"id"`
+	Platform string            `json:"platform"`
+	Summary  string            `json:"summary"`
+	Type     string            `json:"type"`
+}
+
+// AdminErrorEventPage defines model for AdminErrorEventPage.
+type AdminErrorEventPage struct {
+	Events  []AdminErrorEventSummary `json:"events"`
+	HasMore bool                     `json:"has_more"`
+
+	// NextCursor 下一页游标；空字符串表示没有下一页
+	NextCursor string `json:"next_cursor"`
+
+	// Total GlitchTip X-Hits 给出的命中数，可能被上游封顶
+	Total int64 `json:"total"`
+}
+
+// AdminErrorEventSummary 一个问题下的事件列表行，不含堆栈与原始事件字段
+type AdminErrorEventSummary struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// EventId 客户端生成的事件编号
+	EventId  string `json:"event_id"`
+	Id       string `json:"id"`
+	Platform string `json:"platform"`
+	Summary  string `json:"summary"`
+	Type     string `json:"type"`
+}
+
+// AdminErrorFrame 堆栈帧的安全子集，不含局部变量、请求或学习正文
+type AdminErrorFrame struct {
+	Column   int    `json:"column"`
+	Filename string `json:"filename"`
+	Function string `json:"function"`
+	InApp    bool   `json:"in_app"`
+	Line     int    `json:"line"`
+	Module   string `json:"module"`
+	Package  string `json:"package"`
+}
+
+// AdminErrorIssue 管理后台只读视图中的 GlitchTip 问题摘要
+type AdminErrorIssue struct {
+	EventCount int64     `json:"event_count"`
+	FirstSeen  time.Time `json:"first_seen"`
+	Id         string    `json:"id"`
+	LastSeen   time.Time `json:"last_seen"`
+
+	// Muted 是否是静默状态；对应 GlitchTip 的 ignored
+	Muted bool `json:"muted"`
+
+	// Resolved 是否已经是 resolved 状态
+	Resolved bool `json:"resolved"`
+
+	// Summary 问题标题或错误摘要
+	Summary string `json:"summary"`
+
+	// Type 异常类型，优先取 metadata.type
+	Type string `json:"type"`
+}
+
+// AdminErrorIssuePage defines model for AdminErrorIssuePage.
+type AdminErrorIssuePage struct {
+	HasMore bool              `json:"has_more"`
+	Issues  []AdminErrorIssue `json:"issues"`
+
+	// NextCursor 下一页游标；空字符串表示没有下一页
+	NextCursor string `json:"next_cursor"`
+
+	// Total GlitchTip X-Hits 给出的命中数，可能被上游封顶
+	Total int64 `json:"total"`
 }
 
 // AdminFeedback 后台列表里的一条反馈；诊断摘要不在列表里返回
@@ -1666,6 +1751,20 @@ type GetAdminV1AccountsParams struct {
 	Offset *int    `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// GetAdminV1ErrorsIssuesParams defines parameters for GetAdminV1ErrorsIssues.
+type GetAdminV1ErrorsIssuesParams struct {
+	// Status all、unresolved、resolved 或 ignored
+	Status *string `form:"status,omitempty" json:"status,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// GetAdminV1ErrorsIssuesIdEventsParams defines parameters for GetAdminV1ErrorsIssuesIdEvents.
+type GetAdminV1ErrorsIssuesIdEventsParams struct {
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // GetAdminV1FeedbackParams defines parameters for GetAdminV1Feedback.
 type GetAdminV1FeedbackParams struct {
 	// Query 编号、正文、联系邮箱、版本或平台的片段
@@ -2240,6 +2339,18 @@ type ServerInterface interface {
 	// PutAdminV1AccountsIdQuota 调整一个账号的每日模型额度
 	// (PUT /admin/v1/accounts/{id}/quota)
 	PutAdminV1AccountsIdQuota(w http.ResponseWriter, r *http.Request, id string)
+	// GetAdminV1ErrorsIssues 只读列出 GlitchTip 错误问题
+	// (GET /admin/v1/errors/issues)
+	GetAdminV1ErrorsIssues(w http.ResponseWriter, r *http.Request, params GetAdminV1ErrorsIssuesParams)
+	// GetAdminV1ErrorsIssuesId 只读读取一个 GlitchTip 错误问题
+	// (GET /admin/v1/errors/issues/{id})
+	GetAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request, id string)
+	// GetAdminV1ErrorsIssuesIdEvents 只读列出一个问题下的错误事件
+	// (GET /admin/v1/errors/issues/{id}/events)
+	GetAdminV1ErrorsIssuesIdEvents(w http.ResponseWriter, r *http.Request, id string, params GetAdminV1ErrorsIssuesIdEventsParams)
+	// GetAdminV1ErrorsIssuesIdEventsEventId 只读读取一个错误事件及其堆栈
+	// (GET /admin/v1/errors/issues/{id}/events/{event_id})
+	GetAdminV1ErrorsIssuesIdEventsEventId(w http.ResponseWriter, r *http.Request, id string, eventId string)
 	// GetAdminV1Feedback 列出与搜索应用内反馈
 	// (GET /admin/v1/feedback)
 	GetAdminV1Feedback(w http.ResponseWriter, r *http.Request, params GetAdminV1FeedbackParams)
@@ -2626,6 +2737,181 @@ func (siw *ServerInterfaceWrapper) PutAdminV1AccountsIdQuota(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAdminV1AccountsIdQuota(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1ErrorsIssues operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1ErrorsIssues(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAdminV1ErrorsIssuesParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1ErrorsIssues(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1ErrorsIssuesId operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1ErrorsIssuesId(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1ErrorsIssuesIdEvents operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1ErrorsIssuesIdEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAdminV1ErrorsIssuesIdEventsParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1ErrorsIssuesIdEvents(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1ErrorsIssuesIdEventsEventId operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1ErrorsIssuesIdEventsEventId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "event_id" -------------
+	var eventId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "event_id", r.PathValue("event_id"), &eventId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "event_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1ErrorsIssuesIdEventsEventId(w, r, id, eventId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4422,6 +4708,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/usage", wrapper.GetAdminV1Usage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/key-usage", wrapper.GetAdminV1KeyUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/retention", wrapper.GetAdminV1Retention)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues", wrapper.GetAdminV1ErrorsIssues)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues/{id}", wrapper.GetAdminV1ErrorsIssuesId)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues/{id}/events", wrapper.GetAdminV1ErrorsIssuesIdEvents)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues/{id}/events/{event_id}", wrapper.GetAdminV1ErrorsIssuesIdEventsEventId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/accounts", wrapper.GetAdminV1Accounts)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/accounts/{id}", wrapper.DeleteAdminV1AccountsId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/accounts/{id}", wrapper.GetAdminV1AccountsId)

@@ -117,6 +117,10 @@
         <span class="tab-icon" data-icon="retention" aria-hidden="true"></span>
         <span class="tab-label">留存</span>
       </button>
+      <button type="button" role="tab" id="nav-errors" data-tab="errors" aria-selected="false" aria-controls="tab-errors" tabindex="-1">
+        <span class="tab-icon" data-icon="alertCircle" aria-hidden="true"></span>
+        <span class="tab-label">错误上报</span>
+      </button>
       <button type="button" role="tab" id="nav-feedback" data-tab="feedback" aria-selected="false" aria-controls="tab-feedback" tabindex="-1">
         <span class="tab-icon" data-icon="feedback" aria-hidden="true"></span>
         <span class="tab-label">应用反馈</span>
@@ -445,6 +449,47 @@
           </div>
           <p class="hint card-footnote">匿名安装标识只保存哈希与日期，保留 180 天；队列留存仅统计匿名安装，不含学习内容。</p>
         </section>
+      </div>
+    </section>
+
+    <section id="tab-errors" class="panel" role="tabpanel" aria-labelledby="nav-errors" hidden>
+      <div class="panel-head">
+        <div class="panel-intro">
+          <h1 class="panel-title">错误上报</h1>
+          <p class="hint">只读查看自建 GlitchTip 中的客户端问题、事件与堆栈；不会在浏览器保存 GlitchTip 令牌，也不提供解决或静默操作。</p>
+          <p id="errors-summary" class="summary" aria-live="polite"></p>
+        </div>
+        <div class="panel-actions">
+          <div class="inline-field">
+            <span class="field-caption" id="errors-status-label">状态</span>
+            <select id="errors-status" aria-labelledby="errors-status-label" data-segmented>
+              <option value="unresolved" selected>未解决</option>
+              <option value="resolved">已解决</option>
+              <option value="ignored">已静默</option>
+              <option value="all">全部</option>
+            </select>
+          </div>
+          <button id="refresh-errors" class="ghost" type="button">刷新</button>
+        </div>
+      </div>
+      <p id="errors-status-banner" class="status-banner inline-notice" role="status" hidden></p>
+      <div id="errors-unconfigured" class="surface-card" hidden>
+        <div class="card-head">
+          <div>
+            <h2>未配置</h2>
+            <p class="hint">服务端没有配置 GlitchTip 地址或只读令牌，错误上报页签暂不可用；其他后台功能不受影响。</p>
+          </div>
+        </div>
+      </div>
+      <div id="errors-report" hidden>
+        <div class="scroll table-frame" role="region" aria-label="错误问题列表" tabindex="0">
+          <table class="grid usage-table errors-table">
+            <thead><tr><th scope="col">类型与摘要</th><th scope="col">事件数</th><th scope="col">首次出现</th><th scope="col">最近出现</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <tbody id="errors-rows"></tbody>
+          </table>
+        </div>
+        <div class="panel-actions"><button id="errors-more" class="ghost" type="button" hidden>加载更多</button></div>
+        <p class="hint card-footnote">问题列表、事件与堆栈来自自建 GlitchTip，后台通过只读令牌代查；堆栈不展示局部变量或原始事件字段。</p>
       </div>
     </section>
 
@@ -826,6 +871,43 @@
   <footer class="dialog-actions">
     <button type="button" id="feedback-delete" class="danger">删除这条反馈</button>
     <button type="button" class="ghost" data-close="feedback-dialog">关闭</button>
+  </footer>
+</dialog>
+
+<dialog id="error-detail-dialog" class="drawer wide" aria-labelledby="error-issue-title" aria-describedby="error-detail-desc">
+  <header class="dialog-head">
+    <div class="dialog-heading">
+      <h2 id="error-issue-title">错误问题</h2>
+      <p id="error-detail-desc" class="dialog-sub">问题摘要、事件与堆栈只读显示；在 GlitchTip 中打开后可查看完整上游页面。</p>
+    </div>
+    <button type="button" class="icon-button" data-close="error-detail-dialog" aria-label="关闭"></button>
+  </header>
+  <div class="dialog-body">
+    <p id="error-detail-banner" class="status-banner inline-notice" role="status" hidden></p>
+    <dl class="feedback-facts">
+      <div><dt>异常类型</dt><dd id="error-issue-type"></dd></div>
+      <div><dt>状态</dt><dd id="error-issue-state"></dd></div>
+      <div><dt>事件数</dt><dd id="error-issue-count"></dd></div>
+      <div><dt>问题编号</dt><dd id="error-issue-id" class="mono"></dd></div>
+      <div><dt>首次出现</dt><dd id="error-issue-first"></dd></div>
+      <div><dt>最近出现</dt><dd id="error-issue-last"></dd></div>
+    </dl>
+    <section class="form-section">
+      <div class="section-head">
+        <h3>事件</h3>
+        <span id="error-events-summary" class="hint"></span>
+      </div>
+      <div id="error-event-list" class="error-event-list" aria-live="polite"></div>
+      <div class="panel-actions"><button id="error-events-more" class="ghost" type="button" hidden>加载更多事件</button></div>
+    </section>
+    <section class="form-section">
+      <h3>堆栈</h3>
+      <div id="error-event-detail" class="detail-box" aria-live="polite"></div>
+    </section>
+  </div>
+  <footer class="dialog-actions">
+    <a id="error-external-link" class="ghost sm" href="/errors/zhixin/issues/" target="_blank" rel="noopener noreferrer">在 GlitchTip 中打开</a>
+    <button type="button" class="ghost" data-close="error-detail-dialog">关闭</button>
   </footer>
 </dialog>
 

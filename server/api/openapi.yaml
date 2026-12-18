@@ -1367,6 +1367,106 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /admin/v1/errors/issues:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 只读列出 GlitchTip 错误问题
+      description: |
+        通过服务端持有的只读令牌读取 GlitchTip，浏览器只拿管理令牌。`status` 可取
+        `all`、`unresolved`、`resolved` 或 `ignored`，省略时为 `unresolved`；
+        `cursor` 是上一页响应给出的不透明游标，`limit` 为 1 至 100，默认 25。
+        未配置 GlitchTip 时返回 503 `errors_not_configured`；上游异常或超时返回
+        502 `upstream_failed` 或 503 `unavailable`，响应不包含令牌与上游内部细节。
+      parameters:
+        - name: status
+          in: query
+          description: all、unresolved、resolved 或 ignored
+          schema: { type: string, default: unresolved }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: 一页问题与下一页游标
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminErrorIssuePage" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /admin/v1/errors/issues/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9]+$", maxLength: 20 } }
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 只读读取一个 GlitchTip 错误问题
+      description: 只返回管理后台需要的编号、异常类型、摘要、事件数、首次与最近时间，以及是否已解决或静默；不包含原始事件。问题不存在时返回 404 `not_found`。
+      responses:
+        "200":
+          description: 问题摘要
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminErrorIssue" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /admin/v1/errors/issues/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9]+$", maxLength: 20 } }
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 只读列出一个问题下的错误事件
+      description: 按 GlitchTip 返回的顺序分页列出事件，只带回事件编号、时间、平台、异常类型与摘要；单事件详情含堆栈。`limit` 为 1 至 100，默认 20。
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 512 }
+      responses:
+        "200":
+          description: 一页事件与下一页游标
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminErrorEventPage" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /admin/v1/errors/issues/{id}/events/{event_id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9]+$", maxLength: 20 } }
+      - { name: event_id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-fA-F-]{32,36}$", maxLength: 36 } }
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 只读读取一个错误事件及其堆栈
+      description: |
+        返回事件编号、时间、平台、异常类型、摘要与堆栈帧。堆栈帧只保留文件名、
+        函数、模块、包名、行列号与 inApp，不返回 GlitchTip 原始事件里的局部变量
+        vars、请求头、学习内容或其他字段。问题或事件不存在时返回 404 `not_found`。
+      responses:
+        "200":
+          description: 事件详情与堆栈帧
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminErrorEvent" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /admin/v1/accounts:
     get:
       tags: [admin]
@@ -2087,6 +2187,76 @@ components:
         cohorts:
           type: array
           items: { $ref: "#/components/schemas/AdminRetentionCohort" }
+    AdminErrorIssue:
+      type: object
+      description: 管理后台只读视图中的 GlitchTip 问题摘要
+      required: [id, type, summary, event_count, first_seen, last_seen, resolved, muted]
+      properties:
+        id: { type: string }
+        type: { type: string, description: 异常类型，优先取 metadata.type }
+        summary: { type: string, description: 问题标题或错误摘要 }
+        event_count: { type: integer, format: int64 }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        resolved: { type: boolean, description: 是否已经是 resolved 状态 }
+        muted: { type: boolean, description: 是否是静默状态；对应 GlitchTip 的 ignored }
+    AdminErrorIssuePage:
+      type: object
+      required: [issues, next_cursor, has_more, total]
+      properties:
+        issues:
+          type: array
+          items: { $ref: "#/components/schemas/AdminErrorIssue" }
+        next_cursor: { type: string, description: 下一页游标；空字符串表示没有下一页 }
+        has_more: { type: boolean }
+        total: { type: integer, format: int64, description: GlitchTip X-Hits 给出的命中数，可能被上游封顶 }
+    AdminErrorEventSummary:
+      type: object
+      description: 一个问题下的事件列表行，不含堆栈与原始事件字段
+      required: [id, event_id, created_at, platform, type, summary]
+      properties:
+        id: { type: string }
+        event_id: { type: string, description: 客户端生成的事件编号 }
+        created_at: { type: string, format: date-time }
+        platform: { type: string }
+        type: { type: string }
+        summary: { type: string }
+    AdminErrorEventPage:
+      type: object
+      required: [events, next_cursor, has_more, total]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/AdminErrorEventSummary" }
+        next_cursor: { type: string, description: 下一页游标；空字符串表示没有下一页 }
+        has_more: { type: boolean }
+        total: { type: integer, format: int64, description: GlitchTip X-Hits 给出的命中数，可能被上游封顶 }
+    AdminErrorFrame:
+      type: object
+      description: 堆栈帧的安全子集，不含局部变量、请求或学习正文
+      required: [filename, function, module, package, line, column, in_app]
+      properties:
+        filename: { type: string }
+        function: { type: string }
+        module: { type: string }
+        package: { type: string }
+        line: { type: integer }
+        column: { type: integer }
+        in_app: { type: boolean }
+    AdminErrorEvent:
+      type: object
+      required: [id, event_id, created_at, platform, type, summary, frames]
+      properties:
+        id: { type: string }
+        event_id: { type: string, description: 客户端生成的事件编号 }
+        created_at: { type: string, format: date-time }
+        platform: { type: string }
+        type: { type: string }
+        summary: { type: string }
+        frames:
+          type: array
+          description: 按 GlitchTip 返回顺序排列的堆栈帧，不含 vars 或其他原始字段
+          items: { $ref: "#/components/schemas/AdminErrorFrame" }
     AdminAccountIdentity:
       type: object
       description: 管理后台看到的账号登录方式，不含内部编号；现在只有邮箱一种
@@ -2326,6 +2496,7 @@ components:
             - quota_exceeded
             - upstream_failed
             - unavailable
+            - errors_not_configured
             - not_implemented
             - internal
         detail: { type: string, description: 只给开发者看，不含学习内容 }

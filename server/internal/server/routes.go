@@ -38,7 +38,9 @@ type routes struct {
 	retention     *retention.Handler
 	// retentionAdmin 是后台的留存视图，只读；与公开的上报接口分开。
 	retentionAdmin *admin.RetentionAdmin
-	settingsAdmin  *admin.SettingsAdmin
+	// errorsAdmin 是管理后台只读读取 GlitchTip 的代理，令牌只在服务端使用。
+	errorsAdmin   *admin.ErrorsAdmin
+	settingsAdmin *admin.SettingsAdmin
 
 	// cloud 清空账号的云端数据；build 装配时必定注入，routes 不再为它保留
 	// “未装配”的降级分支。见 DeleteV1Cloud。
@@ -220,6 +222,18 @@ func (rt routes) PostAdminV1Models(w http.ResponseWriter, r *http.Request) {
 }
 func (rt routes) GetAdminV1Retention(w http.ResponseWriter, r *http.Request, params api.GetAdminV1RetentionParams) {
 	rt.retentionAdmin.Report(w, r, params)
+}
+func (rt routes) GetAdminV1ErrorsIssues(w http.ResponseWriter, r *http.Request, params api.GetAdminV1ErrorsIssuesParams) {
+	rt.errorsAdmin.ListIssues(w, r, params)
+}
+func (rt routes) GetAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request, id string) {
+	rt.errorsAdmin.GetIssue(w, r, id)
+}
+func (rt routes) GetAdminV1ErrorsIssuesIdEvents(w http.ResponseWriter, r *http.Request, id string, params api.GetAdminV1ErrorsIssuesIdEventsParams) {
+	rt.errorsAdmin.ListEvents(w, r, id, params)
+}
+func (rt routes) GetAdminV1ErrorsIssuesIdEventsEventId(w http.ResponseWriter, r *http.Request, id, eventID string) {
+	rt.errorsAdmin.GetEvent(w, r, id, eventID)
 }
 
 func (rt routes) GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1UsageParams) {

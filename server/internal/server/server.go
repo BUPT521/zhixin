@@ -20,6 +20,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/cloudpurge"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/feedback"
+	"github.com/BUPT521/zhixin/server/internal/glitchtip"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
@@ -340,6 +341,15 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	retentionHandler := retention.NewHandler(retentionSvc, log, cfg.MaxJSONBytes, telemetryLimits, clientHost)
 	retentionHandler.SetGlobalLimiter(telemetryGlobal)
 
+	var glitchTipClient *glitchtip.Client
+	if cfg.GlitchTipURL != "" {
+		client, err := glitchtip.New(cfg.GlitchTipURL, cfg.GlitchTipToken, 5*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		glitchTipClient = client
+	}
+
 	handlers := routes{
 		auth:     authHandler,
 		sync:     syncHandler,
@@ -356,6 +366,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		release:             release.NewHandler(&release.Document{Manifest: cfg.ReleaseManifest, Releases: cfg.Releases}),
 		retention:           retentionHandler,
 		retentionAdmin:      admin.NewRetentionAdmin(retentionReporter, log),
+		errorsAdmin:         admin.NewErrorsAdmin(glitchTipClient, log),
 		settingsAdmin:       admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
 		cloud:               cloudpurge.NewHandler(purgeSvc, log).Purge,
 		schemaVersion:       SyncProtocolVersion,

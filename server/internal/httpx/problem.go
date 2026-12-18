@@ -34,6 +34,7 @@ const (
 	CodeRateLimited             = api.ProblemCodeRateLimited
 	CodeUpstreamFailed          = api.ProblemCodeUpstreamFailed
 	CodeUnavailable             = api.ProblemCodeUnavailable
+	CodeErrorsNotConfigured     = api.ProblemCodeErrorsNotConfigured
 	CodeNotImplemented          = api.ProblemCodeNotImplemented
 	CodeInternal                = api.ProblemCodeInternal
 )

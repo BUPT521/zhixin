@@ -73,6 +73,7 @@ func TestOpenAPIContractRoutesRegistered(t *testing.T) {
 	concretePath := func(tmpl string) string {
 		r := strings.NewReplacer(
 			"{id}", "00000000-0000-0000-0000-000000000000",
+			"{event_id}", "00000000-0000-0000-0000-000000000000",
 			"{sha256}", strings.Repeat("a", 64),
 			"{name}", "zhixin-chat",
 		)

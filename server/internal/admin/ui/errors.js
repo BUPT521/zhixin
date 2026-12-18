@@ -1,0 +1,319 @@
+import { $, api, el, number, setBanner, clearBanner } from './shared.js';
+
+const state = {
+  issues: [],
+  nextCursor: '',
+  total: 0,
+  request: null,
+  issue: null,
+  detailRequest: null,
+  events: [],
+  eventsNextCursor: '',
+  eventsTotal: 0,
+  eventsRequest: null,
+  selectedEventId: '',
+  eventRequest: null,
+};
+
+function fullTime(value) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+}
+
+function issueState(issue) {
+  if (issue.resolved) return '已解决';
+  if (issue.muted) return '已静默';
+  return '未解决';
+}
+
+function issueRow(issue) {
+  const tags = el('div', { class: 'error-status-tags' },
+    el('span', { class: 'tag' }, issueState(issue)));
+  return el('tr', {},
+    el('td', { 'data-label': '类型与摘要', class: 'error-issue-cell' },
+      el('button', {
+        type: 'button',
+        class: 'link error-issue-link',
+        onclick: () => openIssue(issue),
+      }, issue.summary || '（无摘要）'),
+      el('div', { class: 'feedback-meta' }, `${issue.type || '未知类型'} · #${issue.id}`),
+    ),
+    el('td', { class: 'numeric', 'data-label': '事件数' }, number.format(issue.event_count)),
+    el('td', { class: 'nowrap', 'data-label': '首次出现' }, fullTime(issue.first_seen)),
+    el('td', { class: 'nowrap', 'data-label': '最近出现' }, fullTime(issue.last_seen)),
+    el('td', { 'data-label': '状态' }, tags),
+    el('td', { class: 'ops', 'data-label': '操作' },
+      el('div', { class: 'row-actions' },
+        el('button', {
+          type: 'button',
+          class: 'ghost sm',
+          'aria-label': `查看错误问题 ${issue.id}`,
+          onclick: () => openIssue(issue),
+        }, '查看'),
+      ),
+    ),
+  );
+}
+
+function renderErrors() {
+  const body = $('#errors-rows');
+  body.replaceChildren();
+  const shown = state.issues.length;
+  const total = state.total || shown;
+  $('#errors-summary').textContent = shown
+    ? `共 ${number.format(total)} 个问题，按最近出现时间倒序`
+    : '';
+  if (!shown) {
+    body.append(el('tr', {}, el('td', { class: 'empty', colspan: '6' }, '没有符合条件的错误问题。')));
+  } else {
+    for (const issue of state.issues) body.append(issueRow(issue));
+  }
+  $('#errors-more').hidden = !state.nextCursor;
+  $('#errors-report').hidden = false;
+  $('#errors-unconfigured').hidden = true;
+}
+
+async function loadErrors(append = false) {
+  if (append && !state.nextCursor) return;
+  state.request?.abort();
+  const current = new AbortController();
+  state.request = current;
+  const status = $('#errors-status-banner');
+  if (!append) {
+    state.issues = [];
+    state.nextCursor = '';
+    state.total = 0;
+    $('#errors-report').hidden = true;
+    $('#errors-unconfigured').hidden = true;
+    setBanner(status, '正在读取错误问题…');
+  }
+  const params = new URLSearchParams({
+    status: $('#errors-status').value,
+    limit: '25',
+  });
+  if (append) params.set('cursor', state.nextCursor);
+  try {
+    const data = await api('GET', '/errors/issues?' + params, null, current.signal);
+    if (state.request !== current) return;
+    state.issues = append ? [...state.issues, ...(data.issues || [])] : (data.issues || []);
+    state.nextCursor = data.next_cursor || '';
+    state.total = data.total || 0;
+    renderErrors();
+    clearBanner(status);
+  } catch (err) {
+    if (err.name === 'AbortError' || state.request !== current) return;
+    if (err.status === 503 && err.data?.code === 'errors_not_configured') {
+      state.issues = [];
+      state.nextCursor = '';
+      $('#errors-report').hidden = true;
+      $('#errors-unconfigured').hidden = false;
+      clearBanner(status);
+      return;
+    }
+    setBanner(status, '读取错误问题失败：' + err.message, { tone: 'error' });
+  } finally {
+    if (state.request === current) state.request = null;
+  }
+}
+
+function updateIssueFacts(issue) {
+  $('#error-issue-title').textContent = issue.summary || issue.type || '错误问题';
+  $('#error-issue-type').textContent = issue.type || '—';
+  $('#error-issue-id').textContent = issue.id;
+  $('#error-issue-count').textContent = number.format(issue.event_count);
+  $('#error-issue-first').textContent = fullTime(issue.first_seen);
+  $('#error-issue-last').textContent = fullTime(issue.last_seen);
+  $('#error-issue-state').textContent = issueState(issue);
+  $('#error-external-link').href = '/errors/zhixin/issues/' + encodeURIComponent(issue.id);
+}
+
+async function loadIssueDetail(id) {
+  state.detailRequest?.abort();
+  const current = new AbortController();
+  state.detailRequest = current;
+  try {
+    const detail = await api('GET', '/errors/issues/' + encodeURIComponent(id), null, current.signal);
+    if (state.detailRequest !== current || state.issue?.id !== id) return;
+    state.issue = detail;
+    updateIssueFacts(detail);
+  } catch (err) {
+    if (err.name === 'AbortError' || state.detailRequest !== current) return;
+    setBanner('error-detail-banner', '读取问题详情失败：' + err.message, { tone: 'error' });
+  } finally {
+    if (state.detailRequest === current) state.detailRequest = null;
+  }
+}
+
+function renderEvents() {
+  const list = $('#error-event-list');
+  list.replaceChildren();
+  if (!state.events.length) {
+    list.append(el('p', { class: 'empty' }, '这个问题还没有事件。'));
+  } else {
+    for (const event of state.events) {
+      const active = event.id === state.selectedEventId;
+      list.append(el('button', {
+        type: 'button',
+        class: 'error-event-row' + (active ? ' is-active' : ''),
+        'aria-pressed': String(active),
+        onclick: () => selectEvent(event),
+      },
+      el('span', { class: 'error-event-summary' }, event.summary || event.type || '（无摘要）'),
+      el('span', { class: 'sub error-event-meta' },
+        `${fullTime(event.created_at)} · ${event.platform || '未知平台'} · ${event.event_id}`)));
+    }
+  }
+  const total = state.eventsTotal || state.events.length;
+  $('#error-events-summary').textContent = total
+    ? `共 ${number.format(total)} 条事件，最新在前`
+    : '';
+  $('#error-events-more').hidden = !state.eventsNextCursor;
+}
+
+async function loadEvents(append = false) {
+  if (!state.issue || (append && !state.eventsNextCursor)) return;
+  state.eventsRequest?.abort();
+  const current = new AbortController();
+  state.eventsRequest = current;
+  const id = state.issue.id;
+  if (!append) {
+    state.events = [];
+    state.eventsNextCursor = '';
+    state.eventsTotal = 0;
+    state.selectedEventId = '';
+    renderEvents();
+    $('#error-event-detail').replaceChildren(el('p', { class: 'sub' }, '正在读取事件…'));
+  }
+  const params = new URLSearchParams({ limit: '20' });
+  if (append) params.set('cursor', state.eventsNextCursor);
+  try {
+    const data = await api('GET', `/errors/issues/${encodeURIComponent(id)}/events?${params}`, null, current.signal);
+    if (state.eventsRequest !== current || state.issue?.id !== id) return;
+    state.events = append ? [...state.events, ...(data.events || [])] : (data.events || []);
+    state.eventsNextCursor = data.next_cursor || '';
+    state.eventsTotal = data.total || 0;
+    renderEvents();
+    clearBanner('error-detail-banner');
+    if (!append && state.events.length) await selectEvent(state.events[0]);
+    else if (!state.events.length) {
+      $('#error-event-detail').replaceChildren(el('p', { class: 'empty' }, '这个问题还没有可查看的事件。'));
+    }
+  } catch (err) {
+    if (err.name === 'AbortError' || state.eventsRequest !== current) return;
+    setBanner('error-detail-banner', '读取事件列表失败：' + err.message, { tone: 'error' });
+  } finally {
+    if (state.eventsRequest === current) state.eventsRequest = null;
+  }
+}
+
+async function selectEvent(event) {
+  if (!state.issue) return;
+  state.selectedEventId = event.id;
+  renderEvents();
+  state.eventRequest?.abort();
+  const current = new AbortController();
+  state.eventRequest = current;
+  const issueId = state.issue.id;
+  $('#error-event-detail').replaceChildren(el('p', { class: 'sub' }, '正在读取堆栈…'));
+  try {
+    const detail = await api('GET',
+      `/errors/issues/${encodeURIComponent(issueId)}/events/${encodeURIComponent(event.id)}`,
+      null, current.signal);
+    if (state.eventRequest !== current || state.issue?.id !== issueId) return;
+    renderEventDetail(detail);
+  } catch (err) {
+    if (err.name === 'AbortError' || state.eventRequest !== current) return;
+    $('#error-event-detail').replaceChildren(
+      el('p', { class: 'form-error inline-notice is-error', role: 'alert' }, '读取堆栈失败：' + err.message),
+    );
+  } finally {
+    if (state.eventRequest === current) state.eventRequest = null;
+  }
+}
+
+function renderEventDetail(detail) {
+  const box = $('#error-event-detail');
+  box.replaceChildren();
+  const header = el('div', { class: 'error-event-head' },
+    el('p', { class: 'error-event-title' }, detail.summary || detail.type || '错误事件'),
+    el('p', { class: 'hint small-hint' },
+      `${detail.type || '未知类型'} · ${detail.platform || '未知平台'} · ${fullTime(detail.created_at)}`),
+  );
+  box.append(header);
+  if (!detail.frames?.length) {
+    box.append(el('p', { class: 'empty' }, '该事件没有可展示的堆栈帧。'));
+    return;
+  }
+  const frames = el('div', { class: 'stack-frames', 'aria-label': '堆栈帧' });
+  const ordered = [...detail.frames].reverse();
+  ordered.forEach((frame, index) => {
+    const fn = frame.function || '（匿名函数）';
+    const where = [
+      frame.filename || '(未知文件)',
+      frame.line ? ':' + frame.line : '',
+      frame.column ? ':' + frame.column : '',
+    ].join('');
+    const extra = [frame.package, frame.module].filter(Boolean).join(' · ');
+    frames.append(el('div', { class: 'stack-frame' + (frame.in_app ? ' is-app' : '') },
+      el('div', { class: 'stack-frame-head' },
+        el('span', { class: 'stack-frame-index' }, `#${ordered.length - index}`),
+        el('span', { class: 'stack-frame-function' }, fn),
+        el('span', { class: 'stack-frame-location' }, where),
+      ),
+      extra ? el('div', { class: 'sub stack-frame-extra' }, extra) : null,
+    ));
+  });
+  box.append(frames);
+}
+
+async function openIssue(issue) {
+  state.issue = issue;
+  state.events = [];
+  state.eventsNextCursor = '';
+  state.eventsTotal = 0;
+  state.selectedEventId = '';
+  updateIssueFacts(issue);
+  clearBanner('error-detail-banner');
+  $('#error-event-list').replaceChildren();
+  $('#error-event-detail').replaceChildren(el('p', { class: 'sub' }, '选择一条事件查看堆栈。'));
+  $('#error-events-summary').textContent = '';
+  $('#error-events-more').hidden = true;
+  $('#error-detail-dialog').showModal();
+  loadIssueDetail(issue.id);
+  await loadEvents(false);
+}
+
+$('#errors-status').addEventListener('change', () => loadErrors(false));
+$('#refresh-errors').addEventListener('click', () => loadErrors(false));
+$('#errors-more').addEventListener('click', () => loadErrors(true));
+$('#error-events-more').addEventListener('click', () => loadEvents(true));
+
+function resetErrors() {
+  state.request?.abort();
+  state.detailRequest?.abort();
+  state.eventsRequest?.abort();
+  state.eventRequest?.abort();
+  state.issues = [];
+  state.nextCursor = '';
+  state.total = 0;
+  state.issue = null;
+  state.events = [];
+  state.eventsNextCursor = '';
+  state.eventsTotal = 0;
+  state.selectedEventId = '';
+  $('#errors-rows').replaceChildren();
+  $('#errors-summary').textContent = '';
+  $('#errors-report').hidden = true;
+  $('#errors-unconfigured').hidden = true;
+  clearBanner('errors-status-banner');
+  clearBanner('error-detail-banner');
+  $('#error-event-list').replaceChildren();
+  $('#error-event-detail').replaceChildren();
+  $('#error-detail-dialog').close();
+}
+
+export { loadErrors, resetErrors };

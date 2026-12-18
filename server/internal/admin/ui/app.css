@@ -2898,3 +2898,71 @@ dialog.sheet[open] {
     transition-duration: 0.01ms !important;
   }
 }
+
+.error-issue-cell { min-width: 240px; }
+.error-issue-link {
+  padding: 0;
+  text-align: left;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.error-status-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.error-event-list {
+  display: grid;
+  gap: 8px;
+  max-height: 250px;
+  overflow: auto;
+  padding: 2px;
+}
+.error-event-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.error-event-row:hover { border-color: var(--input-border); }
+.error-event-row.is-active {
+  border-color: var(--accent);
+  background: var(--brand-soft);
+}
+.error-event-summary {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.error-event-meta {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.error-event-head { display: grid; gap: 4px; }
+.error-event-title {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.stack-frames { display: grid; gap: 8px; }
+.stack-frame {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--code);
+}
+.stack-frame.is-app { border-left: 3px solid var(--accent); }
+.stack-frame-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.stack-frame-index { color: var(--muted); }
+.stack-frame-function { font-weight: 600; overflow-wrap: anywhere; }
+.stack-frame-location { color: var(--muted); overflow-wrap: anywhere; }
+.stack-frame-extra { margin-top: 4px; overflow-wrap: anywhere; }

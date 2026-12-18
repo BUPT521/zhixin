@@ -200,6 +200,10 @@ type Config struct {
 
 	// AdminToken 是管理后台的令牌；为空时 /admin 一律 404。
 	AdminToken string
+	// GlitchTipURL 与 GlitchTipToken 是错误上报只读页签的可选配置；两者同时为
+	// 空时页签显示未配置，只设置其中一个会在启动时报错。令牌只在服务端使用。
+	GlitchTipURL   string
+	GlitchTipToken string
 	// AdminRatePerSecond 与 AdminBurst 限制管理令牌校验失败的次数，按来源地址
 	// 计；设 0 关闭。
 	AdminRatePerSecond float64
@@ -530,6 +534,9 @@ func Load(getenv func(string) string) (Config, error) {
 		AdminRatePerSecond: fnum("ZHIXIN_ADMIN_RATE", "0.05"),
 		AdminBurst:         int(num("ZHIXIN_ADMIN_BURST", "5")),
 	}
+	glitchURL, glitchToken, glitchErrs := parseGlitchTipConfig(getenv)
+	cfg.GlitchTipURL, cfg.GlitchTipToken = glitchURL, glitchToken
+	errs = append(errs, glitchErrs...)
 	const uploadBudgetKey = "ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES"
 	const defaultUploadConcurrency = 4
 	maxUploadBytes := max(cfg.MaxBackupBytes, cfg.MaxAttachmentBytes)
@@ -714,6 +721,32 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	return cfg, errors.Join(errs...)
+}
+
+// parseGlitchTipConfig 读取可选的两项 GlitchTip 配置。空值表示该页签关闭；
+// 校验错误只报变量名与原因，不带令牌。
+func parseGlitchTipConfig(getenv func(string) string) (string, string, []error) {
+	rawURL := strings.TrimSpace(getenv("ZHIXIN_GLITCHTIP_URL"))
+	token := strings.TrimSpace(getenv("ZHIXIN_GLITCHTIP_TOKEN"))
+	if rawURL == "" && token == "" {
+		return "", "", nil
+	}
+	if rawURL == "" || token == "" {
+		return "", "", []error{errors.New("ZHIXIN_GLITCHTIP_URL and ZHIXIN_GLITCHTIP_TOKEN must be set together")}
+	}
+	var errs []error
+	if strings.ContainsAny(token, " \t\r\n") {
+		errs = append(errs, errors.New("ZHIXIN_GLITCHTIP_TOKEN must not contain whitespace"))
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		errs = append(errs, errors.New("ZHIXIN_GLITCHTIP_URL must be an http or https base URL without query or fragment"))
+		return "", "", errs
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
+	return u.String(), token, errs
 }
 
 // emailDomainPattern 是允许配置的邮箱域名形状：至少两段，每段 1 至 63 个

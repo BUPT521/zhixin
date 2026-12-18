@@ -894,3 +894,37 @@ func TestLoadPreviousSecretKey(t *testing.T) {
 		t.Fatalf("坏密钥应报 ZHIXIN_SECRET_KEY_PREVIOUS，得到 %v", err)
 	}
 }
+
+func TestLoadOptionalGlitchTipConfig(t *testing.T) {
+	cfg, err := Load(env(nil))
+	if err != nil {
+		t.Fatalf("unconfigured Load: %v", err)
+	}
+	if cfg.GlitchTipURL != "" || cfg.GlitchTipToken != "" {
+		t.Fatalf("未配置时应为空：%+v", cfg)
+	}
+	cfg, err = Load(env(map[string]string{
+		"ZHIXIN_GLITCHTIP_URL":   "http://127.0.0.1:8100/errors/",
+		"ZHIXIN_GLITCHTIP_TOKEN": "readonly-token",
+	}))
+	if err != nil {
+		t.Fatalf("configured Load: %v", err)
+	}
+	if cfg.GlitchTipURL != "http://127.0.0.1:8100/errors" || cfg.GlitchTipToken != "readonly-token" {
+		t.Fatalf("configured fields: %+v", cfg)
+	}
+	bad := []map[string]string{
+		{"ZHIXIN_GLITCHTIP_URL": "http://127.0.0.1:8100/errors"},
+		{"ZHIXIN_GLITCHTIP_TOKEN": "readonly-token"},
+		{"ZHIXIN_GLITCHTIP_URL": "ftp://127.0.0.1/errors", "ZHIXIN_GLITCHTIP_TOKEN": "readonly-token"},
+		{"ZHIXIN_GLITCHTIP_URL": "http://user:pass@127.0.0.1/errors", "ZHIXIN_GLITCHTIP_TOKEN": "readonly-token"},
+		{"ZHIXIN_GLITCHTIP_URL": "http://127.0.0.1/errors?x=1", "ZHIXIN_GLITCHTIP_TOKEN": "readonly-token"},
+		{"ZHIXIN_GLITCHTIP_URL": "http://127.0.0.1/errors", "ZHIXIN_GLITCHTIP_TOKEN": "bad token"},
+	}
+	for _, values := range bad {
+		_, err := Load(env(values))
+		if err == nil || !strings.Contains(err.Error(), "ZHIXIN_GLITCHTIP_") || strings.Contains(err.Error(), "readonly-token") {
+			t.Fatalf("%v: want a safe ZHIXIN_GLITCHTIP_ error, got %v", values, err)
+		}
+	}
+}
