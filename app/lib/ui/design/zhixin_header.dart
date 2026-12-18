@@ -425,8 +425,10 @@ class _HeaderGlassCircle extends StatelessWidget {
         minWidth: _pillHeight,
         minHeight: _pillHeight,
       ),
+      // 按下时整枚玻璃鼓起一点而不是缩下去：与 iOS 26 的可交互玻璃一致，也与
+      // 底栏、分段控件按住时透镜放大同一个方向。松手的回弹走柔性反馈弹簧。
       child: PressFeedback.scale(
-        scale: 0.96,
+        scale: 1.06,
         enabled: _enabledOf(child),
         child: ZhixinLiquidGlass(
           subtleShadow: true,

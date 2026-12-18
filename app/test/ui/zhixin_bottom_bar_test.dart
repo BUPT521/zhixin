@@ -373,20 +373,31 @@ void main() {
     addTearDown(index.dispose);
 
     await tester.pumpWidget(buildHarness(index: index));
-    final pill = find.byWidgetPredicate(
-      (widget) =>
-          widget is CustomPaint &&
-          widget.painter.runtimeType.toString() == '_PillFacePainter',
-    );
+    final pill = find.byKey(const ValueKey('bottom-bar-platter'));
+    final lens = find.byKey(const ValueKey('bottom-bar-lens'));
     final rest = tester.getRect(pill);
+    final glass = tester.getRect(find.byType(ZhixinLiquidGlass));
+    expect(tester.getRect(lens), rectMoreOrLessEquals(rest, epsilon: 0.01));
+    // 静息时平底比槽位收一圈，不填满底栏内部的整块区域。
+    const innerPadding = 4.0;
+    final bar = tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
+    final slotWidth = (glass.width - innerPadding * 2) / bar.items.length;
+    final slotHeight = glass.height - innerPadding * 2;
+    expect(rest.width, lessThan(slotWidth - 1));
+    expect(rest.height, lessThan(slotHeight - 1));
 
-    // 按住当前栏“现在”：胶囊浮起，尺寸放大。
+    // 按住当前栏“现在”：胶囊浮起成透镜，尺寸放大，上下越出玻璃底座。
     final current = await tester.startGesture(
       tester.getCenter(find.text('现在')),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.getRect(pill).width, greaterThan(rest.width + 1));
+    final lifted = tester.getRect(lens);
+    expect(lifted.width, greaterThan(slotWidth), reason: '透镜比槽位更宽');
+    expect(lifted.height, greaterThan(glass.height), reason: '透镜比玻璃底座更高');
+    expect(lifted.top, lessThan(glass.top), reason: '透镜放大时越出底座上缘');
+    expect(lifted.bottom, greaterThan(glass.bottom), reason: '透镜放大时越出底座下缘');
     await current.up();
     await tester.pumpAndSettle();
     expect(tester.getRect(pill), rectMoreOrLessEquals(rest, epsilon: 0.01));
@@ -402,6 +413,31 @@ void main() {
     );
     await other.up();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('点别的栏切换时透镜在行进中浮起，到位后落回平底', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    final lens = find.byKey(const ValueKey('bottom-bar-lens'));
+    final rest = tester.getRect(lens);
+
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    var peak = 0.0;
+    for (var elapsed = 0; elapsed < 160; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      peak = math.max(peak, tester.getRect(lens).height);
+    }
+    expect(peak, greaterThan(rest.height * 1.1), reason: '跨三栏时透镜行进中要浮起来');
+    await tester.pumpAndSettle();
+    expect(index.value, 3);
+    expect(
+      tester.getRect(lens).height,
+      closeTo(rest.height, 0.01),
+      reason: '到位后落回静息大小',
+    );
   });
 
   testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 80 并在 2.0x 下覆盖增高底栏', (

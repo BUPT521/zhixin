@@ -196,21 +196,19 @@ void main() {
       of: find.text('日程'),
       matching: find.byType(ConstrainedBox),
     );
-    // 静息态选中滑块的面层颜色由轨道底色换算而来，不启用离屏 BackdropFilter。
-    final colors = tester
-        .element(find.byType(ZhixinSegmented<String>))
-        .zhixin
-        .colors;
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is DecoratedBox &&
-          widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color ==
-              ZhixinGlass.faceOn(colors.surfaceContainerHigh, light: true),
-    );
+    // 静息态的选中项是一块平底，不带投影与切面，也不启用离屏 BackdropFilter。
+    final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
+    final capsule = tester.widget<ZhixinSlotCapsule>(
+      find.ancestor(of: thumb, matching: find.byType(ZhixinSlotCapsule)).first,
+    );
+    final slotWidth = capsule.trackWidth / capsule.count;
+    final slotHeight = ZhixinSpace.controlHeight - 2 * 3;
+    // 静息时平底比槽位收一圈，不填满整格。
+    expect(thumbBefore.width, lessThan(slotWidth - 1));
+    expect(thumbBefore.height, lessThan(slotHeight - 1));
 
     // 按在未选中的一项上：只有这一项的内容收缩，选中滑块不跟着放大——放大留给
     // 按住选中的那一项，按别的项时它先长大一下像是按错了按钮。
@@ -236,6 +234,8 @@ void main() {
     final pressedThumb = tester.getRect(thumb.first);
     expect(pressedThumb.center.dx, closeTo(thumbBefore.center.dx, 0.5));
     expect(pressedThumb.width, greaterThan(thumbBefore.width + 1));
+    expect(pressedThumb.width, greaterThan(slotWidth), reason: '浮起时透镜比槽位更宽');
+    expect(pressedThumb.height, greaterThan(slotHeight), reason: '浮起时透镜比槽位更高');
     expect(
       find.descendant(
         of: find.byType(ZhixinSegmented<String>),
@@ -318,18 +318,8 @@ void main() {
     expect(widths.toSet().length, 1, reason: '四个页签应当等宽：$widths');
 
     // 选中面是一块，中心与当前项的中心对齐；切换之后跟着新的一项。
-    final trackColor = tester
-        .element(find.byType(ZhixinSegmented<int>))
-        .zhixin
-        .colors
-        .surfaceContainerHigh;
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is DecoratedBox &&
-          widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color ==
-              ZhixinGlass.faceOn(trackColor, light: true),
-    );
+    // 静息态的选中项是一块平底，不带投影与切面，也不启用离屏 BackdropFilter。
+    final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     expect(
       tester.getCenter(thumb).dx,
@@ -525,13 +515,8 @@ void main() {
         .element(find.byType(ZhixinSegmented<String>))
         .zhixin
         .colors;
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is DecoratedBox &&
-          widget.decoration is ShapeDecoration &&
-          (widget.decoration as ShapeDecoration).color ==
-              ZhixinGlass.faceOn(colors.surfaceContainerHigh, light: true),
-    );
+    // 静息态的选中项是一块平底，不带投影与切面，也不启用离屏 BackdropFilter。
+    final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     final restRect = tester.getRect(thumb);
 
