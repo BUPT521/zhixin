@@ -56,7 +56,7 @@ func (q *Queries) DeleteLLMRoutesForModel(ctx context.Context, model string) err
 }
 
 const getLLMProvider = `-- name: GetLLMProvider :one
-SELECT id, name, base_url, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
 FROM llm_provider
 WHERE id = $1
 `
@@ -68,6 +68,7 @@ func (q *Queries) GetLLMProvider(ctx context.Context, id string) (LlmProvider, e
 		&i.ID,
 		&i.Name,
 		&i.BaseUrl,
+		&i.Protocol,
 		&i.ApiKeySealed,
 		&i.KeyHint,
 		&i.Enabled,
@@ -156,7 +157,7 @@ func (q *Queries) ListLLMModels(ctx context.Context) ([]LlmModel, error) {
 
 const listLLMProviders = `-- name: ListLLMProviders :many
 
-SELECT id, name, base_url, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
 FROM llm_provider
 ORDER BY id
 `
@@ -179,6 +180,7 @@ func (q *Queries) ListLLMProviders(ctx context.Context) ([]LlmProvider, error) {
 			&i.ID,
 			&i.Name,
 			&i.BaseUrl,
+			&i.Protocol,
 			&i.ApiKeySealed,
 			&i.KeyHint,
 			&i.Enabled,
@@ -285,14 +287,15 @@ func (q *Queries) UpsertLLMModel(ctx context.Context, arg UpsertLLMModelParams) 
 }
 
 const upsertLLMProvider = `-- name: UpsertLLMProvider :exec
-INSERT INTO llm_provider (id, name, base_url, api_key_sealed, key_hint, enabled, note, updated_at)
+INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at)
 VALUES (
-  $1, $2, $3, $4,
-  $5, $6, $7, $8
+  $1, $2, $3, $4, $5,
+  $6, $7, $8, $9
 )
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   base_url = EXCLUDED.base_url,
+  protocol = EXCLUDED.protocol,
   api_key_sealed = EXCLUDED.api_key_sealed,
   key_hint = EXCLUDED.key_hint,
   enabled = EXCLUDED.enabled,
@@ -304,6 +307,7 @@ type UpsertLLMProviderParams struct {
 	ID           string
 	Name         string
 	BaseUrl      string
+	Protocol     string
 	ApiKeySealed string
 	KeyHint      string
 	Enabled      bool
@@ -316,6 +320,7 @@ func (q *Queries) UpsertLLMProvider(ctx context.Context, arg UpsertLLMProviderPa
 		arg.ID,
 		arg.Name,
 		arg.BaseUrl,
+		arg.Protocol,
 		arg.ApiKeySealed,
 		arg.KeyHint,
 		arg.Enabled,

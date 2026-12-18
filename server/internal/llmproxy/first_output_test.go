@@ -70,7 +70,7 @@ func TestEmbeddingsHeaderTimeoutUsesRouteFailure(t *testing.T) {
 
 	var p testutil.Problem
 	code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token,
-		map[string]any{"model": "zhixin-embed", "input": "hello"}, &p)
+		map[string]any{"model": "zhixin-embed", "input": "hello", "purpose": "document"}, &p)
 	if code != http.StatusBadGateway {
 		t.Fatalf("超时应回 502，得到 %d %+v", code, p)
 	}

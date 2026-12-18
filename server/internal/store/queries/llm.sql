@@ -5,24 +5,25 @@
 -- 不会让另一个位置的 $n 顺序悄悄错位。
 
 -- name: ListLLMProviders :many
-SELECT id, name, base_url, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
 FROM llm_provider
 ORDER BY id;
 
 -- name: GetLLMProvider :one
-SELECT id, name, base_url, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
 FROM llm_provider
 WHERE id = sqlc.arg(id);
 
 -- name: UpsertLLMProvider :exec
-INSERT INTO llm_provider (id, name, base_url, api_key_sealed, key_hint, enabled, note, updated_at)
+INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at)
 VALUES (
-  sqlc.arg(id), sqlc.arg(name), sqlc.arg(base_url), sqlc.arg(api_key_sealed),
+  sqlc.arg(id), sqlc.arg(name), sqlc.arg(base_url), sqlc.arg(protocol), sqlc.arg(api_key_sealed),
   sqlc.arg(key_hint), sqlc.arg(enabled), sqlc.arg(note), sqlc.arg(updated_at)
 )
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   base_url = EXCLUDED.base_url,
+  protocol = EXCLUDED.protocol,
   api_key_sealed = EXCLUDED.api_key_sealed,
   key_hint = EXCLUDED.key_hint,
   enabled = EXCLUDED.enabled,

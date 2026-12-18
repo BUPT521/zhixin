@@ -17,6 +17,7 @@ var _ llmproxy.Catalog = (*Store)(nil)
 func providerFromRow(r db.LlmProvider) llmproxy.ProviderRecord {
 	return llmproxy.ProviderRecord{
 		ID: r.ID, Name: r.Name, BaseURL: r.BaseUrl,
+		Protocol:     llmproxy.ProviderProtocol(r.Protocol),
 		APIKeySealed: r.ApiKeySealed, KeyHint: r.KeyHint,
 		Enabled: r.Enabled, Note: r.Note, UpdatedAt: r.UpdatedAt.Time,
 	}
@@ -55,9 +56,17 @@ func (s *Store) PutProvider(ctx context.Context, p llmproxy.ProviderRecord) erro
 	}
 	return s.q.UpsertLLMProvider(ctx, db.UpsertLLMProviderParams{
 		ID: p.ID, Name: p.Name, BaseUrl: p.BaseURL,
+		Protocol:     string(normalizeProviderProtocol(p.Protocol)),
 		ApiKeySealed: p.APIKeySealed, KeyHint: p.KeyHint,
 		Enabled: p.Enabled, Note: p.Note, UpdatedAt: at,
 	})
+}
+
+func normalizeProviderProtocol(protocol llmproxy.ProviderProtocol) llmproxy.ProviderProtocol {
+	if protocol == "" {
+		return llmproxy.ProviderProtocolOpenAI
+	}
+	return protocol
 }
 
 // DeleteProvider 删除一个来源；还有路由指向它时返回 llmproxy.ErrProviderInUse。

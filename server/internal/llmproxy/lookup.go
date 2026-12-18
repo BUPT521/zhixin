@@ -161,8 +161,8 @@ func (p *Proxy) embeddingCacheGeneration(ctx context.Context, r *http.Request, u
 //
 // 服务端自己按原文计算哈希，客户端不能指定某个哈希对应哪个向量，因此缓存里
 // 的键与客户端查找时算出的键是同一个口径。
-func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, dimensions int, inputs []string, vectors []json.RawMessage, generation int64, generationOK bool) {
-	if p.cache == nil || r.Header.Get(embeddingCacheHeader) != "1" {
+func (p *Proxy) cacheEmbeddings(r *http.Request, userID, model string, dimensions int, purpose EmbeddingPurpose, inputs []string, vectors []json.RawMessage, generation int64, generationOK bool) {
+	if purpose != EmbeddingPurposeDocument || p.cache == nil || r.Header.Get(embeddingCacheHeader) != "1" {
 		return
 	}
 	// 读不到代次时没有可比较的依据，宁可这次不写：没有代次就无从判断中间是否

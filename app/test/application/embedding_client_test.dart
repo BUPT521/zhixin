@@ -32,7 +32,10 @@ void main() {
         'embedding': [1, 0],
       },
     ]);
-    final vectors = await client.embedBatch(['第一段', '第二段']);
+    final vectors = await client.embedBatch([
+      '第一段',
+      '第二段',
+    ], purpose: EmbeddingPurpose.document);
     expect(vectors[0], [1, 0]);
     expect(vectors[1], [0, 1]);
     client.dispose();
@@ -47,7 +50,10 @@ void main() {
         'embedding': [0, 1],
       },
     ]);
-    final vectors = await client.embedBatch(['第一段', '第二段']);
+    final vectors = await client.embedBatch([
+      '第一段',
+      '第二段',
+    ], purpose: EmbeddingPurpose.document);
     expect(vectors[0], [1, 0]);
     expect(vectors[1], [0, 1]);
     client.dispose();
@@ -65,7 +71,7 @@ void main() {
       },
     ]);
     await expectLater(
-      client.embedBatch(['第一段', '第二段']),
+      client.embedBatch(['第一段', '第二段'], purpose: EmbeddingPurpose.document),
       throwsA(
         isA<EmbeddingUnavailable>().having(
           (error) => error.message,
@@ -85,7 +91,7 @@ void main() {
       },
     ]);
     await expectLater(
-      client.embedBatch(['第一段']),
+      client.embedBatch(['第一段'], purpose: EmbeddingPurpose.document),
       throwsA(isA<EmbeddingUnavailable>()),
     );
     client.dispose();

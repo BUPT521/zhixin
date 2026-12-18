@@ -18,7 +18,11 @@ class FixedEmbeddingClient extends EmbeddingClient {
   final Map<String, List<double>> _vectors;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     final vector = _vectors[text.trim()];
     if (vector == null) {
       throw EmbeddingUnavailable('没有为这段文本准备固定向量');

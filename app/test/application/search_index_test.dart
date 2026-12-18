@@ -215,9 +215,13 @@ class _SlowClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
-    return inner.embed(text);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
@@ -232,7 +236,11 @@ class _QueryDownClient extends EmbeddingClient {
   final EmbeddingModelSpec spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     throw const EmbeddingUnavailable('测试里取不到查询向量');
   }
 
@@ -249,9 +257,13 @@ class _MutatingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     await onEmbed(text);
-    return inner.embed(text);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
@@ -973,13 +985,14 @@ void main() {
           (endpoint: 'https://server.test/v1/llm', apiKey: 'test-token'),
       httpClient: client,
     );
-    final vector = await embedding.embed('熵');
+    final vector = await embedding.embed('熵', purpose: EmbeddingPurpose.query);
     expect(vector, hasLength(4));
     expect(captured.url.toString(), 'https://server.test/v1/llm/embeddings');
     expect(captured.headers['Authorization'], 'Bearer test-token');
     final body = jsonDecode(captured.body) as Map<String, Object?>;
     expect(body['model'], _spec.id);
     expect(body['input'], ['熵']);
+    expect(body['purpose'], 'query');
 
     final wrongDim = RemoteEmbeddingClient(
       spec: const EmbeddingModelSpec(id: 'test-embed', dim: 8),
@@ -999,7 +1012,7 @@ void main() {
       ),
     );
     await expectLater(
-      wrongDim.embed('熵'),
+      wrongDim.embed('熵', purpose: EmbeddingPurpose.query),
       throwsA(isA<EmbeddingUnavailable>()),
     );
   });
@@ -1031,11 +1044,15 @@ void main() {
       httpClient: client,
     );
 
-    final vectors = await embedding.embedBatch(['甲', '乙']);
+    final vectors = await embedding.embedBatch([
+      '甲',
+      '乙',
+    ], purpose: EmbeddingPurpose.document);
     expect(vectors[0], orderedEquals([1, 0, 0, 0]));
     expect(vectors[1], orderedEquals([0, 1, 0, 0]));
     final body = jsonDecode(captured.body) as Map<String, Object?>;
     expect(body['input'], orderedEquals(['甲', '乙']));
+    expect(body['purpose'], 'document');
   });
 
   test('知新服务批量嵌入返回的条数不足时报不可用', () async {
@@ -1058,7 +1075,7 @@ void main() {
     );
 
     await expectLater(
-      embedding.embedBatch(['甲', '乙']),
+      embedding.embedBatch(['甲', '乙'], purpose: EmbeddingPurpose.document),
       throwsA(isA<EmbeddingUnavailable>()),
     );
   });
@@ -1085,8 +1102,8 @@ void main() {
       httpClient: client,
     );
 
-    await embedding.embed('甲');
-    await embedding.embed('乙');
+    await embedding.embed('甲', purpose: EmbeddingPurpose.query);
+    await embedding.embed('乙', purpose: EmbeddingPurpose.query);
     expect(seen, [
       'https://server.test/v1/llm/embeddings Bearer access-1',
       'https://server.test/v1/llm/embeddings Bearer access-2',
@@ -1095,7 +1112,7 @@ void main() {
     status = 429;
     body = {'code': 'quota_exceeded', 'title': 'quota exceeded'};
     await expectLater(
-      embedding.embed('丙'),
+      embedding.embed('丙', purpose: EmbeddingPurpose.query),
       throwsA(
         isA<EmbeddingSourceUnavailable>().having(
           (error) => error.message,
@@ -1110,7 +1127,7 @@ void main() {
       'error': {'message': 'Incorrect API key provided: sk-ab****cd'},
     };
     await expectLater(
-      embedding.embed('丁'),
+      embedding.embed('丁', purpose: EmbeddingPurpose.query),
       throwsA(
         isA<EmbeddingSourceUnavailable>().having(
           (error) => error.message,
@@ -1122,7 +1139,7 @@ void main() {
 
     status = 500;
     await expectLater(
-      embedding.embed('戊'),
+      embedding.embed('戊', purpose: EmbeddingPurpose.query),
       throwsA(
         allOf(
           isA<EmbeddingUnavailable>(),
@@ -1299,13 +1316,20 @@ void main() {
         );
       }),
     );
-    await server.embed('甲', writeCache: true);
-    await server.embed('乙');
+    await server.embed(
+      '甲',
+      purpose: EmbeddingPurpose.document,
+      writeCache: true,
+    );
+    await server.embed('乙', purpose: EmbeddingPurpose.query);
+    await server.embed('丙', purpose: EmbeddingPurpose.document);
     expect(seen[0].headers['X-Zhixin-Embedding-Cache'], '1');
     expect(seen[1].headers.containsKey('X-Zhixin-Embedding-Cache'), isFalse);
+    expect(seen[2].headers.containsKey('X-Zhixin-Embedding-Cache'), isFalse);
     // 索引刷新标成后台批次，检索查询按前台处理。
     expect(seen[0].headers['X-Zhixin-Workload'], 'batch');
     expect(seen[1].headers['X-Zhixin-Workload'], 'query');
+    expect(seen[2].headers['X-Zhixin-Workload'], 'batch');
   });
 
   test('嵌入来源整个用不了时停下本次更新，不再逐条重试', () async {
@@ -1519,6 +1543,8 @@ void main() {
     final client = rig.service.client! as _LookupClient;
     expect(client.writeCacheFlags, isNotEmpty);
     expect(client.writeCacheFlags, everyElement(isTrue));
+    expect(client.purposes, isNotEmpty);
+    expect(client.purposes.toSet(), {EmbeddingPurpose.document});
 
     // 同步关闭之后重新写入的部分不再带标记。
     synced = false;
@@ -2029,9 +2055,13 @@ class _CountingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) {
     calls++;
-    return inner.embed(text);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
@@ -2049,19 +2079,26 @@ class _BatchCountingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) {
     chunkCalls++;
-    return inner.embed(text);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     batchCalls++;
     chunkCalls += texts.length;
-    return [for (final text in texts) await inner.embed(text)];
+    return [
+      for (final text in texts) await inner.embed(text, purpose: purpose),
+    ];
   }
 
   @override
@@ -2078,9 +2115,13 @@ class _RecordingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     sent.add(text);
-    return inner.embed(text);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
@@ -2096,7 +2137,11 @@ class _SourceDownClient extends EmbeddingClient {
   int calls = 0;
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     calls++;
     throw const EmbeddingSourceUnavailable('还没有登录');
   }
@@ -2104,6 +2149,7 @@ class _SourceDownClient extends EmbeddingClient {
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     calls++;
@@ -2138,6 +2184,7 @@ class _LookupClient extends EmbeddingClient {
   final List<String> lookedUp = [];
   final List<String> embedded = [];
   final List<bool> writeCacheFlags = [];
+  final List<EmbeddingPurpose> purposes = [];
 
   @override
   Future<EmbeddingLookup> lookupVectors(List<String> hashes) async {
@@ -2152,8 +2199,13 @@ class _LookupClient extends EmbeddingClient {
   }
 
   @override
-  Future<List<double>> embed(String text, {bool writeCache = false}) async {
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
     embedded.add(text);
+    purposes.add(purpose);
     writeCacheFlags.add(writeCache);
     final vector = vectors[text];
     if (vector == null) throw const EmbeddingUnavailable('没有为这段文本准备固定向量');
@@ -2163,9 +2215,11 @@ class _LookupClient extends EmbeddingClient {
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
+    required EmbeddingPurpose purpose,
     bool writeCache = false,
   }) async {
     embedded.addAll(texts);
+    purposes.add(purpose);
     writeCacheFlags.add(writeCache);
     return [for (final text in texts) normalizeVector(vectors[text]!)];
   }

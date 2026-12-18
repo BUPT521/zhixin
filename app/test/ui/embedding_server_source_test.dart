@@ -107,11 +107,11 @@ void main() {
     await waitFor(tester, find.textContaining('知新服务要先登录'), rounds: 100);
   });
 
-  testWidgets('登录之后从服务端的嵌入模型里选，维度由服务端给出', (tester) async {
+  testWidgets('旧模型已下线时读取服务端当前的嵌入模型并采用其维度', (tester) async {
     storeServerConfig(model: 'zhixin-embedding');
     await openPage(tester, signIn: true);
 
-    await waitFor(tester, find.text('zhixin-embedding（4 维）'), rounds: 100);
+    await waitFor(tester, find.text('zhixin-embedding-v2（4 维）'), rounds: 100);
     expect(find.text('zhixin-chat'), findsNothing, reason: '聊天模型不进嵌入选项');
     expect(find.text('向量维度 4，由服务端给出。'), findsOneWidget);
     await preview(tester, 'embedding-server-signed-in');
@@ -138,7 +138,7 @@ void main() {
       secrets[EmbeddingConfigStore.storageKey]!,
     ) as Map<String, Object?>;
     expect(stored['provider'], 'server');
-    expect(stored['model'], 'zhixin-embedding');
+    expect(stored['model'], 'zhixin-embedding-v2');
     expect(stored['dim'], 4);
     expect(stored.containsKey('base_url'), isFalse, reason: '不再保存接口地址');
     expect(stored.containsKey('api_key'), isFalse, reason: '访问令牌不写进配置');

@@ -1240,7 +1240,7 @@ func TestPostgresCatalog(t *testing.T) {
 	if _, err := st.Provider(ctx, "sf"); !errors.Is(err, llmproxy.ErrNotFound) {
 		t.Fatalf("不存在的来源应返回 ErrNotFound，得到 %v", err)
 	}
-	p := llmproxy.ProviderRecord{ID: "sf", Name: "硅基流动", BaseURL: "https://api.siliconflow.cn/v1", APIKeySealed: "v1:xxx", KeyHint: "abcd", Enabled: true, Note: "嵌入", UpdatedAt: now}
+	p := llmproxy.ProviderRecord{ID: "sf", Name: "硅基流动", BaseURL: "https://api.siliconflow.cn/v1", Protocol: llmproxy.ProviderProtocolDashScope, APIKeySealed: "v1:xxx", KeyHint: "abcd", Enabled: true, Note: "嵌入", UpdatedAt: now}
 	if err := st.PutProvider(ctx, p); err != nil {
 		t.Fatalf("put provider: %v", err)
 	}
@@ -1249,11 +1249,14 @@ func TestPostgresCatalog(t *testing.T) {
 		t.Fatalf("update provider: %v", err)
 	}
 	got, err := st.Provider(ctx, "sf")
-	if err != nil || got.Name != "SiliconFlow" || got.APIKeySealed != "v1:xxx" || got.KeyHint != "abcd" || !got.UpdatedAt.Equal(now) {
+	if err != nil || got.Name != "SiliconFlow" || got.Protocol != llmproxy.ProviderProtocolDashScope || got.APIKeySealed != "v1:xxx" || got.KeyHint != "abcd" || !got.UpdatedAt.Equal(now) {
 		t.Fatalf("provider round trip: %+v %v", got, err)
 	}
 	if err := st.PutProvider(ctx, llmproxy.ProviderRecord{ID: "ds", BaseURL: "https://api.deepseek.com/v1", Enabled: true, UpdatedAt: now}); err != nil {
 		t.Fatalf("put second provider: %v", err)
+	}
+	if got, err := st.Provider(ctx, "ds"); err != nil || got.Protocol != llmproxy.ProviderProtocolOpenAI {
+		t.Fatalf("空协议应回读为 openai：%+v %v", got, err)
 	}
 
 	pIn, pCached, pOut := int64(500_000), int64(10_000), int64(2_000_000)

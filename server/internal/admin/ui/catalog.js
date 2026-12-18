@@ -68,7 +68,7 @@ function renderProviders() {
   const body = $('#providers');
   body.replaceChildren();
   if (!total) {
-    body.append(el('tr', {}, el('td', { colspan: 5, class: 'empty' }, '还没有上游来源。点击右上角“新增来源”，配置兼容地址和密钥。')));
+    body.append(el('tr', {}, el('td', { colspan: 5, class: 'empty' }, '还没有上游来源。点击右上角“新增来源”，配置接口协议、地址和密钥。')));
     return;
   }
 
@@ -99,6 +99,7 @@ function renderProviders() {
       el('td', { class: 'source-cell', 'data-label': '来源' },
         el('div', { class: 'source-name' }, title),
         el('div', { class: 'account-id-row' }, copyChip(p.id)),
+        el('div', { class: 'sub' }, p.protocol === 'dashscope' ? '百炼原生文本向量' : 'OpenAI 兼容'),
         p.note ? el('div', { class: 'sub' }, p.note) : null,
       ),
       el('td', { class: 'mono url', 'data-label': '基础地址' }, p.base_url),
@@ -134,6 +135,7 @@ function editProvider(p) {
   f.id.readOnly = Boolean(p);
   f.name.value = p ? p.name : '';
   f.base_url.value = p ? p.base_url : '';
+  f.protocol.value = p ? (p.protocol || 'openai') : 'openai';
   f.api_key.value = '';
   f.api_key.disabled = false;
   f.clear_key.checked = false;
@@ -216,7 +218,13 @@ $('#provider-form').addEventListener('submit', async (event) => {
     showError('provider-error', '基础地址改过了，请重新填写 API key。', f.api_key);
     return;
   }
-  const body = { base_url: base, name: f.name.value.trim(), enabled: f.enabled.checked, note: f.note.value.trim() };
+  const body = {
+    base_url: base,
+    protocol: f.protocol.value,
+    name: f.name.value.trim(),
+    enabled: f.enabled.checked,
+    note: f.note.value.trim(),
+  };
   if (key) body.api_key = key;
   else if (f.clear_key.checked) body.api_key = '';
   const id = f.id.value.trim();
@@ -256,7 +264,10 @@ async function deleteProvider(p) {
 }
 
 async function testProvider(p) {
-  const signal = beginProbe(`测试来源 ${p.id}（${p.base_url}/models）`);
+  const target = p.protocol === 'dashscope'
+    ? `${p.base_url}/services/embeddings/text-embedding/text-embedding`
+    : `${p.base_url}/models`;
+  const signal = beginProbe(`测试来源 ${p.id}（${target}）`);
   try {
     const r = await api('POST', '/providers/' + encodeURIComponent(p.id) + '/test', null, signal);
     if (signal.aborted) return;
@@ -679,7 +690,7 @@ function addRouteRow(route, group) {
     maxlength: 128,
     list: datalist.id,
     value: route.upstream_model || '',
-    placeholder: '例如 deepseek-chat、BAAI/bge-m3',
+    placeholder: '例如 deepseek-chat、qwen3.7-text-embedding-flash',
     autocomplete: 'off',
     spellcheck: 'false',
     'aria-label': '来源侧模型名',

@@ -3,10 +3,13 @@ package llmproxy
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -21,12 +24,69 @@ const (
 	embedConcurrency = 4
 	// maxEmbedResponse 限制单批响应的大小：256 条 4096 维的浮点数组约 20 MB。
 	maxEmbedResponse = 128 << 20
+	// dashScopeEmbeddingPath 是百炼原生文本向量接口的路径，接在来源的 /api/v1
+	// 基础地址之后（ADR-0133）。百炼的 OpenAI 兼容接口不提供 text_type，查询与
+	// 文档角色只能经这条路径传递。
+	dashScopeEmbeddingPath = "/services/embeddings/text-embedding/text-embedding"
 )
 
 // errBadUpstream 表示来源返回了 200，但内容不能用：条数、序号或维度不对。
 var errBadUpstream = errors.New("upstream returned an unusable embedding response")
 
-var embeddingFields = map[string]bool{"model": true, "input": true, "dimensions": true, "encoding_format": true}
+var embeddingFields = map[string]bool{
+	"model": true, "input": true, "purpose": true, "dimensions": true, "encoding_format": true,
+}
+
+// EmbeddingPurpose 区分一次嵌入是检索查询还是进入索引的文档。用途由客户端在
+// 请求体里明确给出，不能从是否携带共享缓存写入标记推断（ADR-0133）。
+type EmbeddingPurpose string
+
+const (
+	EmbeddingPurposeQuery    EmbeddingPurpose = "query"
+	EmbeddingPurposeDocument EmbeddingPurpose = "document"
+)
+
+// parseEmbeddingPurpose 读取必填的 purpose；只接受 query 与 document。
+func parseEmbeddingPurpose(raw json.RawMessage) (EmbeddingPurpose, error) {
+	if len(raw) == 0 {
+		return "", errors.New("purpose is required")
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", errors.New("purpose must be query or document")
+	}
+	switch EmbeddingPurpose(value) {
+	case EmbeddingPurposeQuery, EmbeddingPurposeDocument:
+		return EmbeddingPurpose(value), nil
+	default:
+		return "", errors.New("purpose must be query or document")
+	}
+}
+
+// parseEmbeddingDimensions 读取可选的 dimensions；它必须是正整数。是否与模型
+// 配置一致由调用方另外核对。
+func parseEmbeddingDimensions(raw json.RawMessage) (int, bool, error) {
+	if len(raw) == 0 {
+		return 0, false, nil
+	}
+	var dimensions int
+	if err := json.Unmarshal(raw, &dimensions); err != nil || dimensions <= 0 {
+		return 0, false, errors.New("dimensions must be a positive integer")
+	}
+	return dimensions, true, nil
+}
+
+// parseEmbeddingEncodingFormat 读取可选的 encoding_format；省略时返回空串。
+func parseEmbeddingEncodingFormat(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var format string
+	if err := json.Unmarshal(raw, &format); err != nil || (format != "float" && format != "base64") {
+		return "", errors.New("encoding_format must be float or base64")
+	}
+	return format, nil
+}
 
 // Embeddings 代理 OpenAI Embeddings。一次请求可以带多条输入；路由配置了
 // max_batch 时拆成几批并发发给同一个来源，再按原顺序合并。一批失败时整次请求
@@ -41,6 +101,11 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 	defer done()
 	fields, ok := p.readBody(w, r)
 	if !ok || !allowFields(w, r, fields, false, embeddingFields) {
+		return
+	}
+	purpose, err := parseEmbeddingPurpose(fields["purpose"])
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
 	inputs, err := parseInputs(fields["input"])
@@ -58,15 +123,21 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 	if m == nil {
 		return
 	}
+	requestedDimensions, hasDimensions, err := parseEmbeddingDimensions(fields["dimensions"])
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+		return
+	}
 	// 客户端要求的维度与配置不一致时直接拒绝：否则来源按客户端的要求返回，
 	// 服务端的维度核对会把它当成路由故障，一个账号就能让这条路由对所有人冷却。
-	if raw, set := fields["dimensions"]; set && m.Dimensions > 0 {
-		var want int
-		if json.Unmarshal(raw, &want) != nil || want != m.Dimensions {
-			httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
-				"dimensions does not match the configured model", map[string]any{"dimensions": m.Dimensions})
-			return
-		}
+	if hasDimensions && m.Dimensions > 0 && requestedDimensions != m.Dimensions {
+		httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+			"dimensions does not match the configured model", map[string]any{"dimensions": m.Dimensions})
+		return
+	}
+	if _, err := parseEmbeddingEncodingFormat(fields["encoding_format"]); err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+		return
 	}
 
 	day := p.day()
@@ -79,7 +150,13 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 	}
 	// 缓存代次必须在调用来源之前读：清除可能发生在嵌入进行中，那时请求已经
 	// 拿到旧代次，写回时对不上就丢弃这次写入（ADR-0037）。
-	generation, generationOK := p.embeddingCacheGeneration(ctx, r, userID)
+	var generation int64
+	var generationOK bool
+	// 共享池只保存文档向量；查询请求不读也不写池。是否写缓存与用途相互独立：
+	// document 请求没有缓存头时仍然生成文档向量，只是不写池（ADR-0133）。
+	if purpose == EmbeddingPurposeDocument {
+		generation, generationOK = p.embeddingCacheGeneration(ctx, r, userID)
+	}
 	plan := attemptPlan{
 		model: m, candidates: p.router.candidates(m, "", capabilities{}), reserve: p.budget(r, userID, day, m),
 		background: background,
@@ -111,7 +188,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(res.body)
 		// 响应已经写出，再把向量写进缓存；客户端带缓存请求头时才有这一步。
-		p.cacheEmbeddings(r, userID, m.Name, m.Dimensions, inputs, res.vectors, generation, generationOK)
+		p.cacheEmbeddings(r, userID, m.Name, m.Dimensions, purpose, inputs, res.vectors, generation, generationOK)
 	}
 }
 
@@ -297,7 +374,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 				return
 			}
 			defer func() { <-sem }()
-			out := p.embedChunk(bctx, rt, fields, chunk, allowance)
+			out := p.embedChunk(bctx, rt, m.Dimensions, fields, chunk, allowance)
 			outs[i] = out
 			if out.err != nil || out.resp.status >= 300 {
 				cancel()
@@ -366,16 +443,29 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 
 	var merged []json.RawMessage
 	dims := 0
+	protocol := normalizeProviderProtocol(rt.Provider.Protocol)
+	encodingFormat, _ := parseEmbeddingEncodingFormat(fields["encoding_format"])
 	for i, o := range outs {
-		vecs, err := parseEmbedChunk(o.resp.body, len(chunks[i]), m.Dimensions)
+		vecs, err := parseEmbedChunkByProtocol(protocol, o.resp.body, len(chunks[i]), m.Dimensions)
 		if err != nil {
 			res.err, res.status = err, o.resp.status
 			return res, true
 		}
-		merged = append(merged, vecs...)
 		if dims == 0 && len(vecs) > 0 {
 			dims = arrayLen(vecs[0])
 		}
+		// 百炼原生接口只返回浮点数组。客户端显式要求 base64 时由服务端按 OpenAI
+		// 兼容接口的编码方式转换，客户端看到的响应形状因此保持一致。
+		if protocol == ProviderProtocolDashScope && encodingFormat == "base64" {
+			for j := range vecs {
+				vecs[j], err = encodeEmbeddingBase64(vecs[j])
+				if err != nil {
+					res.err, res.status = err, o.resp.status
+					return res, true
+				}
+			}
+		}
+		merged = append(merged, vecs...)
 	}
 	res.status = outs[0].resp.status
 	body := renderEmbeddings(m.Name, merged, res.usage.usage.Total())
@@ -389,25 +479,52 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	return res, false
 }
 
-func (p *Proxy) embedChunk(ctx context.Context, rt liveRoute, fields map[string]json.RawMessage, chunk []string, allowance *chunkAllowance) chunkOut {
-	in, err := json.Marshal(chunk)
-	if err != nil {
-		return chunkOut{err: err}
+func (p *Proxy) embedChunk(ctx context.Context, rt liveRoute, modelDimensions int, fields map[string]json.RawMessage, chunk []string, allowance *chunkAllowance) chunkOut {
+	estimate := embeddingEstimate(chunk)
+	protocol := normalizeProviderProtocol(rt.Provider.Protocol)
+	path := "/embeddings"
+	var body []byte
+	var err error
+	switch protocol {
+	case ProviderProtocolDashScope:
+		purpose, parseErr := parseEmbeddingPurpose(fields["purpose"])
+		if parseErr != nil {
+			return chunkOut{err: parseErr, estimated: estimate}
+		}
+		dimensions := modelDimensions
+		if requested, set, parseErr := parseEmbeddingDimensions(fields["dimensions"]); parseErr != nil {
+			return chunkOut{err: parseErr, estimated: estimate}
+		} else if set && dimensions == 0 {
+			dimensions = requested
+		}
+		body, err = buildDashScopeEmbeddingRequest(rt.UpstreamModel, purpose, dimensions, chunk)
+		path = dashScopeEmbeddingPath
+	case ProviderProtocolOpenAI:
+		in, marshalErr := json.Marshal(chunk)
+		if marshalErr != nil {
+			return chunkOut{err: marshalErr, estimated: estimate}
+		}
+		f := make(map[string]json.RawMessage, len(fields))
+		for k, v := range fields {
+			// purpose 是知新服务对客户端新增的字段，OpenAI 兼容来源不认识它，不能
+			// 原样转发；来源侧的文档与查询差异只由百炼原生接口承载。
+			if k == "purpose" {
+				continue
+			}
+			f[k] = v
+		}
+		f["input"] = in
+		body, err = json.Marshal(requestFieldsWithModel(f, rt.UpstreamModel))
+	default:
+		return chunkOut{err: fmt.Errorf("unsupported provider protocol %q", protocol), estimated: estimate}
 	}
-	f := make(map[string]json.RawMessage, len(fields))
-	for k, v := range fields {
-		f[k] = v
-	}
-	f["input"] = in
-	body, err := json.Marshal(requestFieldsWithModel(f, rt.UpstreamModel))
 	if err != nil {
-		return chunkOut{err: err}
+		return chunkOut{err: err, estimated: estimate}
 	}
 	if err := ctx.Err(); err != nil {
 		return chunkOut{err: err}
 	}
-	estimate := embeddingEstimate(chunk)
-	resp, err := p.attempt(ctx, rt.Provider, "/embeddings", body, false, p.cfg.HeaderTimeout, "")
+	resp, err := p.attempt(ctx, rt.Provider, path, body, false, p.cfg.HeaderTimeout, "")
 	if err != nil {
 		return chunkOut{err: err, estimated: estimate}
 	}
@@ -431,6 +548,130 @@ func (p *Proxy) embedChunk(ctx context.Context, rt liveRoute, fields map[string]
 		return chunkOut{resp: rawResponse{status: resp.StatusCode, body: b}, estimated: estimate}
 	}
 	return chunkOut{resp: rawResponse{status: resp.StatusCode, body: b}, tokens: used}
+}
+
+// buildDashScopeEmbeddingRequest 把一次嵌入批次转成百炼原生文本向量请求。
+// purpose 映射为 text_type，维度按模型配置传入；output_type 固定 dense，第一版
+// 不启用稀疏向量（ADR-0133）。
+func buildDashScopeEmbeddingRequest(model string, purpose EmbeddingPurpose, dimensions int, inputs []string) ([]byte, error) {
+	type input struct {
+		Texts []string `json:"texts"`
+	}
+	type parameters struct {
+		TextType   string `json:"text_type"`
+		Dimension  *int   `json:"dimension,omitempty"`
+		OutputType string `json:"output_type"`
+	}
+	body := struct {
+		Model      string     `json:"model"`
+		Input      input      `json:"input"`
+		Parameters parameters `json:"parameters"`
+	}{
+		Model: model,
+		Input: input{Texts: inputs},
+		Parameters: parameters{
+			TextType:   string(purpose),
+			OutputType: "dense",
+		},
+	}
+	if dimensions > 0 {
+		body.Parameters.Dimension = &dimensions
+	}
+	return json.Marshal(body)
+}
+
+// parseEmbedChunkByProtocol 按来源协议解析一批嵌入响应。两种协议内部都归一成
+// OpenAI 形状的浮点数组，后续的合并、响应渲染与缓存写入因此共用一套逻辑。
+func parseEmbedChunkByProtocol(protocol ProviderProtocol, body []byte, want, dims int) ([]json.RawMessage, error) {
+	switch normalizeProviderProtocol(protocol) {
+	case ProviderProtocolDashScope:
+		return parseDashScopeEmbedChunk(body, want, dims)
+	case ProviderProtocolOpenAI:
+		return parseEmbedChunk(body, want, dims)
+	default:
+		return nil, fmt.Errorf("%w: unsupported provider protocol", errBadUpstream)
+	}
+}
+
+// parseDashScopeEmbedChunk 解析百炼原生文本向量的响应。正式文档给出的 HTTP
+// 响应把 embeddings 放在顶层，部分网关与旧版 SDK 会包在 output 内，两种形状都
+// 接受；每条向量按 index（旧字段名 text_index）对齐，全部省略时按返回顺序。
+func parseDashScopeEmbedChunk(body []byte, want, dims int) ([]json.RawMessage, error) {
+	type item struct {
+		Embedding json.RawMessage `json:"embedding"`
+		Index     *int            `json:"index"`
+		TextIndex *int            `json:"text_index"`
+	}
+	position := func(d item) *int {
+		if d.Index != nil {
+			return d.Index
+		}
+		return d.TextIndex
+	}
+	var env struct {
+		Embeddings []item `json:"embeddings"`
+		Output     *struct {
+			Embeddings []item `json:"embeddings"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return nil, fmt.Errorf("%w: not JSON", errBadUpstream)
+	}
+	items := env.Embeddings
+	if len(items) == 0 && env.Output != nil && len(env.Output.Embeddings) > 0 {
+		items = env.Output.Embeddings
+	}
+	if len(items) != want {
+		return nil, fmt.Errorf("%w: got %d vectors for %d inputs", errBadUpstream, len(items), want)
+	}
+	out := make([]json.RawMessage, want)
+	positional := true
+	for _, d := range items {
+		if index := position(d); index != nil && *index != 0 {
+			positional = false
+			break
+		}
+	}
+	if positional {
+		for i, d := range items {
+			out[i] = d.Embedding
+		}
+	} else {
+		for _, d := range items {
+			index := position(d)
+			if index == nil || *index < 0 || *index >= want || out[*index] != nil {
+				return nil, fmt.Errorf("%w: index values are not 0..%d", errBadUpstream, want-1)
+			}
+			out[*index] = d.Embedding
+		}
+	}
+	for _, v := range out {
+		if len(v) == 0 || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return nil, fmt.Errorf("%w: missing embedding", errBadUpstream)
+		}
+		n := arrayLen(v)
+		if n < 0 {
+			return nil, fmt.Errorf("%w: embedding is not a dense float array", errBadUpstream)
+		}
+		if dims > 0 && n != dims {
+			return nil, fmt.Errorf("%w: got %d dimensions, configured %d", errBadUpstream, n, dims)
+		}
+	}
+	return out, nil
+}
+
+// encodeEmbeddingBase64 把浮点向量转成来源原生的 OpenAI 形状：小端序 FP32 的
+// base64 字符串。它只用于百炼原生请求显式要求 base64 返回的场景。
+func encodeEmbeddingBase64(raw json.RawMessage) (json.RawMessage, error) {
+	vec, err := parseEmbedding(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errBadUpstream, err)
+	}
+	buf := make([]byte, len(vec)*4)
+	for i, value := range vec {
+		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(value))
+	}
+	return json.Marshal(base64.StdEncoding.EncodeToString(buf))
 }
 
 // chunkAllowance 是一次嵌入请求里各批共享的响应字节额度。批次并发读取，合计不能

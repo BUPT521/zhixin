@@ -91,7 +91,7 @@ func putCache(t *testing.T, cache *TestCache, userID, model string, items []Cach
 // postEmbeddings 发一次嵌入请求，可选带上缓存请求头。
 func postEmbeddings(t *testing.T, env *testEnv, token string, texts []string, cacheHeader bool) int {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"model": "zhixin-embed", "input": texts})
+	body, _ := json.Marshal(map[string]any{"model": "zhixin-embed", "input": texts, "purpose": "document"})
 	var headers map[string]string
 	if cacheHeader {
 		headers = map[string]string{embeddingCacheHeader: "1"}

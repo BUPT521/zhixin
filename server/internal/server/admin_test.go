@@ -185,7 +185,7 @@ func TestAdminModelRoutePricesAndUsageCost(t *testing.T) {
 
 	user := h.signUp("priced-user@example.test")
 	if code := h.json("POST", "/v1/llm/embeddings", user, map[string]any{
-		"model": "priced-embed", "input": []string{"hello"},
+		"model": "priced-embed", "input": []string{"hello"}, "purpose": "document",
 	}, nil); code != http.StatusOK {
 		t.Fatalf("embeddings status = %d", code)
 	}
@@ -296,7 +296,7 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 		body map[string]any
 	}{
 		{"/v1/llm/responses", map[string]any{"model": "chat-test", "input": []any{}}},
-		{"/v1/llm/embeddings", map[string]any{"model": "embed-test", "input": []string{"one", "two"}}},
+		{"/v1/llm/embeddings", map[string]any{"model": "embed-test", "input": []string{"one", "two"}, "purpose": "document"}},
 	} {
 		if code := h.json("POST", call.path, user, call.body, nil); code != http.StatusOK {
 			t.Fatalf("%s: %d", call.path, code)
@@ -629,7 +629,7 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 			Embedding []float64 `json:"embedding"`
 		} `json:"data"`
 	}
-	if code := h.json("POST", "/v1/llm/embeddings", user, map[string]any{"model": "zhixin-embed", "input": []string{"a", "b"}}, &emb); code != http.StatusOK || len(emb.Data) != 2 {
+	if code := h.json("POST", "/v1/llm/embeddings", user, map[string]any{"model": "zhixin-embed", "input": []string{"a", "b"}, "purpose": "document"}, &emb); code != http.StatusOK || len(emb.Data) != 2 {
 		t.Fatalf("embeddings via admin route: %d %+v", code, emb)
 	}
 	var quota struct {

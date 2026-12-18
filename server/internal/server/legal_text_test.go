@@ -101,7 +101,7 @@ func TestRenderedHTMLKeepsContent(t *testing.T) {
 		"<th>场景</th>",
 		"<td>注册与登录</td>",
 		"<td>更新检查</td>",
-		"<li>阿里云：提供服务器与对象存储，并通过百炼平台计算文本向量（模型为 BAAI/bge-m3）。</li>",
+		"<li>阿里云：提供服务器与对象存储，并通过百炼平台计算文本向量（模型为 qwen3.7-text-embedding-flash）。</li>",
 	} {
 		if !strings.Contains(privacyHTML, want) {
 			t.Errorf("隐私政策的 HTML 里缺少 %q", want)

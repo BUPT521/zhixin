@@ -264,6 +264,9 @@ class FakeServer {
   /// 嵌入请求带的访问令牌，按到达顺序记录；用来核对每次请求都换成了当前令牌。
   final List<String> embeddingTokens = [];
 
+  /// 嵌入请求带的用途，按到达顺序记录；服务端要求每次请求都带 query 或 document。
+  final List<String> embeddingPurposes = [];
+
   /// 嵌入当天已用；假服务端按输入字数累计。
   int embeddingUsedMicroYuan = 0;
 
@@ -983,7 +986,7 @@ class FakeServer {
             'kind': 'chat',
           },
           {
-            'id': 'zhixin-embedding',
+            'id': 'zhixin-embedding-v2',
             'object': 'model',
             'owned_by': 'zhixin',
             'kind': 'embedding',
@@ -995,6 +998,11 @@ class FakeServer {
     if (method == 'POST' && path == '/v1/llm/embeddings') {
       embeddingTokens.add(_bearer(request) ?? '');
       if (embeddingQuotaExceeded) return _problem(429, 'quota_exceeded');
+      final purpose = body['purpose'];
+      if (purpose != 'query' && purpose != 'document') {
+        return _problem(400, 'invalid_request');
+      }
+      embeddingPurposes.add(purpose as String);
       final input = body['input'];
       final texts = input is String ? [input] : (input as List).cast<String>();
       embeddingUsedMicroYuan += texts.fold(0, (sum, text) => sum + text.length);

@@ -33,7 +33,7 @@ func postEmbeddings(t *testing.T, h *harness, token, model string, texts []strin
 	if cache {
 		headers = map[string]string{"X-Zhixin-Embedding-Cache": "1"}
 	}
-	body, _ := json.Marshal(map[string]any{"model": model, "input": texts})
+	body, _ := json.Marshal(map[string]any{"model": model, "input": texts, "purpose": "document"})
 	resp := h.do("POST", "/v1/llm/embeddings", token, bytes.NewReader(body), headers)
 	resp.Body.Close()
 	return resp.StatusCode
@@ -115,8 +115,9 @@ func TestEmbeddingCacheEndToEnd(t *testing.T) {
 	}
 }
 
-// TestAdminModelChangeClearsEmbeddingCache 守住 ADR-0030 第 7 条：改维度或删除
-// 模型之后旧向量不再命中，同名模型再次出现时也不会读到上一个向量空间的行。
+// TestAdminModelChangeClearsEmbeddingCache 守住 ADR-0030 第 7 条与 ADR-0133：
+// 改维度、改上游模型或删除模型之后旧向量不再命中，同名模型再次出现时也不会读到
+// 上一个向量空间的行。
 func TestAdminModelChangeClearsEmbeddingCache(t *testing.T) {
 	provider, _ := fakeProvider(t)
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
@@ -132,6 +133,7 @@ func TestAdminModelChangeClearsEmbeddingCache(t *testing.T) {
 		t.Fatalf("post provider: %d", resp.StatusCode)
 	}
 	created := false
+	upstreamModel := "text-embedding-v4"
 	putModel := func(dimensions int) {
 		t.Helper()
 		method, path, want := "PUT", "/admin/v1/models/emb-cache", http.StatusOK
@@ -140,7 +142,7 @@ func TestAdminModelChangeClearsEmbeddingCache(t *testing.T) {
 		}
 		body := map[string]any{
 			"kind": "embedding", "dimensions": dimensions,
-			"routes": []map[string]any{{"provider_id": "bailian", "upstream_model": "text-embedding-v4", "input_price": 500000}},
+			"routes": []map[string]any{{"provider_id": "bailian", "upstream_model": upstreamModel, "input_price": 500000}},
 		}
 		if !created {
 			body["name"] = "emb-cache"
@@ -173,6 +175,20 @@ func TestAdminModelChangeClearsEmbeddingCache(t *testing.T) {
 	putModel(3)
 	if code := postEmbeddings(t, h, user, "emb-cache", texts, true); code != http.StatusOK {
 		t.Fatalf("embeddings after dimension change: %d", code)
+	}
+	if got := lookupVectors(t, h, user, "emb-cache", []string{hash}); len(got.Vectors) != 1 {
+		t.Fatalf("重新写入之后应命中：%+v", got)
+	}
+	// 改上游模型：旧向量空间不再使用，同名模型的缓存也要清掉；再换回来时重新写入。
+	upstreamModel = "text-embedding-v4-alt"
+	putModel(3)
+	if got := lookupVectors(t, h, user, "emb-cache", []string{hash}); len(got.Vectors) != 0 {
+		t.Fatalf("改上游模型之后不应命中旧向量：%+v", got.Vectors)
+	}
+	upstreamModel = "text-embedding-v4"
+	putModel(3)
+	if code := postEmbeddings(t, h, user, "emb-cache", texts, true); code != http.StatusOK {
+		t.Fatalf("embeddings after upstream change: %d", code)
 	}
 	if got := lookupVectors(t, h, user, "emb-cache", []string{hash}); len(got.Vectors) != 1 {
 		t.Fatalf("重新写入之后应命中：%+v", got)
