@@ -27,12 +27,25 @@ class QuestionUndo {
   static bool _sameColumns(_Row a, _Row b) =>
       a.length == b.length && a.keys.every(b.containsKey);
 
+  // 同步回写会把同一时刻规范成不同的合法 ISO-8601 文本（例如 UTC 的 Z 与
+  // 本机时区的 +08:00），时间列按实际时刻比较，不能因文本写法不同把刚完成的
+  // 提交误判成已被其他操作修改。业务列仍按值逐一比较。
+  static bool _sameValue(String key, Object? a, Object? b) {
+    if (a == b) return true;
+    if (key.endsWith('_at') && a is String && b is String) {
+      final left = DateTime.tryParse(a);
+      final right = DateTime.tryParse(b);
+      if (left != null && right != null) return left.isAtSameMomentAs(right);
+    }
+    return false;
+  }
+
   static bool _sameRow(_Row? a, _Row? b) =>
       identical(a, b) ||
       (a != null &&
           b != null &&
           _sameColumns(a, b) &&
-          a.keys.every((key) => a[key] == b[key]));
+          a.keys.every((key) => _sameValue(key, a[key], b[key])));
 
   Future<_Row?> _read(_Key key) async => (await selectRows(
     _txn.executor,

@@ -61,4 +61,156 @@ void main() {
     )).single;
     expect(receipt['reverted_at'], isNotNull);
   });
+
+  test('提交作答后同步回写等价的本地时间文本仍可撤销', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    const questionId = 'question-undo-1';
+    const attemptId = 'attempt-undo-1';
+    await insertRow(rig.raw, 'question', {
+      'id': questionId,
+      'stem': '若 f(x)=x^2+1，求 f(2) 的值。',
+      'mastery': 'vague',
+      'hint_level': 5,
+      'interval_days': 1,
+      'review_count': 1,
+      'next_review_at': '2026-12-19T17:18:01.060Z',
+      'last_attempted_at': '2026-12-18T17:18:01.060Z',
+      'created_at': '2026-12-18T17:07:55.969Z',
+      'updated_at': '2026-12-18T18:54:25.820Z',
+    });
+    await insertRow(rig.raw, 'attempt', {
+      'id': attemptId,
+      'question_id': questionId,
+      'draft_text': '2+1=3',
+      'is_correct': 0,
+      'max_hint_level': 5,
+      'model_result': 'wrong',
+      'created_at': '2026-12-18T18:50:43.338Z',
+      'updated_at': '2026-12-18T18:56:18.064Z',
+    });
+    final beforeQuestion = (await selectRows(
+      rig.raw,
+      'question',
+      where: 'id = ?',
+      whereArgs: [questionId],
+    )).single;
+    final beforeAttempt = (await selectRows(
+      rig.raw,
+      'attempt',
+      where: 'id = ?',
+      whereArgs: [attemptId],
+    )).single;
+
+    // 与确认错误作答相同：提交清除草稿并更新掌握度、复习日期与计数。
+    await updateRow(
+      rig.raw,
+      'question',
+      {
+        'mastery': 'unmastered',
+        'review_count': 2,
+        'next_review_at': '2026-12-19T19:01:35.398Z',
+        'last_attempted_at': '2026-12-18T19:01:35.398Z',
+        'updated_at': '2026-12-18T19:01:35.411Z',
+      },
+      where: 'id = ?',
+      whereArgs: [questionId],
+    );
+    await updateRow(
+      rig.raw,
+      'attempt',
+      {
+        'answer_text': '2+1=3',
+        'draft_text': '',
+        'submitted_at': '2026-12-18T19:01:35.411Z',
+        'updated_at': '2026-12-18T19:01:35.411Z',
+      },
+      where: 'id = ?',
+      whereArgs: [attemptId],
+    );
+    final afterQuestion = (await selectRows(
+      rig.raw,
+      'question',
+      where: 'id = ?',
+      whereArgs: [questionId],
+    )).single;
+    final afterAttempt = (await selectRows(
+      rig.raw,
+      'attempt',
+      where: 'id = ?',
+      whereArgs: [attemptId],
+    )).single;
+
+    // 同步回写把两行同一时刻的 updated_at 规范成本机时区文本；撤销快照记录的是 UTC。
+    for (final table in ['question', 'attempt']) {
+      await updateRow(
+        rig.raw,
+        table,
+        {'updated_at': '2026-12-19T03:01:35.411+08:00'},
+        where: 'updated_at = ?',
+        whereArgs: ['2026-12-18T19:01:35.411Z'],
+      );
+    }
+    await insertRow(rig.raw, 'action_receipt', {
+      'id': 'receipt-submit-1',
+      'action_kind': 'submit_attempt',
+      'summary': '提交作答（未掌握）',
+      'undo_payload_json': jsonEncode({
+        'version': 2,
+        'changes': [
+          {
+            'table': 'question',
+            'id': questionId,
+            'before': beforeQuestion,
+            'after': afterQuestion,
+            'references': <String>['attempt/$attemptId'],
+          },
+          {
+            'table': 'attempt',
+            'id': attemptId,
+            'before': beforeAttempt,
+            'after': afterAttempt,
+            'references': <String>[],
+          },
+        ],
+      }),
+      'created_at': '2026-12-18T19:01:35.411Z',
+      'expires_at': '2026-12-19T19:01:35.411Z',
+    });
+    final clock = DateTime.utc(2026, 12, 18, 19, 2);
+    final undo = UndoService(
+      receipts: ActionReceiptRepository(rig.db, clock: () => clock),
+      transactions: rig.transactions,
+      clock: () => clock,
+    );
+
+    final result = await undo.undoReceipt('receipt-submit-1');
+
+    expect(result.message, '已撤销：提交作答（未掌握）');
+    final question = (await selectRows(
+      rig.raw,
+      'question',
+      where: 'id = ?',
+      whereArgs: [questionId],
+    )).single;
+    expect(question['mastery'], 'vague');
+    expect(question['review_count'], 1);
+    expect(question['next_review_at'], '2026-12-19T17:18:01.060Z');
+    final attempt = (await selectRows(
+      rig.raw,
+      'attempt',
+      where: 'id = ?',
+      whereArgs: [attemptId],
+    )).single;
+    expect(attempt['draft_text'], '2+1=3');
+    expect(attempt['answer_text'], '');
+    expect(attempt['submitted_at'], isNull);
+    final receipt = (await selectRows(
+      rig.raw,
+      'action_receipt',
+      where: 'id = ?',
+      whereArgs: ['receipt-submit-1'],
+    )).single;
+    expect(receipt['reverted_at'], isNotNull);
+  });
 }
