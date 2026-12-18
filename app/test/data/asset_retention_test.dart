@@ -38,6 +38,12 @@ void main() {
     final data = Uint8List.fromList(bytes);
     final hash = AssetStore.hashBytes(data);
     await assets.putBytes(db, hash, data);
+    // 回收按文件真实修改时间与宽限期判断；用例里的时钟是固定的，写入文件时
+    // 显式对齐到同一基准，避免真实时钟晚于清理时钟时文件被当成刚写入。
+    await AssetStore.fileInRoot(
+      p.join(root.path, assetsDirName),
+      hash,
+    ).setLastModified(clock());
     return hash;
   }
 
