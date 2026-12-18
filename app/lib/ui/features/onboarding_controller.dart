@@ -24,6 +24,10 @@ enum OnboardingEntry {
 /// 按新的 `GlobalKey` 重建，页面会被重新创建，而控制器还在。进入下一步之前先把
 /// 步骤写进 [OnboardingStore]：登录会在请求途中换空间，等登录返回再记已经来不及，
 /// 重建之后按记下的步骤与当前登录态继续。
+///
+/// 登录成功之后登录这一步已经完成，不再作为可以返回的上一页：外观页的返回、
+/// 右划与顶部第一个进度点都不再回到登录表单。[signedIn] 为真时外观页是引导的
+/// 第一步，退出应用后下次启动仍从外观继续。
 class OnboardingController extends ChangeNotifier {
   OnboardingController({
     required this.store,
@@ -32,6 +36,7 @@ class OnboardingController extends ChangeNotifier {
     required bool signedIn,
     required bool telemetryEnabled,
   }) : _record = record,
+       _signedIn = signedIn,
        _stage = _initialStage(record, entry, signedIn) {
     _telemetryEnabled = telemetryEnabled;
   }
@@ -79,12 +84,17 @@ class OnboardingController extends ChangeNotifier {
 
   OnboardingRecord _record;
   OnboardingStage _stage;
+  bool _signedIn;
   late bool _telemetryEnabled;
   bool _finished = false;
 
   OnboardingRecord get record => _record;
 
   OnboardingStage get stage => _stage;
+
+  /// 这台设备当前是否已经登录知新服务。登录成功后，登录步骤不再出现在可返回的
+  /// 步骤里；只在本机使用时保持为假。
+  bool get signedIn => _signedIn;
 
   /// 在首页补一次同意：老用户升级或者须知版本变了。
   bool get termsOnly => entry == OnboardingEntry.termsOnly;
@@ -133,18 +143,28 @@ class OnboardingController extends ChangeNotifier {
     await _enter(OnboardingStage.appearance);
   }
 
-  /// 登录成功之后进入外观这一步。
+  /// 登录成功：记下已经登录并进入外观这一步。
   ///
   /// 换空间时调用方已经卸载，推进发生在重建之后按登录态检查的这一处；不换空间
   /// 的装配（测试）里由登录表单的回调调用。
-  Future<void> signedIn() async {
-    if (_stage != OnboardingStage.login) return;
-    await _enter(OnboardingStage.appearance);
+  Future<void> loginSucceeded() async {
+    final changed = !_signedIn;
+    _signedIn = true;
+    if (_stage == OnboardingStage.login) {
+      await _enter(OnboardingStage.appearance);
+    } else if (changed) {
+      notifyListeners();
+    }
   }
 
-  /// 返回上一步会去的那一步；登录是第一页，没有上一步，返回空。
+  /// 返回上一步会去的那一步。
+  ///
+  /// 只在本机使用时，外观页的上一页是登录页；已经登录时登录步骤已经完成，
+  /// 外观页没有上一页，页面据此隐藏“上一步”并拒绝右划或点回登录。
   OnboardingStage? get previousStage =>
-      _stage == OnboardingStage.appearance ? OnboardingStage.login : null;
+      _stage == OnboardingStage.appearance && !_signedIn
+      ? OnboardingStage.login
+      : null;
 
   /// 返回上一步；第一页由页面负责退出应用。
   ///
@@ -159,7 +179,7 @@ class OnboardingController extends ChangeNotifier {
 
   /// 往回翻到某一步；往前走由页面按各自的动作处理，不直接改步骤。
   void goTo(OnboardingStage stage) {
-    if (stage == _stage || stage.index > _stage.index) return;
+    if (stage != previousStage) return;
     _stage = stage;
     notifyListeners();
   }

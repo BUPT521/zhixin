@@ -25,7 +25,8 @@ import '../design/zhixin_toast.dart';
 ///
 /// 当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
 /// 文件；第一次登录换本机空间、整棵界面重建之后，新的页面按登录态把登录这一步
-/// 补成已完成，不会退回去重新登录。
+/// 补成已完成，不会再显示登录表单：外观页只保留“完成”，右划、返回键与第一个
+/// 进度点都不会回到登录页。只在本机使用时外观页仍可返回登录页。
 ///
 /// 两步常驻在一个页面栈里，左右划动与底栏四栏共用 [TabSlideStack]；划动只触发
 /// 这一步的主操作，写设备文件与写完成标记仍由主操作完成。登录页往前划与“先在
@@ -103,7 +104,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       await scope.ready;
       final snapshot = await scope.accountServices.account.snapshot();
       if (!mounted || !snapshot.signedIn) return;
-      await _controller.signedIn();
+      await _controller.loginSucceeded();
     } catch (_) {
       // 读不到登录态只影响自动推进，登录页的表单仍然可用。
     }
@@ -295,8 +296,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   void _handleBack() {
-    if (_controller.stage == OnboardingStage.login) {
-      // 登录是第一步，没有上一步：返回键退出应用。
+    if (_controller.previousStage == null) {
+      // 登录页，或者登录成功后的外观页，都没有上一步：返回键退出应用。
       SystemNavigator.pop();
       return;
     }
@@ -320,11 +321,24 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 底部“上一步”与右划：登录页没有上一步，交给系统返回键退出应用。
   void _back() {
     if (_busy) return;
+    if (_controller.previousStage == null) {
+      SystemNavigator.pop();
+      return;
+    }
     _controller.back();
   }
 
-  /// 顶部进度点能不能点：两步之间来回都可以。
-  bool _canGoTo(int index) => !_busy && index != _controller.stage.index;
+  /// 顶部进度点能不能点：往前与这一步的主操作相同；往回只到实际上一步。
+  /// 登录成功之后外观页没有上一步，第一个进度点只显示已完成，不再可点。
+  bool _canGoTo(int index) {
+    if (_busy) return false;
+    final current = _controller.stage.index;
+    if (index == current) return false;
+    if (index < current) {
+      return OnboardingStage.values[index] == _controller.previousStage;
+    }
+    return true;
+  }
 
   Future<void> _goTo(int index) async {
     if (!_canGoTo(index)) return;
@@ -497,6 +511,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final bottomGap = bottomInset > 0 ? bottomInset + 6.0 : 12.0;
     final stage = _controller.stage;
+    final canGoBack = _controller.previousStage != null;
     final forward = switch (stage) {
       // 登录页的主操作是表单里的登录按钮，“先在本机用”只是底部的次要动作：
       // 不拿玻璃主胶囊，避免一眼看过去最显眼的按钮是“不登录”。
@@ -521,11 +536,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
             // 两个胶囊各占一侧：中间的余量由 spaceBetween 吸收，胶囊本身按文字
             // 宽度收窄。用 Spacer 加松约束的 Flexible 时，按钮用不满的那一份余量
             // 会留在行尾，右边距看起来比左边宽。
-            mainAxisAlignment: stage == OnboardingStage.login
+            mainAxisAlignment: !canGoBack
                 ? MainAxisAlignment.end
                 : MainAxisAlignment.spaceBetween,
             children: [
-              if (stage != OnboardingStage.login)
+              if (canGoBack)
                 Flexible(
                   child: _OnboardingGlassPill(
                     label: '上一步',
@@ -618,7 +633,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           // 卸载，收尾交给应用根部，这里不再读已经卸载的界面。
           ensureConsent: _ensureConsent,
           onSignedIn: (snapshot, {required register}) async {
-            await _controller.signedIn();
+            await _controller.loginSucceeded();
           },
         ),
       ],
@@ -634,6 +649,28 @@ class _OnboardingPageState extends State<OnboardingPage> {
       title: '选择外观',
       description: '深浅色与主题色点选立即生效；不改也可以直接完成，之后在设置里随时可以改。',
       children: [
+        if (_controller.signedIn) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                FLucideIcons.circleCheck,
+                size: 18,
+                color: theme.colors.primary,
+              ),
+              SizedBox(width: theme.space.sm),
+              Expanded(
+                child: Text(
+                  '账号已登录，选完外观就能开始使用。',
+                  style: theme.text.bodyMedium.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: theme.space.md),
+        ],
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
