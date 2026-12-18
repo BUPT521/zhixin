@@ -84,6 +84,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
     reduceMotion: () => mounted && context.reduceMotion,
     currentScrollOffset: () => _scroll.hasClients ? _scroll.position.pixels : 0,
     onJumpToEnd: _jumpToEnd,
+    onFollowSettled: _revealSettledAnswer,
     onJumpToBottomImmediate: _jumpToBottomImmediate,
     onJumpToOffset: _jumpToOffset,
     onRevealSearchHit: _revealSearchHit,
@@ -173,6 +174,70 @@ class _DiscussionChatState extends State<DiscussionChat> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       _scroll.jumpTo(0);
+    });
+  }
+
+  /// 回答落定后仍把这条回答留在视野里。流式期间可视区贴着回答末尾；落定后
+  /// 其后的题目占位卡会出现在列表底部，继续贴底只看见占位卡和复制入口，键盘
+  /// 展开时整段正文都在上方以外。这里只把回答的末尾对齐到输入条上方预留的
+  /// 边界，回答比可用高度还长时改为展示它的开头；用户已向上翻阅时不抢滚动。
+  void _revealSettledAnswer() {
+    // 通知重建后的头几帧仍在收起流式气泡、重排题目占位卡与底部留白，立即
+    // 测量会拿到短暂的高度和可滚动范围；等布局落定再量，结果才与用户看到的
+    // 输入条上方区域一致。这段延迟不影响已经显示的回答，只决定是否补一次定位。
+    Future<void>.delayed(const Duration(milliseconds: 360), () {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_scroll.hasClients ||
+            _userDragging ||
+            _controller.reply.streaming ||
+            !_isNearBottom) {
+          return;
+        }
+        final messages = _controller.messages;
+        String? answerId;
+        for (final message in messages.reversed) {
+          if (message.role == MessageRole.assistant &&
+              message.content.trim().isNotEmpty) {
+            answerId = message.id;
+            break;
+          }
+        }
+        if (answerId == null) return;
+        final target = _messageKeys[answerId]?.currentContext;
+        final box = target?.findRenderObject();
+        if (box is! RenderBox || !box.attached) return;
+        final height = box.size.height;
+        if (height <= 1) return;
+        final reserve = _composerClearance.value + context.zhixin.space.sm;
+        final position = _scroll.position;
+        final viewport = position.context.notificationContext
+            ?.findRenderObject();
+        if (viewport is! RenderBox || !viewport.attached) return;
+        final visibleTop = viewport.localToGlobal(Offset.zero).dy;
+        final visibleBottom = visibleTop + position.viewportDimension;
+        final usable = visibleBottom - visibleTop - reserve;
+        // 列表反向布局：滚动位置增大时，较早的已保存回答随内容向下移动。
+        final currentTop = box.localToGlobal(Offset.zero).dy;
+        final wantedTop = height > usable
+            ? visibleTop
+            : visibleBottom - reserve - height;
+        final targetOffset = (position.pixels + wantedTop - currentTop)
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble();
+        if ((position.pixels - targetOffset).abs() < 0.5) return;
+        final motion = context.zhixin.motion;
+        final duration = context.motionOf(motion.fast);
+        if (duration == Duration.zero) {
+          _scroll.jumpTo(targetOffset);
+        } else {
+          _scroll.animateTo(
+            targetOffset,
+            duration: duration,
+            curve: motion.move,
+          );
+        }
+      });
     });
   }
 
@@ -885,9 +950,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   bool isHighlighted(String messageId) => _c.highlightedMessageId == messageId;
 
   @override
-  Key? messageKey(String messageId) => _c.highlightedMessageId == messageId
-      ? _state._messageKey(messageId)
-      : null;
+  Key? messageKey(String messageId) => _state._messageKey(messageId);
 
   @override
   bool get revealAll => _c.search.open;

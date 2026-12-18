@@ -40,6 +40,7 @@ class DiscussionController extends ChangeNotifier {
     required this.reduceMotion,
     required this.currentScrollOffset,
     required this.onJumpToEnd,
+    required this.onFollowSettled,
     required this.onJumpToBottomImmediate,
     required this.onJumpToOffset,
     required this.onRevealSearchHit,
@@ -50,6 +51,12 @@ class DiscussionController extends ChangeNotifier {
   final bool Function() reduceMotion;
   final double Function() currentScrollOffset;
   final VoidCallback onJumpToEnd;
+
+  /// 生成收尾后仍贴着底部时，把刚保存的回答带回视野。
+  ///
+  /// 正式回答之后的题目占位卡可能比回答还高；只滚到列表末端会让键盘展开时的
+  /// 可视区只剩这张卡和复制按钮，回答正文全被顶到上方。
+  final VoidCallback onFollowSettled;
   final VoidCallback onJumpToBottomImmediate;
   final ValueChanged<double> onJumpToOffset;
   final VoidCallback onRevealSearchHit;
@@ -474,7 +481,7 @@ class DiscussionController extends ChangeNotifier {
     _notify();
     if (_followOnSettle && isNearBottom()) {
       _followOnSettle = false;
-      onJumpToEnd();
+      onFollowSettled();
     }
   }
 
@@ -492,7 +499,7 @@ class DiscussionController extends ChangeNotifier {
     _notify();
     if (!reply.streaming && _followOnSettle) {
       _followOnSettle = false;
-      onJumpToEnd();
+      onFollowSettled();
     }
   }
 
