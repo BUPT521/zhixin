@@ -67,7 +67,10 @@ void main() {
       text: '称呼用户为船员，每次回答最后单独一行写验收船长。',
     );
     await openApp(tester);
-    await tester.runAsync(() => scope!.settings.personas.save(persona));
+    await tester.runAsync(() async {
+      await scope!.settings.personas.save(persona);
+      await scope!.settings.personas.setActive(persona.id);
+    });
     final calls = <MethodCall>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -87,6 +90,8 @@ void main() {
 
     await openMineEntry(tester, '对话与学习风格');
     await waitFor(tester, find.text('验收船长'));
+    expect(find.textContaining('选择后使用默认语气'), findsOneWidget);
+    expect(find.textContaining('当前未启用人格'), findsNothing);
     final share = find.byIcon(FLucideIcons.share2);
     await tester.ensureVisible(share);
     await tester.pumpAndSettle();

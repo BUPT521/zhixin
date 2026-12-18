@@ -59,4 +59,4 @@ const personaBoundaryNotice =
     '用户本轮的说明优先于人格，人格优先于记忆里的讲解偏好。';
 
 /// 人格页没有启用项时的状态行。
-const personaDefaultTone = '当前未启用人格，搭子使用默认语气。';
+const personaDefaultTone = '选择后使用默认语气，不附加自定义人格设定。';
