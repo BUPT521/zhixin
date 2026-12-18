@@ -7,6 +7,7 @@ import '../../application/persona_catalog.dart';
 import '../../domain/models/persona.dart';
 import '../../domain/rules/builtin_personas.dart';
 import '../../domain/rules/text.dart';
+import '../../platform/system_share_channel.dart';
 import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
 import '../design/theme.dart';
@@ -152,6 +153,33 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
     }
   }
 
+  Future<void> _share(Persona item) async {
+    final text = encodePersonaPlainText(item);
+    try {
+      final opened = await const SystemShareChannel().sharePlainText(
+        text: text,
+        subject: '知新人格：${item.name}',
+      );
+      if (!opened && mounted) {
+        showToast(context, '当前设备无法打开系统分享面板，人格内容没有改动');
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '分享人格',
+          kind: 'persona_share',
+          kept: '人格清单没有改动',
+          next: '可以检查系统是否禁用分享服务后重试',
+        ),
+      );
+    }
+  }
+
   Future<void> _resetToBuiltins() async {
     try {
       await widget.catalog.resetToBuiltins();
@@ -222,6 +250,11 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
                               size: 16,
                               color: theme.colors.primary,
                             ),
+                          IconButton(
+                            tooltip: '分享人格',
+                            icon: const Icon(FLucideIcons.share2, size: 16),
+                            onPressed: () => _share(item),
+                          ),
                           IconButton(
                             tooltip: '编辑',
                             icon: const Icon(FLucideIcons.pencil, size: 16),

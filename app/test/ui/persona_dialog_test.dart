@@ -1,5 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
+import 'package:zhixin/platform/system_share_channel.dart';
 
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
@@ -51,6 +55,52 @@ void main() {
     await waitFor(tester, find.text('人格清单异常'));
 
     expect(find.text('人格清单异常'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('自定义人格可从风格列表经系统分享发送完整纯文本', (tester) async {
+    const persona = Persona(
+      id: 'accept-captain',
+      name: '验收船长',
+      description: '语气沉稳，结尾带固定称呼',
+      author: '验收样例',
+      text: '称呼用户为船员，每次回答最后单独一行写验收船长。',
+    );
+    await openApp(tester);
+    await tester.runAsync(() => scope!.settings.personas.save(persona));
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel(SystemShareChannel.channelName),
+      (call) async {
+        calls.add(call);
+        return true;
+      },
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        const MethodChannel(SystemShareChannel.channelName),
+        null,
+      ),
+    );
+
+    await openMineEntry(tester, '对话与学习风格');
+    await waitFor(tester, find.text('验收船长'));
+    final share = find.byIcon(FLucideIcons.share2);
+    await tester.ensureVisible(share);
+    await tester.pumpAndSettle();
+    await tester.tap(share);
+    await tester.pump();
+
+    expect(calls, hasLength(1));
+    expect(calls.single.method, 'shareText');
+    final arguments = (calls.single.arguments as Map).cast<String, Object?>();
+    expect(arguments['subject'], '知新人格：验收船长');
+    expect(arguments['text'], encodePersonaPlainText(persona));
+    expect(arguments['text'], contains('标识：accept-captain'));
+    expect(arguments['text'], contains('作者：验收样例'));
+    expect(arguments['text'], contains('---\n称呼用户为船员'));
     expect(tester.takeException(), isNull);
   });
 }

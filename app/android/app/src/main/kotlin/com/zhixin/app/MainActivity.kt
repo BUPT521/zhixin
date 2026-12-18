@@ -61,6 +61,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val SHARE_CHANNEL = "com.zhixin.app/share_intake"
+        private const val SYSTEM_SHARE_CHANNEL = "com.zhixin.app/system_share"
         private const val SHARE_CACHE_DIR = "share-intake"
         private const val EXTRA_SHARE_HANDLED = "com.zhixin.app.SHARE_HANDLED"
         private const val STATE_SHARE_HANDLED = "com.zhixin.app.STATE_SHARE_HANDLED"
@@ -196,6 +197,33 @@ class MainActivity : FlutterFragmentActivity() {
                 } catch (error: Exception) {
                     pendingExport = null
                     result.error("export_picker_failed", "无法打开保存位置选择器", null)
+                }
+            }
+
+        // 出站纯文本分享：只把调用方给出的文本交给系统选择器，不附带文件或内部状态。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_SHARE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "shareText") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val text = call.argument<String>("text")
+                if (text.isNullOrBlank()) {
+                    result.error("invalid_text", "没有可以分享的文本", null)
+                    return@setMethodCallHandler
+                }
+                val subject = call.argument<String>("subject")?.trim()?.takeIf { it.isNotEmpty() }
+                try {
+                    val send =
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, text)
+                            if (subject != null) putExtra(Intent.EXTRA_SUBJECT, subject)
+                        }
+                    startActivity(Intent.createChooser(send, "分享知新人格"))
+                    result.success(true)
+                } catch (error: Exception) {
+                    result.error("share_unavailable", "当前设备无法打开系统分享面板", null)
                 }
             }
 
