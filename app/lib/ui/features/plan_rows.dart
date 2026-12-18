@@ -178,17 +178,23 @@ class MaterialProgressRow extends StatelessWidget {
     final read = material.lastReadPage;
     final pending = material.parseStatus == MaterialParseStatus.pending;
     final failed = material.parseStatus == MaterialParseStatus.failed;
+    // 还没有任何一页时不写“第 1 / 0 页”，也不画进度线，只说明还没有原文。
+    final empty = !pending && !failed && total <= 0;
     final ratio = total <= 0 ? 0.0 : (read / total).clamp(0.0, 1.0);
     final meta = failed
         ? '${material.kindLabel} · 解析失败：上传、解析或保存页图未完成，可重新导入'
         : pending
         ? '${material.kindLabel} · 解析中（上传、解析、保存页图）'
+        : empty
+        ? '${material.kindLabel} · 还没有原文'
         : '${material.kindLabel} · $total $unit';
     final end = failed
         ? '解析失败'
         : pending
         ? '解析中'
-        : '第 $read / $total $unit';
+        : empty
+        ? ''
+        : '第 ${read.clamp(1, total)} / $total $unit';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -222,7 +228,7 @@ class MaterialProgressRow extends StatelessWidget {
                         ? muted.copyWith(color: theme.colors.error)
                         : muted,
                   ),
-                  if (!pending && !failed) ...[
+                  if (!pending && !failed && !empty) ...[
                     const SizedBox(height: 8),
                     _ProgressLine(value: ratio),
                   ],
@@ -231,15 +237,19 @@ class MaterialProgressRow extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 12),
-        Text(
-          end,
-          style: theme.text.bodySmall.copyWith(
-            fontSize: 13,
-            color: failed ? theme.colors.error : theme.colors.onSurfaceVariant,
-            fontFeatures: theme.text.figures.fontFeatures,
+        if (end.isNotEmpty) ...[
+          const SizedBox(width: 12),
+          Text(
+            end,
+            style: theme.text.bodySmall.copyWith(
+              fontSize: 13,
+              color: failed
+                  ? theme.colors.error
+                  : theme.colors.onSurfaceVariant,
+              fontFeatures: theme.text.figures.fontFeatures,
+            ),
           ),
-        ),
+        ],
         ?trailing,
       ],
     );

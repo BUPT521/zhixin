@@ -2,7 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_side_rail.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/library_detail_pane.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -108,5 +111,43 @@ void main() {
     await settle(tester);
     expect(find.byType(ZhixinSideRail), findsOneWidget);
     expect(find.text(tabLearning), findsWidgets);
+  });
+
+  testWidgets('材料与讨论也在右栏打开，换一项时右栏跟着换', (tester) async {
+    await openApp(tester, size: tablet);
+    await tester.runAsync(() async {
+      await scope!.library.material.create(title: '高等数学讲义');
+      final id = await scope!.chat.discussion.createConversation(
+        title: '泰勒展开的余项',
+      );
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '拉格朗日余项怎么估计',
+      );
+    });
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+
+    await tester.tap(find.text('材料').first);
+    await settle(tester);
+    // 还没有任何一页的材料不写“第 1 / 0 页”。
+    expect(find.text('纯文本 · 还没有原文'), findsOneWidget);
+    expect(find.textContaining('/ 0 页'), findsNothing);
+    await tester.tap(find.text('高等数学讲义').first);
+    await pumpUntil(tester, inPane(find.byType(MaterialDetailPage)));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('records-row-selected')), findsOneWidget);
+    await preview(tester, 'wide-library-material');
+
+    await tester.tap(find.text('讨论').first);
+    await settle(tester);
+    await tester.tap(find.text('泰勒展开的余项').first);
+    await pumpUntil(tester, inPane(find.byType(DiscussionPage)));
+    await settle(tester);
+    expect(inPane(find.byType(MaterialDetailPage)), findsNothing);
+    expect(find.byKey(const ValueKey('records-row-selected')), findsOneWidget);
+    await preview(tester, 'wide-library-discussion');
   });
 }
