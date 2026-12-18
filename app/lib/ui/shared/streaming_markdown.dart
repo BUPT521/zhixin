@@ -1188,6 +1188,9 @@ int _cjkGroupStart(String text, int start, int at) {
     }
   }
 
+  if (j <= start) {
+    return start;
+  }
   final prev = text.codeUnitAt(j - 1 - start);
   if (_isOpeningPunct(prev)) {
     while (j > start && _isOpeningPunct(text.codeUnitAt(j - 1 - start))) {

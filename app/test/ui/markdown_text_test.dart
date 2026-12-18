@@ -232,6 +232,20 @@ void main() {
     expect(afterPieces.every((entry) => entry.$2 > 0.99), isTrue);
   });
 
+  testWidgets('流式渐显遇到以连续句末标点开头的新片段不会越界', (tester) async {
+    const answer =
+        '同学，3+8 等于 **11**。\n\n'
+        '理由：从 3 开始往后数 8 个数，就把这 8 个数逐个数了一轮，结果正好是 11。\n\n'
+        '——验收船长';
+    await tester.pumpWidget(app('同学，3+8 等于 ', streaming: true));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpWidget(app(answer, streaming: true));
+    for (var frame = 0; frame < 160; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.takeException(), isNull, reason: '第 $frame 帧渐显');
+    }
+  });
+
   testWidgets('未闭合行内公式与代码围栏头先暂存，闭合后再渲染', (tester) async {
     await tester.pumpWidget(app('先看', streaming: true));
     await tester.pumpWidget(app(r'先看 $a_', streaming: true));
