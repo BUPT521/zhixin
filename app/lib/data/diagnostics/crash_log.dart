@@ -53,6 +53,7 @@ class CrashLog {
   /// 一条错误里最多保留多少字符，避免调用栈把文件撑大。
   static const int maxMessageLength = 300;
   static const int maxStackLength = 3000;
+  static const String _reportSeqKey = 'reportSeq';
 
   String get path => p.join(filesDir, fileName);
 
@@ -79,6 +80,10 @@ class CrashLog {
   }
 
   /// 记一条错误。崩溃时进程可能马上结束，所以同步写盘，写完再返回。
+  ///
+  /// 符合上报条件的条目会同时在文件里记下待上报序号：本次上报成功才清除，
+  /// 通道尚未初始化、断网或发送失败时保留，由下次启动初始化后调用
+  /// [replayPendingReports] 补报。上报关闭或未同意时只写本机记录，不留待报。
   void record(
     Object error,
     StackTrace? stack, {
@@ -86,6 +91,18 @@ class CrashLog {
     bool report = true,
   }) {
     final data = _read();
+    final eligible = report && reportEnabled && consentAllowed;
+    int? reportId;
+    if (eligible) {
+      final current = data[_reportSeqKey];
+      final next =
+          (current is int
+              ? current
+              : int.tryParse(current?.toString() ?? '') ?? 0) +
+          1;
+      data[_reportSeqKey] = next;
+      reportId = next;
+    }
     final raw = data['crashes'];
     final crashes = <Object?>[
       if (raw is List) ...raw,
@@ -94,14 +111,28 @@ class CrashLog {
         'kind': kind,
         'message': _clip(describe(error), maxMessageLength),
         'stack': _clip(_sanitize(stack?.toString() ?? ''), maxStackLength),
+        if (reportId != null) ...{
+          'reportId': reportId,
+          'reportPending': true,
+          'reportType': error.runtimeType.toString(),
+          'reportCode': _errorCode(error),
+        },
       },
     ];
     data['crashes'] = crashes.length > keep
         ? crashes.sublist(crashes.length - keep)
         : crashes;
     _write(data);
-    if (report && reportEnabled && consentAllowed) {
-      unawaited(_report(error, stack, kind));
+    if (reportId != null) {
+      unawaited(
+        _deliver(
+          reportId,
+          kind,
+          error.runtimeType.toString(),
+          _errorCode(error),
+          stack,
+        ),
+      );
     }
   }
 
@@ -112,25 +143,86 @@ class CrashLog {
     _ => _sanitize(error.toString()),
   };
 
+  /// 补报本机文件里还没有成功发出的条目。
+  ///
+  /// 只在允许上报且已经同意当前须知时运行；每条成功后立即清除待报标记，
+  /// 中途失败的下次启动还能继续，不会重复发送已经成功的条目。
+  Future<void> replayPendingReports() async {
+    if (!reportEnabled || !consentAllowed) return;
+    final raw = _read()['crashes'];
+    if (raw is! List) return;
+    final pending = <Map<String, Object?>>[];
+    for (final item in raw) {
+      if (item is Map && item['reportPending'] == true) {
+        pending.add(Map<String, Object?>.from(item));
+      }
+    }
+    for (final item in pending) {
+      final reportId = item['reportId'];
+      if (reportId is! int) continue;
+      final kind = item['kind']?.toString() ?? 'platform';
+      final type = item['reportType']?.toString() ?? 'Exception';
+      final rawCode = item['reportCode'];
+      final code = rawCode is int ? rawCode : null;
+      final stackText = item['stack']?.toString() ?? '';
+      final stack = stackText.isEmpty ? null : StackTrace.fromString(stackText);
+      if (await _report(kind, type, code, stack)) {
+        _markReported(reportId);
+      }
+    }
+  }
+
+  Future<void> _deliver(
+    int reportId,
+    String kind,
+    String type,
+    int? code,
+    StackTrace? stack,
+  ) async {
+    if (await _report(kind, type, code, stack)) _markReported(reportId);
+  }
+
   /// 错误说明只取程序定义的类别和 SQLite 数字错误码。
-  Future<void> _report(Object error, StackTrace? stack, String kind) async {
+  Future<bool> _report(
+    String kind,
+    String type,
+    int? code,
+    StackTrace? stack,
+  ) async {
+    final diagnostic = _DiagnosticError(kind, type, code);
     final capture = reportCapture;
     if (capture != null) {
       try {
-        await capture(error, stack, kind: kind);
+        await capture(diagnostic, stack, kind: kind);
+        return true;
       } catch (_) {
-        // 上报失败不能影响本机记录。
+        // 上报失败不能影响本机记录，留在本机等下次补报。
+        return false;
       }
-      return;
     }
     try {
-      await Sentry.captureException(
-        _DiagnosticError(kind, error.runtimeType.toString(), _errorCode(error)),
-        stackTrace: stack,
-      );
+      final id = await Sentry.captureException(diagnostic, stackTrace: stack);
+      return id != SentryId.empty();
     } catch (_) {
-      // 上报失败不能影响本机记录。
+      // 上报失败不能影响本机记录，留在本机等下次补报。
+      return false;
     }
+  }
+
+  void _markReported(int reportId) {
+    final data = _read();
+    final raw = data['crashes'];
+    if (raw is! List) return;
+    var changed = false;
+    for (final item in raw) {
+      if (item is Map &&
+          item['reportId'] == reportId &&
+          item['reportPending'] == true) {
+        item['reportPending'] = false;
+        changed = true;
+      }
+    }
+    if (changed) _write(data);
   }
 
   /// 只清错误，保留启动次数，崩溃率的分母不变。

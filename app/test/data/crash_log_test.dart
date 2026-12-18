@@ -260,4 +260,88 @@ void main() {
     expect(reported, isEmpty);
     expect(log.summary().crashes, hasLength(1));
   });
+
+  test('上报失败的本机记录在通道恢复后补报，成功后不再重复', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_crash_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final attempts = <String>[];
+    var offline = true;
+    Future<void> capture(
+      Object error,
+      StackTrace? stack, {
+      required String kind,
+    }) async {
+      attempts.add(kind);
+      if (offline) throw StateError('网络不可用');
+    }
+
+    Future<void> flush() async {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    Map<String, dynamic> entryOf(CrashLog log) {
+      final raw = jsonDecode(File(log.path).readAsStringSync());
+      return (raw['crashes'] as List).single as Map<String, dynamic>;
+    }
+
+    CrashLog.reportEnabled = true;
+    CrashLog.consentAllowed = true;
+    final log = CrashLog(
+      filesDir: dir.path,
+      clock: () => DateTime(2026, 12, 19, 0, 30),
+      reportCapture: capture,
+    );
+    log.record(StateError('自动同步失败'), StackTrace.current, kind: 'auto_sync');
+    await flush();
+    expect(attempts, ['auto_sync']);
+    expect(entryOf(log)['reportPending'], isTrue, reason: '发送失败时保留待报');
+    expect(entryOf(log)['reportType'], 'StateError');
+    expect(entryOf(log)['reportId'], isA<int>());
+
+    offline = false;
+    final next = CrashLog(
+      filesDir: dir.path,
+      clock: () => DateTime(2026, 12, 19, 0, 31),
+      reportCapture: capture,
+    );
+    await next.replayPendingReports();
+    expect(attempts, ['auto_sync', 'auto_sync'], reason: '重新启动后补报一次');
+    expect(entryOf(next)['reportPending'], isFalse, reason: '成功后清除待报');
+
+    await next.replayPendingReports();
+    expect(attempts, hasLength(2), reason: '已经成功的条目不再重复发送');
+  });
+
+  test('上报成功的条目立即清除待报标记', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_crash_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final reported = <String>[];
+    Future<void> capture(
+      Object error,
+      StackTrace? stack, {
+      required String kind,
+    }) async {
+      reported.add(kind);
+    }
+
+    CrashLog.reportEnabled = true;
+    CrashLog.consentAllowed = true;
+    final log = CrashLog(filesDir: dir.path, reportCapture: capture);
+    log.record(StateError('一次失败'), StackTrace.current, kind: 'mine_sync');
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    final raw = jsonDecode(File(log.path).readAsStringSync());
+    final entry = (raw['crashes'] as List).single as Map<String, dynamic>;
+    expect(reported, ['mine_sync']);
+    expect(entry['reportPending'], isFalse);
+    await log.replayPendingReports();
+    expect(reported, hasLength(1));
+  });
 }

@@ -24,6 +24,9 @@ pwsh tool/build_debug.ps1
 pwsh tool/build_debug.ps1 -Install
 # 模拟器联调：走本机的服务器。
 pwsh tool/build_debug.ps1 -ServerUrl http://10.0.2.2:8080 -Install
+# 带错误上报构建：先在当前终端设置 SENTRY_DSN，构建摘要只记是否配置，不打印值。
+#   $env:SENTRY_DSN = 'https://<key>@zhixin.chensiyuan.work/errors/1'
+#   pwsh tool/build_debug.ps1
 #>
 [CmdletBinding()]
 param(
@@ -35,7 +38,9 @@ param(
   # 覆盖开发包默认连的知新服务地址，例如 http://10.0.2.2:8080。
   [string]$ServerUrl,
   # 不写服务地址，开发包连线上实例，登录已有账号。
-  [switch]$NoServerUrl
+  [switch]$NoServerUrl,
+  # 错误上报的 GlitchTip 项目 DSN；默认读环境变量 SENTRY_DSN，空着时只写本机诊断。
+  [string]$SentryDsn = $env:SENTRY_DSN
 )
 
 $ErrorActionPreference = 'Stop'
@@ -148,6 +153,14 @@ if ($ServerUrl) {
   $defines += "--dart-define=ZHIXIN_SERVER_URL=$($ServerUrl.TrimEnd('/'))"
   if ($ServerUrl -match '^http://') { $defines += '--dart-define=ZHIXIN_ALLOW_INSECURE_SERVER=true' }
 }
+$reportingConfigured = -not [string]::IsNullOrWhiteSpace($SentryDsn)
+if ($reportingConfigured) {
+  # DSN 本身是给客户端打包的公开项目标识，这里只交给 flutter 的编译宏，不写进日志与摘要。
+  $defines += "--dart-define=SENTRY_DSN=$($SentryDsn.Trim())"
+} else {
+  Write-Warning '未配置 SENTRY_DSN：这个调试包不会初始化错误上报，错误只写入本机 diagnostics.json，不上传 GlitchTip。'
+}
+$reportingSummary = if ($reportingConfigured) { '已配置（GlitchTip）' } else { '未配置（只写本机诊断）' }
 
 Write-Host "构建调试包 $versionLabel（$($TargetPlatform -join '、')）……"
 # 构建之前就把这一版的信息写下来，成功之后再补哈希与结束时间；这份文件供人查看
@@ -157,6 +170,7 @@ $lastBuild = @{
   commit = $commit
   dirty = $dirty
   server_url = $ServerUrl
+  error_reporting = $reportingConfigured
   target_platform = ($TargetPlatform -join ',')
   apk_path = (Join-Path $outputDir "zhixin-debug-$versionLabel.apk")
   sha256 = ''
@@ -196,6 +210,7 @@ $summary = @"
 | 版本 | $versionLabel |
 | 提交 | $commit$(if ($dirty) { '（工作区有未提交改动）' } else { '' }) |
 | 服务地址 | $(if ($ServerUrl) { $ServerUrl } else { '线上实例（默认）' }) |
+| 错误上报 | $reportingSummary |
 | 目标 | $($TargetPlatform -join '、') |
 | 大小 | $([math]::Round((Get-Item $apkPath).Length / 1MB, 1)) MB |
 | SHA-256 | $sha256 |
