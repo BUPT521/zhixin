@@ -492,4 +492,33 @@ void main() {
     );
     expect(materials, hasLength(1));
   });
+
+  testWidgets('导入材料打开详情页后，再次分享仍立即弹出确认面板', (tester) async {
+    initialShare = {'text': '第一次分享并导入材料'};
+    await pumpShell(tester);
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.ensureVisible(find.text('导入为材料'));
+    await tester.tap(find.text('导入为材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 用户还停留在第一次分享打开的材料详情页时，又从其他应用分享了一份新内容。
+    // 接收流程此时必须已经释放，不能等用户先退出详情页才显示第二次的面板。
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'while-material-open-2',
+        'text': '停留在材料详情页时收到的第二次分享',
+      }),
+    );
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('分享到知新').hitTestable(), findsOneWidget);
+    expect(find.textContaining('第二次分享'), findsWidgets);
+    expect(
+      find.byType(MaterialDetailPage, skipOffstage: false),
+      findsOneWidget,
+      reason: '详情页仍保留在面板下方，不需要先退出',
+    );
+  });
 }

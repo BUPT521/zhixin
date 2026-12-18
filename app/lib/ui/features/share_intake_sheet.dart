@@ -106,18 +106,23 @@ Future<bool> handleIncomingShare(
     case _ShareToDiscussion(:final text, :final imagePaths):
       await cleanupSharePayloadFiles(payload, keepImages: true);
       if (!context.mounted) return false;
-      await openNewDiscussion(
-        context,
-        initialText: text,
-        initialImages: [for (final path in imagePaths) XFile(path)],
-        autoSend: false,
+      // 打开目标页之后立即结束本次接收，不能等用户从新页面返回才释放占用；
+      // 否则停留在分享打开的材料或讨论页时，下一次分享会被一直排队。
+      unawaited(
+        openNewDiscussion(
+          context,
+          initialText: text,
+          initialImages: [for (final path in imagePaths) XFile(path)],
+          autoSend: false,
+        ),
       );
       return true;
     case _ShareToMaterial(:final materialId):
       await cleanupSharePayloadFiles(payload);
       if (!context.mounted) return true;
       showToast(context, '已保存为材料');
-      await openMaterial(context, materialId);
+      // 与带入新讨论相同：目标页的返回时机不属于分享接收过程。
+      unawaited(openMaterial(context, materialId));
       return true;
   }
 }
