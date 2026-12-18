@@ -152,6 +152,10 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
   Future<T> transaction<T>(Future<T> Function(RawExecutor txn) action) =>
       runWrite((txn, _) => action(txn));
 
+  @override
+  Future<T> withoutForeignKeys<T>(Future<T> Function() action) =>
+      gate.exclusive(() => _db.withoutForeignKeys(action));
+
   /// 在独占写锁保护下执行事务：提交后用清除门权限的执行区发布表变更，并把
   /// 同步与索引等收尾任务排到最外层写锁释放后执行。
   Future<T> runWrite<T>(

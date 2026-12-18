@@ -67,6 +67,22 @@ class DriftRawDatabase implements RawDatabase, IsolateWorkerProvider {
       _unwrapRemote(() => query(database));
 
   @override
+  Future<T> withoutForeignKeys<T>(Future<T> Function() action) async {
+    // PRAGMA foreign_keys 在事务里不生效，必须在 applyPage 开启事务之前切换；
+    // 调用方的动作完成或抛错之后都恢复，避免后续业务写入绕过外键检查。
+    await _unwrapRemote(
+      () => database.customStatement('PRAGMA foreign_keys = OFF'),
+    );
+    try {
+      return await action();
+    } finally {
+      await _unwrapRemote(
+        () => database.customStatement('PRAGMA foreign_keys = ON'),
+      );
+    }
+  }
+
+  @override
   Future<T> writeGenerated<T>(Future<T> Function(AppDatabase db) query) =>
       _unwrapRemote(() => database.transaction(() => query(database)));
 }

@@ -75,6 +75,10 @@ class _CountingDatabase implements RawDatabase {
       _inner.transaction(action);
 
   @override
+  Future<T> withoutForeignKeys<T>(Future<T> Function() action) =>
+      _inner.withoutForeignKeys(action);
+
+  @override
   Future<void> close() => _inner.close();
 }
 

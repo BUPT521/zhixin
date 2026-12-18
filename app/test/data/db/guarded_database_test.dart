@@ -81,6 +81,9 @@ class _FakeDatabase implements RawDatabase {
   }
 
   @override
+  Future<T> withoutForeignKeys<T>(Future<T> Function() action) => action();
+
+  @override
   Future<void> close() async {}
 }
 

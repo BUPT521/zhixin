@@ -140,6 +140,12 @@ AppDatabase requireAppDatabase(RawExecutor executor) {
 abstract class RawDatabase implements RawExecutor {
   Future<T> transaction<T>(Future<T> Function(RawExecutor txn) action);
 
+  /// 在暂时关闭外键检查的连接上执行 [action]，结束后无论成功与否都恢复外键
+  /// 检查。只用于同步拉取这类两端独立写入、子行可能先于父行到达的场景：
+  /// 行本身仍要经过字段、类型、唯一键与 CHECK 约束，外键关系由完整拉取后的
+  /// 数据集合保证。
+  Future<T> withoutForeignKeys<T>(Future<T> Function() action);
+
   Future<void> close();
 }
 
@@ -240,6 +246,16 @@ class SqliteRawDatabase implements RawDatabase {
     } catch (_) {
       _run('ROLLBACK');
       rethrow;
+    }
+  }
+
+  @override
+  Future<T> withoutForeignKeys<T>(Future<T> Function() action) async {
+    _run('PRAGMA foreign_keys = OFF');
+    try {
+      return await action();
+    } finally {
+      _run('PRAGMA foreign_keys = ON');
     }
   }
 

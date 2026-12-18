@@ -301,69 +301,76 @@ class SyncRepository {
   ///
   /// [prepare] 在同一事务里先落本页附件等前置数据：页内任何一行失败时，
   /// 附件登记随整页一起回滚，游标停在原处。
+  ///
+  /// 远端各行的服务端序号由最近一次写入决定，父行更新得晚就可能排在子行
+  /// 后面，甚至落在下一页。外键检查因此在应用这一页时暂时关闭，页内其它
+  /// 约束与整页原子性不变；外键由整份拉取完成后的行集合满足。
   Future<int> applyPage(
     ServerSyncPullResult page, {
     required int after,
     required int generation,
     required void Function() checkIdentity,
     Future<void> Function(RawExecutor txn)? prepare,
-  }) => _tx.run((txn) async {
-    final current = await _cursor(txn.executor);
-    if (current.lastSeq != after ||
-        (current.generation != 0 && current.generation != generation) ||
-        page.generation != generation ||
-        page.resetRequired) {
-      throw StateError('同步世代或游标已变化');
-    }
-    final schemas = <String, List<Map<String, Object?>>>{};
-    if (prepare != null) await prepare(txn.executor);
-    var seq = after;
-    for (final row in page.rows) {
-      if (row.serverSeq <= seq ||
-          row.serverSeq > page.head ||
-          !syncedTableNames.contains(row.tableName) ||
-          row.rowId.isEmpty ||
-          DateTime.tryParse(row.updatedAt) == null) {
-        throw const FormatException('无效的同步行');
+  }) => _db.withoutForeignKeys(
+    () => _tx.run((txn) async {
+      final current = await _cursor(txn.executor);
+      if (current.lastSeq != after ||
+          (current.generation != 0 && current.generation != generation) ||
+          page.generation != generation ||
+          page.resetRequired) {
+        throw StateError('同步世代或游标已变化');
       }
-      final pending = await txn.executor.rawQuery(
-        'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id = ?',
-        [row.tableName, row.rowId],
-      );
-      if (pending.isNotEmpty) throw StateError('同步期间本机记录已变化，请重试');
-      if (!row.isDeleted) {
-        final columns = schemas[row.tableName] ??= await txn.executor.rawQuery(
-          'PRAGMA table_info(${quoteSqlName(row.tableName)})',
+      final schemas = <String, List<Map<String, Object?>>>{};
+      if (prepare != null) await prepare(txn.executor);
+      var seq = after;
+      for (final row in page.rows) {
+        if (row.serverSeq <= seq ||
+            row.serverSeq > page.head ||
+            !syncedTableNames.contains(row.tableName) ||
+            row.rowId.isEmpty ||
+            DateTime.tryParse(row.updatedAt) == null) {
+          throw const FormatException('无效的同步行');
+        }
+        final pending = await txn.executor.rawQuery(
+          'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id = ?',
+          [row.tableName, row.rowId],
         );
-        _validatePayload(row, columns);
-      }
-      try {
-        await _apply(txn, row);
-      } catch (error, stack) {
-        if (isUniqueConstraintError(error)) {
-          Error.throwWithStackTrace(
-            SyncRowConflict(row.tableName, row.rowId),
-            stack,
-          );
+        if (pending.isNotEmpty) throw StateError('同步期间本机记录已变化，请重试');
+        if (!row.isDeleted) {
+          final columns = schemas[row.tableName] ??= await txn.executor
+              .rawQuery('PRAGMA table_info(${quoteSqlName(row.tableName)})');
+          _validatePayload(row, columns);
         }
-        final detail = sqliteConstraintDetail(error);
-        if (detail != null) {
-          Error.throwWithStackTrace(
-            FormatException('同步行不符合本机约束：${row.tableName}（$detail）'),
-            stack,
-          );
+        try {
+          await _apply(txn, row);
+        } catch (error, stack) {
+          if (isUniqueConstraintError(error)) {
+            Error.throwWithStackTrace(
+              SyncRowConflict(row.tableName, row.rowId),
+              stack,
+            );
+          }
+          final detail = sqliteConstraintDetail(error);
+          if (detail != null) {
+            Error.throwWithStackTrace(
+              FormatException('同步行不符合本机约束：${row.tableName}（$detail）'),
+              stack,
+            );
+          }
+          rethrow;
         }
-        rethrow;
+        seq = row.serverSeq;
       }
-      seq = row.serverSeq;
-    }
-    if (page.hasMore ? (seq == after || seq >= page.head) : seq != page.head) {
-      throw const FormatException('同步分页不完整');
-    }
-    await _save(txn, seq, generation);
-    checkIdentity();
-    return seq;
-  });
+      if (page.hasMore
+          ? (seq == after || seq >= page.head)
+          : seq != page.head) {
+        throw const FormatException('同步分页不完整');
+      }
+      await _save(txn, seq, generation);
+      checkIdentity();
+      return seq;
+    }),
+  );
 
   // 同步传输完整业务行，避免 SQLite 默认值或隐式类型转换掩盖版本差异。
   void _validatePayload(SyncRowData row, List<Map<String, Object?>> columns) {

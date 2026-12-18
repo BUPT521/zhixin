@@ -74,6 +74,27 @@ void main() {
       'deleted_at': null,
     },
   );
+  SyncRowData materialRow(int seq, {String id = 'm'}) => SyncRowData(
+    tableName: 'material',
+    rowId: id,
+    updatedAt: time,
+    serverSeq: seq,
+    payload: {
+      'id': id,
+      'goal_id': null,
+      'title': 'doc',
+      'source_kind': 'text',
+      'source_file_name': null,
+      'source_file_hash': null,
+      'last_read_page': 1,
+      'total_pages': 1,
+      'outline_json': null,
+      'parse_status': 'ready',
+      'created_at': time,
+      'updated_at': time,
+      'deleted_at': null,
+    },
+  );
   Future<int> apply(int after, List<SyncRowData> rows) => repo.applyPage(
     ServerSyncPullResult(
       head: rows.last.serverSeq,
@@ -140,6 +161,69 @@ void main() {
     expect(await repo.rowPayload(table, 'a'), isNull);
     expect((await repo.cursor()).lastSeq, 0);
   });
+
+  test('拉取的子行先于父行到达仍能落库，父行在下一页到达后补齐关系', () async {
+    // 同一页内：material_page 的服务端序号比它引用的 material 小。
+    expect(await apply(0, [pageRow(1, id: 'p1'), materialRow(2)]), 2);
+    expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
+    expect((await repo.rowPayload('material', 'm'))!['title'], 'doc');
+    expect(
+      (await raw.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
+      1,
+      reason: '应用完一页之后必须恢复外键检查',
+    );
+
+    // 跨页：第一页只有子行，父行在下一页才到，两页都要完成且外键检查恢复。
+    Future<int> applyPage(
+      List<SyncRowData> rows, {
+      required int head,
+      required int after,
+      required bool hasMore,
+    }) => repo.applyPage(
+      ServerSyncPullResult(
+        head: head,
+        generation: 1,
+        hasMore: hasMore,
+        resetRequired: false,
+        rows: rows,
+      ),
+      after: after,
+      generation: 1,
+      checkIdentity: check,
+    );
+    expect(
+      await applyPage(
+        [pageRow(3, id: 'p2', materialId: 'm2')],
+        head: 4,
+        after: 2,
+        hasMore: true,
+      ),
+      3,
+    );
+    expect(await repo.rowPayload('material_page', 'p2'), isNotNull);
+    expect(
+      (await raw.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
+      1,
+      reason: '父行还没到、页已经提交时也要恢复外键检查',
+    );
+    expect(
+      await applyPage(
+        [materialRow(4, id: 'm2')],
+        head: 4,
+        after: 3,
+        hasMore: false,
+      ),
+      4,
+    );
+    expect((await repo.rowPayload('material', 'm2'))!['title'], 'doc');
+    expect(await repo.cursor(), (lastSeq: 4, generation: 1));
+    expect(
+      await raw.rawQuery('PRAGMA foreign_key_check'),
+      isEmpty,
+      reason: '整份拉取完成后不应留下没有父行的记录',
+    );
+  });
+
   test('唯一键冲突回滚整页并给出可理解的冲突说明', () async {
     await writes.run(
       (txn) => txn.insertValues('material', {
@@ -164,6 +248,11 @@ void main() {
     expect((await repo.cursor()).lastSeq, 1);
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
+    expect(
+      (await raw.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
+      1,
+      reason: '失败回滚之后外键检查也要恢复',
+    );
   });
   test('CHECK 约束不满足时回滚整页并把约束原因写进说明', () async {
     await writes.run(
