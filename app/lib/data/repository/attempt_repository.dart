@@ -91,8 +91,12 @@ class AttemptRepository {
     return row == null ? null : fromRow(row);
   }
 
-  Future<Attempt?> openFor(String questionId) async {
-    final row = await _db.selectGenerated(
+  Future<Attempt?> openFor(
+    String questionId, {
+    WriteTransaction? transaction,
+  }) async {
+    final executor = writeExecutor(transaction, _db);
+    final row = await executor.selectGenerated(
       (db) => db.openAttemptForQuestion(questionId).getSingleOrNull(),
     );
     return row == null ? null : fromRow(row);

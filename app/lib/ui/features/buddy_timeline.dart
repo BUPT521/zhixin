@@ -234,6 +234,9 @@ abstract class BuddyTimelineAdapter {
   void deferProposal(PendingQuestionProposal proposal) {}
   void editProposalStem(PendingQuestionProposal proposal) {}
 
+  /// 把提案追加到已有题目；只有讨论页实现，学习页的摘要不出现提案卡。
+  void appendProposal(PendingQuestionProposal proposal) {}
+
   /// 提案卡一次提交多道题；默认逐条转发给 [acceptProposal]，已有实现无需改动。
   Future<void> acceptProposals(List<PendingQuestionProposal> proposals) async {
     for (final proposal in proposals) {
@@ -473,12 +476,14 @@ class BuddyTimelineEntryView extends StatelessWidget {
         onAccept: adapter.acceptProposals,
         onEditStem: adapter.editProposalStem,
         onDefer: adapter.deferProposal,
+        onAppend: adapter.appendProposal,
       ),
       BuddyProposalGroupEntry(:final proposals) => QuestionProposalCard(
         proposals: proposals,
         onAccept: adapter.acceptProposals,
         onEditStem: adapter.editProposalStem,
         onDefer: adapter.deferProposal,
+        onAppend: adapter.appendProposal,
       ),
       BuddyQuestionEntry(:final question) => QuestionCard(
         stem: question.displayStem,

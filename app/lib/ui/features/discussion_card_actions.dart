@@ -9,6 +9,7 @@ import 'discussion_cards.dart';
 import 'discussion_stream.dart';
 import '../shared/failure_feedback.dart';
 import 'navigation.dart';
+import 'question_picker.dart';
 import '../shared/undo_feedback.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
@@ -193,6 +194,53 @@ class DiscussionCardActions {
           stack,
           action: '收入这道题',
           kind: 'discussion_accept_question',
+          kept: '提案还在讨论里',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      _acceptingProposals.remove(key);
+    }
+  }
+
+  /// 把一条题目提案追加到已有题目：先选原题，再只为原题新增本次作答。
+  Future<void> appendQuestionProposal(
+    BuildContext context, {
+    required String conversationId,
+    required PendingQuestionProposal proposal,
+  }) async {
+    final key = '${proposal.messageId}:${proposal.proposalId}';
+    if (_acceptingProposals.contains(key)) return;
+    final questionId = await showQuestionPicker(
+      context,
+      proposalStem: proposal.draft.stem,
+    );
+    if (questionId == null || !context.mounted) return;
+    if (!_acceptingProposals.add(key)) return;
+    try {
+      await AppScope.of(context).chat.discussion.appendQuestionProposal(
+        conversationId: conversationId,
+        messageId: proposal.messageId,
+        proposalId: proposal.proposalId,
+        stem: proposal.draft.stem,
+        questionId: questionId,
+      );
+      if (!context.mounted) return;
+      showActionToast(
+        context,
+        '已追加到原题',
+        label: '查看题目',
+        onPressed: () => openLearning(context, questionId),
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      showNotice(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '追加到已有题目',
+          kind: 'discussion_append_question',
           kept: '提案还在讨论里',
           next: retryNext,
         ),

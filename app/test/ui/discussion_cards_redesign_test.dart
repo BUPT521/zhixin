@@ -170,9 +170,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('提案卡逐题可改题干与暂缓，回调带对应题目', (tester) async {
+    testWidgets('提案卡逐题可改题干、暂缓与追加到已有题目，回调带对应题目', (tester) async {
       final edited = <String>[];
       final deferred = <String>[];
+      final appended = <String>[];
       final accepted = <List<PendingQuestionProposal>>[];
       await tester.pumpWidget(
         wrap(
@@ -192,11 +193,16 @@ void main() {
             onAccept: (picked) async => accepted.add(picked),
             onEditStem: (proposal) => edited.add(proposal.proposalId),
             onDefer: (proposal) => deferred.add(proposal.proposalId),
+            onAppend: (proposal) => appended.add(proposal.proposalId),
           ),
         ),
       );
 
       expect(find.text('改题干'), findsNWidgets(2));
+      expect(find.text('追加到已有题目'), findsNWidgets(2));
+      await tester.tap(find.text('追加到已有题目').first);
+      await tester.pumpAndSettle();
+      expect(appended, ['q1']);
       expect(
         find.descendant(
           of: find.byType(QuestionProposalCard),

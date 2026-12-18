@@ -1,0 +1,176 @@
+import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:material_ui/material_ui.dart';
+
+import '../../app_scope.dart';
+import '../../domain/models/question.dart';
+import '../design/theme.dart';
+import '../design/zhixin_sheet.dart';
+import '../design/zhixin_ticks.dart';
+import '../design/zhixin_toast.dart';
+import '../shared/failure_feedback.dart';
+import '../shared/workspace_widgets.dart';
+
+/// 选一道已有题目，供题目提案“追加到已有题目”使用（02 第 3.2 节）。
+///
+/// 打开时读一次题库，按题干在本机过滤，不调用模型，也不改任何数据；返回选中
+/// 题目的编号，取消或题库为空时返回空。[proposalStem] 只用来写面板说明，让
+/// 用户对照着找原题。
+Future<String?> showQuestionPicker(
+  BuildContext context, {
+  required String proposalStem,
+}) async {
+  final List<Question> questions;
+  try {
+    questions = await AppScope.of(context).chat.learning.listQuestions();
+  } catch (error, stack) {
+    if (!context.mounted) return null;
+    showToast(
+      context,
+      describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取题库',
+        kind: 'question_picker_read',
+        kept: '提案还在讨论里',
+        next: retryReopen,
+      ),
+    );
+    return null;
+  }
+  if (!context.mounted) return null;
+  if (questions.isEmpty) {
+    showToast(context, '题库里还没有题目，可以先收进题库');
+    return null;
+  }
+  final stem = proposalStem.trim();
+  return showZhixinSheet<String>(
+    context: context,
+    title: '追加到哪道题',
+    subtitle: stem.isEmpty
+        ? '只为原题新增一次作答，原题的题干与历次解法不变。'
+        : '对照“${_clip(stem, 24)}”选原题；只新增一次作答，原题的题干与历次解法不变。',
+    detents: const [0.7, 0.92],
+    builder: (_) => QuestionPicker(questions: questions),
+  );
+}
+
+String _clip(String text, int max) {
+  final flat = text.replaceAll(RegExp(r'\s+'), ' ');
+  return flat.length <= max ? flat : '${flat.substring(0, max)}…';
+}
+
+/// 题目候选：按题干与知识点在本机过滤，输入变化即时生效。
+class QuestionPicker extends StatefulWidget {
+  const QuestionPicker({super.key, required this.questions});
+
+  /// 打开面板时读到的题目，按题库默认顺序（最近更新在前）列出。
+  final List<Question> questions;
+
+  @override
+  State<QuestionPicker> createState() => _QuestionPickerState();
+}
+
+class _QuestionPickerState extends State<QuestionPicker> {
+  final TextEditingController _query = TextEditingController();
+  String _applied = '';
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  static String _normalize(String text) =>
+      text.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+
+  List<Question> get _matches {
+    final query = _normalize(_applied);
+    if (query.isEmpty) return widget.questions;
+    return [
+      for (final question in widget.questions)
+        if (_normalize(question.stem).contains(query) ||
+            question.tags.any((tag) => _normalize(tag.name).contains(query)))
+          question,
+    ];
+  }
+
+  void _apply(String text) => setState(() => _applied = text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final matches = _matches;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ZhixinSearchField(
+          key: const ValueKey('question-picker-search'),
+          controller: _query,
+          hint: '按题干或知识点查找',
+          onChanged: _apply,
+          onSubmitted: _apply,
+          onCleared: () => _apply(''),
+        ),
+        SizedBox(height: theme.space.gap),
+        Flexible(
+          child: matches.isEmpty
+              ? EmptyState(
+                  icon: FLucideIcons.searchX,
+                  title: '没有找到「$_applied」',
+                  description: '可以换题干里的几个字再试。',
+                  action: forui.FButton(
+                    variant: forui.FButtonVariant.outline,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () {
+                      _query.clear();
+                      _apply('');
+                    },
+                    child: const Text('清除查询'),
+                  ),
+                )
+              : ListView(
+                  key: const ValueKey('question-picker-list'),
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    GroupCard(
+                      children: [
+                        for (final question in matches) _row(theme, question),
+                      ],
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(ZhixinTheme theme, Question question) {
+    final tags = question.tags.map((tag) => tag.name).join('、');
+    return GroupRow(
+      key: ValueKey('question-picker-${question.id}'),
+      title: question.displayStem,
+      subtitleWidget: Row(
+        children: [
+          ZhixinMasteryTicks(
+            mastery: question.mastery,
+            compact: true,
+            width: 8,
+          ),
+          SizedBox(width: theme.space.xs),
+          Flexible(
+            child: Text(
+              [question.mastery.label, if (tags.isNotEmpty) tags].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      onPress: () => Navigator.of(context).pop(question.id),
+    );
+  }
+}

@@ -355,6 +355,87 @@ void main() {
     expect(after.questionProposals.last.deferred, isTrue);
   });
 
+  test('题目提案追加到已有题目只新增作答，原题不变，撤销后提案重新等待确认', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final original = await h.questions.create(
+      stem: '原题',
+      referenceSolution: '原解法',
+    );
+    final drafted = await h.questions.create(stem: '有草稿的题');
+    final draft = await h.attempts.ensureOpen(drafted, draftText: '写了一半');
+    h.ai.reply = BuddyReply(
+      text: '识别出两道题',
+      questionProposals: const [
+        QuestionProposalDraft(stem: '同一道题的另一种写法', referenceSolution: '新解法'),
+        QuestionProposalDraft(stem: '另一道题'),
+      ],
+    );
+    final result = await h.service.reply(text: '整理题目');
+    final message = result.assistantMessage;
+    final id = message.conversationId;
+    Future<List<String>> pending() async => [
+      for (final item in DiscussionService.pendingQuestionProposals(
+        await h.service.history(id),
+      ))
+        item.proposalId,
+    ];
+
+    await expectLater(
+      h.service.appendQuestionProposal(
+        conversationId: id,
+        messageId: message.id,
+        proposalId: 'q1',
+        questionId: 'missing',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+
+    final appended = await h.service.appendQuestionProposal(
+      conversationId: id,
+      messageId: message.id,
+      proposalId: 'q1',
+      questionId: original,
+    );
+    expect(appended, original);
+    final question = (await h.questions.byId(original))!;
+    expect((question.stem, question.referenceSolution), ('原题', '原解法'));
+    final open = (await h.attempts.openFor(original))!;
+    expect(open.sourceMessageId, message.id);
+    expect(await pending(), ['q2']);
+    await expectLater(
+      h.service.acceptQuestionProposal(
+        conversationId: id,
+        messageId: message.id,
+        proposal: const QuestionProposalDraft(stem: '同一道题的另一种写法'),
+        proposalId: 'q1',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+
+    // 原题已有草稿时沿用那一条，不另建；撤销也不删它。
+    await h.service.appendQuestionProposal(
+      conversationId: id,
+      messageId: message.id,
+      proposalId: 'q2',
+      questionId: drafted,
+    );
+    expect((await h.attempts.openFor(drafted))!.id, draft.id);
+    expect(await pending(), isEmpty);
+
+    final receipts = (await h.conversations.messageById(message.id))!
+        .payload!
+        .operations;
+    expect(receipts.map((item) => item.text), ['追加到已有题目：原题', '追加到已有题目：有草稿的题']);
+    await h.undo.undoReceipt(receipts.last.receiptId);
+    expect((await h.attempts.openFor(drafted))!.id, draft.id);
+    await h.undo.undoReceipt(receipts.first.receiptId);
+    expect(await h.attempts.openFor(original), isNull);
+    expect((await h.questions.byId(original))!.stem, '原题');
+    expect(await pending(), ['q1', 'q2']);
+  });
+
   for (final scenario in ['正常恢复', '后续作答', '标签复用', '后续编辑']) {
     test('提交作答与调度、标签整组撤销：$scenario', () async {
       final h = _Harness();

@@ -969,6 +969,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       _c.deferProposal(_state.context, proposal);
 
   @override
+  void appendProposal(PendingQuestionProposal proposal) =>
+      _c.appendProposal(_state.context, proposal);
+
+  @override
   void editProposalStem(PendingQuestionProposal proposal) =>
       _c.editProposalStem(_state.context, proposal);
 

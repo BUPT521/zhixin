@@ -797,6 +797,19 @@ class DiscussionController extends ChangeNotifier {
     );
   }
 
+  Future<void> appendProposal(
+    BuildContext context,
+    PendingQuestionProposal proposal,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.appendQuestionProposal(
+      context,
+      conversationId: id,
+      proposal: proposal,
+    );
+  }
+
   Future<void> editProposalStem(
     BuildContext context,
     PendingQuestionProposal proposal,

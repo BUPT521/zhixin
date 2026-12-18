@@ -869,6 +869,101 @@ class DiscussionService {
     });
   }
 
+  /// 把一条题目提案追加到已有题目（02 第 3.2 节）：只为 [questionId] 新增本次
+  /// 作答，不改原题的题干、题图、参考解法与历次作答。
+  ///
+  /// 本次作答是一条以这条回答为来源的未提交作答；原题已有未提交的作答时沿用
+  /// 那一条，不再另建，因为一道题同时只保留一条草稿。提案在消息里记为已处理，
+  /// 卡片随之收起；回执可撤销，撤销时删去新建的作答并恢复提案。返回原题编号。
+  Future<String> appendQuestionProposal({
+    required String conversationId,
+    required String messageId,
+    required String proposalId,
+    required String questionId,
+    String stem = '',
+  }) async {
+    final qRepo = questions;
+    final aRepo = attempts;
+    if (qRepo == null || aRepo == null) {
+      throw const UserFailure('题库服务未启用');
+    }
+    final epoch = runtime.dataEpoch;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, epoch);
+      final record = await conversations.byId(conversationId, transaction: txn);
+      if (record == null) throw const UserFailure('未找到这条讨论');
+      final message = await conversations.messageById(
+        messageId,
+        transaction: txn,
+      );
+      if (message == null ||
+          message.conversationId != conversationId ||
+          message.role != MessageRole.assistant) {
+        throw const UserFailure('未找到这条题目提案');
+      }
+      final items =
+          message.payload?.questionProposals ?? const <ChatQuestionProposal>[];
+      final saved = _matchQuestionProposal(items, proposalId, stem);
+      if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
+      if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+      if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
+      final target = await qRepo.byId(questionId, transaction: txn);
+      if (target == null) throw const UserFailure('未找到要追加的题目');
+      final undo = QuestionUndo(txn);
+      final existing = await aRepo.openFor(questionId, transaction: txn);
+      await undo.capture(
+        questionId: questionId,
+        attemptId: existing?.id,
+        messageId: messageId,
+      );
+      if (existing == null) {
+        final attempt = await aRepo.ensureOpen(
+          questionId,
+          sourceMessageId: messageId,
+          transaction: txn,
+        );
+        undo.createdAttempt(attempt.id);
+      }
+      final receiptId = newUuidV7();
+      final summary = '追加到已有题目：${target.stem}';
+      await conversations.updatePayload(
+        messageId,
+        (payload) => payload.copyWith(
+          operations: [
+            ...payload.operations,
+            ChatOperationReceipt(receiptId: receiptId, text: summary),
+          ],
+          questionProposals: [
+            for (final item in payload.questionProposals)
+              if (item.id == saved.id && item.stem == saved.stem)
+                ChatQuestionProposal(
+                  id: item.id,
+                  stem: item.stem,
+                  materialId: item.materialId,
+                  pageNo: item.pageNo,
+                  imageHashes: item.imageHashes,
+                  referenceSolution: item.referenceSolution,
+                  suggestedTags: item.suggestedTags,
+                  acceptedQuestionId: questionId,
+                )
+              else
+                item,
+          ],
+        ),
+        transaction: txn,
+      );
+      await receipts.create(
+        receiptId: receiptId,
+        actionKind: 'append_question',
+        summary: summary,
+        undoPayloadJson: await undo.encode(),
+        conversationId: conversationId,
+        transaction: txn,
+      );
+      return questionId;
+    });
+  }
+
   /// 暂缓一条题目提案：在消息载荷里记下暂缓，卡片随之收起，消息与提案保留。
   ///
   /// 暂缓不删除任何题目或作答，也不写回执；与下一步建议的“暂缓”一样，只改

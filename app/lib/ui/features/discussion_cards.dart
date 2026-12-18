@@ -504,7 +504,7 @@ class SuggestionCard extends StatelessWidget {
 /// 一条还没有收入题库的题目提案：题干、出处与建议标签一起给用户确认。
 ///
 /// 同一条回答里识别出的题目合在一张提案卡里，标题写识别出的题数，逐题勾选，
-/// 一次“收进题库”只收被勾选的那些。每道题可单独“改题干”或“暂缓”，写入仍由
+/// 一次“收进题库”只收被勾选的那些。每道题可单独“改题干”“暂缓”或“追加到已有题目”，写入仍由
 /// 讨论页逐条走 [DiscussionCardActions.acceptQuestionProposal]，收入之后提案在
 /// 记录里标记已接受，暂缓的记下暂缓，卡片随之收起，改动回执单独列出。
 class QuestionProposalCard extends StatefulWidget {
@@ -514,6 +514,7 @@ class QuestionProposalCard extends StatefulWidget {
     required this.onAccept,
     this.onEditStem,
     this.onDefer,
+    this.onAppend,
   });
 
   final List<PendingQuestionProposal> proposals;
@@ -526,6 +527,9 @@ class QuestionProposalCard extends StatefulWidget {
 
   /// 暂缓某一题提案；为空时不显示入口。
   final ValueChanged<PendingQuestionProposal>? onDefer;
+
+  /// 把某一题提案追加到已有题目（只新增本次作答）；为空时不显示入口。
+  final ValueChanged<PendingQuestionProposal>? onAppend;
 
   @override
   State<QuestionProposalCard> createState() => _QuestionProposalCardState();
@@ -627,6 +631,9 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
             onDefer: widget.onDefer == null
                 ? null
                 : () => widget.onDefer!(proposal),
+            onAppend: widget.onAppend == null
+                ? null
+                : () => widget.onAppend!(proposal),
           ),
         ],
         if (picked < count)
@@ -654,6 +661,7 @@ class _ProposalQuestionRow extends StatelessWidget {
     required this.onChanged,
     this.onEditStem,
     this.onDefer,
+    this.onAppend,
   });
 
   final PendingQuestionProposal proposal;
@@ -662,6 +670,7 @@ class _ProposalQuestionRow extends StatelessWidget {
   final ValueChanged<bool> onChanged;
   final VoidCallback? onEditStem;
   final VoidCallback? onDefer;
+  final VoidCallback? onAppend;
 
   @override
   Widget build(BuildContext context) {
@@ -725,7 +734,9 @@ class _ProposalQuestionRow extends StatelessWidget {
                       style: muted,
                     ),
                   ],
-                  if (onEditStem != null || onDefer != null) ...[
+                  if (onEditStem != null ||
+                      onDefer != null ||
+                      onAppend != null) ...[
                     SizedBox(height: theme.space.tight),
                     Wrap(
                       spacing: theme.space.xs,
@@ -738,6 +749,15 @@ class _ProposalQuestionRow extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             onPress: enabled ? onEditStem : null,
                             child: const Text('改题干'),
+                          ),
+                        if (onAppend != null)
+                          forui.FButton(
+                            key: const ValueKey('proposal-append-existing'),
+                            variant: forui.FButtonVariant.ghost,
+                            size: forui.FButtonSizeVariant.sm,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: enabled ? onAppend : null,
+                            child: const Text('追加到已有题目'),
                           ),
                         if (onDefer != null)
                           forui.FButton(
