@@ -75,6 +75,21 @@ func TestRecordInstallUsesServerDay(t *testing.T) {
 	}
 }
 
+func TestDayWindowUsesConfiguredLocation(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*60*60)
+	svc := NewService(nil, []byte("a"), loc)
+	svc.now = func() time.Time { return time.Date(2026, 11, 18, 16, 30, 0, 0, time.UTC) }
+
+	day, remaining := svc.dayWindow()
+	if day != "2026-11-19" {
+		t.Fatalf("day = %q", day)
+	}
+	// 本地时间是 11-19 00:30，距离 11-20 00:00 还有 23 小时 30 分。
+	if remaining != 23*time.Hour+30*time.Minute {
+		t.Fatalf("remaining = %s", remaining)
+	}
+}
+
 func TestPruneRemovesOnlyRowsOutsideKeepWindow(t *testing.T) {
 	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")

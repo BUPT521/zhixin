@@ -38,10 +38,13 @@ void main() {
     expect(await store.noticeSeen(), isTrue);
   });
 
-  test('上次上报日期按本机自然日保存', () async {
+  test('上次上报日期与截止时刻按服务端回执保存', () async {
     expect(await store.lastReportDay(), isNull);
-    await store.setLastReportDay('2026-11-18');
+    expect(await store.lastReportDayEndsAtMs(), isNull);
+    final endsAt = DateTime(2026, 11, 19).millisecondsSinceEpoch;
+    await store.setLastReport(day: '2026-11-18', dayEndsAtMs: endsAt);
     expect(await store.lastReportDay(), '2026-11-18');
+    expect(await store.lastReportDayEndsAtMs(), endsAt);
   });
 
   test('文件损坏时按空状态处理', () async {
@@ -55,7 +58,10 @@ void main() {
   test('同时改不同的键，各自改的键都写进文件', () async {
     await Future.wait([
       store.setEnabled(false),
-      store.setLastReportDay('2026-11-21'),
+      store.setLastReport(
+        day: '2026-11-21',
+        dayEndsAtMs: DateTime(2026, 11, 22).millisecondsSinceEpoch,
+      ),
       store.markNoticeSeen(),
     ]);
 
@@ -63,6 +69,10 @@ void main() {
         .cast<String, Object?>();
     expect(raw['enabled'], isFalse);
     expect(raw['last_report_day'], '2026-11-21');
+    expect(
+      raw['last_report_day_ends_at'],
+      DateTime(2026, 11, 22).millisecondsSinceEpoch,
+    );
     expect(raw['notice_seen'], isTrue);
     expect(await File('${store.path}.partial').exists(), isFalse);
   });

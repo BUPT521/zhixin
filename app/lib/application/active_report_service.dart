@@ -12,6 +12,9 @@ import '../data/diagnostics/crash_log.dart';
 /// 或页面路径。活跃上报成功一次后当天不再发；登录设备每日或当天稍后新增功能
 /// 位时，只把尚未发送的增量发给功能接口。所有失败静默重试一次，仍失败只写
 /// 本机诊断记录，不打断使用、不弹提示。
+///
+/// 是否已经报过当天活跃按服务端成功响应回传的自然日与剩余时间判断；设备
+/// 时区或日期与服务端不同时，不按本机日期跳过或重复发送。
 class ActiveReportService {
   ActiveReportService({
     required this.store,
@@ -42,6 +45,7 @@ class ActiveReportService {
   final ServerClientFactory? clientFactory;
   final bool Function()? _allowNetwork;
   Future<void>? _inFlight;
+  bool _reportAgain = false;
   Future<void>? _pendingNotice;
 
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
@@ -57,10 +61,31 @@ class ActiveReportService {
   Future<void> reportIfDue() {
     if (!_canUseNetwork) return Future<void>.value();
     final running = _inFlight;
-    if (running != null) return running;
-    final future = _reportIfDueNow().whenComplete(() => _inFlight = null);
-    _inFlight = future;
-    return future;
+    if (running != null) {
+      // 请求进行期间新增功能位或再次触发时，本轮成功后还要检查是否有待补发项。
+      _reportAgain = true;
+      return running;
+    }
+    final completer = Completer<void>();
+    _inFlight = completer.future;
+    unawaited(_drainReports(completer));
+    return completer.future;
+  }
+
+  Future<void> _drainReports(Completer<void> completer) async {
+    try {
+      var ok = true;
+      while (ok && _canUseNetwork) {
+        _reportAgain = false;
+        ok = await _reportIfDueNow();
+        if (!_reportAgain) break;
+      }
+      completer.complete();
+    } catch (error, stack) {
+      completer.completeError(error, stack);
+    } finally {
+      _inFlight = null;
+    }
   }
 
   Future<void> _awaitPendingNotice() async {
@@ -73,22 +98,26 @@ class ActiveReportService {
     }
   }
 
-  Future<void> _reportIfDueNow() async {
+  Future<bool> _reportIfDueNow() async {
     try {
-      if (!_canUseNetwork) return;
+      if (!_canUseNetwork) return true;
       await _awaitPendingNotice();
-      if (!await store.enabled()) return;
+      if (!await store.enabled()) return true;
       // 首次使用的说明看过之前不采集，避免用户还没被告知就开始上报。
-      if (!await store.noticeSeen()) return;
-      final day = _dayOf(_clock());
+      if (!await store.noticeSeen()) return true;
+      final now = _clock();
+      final localDay = _dayOf(now);
       final signedInNow = await signedIn();
-      if (!signedInNow && await store.lastReportDay() != day) {
-        final features = await store.usedFeatures(day);
+      final endsAtMs = await store.lastReportDayEndsAtMs();
+      final reportedToday =
+          endsAtMs != null && now.millisecondsSinceEpoch < endsAtMs;
+      if (!signedInNow && !reportedToday) {
+        final features = await store.usedFeatures(localDay);
         if (!_canUseNetwork ||
             !await store.enabled() ||
             !await store.noticeSeen() ||
             await signedIn()) {
-          return;
+          return true;
         }
         final installId = await store.installId();
         final base = await serverBaseUrl();
@@ -96,9 +125,9 @@ class ActiveReportService {
             !await store.enabled() ||
             !await store.noticeSeen() ||
             await signedIn()) {
-          return;
+          return true;
         }
-        await withServerClient(
+        final receipt = await withServerClient(
           base,
           (client) => _sendWithRetry(
             () => client.reportActive(
@@ -116,19 +145,25 @@ class ActiveReportService {
           clientFactory: clientFactory,
           disposeProvided: true,
         );
-        await store.setLastReportDay(day);
-        await store.markFeaturesReported(day, features);
-        return;
+        await store.setLastReport(
+          day: receipt?.day ?? localDay,
+          dayEndsAtMs:
+              now.millisecondsSinceEpoch +
+              (receipt?.remaining.inMilliseconds ??
+                  _nextLocalMidnightMs(now) - now.millisecondsSinceEpoch),
+        );
+        await store.markFeaturesReported(localDay, features);
+        return true;
       }
 
-      final pending = await store.unreportedFeatures(day);
-      if (pending.isEmpty) return;
+      final pending = await store.unreportedFeatures(localDay);
+      if (pending.isEmpty) return true;
       final installId = await store.installId();
       final base = await serverBaseUrl();
       if (!_canUseNetwork ||
           !await store.enabled() ||
           !await store.noticeSeen()) {
-        return;
+        return true;
       }
       await withServerClient(
         base,
@@ -145,24 +180,26 @@ class ActiveReportService {
         clientFactory: clientFactory,
         disposeProvided: true,
       );
-      await store.markFeaturesReported(day, pending);
+      await store.markFeaturesReported(localDay, pending);
+      return true;
     } catch (error, stack) {
       crashLog.record(error, stack, kind: 'telemetry_report');
+      return false;
     }
   }
 
   /// 一次失败之后静默重试一次；仍失败时原样上抛，由 [reportIfDue] 记诊断。
-  Future<void> _sendWithRetry(
-    Future<void> Function() post,
+  Future<T> _sendWithRetry<T>(
+    Future<T> Function() post,
     Future<bool> Function() allowed,
   ) async {
     try {
-      await post();
+      return await post();
     } catch (error, stack) {
       await Future<void>.delayed(retryDelay);
       // 等待重试期间同意状态变了：这次上报不算成功，不能记成当天已经上报。
       if (!await allowed()) Error.throwWithStackTrace(error, stack);
-      await post();
+      return post();
     }
   }
 
@@ -221,4 +258,10 @@ class ActiveReportService {
     final day = now.day.toString().padLeft(2, '0');
     return '${now.year}-$month-$day';
   }
+
+  static int _nextLocalMidnightMs(DateTime now) =>
+      (now.isUtc
+              ? DateTime.utc(now.year, now.month, now.day + 1)
+              : DateTime(now.year, now.month, now.day + 1))
+          .millisecondsSinceEpoch;
 }

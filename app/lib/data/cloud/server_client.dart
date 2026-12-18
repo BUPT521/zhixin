@@ -14,6 +14,14 @@ import '../../domain/rules/package_budget.dart';
 /// 创建服务端客户端的工厂类型；生产默认构造 [ServerClient]，测试可注入假服务。
 typedef ServerClientFactory = ServerClient Function(String baseUrl);
 
+/// 一次遥测写入成功的回执：服务端采用的自然日与距离该自然日结束的剩余时间。
+class TelemetryReceipt {
+  const TelemetryReceipt({required this.day, required this.remaining});
+
+  final String day;
+  final Duration remaining;
+}
+
 /// 使用一个临时 [ServerClient] 执行单次请求并在结束时关闭；由调用方注入的客户端
 /// 默认由调用方管理生命周期，[disposeProvided] 为真时同样关闭。
 Future<T> withServerClient<T>(
@@ -754,35 +762,68 @@ class ServerClient {
   /// 未登录设备每天上报一次匿名活跃，配合 ADR-0019 与 ADR-0138；可选的版本、
   /// 平台与当天功能位不含学习内容。服务端按自然日去重，安装标识由调用方生成并
   /// 保存在应用私有目录，属于统计分析，不进入学习记录与备份。
-  Future<void> reportActive({
+  Future<TelemetryReceipt?> reportActive({
     required String installId,
     String appVersion = '',
     String platform = '',
     List<String> features = const [],
-  }) => _send(
-    'POST',
-    '/v1/telemetry/active',
-    body: {
-      'install_id': installId,
-      if (appVersion.isNotEmpty) 'app_version': appVersion,
-      if (platform.isNotEmpty) 'platform': platform,
-      if (features.isNotEmpty) 'features': features,
-    },
-  );
+  }) async {
+    final response = await _raw(
+      'POST',
+      '/v1/telemetry/active',
+      body: {
+        'install_id': installId,
+        if (appVersion.isNotEmpty) 'app_version': appVersion,
+        if (platform.isNotEmpty) 'platform': platform,
+        if (features.isNotEmpty) 'features': features,
+      },
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _problem(response);
+    }
+    return _telemetryReceipt(response);
+  }
 
   /// 只上报当天用过的功能位，供登录设备每日上报与稍后新增功能位的增量补报；
   /// 不写匿名活跃、登录活跃或版本、平台。
-  Future<void> reportFeatures({
+  Future<TelemetryReceipt?> reportFeatures({
     required String installId,
     required List<String> features,
-  }) => _send(
-    'POST',
-    '/v1/telemetry/features',
-    body: {
-      'install_id': installId,
-      if (features.isNotEmpty) 'features': features,
-    },
-  );
+  }) async {
+    final response = await _raw(
+      'POST',
+      '/v1/telemetry/features',
+      body: {
+        'install_id': installId,
+        if (features.isNotEmpty) 'features': features,
+      },
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _problem(response);
+    }
+    return _telemetryReceipt(response);
+  }
+
+  static final RegExp _telemetryDayPattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+  /// 新服务端在成功响应里带自然日与剩余秒数；旧服务端缺少或格式无效时回退到
+  /// 客户端自然日，仍把这次成功记为已上报，等待服务端升级。
+  static TelemetryReceipt? _telemetryReceipt(http.Response response) {
+    final day = response.headers['x-zhixin-day']?.trim();
+    final seconds = int.tryParse(
+      response.headers['x-zhixin-day-remaining-seconds']?.trim() ?? '',
+    );
+    if (day == null ||
+        !_telemetryDayPattern.hasMatch(day) ||
+        seconds == null ||
+        seconds < 0) {
+      return null;
+    }
+    return TelemetryReceipt(
+      day: day,
+      remaining: Duration(seconds: seconds),
+    );
+  }
 
   void dispose() {
     if (_ownsHttpClient) _http.close();

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
@@ -42,7 +44,8 @@ func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 	if !h.write.Decode(w, r, &in) {
 		return
 	}
-	h.writeResult(w, r, h.svc.RecordInstall(r.Context(), pingFromTelemetry(in)))
+	day, remaining := h.svc.dayWindow()
+	h.writeResult(w, r, h.svc.recordInstall(r.Context(), pingFromTelemetry(in), day), day, remaining)
 }
 
 // Features 接收登录设备或当天新增功能位的补报，只写功能表，不写匿名活跃。
@@ -55,7 +58,8 @@ func (h *Handler) Features(w http.ResponseWriter, r *http.Request) {
 	if in.Features != nil {
 		ping.Features = *in.Features
 	}
-	h.writeResult(w, r, h.svc.RecordFeatures(r.Context(), ping))
+	day, remaining := h.svc.dayWindow()
+	h.writeResult(w, r, h.svc.recordFeatures(r.Context(), ping, day), day, remaining)
 }
 
 func pingFromTelemetry(in api.TelemetryPing) Ping {
@@ -72,7 +76,7 @@ func pingFromTelemetry(in api.TelemetryPing) Ping {
 	return ping
 }
 
-func (h *Handler) writeResult(w http.ResponseWriter, r *http.Request, err error) {
+func (h *Handler) writeResult(w http.ResponseWriter, r *http.Request, err error, day string, remaining time.Duration) {
 	switch {
 	case errors.Is(err, ErrInvalid):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
@@ -80,6 +84,9 @@ func (h *Handler) writeResult(w http.ResponseWriter, r *http.Request, err error)
 	case err != nil:
 		httpx.WriteInternal(w, r, h.log, err)
 	default:
+		// 客户端只保存自然日与剩余时间，不依赖它自己的日期切分已上报状态。
+		w.Header().Set("X-Zhixin-Day", day)
+		w.Header().Set("X-Zhixin-Day-Remaining-Seconds", strconv.FormatInt(int64(remaining/time.Second), 10))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

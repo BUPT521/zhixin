@@ -51,6 +51,11 @@ func NewService(store Store, secret []byte, loc *time.Location) *Service {
 // 本机时间错了也不该把统计挪到另一天。同一个标识同一天重复上报由存储幂等处理，
 // 客户端丢失响应后原样重试是安全的。
 func (s *Service) RecordInstall(ctx context.Context, ping Ping) error {
+	day, _ := s.dayWindow()
+	return s.recordInstall(ctx, ping, day)
+}
+
+func (s *Service) recordInstall(ctx context.Context, ping Ping, day string) error {
 	hash, err := s.hashInstall(ping.InstallID)
 	if err != nil {
 		return err
@@ -59,12 +64,17 @@ func (s *Service) RecordInstall(ctx context.Context, ping Ping) error {
 	if err != nil {
 		return err
 	}
-	return s.store.RecordInstallActive(ctx, hash, s.today(), appVersion, platform, features)
+	return s.store.RecordInstallActive(ctx, hash, day, appVersion, platform, features)
 }
 
 // RecordFeatures 保存登录设备或当天稍后新增的功能位，只写功能表，不写匿名
 // 活跃；日期仍由服务端决定，成功与重复上报都由存储按天幂等处理。
 func (s *Service) RecordFeatures(ctx context.Context, ping Ping) error {
+	day, _ := s.dayWindow()
+	return s.recordFeatures(ctx, ping, day)
+}
+
+func (s *Service) recordFeatures(ctx context.Context, ping Ping, day string) error {
 	hash, err := s.hashInstall(ping.InstallID)
 	if err != nil {
 		return err
@@ -76,7 +86,7 @@ func (s *Service) RecordFeatures(ctx context.Context, ping Ping) error {
 	if len(features) == 0 {
 		return nil
 	}
-	return s.store.MarkInstallFeatures(ctx, hash, s.today(), features)
+	return s.store.MarkInstallFeatures(ctx, hash, day, features)
 }
 
 // RecordUserActive 满足 auth.ActivityRecorder 的接口：同一天同一个账号只在第一次
@@ -103,7 +113,25 @@ func (s *Service) Prune(ctx context.Context) error {
 	return Prune(ctx, s.store, s.loc, s.now())
 }
 
-func (s *Service) today() string { return dayOf(s.now(), s.loc) }
+func (s *Service) today() string {
+	day, _ := s.dayWindow()
+	return day
+}
+
+// dayWindow 返回本次请求采用的服务器自然日、当天起点到下一个服务器零点
+// 的剩余时间。处理器把自然日与剩余时间放进成功响应，客户端据此判断是否
+// 已经上报过，不依赖设备的日期或时区。
+func (s *Service) dayWindow() (string, time.Duration) {
+	now := s.now()
+	loc := s.loc
+	if loc == nil {
+		loc = time.UTC
+	}
+	local := now.In(loc)
+	year, month, day := local.Date()
+	next := time.Date(year, month, day+1, 0, 0, 0, 0, loc)
+	return dayOf(now, loc), next.Sub(now)
+}
 
 // hashInstall 校验安装标识的格式并算 HMAC-SHA256。只接受字母、数字、短横线与
 // 下划线，这样客户端发来的随机串不会夹带别的信息；原始标识不落库。

@@ -216,6 +216,25 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
     );
   }
 
+  /// 回到前台时补一次匿名上报：启动时离线、失败两次后网络才恢复，或者在
+  /// 后台跨过服务端自然日时，不必等到下次启动或再次记录新功能。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final scope = _scopeKey.currentState;
+    if (scope == null || !_networkAllowed.value) return;
+    unawaited(
+      scope.ready
+          .then((_) async {
+            if (!mounted || !_networkAllowed.value) return;
+            await scope.accountServices.activeReport.reportIfDue();
+          })
+          .catchError((Object _, StackTrace _) {
+            // 上报服务自己写诊断；这里只收住异步流程上的异常。
+          }),
+    );
+  }
+
   /// 设置页与账号页的同意入口：写当前版本的同意状态，并立即恢复联网维护任务。
   Future<void> _agreeToTerms() async {
     final store = _onboardingStore;

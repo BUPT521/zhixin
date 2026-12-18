@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,21 @@ import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/cloud/telemetry_store.dart';
 import 'package:zhixin/data/diagnostics/crash_log.dart';
+
+http.Response telemetryOk(DateTime now) {
+  final next = DateTime(now.year, now.month, now.day + 1);
+  final remaining = next.difference(now).inSeconds;
+  final month = now.month.toString().padLeft(2, '0');
+  final day = now.day.toString().padLeft(2, '0');
+  return http.Response(
+    '',
+    204,
+    headers: {
+      'x-zhixin-day': '${now.year}-$month-$day',
+      'x-zhixin-day-remaining-seconds': '$remaining',
+    },
+  );
+}
 
 /// 匿名活跃上报（ADR-0019）：不登录、开启、说明看过且当天还没报过时才发一次；
 /// 失败静默重试一次，仍失败只写本机诊断。
@@ -159,6 +175,109 @@ void main() {
     final diagnostics = File(p.join(directory.path, CrashLog.fileName));
     expect(await diagnostics.exists(), isTrue);
     expect(await diagnostics.readAsString(), contains('telemetry_report'));
+  });
+
+  test('失败两次之后，下一次触发可以重新上报并记下当天', () async {
+    var requests = 0;
+    var failing = true;
+    final now = DateTime(2026, 11, 18, 9, 30);
+    final client = MockClient((request) async {
+      requests++;
+      return failing
+          ? http.Response('{"code":"internal"}', 500)
+          : telemetryOk(now);
+    });
+    await store.markNoticeSeen();
+    final report = service(client: client, now: now);
+
+    await report.reportIfDue();
+    expect(requests, 2);
+    expect(await store.lastReportDay(), isNull);
+
+    failing = false;
+    await report.reportIfDue();
+    expect(requests, 3);
+    expect(await store.lastReportDay(), '2026-11-18');
+  });
+
+  test('活跃请求进行中新增的功能位在本轮成功后继续补发', () async {
+    final now = DateTime(2026, 11, 18, 9, 30);
+    final activeStarted = Completer<void>();
+    final activeResponse = Completer<http.Response>();
+    final paths = <String>[];
+    final bodies = <Map<String, Object?>>[];
+    final client = MockClient((request) async {
+      paths.add(request.url.path);
+      bodies.add((jsonDecode(request.body) as Map).cast<String, Object?>());
+      if (request.url.path.endsWith('/active')) {
+        activeStarted.complete();
+        return activeResponse.future;
+      }
+      return telemetryOk(now);
+    });
+    await store.markNoticeSeen();
+    final report = service(client: client, now: now);
+
+    await report.recordFeature('records');
+    await activeStarted.future;
+    await report.recordFeature('search');
+    activeResponse.complete(telemetryOk(now));
+    await report.reportIfDue();
+
+    expect(paths, ['/v1/telemetry/active', '/v1/telemetry/features']);
+    expect(bodies[0]['features'], ['records']);
+    expect(bodies[1]['features'], ['search']);
+    expect(
+      await store.unreportedFeatures('2026-11-18'),
+      isEmpty,
+      reason: '请求进行中新增的功能位应在本轮之后补发并标为已发送',
+    );
+  });
+
+  test('设备本地日期跨天而服务端尚未跨天时，等服务端自然日结束再发下一次活跃', () async {
+    var now = DateTime(2026, 11, 19, 1);
+    final paths = <String>[];
+    final receipts = [
+      const ['2026-11-18', '25200'], // 设备 01:00 时服务端仍是 18 日，还剩 7 小时
+      const ['2026-11-19', '82800'], // 设备 09:00 已进入服务端 19 日，还剩 23 小时
+    ];
+    var reply = 0;
+    final client = MockClient((request) async {
+      paths.add(request.url.path);
+      final receipt = receipts[reply++];
+      return http.Response(
+        '',
+        204,
+        headers: {
+          'x-zhixin-day': receipt[0],
+          'x-zhixin-day-remaining-seconds': receipt[1],
+        },
+      );
+    });
+    await store.markNoticeSeen();
+    final report = service(client: client, now: now);
+
+    await report.reportIfDue();
+    expect(await store.lastReportDay(), '2026-11-18');
+    expect(
+      await store.lastReportDayEndsAtMs(),
+      DateTime(2026, 11, 19, 8).millisecondsSinceEpoch,
+    );
+
+    // 设备本地仍是 19 日，但服务端 18 日还没结束，不重复发送。
+    now = DateTime(2026, 11, 19, 7);
+    await service(client: client, now: now).reportIfDue();
+    expect(paths, hasLength(1));
+
+    // 服务端 19 日开始后，即使设备仍处在同一个本地日期，也要再报一次。
+    now = DateTime(2026, 11, 19, 9);
+    await service(client: client, now: now).reportIfDue();
+    expect(paths, ['/v1/telemetry/active', '/v1/telemetry/active']);
+    expect(await store.lastReportDay(), '2026-11-19');
+    expect(
+      await store.lastReportDayEndsAtMs(),
+      DateTime(2026, 11, 20, 8).millisecondsSinceEpoch,
+    );
   });
 
   test('未登录首次使用功能时活跃上报带功能位，当天新增功能只补报增量', () async {

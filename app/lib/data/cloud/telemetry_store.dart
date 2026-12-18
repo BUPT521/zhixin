@@ -64,15 +64,25 @@ class TelemetryStore {
     data['enabled'] = value;
   });
 
-  /// 上次成功上报的日期（本机自然日）；同一天不再重复上报。
+  /// 上次成功上报时服务端采用的自然日；只用于诊断与本机核对，不靠设备日期
+  /// 判断是否进入新的一天。
   Future<String?> lastReportDay() async {
     final value = (await read())['last_report_day'];
     return value is String && value.isNotEmpty ? value : null;
   }
 
-  Future<void> setLastReportDay(String day) => _file.update((data) {
-    data['last_report_day'] = day;
-  });
+  /// 上次成功上报时换算到本机时钟的自然日截止时刻，毫秒时间戳。服务端只回传
+  /// 自然日与剩余秒数，避免设备时钟或时区不同把日期算错。
+  Future<int?> lastReportDayEndsAtMs() async {
+    final value = (await read())['last_report_day_ends_at'];
+    return value is int ? value : null;
+  }
+
+  Future<void> setLastReport({required String day, required int dayEndsAtMs}) =>
+      _file.update((data) {
+        data['last_report_day'] = day;
+        data['last_report_day_ends_at'] = dayEndsAtMs;
+      });
 
   /// 当天用过的功能编号集合；日期不同按空集合处理，不把昨天的功能算到今天。
   Future<Set<String>> usedFeatures(String day) async {

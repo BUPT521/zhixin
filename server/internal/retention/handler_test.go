@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,31 @@ func TestReportStoresOneRowPerInstallPerDay(t *testing.T) {
 	}
 	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
 		t.Fatalf("同一标识同一天应只留一行，得到 %d", got)
+	}
+}
+
+func TestTelemetrySuccessReturnsServerDayWindow(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	c := newTestServer(t, store, nil)
+	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	for _, path := range []string{"/v1/telemetry/active", "/v1/telemetry/features"} {
+		resp := c.Do(http.MethodPost, path, "",
+			strings.NewReader(mustJSON(t, map[string]any{
+				"install_id": id,
+				"features":   []string{"records"},
+			})),
+			map[string]string{"Content-Type": "application/json"})
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("%s 应返回 204，得到 %d：%s", path, resp.StatusCode, testutil.ReadBody(t, resp))
+		}
+		// 服务端 now 固定在 2026-11-18 10:00 UTC，距离下一个零点还有 14 小时。
+		if got := resp.Header.Get("X-Zhixin-Day"); got != "2026-11-18" {
+			t.Fatalf("%s 的自然日头 = %q", path, got)
+		}
+		if got := resp.Header.Get("X-Zhixin-Day-Remaining-Seconds"); got != strconv.Itoa(14*60*60) {
+			t.Fatalf("%s 的自然日剩余秒数 = %q", path, got)
+		}
+		resp.Body.Close()
 	}
 }
 

@@ -1180,14 +1180,25 @@ paths:
         按收到的自然日保存活跃行与功能位，只存安装标识的 HMAC-SHA256，原始标识
         不落库；同一标识同一天重复上报是幂等的，只补全缺失的版本与平台。登录用户
         的活跃仍由服务端按请求日期统计，客户端登录后改用 `/v1/telemetry/features`
-        只报功能位。匿名活跃与功能位都按 180 天滚动删除。
+        只报功能位。匿名活跃与功能位都按 180 天滚动删除。成功响应的
+        `X-Zhixin-Day` 与 `X-Zhixin-Day-Remaining-Seconds` 给出本次写入采用的
+        服务端自然日与距离该自然日结束的剩余秒数，客户端据此判断当天是否已上报，
+        不依赖设备的日期或时区。
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/TelemetryPing" }
       responses:
-        "204": { description: 已记录，或今天已经记录过 }
+        "204":
+          description: 已记录，或今天已经记录过
+          headers:
+            X-Zhixin-Day:
+              description: 本次写入采用的服务端自然日，格式为 YYYY-MM-DD
+              schema: { type: string }
+            X-Zhixin-Day-Remaining-Seconds:
+              description: 距离该服务端自然日结束的剩余整秒数
+              schema: { type: integer, format: int64 }
         "400": { $ref: "#/components/responses/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -1202,14 +1213,23 @@ paths:
         功能位。请求只含随机安装标识与功能名称，不写匿名活跃、登录活跃或版本、
         平台；服务端按收到的自然日幂等保存，同一安装同一天同一功能只留一行。
         功能名称只接受与 `/v1/telemetry/active` 相同的白名单并去重，最多 16 项。
-        与活跃上报共用按来源地址与全局写入上限。
+        与活跃上报共用按来源地址与全局写入上限。成功响应同样带
+        `X-Zhixin-Day` 与 `X-Zhixin-Day-Remaining-Seconds`，含义与活跃接口一致。
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/TelemetryFeaturesPing" }
       responses:
-        "204": { description: 已记录，或今天已经记录过 }
+        "204":
+          description: 已记录，或今天已经记录过
+          headers:
+            X-Zhixin-Day:
+              description: 本次写入采用的服务端自然日，格式为 YYYY-MM-DD
+              schema: { type: string }
+            X-Zhixin-Day-Remaining-Seconds:
+              description: 距离该服务端自然日结束的剩余整秒数
+              schema: { type: integer, format: int64 }
         "400": { $ref: "#/components/responses/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }

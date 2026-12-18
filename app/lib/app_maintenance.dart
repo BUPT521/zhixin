@@ -52,6 +52,9 @@ class AppMaintenance {
       if (_composition.currentSearchIndex?.configured == true) {
         unawaited(refreshSearchIndexNowAndWait());
       }
+      unawaited(
+        _composition.activeReport?.reportIfDue() ?? Future<void>.value(),
+      );
     });
   }
 
