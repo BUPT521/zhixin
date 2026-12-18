@@ -102,6 +102,7 @@ run_backup() {
     ZHIXIN_API_ENV="$work/api.env" \
     ZHIXIN_OSSUTIL="$work/bin/ossutil" \
     ZHIXIN_DB_NAME="$srcdb" \
+    ZHIXIN_GLITCHTIP_DB_NAME="$srcdb" \
     ZHIXIN_PG_RUNAS= \
     ZHIXIN_BACKUP_LOCK="$work/backup.lock" \
     "$ops/backup-db.sh"
@@ -120,12 +121,14 @@ grep -q '^uploaded db-backups/zhixin-.*\.dump\.gcm ' "$work/backup.log" \
 for old in zhixin-20200101000000.dump weekly-20200101000000.dump monthly-20200101000000.dump; do
   [ ! -e "$work/backup/$old" ] || die "expired backup $old was not pruned"
 done
-daily=$(find "$work/backup" -maxdepth 1 -type f -name 'zhixin-*.dump' | head -n 1)
-[ -n "$daily" ] || die "no daily dump was written"
+for label in zhixin glitchtip; do
+  daily=$(find "$work/backup" -maxdepth 1 -type f -name "$label-*.dump" | head -n 1)
+  [ -n "$daily" ] || die "no $label daily dump was written"
+  offsite=$(find "$work/offsite/db-backups" -maxdepth 1 -type f -name "$label-*.dump.gcm" | head -n 1)
+  [ -n "$offsite" ] || die "no encrypted $label object was uploaded"
+done
 [ -z "$(find "$work/backup" -maxdepth 1 -type f -name '.*.gcm')" ] \
   || die "encrypted temp file left in backup directory"
-offsite=$(find "$work/offsite/db-backups" -maxdepth 1 -type f -name 'zhixin-*.dump.gcm' | head -n 1)
-[ -n "$offsite" ] || die "no encrypted object was uploaded"
 
 # 4. 恢复验证：对离站加密对象跑 --latest（认证解密 + pg_restore -l）与 --full
 #    （建临时库恢复，核对表数量与配置表行数）。

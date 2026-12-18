@@ -8,7 +8,7 @@
 #
 # 默认取生产路径。恢复演练与 CI 可以用下面的环境变量覆盖，含义与默认值见赋值处：
 #   ZHIXIN_BACKUP_DIR  ZHIXIN_BACKUP_KEY  ZHIXIN_API_ENV  ZHIXIN_OSSUTIL
-#   ZHIXIN_DB_NAME     ZHIXIN_PG_RUNAS    ZHIXIN_BACKUP_LOCK
+#   ZHIXIN_DB_NAME     ZHIXIN_GLITCHTIP_DB_NAME  ZHIXIN_PG_RUNAS  ZHIXIN_BACKUP_LOCK
 # ZHIXIN_PG_RUNAS 默认为 postgres，设成空字符串时按当前账号直接调用 pg_dump，
 # 配合 PGHOST、PGPORT、PGUSER 使用（CI 的 PostgreSQL 服务容器就是这样跑的）。
 set -eu
@@ -19,6 +19,7 @@ key=${ZHIXIN_BACKUP_KEY:-/etc/zhixin/backup.key}
 env_file=${ZHIXIN_API_ENV:-/etc/zhixin/api.env}
 oss=${ZHIXIN_OSSUTIL:-/opt/zhixin/bin/ossutil-2.1.0-linux-amd64/ossutil}
 db=${ZHIXIN_DB_NAME:-zhixin}
+glitch_db=${ZHIXIN_GLITCHTIP_DB_NAME-glitchtip}
 lock=${ZHIXIN_BACKUP_LOCK:-/run/zhixin-backup.lock}
 pg_runas=${ZHIXIN_PG_RUNAS-postgres}
 # backup_crypt.py 与脚本安装在同一目录，演练时整个目录一起复制即可。
@@ -26,12 +27,6 @@ ops=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 crypt="$ops/backup_crypt.py"
 
 ts=$(date +%Y%m%d%H%M%S)
-part="$dir/.zhixin-$ts.dump.part"
-enc="$dir/.zhixin-$ts.dump.gcm"
-saved="$dir/zhixin-$ts.dump"
-verify="$dir/.zhixin-$ts.verify.dump"
-toc="$dir/.zhixin-$ts.toc"
-
 die() {
   echo "backup: $*" >&2
   exit 1
@@ -40,7 +35,7 @@ die() {
 cleanup() {
   rc=$?
   trap - EXIT HUP INT TERM
-  rm -f "$part" "$enc" "$verify" "$toc"
+  rm -f "$dir"/.zhixin-"$ts".* "$dir"/.glitchtip-"$ts".*
   exit "$rc"
 }
 trap cleanup EXIT HUP INT TERM
@@ -60,29 +55,6 @@ pg() {
 [ -r "$env_file" ] || die "api env $env_file is not readable"
 [ -x "$oss" ] || die "ossutil $oss is not executable"
 
-# 同一时刻只允许一轮：上一轮还在上传时重入会把同一时刻的导出写重。
-exec 9>"$lock" || die "cannot open lock file $lock"
-flock -n 9 || die "another backup run holds $lock"
-
-pg pg_dump -Fc "$db" > "$part" || die "pg_dump $db failed"
-mv "$part" "$saved"
-
-if [ "$(date +%u)" = "7" ]; then cp -p "$saved" "$dir/weekly-$ts.dump"; fi
-if [ "$(date +%d)" = "01" ]; then cp -p "$saved" "$dir/monthly-$ts.dump"; fi
-
-# 保留期限见运维手册 §4.3：每日 14 天、每周 3 个月、每月 12 个月。
-find "$dir" -maxdepth 1 -name 'zhixin-*.dump' -mtime +14 -delete
-find "$dir" -maxdepth 1 -name 'weekly-*.dump' -mtime +90 -delete
-find "$dir" -maxdepth 1 -name 'monthly-*.dump' -mtime +365 -delete
-
-# 加密之后先认证解密回读，再核对归档目录，通过之后才上传。
-python3 -I "$crypt" encrypt "$key" "$saved" "$enc" || die "encrypt $saved failed"
-python3 -I "$crypt" decrypt "$key" "$enc" "$verify" || die "authenticated decrypt of $enc failed"
-cmp -s "$saved" "$verify" || die "decrypted copy differs from $saved"
-pg_restore -l "$verify" > "$toc" || die "pg_restore -l rejected $saved"
-grep -q 'TABLE DATA' "$toc" || die "archive lists no table data"
-entries=$(grep -c 'TABLE DATA' "$toc" || true)
-
 ak=$(sed -n 's/^ZHIXIN_S3_ACCESS_KEY=//p' "$env_file")
 sk=$(sed -n 's/^ZHIXIN_S3_SECRET_KEY=//p' "$env_file")
 ep=$(sed -n 's/^ZHIXIN_S3_ENDPOINT=//p' "$env_file")
@@ -91,10 +63,49 @@ bk=$(sed -n 's/^ZHIXIN_S3_BUCKET=//p' "$env_file")
 [ -n "$bk" ] || die "ZHIXIN_S3_BUCKET is empty in $env_file"
 [ -n "$ep" ] || die "ZHIXIN_S3_ENDPOINT is empty in $env_file"
 
-if ! "$oss" cp "$enc" "oss://$bk/db-backups/zhixin-$ts.dump.gcm" \
-  -e "$ep" --region "$rg" --access-key-id "$ak" --access-key-secret "$sk" >/dev/null 2>&1; then
-  echo "backup: upload of db-backups/zhixin-$ts.dump.gcm failed; local copy $saved kept" >&2
-  exit 1
-fi
+backup_one() {
+  label=$1
+  source=$2
+  part="$dir/.$label-$ts.dump.part"
+  enc="$dir/.$label-$ts.dump.gcm"
+  saved="$dir/$label-$ts.dump"
+  verify="$dir/.$label-$ts.verify.dump"
+  toc="$dir/.$label-$ts.toc"
 
-echo "uploaded db-backups/zhixin-$ts.dump.gcm (verified $entries table data entries, local $saved)"
+  pg pg_dump -Fc "$source" > "$part" || die "pg_dump $source failed"
+  mv "$part" "$saved"
+
+  if [ "$(date +%u)" = "7" ]; then cp -p "$saved" "$dir/$label-weekly-$ts.dump"; fi
+  if [ "$(date +%d)" = "01" ]; then cp -p "$saved" "$dir/$label-monthly-$ts.dump"; fi
+
+  # 保留期限见运维手册 §4.3：每日 14 天、每周 3 个月、每月 12 个月。
+  find "$dir" -maxdepth 1 -name "$label-*.dump" -mtime +14 -delete
+  find "$dir" -maxdepth 1 -name "$label-weekly-*.dump" -mtime +90 -delete
+  find "$dir" -maxdepth 1 -name "$label-monthly-*.dump" -mtime +365 -delete
+
+  # 加密之后先认证解密回读，再核对归档目录，通过之后才上传。
+  python3 -I "$crypt" encrypt "$key" "$saved" "$enc" || die "encrypt $saved failed"
+  python3 -I "$crypt" decrypt "$key" "$enc" "$verify" || die "authenticated decrypt of $enc failed"
+  cmp -s "$saved" "$verify" || die "decrypted copy differs from $saved"
+  pg_restore -l "$verify" > "$toc" || die "pg_restore -l rejected $saved"
+  grep -q 'TABLE DATA' "$toc" || die "archive lists no table data"
+  entries=$(grep -c 'TABLE DATA' "$toc" || true)
+
+  if ! "$oss" cp "$enc" "oss://$bk/db-backups/$label-$ts.dump.gcm" \
+    -e "$ep" --region "$rg" --access-key-id "$ak" --access-key-secret "$sk" >/dev/null 2>&1; then
+    echo "backup: upload of db-backups/$label-$ts.dump.gcm failed; local copy $saved kept" >&2
+    exit 1
+  fi
+
+  echo "uploaded db-backups/$label-$ts.dump.gcm (verified $entries table data entries, local $saved)"
+}
+
+# 同一时刻只允许一轮：上一轮还在上传时重入会把同一时刻的导出写重。
+exec 9>"$lock" || die "cannot open lock file $lock"
+flock -n 9 || die "another backup run holds $lock"
+
+backup_one zhixin "$db"
+# 错误上报库与业务库分开加密上传；设为空字符串时跳过，供不运行 GlitchTip 的演练使用。
+if [ -n "$glitch_db" ]; then
+  backup_one glitchtip "$glitch_db"
+fi
