@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -97,6 +99,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   bool _followScheduled = false;
   bool _userDragging = false;
   bool _telemetryRecorded = false;
+  Timer? _revealTimer;
 
   @override
   void initState() {
@@ -125,6 +128,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   @override
   void dispose() {
+    _revealTimer?.cancel();
     _controller.reply.text.removeListener(_onStreamingTextChanged);
     _scroll.removeListener(_onScroll);
     _controller.dispose();
@@ -185,7 +189,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
     // 通知重建后的头几帧仍在收起流式气泡、重排题目占位卡与底部留白，立即
     // 测量会拿到短暂的高度和可滚动范围；等布局落定再量，结果才与用户看到的
     // 输入条上方区域一致。这段延迟不影响已经显示的回答，只决定是否补一次定位。
-    Future<void>.delayed(const Duration(milliseconds: 360), () {
+    _revealTimer?.cancel();
+    _revealTimer = Timer(const Duration(milliseconds: 360), () {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
             !_scroll.hasClients ||
