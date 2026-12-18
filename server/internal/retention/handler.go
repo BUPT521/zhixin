@@ -11,8 +11,8 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
-// Handler 提供 POST /v1/telemetry/active。公开接口：没有账号的设备也要能上报，
-// 处理器不读 Authorization；限流按来源地址，防止脚本刷表。
+// Handler 提供 POST /v1/telemetry/active、/device 与 /features。公开接口：没有
+// 账号的设备也要能上报，处理器不读 Authorization；限流按来源地址，防止脚本刷表。
 type Handler struct {
 	svc   *Service
 	log   *slog.Logger
@@ -37,8 +37,8 @@ func NewHandler(
 // 之后调用一次；不调用时只按来源地址限制，与之前的行为一致。传 nil 表示关闭。
 func (h *Handler) SetGlobalLimiter(l *httpx.Limiter) { h.write.SetGlobalLimiter(l) }
 
-// Report 接收一次未登录设备的匿名活跃与可选功能位。成功与“今天已经记录过”都
-// 返回 204，客户端不需要区分；字段不合法返回 400。
+// Report 接收一次未登录设备的匿名活跃、全设备日活与可选功能位。成功与“今天
+// 已经记录过”都返回 204，客户端不需要区分；字段不合法返回 400。
 func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 	var in api.TelemetryPing
 	if !h.write.Decode(w, r, &in) {
@@ -46,6 +46,17 @@ func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 	}
 	day, remaining := h.svc.dayWindow()
 	h.writeResult(w, r, h.svc.recordInstall(r.Context(), pingFromTelemetry(in), day), day, remaining)
+}
+
+// Device 接收一次登录设备的每日活跃：只写全设备日活与当天功能位，不写匿名安装
+// 活跃或登录账号活跃；响应与校验规则同 [Handler.Report]。
+func (h *Handler) Device(w http.ResponseWriter, r *http.Request) {
+	var in api.TelemetryPing
+	if !h.write.Decode(w, r, &in) {
+		return
+	}
+	day, remaining := h.svc.dayWindow()
+	h.writeResult(w, r, h.svc.recordDevice(r.Context(), pingFromTelemetry(in), day), day, remaining)
 }
 
 // Features 接收登录设备或当天新增功能位的补报，只写功能表，不写匿名活跃。

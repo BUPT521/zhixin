@@ -1173,17 +1173,49 @@ paths:
     post:
       tags: [app]
       security: []
-      summary: 匿名上报一次活跃
+      summary: 未登录设备上报一次活跃
       description: |
         没有登录的设备每天最多上报一次，必填随机安装标识，可选应用版本、平台与
-        当天用过的功能名称，不含学习内容、设备型号、页面路径或停留时长。服务端
-        按收到的自然日保存活跃行与功能位，只存安装标识的 HMAC-SHA256，原始标识
-        不落库；同一标识同一天重复上报是幂等的，只补全缺失的版本与平台。登录用户
-        的活跃仍由服务端按请求日期统计，客户端登录后改用 `/v1/telemetry/features`
-        只报功能位。匿名活跃与功能位都按 180 天滚动删除。成功响应的
+        当天进入过入口的功能名称，不含学习内容、设备型号、页面路径或停留时长。
+        服务端按收到的自然日在一个事务里保存匿名安装活跃、全设备日活与功能位，
+        只存安装标识的 HMAC-SHA256，原始标识不落库；同一标识同一天重复上报是幂等
+        的，只补全缺失的版本与平台。登录设备每天改用
+        `/v1/telemetry/device`，不写匿名安装活跃；当天稍后新增功能位仍只向
+        `/v1/telemetry/features` 补报。匿名活跃、全设备日活与功能位都按 180 天
+        滚动删除。成功响应的
         `X-Zhixin-Day` 与 `X-Zhixin-Day-Remaining-Seconds` 给出本次写入采用的
         服务端自然日与距离该自然日结束的剩余秒数，客户端据此判断当天是否已上报，
         不依赖设备的日期或时区。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TelemetryPing" }
+      responses:
+        "204":
+          description: 已记录，或今天已经记录过
+          headers:
+            X-Zhixin-Day:
+              description: 本次写入采用的服务端自然日，格式为 YYYY-MM-DD
+              schema: { type: string }
+            X-Zhixin-Day-Remaining-Seconds:
+              description: 距离该服务端自然日结束的剩余整秒数
+              schema: { type: integer, format: int64 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/telemetry/device:
+    post:
+      tags: [app]
+      security: []
+      summary: 登录设备上报一次全设备日活
+      description: |
+        登录设备每天最多上报一次，必填随机安装标识，可选应用版本、平台与当天
+        进入过入口的功能名称。服务端按收到的自然日在一个事务里保存全设备日活
+        （只含安装标识哈希、日期、版本与平台）与功能位，不写匿名安装活跃、
+        登录账号活跃，也不保存账号或与账号关联。请求校验、版本与平台枚举、
+        幂等覆盖规则和响应头与 `/v1/telemetry/active` 相同；数据保留 180 天。
       requestBody:
         required: true
         content:
@@ -1209,9 +1241,10 @@ paths:
       security: []
       summary: 匿名补报当天用过的功能
       description: |
-        登录设备每天上报，或在未登录设备当天稍后首次使用新功能时补报尚未发送的
-        功能位。请求只含随机安装标识与功能名称，不写匿名活跃、登录活跃或版本、
-        平台；服务端按收到的自然日幂等保存，同一安装同一天同一功能只留一行。
+        登录或未登录设备当天稍后首次进入新功能入口时补报尚未发送的功能位。
+        请求只含随机安装标识与功能名称，不写匿名活跃、全设备日活、登录活跃或
+        版本、平台；服务端按收到的自然日幂等保存，同一安装同一天同一功能只留
+        一行。它不会把没有每日活跃记录的安装补进日活分母。
         功能名称只接受与 `/v1/telemetry/active` 相同的白名单并去重，最多 16 项。
         与活跃上报共用按来源地址与全局写入上限。成功响应同样带
         `X-Zhixin-Day` 与 `X-Zhixin-Day-Remaining-Seconds`，含义与活跃接口一致。
@@ -2205,9 +2238,10 @@ components:
           items: { $ref: "#/components/schemas/AdminKeyUsage" }
     AdminRetentionDay:
       type: object
-      required: [day, installs, users]
+      required: [day, devices, installs, users]
       properties:
         day: { type: string, format: date, description: 服务端时区下的自然日 }
+        devices: { type: integer, format: int64, description: 当天登录与未登录设备合并去重的全设备日活 }
         installs: { type: integer, format: int64, description: 当天有匿名上报的安装数 }
         users: { type: integer, format: int64, description: 当天有鉴权请求的登录账号数 }
     AdminRetentionCohort:
@@ -2232,16 +2266,16 @@ components:
           items: { $ref: "#/components/schemas/AdminRetentionCohort" }
         versions:
           type: array
-          description: 所选区间内非空版本的去重匿名安装分布
+          description: 所选区间内全设备日活中非空版本的去重安装分布
           items: { $ref: "#/components/schemas/AdminRetentionValue" }
         platforms:
           type: array
-          description: 所选区间内非空平台的去重匿名安装分布
+          description: 所选区间内全设备日活中非空平台去重安装分布
           items: { $ref: "#/components/schemas/AdminRetentionValue" }
         active_windows: { $ref: "#/components/schemas/AdminActiveWindows" }
         features:
           type: array
-          description: 所选区间内各功能的使用数；使用率的分母是 install_hash 并集
+          description: 所选区间内各功能的使用数；使用率的分母是全设备日活的去重安装数
           items: { $ref: "#/components/schemas/AdminFeatureUsage" }
         feature_windows:
           type: array
@@ -2259,11 +2293,13 @@ components:
         installs: { type: integer, format: int64, description: 去重安装数 }
     AdminActiveWindows:
       type: object
-      description: 以今天为终点、往前 7 天与 28 天的去重活跃
-      required: [installs_7d, installs_28d, users_7d, users_28d]
+      description: 以今天为终点、往前 7 天与 28 天的去重活跃；全设备、匿名安装与登录账号分别计数
+      required: [devices_7d, devices_28d, installs_7d, installs_28d, users_7d, users_28d]
       properties:
-        installs_7d: { type: integer, format: int64, description: 最近 7 天有匿名活跃的安装数 }
-        installs_28d: { type: integer, format: int64, description: 最近 28 天有匿名活跃的安装数 }
+        devices_7d: { type: integer, format: int64, description: 最近 7 天全设备日活的去重安装数 }
+        devices_28d: { type: integer, format: int64, description: 最近 28 天全设备日活的去重安装数 }
+        installs_7d: { type: integer, format: int64, description: 最近 7 天有匿名活跃的未登录安装数 }
+        installs_28d: { type: integer, format: int64, description: 最近 28 天有匿名活跃的未登录安装数 }
         users_7d: { type: integer, format: int64, description: 最近 7 天有鉴权请求的登录账号数 }
         users_28d: { type: integer, format: int64, description: 最近 28 天有鉴权请求的登录账号数 }
     AdminFeatureUsage:
@@ -2274,7 +2310,7 @@ components:
           type: string
           description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
         used_installs: { type: integer, format: int64, description: 用过该功能的去重安装数 }
-        active_installs: { type: integer, format: int64, description: 匿名活跃与功能使用位安装的并集去重数（使用率分母） }
+        active_installs: { type: integer, format: int64, description: 全设备日活的去重安装数（使用率分母） }
     AdminFeatureWindow:
       type: object
       required: [days, features]
@@ -2288,7 +2324,7 @@ components:
       required: [day, active_installs, features]
       properties:
         day: { type: string, format: date }
-        active_installs: { type: integer, format: int64, description: 当天安装级分母 }
+        active_installs: { type: integer, format: int64, description: 当天全设备日活的分母 }
         features:
           type: array
           items: { $ref: "#/components/schemas/AdminFeatureDayUse" }
@@ -3097,15 +3133,15 @@ components:
           type: string
           maxLength: 64
           pattern: "^[0-9A-Za-z._+\\-]{1,64}$"
-          description: 应用版本串，例如 0.5.0-dev+7；仅未登录活跃用于版本分布
+          description: 应用版本串，例如 0.5.0-dev+7；用于全设备日活的版本分布
         platform:
           type: string
           pattern: "^(android|ios|fuchsia|linux|macos|windows|web)$"
-          description: 客户端平台枚举；仅未登录活跃用于平台分布
+          description: 客户端平台枚举；用于全设备日活的平台分布
         features:
           type: array
           maxItems: 16
-          description: 当天真正用过的功能名称，服务端按白名单去重；可选
+          description: 当天进入过入口的功能名称，服务端按白名单去重；可选
           items:
             type: string
             description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export

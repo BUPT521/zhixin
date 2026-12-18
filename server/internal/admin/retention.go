@@ -49,13 +49,15 @@ func (a *RetentionAdmin) Report(w http.ResponseWriter, r *http.Request, params a
 		FeatureWindows: make([]api.AdminFeatureWindow, 0, len(report.FeatureWindows)),
 		FeatureDaily:   make([]api.AdminFeatureDay, 0, len(report.FeatureDaily)),
 		ActiveWindows: api.AdminActiveWindows{
+			Devices7d: report.Windows.Devices7d, Devices28d: report.Windows.Devices28d,
 			Installs7d: report.Windows.Installs7d, Installs28d: report.Windows.Installs28d,
 			Users7d: report.Windows.Users7d, Users28d: report.Windows.Users28d,
 		},
 	}
 	for _, day := range report.Daily {
 		out.Daily = append(out.Daily, api.AdminRetentionDay{
-			Day: openapi_types.Date{Time: day.Day}, Installs: day.Installs, Users: day.Users,
+			Day:     openapi_types.Date{Time: day.Day},
+			Devices: day.Devices, Installs: day.Installs, Users: day.Users,
 		})
 	}
 	for _, cohort := range report.Cohorts {

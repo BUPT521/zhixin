@@ -47,9 +47,10 @@ func NewService(store Store, secret []byte, loc *time.Location) *Service {
 	}
 }
 
-// RecordInstall 校验并保存一次匿名活跃。服务端自己决定日期，不使用客户端时钟：
-// 本机时间错了也不该把统计挪到另一天。同一个标识同一天重复上报由存储幂等处理，
-// 客户端丢失响应后原样重试是安全的。
+// RecordInstall 校验并保存一次未登录设备的活跃：同时写匿名活跃、全设备日活与
+// 当天功能位。服务端自己决定日期，不使用客户端时钟：本机时间错了也不该把统计
+// 挪到另一天。同一个标识同一天重复上报由存储幂等处理，客户端丢失响应后原样
+// 重试是安全的。
 func (s *Service) RecordInstall(ctx context.Context, ping Ping) error {
 	day, _ := s.dayWindow()
 	return s.recordInstall(ctx, ping, day)
@@ -65,6 +66,25 @@ func (s *Service) recordInstall(ctx context.Context, ping Ping, day string) erro
 		return err
 	}
 	return s.store.RecordInstallActive(ctx, hash, day, appVersion, platform, features)
+}
+
+// RecordDevice 保存一次登录设备的每日活跃：只写全设备日活、版本、平台与当天
+// 功能位，不写匿名安装活跃或登录账号活跃；日期、校验与幂等规则同 [RecordInstall]。
+func (s *Service) RecordDevice(ctx context.Context, ping Ping) error {
+	day, _ := s.dayWindow()
+	return s.recordDevice(ctx, ping, day)
+}
+
+func (s *Service) recordDevice(ctx context.Context, ping Ping, day string) error {
+	hash, err := s.hashInstall(ping.InstallID)
+	if err != nil {
+		return err
+	}
+	appVersion, platform, features, err := normalizePing(ping)
+	if err != nil {
+		return err
+	}
+	return s.store.RecordDeviceActive(ctx, hash, day, appVersion, platform, features)
 }
 
 // RecordFeatures 保存登录设备或当天稍后新增的功能位，只写功能表，不写匿名
@@ -163,6 +183,9 @@ func Prune(ctx context.Context, store Store, loc *time.Location, now time.Time) 
 	}
 	installBefore := dayOf(now.AddDate(0, 0, -ActiveKeepDays), loc)
 	if err := store.PruneInstallsBefore(ctx, installBefore); err != nil {
+		return err
+	}
+	if err := store.PruneDeviceActiveBefore(ctx, installBefore); err != nil {
 		return err
 	}
 	if err := store.PruneInstallFeaturesBefore(ctx, installBefore); err != nil {

@@ -21,9 +21,20 @@ func (s *Store) MarkInstallActive(ctx context.Context, hash, day string) error {
 	})
 }
 
-// RecordInstallActive 在同一事务里写入匿名活跃（可选的版本与平台）与功能位；
-// 同一个安装同一天重复上报只更新缺失的版本平台，功能位由主键忽略冲突。
+// RecordInstallActive 在同一事务里写入匿名活跃、全设备日活（含可选的版本与
+// 平台）与功能位；同一个安装同一天重复上报只更新缺失的版本平台，功能位由主键
+// 忽略冲突。
 func (s *Store) RecordInstallActive(ctx context.Context, hash, day, appVersion, platform string, features []string) error {
+	return s.recordActive(ctx, hash, day, appVersion, platform, features, true)
+}
+
+// RecordDeviceActive 在同一事务里写入登录设备的全设备日活（含可选的版本与
+// 平台）与功能位，不写匿名安装活跃或登录账号活跃。
+func (s *Store) RecordDeviceActive(ctx context.Context, hash, day, appVersion, platform string, features []string) error {
+	return s.recordActive(ctx, hash, day, appVersion, platform, features, false)
+}
+
+func (s *Store) recordActive(ctx context.Context, hash, day, appVersion, platform string, features []string, anonymous bool) error {
 	date, err := pgDate(day)
 	if err != nil {
 		return err
@@ -34,11 +45,18 @@ func (s *Store) RecordInstallActive(ctx context.Context, hash, day, appVersion, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
-	if err := q.MarkInstallActiveWithProfile(ctx, db.MarkInstallActiveWithProfileParams{
+	if anonymous {
+		if err := q.MarkInstallActive(ctx, db.MarkInstallActiveParams{
+			InstallHash: hash, Day: date,
+		}); err != nil {
+			return fmt.Errorf("pg: mark install active: %w", err)
+		}
+	}
+	if err := q.MarkDeviceActive(ctx, db.MarkDeviceActiveParams{
 		InstallHash: hash, Day: date,
 		AppVersion: nullableText(appVersion), Platform: nullableText(platform),
 	}); err != nil {
-		return fmt.Errorf("pg: mark install active: %w", err)
+		return fmt.Errorf("pg: mark device active: %w", err)
 	}
 	for _, feature := range features {
 		if err := q.MarkInstallFeatureActive(ctx, db.MarkInstallFeatureActiveParams{
@@ -53,8 +71,8 @@ func (s *Store) RecordInstallActive(ctx context.Context, hash, day, appVersion, 
 	return nil
 }
 
-// MarkInstallFeatures 只写功能表，不写活跃表；登录设备的每日功能上报与当天稍后
-// 新增功能位的补报都走这里。
+// MarkInstallFeatures 只写功能表，不写活跃表；当天稍后新增功能位的补报走这里，
+// 也不会把没有每日活跃记录的安装补进分母。
 func (s *Store) MarkInstallFeatures(ctx context.Context, hash, day string, features []string) error {
 	if len(features) == 0 {
 		return nil
@@ -101,6 +119,15 @@ func (s *Store) PruneInstallsBefore(ctx context.Context, before string) error {
 		return err
 	}
 	return s.q.PruneInstallActiveBefore(ctx, date)
+}
+
+// PruneDeviceActiveBefore 删除保留期之外的全设备日活。
+func (s *Store) PruneDeviceActiveBefore(ctx context.Context, before string) error {
+	date, err := pgDate(before)
+	if err != nil {
+		return err
+	}
+	return s.q.PruneDeviceActiveBefore(ctx, date)
 }
 
 // PruneInstallFeaturesBefore 删除保留期之外的功能使用位。
@@ -156,6 +183,23 @@ func (s *Store) DailyUserActive(ctx context.Context, since string) ([]retention.
 	return out, nil
 }
 
+// DailyDeviceActive 按自然日汇总登录与未登录设备的全设备日活。
+func (s *Store) DailyDeviceActive(ctx context.Context, since string) ([]retention.DayCount, error) {
+	date, err := pgDate(since)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.DailyDeviceActive(ctx, date)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]retention.DayCount, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, retention.DayCount{Day: row.Day.Time, Count: row.Devices})
+	}
+	return out, nil
+}
+
 // InstallRetentionCohorts 按首次出现日汇总匿名安装的一周与四周回访。
 func (s *Store) InstallRetentionCohorts(ctx context.Context, since string) ([]retention.Cohort, error) {
 	date, err := pgDate(since)
@@ -176,12 +220,12 @@ func (s *Store) InstallRetentionCohorts(ctx context.Context, since string) ([]re
 	return out, nil
 }
 
-func (s *Store) InstallVersionSharesSince(ctx context.Context, since string) ([]retention.ValueCount, error) {
+func (s *Store) DeviceVersionSharesSince(ctx context.Context, since string) ([]retention.ValueCount, error) {
 	date, err := pgDate(since)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.InstallVersionSharesSince(ctx, date)
+	rows, err := s.q.DeviceVersionSharesSince(ctx, date)
 	if err != nil {
 		return nil, err
 	}
@@ -192,12 +236,12 @@ func (s *Store) InstallVersionSharesSince(ctx context.Context, since string) ([]
 	return out, nil
 }
 
-func (s *Store) InstallPlatformSharesSince(ctx context.Context, since string) ([]retention.ValueCount, error) {
+func (s *Store) DevicePlatformSharesSince(ctx context.Context, since string) ([]retention.ValueCount, error) {
 	date, err := pgDate(since)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.InstallPlatformSharesSince(ctx, date)
+	rows, err := s.q.DevicePlatformSharesSince(ctx, date)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +258,14 @@ func (s *Store) DistinctInstallActiveSince(ctx context.Context, since string) (i
 		return 0, err
 	}
 	return s.q.DistinctInstallActiveSince(ctx, date)
+}
+
+func (s *Store) DistinctDeviceActiveSince(ctx context.Context, since string) (int64, error) {
+	date, err := pgDate(since)
+	if err != nil {
+		return 0, err
+	}
+	return s.q.DistinctDeviceActiveSince(ctx, date)
 }
 
 func (s *Store) DistinctUserActiveSince(ctx context.Context, since string) (int64, error) {

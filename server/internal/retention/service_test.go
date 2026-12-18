@@ -63,6 +63,9 @@ func TestRecordInstallUsesServerDay(t *testing.T) {
 	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
 		t.Fatalf("应只保存一行，得到 %d", got)
 	}
+	if got := store.count(t, "SELECT count(*) FROM device_active"); got != 1 {
+		t.Fatalf("未登录活跃同时写入全设备日活一行，得到 %d", got)
+	}
 	var key [2]string
 	if err := store.SQL.QueryRow(t.Context(), "SELECT install_hash,day::text FROM install_active").Scan(&key[0], &key[1]); err != nil {
 		t.Fatal(err)
@@ -72,6 +75,42 @@ func TestRecordInstallUsesServerDay(t *testing.T) {
 	}
 	if svc.today() != "2026-11-18" {
 		t.Fatalf("today = %q", svc.today())
+	}
+}
+
+func TestRecordDeviceUsesServerDayAndSkipsAnonymousAndUserActive(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	svc := newTestService(store, "a")
+	ping := Ping{
+		InstallID:  "0f8fad5b-d9cb-469f-a165-70867728950e",
+		AppVersion: "0.5.0-dev+7",
+		Platform:   "android",
+		Features:   []string{"ai_chat"},
+	}
+	for i := 0; i < 2; i++ {
+		if err := svc.RecordDevice(context.Background(), ping); err != nil {
+			t.Fatalf("record device: %v", err)
+		}
+	}
+	var version, platform, day string
+	if err := store.SQL.QueryRow(t.Context(),
+		"SELECT app_version, platform, day::text FROM device_active").Scan(&version, &platform, &day); err != nil {
+		t.Fatal(err)
+	}
+	if version != "0.5.0-dev+7" || platform != "android" || day != "2026-11-18" {
+		t.Fatalf("登录设备活跃字段不对：%q %q %q", version, platform, day)
+	}
+	if got := store.count(t, "SELECT count(*) FROM device_active"); got != 1 {
+		t.Fatalf("重复上报应只留一行全设备日活，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 1 {
+		t.Fatalf("登录设备功能位应只留一行，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 0 {
+		t.Fatalf("登录设备不应写匿名活跃，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM user_active"); got != 0 {
+		t.Fatalf("遥测不应写账号活跃，得到 %d", got)
 	}
 }
 
@@ -165,6 +204,12 @@ func TestPruneRemovesFeatureRowsAfterKeepWindow(t *testing.T) {
 	}
 	if got := store.count(t, "SELECT count(*) FROM install_feature_active WHERE day='2026-05-22'"); got != 1 {
 		t.Fatalf("保留期起点当天不应删除，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM device_active"); got != 2 {
+		t.Fatalf("全设备日活应只留保留期内两行，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM device_active WHERE day='2026-05-22'"); got != 1 {
+		t.Fatalf("全设备日活保留期起点当天不应删除，得到 %d", got)
 	}
 }
 

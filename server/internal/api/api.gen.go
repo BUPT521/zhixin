@@ -545,12 +545,18 @@ type AdminAccountUsage struct {
 	PdfMicroYuan int64 `json:"pdf_micro_yuan"`
 }
 
-// AdminActiveWindows 以今天为终点、往前 7 天与 28 天的去重活跃
+// AdminActiveWindows 以今天为终点、往前 7 天与 28 天的去重活跃；全设备、匿名安装与登录账号分别计数
 type AdminActiveWindows struct {
-	// Installs28d 最近 28 天有匿名活跃的安装数
+	// Devices28d 最近 28 天全设备日活的去重安装数
+	Devices28d int64 `json:"devices_28d"`
+
+	// Devices7d 最近 7 天全设备日活的去重安装数
+	Devices7d int64 `json:"devices_7d"`
+
+	// Installs28d 最近 28 天有匿名活跃的未登录安装数
 	Installs28d int64 `json:"installs_28d"`
 
-	// Installs7d 最近 7 天有匿名活跃的安装数
+	// Installs7d 最近 7 天有匿名活跃的未登录安装数
 	Installs7d int64 `json:"installs_7d"`
 
 	// Users28d 最近 28 天有鉴权请求的登录账号数
@@ -644,7 +650,7 @@ type AdminErrorIssuePage struct {
 
 // AdminFeatureDay defines model for AdminFeatureDay.
 type AdminFeatureDay struct {
-	// ActiveInstalls 当天安装级分母
+	// ActiveInstalls 当天全设备日活的分母
 	ActiveInstalls int64                `json:"active_installs"`
 	Day            openapi_types.Date   `json:"day"`
 	Features       []AdminFeatureDayUse `json:"features"`
@@ -658,7 +664,7 @@ type AdminFeatureDayUse struct {
 
 // AdminFeatureUsage defines model for AdminFeatureUsage.
 type AdminFeatureUsage struct {
-	// ActiveInstalls 匿名活跃与功能使用位安装的并集去重数（使用率分母）
+	// ActiveInstalls 全设备日活的去重安装数（使用率分母）
 	ActiveInstalls int64 `json:"active_installs"`
 
 	// Feature records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
@@ -984,6 +990,9 @@ type AdminRetentionDay struct {
 	// Day 服务端时区下的自然日
 	Day openapi_types.Date `json:"day"`
 
+	// Devices 当天登录与未登录设备合并去重的全设备日活
+	Devices int64 `json:"devices"`
+
 	// Installs 当天有匿名上报的安装数
 	Installs int64 `json:"installs"`
 
@@ -993,7 +1002,7 @@ type AdminRetentionDay struct {
 
 // AdminRetentionReport defines model for AdminRetentionReport.
 type AdminRetentionReport struct {
-	// ActiveWindows 以今天为终点、往前 7 天与 28 天的去重活跃
+	// ActiveWindows 以今天为终点、往前 7 天与 28 天的去重活跃；全设备、匿名安装与登录账号分别计数
 	ActiveWindows AdminActiveWindows     `json:"active_windows"`
 	Cohorts       []AdminRetentionCohort `json:"cohorts"`
 	Daily         []AdminRetentionDay    `json:"daily"`
@@ -1007,16 +1016,16 @@ type AdminRetentionReport struct {
 	// FeatureWindows 固定以今天为终点的 7 天与 28 天功能窗口
 	FeatureWindows []AdminFeatureWindow `json:"feature_windows"`
 
-	// Features 所选区间内各功能的使用数；使用率的分母是 install_hash 并集
+	// Features 所选区间内各功能的使用数；使用率的分母是全设备日活的去重安装数
 	Features []AdminFeatureUsage `json:"features"`
 
-	// Platforms 所选区间内非空平台的去重匿名安装分布
+	// Platforms 所选区间内全设备日活中非空平台去重安装分布
 	Platforms []AdminRetentionValue `json:"platforms"`
 
 	// Timezone 计算自然日用的时区，取自 ZHIXIN_TIMEZONE
 	Timezone string `json:"timezone"`
 
-	// Versions 所选区间内非空版本的去重匿名安装分布
+	// Versions 所选区间内全设备日活中非空版本的去重安装分布
 	Versions []AdminRetentionValue `json:"versions"`
 }
 
@@ -1821,16 +1830,16 @@ type TelemetryFeaturesPing struct {
 
 // TelemetryPing defines model for TelemetryPing.
 type TelemetryPing struct {
-	// AppVersion 应用版本串，例如 0.5.0-dev+7；仅未登录活跃用于版本分布
+	// AppVersion 应用版本串，例如 0.5.0-dev+7；用于全设备日活的版本分布
 	AppVersion *string `json:"app_version,omitempty"`
 
-	// Features 当天真正用过的功能名称，服务端按白名单去重；可选
+	// Features 当天进入过入口的功能名称，服务端按白名单去重；可选
 	Features *[]string `json:"features,omitempty"`
 
 	// InstallId 首次启动时随机生成并保存在应用私有目录，卸载或清空数据后重新生成
 	InstallId string `json:"install_id"`
 
-	// Platform 客户端平台枚举；仅未登录活跃用于平台分布
+	// Platform 客户端平台枚举；用于全设备日活的平台分布
 	Platform *string `json:"platform,omitempty"`
 }
 
@@ -2178,6 +2187,9 @@ type PutV1SyncDevicesJSONRequestBody = SyncDeviceRename
 
 // PostV1TelemetryActiveJSONRequestBody defines body for PostV1TelemetryActive for application/json ContentType.
 type PostV1TelemetryActiveJSONRequestBody = TelemetryPing
+
+// PostV1TelemetryDeviceJSONRequestBody defines body for PostV1TelemetryDevice for application/json ContentType.
+type PostV1TelemetryDeviceJSONRequestBody = TelemetryPing
 
 // PostV1TelemetryFeaturesJSONRequestBody defines body for PostV1TelemetryFeatures for application/json ContentType.
 type PostV1TelemetryFeaturesJSONRequestBody = TelemetryFeaturesPing
@@ -2646,9 +2658,12 @@ type ServerInterface interface {
 	// PutV1SyncDevices 修改一台已知设备的别名
 	// (PUT /v1/sync/devices)
 	PutV1SyncDevices(w http.ResponseWriter, r *http.Request)
-	// PostV1TelemetryActive 匿名上报一次活跃
+	// PostV1TelemetryActive 未登录设备上报一次活跃
 	// (POST /v1/telemetry/active)
 	PostV1TelemetryActive(w http.ResponseWriter, r *http.Request)
+	// PostV1TelemetryDevice 登录设备上报一次全设备日活
+	// (POST /v1/telemetry/device)
+	PostV1TelemetryDevice(w http.ResponseWriter, r *http.Request)
 	// PostV1TelemetryFeatures 匿名补报当天用过的功能
 	// (POST /v1/telemetry/features)
 	PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request)
@@ -4448,6 +4463,20 @@ func (siw *ServerInterfaceWrapper) PostV1TelemetryActive(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PostV1TelemetryDevice operation middleware
+func (siw *ServerInterfaceWrapper) PostV1TelemetryDevice(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1TelemetryDevice(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostV1TelemetryFeatures operation middleware
 func (siw *ServerInterfaceWrapper) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request) {
 
@@ -4831,6 +4860,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/device", wrapper.PostV1TelemetryDevice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/features", wrapper.PostV1TelemetryFeatures)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/feedback", wrapper.PostV1Feedback)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/providers", wrapper.GetAdminV1Providers)

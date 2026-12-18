@@ -392,7 +392,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">留存</h1>
-          <p id="retention-period" class="hint">匿名安装每日活跃与队列留存，登录账号按日统计。</p>
+          <p id="retention-period" class="hint">全设备日活、版本平台分布与功能使用率，匿名安装与登录账号分别计数。</p>
         </div>
         <div class="panel-actions">
           <div class="inline-field">
@@ -410,11 +410,10 @@
           <div class="card-head">
             <div>
               <h2 id="retention-chart-title">每日活跃趋势</h2>
-              <p id="retention-chart-detail" class="hint small-hint">匿名安装来自未登录设备每日上报，登录账号按鉴权请求自然日统计。</p>
+              <p id="retention-chart-detail" class="hint small-hint">全设备日活由登录与未登录设备每日上报，按安装哈希去重，不与账号关联。</p>
             </div>
             <div class="chart-legend">
-              <span><i class="swatch-chat"></i>匿名安装</span>
-              <span><i class="swatch-embedding"></i>登录账号</span>
+              <span><i class="swatch-chat"></i>全设备日活</span>
             </div>
           </div>
           <div id="retention-chart-wrap" class="svg-chart-wrap"></div>
@@ -439,25 +438,25 @@
           <div class="card-head">
             <div class="card-title-row">
               <h2 id="retention-daily-title">每日活跃明细</h2>
-              <span class="tag">匿名安装与登录账号分开计</span>
+              <span class="tag">全设备、匿名安装与登录账号分开计</span>
             </div>
           </div>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-daily-title" tabindex="0">
             <table class="grid usage-table retention-table">
-              <thead><tr><th scope="col">日期</th><th scope="col">匿名安装</th><th scope="col">登录账号</th></tr></thead>
+              <thead><tr><th scope="col">日期</th><th scope="col">全设备日活</th><th scope="col">匿名安装</th><th scope="col">登录账号</th></tr></thead>
               <tbody id="retention-daily-rows"></tbody>
             </table>
           </div>
-          <p class="hint card-footnote">匿名安装标识只保存哈希与日期，保留 180 天；队列留存仅统计匿名安装，不含学习内容。</p>
+          <p class="hint card-footnote">全设备日活、匿名安装与登录账号的口径不同，不能相加或互相替代；安装标识只保存哈希，保留 180 天，队列留存仅统计匿名安装，不含学习内容。</p>
         </section>
         <section class="surface-card" aria-labelledby="retention-share-title">
           <div class="card-head">
             <div>
               <h2 id="retention-share-title">版本与平台分布</h2>
-              <p class="hint small-hint">所选区间内有版本或平台记录的匿名安装，按安装去重；登录用户与未提供版本、平台的旧客户端不在这两项分布里。</p>
+              <p class="hint small-hint">所选区间内全设备日活中有版本或平台记录的安装，按安装哈希去重；未提供版本或平台的旧客户端不在分布里。</p>
             </div>
           </div>
-          <p id="retention-share-empty" class="empty" hidden>所选区间还没有带版本或平台记录的匿名安装。</p>
+          <p id="retention-share-empty" class="empty" hidden>所选区间还没有带版本或平台记录的全设备日活。</p>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-share-title" tabindex="0">
             <table class="grid usage-table retention-table">
               <thead><tr><th scope="col">维度</th><th scope="col">版本 / 平台</th><th scope="col">安装数</th><th scope="col">占同维度安装比例</th></tr></thead>
@@ -469,7 +468,7 @@
           <div class="card-head">
             <div>
               <h2 id="retention-feature-title">功能使用</h2>
-              <p class="hint small-hint">使用率 = 用过该功能的活跃安装数 / 当天活跃安装数。分母是匿名活跃安装与有功能记录的安装的并集；登录设备只报功能，不写匿名活跃，登录但当天没有记录任何受统计功能的设备不在安装级分母里。</p>
+              <p class="hint small-hint">使用率 = 当天进入过该功能入口的安装数 / 当天全设备日活。分母是登录与未登录设备的安装哈希去重；当天没有进入八项功能任一入口的登录设备也在分母里。</p>
             </div>
           </div>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-feature-title" tabindex="0">
