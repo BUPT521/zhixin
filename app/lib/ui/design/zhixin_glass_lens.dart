@@ -13,8 +13,10 @@ part of 'zhixin_glass.dart';
 ///   按住与拖动时透过它看得见下面的图标与文字。尺寸比槽位大一圈，底栏上会越出
 ///   玻璃底座的上下缘。
 ///
-/// 两层在同一个变换里移动与缩放，透镜浮起时平底同步淡出，落回时反过来。真机的
-/// 透镜还会把下面的内容放大、在边缘折射，这里没有背景采样，只做明暗，见 ADR。
+/// 两层在同一个变换里移动与缩放，透镜浮起时平底同步淡出，落回时反过来。透镜里
+/// 另有一层背景放大（[ZhixinLensMagnifier]）：透过透镜看到的图标与文字被放大，
+/// 放大倍数随浮起进度从 1 升上去，透镜是“聚光成形”地出现，而不是淡入，见
+/// ADR-0140。边缘的折射仍没有做。
 class ZhixinGlassLens {
   const ZhixinGlassLens._();
 
@@ -27,6 +29,17 @@ class ZhixinGlassLens {
   /// 拖动速度带来的横向拉伸上限与纵向补偿比例。
   static const double _stretchX = 0.06;
   static const double _stretchYRatio = 0.45;
+
+  /// 透镜完全浮起时对下面内容的放大倍数。底栏的图标与文字小，放大一成二才看得出
+  /// 是透过一块透镜在看；分段控件的页签字更大、轨道更窄，放大到 1.08 就够，再大
+  /// 字会顶到透镜边上。
+  static const double barMagnification = 1.12;
+  static const double segmentMagnification = 1.08;
+
+  /// 透镜内部的光：完全浮起时光心的加色强度。苹果的可交互玻璃按下时“从内部
+  /// 亮起”，透镜是手指正下方那块玻璃。浅色下再亮就把透镜下面的主题色图标冲成
+  /// 一片白，两种外观都收在 0.08。
+  static double lensGlowFor({required bool light}) => 0.08;
 
   /// 透镜切面在完全浮起时的强度：比玻璃底座的切面亮一档，透镜要比底座更像一块
   /// 独立的厚玻璃。
@@ -112,6 +125,158 @@ class ZhixinSlotCapsule extends StatelessWidget {
         },
       ),
     );
+  }
+}
+
+/// 选中胶囊的透镜放大层：透过透镜看到的内容按浮起进度放大。
+///
+/// 放在透镜画笔前面的一层：背景采样只看得见它之前画的东西（底座、平底、图标与
+/// 文字），看不见透镜自己的色纱与切面。只在浮起时存在，静息时整层拿掉，不付
+/// 背景采样的成本；浮起期间每帧只换一个矩阵滤镜。
+///
+/// 位置与尺寸用 [Positioned] 算好直接摆，不套 [Transform]：矩阵滤镜按所在图层的
+/// 本地坐标解释，外面套一层缩放时不同后端的结果不一致，摆在只有平移的图层里与
+/// Flutter 自带的放大镜同一种用法。不用 [BackdropGroup] 共享采样：共享的那份
+/// 背景是在底座之前拍的，里面没有图标。
+class ZhixinLensMagnifier extends StatelessWidget {
+  const ZhixinLensMagnifier({
+    super.key,
+    required this.slider,
+    required this.trackWidth,
+    required this.count,
+    required this.grow,
+    required this.magnification,
+    required this.borderRadius,
+  });
+
+  final ZhixinSlotSliderController slider;
+  final double trackWidth;
+  final int count;
+  final ({double x, double y}) grow;
+  final double magnification;
+  final BorderRadius borderRadius;
+
+  /// 透镜在轨道坐标里的矩形：与 [ZhixinSlotCapsule] 同一套位移与缩放。
+  static Rect lensRect({
+    required ZhixinSlotSliderController slider,
+    required double trackWidth,
+    required double trackHeight,
+    required int count,
+    required ({double x, double y}) grow,
+    required bool rtl,
+  }) {
+    final slotWidth = count > 0 ? trackWidth / count : trackWidth;
+    final logicalX = slider.position.value * slotWidth;
+    final dx = rtl ? (trackWidth - slotWidth - logicalX) : logicalX;
+    final s = ZhixinGlassLens.scale(
+      lift: slider.lift.value,
+      stretch: slider.stretch,
+      grow: grow,
+    );
+    final center = Offset(dx + slotWidth / 2, trackHeight / 2);
+    return Rect.fromCenter(
+      center: center,
+      width: slotWidth * s.x,
+      height: trackHeight * s.y,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return LayoutBuilder(
+      builder: (context, constraints) => AnimatedBuilder(
+        animation: Listenable.merge([slider.position, slider.lift]),
+        builder: (context, _) {
+          final progress = slider.liftProgress;
+          if (progress <= 0.01) return const SizedBox.shrink();
+          final rect = lensRect(
+            slider: slider,
+            trackWidth: trackWidth,
+            trackHeight: constraints.maxHeight,
+            count: count,
+            grow: grow,
+            rtl: rtl,
+          );
+          if (rect.isEmpty) return const SizedBox.shrink();
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fromRect(
+                rect: rect,
+                child: ClipRSuperellipse(
+                  borderRadius: borderRadius,
+                  child: _LensMagnification(
+                    scale: 1 + (magnification - 1) * progress,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LensMagnification extends SingleChildRenderObjectWidget {
+  const _LensMagnification({required this.scale, super.child});
+
+  final double scale;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLensMagnification(scale);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderLensMagnification renderObject,
+  ) {
+    renderObject.scale = scale;
+  }
+}
+
+/// 以自身中心为焦点放大背景，做法与 Flutter 的 `RawMagnifier` 相同。
+class _RenderLensMagnification extends RenderProxyBox {
+  _RenderLensMagnification(this._scale);
+
+  double _scale;
+  double get scale => _scale;
+  set scale(double value) {
+    if (_scale == value) return;
+    _scale = value;
+    markNeedsPaint();
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  @override
+  BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final center = Alignment.center.alongSize(size) + offset;
+    final matrix = Matrix4.identity()
+      ..translateByDouble(
+        center.dx * (1 - _scale),
+        center.dy * (1 - _scale),
+        0,
+        1,
+      )
+      ..scaleByDouble(_scale, _scale, _scale, 1);
+    final filter = ImageFilter.matrix(
+      matrix.storage,
+      filterQuality: FilterQuality.medium,
+    );
+    if (layer == null) {
+      layer = BackdropFilterLayer(filter: filter);
+    } else {
+      layer!.filter = filter;
+    }
+    context.pushLayer(layer!, super.paint, offset);
   }
 }
 
@@ -236,6 +401,34 @@ class ZhixinLensPainter extends CustomPainter {
       silhouette,
       Paint()..color = tint.withValues(alpha: tint.a * progress),
     );
+
+    // 光：透镜从内部亮起，光心在透镜中间，随浮起显现。
+    final glow = ZhixinGlassLens.lensGlowFor(light: light) * progress;
+    if (glow > 0.002) {
+      final white = const Color(0xFFFFFFFF);
+      canvas.save();
+      canvas.clipRSuperellipse(silhouette);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..shader =
+              RadialGradient(
+                colors: [
+                  white.withValues(alpha: glow),
+                  white.withValues(alpha: glow * 0.4),
+                  white.withValues(alpha: 0),
+                ],
+                stops: const [0.0, 0.5, 1.0],
+              ).createShader(
+                Rect.fromCircle(
+                  center: rect.center,
+                  radius: size.longestSide * 0.6,
+                ),
+              ),
+      );
+      canvas.restore();
+    }
 
     // 切面：高光与暗色轮廓随浮起从无到有。
     final step = (progress * ZhixinGlassLens.lensChromeStrength * 100).round();

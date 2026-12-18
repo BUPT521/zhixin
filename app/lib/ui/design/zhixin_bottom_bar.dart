@@ -84,6 +84,17 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
     onChange: (next) => widget.onChange(next),
   );
 
+  /// 底座上的触摸辉光：按到哪里从哪里亮起，拖动时跟着手指走。
+  late final ZhixinGlassGlowController _glow = ZhixinGlassGlowController(
+    vsync: this,
+  );
+
+  /// 指针在轨道里的位置换算到底座（多一圈内边距）的坐标。
+  static const Offset _trackOrigin = Offset(
+    ZhixinBottomBar._innerPadding,
+    ZhixinBottomBar._innerPadding,
+  );
+
   @override
   void didUpdateWidget(covariant ZhixinBottomBar oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -93,6 +104,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
   @override
   void dispose() {
     _slider.dispose();
+    _glow.dispose();
     super.dispose();
   }
 
@@ -118,10 +130,24 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
             behavior: HitTestBehavior.translucent,
             // 按住选中的那一栏才抬起胶囊：按别的栏时把选中的胶囊放大，看起来像
             // 按错了按钮。
-            onPointerDown: (event) =>
-                _slider.pressAt(event.localPosition, trackWidth),
-            onPointerUp: (_) => _slider.press(false),
-            onPointerCancel: (_) => _slider.press(false),
+            // 按任何一栏玻璃都会从指尖亮起；透镜只在按住选中那一栏时浮起。
+            onPointerDown: (event) {
+              _slider.pressAt(event.localPosition, trackWidth);
+              _glow.down(
+                event.localPosition + _trackOrigin,
+                reduceMotion: context.reduceMotion,
+              );
+            },
+            onPointerMove: (event) =>
+                _glow.move(event.localPosition + _trackOrigin),
+            onPointerUp: (_) {
+              _slider.press(false);
+              _glow.up();
+            },
+            onPointerCancel: (_) {
+              _slider.press(false);
+              _glow.up();
+            },
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onHorizontalDragStart: (d) =>
@@ -167,6 +193,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                 RepaintBoundary(
                   child: ZhixinLiquidGlass(
                     borderRadius: kCapsuleRadius,
+                    glow: reduceTransparency ? null : _glow,
                     child: track,
                   ),
                 ),
@@ -179,7 +206,22 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                             ZhixinBottomBar._innerPadding,
                           ),
                           child: LayoutBuilder(
-                            builder: (context, constraints) =>
+                            builder: (context, constraints) => Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                // 透镜里的放大层先画：它采样的背景里要有图标，
+                                // 不能有透镜自己的色纱与切面。
+                                Positioned.fill(
+                                  child: ZhixinLensMagnifier(
+                                    slider: _slider,
+                                    trackWidth: constraints.maxWidth,
+                                    count: widget.items.length,
+                                    grow: ZhixinGlassLens.barGrow,
+                                    magnification:
+                                        ZhixinGlassLens.barMagnification,
+                                    borderRadius: kCapsuleRadius,
+                                  ),
+                                ),
                                 ZhixinSlotCapsule(
                                   slider: _slider,
                                   trackWidth: constraints.maxWidth,
@@ -200,6 +242,8 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                                     ),
                                   ),
                                 ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

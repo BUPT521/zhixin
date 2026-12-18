@@ -26,6 +26,10 @@ class ZhixinSpringCurve extends Curve {
   late final double _durationSeconds;
   late final double _endValue;
 
+  /// 弹簧走到落定所用的时间：调用方的动画时长取这个值，曲线才是完整的一次。
+  Duration get settleDuration =>
+      Duration(microseconds: (_durationSeconds * 1e6).round());
+
   /// 把归一化进度 `t ∈ [0, 1]` 映射到物理弹簧真实收敛时间，
   /// 避免直接按 1 秒采样导致前半程急冲、后半程长时间静止。
   static double _solveSettleSeconds(SpringSimulation simulation) {
@@ -85,6 +89,21 @@ class ZhixinMotion {
     mass: 1.0,
     stiffness: 700.0,
     damping: 32.8,
+  );
+
+  /// 弹出菜单与下拉“从按钮里鼓出来”的弹簧：阻尼比约 0.72，放大过冲约 3%，约
+  /// 0.35 秒落定。苹果的菜单是从按下的那枚按钮里弹开的气泡，不是原地淡入，
+  /// 带一点过冲才读得出“弹开”。
+  static const SpringDescription _popoverSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 420.0,
+    damping: 29.5,
+  );
+
+  static final ZhixinSpringCurve _popoverPop = ZhixinSpringCurve(
+    mass: _popoverSpring.mass,
+    stiffness: _popoverSpring.stiffness,
+    damping: _popoverSpring.damping,
   );
 
   /// 轻快临界阻尼弹簧曲线（参考 iOS 分段控件参数）：零过冲，起步利落、收尾紧凑，
@@ -162,6 +181,12 @@ class ZhixinMotion {
 
   /// 选中胶囊浮起与落回的物理参数：带一次可见的过冲，见 [_lensSpring]。
   SpringDescription get lensSpringDescription => _lensSpring;
+
+  /// 弹出菜单展开的曲线，见 [_popoverSpring]；时长取 [popoverPopDuration]。
+  Curve get popoverPop => _popoverPop;
+
+  /// 弹出菜单展开的时长：弹簧落定所需的时间。
+  Duration get popoverPopDuration => _popoverPop.settleDuration;
 
   /// 柔性反馈的默认时长：让弹簧完整走完一次回弹。
   Duration get flexDuration => const Duration(milliseconds: 180);

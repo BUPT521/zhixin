@@ -648,6 +648,25 @@ class ZhixinGlass {
   }
 
   /// 为 [forui.FPopoverMenu] 生成液态玻璃浮层样式，高对比度/减少透明度时退回实色卡片。
+  /// 弹出菜单与下拉的进出场：从锚点那一侧弹开，收起时缩回去。
+  ///
+  /// 苹果的菜单是从按下的按钮里鼓出来的一个气泡：展开带一点弹簧过冲，内容先
+  /// 显出来、尺寸后落定；收起比展开快，缩回锚点并淡出。Forui 自己的缩放就是以
+  /// 锚点为心，这里只换曲线、时长与起始比例。起始比例不再往下压：背景模糊那层
+  /// 不跟着缩放，按完整尺寸铺，比例越小开头那几帧糊出卡片外的边越宽。
+  static forui.FPopoverMotionDelta popoverMotion() {
+    const motion = ZhixinMotion();
+    return forui.FPopoverMotionDelta.delta(
+      entranceDuration: motion.popoverPopDuration,
+      exitDuration: const Duration(milliseconds: 150),
+      expandCurve: motion.popoverPop,
+      collapseCurve: Curves.easeInCubic,
+      fadeInCurve: const Interval(0, 0.4, curve: Curves.easeOut),
+      fadeOutCurve: Curves.easeIn,
+      scaleTween: const forui.FImmutableTween(begin: 0.86, end: 1),
+    );
+  }
+
   static forui.FPopoverMenuStyle popoverMenuStyle(
     BuildContext context, {
     double? maxWidth,
@@ -657,6 +676,7 @@ class ZhixinGlass {
 
     return base.copyWith(
       maxWidth: maxWidth ?? base.maxWidth,
+      motion: popoverMotion(),
       decoration: forui.DecorationDelta.value(tokens.decoration),
       backgroundFilter: tokens.reduceTransparency
           ? _noPopoverBackgroundFilter
@@ -689,6 +709,7 @@ class ZhixinGlass {
         // 选项与菜单项一样铺满整行，内边距清零；圆角由浮层自己裁。
         padding: const forui.EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
         decoration: forui.DecorationDelta.value(tokens.decoration),
+        motion: popoverMotion(),
         backgroundFilter: tokens.reduceTransparency
             ? _noPopoverBackgroundFilter
             : _providePopoverBackgroundFilter,
@@ -1008,6 +1029,8 @@ class ZhixinLiquidGlass extends StatelessWidget {
     this.borderColorOverride,
     this.borderWidth = 1.0,
     this.subtleShadow = false,
+    this.interactive = false,
+    this.glow,
   });
 
   final Widget child;
@@ -1015,6 +1038,14 @@ class ZhixinLiquidGlass extends StatelessWidget {
   final Color? borderColorOverride;
   final double borderWidth;
   final bool subtleShadow;
+
+  /// 可交互玻璃：按下时从指尖亮起一束光并铺满整块玻璃，见 [ZhixinGlassGlow]。
+  /// 只给能点的玻璃（按钮、底栏）开，提示与输入条这类不响应点按的不开。
+  final bool interactive;
+
+  /// 外部的辉光状态：组件自己监听指针时传进来（如底栏，光要跟透镜同步），
+  /// 给了它就不必再开 [interactive]。
+  final ZhixinGlassGlowController? glow;
 
   @override
   Widget build(BuildContext context) {
@@ -1056,7 +1087,10 @@ class ZhixinLiquidGlass extends StatelessWidget {
                         light: light,
                         shortSide: shortSide,
                       ),
-                      child: child,
+                      // 辉光画在面层之上、内容之下：光照亮的是玻璃，不是图标。
+                      child: interactive || glow != null
+                          ? ZhixinGlassGlow(controller: glow, child: child)
+                          : child,
                     ),
                   ],
                 ),

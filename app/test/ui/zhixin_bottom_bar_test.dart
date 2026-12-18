@@ -406,6 +406,84 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('透镜里的放大层只在浮起时存在，与透镜同一个矩形', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    final lens = find.byKey(const ValueKey('bottom-bar-lens'));
+    final magnified = find.descendant(
+      of: find.byType(ZhixinLensMagnifier),
+      matching: find.byType(ClipRSuperellipse),
+    );
+    expect(magnified, findsNothing, reason: '静息时不付背景采样');
+
+    final current = await tester.startGesture(
+      tester.getCenter(find.text('现在')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(magnified, findsOneWidget);
+    expect(
+      tester.getRect(magnified),
+      rectMoreOrLessEquals(tester.getRect(lens), epsilon: 0.5),
+      reason: '放大层与透镜的色纱、切面要叠在一起',
+    );
+
+    await current.up();
+    await tester.pumpAndSettle();
+    expect(magnified, findsNothing, reason: '落回平底后整层拿掉');
+  });
+
+  testWidgets('按到哪一栏，底座从指尖亮起，松手后褪去', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    ZhixinGlassGlowController glow() => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter)
+        .whereType<ZhixinGlassGlowPainter>()
+        .single
+        .glow;
+
+    expect(glow().visible, isFalse);
+    final target = tester.getCenter(find.text('安排'));
+    final gesture = await tester.startGesture(target);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(glow().visible, isTrue, reason: '按别的栏也要有按下的光');
+    expect(glow().intensity, greaterThan(0.9));
+    final glass = tester.getRect(find.byType(ZhixinLiquidGlass));
+    expect(
+      glow().origin!.dx + glass.left,
+      closeTo(target.dx, 0.5),
+      reason: '光从指尖下面亮起',
+    );
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(glow().visible, isFalse, reason: '松手后褪去');
+  });
+
+  testWidgets('减少动态效果时底座退回实色，不画辉光也不放大', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index, reduceMotion: true));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('现在')),
+    );
+    await tester.pump();
+    final painters = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter);
+    expect(painters.whereType<ZhixinGlassGlowPainter>(), isEmpty);
+    expect(find.byType(ZhixinLensMagnifier), findsNothing);
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('点别的栏切换时透镜在行进中浮起，到位后落回平底', (tester) async {
     final index = ValueNotifier<int>(0);
     addTearDown(index.dispose);

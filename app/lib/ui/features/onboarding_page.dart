@@ -805,6 +805,7 @@ class _OnboardingGlassPill extends StatelessWidget {
 
     return ZhixinLiquidGlass(
       subtleShadow: true,
+      interactive: onPressed != null,
       child: forui.FButton(
         variant: forui.FButtonVariant.ghost,
         mainAxisSize: MainAxisSize.min,

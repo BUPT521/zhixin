@@ -176,6 +176,22 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                             ),
                           ),
                           row,
+                          // 透镜里的放大层：采样的背景里有页签文字，没有透镜
+                          // 自己的色纱与切面，所以排在透镜前面。
+                          if (!reduceTransparency)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: ZhixinLensMagnifier(
+                                  slider: _slider,
+                                  trackWidth: trackWidth,
+                                  count: count,
+                                  grow: ZhixinGlassLens.segmentGrow,
+                                  magnification:
+                                      ZhixinGlassLens.segmentMagnification,
+                                  borderRadius: theme.radius.control,
+                                ),
+                              ),
+                            ),
                           if (!reduceTransparency)
                             Positioned.fill(
                               child: IgnorePointer(

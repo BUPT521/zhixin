@@ -427,11 +427,13 @@ class _HeaderGlassCircle extends StatelessWidget {
       ),
       // 按下时整枚玻璃鼓起一点而不是缩下去：与 iOS 26 的可交互玻璃一致，也与
       // 底栏、分段控件按住时透镜放大同一个方向。松手的回弹走柔性反馈弹簧。
+      // 鼓起的同时玻璃从指尖亮起，不能点的按钮两样都没有。
       child: PressFeedback.scale(
         scale: 1.06,
         enabled: _enabledOf(child),
         child: ZhixinLiquidGlass(
           subtleShadow: true,
+          interactive: _enabledOf(child),
           child: Center(widthFactor: 1, heightFactor: 1, child: child),
         ),
       ),
@@ -469,9 +471,11 @@ class _HeaderGlassCapsule extends StatelessWidget {
       ),
       // 玻璃胶囊本身不缩放：按下哪一枚就缩哪一枚，多枚动作排在一起时一眼看得出
       // 按的是哪一枚。动作自己的弹跳已在 FHeaderActionStyle 与 FButton 的样式里
-      // 关掉，这里只留一层。
+      // 关掉，这里只留一层。玻璃底座不缩放，但按下时会从指尖亮起，光铺到同一块
+      // 底座上的相邻动作，看得出它们是同一块玻璃。
       child: ZhixinLiquidGlass(
         subtleShadow: true,
+        interactive: items.any(_enabledOf),
         child: forui.FHeaderData(
           actionStyle: compactActionStyle,
           child: _HeaderCapsuleScope(
