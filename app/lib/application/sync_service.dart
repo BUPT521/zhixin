@@ -253,6 +253,10 @@ class SyncService {
     final count = await repo.pendingCount();
     final firstPushInterrupted =
         cursor.generation == 0 && await repo.baselinePushStarted();
+    // 未登录的账号卡不展示同步时间；同时避免给只读本机状态的未登录页面
+    // 增加一次没有用处的数据库往返。
+    final lastSyncedAt =
+        _last ?? (user.signedIn ? await repo.lastSyncedAt() : null);
     return SyncStatus(
       signedIn: user.signedIn,
       accountLabel: user.displayLabel,
@@ -266,7 +270,7 @@ class SyncService {
       baselineNeedsConfirmation:
           cursor.generation == 0 && (count > 0 || await repo.hasLocalRows()),
       firstPushInterrupted: firstPushInterrupted,
-      lastSyncedAt: _last ?? await repo.lastSyncedAt(),
+      lastSyncedAt: lastSyncedAt,
       lastError: _error,
     );
   }
