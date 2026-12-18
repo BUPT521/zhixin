@@ -79,6 +79,189 @@ func (q *Queries) DailyUserActive(ctx context.Context, since pgtype.Date) ([]Dai
 	return items, nil
 }
 
+const distinctInstallActiveSince = `-- name: DistinctInstallActiveSince :one
+SELECT count(DISTINCT install_hash)::bigint AS installs
+FROM install_active
+WHERE day >= $1::date
+`
+
+// 周活与月活按不同匿名安装去重；区间由服务层按自然日给出。
+func (q *Queries) DistinctInstallActiveSince(ctx context.Context, since pgtype.Date) (int64, error) {
+	row := q.db.QueryRow(ctx, distinctInstallActiveSince, since)
+	var installs int64
+	err := row.Scan(&installs)
+	return installs, err
+}
+
+const distinctUserActiveSince = `-- name: DistinctUserActiveSince :one
+SELECT count(DISTINCT user_id)::bigint AS users
+FROM user_active
+WHERE day >= $1::date
+`
+
+func (q *Queries) DistinctUserActiveSince(ctx context.Context, since pgtype.Date) (int64, error) {
+	row := q.db.QueryRow(ctx, distinctUserActiveSince, since)
+	var users int64
+	err := row.Scan(&users)
+	return users, err
+}
+
+const featureActiveDailySince = `-- name: FeatureActiveDailySince :many
+SELECT day, count(DISTINCT install_hash)::bigint AS installs
+FROM (
+  SELECT install_hash, day FROM install_active WHERE day >= $1::date
+  UNION ALL
+  SELECT install_hash, day FROM install_feature_active WHERE day >= $1::date
+) AS active
+GROUP BY day
+ORDER BY day
+`
+
+type FeatureActiveDailySinceRow struct {
+	Day      pgtype.Date
+	Installs int64
+}
+
+// 功能使用趋势的逐日分母与逐日分子都按（安装哈希、日期）去重。
+func (q *Queries) FeatureActiveDailySince(ctx context.Context, since pgtype.Date) ([]FeatureActiveDailySinceRow, error) {
+	rows, err := q.db.Query(ctx, featureActiveDailySince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FeatureActiveDailySinceRow{}
+	for rows.Next() {
+		var i FeatureActiveDailySinceRow
+		if err := rows.Scan(&i.Day, &i.Installs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const featureActiveInstallsSince = `-- name: FeatureActiveInstallsSince :one
+SELECT count(DISTINCT install_hash)::bigint AS installs
+FROM (
+  SELECT install_hash FROM install_active WHERE day >= $1::date
+  UNION ALL
+  SELECT install_hash FROM install_feature_active WHERE day >= $1::date
+) AS active
+`
+
+// 功能使用率的安装级分母：匿名活跃与有功能记录的安装取并集，登录设备不会因此
+// 写入 install_active。分子按功能去重；名单之外的旧值不会进入白名单统计。
+func (q *Queries) FeatureActiveInstallsSince(ctx context.Context, since pgtype.Date) (int64, error) {
+	row := q.db.QueryRow(ctx, featureActiveInstallsSince, since)
+	var installs int64
+	err := row.Scan(&installs)
+	return installs, err
+}
+
+const featureUsedDailySince = `-- name: FeatureUsedDailySince :many
+SELECT day, feature, count(DISTINCT install_hash)::bigint AS installs
+FROM install_feature_active
+WHERE day >= $1::date
+GROUP BY day, feature
+ORDER BY day, feature
+`
+
+type FeatureUsedDailySinceRow struct {
+	Day      pgtype.Date
+	Feature  string
+	Installs int64
+}
+
+func (q *Queries) FeatureUsedDailySince(ctx context.Context, since pgtype.Date) ([]FeatureUsedDailySinceRow, error) {
+	rows, err := q.db.Query(ctx, featureUsedDailySince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FeatureUsedDailySinceRow{}
+	for rows.Next() {
+		var i FeatureUsedDailySinceRow
+		if err := rows.Scan(&i.Day, &i.Feature, &i.Installs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const featureUsedInstallsSince = `-- name: FeatureUsedInstallsSince :many
+SELECT feature, count(DISTINCT install_hash)::bigint AS installs
+FROM install_feature_active
+WHERE day >= $1::date
+GROUP BY feature
+ORDER BY feature
+`
+
+type FeatureUsedInstallsSinceRow struct {
+	Feature  string
+	Installs int64
+}
+
+func (q *Queries) FeatureUsedInstallsSince(ctx context.Context, since pgtype.Date) ([]FeatureUsedInstallsSinceRow, error) {
+	rows, err := q.db.Query(ctx, featureUsedInstallsSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FeatureUsedInstallsSinceRow{}
+	for rows.Next() {
+		var i FeatureUsedInstallsSinceRow
+		if err := rows.Scan(&i.Feature, &i.Installs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const installPlatformSharesSince = `-- name: InstallPlatformSharesSince :many
+SELECT platform AS label, count(DISTINCT install_hash)::bigint AS installs
+FROM install_active
+WHERE day >= $1::date
+  AND platform IS NOT NULL AND platform <> ''
+GROUP BY platform
+ORDER BY installs DESC, label
+`
+
+type InstallPlatformSharesSinceRow struct {
+	Label    pgtype.Text
+	Installs int64
+}
+
+func (q *Queries) InstallPlatformSharesSince(ctx context.Context, since pgtype.Date) ([]InstallPlatformSharesSinceRow, error) {
+	rows, err := q.db.Query(ctx, installPlatformSharesSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InstallPlatformSharesSinceRow{}
+	for rows.Next() {
+		var i InstallPlatformSharesSinceRow
+		if err := rows.Scan(&i.Label, &i.Installs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const installRetentionCohorts = `-- name: InstallRetentionCohorts :many
 WITH first_seen AS (
   SELECT install_hash, min(day)::date AS first_day
@@ -144,6 +327,41 @@ func (q *Queries) InstallRetentionCohorts(ctx context.Context, since pgtype.Date
 	return items, nil
 }
 
+const installVersionSharesSince = `-- name: InstallVersionSharesSince :many
+SELECT app_version AS label, count(DISTINCT install_hash)::bigint AS installs
+FROM install_active
+WHERE day >= $1::date
+  AND app_version IS NOT NULL AND app_version <> ''
+GROUP BY app_version
+ORDER BY installs DESC, label
+`
+
+type InstallVersionSharesSinceRow struct {
+	Label    pgtype.Text
+	Installs int64
+}
+
+// 版本与平台分布只读未登录设备的匿名活跃；没有填写的行不计入分享列表。
+func (q *Queries) InstallVersionSharesSince(ctx context.Context, since pgtype.Date) ([]InstallVersionSharesSinceRow, error) {
+	rows, err := q.db.Query(ctx, installVersionSharesSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InstallVersionSharesSinceRow{}
+	for rows.Next() {
+		var i InstallVersionSharesSinceRow
+		if err := rows.Scan(&i.Label, &i.Installs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markInstallActive = `-- name: MarkInstallActive :exec
 
 INSERT INTO install_active (install_hash, day)
@@ -156,13 +374,63 @@ type MarkInstallActiveParams struct {
 	Day         pgtype.Date
 }
 
-// 留存统计的活跃数据（internal/store/schema.sql 的 user_active 与 install_active）。
+// 留存统计的活跃数据（internal/store/pg/schema.sql 的 user_active、install_active
+// 与 install_feature_active；采集口径见 ADR-0019、ADR-0138）。
 //
 // 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次，改一处绑定
 // 不会让另一个位置的 $n 顺序悄悄错位。
 // 匿名活跃：同一个安装标识在同一天重复上报只留一行，客户端重试是幂等的。
 func (q *Queries) MarkInstallActive(ctx context.Context, arg MarkInstallActiveParams) error {
 	_, err := q.db.Exec(ctx, markInstallActive, arg.InstallHash, arg.Day)
+	return err
+}
+
+const markInstallActiveWithProfile = `-- name: MarkInstallActiveWithProfile :exec
+INSERT INTO install_active (install_hash, day, app_version, platform)
+VALUES (
+  $1,
+  $2::date,
+  $3,
+  $4
+)
+ON CONFLICT (install_hash, day) DO UPDATE SET
+  app_version = COALESCE(EXCLUDED.app_version, install_active.app_version),
+  platform = COALESCE(EXCLUDED.platform, install_active.platform)
+`
+
+type MarkInstallActiveWithProfileParams struct {
+	InstallHash string
+	Day         pgtype.Date
+	AppVersion  pgtype.Text
+	Platform    pgtype.Text
+}
+
+// 未登录活跃同时带上可选的版本、平台；重复上报只补空值，不用空值覆盖已有分布。
+func (q *Queries) MarkInstallActiveWithProfile(ctx context.Context, arg MarkInstallActiveWithProfileParams) error {
+	_, err := q.db.Exec(ctx, markInstallActiveWithProfile,
+		arg.InstallHash,
+		arg.Day,
+		arg.AppVersion,
+		arg.Platform,
+	)
+	return err
+}
+
+const markInstallFeatureActive = `-- name: MarkInstallFeatureActive :exec
+INSERT INTO install_feature_active (install_hash, day, feature)
+VALUES ($1, $2::date, $3)
+ON CONFLICT (install_hash, day, feature) DO NOTHING
+`
+
+type MarkInstallFeatureActiveParams struct {
+	InstallHash string
+	Day         pgtype.Date
+	Feature     string
+}
+
+// 功能使用位按（安装哈希、自然日、功能）去重，重复上报不增行。
+func (q *Queries) MarkInstallFeatureActive(ctx context.Context, arg MarkInstallFeatureActiveParams) error {
+	_, err := q.db.Exec(ctx, markInstallFeatureActive, arg.InstallHash, arg.Day, arg.Feature)
 	return err
 }
 
@@ -191,6 +459,17 @@ WHERE day < $1::date
 // 按保留期删除匿名活跃。
 func (q *Queries) PruneInstallActiveBefore(ctx context.Context, before pgtype.Date) error {
 	_, err := q.db.Exec(ctx, pruneInstallActiveBefore, before)
+	return err
+}
+
+const pruneInstallFeatureActiveBefore = `-- name: PruneInstallFeatureActiveBefore :exec
+DELETE FROM install_feature_active
+WHERE day < $1::date
+`
+
+// 功能使用位随匿名活跃一起保留 180 天。
+func (q *Queries) PruneInstallFeatureActiveBefore(ctx context.Context, before pgtype.Date) error {
+	_, err := q.db.Exec(ctx, pruneInstallFeatureActiveBefore, before)
 	return err
 }
 

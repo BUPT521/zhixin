@@ -16,7 +16,10 @@ import (
 
 // Ping 是处理器从请求里取出、还没校验的一条匿名上报。
 type Ping struct {
-	InstallID string
+	InstallID  string
+	AppVersion string
+	Platform   string
+	Features   []string
 }
 
 // Service 校验匿名上报、算安装标识的哈希并写入存储；同一个账号的活跃按天
@@ -52,7 +55,28 @@ func (s *Service) RecordInstall(ctx context.Context, ping Ping) error {
 	if err != nil {
 		return err
 	}
-	return s.store.MarkInstallActive(ctx, hash, s.today())
+	appVersion, platform, features, err := normalizePing(ping)
+	if err != nil {
+		return err
+	}
+	return s.store.RecordInstallActive(ctx, hash, s.today(), appVersion, platform, features)
+}
+
+// RecordFeatures 保存登录设备或当天稍后新增的功能位，只写功能表，不写匿名
+// 活跃；日期仍由服务端决定，成功与重复上报都由存储按天幂等处理。
+func (s *Service) RecordFeatures(ctx context.Context, ping Ping) error {
+	hash, err := s.hashInstall(ping.InstallID)
+	if err != nil {
+		return err
+	}
+	_, _, features, err := normalizePing(ping)
+	if err != nil {
+		return err
+	}
+	if len(features) == 0 {
+		return nil
+	}
+	return s.store.MarkInstallFeatures(ctx, hash, s.today(), features)
 }
 
 // RecordUserActive 满足 auth.ActivityRecorder 的接口：同一天同一个账号只在第一次
@@ -111,6 +135,9 @@ func Prune(ctx context.Context, store Store, loc *time.Location, now time.Time) 
 	}
 	installBefore := dayOf(now.AddDate(0, 0, -ActiveKeepDays), loc)
 	if err := store.PruneInstallsBefore(ctx, installBefore); err != nil {
+		return err
+	}
+	if err := store.PruneInstallFeaturesBefore(ctx, installBefore); err != nil {
 		return err
 	}
 	userBefore := dayOf(now.AddDate(0, 0, -UserActiveKeepDays), loc)

@@ -64,6 +64,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    AppScope.of(context).recordTelemetryFeature('sync_backup');
     _load();
   }
 

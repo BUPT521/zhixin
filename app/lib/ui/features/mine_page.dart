@@ -177,6 +177,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
 
   Future<void> _syncNow() async {
     if (_syncing) return;
+    AppScope.of(context).recordTelemetryFeature('sync_backup');
     final services = AppScope.of(context).accountServices;
     setState(() {
       _syncing = true;
@@ -217,7 +218,10 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
         writePackage: scope.data.exportPackageTo,
       );
       if (!mounted) return;
-      if (saved != null) showToast(context, '已导出本地备份包');
+      if (saved != null) {
+        AppScope.of(context).recordTelemetryFeature('import_export');
+        showToast(context, '已导出本地备份包');
+      }
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -254,7 +258,10 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
             scope.data.exportEncryptedPackageTo(path, password: password),
       );
       if (!mounted) return;
-      if (saved != null) showToast(context, '已导出加密备份包');
+      if (saved != null) {
+        AppScope.of(context).recordTelemetryFeature('import_export');
+        showToast(context, '已导出加密备份包');
+      }
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -277,6 +284,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
   Future<void> _restoreBackup() async {
     final message = await runPackageRestore(context);
     if (!mounted || message == null) return;
+    AppScope.of(context).recordTelemetryFeature('import_export');
     showToast(context, message);
   }
 

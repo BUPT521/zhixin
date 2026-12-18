@@ -622,6 +622,8 @@ class AppComposition {
         signedIn: () async => (await account.snapshot()).session != null,
         serverBaseUrl: account.serverBaseUrl,
         crashLog: crashLog,
+        appVersion: appVersion,
+        platform: telemetryPlatformName,
         clientFactory: account.createClient,
         networkAllowed: networkAllowedSource,
       );

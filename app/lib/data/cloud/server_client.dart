@@ -751,11 +751,38 @@ class ServerClient {
     return ServerFeedbackReceipt.fromJson(json);
   }
 
-  /// 匿名上报一次活跃，配合 ADR-0019 的留存统计；不需要登录，服务端按收到的
-  /// 自然日去重，同一天重复调用不会多记。安装标识由调用方生成并保存在应用私有
-  /// 目录，属于统计分析，不进入学习记录与备份。
-  Future<void> reportActive({required String installId}) =>
-      _send('POST', '/v1/telemetry/active', body: {'install_id': installId});
+  /// 未登录设备每天上报一次匿名活跃，配合 ADR-0019 与 ADR-0138；可选的版本、
+  /// 平台与当天功能位不含学习内容。服务端按自然日去重，安装标识由调用方生成并
+  /// 保存在应用私有目录，属于统计分析，不进入学习记录与备份。
+  Future<void> reportActive({
+    required String installId,
+    String appVersion = '',
+    String platform = '',
+    List<String> features = const [],
+  }) => _send(
+    'POST',
+    '/v1/telemetry/active',
+    body: {
+      'install_id': installId,
+      if (appVersion.isNotEmpty) 'app_version': appVersion,
+      if (platform.isNotEmpty) 'platform': platform,
+      if (features.isNotEmpty) 'features': features,
+    },
+  );
+
+  /// 只上报当天用过的功能位，供登录设备每日上报与稍后新增功能位的增量补报；
+  /// 不写匿名活跃、登录活跃或版本、平台。
+  Future<void> reportFeatures({
+    required String installId,
+    required List<String> features,
+  }) => _send(
+    'POST',
+    '/v1/telemetry/features',
+    body: {
+      'install_id': installId,
+      if (features.isNotEmpty) 'features': features,
+    },
+  );
 
   void dispose() {
     if (_ownsHttpClient) _http.close();

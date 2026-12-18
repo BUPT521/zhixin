@@ -22,7 +22,8 @@ type testAPI struct {
 	h *Handler
 }
 
-func (a testAPI) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request) { a.h.Report(w, r) }
+func (a testAPI) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request)   { a.h.Report(w, r) }
+func (a testAPI) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request) { a.h.Features(w, r) }
 
 func newTestServer(t *testing.T, store Store, limits *httpx.Limiter) *testutil.Client {
 	t.Helper()
@@ -63,6 +64,108 @@ func TestReportStoresOneRowPerInstallPerDay(t *testing.T) {
 	}
 	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 1 {
 		t.Fatalf("同一标识同一天应只留一行，得到 %d", got)
+	}
+}
+
+func TestReportStoresProfileAndDeduplicatedFeatures(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	c := newTestServer(t, store, nil)
+	body := map[string]any{
+		"install_id":  "0f8fad5b-d9cb-469f-a165-70867728950e",
+		"app_version": "0.5.0-dev+7",
+		"platform":    "android",
+		"features":    []string{"records", "search", "records"},
+	}
+	for i := 0; i < 2; i++ {
+		if code, resp := report(t, c, body); code != http.StatusNoContent {
+			t.Fatalf("带版本、平台与功能的重复上报应返回 204，得到 %d：%s", code, resp)
+		}
+	}
+	var version, platform string
+	if err := store.SQL.QueryRow(t.Context(),
+		"SELECT app_version, platform FROM install_active").Scan(&version, &platform); err != nil {
+		t.Fatal(err)
+	}
+	if version != "0.5.0-dev+7" || platform != "android" {
+		t.Fatalf("profile = %q %q", version, platform)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 2 {
+		t.Fatalf("重复功能应按主键去重，得到 %d 行", got)
+	}
+}
+
+func TestReportOnlyInstallIDStillWorksAndProfileDoesNotRegress(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	c := newTestServer(t, store, nil)
+	const id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	if code, resp := report(t, c, map[string]any{"install_id": id}); code != http.StatusNoContent {
+		t.Fatalf("只发 install_id 应返回 204，得到 %d：%s", code, resp)
+	}
+	if code, resp := report(t, c, map[string]any{"install_id": id, "app_version": "0.5.0", "platform": "android"}); code != http.StatusNoContent {
+		t.Fatalf("同一天补版本平台应返回 204，得到 %d：%s", code, resp)
+	}
+	if code, resp := report(t, c, map[string]any{"install_id": id}); code != http.StatusNoContent {
+		t.Fatalf("再只发 install_id 应返回 204，得到 %d：%s", code, resp)
+	}
+	var version, platform string
+	if err := store.SQL.QueryRow(t.Context(), "SELECT app_version, platform FROM install_active").Scan(&version, &platform); err != nil {
+		t.Fatal(err)
+	}
+	if version != "0.5.0" || platform != "android" {
+		t.Fatalf("空值不应覆盖已记录的版本平台：%q %q", version, platform)
+	}
+}
+
+func TestFeaturesEndpointWritesOnlyFeatureRows(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	c := newTestServer(t, store, nil)
+	body := map[string]any{
+		"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+		"features":   []string{"ai_chat", "sync_backup", "ai_chat"},
+	}
+	resp := c.Do(http.MethodPost, "/v1/telemetry/features", "", strings.NewReader(mustJSON(t, body)),
+		map[string]string{"Content-Type": "application/json"})
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("features 上报应返回 204，得到 %d：%s", resp.StatusCode, testutil.ReadBody(t, resp))
+	}
+	resp.Body.Close()
+	if got := store.count(t, "SELECT count(*) FROM install_active"); got != 0 {
+		t.Fatalf("功能补报不应写 install_active，得到 %d 行", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 2 {
+		t.Fatalf("功能补报应去重写入功能表，得到 %d 行", got)
+	}
+	// 同一天重复补报与下一次新功能只补增量，都由主键幂等。
+	next := map[string]any{
+		"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+		"features":   []string{"ai_chat", "memory"},
+	}
+	resp = c.Do(http.MethodPost, "/v1/telemetry/features", "", strings.NewReader(mustJSON(t, next)),
+		map[string]string{"Content-Type": "application/json"})
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delta 上报应返回 204，得到 %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 3 {
+		t.Fatalf("增量后应有 3 行，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM user_active"); got != 0 {
+		t.Fatalf("功能上报不应写 user_active，得到 %d 行", got)
+	}
+}
+
+func TestReportRejectsInvalidProfileOrFeatures(t *testing.T) {
+	c := newTestServer(t, OpenTestStore(t, "u1", "user-1"), nil)
+	cases := []map[string]any{
+		{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "app_version": "0.5.0 bad"},
+		{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "app_version": strings.Repeat("a", 65)},
+		{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "platform": "plan9"},
+		{"install_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "features": []string{"unknown"}},
+	}
+	for _, body := range cases {
+		if code, resp := report(t, c, body); code != http.StatusBadRequest {
+			t.Fatalf("非法遥测字段应返回 400，得到 %d：%s", code, resp)
+		}
 	}
 }
 
@@ -151,10 +254,19 @@ type failingStore struct{}
 func (failingStore) MarkInstallActive(context.Context, string, string) error {
 	return errors.New("db down")
 }
+func (failingStore) RecordInstallActive(context.Context, string, string, string, string, []string) error {
+	return errors.New("db down")
+}
+func (failingStore) MarkInstallFeatures(context.Context, string, string, []string) error {
+	return errors.New("db down")
+}
 func (failingStore) MarkUserActive(context.Context, string, string) error {
 	return errors.New("db down")
 }
 func (failingStore) PruneInstallsBefore(context.Context, string) error {
+	return errors.New("db down")
+}
+func (failingStore) PruneInstallFeaturesBefore(context.Context, string) error {
 	return errors.New("db down")
 }
 func (failingStore) PruneUsersBefore(context.Context, string) error {

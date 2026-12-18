@@ -133,6 +133,26 @@ func TestPruneRemovesUserActiveAfterKeepWindow(t *testing.T) {
 	}
 }
 
+func TestPruneRemovesFeatureRowsAfterKeepWindow(t *testing.T) {
+	store := OpenTestStore(t, "u1", "user-1")
+	svc := newTestService(store, "a")
+	ctx := context.Background()
+	for _, day := range []string{"2026-05-21", "2026-05-22", "2026-11-18"} {
+		if err := store.RecordInstallActive(ctx, "h", day, "", "", []string{"records"}); err != nil {
+			t.Fatalf("seed feature %s: %v", day, err)
+		}
+	}
+	if err := svc.Prune(ctx); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active"); got != 2 {
+		t.Fatalf("功能表应只留保留期内两行，得到 %d", got)
+	}
+	if got := store.count(t, "SELECT count(*) FROM install_feature_active WHERE day='2026-05-22'"); got != 1 {
+		t.Fatalf("保留期起点当天不应删除，得到 %d", got)
+	}
+}
+
 func TestRecordUserActiveWritesOncePerDay(t *testing.T) {
 	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")

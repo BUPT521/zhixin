@@ -132,7 +132,8 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             ZhixinSwitch(
               label: const Text('匿名使用统计'),
               description: const Text(
-                '每天最多上报一次匿名活跃：一个$telemetryCollected；'
+                '未登录时每天最多上报一次匿名活跃：一个$telemetryCollected；'
+                '$telemetrySignedIn。当天首次使用新功能时只补报尚未发送的功能名称。'
                 '采集范围、用途与保存期限见《隐私政策》第二部分，可在设置中随时关闭。',
               ),
               value: _telemetry,

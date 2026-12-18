@@ -292,3 +292,6 @@ func (rt routes) PostV1Feedback(w http.ResponseWriter, r *http.Request)   { rt.f
 func (rt routes) PostV1TelemetryActive(w http.ResponseWriter, r *http.Request) {
 	rt.retention.Report(w, r)
 }
+func (rt routes) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request) {
+	rt.retention.Features(w, r)
+}

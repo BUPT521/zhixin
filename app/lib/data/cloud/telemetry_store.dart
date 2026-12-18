@@ -4,6 +4,18 @@ import 'package:path/path.dart' as p;
 
 import '../atomic_file.dart';
 
+/// 功能统计的白名单与客户端编号（ADR-0138）；服务端和文档使用同一组字符串。
+const List<String> telemetryFeatureIds = [
+  'records',
+  'search',
+  'ai_chat',
+  'review_plan',
+  'materials',
+  'memory',
+  'sync_backup',
+  'import_export',
+];
+
 /// 匿名活跃上报的本机状态（ADR-0019）：安装标识、上次上报的日期、首次说明是否
 /// 看过，以及开关。
 ///
@@ -62,6 +74,57 @@ class TelemetryStore {
     data['last_report_day'] = day;
   });
 
+  /// 当天用过的功能编号集合；日期不同按空集合处理，不把昨天的功能算到今天。
+  Future<Set<String>> usedFeatures(String day) async {
+    final data = await read();
+    if (data['feature_day'] != day) return <String>{};
+    return _featureSet(data['features']);
+  }
+
+  /// 当天尚未成功发送的功能编号；用于活跃上报成功后只补新出现的功能位。
+  Future<Set<String>> unreportedFeatures(String day) async {
+    final data = await read();
+    if (data['feature_day'] != day) return <String>{};
+    final used = _featureSet(data['features']);
+    if (data['reported_feature_day'] != day) return used;
+    return used.difference(_featureSet(data['reported_features']));
+  }
+
+  /// 记下当天真正用过的一项功能；返回是否新出现。只保存白名单枚举，不保存
+  /// 次数、顺序、时间或任何学习内容。
+  Future<bool> recordFeature(String day, String feature) async {
+    if (!telemetryFeatureIds.contains(feature)) return false;
+    var added = false;
+    await _file.update((data) {
+      if (data['feature_day'] != day) {
+        data['feature_day'] = day;
+        data['features'] = <String>[];
+        data['reported_feature_day'] = null;
+        data['reported_features'] = <String>[];
+      }
+      final used = _featureSet(data['features']);
+      if (used.add(feature)) {
+        data['features'] = _orderedFeatures(used);
+        added = true;
+      }
+    });
+    return added;
+  }
+
+  /// 成功上报之后只记录这次实际发送过的功能位；请求进行期间新记录的功能不会
+  /// 被误标为已发送，下一次仍会补报。
+  Future<void> markFeaturesReported(String day, Set<String> features) =>
+      _file.update((data) {
+        if (data['feature_day'] != day || features.isEmpty) return;
+        if (data['reported_feature_day'] != day) {
+          data['reported_feature_day'] = day;
+          data['reported_features'] = <String>[];
+        }
+        final reported = _featureSet(data['reported_features'])
+          ..addAll(features);
+        data['reported_features'] = _orderedFeatures(reported);
+      });
+
   /// 首次使用的说明是否已经看过；没看过之前不上报，见 [ActiveReportService]。
   Future<bool> noticeSeen() async => (await read())['notice_seen'] == true;
 
@@ -83,4 +146,21 @@ class TelemetryStore {
     }
     return buffer.toString();
   }
+
+  static Set<String> _featureSet(Object? raw) {
+    final out = <String>{};
+    if (raw is List) {
+      for (final value in raw) {
+        if (value is String && telemetryFeatureIds.contains(value)) {
+          out.add(value);
+        }
+      }
+    }
+    return out;
+  }
+
+  static List<String> _orderedFeatures(Set<String> present) => [
+    for (final feature in telemetryFeatureIds)
+      if (present.contains(feature)) feature,
+  ];
 }

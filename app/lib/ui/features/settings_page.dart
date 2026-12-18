@@ -524,8 +524,9 @@ class _SettingsPageState extends State<SettingsPage> {
               ZhixinSwitch(
                 label: const Text('匿名使用统计'),
                 description: const Text(
-                  '每天最多上报一次匿名活跃：一个$telemetryCollected；'
-                  '$telemetrySignedIn。关闭之后不再上报。',
+                  '未登录时每天最多上报一次匿名活跃：一个$telemetryCollected；'
+                  '$telemetrySignedIn。当天首次使用新功能时只补报尚未发送的功能名称，'
+                  '关闭之后不再记录或上报。',
                 ),
                 value: _reportUsage,
                 onChange: (value) async {

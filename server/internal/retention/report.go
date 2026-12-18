@@ -42,6 +42,54 @@ type DayActive struct {
 	Users    int64
 }
 
+// ValueCount 是版本或平台分布的（标签、安装数）一行。
+type ValueCount struct {
+	Label    string
+	Installs int64
+}
+
+// ActiveWindows 是以今天为终点、往前 7 天与 28 天的不同安装/账号数。
+type ActiveWindows struct {
+	Installs7d  int64
+	Installs28d int64
+	Users7d     int64
+	Users28d    int64
+}
+
+// FeatureUsage 是某个功能在所选区间或固定窗口内的安装数；ActiveInstalls 是
+// install_active 与 install_feature_active 的安装并集，作为使用率分母。
+type FeatureUsage struct {
+	Feature        string
+	UsedInstalls   int64
+	ActiveInstalls int64
+}
+
+// FeatureCount 是某一天的某个功能使用安装数。
+type FeatureCount struct {
+	Feature  string
+	Installs int64
+}
+
+// FeatureDay 是功能使用趋势的一天，Features 按白名单顺序给出全部功能。
+type FeatureDay struct {
+	Day            time.Time
+	ActiveInstalls int64
+	Features       []FeatureCount
+}
+
+// FeatureWindow 是固定 7 天或 28 天窗口的功能使用。
+type FeatureWindow struct {
+	Days     int
+	Features []FeatureUsage
+}
+
+// DayFeatureCount 是读取层返回的某天某功能使用数。
+type DayFeatureCount struct {
+	Day      time.Time
+	Feature  string
+	Installs int64
+}
+
 // Report 是一段区间的活跃与留存。匿名安装既能看每日活跃，也能看按首次出现日
 // 分组的留存；登录账号只有每日活跃，它的留存要按账号编号追溯，口径还没定，不
 // 在这份报告里给出。
@@ -50,6 +98,13 @@ type Report struct {
 	Timezone string
 	Daily    []DayActive
 	Cohorts  []Cohort
+	// 以下字段由 ADR-0138 加入，读取层与日报共用同一服务端时区。
+	Versions       []ValueCount
+	Platforms      []ValueCount
+	Windows        ActiveWindows
+	Features       []FeatureUsage
+	FeatureWindows []FeatureWindow
+	FeatureDaily   []FeatureDay
 }
 
 // Reader 读后台的留存视图。写入路径的 Store 与这里的读取分开：公开上报接口只
@@ -62,6 +117,20 @@ type Reader interface {
 	// InstallRetentionCohorts 返回首次出现日不早于 since 的匿名安装按首次出现
 	// 日分组的数量与一周、四周内的回访数量。
 	InstallRetentionCohorts(ctx context.Context, since string) ([]Cohort, error)
+	// InstallVersionSharesSince / InstallPlatformSharesSince 返回所选区间内非空
+	// 版本或平台的去重安装数。
+	InstallVersionSharesSince(ctx context.Context, since string) ([]ValueCount, error)
+	InstallPlatformSharesSince(ctx context.Context, since string) ([]ValueCount, error)
+	// DistinctInstallActiveSince / DistinctUserActiveSince 是周活、月活的去重计数。
+	DistinctInstallActiveSince(ctx context.Context, since string) (int64, error)
+	DistinctUserActiveSince(ctx context.Context, since string) (int64, error)
+	// FeatureActiveInstallsSince 是功能使用率分母（匿名活跃与功能记录的安装并集）。
+	FeatureActiveInstallsSince(ctx context.Context, since string) (int64, error)
+	// FeatureUsedInstallsSince 返回区间内各功能使用安装数。
+	FeatureUsedInstallsSince(ctx context.Context, since string) ([]FeatureCount, error)
+	// FeatureActiveDailySince / FeatureUsedDailySince 返回逐日分母和逐日功能数。
+	FeatureActiveDailySince(ctx context.Context, since string) ([]DayCount, error)
+	FeatureUsedDailySince(ctx context.Context, since string) ([]DayFeatureCount, error)
 }
 
 // Reporter 把读取层的行整理成固定天数的报告，缺的日期补零。时区取自
@@ -102,6 +171,49 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("read install retention: %w", err)
 	}
+	versions, err := r.reader.InstallVersionSharesSince(ctx, since)
+	if err != nil {
+		return Report{}, fmt.Errorf("read install versions: %w", err)
+	}
+	platforms, err := r.reader.InstallPlatformSharesSince(ctx, since)
+	if err != nil {
+		return Report{}, fmt.Errorf("read install platforms: %w", err)
+	}
+	window7 := today.AddDate(0, 0, -6).Format(DayLayout)
+	window28 := today.AddDate(0, 0, -27).Format(DayLayout)
+	windows := ActiveWindows{}
+	if windows.Installs7d, err = r.reader.DistinctInstallActiveSince(ctx, window7); err != nil {
+		return Report{}, fmt.Errorf("read 7 day active installs: %w", err)
+	}
+	if windows.Installs28d, err = r.reader.DistinctInstallActiveSince(ctx, window28); err != nil {
+		return Report{}, fmt.Errorf("read 28 day active installs: %w", err)
+	}
+	if windows.Users7d, err = r.reader.DistinctUserActiveSince(ctx, window7); err != nil {
+		return Report{}, fmt.Errorf("read 7 day active users: %w", err)
+	}
+	if windows.Users28d, err = r.reader.DistinctUserActiveSince(ctx, window28); err != nil {
+		return Report{}, fmt.Errorf("read 28 day active users: %w", err)
+	}
+	features, err := r.featureUsage(ctx, since)
+	if err != nil {
+		return Report{}, fmt.Errorf("read feature usage: %w", err)
+	}
+	features7, err := r.featureUsage(ctx, window7)
+	if err != nil {
+		return Report{}, fmt.Errorf("read 7 day feature usage: %w", err)
+	}
+	features28, err := r.featureUsage(ctx, window28)
+	if err != nil {
+		return Report{}, fmt.Errorf("read 28 day feature usage: %w", err)
+	}
+	activeDaily, err := r.reader.FeatureActiveDailySince(ctx, since)
+	if err != nil {
+		return Report{}, fmt.Errorf("read daily feature denominator: %w", err)
+	}
+	usedDaily, err := r.reader.FeatureUsedDailySince(ctx, since)
+	if err != nil {
+		return Report{}, fmt.Errorf("read daily feature usage: %w", err)
+	}
 
 	byDay := make(map[string]*DayActive, days)
 	for i := range days {
@@ -120,10 +232,16 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	}
 
 	out := Report{
-		Days:     days,
-		Timezone: r.loc.String(),
-		Daily:    make([]DayActive, 0, days),
-		Cohorts:  make([]Cohort, 0, len(cohorts)),
+		Days:           days,
+		Timezone:       r.loc.String(),
+		Daily:          make([]DayActive, 0, days),
+		Cohorts:        make([]Cohort, 0, len(cohorts)),
+		Versions:       versions,
+		Platforms:      platforms,
+		Windows:        windows,
+		Features:       features,
+		FeatureWindows: []FeatureWindow{{Days: 7, Features: features7}, {Days: 28, Features: features28}},
+		FeatureDaily:   make([]FeatureDay, 0, days),
 	}
 	for i := range days {
 		out.Daily = append(out.Daily, *byDay[first.AddDate(0, 0, i).Format(DayLayout)])
@@ -139,5 +257,46 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	sort.Slice(out.Cohorts, func(i, j int) bool {
 		return out.Cohorts[i].FirstDay.Before(out.Cohorts[j].FirstDay)
 	})
+	activeByDay := make(map[string]int64, len(activeDaily))
+	for _, row := range activeDaily {
+		activeByDay[row.Day.Format(DayLayout)] = row.Count
+	}
+	usedByDay := make(map[string]map[string]int64, len(usedDaily))
+	for _, row := range usedDaily {
+		day := row.Day.Format(DayLayout)
+		if usedByDay[day] == nil {
+			usedByDay[day] = map[string]int64{}
+		}
+		usedByDay[day][row.Feature] = row.Installs
+	}
+	for i := range days {
+		day := first.AddDate(0, 0, i)
+		key := day.Format(DayLayout)
+		item := FeatureDay{Day: day, ActiveInstalls: activeByDay[key], Features: make([]FeatureCount, 0, len(FeatureNames))}
+		for _, feature := range FeatureNames {
+			item.Features = append(item.Features, FeatureCount{Feature: feature, Installs: usedByDay[key][feature]})
+		}
+		out.FeatureDaily = append(out.FeatureDaily, item)
+	}
+	return out, nil
+}
+
+func (r *Reporter) featureUsage(ctx context.Context, since string) ([]FeatureUsage, error) {
+	active, err := r.reader.FeatureActiveInstallsSince(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	used, err := r.reader.FeatureUsedInstallsSince(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	byFeature := make(map[string]int64, len(used))
+	for _, row := range used {
+		byFeature[row.Feature] = row.Installs
+	}
+	out := make([]FeatureUsage, 0, len(FeatureNames))
+	for _, feature := range FeatureNames {
+		out = append(out, FeatureUsage{Feature: feature, UsedInstalls: byFeature[feature], ActiveInstalls: active})
+	}
 	return out, nil
 }

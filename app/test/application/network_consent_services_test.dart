@@ -524,6 +524,8 @@ void main() {
         signedIn: () async => false,
         serverBaseUrl: () async => 'http://server.test',
         crashLog: CrashLog(filesDir: dir.path),
+        appVersion: '0.5.0-test',
+        platform: () => 'android',
         clientFactory: (baseUrl) =>
             ServerClient(baseUrl: baseUrl, httpClient: recording),
         retryDelay: Duration.zero,

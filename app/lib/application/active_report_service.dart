@@ -4,18 +4,22 @@ import '../data/cloud/server_client.dart';
 import '../data/cloud/telemetry_store.dart';
 import '../data/diagnostics/crash_log.dart';
 
-/// 不登录时的匿名活跃上报（ADR-0019）：每天最多一次，只有随机安装标识，
-/// 不含学习内容。
+/// 匿名遥测（ADR-0019、ADR-0138）：未登录设备每天最多一次活跃上报，带随机的
+/// 安装标识、应用版本、平台与当天用过的功能位；登录设备只上报功能位，不再
+/// 写匿名活跃，登录活跃仍由服务端按请求日期统计。
 ///
-/// 登录之后的活跃由服务端按请求日期统计，这里直接跳过，避免同一台设备算两次。
-/// 上报在启动之后的空闲任务里发出，失败静默重试一次，仍失败只写本机诊断记录，
-/// 不打断使用、不弹提示。
+/// 功能位只在本机按自然日记“今天用过”的枚举集合，不记次数、顺序、时长、内容
+/// 或页面路径。活跃上报成功一次后当天不再发；登录设备每日或当天稍后新增功能
+/// 位时，只把尚未发送的增量发给功能接口。所有失败静默重试一次，仍失败只写
+/// 本机诊断记录，不打断使用、不弹提示。
 class ActiveReportService {
   ActiveReportService({
     required this.store,
     required this.signedIn,
     required this.serverBaseUrl,
     required this.crashLog,
+    required this.appVersion,
+    required this.platform,
     DateTime Function()? clock,
     this.clientFactory,
     this.retryDelay = const Duration(seconds: 3),
@@ -25,13 +29,15 @@ class ActiveReportService {
 
   final TelemetryStore store;
 
-  /// 当前是否有登录账号；有账号时服务端已经按请求日期统计活跃。
+  /// 当前是否有登录账号；有账号时服务端已经按请求日期统计活跃，只发送功能位。
   final Future<bool> Function() signedIn;
 
   /// 当前知新服务地址；匿名上报也发到同一个实例。
   final Future<String> Function() serverBaseUrl;
 
   final CrashLog crashLog;
+  final String appVersion;
+  final String Function() platform;
   final DateTime Function() _clock;
   final ServerClientFactory? clientFactory;
   final bool Function()? _allowNetwork;
@@ -43,7 +49,8 @@ class ActiveReportService {
   /// 失败之后重试一次之前的等待；测试传零，避免真的等。
   final Duration retryDelay;
 
-  /// 申请一次上报：满足条件时发一次请求，同一天成功过就不再发。
+  /// 申请一次上报：满足条件时发一次请求，同一天活跃成功过就不再发活跃；功能
+  /// 位还会在当天新出现时只补报尚未发送的增量。
   ///
   /// 由启动流程在首帧之后的空闲任务里调用；所有失败都在这里收住，只写诊断，
   /// 不向界面抛错。
@@ -73,41 +80,105 @@ class ActiveReportService {
       if (!await store.enabled()) return;
       // 首次使用的说明看过之前不采集，避免用户还没被告知就开始上报。
       if (!await store.noticeSeen()) return;
-      if (await signedIn()) return;
       final day = _dayOf(_clock());
-      if (await store.lastReportDay() == day) return;
+      final signedInNow = await signedIn();
+      if (!signedInNow && await store.lastReportDay() != day) {
+        final features = await store.usedFeatures(day);
+        if (!_canUseNetwork ||
+            !await store.enabled() ||
+            !await store.noticeSeen() ||
+            await signedIn()) {
+          return;
+        }
+        final installId = await store.installId();
+        final base = await serverBaseUrl();
+        if (!_canUseNetwork ||
+            !await store.enabled() ||
+            !await store.noticeSeen() ||
+            await signedIn()) {
+          return;
+        }
+        await withServerClient(
+          base,
+          (client) => _sendWithRetry(
+            () => client.reportActive(
+              installId: installId,
+              appVersion: appVersion,
+              platform: platform(),
+              features: features.toList(),
+            ),
+            () async =>
+                _canUseNetwork &&
+                await store.enabled() &&
+                await store.noticeSeen() &&
+                !await signedIn(),
+          ),
+          clientFactory: clientFactory,
+          disposeProvided: true,
+        );
+        await store.setLastReportDay(day);
+        await store.markFeaturesReported(day, features);
+        return;
+      }
+
+      final pending = await store.unreportedFeatures(day);
+      if (pending.isEmpty) return;
       final installId = await store.installId();
-      if (!_canUseNetwork) return;
       final base = await serverBaseUrl();
-      if (!await store.enabled() || await signedIn() || !_canUseNetwork) return;
+      if (!_canUseNetwork ||
+          !await store.enabled() ||
+          !await store.noticeSeen()) {
+        return;
+      }
       await withServerClient(
         base,
-        (client) => _send(client, installId),
+        (client) => _sendWithRetry(
+          () => client.reportFeatures(
+            installId: installId,
+            features: pending.toList(),
+          ),
+          () async =>
+              _canUseNetwork &&
+              await store.enabled() &&
+              await store.noticeSeen(),
+        ),
         clientFactory: clientFactory,
         disposeProvided: true,
       );
-      await store.setLastReportDay(day);
+      await store.markFeaturesReported(day, pending);
     } catch (error, stack) {
       crashLog.record(error, stack, kind: 'telemetry_report');
     }
   }
 
   /// 一次失败之后静默重试一次；仍失败时原样上抛，由 [reportIfDue] 记诊断。
-  Future<void> _send(ServerClient client, String installId) async {
+  Future<void> _sendWithRetry(
+    Future<void> Function() post,
+    Future<bool> Function() allowed,
+  ) async {
     try {
-      await _post(client, installId);
+      await post();
     } catch (error, stack) {
       await Future<void>.delayed(retryDelay);
-      if (!await store.enabled() || await signedIn() || !_canUseNetwork) {
-        // 等待重试期间同意状态变了：这次上报不算成功，不能记成当天已经上报。
-        Error.throwWithStackTrace(error, stack);
-      }
-      await _post(client, installId);
+      // 等待重试期间同意状态变了：这次上报不算成功，不能记成当天已经上报。
+      if (!await allowed()) Error.throwWithStackTrace(error, stack);
+      await post();
     }
   }
 
-  Future<void> _post(ServerClient client, String installId) =>
-      client.reportActive(installId: installId);
+  /// 在功能入口真正使用时调用：只记下当天的一个功能位；统计关闭、首次说明
+  /// 没看过或未同意当前须知时不记录也不发送。失败只写本机诊断，不阻塞界面。
+  Future<void> recordFeature(String feature) async {
+    try {
+      if (!_canUseNetwork) return;
+      await _awaitPendingNotice();
+      if (!await store.enabled() || !await store.noticeSeen()) return;
+      final changed = await store.recordFeature(_dayOf(_clock()), feature);
+      if (changed) unawaited(reportIfDue());
+    } catch (error, stack) {
+      crashLog.record(error, stack, kind: 'telemetry_feature');
+    }
+  }
 
   /// 设置页的开关；打开时立刻尝试一次，用户不必等到下次启动。
   Future<void> setEnabled(bool value) async {

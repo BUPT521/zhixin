@@ -49,6 +49,7 @@ class _MemoryPageState extends State<MemoryPage>
     super.didChangeDependencies();
     // 页面要读应用根上的仓库，等依赖就绪之后再订阅。
     final scope = AppScope.of(context);
+    scope.recordTelemetryFeature('memory');
     _stream ??= scope.memory.edit.watchMemories();
   }
 

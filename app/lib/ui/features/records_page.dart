@@ -255,6 +255,7 @@ class _RecordsPageState extends State<RecordsPage>
     // 未显示的页面等底栏放行预读再订阅，不和首页的首读抢；切到学习库时
     // 还没放行的，当场开始。材料与讨论同时建好，切过去直接是内容。
     if (shouldReadTab) _ensurePreloaded(notify: false);
+    if (isTabActive) AppScope.of(context).recordTelemetryFeature('records');
   }
 
   ValueListenable<int>? _dataVersion;
@@ -434,6 +435,7 @@ class _RecordsPageState extends State<RecordsPage>
   /// 切到这一栏时接着订阅；常驻页签的内容不重读。
   @override
   void onTabBecameActive() {
+    AppScope.of(context).recordTelemetryFeature('records');
     _ensurePreloaded();
     // 期间可能改过截止小时，切回来按当前口径重排一次日期分组。
     setState(() {});

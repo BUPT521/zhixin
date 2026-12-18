@@ -16,6 +16,24 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AdminFeatureWindowDays.
+const (
+	N28 AdminFeatureWindowDays = 28
+	N7  AdminFeatureWindowDays = 7
+)
+
+// Valid indicates whether the value is a known member of the AdminFeatureWindowDays enum.
+func (e AdminFeatureWindowDays) Valid() bool {
+	switch e {
+	case N28:
+		return true
+	case N7:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AdminHealthState.
 const (
 	AdminHealthStateCooling    AdminHealthState = "cooling"
@@ -527,6 +545,21 @@ type AdminAccountUsage struct {
 	PdfMicroYuan int64 `json:"pdf_micro_yuan"`
 }
 
+// AdminActiveWindows 以今天为终点、往前 7 天与 28 天的去重活跃
+type AdminActiveWindows struct {
+	// Installs28d 最近 28 天有匿名活跃的安装数
+	Installs28d int64 `json:"installs_28d"`
+
+	// Installs7d 最近 7 天有匿名活跃的安装数
+	Installs7d int64 `json:"installs_7d"`
+
+	// Users28d 最近 28 天有鉴权请求的登录账号数
+	Users28d int64 `json:"users_28d"`
+
+	// Users7d 最近 7 天有鉴权请求的登录账号数
+	Users7d int64 `json:"users_7d"`
+}
+
 // AdminErrorEvent defines model for AdminErrorEvent.
 type AdminErrorEvent struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -608,6 +641,41 @@ type AdminErrorIssuePage struct {
 	// Total GlitchTip X-Hits 给出的命中数，可能被上游封顶
 	Total int64 `json:"total"`
 }
+
+// AdminFeatureDay defines model for AdminFeatureDay.
+type AdminFeatureDay struct {
+	// ActiveInstalls 当天安装级分母
+	ActiveInstalls int64                `json:"active_installs"`
+	Day            openapi_types.Date   `json:"day"`
+	Features       []AdminFeatureDayUse `json:"features"`
+}
+
+// AdminFeatureDayUse defines model for AdminFeatureDayUse.
+type AdminFeatureDayUse struct {
+	Feature      string `json:"feature"`
+	UsedInstalls int64  `json:"used_installs"`
+}
+
+// AdminFeatureUsage defines model for AdminFeatureUsage.
+type AdminFeatureUsage struct {
+	// ActiveInstalls 匿名活跃与功能使用位安装的并集去重数（使用率分母）
+	ActiveInstalls int64 `json:"active_installs"`
+
+	// Feature records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+	Feature string `json:"feature"`
+
+	// UsedInstalls 用过该功能的去重安装数
+	UsedInstalls int64 `json:"used_installs"`
+}
+
+// AdminFeatureWindow defines model for AdminFeatureWindow.
+type AdminFeatureWindow struct {
+	Days     AdminFeatureWindowDays `json:"days"`
+	Features []AdminFeatureUsage    `json:"features"`
+}
+
+// AdminFeatureWindowDays defines model for AdminFeatureWindow.Days.
+type AdminFeatureWindowDays int
 
 // AdminFeedback 后台列表里的一条反馈；诊断摘要不在列表里返回
 type AdminFeedback struct {
@@ -925,14 +993,40 @@ type AdminRetentionDay struct {
 
 // AdminRetentionReport defines model for AdminRetentionReport.
 type AdminRetentionReport struct {
-	Cohorts []AdminRetentionCohort `json:"cohorts"`
-	Daily   []AdminRetentionDay    `json:"daily"`
+	// ActiveWindows 以今天为终点、往前 7 天与 28 天的去重活跃
+	ActiveWindows AdminActiveWindows     `json:"active_windows"`
+	Cohorts       []AdminRetentionCohort `json:"cohorts"`
+	Daily         []AdminRetentionDay    `json:"daily"`
 
 	// Days 本次返回的天数，与请求一致
 	Days int `json:"days"`
 
+	// FeatureDaily 所选区间的逐日功能使用数与安装级分母
+	FeatureDaily []AdminFeatureDay `json:"feature_daily"`
+
+	// FeatureWindows 固定以今天为终点的 7 天与 28 天功能窗口
+	FeatureWindows []AdminFeatureWindow `json:"feature_windows"`
+
+	// Features 所选区间内各功能的使用数；使用率的分母是 install_hash 并集
+	Features []AdminFeatureUsage `json:"features"`
+
+	// Platforms 所选区间内非空平台的去重匿名安装分布
+	Platforms []AdminRetentionValue `json:"platforms"`
+
 	// Timezone 计算自然日用的时区，取自 ZHIXIN_TIMEZONE
 	Timezone string `json:"timezone"`
+
+	// Versions 所选区间内非空版本的去重匿名安装分布
+	Versions []AdminRetentionValue `json:"versions"`
+}
+
+// AdminRetentionValue defines model for AdminRetentionValue.
+type AdminRetentionValue struct {
+	// Installs 去重安装数
+	Installs int64 `json:"installs"`
+
+	// Label 版本号或平台枚举
+	Label string `json:"label"`
 }
 
 // AdminRoute defines model for AdminRoute.
@@ -1716,10 +1810,28 @@ type SyncState struct {
 // SyncTable 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
 type SyncTable string
 
+// TelemetryFeaturesPing defines model for TelemetryFeaturesPing.
+type TelemetryFeaturesPing struct {
+	// Features 当天新用过或尚未发送的功能名称；服务端按白名单去重
+	Features *[]string `json:"features,omitempty"`
+
+	// InstallId 首次启动时生成并保存在应用私有目录的匿名安装标识
+	InstallId string `json:"install_id"`
+}
+
 // TelemetryPing defines model for TelemetryPing.
 type TelemetryPing struct {
+	// AppVersion 应用版本串，例如 0.5.0-dev+7；仅未登录活跃用于版本分布
+	AppVersion *string `json:"app_version,omitempty"`
+
+	// Features 当天真正用过的功能名称，服务端按白名单去重；可选
+	Features *[]string `json:"features,omitempty"`
+
 	// InstallId 首次启动时随机生成并保存在应用私有目录，卸载或清空数据后重新生成
 	InstallId string `json:"install_id"`
+
+	// Platform 客户端平台枚举；仅未登录活跃用于平台分布
+	Platform *string `json:"platform,omitempty"`
 }
 
 // Tokens defines model for Tokens.
@@ -2066,6 +2178,9 @@ type PutV1SyncDevicesJSONRequestBody = SyncDeviceRename
 
 // PostV1TelemetryActiveJSONRequestBody defines body for PostV1TelemetryActive for application/json ContentType.
 type PostV1TelemetryActiveJSONRequestBody = TelemetryPing
+
+// PostV1TelemetryFeaturesJSONRequestBody defines body for PostV1TelemetryFeatures for application/json ContentType.
+type PostV1TelemetryFeaturesJSONRequestBody = TelemetryFeaturesPing
 
 // PostV2SyncPushJSONRequestBody defines body for PostV2SyncPush for application/json ContentType.
 type PostV2SyncPushJSONRequestBody = SyncPushRequest
@@ -2534,6 +2649,9 @@ type ServerInterface interface {
 	// PostV1TelemetryActive 匿名上报一次活跃
 	// (POST /v1/telemetry/active)
 	PostV1TelemetryActive(w http.ResponseWriter, r *http.Request)
+	// PostV1TelemetryFeatures 匿名补报当天用过的功能
+	// (POST /v1/telemetry/features)
+	PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request)
 	// GetV2SyncPull 按全局单调游标增量拉取最新同步行
 	// (GET /v2/sync/pull)
 	GetV2SyncPull(w http.ResponseWriter, r *http.Request, params GetV2SyncPullParams)
@@ -4330,6 +4448,20 @@ func (siw *ServerInterfaceWrapper) PostV1TelemetryActive(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// PostV1TelemetryFeatures operation middleware
+func (siw *ServerInterfaceWrapper) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1TelemetryFeatures(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetV2SyncPull operation middleware
 func (siw *ServerInterfaceWrapper) GetV2SyncPull(w http.ResponseWriter, r *http.Request) {
 
@@ -4699,6 +4831,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/features", wrapper.PostV1TelemetryFeatures)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/feedback", wrapper.PostV1Feedback)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/providers", wrapper.GetAdminV1Providers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/providers", wrapper.PostAdminV1Providers)

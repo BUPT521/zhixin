@@ -100,7 +100,15 @@ type Feedback struct {
 type InstallActive struct {
 	InstallHash string
 	Day         pgtype.Date
+	AppVersion  pgtype.Text
+	Platform    pgtype.Text
 	CreatedAt   pgtype.Timestamptz
+}
+
+type InstallFeatureActive struct {
+	InstallHash string
+	Day         pgtype.Date
+	Feature     string
 }
 
 type LlmChargePending struct {

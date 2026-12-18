@@ -3,6 +3,16 @@ import { $, api, el, number, compactNumber, percent, kpiCard, renderBarChart, se
 const state = { retention: null };
 let retentionRequest;
 const DAY_MS = 86400000;
+const FEATURE_LABELS = Object.freeze({
+  records: '记录',
+  search: '查找',
+  ai_chat: 'AI 对话',
+  review_plan: '复习计划',
+  materials: '材料',
+  memory: '记忆',
+  sync_backup: '同步备份',
+  import_export: '导入导出',
+});
 
 function retentionDays(from, to) {
   return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / DAY_MS);
@@ -44,6 +54,9 @@ function renderRetention() {
   renderRetentionKpis(report.daily, cohortStats);
   renderRetentionChart(report.daily);
   renderRetentionDaily(report.daily);
+  renderRetentionWindows(report.active_windows);
+  renderRetentionShares(report.versions, report.platforms);
+  renderRetentionFeatures(report);
 }
 
 function renderRetentionKpis(daily, stats) {
@@ -155,6 +168,108 @@ function renderRetentionDaily(daily) {
       el('td', { class: 'mono nowrap' }, day.day),
       el('td', { class: 'numeric' }, number.format(day.installs)),
       el('td', { class: 'numeric' }, number.format(day.users)),
+    ));
+  }
+}
+
+function renderRetentionWindows(windows) {
+  const w = windows || {};
+  $('#retention-window-kpis').replaceChildren(
+    kpiCard({
+      label: '近 7 天活跃安装',
+      value: number.format(w.installs_7d || 0),
+      subs: ['匿名安装去重 · 含今天'],
+    }),
+    kpiCard({
+      label: '近 28 天活跃安装',
+      value: number.format(w.installs_28d || 0),
+      subs: ['匿名安装去重 · 含今天'],
+    }),
+    kpiCard({
+      label: '近 7 天活跃账号',
+      value: number.format(w.users_7d || 0),
+      subs: ['有鉴权请求的登录账号'],
+    }),
+    kpiCard({
+      label: '近 28 天活跃账号',
+      value: number.format(w.users_28d || 0),
+      subs: ['有鉴权请求的登录账号'],
+    }),
+  );
+}
+
+function renderRetentionShares(versions, platforms) {
+  const body = $('#retention-share-rows');
+  body.replaceChildren();
+  const groups = [
+    ['版本', versions || []],
+    ['平台', platforms || []],
+  ];
+  let any = false;
+  for (const [dimension, rows] of groups) {
+    const sum = rows.reduce((acc, row) => acc + row.installs, 0);
+    for (const row of rows) {
+      any = true;
+      body.append(el('tr', {},
+        el('td', {}, el('span', { class: 'tag' }, dimension)),
+        el('td', { class: 'mono' }, row.label),
+        el('td', { class: 'numeric' }, number.format(row.installs)),
+        el('td', {}, retentionRate(row.installs, sum)),
+      ));
+    }
+  }
+  $('#retention-share-empty').hidden = any;
+}
+
+function featureLabel(feature) {
+  return FEATURE_LABELS[feature] || feature;
+}
+
+function featureUsageCell(row) {
+  const used = Number(row?.used_installs) || 0;
+  const active = Number(row?.active_installs) || 0;
+  const width = active > 0 ? Math.min(100, (used / active) * 100) : 0;
+  const bar = el('span');
+  bar.style.width = `${width.toFixed(1)}%`;
+  return el('div', { class: 'retention-cell' },
+    el('span', { class: 'retention-meter', 'aria-hidden': 'true' }, bar),
+    el('span', {}, `${retentionRate(used, active)} · ${number.format(used)} / ${number.format(active)}`),
+  );
+}
+
+function renderRetentionFeatures(report) {
+  const body = $('#retention-feature-rows');
+  body.replaceChildren();
+  const byDays = new Map((report.feature_windows || []).map((window) => [window.days, window.features]));
+  const mapByFeature = (rows) => new Map((rows || []).map((row) => [row.feature, row]));
+  const week = mapByFeature(byDays.get(7));
+  const month = mapByFeature(byDays.get(28));
+  const selected = report.features || [];
+  for (const row of selected) {
+    body.append(el('tr', {},
+      el('td', {}, el('div', {}, featureLabel(row.feature)), el('div', { class: 'hint small-hint mono' }, row.feature)),
+      el('td', {}, featureUsageCell(row)),
+      el('td', {}, featureUsageCell(week.get(row.feature))),
+      el('td', {}, featureUsageCell(month.get(row.feature))),
+    ));
+  }
+
+  const featureIds = selected.map((row) => row.feature);
+  const head = $('#retention-feature-daily-head');
+  head.replaceChildren(
+    el('th', { scope: 'col' }, '日期'),
+    el('th', { scope: 'col' }, '安装分母'),
+    ...featureIds.map((feature) => el('th', { scope: 'col' }, featureLabel(feature))),
+  );
+  const dailyBody = $('#retention-feature-daily-rows');
+  dailyBody.replaceChildren();
+  for (const day of [...(report.feature_daily || [])].reverse()) {
+    const counts = new Map((day.features || []).map((row) => [row.feature, row.used_installs]));
+    dailyBody.append(el('tr', {},
+      el('td', { class: 'mono nowrap' }, day.day),
+      el('td', { class: 'numeric' }, number.format(day.active_installs)),
+      ...featureIds.map((feature) => el('td', { class: 'numeric' },
+        retentionRate(counts.get(feature) || 0, day.active_installs))),
     ));
   }
 }

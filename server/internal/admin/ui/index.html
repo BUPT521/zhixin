@@ -405,6 +405,7 @@
       <p id="retention-status" class="status-banner inline-notice" role="status" hidden></p>
       <div id="retention-report" hidden>
         <dl id="retention-kpis" class="kpi-grid kpi-4"></dl>
+        <dl id="retention-window-kpis" class="kpi-grid kpi-4" aria-label="周活与月活"></dl>
         <section class="surface-card" aria-labelledby="retention-chart-title">
           <div class="card-head">
             <div>
@@ -448,6 +449,44 @@
             </table>
           </div>
           <p class="hint card-footnote">匿名安装标识只保存哈希与日期，保留 180 天；队列留存仅统计匿名安装，不含学习内容。</p>
+        </section>
+        <section class="surface-card" aria-labelledby="retention-share-title">
+          <div class="card-head">
+            <div>
+              <h2 id="retention-share-title">版本与平台分布</h2>
+              <p class="hint small-hint">所选区间内有版本或平台记录的匿名安装，按安装去重；登录用户与未提供版本、平台的旧客户端不在这两项分布里。</p>
+            </div>
+          </div>
+          <p id="retention-share-empty" class="empty" hidden>所选区间还没有带版本或平台记录的匿名安装。</p>
+          <div class="scroll table-frame" role="region" aria-labelledby="retention-share-title" tabindex="0">
+            <table class="grid usage-table retention-table">
+              <thead><tr><th scope="col">维度</th><th scope="col">版本 / 平台</th><th scope="col">安装数</th><th scope="col">占同维度安装比例</th></tr></thead>
+              <tbody id="retention-share-rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="surface-card" aria-labelledby="retention-feature-title">
+          <div class="card-head">
+            <div>
+              <h2 id="retention-feature-title">功能使用</h2>
+              <p class="hint small-hint">使用率 = 用过该功能的活跃安装数 / 当天活跃安装数。分母是匿名活跃安装与有功能记录的安装的并集；登录设备只报功能，不写匿名活跃，登录但当天没有记录任何受统计功能的设备不在安装级分母里。</p>
+            </div>
+          </div>
+          <div class="scroll table-frame" role="region" aria-labelledby="retention-feature-title" tabindex="0">
+            <table class="grid usage-table retention-table">
+              <thead><tr><th scope="col">功能</th><th scope="col">所选区间使用率</th><th scope="col">近 7 天</th><th scope="col">近 28 天</th></tr></thead>
+              <tbody id="retention-feature-rows"></tbody>
+            </table>
+          </div>
+          <details class="card-footnote">
+            <summary>逐日功能使用明细</summary>
+            <div class="scroll table-frame" role="region" aria-label="逐日功能使用明细" tabindex="0">
+              <table class="grid usage-table retention-table">
+                <thead><tr id="retention-feature-daily-head"></tr></thead>
+                <tbody id="retention-feature-daily-rows"></tbody>
+              </table>
+            </div>
+          </details>
         </section>
       </div>
     </section>

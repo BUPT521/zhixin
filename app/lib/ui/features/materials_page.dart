@@ -121,6 +121,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    AppScope.of(context).recordTelemetryFeature('materials');
     _subscribe();
   }
 

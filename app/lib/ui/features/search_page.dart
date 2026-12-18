@@ -3,6 +3,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app_scope.dart';
 import '../../application/memory_service.dart';
 import '../../application/plan_search.dart';
 import '../../domain/models/evidence.dart';
@@ -67,6 +68,7 @@ class _SearchPageState extends State<SearchPage> {
   final _scroll = ScrollController();
   final _debounce = Debouncer();
   String _query = '';
+  bool _telemetryRecorded = false;
 
   @override
   void initState() {
@@ -78,6 +80,15 @@ class _SearchPageState extends State<SearchPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) focusSearchAfterTransition(context, _input.focus);
       });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_telemetryRecorded) {
+      _telemetryRecorded = true;
+      AppScope.of(context).recordTelemetryFeature('search');
     }
   }
 

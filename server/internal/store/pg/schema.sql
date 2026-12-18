@@ -305,14 +305,27 @@ CREATE TABLE user_active (
   PRIMARY KEY (user_id, day)
 );
 
--- 未登录设备的匿名活跃：只保存安装标识的 HMAC-SHA256 与日期，原始标识不落库；
--- 按 180 天滚动删除（ADR-0019）。保留期的每日清理按 day 全表扫描，表在万行以下，
--- 不为它单建索引（审查 V4）。
+-- 未登录设备的匿名活跃：只保存安装标识的 HMAC-SHA256、日期与可选的版本、平台，
+-- 原始标识不落库；按 180 天滚动删除（ADR-0019、ADR-0138）。保留期的每日清理按 day
+-- 全表扫描，表在万行以下，不为它单建索引（审查 V4）。
 CREATE TABLE install_active (
   install_hash  TEXT NOT NULL,
   day           DATE NOT NULL,
+  app_version   TEXT,
+  platform      TEXT,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (install_hash, day)
+);
+
+-- 按天去重的功能使用位（ADR-0138）：同一个安装同一天同一功能一行，只说明
+-- “今天用过”，不保存次数、顺序、内容或页面；安装标识同样只存 HMAC-SHA256。
+-- 与 install_active 一起按 180 天滚动删除；每日清理按 day 全表扫描。
+CREATE TABLE install_feature_active (
+  install_hash  TEXT NOT NULL,
+  day           DATE NOT NULL,
+  feature       TEXT NOT NULL CHECK (feature IN
+    ('records', 'search', 'ai_chat', 'review_plan', 'materials', 'memory', 'sync_backup', 'import_export')),
+  PRIMARY KEY (install_hash, day, feature)
 );
 
 -- 按账号调整每日免费积分：没有行或者 daily_points 为空时用 ZHIXIN_LLM_DAILY_FREE_POINTS。

@@ -23,6 +23,19 @@ final String appVersion =
     '${appBuildName ?? 'unknown'}${kDebugMode ? '-dev' : ''}+'
     '${appBuildNumber ?? 'unknown'}';
 
+/// 遥测上报使用的平台枚举（ADR-0138），与 Flutter 默认目标平台逐一对应。
+String telemetryPlatformName() {
+  if (kIsWeb) return 'web';
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.android => 'android',
+    TargetPlatform.iOS => 'ios',
+    TargetPlatform.fuchsia => 'fuchsia',
+    TargetPlatform.linux => 'linux',
+    TargetPlatform.macOS => 'macos',
+    TargetPlatform.windows => 'windows',
+  };
+}
+
 /// 界面上显示的版本串：开发包带提交编号，例如 `0.5.0-dev+6·a1b2c3d`；工作区有
 /// 未提交改动时再加 `-dirty`，与 `git describe` 的写法一致。
 ///

@@ -1175,16 +1175,39 @@ paths:
       security: []
       summary: 匿名上报一次活跃
       description: |
-        没有登录的设备每天最多上报一次，内容只有随机安装标识、应用版本与平台，
-        不含学习内容。服务端按收到的自然日保存一行，只存安装标识的
-        HMAC-SHA256，原始标识不落库；同一标识同一天重复上报是幂等的，客户端丢失
-        响应后原样重试安全。登录用户的活跃由服务端按请求日期统计，不需要调用这个
-        接口。数据按 180 天滚动删除。
+        没有登录的设备每天最多上报一次，必填随机安装标识，可选应用版本、平台与
+        当天用过的功能名称，不含学习内容、设备型号、页面路径或停留时长。服务端
+        按收到的自然日保存活跃行与功能位，只存安装标识的 HMAC-SHA256，原始标识
+        不落库；同一标识同一天重复上报是幂等的，只补全缺失的版本与平台。登录用户
+        的活跃仍由服务端按请求日期统计，客户端登录后改用 `/v1/telemetry/features`
+        只报功能位。匿名活跃与功能位都按 180 天滚动删除。
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/TelemetryPing" }
+      responses:
+        "204": { description: 已记录，或今天已经记录过 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/telemetry/features:
+    post:
+      tags: [app]
+      security: []
+      summary: 匿名补报当天用过的功能
+      description: |
+        登录设备每天上报，或在未登录设备当天稍后首次使用新功能时补报尚未发送的
+        功能位。请求只含随机安装标识与功能名称，不写匿名活跃、登录活跃或版本、
+        平台；服务端按收到的自然日幂等保存，同一安装同一天同一功能只留一行。
+        功能名称只接受与 `/v1/telemetry/active` 相同的白名单并去重，最多 16 项。
+        与活跃上报共用按来源地址与全局写入上限。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TelemetryFeaturesPing" }
       responses:
         "204": { description: 已记录，或今天已经记录过 }
         "400": { $ref: "#/components/responses/Problem" }
@@ -2177,7 +2200,7 @@ components:
         returned_28d: { type: integer, format: int64, description: 28 天内再次活跃的安装数，不含首次当天 }
     AdminRetentionReport:
       type: object
-      required: [timezone, days, daily, cohorts]
+      required: [timezone, days, daily, cohorts, versions, platforms, active_windows, features, feature_windows, feature_daily]
       properties:
         timezone: { type: string, description: 计算自然日用的时区，取自 ZHIXIN_TIMEZONE }
         days: { type: integer, description: 本次返回的天数，与请求一致 }
@@ -2187,6 +2210,74 @@ components:
         cohorts:
           type: array
           items: { $ref: "#/components/schemas/AdminRetentionCohort" }
+        versions:
+          type: array
+          description: 所选区间内非空版本的去重匿名安装分布
+          items: { $ref: "#/components/schemas/AdminRetentionValue" }
+        platforms:
+          type: array
+          description: 所选区间内非空平台的去重匿名安装分布
+          items: { $ref: "#/components/schemas/AdminRetentionValue" }
+        active_windows: { $ref: "#/components/schemas/AdminActiveWindows" }
+        features:
+          type: array
+          description: 所选区间内各功能的使用数；使用率的分母是 install_hash 并集
+          items: { $ref: "#/components/schemas/AdminFeatureUsage" }
+        feature_windows:
+          type: array
+          description: 固定以今天为终点的 7 天与 28 天功能窗口
+          items: { $ref: "#/components/schemas/AdminFeatureWindow" }
+        feature_daily:
+          type: array
+          description: 所选区间的逐日功能使用数与安装级分母
+          items: { $ref: "#/components/schemas/AdminFeatureDay" }
+    AdminRetentionValue:
+      type: object
+      required: [label, installs]
+      properties:
+        label: { type: string, description: 版本号或平台枚举 }
+        installs: { type: integer, format: int64, description: 去重安装数 }
+    AdminActiveWindows:
+      type: object
+      description: 以今天为终点、往前 7 天与 28 天的去重活跃
+      required: [installs_7d, installs_28d, users_7d, users_28d]
+      properties:
+        installs_7d: { type: integer, format: int64, description: 最近 7 天有匿名活跃的安装数 }
+        installs_28d: { type: integer, format: int64, description: 最近 28 天有匿名活跃的安装数 }
+        users_7d: { type: integer, format: int64, description: 最近 7 天有鉴权请求的登录账号数 }
+        users_28d: { type: integer, format: int64, description: 最近 28 天有鉴权请求的登录账号数 }
+    AdminFeatureUsage:
+      type: object
+      required: [feature, used_installs, active_installs]
+      properties:
+        feature:
+          type: string
+          description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+        used_installs: { type: integer, format: int64, description: 用过该功能的去重安装数 }
+        active_installs: { type: integer, format: int64, description: 匿名活跃与功能使用位安装的并集去重数（使用率分母） }
+    AdminFeatureWindow:
+      type: object
+      required: [days, features]
+      properties:
+        days: { type: integer, enum: [7, 28] }
+        features:
+          type: array
+          items: { $ref: "#/components/schemas/AdminFeatureUsage" }
+    AdminFeatureDay:
+      type: object
+      required: [day, active_installs, features]
+      properties:
+        day: { type: string, format: date }
+        active_installs: { type: integer, format: int64, description: 当天安装级分母 }
+        features:
+          type: array
+          items: { $ref: "#/components/schemas/AdminFeatureDayUse" }
+    AdminFeatureDayUse:
+      type: object
+      required: [feature, used_installs]
+      properties:
+        feature: { type: string }
+        used_installs: { type: integer, format: int64 }
     AdminErrorIssue:
       type: object
       description: 管理后台只读视图中的 GlitchTip 问题摘要
@@ -2982,3 +3073,36 @@ components:
           minLength: 16
           maxLength: 128
           description: 首次启动时随机生成并保存在应用私有目录，卸载或清空数据后重新生成
+        app_version:
+          type: string
+          maxLength: 64
+          pattern: "^[0-9A-Za-z._+\\-]{1,64}$"
+          description: 应用版本串，例如 0.5.0-dev+7；仅未登录活跃用于版本分布
+        platform:
+          type: string
+          pattern: "^(android|ios|fuchsia|linux|macos|windows|web)$"
+          description: 客户端平台枚举；仅未登录活跃用于平台分布
+        features:
+          type: array
+          maxItems: 16
+          description: 当天真正用过的功能名称，服务端按白名单去重；可选
+          items:
+            type: string
+            description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+    TelemetryFeaturesPing:
+      type: object
+      required: [install_id]
+      additionalProperties: false
+      properties:
+        install_id:
+          type: string
+          minLength: 16
+          maxLength: 128
+          description: 首次启动时生成并保存在应用私有目录的匿名安装标识
+        features:
+          type: array
+          maxItems: 16
+          description: 当天新用过或尚未发送的功能名称；服务端按白名单去重
+          items:
+            type: string
+            description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export

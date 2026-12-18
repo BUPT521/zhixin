@@ -8,7 +8,7 @@ import '../data/atomic_file.dart';
 ///
 /// 正文改动（采集范围、第三方清单、权利与期限这类实质内容）之后加一；启动时
 /// 存下的版本比它旧，就在首页上弹一次同意对话框，同意之后再恢复联网功能。
-const int kTermsVersion = 3;
+const int kTermsVersion = 4;
 
 /// 首次启动引导停在哪一步：登录、选择外观。
 ///

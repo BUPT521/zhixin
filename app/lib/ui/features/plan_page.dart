@@ -64,6 +64,7 @@ class _PlanPageState extends State<PlanPage> with FailureReporting<PlanPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    AppScope.of(context).recordTelemetryFeature('review_plan');
     _stream ??= _watchOverview();
   }
 

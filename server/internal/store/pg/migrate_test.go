@@ -47,6 +47,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0009 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
+		`DROP TABLE IF EXISTS install_feature_active`,
 		`CREATE TABLE sync_state (
 			user_id TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
 			head BIGINT NOT NULL DEFAULT 0,
@@ -89,6 +90,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 		)`,
 		`ALTER TABLE sync_device ADD COLUMN IF NOT EXISTS snapshot_capable BOOLEAN NOT NULL DEFAULT false`,
 		`ALTER TABLE llm_provider DROP COLUMN IF EXISTS protocol`,
+		`ALTER TABLE install_active ALTER COLUMN app_version SET DEFAULT '', ALTER COLUMN app_version SET NOT NULL, ALTER COLUMN platform SET DEFAULT '', ALTER COLUMN platform SET NOT NULL`,
 		`INSERT INTO sync_state (user_id, head, trimmed_through) VALUES ('u-mig', 1, 0)`,
 		`INSERT INTO sync_commit (user_id, seq, uid, kind, device_id, schema_version, actor, action, created_at, changes)
 		 VALUES ('u-mig', 1, 'uid-1', 'write', 'd1', 34, 'user', '记录', '2026-12-01 10:00:00', $1)`,
@@ -118,8 +120,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 8 {
-		t.Fatalf("应应用 8 个新迁移（0002 至 0009），实际 %d", ran)
+	if ran != 9 {
+		t.Fatalf("应应用 9 个新迁移（0002 至 0010），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)

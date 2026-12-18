@@ -89,3 +89,95 @@ func TestAdminRetentionEmpty(t *testing.T) {
 			report.Days, len(report.Daily), len(report.Cohorts))
 	}
 }
+
+// TestAdminRetentionShowsProfileFeatureUsageAndWindows 核对 ADR-0138 的派生统计：
+// 版本与平台按区间去重、功能使用率的安装级分母含仅上报功能的登录设备、固定
+// 7/28 天窗口与所选区间的逐日趋势都从同一份留存报告返回。
+func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
+	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	ctx := context.Background()
+	loc := h.cfg.Location
+	day := func(offset int) string {
+		return time.Now().In(loc).AddDate(0, 0, offset).Format("2006-01-02")
+	}
+	// 昨天一个旧版本安装回来；今天同一安装升级到新版本，另一个安装今天首次出现。
+	if err := h.stores.Retention.RecordInstallActive(ctx, "install-a", day(-1), "0.4.0", "android", []string{"search"}); err != nil {
+		t.Fatalf("seed yesterday: %v", err)
+	}
+	if err := h.stores.Retention.RecordInstallActive(ctx, "install-a", day(0), "1.0.0", "android", []string{"records", "search"}); err != nil {
+		t.Fatalf("seed install-a: %v", err)
+	}
+	if err := h.stores.Retention.RecordInstallActive(ctx, "install-b", day(0), "1.0.0", "ios", []string{"records"}); err != nil {
+		t.Fatalf("seed install-b: %v", err)
+	}
+	// 登录设备只上报功能位：不应写 install_active，但应进入功能使用率的分母与分子。
+	if err := h.stores.Retention.MarkInstallFeatures(ctx, "install-c", day(0), []string{"search"}); err != nil {
+		t.Fatalf("seed logged-in feature report: %v", err)
+	}
+	h.register("retention-features@example.test")
+
+	var report api.AdminRetentionReport
+	if code := h.json("GET", "/admin/v1/retention?days=7", testAdminToken, nil, &report); code != http.StatusOK {
+		t.Fatalf("retention: %d", code)
+	}
+	if report.Days != 7 || len(report.Daily) != 7 || report.ActiveWindows.Installs7d != 2 || report.ActiveWindows.Installs28d != 2 {
+		t.Fatalf("日活跃与周月活不对：%+v windows=%+v", report.Daily, report.ActiveWindows)
+	}
+	if report.ActiveWindows.Users7d != 1 || report.ActiveWindows.Users28d != 1 {
+		t.Fatalf("登录账号周月活不对：%+v", report.ActiveWindows)
+	}
+	if got := report.Daily[6]; got.Installs != 2 || got.Users != 1 {
+		t.Fatalf("今天应有两个匿名安装与一个登录账号，得到 %+v", got)
+	}
+	versions := map[string]int64{}
+	for _, row := range report.Versions {
+		versions[row.Label] = row.Installs
+	}
+	if versions["1.0.0"] != 2 || versions["0.4.0"] != 1 || len(versions) != 2 {
+		t.Fatalf("版本分布不对：%+v", report.Versions)
+	}
+	platforms := map[string]int64{}
+	for _, row := range report.Platforms {
+		platforms[row.Label] = row.Installs
+	}
+	if platforms["android"] != 1 || platforms["ios"] != 1 || len(platforms) != 2 {
+		t.Fatalf("平台分布不对：%+v", report.Platforms)
+	}
+	features := map[string]api.AdminFeatureUsage{}
+	for _, row := range report.Features {
+		features[row.Feature] = row
+	}
+	if features["records"].UsedInstalls != 2 || features["records"].ActiveInstalls != 3 {
+		t.Fatalf("records 使用率不对：%+v", features["records"])
+	}
+	if features["search"].UsedInstalls != 2 || features["search"].ActiveInstalls != 3 {
+		t.Fatalf("search 使用率不对（登录设备的功能位应计入分子分母）：%+v", features["search"])
+	}
+	if features["ai_chat"].UsedInstalls != 0 || features["ai_chat"].ActiveInstalls != 3 {
+		t.Fatalf("未使用的功能也应有分母与 0 分子：%+v", features["ai_chat"])
+	}
+	if len(report.FeatureWindows) != 2 || report.FeatureWindows[0].Days != 7 || report.FeatureWindows[1].Days != 28 {
+		t.Fatalf("功能固定窗口应为 7 天与 28 天：%+v", report.FeatureWindows)
+	}
+	if len(report.FeatureWindows[0].Features) != 8 || len(report.Features) != 8 {
+		t.Fatalf("白名单八项都应返回：%d %d", len(report.FeatureWindows[0].Features), len(report.Features))
+	}
+	if len(report.FeatureDaily) != 7 {
+		t.Fatalf("功能逐日趋势应覆盖所选七天，得到 %d", len(report.FeatureDaily))
+	}
+	today := report.FeatureDaily[6]
+	if today.ActiveInstalls != 3 {
+		t.Fatalf("今天安装级分母应为 3（匿名两个与登录功能上报一个），得到 %+v", today)
+	}
+	todayUse := map[string]int64{}
+	for _, row := range today.Features {
+		todayUse[row.Feature] = row.UsedInstalls
+	}
+	if todayUse["records"] != 2 || todayUse["search"] != 2 {
+		t.Fatalf("今天功能分子不对：%+v", today.Features)
+	}
+	yesterday := report.FeatureDaily[5]
+	if yesterday.ActiveInstalls != 1 {
+		t.Fatalf("昨天安装级分母应为 1，得到 %+v", yesterday)
+	}
+}

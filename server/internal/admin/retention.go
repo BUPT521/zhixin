@@ -39,10 +39,19 @@ func (a *RetentionAdmin) Report(w http.ResponseWriter, r *http.Request, params a
 		return
 	}
 	out := api.AdminRetentionReport{
-		Timezone: report.Timezone,
-		Days:     report.Days,
-		Daily:    make([]api.AdminRetentionDay, 0, len(report.Daily)),
-		Cohorts:  make([]api.AdminRetentionCohort, 0, len(report.Cohorts)),
+		Timezone:       report.Timezone,
+		Days:           report.Days,
+		Daily:          make([]api.AdminRetentionDay, 0, len(report.Daily)),
+		Cohorts:        make([]api.AdminRetentionCohort, 0, len(report.Cohorts)),
+		Versions:       make([]api.AdminRetentionValue, 0, len(report.Versions)),
+		Platforms:      make([]api.AdminRetentionValue, 0, len(report.Platforms)),
+		Features:       featureUsageDTO(report.Features),
+		FeatureWindows: make([]api.AdminFeatureWindow, 0, len(report.FeatureWindows)),
+		FeatureDaily:   make([]api.AdminFeatureDay, 0, len(report.FeatureDaily)),
+		ActiveWindows: api.AdminActiveWindows{
+			Installs7d: report.Windows.Installs7d, Installs28d: report.Windows.Installs28d,
+			Users7d: report.Windows.Users7d, Users28d: report.Windows.Users28d,
+		},
 	}
 	for _, day := range report.Daily {
 		out.Daily = append(out.Daily, api.AdminRetentionDay{
@@ -55,5 +64,36 @@ func (a *RetentionAdmin) Report(w http.ResponseWriter, r *http.Request, params a
 			Returned7d: cohort.Returned7d, Returned28d: cohort.Returned28d,
 		})
 	}
+	for _, value := range report.Versions {
+		out.Versions = append(out.Versions, api.AdminRetentionValue{Label: value.Label, Installs: value.Installs})
+	}
+	for _, value := range report.Platforms {
+		out.Platforms = append(out.Platforms, api.AdminRetentionValue{Label: value.Label, Installs: value.Installs})
+	}
+	for _, window := range report.FeatureWindows {
+		out.FeatureWindows = append(out.FeatureWindows, api.AdminFeatureWindow{
+			Days: api.AdminFeatureWindowDays(window.Days), Features: featureUsageDTO(window.Features),
+		})
+	}
+	for _, day := range report.FeatureDaily {
+		item := api.AdminFeatureDay{
+			Day: openapi_types.Date{Time: day.Day}, ActiveInstalls: day.ActiveInstalls,
+			Features: make([]api.AdminFeatureDayUse, 0, len(day.Features)),
+		}
+		for _, value := range day.Features {
+			item.Features = append(item.Features, api.AdminFeatureDayUse{Feature: value.Feature, UsedInstalls: value.Installs})
+		}
+		out.FeatureDaily = append(out.FeatureDaily, item)
+	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func featureUsageDTO(rows []retention.FeatureUsage) []api.AdminFeatureUsage {
+	out := make([]api.AdminFeatureUsage, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, api.AdminFeatureUsage{
+			Feature: row.Feature, UsedInstalls: row.UsedInstalls, ActiveInstalls: row.ActiveInstalls,
+		})
+	}
+	return out
 }

@@ -35,20 +35,48 @@ func NewHandler(
 // 之后调用一次；不调用时只按来源地址限制，与之前的行为一致。传 nil 表示关闭。
 func (h *Handler) SetGlobalLimiter(l *httpx.Limiter) { h.write.SetGlobalLimiter(l) }
 
-// Report 接收一次匿名活跃。成功与“今天已经记录过”都返回 204，客户端不需要
-// 区分；字段不合法返回 400，由客户端检查自己的安装标识生成逻辑。
+// Report 接收一次未登录设备的匿名活跃与可选功能位。成功与“今天已经记录过”都
+// 返回 204，客户端不需要区分；字段不合法返回 400。
 func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 	var in api.TelemetryPing
 	if !h.write.Decode(w, r, &in) {
 		return
 	}
-	err := h.svc.RecordInstall(r.Context(), Ping{
-		InstallID: in.InstallId,
-	})
+	h.writeResult(w, r, h.svc.RecordInstall(r.Context(), pingFromTelemetry(in)))
+}
+
+// Features 接收登录设备或当天新增功能位的补报，只写功能表，不写匿名活跃。
+func (h *Handler) Features(w http.ResponseWriter, r *http.Request) {
+	var in api.TelemetryFeaturesPing
+	if !h.write.Decode(w, r, &in) {
+		return
+	}
+	ping := Ping{InstallID: in.InstallId}
+	if in.Features != nil {
+		ping.Features = *in.Features
+	}
+	h.writeResult(w, r, h.svc.RecordFeatures(r.Context(), ping))
+}
+
+func pingFromTelemetry(in api.TelemetryPing) Ping {
+	ping := Ping{InstallID: in.InstallId}
+	if in.AppVersion != nil {
+		ping.AppVersion = *in.AppVersion
+	}
+	if in.Platform != nil {
+		ping.Platform = *in.Platform
+	}
+	if in.Features != nil {
+		ping.Features = *in.Features
+	}
+	return ping
+}
+
+func (h *Handler) writeResult(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrInvalid):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
-			"install_id must be 16 to 128 letters, digits, '-' or '_'")
+			"install_id, app_version, platform or features is invalid")
 	case err != nil:
 		httpx.WriteInternal(w, r, h.log, err)
 	default:
