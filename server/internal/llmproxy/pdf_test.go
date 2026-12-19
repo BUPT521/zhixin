@@ -244,7 +244,7 @@ func decodePDFProblem(t *testing.T, rec *httptest.ResponseRecorder) api.Problem 
 }
 
 // TestParsePDFHandlerFineParseBilling 不依赖 PostgreSQL，直接用替身核对处理器：
-// 未配置与缺附件的拦截、失败与超时的 0 结算、按请求页数预留、按上游成本或过滤后
+// 未配置与缺附件的拦截、失败与超时的 0 结算、按请求页数预留、按过滤后
 // 页数结算，以及响应只含请求页与两个字段。
 func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 	pdfBytes := []byte("%PDF-1.4\nhandler")
@@ -308,7 +308,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		}
 	})
 
-	t.Run("success filters pages and settles upstream cost", func(t *testing.T) {
+	t.Run("only unique successful pages count even with inflated upstream cost", func(t *testing.T) {
 		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
 		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
 		images := &pdfFakeImages{blobs: blobs}
@@ -322,7 +322,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 				{PageNo: 2, Content: "重复的第2页"},
 				{PageNo: 5, Content: "范围外后页"},
 			},
-			CostMicroYuan: 6000,
+			CostMicroYuan: 99000,
 			Images:        map[string][]byte{imageSHA: imageBytes},
 		}}
 		proxy := newPDFTestProxy(cfg, quota, blobs, images, parser)
@@ -362,7 +362,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		}
 	})
 
-	t.Run("missing upstream cost falls back to filtered page count", func(t *testing.T) {
+	t.Run("filtered page count without upstream cost", func(t *testing.T) {
 		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
 		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
 		parser := &pdfFakeParser{out: PdfParsedOutput{Pages: []api.PdfParsePage{
@@ -390,10 +390,10 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		}
 	})
 
-	t.Run("empty filtered pages without cost settle zero", func(t *testing.T) {
+	t.Run("blank and out of range pages settle zero despite upstream cost", func(t *testing.T) {
 		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
 		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
-		parser := &pdfFakeParser{out: PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 2, Content: "范围外页"}}}}
+		parser := &pdfFakeParser{out: PdfParsedOutput{CostMicroYuan: 5000, Pages: []api.PdfParsePage{{PageNo: 1, Content: "  "}, {PageNo: 2, Content: "范围外页"}}}}
 		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
 		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"pages":[]`) {

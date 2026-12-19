@@ -9,6 +9,7 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/application/service_runtime.dart';
+import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/application/feedback_service.dart';
@@ -46,6 +47,7 @@ class _RecordingClient extends http.BaseClient {
 
   final http.Client _inner;
   List<String> pageHashes = [];
+  final emptyPages = <int>{};
   final List<Map<String, Object?>> parseRequests = [];
   bool loseReceipt = false;
   bool losePush = false;
@@ -65,15 +67,16 @@ class _RecordingClient extends http.BaseClient {
         Stream.value(
           utf8.encode(
             jsonEncode({
-              'cost_points': 3,
+              'cost_points': emptyPages.contains(from) ? 0 : 3,
               'pages': [
                 for (var page = from; page <= to; page++)
-                  {
-                    'page_no': page,
-                    'content': '精细正文第 $page 页',
-                    if (page - from < pageHashes.length)
-                      'image_hash': pageHashes[page - from],
-                  },
+                  if (!emptyPages.contains(page))
+                    {
+                      'page_no': page,
+                      'content': '精细正文第 $page 页',
+                      if (page - from < pageHashes.length)
+                        'image_hash': pageHashes[page - from],
+                    },
               ],
             }),
           ),
@@ -314,6 +317,83 @@ void main() {
     expect(await restarted.repo.rowPayload('learning_goal', 'b'), isNotNull);
     expect(recording.paths.where((p) => p.endsWith('/rebaseline')), isEmpty);
     expect((await restarted.status()).firstPushInterrupted, isFalse);
+  });
+
+  test('页范围取消后重建服务只续取未完成页', () async {
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: dir.path),
+      syncPreferences: SyncPreferencesStore(filesDir: dir.path),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: recording),
+    );
+    addTearDown(account.dispose);
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'assets@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final id = user.session!.userId;
+    final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(db.close);
+    final assets = AssetStore(filesDir: dir.path);
+    final repository = MaterialRepository(db, assets: assets);
+    final bytes = Uint8List.fromList([3, 4, 5]);
+    final hash = AssetStore.hashBytes(bytes);
+    final materialId = await repository.createWithPages(
+      title: 'PDF',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'doc.pdf',
+      totalPages: 2,
+      pages: const [
+        (pageNo: 1, content: '第一页轻量正文', label: null, imageHash: null),
+        (pageNo: 2, content: '第二页轻量正文', label: null, imageHash: null),
+      ],
+      sourceFile: (name: 'doc.pdf', hash: hash, bytes: bytes),
+    );
+    MaterialService openService() => MaterialService(
+      materials: repository,
+      transactions: WriteTransactions(db),
+      assets: assets,
+      account: account,
+      receipts: ActionReceiptRepository(db),
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => dir.path,
+      ),
+    );
+    server.blobs[id] = <String, Uint8List>{};
+    final job = await openService().pdfJob(materialId);
+    final subscription = job.changes.listen((_) {
+      if (job.completed == 1 && job.running && !job.cancelling) job.cancel();
+    });
+    addTearDown(subscription.cancel);
+    await job.run(1, 2);
+    expect(job.pending, isTrue);
+    expect(job.completed, 1);
+    final restored = await openService().pdfJob(materialId);
+    expect(restored.completed, 1);
+    await restored.run(1, 2);
+    expect(restored.pending, isFalse);
+    expect(restored.cost, 6);
+    expect(recording.parseRequests.map((r) => r['page_from']), [1, 2]);
+    expect((await repository.page(materialId, 2))!.content, '精细正文第 2 页');
+
+    // 新一轮的首个请求没有正文，后续页仍能完成。再次续取只请求缺页。
+    recording.emptyPages.add(1);
+    await restored.run(1, 2);
+    expect(restored.pending, isTrue);
+    expect(restored.completed, 1);
+    expect(restored.cost, 3);
+    expect((await repository.page(materialId, 1))!.content, '精细正文第 1 页');
+    recording.emptyPages.clear();
+    await restored.run(1, 2);
+    expect(restored.completed, 2);
+    expect(restored.cost, 6);
+    expect(recording.parseRequests.map((r) => r['page_from']), [1, 2, 1, 2, 1]);
+    await expectLater(restored.run(2, 1), throwsA(isA<UserFailure>()));
+    await expectLater(restored.run(1, 3), throwsA(isA<UserFailure>()));
   });
 
   test('精细解析只替换请求的一页，页图下载失败仍保存已计费正文', () async {

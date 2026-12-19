@@ -9,6 +9,7 @@ import '../design/theme.dart';
 
 import '../../app_scope.dart';
 import '../../application/user_failure.dart';
+import '../../application/material_service.dart';
 import '../../domain/models/material.dart';
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
@@ -557,6 +558,22 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     return null;
   }
 
+  Future<void> _showRange(Material material) async {
+    try {
+      final job = await AppScope.of(context).library.material
+          .pdfJob(material.id);
+      if (!mounted) return;
+      await showZhixinDialog<void>(
+        context: context,
+        builder: (_) => _RangeDialog(job, _pageNo ?? 1),
+      );
+    } on UserFailure catch (e) {
+      if (mounted) showToast(context, e.message);
+    } catch (_) {
+      if (mounted) showToast(context, '读取解析进度失败，请检查本机存储');
+    }
+  }
+
   /// 顶栏更多菜单：页内查找、更正这一页、更正记录、归属与删除都收在这里。
   List<ZhixinMenuItem> _menuItems(Material material) {
     final page = _currentPage;
@@ -573,6 +590,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           onSelected: () {
             if (page != null) _refinePage(material, page);
           },
+        ),
+      if (material.sourceKind == MaterialSourceKind.pdf)
+        ZhixinMenuItem(
+          label: '按范围精细解析与进度',
+          enabled: !_refiningPage,
+          onSelected: () => _showRange(material),
         ),
       ZhixinMenuItem(
         label: '更正这一页',
@@ -1217,4 +1240,115 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
       ],
     );
   }
+}
+
+class _RangeDialog extends StatefulWidget {
+  const _RangeDialog(this.job, this.page);
+  final PdfRangeJob job;
+  final int page;
+  @override
+  State<_RangeDialog> createState() => _RangeDialogState();
+}
+
+class _RangeDialogState extends State<_RangeDialog> {
+  PdfRangeJob get job => widget.job;
+  late final first = TextEditingController(
+    text: '${job.pending ? job.from : widget.page}',
+  );
+  late final last = TextEditingController(
+    text: '${job.pending ? job.to : widget.page}',
+  );
+  String? error;
+  @override
+  void dispose() {
+    first.dispose();
+    last.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    final a = int.tryParse(first.text.trim()) ?? 0;
+    final b = int.tryParse(last.text.trim()) ?? 0;
+    if (a < 1 || b < a || b > job.limit) {
+      setState(() => error = '请输入 1 至 ${job.limit} 之间的起止页码，末页不能早于首页');
+      return;
+    }
+    final resume = job.pending && a == job.from && b == job.to;
+    if (job.pending && !resume) {
+      final ok = await confirmZhixin(
+        context: context,
+        title: '改用新范围？',
+        content: const Text('原进度将被替换，重叠页重新解析会再次计费。'),
+        confirmLabel: '替换进度',
+      );
+      if (!ok || !mounted) return;
+    }
+    setState(() => error = null);
+    await job.run(a, b);
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<void>(
+    stream: job.changes,
+    builder: (context, _) => ZhixinDialogLayout(
+      title: const Text('按范围精细解析'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('上传原 PDF，逐页识别并更新正文，按成功页扣积分。关闭窗口后继续，取消时会处理完已发出的这一页。'),
+          const SizedBox(height: 12),
+          if (!job.running) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: forui.FTextField(
+                    label: const Text('起始页'),
+                    keyboardType: TextInputType.number,
+                    control: .managed(controller: first),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: forui.FTextField(
+                    label: const Text('结束页'),
+                    keyboardType: TextInputType.number,
+                    control: .managed(controller: last),
+                  ),
+                ),
+              ],
+            ),
+            if (error != null) Text(error!),
+          ],
+          if (job.from > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              '第 ${job.from}–${job.to} 页 · 已保存 ${job.completed}/${job.total} 页 · ${job.cost.toStringAsFixed(1)} 积分',
+            ),
+            if (job.running)
+              Text(
+                job.cancelling
+                    ? '正在取消'
+                    : job.current > 0
+                    ? '正在解析第 ${job.current} 页'
+                    : '正在准备',
+              ),
+            if (!job.pending && !job.running) const Text('已完成，再次解析将重新计费'),
+          ],
+          if (job.notice != null) Text(job.notice!),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context, label: '关闭'),
+        if (!job.running)
+          confirmZhixinButton(
+            context,
+            label: job.pending ? '继续解析' : '开始解析',
+            onPress: _start,
+          )
+        else if (!job.cancelling)
+          confirmZhixinButton(context, label: '取消解析', onPress: job.cancel),
+      ],
+    ),
+  );
 }

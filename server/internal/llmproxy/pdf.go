@@ -169,12 +169,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	// 避免客户端按 image_hash 下载时 404 导致整次解析失败。
 	p.ingestPDFImages(r.Context(), pr.UserID, out.Images)
 	p.filterDownloadablePDFImages(r.Context(), pr.UserID, pages)
-	var actualCost int64
-	if out.CostMicroYuan > 0 {
-		actualCost = out.CostMicroYuan
-	} else if len(pages) > 0 {
-		actualCost = int64(len(pages)) * perPage
-	}
+	actualCost := int64(len(pages)) * perPage
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
 
 	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
@@ -184,13 +179,13 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 }
 
 // filterPDFPages 只保留 page_no 落在 [pageFrom, pageTo] 内的页，同一页码只保留
-// 上游最先返回的一项，并按页码升序输出。没有可用页时返回空切片而非 nil，让响应
+// 上游最先返回的非空正文，并按页码升序输出。没有可用页时返回空切片而非 nil，让响应
 // 始终序列化为数组。
 func filterPDFPages(pages []api.PdfParsePage, pageFrom, pageTo int) []api.PdfParsePage {
 	out := make([]api.PdfParsePage, 0, len(pages))
 	seen := make(map[int]struct{}, len(pages))
 	for _, page := range pages {
-		if page.PageNo < pageFrom || page.PageNo > pageTo {
+		if page.PageNo < pageFrom || page.PageNo > pageTo || strings.TrimSpace(page.Content) == "" {
 			continue
 		}
 		if _, ok := seen[page.PageNo]; ok {
