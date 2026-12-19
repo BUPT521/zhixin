@@ -731,15 +731,15 @@ void main() {
     var previous = tester.getRect(lens);
     expect(previous.center.dx, closeTo(target, 0.01));
     expect(previous.height, greaterThan(rest.height * 1.2));
-    // 到位后的回落起步要快：32 毫秒内应已经收回四成以上的放大高度，旧版
-    // 240 毫秒缓入缓出在这一刻几乎还没有收缩。
+    // 到位后的回落保持缓入缓出：前 32 毫秒（全程两成）只收回约 8% 的高度，
+    // 不会刚到目标就猛缩一下。
     await tester.pump(const Duration(milliseconds: 32));
     final settling = tester.getRect(lens);
     final growth = previous.height - rest.height;
     expect(
       previous.height - settling.height,
-      greaterThan(growth * 0.4),
-      reason: '到位后立即明显回落，不先停一下再慢慢缩',
+      lessThan(growth * 0.15),
+      reason: '回落前段缓入，不猛缩',
     );
     previous = settling;
     const settleMs = 160;
@@ -760,7 +760,7 @@ void main() {
     expect(
       previous.height,
       closeTo(rest.height, 0.01),
-      reason: '160 毫秒内回落到位，不拖到原先的 240 毫秒',
+      reason: '缩短后的 160 毫秒内回落到位',
     );
     await tester.pumpAndSettle();
     expect(index.value, 3);

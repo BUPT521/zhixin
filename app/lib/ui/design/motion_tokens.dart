@@ -184,18 +184,17 @@ class ZhixinMotion {
   /// 按下反馈的松手回弹时长，与 [pressDown] 用同一条 [flex] 弹簧。
   Duration get pressUp => const Duration(milliseconds: 140);
 
-  /// 玻璃按钮与选中胶囊快速浮起，到位后立即收回。
+  /// 玻璃按钮与选中胶囊快速浮起，到位后缩回。
   Duration get glassRise => const Duration(milliseconds: 64);
 
   /// 选中胶囊与玻璃按钮松手后回到静息尺寸的时长。
   ///
-  /// 比浮起长一档，够透镜落稳又不拖出长尾；从 240 毫秒缩到 160 毫秒，配合
-  /// [glassSettleCurve] 起步即朝静息尺寸收拢，没有缓入的停顿。
+  /// 比浮起长一档，够透镜落稳又比原先的 240 毫秒更短。
   Duration get glassSettle => const Duration(milliseconds: 160);
 
-  /// 选中胶囊与玻璃按钮松开后的回落曲线：第一帧就明显回缩，随后减速贴住
-  /// 静息尺寸，全程不过冲。
-  Curve get glassSettleCurve => Curves.easeOutCubic;
+  /// 选中胶囊与玻璃按钮松开后的回落曲线：缓入缓出，起步与落定都柔和，
+  /// 全程不过冲。
+  Curve get glassSettleCurve => Curves.easeInOut;
 
   /// 按下收起的曲线：前 40% 保持原尺寸，之后按 [flex] 弹簧收起，末尾带约 2% 的
   /// 过冲；松手时反向走同一条弹簧，回弹同样可打断。

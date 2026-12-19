@@ -943,11 +943,11 @@ void main() {
     expect(previous, closeTo(1.06, 0.001));
     await gesture.up();
     await tester.pump();
-    // 松手后第一段立即回缩：32 毫秒时已经退掉近一半的鼓起量，旧版 240 毫秒
-    // 缓入缓出在同一时刻还几乎停在 1.06。
+    // 松手后走缓入缓出：32 毫秒（全程两成）只回落约 8% 的鼓起量，不会一松手
+    // 就猛缩。
     await tester.pump(const Duration(milliseconds: 32));
     previous = _scaleOf(tester, label);
-    expect(previous, lessThan(1.04), reason: '松手后立即回落');
+    expect(previous, greaterThan(1.05), reason: '回落前段保持缓入');
     const settleMs = 160;
     for (var elapsed = 32; elapsed < settleMs; elapsed += 16) {
       await tester.pump(const Duration(milliseconds: 16));
@@ -958,6 +958,7 @@ void main() {
     }
     expect(previous, 1);
     expect(settleMs, const ZhixinMotion().glassSettle.inMilliseconds);
+    expect(const ZhixinMotion().glassSettleCurve, Curves.easeInOut);
   });
 
   testWidgets('按下后先保持原尺寸，再收起并回弹', (tester) async {
