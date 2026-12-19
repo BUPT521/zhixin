@@ -7,6 +7,8 @@ import '../design/theme.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../app_scope.dart';
+import '../../application/learning_service.dart';
+import 'question_picker.dart';
 import 'capture_entry.dart';
 import '../shared/failure_feedback.dart';
 import '../design/zhixin_dialog.dart';
@@ -45,15 +47,29 @@ Future<void> captureQuestion(
     if (planItemId != null) {
       goalId = (await scope.study.plan.itemById(planItemId))?.goalId;
     }
+    var reused = false;
     id = await scope.chat.learning.capture(
       stem: draft.stem,
       goalId: goalId,
       referenceSolution: draft.contextText ?? '',
       imagePaths: paths,
+      chooseDuplicate: (matches) async {
+        final choice = await chooseDuplicateQuestion(
+          context,
+          matches,
+          draft.stem,
+        );
+        reused = choice != null && choice.isNotEmpty;
+        return choice;
+      },
     );
+    if (reused) await discardCapturedImages(scope, paths);
     if (planItemId != null) {
       await scope.study.plan.linkTarget(planItemId, questionId: id);
     }
+  } on CaptureCancelled {
+    await discardCapturedImages(scope, paths);
+    return;
   } catch (error, stack) {
     await discardCapturedImages(scope, paths);
     if (!context.mounted) return;

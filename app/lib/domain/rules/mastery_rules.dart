@@ -1,4 +1,4 @@
-/// 题目掌握度与确定性间隔复习调度规则（01 §3.1、02 §2.3、ADR-0123）。
+/// 题目掌握度与SM-2 自适应复习调度规则（01 §3.1、02 §2.3、ADR-0123）。
 library;
 
 import 'coded_enum.dart';
@@ -27,8 +27,36 @@ enum QuestionMastery implements CodedEnum {
 const int minHintLevel = 0;
 const int maxHintLevelLimit = 5;
 
-/// 默认间隔梯度（天）：1 -> 3 -> 7 -> 15 -> 30（01 §3.1）。
-const List<int> spacedRepetitionIntervalDays = [1, 3, 7, 15, 30];
+/// 从已提交的作答重建 SM-2 状态，易度按百分之一存放，避免向上取整误差。
+class Sm2State {
+  const Sm2State({this.successes = 0, this.ease = 250});
+
+  final int successes;
+  final int ease;
+
+  Sm2State record(bool? correct, int hints) {
+    if (correct == null) return this;
+    final quality = !correct
+        ? 1
+        : hints >= 3
+        ? 2
+        : hints > 0
+        ? 3
+        : 5;
+    final gap = 5 - quality;
+    final updated = ease + 10 - gap * (8 + gap * 2);
+    return Sm2State(
+      successes: quality < 3 ? 0 : successes + 1,
+      ease: updated < 130 ? 130 : updated,
+    );
+  }
+
+  int interval(int previous) => switch (successes) {
+    0 => 1,
+    1 => 6,
+    _ => ((previous * ease + 99) ~/ 100).clamp(1, 365),
+  };
+}
 
 /// 一次复习或提交结算后的掌握度与下次复习时间。
 ///
@@ -54,6 +82,7 @@ MasteryTransition nextMasteryTransition({
   required int currentIntervalDays,
   required int currentReviewCount,
   required bool? isCorrect,
+  Sm2State memory = const Sm2State(),
   required int maxHintLevel,
   required DateTime now,
 }) {
@@ -97,7 +126,7 @@ MasteryTransition nextMasteryTransition({
   if (maxHintLevel > 0) {
     final nextDays = maxHintLevel >= 3
         ? 1
-        : _nextIntervalDays(currentIntervalDays, cap: 3);
+        : memory.interval(currentIntervalDays).clamp(1, 3);
     return MasteryTransition(
       mastery: QuestionMastery.vague,
       intervalDays: nextDays,
@@ -106,14 +135,12 @@ MasteryTransition nextMasteryTransition({
     );
   }
 
-  // 独立答对（maxHintLevel == 0）：
-  // - 既往间隔 >= 3 天且已在 basic 的后续复查直接升至 mastered 并清空 next_review_at；
-  // - 首次/低档则进入 basic 并沿 1 -> 3 -> 7 -> 15 -> 30 推进。
+  // 至少经历一次按易度计算的长间隔后，独立复习通过才毕业。
+  final nextDays = memory.interval(currentIntervalDays);
   if (currentMastery == QuestionMastery.mastered ||
       (currentMastery == QuestionMastery.basic &&
-          currentReviewCount >= 1 &&
-          currentIntervalDays >= 3)) {
-    final nextDays = _nextIntervalDays(currentIntervalDays);
+          memory.successes >= 3 &&
+          currentIntervalDays >= 7)) {
     return MasteryTransition(
       mastery: QuestionMastery.mastered,
       intervalDays: nextDays,
@@ -122,7 +149,6 @@ MasteryTransition nextMasteryTransition({
     );
   }
 
-  final nextDays = _nextIntervalDays(currentIntervalDays);
   return MasteryTransition(
     mastery: QuestionMastery.basic,
     intervalDays: nextDays,
@@ -177,16 +203,4 @@ int advanceDeliveredHintLevel({
   if (deliveredContent.trim().isEmpty) return currentMaxHintLevel;
   final clamped = deliveredLevel.clamp(minHintLevel, maxHintLevelLimit);
   return clamped > currentMaxHintLevel ? clamped : currentMaxHintLevel;
-}
-
-int _nextIntervalDays(int currentDays, {int? cap}) {
-  var next = spacedRepetitionIntervalDays.last;
-  for (final step in spacedRepetitionIntervalDays) {
-    if (step > currentDays) {
-      next = step;
-      break;
-    }
-  }
-  if (cap != null && next > cap) return cap;
-  return next;
 }

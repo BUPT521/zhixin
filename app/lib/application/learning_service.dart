@@ -362,6 +362,45 @@ class LearningService {
     );
   }
 
+  /// 同一张照片可能含多道题，只提供候选，选择权留给用户。
+  Future<List<Question>> duplicateCandidates(
+    String stem,
+    List<String> hashes,
+  ) async {
+    final whitespace = RegExp(r'\s+');
+    String normalize(String value) => value.replaceAll(whitespace, '');
+    final key = normalize(stem);
+    final compareText = !const {
+      '',
+      '图片题目',
+      '图片题',
+      '拍照提问',
+      '拍一道题',
+    }.contains(key);
+    final images = hashes.where((hash) => hash.isNotEmpty).toSet();
+    if (!compareText && images.isEmpty) return const [];
+    final both = <Question>[],
+        sameText = <Question>[],
+        sameImage = <Question>[];
+    for (final q in await questions.list()) {
+      final textMatch = compareText && normalize(q.stem) == key;
+      final imageMatch = q.imageHashes.any(images.contains);
+      if (textMatch && imageMatch) {
+        both.add(q);
+      } else if (textMatch) {
+        sameText.add(q);
+      } else if (imageMatch) {
+        sameImage.add(q);
+      }
+    }
+    return withQuestionTags([...both, ...sameText, ...sameImage]);
+  }
+
+  Future<List<Question>> withQuestionTags(List<Question> items) async {
+    final byId = await tags.byQuestion(items.map((q) => q.id));
+    return [for (final q in items) q.copyWith(tags: byId[q.id] ?? const [])];
+  }
+
   /// 录入一道独立题目，并自动建立初始草稿作答。
   Future<String> capture({
     required String stem,
@@ -372,6 +411,7 @@ class LearningService {
     String referenceSolution = '',
     List<String> tagNames = const [],
     List<String> imagePaths = const [],
+    Future<String?> Function(List<Question>)? chooseDuplicate,
   }) async {
     final images = imagePaths
         .where((path) => path.trim().isNotEmpty)
@@ -381,8 +421,25 @@ class LearningService {
     final requestEpoch = runtime.dataEpoch;
     final ingested = await _cache.ingest(images);
     try {
+      String? reuse;
+      if (chooseDuplicate != null) {
+        final candidates = await duplicateCandidates(text, ingested.refs);
+        if (candidates.isNotEmpty) {
+          reuse = await chooseDuplicate(candidates);
+          if (reuse == null) throw const CaptureCancelled();
+          if (reuse.isNotEmpty && !candidates.any((q) => q.id == reuse)) {
+            throw const UserFailure('请选择查重结果中的题目');
+          }
+        }
+      }
       return await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
+        if (reuse != null && reuse.isNotEmpty) {
+          final target = await questions.byId(reuse, transaction: txn);
+          if (target == null) throw const UserFailure('原题已经删除');
+          await attempts.ensureOpen(target.id, transaction: txn);
+          return target.id;
+        }
         for (final image in ingested.pending) {
           await _assets.putBytes(txn.executor, image.hash, image.bytes);
         }
@@ -786,6 +843,12 @@ class LearningService {
               currentIntervalDays: question.intervalDays,
               currentReviewCount: question.reviewCount,
               isCorrect: effectiveCorrect,
+              memory: reviewMemory(
+                await attempts.submittedForQuestion(
+                  question.id,
+                  transaction: txn,
+                ),
+              ),
               maxHintLevel: before.maxHintLevel,
               now: now,
             )
@@ -870,6 +933,106 @@ class LearningService {
           },
         }),
         conversationId: question.conversationId,
+        transaction: txn,
+      );
+      return txn.result();
+    });
+  }
+
+  /// 以当前题为主，保留题干和出处，迁移另一题的练习与关联记录。
+  Future<WriteResult> mergeQuestions({
+    required String sourceId,
+    required String targetId,
+  }) {
+    final epoch = runtime.dataEpoch;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, epoch);
+      if (sourceId == targetId) throw const UserFailure('不能合并同一道题');
+      final source = await questions.byId(sourceId, transaction: txn);
+      final target = await questions.byId(targetId, transaction: txn);
+      if (source == null || target == null) throw const UserFailure('题目已经删除');
+      final open = await attempts.openFor(sourceId, transaction: txn);
+      String? redundant;
+      if (open != null &&
+          await attempts.openFor(targetId, transaction: txn) != null) {
+        if (open.draftText.isNotEmpty ||
+            open.answerText.isNotEmpty ||
+            open.solutionNote.isNotEmpty ||
+            open.feedback.isNotEmpty ||
+            open.modelResult != null ||
+            open.maxHintLevel > 0 ||
+            open.redoOfAttemptId != null ||
+            open.userBasis != null ||
+            open.modelBasis != null ||
+            open.isCorrect != null ||
+            (await conversations.messagesForAttempt(
+              open.id,
+              transaction: txn,
+            )).isNotEmpty) {
+          throw const UserFailure('两题都有草稿，请先提交其中一份再合并');
+        }
+        redundant = open.id;
+      }
+      final names = <String>{
+        for (final id in [targetId, sourceId])
+          for (final tag in await tags.forQuestion(id, transaction: txn))
+            tag.name,
+      }.toList();
+      final undo = QuestionUndo(txn);
+      await undo.capture(questionId: sourceId);
+      await undo.capture(
+        questionId: targetId,
+        goalId: target.goalId,
+        tagNames: names,
+      );
+      await undo.moveReferences(sourceId, targetId, redundantDraft: redundant);
+      final solutions = {
+        target.referenceSolution.trim(),
+        source.referenceSolution.trim(),
+      }..remove('');
+      final latest =
+          source.lastAttemptedAt != null &&
+              (target.lastAttemptedAt == null ||
+                  source.lastAttemptedAt!.isAfter(target.lastAttemptedAt!))
+          ? source
+          : target;
+      final schedule =
+          target.nextReviewAt == null ||
+              (source.nextReviewAt != null &&
+                  source.nextReviewAt!.isBefore(target.nextReviewAt!))
+          ? (source.nextReviewAt == null ? latest : source)
+          : target;
+      await txn.updateValues('question', targetId, {
+        'stem': target.stem.trim().isEmpty ? source.stem : target.stem,
+        'image_hashes_json': jsonEncode(
+          {...target.imageHashes, ...source.imageHashes}.toList(),
+        ),
+        'reference_solution': solutions.join('\n\n'),
+        'review_count': source.reviewCount + target.reviewCount,
+        'hint_level': source.hintLevel > target.hintLevel
+            ? source.hintLevel
+            : target.hintLevel,
+        'mastery': schedule.mastery.value,
+        'interval_days': schedule.intervalDays,
+        'next_review_at': schedule.nextReviewAt == null
+            ? null
+            : formatDateTime(schedule.nextReviewAt!),
+        'last_attempted_at': latest.lastAttemptedAt == null
+            ? null
+            : formatDateTime(latest.lastAttemptedAt!),
+      });
+      await questions.setTags(
+        targetId,
+        names,
+        goalId: target.goalId,
+        transaction: txn,
+      );
+      await questions.delete(sourceId, transaction: txn);
+      await receipts.create(
+        actionKind: 'merge_questions',
+        summary: '合并题目：${target.displayStem}',
+        undoPayloadJson: await undo.encode(),
+        conversationId: target.conversationId,
         transaction: txn,
       );
       return txn.result();
@@ -991,4 +1154,8 @@ class LearningService {
     messages,
     () async => {for (final r in await receipts.active()) r.id},
   );
+}
+
+class CaptureCancelled implements Exception {
+  const CaptureCancelled();
 }

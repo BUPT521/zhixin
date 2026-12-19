@@ -60,8 +60,9 @@ class AttemptRepository {
   Future<List<Attempt>> submittedForQuestion(
     String questionId, {
     int? limit,
+    WriteTransaction? transaction,
   }) async {
-    final rows = await _db.selectGenerated(
+    final rows = await writeExecutor(transaction, _db).selectGenerated(
       (db) => db.submittedAttemptsForQuestion(questionId, limit).get(),
     );
     return rows.map(fromRow).toList(growable: false);

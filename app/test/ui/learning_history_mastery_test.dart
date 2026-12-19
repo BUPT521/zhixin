@@ -34,7 +34,7 @@ void main() {
       deriveHistoryMasteries(
         history: newestFirst,
         masteryBefore: QuestionMastery.basic,
-        intervalBefore: 7,
+        intervalBefore: 6,
         reviewCountBefore: 3,
       ),
       [

@@ -608,7 +608,21 @@ class DiscussionService {
         run.answer!.nextSteps,
         (draft) => draft.contentId,
       ).toList(growable: false);
-      proposals = run.answer!.questionProposals;
+      // 工具只返回题干等文字字段。题图取本轮用户消息，避免追问时误带旧照片。
+      proposals = [
+        for (final q in run.answer!.questionProposals)
+          if (q.imageHashes.isNotEmpty || imageRefs.isEmpty)
+            q
+          else
+            QuestionProposalDraft(
+              stem: q.stem,
+              referenceSolution: q.referenceSolution,
+              suggestedTags: q.suggestedTags,
+              materialId: q.materialId,
+              pageNo: q.pageNo,
+              imageHashes: imageRefs,
+            ),
+      ];
       citations = await verifiedAnswerCitations(materials, facts, run.answer!);
     }
 

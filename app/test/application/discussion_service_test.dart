@@ -120,6 +120,20 @@ class _Harness {
   late UndoService undo;
   late DiscussionService service;
 
+  LearningService get learning => LearningService(
+    questions: questions,
+    attempts: attempts,
+    conversations: conversations,
+    tags: KnowledgeTagRepository(db),
+    memories: memories,
+    receipts: receipts,
+    tasks: tasks,
+    ai: ai,
+    context: service.context,
+    runtime: service.runtime,
+    transactions: rig.transactions,
+  );
+
   Future<void> open() async {
     rig = await openTestRig(clock: clock);
     db = rig.db;
@@ -176,6 +190,130 @@ class _Harness {
 }
 
 void main() {
+  test('复习确认按历史易度排期，撤销后重算，第四次独立答对退出队列', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final learning = h.learning;
+    final id = await learning.capture(stem: '独立复习');
+    for (final days in [1, 6, 17]) {
+      final attempt = await learning.openAttempt(id);
+      final result = await learning.submit(
+        attemptId: attempt.id,
+        answerText: '答案',
+        isCorrect: true,
+      );
+      if (days == 17) {
+        await h.undo.undoReceipt(result.receiptId!);
+        expect((await h.questions.byId(id))!.intervalDays, 6);
+        await learning.submit(
+          attemptId: attempt.id,
+          answerText: '答案',
+          isCorrect: true,
+        );
+      }
+      final current = (await h.questions.byId(id))!;
+      expect(current.intervalDays, days);
+      h.now = h.now.add(Duration(days: days));
+      expect(current.nextReviewAt, h.now.toUtc());
+    }
+    final last = await learning.openAttempt(id);
+    await learning.submit(
+      attemptId: last.id,
+      answerText: '答案',
+      isCorrect: true,
+    );
+    expect((await h.questions.byId(id))!.nextReviewAt, isNull);
+  });
+
+  test('查重对照图片和题干，支持另存、复用与取消，忽略回收站和占位文字', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final learning = h.learning;
+    final hash = 'a' * 64;
+    final original = await h.questions.create(
+      stem: '求 x + 1',
+      imageHashes: [hash],
+    );
+    final image = await h.questions.create(stem: '图片题目', imageHashes: [hash]);
+    expect(await learning.duplicateCandidates('图片题目', []), isEmpty);
+    expect(
+      (await learning.duplicateCandidates('求x+1', [hash])).map((q) => q.id),
+      [original, image],
+    );
+    expect(await learning.duplicateCandidates('求X+1', []), isEmpty);
+    expect(
+      await learning.capture(
+        stem: '求x+1',
+        chooseDuplicate: (matches) async => matches.single.id,
+      ),
+      original,
+    );
+    expect(await h.attempts.openFor(original), isNotNull);
+    await expectLater(
+      learning.capture(stem: '求x+1', chooseDuplicate: (_) async => null),
+      throwsA(isA<CaptureCancelled>()),
+    );
+    expect(await h.questions.list(), hasLength(2));
+    final extra = await learning.capture(
+      stem: '求x+1',
+      chooseDuplicate: (_) async => '',
+    );
+    expect(extra, isNot(original));
+    await h.questions.delete(original);
+    expect((await learning.duplicateCandidates('求x+1', [])).single.id, extra);
+  });
+
+  test('合并迁移作答、题图与标签，保留较早复习日，撤销完整恢复，冲突草稿不覆盖', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final learning = h.learning;
+    final source = await h.questions.create(
+      stem: '另一题',
+      imageHashes: ['a' * 64],
+      referenceSolution: '乙',
+    );
+    final target = await learning.capture(
+      stem: '当前题',
+      referenceSolution: '甲',
+      tagNames: ['一'],
+    );
+    final draft = await h.attempts.ensureOpen(source, draftText: '尚未提交');
+    await expectLater(
+      learning.mergeQuestions(sourceId: source, targetId: target),
+      throwsA(isA<UserFailure>()),
+    );
+    expect((await h.attempts.openFor(source))!.draftText, '尚未提交');
+    await learning.submit(
+      attemptId: draft.id,
+      answerText: '答案',
+      isCorrect: false,
+      tagNames: ['二'],
+    );
+    final empty = await h.attempts.ensureOpen(source);
+    final result = await learning.mergeQuestions(
+      sourceId: source,
+      targetId: target,
+    );
+    expect(await h.questions.byId(source), isNull);
+    final merged = (await h.questions.load(target))!;
+    expect(merged.stem, '当前题');
+    expect(merged.referenceSolution, '甲\n\n乙');
+    expect(merged.imageHashes, ['a' * 64]);
+    expect(merged.tags.map((t) => t.name), unorderedEquals(['一', '二']));
+    expect(merged.reviewCount, 1);
+    expect(merged.nextReviewAt, h.now.toUtc().add(const Duration(days: 1)));
+    expect((await h.attempts.submittedForQuestion(target)).single.id, draft.id);
+    expect(await h.attempts.byId(empty.id), isNull);
+    await h.undo.undoReceipt(result.receiptId!);
+    expect((await h.questions.load(target))!.tags.single.name, '一');
+    expect((await h.questions.load(source))!.tags.single.name, '二');
+    expect((await h.attempts.openFor(source))!.id, empty.id);
+    expect((await h.attempts.byId(draft.id))!.questionId, source);
+  });
+
   test('同名提案按编号读取原消息，重复接受只建一题，撤销恢复卡片、草稿与标签', () async {
     final h = _Harness();
     await h.open();
@@ -441,19 +579,7 @@ void main() {
       final h = _Harness();
       await h.open();
       addTearDown(h.db.close);
-      final learning = LearningService(
-        questions: h.questions,
-        attempts: h.attempts,
-        conversations: h.conversations,
-        tags: KnowledgeTagRepository(h.db),
-        memories: h.memories,
-        receipts: h.receipts,
-        tasks: h.tasks,
-        ai: h.ai,
-        context: h.service.context,
-        runtime: h.service.runtime,
-        transactions: h.rig.transactions,
-      );
+      final learning = h.learning;
       final qid = await h.questions.create(stem: '例题');
       await h.questions.setTags(qid, ['原标签']);
       final draft = await h.attempts.ensureOpen(qid, draftText: '草稿');
@@ -888,7 +1014,10 @@ void main() {
     await image.writeAsBytes([1, 2, 3, 4, 5]);
 
     final h = _Harness(
-      reply: const BuddyReply(text: '这道题要先列出已知条件'),
+      reply: const BuddyReply(
+        text: '这道题要先列出已知条件',
+        questionProposals: [QuestionProposalDraft(stem: '图片题目')],
+      ),
       config: const LlmConfig(apiKey: 'test', allowImages: true),
     );
     await h.open();
@@ -909,6 +1038,13 @@ void main() {
 
     final messages = await h.service.history(id);
     expect(messages.first.hasImages, isTrue);
+    expect(
+      DiscussionService.pendingQuestionProposals(messages)
+          .single
+          .draft
+          .imageHashes,
+      [hash],
+    );
   });
 
   test('V1：模型未开启图片输入时先存图，不调用模型', () async {

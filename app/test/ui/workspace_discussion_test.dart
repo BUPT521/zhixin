@@ -17,6 +17,7 @@ import 'package:zhixin/ui/features/now_widgets.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 void main() {
@@ -622,6 +623,10 @@ void main() {
 
     await tester.tap(find.text('收进题库'));
     await tester.tap(find.text('收进题库'));
+    // 提案卡在等查重选择，用户选完前仍显示提交进度。
+    await settleFrames(tester, scope);
+    expect(find.text('发现可能重复的题目'), findsOneWidget);
+    await tester.tap(find.text('另存为新题'));
     await settle(tester);
     final questions = await tester.runAsync(
       () => scope!.testing.questions.ofConversation(conversationId),

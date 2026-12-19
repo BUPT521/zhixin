@@ -4,6 +4,7 @@ import '../../app_scope.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
+import '../../application/learning_service.dart';
 import '../shared/buddy_flows.dart';
 import 'discussion_cards.dart';
 import 'discussion_stream.dart';
@@ -56,10 +57,17 @@ class DiscussionCardActions {
         return;
       }
       final prompt = stem?.trim() ?? '';
+      final text = prompt.isNotEmpty
+          ? prompt
+          : (record.lastUserMessage ?? record.displayTitle);
+      final message = await scope.chat.learning.conversations.lastUserMessage(
+        conversationId,
+      );
       final questionId = await scope.chat.learning.capture(
-        stem: prompt.isNotEmpty
-            ? prompt
-            : (record.lastUserMessage ?? record.displayTitle),
+        stem: text,
+        imagePaths: message?.imageHashes ?? const [],
+        chooseDuplicate: (matches) =>
+            chooseDuplicateQuestion(context, matches, text),
         goalId: record.goalId,
         conversationId: conversationId,
         materialId: record.materialId,
@@ -71,6 +79,8 @@ class DiscussionCardActions {
         planItemId: planItemId,
         fromDiscussion: true,
       );
+    } on CaptureCancelled {
+      return;
     } catch (error, stack) {
       if (!context.mounted) return;
       showNotice(
@@ -168,16 +178,45 @@ class DiscussionCardActions {
     final key = '${proposal.messageId}:${proposal.proposalId}';
     if (!_acceptingProposals.add(key)) return;
     try {
-      final questionId = await AppScope.of(context).chat.discussion
-          .acceptQuestionProposal(
-            conversationId: conversationId,
-            messageId: proposal.messageId,
-            proposal: proposal.draft,
-            // 没有编号的旧提案只能按题干匹配；同题干多页时用例层会拒绝歧义。
-            proposalId: proposal.proposalId.isEmpty
-                ? null
-                : proposal.proposalId,
+      final chat = AppScope.of(context).chat;
+      final matches = await chat.learning.duplicateCandidates(
+        proposal.draft.stem,
+        proposal.draft.imageHashes,
+      );
+      if (!context.mounted) return;
+      final choice = matches.isEmpty
+          ? ''
+          : await chooseDuplicateQuestion(
+              context,
+              matches,
+              proposal.draft.stem,
+            );
+      if (choice == null || !context.mounted) return;
+      if (choice.isNotEmpty) {
+        await chat.discussion.appendQuestionProposal(
+          conversationId: conversationId,
+          messageId: proposal.messageId,
+          proposalId: proposal.proposalId,
+          stem: proposal.draft.stem,
+          questionId: choice,
+        );
+        if (context.mounted) {
+          showActionToast(
+            context,
+            '已追加到原题',
+            label: '查看题目',
+            onPressed: () => openLearning(context, choice),
           );
+        }
+        return;
+      }
+      final questionId = await chat.discussion.acceptQuestionProposal(
+        conversationId: conversationId,
+        messageId: proposal.messageId,
+        proposal: proposal.draft,
+        // 没有编号的旧提案只能按题干匹配；同题干多页时用例层会拒绝歧义。
+        proposalId: proposal.proposalId.isEmpty ? null : proposal.proposalId,
+      );
       if (!context.mounted) return;
       showActionToast(
         context,

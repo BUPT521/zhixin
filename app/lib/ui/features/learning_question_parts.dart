@@ -245,6 +245,7 @@ class CorrectionForm {
         currentIntervalDays: intervalBefore,
         currentReviewCount: reviewCountBefore,
         isCorrect: effective,
+        memory: reviewMemory(history),
         maxHintLevel: maxHintLevel,
         now: now,
       ),
@@ -286,15 +287,18 @@ List<QuestionMastery> deriveHistoryMasteries({
           right.submittedAt ??
           right.createdAt ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-      return leftAt.compareTo(rightAt);
+      final order = leftAt.compareTo(rightAt);
+      return order == 0 ? left.id.compareTo(right.id) : order;
     });
   final byAttempt = <String, QuestionMastery>{};
   var mastery = QuestionMastery.unmastered;
   var intervalDays = 0;
   var reviewCount = 0;
+  var memory = const Sm2State();
   for (final attempt in ordered) {
     final transition = nextMasteryTransition(
       currentMastery: mastery,
+      memory: memory,
       currentIntervalDays: intervalDays,
       currentReviewCount: reviewCount,
       isCorrect: attempt.isCorrect,
@@ -304,6 +308,7 @@ List<QuestionMastery> deriveHistoryMasteries({
           attempt.createdAt ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
+    memory = memory.record(attempt.isCorrect, attempt.maxHintLevel);
     mastery = transition.mastery;
     intervalDays = transition.intervalDays;
     reviewCount = transition.reviewCount;

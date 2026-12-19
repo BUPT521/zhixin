@@ -4,6 +4,25 @@ import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/domain/rules/uuid_v5.dart';
 
 void main() {
+  test('SM-2 根据错题历史调节长间隔，深提示重置，未判定不影响易度', () {
+    const initial = Sm2State();
+    final once = initial.record(true, 0);
+    final twice = once.record(true, 0);
+    expect(initial.interval(0), 1);
+    expect(once.interval(1), 6);
+    expect(twice.interval(6), 17);
+    expect(
+      initial.record(false, 0).record(true, 0).record(true, 0).interval(6),
+      13,
+    );
+    expect(twice.record(true, 3).interval(6), 1);
+    expect(twice.record(null, 5), same(twice));
+    expect(
+      initial.record(false, 0).record(false, 0).record(false, 0).ease,
+      130,
+    );
+  });
+
   test('UTC 毫秒 ISO-8601 格式化与解析保持字典序一致', () {
     final utc = DateTime.utc(2026, 12, 15, 22, 5, 9, 42);
     expect(formatDateTime(utc), '2026-12-15T22:05:09.042Z');
@@ -40,11 +59,12 @@ void main() {
     expect(step1.intervalDays, 1);
     expect(step1.nextReviewAt, now.add(const Duration(days: 1)));
 
-    // 复习在 interval >= 3 且 basic 时再次独立答对 -> mastered 且 nextReviewAt == null
+    // 复习在 interval >= 7 且 basic 时再次独立答对 -> mastered 且 nextReviewAt == null
     final stepMastered = nextMasteryTransition(
       currentMastery: QuestionMastery.basic,
-      currentIntervalDays: 3,
-      currentReviewCount: 2,
+      currentIntervalDays: 17,
+      currentReviewCount: 3,
+      memory: const Sm2State(successes: 3, ease: 280),
       isCorrect: true,
       maxHintLevel: 0,
       now: now,

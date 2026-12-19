@@ -9,7 +9,34 @@ import '../design/zhixin_sheet.dart';
 import '../design/zhixin_ticks.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/failure_feedback.dart';
+import '../shared/image_preview.dart';
 import '../shared/workspace_widgets.dart';
+
+/// 关闭面板取消本次操作，空字符串表示另存新题，其余值为选中的原题编号。
+Future<String?> chooseDuplicateQuestion(
+  BuildContext context,
+  List<Question> candidates,
+  String stem,
+) {
+  if (!context.mounted) return Future.value();
+  return showZhixinSheet<String>(
+    context: context,
+    title: '发现可能重复的题目',
+    subtitle:
+        '“${_clip(stem.trim().isEmpty ? "图片题目" : stem, 30)}”与以下题目同图或题干相同。选原题继续作答，原题内容不变，本次题图和解法不另存。',
+    detents: const [0.7, 0.92],
+    builder: (sheet) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: QuestionPicker(questions: candidates)),
+        forui.FButton(
+          onPress: () => Navigator.of(sheet).pop(''),
+          child: const Text('另存为新题'),
+        ),
+      ],
+    ),
+  );
+}
 
 /// 选一道已有题目，供题目提案“追加到已有题目”使用（02 第 3.2 节）。
 ///
@@ -22,7 +49,8 @@ Future<String?> showQuestionPicker(
 }) async {
   final List<Question> questions;
   try {
-    questions = await AppScope.of(context).chat.learning.listQuestions();
+    final learning = AppScope.of(context).chat.learning;
+    questions = await learning.withQuestionTags(await learning.listQuestions());
   } catch (error, stack) {
     if (!context.mounted) return null;
     showToast(
@@ -150,7 +178,16 @@ class _QuestionPickerState extends State<QuestionPicker> {
 
   Widget _row(ZhixinTheme theme, Question question) {
     final tags = question.tags.map((tag) => tag.name).join('、');
+    final path = question.imageHashes.isEmpty
+        ? null
+        : AppScope.of(context).paths.resolveImage(question.imageHashes.first);
     return GroupRow(
+      leading: path == null
+          ? null
+          : GestureDetector(
+              onTap: () => showImagePreview(context, path),
+              child: ImageThumbnail(path: path, width: 48, height: 48),
+            ),
       key: ValueKey('question-picker-${question.id}'),
       title: question.displayStem,
       subtitleWidget: Row(

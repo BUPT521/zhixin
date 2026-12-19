@@ -15,7 +15,7 @@ export '../rules/mastery_rules.dart'
         minHintLevel,
         nextMasteryTransition,
         skippedNextReviewAt,
-        spacedRepetitionIntervalDays;
+        Sm2State;
 
 /// 一轮复习的来处：每日复习与主动抽查的标题、跳过菜单和完成回执各按来处显示。
 enum LearningRoundKind {
@@ -250,3 +250,11 @@ class AttemptWithQuestion {
   final Attempt attempt;
   final Question question;
 }
+
+/// 两个作答查询均按提交时刻、编号倒序返回。
+Sm2State reviewMemory(List<Attempt> newestFirst) => newestFirst.reversed.fold(
+  const Sm2State(),
+  (state, attempt) => attempt.submitted
+      ? state.record(attempt.isCorrect, attempt.maxHintLevel)
+      : state,
+);

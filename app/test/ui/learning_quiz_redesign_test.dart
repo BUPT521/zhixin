@@ -534,10 +534,10 @@ void main() {
     // 暂不判断保持原档与原间隔：下次复习仍是 1 天后。
     expect(find.textContaining('（1 天后）'), findsOneWidget);
 
-    // 自评改变：做对且没有用过提示 → 基本掌握、3 天后。
+    // 自评改变：做对且没有用过提示 → 基本掌握、1 天后。
     await tapVisible(tester, find.text('做对了'));
     expect(find.text('基本掌握'), findsWidgets);
-    expect(find.textContaining('（3 天后）'), findsOneWidget);
+    expect(find.textContaining('（1 天后）'), findsOneWidget);
     expect(find.textContaining('「部分正确」不会替你判对错'), findsNothing);
 
     // 手动改档：点掌握度四格里的“已掌握”→ 按 manualMasteryOverride 退出每日复习。
@@ -551,7 +551,7 @@ void main() {
     expect(find.text('已掌握'), findsOneWidget);
     expect(find.text('不再自动复习（可在学习库里抽查）'), findsOneWidget);
     expect(find.text('按建议掌握度'), findsOneWidget);
-    expect(find.textContaining('（3 天后）'), findsNothing);
+    expect(find.textContaining('（1 天后）'), findsNothing);
 
     // 确认才落库：选中的自评与手改档位随一次提交保存。
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
@@ -623,10 +623,10 @@ void main() {
     expect(find.text('已掌握'), findsOneWidget);
     expect(find.text('按建议掌握度'), findsOneWidget);
 
-    // 改回按建议掌握度：做对了、没用提示 → 基本掌握、3 天后，再确认即可。
+    // 改回按建议掌握度：做对了、没用提示 → 基本掌握、1 天后，再确认即可。
     await tapVisible(tester, find.text('按建议掌握度'));
     expect(find.text('基本掌握'), findsWidgets);
-    expect(find.textContaining('（3 天后）'), findsOneWidget);
+    expect(find.textContaining('（1 天后）'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

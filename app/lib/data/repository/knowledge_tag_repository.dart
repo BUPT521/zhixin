@@ -51,10 +51,14 @@ class KnowledgeTagRepository {
   }
 
   /// 一道题已经贴上的标签。
-  Future<List<KnowledgeTag>> forQuestion(String questionId) async {
-    final rows = await _db.selectGenerated(
-      (db) => db.tagsForQuestion(questionId).get(),
-    );
+  Future<List<KnowledgeTag>> forQuestion(
+    String questionId, {
+    WriteTransaction? transaction,
+  }) async {
+    final rows = await writeExecutor(
+      transaction,
+      _db,
+    ).selectGenerated((db) => db.tagsForQuestion(questionId).get());
     return rows.map(fromRow).toList(growable: false);
   }
 

@@ -36,6 +36,7 @@ import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
+import 'question_picker.dart';
 
 /// 题目页按左右两栏排的宽度门槛（界面重设计方案第 6 节），按页面自己拿到的
 /// 宽度判断：宽屏学习库右栏较窄时仍是一列。
@@ -1554,6 +1555,71 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
+  Future<void> _mergeQuestion(Question target) async {
+    if (_busy || !await _saveDraft() || !mounted) return;
+    final learning = AppScope.of(context).chat.learning;
+    setState(() => _busy = true);
+    try {
+      final choices = await learning.withQuestionTags(
+        (await learning.listQuestions())
+            .where((q) => q.id != target.id)
+            .toList(),
+      );
+      if (!mounted) return;
+      if (choices.isEmpty) {
+        showToast(context, '题库里没有其他题目');
+        return;
+      }
+      final id = await showZhixinSheet<String>(
+        context: context,
+        title: '选择要并入的题目',
+        subtitle: '保留当前题的题干、目标和出处。',
+        detents: const [0.7, 0.92],
+        builder: (_) => QuestionPicker(questions: choices),
+      );
+      if (id == null || !mounted) return;
+      final source = choices.firstWhere((q) => q.id == id);
+      final confirmed = await confirmZhixin(
+        context: context,
+        title: '合并到当前题？',
+        content: Text(
+          '“${truncateCodePoints(source.displayStem, 32)}”将移入回收站。作答、题图、解法、知识点、消息、事项和学习记录将归入当前题，复习取较早的到期日。',
+          maxLines: 8,
+          overflow: TextOverflow.ellipsis,
+        ),
+        confirmLabel: '合并',
+      );
+      if (!confirmed || !mounted) return;
+      final result = await learning.mergeQuestions(
+        sourceId: id,
+        targetId: target.id,
+      );
+      if (!mounted) return;
+      showActionToast(
+        context,
+        '已合并到当前题',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, result.receiptId!),
+      );
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '合并题目',
+          kind: 'merge_questions',
+          kept: '两道题均已保留',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _editQuestion() async {
     if (_busy) return;
     final learning = AppScope.of(context).chat.learning;
@@ -1809,6 +1875,15 @@ class _LearningPageState extends State<LearningPage>
           ),
         );
       }
+    }
+    if (!_isRound && !_reviewContext && !_submittedView) {
+      items.add(
+        ZhixinMenuItem(
+          label: '合并其他题目',
+          enabled: !_busy,
+          onSelected: () => unawaited(_mergeQuestion(view.question)),
+        ),
+      );
     }
     items.add(
       ZhixinMenuItem(

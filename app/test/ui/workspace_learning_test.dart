@@ -15,8 +15,10 @@ import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/features/question_picker.dart';
 
 import '../support/fake_server.dart';
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 class _RetryHelpAi implements BuddyAi {
@@ -117,6 +119,70 @@ void main() {
       );
     }
   }
+
+  testWidgets('查重面板可选择原题，也可另存新题', (tester) async {
+    await openApp(tester, size: const Size(390, 844));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '求导数'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: id));
+    final matches = (await tester.runAsync(
+      () => scope!.chat.learning.duplicateCandidates('求导数', []),
+    ))!;
+    final reuse = chooseDuplicateQuestion(
+      tester.element(find.byType(LearningPage)),
+      matches,
+      '求导数',
+    );
+    await settle(tester);
+    expect(find.text('发现可能重复的题目'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('question-picker-$id')));
+    await settle(tester);
+    expect(await reuse, id);
+    final create = chooseDuplicateQuestion(
+      tester.element(find.byType(LearningPage)),
+      matches,
+      '求导数',
+    );
+    await settle(tester);
+    await tester.tap(find.text('另存为新题'));
+    await settle(tester);
+    expect(await create, '');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('题目菜单合并其他题目并从回执撤销', (tester) async {
+    await openApp(tester, size: const Size(390, 900));
+    final (target, source) = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      return (
+        await learning.capture(stem: '保留的题目'),
+        await learning.capture(stem: '待归并的题目'),
+      );
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: target));
+    await openLearningMenu(tester);
+    await tester.tap(find.text('合并其他题目'));
+    await settle(tester);
+    await tester.tap(find.byKey(ValueKey('question-picker-$source')));
+    await settle(tester);
+    await tester.tap(find.text('合并'));
+    await settleFrames(tester, scope);
+    expect(find.text('已合并到当前题'), findsOneWidget);
+    expect(
+      (await tester.runAsync(() => scope!.chat.learning.listQuestions()))!
+          .single
+          .id,
+      target,
+    );
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(
+      await tester.runAsync(() => scope!.chat.learning.listQuestions()),
+      hasLength(2),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('重开学习页保留截断提示，使用原题与相同模式重试', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -317,9 +383,9 @@ void main() {
       () => scope!.testing.questions.byId(questionId),
     ))!;
     expect(question.mastery, QuestionMastery.basic);
-    expect(question.intervalDays, 3);
+    expect(question.intervalDays, 6);
     expect(question.reviewCount, 2);
-    expect(question.nextReviewAt, now.add(const Duration(days: 3)));
+    expect(question.nextReviewAt, now.add(const Duration(days: 6)));
     expect(find.text('完成'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

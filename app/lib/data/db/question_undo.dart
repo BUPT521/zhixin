@@ -22,6 +22,8 @@ class QuestionUndo {
     'knowledge_tag',
     'question_tag',
     'message',
+    'plan_item',
+    'study_log',
   };
 
   // SQLite 业务行只包含标量，空值与缺列必须区分。
@@ -93,6 +95,31 @@ class QuestionUndo {
     }
     for (final key in keys) {
       _before[key] = await _read(key);
+    }
+  }
+
+  /// 保留原行，按主键迁移关联，撤销时逐行检查后续编辑。
+  Future<void> moveReferences(
+    String source,
+    String target, {
+    String? redundantDraft,
+  }) async {
+    for (final table in ['attempt', 'message', 'plan_item', 'study_log']) {
+      final rows = await selectRows(
+        _txn.executor,
+        table,
+        where: 'question_id = ? AND deleted_at IS NULL',
+        whereArgs: [source],
+      );
+      for (final row in rows) {
+        final id = row['id'] as String;
+        _before[(table, id)] = row;
+        if (table == 'attempt' && id == redundantDraft) {
+          await _txn.softDeleteValues(table, id);
+        } else {
+          await _txn.updateValues(table, id, {'question_id': target});
+        }
+      }
     }
   }
 
