@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -69,14 +70,10 @@ func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
 		scanLimit = int64(limit)
 	}
 	buf := make([]byte, 0, min(limit, 64<<10))
-	pending := make([]byte, 0, 16<<10)
-	chunk := make([]byte, 16<<10)
+	limited := &io.LimitedReader{R: body, N: scanLimit}
+	rd := bufio.NewReaderSize(limited, 16<<10)
 	var evictable []byteRange
 	var droppedReasoning bool
-	var totalRead int64
-	var scanPos int
-	var eventHasData, eventHasNonReasoningData bool
-
 	compact := func() {
 		if len(evictable) > 0 {
 			buf = compactRanges(buf, evictable)
@@ -86,82 +83,56 @@ func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
 	}
 
 	for {
-		if totalRead >= scanLimit {
+		block, err := readStreamEvent(rd)
+		if err == io.EOF && limited.N == 0 {
 			if droppedReasoning || len(evictable) > 0 {
 				return prelude{err: errReasoningPreludeTooLarge}
 			}
 			return prelude{err: errPreludeTooLarge}
 		}
-		n, err := body.Read(chunk[:min(int64(len(chunk)), scanLimit-totalRead)])
-		if n > 0 {
-			totalRead += int64(n)
-			pending = append(pending, chunk[:n]...)
-			for {
-				idx := bytes.IndexByte(pending[scanPos:], '\n')
-				if idx < 0 {
-					if len(pending) > limit {
-						return prelude{err: errPreludeTooLarge}
-					}
-					break
-				}
-				line := pending[scanPos : scanPos+idx]
-				scanPos += idx + 1
-				trimmed := bytes.TrimRight(line, "\r")
-				if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
-					data = bytes.TrimSpace(data)
-					ready, failed := firstOutputStreamEvent(data)
-					if ready {
-						if len(buf)+len(pending) > limit && len(evictable) > 0 {
-							compact()
-						}
-						buf = append(buf, pending...)
-						return prelude{buf: buf, ready: true}
-					}
-					if failed {
-						return prelude{failure: data}
-					}
-					if len(data) > 0 {
-						eventHasData = true
-						if !isReasoningPreludeEvent(data) {
-							eventHasNonReasoningData = true
-						}
-					}
-				}
-				if len(trimmed) == 0 {
-					block := pending[:scanPos]
-					isEvictable := !eventHasData || !eventHasNonReasoningData
-					eventHasData = false
-					eventHasNonReasoningData = false
-					if isEvictable {
-						if !droppedReasoning && len(buf)+len(block) <= limit {
-							start := len(buf)
-							buf = append(buf, block...)
-							evictable = append(evictable, byteRange{start, len(buf)})
-						} else if !droppedReasoning {
-							compact()
-						}
-					} else {
-						if len(buf)+len(block) > limit && len(evictable) > 0 {
-							compact()
-						}
-						if len(buf)+len(block) > limit {
-							return prelude{err: errPreludeTooLarge}
-						}
-						buf = append(buf, block...)
-					}
-					copy(pending, pending[scanPos:])
-					pending = pending[:len(pending)-scanPos]
-					scanPos = 0
-				}
-			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				buf = append(buf, pending...)
-				return prelude{buf: buf, err: io.ErrUnexpectedEOF}
-			}
+		if err != nil && err != io.EOF {
 			return prelude{err: err}
 		}
+		data := streamEventData(block)
+		ready, failed := firstOutputStreamEvent(data)
+		if ready {
+			if len(buf)+len(block) > limit && len(evictable) > 0 {
+				compact()
+			}
+			buf = append(buf, block...)
+			// 缓冲读取可能已拿到下一条事件的开头，交付时必须按原顺序重放。
+			extra, _ := rd.Peek(rd.Buffered())
+			return prelude{buf: append(buf, extra...), ready: true}
+		}
+		if failed {
+			return prelude{failure: data}
+		}
+		if err == io.EOF {
+			return prelude{err: io.ErrUnexpectedEOF}
+		}
+		if len(data) == 0 || isReasoningPreludeEvent(data) {
+			if droppedReasoning {
+				continue
+			}
+			if len(buf)+len(block) > limit {
+				compact()
+				continue
+			}
+			// 连续的空行和思考事件共用一段，避免每个空行都占用一条区间记录。
+			if n := len(evictable); n > 0 && evictable[n-1].end == len(buf) {
+				evictable[n-1].end += len(block)
+			} else {
+				evictable = append(evictable, byteRange{len(buf), len(buf) + len(block)})
+			}
+		} else {
+			if len(buf)+len(block) > limit && len(evictable) > 0 {
+				compact()
+			}
+			if len(buf)+len(block) > limit {
+				return prelude{err: errPreludeTooLarge}
+			}
+		}
+		buf = append(buf, block...)
 	}
 }
 

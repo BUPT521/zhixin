@@ -938,7 +938,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			continue
 		}
 		reply.status = resp.StatusCode
-		mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 		// 来源回一份页面或 problem+json 错误时，换下一个来源：网关的故障页与
 		// 来源自己的错误体都不是客户端的对话响应，照抄给客户端只会让调用方按
 		// 格式错误结束。流式请求另有下面的流式类型检查，这里只管整段响应。
@@ -974,12 +974,16 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			return reply, nil
 		}
 		if stream {
-			if mediaType == "application/json" || mediaType == "text/html" || mediaType == "application/problem+json" {
+			if mediaErr != nil || mediaType != "text/event-stream" {
 				// 来源用 2xx 回了一份整段响应（来源忽略了 stream，或者回的是错误
 				// 体）。请求可能已经被处理并计费：响应里带 usage 就按 usage 结算，
 				// 能解析成 Responses 响应对象就按正文估算输出，两者都拿不到时才按
 				// 没有产生上游费用记 0（ADR-0070）。正文不转给客户端，换下一个来源。
-				amount, output := p.discardedUsage(resp.Body, mediaType)
+				wait := 250 * time.Millisecond
+				if firstOutput > 0 {
+					wait = min(wait, firstOutput-p.now().Sub(attemptStarted))
+				}
+				amount, output := p.discardedUsage(resp.Body, mediaType, wait)
 				outcome := healthOutcome{reason: "流式响应类型不可用", scope: routeFailure, sourceReached: true}
 				if amount.Total() <= 0 && output <= 0 {
 					p.finishAttemptUnbilled(plan, attempt, reply.status, amount, outcome)
@@ -1021,7 +1025,9 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				}
 				reason := "首个有效输出之前中断"
 				scope := routeFailure
-				if errors.Is(gate.err, errPreludeTooLarge) {
+				if errors.Is(gate.err, errStreamEventTooLarge) || errors.Is(gate.err, errStreamEncoding) {
+					reason = gate.err.Error()
+				} else if errors.Is(gate.err, errPreludeTooLarge) {
 					reason = errPreludeTooLarge.Error()
 				} else if errors.Is(gate.err, errReasoningPreludeTooLarge) {
 					// 思考增量超过扫描上限不是来源故障，换下一条候选但不计入路由失败。
@@ -1500,18 +1506,23 @@ func readResponse(body io.Reader, maxBytes int64) ([]byte, error) {
 // 估算：有 usage 时以 usage 为准，没有时只要能解析成 Responses 响应对象就按正文
 // 估算输出。实例响应预算不够或正文不是 JSON 时返回零值，调用方据此把这次尝试记为
 // 没有产生上游费用。
-func (p *Proxy) discardedUsage(body io.ReadCloser, mediaType string) (Usage, int64) {
+func (p *Proxy) discardedUsage(body io.ReadCloser, mediaType string, wait time.Duration) (Usage, int64) {
+	if mediaType != "application/json" || wait <= 0 {
+		body.Close()
+		return Usage{}, 0
+	}
 	release, reserved := p.mem.reserve(p.cfg.MaxResponseBytes)
 	if !reserved {
 		body.Close()
 		return Usage{}, 0
 	}
+	// 来源已违反流式协议，读取结算信息不能一直占用备用路由的首字预算。
+	timer := time.AfterFunc(wait, func() { _ = body.Close() })
 	b, _ := readResponse(body, p.cfg.MaxResponseBytes)
-	body.Close()
-	release()
-	if mediaType != "application/json" {
-		return Usage{}, 0
+	if timer.Stop() {
+		_ = body.Close()
 	}
+	release()
 	if amount := parseUsage(b, KindChat); amount.Total() > 0 {
 		return amount, 0
 	}
@@ -1769,48 +1780,40 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 		rd := bufio.NewReaderSize(body, 64*1024)
 		// 一次只暂存一个事件：先读完这个事件的各行，确认完整后再放入队列，
 		// 写出协程因此不会把一个事件拆成半截写给客户端。
-		var lines [][]byte
-		var eventBytes int
 		var progress streamProgress
-		flushEvent := func(tail bool) bool {
-			data := streamEventData(lines)
-			if tail {
-				// 残缺 JSON 会让客户端在读到失败事件前退出。完整末帧只补齐空行。
-				if !json.Valid(data) && !bytes.Equal(data, []byte("[DONE]")) {
-					return true
-				}
-				lines = append(lines, []byte("\n\n"))
-			}
-			completion, usage := parseStreamData(data, &progress)
-			ev := streamQueuedEvent{
-				progress:       progress,
-				lines:          lines,
-				bytes:          eventBytes,
-				textRunes:      streamTextDeltaRunes(data),
-				completion:     completion,
-				outputEstimate: streamOutputTokens(data),
-				usage:          usage,
-			}
-			lines = nil
-			eventBytes = 0
-			return q.push(readCtx, ev)
-		}
 		for {
-			line, err := rd.ReadBytes('\n')
-			if len(line) > 0 {
-				trimmed := bytes.TrimRight(line, "\r\n")
-				lines = append(lines, line)
-				eventBytes += len(line)
-				if len(trimmed) == 0 {
-					if !flushEvent(false) {
+			block, err := readStreamEvent(rd)
+			if len(block) > 0 {
+				data := streamEventData(block)
+				if err != nil {
+					if !json.Valid(data) && !bytes.Equal(data, []byte("[DONE]")) {
+						q.finish(err)
 						return
 					}
+					if block[len(block)-1] != '\n' {
+						if len(block) == maxStreamEventBytes {
+							q.finish(errStreamEventTooLarge)
+							return
+						}
+						block = append(block, '\n')
+					}
+					block = append(block, '\n')
+				}
+				completion, usage := parseStreamData(data, &progress)
+				ev := streamQueuedEvent{
+					progress:       progress,
+					lines:          [][]byte{block},
+					bytes:          len(block),
+					textRunes:      streamTextDeltaRunes(data),
+					completion:     completion,
+					outputEstimate: streamOutputTokens(data),
+					usage:          usage,
+				}
+				if !q.push(readCtx, ev) {
+					return
 				}
 			}
 			if err != nil {
-				if len(lines) > 0 && !flushEvent(true) {
-					return
-				}
 				q.finish(err)
 				return
 			}

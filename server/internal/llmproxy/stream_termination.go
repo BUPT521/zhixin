@@ -1,10 +1,12 @@
 package llmproxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"unicode/utf8"
 )
 
 type drainKey struct{}
@@ -50,11 +52,41 @@ func (p streamProgress) failure(code, message string) [][]byte {
 	return [][]byte{[]byte("event: response.failed\ndata: "), data, []byte("\n\n")}
 }
 
-// SSE 同一事件的多行 data 按换行拼接，只解析拼接结果，转发仍使用原始行。
-func streamEventData(lines [][]byte) []byte {
+// 单条事件包含各字段行及其换行符，不计末尾空行。分段读取以限制无换行的长行，
+// 整条事件共用一块缓冲，避免大量短行各自占用切片和分配空间。
+const maxStreamEventBytes = 1 << 20
+
+var errStreamEventTooLarge = errors.New("单条流式事件超过上限")
+var errStreamEncoding = errors.New("流式事件不是有效的 UTF-8")
+
+func readStreamEvent(rd *bufio.Reader) ([]byte, error) {
+	var block []byte
+	lineStart := 0
+	for {
+		part, err := rd.ReadSlice('\n')
+		blank := lineStart == len(block) && (bytes.Equal(part, []byte("\n")) || bytes.Equal(part, []byte("\r\n")))
+		if !blank && len(block)+len(part) > maxStreamEventBytes {
+			return nil, errStreamEventTooLarge
+		}
+		block = append(block, part...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if !utf8.Valid(block[lineStart:]) {
+			return nil, errStreamEncoding
+		}
+		if blank || err != nil {
+			return block, err
+		}
+		lineStart = len(block)
+	}
+}
+
+// SSE 同一事件的多行 data 按换行拼接，转发仍使用原始字节。
+func streamEventData(block []byte) []byte {
 	var data []byte
 	var joined bytes.Buffer
-	for _, line := range lines {
+	for line := range bytes.Lines(block) {
 		if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
 			value = bytes.TrimRight(value, "\r\n")
 			if data == nil {

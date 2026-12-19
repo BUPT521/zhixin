@@ -119,6 +119,7 @@ void main() {
 
   HttpLlmClient rawStreamingClient(
     String body, {
+    List<List<int>>? chunks,
     int status = 200,
     String contentType = 'text/event-stream',
     LlmConfig config = const LlmConfig(
@@ -132,7 +133,7 @@ void main() {
       retryDelay: retryDelay,
       httpClient: MockClient.streaming((request, bodyStream) async {
         return http.StreamedResponse(
-          Stream.value(utf8.encode(body)),
+          Stream.fromIterable(chunks ?? [utf8.encode(body)]),
           status,
           headers: {'content-type': contentType},
         );
@@ -638,6 +639,64 @@ void main() {
         .toList();
     expect(sent!['tool_choice'], 'auto');
   });
+
+  test('单条事件恰好 1 MiB，跨块的 UTF-8 和 CRLF 仍按原顺序交付', () async {
+    final data = utf8.encode(
+      'data: {"type":\r\ndata: "response.output_text.delta","delta":"答"}\r\n',
+    );
+    final padding = (1 << 20) - data.length - 3;
+    final chunks = [
+      utf8.encode(':${'x' * padding}\r\n'),
+      for (final b in data) [b],
+      [13],
+      utf8.encode('\n${completed()}'),
+    ];
+    final client = rawStreamingClient('', chunks: chunks);
+    final result = await client.stream(system: 's', messages: _hi).toList();
+    expect(result.map((d) => d.text).join(), '答');
+    expect(result.any((d) => d.truncated), isFalse);
+  });
+
+  for (final (name, chunks) in [
+    ('没有换行的超长行', [utf8.encode('字' * 349526)]),
+    ('多行累计超限', [for (var i = 0; i < 17; i++) utf8.encode(':${'x' * 65534}\n')]),
+    (
+      '错误编码',
+      [
+        [0xff, 10, 10],
+      ],
+    ),
+    (
+      '末尾缺少 UTF-8 续字节',
+      [
+        [0xe4, 0xb8],
+      ],
+    ),
+  ]) {
+    test('$name 按流式格式错误结束，保留先前正文', () async {
+      final client = rawStreamingClient(
+        '',
+        chunks: [
+          [...utf8.encode(textDelta('先')), ...chunks.first],
+          ...chunks.skip(1),
+        ],
+      );
+      final text = StringBuffer();
+      await expectLater(
+        client
+            .stream(system: 's', messages: _hi)
+            .forEach((d) => text.write(d.text)),
+        throwsA(
+          isA<LlmException>().having(
+            (e) => e.failure,
+            'failure',
+            LlmFailure.badResponse,
+          ),
+        ),
+      );
+      expect(text.toString(), '先');
+    });
+  }
 
   test('事件按 SSE 规范拼行：BOM、注释、event 字段与多行 data 都不丢', () async {
     final client = rawStreamingClient(

@@ -247,6 +247,10 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 接入密钥可以在 Responses 请求中使用字符串 `input`，也可以用 `thinking`、`reasoning_effort`、`max_completion_tokens`、`max_tokens` 或文字与 JSON 对象的 `response_format` 补充对应的 Responses 字段，转换顺序见 [接口契约](api/openapi.yaml)。服务端对每条候选路由分别处理请求，例如转发至 DeepSeek 官方时按其定义换算推理强度，并移除该来源忽略的推理摘要、篇幅提示与并行工具开关，因此故障切换后，下一条路由仍会收到它所支持的原始选项。[DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/)
 
+流式请求只接受媒体类型为 `text/event-stream` 的 2xx 响应，允许附带 `charset=utf-8` 等合法参数。来源返回其他类型时，代理在向客户端发送响应头之前换路。对于 `application/json`，代理最多用 250 毫秒读取整段响应以核算用量，且不超过本次尝试剩余的首字时限。如果这段时间内没有读到完整响应，按未取得用量处理。
+
+代理和应用按 UTF-8 字节数限制单条 SSE 事件，每条最多 1 MiB，计入字段名、注释、各行内容和行末换行符，不计分隔事件的空行。来源应将长回答拆成多条增量事件，单条事件内的多行 `data` 合并计算。事件超限或编码无效时，代理在首个有效输出前尝试其他来源，交付开始后按来源断线处理。应用直接收到此类事件时按响应格式错误结束本次尝试，保留已经收到的正文。
+
 流式回答开始交付后，如果来源在发出终止事件前断开，代理会保留已经交付的完整事件，丢弃末尾残缺的 JSON，并在下游连接仍可写时补发一条 `event: response.failed`。事件的 `data` 包含 `type`、`sequence_number` 和 `response`，其中 `response.status` 为 `failed`，`response.error.code` 为 `upstream_disconnected`。如果来源已经发出 `response.completed`、`response.failed`、`response.incomplete` 或 `[DONE]`，代理不再补发。客户端应保留已收到的部分正文，只有收到成功终止标记才将回答视为完整，因为连接断开时最后一条事件也可能无法送达。
 
 部署停机时，服务端先停止接收新连接，在途请求共用 20 秒的停机窗口。流式回答默认有 15 秒自然结束，到期后代理取消仍在进行的上游请求，余下时间用于写回和结算。如果流已开始交付且没有终止事件，代理按上述格式补发 `response.failed`，错误码为 `server_shutdown`。如果仍在等待首个有效输出，代理返回 HTTP 503。停机中断不增加来源或路由的失败计数，来源中途断线仍计为路由失败（[ADR-0143](../docs/adr/0143-流式链路剩余补项分两批交付.md)）。

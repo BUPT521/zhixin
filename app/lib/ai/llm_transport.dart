@@ -323,7 +323,10 @@ class HttpLlmClient implements LlmClient {
     final reader = _SseReader();
     final decoder = LlmStream();
     final iterator = StreamIterator(
-      bytes.transform(utf8.decoder).transform(const LineSplitter()),
+      bytes
+          .expand(_SseByteLimit().check)
+          .transform(utf8.decoder)
+          .transform(const LineSplitter()),
     );
     var finished = false;
     attempt.startLiveness();
@@ -641,6 +644,46 @@ class _SseRead {
 
   final _SseEvent? event;
   final bool alive;
+}
+
+// 在 UTF-8 解码与分行前计数，否则没有换行的输入会让 LineSplitter 一直累积。
+// 与代理一致，包含字段、注释和各行的换行符，末尾空行除外。
+class _SseByteLimit {
+  static const _maxBytes = 1 << 20;
+  int _bytes = 0;
+  bool _lineEmpty = true;
+  bool _afterCr = false;
+
+  Iterable<List<int>> check(List<int> chunk) sync* {
+    var start = 0;
+    for (var i = 0; i < chunk.length; i++) {
+      final byte = chunk[i];
+      final crlf = _afterCr && byte == 10;
+      _afterCr = byte == 13;
+      if (crlf) {
+        if (_bytes == 0) continue;
+      } else if (byte == 10 || byte == 13) {
+        if (_lineEmpty) {
+          _bytes = 0;
+          // 先交付完整事件，后续事件的编码错误不应影响已到达的正文。
+          yield start == 0 && i + 1 == chunk.length
+              ? chunk
+              : chunk.sublist(start, i + 1);
+          start = i + 1;
+          continue;
+        }
+        _lineEmpty = true;
+      } else {
+        _lineEmpty = false;
+      }
+      if (++_bytes > _maxBytes) {
+        throw const FormatException('单条流式事件超过 1 MiB');
+      }
+    }
+    if (start < chunk.length) {
+      yield start == 0 ? chunk : chunk.sublist(start);
+    }
+  }
 }
 
 class _SseReader {
