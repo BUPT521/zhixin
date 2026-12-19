@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as path;
 
 import '../data/asset_store.dart';
 import '../data/db/write_transactions.dart';
@@ -19,6 +22,8 @@ import 'pptx_import.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
+
+part 'pdf_range_job.dart';
 
 /// 材料页的读写：本地导入、按页精细解析缓存、添加一页与更正页内文字。
 class MaterialService {
@@ -44,6 +49,45 @@ class MaterialService {
   late final PdfParseCache _parseCache = PdfParseCache(
     filesDir: () => runtime.filesDir,
   );
+
+  final _jobs = <String, PdfRangeJob>{};
+  final _busy = <String>{};
+
+  Future<PdfRangeJob> pdfJob(String materialId) async {
+    final auth = account;
+    final epoch = dataEpoch;
+    final identity = auth?.identityEpoch;
+    final user = (await auth?.snapshot())?.session?.userId;
+    if (user == null ||
+        auth == null ||
+        auth.identityEpoch != identity ||
+        dataEpoch != epoch) {
+      throw const UserFailure('请先登录后再精细解析');
+    }
+    final material = await materials.byId(materialId);
+    final hash = material?.sourceFileHash;
+    if (hash == null || material?.sourceKind != MaterialSourceKind.pdf) {
+      throw const UserFailure('缺少 PDF 原文件');
+    }
+    final key = sha256
+        .convert(utf8.encode(jsonEncode([user, materialId, hash])))
+        .toString();
+    final job = _jobs.putIfAbsent(
+      '$epoch-$identity-$key',
+      () => PdfRangeJob._(
+        this,
+        materialId,
+        hash,
+        material!.effectiveTotalPages.clamp(0, 5000),
+        epoch,
+        identity!,
+        File(path.join(runtime.filesDir, 'pdf_jobs', '$key.json')),
+      ),
+    );
+    await job._ready;
+    job._check();
+    return job;
+  }
 
   int get dataEpoch => runtime.dataEpoch;
 
@@ -260,6 +304,20 @@ class MaterialService {
     required int pageNo,
     int? expectedEpoch,
   }) async {
+    if (!_busy.add(materialId)) throw const UserFailure('这份材料正在精细解析');
+    try {
+      return await _refine(materialId, pageNo, expectedEpoch, null);
+    } finally {
+      _busy.remove(materialId);
+    }
+  }
+
+  Future<({MaterialPage page, double costPoints, String? receiptId})> _refine(
+    String materialId,
+    int pageNo,
+    int? expectedEpoch,
+    PdfRangeJob? job,
+  ) async {
     final accountService = account;
     if (accountService == null) {
       throw const UserFailure('精细解析需要登录、联网并消耗积分');
@@ -274,11 +332,18 @@ class MaterialService {
     }
     final page = await materials.page(materialId, pageNo);
     if (page == null) throw const UserFailure('这一页已经不在');
-    final bytes = await materials.sourceFileBytes(materialId);
+    final bytes = job?._bytes ?? await materials.sourceFileBytes(materialId);
     if (bytes == null) {
       throw const UserFailure('原始 PDF 文件不在本机，无法精细解析');
     }
-    final hash = sha256.convert(bytes).toString();
+    final hash = job?._bytes == null
+        ? sha256.convert(bytes).toString()
+        : job!._hash;
+    if (job != null) {
+      job._check();
+      if (job._hash != hash) throw const UserFailure("原件已变更");
+      job._bytes = bytes;
+    }
     if (material.sourceFileHash != null && material.sourceFileHash != hash) {
       throw const UserFailure('原始 PDF 文件校验失败，请重新导入这份材料');
     }
@@ -306,12 +371,17 @@ class MaterialService {
         token,
       ) async {
         checkCurrent();
-        final existing = await client.blobsExist(token, [hash]);
+        if (job?.cancelling == true) throw const UserFailure('已取消，可继续未完成页');
+        final existing = job?._uploaded == true
+            ? {hash}
+            : await client.blobsExist(token, [hash]);
         if (!existing.contains(hash)) {
           checkCurrent();
           await client.blobUpload(token, hash, bytes);
         }
         checkCurrent();
+        if (job?.cancelling == true) throw const UserFailure('已取消，可继续未完成页');
+        job?._uploaded = true;
         return client.parsePdf(
           token,
           sha256: hash,
@@ -319,13 +389,21 @@ class MaterialService {
           pageTo: pageNo,
         );
       });
-      await _parseCache.write(userId, hash, pageNo, pageNo, parsed);
+      if (parsed.pages.any(
+        (p) => p.pageNo == pageNo && p.content.trim().isNotEmpty,
+      )) {
+        await _parseCache.write(userId, hash, pageNo, pageNo, parsed);
+      }
     }
     checkCurrent();
     final refined = parsed.pages
         .where((item) => item.pageNo == pageNo)
         .firstOrNull;
     final refinedText = refined?.content.trim() ?? '';
+    if (refinedText.isEmpty) {
+      await _parseCache.remove(userId, hash, pageNo, pageNo);
+      if (job != null) throw const _EmptyPage();
+    }
     var imageHash = refined?.imageHash?.trim() ?? '';
     Uint8List? imageBytes;
     if (imageHash.isNotEmpty) {
@@ -396,6 +474,7 @@ class MaterialService {
       final updated = await materials.pageById(page.id, transaction: txn);
       return (page: updated ?? current, receiptId: receiptId);
     });
+    await job?._success(pageNo, parsed.costPoints);
     await _parseCache.remove(userId, hash, pageNo, pageNo);
     return (
       page: result.page,

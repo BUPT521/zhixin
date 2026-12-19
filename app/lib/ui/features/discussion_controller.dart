@@ -105,6 +105,15 @@ class DiscussionController extends ChangeNotifier {
   String? _materialId;
   String? _materialTitle;
   int? _pageNo;
+  String? get sourceId => _materialId;
+  int? get sourcePage => _pageNo;
+
+  void followPage(String id, int page) {
+    if (_materialId != id || page == _pageNo) return;
+    _pageNo = page;
+    _notifyComposer();
+  }
+
   BuildContext? _context;
 
   VoidCallback? trackingAction(BuildContext context) {

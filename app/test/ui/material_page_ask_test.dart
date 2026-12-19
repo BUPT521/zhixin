@@ -8,11 +8,15 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/ui/features/discussion_message.dart' show CitationStrip;
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/material_page_widgets.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
+import 'package:zhixin/ui/features/source_panes.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -20,6 +24,7 @@ import 'workspace_support.dart';
 /// 记下每次回答请求拿到的上下文，用来确认“就这一页提问”把当前页传给了回答。
 class CapturingAi implements BuddyAi {
   final List<BuddyContext> contexts = [];
+  bool citePage = false;
 
   @override
   Future<Result<LlmConfig?>> config() async => const Success(null);
@@ -38,6 +43,19 @@ class CapturingAi implements BuddyAi {
     contexts.add(context);
     const answer = '针对这一页的回答。';
     onText?.call(answer);
+    final page = context.materialPage;
+    if (citePage && page != null) {
+      return BuddyReply(
+        text: answer,
+        citations: [
+          CitationDraft(
+            materialId: page.materialId,
+            pageNo: page.pageNo,
+            quote: '泰勒公式',
+          ),
+        ],
+      );
+    }
     return const BuddyReply(text: answer);
   }
 }
@@ -157,6 +175,235 @@ void main() {
     }
     fail('等待 last_read_page=$expected 超时');
   }
+
+  testWidgets('讨论回答中的引用在左栏定位原文且不替换讨论', (tester) async {
+    final ai = CapturingAi()..citePage = true;
+    await openApp(tester, size: const Size(1200, 1000), ai: ai);
+    final id = await seedMaterial(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => DiscussionPage(
+              startNew: true,
+              initialText: '这页讲什么？',
+              initialMaterialId: id,
+              initialPageNo: 2,
+            ),
+          ),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.byType(CitationStrip));
+    tester
+        .widget<MaterialPageScrubber>(find.byType(MaterialPageScrubber))
+        .onCommitPage(3);
+    await settle(tester);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    await tester.tap(find.byType(CitationStrip));
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('material-citation-status')),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('宽屏讨论翻页后收窄和展开保留草稿与当前原文', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => DiscussionPage(
+              startNew: true,
+              autoSend: false,
+              initialMaterialId: id,
+              initialPageNo: 2,
+            ),
+          ),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    final field = find.byType(EditableText).last;
+    await tester.enterText(field, '待发送的问题');
+    tester
+        .widget<MaterialPageScrubber>(find.byType(MaterialPageScrubber))
+        .onCommitPage(3);
+    await settle(tester);
+    expect(find.textContaining('关于《高等数学讲义》第 3 页'), findsOneWidget);
+    tester.view.physicalSize = const Size(480, 900);
+    await settle(tester);
+    expect(find.byType(MaterialPageScrubber), findsNothing);
+    expect(find.text('待发送的问题'), findsOneWidget);
+    tester.view.physicalSize = const Size(1200, 900);
+    await settle(tester);
+    await pumpUntil(tester, find.text('3 / 3 页'));
+    expect(find.text('待发送的问题'), findsOneWidget);
+  });
+
+  testWidgets('宽屏题目页点击关联页码后左栏回到原题出处', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    final q = await tester.runAsync(
+      () =>
+          scope!.chat.learning.capture(stem: '计算余项', materialId: id, pageNo: 2),
+    );
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(builder: (_) => LearningPage(questionId: q!)),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    tester
+        .widget<MaterialPageScrubber>(find.byType(MaterialPageScrubber))
+        .onCommitPage(3);
+    await settle(tester);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    await tester.tap(find.text('关联材料第 2 页'));
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+  });
+
+  testWidgets('同一材料由右侧改选另一页后左栏也定位到新页', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    final page = ValueNotifier<int>(1);
+    addTearDown(page.dispose);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => ValueListenableBuilder<int>(
+              valueListenable: page,
+              builder: (context, value, _) => SourcePanes(
+                materialId: id,
+                page: value,
+                child: const Center(child: Text('右侧题目')),
+              ),
+            ),
+          ),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('1 / 3 页'));
+    page.value = 3;
+    await settle(tester);
+    await pumpUntil(tester, find.text('3 / 3 页'));
+  });
+
+  testWidgets('宽屏讨论收窄再展开同时保留两侧草稿与左栏页码', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => DiscussionPage(
+              startNew: true,
+              autoSend: false,
+              initialMaterialId: id,
+              initialPageNo: 2,
+            ),
+          ),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    await tester.enterText(find.byType(EditableText).last, '右侧对话草稿');
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final askField = find.descendant(
+      of: find.byKey(const ValueKey('material-ask-panel')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(askField, '左侧提问草稿');
+    await tester.pump();
+    tester
+        .widget<MaterialPageScrubber>(find.byType(MaterialPageScrubber))
+        .onCommitPage(3);
+    await settle(tester);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    tester.view.physicalSize = const Size(480, 900);
+    await settle(tester);
+    expect(find.text('右侧对话草稿'), findsOneWidget);
+    expect(find.byKey(const ValueKey('material-ask-panel')), findsNothing);
+    tester.view.physicalSize = const Size(1200, 900);
+    await settle(tester);
+    await pumpUntil(tester, find.text('3 / 3 页'));
+    expect(find.text('右侧对话草稿'), findsOneWidget);
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.text('左侧提问草稿'), findsOneWidget);
+  });
+
+  testWidgets('宽屏题目收窄再展开保留作答草稿与左栏页码', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    final q = await tester.runAsync(
+      () =>
+          scope!.chat.learning.capture(stem: '计算余项', materialId: id, pageNo: 2),
+    );
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(builder: (_) => LearningPage(questionId: q!)),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    final draft = find.descendant(
+      of: find.byKey(const ValueKey('learning-answer-draft')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(draft, '题目作答草稿');
+    await tester.pump();
+    tester
+        .widget<MaterialPageScrubber>(find.byType(MaterialPageScrubber))
+        .onCommitPage(3);
+    await settle(tester);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    tester.view.physicalSize = const Size(480, 900);
+    await settle(tester);
+    expect(find.text('题目作答草稿'), findsOneWidget);
+    expect(find.byType(MaterialPageScrubber), findsNothing);
+    tester.view.physicalSize = const Size(1200, 900);
+    await settle(tester);
+    await pumpUntil(tester, find.text('3 / 3 页'));
+    expect(find.text('题目作答草稿'), findsOneWidget);
+  });
+
+  testWidgets('原文页的本页题目菜单可打开该页题目并保留左右双栏', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    await tester.runAsync(
+      () =>
+          scope!.chat.learning.capture(stem: '计算余项', materialId: id, pageNo: 2),
+    );
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => MaterialDetailPage(materialId: id, pageFrom: 2),
+          ),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.text('本页题目'));
+    await settle(tester);
+    await tester.tap(find.text('计算余项'));
+    await settle(tester);
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(find.text('第二页正文：泰勒公式把函数展开为多项式与余项之和。'), findsOneWidget);
+  });
 
   testWidgets('材料页单页阅读：页首大号页码、17sp/1.75 正文、底部滑条与提问入口', (tester) async {
     await openApp(tester);

@@ -1,0 +1,147 @@
+part of 'material_service.dart';
+
+class _EmptyPage implements Exception {
+  const _EmptyPage();
+}
+
+/// 任务归材料服务持有，离开阅读页后仍能继续。重启后只恢复进度，等待用户确认。
+class PdfRangeJob {
+  final _changes = StreamController<void>.broadcast();
+  Stream<void> get changes => _changes.stream;
+
+  PdfRangeJob._(
+    this._service,
+    this._id,
+    this._hash,
+    this.limit,
+    this._epoch,
+    this._identity,
+    this._file,
+  );
+  final MaterialService _service;
+  final String _id, _hash;
+  final int limit, _epoch, _identity;
+  final File _file;
+  late final Future<void> _ready = _restore();
+  Uint8List? _bytes;
+  bool _uploaded = false;
+  final _done = <int>{};
+  int get completed => _done.length;
+  int get total => to - from + 1;
+  bool get pending => from > 0 && completed < total;
+  int from = 0, to = 0, current = 0;
+  bool running = false, cancelling = false;
+  double cost = 0;
+  String? notice;
+
+  void _check() {
+    final auth = _service.account;
+    if (auth == null ||
+        auth.disposed ||
+        auth.identityEpoch != _identity ||
+        _service.dataEpoch != _epoch) {
+      throw const UserFailure('账号或学习空间已变更，请重新打开材料');
+    }
+  }
+
+  Future<void> _restore() async {
+    if (!await _file.exists()) return;
+    final data = jsonDecode(await _file.readAsString()) as Map;
+    from = data['from'] as int;
+    to = data['to'] as int;
+    cost = (data['cost'] as num).toDouble();
+    _done.addAll((data['done'] as List).cast<int>());
+    if (from < 1 ||
+        to < from ||
+        to > limit ||
+        _done.any((n) => n < from || n > to)) {
+      throw const UserFailure('页码范围已失效，请检查原文件');
+    }
+  }
+
+  Future<void> _save() async {
+    await _file.parent.create(recursive: true);
+    final temp = File('${_file.path}.tmp');
+    await temp.writeAsString(
+      jsonEncode({
+        'from': from,
+        'to': to,
+        'cost': cost,
+        'done': _done.toList(),
+      }),
+      flush: true,
+    );
+    await temp.rename(_file.path);
+  }
+
+  Future<void> _success(int page, double points) async {
+    _done.add(page);
+    cost += points;
+    await _save();
+    _changes.add(null);
+  }
+
+  void cancel() {
+    if (!running) return;
+    cancelling = true;
+    _changes.add(null);
+  }
+
+  Future<void> run(int first, int last) async {
+    if (running) return;
+    if (first < 1 || last < first || last > limit) {
+      throw const UserFailure('页码范围无效');
+    }
+    if (!_service._busy.add(_id)) {
+      notice = '这份材料正在精细解析';
+      _changes.add(null);
+      return;
+    }
+    running = true;
+    cancelling = false;
+    notice = null;
+    try {
+      _check();
+      if (!pending || first != from || last != to) {
+        from = first;
+        to = last;
+        cost = 0;
+        _done.clear();
+      }
+      _changes.add(null);
+      await _save();
+      for (var page = first; page <= last && !cancelling; page++) {
+        if (_done.contains(page)) continue;
+        _check();
+        current = page;
+        _changes.add(null);
+        if (cancelling) break;
+        try {
+          await _service._refine(_id, page, _epoch, this);
+        } on _EmptyPage {
+          // 空正文不计费，继续处理后面的页，续取时只补缺页。
+          continue;
+        }
+      }
+      if (pending) {
+        notice = cancelling
+            ? '已取消，可继续未完成页'
+            : '有 ${total - completed} 页未识别出正文，可重试';
+      }
+    } on ServerProblem catch (e) {
+      notice = e.userMessage;
+    } on UserFailure catch (e) {
+      notice = e.message;
+    } catch (_) {
+      notice = '解析中断，请检查网络、积分或本机存储后继续';
+    } finally {
+      _bytes = null;
+      _uploaded = false;
+      _service._busy.remove(_id);
+      running = false;
+      current = 0;
+      cancelling = false;
+      _changes.add(null);
+    }
+  }
+}

@@ -208,8 +208,8 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	}
 
 	// 成功：请求 2..4，上游乱序返回重复页与范围外页，并带旧字段。响应只含 pages
-	// 与 cost_points，pages 仅保留 2..4、按页码去重升序，成本按上游 6000 微元结算为 3 积分。
-	stub.set(false, 6000, []api.PdfParsePage{
+	// 与 cost_points，pages 仅保留 2..4、按页码去重升序，成功三页结算为 3 积分。
+	stub.set(false, 99000, []api.PdfParsePage{
 		{PageNo: 1, Content: "范围外前页"},
 		{PageNo: 4, Content: "第4页", ImageHash: &orphanImageSHA},
 		{PageNo: 2, Content: "第2页", Label: &label, ImageHash: &imageSHA},
