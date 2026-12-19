@@ -838,7 +838,9 @@ class SyncService {
           SyncGenerationCause.generationMismatch,
         );
       }
-      _error = e.toString();
+      // 账号卡与账号管理直接展示这条状态说明。异常原文只交给调用方写诊断，
+      // 这里保留面向用户的说明，避免把 ServerProblem(0 offline) 一类文本画上屏。
+      _error = e.userMessage;
       rethrow;
     } catch (e) {
       _error = e.toString();
