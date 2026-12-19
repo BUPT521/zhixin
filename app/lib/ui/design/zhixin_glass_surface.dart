@@ -1031,6 +1031,8 @@ class ZhixinLiquidGlass extends StatelessWidget {
     this.subtleShadow = false,
     this.interactive = false,
     this.glow,
+    this.foreground,
+    this.foregroundCutout,
   });
 
   final Widget child;
@@ -1046,6 +1048,17 @@ class ZhixinLiquidGlass extends StatelessWidget {
   /// 外部的辉光状态：组件自己监听指针时传进来（如底栏，光要跟透镜同步），
   /// 给了它就不必再开 [interactive]。
   final ZhixinGlassGlowController? glow;
+
+  /// 画在面层与内容之上、切面轮廓之下的一层，允许越出玻璃轮廓。
+  ///
+  /// 底栏把选中胶囊的透镜放这里：它盖在面层与图标上，底座的切面轮廓和加色
+  /// 高光既不会从透镜里透出来，也不会被画到透镜上面。
+  final Widget? foreground;
+
+  /// 给了 [foreground] 时，前景盖住的那一块轮廓：玻璃自己的外投影与切面都
+  /// 让开这里。切面不会压在前景上，投影也不会从前景的半透明面里透出一道
+  /// 重复的底座边。
+  final CustomClipper<Path>? foregroundCutout;
 
   @override
   Widget build(BuildContext context) {
@@ -1096,7 +1109,22 @@ class ZhixinLiquidGlass extends StatelessWidget {
                 ),
         );
 
-        return CustomPaint(
+        final chrome = CustomPaint(
+          painter: ZhixinGlassChromePainter(
+            borderRadius: borderRadius,
+            textDirection: direction,
+            light: light,
+            reduceTransparency: reduceTransparency,
+            solidBorderColor:
+                borderColorOverride ?? theme.colors.outlineVariant,
+            borderColorOverride: borderColorOverride,
+            strokeWidth: borderWidth,
+            pixelRatio: MediaQuery.devicePixelRatioOf(context),
+          ),
+        );
+        final clip = foregroundCutout;
+
+        final shadow = CustomPaint(
           painter: ZhixinGlassShadowPainter(
             borderRadius: borderRadius,
             textDirection: direction,
@@ -1104,30 +1132,25 @@ class ZhixinLiquidGlass extends StatelessWidget {
             reduceTransparency: reduceTransparency,
             subtle: subtleShadow,
           ),
-          // 高光与轮廓叠在面层之上、不参与裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
-          // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
-          child: Stack(
-            children: [
-              clipped,
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: ZhixinGlassChromePainter(
-                      borderRadius: borderRadius,
-                      textDirection: direction,
-                      light: light,
-                      reduceTransparency: reduceTransparency,
-                      solidBorderColor:
-                          borderColorOverride ?? theme.colors.outlineVariant,
-                      borderColorOverride: borderColorOverride,
-                      strokeWidth: borderWidth,
-                      pixelRatio: MediaQuery.devicePixelRatioOf(context),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+        );
+        // 高光与轮廓叠在面层之上、不参与底座裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
+        // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
+        // 有前景时，外投影与切面都在前景轮廓之外绘制。
+        Widget outsideForeground(Widget child) =>
+            foreground != null && clip != null
+            ? ClipPath(clipper: clip, child: child)
+            : child;
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: outsideForeground(shadow)),
+            clipped,
+            if (foreground != null) Positioned.fill(child: foreground!),
+            Positioned.fill(
+              child: IgnorePointer(child: outsideForeground(chrome)),
+            ),
+          ],
         );
       },
     );

@@ -13,26 +13,28 @@ part of 'zhixin_glass.dart';
 ///   按住与拖动时透过它看得见下面的图标与文字。尺寸比槽位大一圈，底栏上会越出
 ///   玻璃底座的上下缘。
 ///
-/// 两层在同一个变换里移动与缩放，透镜浮起时平底同步淡出，落回时反过来。透镜里
-/// 另有一层背景放大（[ZhixinLensMagnifier]）：透过透镜看到的图标与文字被放大，
-/// 放大倍数随浮起进度从 1 升上去，透镜是“聚光成形”地出现，而不是淡入，见
-/// ADR-0140。边缘的折射仍没有做。
+/// 两层在同一个变换里移动与缩放，透镜浮起时平底同步淡出，落回时反过来。透镜的
+/// 宽度与高度按同一比例放大，随浮起进度从 1 升上去，见 ADR-0140。底栏与分段
+/// 控件的图标、文字都在各自的槽位里围绕自身中心放大，中心不动。透镜不做背景
+/// 采样，也不做边缘折射。
 class ZhixinGlassLens {
   const ZhixinGlassLens._();
 
-  /// 底栏透镜相对槽位的放大量：宽多 4%，高多三成，越出底栏上下缘各 4 左右。
-  static const ({double x, double y}) barGrow = (x: 0.04, y: 0.30);
+  /// 底栏透镜相对槽位的放大量：宽高各多三成，越出底栏上下缘各 4 左右。
+  /// 宽高取同一比例，透镜只是等比放大，不会越拉越扁。
+  static const ({double x, double y}) barGrow = (x: 0.30, y: 0.30);
 
-  /// 分段控件透镜的放大量：轨道只有 44 高，高多两成半，越出轨道上下缘各 1 到 2。
-  static const ({double x, double y}) segmentGrow = (x: 0.04, y: 0.25);
+  /// 分段控件透镜的放大量：宽高各多两成半，越出轨道上下缘各 1 到 2。
+  /// 与底栏同样取同一比例，透镜只是等比放大。
+  static const ({double x, double y}) segmentGrow = (x: 0.25, y: 0.25);
 
   /// 拖动速度带来的横向拉伸上限与纵向补偿比例。
   static const double _stretchX = 0.06;
   static const double _stretchYRatio = 0.45;
 
-  /// 透镜完全浮起时对下面内容的放大倍数。底栏的图标与文字小，放大一成二才看得出
-  /// 是透过一块透镜在看；分段控件的页签字更大、轨道更窄，放大到 1.08 就够，再大
-  /// 字会顶到透镜边上。
+  /// 透镜完全浮起时选中项的放大倍数。底栏的图标与文字小，放大一成二才看得出是
+  /// 透过一块透镜在看；分段控件的页签字更大、轨道更窄，放大到 1.08 就够，再大
+  /// 字会顶到透镜边上。两处的图标与文字都围绕各自的中心放大，位置不动。
   static const double barMagnification = 1.12;
   static const double segmentMagnification = 1.08;
 
@@ -58,6 +60,31 @@ class ZhixinGlassLens {
     return (
       x: 1.0 + grow.x * lift + stretchAmount,
       y: 1.0 + grow.y * lift - stretchAmount * _stretchYRatio,
+    );
+  }
+
+  /// 透镜在轨道坐标里的矩形：与 [ZhixinSlotCapsule] 同一套位移与缩放。
+  static Rect rect({
+    required ZhixinSlotSliderController slider,
+    required double trackWidth,
+    required double trackHeight,
+    required int count,
+    required ({double x, double y}) grow,
+    required bool rtl,
+  }) {
+    final slotWidth = count > 0 ? trackWidth / count : trackWidth;
+    final logicalX = slider.position.value * slotWidth;
+    final dx = rtl ? (trackWidth - slotWidth - logicalX) : logicalX;
+    final s = scale(
+      lift: slider.lift.value,
+      stretch: slider.stretch,
+      grow: grow,
+    );
+    final center = Offset(dx + slotWidth / 2, trackHeight / 2);
+    return Rect.fromCenter(
+      center: center,
+      width: slotWidth * s.x,
+      height: trackHeight * s.y,
     );
   }
 
@@ -124,158 +151,6 @@ class ZhixinSlotCapsule extends StatelessWidget {
         },
       ),
     );
-  }
-}
-
-/// 选中胶囊的透镜放大层：透过透镜看到的内容按浮起进度放大。
-///
-/// 放在透镜画笔前面的一层：背景采样只看得见它之前画的东西（底座、平底、图标与
-/// 文字），看不见透镜自己的色纱与切面。只在浮起时存在，静息时整层拿掉，不付
-/// 背景采样的成本；浮起期间每帧只换一个矩阵滤镜。
-///
-/// 位置与尺寸用 [Positioned] 算好直接摆，不套 [Transform]：矩阵滤镜按所在图层的
-/// 本地坐标解释，外面套一层缩放时不同后端的结果不一致，摆在只有平移的图层里与
-/// Flutter 自带的放大镜同一种用法。不用 [BackdropGroup] 共享采样：共享的那份
-/// 背景是在底座之前拍的，里面没有图标。
-class ZhixinLensMagnifier extends StatelessWidget {
-  const ZhixinLensMagnifier({
-    super.key,
-    required this.slider,
-    required this.trackWidth,
-    required this.count,
-    required this.grow,
-    required this.magnification,
-    required this.borderRadius,
-  });
-
-  final ZhixinSlotSliderController slider;
-  final double trackWidth;
-  final int count;
-  final ({double x, double y}) grow;
-  final double magnification;
-  final BorderRadius borderRadius;
-
-  /// 透镜在轨道坐标里的矩形：与 [ZhixinSlotCapsule] 同一套位移与缩放。
-  static Rect lensRect({
-    required ZhixinSlotSliderController slider,
-    required double trackWidth,
-    required double trackHeight,
-    required int count,
-    required ({double x, double y}) grow,
-    required bool rtl,
-  }) {
-    final slotWidth = count > 0 ? trackWidth / count : trackWidth;
-    final logicalX = slider.position.value * slotWidth;
-    final dx = rtl ? (trackWidth - slotWidth - logicalX) : logicalX;
-    final s = ZhixinGlassLens.scale(
-      lift: slider.lift.value,
-      stretch: slider.stretch,
-      grow: grow,
-    );
-    final center = Offset(dx + slotWidth / 2, trackHeight / 2);
-    return Rect.fromCenter(
-      center: center,
-      width: slotWidth * s.x,
-      height: trackHeight * s.y,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    return LayoutBuilder(
-      builder: (context, constraints) => AnimatedBuilder(
-        animation: Listenable.merge([slider.position, slider.lift]),
-        builder: (context, _) {
-          final progress = slider.liftProgress;
-          if (progress <= 0.01) return const SizedBox.shrink();
-          final rect = lensRect(
-            slider: slider,
-            trackWidth: trackWidth,
-            trackHeight: constraints.maxHeight,
-            count: count,
-            grow: grow,
-            rtl: rtl,
-          );
-          if (rect.isEmpty) return const SizedBox.shrink();
-          return Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fromRect(
-                rect: rect,
-                child: ClipRSuperellipse(
-                  borderRadius: borderRadius,
-                  child: _LensMagnification(
-                    scale: 1 + (magnification - 1) * progress,
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _LensMagnification extends SingleChildRenderObjectWidget {
-  const _LensMagnification({required this.scale, super.child});
-
-  final double scale;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderLensMagnification(scale);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderLensMagnification renderObject,
-  ) {
-    renderObject.scale = scale;
-  }
-}
-
-/// 以自身中心为焦点放大背景，做法与 Flutter 的 `RawMagnifier` 相同。
-class _RenderLensMagnification extends RenderProxyBox {
-  _RenderLensMagnification(this._scale);
-
-  double _scale;
-  double get scale => _scale;
-  set scale(double value) {
-    if (_scale == value) return;
-    _scale = value;
-    markNeedsPaint();
-  }
-
-  @override
-  bool get alwaysNeedsCompositing => true;
-
-  @override
-  BackdropFilterLayer? get layer => super.layer as BackdropFilterLayer?;
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    final center = Alignment.center.alongSize(size) + offset;
-    final matrix = Matrix4.identity()
-      ..translateByDouble(
-        center.dx * (1 - _scale),
-        center.dy * (1 - _scale),
-        0,
-        1,
-      )
-      ..scaleByDouble(_scale, _scale, _scale, 1);
-    final filter = ImageFilter.matrix(
-      matrix.storage,
-      filterQuality: FilterQuality.medium,
-    );
-    if (layer == null) {
-      layer = BackdropFilterLayer(filter: filter);
-    } else {
-      layer!.filter = filter;
-    }
-    context.pushLayer(layer!, super.paint, offset);
   }
 }
 

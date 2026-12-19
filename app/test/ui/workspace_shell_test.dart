@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/features/all_items_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/goal_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
@@ -129,6 +130,70 @@ void main() {
     await tester.tap(find.text('粘贴原文'));
     await settle(tester);
     expect(find.text('材料名称'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('底栏右侧加号打开新建菜单，分别进入材料、讨论与题目的新建入口', (tester) async {
+    await openApp(tester);
+    final create = find.byKey(const ValueKey('bottom-bar-create'));
+    expect(create, findsOneWidget);
+
+    Future<void> openCreateMenu() async {
+      await tester.tap(create);
+      await settle(tester);
+    }
+
+    await openCreateMenu();
+    expect(find.byKey(const ValueKey('quick-create-material')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('quick-create-discussion')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('quick-create-question')), findsOneWidget);
+    expect(find.text('新建材料'), findsOneWidget);
+    expect(find.text('新建讨论'), findsOneWidget);
+    expect(find.text('新建题目'), findsOneWidget);
+
+    // 新建题目：打开现有的贴题表单，保存之后才写入并进入学习页。
+    await tester.tap(find.byKey(const ValueKey('quick-create-question')));
+    await settle(tester);
+    expect(find.text('贴一道题'), findsOneWidget);
+    expect(find.text('题目内容（文字或图片）'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('贴一道题'), findsNothing);
+
+    // 新建讨论：直接进入一条尚未写入记录的新讨论，输入条等待第一条消息。
+    await openCreateMenu();
+    await tester.tap(find.byKey(const ValueKey('quick-create-discussion')));
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.text('新讨论'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+
+    // 新建材料：切到学习库的材料页签并沿用原来的导入菜单与表单。
+    await openCreateMenu();
+    await tester.tap(find.byKey(const ValueKey('quick-create-material')));
+    await settle(tester);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      1,
+      reason: '新建材料从学习库的材料页签进入',
+    );
+    expect(
+      tester
+          .widget<ZhixinSegmented<RecordsTab>>(
+            find.byType(ZhixinSegmented<RecordsTab>),
+          )
+          .selected,
+      RecordsTab.materials,
+    );
+    expect(find.byKey(const ValueKey('material-import-paste')), findsOneWidget);
+    expect(find.text('粘贴原文'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 

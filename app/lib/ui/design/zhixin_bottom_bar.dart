@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
@@ -16,10 +17,11 @@ class ZhixinBottomBarItem {
 
 /// iOS 26 风格的悬浮液态玻璃底栏。
 ///
-/// 胶囊悬浮在底部安全区上方，通过 [BackdropFilter.grouped] 采样背后滚动的内容，
+/// 胶囊与右侧独立的圆形新建按钮悬浮在底部安全区上方，通过 [BackdropFilter.grouped] 采样背后滚动的内容，
 /// 叠加多层半透明高光底色、纯净外投影与切面渐变高光描边；选中态以一块可拖动
 /// 的液态玻璃胶囊指示，点按时快速到位再缩回，手指在底栏上横向滑动时胶囊实时
 /// 浮起并连续跟手移动，拖过边界带橡皮筋阻尼，松手按位置与速度选择目标。
+/// 传入 [onCreate] 时，右侧另有一枚略小的圆形玻璃加号按钮。
 ///
 /// 系统开启“减少动态效果”或“高对比度”时自动退回不透明实色表面与清晰描边，
 /// 动画时长归零。
@@ -29,12 +31,13 @@ class ZhixinBottomBar extends StatefulWidget {
     required this.index,
     required this.items,
     required this.onChange,
+    this.onCreate,
   }) : assert(items.length > 0);
 
   /// 悬浮底栏在内容区底部预留的视觉高度（不含系统底部安全区），注入下层
   /// [MediaQuery.padding.bottom] 后，列表末项可完整滚出胶囊上方，同时滚动时
   /// 内容会从半透明胶囊背后穿过。
-  static const double clearance = 80.0;
+  static const double clearance = 85.0;
 
   /// 按当前文本缩放计算底栏所需预留高度：常规字号维持 [clearance]，超大字号下
   /// 顺延文字增高部分，防止列表末行被放大后的底栏遮挡。
@@ -45,29 +48,39 @@ class ZhixinBottomBar extends StatefulWidget {
   }
 
   /// 胶囊净高下限；大字号下按内容自然增高，避免窄屏放大字体时溢出。
-  static const double _barMinHeight = 62.0;
+  static const double _barMinHeight = 56.0;
 
-  /// 大屏与横屏下的最大宽度，避免胶囊被拉成过长的横条。
+  /// 大屏与横屏下胶囊与加号整组的最大宽度，避免胶囊被拉成过长的横条。
   static const double _maxWidth = 420.0;
 
   /// 胶囊左右离屏边的呼吸边距。
-  static const double _horizontalMargin = 20.0;
+  static const double _horizontalMargin = 16.0;
 
   /// 无底部安全区时的悬空距离。
-  static const double _bottomMarginNoInset = 12.0;
+  static const double _bottomMarginNoInset = 22.0;
 
   /// 有系统底部安全区（手势条）时在安全区之上的悬空距离。
-  static const double _bottomMarginWithInset = 6.0;
+  static const double _bottomMarginWithInset = 18.0;
 
   /// 胶囊外框与内部可滑动玻璃块之间的内边距。
   static const double _innerPadding = 4.0;
 
   /// 图标尺寸。
-  static const double _iconSize = 22.0;
+  static const double _iconSize = 21.0;
+
+  /// 右侧独立圆形新建按钮的直径与图标尺寸：比底栏净高略小一档，视觉上更轻。
+  static const double _actionSize = 54.0;
+  static const double _actionIconSize = 23.0;
+
+  /// 胶囊与新建按钮之间的间隙。
+  static const double _actionGap = 14.0;
 
   final int index;
   final List<ZhixinBottomBarItem> items;
   final ValueChanged<int> onChange;
+
+  /// 右侧圆形加号的动作；为空时不显示这枚按钮。
+  final VoidCallback? onCreate;
 
   @override
   State<ZhixinBottomBar> createState() => _ZhixinBottomBarState();
@@ -169,6 +182,70 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
       ),
     );
 
+    // 透镜画在玻璃面层与图标之后、底座切面之前：它只是一块盖在内容上的玻璃，
+    // 底座自己的边框和高光不会出现在透镜里。选中项的放大由槽位自己围绕图标与
+    // 文字各自的中心完成，不移动两者的位置；透镜本身等比放大。
+    final lens = reduceTransparency
+        ? null
+        : IgnorePointer(
+            child: RepaintBoundary(
+              child: Padding(
+                padding: const EdgeInsets.all(ZhixinBottomBar._innerPadding),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      ZhixinSlotCapsule(
+                        slider: _slider,
+                        trackWidth: constraints.maxWidth,
+                        count: widget.items.length,
+                        grow: ZhixinGlassLens.barGrow,
+                        child: CustomPaint(
+                          key: const ValueKey('bottom-bar-lens'),
+                          painter: ZhixinLensPainter(
+                            lift: _slider.lift,
+                            light: light,
+                            borderRadius: kCapsuleRadius,
+                            textDirection: Directionality.of(context),
+                            pixelRatio: MediaQuery.devicePixelRatioOf(context),
+                            solidBorderColor: theme.colors.outlineVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+
+    // 底栏比 48 高的控件高一截，圆角取任意高度的胶囊档，两侧才不会各留一段
+    // 直边。透镜作为玻璃的前景画在切面之前：它不参与底座裁剪，放大时越出上下缘
+    // 的部分仍完整可见；切面再按它的轮廓让出被盖住的一块。
+    final bar = Flexible(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: ZhixinBottomBar._barMinHeight,
+        ),
+        child: RepaintBoundary(
+          child: ZhixinLiquidGlass(
+            borderRadius: kCapsuleRadius,
+            glow: reduceTransparency ? null : _glow,
+            foreground: lens,
+            foregroundCutout: lens == null
+                ? null
+                : _LensCutout(
+                    slider: _slider,
+                    count: widget.items.length,
+                    rtl: Directionality.of(context) == TextDirection.rtl,
+                  ),
+            child: track,
+          ),
+        ),
+      ),
+    );
+    final onCreate = widget.onCreate;
+
     return ZhixinToastClearance(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -182,73 +259,16 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: ZhixinBottomBar._maxWidth,
-              minHeight: ZhixinBottomBar._barMinHeight,
             ),
-            // 底栏比 48 高的控件高一截，圆角取任意高度的胶囊档，两侧才不会各留
-            // 一段直边。透镜画在玻璃底座外面的一层：底座要裁出形状给毛玻璃用，
-            // 透镜放大时越出底座上下缘，放在里面会被裁掉。
-            child: Stack(
-              clipBehavior: Clip.none,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                RepaintBoundary(
-                  child: ZhixinLiquidGlass(
-                    borderRadius: kCapsuleRadius,
-                    glow: reduceTransparency ? null : _glow,
-                    child: track,
-                  ),
-                ),
-                if (!reduceTransparency)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: RepaintBoundary(
-                        child: Padding(
-                          padding: const EdgeInsets.all(
-                            ZhixinBottomBar._innerPadding,
-                          ),
-                          child: LayoutBuilder(
-                            builder: (context, constraints) => Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                // 透镜里的放大层先画：它采样的背景里要有图标，
-                                // 不能有透镜自己的色纱与切面。
-                                Positioned.fill(
-                                  child: ZhixinLensMagnifier(
-                                    slider: _slider,
-                                    trackWidth: constraints.maxWidth,
-                                    count: widget.items.length,
-                                    grow: ZhixinGlassLens.barGrow,
-                                    magnification:
-                                        ZhixinGlassLens.barMagnification,
-                                    borderRadius: kCapsuleRadius,
-                                  ),
-                                ),
-                                ZhixinSlotCapsule(
-                                  slider: _slider,
-                                  trackWidth: constraints.maxWidth,
-                                  count: widget.items.length,
-                                  grow: ZhixinGlassLens.barGrow,
-                                  child: CustomPaint(
-                                    key: const ValueKey('bottom-bar-lens'),
-                                    painter: ZhixinLensPainter(
-                                      lift: _slider.lift,
-                                      light: light,
-                                      borderRadius: kCapsuleRadius,
-                                      textDirection: Directionality.of(context),
-                                      pixelRatio: MediaQuery.devicePixelRatioOf(
-                                        context,
-                                      ),
-                                      solidBorderColor:
-                                          theme.colors.outlineVariant,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                bar,
+                if (onCreate != null) ...[
+                  const SizedBox(width: ZhixinBottomBar._actionGap),
+                  _BottomBarCreateButton(onPressed: onCreate),
+                ],
               ],
             ),
           ),
@@ -328,6 +348,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                     item: item,
                     selected: i == widget.index,
                     position: _slider.position,
+                    lift: _slider.lift,
                     focusOf: _slider.focusOf,
                     activeColor: theme.colors.primary,
                     inactiveColor: theme.colors.onSurfaceVariant,
@@ -342,6 +363,107 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
   }
 }
 
+/// 底栏右侧独立的圆形新建按钮：与底栏同高的玻璃圆片，中间一个加号。
+///
+/// 按下时与顶栏圆形玻璃按钮一样鼓起并从指尖亮起；系统减少透明度或高对比度时
+/// 随 [ZhixinLiquidGlass] 退回实色圆片。
+class _BottomBarCreateButton extends StatelessWidget {
+  const _BottomBarCreateButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.zhixin.colors;
+    return Semantics(
+      button: true,
+      label: '新建',
+      child: Tooltip(
+        message: '新建',
+        child: PressFeedback.glass(
+          child: GestureDetector(
+            key: const ValueKey('bottom-bar-create'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onPressed,
+            child: ZhixinLiquidGlass(
+              borderRadius: kCapsuleRadius,
+              subtleShadow: true,
+              interactive: true,
+              child: SizedBox(
+                width: ZhixinBottomBar._actionSize,
+                height: ZhixinBottomBar._actionSize,
+                child: Center(
+                  child: Icon(
+                    FLucideIcons.plus,
+                    size: ZhixinBottomBar._actionIconSize,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 玻璃在透镜覆盖处让出的一整块：外投影与切面只画在透镜轮廓之外。
+///
+/// 透镜盖在底座上面，底座自己的投影与切面若画进透镜范围，会从透镜的半透明
+/// 面里透出来成为第二道边；所以按透镜当前的位置与尺寸逐帧裁掉被盖住的部分。
+/// 透镜静息时底座整块照常绘制。
+class _LensCutout extends CustomClipper<Path> {
+  _LensCutout({required this.slider, required this.count, required this.rtl})
+    : _reclip = Listenable.merge([slider.position, slider.lift]);
+
+  final ZhixinSlotSliderController slider;
+  final int count;
+  final bool rtl;
+  final Listenable _reclip;
+
+  @override
+  void addListener(VoidCallback listener) => _reclip.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) =>
+      _reclip.removeListener(listener);
+
+  @override
+  Path getClip(Size size) {
+    final full = Path()..addRect(Rect.largest);
+    if (slider.liftProgress <= 0.01) return full;
+    const inset = ZhixinBottomBar._innerPadding;
+    final trackWidth = size.width - 2 * inset;
+    final trackHeight = size.height - 2 * inset;
+    if (trackWidth <= 0 || trackHeight <= 0) return full;
+    // 外扩半个轮廓宽度：底座切面与透镜轮廓相交处留一点余量，裁边的抗锯齿
+    // 不会在透镜里留下底座的深色碎点。
+    final rect = ZhixinGlassLens.rect(
+      slider: slider,
+      trackWidth: trackWidth,
+      trackHeight: trackHeight,
+      count: count,
+      grow: ZhixinGlassLens.barGrow,
+      rtl: rtl,
+    ).shift(const Offset(inset, inset)).inflate(1.0);
+    if (rect.isEmpty) return full;
+    final direction = rtl ? TextDirection.rtl : TextDirection.ltr;
+    return Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Rect.largest)
+      ..addRSuperellipse(
+        kCapsuleRadius.resolve(direction).toRSuperellipse(rect),
+      );
+  }
+
+  @override
+  bool shouldReclip(covariant _LensCutout oldClipper) =>
+      oldClipper.slider != slider ||
+      oldClipper.count != count ||
+      oldClipper.rtl != rtl;
+}
+
 /// 单个底栏槽位：支持点击、语义播报，以及随液态胶囊靠近
 /// 时的连续色值插值。
 class _BottomBarSlot extends StatefulWidget {
@@ -350,6 +472,7 @@ class _BottomBarSlot extends StatefulWidget {
     required this.item,
     required this.selected,
     required this.position,
+    required this.lift,
     required this.focusOf,
     required this.activeColor,
     required this.inactiveColor,
@@ -360,6 +483,7 @@ class _BottomBarSlot extends StatefulWidget {
   final ZhixinBottomBarItem item;
   final bool selected;
   final Animation<double> position;
+  final Animation<double> lift;
   final double Function(int index) focusOf;
   final Color activeColor;
   final Color inactiveColor;
@@ -422,17 +546,23 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            // 按下不铺底色：底栏只保留选中胶囊随手指浮起这一种反馈，按别的栏时
-            // 图标位置与大小都不动（滑动接手指时位置要稳）。
+            // 按下不铺底色：底栏只保留选中胶囊随手指浮起这一种反馈；放大写在
+            // 图标与文字各自的 Transform 上，围绕自身中心，不会挪动布局位置。
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              // 每帧只重建图标与文字这两个叶子：颜色要跟着胶囊连续插值，而这两个
-              // 组件本身就是取色的地方。列、固定高度、等比缩小都放在
-              // 它们外面，随切栏动画逐帧重建的只有下面这两个组件。
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              // 图标与文字每帧跟着胶囊重建：颜色随距离连续插值，浮起时各自围绕
+              // 自身中心等比放大。列、固定高度与可缩放标签的布局留在外面。
               child: AnimatedBuilder(
-                animation: widget.position,
+                animation: Listenable.merge([widget.position, widget.lift]),
                 builder: (context, _) {
                   final focus = widget.focusOf(widget.index);
+                  // 放大围绕图标与文字各自的中心，位置始终与静息时相同；不采
+                  // 样背景，底座的边框与高光不会被卷进透镜里。
+                  final scale =
+                      1 +
+                      (ZhixinGlassLens.barMagnification - 1) *
+                          widget.lift.value *
+                          focus;
                   final color =
                       Color.lerp(
                         widget.inactiveColor,
@@ -446,20 +576,26 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
                     children: [
                       SizedBox(
                         height: ZhixinBottomBar._iconSize,
-                        child: Icon(
-                          widget.item.icon,
-                          size: ZhixinBottomBar._iconSize,
-                          color: color,
+                        child: Transform.scale(
+                          scale: scale,
+                          child: Icon(
+                            widget.item.icon,
+                            size: ZhixinBottomBar._iconSize,
+                            color: color,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 3),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          widget.item.label,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: baseLabelStyle.copyWith(color: color),
+                      Transform.scale(
+                        scale: scale,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            widget.item.label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: baseLabelStyle.copyWith(color: color),
+                          ),
                         ),
                       ),
                     ],

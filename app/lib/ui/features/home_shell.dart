@@ -14,6 +14,8 @@ import '../design/haptics.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
+import 'question_capture_button.dart';
+import 'quick_create.dart';
 import 'records_page.dart';
 import 'share_intake_sheet.dart';
 import 'study_surface.dart';
@@ -368,6 +370,26 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _open(1);
   }
 
+  /// 底栏右侧加号：先选要新建的内容。材料走学习库的导入流程，讨论直接开新页，
+  /// 题目打开录入表单，保存之后进入学习页。
+  Future<void> _showCreateMenu() async {
+    final kind = await showQuickCreateSheet(context);
+    if (!mounted || kind == null) return;
+    switch (kind) {
+      case QuickCreateKind.material:
+        _recordsRequest.value = RecordsRequest(
+          RecordsTab.materials,
+          _recordsRequest.value.sequence + 1,
+          openCreate: true,
+        );
+        _open(1);
+      case QuickCreateKind.discussion:
+        await openNewDiscussion(context);
+      case QuickCreateKind.question:
+        await captureQuestion(context, onOpenLearning: _openLearning);
+    }
+  }
+
   Future<void> _openAllItems() async {
     if (!mounted) return;
     await openAllItemsPage(context);
@@ -468,6 +490,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     index: index,
                     items: _items,
                     onChange: _open,
+                    onCreate: _showCreateMenu,
                   ),
                 ),
               ),

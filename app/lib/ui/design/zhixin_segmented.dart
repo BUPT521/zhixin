@@ -176,22 +176,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                             ),
                           ),
                           row,
-                          // 透镜里的放大层：采样的背景里有页签文字，没有透镜
-                          // 自己的色纱与切面，所以排在透镜前面。
-                          if (!reduceTransparency)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: ZhixinLensMagnifier(
-                                  slider: _slider,
-                                  trackWidth: trackWidth,
-                                  count: count,
-                                  grow: ZhixinGlassLens.segmentGrow,
-                                  magnification:
-                                      ZhixinGlassLens.segmentMagnification,
-                                  borderRadius: theme.radius.control,
-                                ),
-                              ),
-                            ),
                           if (!reduceTransparency)
                             Positioned.fill(
                               child: IgnorePointer(
@@ -410,17 +394,23 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
         enabled: !isSelected && !_slider.dragging,
         child: continuous
             ? AnimatedBuilder(
-                animation: _slider.position,
+                animation: Listenable.merge([_slider.position, _slider.lift]),
                 builder: (context, _) {
                   final distance = (_slider.position.value - index).abs().clamp(
                     0.0,
                     1.0,
                   );
                   final focus = 1.0 - Curves.easeOut.transform(distance);
+                  // 放大围绕这一项的自身中心，文字位置不随透镜移动。
+                  final scale =
+                      1 +
+                      (ZhixinGlassLens.segmentMagnification - 1) *
+                          _slider.lift.value *
+                          focus;
                   final fg =
                       Color.lerp(inactiveColor, activeColor, focus) ??
                       inactiveColor;
-                  return buildContent(fg);
+                  return Transform.scale(scale: scale, child: buildContent(fg));
                 },
               )
             : TweenAnimationBuilder<Color?>(

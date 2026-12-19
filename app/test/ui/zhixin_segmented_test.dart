@@ -4,6 +4,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/design/zhixin_select.dart';
 
@@ -573,5 +574,88 @@ void main() {
     await hcDrag.up();
     await tester.pumpAndSettle();
     expect(selected.value, '日程');
+  });
+
+  testWidgets('等宽分段按住时选中项原地放大，透镜宽高等比扩张且不采样背景', (tester) async {
+    final selected = ValueNotifier<String>('日程');
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(390, 844)),
+          child: forui.FTheme(
+            data: zhixinForuiTheme,
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 342,
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: selected,
+                    builder: (context, current, _) => ZhixinSegmented<String>(
+                      segments: const [
+                        ZhixinSegment(value: '日程', label: '日程'),
+                        ZhixinSegment(value: '目标', label: '目标'),
+                        ZhixinSegment(value: '统计', label: '统计'),
+                      ],
+                      selected: current,
+                      onChanged: (next) => selected.value = next,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final lens = find.byKey(const ValueKey('segmented-lens'));
+    final text = find.text('日程');
+    final neighbor = find.text('目标');
+    final restLens = tester.getRect(lens);
+    final restText = tester.getRect(text);
+    final restNeighbor = tester.getRect(neighbor);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    final gesture = await tester.startGesture(tester.getCenter(text));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final lifted = tester.getRect(lens);
+    expect(
+      lifted.width / restLens.width,
+      closeTo(1 + ZhixinGlassLens.segmentGrow.x, 0.01),
+    );
+    expect(
+      lifted.height / restLens.height,
+      closeTo(1 + ZhixinGlassLens.segmentGrow.y, 0.01),
+    );
+    expect(
+      lifted.width / restLens.width,
+      closeTo(lifted.height / restLens.height, 0.005),
+      reason: '透镜宽高按同一比例放大',
+    );
+    final enlarged = tester.getRect(text);
+    expect(
+      enlarged.center,
+      offsetMoreOrLessEquals(restText.center, epsilon: 0.05),
+      reason: '页签围绕自身中心放大，位置不动',
+    );
+    expect(
+      enlarged.width / restText.width,
+      closeTo(ZhixinGlassLens.segmentMagnification, 0.03),
+    );
+    expect(
+      tester.getRect(neighbor).center,
+      offsetMoreOrLessEquals(restNeighbor.center, epsilon: 0.05),
+      reason: '邻近页签不跟着移动',
+    );
+    expect(find.byType(BackdropFilter), findsNothing, reason: '透镜不再用背景采样放大');
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.getRect(lens), rectMoreOrLessEquals(restLens, epsilon: 0.01));
+    expect(tester.getRect(text), rectMoreOrLessEquals(restText, epsilon: 0.01));
   });
 }

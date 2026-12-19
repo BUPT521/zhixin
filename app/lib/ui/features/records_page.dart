@@ -64,12 +64,15 @@ enum RecordsTab { questions, materials, discussions }
 ///
 /// 三栏页面常驻、只建一次，跳转不再改构造参数，改用这个请求通知页面。
 class RecordsRequest {
-  const RecordsRequest(this.tab, this.sequence);
+  const RecordsRequest(this.tab, this.sequence, {this.openCreate = false});
 
   final RecordsTab tab;
 
   /// 每次跳转加一；页面据此判断是不是新的一次请求。
   final int sequence;
+
+  /// 到材料页签后直接打开导入菜单：底栏右侧加号的“新建材料”走这一条。
+  final bool openCreate;
 }
 
 /// 学习库：题目、材料与讨论都在这一页，顶部目标筛选条在三个页签间共享。
@@ -495,6 +498,13 @@ class _RecordsPageState extends State<RecordsPage>
       _tab = request.tab;
       _visited.add(request.tab);
     });
+    if (request.openCreate) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tab == RecordsTab.materials) {
+          unawaited(_showImportMenu());
+        }
+      });
+    }
   }
 
   /// 打开学习页或讨论页；返回之后内容随订阅自动更新。宽屏时在右栏打开。
