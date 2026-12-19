@@ -607,15 +607,11 @@ class _ContextMenuCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  HairlineDivider(
-                    color: theme.colors.outlineVariant.withValues(alpha: 0.7),
-                  ),
+                  HairlineDivider(color: theme.colors.outlineVariant),
                 ],
                 for (var i = 0; i < actions.length; i++) ...[
                   if (i > 0)
-                    HairlineDivider(
-                      color: theme.colors.outlineVariant.withValues(alpha: 0.7),
-                    ),
+                    HairlineDivider(color: theme.colors.outlineVariant),
                   InkWell(
                     splashFactory: splashFactory,
                     onTap: () => Navigator.of(context).pop(actions[i]),

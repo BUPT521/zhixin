@@ -285,10 +285,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
           : reduceTransparency
           ? BorderSide(color: theme.colors.outlineVariant, width: 0.75)
           : light
-          ? BorderSide(
-              color: const Color(0xFF000000).withValues(alpha: 0.06),
-              width: 0.5,
-            )
+          ? BorderSide(color: theme.colors.outlineVariant, width: 0.5)
           : BorderSide.none,
     ),
   );
@@ -466,9 +463,7 @@ class _SegmentedPlatter extends StatelessWidget {
         color: ZhixinGlassLens.platterOnTrack(theme),
         borderRadius: theme.radius.control,
         textDirection: Directionality.of(context),
-        edgeColor: light
-            ? const Color(0xFF000000).withValues(alpha: 0.06)
-            : null,
+        edgeColor: light ? theme.colors.outlineVariant : null,
       ),
     );
   }

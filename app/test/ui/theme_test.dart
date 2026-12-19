@@ -10,9 +10,14 @@ import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 
 /// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色页面是中性浅灰、
-/// 卡片是纯白，深色页面是纯黑、卡片与抬高表面分两档深灰；默认主题色是蓝色。
+/// 卡片纯白，深色页面纯黑、卡片近黑；默认主题色是蓝色。
 const _lightPaper = Color(0xFFF0F1F2);
 const _lightCard = Color(0xFFFFFFFF);
+const _lightRaised = Color(0xFFE3E4E8);
+const _lightBorder = Color(0xFFCDD0D6);
+const _lightInputBorder = Color(0xFFB9BDC5);
+const _lightInk = Color(0xFF111111);
+const _lightMuted = Color(0xFF5F636A);
 const _darkPaper = Color(0xFF000000);
 const _lightBrand = Color(0xFF2563EB);
 const _darkBrand = Color(0xFF5B9BFF);
@@ -34,13 +39,10 @@ const _blueDarkOnContainer = Color(0xFF7ABBFF);
 const _darkInk = Color(0xFFECECEE);
 const _darkMuted = Color(0xFF9D9DA5);
 const _darkCard = Color(0xFF1A1A1A);
-const _darkRaised = Color(0xFF1E1E20);
-const _darkSelected = Color(0xFF2F2F2F);
-const _darkCode = Color(0xFF0B0B0D);
-const _darkBorder = Color(0xFF2B2B2E);
-const _darkInputBorder = Color(0xFF45454B);
-const _lightField = Color(0xFFF2F2F4);
-const _darkField = Color(0xFF262628);
+const _darkRaised = Color(0xFF2A2A2C);
+const _darkSelected = Color(0xFF38383B);
+const _darkBorder = Color(0xFF3F4044);
+const _darkInputBorder = Color(0xFF5A5C63);
 const _darkError = Color(0xFFFFB4AB);
 const _darkOnError = Color(0xFF690005);
 const _lightError = Color(0xFFBA1A1A);
@@ -70,15 +72,15 @@ const _accents = {
 
 /// 换主题色时不该动的颜色角色，深浅各一组。
 const _neutralRoles = [
-  Color(0xFFF0F1F2), // 浅色页面
-  Color(0xFFFFFFFF), // 浅色卡片
-  Color(0xFFEAEAEC), // 浅色抬高表面
-  Color(0xFF111111), // 浅色正文
-  Color(0xFF6B6B72), // 浅色次要文字
-  Color(0xFFC9C9CE), // 浅色输入框描边
-  Color(0xFFE8E8EA), // 浅色容器描边
+  _lightPaper, // 浅色页面
+  _lightCard, // 浅色卡片
+  _lightRaised, // 浅色控件面
+  _lightInk, // 浅色正文
+  _lightMuted, // 浅色次要文字
+  _lightInputBorder, // 浅色控件描边
+  _lightBorder, // 浅色发丝线
   _lightError,
-  Color(0xFFFFFFFF), // 压住错误色
+  _lightCard, // 压住错误色
 ];
 
 ZhixinColors _colorsOf({
@@ -180,7 +182,7 @@ void main() {
     expect(dark.surface, _darkPaper);
     expect(light.primary, _lightBrand);
     expect(dark.primary, _darkBrand);
-    // 浅色页面是中性浅灰，卡片是纯白；分段选中项也是纯白，亮于抬高表面。
+    // 浅色页面是中性浅灰，卡片是纯白；分段选中项也是纯白，亮于控件面。
     expect(light.card, _lightCard);
     expect(light.card, isNot(light.surface));
     for (final color in [
@@ -195,9 +197,16 @@ void main() {
     ]) {
       expect(_neutral(color), isTrue, reason: '$color 不该带色相');
     }
-    // 输入框的填充面比所在卡片暗一档（深色下亮一档），换主题色也不变。
-    expect(light.field, _lightField);
-    expect(dark.field, _darkField);
+    // 输入框、分段轨道、标签底、代码块与骨架条共用同一档控件面，不再各自
+    // 另算一档近似灰；浅色下它比白卡深，深色下比卡片亮，换主题色也不变。
+    expect(light.surfaceContainerHigh, _lightRaised);
+    expect(dark.surfaceContainerHigh, _darkRaised);
+    expect(light.field, _lightRaised);
+    expect(dark.field, _darkRaised);
+    expect(light.skeleton, _lightRaised);
+    expect(dark.skeleton, _darkRaised);
+    expect(zhixinTheme.colorScheme.surfaceContainerLowest, _lightRaised);
+    expect(zhixinDarkTheme.colorScheme.surfaceContainerLowest, _darkRaised);
     expect(light.surfaceSelected, _lightCard);
     expect(dark.surfaceSelected, _darkSelected);
     // 分段的选中底色在深浅两套里都比轨道亮一档：深色下不会出现一块比轨道
@@ -206,6 +215,25 @@ void main() {
       expect(
         colors.surfaceSelected.computeLuminance(),
         greaterThan(colors.surfaceContainerHigh.computeLuminance()),
+      );
+      // 次要文字压在控件面上也要保持正文级别对比度；描边压在卡片与控件面上
+      // 都看得出边界，控件轮廓比发丝线再深一档。
+      expect(
+        _contrast(colors.onSurfaceVariant, colors.field),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        _contrast(colors.outlineVariant, colors.card),
+        greaterThanOrEqualTo(1.4),
+      );
+      expect(
+        _contrast(colors.outlineVariant, colors.field),
+        greaterThanOrEqualTo(1.2),
+      );
+      expect(_contrast(colors.outline, colors.card), greaterThanOrEqualTo(1.7));
+      expect(
+        colors.outline.computeLuminance(),
+        isNot(equals(colors.outlineVariant.computeLuminance())),
       );
     }
     // 主色与提醒色的浅底只带各自一族的色相，不与底色混出别的颜色。
@@ -539,6 +567,7 @@ void main() {
 
   test('卡片沿用空心按钮的平面样式和中性按下底色', () {
     for (final theme in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
+      final colors = theme.extension<ZhixinTheme>().colors;
       final button = theme.buttonStyles
           .resolve({forui.FButtonVariant.outline})
           .resolve({forui.FButtonSizeVariant.md});
@@ -560,8 +589,37 @@ void main() {
             forui.FTappableVariant.pressed,
           }).color,
           button.decoration.resolve({forui.FTappableVariant.pressed}).color,
+          reason: '列表项与空心按钮共用同一层按下蒙层',
+        );
+        expect(
+          tile.contentDecoration.resolve({
+            forui.FTappableVariant.pressed,
+          }).color,
+          colors.pressed,
         );
       }
+      expect(
+        button.decoration.resolve({forui.FTappableVariant.pressed}).color,
+        colors.pressed,
+      );
+    }
+  });
+
+  test('按下与悬停从底色叠同一层蒙层，不再各写固定灰', () {
+    for (final (theme, light) in [
+      (zhixinForuiTheme, true),
+      (zhixinDarkForuiTheme, false),
+    ]) {
+      final colors = theme.extension<ZhixinTheme>().colors;
+      expect(
+        colors.pressed,
+        colors.onSurface.withValues(alpha: light ? 0.06 : 0.10),
+      );
+      // 蒙层带透明度：压在白卡、灰画布、控件面与玻璃上都由下面的底色决定深浅。
+      expect(colors.pressed.a, lessThan(1));
+      // 选中态才铺实心控件面，与透明蒙层分开。
+      expect(colors.surfaceContainerHigh.a, 1);
+      expect(colors.surfaceSelected.a, 1);
     }
   });
 
@@ -862,7 +920,7 @@ void main() {
       _darkError,
       _darkOnError,
     ], reason: '${neutral.join('、')} 与换主题色前的基线一致');
-    expect(zhixinDarkTheme.colorScheme.surfaceContainerLowest, _darkCode);
+    expect(zhixinDarkTheme.colorScheme.surfaceContainerLowest, _darkRaised);
     expect(light.attention, _lightAttention);
     expect(light.attentionContainer, _lightAttentionContainer);
     expect(light.onAttentionContainer, _lightOnAttentionContainer);
@@ -923,8 +981,8 @@ void main() {
       // 浅色页面是浅灰、卡片是纯白，深色页面是纯黑；卡片与页面不取同一档。
       expect(light.surface, _lightPaper);
       expect(dark.surface, _darkPaper);
-      expect(light.field, _lightField);
-      expect(dark.field, _darkField);
+      expect(light.field, _lightRaised);
+      expect(dark.field, _darkRaised);
       // 石墨是无彩色，主色家族也不带色相。
       if (accent == ZhixinAccent.graphite) {
         for (final color in [
@@ -1152,7 +1210,7 @@ double _contrast(Color foreground, Color background) {
 }
 
 /// 中性色：三通道相差不超过 [tolerance]。设计稿在纯中性里加了一点冷的倾向，
-/// `#6B6B72` 这类文字最差七个通道值，肉眼看不出色相，也不会随主题色改变。
+/// `#5F636A` 这类文字最差十一个通道值，肉眼看不出色相，也不会随主题色改变。
 bool _neutral(Color color, {int tolerance = 16}) {
   final rgb = color.toARGB32();
   final r = (rgb >> 16) & 0xFF;

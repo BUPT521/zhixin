@@ -498,12 +498,7 @@ forui.FToastStyleDelta _toastStyle(
 
 forui.FButtonStyleDelta _actionButtonStyle(BuildContext context) {
   final theme = context.zhixin;
-  final light = context.isLight;
-  final pressedBg = context.reduceTransparency
-      ? theme.colors.surfaceContainerHigh
-      : (light
-            ? const Color(0xFF000000).withValues(alpha: 0.06)
-            : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
+  final pressedBg = theme.colors.pressed;
   final pillShape = RoundedSuperellipseBorder(borderRadius: theme.radius.pill);
   return forui.FButtonStyleDelta.delta(
     decoration: .delta([

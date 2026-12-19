@@ -712,7 +712,7 @@ class _WeekTimeBar extends StatelessWidget {
       day.endExclusive.difference(day.start).inSeconds,
       60,
     );
-    final track = theme.colors.onSurface.withValues(alpha: 0.08);
+    final track = theme.colors.surfaceContainerHigh;
     final manual = day.entries
         .where((entry) => entry.log.mode == StudyLogMode.manual)
         .toList(growable: false);

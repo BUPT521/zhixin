@@ -48,14 +48,16 @@ class _Palette {
   Color get muted => neutral.muted;
   Color get paper => neutral.paper;
   Color get card => neutral.card;
-  Color get code => neutral.code;
   Color get border => neutral.border;
   Color get inputBorder => neutral.inputBorder;
-  Color get field => neutral.field;
   Color get raised => neutral.raised;
   Color get selectedSurface => neutral.selectedSurface;
   Color get error => neutral.error;
   Color get onError => neutral.onError;
+
+  /// 代码块与输入框不再单独配色：与分段轨道、标签底共用 [_NeutralPalette.raised]。
+  Color get code => neutral.raised;
+  Color get field => neutral.raised;
 }
 
 /// 主色家族的派生规则。色值全部在 OKLCH 里算：混色只改明度与彩度、保留

@@ -57,10 +57,7 @@ class DiscussionSearchBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.surface,
         border: Border(
-          bottom: BorderSide(
-            color: colors.outlineVariant.withValues(alpha: 0.65),
-            width: 0.5,
-          ),
+          bottom: BorderSide(color: colors.outlineVariant, width: 0.5),
         ),
       ),
       child: Column(

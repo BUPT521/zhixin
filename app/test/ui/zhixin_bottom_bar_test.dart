@@ -153,7 +153,7 @@ void main() {
         painter.color,
         brightness == Brightness.light
             ? const Color(0xFFFFFFFF)
-            : const Color(0xFF2F2F2F),
+            : const Color(0xFF38383B),
       );
     }
   });

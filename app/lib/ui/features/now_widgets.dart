@@ -576,10 +576,7 @@ class NowPlanRow extends StatelessWidget {
       height: 22,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: Border.all(
-          color: colors.onSurfaceVariant.withValues(alpha: 0.55),
-          width: 1.8,
-        ),
+        border: Border.all(color: colors.outline, width: 1.8),
       ),
     );
     return ConstrainedBox(

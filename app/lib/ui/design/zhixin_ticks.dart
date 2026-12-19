@@ -436,9 +436,7 @@ class ZhixinStudyTimeBar extends StatelessWidget {
                       Positioned.fill(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: theme.colors.surfaceContainerHigh.withValues(
-                              alpha: 0.7,
-                            ),
+                            color: theme.colors.surfaceContainerHigh,
                             borderRadius: BorderRadius.circular(3),
                           ),
                         ),
@@ -502,7 +500,7 @@ class ZhixinStudyTimeBar extends StatelessWidget {
 
   static TextStyle _axisStyle(ZhixinTheme theme) =>
       theme.text.labelSmall.copyWith(
-        color: theme.colors.onSurfaceVariant.withValues(alpha: 0.75),
+        color: theme.colors.onSurfaceVariant,
         fontFeatures: theme.text.figures.fontFeatures,
       );
 }

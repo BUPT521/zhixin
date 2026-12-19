@@ -790,15 +790,9 @@ class _OnboardingGlassPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final fColors = forui.FTheme.of(context).colors;
-    final light = fColors.brightness == Brightness.light;
-    final reduceTransparency = context.reduceTransparency;
     final foreground = theme.colors.onSurface;
     final disabledForeground = fColors.disable(foreground);
-    final pressedBg = reduceTransparency
-        ? theme.colors.surfaceContainerHigh
-        : (light
-              ? const Color(0xFF000000).withValues(alpha: 0.06)
-              : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
+    final pressedBg = theme.colors.pressed;
     final pillShape = RoundedSuperellipseBorder(
       borderRadius: theme.radius.pill,
     );

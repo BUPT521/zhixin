@@ -128,13 +128,19 @@ forui.FThemeData _foruiTheme(_Tokens tokens) {
           titleTextStyle: forui.TextStyleDelta.value(text.titleMedium),
           subtitleTextStyle: forui.TextStyleDelta.value(text.bodySmall),
         ),
-    buttonStyles: _buttonStyles(colors, typography, style, text),
+    buttonStyles: _buttonStyles(
+      colors,
+      typography,
+      style,
+      text,
+      pressed: zhixin.pressed,
+    ),
     textFieldStyles: _textFieldStyles(colors, zhixin, style, text),
     selectStyle: _selectStyle(colors, zhixin, icons, typography, style, text),
-    tileStyles: _tileStyles(colors, style, text),
+    tileStyles: _tileStyles(colors, style, text, pressed: zhixin.pressed),
     tileGroupStyle: base.tileGroupStyle.copyWith(
       dividerColor: forui.FVariants.all(colors.border),
-      tileStyles: .delta([.all(_tilePressFeedback(colors.muted))]),
+      tileStyles: .delta([.all(_tilePressFeedback(zhixin.pressed))]),
     ),
     accordionStyle: _accordionStyle(colors, style, text),
     bottomNavigationBarStyle: _navigationBarStyle(
@@ -187,8 +193,9 @@ forui.FButtonStyles _buttonStyles(
   forui.FColors colors,
   forui.FTypography typography,
   forui.FStyle style,
-  ZhixinTextStyles text,
-) {
+  ZhixinTextStyles text, {
+  required Color pressed,
+}) {
   final base = forui.FButtonStyles.inherit(
     colors: colors,
     typography: typography,
@@ -260,9 +267,9 @@ forui.FButtonStyles _buttonStyles(
     ),
   );
 
-  // 空心按钮与文字按钮按下时只压出一层中性表面：Forui 默认取次要按钮的浅底，
-  // 深色外观下那是一块暗蓝，按一下像闪了一下黑。选中态与按下态用同一档底色，
-  // 悬停与键盘聚焦也不另画颜色。
+  // 空心按钮与文字按钮按下或悬停时叠同一层 [ZhixinColors.pressed] 蒙层，从下面的
+  // 卡片、画布或玻璃透出；Forui 默认取次要按钮的浅底，深色外观下那是一块暗蓝。
+  // 选中态才铺实心的控件面，悬停与键盘聚焦不另画颜色。
   forui.FButtonSizeStyles outlineSizes() => forui.FButtonSizeStyles.inherit(
     typography: typography,
     style: style,
@@ -276,7 +283,7 @@ forui.FButtonStyles _buttonStyles(
         color: colors.card,
       ),
       variants: {
-        [.hovered, .pressed]: .shapeDelta(color: colors.muted),
+        [.hovered, .pressed]: .shapeDelta(color: pressed),
         [.disabled]: .shapeDelta(color: colors.disable(colors.card)),
         [.selected]: .shapeDelta(color: colors.muted),
         [.selected.and(.disabled)]: .shapeDelta(
@@ -295,7 +302,7 @@ forui.FButtonStyles _buttonStyles(
     decoration: (radius) => .from(
       ShapeDecoration(shape: RoundedSuperellipseBorder(borderRadius: radius)),
       variants: {
-        [.hovered, .pressed]: .shapeDelta(color: colors.muted),
+        [.hovered, .pressed]: .shapeDelta(color: pressed),
         [.disabled]: const .shapeDelta(),
         [.selected]: .shapeDelta(color: colors.muted),
         [.selected.and(.disabled)]: .shapeDelta(
@@ -431,8 +438,9 @@ forui.FSelectStyle _selectStyle(
 forui.FTileStyles _tileStyles(
   forui.FColors colors,
   forui.FStyle style,
-  ZhixinTextStyles text,
-) {
+  ZhixinTextStyles text, {
+  required Color pressed,
+}) {
   const space = ZhixinSpace();
   final base = forui.FTileStyles.inherit(
     colors: colors,
@@ -448,7 +456,7 @@ forui.FTileStyles _tileStyles(
   );
 
   final light = colors.brightness == Brightness.light;
-  final pressFeedback = _tilePressFeedback(colors.muted);
+  final pressFeedback = _tilePressFeedback(pressed);
   forui.FTileStyle fixed(forui.FTileStyle tile) => pressFeedback(tile).copyWith(
     contentDecoration: light
         ? .delta([
@@ -499,9 +507,9 @@ forui.FTileStyles _tileStyles(
 ///
 /// 列表项的样式在 Forui 里默认把弹跳关掉（`FItemStyle.inherit` 取 `motion: none`），
 /// 所以这里除了底色还要把 [ZhixinMotion] 的按下奏奏补回去，列表项才与按钮同一种手感。
-forui.FTileStyleDelta _tilePressFeedback(Color background) => .delta(
+forui.FTileStyleDelta _tilePressFeedback(Color pressed) => .delta(
   contentDecoration: .delta([
-    .exact({.hovered, .pressed}, .shapeDelta(color: background)),
+    .exact({.hovered, .pressed}, .shapeDelta(color: pressed)),
   ]),
   tappableStyle: _pressFeedback,
 );

@@ -4,6 +4,11 @@ part of 'theme.dart';
 ///
 /// 这几档都按灰阶给出，三通道相差不超过两档，肉眼分不出色相；换主题色时
 /// 它们不变，页面与卡片因此保持中性：浅色是灰白画布配纯白卡片，深色是纯黑画布配近黑卡片。
+///
+/// 表面只保留四档：画布 [paper]、卡片 [card]、控件面 [raised] 与选中面
+/// [selectedSurface]。输入框、选择框、分段轨道、标签底、代码块与骨架条共用
+/// [raised]，不再各自算一档近似灰；描边只留发丝线 [border] 与控件轮廓
+/// [inputBorder] 两档。
 class _NeutralPalette {
   const _NeutralPalette({
     required this.brightness,
@@ -11,10 +16,8 @@ class _NeutralPalette {
     required this.muted,
     required this.paper,
     required this.card,
-    required this.code,
     required this.border,
     required this.inputBorder,
-    required this.field,
     required this.raised,
     required this.selectedSurface,
     required this.error,
@@ -35,25 +38,19 @@ class _NeutralPalette {
   /// 卡片、输入框与导航栏的底色。
   final Color card;
 
-  /// 代码块底色。
-  final Color code;
-
   /// 容器描边：对话框、空心按钮、分隔线、表格与玻璃轮廓。
   final Color border;
 
-  /// 输入框未聚焦时的描边。
+  /// 控件轮廓：开关关闭时的轨道、Material 的 outline 与玻璃的焦点边。
   final Color inputBorder;
 
-  /// 表单里输入框与选择框的填充面：比所在卡片暗一档，深色下比卡片亮一档。
+  /// 唯一的控件面：输入框、选择框、分段轨道、标签底、代码块与骨架条共用。
   ///
-  /// 取值比 [raised] 更接近卡片，输入框因此是一块安静的内嵌面，不抢正文的
-  /// 注意力；聚焦不再换底色，这一档就是它唯一的样子。
-  final Color field;
-
-  /// 比页面底色高一档的表面，例如搜索栏与分段条。
+  /// 浅色下比画布与白卡都深一档，深色下比近黑卡片亮一档；读作凹进卡片或
+  /// 压在白卡上的同一层灰。输入框聚焦不换底色，这一档就是它唯一的样子。
   final Color raised;
 
-  /// 底栏、侧栏与分段控件选中胶囊的底色；浅色下是纯白，深色下比 [raised] 再亮一档。
+  /// 选中项的底色；浅色下与卡片同为纯白，深色下比 [raised] 再亮一档。
   final Color selectedSurface;
 
   /// 错误与危险操作的颜色。
@@ -66,14 +63,12 @@ class _NeutralPalette {
 const _NeutralPalette _lightNeutral = _NeutralPalette(
   brightness: Brightness.light,
   ink: Color(0xFF111111),
-  muted: Color(0xFF6B6B72),
+  muted: Color(0xFF5F636A),
   paper: Color(0xFFF0F1F2),
   card: Color(0xFFFFFFFF),
-  code: Color(0xFFF0F0F2),
-  border: Color(0xFFE8E8EA),
-  inputBorder: Color(0xFFC9C9CE),
-  field: Color(0xFFF2F2F4),
-  raised: Color(0xFFEAEAEC),
+  border: Color(0xFFCDD0D6),
+  inputBorder: Color(0xFFB9BDC5),
+  raised: Color(0xFFE3E4E8),
   selectedSurface: Color(0xFFFFFFFF),
   error: Color(0xFFBA1A1A),
   onError: Color(0xFFFFFFFF),
@@ -85,12 +80,10 @@ const _NeutralPalette _darkNeutral = _NeutralPalette(
   muted: Color(0xFF9D9DA5),
   paper: Color(0xFF000000),
   card: Color(0xFF1A1A1A),
-  code: Color(0xFF0B0B0D),
-  border: Color(0xFF2B2B2E),
-  inputBorder: Color(0xFF45454B),
-  field: Color(0xFF262628),
-  raised: Color(0xFF1E1E20),
-  selectedSurface: Color(0xFF2F2F2F),
+  border: Color(0xFF3F4044),
+  inputBorder: Color(0xFF5A5C63),
+  raised: Color(0xFF2A2A2C),
+  selectedSurface: Color(0xFF38383B),
   error: Color(0xFFFFB4AB),
   onError: Color(0xFF690005),
 );
@@ -298,29 +291,25 @@ class ZhixinColors {
 
   final Color surface;
 
-  /// 比页面底色高一档的中性表面，例如标签底与分段条。
+  /// 标签底、分段轨道、未选中的筛选胶囊与图片占位共用的控件面。
   final Color surfaceContainerHigh;
 
-  /// 表单里输入框与选择框的填充面：比所在卡片暗一档，深色下比卡片亮一档。
+  /// 表单、分段轨道、标签底与代码块共用的控件面，与 [surfaceContainerHigh] 同值。
   ///
-  /// 与 [surfaceContainerHigh] 分成两档，是因为输入框嵌在卡片里、标签底压在页面
-  /// 上，前者要更贴近卡片，后者要能在页面上拉出层次。
+  /// 输入框不再比标签底另浅一档：两者都是压在白卡或灰画布上的同一层灰，深浅两套
+  /// 都从 [_NeutralPalette.raised] 取一处，页面不再出现几档肉眼难分的近似灰。
   final Color field;
 
-  /// 首读骨架里灰条的颜色：卡片底色上叠一成正文色。
-  ///
-  /// 灰条原先取 [surfaceContainerHigh]，浅色下比卡片只深一点，深色下与卡片几乎
-  /// 同色，整块骨架看上去是一排空卡片；按正文色的比例叠出来，深浅两套外观的
-  /// 对比一致，换主题色也不变。
+  /// 首读骨架里灰条的颜色，与 [surfaceContainerHigh] 同取控件面。
   final Color skeleton;
 
-  /// 分段控件选中项的底色；深浅两套都比分段条亮一档，切换时不会出现一块更暗的
-  /// 底压在轨道上。
+  /// 分段控件、底栏与侧栏选中项的底色；浅色与卡片同白，深色比控件面亮一档。
   final Color surfaceSelected;
 
-  /// 按下高亮：列表行落指时的底色，压在页面或卡片底色上。
+  /// 按下与悬停蒙层：列表行、按钮、开关整行、菜单项与玻璃动作共用。
   ///
-  /// 取正文色的 6%，浅色下略深、深色下略亮，只让底色轻微一变，不改变文字颜色。
+  /// 浅色叠正文色 6%，深色叠 10%，都从下面的画布、卡片、控件面或玻璃透出，
+  /// 不再按控件各写一个固定灰或不透明度。
   final Color pressed;
 
   final Color card;
@@ -604,10 +593,12 @@ ZhixinColors _colors(_Palette palette) => ZhixinColors(
   primarySoft: palette.brandLight,
   surface: palette.paper,
   surfaceContainerHigh: palette.raised,
-  field: palette.field,
-  skeleton: Color.alphaBlend(palette.ink.withValues(alpha: 0.1), palette.card),
+  field: palette.raised,
+  skeleton: palette.raised,
   surfaceSelected: palette.selectedSurface,
-  pressed: palette.ink.withValues(alpha: 0.06),
+  pressed: palette.ink.withValues(
+    alpha: palette.brightness == Brightness.light ? 0.06 : 0.10,
+  ),
   card: palette.card,
   attention: palette.attention,
   attentionContainer: palette.attentionLight,

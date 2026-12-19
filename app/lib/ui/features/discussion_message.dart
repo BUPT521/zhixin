@@ -80,9 +80,7 @@ class DiscussionMessage extends StatelessWidget {
                             shape: RoundedSuperellipseBorder(
                               borderRadius: theme.radius.control,
                               side: BorderSide(
-                                color: theme.colors.outlineVariant.withValues(
-                                  alpha: 0.7,
-                                ),
+                                color: theme.colors.outlineVariant,
                                 width: 0.5,
                               ),
                             ),

@@ -366,14 +366,7 @@ class ZhixinGlass {
     required bool light,
     required bool reduceTransparency,
   }) {
-    final topBorder = Border(
-      top: BorderSide(
-        color: borderColor.withValues(
-          alpha: reduceTransparency ? 1.0 : (light ? 0.8 : 0.9),
-        ),
-        width: 0.5,
-      ),
-    );
+    final topBorder = Border(top: BorderSide(color: borderColor, width: 0.5));
     if (reduceTransparency) {
       return BoxDecoration(color: cardColor, border: topBorder);
     }
@@ -585,14 +578,8 @@ class ZhixinGlass {
     // 就是一条整宽的色带，不再出现“外圈很圆、里圈一块小圆角”的错位。
     final radius = theme.radius.feature;
 
-    final dividerColor = theme.colors.outlineVariant.withValues(
-      alpha: reduceTransparency ? 1.0 : (light ? 0.55 : 0.45),
-    );
-    final pressedBg = reduceTransparency
-        ? theme.colors.surfaceContainerHigh
-        : (light
-              ? const Color(0xFF000000).withValues(alpha: 0.06)
-              : const Color(0xFFFFFFFF).withValues(alpha: 0.10));
+    final dividerColor = theme.colors.outlineVariant;
+    final pressedBg = theme.colors.pressed;
     final focusedBg = theme.colors.primary.withValues(
       alpha: light ? 0.10 : 0.18,
     );
