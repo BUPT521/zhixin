@@ -34,6 +34,9 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
+	if cfg.LLM.StreamDrainTimeout != 15*time.Second {
+		t.Fatalf("unexpected stream drain timeout: %s", cfg.LLM.StreamDrainTimeout)
+	}
 	if cfg.Addr != ":8080" || cfg.AccessTTL != time.Hour || cfg.RefreshTTL != 720*time.Hour {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
@@ -45,6 +48,19 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if !cfg.ReconcileEnabled {
 		t.Fatal("ZHIXIN_RECONCILE_ENABLED 默认应开启")
+	}
+}
+
+func TestStreamDrainTimeout(t *testing.T) {
+	const key = "ZHIXIN_LLM_STREAM_DRAIN_TIMEOUT"
+	for _, value := range []string{"0s", "16s", "-1s"} {
+		if _, err := Load(env(map[string]string{key: value})); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("%s=%s: %v", key, value, err)
+		}
+	}
+	cfg, err := Load(env(map[string]string{key: "3s"}))
+	if err != nil || cfg.LLM.StreamDrainTimeout != 3*time.Second {
+		t.Fatalf("override: %v, %v", cfg.LLM.StreamDrainTimeout, err)
 	}
 }
 

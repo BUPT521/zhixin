@@ -449,7 +449,9 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	// 自己的上限，不能对客户端说“你的预算用完了”。
 	var totalFromBudget bool
 	if stream {
-		reqCtx, guard = p.newStreamGuard(reqCtx, deadline)
+		streamCtx, release := streamContext(reqCtx)
+		defer release()
+		reqCtx, guard = p.newStreamGuard(streamCtx, deadline)
 		defer guard.stop()
 	} else if total, fromBudget := p.responseTimeout(deadline); total > 0 {
 		totalFromBudget = fromBudget
@@ -476,6 +478,10 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if err != nil {
 		if r.Context().Err() != nil {
 			return // client went away
+		}
+		if errors.Is(context.Cause(reqCtx), errStreamShutdown) {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "server shutting down")
+			return
 		}
 		budgetExpired := guard != nil && guard.fromBudget && guard.expired.Load()
 		if guard == nil && totalFromBudget {
@@ -544,6 +550,9 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	switch {
 	case r.Context().Err() != nil || clientWriteFailed:
 		outcome = healthOutcome{reason: "客户端已取消请求"}
+		result.clientCanceled = true
+	case errors.Is(context.Cause(reqCtx), errStreamShutdown) && end == responseInterrupted:
+		outcome = healthOutcome{reason: "服务停机中断回答"}
 		result.clientCanceled = true
 	case guard.fromBudget && guard.expired.Load():
 		// 本轮预算在服务端这一侧用完：不是来源的故障，按取消计，不增加失败数。
@@ -1619,6 +1628,7 @@ func (l *streamLimit) Read(p []byte) (int, error) {
 const maxStreamQueueBytes = 256 << 10
 
 type streamQueuedEvent struct {
+	progress       streamProgress
 	lines          [][]byte
 	bytes          int
 	textRunes      int
@@ -1761,55 +1771,45 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 		// 写出协程因此不会把一个事件拆成半截写给客户端。
 		var lines [][]byte
 		var eventBytes int
-		var textRunes int
-		var completion responseCompletion
-		var outputEstimate int64
-		var usage Usage
-		flushEvent := func() bool {
+		var progress streamProgress
+		flushEvent := func(tail bool) bool {
+			data := streamEventData(lines)
+			if tail {
+				// 残缺 JSON 会让客户端在读到失败事件前退出。完整末帧只补齐空行。
+				if !json.Valid(data) && !bytes.Equal(data, []byte("[DONE]")) {
+					return true
+				}
+				lines = append(lines, []byte("\n\n"))
+			}
+			completion, usage := parseStreamData(data, &progress)
 			ev := streamQueuedEvent{
+				progress:       progress,
 				lines:          lines,
 				bytes:          eventBytes,
-				textRunes:      textRunes,
+				textRunes:      streamTextDeltaRunes(data),
 				completion:     completion,
-				outputEstimate: outputEstimate,
+				outputEstimate: streamOutputTokens(data),
 				usage:          usage,
 			}
 			lines = nil
 			eventBytes = 0
-			textRunes = 0
-			completion = 0
-			outputEstimate = 0
-			usage = Usage{}
 			return q.push(readCtx, ev)
 		}
 		for {
 			line, err := rd.ReadBytes('\n')
 			if len(line) > 0 {
 				trimmed := bytes.TrimRight(line, "\r\n")
-				if data, ok := bytes.CutPrefix(trimmed, []byte("data:")); ok {
-					data = bytes.TrimSpace(data)
-					textRunes += streamTextDeltaRunes(data)
-					c, used := streamData(data)
-					completion = max(completion, c)
-					// 没有 usage 时按已经转出的输出估算结算，所以逐条累计增量。
-					outputEstimate += streamOutputTokens(data)
-					if used.Total() > 0 {
-						usage = used
-					}
-				}
 				lines = append(lines, line)
 				eventBytes += len(line)
 				if len(trimmed) == 0 {
-					if !flushEvent() {
+					if !flushEvent(false) {
 						return
 					}
 				}
 			}
 			if err != nil {
-				if len(lines) > 0 {
-					if !flushEvent() {
-						return
-					}
+				if len(lines) > 0 && !flushEvent(true) {
+					return
 				}
 				q.finish(err)
 				return
@@ -1843,6 +1843,29 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 		}
 		return nil
 	}
+	var delivered streamProgress
+	defer func() {
+		if clientWriteFailed {
+			return
+		}
+		shutdown := errors.Is(context.Cause(ctx), errStreamShutdown)
+		if end != responseInterrupted {
+			if end == responseCompleted && !errors.Is(streamErr, io.EOF) && !shutdown {
+				end = responseInterrupted
+			}
+			result.success = end == responseCompleted
+			return
+		}
+		if errors.Is(streamErr, errResponseTooLarge) {
+			return
+		}
+		switch {
+		case shutdown:
+			_ = writeLines(delivered.failure("server_shutdown", "Server shutting down before response completed"))
+		case ctx.Err() == nil && streamErr != nil:
+			_ = writeLines(delivered.failure("upstream_disconnected", "Upstream disconnected before response completed"))
+		}
+	}()
 	writeEvent := func(ev streamQueuedEvent) (writeErr error, canceled bool) {
 		if ev.textRunes > 0 {
 			if !pacer.waitContext(ctx, ev.textRunes) {
@@ -1878,10 +1901,6 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 	for {
 		if err := ctx.Err(); err != nil {
 			stopReader()
-			if end == responseCompleted {
-				end = responseInterrupted
-			}
-			result.success = end == responseCompleted
 			return result, end, err, false
 		}
 		ev, ok, done, readErr := q.pop()
@@ -1889,10 +1908,6 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 			writeErr, canceled := writeEvent(ev)
 			if canceled {
 				stopReader()
-				if end == responseCompleted {
-					end = responseInterrupted
-				}
-				result.success = end == responseCompleted
 				return result, end, writeErr, false
 			}
 			if writeErr != nil {
@@ -1900,6 +1915,7 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 				return result, end, nil, true
 			}
 			resetHeartbeat()
+			delivered = ev.progress
 			end = max(end, ev.completion)
 			result.outputEstimate += ev.outputEstimate
 			if ev.usage.Total() > 0 {
@@ -1912,10 +1928,6 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 			if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 				return result, end, nil, true
 			}
-			if end == responseCompleted && !errors.Is(readErr, io.EOF) {
-				end = responseInterrupted
-			}
-			result.success = end == responseCompleted
 			return result, end, readErr, false
 		}
 		select {
@@ -1937,19 +1949,31 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 // streamData 解析一条流事件的完成状态与用量：用量先取 response 包装里的一份，
 // 没有再取事件自身的一份；[DONE] 只表示结束，不带用量。
 func streamData(data []byte) (responseCompletion, Usage) {
+	return parseStreamData(data, nil)
+}
+
+func parseStreamData(data []byte, progress *streamProgress) (responseCompletion, Usage) {
 	if bytes.Equal(data, []byte("[DONE]")) {
 		return responseCompleted, Usage{}
 	}
 	var event struct {
+		Sequence int64 `json:"sequence_number"`
 		usageEnvelope
 		Type     string `json:"type"`
 		Response struct {
+			ID string `json:"id"`
 			usageEnvelope
 			IncompleteDetails incompleteDetails `json:"incomplete_details"`
 		} `json:"response"`
 	}
 	if json.Unmarshal(data, &event) != nil {
 		return responseInterrupted, Usage{}
+	}
+	if progress != nil {
+		progress.next = max(progress.next+1, event.Sequence+1)
+		if event.Response.ID != "" {
+			progress.id = event.Response.ID
+		}
 	}
 	amount := event.Response.usage(KindChat)
 	if amount.Total() <= 0 {

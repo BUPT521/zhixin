@@ -294,6 +294,7 @@ type LLMConfig struct {
 	// StreamWriteTimeout 是流式响应向客户端写出单个事件并刷新的最长等待；超时按
 	// 客户端断开处理，避免慢客户端或半开连接长期占住实例名额与上游连接。
 	StreamWriteTimeout time.Duration
+	StreamDrainTimeout time.Duration
 	// StreamHeartbeatInterval 是流式响应在没有事件可写时补发 SSE 注释心跳的间隔；
 	// 设为 0 表示不主动补发心跳。
 	StreamHeartbeatInterval time.Duration
@@ -514,6 +515,7 @@ func Load(getenv func(string) string) (Config, error) {
 			MaxResponseBytes:          num("ZHIXIN_LLM_MAX_RESPONSE_BYTES", "33554432"),
 			StreamIdleTimeout:         dur("ZHIXIN_LLM_STREAM_IDLE_TIMEOUT", "90s"),
 			StreamTotalTimeout:        dur("ZHIXIN_LLM_STREAM_TOTAL_TIMEOUT", "30m"),
+			StreamDrainTimeout:        dur("ZHIXIN_LLM_STREAM_DRAIN_TIMEOUT", "15s"),
 			StreamWriteTimeout:        dur("ZHIXIN_LLM_STREAM_WRITE_TIMEOUT", "15s"),
 			StreamHeartbeatInterval:   nonnegDur("ZHIXIN_LLM_STREAM_HEARTBEAT_INTERVAL", "10s"),
 			EmbeddingMaxInputs:        int(num("ZHIXIN_LLM_EMBEDDING_MAX_INPUTS", "256")),
@@ -719,6 +721,9 @@ func Load(getenv func(string) string) (Config, error) {
 			cfg.Releases = doc.Releases
 			cfg.ReleaseManifest = doc.Manifest
 		}
+	}
+	if cfg.LLM.StreamDrainTimeout > 15*time.Second {
+		errs = append(errs, errors.New("ZHIXIN_LLM_STREAM_DRAIN_TIMEOUT: maximum 15s to allow final writes before shutdown"))
 	}
 	return cfg, errors.Join(errs...)
 }

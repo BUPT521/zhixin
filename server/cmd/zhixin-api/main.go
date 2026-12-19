@@ -244,7 +244,12 @@ func run(log *slog.Logger, args []string) error {
 		go retention.PruneLoop(ctx, stores.Retention, cfg.Location, log)
 	}
 
+	drain, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
 	srv := &http.Server{
+		BaseContext: func(net.Listener) context.Context {
+			return llmproxy.WithStreamDrain(context.Background(), drain)
+		},
 		Addr:              cfg.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -267,6 +272,10 @@ func run(log *slog.Logger, args []string) error {
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	// Shutdown 先关闭监听器，普通请求仍可使用完整的 20 秒窗口。
+	srv.RegisterOnShutdown(func() {
+		time.AfterFunc(cfg.LLM.StreamDrainTimeout, interrupt)
+	})
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return err
 	}
