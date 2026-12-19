@@ -427,7 +427,7 @@ void main() {
     expect(find.text('概率论第 12 讲'), findsOneWidget);
     expect(find.text('第 41 / 120 页'), findsOneWidget);
     expect(find.text('正在解析的讲义'), findsOneWidget);
-    expect(find.textContaining('解析中（上传、解析、保存页图）'), findsOneWidget);
+    expect(find.textContaining('解析中（读取本地文件）'), findsOneWidget);
     expect(find.text('解析失败'), findsOneWidget);
     expect(find.textContaining('解析失败：'), findsOneWidget);
 

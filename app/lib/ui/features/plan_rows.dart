@@ -182,9 +182,9 @@ class MaterialProgressRow extends StatelessWidget {
     final empty = !pending && !failed && total <= 0;
     final ratio = total <= 0 ? 0.0 : (read / total).clamp(0.0, 1.0);
     final meta = failed
-        ? '${material.kindLabel} · 解析失败：上传、解析或保存页图未完成，可重新导入'
+        ? '${material.kindLabel} · 解析失败：导入没有完成，可重新导入'
         : pending
-        ? '${material.kindLabel} · 解析中（上传、解析、保存页图）'
+        ? '${material.kindLabel} · 解析中（读取本地文件）'
         : empty
         ? '${material.kindLabel} · 还没有原文'
         : '${material.kindLabel} · $total $unit';

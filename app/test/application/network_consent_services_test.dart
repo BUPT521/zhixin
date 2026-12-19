@@ -22,13 +22,16 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/data/cloud/telemetry_store.dart';
 import 'package:zhixin/data/db/drift/drift_raw.dart';
+import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/diagnostics/crash_log.dart';
+import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
@@ -43,6 +46,7 @@ class _RecordingClient extends http.BaseClient {
 
   final http.Client _inner;
   List<String> pageHashes = [];
+  final List<Map<String, Object?>> parseRequests = [];
   bool loseReceipt = false;
   bool losePush = false;
   final List<String> paths = [];
@@ -51,15 +55,25 @@ class _RecordingClient extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     paths.add('${request.method} ${request.url.path}');
     if (request.url.path.endsWith('/pdf/parse')) {
+      final body = request is http.Request
+          ? (jsonDecode(request.body) as Map).cast<String, Object?>()
+          : const <String, Object?>{};
+      parseRequests.add(body);
+      final from = (body['page_from'] as num?)?.toInt() ?? 1;
+      final to = (body['page_to'] as num?)?.toInt() ?? from;
       return http.StreamedResponse(
         Stream.value(
           utf8.encode(
             jsonEncode({
               'cost_points': 3,
-              'page_count': pageHashes.length,
               'pages': [
-                for (var i = 0; i < pageHashes.length; i++)
-                  {'page_no': i + 1, 'image_hash': pageHashes[i]},
+                for (var page = from; page <= to; page++)
+                  {
+                    'page_no': page,
+                    'content': '精细正文第 $page 页',
+                    if (page - from < pageHashes.length)
+                      'image_hash': pageHashes[page - from],
+                  },
               ],
             }),
           ),
@@ -83,6 +97,42 @@ class _RecordingClient extends http.BaseClient {
 
   @override
   void close() => _inner.close();
+}
+
+/// 第一次写精细解析结果时模拟本机写入失败，用来看已计费回执是否能在重试时复用。
+class _FlakyMaterialRepository extends MaterialRepository {
+  // 父构造函数的参数是私有位置参数，不能在这里用 super parameter 转发。
+  // ignore: use_super_parameters
+  _FlakyMaterialRepository(
+    RawDatabase database, {
+    AssetStore? assets,
+    Clock? clock,
+  }) : super(database, assets: assets, clock: clock ?? systemClock);
+
+  bool failNextWrite = true;
+
+  @override
+  Future<void> replacePageContent({
+    required String pageId,
+    required String content,
+    String? label,
+    String? imageHash,
+    bool updateImage = false,
+    WriteTransaction? transaction,
+  }) {
+    if (failNextWrite) {
+      failNextWrite = false;
+      throw StateError('simulated local write failure');
+    }
+    return super.replacePageContent(
+      pageId: pageId,
+      content: content,
+      label: label,
+      imageHash: imageHash,
+      updateImage: updateImage,
+      transaction: transaction,
+    );
+  }
 }
 
 void main() {
@@ -266,7 +316,7 @@ void main() {
     expect((await restarted.status()).firstPushInterrupted, isFalse);
   });
 
-  test('PDF 第二页失败后只补缺页并沿用原扣费回执', () async {
+  test('精细解析只替换请求的一页，页图下载失败仍保存已计费正文', () async {
     final account = AccountService(
       store: AccountStore(MemorySecretStore()),
       devicePreferences: DevicePreferencesStore(filesDir: dir.path),
@@ -285,41 +335,63 @@ void main() {
     final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
     addTearDown(db.close);
     final assets = AssetStore(filesDir: dir.path);
-
+    final repository = MaterialRepository(db, assets: assets);
+    final bytes = Uint8List.fromList([3, 4, 5]);
+    final hash = AssetStore.hashBytes(bytes);
+    final materialId = await repository.createWithPages(
+      title: 'PDF',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'doc.pdf',
+      totalPages: 2,
+      pages: const [
+        (pageNo: 1, content: '第一页轻量正文', label: null, imageHash: null),
+        (pageNo: 2, content: '第二页轻量正文', label: null, imageHash: null),
+      ],
+      sourceFile: (name: 'doc.pdf', hash: hash, bytes: bytes),
+    );
     final service = MaterialService(
-      materials: MaterialRepository(db, assets: assets),
+      materials: repository,
       transactions: WriteTransactions(db),
       assets: assets,
       account: account,
+      receipts: ActionReceiptRepository(db),
       runtime: ServiceRuntime(
         policySource: () => TimePolicy(clock: systemClock),
         filesDirSource: () => dir.path,
       ),
     );
-    final first = Uint8List.fromList([1]), second = Uint8List.fromList([2]);
-    final a = AssetStore.hashBytes(first), b = AssetStore.hashBytes(second);
-    recording.pageHashes = [a, b];
-    server.blobs[id] = {a: first, b: first};
-    final source = Uint8List.fromList([3]);
-    await expectLater(
-      service.importPdf(fileName: 'doc.pdf', bytes: source),
-      throwsA(isA<Exception>()),
+    final imageHash = AssetStore.hashBytes(Uint8List.fromList([1]));
+    recording.pageHashes = [imageHash];
+    server.blobs[id] = <String, Uint8List>{};
+
+    final result = await service.refinePdfPage(
+      materialId: materialId,
+      pageNo: 2,
+      expectedEpoch: 0,
     );
-    server.blobs[id]![b] = second;
-    final imported = await service.importPdf(
-      fileName: 'doc.pdf',
-      bytes: source,
-    );
-    expect(imported.costPoints, 3);
+
+    expect(result.costPoints, 3);
+    expect(result.page.content, '精细正文第 2 页');
+    expect(result.receiptId, isNotNull);
+    expect(recording.parseRequests.single, {
+      'sha256': hash,
+      'page_from': 2,
+      'page_to': 2,
+    });
     expect(
       recording.paths.where((p) => p.endsWith('/pdf/parse')),
       hasLength(1),
     );
-    expect(recording.paths.where((p) => p.endsWith(a)), hasLength(1));
-    expect(recording.paths.where((p) => p.endsWith(b)), hasLength(2));
+    expect(recording.paths.where((p) => p.endsWith('/$hash')), hasLength(1));
+    expect(
+      recording.paths.where((p) => p.endsWith('/$imageHash')),
+      hasLength(1),
+    );
+    expect((await repository.page(materialId, 1))!.content, '第一页轻量正文');
+    expect((await repository.page(materialId, 2))!.content, '精细正文第 2 页');
   });
 
-  test('重启之后复用已计费的解析回执，不再次调用解析接口', () async {
+  test('精细解析本机写入失败后重试复用已计费回执，不再次调用解析接口', () async {
     final account = AccountService(
       store: AccountStore(MemorySecretStore()),
       devicePreferences: DevicePreferencesStore(filesDir: dir.path),
@@ -338,8 +410,19 @@ void main() {
     final db = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
     addTearDown(db.close);
     final assets = AssetStore(filesDir: dir.path);
+    final repository = _FlakyMaterialRepository(db, assets: assets);
+    final bytes = Uint8List.fromList([3, 4, 5]);
+    final hash = AssetStore.hashBytes(bytes);
+    final materialId = await repository.createWithPages(
+      title: 'PDF',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'doc.pdf',
+      totalPages: 1,
+      pages: const [(pageNo: 1, content: '轻量正文', label: null, imageHash: null)],
+      sourceFile: (name: 'doc.pdf', hash: hash, bytes: bytes),
+    );
     MaterialService openService() => MaterialService(
-      materials: MaterialRepository(db, assets: assets),
+      materials: repository,
       transactions: WriteTransactions(db),
       assets: assets,
       account: account,
@@ -348,25 +431,29 @@ void main() {
         filesDirSource: () => dir.path,
       ),
     );
+    server.blobs[id] = <String, Uint8List>{};
 
-    final page = Uint8List.fromList([1]);
-    final hash = AssetStore.hashBytes(page);
-    recording.pageHashes = [hash];
-    server.blobs[id] = {
-      hash: Uint8List.fromList([2]),
-    };
-    final source = Uint8List.fromList([3]);
     await expectLater(
-      openService().importPdf(fileName: 'doc.pdf', bytes: source),
-      throwsA(isA<Exception>()),
+      openService().refinePdfPage(
+        materialId: materialId,
+        pageNo: 1,
+        expectedEpoch: 0,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect((await repository.page(materialId, 1))!.content, '轻量正文');
+    expect(
+      recording.paths.where((p) => p.endsWith('/pdf/parse')),
+      hasLength(1),
     );
 
-    server.blobs[id]![hash] = page;
-    final imported = await openService().importPdf(
-      fileName: 'doc.pdf',
-      bytes: source,
+    final result = await openService().refinePdfPage(
+      materialId: materialId,
+      pageNo: 1,
+      expectedEpoch: 0,
     );
-    expect(imported.pageCount, 1);
+    expect(result.page.content, '精细正文第 1 页');
+    expect(result.costPoints, 3);
     expect(
       recording.paths.where((p) => p.endsWith('/pdf/parse')),
       hasLength(1),

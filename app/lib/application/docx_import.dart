@@ -1,18 +1,16 @@
-import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
+import 'ooxml.dart';
 
 const docxMimeType =
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const maxDocxBytes = 16 * 1024 * 1024;
 bool isDocxFile(String name) => name.trim().toLowerCase().endsWith('.docx');
-const _maxXmlBytes = 4 * 1024 * 1024;
 const _sectionSize = 1800;
 const _mathNamespaces = {
   'http://schemas.openxmlformats.org/officeDocument/2006/math',
@@ -48,127 +46,31 @@ class DocxImport {
 }
 
 DocxImport _parseDocx(String fileName, Uint8List bytes) {
-  try {
-    final archive = _DocxPackage(bytes);
-    final mainPart = archive.relatedPart('', 'officeDocument');
-    final types = archive.xml('[Content_Types].xml');
-    if (mainPart == null ||
-        types == null ||
-        !types.childElements.any(
-          (element) =>
-              element.localName == 'Override' &&
-              element.getAttribute('PartName') == '/$mainPart' &&
-              element.getAttribute('ContentType') == '$docxMimeType.main+xml',
-        )) {
-      throw const FormatException('文件中没有可读取的 Word 正文');
-    }
-    final document = archive.xml(mainPart);
-    final namespace = document?.namespaceUri;
-    if (document?.localName != 'document' ||
-        !const {
-          'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
-          'http://purl.oclc.org/ooxml/wordprocessingml/main',
-        }.contains(namespace)) {
-      throw const FormatException('文件中没有可读取的 Word 正文');
-    }
-    final body = document!.getElement('body', namespaceUri: namespace);
-    final styles = archive.relatedPart(mainPart, 'styles');
-    final headings = _headingStyles(
-      styles == null ? null : archive.xml(styles),
-      namespace!,
-    );
-    final sections = _sections(body, namespace, headings);
-    if (sections.isEmpty) {
-      throw const FormatException('文档正文没有可导入的文字');
-    }
-    return DocxImport._(fileName, bytes, contentHash(bytes), sections);
-  } on ArchiveException {
-    throw const FormatException('无法读取 Word 文件，请确认文件完整且未加密');
-  } on XmlException {
-    throw const FormatException('Word 文件中的正文结构已损坏');
+  final archive = OoxmlPackage(bytes, OoxmlMessages.word);
+  final mainPart = archive.mainPartFor('$docxMimeType.main+xml');
+  if (mainPart == null) {
+    throw const FormatException('文件中没有可读取的 Word 正文');
   }
-}
-
-class _DocxPackage {
-  _DocxPackage(Uint8List bytes) {
-    final directory = ZipDirectory();
-    for (final entry in directory.headers(
-      InputMemoryStream(bytes),
-      verify: true,
-    )) {
-      if (!_parts.containsKey(entry.filename)) {
-        _parts[entry.filename] = entry;
-      } else {
-        throw const FormatException('Word 文件包含重复的内部文件');
-      }
-    }
-    if (directory.filePosition < 0) {
-      throw const FormatException('无法读取 Word 文件，请确认文件完整且未加密');
-    }
+  final document = archive.xml(mainPart);
+  final namespace = document?.namespaceUri;
+  if (document?.localName != 'document' ||
+      !const {
+        'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
+        'http://purl.oclc.org/ooxml/wordprocessingml/main',
+      }.contains(namespace)) {
+    throw const FormatException('文件中没有可读取的 Word 正文');
   }
-
-  final _parts = <String, ZipFileHeader>{};
-
-  XmlElement? xml(String name) {
-    final entry = _parts[name]?.file;
-    if (entry == null) return null;
-    if (entry.uncompressedSize > _maxXmlBytes) {
-      throw const FormatException('Word 文件的正文结构超过 4 MB');
-    }
-    entry.verify = true;
-    entry.throwOnError = true;
-    final bytes = entry.getStream().toUint8List();
-    final document = XmlDocument.parse(_decodeXml(bytes));
-    if (document.children.whereType<XmlDoctype>().isNotEmpty) {
-      throw const FormatException('Word 文件含有不支持的 XML 文档类型声明');
-    }
-    return document.rootElement;
+  final body = document!.getElement('body', namespaceUri: namespace);
+  final styles = archive.relatedPart(mainPart, 'styles');
+  final headings = _headingStyles(
+    styles == null ? null : archive.xml(styles),
+    namespace!,
+  );
+  final sections = _sections(body, namespace, headings);
+  if (sections.isEmpty) {
+    throw const FormatException('文档正文没有可导入的文字');
   }
-
-  String? relatedPart(String source, String kind) {
-    final lastSlash = source.lastIndexOf('/');
-    final directory = source.substring(0, lastSlash + 1);
-    final baseName = source.substring(lastSlash + 1);
-    final relationships = xml('${directory}_rels/$baseName.rels');
-    final relationship = relationships?.childElements
-        .where(
-          (element) =>
-              element.localName == 'Relationship' &&
-              (element.getAttribute('Type')?.endsWith('/$kind') ?? false) &&
-              element.getAttribute('TargetMode') != 'External',
-        )
-        .firstOrNull;
-    final target = Uri.tryParse(relationship?.getAttribute('Target') ?? '');
-    if (target == null ||
-        target.path.isEmpty ||
-        target.hasScheme ||
-        target.hasAuthority ||
-        target.hasQuery ||
-        target.hasFragment) {
-      return null;
-    }
-    return Uri(path: '/$source').resolveUri(target).pathSegments.join('/');
-  }
-}
-
-String _decodeXml(Uint8List bytes) {
-  if (bytes.length >= 2) {
-    final signature = (bytes[0], bytes[1]);
-    final endian = switch (signature) {
-      (0xff, 0xfe) || (0x3c, 0) => Endian.little,
-      (0xfe, 0xff) || (0, 0x3c) => Endian.big,
-      _ => null,
-    };
-    if (endian != null) {
-      if (bytes.length.isOdd) throw const FormatException('Word 文件的文字编码已损坏');
-      final view = ByteData.sublistView(bytes);
-      final start = bytes[0] >= 0xfe ? 2 : 0;
-      return String.fromCharCodes([
-        for (var i = start; i < bytes.length; i += 2) view.getUint16(i, endian),
-      ]);
-    }
-  }
-  return utf8.decode(bytes);
+  return DocxImport._(fileName, bytes, contentHash(bytes), sections);
 }
 
 Set<String> _headingStyles(XmlElement? root, String ns) {

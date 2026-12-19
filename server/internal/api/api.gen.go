@@ -1509,23 +1509,20 @@ type PdfParsePage struct {
 
 // PdfParseRequest defines model for PdfParseRequest.
 type PdfParseRequest struct {
-	// EstimatedPages 可选估算页数，用于预留积分上限校验
-	EstimatedPages *int `json:"estimated_pages,omitempty"`
+	// PageFrom 请求精细解析的起始页码（1-based，闭区间包含），取值 1 到 5000，且不大于 page_to
+	PageFrom int `json:"page_from"`
+
+	// PageTo 请求精细解析的结束页码（1-based，闭区间包含），取值 1 到 5000，且不小于 page_from
+	PageTo int `json:"page_to"`
 
 	// Sha256 已上传至 `/v1/blobs/{sha256}` 的 PDF 文件 SHA-256
 	Sha256 string `json:"sha256"`
-
-	// Title 可选默认材料标题
-	Title *string `json:"title,omitempty"`
 }
 
 // PdfParseResult defines model for PdfParseResult.
 type PdfParseResult struct {
-	CostPoints  float64        `json:"cost_points"`
-	OutlineJson string         `json:"outline_json"`
-	PageCount   int            `json:"page_count"`
-	Pages       []PdfParsePage `json:"pages"`
-	Title       string         `json:"title"`
+	CostPoints float64        `json:"cost_points"`
+	Pages      []PdfParsePage `json:"pages"`
 }
 
 // Problem defines model for Problem.
@@ -2616,7 +2613,7 @@ type ServerInterface interface {
 	// PostV1LlmResponses OpenAI Responses 代理
 	// (POST /v1/llm/responses)
 	PostV1LlmResponses(w http.ResponseWriter, r *http.Request, params PostV1LlmResponsesParams)
-	// PostV1MaterialsPdfParse 云端解析已上传的 PDF 材料并计入共享积分
+	// PostV1MaterialsPdfParse 按页精细解析已上传的 PDF 材料并计入共享积分
 	// (POST /v1/materials/pdf/parse)
 	PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request)
 	// DeleteV1Me 删除账号，连同同步序列、附件、备份与用量一并删除

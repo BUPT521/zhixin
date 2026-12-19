@@ -11,6 +11,8 @@ import '../design/theme.dart';
 
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
+import '../../application/pdf_import.dart';
+import '../../application/pptx_import.dart';
 import '../../application/learning_service.dart';
 import '../../application/user_failure.dart';
 import '../../domain/models/conversation.dart';
@@ -165,7 +167,7 @@ class _RecordsPageState extends State<RecordsPage>
   String? _materialsNotice;
 
   /// 导入进行中的状态：忙碌时禁用导入入口并在材料页签上方画一条进度线。
-  bool _importingWord = false;
+  bool _importingDocument = false;
   bool _importingPaste = false;
   bool _importingPdf = false;
 
@@ -1240,7 +1242,9 @@ class _RecordsPageState extends State<RecordsPage>
   Widget _materialsTab(ZhixinTheme theme) {
     return Column(
       children: [
-        BusyLine(visible: _importingWord || _importingPaste || _importingPdf),
+        BusyLine(
+          visible: _importingDocument || _importingPaste || _importingPdf,
+        ),
         _noticeLine(theme, _materialsNotice, _reloadMaterials),
         Expanded(
           child: LiveView<List<Material>>(
@@ -1367,11 +1371,11 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 点击标题栏加号：粘贴原文、从 Word 导入或从 PDF 导入。
   Future<void> _showImportMenu() async {
-    if (_importingWord || _importingPaste || _importingPdf) return;
+    if (_importingDocument || _importingPaste || _importingPdf) return;
     final choice = await showZhixinSheet<_MaterialImportChoice>(
       context: context,
       title: '导入材料',
-      subtitle: '粘贴原文，或从 Word、PDF 文件导入；导入之后可以搜索、引用与建立学习。',
+      subtitle: '粘贴原文，或从 Word、PDF、PPT 文件导入；导入之后可以搜索、引用与建立学习。',
       detents: const [0.45, 0.7],
       builder: (sheet) => ZhixinSheetList(
         children: [
@@ -1394,9 +1398,16 @@ class _RecordsPageState extends State<RecordsPage>
               ZhixinSheetOption(
                 key: const ValueKey('material-import-pdf'),
                 title: '从 PDF 导入',
-                subtitle: '上传至知新服务解析分页正文与页面图像',
+                subtitle: '在本机提取文字层，不上传、不扣积分',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pdf),
+              ),
+              ZhixinSheetOption(
+                key: const ValueKey('material-import-pptx'),
+                title: '从 PPT 导入',
+                subtitle: '选择 .pptx 文件，每张幻灯片算一页',
+                onPress: () =>
+                    Navigator.of(sheet).pop(_MaterialImportChoice.pptx),
               ),
             ],
           ),
@@ -1411,6 +1422,8 @@ class _RecordsPageState extends State<RecordsPage>
         await _importWord();
       case _MaterialImportChoice.pdf:
         await _importPdf();
+      case _MaterialImportChoice.pptx:
+        await _importPptx();
     }
   }
 
@@ -1491,7 +1504,7 @@ class _RecordsPageState extends State<RecordsPage>
       );
       if (selection == null || !mounted) return;
       // 选完文件、确认片段之后才写入，进度只覆盖写入这一段。
-      setState(() => _importingWord = true);
+      setState(() => _importingDocument = true);
       final id = await service.importDocx(
         document: document,
         title: selection.title,
@@ -1503,11 +1516,11 @@ class _RecordsPageState extends State<RecordsPage>
       if (!mounted) return;
       showToast(context, describeDocxImportFailure(context, error, stack));
     } finally {
-      if (mounted) setState(() => _importingWord = false);
+      if (mounted) setState(() => _importingDocument = false);
     }
   }
 
-  /// 从 PDF 导入：上传到知新服务解析分页正文、目录与页图。
+  /// 从 PDF 导入：在本机用 PDFium 按页读取文字层。
   Future<void> _importPdf() async {
     final scope = AppScope.of(context);
     final service = scope.library.material;
@@ -1518,6 +1531,12 @@ class _RecordsPageState extends State<RecordsPage>
         allowedExtensions: const ['pdf'],
       );
       if (picked == null || !mounted) return;
+      final size = await picked.length();
+      if (!mounted) return;
+      if (size != null && size > maxPdfBytes) {
+        showToast(context, 'PDF 文件超过 32 MB 限制');
+        return;
+      }
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
       final goals = await scope.study.plan.goals();
@@ -1527,20 +1546,34 @@ class _RecordsPageState extends State<RecordsPage>
         goals: goals,
         initialGoalId: _goalId,
         title: '这份 PDF 属于哪个目标',
-        note: '将上传至知新服务解析分页正文与页面图像。',
+        note: '将在本机逐页提取文字层，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
       );
       if (choice == null || !mounted) return;
+      final task = PdfImportTask();
+      showActionToast(
+        context,
+        '正在本机解析 PDF…',
+        label: '取消',
+        onPressed: task.cancel,
+      );
       setState(() => _importingPdf = true);
       final parsed = await service.importPdf(
         fileName: picked.name,
         bytes: bytes,
         goalId: choice.goalId,
         expectedEpoch: service.dataEpoch,
+        task: task,
       );
       if (!mounted) return;
       showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
       await _openImportedMaterial(parsed.materialId);
     } on UserFailure catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } on PdfImportCancelled {
+      if (!mounted) return;
+      showToast(context, '已取消 PDF 导入');
+    } on FormatException catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
     } catch (error, stack) {
@@ -1554,11 +1587,81 @@ class _RecordsPageState extends State<RecordsPage>
           action: '导入 PDF 材料',
           kind: 'materials_import_pdf',
           kept: '已有的材料没有改动',
-          next: '请确认已登录且网络畅通后重试',
+          next: '请检查文件完整性后重试',
         ),
       );
     } finally {
       if (mounted) setState(() => _importingPdf = false);
+    }
+  }
+
+  Future<void> _importPptx() async {
+    final scope = AppScope.of(context);
+    final service = scope.library.material;
+    final expectedEpoch = service.dataEpoch;
+    try {
+      final file = await FilePicker.pickFile(
+        dialogTitle: '选择 PPT 文件',
+        type: FileType.custom,
+        allowedExtensions: const ['pptx'],
+      );
+      if (file == null || !mounted) return;
+      final size = await file.length();
+      if (!mounted) return;
+      if (size != null && size > maxPptxBytes) {
+        showToast(context, 'PPTX 文件超过 16 MB 上限');
+        return;
+      }
+      final document = await PptxImport.read(
+        file.name,
+        file.readAsByteStream(),
+      );
+      if (!mounted) return;
+      final goals = await scope.study.plan.goals();
+      if (!mounted) return;
+      final choice = await showGoalChoice(
+        context,
+        goals: goals,
+        initialGoalId: _goalId,
+        title: '这份 PPT 属于哪个目标',
+        note: '每张幻灯片算一页，将在本机提取形状文字、表格文字与备注。',
+      );
+      if (choice == null || !mounted) return;
+      setState(() => _importingDocument = true);
+      final title = file.name
+          .replaceAll(RegExp(r'\.pptx$', caseSensitive: false), '')
+          .trim();
+      final id = await service.importPptx(
+        document: document,
+        title: title.isEmpty ? 'PPT 演示文稿' : title,
+        goalId: choice.goalId,
+        expectedEpoch: expectedEpoch,
+      );
+      if (!mounted) return;
+      showToast(context, '已导入 ${document.pages.length} 页 PPT');
+      await _openImportedMaterial(id);
+    } on UserFailure catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } on FormatException catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '导入 PPT 材料',
+          kind: 'materials_import_pptx',
+          kept: '已有的材料没有改动',
+          next: '请检查文件后重试',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _importingDocument = false);
     }
   }
 
@@ -2068,7 +2171,7 @@ class _TextAction extends StatelessWidget {
 }
 
 /// 标题栏加号打开的导入方式。
-enum _MaterialImportChoice { paste, word, pdf }
+enum _MaterialImportChoice { paste, word, pdf, pptx }
 
 /// 粘贴原文时填的一份材料草稿。
 class _MaterialDraft {

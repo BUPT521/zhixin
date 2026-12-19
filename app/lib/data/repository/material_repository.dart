@@ -521,10 +521,13 @@ LIMIT ? OFFSET ?
     required String? label,
     String? imageHash,
     required WriteTransaction txn,
+    bool allowEmpty = false,
   }) async {
     if (pageNo <= 0) throw ArgumentError('页码从 1 开始');
     final text = content.trim();
-    if (text.isEmpty && (imageHash == null || imageHash.isEmpty)) {
+    if (!allowEmpty &&
+        text.isEmpty &&
+        (imageHash == null || imageHash.isEmpty)) {
       throw ArgumentError('这一页还没有内容');
     }
     final existing = await txn.executor.selectGenerated(
@@ -592,6 +595,31 @@ LIMIT ? OFFSET ?
     await txn.updateValues("material", materialId, {"updated_at": now});
   }
 
+  /// 精细解析替换已有页的正文；传入时一并更新页图与标签，原页码不变。
+  Future<void> replacePageContent({
+    required String pageId,
+    required String content,
+    String? label,
+    String? imageHash,
+    bool updateImage = false,
+    WriteTransaction? transaction,
+  }) {
+    return _write(transaction, (txn) async {
+      final materialId = await txn.executor.selectGenerated(
+        (db) => db.pageMaterialId(pageId).getSingleOrNull(),
+      );
+      if (materialId == null) throw StateError('这一页已不存在');
+      await txn.updateValues('material_page', pageId, {
+        'content': content.trim(),
+        if (label != null) 'label': label.trim(),
+        if (updateImage) 'image_hash': imageHash,
+      });
+      await txn.updateValues('material', materialId, {
+        "updated_at": formatDateTime(_clock()),
+      });
+    });
+  }
+
   /// 创建材料与导入的全部页码；传入 [transaction] 时整批落在同一个提交里。
   ///
   /// 导入前先检查页码：同一批出现重复页码时整批拒绝，不写入任何一页。
@@ -632,6 +660,7 @@ LIMIT ? OFFSET ?
           label: page.label,
           imageHash: page.imageHash,
           txn: txn,
+          allowEmpty: true,
         );
       }
       return materialId;
@@ -652,10 +681,6 @@ LIMIT ? OFFSET ?
     for (final page in pages) {
       if (page.pageNo <= 0) throw ArgumentError('页码从 1 开始');
       if (!seen.add(page.pageNo)) throw ArgumentError('第 ${page.pageNo} 页重复');
-      if (page.content.trim().isEmpty &&
-          (page.imageHash == null || page.imageHash!.isEmpty)) {
-        throw ArgumentError('第 ${page.pageNo} 页还没有内容');
-      }
     }
   }
 }

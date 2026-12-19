@@ -13,15 +13,14 @@ import '../domain/models/write_result.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
+import 'pdf_import.dart';
 import 'pdf_parse_cache.dart';
+import 'pptx_import.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
 
-/// 单份 PDF 文件大小上限（32 MiB，与附件上限一致）。
-const int maxPdfBytes = 32 * 1024 * 1024;
-
-/// 材料页的读写：本地导入、云端 PDF 解析缓存、添加一页与更正页内文字。
+/// 材料页的读写：本地导入、按页精细解析缓存、添加一页与更正页内文字。
 class MaterialService {
   MaterialService({
     required this.materials,
@@ -39,13 +38,8 @@ class MaterialService {
   final AccountService? account;
   final AssetStore? assets;
 
-  // 仅在当前账号、数据代次内复用尚未完成导入的解析回执和通过哈希校验的页图。
-  final _pendingPdfs =
-      <
-        (int, int, String),
-        ({ServerPdfParseResult parsed, Map<String, Uint8List> images})
-      >{};
-  final _importing = <(int, int, String)>{};
+  // 同一数据代次里，同一份 PDF 不并发做两次端侧解析。
+  final _importing = <(int, String)>{};
 
   late final PdfParseCache _parseCache = PdfParseCache(
     filesDir: () => runtime.filesDir,
@@ -173,158 +167,241 @@ class MaterialService {
     });
   }
 
-  /// 上传并通过知新服务云端解析 PDF，将分页正文、目录与页图缓存至本地库（ADR-0125）。
-  Future<({String materialId, double costPoints, int pageCount})> importPdf({
+  /// 把端侧解析好的 PPTX 按幻灯片顺序写成材料页。
+  Future<String> importPptx({
+    required PptxImport document,
+    required String title,
+    required int expectedEpoch,
+    String? goalId,
+  }) {
+    return transactions.run((txn) {
+      if (runtime.dataEpoch != expectedEpoch) {
+        throw const UserFailure('数据版本已变更，请重新选择 PPT 文件');
+      }
+      return materials.createWithPages(
+        title: title,
+        kind: MaterialSourceKind.pptx,
+        sourceRef: document.fileName,
+        goalId: goalId,
+        pages: document.pages,
+        totalPages: document.pages.length,
+        sourceFile: (
+          name: document.fileName,
+          hash: document.hash,
+          bytes: document.bytes,
+        ),
+        transaction: txn,
+      );
+    });
+  }
+
+  /// 端侧用 PDFium 逐页读取文字层并导入；不登录、不联网、不消耗积分。
+  ///
+  /// 扫描页保留为空正文。精细解析由 [refinePdfPage] 在用户选择某一页后发起。
+  Future<({String materialId, int pageCount})> importPdf({
     required String fileName,
     required Uint8List bytes,
     String? title,
     String? goalId,
     int? expectedEpoch,
-    int? estimatedPages,
+    PdfImportTask? task,
+    void Function(int loaded, int total)? onProgress,
+  }) async {
+    final epoch = expectedEpoch ?? runtime.dataEpoch;
+    _checkImportEpoch(epoch);
+    final key = (epoch, sha256.convert(bytes).toString());
+    if (!_importing.add(key)) throw const UserFailure('此 PDF 正在导入');
+    try {
+      final parsed = await PdfImport.read(
+        fileName,
+        bytes,
+        task: task,
+        onProgress: onProgress,
+      );
+      _checkImportEpoch(epoch);
+      final defaultTitle = title?.trim().isNotEmpty == true
+          ? title!.trim()
+          : fileName.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
+      final materialId = await transactions.run((txn) async {
+        _checkImportEpoch(epoch);
+        return materials.createWithPages(
+          title: defaultTitle,
+          kind: MaterialSourceKind.pdf,
+          sourceRef: fileName,
+          goalId: goalId,
+          outlineJson: parsed.outlineJson,
+          totalPages: parsed.pages.length,
+          parseStatus: MaterialParseStatus.ready,
+          pages: parsed.pages,
+          sourceFile: (name: fileName, hash: parsed.hash, bytes: bytes),
+          transaction: txn,
+        );
+      });
+      return (materialId: materialId, pageCount: parsed.pages.length);
+    } finally {
+      _importing.remove(key);
+    }
+  }
+
+  void _checkImportEpoch(int epoch) {
+    if (runtime.dataEpoch != epoch) {
+      throw const UserFailure('数据版本已变更，请重新导入材料');
+    }
+  }
+
+  /// 对一份 PDF 的某一页发起云端精细解析，成功后只替换该页并保留原页码。
+  ///
+  /// 轻量正文在请求前已可用；未登录、未授权联网、积分不足或上游失败时都不会
+  /// 改动已有正文。成功回执先按账号、文件哈希与页范围落盘，本机写入成功才删，
+  /// 避免写入中断后用户重试时再次扣分。
+  Future<({MaterialPage page, double costPoints, String? receiptId})>
+  refinePdfPage({
+    required String materialId,
+    required int pageNo,
+    int? expectedEpoch,
   }) async {
     final accountService = account;
     if (accountService == null) {
-      throw const UserFailure('当前未接入云端服务，无法解析 PDF');
+      throw const UserFailure('精细解析需要登录、联网并消耗积分');
     }
-    if (bytes.isEmpty) {
-      throw const UserFailure('PDF 文件为空');
+    if (!accountService.networkAllowed) {
+      throw const UserFailure('尚未允许联网，可以继续离线阅读轻量解析的正文');
     }
-    if (bytes.length > maxPdfBytes) {
-      throw const UserFailure('PDF 文件超过 32 MB 限制');
+    final material = await materials.byId(materialId);
+    if (material == null) throw const UserFailure('这份材料已经不在');
+    if (material.sourceKind != MaterialSourceKind.pdf) {
+      throw const UserFailure('只有 PDF 材料支持精细解析');
     }
-    final identity = accountService.identityEpoch;
+    final page = await materials.page(materialId, pageNo);
+    if (page == null) throw const UserFailure('这一页已经不在');
+    final bytes = await materials.sourceFileBytes(materialId);
+    if (bytes == null) {
+      throw const UserFailure('原始 PDF 文件不在本机，无法精细解析');
+    }
+    final hash = sha256.convert(bytes).toString();
+    if (material.sourceFileHash != null && material.sourceFileHash != hash) {
+      throw const UserFailure('原始 PDF 文件校验失败，请重新导入这份材料');
+    }
     final epoch = expectedEpoch ?? runtime.dataEpoch;
+    final identity = accountService.identityEpoch;
     void checkCurrent() {
       if (runtime.dataEpoch != epoch ||
           accountService.identityEpoch != identity ||
           accountService.disposed ||
           !accountService.networkAllowed) {
-        throw const UserFailure('数据、账号或联网授权已变更，请重新导入 PDF');
+        throw const UserFailure('数据、账号或联网授权已变更，请重新发起精细解析');
       }
     }
 
     checkCurrent();
-    final hash = sha256.convert(bytes).toString();
-    final key = (identity, epoch, hash);
-    if (!_importing.add(key)) throw const UserFailure('此 PDF 正在导入');
-    try {
-      _pendingPdfs.removeWhere((k, _) => k.$1 != identity || k.$2 != epoch);
-      final defaultTitle = title?.trim().isNotEmpty == true
-          ? title!.trim()
-          : fileName.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
-      final userId = (await accountService.snapshot()).session?.userId;
-      checkCurrent();
-      // 计费解析的结果按账号与哈希落盘，页图下载失败或进程重启之后重试时
-      // 不再重复调用解析接口，只补下缺的页图。
-      var cached = _pendingPdfs[key]?.parsed;
-      if (cached == null && userId != null) {
-        cached = await _parseCache.read(userId, hash);
-      }
-      checkCurrent();
-      final parsed =
-          cached ??
-          await accountService.call<ServerPdfParseResult>((
-            client,
-            token,
-          ) async {
-            checkCurrent();
-            final existing = await client.blobsExist(token, [hash]);
-            if (!existing.contains(hash)) {
-              checkCurrent();
-              await client.blobUpload(token, hash, bytes);
-            }
-            checkCurrent();
-            return client.parsePdf(
-              token,
-              sha256: hash,
-              title: defaultTitle,
-              estimatedPages: estimatedPages,
-            );
-          });
-      if (cached == null && userId != null) {
-        await _parseCache.write(userId, hash, parsed);
-      }
-
-      checkCurrent();
-      // 每份失败条目都可能驻留解析全文与页图字节，只保留最近两份等待重试。
-      if (!_pendingPdfs.containsKey(key) && _pendingPdfs.length >= 2) {
-        _pendingPdfs.remove(_pendingPdfs.keys.first);
-      }
-      final pending = _pendingPdfs[key] ??= (
-        parsed: parsed,
-        images: <String, Uint8List>{},
-      );
-      final pageImages = pending.images;
-      final imageHashes = {
-        for (final page in parsed.pages)
-          if (page.imageHash != null && page.imageHash!.isNotEmpty)
-            page.imageHash!,
-      };
-      for (final imgHash in imageHashes) {
-        if (pageImages.containsKey(imgHash)) continue;
-        final imgBytes = await accountService.call((client, token) {
+    final userId = (await accountService.snapshot()).session?.userId;
+    if (userId == null) {
+      throw const UserFailure('精细解析需要登录、联网并消耗积分');
+    }
+    checkCurrent();
+    var parsed = await _parseCache.read(userId, hash, pageNo, pageNo);
+    if (parsed == null) {
+      parsed = await accountService.call<ServerPdfParseResult>((
+        client,
+        token,
+      ) async {
+        checkCurrent();
+        final existing = await client.blobsExist(token, [hash]);
+        if (!existing.contains(hash)) {
           checkCurrent();
-          return client.blobDownload(token, imgHash);
-        });
-        checkCurrent();
-        if (sha256.convert(imgBytes).toString() != imgHash) {
-          throw const UserFailure('解析页图校验失败，请重试导入');
+          await client.blobUpload(token, hash, bytes);
         }
-        pageImages[imgHash] = imgBytes;
-      }
-
-      final materialId = await transactions.run((txn) async {
         checkCurrent();
-        final store = assets;
-        if (store != null) {
-          for (final entry in pageImages.entries) {
-            await store.putBytes(txn.executor, entry.key, entry.value);
-          }
-        }
-        final resolvedTitle = parsed.title.trim().isNotEmpty
-            ? parsed.title.trim()
-            : defaultTitle;
-        final drafts = <MaterialPageDraft>[
-          for (final page in parsed.pages)
-            (
-              pageNo: page.pageNo,
-              content: page.content,
-              label: page.label.isEmpty ? null : page.label,
-              imageHash: page.imageHash,
-            ),
-        ];
-        final id = await materials.createWithPages(
-          title: resolvedTitle,
-          kind: MaterialSourceKind.pdf,
-          sourceRef: fileName,
-          goalId: goalId,
-          outlineJson: parsed.outlineJson,
-          totalPages: parsed.pageCount > 0 ? parsed.pageCount : drafts.length,
-          parseStatus: MaterialParseStatus.ready,
-          pages: drafts,
-          sourceFile: (name: fileName, hash: hash, bytes: bytes),
-          transaction: txn,
+        return client.parsePdf(
+          token,
+          sha256: hash,
+          pageFrom: pageNo,
+          pageTo: pageNo,
         );
-        checkCurrent();
-        return id;
       });
-      _pendingPdfs.remove(key);
-      if (userId != null) await _parseCache.remove(userId, hash);
-      return (
-        materialId: materialId,
-        costPoints: parsed.costPoints,
-        pageCount: parsed.pageCount > 0
-            ? parsed.pageCount
-            : parsed.pages.length,
-      );
-    } finally {
-      _importing.remove(key);
-      if (runtime.dataEpoch != epoch ||
-          accountService.identityEpoch != identity ||
-          accountService.disposed) {
-        _pendingPdfs.remove(key);
+      await _parseCache.write(userId, hash, pageNo, pageNo, parsed);
+    }
+    checkCurrent();
+    final refined = parsed.pages
+        .where((item) => item.pageNo == pageNo)
+        .firstOrNull;
+    final refinedText = refined?.content.trim() ?? '';
+    var imageHash = refined?.imageHash?.trim() ?? '';
+    Uint8List? imageBytes;
+    if (imageHash.isNotEmpty) {
+      try {
+        final downloaded = await accountService.call((client, token) {
+          checkCurrent();
+          return client.blobDownload(token, imageHash);
+        });
+        if (sha256.convert(downloaded).toString() == imageHash) {
+          imageBytes = downloaded;
+        }
+      } on UserFailure {
+        rethrow;
+      } catch (_) {
+        // 正文是精细解析的主要交付；页图下载失败不丢弃已获得并计费的正文。
+        imageBytes = null;
       }
     }
+    if (imageBytes == null) imageHash = '';
+    // 没有附件仓库时不把页图哈希写进材料页，避免留下无法读取的页图引用。
+    if (assets == null) {
+      imageBytes = null;
+      imageHash = '';
+    }
+    checkCurrent();
+    final result = await transactions.run((txn) async {
+      checkCurrent();
+      final current = await materials.pageById(page.id, transaction: txn);
+      if (current == null) throw const UserFailure('这一页已经不在');
+      if (current.content != page.content) {
+        throw const UserFailure('这一页在精细解析期间已修改，结果没有覆盖');
+      }
+      final nextContent = refinedText.isEmpty ? current.content : refinedText;
+      final nextLabel = current.label.trim().isEmpty
+          ? (refined?.label.trim() ?? '')
+          : current.label;
+      final nextImageHash = imageBytes == null ? current.imageHash : imageHash;
+      final changed =
+          nextContent != current.content ||
+          nextLabel != current.label ||
+          nextImageHash != current.imageHash;
+      if (!changed) {
+        return (page: current, receiptId: null as String?);
+      }
+      if (imageBytes != null && assets != null) {
+        await assets!.putBytes(txn.executor, imageHash, imageBytes);
+      }
+      await materials.replacePageContent(
+        pageId: page.id,
+        content: nextContent,
+        label: nextLabel,
+        imageHash: nextImageHash,
+        updateImage: nextImageHash != current.imageHash,
+        transaction: txn,
+      );
+      final receiptId = await receipts?.create(
+        actionKind: 'correct_material_page',
+        summary: '精细解析第 $pageNo 页',
+        undoPayloadJson: jsonEncode({
+          'table': 'material_page',
+          'row_id': page.id,
+          'content': current.content,
+          'label': current.label,
+          'image_hash': current.imageHash,
+        }),
+        transaction: txn,
+      );
+      final updated = await materials.pageById(page.id, transaction: txn);
+      return (page: updated ?? current, receiptId: receiptId);
+    });
+    await _parseCache.remove(userId, hash, pageNo, pageNo);
+    return (
+      page: result.page,
+      costPoints: parsed.costPoints,
+      receiptId: result.receiptId,
+    );
   }
 
   Future<String> addPage({

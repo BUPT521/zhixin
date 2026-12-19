@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/scheduler.dart' show Priority, SchedulerBinding;
 import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
 import 'package:material_ui/material_ui.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'app.dart';
@@ -21,6 +22,7 @@ import 'platform/diagnostics_store.dart';
 import 'platform/first_frame.dart';
 import 'platform/legacy_layout.dart';
 import 'platform/onboarding_store.dart';
+import 'platform/pdfium_license.dart';
 import 'platform/prompt_assets.dart';
 import 'platform/secure_secret_store.dart';
 import 'platform/theme_preference_store.dart';
@@ -38,6 +40,8 @@ const String _sentryDsn = String.fromEnvironment('SENTRY_DSN');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 材料首次导入在本机用 PDFium 取文字层；不初始化时只影响 PDF 导入。
+  await pdfrxFlutterInitialize();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   // 开启触控事件重采样，对齐显示刷新节拍，消除高刷屏或触控采样不同步时的拖动微抖。
   GestureBinding.instance.resamplingEnabled = true;
@@ -46,6 +50,7 @@ Future<void> main() async {
   FirstFrameGate.defer();
   Timer(firstFrameLimit, FirstFrameGate.release);
   registerAppLicense();
+  registerPdfiumLicense();
   registerZvecLicense();
   final paths = await _resolvePaths();
   final crashLog = paths == null ? null : CrashLog(filesDir: paths.filesDir);

@@ -10,6 +10,7 @@ import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/tables.dart';
+import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/db/schema.dart';
 import 'package:zhixin/data/db/schema_objects.dart';
 import 'package:zhixin/data/db/schema_upgrade.dart';
@@ -22,13 +23,13 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('新库是 Schema 37：17 张表、33 个索引且无 triggers/FTS', () async {
+  test('新库是 Schema 38：17 张表、33 个索引且无 triggers/FTS', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
-    expect(zhixinSchemaVersion, 37);
+    expect(zhixinSchemaVersion, 38);
     expect(zhixinSyncProtocolVersion, 2);
 
     final tables = await db.rawQuery(
@@ -221,7 +222,7 @@ void main() {
     }
   });
 
-  test('v35/v36 旧库无损转换升级到 v37 并核对附件、题目与 UTC 时间', () async {
+  test('v35/v36 旧库无损转换升级到 v38 并核对附件、题目与 UTC 时间', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v37_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -297,7 +298,7 @@ void main() {
 
     expect(
       (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
-      37,
+      zhixinSchemaVersion,
     );
     expect(
       (await upgraded.rawQuery('PRAGMA auto_vacuum')).first.values.first,
@@ -339,6 +340,76 @@ void main() {
       )).single['value'],
       '2',
     );
+  });
+
+  test('v37 旧库升级到 v38 时原样保留业务行并接受 PPTX 来源', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v38_');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'zhixin.db');
+    final app = AppDatabase(NativeDatabase(File(dbPath)));
+    final stamp = '2026-12-18T00:00:00.000Z';
+    await app.customStatement(
+      'INSERT INTO learning_goal '
+      '(id, title, description, status, target_date, created_at, updated_at, deleted_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ['g1', '旧版目标', '', 'active', null, stamp, stamp, null],
+    );
+    await app.customStatement(
+      'INSERT INTO material '
+      '(id, goal_id, title, source_kind, source_file_name, source_file_hash, '
+      'last_read_page, total_pages, outline_json, parse_status, created_at, updated_at, deleted_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        'm1',
+        'g1',
+        '旧版讲义',
+        'pdf',
+        'old.pdf',
+        null,
+        1,
+        1,
+        '[]',
+        'ready',
+        stamp,
+        stamp,
+        null,
+      ],
+    );
+    await app.customStatement(
+      'INSERT INTO material_page '
+      '(id, material_id, page_no, label, content, image_hash, created_at, updated_at, deleted_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ['p1', 'm1', 1, '', '旧版正文', null, stamp, stamp, null],
+    );
+    await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
+    await app.customStatement('PRAGMA user_version = 37');
+    await app.close();
+
+    final upgraded = await openZhixinDatabase(path: dbPath);
+    addTearDown(upgraded.close);
+    expect(
+      (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
+      zhixinSchemaVersion,
+    );
+    expect(
+      (await selectRows(upgraded, 'learning_goal')).single['title'],
+      '旧版目标',
+    );
+    expect(
+      (await selectRows(upgraded, 'material_page')).single['content'],
+      '旧版正文',
+    );
+    await WriteTransactions(upgraded).run((txn) async {
+      await txn.insertValues('material', {
+        'id': 'm2',
+        'title': '幻灯片',
+        'source_kind': 'pptx',
+        'created_at': stamp,
+        'updated_at': stamp,
+      });
+    });
+    expect((await selectRows(upgraded, 'material')).length, 2);
+    expect(await unexpectedDatabaseObjects(upgraded), isEmpty);
   });
 
   test('高于当前版本的本地库拒绝降级打开并保留原文件', () async {
@@ -453,7 +524,7 @@ void main() {
     addTearDown(upgraded.close);
     expect(
       (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
-      37,
+      zhixinSchemaVersion,
     );
     final goals = await selectRows(upgraded, 'learning_goal');
     expect(goals.single['title'], 'WAL 中的目标');
@@ -478,7 +549,7 @@ void main() {
     addTearDown(reopened.close);
     expect(
       (await reopened.rawQuery('PRAGMA user_version')).first.values.first,
-      37,
+      zhixinSchemaVersion,
     );
     expect(await snapshot.exists(), isFalse);
     expect(await temp.exists(), isFalse);

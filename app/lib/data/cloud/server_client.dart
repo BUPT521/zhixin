@@ -607,23 +607,18 @@ class ServerClient {
     return ServerQuota.fromJson(json);
   }
 
-  /// 云端解析已上传的 PDF 材料并计入共享积分（`POST /v1/materials/pdf/parse`）。
+  /// 云端精细解析已上传 PDF 的指定页范围并计入共享积分。
   Future<ServerPdfParseResult> parsePdf(
     String accessToken, {
     required String sha256,
-    String? title,
-    int? estimatedPages,
+    required int pageFrom,
+    required int pageTo,
   }) async {
     final json = await _json(
       'POST',
       '/v1/materials/pdf/parse',
       accessToken: accessToken,
-      body: {
-        'sha256': sha256,
-        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
-        if (estimatedPages != null && estimatedPages > 0)
-          'estimated_pages': estimatedPages,
-      },
+      body: {'sha256': sha256, 'page_from': pageFrom, 'page_to': pageTo},
     );
     return ServerPdfParseResult.fromJson(json);
   }

@@ -10,9 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -38,11 +39,8 @@ type PdfImageSink interface {
 	Put(ctx context.Context, userID, sha string, size int64, data io.Reader) error
 }
 
-// PdfParsedOutput 是云端 PDF 解析后端返回的标准化分页结果与实际成本。
+// PdfParsedOutput 是按页精细解析后端返回的标准化分页结果与实际成本。
 type PdfParsedOutput struct {
-	Title         string
-	OutlineJSON   string
-	PageCount     int
 	Pages         []api.PdfParsePage
 	CostMicroYuan int64
 	// Images 是解析后端随结果返回的页图字节，键为页图 SHA-256；写入附件存储后
@@ -50,9 +48,10 @@ type PdfParsedOutput struct {
 	Images map[string][]byte
 }
 
-// PdfParser 定义可插拔的云端 PDF 解析执行器（外部 HTTP 服务或测试替身）。
+// PdfParser 定义可插拔的按页精细解析执行器（外部 HTTP 服务或测试替身）。
+// pageFrom 与 pageTo 是 1-based 闭区间，实现方只应处理该范围内的页面。
 type PdfParser interface {
-	ParsePDF(ctx context.Context, userID, sha256 string, title string, pdfBytes io.Reader, size int64) (PdfParsedOutput, error)
+	ParsePDF(ctx context.Context, userID, sha256 string, pdfBytes io.Reader, size int64, pageFrom, pageTo int) (PdfParsedOutput, error)
 }
 
 var errPDFBlobNotFound = errors.New("pdf blob not found")
@@ -64,8 +63,10 @@ func (p *Proxy) SetPDFParser(blobs PdfBlobReader, images PdfImageSink, parser Pd
 	p.pdfParser = parser
 }
 
-// ParsePDF 处理 POST /v1/materials/pdf/parse：核对邮箱验证状态、预留积分、调用云端
-// 解析后端并结算 KindPDF 用量。未配置解析后端时返回 503，不扣减积分。
+// ParsePDF 处理 POST /v1/materials/pdf/parse：核对邮箱验证状态、按请求页数预留积分、
+// 调用云端解析后端精细解析请求页范围并结算 KindPDF 用量。首次导入 PDF 的轻量解析在
+// 客户端完成，这里只处理客户端按需请求的页面（ADR-0132）。未配置解析后端时返回 503，
+// 不扣减积分。
 func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	pr := auth.MustPrincipal(r.Context())
 	if p.cfg.RequireVerifiedContact && p.verifyContact != nil {
@@ -95,12 +96,16 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "sha256 must be 64 lowercase hex characters")
 		return
 	}
-	if in.EstimatedPages != nil && (*in.EstimatedPages < 1 || *in.EstimatedPages > 5000) {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "estimated_pages: 1 to 5000")
+	if in.PageFrom < 1 || in.PageFrom > 5000 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_from: 1 to 5000")
 		return
 	}
-	if in.Title != nil && utf8.RuneCountInString(*in.Title) > 200 {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "title: at most 200 characters")
+	if in.PageTo < 1 || in.PageTo > 5000 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_to: 1 to 5000")
+		return
+	}
+	if in.PageFrom > in.PageTo {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_from must not be greater than page_to")
 		return
 	}
 
@@ -111,7 +116,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	size, err := p.pdfBlobs.Stat(r.Context(), pr.UserID, sha)
+	_, err := p.pdfBlobs.Stat(r.Context(), pr.UserID, sha)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "不存在") || strings.Contains(strings.ToLower(err.Error()), "not found") {
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment is not uploaded for this account")
@@ -121,14 +126,9 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	estimatedPages := int64(1)
-	if in.EstimatedPages != nil {
-		estimatedPages = int64(*in.EstimatedPages)
-	} else if size > 0 {
-		estimatedPages = min(max(1, (size+65535)/65536), 500)
-	}
 	perPage := max(int64(0), p.cfg.PDFParserPageMicroYuan)
-	want := estimatedPages * perPage
+	requestedPages := int64(in.PageTo - in.PageFrom + 1)
+	want := requestedPages * perPage
 
 	day := p.day()
 	reserved, err := p.quota.Reserve(r.Context(), pr.UserID, day, KindPDF, pr.KeyID, want)
@@ -149,8 +149,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rc.Close()
 
-	fallbackTitle := strings.TrimSpace(httpx.Deref(in.Title, ""))
-	out, parseErr := parser.ParsePDF(r.Context(), pr.UserID, sha, fallbackTitle, rc, objSize)
+	out, parseErr := parser.ParsePDF(r.Context(), pr.UserID, sha, rc, objSize, in.PageFrom, in.PageTo)
 	if parseErr != nil {
 		p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
 		if r.Context().Err() != nil {
@@ -164,46 +163,48 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 只保留请求页范围内的页，按页码去重并升序；范围外页直接丢弃。
+	pages := filterPDFPages(out.Pages, in.PageFrom, in.PageTo)
 	// 页图字节随解析结果返回时先写入该账号附件；随后只回传实际可下载的哈希，
-	// 避免客户端按 image_hash 下载时 404 导致整次导入失败。
+	// 避免客户端按 image_hash 下载时 404 导致整次解析失败。
 	p.ingestPDFImages(r.Context(), pr.UserID, out.Images)
-	pages := out.Pages
-	if pages == nil {
-		pages = []api.PdfParsePage{}
-	}
 	p.filterDownloadablePDFImages(r.Context(), pr.UserID, pages)
-	pageCount := out.PageCount
-	if pageCount <= 0 {
-		pageCount = len(pages)
-	}
-	actualCost := out.CostMicroYuan
-	if actualCost <= 0 && pageCount > 0 {
-		actualCost = int64(pageCount) * perPage
+	var actualCost int64
+	if out.CostMicroYuan > 0 {
+		actualCost = out.CostMicroYuan
+	} else if len(pages) > 0 {
+		actualCost = int64(len(pages)) * perPage
 	}
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
 
-	title := strings.TrimSpace(out.Title)
-	if title == "" {
-		title = fallbackTitle
-	}
-	if title == "" {
-		title = "未命名 PDF 材料"
-	}
-	outlineJSON := strings.TrimSpace(out.OutlineJSON)
-	if outlineJSON == "" {
-		outlineJSON = "[]"
-	}
 	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
-		Title:       title,
-		OutlineJson: outlineJSON,
-		PageCount:   pageCount,
-		Pages:       pages,
-		CostPoints:  MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),
+		Pages:      pages,
+		CostPoints: MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),
 	})
 }
 
+// filterPDFPages 只保留 page_no 落在 [pageFrom, pageTo] 内的页，同一页码只保留
+// 上游最先返回的一项，并按页码升序输出。没有可用页时返回空切片而非 nil，让响应
+// 始终序列化为数组。
+func filterPDFPages(pages []api.PdfParsePage, pageFrom, pageTo int) []api.PdfParsePage {
+	out := make([]api.PdfParsePage, 0, len(pages))
+	seen := make(map[int]struct{}, len(pages))
+	for _, page := range pages {
+		if page.PageNo < pageFrom || page.PageNo > pageTo {
+			continue
+		}
+		if _, ok := seen[page.PageNo]; ok {
+			continue
+		}
+		seen[page.PageNo] = struct{}{}
+		out = append(out, page)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PageNo < out[j].PageNo })
+	return out
+}
+
 // ingestPDFImages 把解析后端返回的页图字节写入账号附件存储，单个与合计都有
-// 上限；写入失败只记日志并跳过这一张，正文与目录仍照常交付。
+// 上限；写入失败只记日志并跳过这一张，页结果仍照常交付。
 func (p *Proxy) ingestPDFImages(ctx context.Context, userID string, images map[string][]byte) {
 	if p.pdfImages == nil || len(images) == 0 {
 		return
@@ -282,7 +283,10 @@ type httpPDFParser struct {
 	timeout time.Duration
 }
 
-func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, title string, pdfBytes io.Reader, _ int64) (PdfParsedOutput, error) {
+// ParsePDF 把 PDF 原始字节与请求页范围发送给上游精细解析服务。上游只应处理
+// [pageFrom, pageTo] 内的页面；响应中的 pages、images 与 cost_micro_yuan 之外的
+// 字段一律忽略。
+func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, pdfBytes io.Reader, _ int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
 	if h.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, h.timeout)
@@ -298,9 +302,8 @@ func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, ti
 	}
 	req.Header.Set("Content-Type", "application/pdf")
 	req.Header.Set("X-Content-SHA256", sha256)
-	if title != "" {
-		req.Header.Set("X-Document-Title", title)
-	}
+	req.Header.Set("X-Page-From", strconv.Itoa(pageFrom))
+	req.Header.Set("X-Page-To", strconv.Itoa(pageTo))
 	if h.key != "" {
 		req.Header.Set("Authorization", "Bearer "+h.key)
 	}
@@ -313,9 +316,6 @@ func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, ti
 		return PdfParsedOutput{}, fmt.Errorf("upstream status %d", resp.StatusCode)
 	}
 	var payload struct {
-		Title         string             `json:"title"`
-		OutlineJSON   string             `json:"outline_json"`
-		PageCount     int                `json:"page_count"`
 		Pages         []api.PdfParsePage `json:"pages"`
 		CostMicroYuan int64              `json:"cost_micro_yuan"`
 		Images        map[string]string  `json:"images"`
@@ -325,9 +325,6 @@ func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, ti
 	}
 	images := decodePDFImages(payload.Images)
 	return PdfParsedOutput{
-		Title:         payload.Title,
-		OutlineJSON:   payload.OutlineJSON,
-		PageCount:     payload.PageCount,
 		Pages:         payload.Pages,
 		CostMicroYuan: payload.CostMicroYuan,
 		Images:        images,

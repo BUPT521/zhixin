@@ -16,6 +16,7 @@ typedef MaterialPageDraft = ({
 enum MaterialSourceKind implements CodedEnum {
   pdf('pdf', 'PDF 文档'),
   docx('docx', 'Word 文档'),
+  pptx('pptx', 'PPT 演示文稿'),
   markdown('markdown', 'Markdown'),
   text('text', '纯文本'),
   image('image', '图片'),

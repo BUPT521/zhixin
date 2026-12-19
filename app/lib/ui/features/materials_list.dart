@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
+import '../../application/pdf_import.dart';
+import '../../application/pptx_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/study.dart';
@@ -163,7 +165,7 @@ class MaterialListState extends State<MaterialList>
   /// 只是换一条新流（ADR-0014）。
   Stream<List<Material>>? _stream;
   bool _started = false;
-  bool _importingWord = false;
+  bool _importingDocument = false;
   bool _importingPaste = false;
 
   /// 读取失败时就地说明；有内容时仍显示上一次读到的列表。
@@ -218,6 +220,12 @@ class MaterialListState extends State<MaterialList>
         allowedExtensions: const ['pdf'],
       );
       if (picked == null || !mounted) return;
+      final size = await picked.length();
+      if (!mounted) return;
+      if (size != null && size > maxPdfBytes) {
+        showToast(context, 'PDF 文件超过 32 MB 限制');
+        return;
+      }
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
       final goals = await scope.study.plan.goals();
@@ -226,20 +234,34 @@ class MaterialListState extends State<MaterialList>
         context,
         goals: goals,
         title: '这份 PDF 属于哪个目标',
-        note: '将上传至知新服务解析分页正文与页面图像。',
+        note: '将在本机逐页提取文字层，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
       );
       if (choice == null || !mounted) return;
-      setState(() => _importingWord = true);
+      final task = PdfImportTask();
+      showActionToast(
+        context,
+        '正在本机解析 PDF…',
+        label: '取消',
+        onPressed: task.cancel,
+      );
+      setState(() => _importingDocument = true);
       final parsed = await service.importPdf(
         fileName: picked.name,
         bytes: bytes,
         goalId: choice.goalId,
         expectedEpoch: service.dataEpoch,
+        task: task,
       );
       if (!mounted) return;
       showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
       await _openImportedMaterial(parsed.materialId);
     } on UserFailure catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } on PdfImportCancelled {
+      if (!mounted) return;
+      showToast(context, '已取消 PDF 导入');
+    } on FormatException catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
     } catch (error, stack) {
@@ -253,11 +275,11 @@ class MaterialListState extends State<MaterialList>
           action: '导入 PDF 材料',
           kind: 'materials_import_pdf',
           kept: '已有的材料没有改动',
-          next: '请确认已登录且网络畅通后重试',
+          next: '请检查文件完整性后重试',
         ),
       );
     } finally {
-      if (mounted) setState(() => _importingWord = false);
+      if (mounted) setState(() => _importingDocument = false);
     }
   }
 
@@ -344,7 +366,7 @@ class MaterialListState extends State<MaterialList>
       );
       if (selection == null || !mounted) return;
       // 选完文件、确认片段之后才写入，进度只覆盖写入这一段。
-      setState(() => _importingWord = true);
+      setState(() => _importingDocument = true);
       final id = await service.importDocx(
         document: document,
         title: selection.title,
@@ -356,7 +378,76 @@ class MaterialListState extends State<MaterialList>
       if (!mounted) return;
       showToast(context, describeDocxImportFailure(context, error, stack));
     } finally {
-      if (mounted) setState(() => _importingWord = false);
+      if (mounted) setState(() => _importingDocument = false);
+    }
+  }
+
+  Future<void> _importPptx() async {
+    final scope = AppScope.of(context);
+    final service = scope.library.material;
+    final expectedEpoch = service.dataEpoch;
+    try {
+      final picked = await FilePicker.pickFile(
+        dialogTitle: '选择 PPT 文件',
+        type: FileType.custom,
+        allowedExtensions: const ['pptx'],
+      );
+      if (picked == null || !mounted) return;
+      final size = await picked.length();
+      if (!mounted) return;
+      if (size != null && size > maxPptxBytes) {
+        showToast(context, 'PPTX 文件超过 16 MB 上限');
+        return;
+      }
+      final document = await PptxImport.read(
+        picked.name,
+        picked.readAsByteStream(),
+      );
+      if (!mounted) return;
+      final goals = await scope.study.plan.goals();
+      if (!mounted) return;
+      final choice = await showGoalChoice(
+        context,
+        goals: goals,
+        title: '这份 PPT 属于哪个目标',
+        note: '每张幻灯片算一页，将在本机提取形状文字、表格文字与备注。',
+      );
+      if (choice == null || !mounted) return;
+      setState(() => _importingDocument = true);
+      final title = picked.name
+          .replaceAll(RegExp(r'\.pptx$', caseSensitive: false), '')
+          .trim();
+      final id = await service.importPptx(
+        document: document,
+        title: title.isEmpty ? 'PPT 演示文稿' : title,
+        goalId: choice.goalId,
+        expectedEpoch: expectedEpoch,
+      );
+      if (!mounted) return;
+      showToast(context, '已导入 ${document.pages.length} 页 PPT');
+      await _openImportedMaterial(id);
+    } on UserFailure catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } on FormatException catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '导入 PPT 材料',
+          kind: 'materials_import_pptx',
+          kept: '已有的材料没有改动',
+          next: '请检查文件后重试',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _importingDocument = false);
     }
   }
 
@@ -387,6 +478,7 @@ class MaterialListState extends State<MaterialList>
               onSelected: () => _importFromHeading(word: true),
             ),
             ZhixinMenuItem(label: '从 PDF 导入', onSelected: _importPdf),
+            ZhixinMenuItem(label: '从 PPT 导入', onSelected: _importPptx),
           ],
           triggerBuilder: (context, controller) => SectionLink(
             label: '导入材料',
@@ -485,11 +577,11 @@ class MaterialListState extends State<MaterialList>
       onData: (_) => _clearNotice(),
       builder: (context, materials, loading) {
         final list = materials ?? const <Material>[];
-        final canImport = !loading && !_importingWord && !_importingPaste;
+        final canImport = !loading && !_importingDocument && !_importingPaste;
         return Column(
           children: [
             _heading(theme, canImport: canImport),
-            if (_importingWord || _importingPaste) const BusyLine(),
+            if (_importingDocument || _importingPaste) const BusyLine(),
             if (_notice != null)
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: theme.space.page),

@@ -595,7 +595,7 @@ extension _AccountSections on _AccountPageState {
       ..._devicesSection(context),
       SectionHeading(
         title: '模型额度',
-        subtitle: '聊天、嵌入与云端 PDF 解析共用每日免费额度，用完后扣购买积分。',
+        subtitle: '聊天、嵌入与 PDF 精细解析共用每日免费额度，用完后扣购买积分。',
       ),
       forui.FCard(
         child: Padding(

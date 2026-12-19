@@ -1,0 +1,434 @@
+package llmproxy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/config"
+)
+
+// TestHTTPPDFParserSendsPageRangeAndReadsOnlyFineParseFields 守住上游 HTTP 契约：
+// 请求带原始 PDF 字节、哈希、页范围与鉴权头，不再发送文档标题；响应只取页、页图
+// 与成本，旧整份解析字段一律忽略。
+func TestHTTPPDFParserSendsPageRangeAndReadsOnlyFineParseFields(t *testing.T) {
+	pdfBytes := []byte("%PDF-1.4\nraw-bytes")
+	pdfSHA := strings.Repeat("a", 64)
+	imageBytes := []byte("page-image-bytes")
+	imageSum := sha256.Sum256(imageBytes)
+	imageSHA := hex.EncodeToString(imageSum[:])
+
+	type seenRequest struct {
+		method        string
+		contentType   string
+		sha           string
+		pageFrom      string
+		pageTo        string
+		authorization string
+		documentTitle string
+		body          []byte
+	}
+	seen := make(chan seenRequest, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		seen <- seenRequest{
+			method: r.Method, contentType: r.Header.Get("Content-Type"),
+			sha:      r.Header.Get("X-Content-SHA256"),
+			pageFrom: r.Header.Get("X-Page-From"), pageTo: r.Header.Get("X-Page-To"),
+			authorization: r.Header.Get("Authorization"), documentTitle: r.Header.Get("X-Document-Title"),
+			body: body,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"title":"上游标题不应进入结果","outline_json":"[{\"title\":\"旧目录\",\"page\":1}]","page_count":999,"pages":[{"page_no":2,"content":"第2页精细结果"}],"images":{%q:%q},"cost_micro_yuan":4000}`,
+			imageSHA, base64.StdEncoding.EncodeToString(imageBytes))
+	}))
+	defer upstream.Close()
+
+	parser := httpPDFParser{url: upstream.URL, key: "pdf-secret", client: upstream.Client(), timeout: 2 * time.Second}
+	out, err := parser.ParsePDF(context.Background(), "u1", pdfSHA, bytes.NewReader(pdfBytes), int64(len(pdfBytes)), 2, 4)
+	if err != nil {
+		t.Fatalf("ParsePDF: %v", err)
+	}
+	got := <-seen
+	if got.method != http.MethodPost || got.contentType != "application/pdf" || got.sha != pdfSHA ||
+		got.pageFrom != "2" || got.pageTo != "4" || got.authorization != "Bearer pdf-secret" ||
+		got.documentTitle != "" || !bytes.Equal(got.body, pdfBytes) {
+		t.Fatalf("upstream request: %+v", got)
+	}
+	if out.CostMicroYuan != 4000 || len(out.Pages) != 1 || out.Pages[0].PageNo != 2 ||
+		out.Pages[0].Content != "第2页精细结果" {
+		t.Fatalf("parsed output: %+v", out)
+	}
+	if !bytes.Equal(out.Images[imageSHA], imageBytes) {
+		t.Fatalf("images should be decoded by hash: %+v", out.Images)
+	}
+}
+
+func TestHTTPPDFParserTimeout(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(300 * time.Millisecond):
+		}
+	}))
+	defer upstream.Close()
+
+	parser := httpPDFParser{url: upstream.URL, client: upstream.Client(), timeout: 30 * time.Millisecond}
+	start := time.Now()
+	_, err := parser.ParsePDF(context.Background(), "u1", strings.Repeat("a", 64),
+		bytes.NewReader([]byte("%PDF-1.4")), 8, 1, 1)
+	if err == nil {
+		t.Fatal("timed out upstream request should fail")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("timeout did not apply, elapsed %v", elapsed)
+	}
+}
+
+func TestFilterPDFPages(t *testing.T) {
+	pages := []api.PdfParsePage{
+		{PageNo: 1, Content: "范围外前页"},
+		{PageNo: 4, Content: "第4页"},
+		{PageNo: 2, Content: "第2页"},
+		{PageNo: 3, Content: "第3页"},
+		{PageNo: 2, Content: "重复的第2页"},
+		{PageNo: 5, Content: "范围外后页"},
+	}
+	got := filterPDFPages(pages, 2, 4)
+	if len(got) != 3 || got[0].PageNo != 2 || got[1].PageNo != 3 || got[2].PageNo != 4 {
+		t.Fatalf("pages should be in range, de-duplicated and sorted: %+v", got)
+	}
+	if got[0].Content != "第2页" {
+		t.Fatalf("duplicate page should keep the first item: %+v", got[0])
+	}
+	empty := filterPDFPages([]api.PdfParsePage{{PageNo: 9, Content: "范围外"}}, 1, 1)
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty filtered result should be an empty slice, got %#v", empty)
+	}
+}
+
+type pdfFakeQuota struct {
+	Quota
+	limit    int64
+	used     int64
+	reserved int64
+	reserves []int64
+	settles  []pdfFakeSettle
+}
+
+type pdfFakeSettle struct {
+	reserved int64
+	actual   int64
+	attempt  SettleAttempt
+}
+
+func (q *pdfFakeQuota) Used(context.Context, string, string, Kind) (int64, error) {
+	return q.used, nil
+}
+
+func (q *pdfFakeQuota) DailyLimit(context.Context, string) (int64, bool, error) {
+	return q.limit, true, nil
+}
+
+func (q *pdfFakeQuota) Reserve(_ context.Context, _, _ string, _ Kind, _ string, want int64) (int64, error) {
+	q.reserves = append(q.reserves, want)
+	if q.used+q.reserved+want > q.limit {
+		return 0, &QuotaExceededError{Reason: QuotaReasonAccount}
+	}
+	q.reserved += want
+	return want, nil
+}
+
+func (q *pdfFakeQuota) Settle(_ context.Context, _, _ string, _ Kind, _ string, reserved, actual int64, _ Usage, attempt SettleAttempt) error {
+	q.settles = append(q.settles, pdfFakeSettle{reserved: reserved, actual: actual, attempt: attempt})
+	q.reserved -= reserved
+	q.used += actual
+	return nil
+}
+
+type pdfFakeBlobs struct {
+	files map[string][]byte
+}
+
+func (b *pdfFakeBlobs) Stat(_ context.Context, _, sha string) (int64, error) {
+	data, ok := b.files[sha]
+	if !ok {
+		return 0, errors.New("blob not found")
+	}
+	return int64(len(data)), nil
+}
+
+func (b *pdfFakeBlobs) Open(_ context.Context, _, sha string) (io.ReadCloser, int64, error) {
+	data, ok := b.files[sha]
+	if !ok {
+		return nil, 0, errors.New("blob not found")
+	}
+	return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
+}
+
+type pdfFakeImages struct {
+	blobs *pdfFakeBlobs
+	puts  int
+}
+
+func (s *pdfFakeImages) Put(_ context.Context, _, sha string, _ int64, data io.Reader) error {
+	raw, err := io.ReadAll(data)
+	if err != nil {
+		return err
+	}
+	s.blobs.files[sha] = raw
+	s.puts++
+	return nil
+}
+
+type pdfFakeParser struct {
+	out      PdfParsedOutput
+	err      error
+	calls    int
+	sha      string
+	pageFrom int
+	pageTo   int
+	bytes    []byte
+}
+
+func (p *pdfFakeParser) ParsePDF(_ context.Context, _, sha string, pdfBytes io.Reader, _ int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
+	p.calls++
+	p.sha = sha
+	p.pageFrom = pageFrom
+	p.pageTo = pageTo
+	p.bytes, _ = io.ReadAll(pdfBytes)
+	return p.out, p.err
+}
+
+func newPDFTestProxy(cfg config.LLMConfig, quota Quota, blobs PdfBlobReader, images PdfImageSink, parser PdfParser) *Proxy {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	p := NewRoutedHandler(cfg, nil, quota, nil, time.UTC, log)
+	p.SetPDFParser(blobs, images, parser)
+	return p
+}
+
+func callPDFTestHandler(t *testing.T, proxy *Proxy, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/materials/pdf/parse", bytes.NewReader(raw))
+	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: "pdf-user", ContactVerified: true}))
+	rec := httptest.NewRecorder()
+	proxy.ParsePDF(rec, req)
+	return rec
+}
+
+func decodePDFProblem(t *testing.T, rec *httptest.ResponseRecorder) api.Problem {
+	t.Helper()
+	var problem api.Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("decode problem: %v (%s)", err, rec.Body.String())
+	}
+	return problem
+}
+
+// TestParsePDFHandlerFineParseBilling 不依赖 PostgreSQL，直接用替身核对处理器：
+// 未配置与缺附件的拦截、失败与超时的 0 结算、按请求页数预留、按上游成本或过滤后
+// 页数结算，以及响应只含请求页与两个字段。
+func TestParsePDFHandlerFineParseBilling(t *testing.T) {
+	pdfBytes := []byte("%PDF-1.4\nhandler")
+	pdfSum := sha256.Sum256(pdfBytes)
+	pdfSHA := hex.EncodeToString(pdfSum[:])
+	imageBytes := []byte("page-image")
+	imageSum := sha256.Sum256(imageBytes)
+	imageSHA := hex.EncodeToString(imageSum[:])
+	orphanSHA := strings.Repeat("d", 64)
+
+	cfg := config.LLMConfig{DailyMicroYuan: 12000, MicroYuanPerPoint: 2000, PDFParserPageMicroYuan: 2000}
+
+	t.Run("unconfigured parser returns 503 without reserving", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		proxy := newPDFTestProxy(cfg, quota, blobs, nil, nil)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 2})
+		if rec.Code != http.StatusServiceUnavailable || decodePDFProblem(t, rec).Code != "unavailable" {
+			t.Fatalf("unconfigured parser: %d %s", rec.Code, rec.Body.String())
+		}
+		if len(quota.reserves) != 0 || quota.used != 0 {
+			t.Fatalf("503 must not reserve or consume points: %+v", quota)
+		}
+	})
+
+	t.Run("missing attachment returns 404 without reserving", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{}}
+		parser := &pdfFakeParser{out: PdfParsedOutput{CostMicroYuan: 2000}}
+		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 3})
+		if rec.Code != http.StatusNotFound || decodePDFProblem(t, rec).Code != "not_found" {
+			t.Fatalf("missing attachment: %d %s", rec.Code, rec.Body.String())
+		}
+		if len(quota.reserves) != 0 || quota.used != 0 || parser.calls != 0 {
+			t.Fatalf("404 must not reserve, consume or call upstream: %+v calls=%d", quota, parser.calls)
+		}
+	})
+
+	t.Run("upstream failure releases reservation and settles zero", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		parser := &pdfFakeParser{err: errors.New("upstream failed")}
+		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 4})
+		if rec.Code != http.StatusBadGateway || decodePDFProblem(t, rec).Code != "upstream_failed" {
+			t.Fatalf("upstream failure: %d %s", rec.Code, rec.Body.String())
+		}
+		if len(quota.reserves) != 1 || quota.reserves[0] != 6000 {
+			t.Fatalf("requested 3 pages should reserve 6000 micro yuan: %v", quota.reserves)
+		}
+		if len(quota.settles) != 1 || quota.settles[0].reserved != 6000 || quota.settles[0].actual != 0 ||
+			quota.settles[0].attempt.Failures != 1 {
+			t.Fatalf("failure should settle actual 0: %+v", quota.settles)
+		}
+		if quota.used != 0 || quota.reserved != 0 {
+			t.Fatalf("reservation should be released: used=%d reserved=%d", quota.used, quota.reserved)
+		}
+		if parser.pageFrom != 2 || parser.pageTo != 4 || !bytes.Equal(parser.bytes, pdfBytes) {
+			t.Fatalf("parser args: from=%d to=%d body=%q", parser.pageFrom, parser.pageTo, parser.bytes)
+		}
+	})
+
+	t.Run("success filters pages and settles upstream cost", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		images := &pdfFakeImages{blobs: blobs}
+		label := "第二节"
+		parser := &pdfFakeParser{out: PdfParsedOutput{
+			Pages: []api.PdfParsePage{
+				{PageNo: 1, Content: "范围外前页"},
+				{PageNo: 4, Content: "第4页", ImageHash: &orphanSHA},
+				{PageNo: 2, Content: "第2页", Label: &label, ImageHash: &imageSHA},
+				{PageNo: 3, Content: "第3页"},
+				{PageNo: 2, Content: "重复的第2页"},
+				{PageNo: 5, Content: "范围外后页"},
+			},
+			CostMicroYuan: 6000,
+			Images:        map[string][]byte{imageSHA: imageBytes},
+		}}
+		proxy := newPDFTestProxy(cfg, quota, blobs, images, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 4})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("parse: %d %s", rec.Code, rec.Body.String())
+		}
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
+			t.Fatal(err)
+		}
+		if len(keys) != 2 {
+			t.Fatalf("response should contain only pages and cost_points: %s", rec.Body.String())
+		}
+		var res api.PdfParseResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.CostPoints != 3 || len(res.Pages) != 3 || res.Pages[0].PageNo != 2 ||
+			res.Pages[1].PageNo != 3 || res.Pages[2].PageNo != 4 {
+			t.Fatalf("filtered result: %+v", res)
+		}
+		if res.Pages[0].Content != "第2页" || res.Pages[0].Label == nil || *res.Pages[0].Label != label ||
+			res.Pages[0].ImageHash == nil || *res.Pages[0].ImageHash != imageSHA {
+			t.Fatalf("page 2 fields: %+v", res.Pages[0])
+		}
+		if res.Pages[2].ImageHash != nil {
+			t.Fatalf("undownloadable image hash should be cleared: %+v", res.Pages[2])
+		}
+		if images.puts != 1 || !bytes.Equal(blobs.files[imageSHA], imageBytes) {
+			t.Fatalf("page image should be stored: puts=%d", images.puts)
+		}
+		if len(quota.reserves) != 1 || quota.reserves[0] != 6000 || len(quota.settles) != 1 ||
+			quota.settles[0].actual != 6000 || quota.used != 6000 || quota.reserved != 0 {
+			t.Fatalf("upstream cost settlement: reserves=%v settles=%+v used=%d reserved=%d",
+				quota.reserves, quota.settles, quota.used, quota.reserved)
+		}
+	})
+
+	t.Run("missing upstream cost falls back to filtered page count", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		parser := &pdfFakeParser{out: PdfParsedOutput{Pages: []api.PdfParsePage{
+			{PageNo: 1, Content: "范围外第1页"},
+			{PageNo: 4, Content: "第4页精细结果"},
+			{PageNo: 5, Content: "范围外第5页"},
+			{PageNo: 3, Content: "第3页精细结果"},
+		}}}
+		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 3, "page_to": 4})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("parse: %d %s", rec.Code, rec.Body.String())
+		}
+		var res api.PdfParseResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.CostPoints != 2 || len(res.Pages) != 2 || res.Pages[0].PageNo != 3 || res.Pages[1].PageNo != 4 {
+			t.Fatalf("fallback cost or filtered pages: %+v", res)
+		}
+		if len(quota.reserves) != 1 || quota.reserves[0] != 4000 || len(quota.settles) != 1 ||
+			quota.settles[0].actual != 4000 || quota.used != 4000 || quota.reserved != 0 {
+			t.Fatalf("fallback settlement: reserves=%v settles=%+v used=%d reserved=%d",
+				quota.reserves, quota.settles, quota.used, quota.reserved)
+		}
+	})
+
+	t.Run("empty filtered pages without cost settle zero", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		parser := &pdfFakeParser{out: PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 2, Content: "范围外页"}}}}
+		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"pages":[]`) {
+			t.Fatalf("empty parse: %d %s", rec.Code, rec.Body.String())
+		}
+		var res api.PdfParseResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.CostPoints != 0 || len(res.Pages) != 0 {
+			t.Fatalf("empty result: %+v", res)
+		}
+		if len(quota.reserves) != 1 || quota.reserves[0] != 2000 || len(quota.settles) != 1 ||
+			quota.settles[0].reserved != 2000 || quota.settles[0].actual != 0 ||
+			quota.used != 0 || quota.reserved != 0 {
+			t.Fatalf("empty settlement: reserves=%v settles=%+v used=%d reserved=%d",
+				quota.reserves, quota.settles, quota.used, quota.reserved)
+		}
+	})
+
+	t.Run("reservation by requested pages intercepts over-quota", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: 4000}
+		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		parser := &pdfFakeParser{}
+		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 4})
+		if rec.Code != http.StatusTooManyRequests || decodePDFProblem(t, rec).Code != "quota_exceeded" {
+			t.Fatalf("over quota: %d %s", rec.Code, rec.Body.String())
+		}
+		if len(quota.reserves) != 1 || quota.reserves[0] != 6000 || len(quota.settles) != 0 || quota.used != 0 {
+			t.Fatalf("over-quota request must reserve by requested 3 pages and not call upstream: %+v calls=%d",
+				quota, parser.calls)
+		}
+		if parser.calls != 0 {
+			t.Fatalf("over-quota request must not call upstream: calls=%d", parser.calls)
+		}
+	})
+}
