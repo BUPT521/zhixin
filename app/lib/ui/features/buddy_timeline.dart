@@ -47,7 +47,14 @@ class BuddyMessageEntry extends BuddyTimelineEntry {
 
 /// 正在生成的讨论回答。
 class BuddyStreamingEntry extends BuddyTimelineEntry {
-  const BuddyStreamingEntry(this.text, {this.phase, this.settling});
+  const BuddyStreamingEntry(
+    this.text, {
+    this.phase,
+    this.settling,
+    this.fadeBudget,
+  });
+
+  final FadeBudget? fadeBudget;
 
   final ValueListenable<String> text;
   final ValueListenable<AnswerPhase>? phase;
@@ -443,7 +450,12 @@ class BuddyTimelineEntryView extends StatelessWidget {
           onOpenCitation: adapter.openCitation,
         ),
       ),
-      BuddyStreamingEntry(:final text, :final phase, :final settling) =>
+      BuddyStreamingEntry(
+        :final text,
+        :final phase,
+        :final settling,
+        :final fadeBudget,
+      ) =>
         Padding(
           padding: EdgeInsets.symmetric(horizontal: space.page),
           child: AnimatedBuilder(
@@ -452,6 +464,7 @@ class BuddyTimelineEntryView extends StatelessWidget {
               text: text.value,
               phase: phase?.value,
               settling: settling?.value ?? false,
+              fadeBudget: fadeBudget,
             ),
           ),
         ),

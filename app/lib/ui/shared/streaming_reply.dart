@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -12,6 +13,9 @@ String answerPhaseLabel(AnswerPhase phase) => switch (phase) {
   AnswerPhase.reading => '正在查阅资料',
   AnswerPhase.writing => '正在回答',
 };
+
+/// 渲染器报告尾字还需多久才完全可见，缓冲区返回本轮允许的渐显时间。
+typedef FadeBudget = Duration Function(Duration remaining);
 
 /// 讨论页与学习页共用的流式正文缓冲：按帧合并分片、转达回答阶段，并在收尾时
 /// 给刚抵达的末尾字符留出极短的渐显落定窗口，避免整段还没淡完就被正式卡片
@@ -137,7 +141,10 @@ class StreamingReplyBuffer {
     if (text.value == pending) return;
     text.value = pending;
     if (pending.trim().isNotEmpty) {
-      (_lastEmitClock ??= Stopwatch())
+      // 默认使用单调计时，只有显式覆盖时钟时才跟随虚拟时间。
+      (_lastEmitClock ??= clock == const Clock()
+            ? Stopwatch()
+            : clock.stopwatch())
         ..reset()
         ..start();
       if (settling.value) _armSettleTimer(_drainWindow);
@@ -151,6 +158,14 @@ class StreamingReplyBuffer {
     return remaining.isNegative ? Duration.zero : remaining;
   }
 
+  Duration fadeBudget(Duration remaining) {
+    if (!settling.value) return remaining;
+    // 给正式消息切换前的最后一次绘制留出约一帧。
+    final available = _settleRemaining() - const Duration(milliseconds: 17);
+    if (available <= Duration.zero) return Duration.zero;
+    return remaining < available ? remaining : available;
+  }
+
   void _armSettleTimer(Duration wait) {
     _settleTimer?.cancel();
     _settleTimer = Timer(wait, _onSettleTimer);
@@ -159,6 +174,9 @@ class StreamingReplyBuffer {
   void _onSettleTimer() {
     _settleTimer = null;
     if (_disposed || !_active) return;
+    // 分片已经到达但帧回调尚未执行时，先交付正文并沿用新窗口。
+    _flushPending();
+    if (_settleTimer != null) return;
     _completeSettle(notifyAsync: true);
   }
 

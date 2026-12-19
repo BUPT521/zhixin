@@ -13,6 +13,7 @@ dependencies:
     sdk: flutter
 
   # 数据层：单文件 SQLite，DDL 来自 docs/01 第 4 章；表结构与查询由 drift 负责，连接走下面 sqlite3 的自带库。
+  clock: ^1.1.3
   drift: ^2.35.4
   path: ^1.9.1
   path_provider: ^2.1.6

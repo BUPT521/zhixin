@@ -21,6 +21,7 @@ class DiscussionStream {
 
   /// 为真时表示网络流已收束，正在等待最后约两百毫秒的淡入收齐。
   ValueNotifier<bool> get settling => _buffer.settling;
+  FadeBudget get fadeBudget => _buffer.fadeBudget;
 
   bool _sending = false;
   bool _retrying = false;

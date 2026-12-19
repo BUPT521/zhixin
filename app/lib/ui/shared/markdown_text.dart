@@ -24,6 +24,7 @@ class MarkdownText extends StatelessWidget {
     this.large = false,
     this.phase,
     this.settling = false,
+    this.fadeBudget,
   });
 
   final String text;
@@ -37,6 +38,7 @@ class MarkdownText extends StatelessWidget {
 
   /// 流式正文已收完，正在等待末段字符淡入落定；此时将末尾三点柔和淡出。
   final bool settling;
+  final FadeBudget? fadeBudget;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +71,7 @@ class MarkdownText extends StatelessWidget {
       );
     } else {
       markdown = StreamingMarkdownBody(
+        fadeBudget: settling ? fadeBudget : null,
         text: text,
         useDollarSignsForLatex: true,
         config: GptMarkdownConfig(

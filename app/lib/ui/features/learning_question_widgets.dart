@@ -744,6 +744,7 @@ class QuizStreamingBody extends StatelessWidget {
           large: false,
           phase: phase,
           settling: buffer.settling.value,
+          fadeBudget: buffer.fadeBudget,
         );
       },
     );

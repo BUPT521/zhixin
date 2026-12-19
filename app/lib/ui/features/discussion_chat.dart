@@ -906,6 +906,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
           _c.reply.text,
           phase: _c.reply.phase,
           settling: _c.reply.settling,
+          fadeBudget: _c.reply.fadeBudget,
         ),
       for (final item in _c.memoryItems)
         if (!hiddenAssistantIds.contains(item.messageId))

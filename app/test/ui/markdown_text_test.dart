@@ -5,6 +5,7 @@ import 'package:gpt_markdown/gpt_markdown.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
+import 'package:zhixin/ui/shared/streaming_reply.dart';
 import 'package:zhixin/ui/shared/streaming_markdown.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
@@ -13,6 +14,7 @@ Widget app(
   bool streaming = false,
   AnswerPhase? phase,
   bool settling = false,
+  FadeBudget? fadeBudget,
   bool disableAnimations = false,
   bool dark = false,
   bool large = false,
@@ -43,6 +45,7 @@ Widget app(
                 large: large,
                 phase: phase,
                 settling: settling,
+                fadeBudget: fadeBudget,
               ),
       ),
     ),
@@ -146,6 +149,48 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  testWidgets('末批突发和收尾期间追加的文字都在各自窗口内完全可见', (tester) async {
+    var calls = 0;
+    final buffer = StreamingReplyBuffer(onSettled: () => calls++)..begin(null);
+    addTearDown(buffer.dispose);
+    Future<void> draw() => tester.pumpWidget(
+      app(
+        buffer.text.value,
+        streaming: true,
+        settling: buffer.settling.value,
+        fadeBudget: buffer.fadeBudget,
+      ),
+    );
+    buffer.showPartial('开始');
+    await tester.pump();
+    await draw();
+    final initial = _effectiveTextColors(_bodyRichTexts(tester).single.text);
+    final burst = '开始${'突发文字' * 12}';
+    buffer.showPartial(burst);
+    buffer.requestSettle();
+    await draw();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      _effectiveTextColors(_bodyRichTexts(tester).single.text),
+      isNot(initial),
+    );
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(_effectiveTextColors(_bodyRichTexts(tester).single.text), initial);
+    expect(calls, 0);
+
+    final complete = '$burst${'迟到文字' * 12}';
+    buffer.showPartial(complete);
+    await tester.pump();
+    await draw();
+    await tester.pump(const Duration(milliseconds: 210));
+    final body = _bodyRichTexts(tester).single.text;
+    expect(body.toPlainText(), complete);
+    expect(_effectiveTextColors(body), initial);
+    expect(calls, 0);
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(calls, 1);
+  });
+
   setUp(streamingMarkdownDiagnostics.reset);
 
   testWidgets('回答里的外链图片不构建网络图片，只留可点击的提示', (tester) async {

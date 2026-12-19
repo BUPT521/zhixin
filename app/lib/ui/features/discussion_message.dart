@@ -509,11 +509,13 @@ class StreamingMessage extends StatefulWidget {
     required this.text,
     this.phase,
     this.settling = false,
+    this.fadeBudget,
   });
 
   final String text;
   final AnswerPhase? phase;
   final bool settling;
+  final FadeBudget? fadeBudget;
 
   @override
   State<StreamingMessage> createState() => _StreamingMessageState();
@@ -550,6 +552,7 @@ class _StreamingMessageState extends State<StreamingMessage> {
         large: true,
         phase: widget.phase,
         settling: widget.settling,
+        fadeBudget: widget.fadeBudget,
       );
       body = _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
     }

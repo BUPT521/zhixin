@@ -3,6 +3,37 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/features/discussion_stream.dart';
 
 void main() {
+  testWidgets('旧计时器先于帧回调到期时仍交付迟到分片，重复正文不延长窗口', (tester) async {
+    var calls = 0;
+    final stream = DiscussionStream(onSettled: () => calls++);
+    addTearDown(stream.dispose);
+    stream.begin(retrying: false, afterMessageId: null);
+    stream.showPartial('开头');
+    stream.settle();
+    await tester.pump(const Duration(milliseconds: 219));
+    stream.showPartial('开头和结尾');
+    await tester.pump(const Duration(milliseconds: 2));
+    expect(stream.text.value, '开头和结尾');
+    expect(calls, 0);
+    stream.showPartial('开头和结尾');
+    await tester.pump(const Duration(milliseconds: 218));
+    expect(stream.streaming, isTrue);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(calls, 1);
+    expect(stream.streaming, isFalse);
+  });
+
+  testWidgets('末片已经显示超过收尾窗口时同步结束', (tester) async {
+    final stream = DiscussionStream();
+    addTearDown(stream.dispose);
+    stream.begin(retrying: false, afterMessageId: null);
+    stream.showPartial('已显示');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 230));
+    stream.settle();
+    expect(stream.streaming, isFalse);
+  });
+
   testWidgets('页面释放之后的流式正文不再写已经销毁的通知器', (tester) async {
     final stream = DiscussionStream();
     stream.begin(retrying: false, afterMessageId: null);

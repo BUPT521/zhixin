@@ -9,6 +9,8 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart'
     show Material, MaterialType, Theme, ThemeData;
 
+import 'streaming_reply.dart';
+
 /// 流式正文的可观测计数，供界面用例断言重算范围时读取。
 ///
 /// 解析、渲染与字符计数按实际发生的调用累加；逐段准备与复用按段累加；逐帧
@@ -100,12 +102,14 @@ class StreamingMarkdownBody extends StatefulWidget {
     required this.config,
     this.useDollarSignsForLatex = true,
     this.fadeDuration = const Duration(milliseconds: 220),
+    this.fadeBudget,
   });
 
   final String text;
   final GptMarkdownConfig config;
   final bool useDollarSignsForLatex;
   final Duration fadeDuration;
+  final FadeBudget? fadeBudget;
 
   @override
   State<StreamingMarkdownBody> createState() => _StreamingMarkdownBodyState();
@@ -689,6 +693,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _prepareDocument(context);
     final gap = _blockGap(context);
 
+    _stamps.fitToWindow(widget.fadeBudget);
     if (_stamps.hasActiveFade) {
       _startTicking();
     } else {
@@ -809,8 +814,26 @@ class _RevealStamps {
     _knownTotal = nextTotal;
   }
 
+  double _speed = 1;
+
+  void fitToWindow(FadeBudget? budget) {
+    _speed = 1;
+    if (budget == null || !hasActiveFade) return;
+    // 只加快剩余动画的时钟，保留每个字符已显示的进度和相对顺序。
+    final last = _ring[(_knownTotal - 1) & (_ring.length - 1)];
+    final remaining = Duration(
+      microseconds: ((last + fadeSeconds - _clock) * 1e6).ceil(),
+    );
+    final allowed = budget(remaining);
+    if (allowed <= Duration.zero) {
+      snapToEnd(_knownTotal);
+    } else if (allowed < remaining) {
+      _speed = remaining.inMicroseconds / allowed.inMicroseconds;
+    }
+  }
+
   bool tick(double dt) {
-    _clock += dt;
+    _clock += dt * _speed;
     if (fadeSeconds <= 0) {
       _settledBelow = _knownTotal;
       return false;
