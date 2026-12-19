@@ -118,6 +118,7 @@ func NewRouter(catalog Catalog, box *config.Box, log *slog.Logger) *Router {
 		warned:  map[string]bool{},
 		now:     time.Now,
 	}
+	r.health.shared, _ = catalog.(HealthStore)
 	r.snap.Store(r.build(nil, nil))
 	return r
 }

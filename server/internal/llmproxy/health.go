@@ -39,13 +39,13 @@ type healthState struct {
 	lastError     string
 	lastErrorAt   time.Time
 	lastSuccessAt time.Time
-	probing       bool
-	generation    uint64
+	probeUntil    time.Time
+	generation    int64
 }
 
 func (s healthState) phase(now time.Time) healthPhase {
 	switch {
-	case s.probing:
+	case now.Before(s.probeUntil):
 		return healthProbing
 	case now.Before(s.coolingUntil):
 		return healthCooling
@@ -56,15 +56,17 @@ func (s healthState) phase(now time.Time) healthPhase {
 	}
 }
 
-// healthBook keeps independent process-local state for each provider and configured route.
+// 本机状态同时用于无共享存储的路由器和共享读写失败时的降级。
 type healthBook struct {
-	mu  sync.Mutex
-	m   map[healthKey]healthState
-	now func() time.Time
+	shared   HealthStore
+	probeTTL time.Duration
+	mu       sync.Mutex
+	m        map[healthKey]healthState
+	now      func() time.Time
 }
 
 func newHealthBook(now func() time.Time) *healthBook {
-	return &healthBook{m: make(map[healthKey]healthState), now: now}
+	return &healthBook{m: make(map[healthKey]healthState), now: now, probeTTL: 31 * time.Minute}
 }
 
 type healthView struct {
@@ -73,6 +75,7 @@ type healthView struct {
 }
 
 func (h *healthBook) view(key healthKey) healthView {
+	h.refresh([]healthKey{key})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.m[key]
@@ -86,6 +89,13 @@ type routeHealthView struct {
 func (v routeHealthView) phase() healthPhase { return max(v.source.phase, v.route.phase) }
 
 func (h *healthBook) modelViews(m *liveModel) []routeHealthView {
+	if h.shared != nil {
+		keys := make([]healthKey, 0, 2*len(m.Live))
+		for _, rt := range m.Live {
+			keys = append(keys, healthKey{provider: rt.Provider.ID}, routeHealthKey(m, rt))
+		}
+		h.refresh(keys)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -100,16 +110,17 @@ func (h *healthBook) modelViews(m *liveModel) []routeHealthView {
 
 type healthLease struct {
 	key        healthKey
-	generation uint64
+	generation int64
 	probe      bool
 }
 
 type routeLease struct {
 	source, route healthLease
+	shared        bool
 }
 
 // acquire reserves both scopes under one lock. A targeted admin probe may enter cooling early.
-func (h *healthBook) acquire(m *liveModel, rt liveRoute, targeted bool) (routeLease, bool) {
+func (h *healthBook) acquireLocal(m *liveModel, rt liveRoute, targeted bool) (routeLease, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -120,13 +131,14 @@ func (h *healthBook) acquire(m *liveModel, rt liveRoute, targeted bool) (routeLe
 			return routeLease{}, false
 		}
 	}
-	return routeLease{h.lease(sourceKey, source), h.lease(routeKey, route)}, true
+	return routeLease{source: h.lease(sourceKey, source), route: h.lease(routeKey, route)}, true
 }
 
 func (h *healthBook) lease(key healthKey, s healthState) healthLease {
 	probe := !s.coolingUntil.IsZero()
 	if probe {
-		s.probing = true
+		s.probeUntil = h.now().Add(h.probeTTL)
+		s.generation++
 		h.m[key] = s
 	}
 	return healthLease{key, s.generation, probe}
@@ -147,7 +159,7 @@ type healthOutcome struct {
 	retryAfter    string
 }
 
-func (h *healthBook) complete(lease routeLease, success bool, outcome healthOutcome) {
+func (h *healthBook) completeLocal(lease routeLease, success bool, outcome healthOutcome) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -161,7 +173,7 @@ func (h *healthBook) completeScope(lease healthLease, success, failed bool, outc
 	if s.generation != lease.generation {
 		return // this attempt started before a newer cooldown
 	}
-	s.probing = false
+	s.probeUntil = time.Time{}
 	switch {
 	case failed:
 		s.failures++

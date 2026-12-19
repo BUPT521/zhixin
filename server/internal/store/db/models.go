@@ -123,6 +123,17 @@ type LlmChargePending struct {
 	CreatedAt           pgtype.Timestamptz
 }
 
+type LlmHealth struct {
+	ScopeKey      string
+	Failures      int32
+	CoolingUntil  pgtype.Timestamptz
+	ProbeUntil    pgtype.Timestamptz
+	Generation    int64
+	LastError     string
+	LastErrorAt   pgtype.Timestamptz
+	LastSuccessAt pgtype.Timestamptz
+}
+
 type LlmInstanceUsage struct {
 	Day           pgtype.Date
 	CostMicroYuan int64

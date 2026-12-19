@@ -74,6 +74,7 @@ func prepareStartup(ctx context.Context, cfg config.Config, catalog llmproxy.Cat
 	}
 
 	router := llmproxy.NewRouter(catalog, box, log)
+	router.SetProbeTimeout(cfg.LLM.StreamTotalTimeout)
 	if err := router.Reload(ctx); err != nil {
 		return startupDependencies{}, fmt.Errorf("load model catalog: %w", err)
 	}
