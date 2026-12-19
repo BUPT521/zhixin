@@ -66,6 +66,10 @@ func compactRanges(buf []byte, drop []byteRange) []byte {
 // 思考增量在 limit 以内同样原样保留；超过 limit 时不再失败或绑定路由，而是
 // 清除已暂存的思考增量并把它当作存活事件继续等待，直至首字到达或超过 scanLimit。
 func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
+	return scanPrelude(body, limit, scanLimit, &streamStats{})
+}
+
+func scanPrelude(body io.Reader, limit int, scanLimit int64, stats *streamStats) prelude {
 	if scanLimit < int64(limit) {
 		scanLimit = int64(limit)
 	}
@@ -79,6 +83,7 @@ func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
 			buf = compactRanges(buf, evictable)
 			evictable = nil
 		}
+		stats.compactions++
 		droppedReasoning = true
 	}
 
@@ -94,6 +99,9 @@ func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
 			return prelude{err: err}
 		}
 		data := streamEventData(block)
+		if len(data) > 0 {
+			stats.event(time.Now())
+		}
 		ready, failed := firstOutputStreamEvent(data)
 		if ready {
 			if len(buf)+len(block) > limit && len(evictable) > 0 {
@@ -101,6 +109,7 @@ func readPrelude(body io.Reader, limit int, scanLimit int64) prelude {
 			}
 			buf = append(buf, block...)
 			// 缓冲读取可能已拿到下一条事件的开头，交付时必须按原顺序重放。
+			stats.replay = len(buf)
 			extra, _ := rd.Peek(rd.Buffered())
 			return prelude{buf: append(buf, extra...), ready: true}
 		}
@@ -169,13 +178,13 @@ func isReasoningPreludeEvent(data []byte) bool {
 // gateFirstOutput 读到首个有效输出为止，返回暂存的字节与原因。wait 是这一次尝试
 // 剩余的首字时间，到点后关闭上游响应体，阻塞中的读取随即返回。这一阶段还没有向
 // 客户端写出任何字节，失败时可以换下一条候选。
-func (p *Proxy) gateFirstOutput(body io.ReadCloser, wait time.Duration) prelude {
+func (p *Proxy) gateFirstOutput(body io.ReadCloser, wait time.Duration, stats *streamStats) prelude {
 	scanLimit := p.scanLimit
 	if scanLimit <= 0 {
 		scanLimit = max(p.cfg.MaxResponseBytes, int64(defaultPreludeScanBytes))
 	}
 	done := make(chan prelude, 1)
-	go func() { done <- readPrelude(body, maxPreludeBytes, scanLimit) }()
+	go func() { done <- scanPrelude(body, maxPreludeBytes, scanLimit, stats) }()
 	if wait <= 0 {
 		_ = body.Close()
 		got := <-done

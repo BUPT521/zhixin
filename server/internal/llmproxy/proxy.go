@@ -544,7 +544,8 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if p.cfg.MaxResponseBytes > 0 {
 		body = &streamLimit{body: body, left: p.cfg.MaxResponseBytes}
 	}
-	result, end, streamErr, clientWriteFailed := p.copyStreamContext(reqCtx, w, body, reply.stream, deadline)
+	result, end, streamErr, clientWriteFailed := p.forwardStream(reqCtx, w, body, reply.stream, deadline, &reply.stats)
+	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
 	outcome := end.outcome()
 	outcome.sourceReached = true
 	switch {
@@ -855,6 +856,7 @@ func retryable(status int) bool {
 }
 
 type chatReply struct {
+	stats      streamStats
 	route      liveRoute
 	status     int
 	body       []byte
@@ -1004,7 +1006,10 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 					wait = left
 				}
 			}
-			gate := p.gateFirstOutput(resp.Body, wait)
+			gate := p.gateFirstOutput(resp.Body, wait, &reply.stats)
+			if reason := reply.stats.gateResult(gate); reason != "" {
+				p.logStream(plan.model.Name, rt, &reply.stats, reason)
+			}
 			if gate.timeout {
 				resp.Body.Close()
 				// 首字时限来自本轮预算时，是这一轮没有时间了，不算来源故障。
@@ -1765,18 +1770,24 @@ func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemp
 }
 
 func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
+	return p.forwardStream(ctx, w, body, closer, deadline, &streamStats{})
+}
+
+func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
 	now := p.now
 	if now == nil {
 		now = time.Now
 	}
 	rc := http.NewResponseController(w)
 	pacer := newStreamPacer(now, nil)
+	pacer.stats = stats
 	readCtx, readCancel := context.WithCancel(ctx)
 	defer readCancel()
 	q := newStreamEventQueue(maxStreamQueueBytes)
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
+		defer func() { stats.readEnd = time.Now() }()
 		rd := bufio.NewReaderSize(body, 64*1024)
 		// 一次只暂存一个事件：先读完这个事件的各行，确认完整后再放入队列，
 		// 写出协程因此不会把一个事件拆成半截写给客户端。
@@ -1785,6 +1796,12 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 			block, err := readStreamEvent(rd)
 			if len(block) > 0 {
 				data := streamEventData(block)
+				// 首字前已统计的事件只重放，预读到的后续字节仍按新事件处理。
+				if stats.replay > 0 {
+					stats.replay -= len(block)
+				} else if len(data) > 0 {
+					stats.event(time.Now())
+				}
 				if err != nil {
 					if !json.Valid(data) && !bytes.Equal(data, []byte("[DONE]")) {
 						q.finish(err)
@@ -1809,6 +1826,7 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 					outputEstimate: streamOutputTokens(data),
 					usage:          usage,
 				}
+				stats.runes += ev.textRunes
 				if !q.push(readCtx, ev) {
 					return
 				}

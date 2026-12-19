@@ -22,6 +22,7 @@ const (
 // 文字不再一次跳出一段。它只决定下一次写出的最早时刻，不改事件的正文、顺序与
 // 数量，也不等待思考内容、工具参数与结束事件。
 type streamPacer struct {
+	stats        *streamStats
 	rate         float64
 	budget       time.Duration
 	now          func() time.Time
@@ -52,6 +53,7 @@ func newStreamPacer(now func() time.Time, sleep func(time.Duration)) *streamPace
 		}
 	}
 	return &streamPacer{
+		stats:        &streamStats{},
 		rate:         streamTextRate,
 		budget:       streamTextDelayBudget,
 		now:          now,
@@ -97,17 +99,24 @@ func (s *streamPacer) waitContext(ctx context.Context, runes int) bool {
 				wait = left
 			}
 			if wait > 0 {
-				if !s.sleepContext(ctx, wait) {
+				ok := s.sleepContext(ctx, wait)
+				after := s.now()
+				s.stats.waits.add(after.Sub(now))
+				if !ok {
+					s.stats.canceled++
 					return false
 				}
 				s.spent += wait
-				now = s.now()
+				now = after
 			}
 			if s.spent >= s.budget {
 				s.exhausted = true
 			}
 		}
 	} else {
+		if s.spent > 0 {
+			s.stats.recoveries++
+		}
 		s.spent = 0
 		s.exhausted = false
 	}
