@@ -200,8 +200,10 @@ void main() {
     addTearDown(tester.view.resetPadding);
     await openApp(tester, size: const Size(363, 372));
     await tester.runAsync(() async {
-      await scope!.chat.learning.capture(stem: '上下分屏第一道验收题');
-      await scope!.chat.learning.capture(stem: '上下分屏第二道验收题');
+      await scope!.chat.learning.capture(stem: '已知 a+b=3，ab=2，求 a^2+b^2 的值。');
+      await scope!.chat.learning.capture(
+        stem: '若 f(x)=x^2+1，且 x 取正整数，求 f(2)+f(3) 的值并说明理由。',
+      );
     });
     await settle(tester);
     await tester.tap(find.text(tabLearning).last);
@@ -219,6 +221,9 @@ void main() {
       matching: find.byType(ZhixinInteractiveRow),
     );
     expect(rows, findsNWidgets(2));
+    debugPrint(
+      'COMPACT rects viewport=$viewport bar=$bar rows=${[for (final row in rows.evaluate()) tester.getRect(find.byElementPredicate((e) => identical(e, row)))]}',
+    );
 
     // 首屏就有一条完整题目位于玻璃底栏上方，而不是只露出被裁掉的标题。
     final first = tester.getRect(rows.first);
