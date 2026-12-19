@@ -44,6 +44,9 @@ class SourcePanesState extends State<SourcePanes> {
       _page = null;
       _quote = null;
       _verified = null;
+      // 阅读页按 key 保留自己的当前页；父级改选的页码不是左侧自己翻页，
+      // 只改 pageFrom 不会让已经挂载的阅读页离开旧页，必须换一个新的阅读页。
+      _jump++;
     }
   }
 
