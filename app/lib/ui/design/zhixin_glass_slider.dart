@@ -159,7 +159,7 @@ class ZhixinSlotSliderController {
           : (active ? motion.glassRise : motion.glassSettle),
       curve: tapping
           ? const Interval(0.5, 1, curve: Curves.easeOut)
-          : (active ? Curves.easeOut : Curves.easeInOut),
+          : (active ? Curves.easeOut : motion.glassSettleCurve),
     );
   }
 

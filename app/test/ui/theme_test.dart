@@ -13,9 +13,10 @@ import 'package:zhixin/ui/design/zhixin_header.dart';
 /// 卡片纯白，深色页面纯黑、卡片近黑；默认主题色是蓝色。
 const _lightPaper = Color(0xFFF0F1F2);
 const _lightCard = Color(0xFFFFFFFF);
-const _lightRaised = Color(0xFFE3E4E8);
-const _lightBorder = Color(0xFFCDD0D6);
-const _lightInputBorder = Color(0xFFB9BDC5);
+const _lightRaised = Color(0xFFE9EBEF);
+const _lightField = Color(0xFFF3F4F6);
+const _lightBorder = Color(0xFFD5D8DE);
+const _lightInputBorder = Color(0xFFC2C6CD);
 const _lightInk = Color(0xFF111111);
 const _lightMuted = Color(0xFF5F636A);
 const _darkPaper = Color(0xFF000000);
@@ -39,10 +40,11 @@ const _blueDarkOnContainer = Color(0xFF7ABBFF);
 const _darkInk = Color(0xFFECECEE);
 const _darkMuted = Color(0xFF9D9DA5);
 const _darkCard = Color(0xFF1A1A1A);
-const _darkRaised = Color(0xFF2A2A2C);
-const _darkSelected = Color(0xFF38383B);
-const _darkBorder = Color(0xFF3F4044);
-const _darkInputBorder = Color(0xFF5A5C63);
+const _darkRaised = Color(0xFF26272A);
+const _darkField = Color(0xFF202123);
+const _darkSelected = Color(0xFF343539);
+const _darkBorder = Color(0xFF383A3E);
+const _darkInputBorder = Color(0xFF4E5057);
 const _darkError = Color(0xFFFFB4AB);
 const _darkOnError = Color(0xFF690005);
 const _lightError = Color(0xFFBA1A1A);
@@ -197,18 +199,40 @@ void main() {
     ]) {
       expect(_neutral(color), isTrue, reason: '$color 不该带色相');
     }
-    // 输入框、分段轨道、标签底、代码块与骨架条共用同一档控件面，不再各自
-    // 另算一档近似灰；浅色下它比白卡深，深色下比卡片亮，换主题色也不变。
+    // 分段轨道、标签底、代码块与骨架条共用控件面；输入框与选择框另取比控件面
+    // 更贴近卡片的表单面，浅色下是白卡上的一层淡灰，深色下只比卡片略亮。
     expect(light.surfaceContainerHigh, _lightRaised);
     expect(dark.surfaceContainerHigh, _darkRaised);
-    expect(light.field, _lightRaised);
-    expect(dark.field, _darkRaised);
-    expect(light.skeleton, _lightRaised);
-    expect(dark.skeleton, _darkRaised);
+    expect(light.field, _lightField);
+    expect(dark.field, _darkField);
+    expect(light.field, isNot(light.surfaceContainerHigh));
+    expect(dark.field, isNot(dark.surfaceContainerHigh));
+    expect(
+      light.skeleton,
+      Color.alphaBlend(_lightInk.withValues(alpha: 0.1), _lightCard),
+    );
+    expect(
+      dark.skeleton,
+      Color.alphaBlend(_darkInk.withValues(alpha: 0.1), _darkCard),
+    );
     expect(zhixinTheme.colorScheme.surfaceContainerLowest, _lightRaised);
     expect(zhixinDarkTheme.colorScheme.surfaceContainerLowest, _darkRaised);
     expect(light.surfaceSelected, _lightCard);
     expect(dark.surfaceSelected, _darkSelected);
+    // 表单面比控件面更靠近卡片：浅色下更亮，深色下更暗，但两套里都与卡片不同。
+    for (final (colors, cardLuminance) in [
+      (light, _lightCard.computeLuminance()),
+      (dark, _darkCard.computeLuminance()),
+    ]) {
+      final fieldLuminance = colors.field.computeLuminance();
+      final raisedLuminance = colors.surfaceContainerHigh.computeLuminance();
+      expect(fieldLuminance, isNot(cardLuminance));
+      expect(
+        (fieldLuminance - cardLuminance).abs(),
+        lessThan((raisedLuminance - cardLuminance).abs()),
+        reason: '表单面应当比控件面更贴近卡片',
+      );
+    }
     // 分段的选中底色在深浅两套里都比轨道亮一档：深色下不会出现一块比轨道
     // 更暗的底，切换时看起来像闪了一下黑。
     for (final colors in [light, dark]) {
@@ -981,8 +1005,8 @@ void main() {
       // 浅色页面是浅灰、卡片是纯白，深色页面是纯黑；卡片与页面不取同一档。
       expect(light.surface, _lightPaper);
       expect(dark.surface, _darkPaper);
-      expect(light.field, _lightRaised);
-      expect(dark.field, _darkRaised);
+      expect(light.field, _lightField);
+      expect(dark.field, _darkField);
       // 石墨是无彩色，主色家族也不带色相。
       if (accent == ZhixinAccent.graphite) {
         for (final color in [

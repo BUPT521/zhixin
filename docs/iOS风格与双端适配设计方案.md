@@ -34,7 +34,7 @@
 ## 1. 现状与总体策略
 
 知新现有视觉体系已经与 iOS HIG 高度契合：
-- 中性灰阶底色（浅色画布 `#F0F1F2` / 卡片与选中面 `#FFFFFF` / 控件面 `#E3E4E8`；深色画布 `#000000` / 卡片 `#1A1A1A` / 控件面 `#2A2A2C` / 选中面 `#38383B`，表面与按下蒙层的现行取值见 [ADR-0146](adr/0146-中性灰收拢为四级表面.md)）；
+- 中性灰阶底色（浅色画布 `#F0F1F2` / 卡片与选中面 `#FFFFFF` / 控件面 `#E9EBEF` / 表单面 `#F3F4F6`；深色画布 `#000000` / 卡片 `#1A1A1A` / 控件面 `#26272A` / 选中面 `#343539` / 表单面 `#202123`，表面与按下蒙层的现行取值见 [ADR-0146](adr/0146-中性灰收拢为四级表面.md) 与 [ADR-0147](adr/0147-表单面与控件面分档.md)）；
 - `44×44pt` 最小触控热区、二级页标题居中；
 - `pageTransitionsTheme` 已按平台区分 Android 预测性返回与 iOS `CupertinoPageTransitionsBuilder`，`app/lib/ui/design/zhixin_switch.dart` 也按平台在 iOS 端分流使用 `CupertinoSwitch` 并在其余端保留 Material 3 `Switch`。
 

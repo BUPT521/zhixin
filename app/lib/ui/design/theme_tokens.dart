@@ -2,13 +2,13 @@ part of 'theme.dart';
 
 /// 不随主题色改变的底色、表面、描边、文字与错误色，深浅两套各一份。
 ///
-/// 这几档都按灰阶给出，三通道相差不超过两档，肉眼分不出色相；换主题色时
+/// 这几档都按近中性灰给出，浅色略偏冷、深色为中性灰，肉眼分不出色相；换主题色时
 /// 它们不变，页面与卡片因此保持中性：浅色是灰白画布配纯白卡片，深色是纯黑画布配近黑卡片。
 ///
-/// 表面只保留四档：画布 [paper]、卡片 [card]、控件面 [raised] 与选中面
-/// [selectedSurface]。输入框、选择框、分段轨道、标签底、代码块与骨架条共用
-/// [raised]，不再各自算一档近似灰；描边只留发丝线 [border] 与控件轮廓
-/// [inputBorder] 两档。
+/// 表面分五档：画布 [paper]、卡片 [card]、控件面 [raised]、表单面 [field] 与
+/// 选中面 [selectedSurface]。输入框、选择框与日期格单取比控件面更贴近卡片的
+/// [field]；分段轨道、标签底、代码块与骨架条共用 [raised]。描边只留发丝线
+/// [border] 与控件轮廓 [inputBorder] 两档。
 class _NeutralPalette {
   const _NeutralPalette({
     required this.brightness,
@@ -19,6 +19,7 @@ class _NeutralPalette {
     required this.border,
     required this.inputBorder,
     required this.raised,
+    required this.field,
     required this.selectedSurface,
     required this.error,
     required this.onError,
@@ -44,11 +45,18 @@ class _NeutralPalette {
   /// 控件轮廓：开关关闭时的轨道、Material 的 outline 与玻璃的焦点边。
   final Color inputBorder;
 
-  /// 唯一的控件面：输入框、选择框、分段轨道、标签底、代码块与骨架条共用。
+  /// 控件面：分段轨道、标签底、代码块、骨架条与图片占位共用。
   ///
-  /// 浅色下比画布与白卡都深一档，深色下比近黑卡片亮一档；读作凹进卡片或
-  /// 压在白卡上的同一层灰。输入框聚焦不换底色，这一档就是它唯一的样子。
+  /// 浅色下比画布与白卡深一档，深色下比近黑卡片亮一档；用来把轨道与标签从
+  /// 卡片上托出来，不再用来填满表单。
   final Color raised;
+
+  /// 表单面：输入框、选择框与日期格的填充面。
+  ///
+  /// 取值落在 [card] 与 [raised] 之间：浅色下只是白卡上的一层淡灰，深色下
+  /// 只比卡片略亮，读得清是一块可输入的面，又不与分段轨道、标签底一样重。
+  /// 输入框聚焦不换底色，这一档就是它唯一的样子。
+  final Color field;
 
   /// 选中项的底色；浅色下与卡片同为纯白，深色下比 [raised] 再亮一档。
   final Color selectedSurface;
@@ -66,9 +74,10 @@ const _NeutralPalette _lightNeutral = _NeutralPalette(
   muted: Color(0xFF5F636A),
   paper: Color(0xFFF0F1F2),
   card: Color(0xFFFFFFFF),
-  border: Color(0xFFCDD0D6),
-  inputBorder: Color(0xFFB9BDC5),
-  raised: Color(0xFFE3E4E8),
+  border: Color(0xFFD5D8DE),
+  inputBorder: Color(0xFFC2C6CD),
+  raised: Color(0xFFE9EBEF),
+  field: Color(0xFFF3F4F6),
   selectedSurface: Color(0xFFFFFFFF),
   error: Color(0xFFBA1A1A),
   onError: Color(0xFFFFFFFF),
@@ -80,10 +89,11 @@ const _NeutralPalette _darkNeutral = _NeutralPalette(
   muted: Color(0xFF9D9DA5),
   paper: Color(0xFF000000),
   card: Color(0xFF1A1A1A),
-  border: Color(0xFF3F4044),
-  inputBorder: Color(0xFF5A5C63),
-  raised: Color(0xFF2A2A2C),
-  selectedSurface: Color(0xFF38383B),
+  border: Color(0xFF383A3E),
+  inputBorder: Color(0xFF4E5057),
+  raised: Color(0xFF26272A),
+  field: Color(0xFF202123),
+  selectedSurface: Color(0xFF343539),
   error: Color(0xFFFFB4AB),
   onError: Color(0xFF690005),
 );
@@ -291,16 +301,19 @@ class ZhixinColors {
 
   final Color surface;
 
-  /// 标签底、分段轨道、未选中的筛选胶囊与图片占位共用的控件面。
+  /// 标签底、分段轨道、未选中的筛选胶囊、代码块、骨架条与图片占位共用的控件面。
   final Color surfaceContainerHigh;
 
-  /// 表单、分段轨道、标签底与代码块共用的控件面，与 [surfaceContainerHigh] 同值。
+  /// 输入框、选择框与日期格的填充面，比 [surfaceContainerHigh] 更贴近卡片。
   ///
-  /// 输入框不再比标签底另浅一档：两者都是压在白卡或灰画布上的同一层灰，深浅两套
-  /// 都从 [_NeutralPalette.raised] 取一处，页面不再出现几档肉眼难分的近似灰。
+  /// 表单直接排在页面底色上时由调用方改用卡片色，不在这里另设一档；嵌在卡片里
+  /// 的输入框、选择框与日期格统一取这一档，浅色下是一层淡灰，深色下只比卡片略亮。
   final Color field;
 
-  /// 首读骨架里灰条的颜色，与 [surfaceContainerHigh] 同取控件面。
+  /// 首读骨架里灰条的颜色：在卡片色上叠一成正文色。
+  ///
+  /// 不取控件面：轨道与标签可以很淡，骨架条却要让人看出那里正在等内容；
+  /// 叠一成正文色后，深浅两套外观下与卡片的对比都在 1.2 以上。
   final Color skeleton;
 
   /// 分段控件、底栏与侧栏选中项的底色；浅色与卡片同白，深色比控件面亮一档。
@@ -593,8 +606,8 @@ ZhixinColors _colors(_Palette palette) => ZhixinColors(
   primarySoft: palette.brandLight,
   surface: palette.paper,
   surfaceContainerHigh: palette.raised,
-  field: palette.raised,
-  skeleton: palette.raised,
+  field: palette.field,
+  skeleton: Color.alphaBlend(palette.ink.withValues(alpha: 0.1), palette.card),
   surfaceSelected: palette.selectedSurface,
   pressed: palette.ink.withValues(
     alpha: palette.brightness == Brightness.light ? 0.06 : 0.10,

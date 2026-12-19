@@ -51,13 +51,14 @@ class _Palette {
   Color get border => neutral.border;
   Color get inputBorder => neutral.inputBorder;
   Color get raised => neutral.raised;
+  Color get field => neutral.field;
   Color get selectedSurface => neutral.selectedSurface;
   Color get error => neutral.error;
   Color get onError => neutral.onError;
 
-  /// 代码块与输入框不再单独配色：与分段轨道、标签底共用 [_NeutralPalette.raised]。
+  /// 代码块与分段轨道、标签底共用 [_NeutralPalette.raised]；表单输入框与选择框
+  /// 另取更贴近卡片的 [_NeutralPalette.field]。
   Color get code => neutral.raised;
-  Color get field => neutral.raised;
 }
 
 /// 主色家族的派生规则。色值全部在 OKLCH 里算：混色只改明度与彩度、保留

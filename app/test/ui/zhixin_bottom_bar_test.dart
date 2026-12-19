@@ -153,7 +153,7 @@ void main() {
         painter.color,
         brightness == Brightness.light
             ? const Color(0xFFFFFFFF)
-            : const Color(0xFF38383B),
+            : const Color(0xFF343539),
       );
     }
   });
@@ -731,7 +731,19 @@ void main() {
     var previous = tester.getRect(lens);
     expect(previous.center.dx, closeTo(target, 0.01));
     expect(previous.height, greaterThan(rest.height * 1.2));
-    for (var elapsed = 0; elapsed < 288; elapsed += 16) {
+    // 到位后的回落起步要快：32 毫秒内应已经收回四成以上的放大高度，旧版
+    // 240 毫秒缓入缓出在这一刻几乎还没有收缩。
+    await tester.pump(const Duration(milliseconds: 32));
+    final settling = tester.getRect(lens);
+    final growth = previous.height - rest.height;
+    expect(
+      previous.height - settling.height,
+      greaterThan(growth * 0.4),
+      reason: '到位后立即明显回落，不先停一下再慢慢缩',
+    );
+    previous = settling;
+    const settleMs = 160;
+    for (var elapsed = 32; elapsed < settleMs; elapsed += 16) {
       await tester.pump(const Duration(milliseconds: 16));
       final rect = tester.getRect(lens);
       expect(rect.center.dx, closeTo(target, 0.01));
@@ -745,6 +757,11 @@ void main() {
       );
       previous = rect;
     }
+    expect(
+      previous.height,
+      closeTo(rest.height, 0.01),
+      reason: '160 毫秒内回落到位，不拖到原先的 240 毫秒',
+    );
     await tester.pumpAndSettle();
     expect(index.value, 3);
     expect(

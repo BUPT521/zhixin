@@ -723,7 +723,7 @@ class _PressFeedbackState extends State<PressFeedback>
       _controller.animateTo(
         pressed ? 1 : 0,
         duration: pressed ? motion.glassRise : motion.glassSettle,
-        curve: pressed ? Curves.easeOut : Curves.easeInOut,
+        curve: pressed ? Curves.easeOut : motion.glassSettleCurve,
       );
     } else if (pressed) {
       _controller.forward();

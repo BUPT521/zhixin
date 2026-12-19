@@ -64,10 +64,10 @@ const cur = {
   dark:  { name:'现状 · 深色', paper:'#141B17', card:'#1E2822', raised:'#28352D', border:'#34443A', inputBorder:'#546B5D', ink:'#E8EFE7', muted:'#A8B8AD', primary:'#A2D7B7', onAccent:'#12231C', pl:'#284637', pc:'#345743', onPc:'#C9ECD6', al:'#412A21', onAl:'#F3CDBD' }
 };
 const nxt = {
-  light: { name:'现行 · 浅色', paper:'#F0F1F2', card:'#FFFFFF', raised:'#E3E4E8', border:'#CDD0D6', inputBorder:'#B9BDC5', ink:'#111111', muted:'#5F636A', primary:'#2563EB', onAccent:'#FFFFFF', pl:'#EDF3FF', pc:'#DDE9FF', onPc:'#0442C8', al:'#FEF1DF', onAl:'#7A3A06' },
-  dark:  { name:'现行 · 深色', paper:'#000000', card:'#1A1A1A', raised:'#2A2A2C', border:'#3F4044', inputBorder:'#5A5C63', ink:'#ECECEE', muted:'#9D9DA5', primary:'#5B9BFF', onAccent:'#050021', pl:'#2E3642', pc:'#26364E', onPc:'#7ABBFF', al:'#3A2A14', onAl:'#FFDDB8' }
+  light: { name:'现行 · 浅色', paper:'#F0F1F2', card:'#FFFFFF', raised:'#E9EBEF', field:'#F3F4F6', border:'#D5D8DE', inputBorder:'#C2C6CD', ink:'#111111', muted:'#5F636A', primary:'#2563EB', onAccent:'#FFFFFF', pl:'#EDF3FF', pc:'#DDE9FF', onPc:'#0442C8', al:'#FEF1DF', onAl:'#7A3A06' },
+  dark:  { name:'现行 · 深色', paper:'#000000', card:'#1A1A1A', raised:'#26272A', field:'#202123', border:'#383A3E', inputBorder:'#4E5057', ink:'#ECECEE', muted:'#9D9DA5', primary:'#5B9BFF', onAccent:'#050021', pl:'#2E3642', pc:'#26364E', onPc:'#7ABBFF', al:'#3A2A14', onAl:'#FFDDB8' }
 };
-const css = p => `--paper:${p.paper};--card:${p.card};--raised:${p.raised};--border:${p.border};--inputBorder:${p.inputBorder};--ink:${p.ink};--muted:${p.muted};--primary:${p.primary};--onAccent:${p.onAccent};--pl:${p.pl};--pc:${p.pc};--onPc:${p.onPc};--al:${p.al};--onAl:${p.onAl}`;
+const css = p => `--paper:${p.paper};--card:${p.card};--raised:${p.raised};--field:${p.field};--border:${p.border};--inputBorder:${p.inputBorder};--ink:${p.ink};--muted:${p.muted};--primary:${p.primary};--onAccent:${p.onAccent};--pl:${p.pl};--pc:${p.pc};--onPc:${p.onPc};--al:${p.al};--onAl:${p.onAl}`;
 const phone = (p, note) => `
 <div class="col"><div class="phone" style="${css(p)}">
   <div class="status"><span>9:41</span><span>●●● ▮</span></div>
@@ -86,7 +86,7 @@ const phone = (p, note) => `
 document.getElementById('phones').innerHTML =
   phone(cur.light, '页面底偏黄，卡片与底几乎同色') + phone(nxt.light, '纯白底，靠细描边分层') +
   phone(cur.dark, '偏绿的深灰，不够黑') + phone(nxt.dark, '纯黑底，卡片逐级抬亮');
-const names = {paper:'页面底色 paper',card:'卡片 card',raised:'控件面 raised',border:'发丝线 border',inputBorder:'控件轮廓 inputBorder',ink:'正文 ink',muted:'次要文字 muted',primary:'主色 primary',onAccent:'主色上的字',pl:'主色浅底',pc:'主色容器',onPc:'容器上的字',al:'提醒浅底',onAl:'提醒上的字'};
+const names = {paper:'页面底色 paper',card:'卡片 card',raised:'控件面 raised',field:'表单面 field',border:'发丝线 border',inputBorder:'控件轮廓 inputBorder',ink:'正文 ink',muted:'次要文字 muted',primary:'主色 primary',onAccent:'主色上的字',pl:'主色浅底',pc:'主色容器',onPc:'容器上的字',al:'提醒浅底',onAl:'提醒上的字'};
 const dk = new Set(['ink','muted','onAccent','onPc','onAl']);
 const lum = h => { const n=parseInt(h.slice(1),16); return (0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255)); };
 for (const [id,p] of [['sw-light',nxt.light],['sw-dark',nxt.dark]]) {
