@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/design/zhixin_side_rail.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
@@ -188,6 +189,60 @@ void main() {
     expect(submit.top, greaterThan(check.bottom));
     // 提交键独占第二排，宽度接近整条玻璃操作条，而不是被压缩后显示省略号。
     expect(submit.width, greaterThan(check.width * 1.8));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('上下分屏矮窗口里学习库把筛选并入一行，整条题目可滚动到玻璃底栏上方', (tester) async {
+    // 真机上半屏仍有 40dp 状态栏；它不缩短窗口高度，但占掉页面顶部留白。
+    tester.view.viewPadding = const FakeViewPadding(top: 40);
+    tester.view.padding = const FakeViewPadding(top: 40);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    await openApp(tester, size: const Size(363, 372));
+    await tester.runAsync(() async {
+      await scope!.chat.learning.capture(stem: '上下分屏第一道验收题');
+      await scope!.chat.learning.capture(stem: '上下分屏第二道验收题');
+    });
+    await settle(tester);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+
+    final list = find.byKey(const ValueKey('records-questions-list'));
+    expect(list, findsOne);
+    expect(find.byKey(const ValueKey('records-filter-tag')), findsOne);
+    expect(find.byKey(const ValueKey('records-filter-mastery')), findsOne);
+    expect(find.byKey(const ValueKey('records-filter-due')), findsOne);
+    final bar = tester.getRect(find.byType(ZhixinBottomBar));
+    final viewport = tester.getRect(list);
+    final rows = find.descendant(
+      of: list,
+      matching: find.byType(ZhixinInteractiveRow),
+    );
+    expect(rows, findsNWidgets(2));
+
+    // 首屏就有一条完整题目位于玻璃底栏上方，而不是只露出被裁掉的标题。
+    final first = tester.getRect(rows.first);
+    expect(first.top, greaterThanOrEqualTo(viewport.top));
+    expect(first.bottom, lessThanOrEqualTo(bar.top));
+
+    // 滚到真正的列表末端后，最后一条也能完整停在底栏上方并留出间距。
+    await tester.drag(list, const Offset(0, -280));
+    await settle(tester);
+    final last = tester.getRect(rows.last);
+    expect(last.top, greaterThanOrEqualTo(viewport.top));
+    expect(last.bottom, lessThanOrEqualTo(bar.top));
+
+    // 高度不足时筛选仍在同一横条中，横向滑动即可触达并打开原有面板。
+    final goalBar = find.byKey(const ValueKey('records-goal-bar'));
+    await tester.drag(goalBar, const Offset(-420, 0));
+    await settle(tester);
+    final mastery = find.byKey(const ValueKey('records-filter-mastery'));
+    final masteryRect = tester.getRect(mastery);
+    expect(masteryRect.left, greaterThanOrEqualTo(0));
+    expect(masteryRect.right, lessThanOrEqualTo(363));
+    await tester.tap(mastery);
+    await settle(tester);
+    expect(find.textContaining('只筛学习库里的题目'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

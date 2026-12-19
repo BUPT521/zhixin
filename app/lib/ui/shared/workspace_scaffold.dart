@@ -268,6 +268,8 @@ class TabbedPageFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    // 系统上下分屏只给应用一半高度时，压缩页签上下的固定留白，把高度留给列表。
+    final compact = MediaQuery.sizeOf(context).height < 480;
     return SafeArea(
       bottom: false,
       child: PageWidth(
@@ -276,13 +278,13 @@ class TabbedPageFrame extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(
                 theme.space.page,
-                theme.space.md,
+                compact ? 2 : theme.space.md,
                 theme.space.page,
                 0,
               ),
               child: tabBar,
             ),
-            SizedBox(height: theme.space.sm),
+            SizedBox(height: compact ? 2 : theme.space.sm),
             Expanded(child: child),
           ],
         ),

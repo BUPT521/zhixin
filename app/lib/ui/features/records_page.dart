@@ -880,19 +880,22 @@ class _RecordsPageState extends State<RecordsPage>
   /// 点未选中的目标＝筛选三个页签；点已选中的目标或长按任一目标＝进入目标页。
   Widget _goalBar(ZhixinTheme theme) {
     final active = _activeGoals;
+    final compact = _compactViewport(context);
     return SizedBox(
-      height: 52,
+      height: compact ? 38 : 52,
       child: ListView(
+        key: const ValueKey('records-goal-bar'),
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(
           horizontal: theme.space.page,
-          vertical: 4,
+          vertical: compact ? 0 : 4,
         ),
         children: [
           _GoalChip(
             key: const ValueKey('records-goal-chip-all'),
             label: '全部',
             selected: _goalId == null,
+            dense: compact,
             onTap: () => _selectGoal(null),
           ),
           for (final goal in active) ...[
@@ -901,6 +904,7 @@ class _RecordsPageState extends State<RecordsPage>
               key: ValueKey('records-goal-chip-${goal.id}'),
               label: goal.title,
               selected: _goalId == goal.id,
+              dense: compact,
               onTap: () {
                 if (_goalId == goal.id) {
                   unawaited(_openGoal(goal.id));
@@ -916,58 +920,72 @@ class _RecordsPageState extends State<RecordsPage>
             key: const ValueKey('records-goal-chip-add'),
             label: '新建目标',
             icon: FLucideIcons.plus,
+            dense: compact,
             onTap: _addGoal,
           ),
+          // 高度不足时不再单独占一行放题目筛选，接在目标条后面横向滑动可达。
+          if (compact && _tab == RecordsTab.questions) ...[
+            const SizedBox(width: 12),
+            ..._questionFilters(theme, dense: true),
+          ],
         ],
       ),
     );
   }
 
-  /// 题目页签的行内筛选入口：知识点、掌握度与到期。
-  Widget _questionFilterRow(ZhixinTheme theme) {
+  List<Widget> _questionFilters(ZhixinTheme theme, {bool dense = false}) {
     final tagName = _tagId == null
         ? null
         : _tags
               .where((tag) => tag.id == _tagId)
               .map((tag) => tag.name)
               .firstOrNull;
+    return [
+      _FilterTrigger(
+        key: const ValueKey('records-filter-tag'),
+        label: tagName ?? '知识点',
+        active: _tagId != null,
+        dense: dense,
+        onTap: _openTagSheet,
+      ),
+      SizedBox(width: theme.space.lg),
+      _FilterTrigger(
+        key: const ValueKey('records-filter-mastery'),
+        label: _mastery?.label ?? '掌握度',
+        active: _mastery != null,
+        dense: dense,
+        onTap: _openMasterySheet,
+      ),
+      SizedBox(width: theme.space.lg),
+      _FilterTrigger(
+        key: const ValueKey('records-filter-due'),
+        label: _due?.label ?? '到期',
+        active: _due != null,
+        dense: dense,
+        onTap: _openDueSheet,
+      ),
+      if (_hasInlineFilter) ...[
+        SizedBox(width: theme.space.lg),
+        Center(
+          child: _TextAction(
+            key: const ValueKey('records-filter-clear'),
+            label: '清除',
+            dense: dense,
+            onTap: _clearInlineFilters,
+          ),
+        ),
+      ],
+    ];
+  }
+
+  /// 题目页签的行内筛选入口：知识点、掌握度与到期。
+  Widget _questionFilterRow(ZhixinTheme theme) {
     return SizedBox(
       height: 44,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-        children: [
-          _FilterTrigger(
-            key: const ValueKey('records-filter-tag'),
-            label: tagName ?? '知识点',
-            active: _tagId != null,
-            onTap: _openTagSheet,
-          ),
-          SizedBox(width: theme.space.lg),
-          _FilterTrigger(
-            key: const ValueKey('records-filter-mastery'),
-            label: _mastery?.label ?? '掌握度',
-            active: _mastery != null,
-            onTap: _openMasterySheet,
-          ),
-          SizedBox(width: theme.space.lg),
-          _FilterTrigger(
-            key: const ValueKey('records-filter-due'),
-            label: _due?.label ?? '到期',
-            active: _due != null,
-            onTap: _openDueSheet,
-          ),
-          if (_hasInlineFilter) ...[
-            SizedBox(width: theme.space.lg),
-            Center(
-              child: _TextAction(
-                key: const ValueKey('records-filter-clear'),
-                label: '清除',
-                onTap: _clearInlineFilters,
-              ),
-            ),
-          ],
-        ],
+        children: _questionFilters(theme),
       ),
     );
   }
@@ -976,7 +994,7 @@ class _RecordsPageState extends State<RecordsPage>
   Widget _questionsTab(ZhixinTheme theme) {
     return Column(
       children: [
-        _questionFilterRow(theme),
+        if (!_compactViewport(context)) _questionFilterRow(theme),
         _noticeLine(theme, _notice, _reloadQuestions),
         Expanded(
           child: LiveView<RecordsView>(
@@ -1028,7 +1046,7 @@ class _RecordsPageState extends State<RecordsPage>
                           theme.space.page,
                           theme.space.xs,
                           theme.space.page,
-                          theme.space.xl + MediaQuery.paddingOf(context).bottom,
+                          _listBottomInset(context, theme),
                         ),
                         itemCount: questions.length,
                         itemBuilder: (context, index) => Column(
@@ -1272,7 +1290,7 @@ class _RecordsPageState extends State<RecordsPage>
                           theme.space.page,
                           theme.space.xs,
                           theme.space.page,
-                          theme.space.xl + MediaQuery.paddingOf(context).bottom,
+                          _listBottomInset(context, theme),
                         ),
                         itemCount: list.length,
                         itemBuilder: (context, index) => Column(
@@ -1670,7 +1688,7 @@ class _RecordsPageState extends State<RecordsPage>
           theme.space.page,
           0,
           theme.space.page,
-          theme.space.xl + MediaQuery.paddingOf(context).bottom,
+          _listBottomInset(context, theme),
         ),
         itemCount: rows.length + (_paged.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
@@ -1883,6 +1901,16 @@ class _RecordsPageState extends State<RecordsPage>
   }
 }
 
+/// 上下分屏或矮浮窗只给主栏约四百逻辑像素时，把筛选并入横向条并收紧控件高度。
+bool _compactViewport(BuildContext context) =>
+    MediaQuery.sizeOf(context).height < 480;
+
+/// 矮窗口的列表视口本身只有一小段；底栏预留已含在 [MediaQuery.padding] 中，
+/// 再叠加整屏用的 24dp 呼吸留白会把末项顶出视口，这里只保留底栏让位。
+double _listBottomInset(BuildContext context, ZhixinTheme theme) =>
+    MediaQuery.paddingOf(context).bottom +
+    (_compactViewport(context) ? 0 : theme.space.xl);
+
 /// 目标胶囊：选中的一项用正文色实心，其余用描边；长按进入目标页。
 class _GoalChip extends StatelessWidget {
   const _GoalChip({
@@ -1890,6 +1918,7 @@ class _GoalChip extends StatelessWidget {
     required this.label,
     this.selected = false,
     this.icon,
+    this.dense = false,
     required this.onTap,
     this.onLongPress,
   });
@@ -1897,6 +1926,7 @@ class _GoalChip extends StatelessWidget {
   final String label;
   final bool selected;
   final IconData? icon;
+  final bool dense;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
@@ -1914,9 +1944,9 @@ class _GoalChip extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: EdgeInsets.symmetric(vertical: dense ? 2 : 6),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 36),
+            constraints: BoxConstraints(minHeight: dense ? 34 : 36),
             padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 10),
             decoration: BoxDecoration(
               color: selected ? theme.colors.onSurface : theme.colors.surface,
@@ -1954,11 +1984,13 @@ class _FilterTrigger extends StatelessWidget {
     super.key,
     required this.label,
     required this.active,
+    this.dense = false,
     required this.onTap,
   });
 
   final String label;
   final bool active;
+  final bool dense;
   final VoidCallback onTap;
 
   @override
@@ -1973,7 +2005,7 @@ class _FilterTrigger extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: SizedBox(
-          height: 44,
+          height: dense ? 38 : 44,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1997,10 +2029,16 @@ class _FilterTrigger extends StatelessWidget {
 
 /// 行内的文字动作，例如清除筛选。
 class _TextAction extends StatelessWidget {
-  const _TextAction({super.key, required this.label, required this.onTap});
+  const _TextAction({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.dense = false,
+  });
 
   final String label;
   final VoidCallback onTap;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -2013,7 +2051,7 @@ class _TextAction extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: SizedBox(
-          height: 44,
+          height: dense ? 38 : 44,
           child: Center(
             child: Text(
               label,
