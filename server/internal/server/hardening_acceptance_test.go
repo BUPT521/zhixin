@@ -379,22 +379,22 @@ func TestHostedModelNeedsVerifiedContact(t *testing.T) {
 // 时超出的请求在读取请求体之前就回 429。
 func TestHostedModelConcurrencyLimit(t *testing.T) {
 	release := make(chan struct{})
-	var started sync.WaitGroup
-	started.Add(2)
+	started := make(chan struct{}, 4)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		started.Done()
-		<-release
+		select {
+		case started <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"r","object":"response","output":[],"usage":{"total_tokens":3}}`)
 	}))
 	t.Cleanup(upstream.Close)
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	})
 
 	h := newHarness(t, map[string]string{
 		"ZHIXIN_ADMIN_TOKEN":             testAdminToken,
@@ -407,6 +407,9 @@ func TestHostedModelConcurrencyLimit(t *testing.T) {
 	body := mustJSON(t, map[string]any{"model": "deepseek-flash", "stream": false, "input": []any{}})
 	var wg sync.WaitGroup
 	results := make(chan int, 4)
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer wg.Wait()
+	defer unblock()
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
 		go func() {
@@ -418,24 +421,33 @@ func TestHostedModelConcurrencyLimit(t *testing.T) {
 			results <- resp.StatusCode
 		}()
 	}
-	started.Wait()
-	time.Sleep(100 * time.Millisecond)
-	close(release)
-	wg.Wait()
-	close(results)
-
-	var ok, limited int
-	for code := range results {
-		switch code {
-		case http.StatusOK:
-			ok++
-		case http.StatusTooManyRequests:
+	// 上游保持阻塞，直到两个请求已转发，另外两个明确收到 429。
+	// 如果按固定时间释放，调度较慢的请求可能等名额归还后才到达。
+	var forwarded, limited int
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	for forwarded+limited < 4 {
+		select {
+		case <-started:
+			forwarded++
+		case code := <-results:
+			if code != http.StatusTooManyRequests {
+				t.Fatalf("上游仍在等待，收到状态码 %d", code)
+			}
 			limited++
-		default:
-			t.Fatalf("unexpected status %d", code)
+		case <-timeout.C:
+			t.Fatalf("等待并发判定超时，已转发 %d 个，已限流 %d 个", forwarded, limited)
 		}
 	}
-	if ok != 2 || limited != 2 {
-		t.Fatalf("并发上限为 2 时应 2 个转发、2 个 429，得到 ok=%d limited=%d", ok, limited)
+	if forwarded != 2 || limited != 2 {
+		t.Fatalf("并发上限为 2 时应 2 个转发、2 个 429，得到 forwarded=%d limited=%d", forwarded, limited)
+	}
+	unblock()
+	wg.Wait()
+	close(results)
+	for code := range results {
+		if code != http.StatusOK {
+			t.Fatalf("解除阻塞后应收到 200，得到 %d", code)
+		}
 	}
 }
