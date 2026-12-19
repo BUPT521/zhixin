@@ -1,3 +1,5 @@
+import 'source_panes.dart';
+
 import 'dart:async' show Timer, unawaited;
 
 import 'package:forui/forui.dart' as forui;
@@ -1732,31 +1734,35 @@ class _LearningPageState extends State<LearningPage>
       builder: (context, data, loading) {
         // 只用订阅传进来的这一份：页面字段只给回调读，不参与这次渲染。
         final view = data;
-        return PopScope<void>(
-          canPop: _canPop(view),
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            unawaited(_handleBack());
-          },
-          child: DetailScaffold(
-            primaryScrollController: _scroll,
-            // 宽屏两栏时正文放宽到 [learningMaxWidth]；窄屏时不受影响。
-            maxContentWidth: learningMaxWidth,
-            header: ZhixinHeader(
-              title: ZhixinHero(
-                tag: ZhixinHeroTags.continueEntry(widget.questionId),
-                child: Text(_headerTitle()),
+        return SourcePanes(
+          materialId: view?.question.materialId,
+          page: view?.question.pageNo,
+          child: PopScope<void>(
+            canPop: _canPop(view),
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              unawaited(_handleBack());
+            },
+            child: DetailScaffold(
+              primaryScrollController: _scroll,
+              // 宽屏两栏时正文放宽到 [learningMaxWidth]；窄屏时不受影响。
+              maxContentWidth: learningMaxWidth,
+              header: ZhixinHeader(
+                title: ZhixinHero(
+                  tag: ZhixinHeroTags.continueEntry(widget.questionId),
+                  child: Text(_headerTitle()),
+                ),
+                showBack: true,
+                onBack: view == null ? null : () => unawaited(_handleBack()),
+                actions: [
+                  if (view != null)
+                    moreMenu(itemsBuilder: () => _menuItems(view)),
+                ],
               ),
-              showBack: true,
-              onBack: view == null ? null : () => unawaited(_handleBack()),
-              actions: [
-                if (view != null)
-                  moreMenu(itemsBuilder: () => _menuItems(view)),
-              ],
+              child: view == null
+                  ? _readPlaceholder(context)
+                  : _questionBody(context, view),
             ),
-            child: view == null
-                ? _readPlaceholder(context)
-                : _questionBody(context, view),
           ),
         );
       },

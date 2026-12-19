@@ -50,6 +50,8 @@ class MaterialDetailPage extends StatefulWidget {
     this.planItemId,
     this.citationQuote,
     this.citationVerified,
+    this.onPage,
+    this.draft,
   });
 
   final String materialId;
@@ -66,6 +68,8 @@ class MaterialDetailPage extends StatefulWidget {
   /// “原文已核对”或“待核实”。
   final String? citationQuote;
   final bool? citationVerified;
+  final ValueChanged<int>? onPage;
+  final TextEditingController? draft;
 
   @override
   State<MaterialDetailPage> createState() => _MaterialDetailPageState();
@@ -95,7 +99,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   final ScrollController _scroll = ScrollController();
 
   /// 就这一页提问的输入框；展开时聚焦，发送清空并收起。
-  final TextEditingController _askField = TextEditingController();
+  late final TextEditingController _askField =
+      widget.draft ?? TextEditingController();
   final FocusNode _askFocus = FocusNode();
 
   /// 当前显示的页码；首读后按显式定位、上次读到哪一页、第一页的顺序确定。
@@ -140,7 +145,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.dispose();
     _findField.dispose();
     _findFocus.dispose();
-    _askField.dispose();
+    if (widget.draft == null) _askField.dispose();
     _askFocus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -264,6 +269,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   void _commitPage(int pageNo) {
     if (pageNo != _pageNo) setState(() => _pageNo = pageNo);
     _markRead(pageNo);
+    widget.onPage?.call(pageNo);
     _scrollToTop();
   }
 
@@ -318,7 +324,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _askFocus.unfocus();
     if (_askOpen) setState(() => _askOpen = false);
     await openNewDiscussion(
-      context,
+      Navigator.of(context, rootNavigator: true).context,
       initialText: text,
       autoSend: true,
       materialId: material.id,
@@ -574,10 +580,59 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
+  Future<void> _pageQuestions(String id, int page) async {
+    try {
+      final all = await AppScope.of(context).chat.learning
+          .listQuestions(materialId: id);
+      if (!mounted) return;
+      final matches = all.where((q) => q.pageNo == page).toList();
+      if (matches.isEmpty) {
+        showToast(context, '第 $page 页暂无关联题目');
+        return;
+      }
+      final selected = await showZhixinSheet<String>(
+        context: context,
+        title: '第 $page 页的题目',
+        builder: (sheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final q in matches)
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                onPress: () => Navigator.pop(sheet, q.id),
+                child: Flexible(
+                  child: Text(
+                    q.stem.isEmpty ? '图片题' : q.stem,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (mounted && selected != null) {
+        await openLearning(
+          Navigator.of(context, rootNavigator: true).context,
+          selected,
+        );
+      }
+    } catch (_) {
+      if (mounted) showToast(context, '读取本页题目失败，请稍后重试');
+    }
+  }
+
   /// 顶栏更多菜单：页内查找、更正这一页、更正记录、归属与删除都收在这里。
   List<ZhixinMenuItem> _menuItems(Material material) {
     final page = _currentPage;
     return [
+      ZhixinMenuItem(
+        label: '本页题目',
+        enabled: page != null,
+        onSelected: () {
+          if (page != null) _pageQuestions(material.id, page.pageNo);
+        },
+      ),
       ZhixinMenuItem(
         label: '页内查找',
         enabled: _pages.isNotEmpty,
@@ -636,7 +691,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   tag: ZhixinHeroTags.materialTitle(material.id),
                   child: Text(material.title),
                 ),
-          showBack: true,
+          showBack: widget.onPage == null,
           actions: [
             const FocusTimerHeaderButton(),
             if (material != null)

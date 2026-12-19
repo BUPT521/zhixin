@@ -498,12 +498,22 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   /// 打开学习页或讨论页；返回之后内容随订阅自动更新。宽屏时在右栏打开。
+  bool _hasSource(String id) =>
+      _questions.any((q) => q.id == id && q.materialId != null);
+
   Future<void> _openLearning(String questionId) async {
+    if (_wide && _hasSource(questionId)) {
+      return widget.onOpenLearning(questionId);
+    }
     if (_wide) return _pane.show(LibraryDetail.question(questionId));
     await widget.onOpenLearning(questionId);
   }
 
   Future<void> _openDiscussion(String conversationId) async {
+    if (_wide &&
+        _records.any((r) => r.id == conversationId && r.materialId != null)) {
+      return widget.onOpenDiscussion(conversationId);
+    }
     if (_wide) return _pane.show(LibraryDetail.discussion(conversationId));
     await widget.onOpenDiscussion(conversationId);
   }
@@ -514,6 +524,7 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   Future<void> _openLearningRedo(String questionId) async {
+    if (_wide && _hasSource(questionId)) return _openFullRedo(questionId);
     if (_wide) {
       return _pane.show(LibraryDetail.question(questionId, redo: true));
     }

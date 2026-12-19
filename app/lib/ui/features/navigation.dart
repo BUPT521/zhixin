@@ -237,6 +237,24 @@ Widget questionDetailPane(String questionId, {bool redo = false}) =>
           : LearningPage(questionId: questionId),
     );
 
+Widget sourceReader(
+  String id, {
+  int? page,
+  String? quote,
+  bool? verified,
+  required int jump,
+  required TextEditingController draft,
+  required ValueChanged<int> onPage,
+}) => MaterialDetailPage(
+  key: ValueKey((id, jump)),
+  draft: draft,
+  materialId: id,
+  pageFrom: page,
+  citationQuote: quote,
+  citationVerified: verified,
+  onPage: onPage,
+);
+
 /// 宽屏学习库右栏里的材料页，与 [openMaterial] 不带页码时相同。
 Widget materialDetailPane(String materialId) =>
     SpaceSwitchGuard(child: MaterialDetailPage(materialId: materialId));

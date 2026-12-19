@@ -18,6 +18,8 @@ import '../shared/markdown_text.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/workspace_widgets.dart';
 import 'learning_question_parts.dart';
+import 'source_panes.dart';
+import 'navigation.dart';
 
 /// 页面里的按钮：统一最小点按高度 48 dp，文字单行不换行，窄屏由布局决定是否换行。
 forui.FButton quizButton({
@@ -214,7 +216,22 @@ class QuizQuestionCard extends StatelessWidget {
           ],
           if (question.pageNo != null) ...[
             const SizedBox(height: 8),
-            Text('关联材料第 ${question.pageNo} 页', style: _noteStyle(theme)),
+            quizButton(
+              label: '关联材料第 ${question.pageNo} 页',
+              variant: forui.FButtonVariant.ghost,
+              onPress: question.materialId == null
+                  ? null
+                  : () {
+                      final id = question.materialId!;
+                      final n = question.pageNo!;
+                      if (context
+                              .findAncestorStateOfType<SourcePanesState>()
+                              ?.locate(id, n) !=
+                          true) {
+                        openMaterial(context, id, pageNo: n);
+                      }
+                    },
+            ),
           ],
           const SizedBox(height: 10),
           Wrap(

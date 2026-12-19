@@ -20,6 +20,7 @@ import 'buddy_timeline.dart';
 import '../design/companion_badge.dart';
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
+import 'source_panes.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
 import 'discussion_source.dart';
@@ -258,6 +259,30 @@ class _DiscussionChatState extends State<DiscussionChat> {
     });
   }
 
+  final _panes = GlobalKey<SourcePanesState>();
+  String? _pageHit;
+
+  void _followPage(String id, int page) {
+    _controller.followPage(id, page);
+    final hit = _controller.messages.reversed
+        .where(
+          (m) =>
+              DiscussionService.citationsOf(m)
+                  .any((c) => c.materialId == id && c.pageNo == page),
+        )
+        .firstOrNull;
+    _pageHit = hit?.id;
+    if (hit != null && !_controller.search.open) {
+      _revealAttempt(
+        hit.id,
+        duration: context.motionOf(context.zhixin.motion.standard),
+        curve: context.zhixin.motion.move,
+        attemptsLeft: 8,
+        byPage: true,
+      );
+    }
+  }
+
   void _revealSearchHit() {
     final id = _controller.highlightedMessageId;
     if (id == null) return;
@@ -271,11 +296,14 @@ class _DiscussionChatState extends State<DiscussionChat> {
     required Duration duration,
     required Curve curve,
     required int attemptsLeft,
+    bool byPage = false,
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          !_controller.search.open ||
-          _controller.highlightedMessageId != id) {
+          (byPage
+              ? _pageHit != id || _controller.search.open
+              : !_controller.search.open ||
+                    _controller.highlightedMessageId != id)) {
         return;
       }
       final target = _messageKeys[id]?.currentContext;
@@ -319,6 +347,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
         duration: duration,
         curve: curve,
         attemptsLeft: attemptsLeft - 1,
+        byPage: byPage,
       );
     });
   }
@@ -460,6 +489,20 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, child) => SourcePanes(
+        key: _panes,
+        materialId: _controller.sourceId,
+        page: _controller.sourcePage,
+        onPage: _followPage,
+        child: child!,
+      ),
+      child: _conversation(),
+    );
+  }
+
+  Widget _conversation() {
     return ValueListenableBuilder<Stream<ConversationView>?>(
       valueListenable: _controller.streamListenable,
       builder: (context, stream, _) {
@@ -965,6 +1008,16 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   void openCitation(Citation citation) {
+    if (_state._panes.currentState?.locate(
+          citation.materialId,
+          citation.pageNo,
+          quote: citation.quote,
+          verified: citation.verified,
+        ) ==
+        true) {
+      _state._controller.followPage(citation.materialId, citation.pageNo);
+      return;
+    }
     openMaterial(
       _state.context,
       citation.materialId,
