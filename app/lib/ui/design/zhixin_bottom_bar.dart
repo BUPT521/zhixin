@@ -18,8 +18,8 @@ class ZhixinBottomBarItem {
 ///
 /// 胶囊悬浮在底部安全区上方，通过 [BackdropFilter.grouped] 采样背后滚动的内容，
 /// 叠加多层半透明高光底色、纯净外投影与切面渐变高光描边；选中态以一块可拖动
-/// 的液态玻璃胶囊指示，点按时按物理弹簧落位，手指在底栏上横向滑动时胶囊实时
-/// 浮起并连续跟手移动，拖过边界带橡皮筋阻尼，松手按位置与速度惯性落位。
+/// 的液态玻璃胶囊指示，点按时快速到位再缩回，手指在底栏上横向滑动时胶囊实时
+/// 浮起并连续跟手移动，拖过边界带橡皮筋阻尼，松手按位置与速度选择目标。
 ///
 /// 系统开启“减少动态效果”或“高对比度”时自动退回不透明实色表面与清晰描边，
 /// 动画时长归零。
@@ -342,7 +342,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
   }
 }
 
-/// 单个底栏槽位：支持点击、语义播报、选中瞬间弹簧微弹，以及随液态胶囊靠近
+/// 单个底栏槽位：支持点击、语义播报，以及随液态胶囊靠近
 /// 时的连续色值插值。
 class _BottomBarSlot extends StatefulWidget {
   const _BottomBarSlot({
@@ -369,38 +369,9 @@ class _BottomBarSlot extends StatefulWidget {
   State<_BottomBarSlot> createState() => _BottomBarSlotState();
 }
 
-class _BottomBarSlotState extends State<_BottomBarSlot>
-    with SingleTickerProviderStateMixin {
+class _BottomBarSlotState extends State<_BottomBarSlot> {
   bool _focused = false;
   bool _focusHighlight = false;
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    value: 1.0,
-  );
-  late final Animation<double> _scale = Tween<double>(
-    begin: 0.92,
-    end: 1.0,
-  ).animate(CurvedAnimation(parent: _pulse, curve: const ZhixinMotion().flex));
-
-  @override
-  void didUpdateWidget(covariant _BottomBarSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!oldWidget.selected && widget.selected) {
-      final duration = context.motionOf(const ZhixinMotion().spring);
-      if (duration == Duration.zero) {
-        _pulse.value = 1.0;
-      } else {
-        _pulse.duration = duration;
-        _pulse.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -456,10 +427,10 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
               // 每帧只重建图标与文字这两个叶子：颜色要跟着胶囊连续插值，而这两个
-              // 组件本身就是取色的地方。列、固定高度、等比缩小与按下的微弹都放在
+              // 组件本身就是取色的地方。列、固定高度、等比缩小都放在
               // 它们外面，随切栏动画逐帧重建的只有下面这两个组件。
               child: AnimatedBuilder(
-                animation: Listenable.merge([widget.position, _scale]),
+                animation: widget.position,
                 builder: (context, _) {
                   final focus = widget.focusOf(widget.index);
                   final color =
@@ -475,13 +446,10 @@ class _BottomBarSlotState extends State<_BottomBarSlot>
                     children: [
                       SizedBox(
                         height: ZhixinBottomBar._iconSize,
-                        child: Transform.scale(
-                          scale: _scale.value,
-                          child: Icon(
-                            widget.item.icon,
-                            size: ZhixinBottomBar._iconSize,
-                            color: color,
-                          ),
+                        child: Icon(
+                          widget.item.icon,
+                          size: ZhixinBottomBar._iconSize,
+                          color: color,
                         ),
                       ),
                       const SizedBox(height: 3),

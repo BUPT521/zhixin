@@ -82,15 +82,6 @@ class ZhixinMotion {
     damping: 41.3,
   );
 
-  /// 选中胶囊浮起成透镜、落回平底的弹簧：阻尼比约 0.62，按下时放大过冲约 8%，
-  /// 松手落回时略微缩过一点再回到原大小，像一滴液体落定。约 0.15 秒到峰，
-  /// 0.25 秒落定，比柔性反馈软，只用于底栏与分段控件的选中胶囊。
-  static const SpringDescription _lensSpring = SpringDescription(
-    mass: 1.0,
-    stiffness: 700.0,
-    damping: 32.8,
-  );
-
   /// 弹出菜单与下拉“从按钮里鼓出来”的弹簧：阻尼比约 0.72，放大过冲约 3%，约
   /// 0.35 秒落定。苹果的菜单是从按下的那枚按钮里弹开的气泡，不是原地淡入，
   /// 带一点过冲才读得出“弹开”。
@@ -173,14 +164,8 @@ class ZhixinMotion {
   SpringDescription get springGentleDescription => _gentleSpring;
 
   /// 柔性反馈弹簧曲线：按下收起、松手回弹，末尾轻微过冲；用在按钮、列表行、
-  /// 底栏与分段控件的短反馈上。
+  /// 分段控件的短反馈上。
   Curve get flex => _flex;
-
-  /// 柔性反馈的物理参数：可打断的选中落位也用它。
-  SpringDescription get flexSpringDescription => _flexSpring;
-
-  /// 选中胶囊浮起与落回的物理参数：带一次可见的过冲，见 [_lensSpring]。
-  SpringDescription get lensSpringDescription => _lensSpring;
 
   /// 弹出菜单展开的曲线，见 [_popoverSpring]；时长取 [popoverPopDuration]。
   Curve get popoverPop => _popoverPop;
@@ -198,6 +183,10 @@ class ZhixinMotion {
 
   /// 按下反馈的松手回弹时长，与 [pressDown] 用同一条 [flex] 弹簧。
   Duration get pressUp => const Duration(milliseconds: 140);
+
+  /// 玻璃按钮与选中胶囊快速浮起，到位后缓慢缩回。
+  Duration get glassRise => const Duration(milliseconds: 64);
+  Duration get glassSettle => const Duration(milliseconds: 240);
 
   /// 按下收起的曲线：前 40% 保持原尺寸，之后按 [flex] 弹簧收起，末尾带约 2% 的
   /// 过冲；松手时反向走同一条弹簧，回弹同样可打断。

@@ -510,6 +510,19 @@ class _ExpandRevealState extends State<ExpandReveal>
 /// 按下它们不该点亮整行；包住整行的组件传 [suppressible] 为真，本控件会提供
 /// [RowHighlightScope] 并在收到抑制时撤回自己的按下态。
 class PressFeedback extends StatefulWidget {
+  /// 玻璃按钮按下时以中心为轴放大，松开后平稳缩回。
+  const PressFeedback.glass({
+    Key? key,
+    required Widget child,
+    bool enabled = true,
+  }) : this._(
+         key: key,
+         child: child,
+         enabled: enabled,
+         scale: 1.06,
+         glass: true,
+       );
+
   /// 按下时收缩到 [scale]；默认 0.95，再小就会让邻近的图标与文字明显错位。
   const PressFeedback.scale({
     Key? key,
@@ -577,6 +590,7 @@ class PressFeedback extends StatefulWidget {
     this.enabled = true,
     this.selected = false,
     this.suppressible = false,
+    this.glass = false,
     this.scale,
     this.tint,
     this.dim,
@@ -596,7 +610,9 @@ class PressFeedback extends StatefulWidget {
   /// 为真时给子树提供 [RowHighlightScope]，行尾独立控件按下时不点亮本组件。
   final bool suppressible;
 
-  /// 按下时的收缩倍率；为空表示不缩放。
+  final bool glass;
+
+  /// 按下时的缩放倍率；为空表示不缩放。
   final double? scale;
 
   /// 按下时铺在内容下面的底色；为空表示不铺底色。
@@ -647,7 +663,7 @@ class _PressFeedbackState extends State<PressFeedback>
   late Animation<double> _scaleValue = Tween<double>(
     begin: 1,
     end: widget.scale ?? 1,
-  ).animate(_curve);
+  ).animate(widget.glass ? _controller : _curve);
 
   bool get _scales => widget.scale != null;
   bool get _tints => widget.tint != null;
@@ -702,6 +718,13 @@ class _PressFeedbackState extends State<PressFeedback>
     if (!_scales) return;
     if (_reduceMotion) {
       _controller.value = pressed ? 1 : 0;
+    } else if (widget.glass) {
+      const motion = ZhixinMotion();
+      _controller.animateTo(
+        pressed ? 1 : 0,
+        duration: pressed ? motion.glassRise : motion.glassSettle,
+        curve: pressed ? Curves.easeOut : Curves.easeInOut,
+      );
     } else if (pressed) {
       _controller.forward();
     } else {
@@ -712,11 +735,11 @@ class _PressFeedbackState extends State<PressFeedback>
   @override
   void didUpdateWidget(covariant PressFeedback oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.scale != widget.scale) {
+    if (oldWidget.scale != widget.scale || oldWidget.glass != widget.glass) {
       _scaleValue = Tween<double>(
         begin: 1,
         end: widget.scale ?? 1,
-      ).animate(_curve);
+      ).animate(widget.glass ? _controller : _curve);
     }
     // 按下期间这一项不再能点：不再有动作，立刻回位。
     if (oldWidget.enabled && !widget.enabled && _pointer != null) _clear();

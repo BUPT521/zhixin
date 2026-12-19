@@ -9,7 +9,6 @@ import 'dart:ui'
         PathFillType,
         PictureRecorder;
 
-import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter/rendering.dart'
     show BackdropFilterLayer, PaintingContext, RenderProxyBox;
 import 'package:forui/forui.dart' as forui;

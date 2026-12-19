@@ -494,12 +494,27 @@ void main() {
 
     await tester.tap(find.text('我的'));
     await tester.pump();
-    var peak = 0.0;
-    for (var elapsed = 0; elapsed < 160; elapsed += 16) {
+    final target = tester.getCenter(find.text('我的')).dx;
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(tester.getRect(lens).height, closeTo(rest.height, 0.01));
+    await tester.pump(const Duration(milliseconds: 48));
+    var previous = tester.getRect(lens);
+    expect(previous.center.dx, closeTo(target, 0.01));
+    expect(previous.height, greaterThan(rest.height * 1.2));
+    for (var elapsed = 0; elapsed < 288; elapsed += 16) {
       await tester.pump(const Duration(milliseconds: 16));
-      peak = math.max(peak, tester.getRect(lens).height);
+      final rect = tester.getRect(lens);
+      expect(rect.center.dx, closeTo(target, 0.01));
+      expect(
+        rect.height,
+        inInclusiveRange(rest.height - 0.01, previous.height + 0.01),
+      );
+      expect(
+        rect.width,
+        inInclusiveRange(rest.width - 0.01, previous.width + 0.01),
+      );
+      previous = rect;
     }
-    expect(peak, greaterThan(rest.height * 1.1), reason: '跨三栏时透镜行进中要浮起来');
     await tester.pumpAndSettle();
     expect(index.value, 3);
     expect(
@@ -546,14 +561,7 @@ void main() {
         tester.widget<Icon>(find.byIcon(icon)).color;
     Color? labelColorOf(String label) =>
         tester.widget<Text>(find.text(label)).style?.color;
-    double iconScaleOf(IconData icon) => tester
-        .widget<Transform>(
-          find
-              .ancestor(of: find.byIcon(icon), matching: find.byType(Transform))
-              .first,
-        )
-        .transform
-        .storage[0];
+    final iconSize = tester.getRect(find.byIcon(FLucideIcons.history)).size;
 
     void expectRestingSlot(
       IconData icon,
@@ -562,7 +570,7 @@ void main() {
     }) {
       expect(iconColorOf(icon), inactive, reason: reason);
       expect(labelColorOf(label), inactive, reason: reason);
-      expect(iconScaleOf(icon), 1.0, reason: reason);
+      expect(tester.getRect(find.byIcon(icon)).size, iconSize, reason: reason);
     }
 
     // 0 -> 3：中间经过“记录”(1) 与“安排”(2)，全程保持未选中色且不缩放。

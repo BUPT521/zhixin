@@ -270,8 +270,7 @@ class _DiscussionScrollToBottomButtonState
       button: true,
       label: '回到底部',
       // 玻璃按钮按下鼓起并从指尖亮起，与顶栏的圆形玻璃按钮同一种反馈。
-      child: PressFeedback.scale(
-        scale: 1.06,
+      child: PressFeedback.glass(
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onPressed,

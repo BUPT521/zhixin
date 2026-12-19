@@ -167,8 +167,7 @@ class ZhixinHeader extends StatelessWidget {
       forui.FHeaderActionStyleDelta.delta(
         padding: .value(EdgeInsets.all(12)),
         iconStyle: .delta([.all(.delta(size: 20))]),
-        // 玻璃底座自己按下时收缩（PressFeedback.scale），里面的动作不再弹跳一次：
-        // 两层缩放叠在一起，一次按下会缩到约 0.93，比其它按钮深一档。
+        // 单枚玻璃按钮由底座统一缩放，内部图标不再单独缩放。
         tappableStyle: const forui.FTappableStyleDelta.delta(
           motion: forui.FTappableMotion.none,
         ),
@@ -426,10 +425,9 @@ class _HeaderGlassCircle extends StatelessWidget {
         minHeight: _pillHeight,
       ),
       // 按下时整枚玻璃鼓起一点而不是缩下去：与 iOS 26 的可交互玻璃一致，也与
-      // 底栏、分段控件按住时透镜放大同一个方向。松手的回弹走柔性反馈弹簧。
+      // 底栏、分段控件按住时透镜放大同一个方向。松手时以中心为轴缩回。
       // 鼓起的同时玻璃从指尖亮起，不能点的按钮两样都没有。
-      child: PressFeedback.scale(
-        scale: 1.06,
+      child: PressFeedback.glass(
         enabled: _enabledOf(child),
         child: ZhixinLiquidGlass(
           subtleShadow: true,

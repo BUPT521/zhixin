@@ -20,11 +20,11 @@ part of 'zhixin_glass.dart';
 class ZhixinGlassLens {
   const ZhixinGlassLens._();
 
-  /// 底栏透镜相对槽位的放大量：宽多一成二，高多三成，越出底栏上下缘各 4 左右。
-  static const ({double x, double y}) barGrow = (x: 0.12, y: 0.30);
+  /// 底栏透镜相对槽位的放大量：宽多 4%，高多三成，越出底栏上下缘各 4 左右。
+  static const ({double x, double y}) barGrow = (x: 0.04, y: 0.30);
 
   /// 分段控件透镜的放大量：轨道只有 44 高，高多两成半，越出轨道上下缘各 1 到 2。
-  static const ({double x, double y}) segmentGrow = (x: 0.10, y: 0.25);
+  static const ({double x, double y}) segmentGrow = (x: 0.04, y: 0.25);
 
   /// 拖动速度带来的横向拉伸上限与纵向补偿比例。
   static const double _stretchX = 0.06;
@@ -47,8 +47,7 @@ class ZhixinGlassLens {
 
   /// 按浮起进度与拖动拉伸算出胶囊的横纵缩放。
   ///
-  /// [lift] 取原值：弹簧过冲时会略大于 1 或略小于 0，透镜因此放大过头一点再回来，
-  /// 落回时略缩一点再落定。拉伸只在浮起时生效。
+  /// 拉伸只在浮起时生效。
   static ({double x, double y}) scale({
     required double lift,
     required double stretch,

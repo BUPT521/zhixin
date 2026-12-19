@@ -932,6 +932,27 @@ void main() {
     expect(builds, greaterThan(0));
   });
 
+  testWidgets('玻璃按钮快速放大后居中缩回，不越过静息尺寸', (tester) async {
+    await tester.pumpWidget(_host(const PressFeedback.glass(child: Text('甲'))));
+    final label = find.text('甲');
+    final center = tester.getCenter(label);
+    final gesture = await tester.startGesture(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    var previous = _scaleOf(tester, label);
+    expect(previous, closeTo(1.06, 0.001));
+    await gesture.up();
+    await tester.pump();
+    for (var elapsed = 0; elapsed < 240; elapsed += 16) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final scale = _scaleOf(tester, label);
+      expect(scale, inInclusiveRange(1.0, previous));
+      expect((tester.getCenter(label) - center).distance, lessThan(0.01));
+      previous = scale;
+    }
+    expect(previous, 1);
+  });
+
   testWidgets('按下后先保持原尺寸，再收起并回弹', (tester) async {
     await tester.pumpWidget(_host(const PressFeedback.scale(child: Text('甲'))));
 
