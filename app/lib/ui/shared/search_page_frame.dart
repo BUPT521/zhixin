@@ -420,12 +420,12 @@ class _RangeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    // 选中项取正文色底、页面色文字（浅色下黑底白字，深色下浅底黑字）；未选中取
-    // 高一档的中性表面，深浅两套外观与换主题色都不用另配一组颜色。
+    // 选中项与讨论顶栏、专注计时和题目选项同一套选中态：主色浅底配主色文字；
+    // 未选中取高一档的中性表面与次要文字。深浅两套外观都从当前主题色派生。
     final background = selected
-        ? colors.onSurface
+        ? colors.primarySoft
         : colors.surfaceContainerHigh;
-    final foreground = selected ? colors.surface : colors.onSurfaceVariant;
+    final foreground = selected ? colors.primary : colors.onSurfaceVariant;
     return forui.FTappable.static(
       key: ValueKey('search-range-${range.name}'),
       selected: selected,

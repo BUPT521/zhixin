@@ -5,6 +5,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
 import 'package:zhixin/ui/features/all_items_page.dart';
@@ -173,6 +174,47 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('records-goal-chip-add')), findsOneWidget);
+    // 目标胶囊的选中态与查找范围、讨论胶囊和题目选项一致：主色浅底配主色文字，
+    // 未选中项回到页面底与描边，不再用黑底白字。
+    BoxDecoration goalChipDecoration(String key) =>
+        tester
+                .widget<Container>(
+                  find.descendant(
+                    of: find.byKey(ValueKey(key)),
+                    matching: find.byType(Container),
+                  ),
+                )
+                .decoration!
+            as BoxDecoration;
+    Color? goalChipLabelColor(String key, String label) => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(ValueKey(key)),
+            matching: find.text(label),
+          ),
+        )
+        .style
+        ?.color;
+    final chipColors = tester
+        .element(find.byKey(const ValueKey('records-goal-chip-all')))
+        .zhixin
+        .colors;
+    expect(
+      goalChipDecoration('records-goal-chip-all').color,
+      chipColors.primarySoft,
+    );
+    expect(
+      goalChipLabelColor('records-goal-chip-all', '全部'),
+      chipColors.primary,
+    );
+    expect(
+      goalChipDecoration('records-goal-chip-${seeded.goalB}').color,
+      chipColors.surface,
+    );
+    expect(
+      goalChipLabelColor('records-goal-chip-${seeded.goalB}', '线性代数'),
+      chipColors.onSurface,
+    );
     // 题目行：题干、知识点标签、掌握度四格与文字。
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('矩阵的秩'), findsOneWidget);

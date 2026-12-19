@@ -126,6 +126,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('静息选中胶囊与分段控件同取选中表面底色，浅色白底、深色亮灰', (tester) async {
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      final index = ValueNotifier<int>(0);
+      addTearDown(index.dispose);
+      await tester.pumpWidget(
+        buildHarness(index: index, brightness: brightness),
+      );
+      await tester.pumpAndSettle();
+      final painter =
+          tester
+                  .widget<CustomPaint>(
+                    find.byKey(const ValueKey('bottom-bar-platter')),
+                  )
+                  .painter!
+              as ZhixinLensPlatterPainter;
+      final selected =
+          (brightness == Brightness.light
+                  ? zhixinForuiTheme
+                  : zhixinDarkForuiTheme)
+              .extension<ZhixinTheme>()
+              .colors
+              .surfaceSelected;
+      expect(painter.color, selected, reason: '$brightness 的平底取选中表面色');
+      expect(
+        painter.color,
+        brightness == Brightness.light
+            ? const Color(0xFFFFFFFF)
+            : const Color(0xFF2F2F2F),
+      );
+    }
+  });
+
   testWidgets('手指在底栏上横向拖动滑动玻璃胶囊可平滑切换栏目，拖出边界不越界', (tester) async {
     final index = ValueNotifier<int>(0);
     addTearDown(index.dispose);

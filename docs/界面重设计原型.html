@@ -9,7 +9,7 @@
 [hidden]{display:none!important}
 :root{
   --brand:#2563EB;
-  --page:#FFFFFF; --sunk:#F3F4F6; --line:#E7E8EB; --ink:#14161A; --muted:#676B74; --faint:#9A9EA6;
+  --page:#F0F1F2; --sunk:#FFFFFF; --track:#EAEAEC; --line:#E8E8EA; --ink:#111111; --muted:#6B6B72; --faint:#9A9EA6;
   --warn:#A94C08; --warn-soft:#FEF1DF; --warn-ink:#7A3A06;
   --stage:#E9EAED;
   --glass:rgba(255,255,255,.74);
@@ -23,7 +23,7 @@
   --read:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif;
 }
 .dark{
-  --page:#000; --sunk:#17181B; --line:#2A2B2F; --ink:#ECECEE; --muted:#9D9DA5; --faint:#6E7078;
+  --page:#000; --sunk:#1A1A1A; --track:#1E1E20; --line:#2B2B2E; --ink:#ECECEE; --muted:#9D9DA5; --faint:#6E7078;
   --warn:#F0B070; --warn-soft:#3A2A14; --warn-ink:#FFDDB8;
   --stage:#101113; --glass:rgba(28,29,32,.72);
   --brand-soft:color-mix(in oklch,var(--brand) 30%,#26272B);
@@ -165,10 +165,10 @@ p,h1,h2,h3{margin:0}
 .tabbar button.on{color:var(--brand-ink);background:var(--brand-tint);font-weight:600}
 
 /* 分段与筛选 */
-.seg{display:flex;background:var(--sunk);border-radius:12px;padding:3px;margin:4px 20px 14px}
+.seg{display:flex;background:var(--track);border-radius:12px;padding:3px;margin:4px 20px 14px}
 .seg button{flex:1;height:34px;border-radius:9px;font-size:14px;color:var(--muted)}
 .seg button.on{background:var(--page);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
-.dark .seg button.on{background:#2A2B2F}
+.dark .seg button.on{background:#2F2F2F}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:0 20px 4px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
 .chip{height:32px;padding:0 14px;border-radius:16px;font-size:14px;white-space:nowrap;border:1px solid var(--line);color:var(--ink);flex:none}

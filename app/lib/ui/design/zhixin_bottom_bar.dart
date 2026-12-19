@@ -319,10 +319,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                       key: const ValueKey('bottom-bar-platter'),
                       painter: ZhixinLensPlatterPainter(
                         lift: _slider.lift,
-                        color: ZhixinGlassLens.platterOnGlass(
-                          theme,
-                          light: light,
-                        ),
+                        color: ZhixinGlassLens.platterOnGlass(theme),
                         borderRadius: kCapsuleRadius,
                         textDirection: Directionality.of(context),
                       ),

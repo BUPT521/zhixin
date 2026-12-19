@@ -433,9 +433,10 @@ void main() {
 
     expect(_swatchSelected(tester, '蓝主题色'), isFalse);
 
-    // 页面底色不随主题色改变：浅色页面是纯白。
-    expect(context.zhixin.colors.surface, const Color(0xFFFFFFFF));
-    expect(Theme.of(context).scaffoldBackgroundColor, const Color(0xFFFFFFFF));
+    // 页面底色不随主题色改变：浅色页面是中性浅灰，卡片才是纯白。
+    expect(context.zhixin.colors.surface, const Color(0xFFF0F1F2));
+    expect(Theme.of(context).scaffoldBackgroundColor, const Color(0xFFF0F1F2));
+    expect(context.zhixin.colors.card, const Color(0xFFFFFFFF));
     expect(tester.takeException(), isNull);
   });
 
@@ -644,7 +645,7 @@ void main() {
         await tester.tap(find.bySemanticsLabel('${accent.label}主题色'));
         await settle(tester);
 
-        // 换色之后页面底色仍是纯白或纯黑，主色换成了选中的主题色。
+        // 换色之后页面底色仍是浅灰或纯黑，主色换成了选中的主题色。
         final context = tester.element(find.byType(SettingsPage));
         final colors = context.zhixin.colors;
         expect(
@@ -654,7 +655,7 @@ void main() {
         expect(
           colors.surface,
           brightness == null
-              ? const Color(0xFFFFFFFF)
+              ? const Color(0xFFF0F1F2)
               : const Color(0xFF000000),
         );
         expect(Theme.of(context).scaffoldBackgroundColor, colors.surface);

@@ -209,6 +209,52 @@ void main() {
     await seedAll(tester);
     await openSearch(tester);
 
+    // 范围胶囊的选中态与其他可切换选项一致：主色浅底配主色文字，不再用黑底白字；
+    // 未选中项取抬高表面配次要文字。
+    ShapeDecoration rangeDecoration(SearchRange range) {
+      final chip = find.byKey(ValueKey('search-range-${range.name}'));
+      return tester
+              .widget<AnimatedContainer>(
+                find.descendant(
+                  of: chip,
+                  matching: find.byType(AnimatedContainer),
+                ),
+              )
+              .decoration!
+          as ShapeDecoration;
+    }
+
+    Color? rangeLabelColor(SearchRange range) {
+      final chip = find.byKey(ValueKey('search-range-${range.name}'));
+      return tester
+          .widget<Text>(
+            find.descendant(of: chip, matching: find.text(range.label)),
+          )
+          .style
+          ?.color;
+    }
+
+    final rangeColors = tester
+        .element(find.byKey(const ValueKey('search-range-all')))
+        .zhixin
+        .colors;
+    expect(rangeDecoration(SearchRange.all).color, rangeColors.primarySoft);
+    expect(rangeLabelColor(SearchRange.all), rangeColors.primary);
+    for (final range in SearchRange.values.where(
+      (range) => range != SearchRange.all,
+    )) {
+      expect(
+        rangeDecoration(range).color,
+        rangeColors.surfaceContainerHigh,
+        reason: '${range.label}未选中时取抬高表面',
+      );
+      expect(
+        rangeLabelColor(range),
+        rangeColors.onSurfaceVariant,
+        reason: '${range.label}未选中时取次要文字',
+      );
+    }
+
     await searchAll(tester, '泰勒');
     await pumpUntil(tester, find.text('题目 · 1'));
     await pumpUntil(tester, find.text('材料 · 1'));

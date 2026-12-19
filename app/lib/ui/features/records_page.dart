@@ -2036,7 +2036,8 @@ double _listBottomInset(BuildContext context, ZhixinTheme theme) =>
     MediaQuery.paddingOf(context).bottom +
     (_compactViewport(context) ? 0 : theme.space.xl);
 
-/// 目标胶囊：选中的一项用正文色实心，其余用描边；长按进入目标页。
+/// 目标胶囊：选中的一项与全应用其他选中态同用主色浅底配主色文字，其余用页面底色
+/// 与描边；长按进入目标页。
 class _GoalChip extends StatelessWidget {
   const _GoalChip({
     super.key,
@@ -2058,7 +2059,7 @@ class _GoalChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final foreground = selected ? theme.colors.surface : theme.colors.onSurface;
+    final foreground = selected ? theme.colors.primary : theme.colors.onSurface;
     return Semantics(
       button: true,
       selected: selected,
@@ -2074,7 +2075,7 @@ class _GoalChip extends StatelessWidget {
             constraints: BoxConstraints(minHeight: dense ? 34 : 36),
             padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 10),
             decoration: BoxDecoration(
-              color: selected ? theme.colors.onSurface : theme.colors.surface,
+              color: selected ? theme.colors.primarySoft : theme.colors.surface,
               borderRadius: BorderRadius.circular(999),
               border: selected
                   ? null

@@ -9,10 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 
-/// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色页面是纯白、
-/// 凹陷与卡片取浅灰，深色页面是纯黑、卡片近黑；默认主题色是蓝色。
-const _lightPaper = Color(0xFFFFFFFF);
-const _lightCard = Color(0xFFF3F4F6);
+/// 色板在 `ui/theme.dart` 里是私有的，测试按同一份色值核对：浅色页面是中性浅灰、
+/// 卡片是纯白，深色页面是纯黑、卡片与抬高表面分两档深灰；默认主题色是蓝色。
+const _lightPaper = Color(0xFFF0F1F2);
+const _lightCard = Color(0xFFFFFFFF);
 const _darkPaper = Color(0xFF000000);
 const _lightBrand = Color(0xFF2563EB);
 const _darkBrand = Color(0xFF5B9BFF);
@@ -33,14 +33,14 @@ const _blueDarkOnContainer = Color(0xFF7ABBFF);
 /// 换成别的主题色之后仍是同一组色值。
 const _darkInk = Color(0xFFECECEE);
 const _darkMuted = Color(0xFF9D9DA5);
-const _darkCard = Color(0xFF17181B);
-const _darkRaised = Color(0xFF17181B);
-const _darkSelected = Color(0xFF2A2B2F);
+const _darkCard = Color(0xFF1A1A1A);
+const _darkRaised = Color(0xFF1E1E20);
+const _darkSelected = Color(0xFF2F2F2F);
 const _darkCode = Color(0xFF0B0B0D);
-const _darkBorder = Color(0xFF2A2B2F);
+const _darkBorder = Color(0xFF2B2B2E);
 const _darkInputBorder = Color(0xFF45454B);
-const _lightField = Color(0xFFECEEF1);
-const _darkField = Color(0xFF202125);
+const _lightField = Color(0xFFF2F2F4);
+const _darkField = Color(0xFF262628);
 const _darkError = Color(0xFFFFB4AB);
 const _darkOnError = Color(0xFF690005);
 const _lightError = Color(0xFFBA1A1A);
@@ -70,13 +70,13 @@ const _accents = {
 
 /// 换主题色时不该动的颜色角色，深浅各一组。
 const _neutralRoles = [
-  Color(0xFFFFFFFF), // 浅色页面
-  Color(0xFFF3F4F6), // 浅色凹陷区与卡片
-  Color(0xFFF3F4F6), // 浅色抬高表面
-  Color(0xFF14161A), // 浅色正文
-  Color(0xFF676B74), // 浅色次要文字
-  Color(0xFFD3D5DA), // 浅色输入框描边
-  Color(0xFFE7E8EB), // 浅色容器描边
+  Color(0xFFF0F1F2), // 浅色页面
+  Color(0xFFFFFFFF), // 浅色卡片
+  Color(0xFFEAEAEC), // 浅色抬高表面
+  Color(0xFF111111), // 浅色正文
+  Color(0xFF6B6B72), // 浅色次要文字
+  Color(0xFFC9C9CE), // 浅色输入框描边
+  Color(0xFFE8E8EA), // 浅色容器描边
   _lightError,
   Color(0xFFFFFFFF), // 压住错误色
 ];
@@ -180,7 +180,7 @@ void main() {
     expect(dark.surface, _darkPaper);
     expect(light.primary, _lightBrand);
     expect(dark.primary, _darkBrand);
-    // 浅色页面是纯白，卡片与凹陷区是浅灰；分段选中项回到纯白，亮于轨道。
+    // 浅色页面是中性浅灰，卡片是纯白；分段选中项也是纯白，亮于抬高表面。
     expect(light.card, _lightCard);
     expect(light.card, isNot(light.surface));
     for (final color in [
@@ -198,7 +198,7 @@ void main() {
     // 输入框的填充面比所在卡片暗一档（深色下亮一档），换主题色也不变。
     expect(light.field, _lightField);
     expect(dark.field, _darkField);
-    expect(light.surfaceSelected, _lightPaper);
+    expect(light.surfaceSelected, _lightCard);
     expect(dark.surfaceSelected, _darkSelected);
     // 分段的选中底色在深浅两套里都比轨道亮一档：深色下不会出现一块比轨道
     // 更暗的底，切换时看起来像闪了一下黑。
@@ -920,7 +920,7 @@ void main() {
         ],
         reason: '${accent.label} 深色的中性色与错误色',
       );
-      // 页面与卡片在深浅两套里都是纯白或纯黑。
+      // 浅色页面是浅灰、卡片是纯白，深色页面是纯黑；卡片与页面不取同一档。
       expect(light.surface, _lightPaper);
       expect(dark.surface, _darkPaper);
       expect(light.field, _lightField);
@@ -1152,7 +1152,7 @@ double _contrast(Color foreground, Color background) {
 }
 
 /// 中性色：三通道相差不超过 [tolerance]。设计稿在纯中性里加了一点冷的倾向，
-/// `#676B74` 这类文字最差十三个通道值，肉眼看不出色相，也不会随主题色改变。
+/// `#6B6B72` 这类文字最差七个通道值，肉眼看不出色相，也不会随主题色改变。
 bool _neutral(Color color, {int tolerance = 16}) {
   final rgb = color.toARGB32();
   final r = (rgb >> 16) & 0xFF;

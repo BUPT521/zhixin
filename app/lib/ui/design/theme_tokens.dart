@@ -53,7 +53,7 @@ class _NeutralPalette {
   /// 比页面底色高一档的表面，例如搜索栏与分段条。
   final Color raised;
 
-  /// 分段控件选中项的底色；浅色下是纯白，深色下比 [raised] 再亮一档。
+  /// 底栏、侧栏与分段控件选中胶囊的底色；浅色下是纯白，深色下比 [raised] 再亮一档。
   final Color selectedSurface;
 
   /// 错误与危险操作的颜色。
@@ -65,15 +65,15 @@ class _NeutralPalette {
 
 const _NeutralPalette _lightNeutral = _NeutralPalette(
   brightness: Brightness.light,
-  ink: Color(0xFF14161A),
-  muted: Color(0xFF676B74),
-  paper: Color(0xFFFFFFFF),
-  card: Color(0xFFF3F4F6),
-  code: Color(0xFFF3F4F6),
-  border: Color(0xFFE7E8EB),
-  inputBorder: Color(0xFFD3D5DA),
-  field: Color(0xFFECEEF1),
-  raised: Color(0xFFF3F4F6),
+  ink: Color(0xFF111111),
+  muted: Color(0xFF6B6B72),
+  paper: Color(0xFFF0F1F2),
+  card: Color(0xFFFFFFFF),
+  code: Color(0xFFF0F0F2),
+  border: Color(0xFFE8E8EA),
+  inputBorder: Color(0xFFC9C9CE),
+  field: Color(0xFFF2F2F4),
+  raised: Color(0xFFEAEAEC),
   selectedSurface: Color(0xFFFFFFFF),
   error: Color(0xFFBA1A1A),
   onError: Color(0xFFFFFFFF),
@@ -84,13 +84,13 @@ const _NeutralPalette _darkNeutral = _NeutralPalette(
   ink: Color(0xFFECECEE),
   muted: Color(0xFF9D9DA5),
   paper: Color(0xFF000000),
-  card: Color(0xFF17181B),
+  card: Color(0xFF1A1A1A),
   code: Color(0xFF0B0B0D),
-  border: Color(0xFF2A2B2F),
+  border: Color(0xFF2B2B2E),
   inputBorder: Color(0xFF45454B),
-  field: Color(0xFF202125),
-  raised: Color(0xFF17181B),
-  selectedSurface: Color(0xFF2A2B2F),
+  field: Color(0xFF262628),
+  raised: Color(0xFF1E1E20),
+  selectedSurface: Color(0xFF2F2F2F),
   error: Color(0xFFFFB4AB),
   onError: Color(0xFF690005),
 );

@@ -92,10 +92,7 @@ class ZhixinSideRail extends StatelessWidget {
                                       ? theme.colors.surfaceContainerHigh
                                       : theme.colors.surfaceSelected)
                                 // 与底栏静息态同一块平底：不带投影与切面。
-                                : ZhixinGlassLens.platterOnGlass(
-                                    theme,
-                                    light: light,
-                                  ),
+                                : ZhixinGlassLens.platterOnGlass(theme),
                             shape: RoundedSuperellipseBorder(
                               borderRadius: BorderRadius.circular(
                                 (railWidth - _innerPadding * 2) / 2,

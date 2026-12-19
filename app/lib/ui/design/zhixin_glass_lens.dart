@@ -7,8 +7,8 @@ part of 'zhixin_glass.dart';
 /// 按 iOS 26 的做法拆成两层，随浮起进度 `lift` 交叉过渡：
 ///
 /// - 平底：画在图标与文字下面，一块不带投影、不带切面的纯色底，静息时只有它。
-///   底栏与侧栏压在玻璃上，取正文色的一成上下；分段控件压在轨道上，取
-///   [ZhixinColors.surfaceSelected]。
+///   底栏、侧栏与分段控件同取 [ZhixinColors.surfaceSelected]：浅色下是压在灰玻璃
+///   上的白底，深色下是压在深灰玻璃上更亮一档的灰底，主题色只出现在图标与文字上。
 /// - 透镜：画在图标与文字上面，面几乎透明，只有切面高光、暗色轮廓与外投影，
 ///   按住与拖动时透过它看得见下面的图标与文字。尺寸比槽位大一圈，底栏上会越出
 ///   玻璃底座的上下缘。
@@ -88,10 +88,10 @@ class ZhixinGlassLens {
     );
   }
 
-  /// 压在玻璃底座上的平底颜色（底栏与侧栏）：正文色叠一成上下，浅色下是一块浅灰，
-  /// 深色下是一块亮灰，换主题色时不变。
-  static Color platterOnGlass(ZhixinTheme theme, {required bool light}) =>
-      theme.colors.onSurface.withValues(alpha: light ? 0.07 : 0.13);
+  /// 压在玻璃底座上的平底颜色（底栏与侧栏）：与分段控件的选中项同取
+  /// [ZhixinColors.surfaceSelected]，浅色是纯白、深色比抬高表面亮一档，换主题色时
+  /// 不变。减少透明度时底座退回实色卡片，由调用方另取可见的一档。
+  static Color platterOnGlass(ZhixinTheme theme) => platterOnTrack(theme);
 
   /// 压在实色轨道上的平底颜色（分段控件）。
   static Color platterOnTrack(ZhixinTheme theme) =>
