@@ -18,6 +18,7 @@ import 'package:zhixin/data/db/drift/drift_raw.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 
 void main() {
   late SyncRepository repo;
@@ -435,7 +436,7 @@ void main() {
       filesDir: root.path,
       dbPath: path,
       appVersion: '1.0.0',
-      schemaVersion: 37,
+      schemaVersion: zhixinSchemaVersion,
     );
     final data = Uint8List.fromList([1, 2, 3]);
     final hash = sha256.convert(data).toString();

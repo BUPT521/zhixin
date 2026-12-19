@@ -38,6 +38,7 @@ const List<String> learningGoalStatuses = ['active', 'paused', 'done'];
 const List<String> materialSourceKinds = [
   'pdf',
   'docx',
+  'pptx',
   'markdown',
   'text',
   'image',

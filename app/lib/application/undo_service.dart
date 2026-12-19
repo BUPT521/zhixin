@@ -137,6 +137,8 @@ class UndoService {
           await txn.updateValues(table, rowId, {
             'content': payload['content'],
             'label': payload['label'],
+            if (payload.containsKey('image_hash'))
+              'image_hash': payload['image_hash'],
           });
         } else {
           throw const UserFailure('不支持撤销这种操作');

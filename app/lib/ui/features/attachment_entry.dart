@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../application/material_service.dart';
+import '../../application/pdf_import.dart';
+import '../../application/pptx_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/models/material.dart';
@@ -34,7 +36,7 @@ final class DocumentAttachment extends AttachmentChoice {
 }
 
 /// 抽屉里能选的文件扩展名。
-const documentExtensions = ['docx', 'txt', 'md'];
+const documentExtensions = ['pdf', 'pptx', 'docx', 'txt', 'md'];
 
 /// “添加内容”抽屉：图片与文件放在同一张卡片里，取消时返回 null。
 ///
@@ -68,7 +70,7 @@ Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
           key: const ValueKey('attachment-file'),
           icon: FLucideIcons.fileText,
           title: '从文件选择',
-          subtitle: 'Word 与纯文本',
+          subtitle: 'PDF、PPT、Word 与纯文本',
           onPress: () =>
               Navigator.of(sheetContext).pop(const DocumentAttachment()),
         ),
@@ -111,18 +113,40 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
   if (file == null || !context.mounted) return null;
   final title = _materialTitle(file.name);
   try {
-    final id = isDocxFile(file.name)
-        ? await material.importDocx(
-            document: await DocxImport.read(file.name, file.readAsByteStream()),
-            title: title,
-            expectedEpoch: epoch,
-          )
-        : await _importText(
-            material: material,
-            file: file,
-            title: title,
-            epoch: epoch,
-          );
+    if (isPdfFile(file.name) && (await file.length() ?? 0) > maxPdfBytes) {
+      throw const FormatException('PDF 文件超过 32 MB 限制');
+    }
+    if (isPptxFile(file.name) && (await file.length() ?? 0) > maxPptxBytes) {
+      throw const FormatException('PPTX 文件超过 16 MB 上限');
+    }
+    final String id;
+    if (isDocxFile(file.name)) {
+      id = await material.importDocx(
+        document: await DocxImport.read(file.name, file.readAsByteStream()),
+        title: title,
+        expectedEpoch: epoch,
+      );
+    } else if (isPdfFile(file.name)) {
+      id = (await material.importPdf(
+        fileName: file.name,
+        bytes: await file.readAsBytes(),
+        title: title,
+        expectedEpoch: epoch,
+      )).materialId;
+    } else if (isPptxFile(file.name)) {
+      id = await material.importPptx(
+        document: await PptxImport.read(file.name, file.readAsByteStream()),
+        title: title,
+        expectedEpoch: epoch,
+      );
+    } else {
+      id = await _importText(
+        material: material,
+        file: file,
+        title: title,
+        epoch: epoch,
+      );
+    }
     if (!context.mounted) return id;
     scope.broughtSources.add('material_page:$id:1');
     showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，发送后会读到它');

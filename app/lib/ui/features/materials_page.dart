@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 import '../design/theme.dart';
 
 import '../../app_scope.dart';
+import '../../application/user_failure.dart';
 import '../../domain/models/material.dart';
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
@@ -104,6 +105,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   bool _findOpen = false;
   bool _askOpen = false;
+  bool _refiningPage = false;
 
   /// 已经写进 `material.last_read_page` 的页码，避免同一页反复写。
   String? _markedMaterialId;
@@ -367,6 +369,71 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
+  /// 把当前页交给云端精细解析。轻量正文先留在本机，确认后才上传原 PDF。
+  Future<void> _refinePage(Material material, MaterialPage page) async {
+    if (_refiningPage) return;
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '精细解析第 ${page.pageNo} 页',
+      content: Text(
+        '将上传原 PDF 并让云端识别这一页，按页消耗积分。'
+        '未登录、未联网、积分不足或解析失败时，当前的轻量正文不会被改动。',
+      ),
+      confirmLabel: '开始精细解析',
+    );
+    if (!confirmed || !mounted) return;
+    final service = AppScope.of(context).library.material;
+    setState(() => _refiningPage = true);
+    try {
+      final result = await service.refinePdfPage(
+        materialId: material.id,
+        pageNo: page.pageNo,
+        expectedEpoch: service.dataEpoch,
+      );
+      if (!mounted) return;
+      final cost = result.costPoints > 0
+          ? '，消耗 ${_pointsText(result.costPoints)} 积分'
+          : '';
+      final changed =
+          result.page.content != page.content ||
+          result.page.label != page.label ||
+          result.page.imageHash != page.imageHash;
+      final message = changed
+          ? '已精细解析第 ${page.pageNo} 页$cost'
+          : '这一页没有得到新的解析结果$cost';
+      final receiptId = result.receiptId;
+      if (receiptId != null) {
+        showActionToast(
+          context,
+          message,
+          label: '撤销',
+          onPressed: () => _undoCorrection(receiptId),
+        );
+      } else {
+        showToast(context, message);
+      }
+    } on UserFailure catch (error) {
+      if (!mounted) return;
+      showToast(context, error.message);
+    } catch (error, stack) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '精细解析这一页',
+        kind: 'material_page_refine',
+        kept: '这一页仍是轻量解析的正文',
+      );
+    } finally {
+      if (mounted) setState(() => _refiningPage = false);
+    }
+  }
+
+  String _pointsText(double points) => points == points.roundToDouble()
+      ? groupDigits(points.round())
+      : points.toStringAsFixed(1);
+
   Future<void> _undoCorrection(String receiptId, {BuildContext? closeSheet}) {
     return undoCommitWithFeedback(
       context,
@@ -499,6 +566,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         enabled: _pages.isNotEmpty,
         onSelected: _openFind,
       ),
+      if (material.sourceKind == MaterialSourceKind.pdf)
+        ZhixinMenuItem(
+          label: '精细解析这一页',
+          enabled: page != null && !_refiningPage,
+          onSelected: () {
+            if (page != null) _refinePage(material, page);
+          },
+        ),
       ZhixinMenuItem(
         label: '更正这一页',
         enabled: page != null,
@@ -745,6 +820,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             padding: EdgeInsets.only(bottom: theme.space.sm),
             child: InlineNotice(message: _pagesNotice!, onRetry: _reload),
           ),
+        if (_refiningPage) const BusyLine(),
         MaterialPageHeading(
           pageNo: pageNo,
           totalPages: total,
@@ -792,7 +868,22 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               color: theme.colors.onSurfaceVariant,
             ),
           ),
-          if (material.sourceKind != MaterialSourceKind.docx) ...[
+          if (material.sourceKind == MaterialSourceKind.pdf &&
+              page != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: forui.FButton(
+                variant: forui.FButtonVariant.outline,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _refiningPage
+                    ? null
+                    : () => _refinePage(material, page),
+                prefix: const Icon(FLucideIcons.scanText),
+                child: const Text('精细解析这一页'),
+              ),
+            ),
+          ] else if (material.sourceKind != MaterialSourceKind.docx) ...[
             const SizedBox(height: 8),
             Align(
               alignment: AlignmentDirectional.centerStart,

@@ -323,11 +323,11 @@ type LLMConfig struct {
 	// BackgroundInstancePercent 是实例在途字节预算中后台批次最多占用的百分比，
 	// 其余留给前台。0 与 100 都表示不单独限制后台，具体比例按并发走查确定。
 	BackgroundInstancePercent int
-	// PDFParserURL 与 PDFParserKey 是云端 PDF 解析上游地址与鉴权密钥；为空时
-	// `/v1/materials/pdf/parse` 返回 503，不扣减积分（ADR-0125）。
+	// PDFParserURL 与 PDFParserKey 是按页精细解析上游地址与鉴权密钥；为空时
+	// `/v1/materials/pdf/parse` 返回 503，不扣减积分（ADR-0132）。
 	PDFParserURL string
 	PDFParserKey string
-	// PDFParserPageMicroYuan 是每页云端 PDF 解析的默认预估与结算单价（微元），
+	// PDFParserPageMicroYuan 是每页精细解析的默认预留与结算单价（微元），
 	// 默认 2000 微元/页（即 1 积分/页）。
 	PDFParserPageMicroYuan int64
 	// PDFParserTimeout 是一次云端 PDF 解析的总超时；上游卡住时按上游失败结算 0，

@@ -392,7 +392,7 @@ class ServerSyncRebaselineResult {
   final int generation;
 }
 
-/// 云端 PDF 解析分页与扣分结果（`POST /v1/materials/pdf/parse`）。
+/// 云端 PDF 按页精细解析结果与扣分（`POST /v1/materials/pdf/parse`）。
 class ServerPdfParsePage {
   const ServerPdfParsePage({
     required this.pageNo,
@@ -423,19 +423,10 @@ class ServerPdfParsePage {
 }
 
 class ServerPdfParseResult {
-  const ServerPdfParseResult({
-    required this.title,
-    required this.outlineJson,
-    required this.pageCount,
-    required this.pages,
-    required this.costPoints,
-  });
+  const ServerPdfParseResult({required this.pages, required this.costPoints});
 
   factory ServerPdfParseResult.fromJson(Map<String, Object?> json) =>
       ServerPdfParseResult(
-        title: json['title'] as String? ?? '',
-        outlineJson: json['outline_json'] as String? ?? '[]',
-        pageCount: (json['page_count'] as num?)?.toInt() ?? 0,
         pages: [
           for (final item in (json['pages'] as List? ?? const []))
             if (item is Map)
@@ -444,16 +435,10 @@ class ServerPdfParseResult {
         costPoints: (json['cost_points'] as num?)?.toDouble() ?? 0,
       );
 
-  final String title;
-  final String outlineJson;
-  final int pageCount;
   final List<ServerPdfParsePage> pages;
   final double costPoints;
 
   Map<String, Object?> toJson() => {
-    'title': title,
-    'outline_json': outlineJson,
-    'page_count': pageCount,
     'pages': [for (final page in pages) page.toJson()],
     'cost_points': costPoints,
   };

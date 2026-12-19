@@ -22,7 +22,7 @@ import 'raw_executor.dart';
 import 'sql.dart';
 import 'sqlite_settings.dart';
 
-/// 从这一版起的本地库提供无损数据转换升级至 schema 37。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 38。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
 class ClientSchemaDowngradeUnsupported implements Exception {
@@ -49,7 +49,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并从 v33–v36 无损转换升级至 schema 37（01 §7.3）。
+/// 打开本地库前检查并从 v33–v37 无损转换升级至 schema 38（01 §7.3）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -129,11 +129,13 @@ Future<void> _upgradeDatabase({
       fromVersion,
       assetsDir,
     );
-    final v37Data = _transformLegacyToV37(
-      fromVersion: fromVersion,
-      snapshot: snapshot,
-      now: now,
-    );
+    final v37Data = fromVersion == 37
+        ? _identityV37(snapshot)
+        : _transformLegacyToV37(
+            fromVersion: fromVersion,
+            snapshot: snapshot,
+            now: now,
+          );
     final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
     for (final hash in requiredHashes) {
       if (!snapshot.assetLengths.containsKey(hash)) {
@@ -296,8 +298,13 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'assessment')
         : const <Map<String, Object?>>[];
 
+    // v37 已经把业务表收拢为 Sync v2 的 12 张同步表；从 v37 升到 v38
+    // 只放开 PPTX 来源类型，业务行原样带入新结构，不再经过 v36 的投影。
+    final sourceTables = fromVersion >= 37
+        ? const [...syncedTableNames, 'memory_usage']
+        : _legacyBusinessTables;
     final legacyTables = <String, Map<String, Map<String, Object?>>>{};
-    for (final table in _legacyBusinessTables) {
+    for (final table in sourceTables) {
       if (!tables.contains(table)) {
         throw ClientSchemaUpgradeFailed('旧数据库缺少业务表 $table');
       }
@@ -396,6 +403,25 @@ _V37UpgradeBundle _transformLegacyToV37({
     now: now,
   );
 }
+
+/// v37 到 v38 没有表、列或取值转换：业务行与 memory_usage 原样复制。
+_V37UpgradeBundle _identityV37(_LegacySnapshot snapshot) => _V37UpgradeBundle(
+  syncedRows: {
+    for (final table in syncedTableNames)
+      table: [
+        for (final row
+            in snapshot.legacyTables[table]?.values ??
+                const <Map<String, Object?>>[])
+          Map<String, Object?>.from(row),
+      ],
+  },
+  memoryUsages: [
+    for (final row
+        in snapshot.legacyTables['memory_usage']?.values ??
+            const <Map<String, Object?>>[])
+      Map<String, Object?>.from(row),
+  ],
+);
 
 Map<String, Map<String, Map<String, Object?>>> _upgradeLegacyToV36Shape(
   Map<String, Map<String, Map<String, Object?>>> source,

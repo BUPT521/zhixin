@@ -115,6 +115,7 @@ void main() {
     expect(materialSourceKinds, [
       'pdf',
       'docx',
+      'pptx',
       'markdown',
       'text',
       'image',

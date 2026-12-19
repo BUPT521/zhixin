@@ -408,8 +408,8 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     // 客户端只向用户展示积分与天数，接口本身也只说积分（docs/积分规则.md 第 10 条）。
     final legend = daily != null && daily > 0
         ? '每天免费 ${groupDigits(daily)} 积分，用完之后扣购买积分；'
-              '聊天、嵌入与云端 PDF 解析共用，不同模型按实际成本折算，积分不过期。'
-        : '聊天、嵌入与云端 PDF 解析共用购买积分，不同模型按实际成本折算，积分不过期。';
+              '聊天、嵌入与 PDF 精细解析共用，不同模型按实际成本折算，积分不过期。'
+        : '聊天、嵌入与 PDF 精细解析共用购买积分，不同模型按实际成本折算，积分不过期。';
     // 一张卡片从余额说到档位：余额与刷新在上，档位各占一行、价格与积分只写一次，
     // 购买按钮落在自己那一行；说明与重试留在这张卡片的下方，不再和档位按钮挤在
     // 同一个 Wrap 里。概览要走一次网络，读完卡片淡入并上移几个像素，不在读完的
@@ -473,7 +473,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.xs),
                   child: Text(
-                    '聊天、嵌入与云端 PDF 解析都可使用。当天免费额度用完后才扣购买积分，余额跨日保留。',
+                    '聊天、嵌入与 PDF 精细解析都可使用。当天免费额度用完后才扣购买积分，余额跨日保留。',
                     style: theme.text.bodySmall.copyWith(
                       color: theme.colors.onSurfaceVariant,
                     ),

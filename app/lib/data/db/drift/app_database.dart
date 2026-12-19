@@ -14,7 +14,7 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
   _databaseCloseHooks[key] = hook;
 }
 
-/// drift 版的本地库（Schema 37，17 张表与 33 个索引）。
+/// drift 版的本地库（Schema 38，17 张表与 33 个索引）。
 @DriftDatabase(
   include: {
     'queries/attempts.drift',

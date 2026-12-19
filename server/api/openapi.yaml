@@ -1126,14 +1126,18 @@ paths:
   /v1/materials/pdf/parse:
     post:
       tags: [llm]
-      summary: 云端解析已上传的 PDF 材料并计入共享积分
+      summary: 按页精细解析已上传的 PDF 材料并计入共享积分
       description: |
-        读取客户端已通过 `PUT /v1/blobs/{sha256}` 上传的 PDF 文件，调用云端文档解析服务按页
-        抽取正文与目录大纲（复杂页可附关联图像哈希），并将实际成本通过统一积分链路计入每日
-        免费额度与已购买积分余额（ADR-0125）。未确认邮箱返回 403 `contact_unverified`；
-        PDF 附件尚未上传返回 404 `not_found`；积分不足返回 429 `quota_exceeded`；实例未配
-        置解析后端返回 503 `unavailable`（不扣减积分）；解析后端超时返回 502
-        `upstream_failed`，同样按失败结算 0。
+        首次导入 PDF 由客户端在端侧完成轻量文字提取，本接口只负责按需精细解析（ADR-0132）。
+        读取客户端已通过 `PUT /v1/blobs/{sha256}` 上传的 PDF 文件，把原始字节连同请求页范围
+        `[page_from, page_to]`（1-based 闭区间）交给上游 PaddleOCR 文档解析服务，上游只应处理
+        请求范围内的页面。服务端只保留范围内的页，按 `page_no` 去重并升序返回（复杂页可附
+        关联图像哈希），并按实际成本通过统一积分链路计入每日免费额度与已购买积分余额：
+        额度预留按请求页数乘以每页单价计算，上游报告成本时按上游成本结算，否则按过滤后
+        返回的页数乘以每页单价结算，没有返回页且没有成本时不扣分（ADR-0125）。未确认邮箱
+        返回 403 `contact_unverified`；PDF 附件尚未上传返回 404 `not_found`；积分不足返回
+        429 `quota_exceeded`；实例未配置解析后端返回 503 `unavailable`（不扣减积分）；
+        解析后端失败或超时返回 502 `upstream_failed`，释放预留并按失败结算 0。
       requestBody:
         required: true
         content:
@@ -1141,7 +1145,7 @@ paths:
             schema: { $ref: "#/components/schemas/PdfParseRequest" }
       responses:
         "200":
-          description: 分页解析结果与目录大纲
+          description: 请求页范围内的精细解析结果与本次实际积分
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PdfParseResult" }
@@ -2812,22 +2816,23 @@ components:
         generation: { type: integer, format: int64 }
     PdfParseRequest:
       type: object
-      required: [sha256]
+      required: [sha256, page_from, page_to]
       additionalProperties: false
       properties:
         sha256:
           type: string
           pattern: "^[0-9a-f]{64}$"
           description: 已上传至 `/v1/blobs/{sha256}` 的 PDF 文件 SHA-256
-        title:
-          type: string
-          maxLength: 200
-          description: 可选默认材料标题
-        estimated_pages:
+        page_from:
           type: integer
           minimum: 1
           maximum: 5000
-          description: 可选估算页数，用于预留积分上限校验
+          description: 请求精细解析的起始页码（1-based，闭区间包含），取值 1 到 5000，且不大于 page_to
+        page_to:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          description: 请求精细解析的结束页码（1-based，闭区间包含），取值 1 到 5000，且不小于 page_from
     PdfParsePage:
       type: object
       required: [page_no, content]
@@ -2838,11 +2843,8 @@ components:
         image_hash: { type: string, pattern: "^[0-9a-f]{64}$", description: '可选复杂公式或扫描页图像内容哈希；只回传该账号已保存、可通过 GET /v1/blobs/{sha256} 下载的页图' }
     PdfParseResult:
       type: object
-      required: [title, outline_json, page_count, pages, cost_points]
+      required: [pages, cost_points]
       properties:
-        title: { type: string }
-        outline_json: { type: string }
-        page_count: { type: integer }
         pages:
           type: array
           items: { $ref: "#/components/schemas/PdfParsePage" }
