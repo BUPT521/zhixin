@@ -2357,31 +2357,37 @@ class _LearningPageState extends State<LearningPage>
       expand: true,
     );
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    if (scale > 1.1) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    // 大字号或窄浮窗下，三键同排会把“检查这一步”“提交作答”省略成残词。
+    // 以玻璃条内实际可用宽度判断，不足一排放完整标签时把提交键整行放到第二排。
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (scale > 1.1 || constraints.maxWidth < 300) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: hint),
-              const SizedBox(width: 8),
-              Expanded(child: check),
+              Row(
+                children: [
+                  Expanded(child: hint),
+                  const SizedBox(width: 8),
+                  Expanded(child: check),
+                ],
+              ),
+              const SizedBox(height: 8),
+              submit,
             ],
-          ),
-          const SizedBox(height: 8),
-          submit,
-        ],
-      );
-    }
-    return Row(
-      children: [
-        Expanded(flex: 4, child: hint),
-        const SizedBox(width: 8),
-        Expanded(flex: 4, child: check),
-        const SizedBox(width: 8),
-        Expanded(flex: 3, child: submit),
-      ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(flex: 4, child: hint),
+            const SizedBox(width: 8),
+            Expanded(flex: 4, child: check),
+            const SizedBox(width: 8),
+            Expanded(flex: 3, child: submit),
+          ],
+        );
+      },
     );
   }
 

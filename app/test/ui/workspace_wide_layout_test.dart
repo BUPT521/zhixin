@@ -150,4 +150,44 @@ void main() {
     expect(find.byKey(const ValueKey('records-row-selected')), findsOneWidget);
     await preview(tester, 'wide-library-discussion');
   });
+
+  testWidgets('窄浮窗下题目操作条分两排，提交作答保持整行不省略', (tester) async {
+    await openApp(tester, size: const Size(306, 620));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '窄浮窗操作条检查题'),
+    ))!;
+    await tester.runAsync(() async {
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => LearningPage(questionId: questionId),
+        ),
+      );
+    });
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('learning-submit-button')),
+    );
+    await settle(tester);
+
+    final hint = tester.getRect(
+      find.byKey(const ValueKey('learning-hint-button')),
+    );
+    final check = tester.getRect(
+      find.byKey(const ValueKey('learning-check-button')),
+    );
+    final submit = tester.getRect(
+      find.byKey(const ValueKey('learning-submit-button')),
+    );
+
+    expect(find.text('检查这一步'), findsOneWidget);
+    expect(find.text('提交作答'), findsOneWidget);
+    expect(hint.top, moreOrLessEquals(check.top, epsilon: 0.5));
+    expect(submit.top, greaterThan(check.bottom));
+    // 提交键独占第二排，宽度接近整条玻璃操作条，而不是被压缩后显示省略号。
+    expect(submit.width, greaterThan(check.width * 1.8));
+    expect(tester.takeException(), isNull);
+  });
 }
