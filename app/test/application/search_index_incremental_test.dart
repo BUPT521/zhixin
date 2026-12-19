@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/embedding_client.dart';
+import 'package:zhixin/application/pptx_import.dart';
 import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
@@ -16,11 +17,13 @@ import 'package:zhixin/data/vector/vector_store.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
+import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
 import '../support/direct_vector_store.dart';
 import '../support/fixed_embedding_client.dart';
 import '../support/memory_vector_index.dart';
+import '../support/pptx_fixture.dart';
 import '../support/test_db.dart';
 
 /// 单一混合 collection 增量同步与重建测试。
@@ -163,6 +166,7 @@ class _CountingRepository extends EvidenceRepository {
   int stampScans = 0;
   int bodySources = 0;
   final List<int> bodyBatchSizes = [];
+  Future<void> Function(List<SemanticLocator> locators)? onSourceVersions;
 
   @override
   Future<List<SemanticSource>> semanticSources({int? limit}) {
@@ -183,6 +187,14 @@ class _CountingRepository extends EvidenceRepository {
     bodyBatchSizes.add(locators.length);
     bodySources += locators.length;
     return super.semanticSourcesFor(locators);
+  }
+
+  @override
+  Future<Map<String, String>> semanticSourceVersions(
+    List<SemanticLocator> locators,
+  ) async {
+    await onSourceVersions?.call(locators);
+    return super.semanticSourceVersions(locators);
   }
 }
 
@@ -356,6 +368,68 @@ class _AnyTextClient extends EmbeddingClient {
   void dispose() {}
 }
 
+/// 把文档嵌入停在第一次批量请求上，用来观察正文阶段是否已经独立确认。
+class _GatedEmbeddingClient extends EmbeddingClient {
+  _GatedEmbeddingClient(this.inner);
+
+  final EmbeddingClient inner;
+  final started = Completer<void>();
+  final release = Completer<void>();
+  bool _gated = false;
+
+  @override
+  EmbeddingModelSpec get spec => inner.spec;
+
+  @override
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) => inner.embed(text, purpose: purpose, writeCache: writeCache);
+
+  @override
+  Future<List<List<double>>> embedBatch(
+    List<String> texts, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
+    if (purpose == EmbeddingPurpose.document && !_gated) {
+      _gated = true;
+      if (!started.isCompleted) started.complete();
+      await release.future;
+    }
+    return inner.embedBatch(texts, purpose: purpose, writeCache: writeCache);
+  }
+
+  @override
+  void dispose() {}
+}
+
+/// 只让一个指定的备注片段与固定查询同向，其余来源走另一个方向。
+class _NoteQueryClient extends EmbeddingClient {
+  _NoteQueryClient(this.spec, {required this.query, required this.note});
+
+  @override
+  final EmbeddingModelSpec spec;
+  final String query;
+  final String note;
+
+  @override
+  Future<List<double>> embed(
+    String text, {
+    required EmbeddingPurpose purpose,
+    bool writeCache = false,
+  }) async {
+    final normalized = text.trim();
+    return normalized == query || normalized == note
+        ? const [1.0, 0.0, 0.0, 0.0]
+        : const [0.0, 1.0, 0.0, 0.0];
+  }
+
+  @override
+  void dispose() {}
+}
+
 /// 嵌入时顺带写入一份新数据：用来制造“刷新期间又有改动”的情形。
 class _LateWriteClient extends EmbeddingClient {
   _LateWriteClient({required this.inner, required this.onEmbed});
@@ -395,6 +469,242 @@ class _LateWriteClient extends EmbeddingClient {
 }
 
 void main() {
+  test('全文先于嵌入确认写入，嵌入完成后同一来源带向量', () async {
+    final gate = _GatedEmbeddingClient(
+      FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+    );
+    final r = await _buildRig(clientFor: (_) => gate);
+    addTearDown(r.close);
+    addTearDown(() {
+      if (!gate.release.isCompleted) gate.release.complete();
+    });
+
+    final running = r.service.refresh();
+    await gate.started.future;
+    final key = _pageKey(r.corpus.materialA, 1);
+    final before = r.index.indexedSources([key])[key];
+    expect(before, isNotNull);
+    expect(before!.hasVector, isFalse, reason: '嵌入尚未返回，全文已经写入');
+    expect(
+      r.index
+          .searchText('熵是系统混乱程度的度量', k: 5, includeContent: true)
+          .any((hit) => hit.sourceKey == key),
+      isTrue,
+      reason: '全文阶段完成后关键词检索立即命中',
+    );
+    expect(r.index.entryCount, 8);
+
+    gate.release.complete();
+    final result = await running;
+    expect(result.embedded, 4);
+    final after = r.index.indexedSources([key])[key]!;
+    expect(after.hasVector, isTrue);
+    expect(after.sourceVersion, before.sourceVersion);
+    expect(r.index.entryCount, 8, reason: '向量阶段更新同一主键，不另造条目');
+  });
+
+  test('空页不进入全文或向量索引，也不计入嵌入失败', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    final emptyMaterial = await r.materials.createWithPages(
+      title: '只有图片的材料',
+      pages: const [
+        (
+          pageNo: 1,
+          content: '',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
+    );
+    final refresh = await r.service.refresh();
+    expect(refresh.failed, 0);
+    expect(refresh.embedded, 4);
+    expect(refresh.textWritten, 8, reason: '空页不进入来源清单');
+    expect(refresh.total, 8);
+    expect(r.index.indexedSources([_pageKey(emptyMaterial, 1)]), isEmpty);
+    expect(r.index.entryCount, 8);
+  });
+
+  test('新增来源在全文确认前已变化时不写入，也不抬高来源计数', () async {
+    final r = await _buildRig(clientFor: (_) => _AnyTextClient(_spec));
+    addTearDown(r.close);
+    final pageId = await r.materials.addPage(
+      materialId: r.corpus.materialB,
+      pageNo: 2,
+      content: '新增页面的最初正文',
+    );
+    final key = _pageKey(r.corpus.materialB, 2);
+    var mutated = false;
+    r.repository.onSourceVersions = (locators) async {
+      if (mutated || !locators.any((locator) => locator.sourceKey == key)) {
+        return;
+      }
+      mutated = true;
+      await updateRow(
+        r.rig.db,
+        'material_page',
+        {'content': '写入前已经再次更正的正文', 'updated_at': '2026-12-19T12:00:00.000Z'},
+        where: 'id = ?',
+        whereArgs: [pageId],
+      );
+    };
+
+    final refresh = await r.service.refresh();
+    expect(mutated, isTrue);
+    expect(refresh.lateSkipped, greaterThanOrEqualTo(1));
+    expect(r.index.indexedSources([key]), isEmpty);
+    expect(r.index.sourceCount, 8, reason: '未写入的新来源不能计入来源数');
+    expect(refresh.textWritten, 8);
+
+    r.repository.onSourceVersions = null;
+    final retry = await r.service.refresh();
+    expect(retry.failed, 0);
+    final indexed = r.index.indexedSources([key])[key]!;
+    expect(
+      indexed.sourceVersion,
+      (await r.repository.semanticSourceOfRow(
+        'material_page',
+        pageId,
+      ))!.sourceVersion,
+    );
+    expect(r.index.sourceCount, 9);
+  });
+
+  test('带语义块的备注语义命中按同一块边界定位摘要', () async {
+    const query = '怎样理解理想气体的状态参数';
+    const note = '两个热源之间工作的可逆循环具有相同效率。';
+    final body = '正文只介绍热源的分类与条件。${'补充说明' * 30}';
+    final blocks = [
+      SemanticBlock(kind: SemanticBlockKind.body, text: body),
+      const SemanticBlock(kind: SemanticBlockKind.notes, text: note),
+    ];
+    final content = renderSemanticBlocks(blocks);
+    final chunks = semanticPageChunks(content, blocks: blocks);
+    expect(chunks, hasLength(2));
+    expect(chunks.last.text, note);
+    final client = _NoteQueryClient(_spec, query: query, note: note);
+    final r = await _buildRig(clientFor: (_) => client);
+    addTearDown(r.close);
+    final materialId = await r.materials.createWithPages(
+      title: '热机讲义',
+      kind: MaterialSourceKind.pptx,
+      pages: [
+        (
+          pageNo: 1,
+          content: content,
+          label: null,
+          imageHash: null,
+          semanticBlocks: blocks,
+        ),
+      ],
+    );
+    expect((await r.service.refresh()).failed, 0);
+
+    final result = await r.service.search(
+      query,
+      scope: const EvidenceScope.userAll(),
+      limit: 20,
+    );
+    final hit = result.hits.singleWhere(
+      (hit) => hit.location.materialId == materialId,
+    );
+    expect(hit.semantic, isTrue, reason: '查询与正文没有字面重合');
+    expect(
+      hit.snippet,
+      contains('两个热源之间工作的可逆循环'),
+      reason: '备注语义命中的摘要要落在备注块，而不是页首',
+    );
+    expect(hit.snippet, isNot(contains('正文只介绍热源')));
+  });
+
+  test('PPTX 正文与备注在同页分别切片、分别向量化，引用仍指向同一页', () async {
+    final client = _FailableClient(_AnyTextClient(_spec));
+    final r = await _buildRig(clientFor: (_) => client);
+    addTearDown(r.close);
+    final deck = await PptxImport.read(
+      '条件概率.pptx',
+      Stream.value(pptxFixture()),
+    );
+    final materialId = await r.materials.createWithPages(
+      title: '条件概率',
+      kind: MaterialSourceKind.pptx,
+      pages: deck.pages,
+    );
+    final pages = await r.materials.pages(materialId);
+    final first = pages.firstWhere((page) => page.pageNo == 1);
+    final blocks = first.semanticBlocks!;
+    expect(
+      blocks.map((block) => block.kind),
+      containsAll([
+        SemanticBlockKind.title,
+        SemanticBlockKind.body,
+        SemanticBlockKind.table,
+        SemanticBlockKind.notes,
+      ]),
+    );
+    final chunks = semanticPageChunks(first.content, blocks: blocks);
+    final bodyChunk = chunks.firstWhere(
+      (chunk) => chunk.text.contains('条件概率的定义是'),
+    );
+    final noteChunk = chunks.firstWhere(
+      (chunk) => chunk.text.contains('先复习条件概率的定义'),
+    );
+    expect(bodyChunk.text, isNot(contains('先复习条件概率的定义')));
+    expect(noteChunk.text, isNot(contains('条件概率的定义是 P(A|B)')));
+    expect(noteChunk.index, greaterThan(bodyChunk.index));
+
+    final refresh = await r.service.refresh();
+    expect(refresh.failed, 0);
+    final key = _pageKey(materialId, 1);
+    final indexed = r.index.indexedSources([key])[key]!;
+    expect(indexed.hasVector, isTrue);
+    expect(indexed.chunks, chunks.length);
+    expect(client.embedded, contains(bodyChunk.text));
+    expect(client.embedded, contains(noteChunk.text));
+    expect(
+      client.embedded.where(
+        (text) =>
+            text.contains('条件概率的定义是 P(A|B)') && text.contains('先复习条件概率的定义'),
+      ),
+      isEmpty,
+      reason: '正文与备注不能合成同一段嵌入输入',
+    );
+
+    final noteHits = r.index
+        .searchText('先复习', k: 20, includeContent: true)
+        .where((hit) => hit.sourceKey == key)
+        .toList();
+    expect(noteHits, hasLength(1));
+    expect(noteHits.single.content, contains('先复习条件概率的定义'));
+    expect(noteHits.single.content, isNot(contains('条件概率的定义是 P(A|B)')));
+
+    final emptyPage = pages.firstWhere((page) => page.content.trim().isEmpty);
+    expect(
+      r.index.indexedSources([_pageKey(materialId, emptyPage.pageNo)]),
+      isEmpty,
+    );
+
+    await r.materials.correctPage(pageId: first.id, content: '手工更正的正文');
+    expect((await r.materials.page(materialId, 1))!.semanticBlocks, isNull);
+    final notesOnly = pages.firstWhere(
+      (page) =>
+          page.semanticBlocks != null &&
+          page.semanticBlocks!.every(
+            (block) => block.kind == SemanticBlockKind.notes,
+          ),
+    );
+    await r.materials.replacePageContent(
+      pageId: notesOnly.id,
+      content: '精细解析返回的正文',
+    );
+    expect(
+      (await r.materials.page(materialId, notesOnly.pageNo))!.semanticBlocks,
+      isNull,
+    );
+  });
+
   test('第一次刷新写入全部来源，只为材料页与题目生成向量', () async {
     final r = await _buildRig();
     addTearDown(r.close);
@@ -516,11 +826,19 @@ void main() {
     final partial = r.index.indexedSources([key])[key]!;
     expect(partial.sourceVersion, source!.sourceVersion);
     expect(partial.hasVector, isFalse);
+    expect(
+      r.index
+          .searchText('熵衡量系统的混乱程度', k: 5, includeContent: true)
+          .any((hit) => hit.sourceKey == key),
+      isTrue,
+      reason: '嵌入失败后最新正文仍可按关键词命中',
+    );
 
     client.failing.remove(_revisedEntropy);
     final retry = await r.service.refresh();
     expect(retry.embedded, 1);
     expect(retry.failed, 0);
+    expect(retry.textWritten, 0, reason: '正文已是最新版本，只补向量');
     expect(retry.contentRead, 1, reason: '正文未变，只因为缺向量才再读一次');
     expect(r.repository.bodySources, 10);
     expect(r.index.indexedSources([key])[key]!.hasVector, isTrue);
@@ -645,7 +963,7 @@ void main() {
     signature = 'all';
     r.service.configure(client: r.client, canSend: (_) => true);
     final third = await r.service.refresh();
-    expect(third.textWritten, 1);
+    expect(third.textWritten, 0, reason: '正文没有变化，只在向量阶段补回这一页');
     expect(third.embedded, 1);
     expect(third.contentRead, 1, reason: '只为补回向量的材料 B 那一页读取正文');
     expect(third.chunked, 1);
@@ -1060,15 +1378,15 @@ void main() {
     expect(first.textWritten, 9, reason: '原来 8 条来源加 1 篇长页');
     expect(
       store.lastWrittenEntries,
-      8 + longChunks,
-      reason: '8 条单片段来源加长页的 $longChunks 个片段',
+      8 + longChunks + 4 + longChunks,
+      reason: '全文阶段写入 8 条单片段来源与长页片段，向量阶段重新写入 4 条单片段来源与长页片段',
     );
     expect(store.lastRemovedEntries, 0);
 
     await r.materials.correctPage(pageId: pageId, content: '熵');
     final second = await r.service.refresh();
     expect(second.textWritten, 1);
-    expect(store.lastWrittenEntries, 1);
+    expect(store.lastWrittenEntries, 2, reason: '全文阶段与向量阶段各写一次这一页');
     expect(store.lastRemovedEntries, longChunks - 1);
     expect(second.removed, longChunks - 1);
   });

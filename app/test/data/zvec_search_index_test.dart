@@ -345,6 +345,78 @@ void main() {
     );
   });
 
+  test('换模型后清掉旧 collection，旧向量空间不再命中并按新索键重建', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('zhixin-index-model-');
+    addTearDown(() async {
+      try {
+        await root.delete(recursive: true);
+      } on FileSystemException {
+        // 清不掉时留给系统临时目录。
+      }
+    });
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final corpus = await _seed(db);
+    final repository = EvidenceRepository(db);
+    final service = SearchIndexService(
+      repository: repository,
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors),
+      indexPath: root.path,
+      storeOpener: _opener(root.path),
+      queryTimeout: const Duration(seconds: 20),
+    );
+    addTearDown(service.close);
+
+    expect((await service.refresh()).failed, 0);
+    final firstSearch = await service.search(
+      _querySynonym,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(
+      firstSearch.hits.map((hit) => hit.identity),
+      contains(corpus.entropyPage),
+    );
+    expect((await service.stats()).entries, 3);
+
+    const specB = EmbeddingModelSpec(
+      id: 'integration-embed-v2',
+      dim: 4,
+      provider: 'test',
+    );
+    service.configure(
+      client: FixedEmbeddingClient(spec: specB, vectors: _vectors),
+    );
+    expect(
+      (await service.stats()).entries,
+      0,
+      reason: '新模型键打开的是空 collection，旧向量不参与检索',
+    );
+    final rebuilt = await service.refresh();
+    expect(rebuilt.failed, 0);
+    expect(rebuilt.embedded, 2);
+    expect((await service.stats()).modelKey, specB.indexKey);
+    expect((await service.stats()).entries, 3);
+    final secondSearch = await service.search(
+      _querySynonym,
+      scope: const EvidenceScope.userAll(),
+      limit: 6,
+    );
+    expect(secondSearch.usable, isTrue);
+    expect(
+      secondSearch.hits.map((hit) => hit.identity),
+      contains(corpus.entropyPage),
+    );
+    final modelDirectories = Directory(
+      p.join(root.path, documentCollectionDirectoryName),
+    ).listSync().whereType<Directory>().toList();
+    expect(modelDirectories, hasLength(1), reason: '旧模型的 collection 已清掉');
+  });
+
   test('长页切成多段之后只占一个命中名额，摘要落在命中段附近', () async {
     if (reason != null) {
       markTestSkipped(reason);

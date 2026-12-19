@@ -48,15 +48,19 @@ class SemanticSource {
     required this.content,
     required this.sourceVersion,
     this.updatedAt,
+    this.semanticBlocks,
   });
 
   final SemanticLocator locator;
   final String content;
   final String sourceVersion;
   final DateTime? updatedAt;
+
+  /// 解析器保留的页内语义块；没有块的来源按整段正文切片。
+  final List<SemanticBlock>? semanticBlocks;
 }
 
-/// 一条来源的轻量版本戳：定位与只由时间字段、正文长度算出的戳，不含正文。
+/// 一条来源的轻量版本戳：定位与只由时间字段、正文与语义块长度算出的戳。
 class SemanticSourceStamp {
   const SemanticSourceStamp({
     required this.locator,
@@ -71,7 +75,7 @@ class SemanticSourceStamp {
   final int contentBytes;
 }
 
-/// 来源的轻量版本戳：只由行的时间字段与正文长度算出，不读取正文。
+/// 来源的轻量版本戳：只由行的时间字段与正文、语义块列的长度算出。
 ///
 /// 索引刷新先用它判断哪些来源需要读正文：时间字段或任一正文列的长度变了，
 /// 戳就随之改变。它只用于跳过未变化的来源，不替代 [evidenceSourceVersion]，
@@ -486,6 +490,7 @@ class EvidenceRepository {
       createdAt: hit.createdAt,
       materialTitle: row.title,
       text: content,
+      semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
     );
   }
 
@@ -710,6 +715,7 @@ class EvidenceRepository {
           content: content,
           sourceVersion: evidenceSourceVersion(content, row.updatedAt),
           updatedAt: optionalDateTime(row.updatedAt),
+          semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
         ),
       );
     }
@@ -788,7 +794,7 @@ class EvidenceRepository {
     return result;
   }
 
-  /// 语义索引来源的轻量扫描：只取定位、时间字段与正文长度，不读取正文。
+  /// 语义索引来源的轻量扫描：只取定位、时间字段与正文、语义块长度。
   ///
   /// 返回顺序与 [semanticSources] 一致，刷新先拿它逐条判断哪些来源需要读正文，
   /// 再对需要的来源调用 [semanticSourcesFor]。四段查询的行筛选与 [semanticSources]
@@ -801,9 +807,11 @@ class EvidenceRepository {
     final pages = await _db.rawQuery(
       'SELECT mp.material_id, mp.page_no, mp.updated_at, '
       'length(mp.content) AS content_length, '
+      "length(coalesce(mp.semantic_blocks_json, '')) AS blocks_length, "
       'length(CAST(mp.content AS BLOB)) AS content_bytes '
       'FROM material_page mp JOIN material m ON m.id = mp.material_id '
       'WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL '
+      "AND trim(mp.content, char(9, 10, 11, 12, 13, 32)) <> '' "
       'ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
     );
     for (final row in pages) {
@@ -820,7 +828,10 @@ class EvidenceRepository {
           ),
           stamp: evidenceSourceStamp(
             times: [updatedAt],
-            lengths: [row['content_length'] as int? ?? 0],
+            lengths: [
+              row['content_length'] as int? ?? 0,
+              row['blocks_length'] as int? ?? 0,
+            ],
           ),
           contentBytes: row['content_bytes'] as int? ?? 0,
         ),
@@ -999,6 +1010,7 @@ class EvidenceRepository {
           content: content,
           sourceVersion: evidenceSourceVersion(content, row.updatedAt),
           updatedAt: optionalDateTime(row.updatedAt),
+          semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
         );
       }
     }
@@ -1198,6 +1210,7 @@ class EvidenceRepository {
           content: row.content,
           sourceVersion: evidenceSourceVersion(row.content, row.updatedAt),
           updatedAt: optionalDateTime(row.updatedAt),
+          semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
         );
       case 'question':
         final questionId = locator.questionId;
@@ -1274,6 +1287,7 @@ class EvidenceRepository {
           content: row.content,
           sourceVersion: evidenceSourceVersion(row.content, row.updatedAt),
           updatedAt: optionalDateTime(row.updatedAt),
+          semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
         );
       case 'question':
         final row = await _db.selectGenerated(

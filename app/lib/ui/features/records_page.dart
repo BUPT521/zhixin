@@ -1468,6 +1468,7 @@ class _RecordsPageState extends State<RecordsPage>
               content: draft.content,
               label: draft.label,
               imageHash: null,
+              semanticBlocks: null,
             ),
         ],
       );

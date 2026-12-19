@@ -23,13 +23,13 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('新库是 Schema 38：17 张表、33 个索引且无 triggers/FTS', () async {
+  test('新库是 Schema 39：17 张表、33 个索引且无 triggers/FTS', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
-    expect(zhixinSchemaVersion, 38);
+    expect(zhixinSchemaVersion, 39);
     expect(zhixinSyncProtocolVersion, 2);
 
     final tables = await db.rawQuery(
@@ -222,7 +222,7 @@ void main() {
     }
   });
 
-  test('v35/v36 旧库无损转换升级到 v38 并核对附件、题目与 UTC 时间', () async {
+  test('v35/v36 旧库无损转换升级到 v39 并核对附件、题目与 UTC 时间', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v37_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -342,7 +342,7 @@ void main() {
     );
   });
 
-  test('v37 旧库升级到 v38 时原样保留业务行并接受 PPTX 来源', () async {
+  test('v38 旧库升级到 v39 时原样保留业务行并补上语义块空列', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v38_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -382,7 +382,10 @@ void main() {
       ['p1', 'm1', 1, '', '旧版正文', null, stamp, stamp, null],
     );
     await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-    await app.customStatement('PRAGMA user_version = 37');
+    await app.customStatement(
+      'ALTER TABLE material_page DROP COLUMN semantic_blocks_json',
+    );
+    await app.customStatement('PRAGMA user_version = 38');
     await app.close();
 
     final upgraded = await openZhixinDatabase(path: dbPath);
@@ -398,6 +401,13 @@ void main() {
     expect(
       (await selectRows(upgraded, 'material_page')).single['content'],
       '旧版正文',
+    );
+    expect(
+      (await selectRows(
+        upgraded,
+        'material_page',
+      )).single['semantic_blocks_json'],
+      isNull,
     );
     await WriteTransactions(upgraded).run((txn) async {
       await txn.insertValues('material', {

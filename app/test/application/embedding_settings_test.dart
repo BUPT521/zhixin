@@ -17,6 +17,27 @@ import '../support/test_db.dart';
 /// 语义索引配置的入口：保存一次同时写入存储并换掉嵌入来源，页面不再分别调用
 /// 数据层与 `AppScopeState`。
 void main() {
+  test('旧配置里保存的文本处理版本不会阻止按当前版本重建索引', () {
+    final restored = EmbeddingConfig.fromJson({
+      'enabled': true,
+      'provider': 'server',
+      'model': 'zhixin-embedding-v2',
+      'dim': 1024,
+      'share_scope': 'off',
+      'text_version': 'zhixin-text-v2',
+    })!;
+    expect(restored.spec.textVersion, semanticTextVersion);
+    expect(
+      restored.spec.indexKey,
+      const EmbeddingModelSpec(
+        id: 'zhixin-embedding-v2',
+        dim: 1024,
+        provider: 'server',
+      ).indexKey,
+    );
+    expect(restored.toJson().containsKey('text_version'), isFalse);
+  });
+
   test('保存配置时写入存储并应用，停用后索引按未配置处理', () async {
     final db = await openTestDb();
     final spec = EmbeddingModelSpec(

@@ -22,7 +22,7 @@ import 'raw_executor.dart';
 import 'sql.dart';
 import 'sqlite_settings.dart';
 
-/// 从这一版起的本地库提供无损数据转换升级至 schema 38。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 39。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
 class ClientSchemaDowngradeUnsupported implements Exception {
@@ -49,7 +49,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并从 v33–v37 无损转换升级至 schema 38（01 §7.3）。
+/// 打开本地库前检查并从 v33–v38 无损转换升级至 schema 39（01 §7.3）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -129,7 +129,7 @@ Future<void> _upgradeDatabase({
       fromVersion,
       assetsDir,
     );
-    final v37Data = fromVersion == 37
+    final v37Data = fromVersion >= 37
         ? _identityV37(snapshot)
         : _transformLegacyToV37(
             fromVersion: fromVersion,

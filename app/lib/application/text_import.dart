@@ -105,6 +105,7 @@ TextImport _parseText(String fileName, Uint8List bytes) {
         content: section.content,
         label: section.label,
         imageHash: null,
+        semanticBlocks: null,
       ),
   ]);
 }

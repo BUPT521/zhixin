@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/pptx_import.dart';
 import 'package:zhixin/domain/rules/content_identity.dart';
+import 'package:zhixin/domain/rules/embedding.dart';
 
 import '../support/pptx_fixture.dart';
 
@@ -73,6 +74,22 @@ void main() {
       '第一行\n'
       '第二行\t制表符：字段文字',
     );
+    final blocks = deck.pages.first.semanticBlocks!;
+    expect(blocks.map((block) => block.kind), [
+      SemanticBlockKind.title,
+      SemanticBlockKind.body,
+      SemanticBlockKind.table,
+      SemanticBlockKind.body,
+      SemanticBlockKind.body,
+      SemanticBlockKind.notes,
+    ]);
+    expect(blocks.last.text, '先复习条件概率的定义。\n备注第二段。');
+    expect(
+      blocks
+          .where((block) => block.kind != SemanticBlockKind.notes)
+          .every((block) => !block.text.contains('先复习条件概率的定义')),
+      isTrue,
+    );
   });
 
   test('备注只取 body 占位符，空备注不加标记，纯备注页不留前导空行', () async {
@@ -104,6 +121,8 @@ void main() {
     expect(notesOnly.label, isNull);
     expect(notesOnly.content, '备注\n只有备注也要保留。\n第二段备注。');
     expect(notesOnly.content, isNot(startsWith('\n')));
+    expect(notesOnly.semanticBlocks!.single.kind, SemanticBlockKind.notes);
+    expect(emptyPage.semanticBlocks, isEmpty);
   });
 
   test('嵌套表格与多段落单元格保留文字，空表格和空行不产生形状块', () async {

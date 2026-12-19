@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import '../models/evidence_id.dart';
 
 /// 文本处理版本：切块方式、规范化方式或索引字段改变时递增，旧索引据此失效。
-const String semanticTextVersion = 'zhixin-text-v2';
+const String semanticTextVersion = 'zhixin-text-v3';
 
 /// 一次嵌入使用的模型；模型标识、维度与文本处理版本共同决定索引是否可复用。
 class EmbeddingModelSpec {
@@ -73,6 +73,125 @@ bool isSemanticVectorSource(SemanticLocator locator) =>
 const int semanticChunkMaxChars = 320;
 const int semanticChunkOverlap = 40;
 
+/// 页内语义块的类型；标题、形状正文、表格与演讲者备注分别保留边界。
+enum SemanticBlockKind {
+  title('title'),
+  body('body'),
+  table('table'),
+  notes('notes');
+
+  const SemanticBlockKind(this.value);
+
+  final String value;
+
+  static SemanticBlockKind? fromValue(Object? value) {
+    for (final kind in values) {
+      if (kind.value == value) return kind;
+    }
+    return null;
+  }
+}
+
+/// 解析结果中的一块页内文字；同一张幻灯片保留标题、正文、表格与备注的边界。
+class SemanticBlock {
+  const SemanticBlock({required this.kind, required this.text});
+
+  final SemanticBlockKind kind;
+  final String text;
+
+  Map<String, Object?> toJson() => {'kind': kind.value, 'text': text};
+
+  static SemanticBlock? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final kind = SemanticBlockKind.fromValue(value['kind']);
+    final text = value['text'];
+    if (kind == null || text is! String) return null;
+    return SemanticBlock(kind: kind, text: text);
+  }
+}
+
+/// 把语义块序列化为 `material_page.semantic_blocks_json` 的 JSON 文本。
+String encodeSemanticBlocks(Iterable<SemanticBlock> blocks) =>
+    jsonEncode([for (final block in blocks) block.toJson()]);
+
+/// 解出页内语义块；空值、损坏或包含未知类型的文本按没有块处理。
+List<SemanticBlock>? decodeSemanticBlocks(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final value = jsonDecode(raw);
+    if (value is! List) return null;
+    final blocks = <SemanticBlock>[];
+    for (final item in value) {
+      final block = SemanticBlock.fromJson(item);
+      if (block == null) return null;
+      blocks.add(block);
+    }
+    return blocks;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 按块类型渲染材料页的展示正文：正文与备注各自成段，备注前保留“备注”标记。
+String renderSemanticBlocks(Iterable<SemanticBlock> blocks) {
+  final body = <String>[];
+  final notes = <String>[];
+  for (final block in blocks) {
+    final text = block.text.trim();
+    if (text.isEmpty) continue;
+    (block.kind == SemanticBlockKind.notes ? notes : body).add(text);
+  }
+  if (body.isEmpty) {
+    return notes.isEmpty ? '' : '备注\n${notes.join('\n\n')}';
+  }
+  if (notes.isEmpty) return body.join('\n\n');
+  return '${body.join('\n\n')}\n\n备注\n${notes.join('\n\n')}';
+}
+
+/// 一页文本按语义块切块：正文块与备注块各自切片，片段只属于这一页。
+///
+/// 没有语义块的页按整页文本沿用普通切块规则。带块的页把标题、形状与表格
+/// 正文作为一组、备注作为一组，两组各自按同样的字符上限与重叠切分，再依次
+/// 编号；两组之间的边界不会被重叠跨越。
+List<({int index, int start, String text})> semanticPageChunks(
+  String content, {
+  List<SemanticBlock>? blocks,
+}) {
+  if (blocks == null || blocks.isEmpty) return semanticChunks(content);
+  // 手工更正或同步来的正文可能已经和旧块不一致，只有两边完全相符才按块切。
+  if (renderSemanticBlocks(blocks).trim() != content.trim()) {
+    return semanticChunks(content);
+  }
+  final body = <String>[];
+  final notes = <String>[];
+  for (final block in blocks) {
+    final text = block.text.trim();
+    if (text.isEmpty) continue;
+    (block.kind == SemanticBlockKind.notes ? notes : body).add(text);
+  }
+  if (body.isEmpty && notes.isEmpty) return const [];
+  final bodyText = body.join('\n\n');
+  final notesText = notes.join('\n\n');
+  final chunks = <({int index, int start, String text})>[];
+  void addGroup(String text, int offset) {
+    if (text.isEmpty) return;
+    for (final chunk in semanticChunks(text)) {
+      chunks.add((
+        index: chunks.length,
+        start: offset + chunk.start,
+        text: chunk.text,
+      ));
+    }
+  }
+
+  addGroup(bodyText, 0);
+  if (notesText.isNotEmpty) {
+    final notesStart = content.indexOf(notesText, bodyText.length);
+    addGroup(notesText, notesStart < 0 ? bodyText.length : notesStart);
+  }
+  return chunks;
+}
+
 /// 切块优先切在这些字符之后：段落、换行、句号、分号、感叹号与问号。
 const String _chunkBoundaryChars = '\n。；！？;!?';
 
@@ -81,9 +200,15 @@ const String _chunkBoundaryChars = '\n。；！？;!?';
 /// 切块会按段落与句号找切点，块起点不再是一个固定步长，所以这里按同一套规则
 /// 把原文重切一遍再取。摘要只在没有字面命中时才需要这个位置，几 KB 正文重切
 /// 一次的代价可以忽略；按固定步长估出来的位置在边界切块之后会越漂越远。
-int semanticChunkStartOf(String text, int chunk) {
+int semanticChunkStartOf(
+  String text,
+  int chunk, {
+  List<SemanticBlock>? semanticBlocks,
+}) {
   if (chunk <= 0) return 0;
-  final chunks = semanticChunks(text);
+  final chunks = semanticBlocks == null
+      ? semanticChunks(text)
+      : semanticPageChunks(text, blocks: semanticBlocks);
   if (chunk >= chunks.length) return 0;
   return chunks[chunk].start;
 }
@@ -95,9 +220,8 @@ int semanticChunkStartOf(String text, int chunk) {
 /// 小于 [maxChars]；找不到边界时退回按 [maxChars] 硬切，块不会无限变长。
 ///
 /// 跨块重叠避免一句话正好落在边界时两边都取不到；块序号、块起点与原文一起构成
-/// 向量条目的位置，合并时按来源标识去重。换切块方式不需要抬升文本处理版本：
-/// 已经写进索引的旧块仍然可检索，块数变了的来源在下一次刷新时按新规则重写，
-/// 块数没变的沿用旧块，两种边界可以共存。
+/// 向量条目的位置，合并时按来源标识去重。切片规则改变时抬升文本处理版本，
+/// 让索引键变化并整份重建，旧索引不和新规则产生的片段混用（ADR-0133）。
 List<({int index, int start, String text})> semanticChunks(
   String text, {
   int maxChars = semanticChunkMaxChars,

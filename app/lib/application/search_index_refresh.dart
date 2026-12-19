@@ -150,16 +150,18 @@ extension _SearchIndexRefresh on SearchIndexService {
         if (item.failed) return;
         item.failed = true;
         failed++;
-        if (!existingMap.containsKey(item.locator.sourceKey)) {
+        if (!existingMap.containsKey(item.locator.sourceKey) && !item.written) {
           failedNewKeys.add(item.locator.sourceKey);
         }
       }
 
       void markWritten(_PendingSource item) {
-        item.written = true;
+        if (!item.written) {
+          item.written = true;
+          failedNewKeys.remove(item.locator.sourceKey);
+        }
         item.stampConfirmed = true;
         confirmedStamps[item.locator.sourceKey] = item.stamp;
-        failedNewKeys.remove(item.locator.sourceKey);
       }
 
       _PendingSource buildPending(
@@ -186,7 +188,10 @@ extension _SearchIndexRefresh on SearchIndexService {
         final List<({int index, int start, String text})> chunks;
         if (needsChunks) {
           chunked++;
-          chunks = semanticChunks(body.content);
+          chunks = semanticPageChunks(
+            body.content,
+            blocks: body.semanticBlocks,
+          );
         } else {
           chunks = const [];
         }
@@ -197,27 +202,32 @@ extension _SearchIndexRefresh on SearchIndexService {
                 existing.chunks != chunks.length);
         final needsVector =
             sendable &&
-            (textStale || (existing != null && !existing.hasVector));
+            chunks.isNotEmpty &&
+            (textStale || existing == null || !existing.hasVector);
+        final needsText = textStale || dropVector;
         final source = _PendingSource(
           locator: plannedSource.locator,
           sourceVersion: body.sourceVersion,
           sendable: sendable,
           chunks: chunks,
-          needsTextOnly: (textStale || dropVector) && !needsVector,
+          needsText: needsText,
           needsVector: needsVector,
           textStale: textStale,
           previousChunks: existing?.chunks ?? 0,
           stamp: plannedSource.stamp,
         );
         // 正文版本与索引一致且不需要改向量时，这一轮就确认它的戳。
-        if (!source.needsTextOnly && !source.needsVector) {
+        if (!source.needsText && !source.needsVector) {
           source.stampConfirmed = true;
         }
         return source;
       }
 
       /// 只写正文的窗口，包括嵌入来源不可用时退回正文的窗口。
-      Future<void> writeTextOnly(List<_PendingSource> items) async {
+      Future<void> writeTextOnly(
+        List<_PendingSource> items, {
+        bool keepForVector = false,
+      }) async {
         if (items.isEmpty) return;
         var start = 0;
         while (start < items.length) {
@@ -241,6 +251,9 @@ extension _SearchIndexRefresh on SearchIndexService {
             if (currentVersions[item.locator.sourceKey] != item.sourceVersion) {
               lateSkipped++;
               item.abandoned = true;
+              if (!existingMap.containsKey(item.locator.sourceKey)) {
+                failedNewKeys.add(item.locator.sourceKey);
+              }
               item.releaseChunks();
               continue;
             }
@@ -264,8 +277,8 @@ extension _SearchIndexRefresh on SearchIndexService {
                 write: true,
               );
               writtenEntries += entriesToWrite;
+              textWritten += writeItems.length;
               for (final item in writeItems) {
-                textWritten++;
                 markWritten(item);
               }
             }
@@ -277,27 +290,22 @@ extension _SearchIndexRefresh on SearchIndexService {
           } finally {
             writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
             for (final item in window) {
-              item.releaseChunks();
+              if (!keepForVector ||
+                  !item.needsVector ||
+                  item.failed ||
+                  item.abandoned) {
+                item.releaseChunks();
+              }
             }
           }
         }
       }
 
-      /// 向量来源整体不可用时，把本窗口仍有变化的正文补写进去，保证关键词检索
-      /// 可用，同时把这些来源记为失败，等下一次刷新只补算向量。
-      Future<void> writeFallback(List<_PendingSource> items) async {
+      /// 向量来源整体不可用时，只记下失败并释放切片；正文已在上一步确认写入。
+      Future<void> failVector(List<_PendingSource> items) async {
         if (items.isEmpty) return;
-        final pending = <_PendingSource>[];
         for (final item in items) {
           markFailed(item);
-          if (item.textStale && item.chunks.isNotEmpty) {
-            pending.add(item);
-          } else {
-            item.releaseChunks();
-          }
-        }
-        await writeTextOnly(pending);
-        for (final item in items) {
           item.releaseChunks();
         }
       }
@@ -326,6 +334,10 @@ extension _SearchIndexRefresh on SearchIndexService {
             keep.remove(plannedSource.locator.sourceKey);
             continue;
           }
+          if (body.content.trim().isEmpty) {
+            keep.remove(plannedSource.locator.sourceKey);
+            continue;
+          }
           final item = buildPending(plannedSource, body);
           if (item.stampConfirmed) {
             skipped++;
@@ -339,8 +351,8 @@ extension _SearchIndexRefresh on SearchIndexService {
       }
       textPlanned.clear();
 
-      // 2. 再按来源窗口处理需要嵌入的来源：读正文、分块、嵌入、写入都在同一个
-      // 窗口里完成，窗口结束后原文与切片即释放。
+      // 2. 再按来源窗口处理需要嵌入的来源：读正文、分块并先确认全文写入，
+      // 在正文立即可查之后才进入嵌入与向量写入；窗口结束后释放原文与切片。
       var vectorStart = 0;
       while (vectorStart < vectorPlanned.length) {
         _requireCurrent(generation);
@@ -362,6 +374,10 @@ extension _SearchIndexRefresh on SearchIndexService {
             keep.remove(plannedSource.locator.sourceKey);
             continue;
           }
+          if (body.content.trim().isEmpty) {
+            keep.remove(plannedSource.locator.sourceKey);
+            continue;
+          }
           final item = buildPending(plannedSource, body);
           if (item.stampConfirmed) {
             skipped++;
@@ -372,31 +388,46 @@ extension _SearchIndexRefresh on SearchIndexService {
         }
         bodies.clear();
 
+        // 全文阶段先于嵌入：新增或改过的页在嵌入请求发出之前已经能按全文与
+        // 字面检索命中；嵌入失败时不再回滚正文，等到下一次刷新只补向量。
+        await writeTextOnly([
+          for (final item in pendingWindow)
+            if (item.needsText) item,
+        ], keepForVector: true);
+        final pendingVectors = <_PendingSource>[];
+        for (final item in pendingWindow) {
+          if (item.needsVector && !item.failed && !item.abandoned) {
+            pendingVectors.add(item);
+          } else {
+            item.releaseChunks();
+          }
+        }
+        if (pendingVectors.isEmpty) continue;
+
         if (sourceDown == null &&
             embedding != null &&
             embedding.usesNetwork &&
-            !_canUseNetwork &&
-            pendingWindow.isNotEmpty) {
+            !_canUseNetwork) {
           sourceDown = const EmbeddingSourceUnavailable('请先阅读并同意用户须知与隐私政策');
         }
         if (sourceDown != null) {
-          await writeFallback(pendingWindow);
+          await failVector(pendingVectors);
           continue;
         }
 
         var start = 0;
-        while (start < pendingWindow.length) {
+        while (start < pendingVectors.length) {
           if (sourceDown != null) {
-            await writeFallback(pendingWindow.sublist(start));
+            await failVector(pendingVectors.sublist(start));
             break;
           }
           _requireCurrent(generation);
           final windowEnd = _refreshChunkWindowEnd(
-            pendingWindow,
+            pendingVectors,
             start,
             vectorChunkLimit,
           );
-          final window = pendingWindow.sublist(start, windowEnd);
+          final window = pendingVectors.sublist(start, windowEnd);
           start = windowEnd;
           final byHash = <String, List<_ChunkJob>>{};
           for (var index = 0; index < window.length; index++) {
@@ -533,11 +564,8 @@ extension _SearchIndexRefresh on SearchIndexService {
             final hasVectors = !item.embedFailed && item.complete;
             if (!hasVectors) {
               markFailed(item);
-              // 嵌入未拿到时如果正文已过期，仍然先写正文保证关键词检索可用。
-              if (!item.textStale) {
-                item.releaseChunks();
-                continue;
-              }
+              item.releaseChunks();
+              continue;
             }
             writes.add(
               VectorSourceWrite(
@@ -546,19 +574,15 @@ extension _SearchIndexRefresh on SearchIndexService {
                 previousChunks: item.previousChunks,
                 createdAt: formatDateTime(now),
                 chunks: [for (final chunk in item.chunks) chunk.text],
-                hashes: hasVectors
-                    ? [
-                        for (final chunk in item.chunks)
-                          embeddingTextHash(chunk.text),
-                      ]
-                    : const [],
-                vectors: hasVectors
-                    ? [
-                        for (final vector in item.vectors)
-                          normalizeVectorF32(vector!),
-                      ]
-                    : const [],
-                normalized: hasVectors,
+                hashes: [
+                  for (final chunk in item.chunks)
+                    embeddingTextHash(chunk.text),
+                ],
+                vectors: [
+                  for (final vector in item.vectors)
+                    normalizeVectorF32(vector!),
+                ],
+                normalized: true,
               ),
             );
             writeItems.add(item);
@@ -573,7 +597,6 @@ extension _SearchIndexRefresh on SearchIndexService {
               );
               writtenEntries += entriesToWrite;
               for (final item in writeItems) {
-                textWritten++;
                 markWritten(item);
                 if (!item.failed) embedded++;
               }
@@ -767,7 +790,10 @@ extension _SearchIndexRefresh on SearchIndexService {
         }
       }
 
-      Future<void> writeTextPending(List<_PendingSource> items) async {
+      Future<void> writeTextPending(
+        List<_PendingSource> items, {
+        bool keepForVector = false,
+      }) async {
         if (items.isEmpty) return;
         var start = 0;
         while (start < items.length) {
@@ -814,8 +840,8 @@ extension _SearchIndexRefresh on SearchIndexService {
                 write: true,
               );
               writtenEntries += entriesToWrite;
+              textWritten += writeItems.length;
               for (final item in writeItems) {
-                textWritten++;
                 markWritten(item);
               }
             }
@@ -827,25 +853,21 @@ extension _SearchIndexRefresh on SearchIndexService {
           } finally {
             writeMs += DateTime.now().difference(writeStarted).inMilliseconds;
             for (final item in window) {
-              item.releaseChunks();
+              if (!keepForVector ||
+                  !item.needsVector ||
+                  item.failed ||
+                  item.abandoned) {
+                item.releaseChunks();
+              }
             }
           }
         }
       }
 
-      Future<void> writeVectorFallback(List<_PendingSource> items) async {
+      Future<void> failVector(List<_PendingSource> items) async {
         if (items.isEmpty) return;
-        final pending = <_PendingSource>[];
         for (final item in items) {
           markFailed(item);
-          if (item.textStale && item.chunks.isNotEmpty) {
-            pending.add(item);
-          } else {
-            item.releaseChunks();
-          }
-        }
-        await writeTextPending(pending);
-        for (final item in items) {
           item.releaseChunks();
         }
       }
@@ -866,6 +888,10 @@ extension _SearchIndexRefresh on SearchIndexService {
           final existing = existingMap[key];
           final body = bodies[key];
           if (body == null) {
+            if (existing != null) missing.add(locator);
+            continue;
+          }
+          if (locator.kind == 'material_page' && body.content.trim().isEmpty) {
             if (existing != null) missing.add(locator);
             continue;
           }
@@ -893,33 +919,37 @@ extension _SearchIndexRefresh on SearchIndexService {
           final List<({int index, int start, String text})> chunks;
           if (needsChunks) {
             chunked++;
-            chunks = semanticChunks(body.content);
+            chunks = semanticPageChunks(
+              body.content,
+              blocks: body.semanticBlocks,
+            );
           } else {
             chunks = const [];
           }
           final textStale =
               changed || (needsChunks && existing.chunks != chunks.length);
-          final needsVector = sendable && (textStale || !existing.hasVector);
+          final needsVector =
+              sendable &&
+              chunks.isNotEmpty &&
+              (textStale || !existing.hasVector);
+          final needsText = textStale || dropVector;
           final item = _PendingSource(
             locator: locator,
             sourceVersion: body.sourceVersion,
             sendable: sendable,
             chunks: chunks,
-            needsTextOnly: (textStale || dropVector) && !needsVector,
+            needsText: needsText,
             needsVector: needsVector,
             textStale: textStale,
             previousChunks: existing?.chunks ?? 0,
             stamp: '',
           );
-          if (!item.needsTextOnly && !item.needsVector) {
+          if (!item.needsText && !item.needsVector) {
             skipped++;
             continue;
           }
-          if (item.needsVector) {
-            vectorPending.add(item);
-          } else {
-            textPending.add(item);
-          }
+          if (item.needsText) textPending.add(item);
+          if (item.needsVector) vectorPending.add(item);
         }
         bodies.clear();
 
@@ -950,9 +980,17 @@ extension _SearchIndexRefresh on SearchIndexService {
           }
         }
 
-        await writeTextPending(textPending);
+        await writeTextPending(textPending, keepForVector: true);
 
-        if (vectorPending.isEmpty) continue;
+        final pendingVectors = <_PendingSource>[];
+        for (final item in vectorPending) {
+          if (item.needsVector && !item.failed && !item.abandoned) {
+            pendingVectors.add(item);
+          } else {
+            item.releaseChunks();
+          }
+        }
+        if (pendingVectors.isEmpty) continue;
         if (sourceDown == null &&
             embedding != null &&
             embedding.usesNetwork &&
@@ -960,23 +998,23 @@ extension _SearchIndexRefresh on SearchIndexService {
           sourceDown = const EmbeddingSourceUnavailable('请先阅读并同意用户须知与隐私政策');
         }
         if (sourceDown != null) {
-          await writeVectorFallback(vectorPending);
+          await failVector(pendingVectors);
           continue;
         }
 
         var start = 0;
-        while (start < vectorPending.length) {
+        while (start < pendingVectors.length) {
           if (sourceDown != null) {
-            await writeVectorFallback(vectorPending.sublist(start));
+            await failVector(pendingVectors.sublist(start));
             break;
           }
           _requireCurrent(generation);
           final end = _refreshChunkWindowEnd(
-            vectorPending,
+            pendingVectors,
             start,
             vectorChunkLimit,
           );
-          final window = vectorPending.sublist(start, end);
+          final window = pendingVectors.sublist(start, end);
           start = end;
           final byHash = <String, List<_ChunkJob>>{};
           for (var index = 0; index < window.length; index++) {
@@ -1113,10 +1151,8 @@ extension _SearchIndexRefresh on SearchIndexService {
             final hasVectors = !item.embedFailed && item.complete;
             if (!hasVectors) {
               markFailed(item);
-              if (!item.textStale) {
-                item.releaseChunks();
-                continue;
-              }
+              item.releaseChunks();
+              continue;
             }
             writes.add(
               VectorSourceWrite(
@@ -1125,19 +1161,15 @@ extension _SearchIndexRefresh on SearchIndexService {
                 previousChunks: item.previousChunks,
                 createdAt: formatDateTime(now),
                 chunks: [for (final chunk in item.chunks) chunk.text],
-                hashes: hasVectors
-                    ? [
-                        for (final chunk in item.chunks)
-                          embeddingTextHash(chunk.text),
-                      ]
-                    : const [],
-                vectors: hasVectors
-                    ? [
-                        for (final vector in item.vectors)
-                          normalizeVectorF32(vector!),
-                      ]
-                    : const [],
-                normalized: hasVectors,
+                hashes: [
+                  for (final chunk in item.chunks)
+                    embeddingTextHash(chunk.text),
+                ],
+                vectors: [
+                  for (final vector in item.vectors)
+                    normalizeVectorF32(vector!),
+                ],
+                normalized: true,
               ),
             );
             writeItems.add(item);
@@ -1152,7 +1184,6 @@ extension _SearchIndexRefresh on SearchIndexService {
               );
               writtenEntries += entriesToWrite;
               for (final item in writeItems) {
-                textWritten++;
                 markWritten(item);
                 if (!item.failed) embedded++;
               }
@@ -1351,7 +1382,7 @@ class _PendingSource {
     required this.sourceVersion,
     required this.sendable,
     required List<({int index, int start, String text})> chunks,
-    required this.needsTextOnly,
+    required this.needsText,
     required this.needsVector,
     required this.textStale,
     required this.previousChunks,
@@ -1364,7 +1395,7 @@ class _PendingSource {
   final String sourceVersion;
   final bool sendable;
   final int chunkCount;
-  final bool needsTextOnly;
+  final bool needsText;
   final bool needsVector;
   final bool textStale;
   final int previousChunks;

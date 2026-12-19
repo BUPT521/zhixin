@@ -159,6 +159,7 @@ class MaterialPages extends Table {
   IntColumn get pageNo => integer().check(pageNo.isBiggerOrEqualValue(1))();
   TextColumn get label => text().withDefault(const Constant(''))();
   TextColumn get content => text().withDefault(const Constant(''))();
+  TextColumn get semanticBlocksJson => text().nullable()();
   TextColumn get imageHash => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();

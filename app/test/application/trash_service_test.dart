@@ -75,8 +75,20 @@ void main() {
     final materialId = await materials.createWithPages(
       title: '讲义第一章',
       pages: const [
-        (pageNo: 1, content: '第一页', label: null, imageHash: null),
-        (pageNo: 2, content: '第二页', label: null, imageHash: null),
+        (
+          pageNo: 1,
+          content: '第一页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
     );
 

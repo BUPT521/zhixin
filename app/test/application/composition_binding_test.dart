@@ -74,7 +74,15 @@ void main() {
     final oldHash = AssetStore.hashBytes(oldBytes);
     final oldMaterial = await materials.createWithPages(
       title: '换库前讲义',
-      pages: [(pageNo: 1, content: '换库前正文', label: null, imageHash: null)],
+      pages: [
+        (
+          pageNo: 1,
+          content: '换库前正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
       sourceFile: (name: '旧讲义.txt', hash: oldHash, bytes: oldBytes),
     );
     expect(await materials.sourceFileBytes(oldMaterial), oldBytes);
@@ -133,7 +141,15 @@ void main() {
     final newHash = AssetStore.hashBytes(newBytes);
     final newMaterial = await materials.createWithPages(
       title: '换库后讲义',
-      pages: [(pageNo: 1, content: '换库后正文', label: null, imageHash: null)],
+      pages: [
+        (
+          pageNo: 1,
+          content: '换库后正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
       sourceFile: (name: '新讲义.txt', hash: newHash, bytes: newBytes),
     );
     final newLog = await studyLogs.insert(

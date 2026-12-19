@@ -733,11 +733,25 @@ void main() {
 
     final result = await service.refresh();
     expect(result.lateSkipped, greaterThanOrEqualTo(1));
-    expect(index.entryCount, 7);
-    expect(
-      index.indexedSources(['material_page:${corpus.materialProbability}:2']),
-      isEmpty,
+    final lateKey = 'material_page:${corpus.materialProbability}:2';
+    expect(index.entryCount, 8, reason: '旧版本在全文阶段已经写入，不能在嵌入期间回滚');
+    final stale = index.indexedSources([lateKey])[lateKey];
+    expect(stale, isNotNull);
+    expect(stale!.hasVector, isFalse, reason: '旧版本迟到的向量结果不能写入');
+    service.configure(
+      client: FixedEmbeddingClient(
+        spec: _spec,
+        vectors: {
+          ..._vectors(),
+          '导数的定义改写了。': [0, 1, 0, 0],
+        },
+      ),
     );
+    final refreshed = await service.refresh();
+    expect(refreshed.failed, 0);
+    final latest = index.indexedSources([lateKey])[lateKey]!;
+    expect(latest.hasVector, isTrue);
+    expect(latest.sourceVersion, isNot(stale.sourceVersion));
   });
 
   test('更正后的来源版本与索引不一致时，语义候选不再进入回答', () async {
@@ -1630,6 +1644,47 @@ void main() {
     expect(indexes.last.entryCount, 8);
   });
 
+  test('换模型后补齐索引前不命中旧向量，新索引从空集合整份重建', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await _seed(db);
+    final indexes = <MemoryVectorIndex>[];
+    final service = SearchIndexService(
+      repository: EvidenceRepository(db),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      indexPath: '',
+      storeOpener: (spec) async {
+        final index = MemoryVectorIndex(spec);
+        indexes.add(index);
+        return DirectVectorStore(index);
+      },
+    );
+    addTearDown(service.close);
+    expect((await service.refresh()).embedded, 4);
+
+    const specB = EmbeddingModelSpec(id: 'another-embed', dim: 8);
+    final vectorsB = <String, List<double>>{
+      for (final entry in _vectors().entries)
+        entry.key: [...entry.value, 0, 0, 0, 0],
+      '新模型才认识的问法': [1, 0, 0, 0, 0, 0, 0, 0],
+    };
+    service.configure(
+      client: FixedEmbeddingClient(spec: specB, vectors: vectorsB),
+    );
+    final beforeRebuild = await service.search(
+      '新模型才认识的问法',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(beforeRebuild.hits, isEmpty, reason: '新模型的空集合不能读到旧模型的向量');
+    expect((await service.stats()).entries, 0);
+
+    final rebuilt = await service.refresh();
+    expect(rebuilt.embedded, 4);
+    expect((await service.stats()).modelKey, specB.indexKey);
+    expect((await service.stats()).entries, 8);
+    expect(indexes, hasLength(2));
+  });
+
   test('只有向量一路命中的记录标按意思，两路都命中的不标', () async {
     final rig = await _twoRouteRig();
     final result = await rig.service.search(
@@ -1861,7 +1916,11 @@ void main() {
     expect(refresh.failed, 0);
     expect(refresh.textWritten, greaterThan(0));
     expect(store.replaceSourceCalls, 0);
-    expect(store.writeSourcesCalls, 2, reason: '只写全文的来源先提交一批，需要向量的来源再提交一批');
+    expect(
+      store.writeSourcesCalls,
+      3,
+      reason: '只写全文的来源先提交一批，需要向量的来源先提交全文一批、再提交向量一批',
+    );
   });
 
   test('原生 MultiQuery 路径与默认双路返回同一组候选与融合分', () async {

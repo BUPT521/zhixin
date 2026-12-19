@@ -370,6 +370,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                   content: widget.payload.trimmedText,
                   label: null,
                   imageHash: null,
+                  semanticBlocks: null,
                 ),
               ],
               kind: MaterialSourceKind.text,

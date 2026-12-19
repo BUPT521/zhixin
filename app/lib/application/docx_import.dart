@@ -130,6 +130,7 @@ List<MaterialPageDraft> _sections(
       content: buffer.toString(),
       label: heading,
       imageHash: null,
+      semanticBlocks: null,
     ));
     buffer.clear();
   }

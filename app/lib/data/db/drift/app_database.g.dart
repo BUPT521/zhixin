@@ -3706,6 +3706,17 @@ class $MaterialPagesTable extends MaterialPages
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _semanticBlocksJsonMeta =
+      const VerificationMeta('semanticBlocksJson');
+  @override
+  late final GeneratedColumn<String> semanticBlocksJson =
+      GeneratedColumn<String>(
+        'semantic_blocks_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _imageHashMeta = const VerificationMeta(
     'imageHash',
   );
@@ -3757,6 +3768,7 @@ class $MaterialPagesTable extends MaterialPages
     pageNo,
     label,
     content,
+    semanticBlocksJson,
     imageHash,
     createdAt,
     updatedAt,
@@ -3805,6 +3817,15 @@ class $MaterialPagesTable extends MaterialPages
       context.handle(
         _contentMeta,
         content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    }
+    if (data.containsKey('semantic_blocks_json')) {
+      context.handle(
+        _semanticBlocksJsonMeta,
+        semanticBlocksJson.isAcceptableOrUnknown(
+          data['semantic_blocks_json']!,
+          _semanticBlocksJsonMeta,
+        ),
       );
     }
     if (data.containsKey('image_hash')) {
@@ -3868,6 +3889,10 @@ class $MaterialPagesTable extends MaterialPages
         DriftSqlType.string,
         data['${effectivePrefix}content'],
       )!,
+      semanticBlocksJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}semantic_blocks_json'],
+      ),
       imageHash: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}image_hash'],
@@ -3899,6 +3924,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
   final int pageNo;
   final String label;
   final String content;
+  final String? semanticBlocksJson;
   final String? imageHash;
   final String createdAt;
   final String updatedAt;
@@ -3909,6 +3935,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     required this.pageNo,
     required this.label,
     required this.content,
+    this.semanticBlocksJson,
     this.imageHash,
     required this.createdAt,
     required this.updatedAt,
@@ -3922,6 +3949,9 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     map['page_no'] = Variable<int>(pageNo);
     map['label'] = Variable<String>(label);
     map['content'] = Variable<String>(content);
+    if (!nullToAbsent || semanticBlocksJson != null) {
+      map['semantic_blocks_json'] = Variable<String>(semanticBlocksJson);
+    }
     if (!nullToAbsent || imageHash != null) {
       map['image_hash'] = Variable<String>(imageHash);
     }
@@ -3940,6 +3970,9 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       pageNo: Value(pageNo),
       label: Value(label),
       content: Value(content),
+      semanticBlocksJson: semanticBlocksJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(semanticBlocksJson),
       imageHash: imageHash == null && nullToAbsent
           ? const Value.absent()
           : Value(imageHash),
@@ -3962,6 +3995,9 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       pageNo: serializer.fromJson<int>(json['pageNo']),
       label: serializer.fromJson<String>(json['label']),
       content: serializer.fromJson<String>(json['content']),
+      semanticBlocksJson: serializer.fromJson<String?>(
+        json['semanticBlocksJson'],
+      ),
       imageHash: serializer.fromJson<String?>(json['imageHash']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
@@ -3977,6 +4013,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       'pageNo': serializer.toJson<int>(pageNo),
       'label': serializer.toJson<String>(label),
       'content': serializer.toJson<String>(content),
+      'semanticBlocksJson': serializer.toJson<String?>(semanticBlocksJson),
       'imageHash': serializer.toJson<String?>(imageHash),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
@@ -3990,6 +4027,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     int? pageNo,
     String? label,
     String? content,
+    Value<String?> semanticBlocksJson = const Value.absent(),
     Value<String?> imageHash = const Value.absent(),
     String? createdAt,
     String? updatedAt,
@@ -4000,6 +4038,9 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     pageNo: pageNo ?? this.pageNo,
     label: label ?? this.label,
     content: content ?? this.content,
+    semanticBlocksJson: semanticBlocksJson.present
+        ? semanticBlocksJson.value
+        : this.semanticBlocksJson,
     imageHash: imageHash.present ? imageHash.value : this.imageHash,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -4014,6 +4055,9 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       pageNo: data.pageNo.present ? data.pageNo.value : this.pageNo,
       label: data.label.present ? data.label.value : this.label,
       content: data.content.present ? data.content.value : this.content,
+      semanticBlocksJson: data.semanticBlocksJson.present
+          ? data.semanticBlocksJson.value
+          : this.semanticBlocksJson,
       imageHash: data.imageHash.present ? data.imageHash.value : this.imageHash,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
@@ -4029,6 +4073,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
           ..write('pageNo: $pageNo, ')
           ..write('label: $label, ')
           ..write('content: $content, ')
+          ..write('semanticBlocksJson: $semanticBlocksJson, ')
           ..write('imageHash: $imageHash, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -4044,6 +4089,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     pageNo,
     label,
     content,
+    semanticBlocksJson,
     imageHash,
     createdAt,
     updatedAt,
@@ -4058,6 +4104,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
           other.pageNo == this.pageNo &&
           other.label == this.label &&
           other.content == this.content &&
+          other.semanticBlocksJson == this.semanticBlocksJson &&
           other.imageHash == this.imageHash &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
@@ -4070,6 +4117,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
   final Value<int> pageNo;
   final Value<String> label;
   final Value<String> content;
+  final Value<String?> semanticBlocksJson;
   final Value<String?> imageHash;
   final Value<String> createdAt;
   final Value<String> updatedAt;
@@ -4081,6 +4129,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     this.pageNo = const Value.absent(),
     this.label = const Value.absent(),
     this.content = const Value.absent(),
+    this.semanticBlocksJson = const Value.absent(),
     this.imageHash = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -4093,6 +4142,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     required int pageNo,
     this.label = const Value.absent(),
     this.content = const Value.absent(),
+    this.semanticBlocksJson = const Value.absent(),
     this.imageHash = const Value.absent(),
     required String createdAt,
     required String updatedAt,
@@ -4109,6 +4159,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     Expression<int>? pageNo,
     Expression<String>? label,
     Expression<String>? content,
+    Expression<String>? semanticBlocksJson,
     Expression<String>? imageHash,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
@@ -4121,6 +4172,8 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
       if (pageNo != null) 'page_no': pageNo,
       if (label != null) 'label': label,
       if (content != null) 'content': content,
+      if (semanticBlocksJson != null)
+        'semantic_blocks_json': semanticBlocksJson,
       if (imageHash != null) 'image_hash': imageHash,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -4135,6 +4188,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     Value<int>? pageNo,
     Value<String>? label,
     Value<String>? content,
+    Value<String?>? semanticBlocksJson,
     Value<String?>? imageHash,
     Value<String>? createdAt,
     Value<String>? updatedAt,
@@ -4147,6 +4201,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
       pageNo: pageNo ?? this.pageNo,
       label: label ?? this.label,
       content: content ?? this.content,
+      semanticBlocksJson: semanticBlocksJson ?? this.semanticBlocksJson,
       imageHash: imageHash ?? this.imageHash,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -4172,6 +4227,9 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     }
     if (content.present) {
       map['content'] = Variable<String>(content.value);
+    }
+    if (semanticBlocksJson.present) {
+      map['semantic_blocks_json'] = Variable<String>(semanticBlocksJson.value);
     }
     if (imageHash.present) {
       map['image_hash'] = Variable<String>(imageHash.value);
@@ -4199,6 +4257,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
           ..write('pageNo: $pageNo, ')
           ..write('label: $label, ')
           ..write('content: $content, ')
+          ..write('semanticBlocksJson: $semanticBlocksJson, ')
           ..write('imageHash: $imageHash, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -11689,17 +11748,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int pageNo,
     String label,
     String content,
+    String? semanticBlocksJson,
     String? imageHash,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO material_page (id, material_id, page_no, label, content, image_hash, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)',
+      'INSERT INTO material_page (id, material_id, page_no, label, content, semantic_blocks_json, image_hash, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(materialId),
         Variable<int>(pageNo),
         Variable<String>(label),
         Variable<String>(content),
+        Variable<String>(semanticBlocksJson),
         Variable<String>(imageHash),
         Variable<String>(stamp),
       ],
@@ -11710,14 +11771,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   Future<int> updateMaterialPage(
     String content,
     String label,
+    String? semanticBlocksJson,
     String stamp,
     String pageId,
   ) {
     return customUpdate(
-      'UPDATE material_page SET content = ?1, label = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
+      'UPDATE material_page SET content = ?1, label = ?2, semantic_blocks_json = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(content),
         Variable<String>(label),
+        Variable<String>(semanticBlocksJson),
         Variable<String>(stamp),
         Variable<String>(pageId),
       ],
@@ -11755,7 +11818,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String pageKeys,
   ) {
     return customSelect(
-      'SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at, m.title, m.source_file_name FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND mp.material_id IN (SELECT value FROM json_each(?1)) AND (\'material_page:\' || mp.material_id || \':\' || mp.page_no) IN (SELECT value FROM json_each(?2))',
+      'SELECT mp.material_id, mp.page_no, mp.content, mp.semantic_blocks_json, mp.label, mp.updated_at, m.title, m.source_file_name FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND mp.material_id IN (SELECT value FROM json_each(?1)) AND (\'material_page:\' || mp.material_id || \':\' || mp.page_no) IN (SELECT value FROM json_each(?2))',
       variables: [Variable<String>(materialIds), Variable<String>(pageKeys)],
       readsFrom: {this.materialPages, this.materials},
     ).map(
@@ -11763,6 +11826,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         materialId: row.read<String>('material_id'),
         pageNo: row.read<int>('page_no'),
         content: row.read<String>('content'),
+        semanticBlocksJson: row.readNullable<String>('semantic_blocks_json'),
         label: row.read<String>('label'),
         updatedAt: row.read<String>('updated_at'),
         title: row.read<String>('title'),
@@ -11773,7 +11837,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<EvidenceMaterialPageSourcesResult> evidenceMaterialPageSources() {
     return customSelect(
-      'SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.updated_at FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
+      'SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.semantic_blocks_json, mp.updated_at FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND trim(mp.content, char(9, 10, 11, 12, 13, 32)) <> \'\' ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
       variables: [],
       readsFrom: {this.materialPages, this.materials},
     ).map(
@@ -11782,6 +11846,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         materialId: row.read<String>('material_id'),
         pageNo: row.read<int>('page_no'),
         content: row.read<String>('content'),
+        semanticBlocksJson: row.readNullable<String>('semantic_blocks_json'),
         updatedAt: row.read<String>('updated_at'),
       ),
     );
@@ -11792,12 +11857,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int pageNo,
   ) {
     return customSelect(
-      'SELECT content, updated_at FROM material_page WHERE material_id = ?1 AND page_no = ?2 AND deleted_at IS NULL LIMIT 1',
+      'SELECT content, semantic_blocks_json, updated_at FROM material_page WHERE material_id = ?1 AND page_no = ?2 AND deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(materialId), Variable<int>(pageNo)],
       readsFrom: {this.materialPages},
     ).map(
       (QueryRow row) => EvidenceMaterialPageSourceResult(
         content: row.read<String>('content'),
+        semanticBlocksJson: row.readNullable<String>('semantic_blocks_json'),
         updatedAt: row.read<String>('updated_at'),
       ),
     );
@@ -11806,7 +11872,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   Selectable<EvidenceMaterialPageSourceByIdResult>
   evidenceMaterialPageSourceById(String pageId) {
     return customSelect(
-      'SELECT material_id, page_no, content, updated_at FROM material_page WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
+      'SELECT material_id, page_no, content, semantic_blocks_json, updated_at FROM material_page WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(pageId)],
       readsFrom: {this.materialPages},
     ).map(
@@ -11814,6 +11880,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         materialId: row.read<String>('material_id'),
         pageNo: row.read<int>('page_no'),
         content: row.read<String>('content'),
+        semanticBlocksJson: row.readNullable<String>('semantic_blocks_json'),
         updatedAt: row.read<String>('updated_at'),
       ),
     );
@@ -13184,6 +13251,7 @@ class EvidenceMaterialPagesCurrentResult {
   final String materialId;
   final int pageNo;
   final String content;
+  final String? semanticBlocksJson;
   final String label;
   final String updatedAt;
   final String title;
@@ -13192,6 +13260,7 @@ class EvidenceMaterialPagesCurrentResult {
     required this.materialId,
     required this.pageNo,
     required this.content,
+    this.semanticBlocksJson,
     required this.label,
     required this.updatedAt,
     required this.title,
@@ -13204,21 +13273,25 @@ class EvidenceMaterialPageSourcesResult {
   final String materialId;
   final int pageNo;
   final String content;
+  final String? semanticBlocksJson;
   final String updatedAt;
   EvidenceMaterialPageSourcesResult({
     required this.id,
     required this.materialId,
     required this.pageNo,
     required this.content,
+    this.semanticBlocksJson,
     required this.updatedAt,
   });
 }
 
 class EvidenceMaterialPageSourceResult {
   final String content;
+  final String? semanticBlocksJson;
   final String updatedAt;
   EvidenceMaterialPageSourceResult({
     required this.content,
+    this.semanticBlocksJson,
     required this.updatedAt,
   });
 }
@@ -13227,11 +13300,13 @@ class EvidenceMaterialPageSourceByIdResult {
   final String materialId;
   final int pageNo;
   final String content;
+  final String? semanticBlocksJson;
   final String updatedAt;
   EvidenceMaterialPageSourceByIdResult({
     required this.materialId,
     required this.pageNo,
     required this.content,
+    this.semanticBlocksJson,
     required this.updatedAt,
   });
 }

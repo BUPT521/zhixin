@@ -347,8 +347,20 @@ void main() {
       sourceRef: 'doc.pdf',
       totalPages: 2,
       pages: const [
-        (pageNo: 1, content: '第一页轻量正文', label: null, imageHash: null),
-        (pageNo: 2, content: '第二页轻量正文', label: null, imageHash: null),
+        (
+          pageNo: 1,
+          content: '第一页轻量正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页轻量正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
       sourceFile: (name: 'doc.pdf', hash: hash, bytes: bytes),
     );
@@ -424,8 +436,20 @@ void main() {
       sourceRef: 'doc.pdf',
       totalPages: 2,
       pages: const [
-        (pageNo: 1, content: '第一页轻量正文', label: null, imageHash: null),
-        (pageNo: 2, content: '第二页轻量正文', label: null, imageHash: null),
+        (
+          pageNo: 1,
+          content: '第一页轻量正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页轻量正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
       sourceFile: (name: 'doc.pdf', hash: hash, bytes: bytes),
     );
@@ -498,7 +522,15 @@ void main() {
       kind: MaterialSourceKind.pdf,
       sourceRef: 'doc.pdf',
       totalPages: 1,
-      pages: const [(pageNo: 1, content: '轻量正文', label: null, imageHash: null)],
+      pages: const [
+        (
+          pageNo: 1,
+          content: '轻量正文',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
       sourceFile: (name: 'doc.pdf', hash: hash, bytes: bytes),
     );
     MaterialService openService() => MaterialService(

@@ -119,5 +119,62 @@ void main() {
         expect(text.substring(chunk.start).startsWith(chunk.text), isTrue);
       }
     });
+
+    test('页内语义块把正文与备注各自切块，两组之间不重叠', () {
+      final body = '甲' * 700;
+      final notes = '乙' * 350;
+      final blocks = [
+        const SemanticBlock(kind: SemanticBlockKind.title, text: '标题'),
+        SemanticBlock(kind: SemanticBlockKind.body, text: body),
+        const SemanticBlock(kind: SemanticBlockKind.table, text: '表格'),
+        SemanticBlock(kind: SemanticBlockKind.notes, text: notes),
+      ];
+      final content = renderSemanticBlocks(blocks);
+      final chunks = semanticPageChunks(content, blocks: blocks);
+      expect(chunks.map((chunk) => chunk.index), [
+        for (var index = 0; index < chunks.length; index++) index,
+      ]);
+      expect(chunks.where((chunk) => chunk.text.contains('甲')), hasLength(3));
+      expect(chunks.where((chunk) => chunk.text.contains('乙')), hasLength(2));
+      expect(
+        chunks.any(
+          (chunk) => chunk.text.contains('甲') && chunk.text.contains('乙'),
+        ),
+        isFalse,
+        reason: '正文与备注不在同一片段里',
+      );
+      for (final chunk in chunks) {
+        expect(
+          content.substring(chunk.start).startsWith(chunk.text),
+          isTrue,
+          reason: '块起点仍是展示正文里的位置',
+        );
+      }
+      expect(
+        semanticChunkStartOf(
+          content,
+          chunks.last.index,
+          semanticBlocks: blocks,
+        ),
+        chunks.last.start,
+      );
+    });
+
+    test('短页的正文块与备注块也各自成为一个片段，不一致的块退回整页切块', () {
+      final blocks = [
+        const SemanticBlock(kind: SemanticBlockKind.title, text: '标题'),
+        const SemanticBlock(kind: SemanticBlockKind.body, text: '正文只有一句。'),
+        const SemanticBlock(kind: SemanticBlockKind.notes, text: '备注只有一句。'),
+      ];
+      final content = renderSemanticBlocks(blocks);
+      final chunks = semanticPageChunks(content, blocks: blocks);
+      expect(chunks, hasLength(2));
+      expect(chunks.first.text, contains('正文只有一句。'));
+      expect(chunks.first.text, isNot(contains('备注只有一句。')));
+      expect(chunks.last.text, '备注只有一句。');
+
+      final fallback = semanticPageChunks('手工改过的整页正文', blocks: blocks);
+      expect(fallback.single.text, '手工改过的整页正文');
+    });
   });
 }

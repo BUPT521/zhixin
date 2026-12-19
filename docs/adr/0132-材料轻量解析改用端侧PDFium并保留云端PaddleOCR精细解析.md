@@ -2,7 +2,7 @@
 
 ## 状态
 
-已实施（2026-12-18 定稿，2026-12-19 落地）。实施了 [ADR-0125](0125-行级游标同步v2与云端PDF解析计费边界.md) 决定 5 的 PDF 全量云端解析路径调整：首次导入改由客户端轻量解析，`POST /v1/materials/pdf/parse` 只接受页范围请求并承担精细解析。采用的依赖为 `pdfrx 3.7.0`、`pdfrx_engine 0.10.7`、`pdfium_flutter 0.4.4` 与 `pdfium_dart 0.4.4`，原生库为 PDFium `chromium/8125`；本机 schema 升到 38，`material.source_kind` 增加 `pptx`。PPTX 的正文块与备注块在向量化时按 [ADR-0133](0133-材料向量化改用Qwen3.7-Flash并分离全文与向量写入.md) 保留边界并分别切片；该条的客户端分阶段写入与分块向量化仍待实施。
+已实施（2026-12-18 定稿，2026-12-19 落地）。实施了 [ADR-0125](0125-行级游标同步v2与云端PDF解析计费边界.md) 决定 5 的 PDF 全量云端解析路径调整：首次导入改由客户端轻量解析，`POST /v1/materials/pdf/parse` 只接受页范围请求并承担精细解析。采用的依赖为 `pdfrx 3.7.0`、`pdfrx_engine 0.10.7`、`pdfium_flutter 0.4.4` 与 `pdfium_dart 0.4.4`，原生库为 PDFium `chromium/8125`；实施当时本机 schema 升到 38，`material.source_kind` 增加 `pptx`。PPTX 的正文块与备注块随后已按 [ADR-0133](0133-材料向量化改用Qwen3.7-Flash并分离全文与向量写入.md) 在客户端分阶段写入与分块向量化中保留边界、分别切片并分别向量化，`material_page` 的 `semantic_blocks_json` 列使 schema 升到 39。
 
 ## 日期
 

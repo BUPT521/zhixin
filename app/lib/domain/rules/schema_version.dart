@@ -4,7 +4,7 @@
 /// 库转换到当前结构，无法升级的非空旧库保留原文件并报错，不再删表重建
 /// （ADR-0102）。本地与云端备份的格式兼容按这个版本判断，与同步协议版本分开
 /// 演进。
-const int zhixinSchemaVersion = 38;
+const int zhixinSchemaVersion = 39;
 
 /// 客户端与服务端之间的同步协议版本。
 ///

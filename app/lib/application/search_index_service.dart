@@ -759,7 +759,11 @@ class SearchIndexService {
           limit: 100,
           fallbackAt: chunk == null
               ? null
-              : semanticChunkStartOf(fresh.text, chunk),
+              : semanticChunkStartOf(
+                  fresh.text,
+                  chunk,
+                  semanticBlocks: fresh.semanticBlocks,
+                ),
         ),
       );
     }

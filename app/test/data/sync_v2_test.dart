@@ -69,6 +69,7 @@ void main() {
       'page_no': pageNo,
       'label': '第 $pageNo 页',
       'content': '',
+      'semantic_blocks_json': null,
       'image_hash': null,
       'created_at': time,
       'updated_at': time,

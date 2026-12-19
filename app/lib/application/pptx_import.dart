@@ -11,6 +11,7 @@ import 'package:xml/xml.dart';
 
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
+import '../domain/rules/embedding.dart';
 import '../domain/rules/text.dart';
 import 'ooxml.dart';
 
@@ -114,17 +115,14 @@ PptxImport _parsePptx(String fileName, Uint8List bytes) {
       throw FormatException('PPTX 文件的第 ${index + 1} 张幻灯片缺失或已损坏');
     }
     final body = _slideContent(slide);
-    final notes = _notesContent(archive, slidePart);
-    final content = notes.isEmpty
-        ? body.content
-        : body.content.isEmpty
-        ? '备注\n$notes'
-        : '${body.content}\n\n备注\n$notes';
+    final notes = _notesBlocks(archive, slidePart);
+    final blocks = [...body.blocks, ...notes];
     pages.add((
       pageNo: index + 1,
-      content: content,
+      content: renderSemanticBlocks(blocks),
       label: body.label,
       imageHash: null,
+      semanticBlocks: blocks,
     ));
   }
   return PptxImport._(
@@ -168,8 +166,8 @@ String? _relationshipId(XmlElement element) {
   return null;
 }
 
-({String content, String? label}) _slideContent(XmlElement slide) {
-  final blocks = <String>[];
+({List<SemanticBlock> blocks, String? label}) _slideContent(XmlElement slide) {
+  final blocks = <SemanticBlock>[];
   String? label;
   void useTitle(String text) {
     if (label != null) return;
@@ -179,12 +177,12 @@ String? _relationshipId(XmlElement element) {
 
   final tree = _pChild(_pChild(slide, 'cSld'), 'spTree');
   if (tree != null) _visitSlideShapes(tree, blocks, useTitle);
-  return (content: blocks.join('\n\n'), label: label);
+  return (blocks: blocks, label: label);
 }
 
 void _visitSlideShapes(
   XmlElement container,
-  List<String> blocks,
+  List<SemanticBlock> blocks,
   void Function(String text) useTitle,
 ) {
   for (final child in container.childElements) {
@@ -204,14 +202,22 @@ void _visitSlideShapes(
       final text = _shapeText(child);
       if (text.isEmpty) continue;
       final type = _placeholderType(child);
-      if (type == 'title' || type == 'ctrTitle') useTitle(text);
-      blocks.add(text);
+      final isTitle = type == 'title' || type == 'ctrTitle';
+      if (isTitle) useTitle(text);
+      blocks.add(
+        SemanticBlock(
+          kind: isTitle ? SemanticBlockKind.title : SemanticBlockKind.body,
+          text: text,
+        ),
+      );
     } else if (_isP(child, 'grpSp')) {
       _visitSlideShapes(child, blocks, useTitle);
     } else if (_isP(child, 'graphicFrame')) {
       for (final table in _tablesIn(child)) {
         final text = _tableRows(table).join('\n');
-        if (text.isNotEmpty) blocks.add(text);
+        if (text.isNotEmpty) {
+          blocks.add(SemanticBlock(kind: SemanticBlockKind.table, text: text));
+        }
       }
     }
   }
@@ -336,9 +342,9 @@ void _addNestedTable(XmlElement table, List<String> pieces, int depth) {
   if (rows.isNotEmpty) pieces.add('〔${rows.join(' / ')}〕');
 }
 
-String _notesContent(OoxmlPackage archive, String slidePart) {
+List<SemanticBlock> _notesBlocks(OoxmlPackage archive, String slidePart) {
   final notesPart = archive.relatedPart(slidePart, 'notesSlide');
-  if (notesPart == null) return '';
+  if (notesPart == null) return const [];
   final notes = archive.xml(notesPart);
   if (notes == null ||
       notes.localName != 'notes' ||
@@ -346,13 +352,13 @@ String _notesContent(OoxmlPackage archive, String slidePart) {
     throw const FormatException('PPTX 文件的备注结构缺失或已损坏');
   }
   final tree = _pChild(_pChild(notes, 'cSld'), 'spTree');
-  if (tree == null) return '';
-  final blocks = <String>[];
+  if (tree == null) return const [];
+  final blocks = <SemanticBlock>[];
   _visitNotesShapes(tree, blocks);
-  return blocks.join('\n\n');
+  return blocks;
 }
 
-void _visitNotesShapes(XmlElement container, List<String> blocks) {
+void _visitNotesShapes(XmlElement container, List<SemanticBlock> blocks) {
   for (final child in container.childElements) {
     if (child.namespaceUri == _markupCompatibilityNamespace &&
         child.localName == 'AlternateContent') {
@@ -369,7 +375,9 @@ void _visitNotesShapes(XmlElement container, List<String> blocks) {
     if (_isP(child, 'sp')) {
       if (_placeholderType(child) != 'body') continue;
       final text = _shapeText(child);
-      if (text.isNotEmpty) blocks.add(text);
+      if (text.isNotEmpty) {
+        blocks.add(SemanticBlock(kind: SemanticBlockKind.notes, text: text));
+      }
     } else if (_isP(child, 'grpSp')) {
       _visitNotesShapes(child, blocks);
     }

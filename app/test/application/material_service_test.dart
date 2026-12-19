@@ -46,8 +46,20 @@ void main() {
         title: '概率论讲义',
         kind: MaterialSourceKind.pdf,
         pages: const [
-          (pageNo: 1, content: '第一页', label: null, imageHash: null),
-          (pageNo: 0, content: '无效页码', label: null, imageHash: null),
+          (
+            pageNo: 1,
+            content: '第一页',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+          (
+            pageNo: 0,
+            content: '无效页码',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
         ],
       ),
       throwsArgumentError,
@@ -65,8 +77,20 @@ void main() {
       service.importMaterial(
         title: '概率论讲义',
         pages: const [
-          (pageNo: 3, content: '先导入的原文', label: null, imageHash: null),
-          (pageNo: 3, content: '后导入的原文', label: null, imageHash: null),
+          (
+            pageNo: 3,
+            content: '先导入的原文',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+          (
+            pageNo: 3,
+            content: '后导入的原文',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
         ],
       ),
       throwsArgumentError,
@@ -82,7 +106,13 @@ void main() {
     final materialId = await service.importMaterial(
       title: '概率论讲义',
       pages: const [
-        (pageNo: 3, content: '已经校对过的原文', label: '条件概率', imageHash: null),
+        (
+          pageNo: 3,
+          content: '已经校对过的原文',
+          label: '条件概率',
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
     );
 
@@ -108,9 +138,27 @@ void main() {
     final materialId = await service.importMaterial(
       title: '概率论讲义',
       pages: const [
-        (pageNo: 1, content: '第一页', label: null, imageHash: null),
-        (pageNo: 2, content: '第二页', label: null, imageHash: null),
-        (pageNo: 3, content: '第三页', label: null, imageHash: null),
+        (
+          pageNo: 1,
+          content: '第一页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 3,
+          content: '第三页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
     );
 
@@ -132,7 +180,13 @@ void main() {
     final materialId = await service.importMaterial(
       title: '概率论讲义',
       pages: const [
-        (pageNo: 3, content: '旧原文 P(A|B)', label: '条件概率', imageHash: null),
+        (
+          pageNo: 3,
+          content: '旧原文 P(A|B)',
+          label: '条件概率',
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
     );
     final page = (await service.pages(materialId)).single;
@@ -171,7 +225,13 @@ void main() {
     final materialId = await service.importMaterial(
       title: '概率论讲义',
       pages: const [
-        (pageNo: 3, content: '旧原文', label: '条件概率', imageHash: null),
+        (
+          pageNo: 3,
+          content: '旧原文',
+          label: '条件概率',
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
     );
     final page = (await service.pages(materialId)).single;
@@ -211,8 +271,20 @@ void main() {
     final materialId = await service.importMaterial(
       title: '概率论讲义',
       pages: const [
-        (pageNo: 1, content: '第一页', label: null, imageHash: null),
-        (pageNo: 2, content: '第二页', label: null, imageHash: null),
+        (
+          pageNo: 1,
+          content: '第一页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
       ],
     );
 
@@ -269,7 +341,15 @@ void main() {
     await expectLater(
       service.importMaterial(
         title: '过期批次导入',
-        pages: const [(pageNo: 1, content: '正文', label: null, imageHash: null)],
+        pages: const [
+          (
+            pageNo: 1,
+            content: '正文',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
         expectedEpoch: oldEpoch,
       ),
       throwsA(isA<UserFailure>()),

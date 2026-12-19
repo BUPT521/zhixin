@@ -113,6 +113,7 @@ class PdfImport {
           content: content,
           label: null,
           imageHash: null,
+          semanticBlocks: null,
         ));
         onProgress?.call(pages.length, total);
         // 原始文字和字符几何框在这里就失效，不跨页积累。

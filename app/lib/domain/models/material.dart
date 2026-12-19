@@ -2,6 +2,7 @@
 library;
 
 import '../rules/coded_enum.dart';
+import '../rules/embedding.dart';
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
 
@@ -10,6 +11,7 @@ typedef MaterialPageDraft = ({
   String content,
   String? label,
   String? imageHash,
+  List<SemanticBlock>? semanticBlocks,
 });
 
 /// 材料来源类型（01 `material.source_kind`）。
@@ -123,6 +125,7 @@ class MaterialPage {
     required this.content,
     this.label = '',
     this.imageHash,
+    this.semanticBlocks,
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
@@ -134,6 +137,9 @@ class MaterialPage {
   final String label;
   final String content;
   final String? imageHash;
+
+  /// 解析器保留的页内语义块；普通文本、手工更正与精细解析的页为空。
+  final List<SemanticBlock>? semanticBlocks;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;

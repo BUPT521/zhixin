@@ -1,4 +1,4 @@
--- 材料页读写查询（Schema 37）。
+-- 材料页读写查询（Schema 39）。
 
 import '../tables.dart';
 
@@ -26,12 +26,13 @@ SELECT material_id FROM material_page WHERE id = :pageId LIMIT 1;
 
 insertMaterialPage:
 INSERT INTO material_page
-  (id, material_id, page_no, label, content, image_hash, created_at, updated_at, deleted_at)
-VALUES (:id, :materialId, :pageNo, :label, :content, :imageHash, :stamp, :stamp, NULL);
+  (id, material_id, page_no, label, content, semantic_blocks_json, image_hash, created_at, updated_at, deleted_at)
+VALUES (:id, :materialId, :pageNo, :label, :content, :semanticBlocksJson, :imageHash, :stamp, :stamp, NULL);
 
 updateMaterialPage:
 UPDATE material_page SET content = :content,
   label = :label,
+  semantic_blocks_json = :semanticBlocksJson,
   updated_at = :stamp
 WHERE id = :pageId AND deleted_at IS NULL;
 
@@ -46,7 +47,7 @@ WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL
 LIMIT 1;
 
 evidenceMaterialPagesCurrent:
-SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at,
+SELECT mp.material_id, mp.page_no, mp.content, mp.semantic_blocks_json, mp.label, mp.updated_at,
   m.title, m.source_file_name
 FROM material_page mp
 JOIN material m ON m.id = mp.material_id
@@ -56,20 +57,21 @@ WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL
     IN (SELECT value FROM json_each(:pageKeys));
 
 evidenceMaterialPageSources:
-SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.updated_at
+SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.semantic_blocks_json, mp.updated_at
 FROM material_page mp
 JOIN material m ON m.id = mp.material_id
 WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL
+  AND trim(mp.content, char(9, 10, 11, 12, 13, 32)) <> ''
 ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no;
 
 evidenceMaterialPageSource:
-SELECT content, updated_at
+SELECT content, semantic_blocks_json, updated_at
 FROM material_page
 WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL
 LIMIT 1;
 
 evidenceMaterialPageSourceById:
-SELECT material_id, page_no, content, updated_at
+SELECT material_id, page_no, content, semantic_blocks_json, updated_at
 FROM material_page
 WHERE id = :pageId AND deleted_at IS NULL
 LIMIT 1;

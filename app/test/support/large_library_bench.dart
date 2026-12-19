@@ -178,6 +178,7 @@ Future<Map<String, Object?>> seedLargeLibrary({
             ),
             label: '第 $page 页',
             imageHash: null,
+            semanticBlocks: null,
           ));
         }
         final goalId = goalIds.isEmpty ? null : goalIds[m % goalIds.length];

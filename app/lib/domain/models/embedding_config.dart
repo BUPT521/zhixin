@@ -54,7 +54,6 @@ class EmbeddingConfig {
     this.dim = 1024,
     this.shareScope = EmbeddingShareScope.off,
     this.materialIds = const [],
-    this.textVersion = semanticTextVersion,
   });
 
   final bool enabled;
@@ -66,7 +65,6 @@ class EmbeddingConfig {
   final int dim;
   final EmbeddingShareScope shareScope;
   final List<String> materialIds;
-  final String textVersion;
 
   EmbeddingProvider get source => EmbeddingProvider.fromValue(provider);
 
@@ -86,7 +84,8 @@ class EmbeddingConfig {
   EmbeddingModelSpec get spec => EmbeddingModelSpec(
     id: provider == 'local' ? 'local-hash-v1' : model.trim(),
     dim: dim,
-    textVersion: textVersion,
+    // 文本处理版本由当前代码决定；旧配置里保存的版本不能让切片规则升级失效。
+    textVersion: semanticTextVersion,
     provider: provider,
   );
 
@@ -97,7 +96,6 @@ class EmbeddingConfig {
     'dim': dim,
     'share_scope': shareScope.value,
     'material_ids': materialIds,
-    'text_version': textVersion,
   };
 
   static EmbeddingConfig? fromJson(Object? value) {
@@ -116,7 +114,6 @@ class EmbeddingConfig {
           for (final id in value['material_ids'] as List)
             if (id is String && id.isNotEmpty) id,
       ],
-      textVersion: (value['text_version'] as String?) ?? semanticTextVersion,
     );
   }
 }

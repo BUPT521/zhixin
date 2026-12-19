@@ -1,5 +1,6 @@
 import '../rules/coded_enum.dart';
 import '../rules/content_identity.dart';
+import '../rules/embedding.dart';
 import 'score.dart';
 
 /// 检索命中的来源种类；界面分组、回答引用与范围核对都按它区分。
@@ -183,6 +184,7 @@ class EvidenceHit {
     this.sourceRef,
     this.materialTitle,
     this.text = '',
+    this.semanticBlocks,
   });
 
   final EvidenceKind kind;
@@ -214,6 +216,9 @@ class EvidenceHit {
   /// 命中的当前原文；界面显示摘要，排序与核对使用完整文本。
   final String text;
 
+  /// 材料页解析器保留的页内语义块；摘要定位与实际切片使用同一份边界。
+  final List<SemanticBlock>? semanticBlocks;
+
   bool get opensDiscussion =>
       location.conversationId != null &&
       (kind == EvidenceKind.message || kind == EvidenceKind.question);
@@ -243,6 +248,7 @@ class EvidenceHit {
       sourceRef: sourceRef,
       materialTitle: materialTitle,
       text: text,
+      semanticBlocks: semanticBlocks,
     );
   }
 }

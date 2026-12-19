@@ -320,6 +320,7 @@ class MaterialListState extends State<MaterialList>
               content: draft.content,
               label: draft.label,
               imageHash: null,
+              semanticBlocks: null,
             ),
         ],
       );

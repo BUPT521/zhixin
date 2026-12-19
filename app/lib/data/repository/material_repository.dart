@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Variable;
 
 import '../../domain/models/material.dart';
+import '../../domain/rules/embedding.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/text.dart';
@@ -134,6 +135,7 @@ class MaterialRepository {
     content: row.content,
     label: row.label,
     imageHash: row.imageHash,
+    semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
     createdAt: requiredDateTime(row.createdAt),
     updatedAt: requiredDateTime(row.updatedAt),
   );
@@ -499,6 +501,7 @@ LIMIT ? OFFSET ?
     required String content,
     String? label,
     String? imageHash,
+    List<SemanticBlock>? semanticBlocks,
     WriteTransaction? transaction,
   }) {
     return _write(
@@ -509,6 +512,7 @@ LIMIT ? OFFSET ?
         content: content,
         label: label,
         imageHash: imageHash,
+        semanticBlocks: semanticBlocks,
         txn: txn,
       ),
     );
@@ -520,6 +524,7 @@ LIMIT ? OFFSET ?
     required String content,
     required String? label,
     String? imageHash,
+    List<SemanticBlock>? semanticBlocks,
     required WriteTransaction txn,
     bool allowEmpty = false,
   }) async {
@@ -543,6 +548,9 @@ LIMIT ? OFFSET ?
         pageNo,
         label?.trim() ?? "",
         text,
+        semanticBlocks == null || semanticBlocks.isEmpty
+            ? null
+            : encodeSemanticBlocks(semanticBlocks),
         imageHash,
         now,
       ),
@@ -589,7 +597,8 @@ LIMIT ? OFFSET ?
     if (materialId == null) throw StateError('这一页已不存在');
     final now = formatDateTime(_clock());
     await txn.executor.writeGenerated(
-      (db) => db.updateMaterialPage(text, label?.trim() ?? "", now, pageId),
+      (db) =>
+          db.updateMaterialPage(text, label?.trim() ?? "", null, now, pageId),
     );
     await txn.enqueueOutbox('material_page', pageId);
     await txn.updateValues("material", materialId, {"updated_at": now});
@@ -611,6 +620,7 @@ LIMIT ? OFFSET ?
       if (materialId == null) throw StateError('这一页已不存在');
       await txn.updateValues('material_page', pageId, {
         'content': content.trim(),
+        'semantic_blocks_json': null,
         if (label != null) 'label': label.trim(),
         if (updateImage) 'image_hash': imageHash,
       });
@@ -659,6 +669,7 @@ LIMIT ? OFFSET ?
           content: page.content,
           label: page.label,
           imageHash: page.imageHash,
+          semanticBlocks: page.semanticBlocks,
           txn: txn,
           allowEmpty: true,
         );
