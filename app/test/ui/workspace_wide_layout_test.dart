@@ -245,4 +245,75 @@ void main() {
     expect(find.textContaining('只筛学习库里的题目'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('上下分屏矮窗口里材料与讨论列表同样不压到玻璃底栏', (tester) async {
+    tester.view.viewPadding = const FakeViewPadding(top: 40);
+    tester.view.padding = const FakeViewPadding(top: 40);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    await openApp(tester, size: const Size(363, 372));
+    await tester.runAsync(() async {
+      await scope!.library.material.create(title: '矮分屏第一份材料');
+      await scope!.library.material.create(title: '矮分屏第二份材料');
+      final first = await scope!.chat.discussion.createConversation(
+        title: '矮分屏第一条讨论',
+      );
+      final second = await scope!.chat.discussion.createConversation(
+        title: '矮分屏第二条讨论',
+      );
+      for (final id in [first, second]) {
+        await scope!.testing.conversations.append(
+          id,
+          role: MessageRole.user,
+          content: '这条讨论用于检查上下分屏的文字没有被底栏遮住。',
+        );
+      }
+    });
+    await settle(tester);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+
+    final bar = tester.getRect(find.byType(ZhixinBottomBar));
+
+    Future<void> expectRowsClearBar(String tab, String listKey) async {
+      await tester.tap(find.text(tab).first);
+      await settle(tester);
+      final list = find.byKey(ValueKey(listKey));
+      expect(list, findsOne);
+      final viewport = tester.getRect(list);
+      final rows = find.descendant(
+        of: list,
+        matching: find.byType(ZhixinInteractiveRow),
+      );
+      expect(rows, findsNWidgets(2), reason: '$tab应有两行');
+      final first = tester.getRect(rows.first);
+      expect(
+        first.top,
+        greaterThanOrEqualTo(viewport.top),
+        reason: '$tab首行上沿不能被固定栏裁掉',
+      );
+      expect(
+        first.bottom,
+        lessThanOrEqualTo(bar.top),
+        reason: '$tab首行下沿不能被底栏遮住',
+      );
+      await tester.fling(list, const Offset(0, -280), 1000);
+      await settle(tester);
+      final last = tester.getRect(rows.last);
+      expect(
+        last.top,
+        greaterThanOrEqualTo(viewport.top),
+        reason: '$tab滚动到底后末行上沿应仍可见',
+      );
+      expect(
+        last.bottom,
+        lessThanOrEqualTo(bar.top),
+        reason: '$tab末行应完整停在底栏上方',
+      );
+    }
+
+    await expectRowsClearBar('材料', 'records-materials-list');
+    await expectRowsClearBar('讨论', 'records-discussions-list');
+    expect(tester.takeException(), isNull);
+  });
 }
