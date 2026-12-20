@@ -238,6 +238,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('键盘起落时输入条在原停靠位与键盘上沿之间，不沉底再跳回', (tester) async {
+    const screenHeight = 924.0;
+    await openApp(tester, size: const Size(424, screenHeight));
+    addTearDown(tester.view.resetViewInsets);
+    final composer = find.byType(ComposerFrame);
+    final resting = tester.getRect(composer);
+    final restingBottom = resting.bottom;
+
+    double expectedBottom(double keyboard) {
+      final riding = screenHeight - keyboard - 8;
+      return riding < restingBottom ? riding : restingBottom;
+    }
+
+    // 键盘抬起：先停在原位，等键盘上沿进入八点间距之后才随它上升；任何一步都不往下沉。
+    for (final keyboard in const [
+      20.0,
+      40.0,
+      60.0,
+      80.0,
+      90.0,
+      96.0,
+      120.0,
+      200.0,
+      364.0,
+    ]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pump();
+      final bottom = tester.getRect(composer).bottom;
+      expect(
+        bottom,
+        closeTo(expectedBottom(keyboard), 0.5),
+        reason: '键盘抬到 $keyboard 时输入条底边不得低于原位，也不得离键盘超过必要间距',
+      );
+      expect(bottom, lessThanOrEqualTo(restingBottom + 0.01));
+    }
+
+    // 键盘落下：到原位就停住，直到键盘完全收起都留在原位。
+    for (final keyboard in const [
+      300.0,
+      240.0,
+      160.0,
+      120.0,
+      100.0,
+      96.0,
+      60.0,
+      20.0,
+      0.0,
+    ]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pump();
+      expect(
+        tester.getRect(composer).bottom,
+        closeTo(expectedBottom(keyboard), 0.5),
+        reason: '键盘落到 $keyboard 时输入条不得继续下沉，也不得在收起后跳起',
+      );
+    }
+
+    expect(tester.getRect(composer), resting);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('首页短提示避让底部输入条，切到其余栏目时回到仅避让底栏', (tester) async {
     await openApp(tester);
     final nowContext = tester.element(find.byType(NowPage));

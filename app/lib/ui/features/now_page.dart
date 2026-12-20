@@ -14,6 +14,7 @@ import '../../domain/models/persona.dart';
 import '../../domain/models/question.dart' show LearningRoundKind;
 import '../../domain/models/study.dart';
 import '../design/haptics.dart';
+import '../design/keyboard_inset.dart';
 import '../design/theme.dart';
 import '../design/zhixin_ticks.dart';
 import '../design/zhixin_toast.dart';
@@ -1030,60 +1031,89 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 悬浮在底栏上方的提问输入条：始终停在底部固定位置，键盘弹出时贴着键盘上沿升起。
+  /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，键盘进入它的停靠范围后贴着
+  /// 键盘上沿升起，收起时回到停靠位就停住。
   Widget _floatingComposer(BuildContext context, ZhixinTheme theme) {
+    return _KeyboardRidingComposer(
+      activeTab: widget.activeTab,
+      tabIndex: widget.tabIndex,
+      onHeightChanged: _composerClearance.report,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_signedIn == false)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+              child: Text(
+                '未登录，提问会先保存，登录后发送',
+                key: const ValueKey('now-signed-out-note'),
+                textAlign: TextAlign.center,
+                style: theme.text.bodySmall.copyWith(
+                  fontSize: 12,
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          NowComposerBar(
+            controller: _input,
+            focusNode: _inputFocus,
+            busy: _opening,
+            onSend: _sendFromComposer,
+            onAdd: _pickForDiscussion,
+            onCamera: () =>
+                unawaited(_newDiscussion(imageSource: ImageSource.camera)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 首页输入条在键盘起落时的纵向定位。
+///
+/// 输入条底边以静息时的停靠位为上限向键盘靠拢：键盘上沿还低于停靠位时留在原位，
+/// 进入最小间距后贴着键盘上沿一起升降。这样键盘抬起时不会先把输入条拉到
+/// 下半屏，收起时也在回到原位后就停住，不会沉到屏幕底边再跳回停靠位。
+class _KeyboardRidingComposer extends StatelessWidget {
+  const _KeyboardRidingComposer({
+    required this.activeTab,
+    required this.tabIndex,
+    required this.onHeightChanged,
+    required this.child,
+  });
+
+  final ValueListenable<int> activeTab;
+  final int tabIndex;
+  final ValueChanged<double> onHeightChanged;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = KeyboardInsetScope.maybeOf(context);
     final media = MediaQuery.of(context);
-    final safeBottom = media.viewPadding.bottom;
-    // 无系统手势条时底栏贴底留白是 12（有手势条时是 6），补齐到统一 12 的间距。
-    final restingExtra = safeBottom == 0 ? theme.space.tight : 0.0;
-    final bottomInset = media.padding.bottom > 0
-        ? media.padding.bottom + restingExtra
-        : theme.space.sm;
+    final keyboardHeight = scope?.height ?? media.viewInsets.bottom;
+    final restingBottom = scope?.restingBottom ?? media.padding.bottom;
+    final gap = context.zhixin.space.sm;
+    final bottomInset = math.max(restingBottom - keyboardHeight, gap);
     final extraAboveSafe = math.max(
       0.0,
-      (media.viewInsets.bottom + bottomInset) -
-          math.max(safeBottom, media.viewInsets.bottom),
+      (keyboardHeight + bottomInset) -
+          math.max(media.viewPadding.bottom, keyboardHeight),
     );
     return Padding(
       padding: EdgeInsets.fromLTRB(nowPageInset, 0, nowPageInset, bottomInset),
       child: ValueListenableBuilder<int>(
-        valueListenable: widget.activeTab,
-        builder: (context, activeTab, child) => ZhixinToastClearance(
-          active: activeTab == widget.tabIndex,
+        valueListenable: activeTab,
+        builder: (context, active, child) => ZhixinToastClearance(
+          active: active == tabIndex,
           ridesAboveKeyboard: true,
           includesBottomPadding: false,
           extraClearanceAboveSafe: extraAboveSafe,
-          onHeightChanged: _composerClearance.report,
+          onHeightChanged: onHeightChanged,
           child: child!,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_signedIn == false)
-              Padding(
-                padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
-                child: Text(
-                  '未登录，提问会先保存，登录后发送',
-                  key: const ValueKey('now-signed-out-note'),
-                  textAlign: TextAlign.center,
-                  style: theme.text.bodySmall.copyWith(
-                    fontSize: 12,
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            NowComposerBar(
-              controller: _input,
-              focusNode: _inputFocus,
-              busy: _opening,
-              onSend: _sendFromComposer,
-              onAdd: _pickForDiscussion,
-              onCamera: () =>
-                  unawaited(_newDiscussion(imageSource: ImageSource.camera)),
-            ),
-          ],
-        ),
+        child: child,
       ),
     );
   }

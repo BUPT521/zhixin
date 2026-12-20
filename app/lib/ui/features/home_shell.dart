@@ -11,6 +11,7 @@ import '../../platform/share_intake_channel.dart';
 import '../shared/copy.dart';
 import 'focus_surface.dart';
 import '../design/haptics.dart';
+import '../design/keyboard_inset.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
@@ -525,19 +526,31 @@ class _KeyboardArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final keyboardHeight = media.viewInsets.bottom;
+    // 停靠位与 [_floatingComposer] 在键盘收起时使用的底边留白是同一个值：系统
+    // 安全区之上留出底栏预留，无手势条时再补上与底栏一致的悬空间距；宽屏没有
+    // 底栏预留也没有安全区时，沿用输入条的最小间距。
+    final theme = context.zhixin;
+    final restingBottom = restingPadding.bottom > 0
+        ? restingPadding.bottom +
+              (media.viewPadding.bottom == 0 ? theme.space.tight : 0.0)
+        : theme.space.sm;
     return Padding(
       // 让位与键盘同一帧：用当帧高度，不取上一次的落点。
       padding: EdgeInsets.only(bottom: keyboardHeight),
-      child: MediaQuery(
-        // 键盘弹起时内容区结束在键盘上沿，底栏被键盘盖住，底部不再为安全区与
-        // 底栏留空；动画过程中只有让位在变，这里的数据保持不变。
-        data: media.copyWith(
-          padding: keyboardHeight > 0
-              ? restingPadding.copyWith(bottom: 0)
-              : restingPadding,
-          viewInsets: EdgeInsets.zero,
+      child: KeyboardInsetScope(
+        height: keyboardHeight,
+        restingBottom: restingBottom,
+        child: MediaQuery(
+          // 键盘弹起时内容区结束在键盘上沿，底栏被键盘盖住，底部不再为安全区与
+          // 底栏留空；动画过程中只有让位在变，这里的数据保持不变。
+          data: media.copyWith(
+            padding: keyboardHeight > 0
+                ? restingPadding.copyWith(bottom: 0)
+                : restingPadding,
+            viewInsets: EdgeInsets.zero,
+          ),
+          child: child,
         ),
-        child: child,
       ),
     );
   }
