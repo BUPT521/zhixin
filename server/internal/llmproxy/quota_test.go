@@ -143,45 +143,27 @@ func TestPostgresQuotaInstanceBudget(t *testing.T) {
 }
 
 // TestPostgresQuotaAttributesUsageToKey 核对用量按模型代理密钥分开记、额度仍按账号
-// 合计：两把密钥各占一行，用访问令牌的调用记在空编号那一行（ADR-0063）。
+// 合计：两把密钥各占一行，用访问令牌的调用记在空编号那一行（ADR-0063）。开放门的
+// 预留只使用购买积分，这个用例的环境没有开通收款，密钥的用量因此直接结算写入；
+// 预留按密钥分开记的部分由 internal/store/pg 的用例覆盖。
 func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	ctx := context.Background()
 	q := OpenTestStore(t, "u1", "u2")
 	q.SetQuotaLimits(1000, 0, 1)
 	const day = "2026-11-18"
+	if got, err := q.Reserve(ctx, "u1", day, KindChat, "", 20); err != nil || got != 20 {
+		t.Fatalf("访问令牌预留应为 20，得到 %d %v", got, err)
+	}
 	for _, call := range []struct {
-		keyID string
-		want  int64
-	}{
-		{keyID: "key-a", want: 100},
-		{keyID: "key-b", want: 50},
-		{keyID: "", want: 20},
-	} {
-		if got, err := q.Reserve(ctx, "u1", day, KindChat, call.keyID, call.want); err != nil || got != call.want {
-			t.Fatalf("密钥 %q 预留应为 %d，得到 %d %v", call.keyID, call.want, got, err)
-		}
-	}
-	rows, err := q.KeyUsage(ctx, day, day, "u1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	reservedByKey := map[string]int64{}
-	for _, row := range rows {
-		reservedByKey[row.KeyID] = row.ReservedMicroYuan
-	}
-	if reservedByKey["key-a"] != 100 || reservedByKey["key-b"] != 50 || reservedByKey[""] != 20 {
-		t.Fatalf("在途预留应按密钥分开记，得到 %+v", reservedByKey)
-	}
-	// 结算之后转成已结算用量，同样按密钥各占一行。
-	for _, call := range []struct {
-		keyID string
-		want  int64
-	}{{"key-a", 100}, {"key-b", 50}, {"", 20}} {
-		if err := q.Settle(ctx, "u1", day, KindChat, call.keyID, call.want, call.want, Usage{}, attemptOf(false)); err != nil {
+		keyID       string
+		reservedCnt int64
+		actual      int64
+	}{{"key-a", 0, 100}, {"key-b", 0, 50}, {"", 20, 20}} {
+		if err := q.Settle(ctx, "u1", day, KindChat, call.keyID, call.reservedCnt, call.actual, Usage{}, attemptOf(false)); err != nil {
 			t.Fatalf("settle %q: %v", call.keyID, err)
 		}
 	}
-	rows, err = q.KeyUsage(ctx, day, day, "u1")
+	rows, err := q.KeyUsage(ctx, day, day, "u1")
 	if err != nil {
 		t.Fatal(err)
 	}

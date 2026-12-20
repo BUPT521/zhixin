@@ -34,6 +34,15 @@ func (q paidOpenQuota) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, mi
 	}
 }
 
+// KeyUsage 把管理后台按密钥的对账读取转给真实存储：这是与额度并列的另一个窄
+// 接口，接口类型的嵌入不会把它带进来，漏掉时后台的“按密钥计费”回 503。
+func (q paidOpenQuota) KeyUsage(ctx context.Context, from, to, userID string) ([]llmproxy.KeyUsage, error) {
+	if store, ok := q.QuotaStore.(llmproxy.KeyUsageStore); ok {
+		return store.KeyUsage(ctx, from, to, userID)
+	}
+	return nil, nil
+}
+
 // newPaidOpenHarness 装配一个开放门放行购买积分的实例。
 func newPaidOpenHarness(t *testing.T, env map[string]string) *harness {
 	t.Helper()
