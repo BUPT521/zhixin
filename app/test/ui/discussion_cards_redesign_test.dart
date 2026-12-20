@@ -37,7 +37,6 @@ void main() {
   group('四类卡片外观', () {
     testWidgets('题目卡：题干摘要、掌握度四格与文字、去作答和更多菜单', (tester) async {
       var answered = 0;
-      var linked = 0;
       await tester.pumpWidget(
         wrap(
           QuestionCard(

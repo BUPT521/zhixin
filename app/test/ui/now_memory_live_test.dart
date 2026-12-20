@@ -3,14 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
-import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
+import 'package:zhixin/ui/features/now_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 订阅跟随写入更新（ADR-0014）：首页摘要、记忆、记忆建议与系统学习四页。
+/// 订阅跟随写入更新（ADR-0014）：对话首屏摘要与记忆页。
 ///
 /// 写入走 [seed]：真异步区里写库，随后 pump 到回填结束。重读在发出通知的
 /// 执行区里跑，因此与写入同一条事件循环排队，不会与页面测试的假异步互等。
@@ -54,14 +55,13 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('首页摘要跟随写入更新，不需要手动重读', (tester) async {
+  testWidgets('对话首屏跟随写入更新，不需要手动重读', (tester) async {
     await openApp(tester, size: const Size(390, 2400));
     expect(find.text('先做一件事'), findsOneWidget);
     expect(find.text('拍一道题'), findsOneWidget);
-    expect(find.text('今天的复习做完了'), findsNothing);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
-      contains('从一道题或一份讲义开始'),
+      contains('从一道题、一份讲义或一个问题开始'),
     );
 
     final conversationId = await seed(tester, () async {
@@ -83,60 +83,46 @@ void main() {
       find.descendant(of: now, matching: find.text('0 道题')),
       findsOneWidget,
     );
-    expect(find.descendant(of: now, matching: find.text('讨论')), findsOneWidget);
-    // 讨论不是草稿、计时或快到期事项，问候不再抢话；空库起步动作与完成态收起。
+    expect(
+      find.descendant(of: now, matching: find.text('最近讨论')),
+      findsOneWidget,
+    );
+    // 库非空之后问候不再写起步引导，空库的三条起步动作换成新对话引导。
     expect(find.text('先做一件事'), findsNothing);
-    expect(find.text('今天的复习做完了'), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
-      isNot(contains('从一道题或一份讲义开始')),
+      isNot(contains('从一道题、一份讲义或一个问题开始')),
     );
+    expect(find.byKey(const ValueKey('now-dialogue-guide')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('草稿写进作答之后出现在接着来，提交之后收起', (tester) async {
+  testWidgets('待办写进之后出现在待办区块，完成之后收起', (tester) async {
     await openApp(
       tester,
       clock: () => DateTime(2026, 12, 17, 9),
       size: const Size(390, 1600),
     );
-    late String attemptId;
-    final questionId = await seed(tester, () async {
-      final id = await scope!.testing.questions.create(stem: '求 ∫₀¹ x·eˣ dx');
-      final attempt = await scope!.testing.attempts.ensureOpen(
-        id,
-        draftText: '先写到这里',
-      );
-      attemptId = attempt.id;
-      return id;
-    });
+    final itemId = await seed(
+      tester,
+      () => scope!.testing.tasks.createItem(
+        title: '整理第三章条件概率例题',
+        startAt: DateTime(2026, 12, 17),
+      ),
+    );
 
-    expect(
-      find.byKey(ValueKey('now-continue-draft-$questionId')),
-      findsOneWidget,
-    );
-    expect(find.text('求 ∫₀¹ x·eˣ dx'), findsOneWidget);
-    expect(find.text('草稿未提交'), findsOneWidget);
-    expect(find.text('刚刚'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
-      '早上好。还有一份草稿还没交。',
-    );
+    expect(find.byKey(ValueKey('now-todo-$itemId')), findsOneWidget);
+    expect(find.text('整理第三章条件概率例题'), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(find.text('还没有待办'), findsNothing);
 
     await seed(
       tester,
-      () => scope!.testing.attempts.submit(attemptId, answerText: '答案'),
+      () => scope!.study.plan.setStatus(itemId, PlanItemStatus.done),
     );
-    expect(
-      find.byKey(ValueKey('now-continue-draft-$questionId')),
-      findsNothing,
-    );
-    expect(find.text('草稿未提交'), findsNothing);
-    expect(find.text('接着来'), findsNothing);
-    expect(
-      tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
-      '早上好。',
-    );
+    expect(find.byKey(ValueKey('now-todo-$itemId')), findsNothing);
+    expect(find.text('整理第三章条件概率例题'), findsNothing);
+    expect(find.text('还没有待办'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

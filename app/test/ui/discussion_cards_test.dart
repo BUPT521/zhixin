@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -360,7 +359,6 @@ void main() {
 
   testWidgets('题目卡显示题干、掌握度四格与文字，去作答回调', (tester) async {
     var opened = 0;
-    var linked = 0;
     await tester.pumpWidget(
       wrap(
         QuestionCard(

@@ -380,6 +380,6 @@ void main() {
 
     final activity = await service.loadActivity();
 
-    expect(activity.pending!.title, '整理笔记');
+    expect(activity.todoItems.single.title, '整理笔记');
   });
 }

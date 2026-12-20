@@ -1,270 +1,111 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/continue_service.dart';
+import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/domain/models/conversation.dart';
-import 'package:zhixin/domain/models/question.dart';
-import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/features/now_greeting.dart';
 
-/// 今天页的纯文本口径：问候的优先顺序、相对时间、截止说法与快到期窗口。
+NowHome home({bool libraryEmpty = false}) =>
+    NowHome(activity: const NowActivity(), libraryEmpty: libraryEmpty);
+
+/// 对话首屏的问候、最近讨论标题与时间说法：只做纯文本计算。
 void main() {
-  final evening = DateTime(2026, 12, 17, 20);
+  final now = DateTime(2026, 12, 17, 10, 30);
 
-  ContinueEntry conversationEntry({
-    String title = '',
-    String? lastUserMessage,
-    int questionCount = 0,
-  }) => ContinueEntry.conversation(
-    ConversationRecord(
-      id: 'conversation-1',
-      title: title,
-      lastUserMessage: lastUserMessage,
-      questionCount: questionCount,
-    ),
-  );
-
-  ContinueEntry draftEntry({
-    String questionId = 'q-1',
-    String title = '求极限',
-    DateTime? updatedAt,
-  }) => DraftContinueEntry(
-    attemptId: 'attempt-1',
-    questionId: questionId,
-    title: title,
-    updatedAt: updatedAt ?? evening.subtract(const Duration(hours: 2)),
-  );
-
-  PlanItem item(String id, {DateTime? startAt}) =>
-      PlanItem(id: id, title: '事项 $id', startAt: startAt);
-
-  NowHome home({
-    List<ContinueEntry> entries = const [],
-    NowActivity activity = const NowActivity(),
-    bool libraryEmpty = false,
-  }) => NowHome(
-    continueEntries: entries,
-    activity: activity,
-    libraryEmpty: libraryEmpty,
-  );
-
-  test('日期戳写月日与星期', () {
-    expect(nowDateStamp(evening), '12月17日 周四');
-  });
-
-  group('时段边界', () {
-    for (final (hour, greeting) in const [
-      (4, '这么晚还在学。'),
-      (5, '早上好。'),
-      (10, '早上好。'),
-      (11, '中午好。'),
-      (12, '中午好。'),
-      (13, '下午好。'),
-      (17, '下午好。'),
-      (18, '晚上好。'),
-      (22, '晚上好。'),
-      (23, '这么晚还在学。'),
-    ]) {
-      test('$hour 点', () {
-        expect(nowGreeting(null, DateTime(2026, 12, 12, hour)), greeting);
-      });
-    }
-  });
-
-  test('空库直接说从一道题或一份讲义开始', () {
-    expect(
-      nowGreeting(home(libraryEmpty: true), evening),
-      '晚上好。从一道题或一份讲义开始，之后的复习和统计都会出现在这里。',
-    );
-  });
-
-  test('只有到期题时不重复到期数，只保留时段问候', () {
-    final due = List.generate(7, (index) => Question(id: 'q-$index'));
-    expect(
-      nowGreeting(home(activity: NowActivity(dueQuestions: due)), evening),
-      '晚上好。',
-    );
-  });
-
-  test('未提交的草稿优先说，并写出它在当前这一轮的第几题', () {
-    final home_ = home(
-      entries: [draftEntry(questionId: 'q-3')],
-      activity: NowActivity(
-        dueQuestions: [
-          Question(id: 'q-1'),
-          Question(id: 'q-3'),
-        ],
-        upcomingItems: [item('i-1', startAt: DateTime(2026, 12, 17, 23))],
-      ),
-    );
-    expect(
-      nowGreeting(home_, evening, roundQuestionIds: const ['q-1', 'q-3']),
-      '晚上好。这一轮的第 2 题还有一份草稿没交。',
-    );
-  });
-
-  test('草稿不在当前这一轮时只写还有一份草稿', () {
-    expect(
-      nowGreeting(
-        home(entries: [draftEntry(questionId: 'q-9')]),
-        evening,
-        roundQuestionIds: const ['q-1', 'q-2'],
-      ),
-      '晚上好。还有一份草稿还没交。',
-    );
-  });
-
-  test('一件快到期的事项写标题', () {
-    expect(
-      nowGreeting(
-        home(
-          activity: NowActivity(
-            upcomingItems: [item('i-1', startAt: DateTime(2026, 12, 17, 23))],
-          ),
-        ),
-        evening,
-      ),
-      '晚上好。还有一件事快到期：「事项 i-1」。',
-    );
-  });
-
-  test('多件快到期的事项写件数并指出最急的一件', () {
-    expect(
-      nowGreeting(
-        home(
-          activity: NowActivity(
-            upcomingItems: [
-              item('i-1', startAt: DateTime(2026, 12, 16, 9)),
-              item('i-2', startAt: DateTime(2026, 12, 18, 9)),
-            ],
-          ),
-        ),
-        evening,
-      ),
-      '晚上好。还有 2 件事快到期，最急的是「事项 i-1」。',
-    );
-  });
-
-  test('快到期事项标题超过 14 个字截断加省略号', () {
-    expect(
-      nowGreeting(
-        home(
-          activity: NowActivity(
-            upcomingItems: [
-              const PlanItem(id: 'i-1', title: '一二三四五六七八九十一二三四五六'),
-            ],
-          ),
-        ),
-        evening,
-      ),
-      '晚上好。还有一件事快到期：「一二三四五六七八九十一二三四…」。',
-    );
-  });
-
-  test('只有讨论或材料时不抢话，只保留时段问候', () {
-    expect(
-      nowGreeting(home(entries: [conversationEntry(title: '条件概率')]), evening),
-      '晚上好。',
-    );
-  });
-
-  test('首读失败时说明下面可以重试', () {
-    expect(
-      nowGreeting(home(libraryEmpty: true), evening, failed: true),
-      '晚上好。今天页没读出来，下面可以重试；输入框照常能用。',
-    );
-  });
-
-  group('继续入口标题', () {
-    test('讨论用标题，没有标题时取最近一次提问的第一行', () {
-      expect(nowEntryTitle(conversationEntry(title: '条件概率')), '条件概率');
-      expect(
-        nowEntryTitle(conversationEntry(lastUserMessage: '条件概率怎么算\n第二行')),
-        '条件概率怎么算',
-      );
+  group('问候', () {
+    test('按五个时段给第一句', () {
+      expect(nowGreeting(home(), DateTime(2026, 12, 17, 6)), '早上好。');
+      expect(nowGreeting(home(), DateTime(2026, 12, 17, 12)), '中午好。');
+      expect(nowGreeting(home(), DateTime(2026, 12, 17, 15)), '下午好。');
+      expect(nowGreeting(home(), DateTime(2026, 12, 17, 20)), '晚上好。');
+      expect(nowGreeting(home(), DateTime(2026, 12, 17, 2)), '这么晚还在学。');
     });
 
-    test('草稿用题干摘要，材料用书名', () {
+    test('空库说从一道题或一份讲义开始', () {
+      final greeting = nowGreeting(home(libraryEmpty: true), now);
+      expect(greeting, contains('从一道题、一份讲义或一个问题开始'));
+    });
+
+    test('非空库只给时段问候，不重复待办数量', () {
+      expect(nowGreeting(home(), now), '早上好。');
+    });
+
+    test('首读失败说明下面可以重试，输入框照常能用', () {
+      final greeting = nowGreeting(null, now, failed: true);
+      expect(greeting, startsWith('早上好。'));
+      expect(greeting, contains('首屏没读出来'));
+      expect(greeting, contains('输入框照常能用'));
+    });
+
+    test('首读还没回来时先给时段问候，下面交给骨架占位', () {
+      expect(nowGreeting(null, now), '早上好。');
+    });
+  });
+
+  group('最近讨论标题', () {
+    test('有标题用标题，没有标题用最后一句用户消息首行', () {
       expect(
-        nowEntryTitle(draftEntry(title: '求 ∫₀¹ x·eˣ dx')),
-        '求 ∫₀¹ x·eˣ dx',
-      );
-      expect(
-        nowEntryTitle(
-          MaterialContinueEntry(
-            materialId: 'm-1',
-            title: '高等数学讲义',
-            pageNo: 41,
-            totalPages: 120,
-            lastReadAt: evening,
-          ),
+        nowDiscussionTitle(
+          const ConversationRecord(id: 'c1', title: '泰勒展开的余项'),
         ),
-        '高等数学讲义',
+        '泰勒展开的余项',
       );
+      expect(
+        nowDiscussionTitle(
+          const ConversationRecord(id: 'c2', lastUserMessage: '余项怎么估？\n后面还有一句'),
+        ),
+        '余项怎么估？',
+      );
+      expect(nowDiscussionTitle(const ConversationRecord(id: 'c3')), '未命名学习');
+    });
+  });
+
+  group('待办开始说法', () {
+    test('没有开始日期时行尾不写状态', () {
+      expect(todoStartLabel(null, now), isEmpty);
+    });
+
+    test('今天、明天、昨天与月日', () {
+      expect(todoStartLabel(DateTime(2026, 12, 17), now), '今天');
+      expect(todoStartLabel(DateTime(2026, 12, 18), now), '明天');
+      expect(todoStartLabel(DateTime(2026, 12, 16), now), '昨天');
+      expect(todoStartLabel(DateTime(2026, 12, 25), now), '12月25日');
+    });
+
+    test('跨年时带年份', () {
+      expect(todoStartLabel(DateTime(2027, 1, 5), now), '2027年1月5日');
+    });
+
+    test('带时刻时在后面接上钟点', () {
+      expect(todoStartLabel(DateTime(2026, 12, 17, 9), now), '今天 09:00');
+      expect(todoStartLabel(DateTime(2026, 12, 18, 20, 5), now), '明天 20:05');
+    });
+  });
+
+  group('到期复习说法', () {
+    test('今天、昨天到期与已经过了几天', () {
+      expect(dueReviewLabel(DateTime(2026, 12, 17, 8), now), '今天到期');
+      expect(dueReviewLabel(DateTime(2026, 12, 16, 23), now), '昨天到期');
+      expect(dueReviewLabel(DateTime(2026, 12, 12, 9), now), '已过期 5 天');
     });
   });
 
   group('相对时间', () {
-    test('刚刚、分钟前、小时前、昨天与月日', () {
+    test('刚刚、分钟、小时、昨天与月日', () {
       expect(
-        nowRelativeTime(evening.subtract(const Duration(seconds: 30)), evening),
+        nowRelativeTime(now.subtract(const Duration(seconds: 10)), now),
         '刚刚',
       );
       expect(
-        nowRelativeTime(evening.subtract(const Duration(minutes: 10)), evening),
-        '10 分钟前',
+        nowRelativeTime(now.subtract(const Duration(minutes: 8)), now),
+        '8 分钟前',
       );
       expect(
-        nowRelativeTime(evening.subtract(const Duration(hours: 2)), evening),
-        '2 小时前',
+        nowRelativeTime(now.subtract(const Duration(hours: 3)), now),
+        '3 小时前',
       );
-      expect(nowRelativeTime(DateTime(2026, 12, 16, 22), evening), '昨天');
-      expect(nowRelativeTime(DateTime(2026, 12, 10, 9), evening), '12月10日');
-      expect(
-        nowRelativeTime(DateTime(2025, 12, 10, 9), evening),
-        '2025年12月10日',
-      );
-    });
-  });
-
-  group('截止说法', () {
-    test('已过期 N 天、今天、明天与日期', () {
-      expect(nowDueLabel(DateTime(2026, 12, 15, 9), evening), '已过期 2 天');
-      expect(nowDueLabel(DateTime(2026, 12, 17, 8), evening), '今天');
-      expect(nowDueLabel(DateTime(2026, 12, 18, 9), evening), '明天');
-      expect(nowDueLabel(DateTime(2026, 12, 19, 9), evening), '12月19日');
-      expect(nowDueLabel(DateTime(2027, 1, 2, 9), evening), '2027年1月2日');
-    });
-
-    test('按本地自然日判断是否逾期', () {
-      expect(nowDueOverdue(DateTime(2026, 12, 16, 23), evening), isTrue);
-      expect(nowDueOverdue(DateTime(2026, 12, 17, 0, 1), evening), isFalse);
-      expect(nowDueOverdue(DateTime(2026, 12, 18, 9), evening), isFalse);
-    });
-  });
-
-  group('快到期的事项', () {
-    test('收今天起三天内与已过期，排除以后、不设截止、已完成与暂缓', () {
-      final now = DateTime(2026, 12, 17, 10);
-      final items = [
-        item('overdue', startAt: DateTime(2026, 12, 16, 9)),
-        item('today', startAt: DateTime(2026, 12, 17, 23)),
-        item('tomorrow', startAt: DateTime(2026, 12, 18, 9)),
-        item('later', startAt: DateTime(2026, 12, 20, 23, 59)),
-        item('too-far', startAt: DateTime(2026, 12, 21)),
-        item('no-due'),
-        PlanItem(
-          id: 'done',
-          title: '已完成',
-          startAt: DateTime(2026, 12, 17, 9),
-          status: PlanItemStatus.done,
-        ),
-      ];
-      expect(upcomingPlanItems(items, now).map((entry) => entry.id), [
-        'overdue',
-        'today',
-        'tomorrow',
-        'later',
-      ]);
+      expect(nowRelativeTime(DateTime(2026, 12, 16, 9), now), '昨天');
+      expect(nowRelativeTime(DateTime(2026, 12, 3, 9), now), '12月3日');
+      expect(nowRelativeTime(DateTime(2025, 12, 3, 9), now), '2025年12月3日');
     });
   });
 }

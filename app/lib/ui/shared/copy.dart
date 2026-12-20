@@ -11,27 +11,34 @@ const buddyName = '搭子';
 
 /// 底栏三个入口；页面标题引用同一组常量，不另写一份。
 ///
-/// 目标并入学习库作为分组，待办按开始日期进入今天页，安排不再单独占一栏
-/// （界面重设计方案第 3 节）。
-const tabNow = '今天';
+/// 打开应用落在“对话”首屏：提问、拍题与待办都在这里开始；课程并入学习库作为
+/// 分组，待办在对话首屏出现，不再单独占一栏（ADR-0154 决定 1）。
+const tabDialogue = '对话';
 const tabLearning = '学习库';
 const tabMine = '我的';
 
 /// 学习库的三个页签（界面重设计方案 4.2 节）。
 ///
-/// 题目排第一：题目是复习、掌握度与统计的主体；原来“全部记录”里的学习主题流
-/// 改为“讨论”，与讨论页同名。
+/// 讨论排在第一位：讨论是学习的主要入口；材料包含导入文档与笔记；题目是复习、
+/// 掌握度与课程归属的主体。顺序由 B2-2 落地，文案在此定一次。
 const recordsTabQuestions = '题目';
 const recordsTabMaterials = '材料';
 const recordsTabDiscussions = '讨论';
 
+/// 实体与筛选口径的界面叫法：底层表名不动，只在字符串层统一。
+///
+/// 目标改称课程、学习主题改称讨论（ADR-0154 决定 1）。
+const courseName = '课程';
+const todoName = '待办';
+const noteName = '笔记';
+
 /// 空态标题的句式：写“还没有 X”，不写“暂无 X”，说明里再给下一步。
 ///
-/// 学习库的三个页签与记忆页都用这一组，句式一致。
+/// 学习库的三个页签、对话首屏的待办与记忆页都用这一组，句式一致。
 const emptyQuestions = '还没有题目';
 const emptyDiscussions = '还没有讨论';
 const emptyMaterials = '还没有材料';
-const emptyPlanItems = '还没有学习事项';
+const emptyTodo = '还没有待办';
 const emptyMemory = '还没有学习记忆';
 
 /// 记忆空态的说明：记忆页与记忆查找页共用这一句。

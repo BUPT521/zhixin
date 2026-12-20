@@ -1,7 +1,6 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
@@ -13,8 +12,6 @@ import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
-import 'package:zhixin/ui/features/records_page.dart';
-import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -316,9 +313,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
-    // 返回今天页：新讨论出现在“接着来”，点按回到同一条讨论。
+    // 返回对话首屏：新讨论出现在“最近讨论”，点按回到同一条讨论。
     await tester.scrollUntilVisible(
-      find.byKey(ValueKey('now-continue-discussion-$newId')),
+      find.byKey(ValueKey('now-recent-$newId')),
       180,
       scrollable: find
           .descendant(
@@ -327,7 +324,7 @@ void main() {
           )
           .first,
     );
-    await tester.tap(find.byKey(ValueKey('now-continue-discussion-$newId')));
+    await tester.tap(find.byKey(ValueKey('now-recent-$newId')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -499,18 +496,18 @@ void main() {
       );
     });
     await settle(tester);
-    // 今天页的“接着来”按最近活跃排序，点按进入对应讨论。
-    expect(find.byType(NowContinueRow), findsNWidgets(2));
+    // 对话首屏的“最近讨论”按最近活跃排序，点按进入对应讨论。
+    expect(find.byType(NowDiscussionRow), findsNWidgets(2));
     expect(find.text('写出条件概率公式'), findsOneWidget);
     expect(find.text('概率讨论'), findsOneWidget);
     final later = tester
-        .getTopLeft(find.byKey(ValueKey('now-continue-discussion-$secondId')))
+        .getTopLeft(find.byKey(ValueKey('now-recent-$secondId')))
         .dy;
     final earlier = tester
-        .getTopLeft(find.byKey(ValueKey('now-continue-discussion-$firstId')))
+        .getTopLeft(find.byKey(ValueKey('now-recent-$firstId')))
         .dy;
     expect(later, lessThan(earlier));
-    await tester.tap(find.byKey(ValueKey('now-continue-discussion-$secondId')));
+    await tester.tap(find.byKey(ValueKey('now-recent-$secondId')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -27,9 +27,9 @@ import '../design/zhixin_glass.dart';
 import '../design/zhixin_side_rail.dart';
 import '../design/zhixin_toast.dart';
 
-/// 底部三栏（界面重设计方案第 3 节）：今天 / 学习库 / 我的；账号、设置与其余
-/// 次级入口都收在“我的”里。目标与待办不再单独占一栏：目标并入学习库顶部的
-/// 筛选条，待办在首屏按开始日期出现。
+/// 底部三栏（界面重设计方案第 3 节）：对话 / 学习库 / 我的；账号、设置与其余
+/// 次级入口都收在“我的”里。课程并入学习库顶部的筛选条，待办在对话首屏出现，
+/// 两者都不再单独占一栏。打开应用落在“对话”首屏（ADR-0154 决定 1）。
 ///
 /// 三栏常驻，不按数据版本换 key：返回详情之后由打开它的栏目自己重读数据，
 /// 其他栏目的筛选、输入与滚动位置不跟着重建。切栏只走底栏的点按与拖动，
@@ -54,7 +54,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
   final ValueNotifier<RecordsRequest> _recordsRequest =
       ValueNotifier<RecordsRequest>(
-        const RecordsRequest(RecordsTab.questions, 0),
+        const RecordsRequest(RecordsTab.discussions, 0),
       );
 
   /// 其余两栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
@@ -395,7 +395,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   static const List<ZhixinBottomBarItem> _items = [
-    ZhixinBottomBarItem(icon: FLucideIcons.sun, label: tabNow),
+    ZhixinBottomBarItem(icon: FLucideIcons.messageCircle, label: tabDialogue),
     ZhixinBottomBarItem(icon: FLucideIcons.library, label: tabLearning),
     ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
   ];

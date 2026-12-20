@@ -9,9 +9,9 @@ import 'workspace_widgets.dart';
 
 enum SearchRange {
   all('全部'),
-  questions('题目'),
-  materials('材料'),
   discussions('讨论'),
+  materials('材料'),
+  questions('题目'),
   memory('记忆');
 
   const SearchRange(this.label);

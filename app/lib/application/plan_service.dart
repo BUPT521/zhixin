@@ -11,9 +11,10 @@ import 'paged_result.dart';
 import 'plan_search.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'todo_merge.dart';
 import 'user_failure.dart';
 
-/// 待办页与首屏待办区块的事项（ADR-0154 决定 3）。
+/// 首屏待办区块与已完成待办的事项（ADR-0154 决定 3）。
 class PlanOverview {
   const PlanOverview({
     required this.items,
@@ -42,6 +43,20 @@ class PlanService {
 
   Future<List<LearningGoal>> goals() => tasks.goals();
   Future<List<LearningGoal>> activeGoals() => tasks.activeGoals();
+
+  /// 对话首屏待办区块订阅：未完成的待办与到期题由 [ContinueService] 一起读出，
+  /// 这里只负责人工待办这一侧的固定顺序。
+  Stream<List<PlanItem>> watchTodo({int limit = 5}) => runtime.watch(
+    tables: ScreenTables.planItems,
+    read: () => todoItems(limit: limit),
+  );
+
+  /// 未完成的待办，按开始日期升序、没有开始日期的排在后面。
+  Future<List<PlanItem>> todoItems({int limit = 5}) async {
+    if (limit <= 0) return const [];
+    final open = await tasks.items(includeDone: false);
+    return orderedTodoItems(open).take(limit).toList(growable: false);
+  }
 
   Stream<PlanOverview> watchOverview({PlanFilter filter = PlanFilter.none}) =>
       runtime.watch(

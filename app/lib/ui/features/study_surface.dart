@@ -10,8 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ai/llm_client.dart';
 import '../../app_scope.dart';
-import '../../application/continue_service.dart';
-import '../../domain/models/question.dart' show LearningRoundKind;
+import '../../domain/models/conversation.dart';
 import 'capture_entry.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
@@ -190,7 +189,7 @@ class StudySurface {
       showToast(context, message);
     }
 
-    const expired = '学习记录已变化，请从今天页重新选择';
+    const expired = '学习记录已变化，请从对话页重新选择';
     try {
       final service = scope.study.continueLast;
       if (key.startsWith('live-')) {
@@ -210,20 +209,10 @@ class StudySurface {
         }
         return;
       }
-      // 与首页共用受数据库读写门保护的查询，恢复完成后再核对代次。
+      // 与对话首屏共用受数据库读写门保护的查询，恢复完成后再核对代次。
       final data = await service.loadHome();
       if (!context.mounted || !valid()) return unavailable(expired);
       switch (key) {
-        case 'review':
-          final due = await scope.chat.learning.dueQuestions();
-          if (!context.mounted || !valid()) return unavailable(expired);
-          if (due.isEmpty) return unavailable('当前没有到期题目');
-          home();
-          unawaited(
-            openReviewRound(context, [
-              for (final q in due.take(10)) q.id,
-            ], kind: LearningRoundKind.daily),
-          );
         case 'new':
           unawaited(openNewDiscussion(context, autoSend: false));
         case 'camera':
@@ -237,53 +226,55 @@ class StudySurface {
             openNewDiscussion(context, initialImages: [photo], autoSend: false),
           );
         case 'next':
-          final item = data.activity.pending;
-          if (item == null) return unavailable('当前没有待办事项');
-          unawaited(openPlanDetail(context, item.id));
+          final row = data.activity.todoRows.firstOrNull;
+          if (row == null) return unavailable('当前没有待办');
+          final questionId = row.questionId;
+          if (questionId != null) {
+            unawaited(
+              openLearning(
+                context,
+                questionId,
+                planItemId: row.item?.id,
+                reviewMode: true,
+              ),
+            );
+          } else if (row.item case final item?) {
+            unawaited(openPlanDetail(context, item.id));
+          }
         case 'recent':
         case 'resume':
-          final entries = data.continueEntries;
-          if (entries.isEmpty) return unavailable('还没有可以继续的学习记录');
-          var target = entries.first;
+          final records = data.recentDiscussions;
+          if (records.isEmpty) return unavailable('还没有最近讨论');
+          var target = records.first;
           if (key == 'recent') {
-            final choice = await showZhixinSheet<ContinueEntry>(
+            final choice = await showZhixinSheet<ConversationRecord>(
               context: context,
-              title: '接着来',
+              title: '最近讨论',
               builder: (sheet) => GroupCard(
                 children: [
-                  for (final entry in entries)
+                  for (final record in records)
                     GroupRow(
-                      icon: switch (entry) {
-                        DraftContinueEntry() => FLucideIcons.notebookPen,
-                        MaterialContinueEntry() => FLucideIcons.bookOpen,
-                        ConversationContinueEntry() =>
-                          FLucideIcons.messageCircle,
-                      },
-                      title: nowEntryTitle(entry),
-                      onPress: () => Navigator.of(sheet).pop(entry),
+                      icon: FLucideIcons.messageCircle,
+                      title: nowDiscussionTitle(record),
+                      onPress: () => Navigator.of(sheet).pop(record),
                     ),
                 ],
               ),
             );
             if (choice == null || !valid()) return;
             final fresh = await service.load();
-            final match = fresh.where((e) => e.key == choice.key).firstOrNull;
+            final match = fresh
+                .where((record) => record.id == choice.id)
+                .firstOrNull;
             if (!context.mounted || match == null || !valid()) {
               return unavailable(expired);
             }
             target = match;
           }
-          switch (target) {
-            case DraftContinueEntry(:final questionId):
-              unawaited(openLearning(context, questionId, reviewMode: true));
-            case MaterialContinueEntry(:final materialId, :final pageNo):
-              unawaited(openMaterial(context, materialId, pageNo: pageNo));
-            case ConversationContinueEntry(:final record):
-              unawaited(openDiscussion(context, record.id));
-          }
+          unawaited(openDiscussion(context, target.id));
       }
     } catch (error) {
-      unavailable(key == 'camera' ? captureErrorText(error) : '暂时无法打开，请从今天页重试');
+      unavailable(key == 'camera' ? captureErrorText(error) : '暂时无法打开，请从对话页重试');
     }
   }
 }

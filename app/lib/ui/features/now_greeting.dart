@@ -1,63 +1,28 @@
-/// 首页的问候、继续行标题、相对时间与截止日期写法：只做纯文本计算，不读
-/// 主题，也不碰界面。
+/// 对话首屏的问候、待办时间与相对时间写法：只做纯文本计算，不读主题，也不碰
+/// 界面。
 ///
-/// 问候只说一句和今天有关、且温故区没写的事，按固定顺序取第一条成立的：首读
-/// 失败、空库、未提交的草稿、快到期的事项、仅时段问候。到期题数已经写在温故区
-/// 的大数字里，问候不再重复。
+/// 首屏的待办区块已经逐行写出开始时间与到期时间，问候不再重复数量，只按首读
+/// 失败、空库与时段给一句；标题、相对时间与时间说法供待办与最近讨论两节共用。
 library;
 
 import '../../application/continue_service.dart';
 import '../../domain/models/conversation.dart';
+import '../../domain/models/time_values.dart';
 import '../shared/format.dart';
 
-/// 日期戳“12月12日 周六”：读的人知道“今天”是哪天。
-String nowDateStamp(DateTime now) => dayLabel(now);
-
-/// 今天页的问候：时段开头加一句与今天有关的事；[home] 为空表示首读还没回来。
+/// 对话首屏的问候：一句时段问候；首读还没回来时为空串，交给骨架占位。
 ///
 /// [failed] 为首读失败：说明下面可以重试、输入框仍能用。
-/// [roundQuestionIds] 是这一轮已经开始的题号，用来把草稿写成“这一轮的第 N 题”。
-String nowGreeting(
-  NowHome? home,
-  DateTime now, {
-  bool failed = false,
-  List<String> roundQuestionIds = const [],
-}) {
+String nowGreeting(NowHome? home, DateTime now, {bool failed = false}) {
   final time = _timeGreeting(now.hour);
-  if (failed) return '$time今天页没读出来，下面可以重试；输入框照常能用。';
+  if (failed) return '$time首屏没读出来，下面可以重试；输入框照常能用。';
   if (home == null) return time;
-  if (home.libraryEmpty) {
-    return '$time从一道题或一份讲义开始，之后的复习和统计都会出现在这里。';
-  }
-
-  final draft = home.continueEntries
-      .whereType<DraftContinueEntry>()
-      .firstOrNull;
-  if (draft != null) {
-    final index = roundQuestionIds.indexOf(draft.questionId);
-    if (index >= 0) {
-      return '$time这一轮的第 ${index + 1} 题还有一份草稿没交。';
-    }
-    return '$time还有一份草稿还没交。';
-  }
-
-  final items = home.activity.upcomingItems;
-  if (items.isNotEmpty) {
-    final first = _clip(items.first.title);
-    if (items.length == 1) return '$time还有一件事快到期：「$first」。';
-    return '$time还有 ${items.length} 件事快到期，最急的是「$first」。';
-  }
+  if (home.libraryEmpty) return '$time从一道题、一份讲义或一个问题开始。';
   return time;
 }
 
-/// 继续入口的标题：草稿用题干摘要，材料用书名，讨论沿用讨论标题规则。
-String nowEntryTitle(ContinueEntry entry) => switch (entry) {
-  DraftContinueEntry(:final title) => title,
-  MaterialContinueEntry(:final title) => title,
-  ConversationContinueEntry(:final record) => _conversationTitle(record),
-};
-
-String _conversationTitle(ConversationRecord record) {
+/// 最近讨论的标题：记录标题，其次最后一条用户消息的首行，最后回退显示名。
+String nowDiscussionTitle(ConversationRecord record) {
   final title = record.title.trim();
   if (title.isNotEmpty) return title;
   final line = record.lastUserMessage?.split('\n').first.trim();
@@ -83,26 +48,44 @@ String nowRelativeTime(DateTime time, DateTime now) {
   return '${local.year}年${monthDay(local)}';
 }
 
-/// 事项右侧的截止说法：今天、明天、已过期 N 天，其余写月日。
-String nowDueLabel(DateTime dueAt, DateTime now) {
+/// 待办右侧的开始说法：今天、明天、月日；带时刻时在后面接上钟点。
+///
+/// 没有开始日期时返回空串，行尾不写状态；开始日期只到天的待办写“今天”“明天”
+/// 或月日，带时刻的写“今天 09:00”这种形式（[ClockTime] 固定 24 小时制）。
+String todoStartLabel(DateTime? startAt, DateTime now) {
+  if (startAt == null) return '';
+  final start = startAt.toLocal();
+  final current = now.toLocal();
+  final today = DateTime(current.year, current.month, current.day);
+  final day = DateTime(start.year, start.month, start.day);
+  final days = day.difference(today).inDays;
+  final clock = ClockTime(start.hour, start.minute).format();
+  final timed = start.hour != 0 || start.minute != 0;
+  final String date;
+  if (days == 0) {
+    date = '今天';
+  } else if (days == 1) {
+    date = '明天';
+  } else if (days == -1) {
+    date = '昨天';
+  } else if (start.year == current.year) {
+    date = monthDay(start);
+  } else {
+    date = '${start.year}年${monthDay(start)}';
+  }
+  return timed ? '$date $clock' : date;
+}
+
+/// 到期复习题右侧的说法：今天到期、昨天到期或已过期 N 天。
+String dueReviewLabel(DateTime dueAt, DateTime now) {
   final due = dueAt.toLocal();
   final current = now.toLocal();
   final today = DateTime(current.year, current.month, current.day);
   final day = DateTime(due.year, due.month, due.day);
-  final days = day.difference(today).inDays;
-  if (days < 0) return '已过期 ${-days} 天';
-  if (days == 0) return '今天';
-  if (days == 1) return '明天';
-  if (due.year == current.year) return monthDay(due);
-  return '${due.year}年${monthDay(due)}';
-}
-
-/// 截止日是否已经早于今天（按设备本地自然日）。
-bool nowDueOverdue(DateTime dueAt, DateTime now) {
-  final due = dueAt.toLocal();
-  final current = now.toLocal();
-  final today = DateTime(current.year, current.month, current.day);
-  return DateTime(due.year, due.month, due.day).isBefore(today);
+  final days = today.difference(day).inDays;
+  if (days <= 0) return '今天到期';
+  if (days == 1) return '昨天到期';
+  return '已过期 $days 天';
 }
 
 /// 五个时段的第一句：5–11 早上，11–13 中午，13–18 下午，18–23 晚上，其余是深夜。
@@ -113,7 +96,3 @@ String _timeGreeting(int hour) {
   if (hour >= 18 && hour < 23) return '晚上好。';
   return '这么晚还在学。';
 }
-
-/// 标题超过 14 个字截断加省略号：再长就会把问候挤成三行以上。
-String _clip(String text, {int max = 14}) =>
-    text.length <= max ? text : '${text.substring(0, max)}…';

@@ -126,7 +126,7 @@ void main() {
     expect(find.byType(RecordsPage), findsOneWidget);
     expect(entries, ['library']);
 
-    await tester.tap(find.text(tabNow).last);
+    await tester.tap(find.text(tabDialogue).last);
     await settle(tester);
     entries.clear();
     await tester.tap(find.text(tabLearning).last);
@@ -149,9 +149,7 @@ void main() {
       return id;
     }))!;
     await settle(tester);
-    final entry = find.byKey(
-      ValueKey('now-continue-discussion-$conversationId'),
-    );
+    final entry = find.byKey(ValueKey('now-recent-$conversationId'));
     await pumpUntil(tester, entry);
 
     await tester.tap(entry);
@@ -208,7 +206,7 @@ void main() {
       ),
     ))!;
     await settle(tester);
-    final entry = find.byKey(ValueKey('now-plan-item-$itemId'));
+    final entry = find.byKey(ValueKey('now-todo-$itemId'));
     await pumpUntil(tester, entry);
 
     await tester.tap(entry);
