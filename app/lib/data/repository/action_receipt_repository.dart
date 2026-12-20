@@ -13,7 +13,7 @@ import '../../domain/rules/uuid_v7.dart';
 ///
 /// 回执只存本机，不进 Sync v2：它记录一次 AI 写入或关键业务修改的反向恢复
 /// 载荷，供界面在原位一键撤销；过期或已经撤销的回执由维护任务清理
-/// （ADR-0120 决定第 5 条）。
+/// （ADR-0120 决定第 5 条）。保留期按 ADR-0154 的定稿从 24 小时延长到 72 小时。
 class ActionReceiptRepository {
   ActionReceiptRepository(this._db, {this._clock = systemClock});
 
@@ -22,7 +22,7 @@ class ActionReceiptRepository {
 
   late final WriteTransactions _tx = WriteTransactions(_db, clock: _clock);
 
-  late final Duration retention = const Duration(hours: 24);
+  late final Duration retention = const Duration(hours: 72);
 
   Future<T> _scope<T>(
     WriteTransaction? transaction,

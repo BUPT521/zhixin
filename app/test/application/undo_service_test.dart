@@ -8,6 +8,34 @@ import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import '../support/test_db.dart';
 
 void main() {
+  test('登记回执默认保留 72 小时', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final now = DateTime.utc(2026, 12, 16, 9);
+    final receipts = ActionReceiptRepository(rig.db, clock: () => now);
+
+    final id = await receipts.create(
+      actionKind: 'create_goal',
+      summary: '新建目标',
+      undoPayloadJson: jsonEncode({
+        'table': 'learning_goal',
+        'row_id': 'goal-1',
+      }),
+    );
+
+    final row = (await selectRows(
+      rig.raw,
+      'action_receipt',
+      where: 'id = ?',
+      whereArgs: [id],
+    )).single;
+    final expiry = DateTime.parse(row['expires_at']! as String).toUtc();
+    expect(expiry.difference(now), const Duration(hours: 72));
+    final receipt = (await receipts.byId(id))!;
+    expect(receipt.isExpiredAt(now.add(const Duration(hours: 71))), isFalse);
+    expect(receipt.isExpiredAt(now.add(const Duration(hours: 73))), isTrue);
+  });
+
   test('同一条回执被同时撤销时只应用一次，第二次返回已撤销说明', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
