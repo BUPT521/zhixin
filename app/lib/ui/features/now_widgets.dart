@@ -994,10 +994,9 @@ class _NowActiveReviewSheetState extends State<_NowActiveReviewSheet> {
   Future<void> _load() async {
     _loadToken++;
     final token = _loadToken;
-    final goalId = _goalId;
     try {
       final options = await AppScope.of(context).chat.context
-          .activeReviewOptions(goalId: goalId);
+          .activeReviewOptions();
       if (!mounted || token != _loadToken) return;
       setState(() {
         _options = options;

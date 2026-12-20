@@ -49,8 +49,7 @@ Future<String?> showQuestionPicker(
 }) async {
   final List<Question> questions;
   try {
-    final learning = AppScope.of(context).chat.learning;
-    questions = await learning.withQuestionTags(await learning.listQuestions());
+    questions = await AppScope.of(context).chat.learning.listQuestions();
   } catch (error, stack) {
     if (!context.mounted) return null;
     showToast(

@@ -485,15 +485,6 @@ class SuggestionCard extends StatelessWidget {
           draft.title,
           style: theme.text.bodyMedium.copyWith(fontWeight: FontWeight.w600),
         ),
-        if (draft.note != null && draft.note!.isNotEmpty) ...[
-          SizedBox(height: theme.space.xs),
-          Text(
-            draft.note!,
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
       ],
     );
   }
