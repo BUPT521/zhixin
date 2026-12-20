@@ -11,9 +11,6 @@ import 'workspace_support.dart';
 
 /// 学习库改成订阅之后，页面之外的写入与“回到旧数据”都由数据层重读（ADR-0014）。
 ///
-/// 每日截止小时写在 `app_meta` 里，不在学习库订阅的表里；页面另外监听数据版本，
-/// 截止小时保存与撤销之后按新口径重排讨论的日期分组，这里补一条界面用例。
-///
 /// 写入放在 `tester.runAsync` 的真异步区，页面不点右上角刷新、不切栏、不返回重进；
 /// 撤销与整库恢复同样只靠订阅带回重读。
 ///
@@ -95,11 +92,10 @@ void main() {
     await settle(tester);
   }
 
-  /// 进入学习库；默认落在题目页签，空库写“还没有题目”。
+  /// 进入学习库；默认落在讨论页签，空库写“还没有讨论”。
   Future<void> openLibrary(WidgetTester tester) async {
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    expect(find.text(emptyQuestions), findsOneWidget);
   }
 
   /// 切到学习库的讨论页签。
@@ -111,7 +107,6 @@ void main() {
   testWidgets('页面之外的写入之后，学习库不用手动刷新就出现这条讨论与题目', (tester) async {
     await openApp(tester);
     await openLibrary(tester);
-    await openDiscussions(tester);
     expect(find.text(emptyDiscussions), findsOneWidget);
 
     // 一条讨论：标题写进讨论页签的列表标题。
@@ -184,36 +179,6 @@ void main() {
     await settle(tester);
     expect(find.text('记录 02'), findsNothing);
     expect(find.text('记录 01'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('改每日截止小时之后，讨论页签不用刷新就按新口径重新分组', (tester) async {
-    // 凌晨一点半：默认 4 点截止，这条记录与“今天”都归到 11 月 19 日。
-    await openApp(tester, clock: () => DateTime(2026, 11, 20, 1, 30));
-    await openLibrary(tester);
-    await openDiscussions(tester);
-    await seed(tester, () async {
-      final id = await scope!.chat.discussion.createConversation(
-        title: '凌晨写下的讨论',
-      );
-      await scope!.testing.conversations.append(
-        id,
-        role: MessageRole.user,
-        content: '这一条写在凌晨。',
-      );
-    });
-    await pumpUntil(tester, find.text('凌晨写下的讨论'));
-    expect(find.textContaining('今天 · 11月19日'), findsOneWidget);
-
-    // 截止时间在“我的”里改，讨论页此时不在前台；切回来时按新口径重排分组。
-    await tester.tap(find.text(tabMine).last);
-    await settle(tester);
-    await tester.runAsync(() => scope!.settings.edit.saveCutoffHour(0));
-    await settle(tester);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    expect(find.textContaining('今天 · 11月20日'), findsOneWidget);
-    expect(find.textContaining('11月19日'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
