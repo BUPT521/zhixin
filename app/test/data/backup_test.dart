@@ -14,7 +14,6 @@ import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/restore_inspection.dart';
@@ -25,15 +24,14 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 
 /// 造一条有作答的学习记录，用作导出与恢复的数据标记。
 Future<String> _captureRecord(RawDatabase db, String stem) async {
-  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final questions = QuestionRepository(db);
   final id = await questions.create(stem: stem);
   await AttemptRepository(db).ensureOpen(id);
   return id;
 }
 
 Future<String?> _recordStem(RawDatabase db, String id) async =>
-    (await QuestionRepository(db, tags: KnowledgeTagRepository(db)).byId(id))
-        ?.stem;
+    (await QuestionRepository(db).byId(id))?.stem;
 
 /// 按当前格式造一份数据包：清单、库文件与分片附件。
 Future<Uint8List> _packageBytes(String dbPath, List<List<int>> assets) async {
@@ -150,10 +148,10 @@ void main() {
     });
     await insertRow(db1, 'plan_item', {
       'id': 'item-1',
-      'goal_id': goalId,
-      'conversation_id': conversationId,
+      'question_id': recordId,
       'title': '重做第 8 题',
       'status': 'todo',
+      'start_at': '2026-11-07T00:00:00.000Z',
       'created_at': '2026-11-06 09:06:00',
       'updated_at': '2026-11-06 09:06:00',
     });
@@ -220,8 +218,9 @@ void main() {
     expect((await tasks.goalById(goalId))?.active, isTrue);
     final items = await tasks.items();
     expect(items, hasLength(1));
-    expect(items.single.conversationId, conversationId);
+    expect(items.single.questionId, recordId);
     expect(items.single.status, PlanItemStatus.todo);
+    expect(items.single.startAt, DateTime.utc(2026, 11, 7));
   });
 
   test('恢复中断后按阶段记录回到恢复前的库', () async {

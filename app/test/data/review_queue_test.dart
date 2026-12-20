@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -7,57 +6,65 @@ import 'package:zhixin/domain/models/question.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('主动复习队列按目标与标签交集筛选，先到期再最久未练', () async {
+  test('主动复习队列按课程与标签交集筛选，先到期再最久未更新', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final tasks = TaskRepository(db);
-    final tags = KnowledgeTagRepository(db);
-    final questions = QuestionRepository(db, tags: tags);
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 17, 9));
+    final now = clock.now;
+    final tasks = TaskRepository(db, clock: clock.call);
+    final questions = QuestionRepository(db, clock: clock.call);
     final goal = await tasks.createGoal(title: '概率');
     final other = await tasks.createGoal(title: '线代');
-    final tagA = await tags.ensure('条件概率');
-    final tagB = await tags.ensure('贝叶斯');
-    final now = DateTime.utc(2026, 12, 17, 9);
+    clock.advance(const Duration(minutes: 1));
 
     final due = await questions.create(
       goalId: goal,
       stem: '到期题',
+      tags: const ['条件概率', '贝叶斯'],
       nextReviewAt: now.subtract(const Duration(hours: 1)),
-      lastAttemptedAt: now.subtract(const Duration(days: 4)),
     );
-    await questions.setTags(due, ['条件概率', '贝叶斯']);
+    clock.advance(const Duration(minutes: 1));
 
-    final never = await questions.create(goalId: goal, stem: '没练过');
-    await questions.setTags(never, ['条件概率', '贝叶斯']);
+    final never = await questions.create(
+      goalId: goal,
+      stem: '没练过',
+      tags: const ['条件概率', '贝叶斯'],
+    );
+    clock.advance(const Duration(minutes: 1));
+
+    final onlyA = await questions.create(
+      goalId: goal,
+      stem: '只有第一个标签',
+      tags: const ['条件概率'],
+    );
+    clock.advance(const Duration(minutes: 1));
 
     final old = await questions.create(
       goalId: goal,
-      stem: '久未练',
+      stem: '久未更新',
       mastery: QuestionMastery.mastered,
-      lastAttemptedAt: now.subtract(const Duration(days: 5)),
+      tags: const ['条件概率', '贝叶斯'],
     );
-    await questions.setTags(old, ['条件概率', '贝叶斯']);
-
-    final onlyA = await questions.create(goalId: goal, stem: '只有第一个标签');
-    await questions.setTags(onlyA, ['条件概率']);
+    clock.advance(const Duration(minutes: 1));
 
     final elsewhere = await questions.create(
       goalId: other,
-      stem: '别的目标',
+      stem: '别的课程',
+      tags: const ['条件概率', '贝叶斯'],
       nextReviewAt: now.subtract(const Duration(hours: 1)),
     );
-    await questions.setTags(elsewhere, ['条件概率', '贝叶斯']);
+    clock.advance(const Duration(minutes: 1));
 
     var queue = await questions.reviewQueue(
       goalId: goal,
-      tagIds: [tagA, tagB],
+      tagNames: const ['条件概率', '贝叶斯'],
       now: now,
     );
     expect(queue.map((question) => question.id).toList(), [
       due,
       never,
       old,
-    ], reason: '标签取交集，已掌握题也进队列；到期题排前，其余最久未练优先');
+    ], reason: '标签取交集，已掌握题也进队列；到期题排前，组内按最近更新时间升序');
 
     queue = await questions.reviewQueue(goalId: goal, now: now);
     expect(queue.map((question) => question.id).toList(), [
@@ -65,7 +72,7 @@ void main() {
       never,
       onlyA,
       old,
-    ], reason: '不选标签时列出目标内的全部题；没练过的排在练过之前');
+    ], reason: '不选标签时列出课程内的全部题；到期题最先，其余按最近更新时间升序');
 
     queue = await questions.reviewQueue(now: now);
     expect(queue.map((question) => question.id).toSet(), {

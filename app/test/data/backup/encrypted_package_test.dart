@@ -9,7 +9,6 @@ import 'package:zhixin/data/backup/encrypted_package.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/backup_error.dart';
 import 'package:zhixin/domain/rules/package_budget.dart';
@@ -53,7 +52,7 @@ void main() {
       );
 
   Future<void> seedQuestion() async {
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final id = await questions.create(stem: '加密备份里的题目');
     await AttemptRepository(db).ensureOpen(id);
     await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');

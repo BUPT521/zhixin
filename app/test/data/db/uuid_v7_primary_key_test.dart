@@ -3,15 +3,13 @@ import 'package:zhixin/data/db/drift/tables.dart' show syncedTableNames;
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
-import 'package:zhixin/data/repository/study_log_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/domain/rules/uuid_v7.dart';
 
 import '../../support/test_db.dart';
@@ -20,10 +18,6 @@ DateTime _fixedClock() => DateTime.utc(2026, 11, 16, 9);
 
 final RegExp _uuidV7Text = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
-);
-
-final RegExp _uuidText = RegExp(
-  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
 
 String _timePrefix(String id) => '${id.substring(0, 8)}${id.substring(9, 13)}';
@@ -78,12 +72,12 @@ void main() {
     expect(rolledBack.compareTo(ids.last), greaterThan(0));
   });
 
-  test('12 张同步业务表的主键与外键都是文本', () async {
+  test('9 张同步业务表的主键与外键都是文本', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final syncTables = syncedTableNames.toSet();
-    expect(syncTables, hasLength(12));
+    expect(syncTables, hasLength(9));
 
     final columnTypes = <String, Map<String, String>>{};
     for (final table in syncTables) {
@@ -121,21 +115,15 @@ void main() {
     );
   });
 
-  test('仓库写入为 12 张同步表生成 UUID 主键并登记 sync_outbox', () async {
+  test('仓库写入为 9 张同步表生成 UUID 主键并登记 sync_outbox', () async {
     final rig = await openTestRig(clock: _fixedClock);
     addTearDown(rig.close);
 
     final tasks = TaskRepository(rig.db, clock: _fixedClock);
     final materials = MaterialRepository(rig.db, clock: _fixedClock);
-    final tags = KnowledgeTagRepository(rig.db, clock: _fixedClock);
     final conversations = ConversationRepository(rig.db, clock: _fixedClock);
-    final questions = QuestionRepository(
-      rig.db,
-      tags: tags,
-      clock: _fixedClock,
-    );
+    final questions = QuestionRepository(rig.db, clock: _fixedClock);
     final attempts = AttemptRepository(rig.db, clock: _fixedClock);
-    final logs = StudyLogRepository(rig.db, clock: _fixedClock);
     final memories = MemoryRepository(rig.db, clock: _fixedClock);
 
     final goalId = await tasks.createGoal(title: '线代复习');
@@ -149,7 +137,6 @@ void main() {
       pageNo: 1,
       content: '条件概率是已知一个事件发生时另一个事件发生的概率。',
     );
-    final tagId = await tags.ensure('条件概率');
     final conversationId = await conversations.create(
       title: '条件概率',
       goalId: goalId,
@@ -157,19 +144,12 @@ void main() {
     );
     final questionId = await questions.create(
       goalId: goalId,
-      conversationId: conversationId,
+      originLink: ZhixinLink.conversation(conversationId),
       materialId: materialId,
       pageNo: 1,
       stem: '求 P(A|B)',
+      tags: const ['条件概率'],
     );
-    await tags.attach(questionId, tagId);
-    final questionTagRow = (await selectRows(
-      rig.raw,
-      'question_tag',
-      where: 'question_id = ? AND tag_id = ?',
-      whereArgs: [questionId, tagId],
-    )).single;
-    final questionTagId = questionTagRow['id']! as String;
     final attempt = await attempts.ensureOpen(questionId);
     final message = await conversations.append(
       conversationId,
@@ -178,43 +158,30 @@ void main() {
     );
     final itemId = await tasks.createItem(
       title: '整理笔记',
-      goalId: goalId,
-      conversationId: conversationId,
       questionId: questionId,
+      startAt: DateTime.utc(2026, 11, 17),
     );
-    final studyLogId = await logs.insert(
-      goalId: goalId,
-      questionId: questionId,
-      mode: StudyLogMode.focus,
-      startedAt: DateTime.utc(2026, 11, 16, 8, 30),
-      endedAt: DateTime.utc(2026, 11, 16, 9),
-      durationSeconds: 1800,
+    final memoryId = await memories.create(
+      content: '先给提示，再看完整解答',
+      link: ZhixinLink.conversation(conversationId),
     );
-    final memoryId = await memories.create(content: '先给提示，再看完整解答');
 
     final ids = <String, String>{
       'learning_goal': goalId,
       'material': materialId,
       'material_page': pageId,
-      'knowledge_tag': tagId,
       'conversation': conversationId,
       'question': questionId,
-      'question_tag': questionTagId,
       'attempt': attempt.id,
       'message': message.id,
       'plan_item': itemId,
-      'study_log': studyLogId,
       'memory': memoryId,
     };
     expect(ids.keys.toSet(), syncedTableNames.toSet());
-    expect(ids.values.toSet(), hasLength(12));
+    expect(ids.values.toSet(), hasLength(9));
 
     for (final entry in ids.entries) {
-      if (entry.key == 'knowledge_tag' || entry.key == 'question_tag') {
-        expect(_uuidText.hasMatch(entry.value), isTrue);
-      } else {
-        _expectUuidV7(entry.value);
-      }
+      _expectUuidV7(entry.value);
       final rows = await selectRows(
         rig.raw,
         entry.key,
@@ -238,13 +205,8 @@ void main() {
     addTearDown(rig.close);
 
     final tasks = TaskRepository(rig.db, clock: _fixedClock);
-    final tags = KnowledgeTagRepository(rig.db, clock: _fixedClock);
     final conversations = ConversationRepository(rig.db, clock: _fixedClock);
-    final questions = QuestionRepository(
-      rig.db,
-      tags: tags,
-      clock: _fixedClock,
-    );
+    final questions = QuestionRepository(rig.db, clock: _fixedClock);
     final attempts = AttemptRepository(rig.db, clock: _fixedClock);
 
     final written = await rig.transactions.run((txn) async {
@@ -269,9 +231,8 @@ void main() {
       );
       final itemId = await tasks.createItem(
         title: '整理笔记',
-        goalId: goalId,
-        conversationId: conversationId,
         questionId: questionId,
+        startAt: DateTime.utc(2026, 11, 18),
         transaction: txn,
       );
       return (
@@ -290,9 +251,10 @@ void main() {
       where: 'id = ?',
       whereArgs: [written.itemId],
     )).single;
-    expect(itemRow['goal_id'], written.goalId);
-    expect(itemRow['conversation_id'], written.conversationId);
     expect(itemRow['question_id'], written.questionId);
+    expect(itemRow['title'], '整理笔记');
+    expect(itemRow['status'], 'todo');
+    expect(itemRow['start_at'], '2026-11-18T00:00:00.000Z');
 
     final attemptRow = (await selectRows(
       rig.raw,
@@ -301,6 +263,19 @@ void main() {
       whereArgs: [written.attemptId],
     )).single;
     expect(attemptRow['question_id'], written.questionId);
+    expect(attemptRow['used_hint'], 0);
+
+    final questionRow = (await selectRows(
+      rig.raw,
+      'question',
+      where: 'id = ?',
+      whereArgs: [written.questionId],
+    )).single;
+    expect(questionRow['goal_id'], written.goalId);
+    expect(
+      questionRow['origin_link'],
+      ZhixinLink.conversation(written.conversationId).uri,
+    );
 
     final messageRow = (await selectRows(
       rig.raw,
