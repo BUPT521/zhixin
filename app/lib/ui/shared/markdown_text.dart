@@ -15,6 +15,56 @@ import 'markdown_extensions.dart';
 import 'streaming_markdown.dart';
 import 'streaming_reply.dart';
 
+/// 只给超出正文宽度的内容显示位置提示。保持滚动条不接收手势，
+/// 避免它与公式点按和文本长按选择争用触摸区域。
+class _MarkdownScrollBehavior extends MaterialScrollBehavior {
+  const _MarkdownScrollBehavior(this.parent);
+
+  final ScrollBehavior parent;
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+    ...parent.dragDevices,
+    PointerDeviceKind.mouse,
+  };
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      parent.getScrollPhysics(context);
+
+  @override
+  bool shouldNotify(_MarkdownScrollBehavior oldDelegate) =>
+      parent != oldDelegate.parent;
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    if (axisDirectionToAxis(details.direction) != Axis.horizontal) {
+      return parent.buildScrollbar(context, child, details);
+    }
+    // 桌面端的 Markdown 表格已提供可拖动的滚动条。
+    final existing = context.findAncestorWidgetOfExactType<Scrollbar>();
+    if (details.controller == null ||
+        existing?.controller == details.controller) {
+      return child;
+    }
+    return RawScrollbar(
+      controller: details.controller,
+      thumbVisibility: true,
+      interactive: false,
+      thickness: 2,
+      radius: const Radius.circular(1),
+      thumbColor: context.zhixin.colors.onSurfaceVariant.withValues(
+        alpha: 0.45,
+      ),
+      child: child,
+    );
+  }
+}
+
 /// 回答正文的 Markdown 渲染，流式与完成态共用同一个 [StreamingMarkdownBody]。
 ///
 /// 生成中与完成态都套选择区（原因见 [build] 里的说明）；HTML 仅启用不含
@@ -90,18 +140,13 @@ class MarkdownText extends StatelessWidget {
     );
     final showReading = streaming && !settling && phase == AnswerPhase.reading;
     // 完成态同样放在这一列里，只是不带末尾的三点提示，层级与生成中一致。
-    return Column(
+    final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 只扩展正文内部的横向拖动，外层对话列表仍使用平台默认手势。
         ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(
-            dragDevices: {
-              ...ScrollConfiguration.of(context).dragDevices,
-              PointerDeviceKind.mouse,
-            },
-          ),
+          behavior: _MarkdownScrollBehavior(ScrollConfiguration.of(context)),
           child: markdown,
         ),
         if (streaming)
@@ -113,6 +158,13 @@ class MarkdownText extends StatelessWidget {
             ),
           ),
       ],
+    );
+    // 对话列表给正文无限高度，由列表统一滚动。独立放进限高窗口时，
+    // 正文和生成提示共用一个滚动区，避免提示占满剩余高度。
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.hasBoundedHeight
+          ? SingleChildScrollView(primary: false, child: content)
+          : content,
     );
   }
 

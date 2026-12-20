@@ -1,8 +1,15 @@
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart'
-    show GptMarkdownBlockEntrance, GptMarkdownThemeData, LinkTextSpan;
+    show
+        BlockQuoteStyle,
+        GptMarkdownBlockEntrance,
+        GptMarkdownConfig,
+        GptMarkdownStyleSheet,
+        GptMarkdownThemeData,
+        LinkTextSpan;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
@@ -155,6 +162,79 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  testWidgets('多层引用按实际内边距为末项保留可读宽度', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 240,
+            child: StreamingMarkdownBody(
+              text: '${'> ' * 10}末项',
+              streaming: false,
+              config: GptMarkdownConfig(
+                styleSheet: const GptMarkdownStyleSheet(
+                  blockQuote: BlockQuoteStyle(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final last = find.textContaining('末项', findRichText: true).last;
+    expect(tester.getSize(last).width, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('固定高度的正文从流式到完成态都能竖向滚动到底部', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(240, 160));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final text = '${_longAnswer()}\n\n——验收船长';
+    await tester.pumpWidget(app(text, streaming: true));
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ErrorWidget), findsNothing);
+    final vertical = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+    );
+    await tester.drag(vertical, const Offset(0, -100));
+    await tester.pump();
+    final position = tester.state<ScrollableState>(vertical).position;
+    expect(position.pixels, greaterThan(0));
+    await tester.pumpWidget(app(text));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(vertical).position, same(position));
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    expect(
+      find.textContaining('验收船长', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
+  });
+
+  for (final source in ['[x] 选项', '(x) 选项', '```dart\nprint(1);\n```']) {
+    testWidgets('独立控件在窄屏和字号变化后不溢出 ${source.split('\n').first}', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final (width, scale) in [(320.0, 1.0), (120.0, 3.0), (80.0, 1.0)]) {
+        await tester.binding.setSurfaceSize(Size(width, 240));
+        await tester.pumpWidget(
+          app(
+            source,
+            scrollable: true,
+            large: true,
+            mediaQuery: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(ErrorWidget), findsNothing);
+      }
+    });
+  }
+
   for (final source in [
     '> > > ```dart\n> > > print(1);\n> > > ```',
     '> > > - [x] 文字',
@@ -205,6 +285,37 @@ void main() {
     });
   }
 
+  testWidgets('横拖代码后复制仍包含整行，复制按钮保持原位', (tester) async {
+    final code = 'final value = ${List.filled(150, 'x').join('+')};';
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = call.arguments['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.pumpWidget(app('```dart\n$code\n```', scrollable: true));
+    await tester.pumpAndSettle();
+    final copy = find.byIcon(Icons.content_copy_rounded);
+    final before = tester.getCenter(copy);
+    await tester.drag(
+      find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+      ),
+      const Offset(-120, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(copy), before);
+    await tester.tap(copy);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(copied?.trim(), code);
+  });
+
   final formula = List.filled(35, 'x').join('+');
   final columns = List.generate(12, (i) => 'column$i').join('|');
   final wideBlocks = {
@@ -213,6 +324,52 @@ void main() {
     '行内公式': '公式 \$$formula\$ 结束',
     '表格': '|$columns|\n|${'---|' * 12}\n|$columns|',
   };
+  testWidgets('短公式不画滚动条，溢出后显示，窗口变宽时隐藏', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final bar = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.foregroundPainter is ScrollbarPainter,
+    );
+    void paintBar(Canvas canvas) {
+      final painter = tester.widget<CustomPaint>(bar).foregroundPainter!;
+      painter.paint(canvas, tester.getSize(bar));
+    }
+
+    await tester.binding.setSurfaceSize(const Size(160, 480));
+    await tester.pumpWidget(app(r'$x$', scrollable: true));
+    await tester.pumpAndSettle();
+    expect(paintBar, paintsNothing);
+    await tester.pumpWidget(app(wideBlocks['行内公式']!, scrollable: true));
+    await tester.pumpAndSettle();
+    expect(paintBar, paints..rrect());
+    await tester.binding.setSurfaceSize(const Size(3000, 480));
+    await tester.pumpAndSettle();
+    expect(paintBar, paintsNothing);
+  });
+
+  testWidgets('桌面宽表只保留原有可拖动滚动条', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme.copyWith(platform: TargetPlatform.windows),
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(body: MarkdownText(wideBlocks['表格']!)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final horizontal = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+    );
+    expect(
+      find.ancestor(of: horizontal, matching: find.byType(Scrollbar)),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: horizontal, matching: find.byType(RawScrollbar)),
+      findsNothing,
+    );
+  });
+
   for (final block in wideBlocks.entries) {
     testWidgets('窄屏${block.key}支持触摸和鼠标横拖，竖拖仍滚动对话', (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 480));
@@ -237,6 +394,12 @@ void main() {
           )
           .position;
       expect(x.maxScrollExtent, greaterThan(0));
+      final bar = tester.widget<RawScrollbar>(
+        find.descendant(of: horizontal, matching: find.byType(RawScrollbar)),
+      );
+      expect(bar.controller?.position, same(x));
+      expect(bar.thumbVisibility, isTrue);
+      expect(bar.interactive, isFalse);
       await tester.drag(horizontal, const Offset(-100, 0));
       await tester.pumpAndSettle();
       expect(x.pixels, greaterThan(0));
@@ -267,6 +430,23 @@ void main() {
       await tester.pump();
       await tester.drag(horizontal, const Offset(-100, 0));
       await tester.pump();
+      final offset = tester.state<ScrollableState>(horizontal).position.pixels;
+      for (final streaming in [true, false]) {
+        await tester.pumpWidget(
+          app(
+            '${block.value}\n\n继续生成后续内容',
+            streaming: streaming,
+            disableAnimations: true,
+            scrollable: true,
+            large: true,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          tester.state<ScrollableState>(horizontal).position.pixels,
+          closeTo(offset, 0.1),
+        );
+      }
       expect(
         tester.state<ScrollableState>(horizontal).position.pixels,
         greaterThan(0),
