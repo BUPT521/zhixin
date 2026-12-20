@@ -155,7 +155,17 @@ String renderSemanticBlocks(Iterable<SemanticBlock> blocks) {
 List<SemanticBlock> semanticBlocksOfContent(String content) {
   const marker = '\n\n备注\n';
   final index = content.lastIndexOf(marker);
-  if (index < 0) return const [];
+  if (index < 0) {
+    // 只有演讲者备注的页没有正文段落，正文从“备注”标记开始。
+    const notesPrefix = '备注\n';
+    if (content.startsWith(notesPrefix)) {
+      final notes = content.substring(notesPrefix.length).trim();
+      return notes.isEmpty
+          ? const []
+          : [SemanticBlock(kind: SemanticBlockKind.notes, text: notes)];
+    }
+    return const [];
+  }
   final body = content.substring(0, index).trim();
   final notes = content.substring(index + marker.length).trim();
   return [
