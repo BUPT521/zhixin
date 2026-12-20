@@ -131,4 +131,17 @@ void main() {
       isEmpty,
     );
   });
+
+  test('一次作答的一句话摘要只用有误、用到提示与独立完成三种说法', () {
+    expect(attemptSummary(attempt('a1', firstDay, correct: false)), '有误');
+    expect(
+      attemptSummary(attempt('a2', firstDay, correct: null, usedHint: true)),
+      '未判定',
+    );
+    expect(
+      attemptSummary(attempt('a3', firstDay, correct: true, usedHint: true)),
+      '用到提示',
+    );
+    expect(attemptSummary(attempt('a4', firstDay, correct: true)), '独立完成');
+  });
 }
