@@ -1,16 +1,22 @@
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/study.dart';
+import '../../domain/models/time_values.dart';
+import '../design/date_time_dialogs.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
+import '../shared/format.dart';
 
-/// 新建或修改一条待办时的草稿：只有名称与可选的开始日期。
+/// 新建或修改一条待办时的草稿：名称、可选的开始日期与开始时刻。
 class ItemDraft {
   const ItemDraft({required this.title, this.startAt});
 
   final String title;
+
+  /// 开始时间：只选日期时是当天零点，选了时刻时带上时分。
   final DateTime? startAt;
 }
 
@@ -28,7 +34,8 @@ class ItemDialog extends StatefulWidget {
 
 class _ItemDialogState extends State<ItemDialog> {
   final _title = TextEditingController();
-  DateTime? _startAt;
+  DateTime? _date;
+  TimeOfDay? _time;
   String? _titleError;
 
   bool get _editing => widget.initial != null;
@@ -38,13 +45,42 @@ class _ItemDialogState extends State<ItemDialog> {
     super.initState();
     final initial = widget.initial;
     _title.text = initial?.title ?? widget.suggestedTitle ?? '';
-    _startAt = initial?.startAt;
+    final startAt = initial?.startAt?.toLocal();
+    if (startAt != null) {
+      _date = DateUtils.dateOnly(startAt);
+      if (startAt.hour != 0 || startAt.minute != 0) {
+        _time = TimeOfDay(hour: startAt.hour, minute: startAt.minute);
+      }
+    }
   }
 
   @override
   void dispose() {
     _title.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDueDatePicker(context, _date);
+    if (picked == null || !mounted) return;
+    setState(() => _date = picked);
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showZhixinTimePicker(
+      context: context,
+      initialTime: _time ?? const TimeOfDay(hour: 9, minute: 0),
+      helpText: '选择开始时刻',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _time = picked);
+  }
+
+  void _clearDate() {
+    setState(() {
+      _date = null;
+      _time = null;
+    });
   }
 
   /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方。
@@ -54,12 +90,24 @@ class _ItemDialogState extends State<ItemDialog> {
       _titleError = title.isEmpty ? '先写一个待办名称再保存。' : null;
     });
     if (_titleError != null) return;
-    Navigator.of(context).pop(ItemDraft(title: title, startAt: _startAt));
+    final date = _date;
+    final startAt = date == null
+        ? null
+        : DateTime(
+            date.year,
+            date.month,
+            date.day,
+            _time?.hour ?? 0,
+            _time?.minute ?? 0,
+          );
+    Navigator.of(context).pop(ItemDraft(title: title, startAt: startAt));
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final date = _date;
+    final time = _time;
     return ZhixinDialogLayout(
       title: Text(_editing ? '修改待办' : '新建待办'),
       content: Column(
@@ -74,10 +122,25 @@ class _ItemDialogState extends State<ItemDialog> {
             error: _titleError == null ? null : Text(_titleError!),
           ),
           SizedBox(height: theme.space.gap),
-          ZhixinDueDateField(
-            value: _startAt,
+          ZhixinDateField(
             label: '开始日期（可选）',
-            onChanged: (value) => setState(() => _startAt = value),
+            text: date == null ? '选择日期' : dateText(date),
+            onPressed: _pickDate,
+            onCleared: date == null ? null : _clearDate,
+            clearLabel: '清除日期',
+            icon: FLucideIcons.calendarDays,
+          ),
+          SizedBox(height: theme.space.gap),
+          ZhixinDateField(
+            label: '开始时刻（可选）',
+            text: time == null
+                ? '全天'
+                : ClockTime(time.hour, time.minute).format(),
+            onPressed: date == null ? null : _pickTime,
+            onCleared: time == null ? null : () => setState(() => _time = null),
+            clearLabel: '清除时刻',
+            icon: FLucideIcons.clock,
+            error: date == null ? '先选开始日期，再选时刻。' : null,
           ),
         ],
       ),
