@@ -29,6 +29,7 @@ import 'context_service.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'similar_questions.dart';
 import 'user_failure.dart';
 
 /// 一道题的当前视图：原题、历史尝试、当前草稿与帮助线程消息。
@@ -40,16 +41,30 @@ class QuestionView {
     this.recentMessages = const [],
     this.memoryItems = const [],
     this.originConversationId,
+    this.originDeleted = false,
+    this.helpThreadId,
+    this.similar = const [],
   });
 
   final Question question;
   final List<Attempt> attempts;
   final Attempt? openAttempt;
+
+  /// 本题各次作答的求助线程消息；自由讨论里提到本题的消息不再汇入（ADR-0155）。
   final List<ChatMessage> recentMessages;
   final List<MemoryItemView> memoryItems;
 
   /// 这道题真正的来源讨论；求助线程不占用来源，来源为空时这里也为空。
   final String? originConversationId;
+
+  /// 题目记着来源链接，但链接指向的讨论已经不在了；界面显示“来源已删除”。
+  final bool originDeleted;
+
+  /// 最近一次作答的求助线程；还没有发起过提示、讲解或批改时为空。
+  final String? helpThreadId;
+
+  /// 只读相似题关联，按同标签交集与题干相似度排序。
+  final List<SimilarQuestion> similar;
 
   /// 是否至少已有一次已提交的作答。
   bool get hasSubmittedAttempt => attempts.any((attempt) => attempt.submitted);
@@ -178,42 +193,56 @@ class LearningService {
   final ServiceRuntime runtime;
   final WriteTransactions transactions;
 
-  static const int _recentMessageCount = 10;
-
   Future<QuestionView> loadQuestion(String questionId) async {
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
     final recordAttempts = await attempts.forQuestion(questionId);
     final open = recordAttempts.where((attempt) => attempt.isOpen).firstOrNull;
-    final originConversationId = await _originConversationIdOf(loaded);
-
-    final byQuestion = await conversations.messagesForQuestion(questionId);
-    final recent = byQuestion.isNotEmpty || originConversationId == null
-        ? byQuestion
-        : await conversations.recent(
-            originConversationId,
-            limit: _recentMessageCount,
-          );
-    final visibleRecent = recent.length <= _recentMessageCount
-        ? recent
-        : recent.sublist(recent.length - _recentMessageCount);
-    final memoryItems = await _memoryItemsFromMessages(visibleRecent);
+    final origin = await _originOf(loaded);
+    // 题目页只显示本题各次作答的求助线程；自由讨论里提到本题的消息不汇入
+    // （ADR-0155），因此不再按来源讨论回读最近消息。
+    final threadMessages = await conversations.messagesForQuestion(questionId);
+    final memoryItems = await _memoryItemsFromMessages(threadMessages);
     return QuestionView(
       question: loaded,
       attempts: recordAttempts,
       openAttempt: open,
-      recentMessages: visibleRecent,
+      recentMessages: threadMessages,
       memoryItems: memoryItems,
-      originConversationId: originConversationId,
+      originConversationId: origin.conversationId,
+      originDeleted: origin.deleted,
+      helpThreadId: await _helpThreadOf(recordAttempts),
+      similar: await _similarOf(loaded),
     );
   }
 
   /// 来源讨论只看链接指向的会话里是否真有用户发言；求助线程不算来源。
-  Future<String?> _originConversationIdOf(Question question) async {
+  ///
+  /// 链接还在而会话已经删除时记下删除事实，界面据此把入口降级为“来源已删除”，
+  /// 不假装没有来源（ADR-0155）。
+  Future<({String? conversationId, bool deleted})> _originOf(
+    Question question,
+  ) async {
     final conversationId = question.conversationId;
-    if (conversationId == null) return null;
+    if (conversationId == null) {
+      return (conversationId: null, deleted: false);
+    }
+    final record = await conversations.byId(conversationId);
+    if (record == null) return (conversationId: null, deleted: true);
     final first = await conversations.firstUserMessage(conversationId);
-    return first == null ? null : conversationId;
+    return (
+      conversationId: first == null ? null : conversationId,
+      deleted: false,
+    );
+  }
+
+  /// 最近一次作答的求助线程；尝试按提交时间从新到旧排，取第一条已有的线程。
+  Future<String?> _helpThreadOf(List<Attempt> attempts) async {
+    for (final attempt in attempts) {
+      final thread = await conversations.byAttempt(attempt.id);
+      if (thread != null) return thread.id;
+    }
+    return null;
   }
 
   Stream<QuestionView> watchQuestion(String questionId) => runtime.watch(
@@ -224,6 +253,31 @@ class LearningService {
   Future<List<Question>> dueQuestions() => questions.due(runtime.policy.now);
 
   Future<int> dueQuestionCount() => questions.dueCount(runtime.policy.now);
+
+  /// 只读相似题：按同标签交集与题干相似度挑最多 [limit] 道，不写回执、不改原题。
+  Future<List<SimilarQuestion>> similarQuestions(
+    String questionId, {
+    int limit = 3,
+  }) async {
+    final source = await questions.load(questionId);
+    if (source == null) return const [];
+    return _similarOf(source, limit: limit);
+  }
+
+  Future<List<SimilarQuestion>> _similarOf(
+    Question source, {
+    int limit = 3,
+  }) async {
+    final candidates = await questions.list(limit: similarCandidateLimit);
+    return rankSimilarQuestions(
+      source: source,
+      candidates: candidates,
+      limit: limit,
+    );
+  }
+
+  /// 相似题一次最多比较多少道候选；本机题库规模不大，单条查询取完即可。
+  static const int similarCandidateLimit = 200;
 
   /// 主动复习一轮的题号：按课程与标签交集筛选，包含已掌握题。开始时固定
   /// 这组题号，之后每题的调度变化不再影响本轮。
@@ -404,14 +458,14 @@ class LearningService {
     }
   }
 
-  Future<Attempt> openAttempt(
-    String questionId, {
-    bool independentRedo = false,
-  }) async {
+  /// 取这道题未提交的作答；[fresh] 为真时清掉旧草稿与旧批改，从空白开始作答。
+  ///
+  /// schema 42 起不再记“重做自哪一次作答”，重做就是新建一次没有作答内容的尝试。
+  Future<Attempt> openAttempt(String questionId, {bool fresh = false}) async {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
-      if (independentRedo) {
+      if (fresh) {
         return attempts.restartAsRedo(questionId, transaction: txn);
       }
       return attempts.ensureOpen(questionId, transaction: txn);
@@ -442,8 +496,8 @@ class LearningService {
 
   /// 对一道题发起提示、分步讲解或正式批改（ADR-0154）。
   ///
-  /// 提示与讲解交付有效正文后把本次作答记为借助提示，随后由掌握度规则按
-  /// “借助提示答对”结算；批改只写入模型结论，不改自评与掌握度。
+  /// 提示与讲解交付有效正文后都把本次作答记为借助提示，随后由掌握度规则按
+  /// “借助提示答对”结算；批改只写入模型结论，不改用户改判与掌握度。
   Future<HelpResult> help({
     required String questionId,
     required BuddyMode mode,
@@ -555,7 +609,10 @@ class LearningService {
             );
         String? gradeReceipt;
 
-        if (mode == BuddyMode.hint && effectiveDelivery) {
+        // 简要提示只有一档，讲解是完整展开；两者交付有效正文都算用到提示
+        // （02 §3.2）。失败、停止与截断的部分正文不标记。
+        if ((mode == BuddyMode.hint || mode == BuddyMode.explain) &&
+            effectiveDelivery) {
           await attempts.markUsedHint(target.id, transaction: txn);
           usedHint = true;
         }
@@ -656,9 +713,10 @@ class LearningService {
 
   /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0154）。
   ///
-  /// [masteryOverride] 是用户在订正视图里手动点选的掌握度；传入时按
-  /// `manualMasteryOverride` 计算调度，与自评一起写进同一次提交与同一张回执，
-  /// 撤销时整组恢复。不传时仍按 `nextMasteryTransition` 自动结算。
+  /// [isCorrect] 是用户在批改视图里确认或改判的对错结论，为空表示未判定；
+  /// [masteryOverride] 是用户手动点选的掌握度，传入时按 `manualMasteryOverride`
+  /// 计算调度。两者与作答一起写进同一次提交与同一张回执，撤销时整组恢复；同一
+  /// 道题已到期的复习待办在确认后一并标记完成，撤销时回到未完成。
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
@@ -682,8 +740,8 @@ class LearningService {
       if (question == null) throw const UserFailure('未找到对应的题目');
 
       final now = runtime.policy.now;
-      // 自评决定这次是否判对错；显式传 null（暂不判断或未选）走未判定分支，
-      // 不再回退到模型写进开放尝试的判分。
+      // 用户确认或改判的对错决定这次结算；显式传 null（模型没有结论、用户也
+      // 没选）走未判定分支，不回退到模型写进开放尝试的判分。
       final effectiveCorrect = isCorrect;
       final override = masteryOverride == QuestionMastery.unknown
           ? null
@@ -710,12 +768,14 @@ class LearningService {
               now: now,
             );
 
+      final todoIds = await _linkedTodoIds(question.id, transaction: txn);
       final undo = QuestionUndo(txn);
       await undo.capture(
         questionId: question.id,
         attemptId: attemptId,
         goalId: question.goalId,
         tagNames: tagNames,
+        planItemIds: todoIds,
       );
       await attempts.submit(
         attemptId,
@@ -728,6 +788,15 @@ class LearningService {
       if (tagNames != null) {
         await questions.setTags(question.id, tagNames, transaction: txn);
       }
+      // 确认作答即完成这道题关联的复习待办（ADR-0154 决定 3）；撤销时随同一
+      // 张回执恢复到未完成。
+      for (final todoId in todoIds) {
+        await tasks.setItemStatus(
+          todoId,
+          PlanItemStatus.done,
+          transaction: txn,
+        );
+      }
       await receipts.create(
         actionKind: 'submit_attempt',
         summary: '提交作答（${transition.mastery.label}）',
@@ -737,6 +806,21 @@ class LearningService {
       );
       return txn.result();
     });
+  }
+
+  /// 这道题还没完成的待办；首屏待办与题目页确认靠 `plan_item.question_id` 联动。
+  Future<List<String>> _linkedTodoIds(
+    String questionId, {
+    WriteTransaction? transaction,
+  }) async {
+    final items = await tasks.items(
+      includeDone: false,
+      transaction: transaction,
+    );
+    return [
+      for (final item in items)
+        if (item.questionId == questionId) item.id,
+    ];
   }
 
   /// 用户手动标定题目掌握度；达到 `mastered` 时清空 `nextReviewAt` 退出每日队列。
@@ -799,17 +883,6 @@ class LearningService {
       return txn.result();
     });
   }
-
-  /// 复习队列中点击跳过：推迟到次日，掌握度与原间隔保持不变。
-  Future<WriteResult> skipReview(String questionId) =>
-      transactions.run((txn) async {
-        await questions.skipReview(
-          questionId,
-          runtime.policy.now,
-          transaction: txn,
-        );
-        return txn.result();
-      });
 
   Future<void> setQuestionTags(
     String questionId,

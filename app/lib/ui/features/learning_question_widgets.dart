@@ -8,6 +8,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../../application/similar_questions.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 import '../design/theme.dart';
@@ -132,7 +133,7 @@ class _QuizFoldState extends State<QuizFold> {
   }
 }
 
-/// 题卡：题干、题图缩略图、知识点、掌握度四格与文字。
+/// 题卡：题干、题图缩略图、知识点、掌握度四格与文字、来源与只读相似题。
 ///
 /// 订正视图通过 [showReference] 等开关复用同一张题卡，参考解法统一放在订正
 /// 内容里折叠。
@@ -143,10 +144,14 @@ class QuizQuestionCard extends StatelessWidget {
     this.imagePaths = const [],
     this.originConversationId,
     this.originTitle,
+    this.originDeleted = false,
+    this.helpThreadId,
+    this.onOpenHelpThread,
     this.lastAttempt,
     this.showReference = false,
     this.showOrigin = true,
     this.showLastAttempt = true,
+    this.similar = const [],
     this.onOpenDiscussion,
   });
 
@@ -154,10 +159,18 @@ class QuizQuestionCard extends StatelessWidget {
   final List<String> imagePaths;
   final String? originConversationId;
   final String? originTitle;
+
+  /// 题目记着来源链接，但来源讨论已经被删除；入口改成只读的“来源已删除”。
+  final bool originDeleted;
+
+  /// 最近一次作答的求助线程；为空表示还没有发起过提示、讲解或批改。
+  final String? helpThreadId;
+  final VoidCallback? onOpenHelpThread;
   final Attempt? lastAttempt;
   final bool showReference;
   final bool showOrigin;
   final bool showLastAttempt;
+  final List<SimilarQuestion> similar;
   final VoidCallback? onOpenDiscussion;
 
   @override
@@ -264,44 +277,45 @@ class QuizQuestionCard extends StatelessWidget {
               style: _noteStyle(theme),
             ),
           ],
-          if (showOrigin && origin != null) ...[
-            const SizedBox(height: 4),
-            Semantics(
-              button: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onOpenDiscussion,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Row(
-                    children: [
-                      Icon(
-                        FLucideIcons.messageCircle,
-                        size: 16,
-                        color: theme.colors.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '来自讨论：${_originLabel(originTitle)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodyMedium.copyWith(
-                            color: theme.colors.primary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+          if (showOrigin && origin != null)
+            _CardLink(
+              key: const ValueKey('learning-origin-link'),
+              icon: FLucideIcons.messageCircle,
+              label: '来自讨论：${_originLabel(originTitle)}',
+              onTap: onOpenDiscussion,
+            )
+          else if (showOrigin && originDeleted)
+            _CardLink(
+              key: const ValueKey('learning-origin-deleted'),
+              icon: FLucideIcons.messageCircleOff,
+              label: '来源已删除',
+              onTap: null,
             ),
-          ],
+          if (helpThreadId != null)
+            _CardLink(
+              key: const ValueKey('learning-help-thread'),
+              icon: FLucideIcons.messagesSquare,
+              label: '本题求助线程',
+              onTap: onOpenHelpThread,
+            ),
           if (showReference && reference.isNotEmpty) ...[
             const SizedBox(height: 8),
             QuizFold(
               title: '参考解法',
               child: MarkdownText(reference, large: false),
+            ),
+          ],
+          if (similar.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            QuizFold(
+              title: '相似题',
+              trailing: '${similar.length} 道',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final item in similar) _SimilarQuestionRow(item: item),
+                ],
+              ),
             ),
           ],
         ],
@@ -312,6 +326,101 @@ class QuizQuestionCard extends StatelessWidget {
   static String _originLabel(String? title) {
     final clean = title?.trim() ?? '';
     return clean.isEmpty ? '原讨论' : clean;
+  }
+}
+
+/// 题卡下方的一行入口；[onTap] 为空时只显示说明（来源已删除等）。
+class _CardLink extends StatelessWidget {
+  const _CardLink({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final enabled = onTap != null;
+    final color = enabled
+        ? theme.colors.primary
+        : theme.colors.onSurfaceVariant;
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.bodyMedium.copyWith(color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!enabled) return row;
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: row,
+      ),
+    );
+  }
+}
+
+/// 一条只读相似题：题干首行、关联原因与四档掌握度；点按不打开、不改动原题。
+class _SimilarQuestionRow extends StatelessWidget {
+  const _SimilarQuestionRow({required this.item});
+
+  final SimilarQuestion item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final question = item.question;
+    return Container(
+      key: ValueKey('learning-similar-${question.id}'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: ShapeDecoration(
+        color: theme.colors.card,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            question.displayStem,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.bodyMedium.copyWith(height: 1.5),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text(item.reason, style: _noteStyle(theme)),
+              ZhixinMasteryTicks(mastery: question.mastery),
+              Text(masteryLabel(question.mastery), style: _noteStyle(theme)),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -721,42 +830,42 @@ class QuizReceiptBar extends StatelessWidget {
   }
 }
 
-/// 订正视图：模型结论、我的作答、错在哪与依据、参考解法、历次作答、自评、
-/// 掌握度建议与手动改档、下次复习日期。
+/// 批改视图：模型判定与依据、我的作答、错在哪、参考解法、历次作答、可直接改判
+/// 的对错、掌握度建议与手动改档、下次复习日期。
 class QuizCorrectionView extends StatelessWidget {
   const QuizCorrectionView({
     super.key,
     required this.form,
-    required this.selected,
+    required this.verdict,
     required this.manualMastery,
     required this.plan,
     required this.now,
     required this.confirmed,
     required this.applied,
     required this.enabled,
-    required this.onSelectSelfEval,
+    required this.onSelectVerdict,
     required this.onSelectMastery,
     required this.onClearMasteryOverride,
     required this.onContinueEditing,
-    required this.onArrangeReview,
     this.gradingBody,
     this.gradeActions,
     this.notice,
   });
 
   final CorrectionForm form;
-  final SelfEvaluation? selected;
+
+  /// 用户选定的对错；为空表示未判定，模型判 partial/uncertain 时也不预选。
+  final bool? verdict;
   final QuestionMastery? manualMastery;
   final MasteryPlan plan;
   final DateTime now;
   final bool confirmed;
   final MasteryTransition? applied;
   final bool enabled;
-  final ValueChanged<SelfEvaluation> onSelectSelfEval;
+  final ValueChanged<bool> onSelectVerdict;
   final ValueChanged<QuestionMastery> onSelectMastery;
   final VoidCallback onClearMasteryOverride;
   final VoidCallback onContinueEditing;
-  final VoidCallback onArrangeReview;
   final Widget? gradingBody;
   final Widget? gradeActions;
   final Widget? notice;
@@ -816,7 +925,7 @@ class QuizCorrectionView extends StatelessWidget {
             gradeActions!,
           ],
         ] else ...[
-          Text('这次没有模型批改，自评和对照参考解法照常可用。', style: _noteStyle(theme)),
+          Text('这次没有模型批改，对错自己判，参考解法照常可看。', style: _noteStyle(theme)),
         ],
         const SizedBox(height: 22),
         Row(
@@ -877,32 +986,34 @@ class QuizCorrectionView extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 16),
-        Text('这次算', style: _sectionTitleStyle(theme)),
+        Text('判定', style: _sectionTitleStyle(theme)),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final evaluation in SelfEvaluation.values)
-              _SelfEvalPill(
-                key: ValueKey('learning-self-eval-${evaluation.name}'),
-                evaluation: evaluation,
-                selected: selected == evaluation,
-                enabled: editable,
-                onPressed: () => onSelectSelfEval(evaluation),
-              ),
+            _VerdictPill(
+              key: const ValueKey('learning-verdict-correct'),
+              label: '做对了',
+              selected: verdict == true,
+              enabled: editable,
+              onPressed: () => onSelectVerdict(true),
+            ),
+            _VerdictPill(
+              key: const ValueKey('learning-verdict-wrong'),
+              label: '做错了',
+              selected: verdict == false,
+              enabled: editable,
+              onPressed: () => onSelectVerdict(false),
+            ),
           ],
         ),
         if (!confirmed && !form.grading) ...[
           const SizedBox(height: 8),
-          if (selected == SelfEvaluation.undecided &&
-              needsUndecidedReason(result))
-            Text(
-              '「${verdictLabel(result!)}」不会替你判对错。选一项，或者直接确认、保持原档。',
-              style: _noteStyle(theme),
-            )
-          else if (selected == null)
-            Text('选一项，或者直接确认、保持原档。', style: _noteStyle(theme)),
+          Text(
+            _verdictHint(result, hasVerdict, verdict),
+            style: _noteStyle(theme),
+          ),
         ],
         const SizedBox(height: 20),
         Text('掌握度', style: _sectionTitleStyle(theme)),
@@ -964,6 +1075,12 @@ class QuizCorrectionView extends StatelessWidget {
             runSpacing: 2,
             children: [
               Text('点四格可以改档', style: _noteStyle(theme)),
+              if (form.suggestedMastery case final suggested?
+                  when suggested != QuestionMastery.unknown)
+                Text(
+                  '模型建议：${masteryLabel(suggested)}',
+                  style: _noteStyle(theme),
+                ),
               if (manualMastery != null)
                 forui.FButton(
                   key: const ValueKey('learning-clear-mastery-override'),
@@ -992,32 +1109,32 @@ class QuizCorrectionView extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            if (!confirmed)
-              forui.FButton(
-                key: const ValueKey('learning-continue-editing'),
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: enabled ? onContinueEditing : null,
-                child: const Text('继续修改'),
-              ),
-            forui.FButton(
-              key: const ValueKey('learning-arrange-review'),
-              variant: forui.FButtonVariant.ghost,
-              size: forui.FButtonSizeVariant.sm,
-              mainAxisSize: MainAxisSize.min,
-              onPress: enabled ? onArrangeReview : null,
-              prefix: const Icon(FLucideIcons.calendarPlus, size: 16),
-              child: const Text('安排复习'),
-            ),
-          ],
-        ),
+        if (!confirmed)
+          forui.FButton(
+            key: const ValueKey('learning-continue-editing'),
+            variant: forui.FButtonVariant.ghost,
+            size: forui.FButtonSizeVariant.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPress: enabled ? onContinueEditing : null,
+            child: const Text('继续修改'),
+          ),
       ],
     );
+  }
+
+  /// 判定区的一句说明：模型给没给结论、用户选没选，分开写清楚。
+  static String _verdictHint(
+    AttemptModelResult? result,
+    bool hasVerdict,
+    bool? verdict,
+  ) {
+    if (hasVerdict) {
+      final label = verdictLabel(result!);
+      if (verdict == null) return '模型判「$label」，没有替你决定对错；选一项，或直接确认按未判定记录。';
+      return '模型判「$label」，可以直接改判；确认后按你选的结算。';
+    }
+    if (verdict == null) return '选一项再确认，或直接确认按未判定记录。';
+    return '确认后按你选的结算。';
   }
 }
 
@@ -1118,16 +1235,17 @@ class _LabeledBlock extends StatelessWidget {
   }
 }
 
-class _SelfEvalPill extends StatelessWidget {
-  const _SelfEvalPill({
+/// 判定二选一的一格：做对了与做错了；模型预选或用户改判都落在这里。
+class _VerdictPill extends StatelessWidget {
+  const _VerdictPill({
     super.key,
-    required this.evaluation,
+    required this.label,
     required this.selected,
     required this.enabled,
     required this.onPressed,
   });
 
-  final SelfEvaluation evaluation;
+  final String label;
   final bool selected;
   final bool enabled;
   final VoidCallback onPressed;
@@ -1157,7 +1275,7 @@ class _SelfEvalPill extends StatelessWidget {
             ),
           ),
           child: Text(
-            evaluation.label,
+            label,
             style: theme.text.labelLarge.copyWith(
               color: selected
                   ? theme.colors.onPrimaryContainer

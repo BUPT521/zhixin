@@ -8,8 +8,8 @@
 /// 由本文件转出同一个名字（见 `plan_entry.dart` 的 [openPlanItem]）。导航层因此
 /// 不依赖应用服务，也不在打开页面之前改业务状态。
 ///
-/// 同一条记录可以有多个入口时用各自的入口表达：学习页分首次进入与独立重做，
-/// 讨论分已有记录与新讨论，材料详情带不带页码范围由参数决定。
+/// 同一条记录可以有多个入口时用各自的入口表达：讨论分已有记录与新讨论，材料
+/// 详情带不带页码范围由参数决定。
 library;
 
 import 'package:image_picker/image_picker.dart';
@@ -76,7 +76,11 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
   );
 }
 
-/// 打开学习页：原题、历次尝试与这一次的提示。
+/// 打开学习页：原题、历次作答、简要提示、完整讲解与批改判定。
+///
+/// [reviewMode]、[reviewKind]、[reviewQueue] 与 [reviewIndex] 是每日复习与主动
+/// 抽查轮次的参数：批次 2 取消复习轮次后，题目页不再显示“复习 X / N”与跳过，
+/// 页面对这几个参数只做兼容；等主壳与学习库的调用点收口后一起删除。
 Future<void> openLearning(
   BuildContext context,
   String questionId, {
@@ -101,7 +105,7 @@ Future<void> openLearning(
   ),
 );
 
-/// 打开学习页并直接进入独立重做（先不看上次答案）。
+/// 打开学习页并直接开始一次新作答：清掉旧草稿，从空白写起。
 Future<void> openLearningRedo(BuildContext context, String questionId) =>
     _push<void>(
       context,
@@ -112,7 +116,9 @@ Future<void> openLearningRedo(BuildContext context, String questionId) =>
       ),
     );
 
-/// 开始一轮主动复习：本轮题号在进入第一题前固定，逐题替换当前页。
+/// 旧复习轮次入口：批次 2 取消每日十格轮次与主动抽查，只打开其中的一题。
+///
+/// 对话首屏与系统入口仍在调用，等主壳收口后连同这个函数一起删除。
 Future<void> openReviewRound(
   BuildContext context,
   List<String> questionIds, {
@@ -132,26 +138,6 @@ Future<void> openReviewRound(
     ),
   );
 }
-
-/// 主动复习换到下一题：保留同一组题号，替换当前页，退出直接回到入口。
-Future<void> replaceReviewQuestion(
-  BuildContext context,
-  List<String> questionIds, {
-  LearningRoundKind kind = LearningRoundKind.active,
-  int index = 0,
-}) => Navigator.of(context).pushReplacement<void, void>(
-  MaterialPageRoute<void>(
-    builder: (routeContext) => SpaceSwitchGuard(
-      child: LearningPage(
-        questionId: questionIds[index],
-        reviewMode: true,
-        reviewQueue: questionIds,
-        reviewKind: kind,
-        reviewIndex: index,
-      ),
-    ),
-  ),
-);
 
 /// 打开一条已有讨论。
 Future<void> openDiscussion(
