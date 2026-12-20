@@ -471,11 +471,7 @@ void main() {
     );
     await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
     // 伪造成 schema 38 旧库：补上 42 已删除但 38 仍存在的三张表（空表即可）。
-    for (final table in const [
-      'knowledge_tag',
-      'question_tag',
-      'study_log',
-    ]) {
+    for (final table in const ['knowledge_tag', 'question_tag', 'study_log']) {
       await app.customStatement('CREATE TABLE $table (id TEXT PRIMARY KEY)');
     }
     await app.customStatement('PRAGMA user_version = 38');

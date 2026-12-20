@@ -542,10 +542,7 @@ class MaterialService {
           'op': 'restore_values',
           'table': 'material_page',
           'row_id': current.id,
-          'values': {
-            'content': current.content,
-            'label': current.label,
-          },
+          'values': {'content': current.content, 'label': current.label},
         }),
         transaction: txn,
       );
