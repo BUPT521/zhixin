@@ -25,12 +25,12 @@ func (p *pruneStore) StaleAttachmentRows(context.Context, time.Time, int) ([]Att
 	return p.rows, nil
 }
 
-func (p *pruneStore) DropAttachmentRow(_ context.Context, userID, sha string) error {
+func (p *pruneStore) DropAttachmentRow(_ context.Context, row AttachmentRow) (bool, error) {
 	if p.dropErr != nil {
-		return p.dropErr
+		return false, p.dropErr
 	}
-	p.dropped = append(p.dropped, AttachmentRow{UserID: userID, SHA256: sha})
-	return nil
+	p.dropped = append(p.dropped, row)
+	return true, nil
 }
 
 func (p *pruneStore) Stat(_ context.Context, userID, sha string) (int64, error) {

@@ -144,13 +144,16 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 	}
 	dropped := 0
 	for _, row := range missing {
-		if err := pruner.DropAttachmentRow(ctx, row.UserID, row.SHA256); err != nil {
+		deleted, err := pruner.DropAttachmentRow(ctx, row)
+		if err != nil {
 			log.Error("drop attachment row",
 				slog.String("user_id", row.UserID), slog.String("sha256", row.SHA256),
 				slog.String("error", err.Error()))
 			continue
 		}
-		dropped++
+		if deleted {
+			dropped++
+		}
 	}
 	if dropped > 0 {
 		log.Info("pruned attachment rows without bytes", slog.Int("rows", dropped))

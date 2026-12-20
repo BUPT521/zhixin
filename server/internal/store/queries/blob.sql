@@ -9,9 +9,9 @@ INSERT INTO attachment (user_id, sha256, size)
 VALUES (sqlc.arg(user_id), sqlc.arg(sha256), sqlc.arg(size))
 ON CONFLICT (user_id, sha256) DO NOTHING;
 
--- name: AttachmentSize :one
-SELECT size
-FROM attachment
+-- 重传沿用原配额，同时使先前的缺失判定失效。
+-- name: RenewAttachment :execrows
+UPDATE attachment SET probe_at = GREATEST(clock_timestamp(), probe_at + interval '1 microsecond')
 WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256);
 
 -- 批量核对这个账号已经有哪些附件索引行，供客户端在同步上传前一次查清缺失的
@@ -41,16 +41,26 @@ WHERE user_id = sqlc.arg(user_id);
 -- name: ListAllAttachments :many
 SELECT user_id, sha256 FROM attachment;
 
--- 创建早于某个时刻的附件索引行，按创建时间从早到晚取一批，供每日维护核对
--- “索引行在、对象存储里没有字节”的行：写入顺序是先预留索引行再写字节，进程在
--- 两步之间退出，或者回滚时查对象也失败，会留下这种行。批量存在查询只看索引行，
--- 客户端因此不再补传，这份附件一直下载不到，配额还一直计着。
+-- 先领取最久未核对的一批，事务结束后才访问对象存储。
 -- name: StaleAttachmentRows :many
-SELECT user_id, sha256
-FROM attachment
-WHERE created_at < sqlc.arg(before)
-ORDER BY created_at
-LIMIT sqlc.arg(row_limit)::int;
+WITH pending AS (
+  SELECT user_id, sha256
+  FROM attachment
+  WHERE COALESCE(probe_at, created_at) < sqlc.arg(before)::timestamptz
+  ORDER BY COALESCE(probe_at, created_at), user_id, sha256
+  LIMIT sqlc.arg(row_limit)::int
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE attachment AS a SET probe_at = clock_timestamp()
+FROM pending AS p
+WHERE a.user_id = p.user_id AND a.sha256 = p.sha256
+RETURNING a.user_id, a.sha256, a.probe_at;
+
+-- 只删除本轮领取后没有重新预留或再次领取的行。
+-- name: DropProbedAttachment :execrows
+DELETE FROM attachment
+WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256)
+  AND probe_at = sqlc.arg(probe_at);
 
 -- 预留配额前锁住账号行（复用 auth.sql 的 LockUser ... FOR NO KEY UPDATE）：同一账号的
 -- 两次上传因此排队，求和与写入不会同时读到旧的已用量。账号行不存在时返回零行，

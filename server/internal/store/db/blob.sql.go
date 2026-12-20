@@ -11,24 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const attachmentSize = `-- name: AttachmentSize :one
-SELECT size
-FROM attachment
-WHERE user_id = $1 AND sha256 = $2
-`
-
-type AttachmentSizeParams struct {
-	UserID string
-	Sha256 string
-}
-
-func (q *Queries) AttachmentSize(ctx context.Context, arg AttachmentSizeParams) (int64, error) {
-	row := q.db.QueryRow(ctx, attachmentSize, arg.UserID, arg.Sha256)
-	var size int64
-	err := row.Scan(&size)
-	return size, err
-}
-
 const deleteAttachment = `-- name: DeleteAttachment :execrows
 DELETE FROM attachment
 WHERE user_id = $1 AND sha256 = $2
@@ -55,6 +37,27 @@ WHERE user_id = $1
 func (q *Queries) DeleteAttachments(ctx context.Context, userID string) error {
 	_, err := q.db.Exec(ctx, deleteAttachments, userID)
 	return err
+}
+
+const dropProbedAttachment = `-- name: DropProbedAttachment :execrows
+DELETE FROM attachment
+WHERE user_id = $1 AND sha256 = $2
+  AND probe_at = $3
+`
+
+type DropProbedAttachmentParams struct {
+	UserID  string
+	Sha256  string
+	ProbeAt pgtype.Timestamptz
+}
+
+// 只删除本轮领取后没有重新预留或再次领取的行。
+func (q *Queries) DropProbedAttachment(ctx context.Context, arg DropProbedAttachmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropProbedAttachment, arg.UserID, arg.Sha256, arg.ProbeAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const existingAttachments = `-- name: ExistingAttachments :many
@@ -148,12 +151,38 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]ListAllAttachmentsR
 	return items, nil
 }
 
+const renewAttachment = `-- name: RenewAttachment :execrows
+UPDATE attachment SET probe_at = GREATEST(clock_timestamp(), probe_at + interval '1 microsecond')
+WHERE user_id = $1 AND sha256 = $2
+`
+
+type RenewAttachmentParams struct {
+	UserID string
+	Sha256 string
+}
+
+// 重传沿用原配额，同时使先前的缺失判定失效。
+func (q *Queries) RenewAttachment(ctx context.Context, arg RenewAttachmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renewAttachment, arg.UserID, arg.Sha256)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const staleAttachmentRows = `-- name: StaleAttachmentRows :many
-SELECT user_id, sha256
-FROM attachment
-WHERE created_at < $1
-ORDER BY created_at
-LIMIT $2::int
+WITH pending AS (
+  SELECT user_id, sha256
+  FROM attachment
+  WHERE COALESCE(probe_at, created_at) < $1::timestamptz
+  ORDER BY COALESCE(probe_at, created_at), user_id, sha256
+  LIMIT $2::int
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE attachment AS a SET probe_at = clock_timestamp()
+FROM pending AS p
+WHERE a.user_id = p.user_id AND a.sha256 = p.sha256
+RETURNING a.user_id, a.sha256, a.probe_at
 `
 
 type StaleAttachmentRowsParams struct {
@@ -162,14 +191,12 @@ type StaleAttachmentRowsParams struct {
 }
 
 type StaleAttachmentRowsRow struct {
-	UserID string
-	Sha256 string
+	UserID  string
+	Sha256  string
+	ProbeAt pgtype.Timestamptz
 }
 
-// 创建早于某个时刻的附件索引行，按创建时间从早到晚取一批，供每日维护核对
-// “索引行在、对象存储里没有字节”的行：写入顺序是先预留索引行再写字节，进程在
-// 两步之间退出，或者回滚时查对象也失败，会留下这种行。批量存在查询只看索引行，
-// 客户端因此不再补传，这份附件一直下载不到，配额还一直计着。
+// 先领取最久未核对的一批，事务结束后才访问对象存储。
 func (q *Queries) StaleAttachmentRows(ctx context.Context, arg StaleAttachmentRowsParams) ([]StaleAttachmentRowsRow, error) {
 	rows, err := q.db.Query(ctx, staleAttachmentRows, arg.Before, arg.RowLimit)
 	if err != nil {
@@ -179,7 +206,7 @@ func (q *Queries) StaleAttachmentRows(ctx context.Context, arg StaleAttachmentRo
 	items := []StaleAttachmentRowsRow{}
 	for rows.Next() {
 		var i StaleAttachmentRowsRow
-		if err := rows.Scan(&i.UserID, &i.Sha256); err != nil {
+		if err := rows.Scan(&i.UserID, &i.Sha256, &i.ProbeAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

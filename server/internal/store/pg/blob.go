@@ -93,7 +93,9 @@ func (b *BlobStore) Reserve(ctx context.Context, userID, sha string, size, limit
 		return 0, err
 	}
 
-	if _, err := q.AttachmentSize(ctx, db.AttachmentSizeParams{UserID: userID, Sha256: sha}); err == nil {
+	if renewed, err := q.RenewAttachment(ctx, db.RenewAttachmentParams{UserID: userID, Sha256: sha}); err != nil {
+		return 0, err
+	} else if renewed > 0 {
 		used, err := q.SumAttachmentBytes(ctx, userID)
 		if err != nil {
 			return 0, err
@@ -102,8 +104,6 @@ func (b *BlobStore) Reserve(ctx context.Context, userID, sha string, size, limit
 			return 0, err
 		}
 		return used, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, err
 	}
 
 	used, err := q.SumAttachmentBytes(ctx, userID)
@@ -174,7 +174,7 @@ func mapObjectErr(err error) error {
 	return err
 }
 
-// StaleAttachmentRows 列出创建早于 before 的附件索引行，最多 limit 条，供每日
+// StaleAttachmentRows 领取上次核对或预留早于 before 的附件索引行，最多 limit 条，供每日
 // 维护核对“索引行在、对象存储里没有字节”的行（blobs.Service.PruneMissingRows）。
 func (b *BlobStore) StaleAttachmentRows(ctx context.Context, before time.Time, limit int) ([]blobs.AttachmentRow, error) {
 	at, err := pgTime(before)
@@ -190,14 +190,17 @@ func (b *BlobStore) StaleAttachmentRows(ctx context.Context, before time.Time, l
 	}
 	out := make([]blobs.AttachmentRow, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, blobs.AttachmentRow{UserID: row.UserID, SHA256: row.Sha256})
+		out = append(out, blobs.AttachmentRow{UserID: row.UserID, SHA256: row.Sha256, ProbeAt: row.ProbeAt.Time})
 	}
 	return out, nil
 }
 
-// DropAttachmentRow 删掉一条附件索引行，配额随行一起释放；对象已经不存在，
-// 不会留下孤儿字节。
-func (b *BlobStore) DropAttachmentRow(ctx context.Context, userID, sha string) error {
-	_, err := b.store.q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha})
-	return err
+// DropAttachmentRow 在并发重传或其他实例已接手核对时保留索引。
+func (b *BlobStore) DropAttachmentRow(ctx context.Context, row blobs.AttachmentRow) (bool, error) {
+	at, err := pgTime(row.ProbeAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := b.store.q.DropProbedAttachment(ctx, db.DropProbedAttachmentParams{UserID: row.UserID, Sha256: row.SHA256, ProbeAt: at})
+	return n > 0, err
 }

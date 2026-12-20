@@ -3,11 +3,13 @@ package pg
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
@@ -96,7 +98,7 @@ func TestPostgresStaleAttachmentRows(t *testing.T) {
 		t.Fatalf("只应列出两小时之前的那一行，得到 %+v", rows)
 	}
 
-	if err := bs.DropAttachmentRow(ctx, "u1", oldSha); err != nil {
+	if ok, err := bs.DropAttachmentRow(ctx, rows[0]); err != nil || !ok {
 		t.Fatalf("drop row: %v", err)
 	}
 	used, err := bs.Used(ctx, "u1")
@@ -112,5 +114,80 @@ func TestPostgresStaleAttachmentRows(t *testing.T) {
 	}
 	if len(rows) != 0 {
 		t.Fatalf("删掉的行不应再被列出，得到 %+v", rows)
+	}
+}
+
+func TestAttachmentProbeRotatesAcrossRestarts(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "u1@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	// 同时创建 101 行，只有按主键排在末尾的一行缺少对象。
+	if _, err := st.pool.Exec(ctx, `INSERT INTO attachment(user_id,sha256,size,created_at)
+ SELECT 'u1',lpad(to_hex(i),64,'0'),1,now()-interval '12 hours' FROM generate_series(1,101) i`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 100; i++ {
+		key := objectstore.AttachmentKey("u1", fmt.Sprintf("%064x", i))
+		if err := st.objects.Put(ctx, key, strings.NewReader("x"), objectstore.Info{Size: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(want int) {
+		t.Helper()
+		svc := blobs.NewService(NewBlobStore(st), 1024)
+		if n, err := svc.PruneMissingRows(ctx, nil); err != nil || n != want {
+			t.Fatalf("pruned %d, want %d: %v", n, want, err)
+		}
+	}
+	run(0)
+	// 模拟经过一个维护周期，下一轮应先检查剩下的一行，再从已查行中补足样本。
+	if tag, err := st.pool.Exec(ctx, `UPDATE attachment SET probe_at=now()-interval '6 hours' WHERE probe_at IS NOT NULL`); err != nil || tag.RowsAffected() != 100 {
+		t.Fatalf("first batch: %v %v", tag, err)
+	}
+	run(1)
+	bs := NewBlobStore(st)
+	if used, err := bs.Used(ctx, "u1"); err != nil || used != 100 {
+		t.Fatalf("used %d: %v", used, err)
+	}
+	if found, err := bs.ExistsBatch(ctx, "u1", []string{fmt.Sprintf("%064x", 101)}); err != nil || len(found) != 0 {
+		t.Fatalf("missing attachment still indexed: %v %v", found, err)
+	}
+}
+
+func TestAttachmentProbeRejectsStaleDeletion(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "u1@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	bs := NewBlobStore(st)
+	sha := strings.Repeat("d", 64)
+	reserve := func() {
+		t.Helper()
+		if used, err := bs.Reserve(ctx, "u1", sha, 8, 8); err != nil || used != 8 {
+			t.Fatalf("reserve %d: %v", used, err)
+		}
+	}
+	reserve()
+	if _, err := st.pool.Exec(ctx, `UPDATE attachment SET created_at=now()-interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Now().Add(-time.Hour)
+	rows, err := bs.StaleAttachmentRows(ctx, cutoff, 100)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("claim %v: %v", rows, err)
+	}
+	other := NewBlobStore(st)
+	if again, err := other.StaleAttachmentRows(ctx, cutoff, 100); err != nil || len(again) != 0 {
+		t.Fatalf("duplicate claim %v: %v", again, err)
+	}
+	reserve()
+	if deleted, err := other.DropAttachmentRow(ctx, rows[0]); err != nil || deleted {
+		t.Fatalf("stale delete %v: %v", deleted, err)
+	}
+	if used, err := bs.Used(ctx, "u1"); err != nil || used != 8 {
+		t.Fatalf("used %d: %v", used, err)
 	}
 }

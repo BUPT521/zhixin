@@ -66,13 +66,14 @@ type Store interface {
 // AttachmentRow 是一条附件索引行：账号与内容哈希。清理“索引行在、对象存储里
 // 没有字节”的行时用它（见 Service.PruneMissingRows）。
 type AttachmentRow struct {
-	UserID string
-	SHA256 string
+	ProbeAt time.Time
+	UserID  string
+	SHA256  string
 }
 
-// RowPruner 是可选能力：按创建时间列出一批附件索引行，并删掉其中一条。
+// RowPruner 是可选能力：领取最久未核对的一批索引行，按领取时间有条件地删除缺失行。
 // PostgreSQL 实现提供。
 type RowPruner interface {
 	StaleAttachmentRows(ctx context.Context, before time.Time, limit int) ([]AttachmentRow, error)
-	DropAttachmentRow(ctx context.Context, userID, sha256 string) error
+	DropAttachmentRow(ctx context.Context, row AttachmentRow) (bool, error)
 }

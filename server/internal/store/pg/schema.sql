@@ -441,8 +441,10 @@ CREATE TABLE attachment (
   sha256       TEXT NOT NULL,
   size         BIGINT NOT NULL CHECK (size >= 0),
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  probe_at     TIMESTAMPTZ,
   PRIMARY KEY (user_id, sha256)
 );
+CREATE INDEX attachment_probe_idx ON attachment (COALESCE(probe_at, created_at), user_id, sha256);
 
 -- 模型来源：一个基础地址、接口协议与一把 key，由管理后台维护（ADR-0029、
 -- ADR-0035、ADR-0133）。protocol 为 dashscope 时走百炼原生文本向量接口，只用于

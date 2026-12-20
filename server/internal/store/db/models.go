@@ -36,6 +36,7 @@ type Attachment struct {
 	Sha256    string
 	Size      int64
 	CreatedAt pgtype.Timestamptz
+	ProbeAt   pgtype.Timestamptz
 }
 
 type AuthCode struct {
