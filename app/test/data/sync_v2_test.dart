@@ -138,18 +138,23 @@ void main() {
     );
     expect(await repo.pendingCount(), 2);
   });
-  test('未知列、缺列与错误类型均回滚整页和游标', () async {
+  test('未知键与可选缺列宽容接受，必需列缺失或类型错误回滚整页和游标', () async {
+    final tolerant = row(1, id: 'a');
+    tolerant.payload!['unknown'] = 'x';
+    tolerant.payload!.remove('target_date');
+    expect(await apply(0, [tolerant]), 1);
+    expect((await repo.rowPayload(table, 'a'))!['title'], 'remote');
+
     for (final mutate in <void Function(Map<String, Object?>)>[
-      (data) => data['unknown'] = 'x',
-      (data) => data.remove('target_date'),
+      (data) => data.remove('title'),
       (data) => data['title'] = 123,
-      (data) => data['unknown'] = data.remove('target_date'),
+      (data) => data['created_at'] = 'not-a-time',
     ]) {
       final invalid = row(2, id: 'b');
       mutate(invalid.payload!);
-      await expectLater(apply(0, [row(1), invalid]), throwsFormatException);
-      expect(await repo.rowPayload(table, 'a'), isNull);
-      expect((await repo.cursor()).lastSeq, 0);
+      await expectLater(apply(1, [invalid]), throwsFormatException);
+      expect(await repo.rowPayload(table, 'b'), isNull);
+      expect((await repo.cursor()).lastSeq, 1);
     }
   });
 
@@ -280,8 +285,8 @@ void main() {
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
 
-    final invalid = row(2, id: 'b');
-    invalid.payload!['status'] = 'unknown';
+    final invalid = materialRow(2, id: 'm2');
+    invalid.payload!['source_kind'] = 'unknown';
     await expectLater(
       apply(1, [invalid]),
       throwsA(isA<FormatException>()),
