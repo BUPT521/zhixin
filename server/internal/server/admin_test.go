@@ -369,11 +369,11 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	// 后两次探针各走一条指定路由。故障页这次没有产生用量，按 0 结算，按输入
 	// 估算的 32 只进估算列（ADR-0070、ADR-0084）；用量按各来源自己报告的数字
 	// 核对。嵌入拆成两批，只有第一批报告了 7 个 token，第二批没有带回用量、按 0
-	// 结算，3 字节的估算只进估算列（ADR-0084）。
+	// 结算，1 个 Token 的估算只进估算列（ADR-0084）。
 	if day.Chat.Attempts != 3 || day.Chat.FirstAttempts != 2 || day.Chat.FailoverAttempts != 1 ||
 		day.Chat.Successes != 2 || day.Chat.Tokens != 8 || day.Chat.EstimatedTokens != 32 ||
 		day.Embedding != (api.AdminUsageCounts{
-			Attempts: 1, FirstAttempts: 1, Successes: 1, Tokens: 7, EstimatedTokens: 3, InputTokens: 7, CostMicroYuan: 7,
+			Attempts: 1, FirstAttempts: 1, Successes: 1, Tokens: 7, EstimatedTokens: 1, InputTokens: 7, CostMicroYuan: 7,
 		}) {
 		t.Fatalf("daily totals: %+v", day)
 	}
