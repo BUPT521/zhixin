@@ -44,7 +44,7 @@ void main() {
             stem: '求极限 lim(x→0) (sin x − x) / x³',
             mastery: QuestionMastery.basic,
             onAnswer: () => answered++,
-            onLink: () => linked++,
+            onCreateItem: () => linked++,
           ),
         ),
       );
@@ -57,12 +57,11 @@ void main() {
       expect(answered, 1);
       expect(linked, 0);
 
-      // 编辑、关联这类低频操作收进菜单，不堆在卡片上。
+      // 新建待办这类低频操作收进菜单，不堆在卡片上。
       await tester.tap(find.byIcon(FLucideIcons.ellipsis));
       await tester.pumpAndSettle();
-      expect(find.text('关联已有事项'), findsOneWidget);
-      expect(find.text('新建学习事项'), findsOneWidget);
-      await tester.tap(find.text('关联已有事项'));
+      expect(find.text('新建待办'), findsOneWidget);
+      await tester.tap(find.text('新建待办'));
       await tester.pumpAndSettle();
       expect(linked, 1);
       await tester.pump(const Duration(milliseconds: 150));

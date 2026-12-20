@@ -204,7 +204,7 @@ void main() {
     final itemId = (await tester.runAsync(
       () => scope!.testing.tasks.createItem(
         title: '整理矩阵的秩',
-        dueAt: DateTime(2026, 12, 17, 23),
+        startAt: DateTime(2026, 12, 17, 23),
       ),
     ))!;
     await settle(tester);

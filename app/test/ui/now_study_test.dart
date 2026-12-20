@@ -4,14 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
-import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 今天页的温故区、今日时间条与专注入口：到期大数字、本轮十格、开始/继续/再来
-/// 一轮、主动抽查、今日投入与专注计时。
+/// 今天页的温故区：到期大数字、本轮十格、开始/继续/再来一轮与主动抽查。
 void main() {
   registerWorkspaceTests();
 
@@ -35,27 +33,25 @@ void main() {
     );
   }
 
-  testWidgets('空库显示起步动作，补录之后今日时间条记下时长并自动重读', (tester) async {
+  testWidgets('空库显示起步动作，新建题目之后首屏换成温故区', (tester) async {
     await openApp(
       tester,
       clock: () => DateTime(2026, 12, 17, 9),
       size: const Size(390, 1400),
     );
 
-    // 空库首屏：没有温故大数字、时间条与接着来。
+    // 空库首屏：没有温故大数字与接着来。
     expect(find.text('先做一件事'), findsOneWidget);
     expect(find.text('拍一道题'), findsOneWidget);
     expect(find.text('导入一份讲义'), findsOneWidget);
     expect(find.text('直接问一个问题'), findsOneWidget);
     expect(find.text('温故'), findsNothing);
-    expect(find.text('今日投入'), findsNothing);
-    expect(find.byType(ZhixinStudyTimeBar), findsNothing);
 
-    // 补录一条今日的纸笔学习：首页订阅带回了重读，不需要手动刷新。
+    // 收进一道题之后首页订阅带回重读，不需要手动刷新。
     await tester.runAsync(
-      () => scope!.study.studyLogs.addManualLog(
-        startedAt: DateTime(2026, 12, 17, 8),
-        durationMinutes: 30,
+      () => scope!.testing.questions.create(
+        stem: '新收进题库的题',
+        nextReviewAt: DateTime(2026, 12, 18),
       ),
     );
     await settle(tester);
@@ -65,18 +61,7 @@ void main() {
     expect(find.text('今天的复习做完了'), findsOneWidget);
     expect(find.text('本轮 0 / 10'), findsOneWidget);
     expect(find.widgetWithText(NowPrimaryButton, '主动抽查'), findsOneWidget);
-    expect(find.text('今日投入'), findsOneWidget);
-    expect(
-      tester.widget<Text>(find.byKey(const ValueKey('now-study-time'))).data,
-      '30 分钟',
-    );
-    final bar = tester.widget<ZhixinStudyTimeBar>(
-      find.byType(ZhixinStudyTimeBar),
-    );
-    expect(bar.logs, hasLength(1));
-    expect(bar.dayStart, DateTime(2026, 12, 17, 4));
-    expect(bar.now, DateTime(2026, 12, 17, 9));
-    expect(find.text('补录（不计时刻）'), findsOneWidget);
+    expect(find.text('先做一件事'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -208,7 +193,7 @@ void main() {
     expect(page.reviewKind, LearningRoundKind.daily);
     expect(find.text('复习 2 / 3'), findsOneWidget);
 
-    // 属于当前每日轮的草稿仍可从菜单跳过；先打开再取消讲解确认，不改动状态。
+    // 属于当前每日轮的草稿仍可从菜单跳过；菜单点开之后先收起，不改动状态。
     await tester.tap(
       find.descendant(
         of: find.byType(LearningPage),
@@ -217,9 +202,7 @@ void main() {
     );
     await settle(tester);
     expect(find.text('跳过，24 小时后再出现'), findsOneWidget);
-    await tester.tap(find.text('查看完整讲解'));
-    await settle(tester);
-    await tester.tap(find.text('先不看'));
+    await tester.tapAt(const Offset(4, 4));
     await settle(tester);
 
     // 确认后按完整队列进入下一题，索引与标题都接着本轮走。
@@ -301,7 +284,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('到期为零时主动抽查按目标与标签筛选，空结果给提示', (tester) async {
+  testWidgets('到期为零时主动抽查按目标挑题，空结果给提示', (tester) async {
     final now = DateTime(2026, 12, 17, 9);
     await openApp(tester, clock: () => now, size: const Size(390, 1600));
 
@@ -319,15 +302,12 @@ void main() {
       );
       await scope!.testing.questions.setTags(limit, ['极限']);
       await scope!.testing.questions.setTags(rank, ['矩阵']);
-      final tags = await scope!.testing.tags.list();
       return (
         math: math,
         linear: linear,
         empty: empty,
         limit: limit,
         rank: rank,
-        limitTag: tags.firstWhere((tag) => tag.name == '极限').id,
-        rankTag: tags.firstWhere((tag) => tag.name == '矩阵').id,
       );
     }))!;
     await settle(tester);
@@ -340,29 +320,9 @@ void main() {
     expect(find.text('高等数学'), findsOneWidget);
     expect(find.text('线性代数'), findsOneWidget);
     expect(find.text('还没录题的目标'), findsOneWidget);
-    expect(
-      find.byKey(ValueKey('active-review-tag-${seeded.limitTag}')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(ValueKey('active-review-tag-${seeded.rankTag}')),
-      findsOneWidget,
-    );
 
-    // 选高等数学：知识点标签全局共享（ADR-0152），仍可见全部标签；选极限并确认后只抽高数下的极限题。
+    // 选高等数学并确认：只抽这门课下的题。
     await tester.tap(find.byKey(ValueKey('active-review-goal-${seeded.math}')));
-    await settle(tester);
-    expect(
-      find.byKey(ValueKey('active-review-tag-${seeded.limitTag}')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(ValueKey('active-review-tag-${seeded.rankTag}')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(ValueKey('active-review-tag-${seeded.limitTag}')),
-    );
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('active-review-confirm')));
     await settle(tester);
@@ -383,55 +343,8 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('active-review-confirm')));
     await settleKeepingToasts(tester);
-    expect(find.text('没有符合条件的题目，换个目标或标签再试。'), findsOneWidget);
+    expect(find.text('没有符合条件的题目，换个目标再试。'), findsOneWidget);
     expect(find.byType(LearningPage), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('专注按钮打开计时面板，正计时中显示读数胶囊并在问候里出现', (tester) async {
-    await openApp(
-      tester,
-      clock: () => DateTime(2026, 12, 17, 9),
-      size: const Size(390, 1600),
-    );
-    await tester.runAsync(
-      () => scope!.chat.discussion.createConversation(title: '开始学习'),
-    );
-    await settle(tester);
-
-    final focusButton = find.byKey(const ValueKey('now-focus-entry'));
-    expect(
-      find.descendant(of: focusButton, matching: find.text('专注')),
-      findsOneWidget,
-    );
-    expect(find.text('开始专注计时'), findsNothing);
-    await tester.tap(focusButton);
-    await settle(tester);
-    expect(find.text('正计时'), findsOneWidget);
-    await tester.tap(find.text('正计时'));
-    await settle(tester);
-
-    expect(find.byKey(const ValueKey('focus-timer-elapsed')), findsOneWidget);
-
-    // 开始计时后面板保持打开；收起面板回到今天页，读数和问候都已更新。
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-    await settle(tester);
-    final greeting = tester
-        .widget<Text>(find.byKey(const ValueKey('now-greeting')))
-        .data!;
-    expect(greeting, '早上好。专注计时中，已经过去 00:00。');
-    expect(
-      find.descendant(of: focusButton, matching: find.text('专注 00:00')),
-      findsOneWidget,
-    );
-
-    // 计时中再点读数胶囊：仍然是同一个计时面板。
-    await tester.tap(focusButton);
-    await settle(tester);
-    expect(find.byKey(const ValueKey('focus-timer-elapsed')), findsOneWidget);
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-    await settle(tester);
-    expect(find.byType(NowPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -12,7 +11,7 @@ import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 今天页按《界面重设计方案》4.1 节的完整布局与交互：空库起步、常驻输入条、
-/// 接着来三类入口、快到期事项完成撤销、全部事项入口、宽屏两栏与大字号。
+/// 接着来三类入口、快到期事项完成撤销、宽屏两栏与大字号。
 void main() {
   registerWorkspaceTests();
 
@@ -38,7 +37,6 @@ void main() {
     expect(find.byKey(const ValueKey('now-start-import')), findsOneWidget);
     expect(find.byKey(const ValueKey('now-start-ask')), findsOneWidget);
     expect(find.text('温故'), findsNothing);
-    expect(find.text('今日投入'), findsNothing);
     expect(find.text('接着来'), findsNothing);
     expect(find.text('快到期的事项'), findsNothing);
     expect(find.byKey(const ValueKey('now-review-count')), findsNothing);
@@ -206,7 +204,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('快到期的事项最多三条，圈选完成出撤销，行点开详情，全部事项入口可用', (tester) async {
+  testWidgets('快到期的事项最多三条，圈选完成出撤销，行点开操作面板', (tester) async {
     await openApp(
       tester,
       clock: () => DateTime(2026, 12, 17, 9),
@@ -214,37 +212,33 @@ void main() {
     );
 
     final seeded = (await tester.runAsync(() async {
-      final goalId = await scope!.testing.tasks.createGoal(title: '高等数学');
       final overdue = await scope!.testing.tasks.createItem(
         title: '复习第三章例题 3.4 至 3.9',
-        goalId: goalId,
-        dueAt: DateTime(2026, 12, 16, 21),
+        startAt: DateTime(2026, 12, 16, 21),
       );
       final today = await scope!.testing.tasks.createItem(
         title: '整理矩阵的秩',
-        goalId: goalId,
-        dueAt: DateTime(2026, 12, 17, 23),
+        startAt: DateTime(2026, 12, 17, 23),
       );
       await scope!.testing.tasks.createItem(
         title: '做课后题',
-        dueAt: DateTime(2026, 12, 18, 12),
+        startAt: DateTime(2026, 12, 18, 12),
       );
       final thirdDay = await scope!.testing.tasks.createItem(
         title: '三天后回顾',
-        dueAt: DateTime(2026, 12, 20, 12),
+        startAt: DateTime(2026, 12, 20, 12),
       );
       final tooFar = await scope!.testing.tasks.createItem(
         title: '四天后的事',
-        dueAt: DateTime(2026, 12, 21, 9),
+        startAt: DateTime(2026, 12, 21, 9),
       );
       final noDue = await scope!.testing.tasks.createItem(title: '不设截止的事');
       final done = await scope!.testing.tasks.createItem(
         title: '已经做完的事',
         status: PlanItemStatus.done,
-        dueAt: DateTime(2026, 12, 17, 9),
+        startAt: DateTime(2026, 12, 17, 9),
       );
       return (
-        goalId: goalId,
         overdue: overdue,
         today: today,
         thirdDay: thirdDay,
@@ -256,7 +250,6 @@ void main() {
     await settle(tester);
 
     expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.byKey(const ValueKey('now-all-items')), findsOneWidget);
     expect(find.text('复习第三章例题 3.4 至 3.9'), findsOneWidget);
     expect(find.text('整理矩阵的秩'), findsOneWidget);
     expect(find.text('做课后题'), findsOneWidget);
@@ -264,7 +257,6 @@ void main() {
     expect(find.text('四天后的事'), findsNothing);
     expect(find.text('不设截止的事'), findsNothing);
     expect(find.text('已经做完的事'), findsNothing);
-    expect(find.text('高等数学'), findsNWidgets(2), reason: '前两行都属于这个目标');
     expect(find.text('已过期 1 天'), findsOneWidget);
     expect(
       find.descendant(of: find.byType(NowPage), matching: find.text('今天')),
@@ -304,22 +296,14 @@ void main() {
     // 行点按直接弹出事项操作面板；收起面板后仍留在今天页。
     await tester.tap(find.byKey(ValueKey('now-plan-item-${seeded.today}')));
     await settle(tester);
-    expect(find.text('完成事项'), findsOneWidget);
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-    await settle(tester);
-    expect(find.byType(NowPage), findsOneWidget);
-
-    // 右侧“全部事项”进入全部事项页。
-    await tester.tap(find.byKey(const ValueKey('now-all-items')));
-    await settle(tester);
-    expect(find.byType(AllItemsPage), findsOneWidget);
+    expect(find.text('完成待办'), findsOneWidget);
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('宽屏时今天页分两栏：左温故与时间条，右接着来与事项', (tester) async {
+  testWidgets('宽屏时今天页分两栏：左温故，右接着来与事项', (tester) async {
     await openApp(
       tester,
       clock: () => DateTime(2026, 12, 17, 9),
@@ -333,7 +317,7 @@ void main() {
       await scope!.testing.conversations.create(title: '左侧之外的讨论');
       await scope!.testing.tasks.createItem(
         title: '明天要交的事项',
-        dueAt: DateTime(2026, 12, 18, 9),
+        startAt: DateTime(2026, 12, 18, 9),
       );
     });
     await settle(tester);
@@ -346,10 +330,10 @@ void main() {
     final rightRect = tester.getRect(right);
     expect(leftRect.right, lessThan(rightRect.left));
     expect(rightRect.top, lessThan(leftRect.bottom));
-    // 右栏从“接着来”开始：它比左栏底部的时间条更靠上。
+    // 右栏从“接着来”开始，快到期的事项排在它下面。
     expect(
       tester.getTopLeft(find.text('接着来')).dy,
-      lessThan(tester.getTopLeft(find.text('今日投入')).dy),
+      lessThan(tester.getTopLeft(find.text('快到期的事项')).dy),
     );
     expect(tester.takeException(), isNull);
   });
@@ -375,7 +359,7 @@ void main() {
       await scope!.testing.materials.create(title: '一页讲义', totalPages: 5);
       await scope!.testing.tasks.createItem(
         title: '复习第三章例题',
-        dueAt: DateTime(2026, 12, 16, 9),
+        startAt: DateTime(2026, 12, 16, 9),
       );
     });
     await settle(tester);

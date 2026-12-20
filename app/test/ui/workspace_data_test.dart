@@ -187,7 +187,7 @@ void main() {
           .byId(attemptId)
           .timeout(const Duration(seconds: 10)),
     );
-    expect(attempt!.maxHintLevel, 0);
+    expect(attempt!.usedHint, isFalse);
     expect(tester.takeException(), isNull);
     await settle(tester);
   });

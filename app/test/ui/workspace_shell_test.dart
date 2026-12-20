@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
@@ -222,25 +221,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('今天页的“全部事项”进入全部事项页，事项按截止日期分组', (tester) async {
+  testWidgets('今天页的“快到期的事项”列出待办并可直接完成', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
-        title: '快到期的事项',
-        dueAt: DateTime.now().add(const Duration(days: 1)),
+        title: '明天要交的作业',
+        startAt: DateTime.now().add(const Duration(days: 1)),
       );
     });
     await settle(tester);
-    final entry = find.byKey(const ValueKey('now-all-items'));
-    await tester.ensureVisible(entry);
-    await tester.pumpAndSettle();
-    await tester.tap(entry);
-    await settle(tester);
-    expect(find.byType(AllItemsPage), findsOneWidget);
-    expect(find.text('全部事项'), findsWidgets);
     expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.text('三天内'), findsOneWidget);
-    expect(find.byKey(const ValueKey('all-items-add-entry')), findsOneWidget);
+    expect(find.text('明天要交的作业'), findsOneWidget);
+    expect(find.text('明天'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -360,8 +352,7 @@ void main() {
       final goal = await scope!.testing.tasks.createGoal(title: '窄屏目标');
       await scope!.testing.tasks.createItem(
         title: '整理第三章笔记',
-        goalId: goal,
-        dueAt: DateTime.now().add(const Duration(days: 1)),
+        startAt: DateTime.now().add(const Duration(days: 1)),
       );
       await scope!.chat.learning.capture(stem: '窄屏里的一道题');
       return goal;
@@ -385,20 +376,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester);
 
-    // 全部事项页同样不溢出。
-    await tester.tap(bottomTab(tabNow));
-    await settle(tester);
-    final all = find.byKey(const ValueKey('now-all-items'));
-    await tester.ensureVisible(all);
-    await tester.pumpAndSettle();
-    await tester.tap(all);
-    await settle(tester);
-    expect(find.byType(AllItemsPage), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    // 返回今天并弹出键盘：页面与输入区照常排布。
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
+    // 回到今天并弹出键盘：页面与输入区照常排布。
     await tester.tap(bottomTab(tabNow));
     await settle(tester);
     await tester.tap(editableFields().first);

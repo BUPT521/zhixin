@@ -93,7 +93,6 @@ void main() {
         SearchRange.questions => 'questions-search-field',
         SearchRange.materials => 'materials-search-field',
         SearchRange.discussions => 'discussions-search-field',
-        SearchRange.plan => 'plan-search-field',
         SearchRange.memory => 'memory-search-field',
         SearchRange.all => 'all-search-field',
       }),

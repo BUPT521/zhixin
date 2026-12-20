@@ -174,7 +174,7 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '整理错题',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       scope!.dataVersion.value++;
     });
@@ -205,7 +205,7 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '完成今日复习',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '历史讨论 $i');
