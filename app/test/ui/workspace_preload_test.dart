@@ -505,13 +505,13 @@ void main() {
       expect(find.byType(NowPage), findsOneWidget);
       await preview(tester, '$name-home');
 
-      // 有内容的今天页：温故区、今天时间条与快到期的事项都从问候的页边开始，
+      // 有内容的今天页：温故区与快到期的事项都从问候的页边开始，
       // 主操作行铺到同一条右页边；旧版比正文宽出一档的活动浮岛已移除。
       expect(find.byKey(const ValueKey('now-activity-island')), findsNothing);
       final greeting = tester.getRect(
         find.byKey(const ValueKey('now-greeting')),
       );
-      for (final title in const ['温故', '今日投入', '快到期的事项']) {
+      for (final title in const ['温故', '快到期的事项']) {
         expect(
           tester.getRect(find.text(title)).left,
           closeTo(greeting.left, 0.5),
@@ -530,11 +530,6 @@ void main() {
         tester.getRect(find.byKey(const ValueKey('now-review-primary'))).left,
         closeTo(greeting.left, 0.5),
       );
-      expect(
-        tester.getRect(find.byKey(const ValueKey('now-focus-entry'))).right,
-        closeTo(greeting.right, 0.5),
-      );
-
       // 学习库默认题目页签，点题目行进入题目页。
       await tester.tap(_bottomTab(tabLearning));
       await settle(tester);

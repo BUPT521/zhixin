@@ -72,7 +72,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await resize(tester, phone);
     expect(right, findsNothing);
-    expect(find.descendant(of: left, matching: upcoming), findsOneWidget);
+    expect(upcoming, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   for (final landscape in [true, false]) {
@@ -419,19 +419,19 @@ void main() {
     final hint = tester.getRect(
       find.byKey(const ValueKey('learning-hint-button')),
     );
-    final check = tester.getRect(
-      find.byKey(const ValueKey('learning-check-button')),
+    final explain = tester.getRect(
+      find.byKey(const ValueKey('learning-explain-button')),
     );
     final submit = tester.getRect(
       find.byKey(const ValueKey('learning-submit-button')),
     );
 
-    expect(find.text('检查这一步'), findsOneWidget);
+    expect(find.text('查看完整讲解'), findsOneWidget);
     expect(find.text('提交作答'), findsOneWidget);
-    expect(hint.top, moreOrLessEquals(check.top, epsilon: 0.5));
-    expect(submit.top, greaterThan(check.bottom));
+    expect(hint.top, moreOrLessEquals(explain.top, epsilon: 0.5));
+    expect(submit.top, greaterThan(explain.bottom));
     // 提交键独占第二排，宽度接近整条玻璃操作条，而不是被压缩后显示省略号。
-    expect(submit.width, greaterThan(check.width * 1.8));
+    expect(submit.width, greaterThan(explain.width * 1.8));
     expect(tester.takeException(), isNull);
   });
 

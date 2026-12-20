@@ -65,10 +65,11 @@ void main() {
       ),
     );
     expect(icon.size, 20);
+    // 390 宽、人格名占去一段之后放不下整句说明，胶囊只写“查找”。
     final prompt = tester.widget<Text>(
       find.descendant(
         of: find.byKey(const ValueKey('now-search')),
-        matching: find.text('查找题目、材料与讨论'),
+        matching: find.text('查找'),
       ),
     );
     expect(prompt.style?.fontSize, 15);
@@ -269,7 +270,7 @@ void main() {
         matching: find.byType(Icon),
       ),
     );
-    expect(glyph.icon, FLucideIcons.sprout);
+    expect(glyph.icon, FLucideIcons.heartHandshake);
     // 温故区没有动效也会直接出现，不因减少动效而空白。
     expect(find.text('先做一件事'), findsOneWidget);
     expect(tester.takeException(), isNull);

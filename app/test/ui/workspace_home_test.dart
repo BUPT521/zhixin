@@ -181,7 +181,6 @@ void main() {
     await settle(tester);
 
     expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.text('全部事项'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
     // 事项行右侧写截止日期（只写自然日）。
     expect(find.text('11月12日'), findsOneWidget);

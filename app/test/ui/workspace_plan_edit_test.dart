@@ -83,7 +83,7 @@ void main() {
     await settle(tester);
     await tester.tap(dialogButton('保存'));
     await settle(tester);
-    await pumpUntil(tester, find.text('已修改待办'));
+    await pumpUntil(tester, find.text('改好的名称'));
 
     expect(find.text('改好的名称'), findsOneWidget);
     expect(find.text('原来的名称'), findsNothing);
@@ -134,8 +134,8 @@ void main() {
     await tester.tap(dialogButton('删除'));
     // 确认框收起、写入与提示先后到达；先等后台库删除走完再读提示条。
     await settleFrames(tester, scope, rounds: 4);
-    await settle(tester);
     await pumpUntil(tester, find.text('已删除待办'));
+    await settle(tester);
 
     expect(find.text('待删事项'), findsNothing);
     expect(

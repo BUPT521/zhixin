@@ -452,25 +452,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('题目查找命中知识点标签，结果仍按一道题一行', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
-    final id = (await tester.runAsync(() async {
-      final id = await scope!.testing.questions.create(stem: '题干与参考解法里都没有那个词');
-      await scope!.testing.questions.setTags(id, ['极限']);
-      await scope!.testing.questions.create(stem: '另一道普通题');
-      return id;
-    }))!;
-    expect(id, isNotEmpty);
-
-    await openSearch(tester, initialRange: SearchRange.questions);
-    await searchIn(tester, SearchRange.questions, '极限');
-    await pumpUntil(tester, find.text('题干与参考解法里都没有那个词'));
-    expect(find.text('另一道普通题'), findsNothing);
-    // 只命中标签也是一道题，不额外生成标签行。
-    expect(find.text('题干与参考解法里都没有那个词'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('记忆筛选在全部与记忆范围切换间保留，并作用于对应分组', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {

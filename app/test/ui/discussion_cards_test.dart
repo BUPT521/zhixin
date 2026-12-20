@@ -96,7 +96,7 @@ void main() {
     expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
-    expect(find.text('来自讨论 · 有效至 2026-12-31'), findsOneWidget);
+    expect(find.text('对话中整理 · 有效至 2026-12-31'), findsOneWidget);
     expect(find.text('撤销'), findsNothing);
 
     await tester.tap(find.text('记下'));
