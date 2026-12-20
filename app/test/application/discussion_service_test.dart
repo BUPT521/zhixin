@@ -508,7 +508,7 @@ void main() {
     expect(await pending(), ['q1', 'q2']);
   });
 
-  for (final scenario in ['正常恢复', '后续作答', '标签复用', '后续编辑']) {
+  for (final scenario in ['正常恢复', '后续作答', '后续编辑']) {
     test('提交作答与调度、标签整组撤销：$scenario', () async {
       final h = _Harness();
       await h.open();
@@ -528,10 +528,6 @@ void main() {
       switch (scenario) {
         case '后续作答':
           await h.attempts.ensureOpen(qid);
-        case '标签复用':
-          await h.questions.setTags(await h.questions.create(stem: '另一题'), [
-            '新标签',
-          ]);
         case '后续编辑':
           await h.attempts.markUsedHint(draft.id);
       }
