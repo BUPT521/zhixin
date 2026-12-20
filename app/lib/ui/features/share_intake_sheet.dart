@@ -106,7 +106,7 @@ Future<bool> handleIncomingShare(
     case _ShareToDiscussion(:final text, :final imagePaths):
       await cleanupSharePayloadFiles(payload, keepImages: true);
       if (!context.mounted) return false;
-      // 打开目标页之后立即结束本次接收，不能等用户从新页面返回才释放占用；
+      // 打开新讨论页之后立即结束本次接收，不能等用户从新页面返回才释放占用；
       // 否则停留在分享打开的材料或讨论页时，下一次分享会被一直排队。
       unawaited(
         openNewDiscussion(
@@ -121,7 +121,7 @@ Future<bool> handleIncomingShare(
       await cleanupSharePayloadFiles(payload);
       if (!context.mounted) return true;
       showToast(context, '已保存为材料');
-      // 与带入新讨论相同：目标页的返回时机不属于分享接收过程。
+      // 与带入新讨论相同：材料页的返回时机不属于分享接收过程。
       unawaited(openMaterial(context, materialId));
       return true;
   }
@@ -234,7 +234,7 @@ Future<bool> _handleTextFileShare(
   if (outcome == null || !context.mounted) return false;
   switch (outcome) {
     case _ShareToDiscussion(:final text, :final imagePaths):
-      // 文件分享与普通文本共用确认面板，打开目标页后也必须立即释放接收流程。
+      // 文件分享与普通文本共用确认面板，打开讨论页后也必须立即释放接收流程。
       unawaited(
         openNewDiscussion(
           context,

@@ -89,9 +89,9 @@ List<File> _dartFiles(Directory dir) => dir
     .where((file) => file.path.endsWith('.dart'))
     .toList(growable: false);
 
-/// 底栏三栏的页面：今天、学习库与我的，由 [HomeShell] 常驻拼装，不走推入入口。
+/// 底栏三栏的页面：对话、学习库与我的，由 [HomeShell] 常驻拼装，不走推入入口。
 ///
-/// 目标页、全部事项与事项详情从学习库、今天或查找推入，属于推入入口，不再
+/// 题目页、材料页与讨论页从学习库、对话或查找推入，属于推入入口，不再
 /// 作为底栏页；旧“安排”不再单独占一栏。
 List<String> _tabPages(Directory ui) => [
   p.join(ui.path, 'now_page.dart'),

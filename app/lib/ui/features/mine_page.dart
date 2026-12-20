@@ -299,7 +299,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     final theme = context.zhixin;
     final signedIn = _account?.signedIn ?? false;
     final scaffold = _buildScaffold(context, theme, signedIn);
-    // 分两栏时与今天页同样放宽，两栏各有五百来点，不在 720 里挤两栏。
+    // 分两栏时与对话页同样放宽，两栏各有五百来点，不在 720 里挤两栏。
     if (!_twoColumns(context)) return scaffold;
     return PageWidthScope(maxWidth: dashboardMaxWidth, child: scaffold);
   }

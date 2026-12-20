@@ -159,7 +159,7 @@ class ZhixinHeader extends StatelessWidget {
     final base = clearanceFor(header);
     final text = context.zhixin.text.titleLarge;
     // 四栏主栏的标题比二级页大一档，放大文字时预留的顶部留白按各自字号算；
-    // 今天页自带根页面顶栏，也按根页标题字号留白。
+    // 对话页自带根页面顶栏，也按根页标题字号留白。
     final rootTitle = header is ZhixinHeader ? !header.nested : header != null;
     final fontSize = rootTitle ? kRootHeaderTitleSize : text.fontSize ?? 20.0;
     final lineHeight = text.height ?? 1.3;
