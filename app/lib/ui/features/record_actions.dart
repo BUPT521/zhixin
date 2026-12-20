@@ -95,7 +95,7 @@ class RecordActions {
       context: context,
       title: '清空这条记录',
       content: Text(
-        '清空“$title”后，这条记录的消息与作答会移入回收站并保留 30 天，'
+        '清空“$title”后，这条记录的消息与作答会移入回收站并保留 14 天，'
         '可以在“我的 → 回收站”还原。确定清空这条记录？',
       ),
       confirmLabel: '清空',

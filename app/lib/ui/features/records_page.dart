@@ -2139,7 +2139,7 @@ class _RecordsPageState extends State<RecordsPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$title」',
-      content: const Text('题目会移入回收站并保留 30 天，可以在“我的 → 回收站”还原。'),
+      content: const Text('题目会移入回收站并保留 14 天，可以在“我的 → 回收站”还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
