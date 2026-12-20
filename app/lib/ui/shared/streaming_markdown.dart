@@ -799,14 +799,73 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     // 保留整个监听组件，让 Flutter 跳过稳定前缀的 build。渐显中的段仍需
     // 响应收尾预算变化，即使这一帧没有收到新的文字。
     if (settled && _settledViews[index] != null) return _settledViews[index]!;
-    final view = ValueListenableBuilder<int>(
+    final width = _minimumBlockWidth(_documents[_segments[index]]!.children);
+    final body = ValueListenableBuilder<int>(
       // 逐帧补齐时新段插在列的前面，按段号配对才不会把后面的段整列重建。
-      key: ValueKey<int>(index),
+      key: width == 0 ? ValueKey<int>(index) : null,
       valueListenable: _segmentFrames[index],
       builder: (context, _, _) => _buildSegment(context, index),
     );
+    final view = width == 0
+        ? body
+        : LayoutBuilder(
+            key: ValueKey<int>(index),
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= width) return body;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(width: width, child: body),
+              );
+            },
+          );
     if (settled) _settledViews[index] = view;
     return view;
+  }
+
+  // 引用和列表逐层消耗宽度，代码正文的滚动容器无法保护外面的工具栏。
+  // 按解析树中最宽的一条缩进路径预留空间，普通段落仍按可用宽度换行。
+  double _minimumBlockWidth(List<MdNode> nodes) {
+    if (!nodes.any(
+      (n) => n is MdBlockQuote || n is MdOrderedList || n is MdUnorderedList,
+    )) {
+      return 0;
+    }
+    final em = widget.config.style?.fontSize ?? 14;
+    final scaler = widget.config.textScaler ?? MediaQuery.textScalerOf(context);
+    final scale = em > 0 ? math.max(1.0, scaler.scale(em) / em) : 1.0;
+    // 引用左右各留 12，列表的缩进与标记间距、控件尺寸沿用 gpt_markdown 1.4.2 默认值。
+    // 最内层至少留两个汉字。嵌套块作为 WidgetSpan 随所在段落整体缩放。
+    double measure(List<MdNode> blocks) {
+      var width = 2 * em;
+      for (final block in blocks) {
+        switch (block) {
+          case MdBlockQuote(:final children):
+            width = math.max(width, 24 + measure(children));
+          case MdOrderedList(:final items, :final start):
+            for (final item in items) {
+              final digits = (item.number ?? start).toString().length;
+              width = math.max(
+                width,
+                12 + (digits + 1) * em + measure(item.children),
+              );
+            }
+          case MdUnorderedList(:final items):
+            for (final item in items) {
+              width = math.max(width, 17 + 0.3 * em + measure(item.children));
+            }
+          case MdCheckbox() || MdRadio():
+            width = math.max(width, 58 + 2 * em);
+          case MdCodeBlock():
+            // 标题内边距、终端图标、间距、复制按钮及边框。
+            width = math.max(width, 96 + em);
+          default:
+            break;
+        }
+      }
+      return width;
+    }
+
+    return measure(nodes) * scale;
   }
 
   Widget _buildSegment(BuildContext context, int index) {

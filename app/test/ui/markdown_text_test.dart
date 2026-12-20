@@ -154,6 +154,56 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  for (final source in [
+    '> > > ```dart\n> > > print(1);\n> > > ```',
+    '> > > - [x] 文字',
+    '1. 一\n   1. 二\n      1. 三\n         1. 四\n            1. 末项',
+  ]) {
+    testWidgets('大字号窄屏嵌套内容保留可读宽度 ${source.split('\n').first}', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(220, 320));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Widget message(String text, {required bool streaming}) => app(
+        text,
+        large: true,
+        streaming: streaming,
+        scrollable: true,
+        mediaQuery: const MediaQueryData(textScaler: TextScaler.linear(2)),
+      );
+      var end = -1;
+      for (final line in source.split('\n')) {
+        end += 1 + line.length;
+        await tester.pumpWidget(
+          message(source.substring(0, end), streaming: true),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(tester.takeException(), isNull);
+        expect(find.byType(ErrorWidget), findsNothing);
+      }
+      await tester.pumpWidget(message(source, streaming: false));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final horizontal = find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+          )
+          .first;
+      final position = tester.state<ScrollableState>(horizontal).position;
+      expect(position.maxScrollExtent, greaterThan(0));
+      // 从引用边缘拖动，避开代码正文自己的水平滚动区。
+      await tester.dragFrom(
+        tester.getTopLeft(horizontal) + const Offset(10, 10),
+        const Offset(-500, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(position.pixels, position.maxScrollExtent);
+      if (source.contains('末项')) {
+        final last = find.textContaining('末项', findRichText: true).last;
+        expect(tester.getSize(last).width, greaterThan(0));
+        expect(tester.getRect(last).right, lessThanOrEqualTo(220));
+      }
+    });
+  }
+
   final formula = List.filled(35, 'x').join('+');
   final columns = List.generate(12, (i) => 'column$i').join('|');
   final wideBlocks = {
