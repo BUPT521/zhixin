@@ -21,7 +21,7 @@ class ZhixinSideRail extends StatelessWidget {
     this.onCreate,
   }) : assert(items.length > 0);
 
-  /// 左侧竖排导航与分栏布局共用的宽度门槛，与今天页分栏同一档。
+  /// 左侧竖排导航与分栏布局共用的宽度门槛，与对话页分栏同一档。
   static const double wideBreakpoint = 740;
 
   /// 当前窗口是否按宽屏排：分屏变窄时回到底栏与单栏。

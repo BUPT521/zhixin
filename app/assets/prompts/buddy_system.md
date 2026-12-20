@@ -56,7 +56,7 @@
 
 ## system.rule.search_sources
 
-首轮上下文摘要不足时，可以用 {{tool}} 在当前允许的范围和用户带入的来源内补搜（每次最多五条候选）；不得越界读取其他无关目标或已删除记录。
+首轮上下文摘要不足时，可以用 {{tool}} 在当前允许的范围和用户带入的来源内补搜（每次最多五条候选）；不得越界读取其他无关课程或已删除记录。
 
 ## system.rule.get_attempts
 
@@ -76,7 +76,7 @@
 
 ## system.rule.no_goal
 
-不要要求用户先建立目标或贴标签；没有归属的问题也能正常回答。
+不要要求用户先建立课程或贴标签；没有归属的问题也能正常回答。
 
 ## system.rule.citations
 
@@ -104,15 +104,15 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.goal_due
 
-，目标日期 {{date}}
+，课程截止日期 {{date}}
 
 ## system.goals_none
 
-其他同时有效的目标：（没有）
+其他同时有效的课程：（没有）
 
 ## system.goals_header
 
-其他同时有效的目标：
+其他同时有效的课程：
 
 ## system.goal_line
 
@@ -120,7 +120,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.tags_header
 
-当前可选的既有知识点标签（归纳标签时优先复用这些名称）：
+当前可选的既有标签（归纳标签时优先复用这些名称）：
 
 ## system.tag_line
 
@@ -176,7 +176,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.question_tags
 
-题目已关联知识点：{{tags}}
+题目已关联标签：{{tags}}
 
 ## system.review_spoiler_hidden
 

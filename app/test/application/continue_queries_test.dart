@@ -9,7 +9,7 @@ import 'package:zhixin/data/db/raw_executor.dart';
 
 import '../support/test_db.dart';
 
-/// 今天页“接着来”的只读查询：未提交草稿、材料续读、空库判断与三类合并顺序。
+/// 对话页“接着来”的只读查询：未提交草稿、材料续读、空库判断与三类合并顺序。
 void main() {
   late RawDatabase db;
   late DateTime now;

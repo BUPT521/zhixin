@@ -241,7 +241,7 @@ class ZhixinCodeField extends StatelessWidget {
 
 /// 表单里的截止日期：字段标题、回显、清除与可选范围由同一处给出。
 ///
-/// 新建目标与新建事项原先各写一份 `ZhixinDateField` 与选择回调，回显文案与
+/// 新建课程与新建事项原先各写一份 `ZhixinDateField` 与选择回调，回显文案与
 /// 清除动作容易分叉；现在两处都只给当前值与回调。
 class ZhixinDueDateField extends StatelessWidget {
   const ZhixinDueDateField({
@@ -271,7 +271,7 @@ class ZhixinDueDateField extends StatelessWidget {
 /// 表单里选日期的一行：上方是字段标题，下面是带日历图标的 outline 小按钮，
 /// 右侧可以再放一个清除动作；校验问题写在按钮下方。
 ///
-/// 新建目标、新建事项与记忆的有效期原先各写一套日期按钮，标题、图标与按钮
+/// 新建课程、新建事项与记忆的有效期原先各写一套日期按钮，标题、图标与按钮
 /// 样式都不相同；现在只留这一处，字段标题与错误行由 [ZhixinFormField] 给出。
 class ZhixinDateField extends StatelessWidget {
   const ZhixinDateField({

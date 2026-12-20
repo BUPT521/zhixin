@@ -913,16 +913,16 @@ class LearningService {
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) throw const UserFailure('未找到这道题');
       if (question.goalId == goalId) {
-        return const WriteResult.skipped('这道题已经在这个目标里');
+        return const WriteResult.skipped('这道题已经在这个课程里');
       }
       if (goalId != null) {
         final goal = await tasks.goalById(goalId, transaction: txn);
-        if (goal == null) throw const UserFailure('未找到这个目标');
+        if (goal == null) throw const UserFailure('未找到这个课程');
       }
       await txn.updateValues('question', questionId, {'goal_id': goalId});
       await receipts.create(
         actionKind: 'set_question_goal',
-        summary: goalId == null ? '移出目标' : '移动题目到目标',
+        summary: goalId == null ? '移出课程' : '移动题目到课程',
         undoPayloadJson: jsonEncode({
           'op': 'restore_values',
           'table': 'question',

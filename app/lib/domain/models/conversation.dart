@@ -4,7 +4,7 @@ library;
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
 
-/// 一次连续学习主题工作区（01 `conversation`）。
+/// 一次连续讨论工作区（01 `conversation`）。
 class ConversationRecord {
   const ConversationRecord({
     required this.id,

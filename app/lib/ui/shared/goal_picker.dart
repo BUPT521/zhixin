@@ -18,7 +18,7 @@ const goalSelectLabel = '课程（可选）';
 /// 一条内容归属的课程名称：没有归属、课程已删除与正常三种情况各一句。
 ///
 /// 记录页、安排页、两个查找页与材料页原先各写一份，同一个已经删除的课程会读出
-/// “目标已删除”与“已删除的目标”两种说法，材料页还把它当成“无归属”。名称只从
+/// “课程已删除”与“已删除的课程”两种说法，材料页还把它当成“无归属”。名称只从
 /// 这里取，页面不再自己拼。
 String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
   if (goalId == null) return goalUnassigned;

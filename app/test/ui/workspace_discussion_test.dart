@@ -316,7 +316,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
-    // 返回今天页：新讨论出现在“接着来”，点按回到同一条讨论。
+    // 返回对话页：新讨论出现在“接着来”，点按回到同一条讨论。
     await tester.scrollUntilVisible(
       find.byKey(ValueKey('now-recent-$newId')),
       180,
@@ -472,7 +472,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('今天页的接着来按最近一次活跃列出讨论', (tester) async {
+  testWidgets('对话页的接着来按最近一次活跃列出讨论', (tester) async {
     var now = DateTime(2026, 12, 17, 10);
     await openApp(tester, clock: () => now, size: const Size(390, 1400));
     late String firstId;
@@ -499,7 +499,7 @@ void main() {
       );
     });
     await settle(tester);
-    // 今天页的“接着来”按最近活跃排序，点按进入对应讨论。
+    // 对话页的“接着来”按最近活跃排序，点按进入对应讨论。
     expect(find.byType(NowDiscussionRow), findsNWidgets(2));
     expect(find.text('写出条件概率公式'), findsOneWidget);
     expect(find.text('概率讨论'), findsOneWidget);

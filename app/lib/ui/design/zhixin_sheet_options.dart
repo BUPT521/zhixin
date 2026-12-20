@@ -7,7 +7,7 @@ import '../shared/goal_picker.dart';
 import 'theme.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 一次目标归属的选择：编号为空且没有选中“无归属”时表示全部。
+/// 一次课程归属的选择：编号为空且没有选中“无归属”时表示全部。
 typedef GoalFilterChoice = ({String? goalId, bool unassigned});
 
 /// 抽屉标题右侧的“清除”：已经筛过时才由调用方摆出来，点一下收起面板并清掉
@@ -34,7 +34,7 @@ class ZhixinSheetClearButton extends StatelessWidget {
   );
 }
 
-/// 目标归属的一组单选：全部、无归属与每个目标。
+/// 课程归属的一组单选：全部、无归属与每门课程。
 ///
 /// 记录与安排的筛选面板都要这一组，选项顺序、键前缀与“无归属”的写法只在这里
 /// 维护；两个面板的状态类型不同，选中之后由调用方转成自己的一份条件。
@@ -50,7 +50,7 @@ class ZhixinSheetGoalGroup extends StatelessWidget {
 
   final List<LearningGoal> goals;
 
-  /// 当前选中的目标；为空表示全部或无归属，由 [unassignedOnly] 区分。
+  /// 当前选中的课程；为空表示全部或无归属，由 [unassignedOnly] 区分。
   final String? goalId;
   final bool unassignedOnly;
 

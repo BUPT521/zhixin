@@ -119,7 +119,7 @@ void main() {
   testWidgets('进入学习库页签每次记一次 library', (tester) async {
     final entries = <String>[];
     await openWithRecorder(tester, entries);
-    expect(entries, isEmpty, reason: '今天页不是学习库入口');
+    expect(entries, isEmpty, reason: '对话页不是学习库入口');
 
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
@@ -195,7 +195,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从今天页打开事项详情记 todo', (tester) async {
+  testWidgets('从对话页打开事项详情记 todo', (tester) async {
     final entries = <String>[];
     final now = DateTime(2026, 12, 17, 9);
     await openWithRecorder(tester, entries, clock: () => now);

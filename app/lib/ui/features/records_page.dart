@@ -167,7 +167,7 @@ class _RecordsPageState extends State<RecordsPage>
   Stream<RecordsView>? _discussionStream;
   Stream<List<Material>>? _materialsStream;
 
-  /// 题目一屏的数据：目标筛选条、知识点选项与题目列表都取自这里。
+  /// 题目一屏的数据：课程筛选条、标签选项与题目列表都取自这里。
   RecordsView? _view;
 
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
@@ -323,16 +323,16 @@ class _RecordsPageState extends State<RecordsPage>
         limit: _due == null ? _pageSize : _dueScanLimit,
       );
 
-  /// 当前目标条件对应的讨论订阅。
+  /// 当前课程条件对应的讨论订阅。
   Stream<RecordsView> _createDiscussionsStream() =>
       AppScope.of(context).chat.learning
           .watchRecords(filter: _discussionFilter, limit: _pageSize);
 
-  /// 当前目标条件对应的材料订阅。
+  /// 当前课程条件对应的材料订阅。
   Stream<List<Material>> _createMaterialsStream() =>
       AppScope.of(context).library.material.watchList(goalId: _goalId);
 
-  /// 目标、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
+  /// 课程、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
   void _reload() {
     _paged.reset(notify: false);
     setState(() {

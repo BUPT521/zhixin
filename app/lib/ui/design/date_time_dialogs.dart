@@ -54,7 +54,7 @@ Future<DateTime?> showZhixinDatePicker({
 
 /// 选一个截止日期：已经过期时先停在原日期上，不能选到过去，最多选到十年后。
 ///
-/// 新建目标与新建事项的截止日期原先各写一遍取今天、定范围与回显的逻辑，
+/// 新建课程与新建事项的截止日期原先各写一遍取今天、定范围与回显的逻辑，
 /// 两处只差一个字段状态；范围口径现在只在这里定一次。
 Future<DateTime?> showDueDatePicker(
   BuildContext context,

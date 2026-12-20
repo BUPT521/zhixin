@@ -110,7 +110,7 @@ class StudySurface {
       if (!context.mounted) return;
       showActionToast(
         context,
-        '未开启通知，仍可从今天页返回讨论',
+        '未开启通知，仍可从对话页返回讨论',
         label: '通知设置',
         onPressed: () async {
           final opened = await _invoke<bool>('settings');

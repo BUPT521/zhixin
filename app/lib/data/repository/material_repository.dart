@@ -195,7 +195,7 @@ class MaterialRepository {
   }
 
   Future<List<Material>> list({String? goalId}) async {
-    // 不传目标表示不限范围，查询按空参数关掉目标条件。
+    // 不传课程表示不限范围，查询按空参数关掉课程条件。
     final rows = await _db.selectGenerated(
       (db) => db.materialList(goalId).get(),
     );
