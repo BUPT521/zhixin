@@ -25,7 +25,8 @@ void main() {
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.byKey(const ValueKey('now-search')), findsOneWidget);
     expect(find.byKey(const ValueKey('now-new-discussion')), findsNothing);
-    expect(find.text('知新'), findsOneWidget);
+    // 默认为“温和讲题”，顶栏写当前人格名而不是应用名。
+    expect(find.text('温和讲题'), findsOneWidget);
 
     // 顶栏与其它页眉同高 56，内容净高 44；人格名取根页标题的 22 号字。
     expect(
@@ -35,7 +36,7 @@ void main() {
     final name = tester.widget<Text>(
       find.descendant(
         of: find.byType(NowPersonaButton),
-        matching: find.text('知新'),
+        matching: find.text('温和讲题'),
       ),
     );
     expect(name.style?.fontSize, kRootHeaderTitleSize);
@@ -64,10 +65,11 @@ void main() {
       ),
     );
     expect(icon.size, 20);
+    // 390 宽、人格名占去一段之后放不下整句说明，胶囊只写“查找”。
     final prompt = tester.widget<Text>(
       find.descendant(
         of: find.byKey(const ValueKey('now-search')),
-        matching: find.text('查找题目、材料与讨论'),
+        matching: find.text('查找'),
       ),
     );
     expect(prompt.style?.fontSize, 15);
@@ -77,7 +79,7 @@ void main() {
   testWidgets('人格入口打开人格面板换一个，回来顶栏跟着换名', (tester) async {
     await openApp(tester);
 
-    await tester.tap(find.text('知新'));
+    await tester.tap(find.text('温和讲题'));
     await settle(tester);
     expect(find.text('对话与学习风格'), findsOneWidget);
     await tester.tap(find.text('简短直接'));
@@ -86,7 +88,7 @@ void main() {
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.text('简短直接'), findsOneWidget);
-    expect(find.text('知新'), findsNothing);
+    expect(find.text('温和讲题'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -98,7 +100,7 @@ void main() {
       find.descendant(of: avatar, matching: find.byType(Icon)),
     );
 
-    expect(glyph().icon, FLucideIcons.sprout);
+    expect(glyph().icon, FLucideIcons.heartHandshake);
     expect(glyph().size, 18);
     expect(glyph().color, theme.colors.onPrimaryContainer);
     expect(
@@ -186,7 +188,7 @@ void main() {
     await openApp(tester, size: const Size(390, 1200));
     await tester.runAsync(() async {
       for (var index = 0; index < 4; index++) {
-        await scope!.testing.tasks.createItem(title: '矩阵练习$index');
+        await scope!.testing.questions.create(stem: '矩阵练习$index');
       }
     });
     await settle(tester);
@@ -230,7 +232,7 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '完成今日练习',
-        dueAt: DateTime.now().add(const Duration(days: 1)),
+        startAt: DateTime.now().add(const Duration(days: 1)),
       );
       for (var index = 0; index < 4; index++) {
         await scope!.testing.conversations.create(title: '讨论 $index');
@@ -268,7 +270,7 @@ void main() {
         matching: find.byType(Icon),
       ),
     );
-    expect(glyph.icon, FLucideIcons.sprout);
+    expect(glyph.icon, FLucideIcons.heartHandshake);
     // 温故区没有动效也会直接出现，不因减少动效而空白。
     expect(find.text('先做一件事'), findsOneWidget);
     expect(tester.takeException(), isNull);

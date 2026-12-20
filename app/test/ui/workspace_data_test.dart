@@ -161,7 +161,7 @@ void main() {
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
 
-    await tester.tap(find.text('要提示 L1'));
+    await tester.tap(find.text('要提示'));
     for (var i = 0; i < 80 && !ai.entered.isCompleted; i++) {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.runAsync(
@@ -187,35 +187,9 @@ void main() {
           .byId(attemptId)
           .timeout(const Duration(seconds: 10)),
     );
-    expect(attempt!.maxHintLevel, 0);
+    expect(attempt!.usedHint, isFalse);
     expect(tester.takeException(), isNull);
     await settle(tester);
-  });
-
-  testWidgets('截止时间保存后立即生效，内部设置不留下操作回执', (tester) async {
-    await openApp(tester);
-    await openMineEntry(tester, '设置');
-    final cutoffField = selectField<int>('每天的截止时间');
-    await scrollSettingsTo(tester, cutoffField);
-    expect(scope!.timePolicy.cutoffHour, 4);
-
-    final receiptsBefore = await tester.runAsync(
-      () => scope!.testing.receipts.active(),
-    );
-    await scrollSettingsTo(tester, cutoffField);
-    await tester.tap(cutoffField);
-    await settle(tester);
-    await tester.tap(find.text('0 点').last);
-    await settle(tester);
-    await tester.pumpAndSettle();
-    expect(scope!.timePolicy.cutoffHour, 0);
-
-    final receiptsAfter = await tester.runAsync(
-      () => scope!.testing.receipts.active(),
-    );
-    expect(receiptsAfter, hasLength(receiptsBefore!.length));
-    expect(scope!.timePolicy.cutoffHour, 0);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('备份区说明备份包未加密，不再提供加密导出与口令恢复', (tester) async {

@@ -157,7 +157,6 @@ void main() {
     }
     for (final title in const [
       '学习记忆',
-      '学习统计',
       '回收站',
       '云端备份',
       '导出本地备份',
@@ -238,7 +237,6 @@ void main() {
     }
     for (final title in const [
       '学习记忆',
-      '学习统计',
       '回收站',
       '导出本地备份',
       '从本地备份恢复',

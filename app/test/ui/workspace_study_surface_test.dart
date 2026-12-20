@@ -222,10 +222,4 @@ void main() {
     expect(find.byType(DiscussionPage), findsNothing);
   });
 
-  testWidgets('到期题数以 due 字段交给桌面小组件', (tester) async {
-    await openApp(tester);
-    await settle(tester);
-    final widget = calls.lastWhere((call) => call.method == 'widget');
-    expect(widget.arguments, {'due': 0});
-  });
 }

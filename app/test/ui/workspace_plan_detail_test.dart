@@ -15,8 +15,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('完成事项'), findsNothing);
-    expect(find.text('没有找到这项事项，它可能已经被删除。'), findsOneWidget);
+    expect(find.text('完成待办'), findsNothing);
+    expect(find.text('没有找到这条待办，它可能已经被删除。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -30,7 +30,7 @@ void main() {
     await settle(tester);
 
     expect(find.text('直接弹面板的事项'), findsOneWidget);
-    expect(find.text('完成事项'), findsOneWidget);
+    expect(find.text('完成待办'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

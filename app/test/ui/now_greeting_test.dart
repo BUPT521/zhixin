@@ -34,8 +34,8 @@ void main() {
     updatedAt: updatedAt ?? evening.subtract(const Duration(hours: 2)),
   );
 
-  PlanItem item(String id, {DateTime? dueAt}) =>
-      PlanItem(id: id, title: '事项 $id', dueAt: dueAt);
+  PlanItem item(String id, {DateTime? startAt}) =>
+      PlanItem(id: id, title: '事项 $id', startAt: startAt);
 
   NowHome home({
     List<ContinueEntry> entries = const [],
@@ -93,15 +93,13 @@ void main() {
           Question(id: 'q-1'),
           Question(id: 'q-3'),
         ],
-        upcomingItems: [item('i-1', dueAt: DateTime(2026, 12, 17, 23))],
+        upcomingItems: [item('i-1', startAt: DateTime(2026, 12, 17, 23))],
       ),
     );
     expect(
       nowGreeting(
         home_,
         evening,
-        focusing: true,
-        focusElapsed: const Duration(seconds: 12),
         roundQuestionIds: const ['q-1', 'q-3'],
       ),
       '晚上好。这一轮的第 2 题还有一份草稿没交。',
@@ -119,36 +117,12 @@ void main() {
     );
   });
 
-  test('没有草稿时专注计时排在快到期事项之前', () {
-    final home_ = home(
-      activity: NowActivity(
-        upcomingItems: [item('i-1', dueAt: DateTime(2026, 12, 17, 23))],
-      ),
-    );
-    expect(
-      nowGreeting(
-        home_,
-        evening,
-        focusing: true,
-        focusElapsed: const Duration(minutes: 5, seconds: 7),
-      ),
-      '晚上好。专注计时中，已经过去 05:07。',
-    );
-  });
-
-  test('专注待确认时看得到提醒', () {
-    expect(
-      nowGreeting(home(), evening, focusPending: true),
-      '晚上好。专注计时还在等确认，打开计时面板确认时长。',
-    );
-  });
-
   test('一件快到期的事项写标题', () {
     expect(
       nowGreeting(
         home(
           activity: NowActivity(
-            upcomingItems: [item('i-1', dueAt: DateTime(2026, 12, 17, 23))],
+            upcomingItems: [item('i-1', startAt: DateTime(2026, 12, 17, 23))],
           ),
         ),
         evening,
@@ -163,8 +137,8 @@ void main() {
         home(
           activity: NowActivity(
             upcomingItems: [
-              item('i-1', dueAt: DateTime(2026, 12, 16, 9)),
-              item('i-2', dueAt: DateTime(2026, 12, 18, 9)),
+              item('i-1', startAt: DateTime(2026, 12, 16, 9)),
+              item('i-2', startAt: DateTime(2026, 12, 18, 9)),
             ],
           ),
         ),
@@ -276,16 +250,16 @@ void main() {
     test('收今天起三天内与已过期，排除以后、不设截止、已完成与暂缓', () {
       final now = DateTime(2026, 12, 17, 10);
       final items = [
-        item('overdue', dueAt: DateTime(2026, 12, 16, 9)),
-        item('today', dueAt: DateTime(2026, 12, 17, 23)),
-        item('tomorrow', dueAt: DateTime(2026, 12, 18, 9)),
-        item('later', dueAt: DateTime(2026, 12, 20, 23, 59)),
-        item('too-far', dueAt: DateTime(2026, 12, 21)),
+        item('overdue', startAt: DateTime(2026, 12, 16, 9)),
+        item('today', startAt: DateTime(2026, 12, 17, 23)),
+        item('tomorrow', startAt: DateTime(2026, 12, 18, 9)),
+        item('later', startAt: DateTime(2026, 12, 20, 23, 59)),
+        item('too-far', startAt: DateTime(2026, 12, 21)),
         item('no-due'),
         PlanItem(
           id: 'done',
           title: '已完成',
-          dueAt: DateTime(2026, 12, 17, 9),
+          startAt: DateTime(2026, 12, 17, 9),
           status: PlanItemStatus.done,
         ),
       ];

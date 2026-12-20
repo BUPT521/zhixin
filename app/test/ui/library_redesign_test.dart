@@ -3,11 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/question.dart';
-import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
-import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -15,7 +13,7 @@ import 'package:zhixin/ui/shared/copy.dart';
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 学习库（题目 / 材料 / 讨论）、目标页与全部事项的界面用例。
+/// 学习库（题目 / 材料 / 讨论）与目标页的界面用例。
 void main() {
   registerWorkspaceTests();
 
@@ -349,13 +347,11 @@ void main() {
         nextReviewAt: null,
         intervalDays: 15,
       );
-      final tags = await scope!.testing.tags.list();
       return (
         overdue: overdue,
         today: today,
         later: later,
         mastered: mastered,
-        tagId: tags.singleWhere((tag) => tag.name == '积分').id,
       );
     });
     await settle(tester);
@@ -378,7 +374,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(
-      find.byKey(ValueKey('records-filter-tag-${seeded!.tagId}')),
+      find.byKey(const ValueKey('records-filter-tag-积分')),
     );
     await settle(tester);
     await pumpUntil(tester, find.text('今天到期的一道'));
@@ -481,126 +477,6 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('全部事项按截止分五组，完成可撤销，新建与开始专注从面板进入', (tester) async {
-    await openApp(tester, size: const Size(390, 1400), clock: () => fixedNow);
-    final seeded = await tester.runAsync(() async {
-      final goal = await createGoal('高等数学');
-      final overdue = await scope!.testing.tasks.createItem(
-        title: '已过期事项',
-        goalId: goal,
-        dueAt: fixedNow.subtract(const Duration(days: 2)),
-      );
-      final soon = await scope!.testing.tasks.createItem(
-        title: '明天到期事项',
-        goalId: goal,
-        dueAt: fixedNow.add(const Duration(days: 1)),
-      );
-      final later = await scope!.testing.tasks.createItem(
-        title: '以后的事项',
-        dueAt: fixedNow.add(const Duration(days: 10)),
-      );
-      final undated = await scope!.testing.tasks.createItem(title: '不设截止事项');
-      final done = await scope!.testing.tasks.createItem(title: '刚完成的事项');
-      await scope!.study.plan.setStatus(done, PlanItemStatus.done);
-      final oldDone = await scope!.testing.tasks.createItem(title: '早些完成的事项');
-      await scope!.study.plan.setStatus(oldDone, PlanItemStatus.done);
-      await scope!.chat.learning.transactions.run((txn) async {
-        await scope!.testing.tasks.setItemStatus(
-          oldDone,
-          PlanItemStatus.done,
-          completedAt: fixedNow.subtract(const Duration(days: 9)),
-          transaction: txn,
-        );
-      });
-      return (
-        goal: goal,
-        overdue: overdue,
-        soon: soon,
-        later: later,
-        undated: undated,
-        done: done,
-      );
-    });
-    await settle(tester);
-
-    // 从今天页的“全部事项”入口进入。
-    await pumpUntil(tester, find.byKey(const ValueKey('now-all-items')));
-    await tester.tap(find.byKey(const ValueKey('now-all-items')));
-    await settle(tester);
-    expect(find.byType(AllItemsPage), findsOneWidget);
-    expect(find.text('全部事项'), findsWidgets);
-    expect(find.text('已过期'), findsOneWidget);
-    expect(find.text('三天内'), findsOneWidget);
-    expect(find.text('以后'), findsOneWidget);
-    expect(find.text('不设截止'), findsOneWidget);
-    expect(find.text('已完成'), findsOneWidget);
-    expect(find.text('已过期事项'), findsOneWidget);
-    expect(find.text('明天到期事项'), findsOneWidget);
-    expect(find.text('以后的事项'), findsOneWidget);
-    expect(find.text('不设截止事项'), findsOneWidget);
-    expect(find.text('刚完成的事项'), findsOneWidget);
-    expect(find.text('早些完成的事项'), findsNothing);
-    // 已过期的日期用正文色加粗。
-    final overdueDate = tester.widget<Text>(find.text('12月15日'));
-    expect(overdueDate.style?.fontWeight, FontWeight.w600);
-    expect(
-      tester.getTopLeft(find.text('已过期事项')).dy,
-      lessThan(tester.getTopLeft(find.text('明天到期事项')).dy),
-    );
-
-    // 点圆圈完成：“已完成事项”回执与撤销；事项移到已完成组。
-    await tester.tap(find.byKey(ValueKey('plan-item-toggle-${seeded!.soon}')));
-    await settle(tester);
-    expect(find.text('已完成事项'), findsWidgets);
-    expect(find.text('撤销'), findsOneWidget);
-    await pumpUntil(tester, find.text('撤销'));
-    await tester.tap(find.text('撤销').last);
-    await settle(tester);
-    final restored = await tester.runAsync(
-      () => scope!.testing.tasks.byId(seeded.soon),
-    );
-    expect(restored!.status, PlanItemStatus.todo);
-    await clearToasts(tester);
-
-    // 点行打开面板：可以编辑事项，也可以开始专注。
-    await tester.tap(find.text('明天到期事项'));
-    await settle(tester);
-    expect(find.text('开始专注'), findsOneWidget);
-    await tester.tap(find.text('编辑事项'));
-    await settle(tester);
-    expect(find.text('修改学习事项'), findsOneWidget);
-    await tester.enterText(editableFields().first, '改好的事项');
-    await settle(tester);
-    await tester.tap(find.text('保存'));
-    await settle(tester);
-    await pumpUntil(tester, find.text('改好的事项'));
-    expect(find.text('改好的事项'), findsOneWidget);
-    await clearToasts(tester);
-
-    await tester.tap(find.text('改好的事项'));
-    await settle(tester);
-    await tester.tap(find.text('开始专注'));
-    await settle(tester);
-    expect(find.text('专注计时'), findsOneWidget);
-    // 关闭专注面板，回到列表。
-    await tester.binding.handlePopRoute();
-    await settle(tester);
-    await clearToasts(tester);
-
-    // 右上角加号新建一项，落在“不设截止”。
-    await tester.tap(find.byKey(const ValueKey('all-items-add-entry')));
-    await settle(tester);
-    expect(find.text('新建学习事项'), findsOneWidget);
-    await tester.enterText(editableFields().first, '新加的事项');
-    await settle(tester);
-    await tester.tap(find.text('保存'));
-    await settle(tester);
-    await pumpUntil(tester, find.text('新加的事项'));
-    expect(find.text('新加的事项'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await clearToasts(tester);
-  });
-
   testWidgets('目标操作面板支持主动抽查并展示截止日期', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     final seeded = await tester.runAsync(() async {
@@ -624,8 +500,7 @@ void main() {
       );
       await scope!.testing.tasks.createItem(
         title: '复习第三章',
-        goalId: goal,
-        dueAt: fixedNow.add(const Duration(days: 1)),
+        startAt: fixedNow.add(const Duration(days: 1)),
       );
       final material = await scope!.testing.materials.create(
         title: '高数讲义',
@@ -647,13 +522,11 @@ void main() {
         role: MessageRole.user,
         content: '极限是微积分的基础吗？',
       );
-      final tags = await scope!.testing.tags.list();
       return (
         goal: goal,
         first: first,
         second: second,
         material: material,
-        tagId: tags.singleWhere((tag) => tag.name == '极限').id,
       );
     });
     await settle(tester);

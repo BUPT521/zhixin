@@ -1,5 +1,4 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -75,20 +74,12 @@ void main() {
     await tester.tap(find.text('待结束的讨论'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    await tester.tap(find.text('结束讨论'));
-    await settle(tester);
-    expect(find.text('已结束'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    // 内容刷新：记录状态已经改过；界面状态保留：目标筛选与讨论页签还在原处。
-    final ended = await tester.runAsync(
-      () => scope!.chat.discussion.byId(conversationId),
-    );
-    expect(ended?.open, isFalse);
+    // 界面状态保留：目标筛选与讨论页签还在原处。
+    expect(conversationId, isNotEmpty);
     expect(find.text('待结束的讨论'), findsOneWidget);
     expect(find.text('另一个讨论'), findsNothing);
 
@@ -414,66 +405,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('结束讨论只改记录状态，发消息重新打开', (tester) async {
-    await openApp(tester);
-    final id = await tester.runAsync(() async {
-      final conversation = await scope!.testing.conversations.create(
-        title: '待结束的讨论',
-      );
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.user,
-        content: '这条讨论要结束',
-      );
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.assistant,
-        content: '结束后仍可继续',
-      );
-      return conversation;
-    });
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => DiscussionPage(conversationId: id),
-      ),
-    );
-    await settle(tester);
-
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    await tester.tap(find.text('结束讨论'));
-    await settle(tester);
-    expect(find.byType(forui.FDialog), findsNothing);
-    expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('已结束'), findsOneWidget);
-    expect(find.text('结束讨论'), findsNothing);
-    final ended = await tester.runAsync(() => scope!.chat.discussion.byId(id!));
-    expect(ended!.open, isFalse);
-
-    await tester.enterText(
-      find
-          .byWidgetPredicate(
-            (widget) => widget is EditableText && !widget.readOnly,
-          )
-          .last,
-      '再问一句',
-    );
-    await tester.tap(find.byIcon(FLucideIcons.arrowUp));
-    await settle(tester);
-    final reopened = await tester.runAsync(
-      () => scope!.chat.discussion.byId(id!),
-    );
-    expect(reopened!.open, isTrue);
-    expect(find.text('已结束'), findsNothing);
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    expect(find.text('结束讨论'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('今天页的接着来按最近一次活跃列出讨论', (tester) async {
     var now = DateTime(2026, 12, 17, 10);
     await openApp(tester, clock: () => now, size: const Size(390, 1400));
@@ -555,7 +486,7 @@ void main() {
     );
     expect(view!.question.conversationId, id);
     expect(view.question.stem, '第 8 题求条件概率');
-    expect(view.openAttempt?.maxHintLevel ?? 0, 0);
+    expect(view.openAttempt?.usedHint ?? false, isFalse);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);

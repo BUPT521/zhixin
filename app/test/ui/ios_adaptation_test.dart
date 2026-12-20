@@ -2083,7 +2083,6 @@ void main() {
             onStartAnswering: () {},
             onShowSource: () {},
             onStartStudyPlan: () {},
-            onEnd: () {},
           ),
           child: Builder(
             builder: (context) => ListView(
@@ -2221,7 +2220,6 @@ void main() {
                         pickedPhotos: const [],
                         pickingPhotos: false,
                         sending: false,
-                        conversationClosed: false,
                         onClearBroughtSources: () {},
                         onPickPhotos: () {},
                         onRemovePhoto: (_) {},

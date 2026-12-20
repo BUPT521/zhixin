@@ -43,8 +43,7 @@ void main() {
     required String content,
     bool isPinned = false,
     String? validUntil,
-    String sourceKind = 'user',
-    String? sourceId,
+    String? link,
     String? deletedAt,
   }) async {
     await seed(tester, () async {
@@ -53,8 +52,7 @@ void main() {
         'content': content,
         'is_pinned': isPinned ? 1 : 0,
         'valid_until': validUntil,
-        'source_kind': sourceKind,
-        'source_id': sourceId,
+        'link': link,
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
         'deleted_at': deletedAt,
@@ -135,15 +133,13 @@ void main() {
       tester,
       id: 'memory-2',
       content: '容易漏加主对角元素',
-      sourceKind: 'attempt',
-      sourceId: 'attempt-0001',
+      link: 'zhixin://attempt/attempt-0001',
     );
     await insertMemory(
       tester,
       id: 'memory-3',
       content: '第 8 题独立完成',
-      sourceKind: 'conversation',
-      sourceId: 'conv-0001',
+      link: 'zhixin://conversation/conv-0001',
     );
     await insertMemory(
       tester,
@@ -160,13 +156,13 @@ void main() {
     expect(find.text('过期的困难记忆'), findsOneWidget);
 
     expect(find.text('置顶'), findsWidgets);
-    expect(find.text('你说的'), findsWidgets);
-    expect(find.textContaining('来自作答'), findsOneWidget);
-    expect(find.textContaining('来自讨论'), findsOneWidget);
+    expect(find.text('手动整理'), findsWidgets);
+    expect(find.text('来自作答'), findsOneWidget);
+    expect(find.text('来自讨论'), findsOneWidget);
     // 来源行写日期与来源类型：作答条目写“来自 11月10日 作答”。
     expect(find.text('来自 11月10日 作答'), findsOneWidget);
-    // 来源编号存的是消息标识；这条消息不存在，来源行保留降级说明。
-    expect(find.text('来自 11月10日 讨论（来源已删除）'), findsOneWidget);
+    // 链接指向的讨论不存在，来源行保留降级说明。
+    expect(find.text('来源已删除'), findsOneWidget);
     expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
 
@@ -193,11 +189,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('来源消息还在时写出来源讨论的标题', (tester) async {
+  testWidgets('来源讨论还在时写出来源讨论的标题', (tester) async {
     await openApp(tester);
 
-    // 记忆来源存的是消息标识，按它找到消息与所在讨论，来源行写讨论标题。
-    final messageId = await seed(tester, () async {
+    // 接受记忆卡片时写入的就是讨论链接（讨论编号 + 消息编号），来源行写讨论标题。
+    final link = await seed(tester, () async {
       final conversationId = await scope!.testing.conversations.create(
         title: '矩阵',
       );
@@ -206,19 +202,18 @@ void main() {
         role: MessageRole.user,
         content: '矩阵先给例子',
       );
-      return message.id;
+      return 'zhixin://conversation/$conversationId#${message.id}';
     });
     await insertMemory(
       tester,
       id: 'memory-from-discussion',
       content: '讲矩阵先给 2 阶例子',
-      sourceKind: 'conversation',
-      sourceId: messageId,
+      link: link,
     );
 
     await openSearch(tester);
 
-    expect(find.text('来自 11月10日 矩阵讨论'), findsOneWidget);
+    expect(find.text('来自 11月10日 矩阵'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -301,7 +296,6 @@ void main() {
         await insertRow(scope!.testing.db, 'memory', {
           'id': 'memory-page-$index',
           'content': '翻页记忆 ${index.toString().padLeft(2, '0')}',
-          'source_kind': 'user',
           'created_at': '2026-11-10 09:00:00',
           'updated_at': '2026-11-10 09:00:00',
         });

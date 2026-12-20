@@ -174,14 +174,13 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '整理错题',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       scope!.dataVersion.value++;
     });
     await settle(tester);
 
     expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.text('全部事项'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
     // 事项行右侧写截止日期（只写自然日）。
     expect(find.text('11月12日'), findsOneWidget);
@@ -205,7 +204,7 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '完成今日复习',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '历史讨论 $i');

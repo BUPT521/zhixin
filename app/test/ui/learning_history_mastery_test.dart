@@ -4,12 +4,12 @@ import 'package:zhixin/ui/features/learning_question_parts.dart';
 
 /// 历次作答的“当时掌握度”：有完整规则可复核时逐次推导，对不上当前状态时退回统一值。
 void main() {
-  Attempt attempt(String id, DateTime at, {bool? correct, int hints = 0}) =>
+  Attempt attempt(String id, DateTime at, {bool? correct, bool usedHint = false}) =>
       Attempt(
         id: id,
         questionId: 'question-1',
         isCorrect: correct,
-        maxHintLevel: hints,
+        usedHint: usedHint,
         submittedAt: at,
       );
 
@@ -19,7 +19,7 @@ void main() {
     'a2',
     firstDay.add(const Duration(days: 1)),
     correct: true,
-    hints: 1,
+    usedHint: true,
   );
   final independent = attempt(
     'a3',
@@ -34,7 +34,7 @@ void main() {
       deriveHistoryMasteries(
         history: newestFirst,
         masteryBefore: QuestionMastery.basic,
-        intervalBefore: 6,
+        intervalBefore: 1,
         reviewCountBefore: 3,
       ),
       [
@@ -83,7 +83,7 @@ void main() {
     );
   });
 
-  test('暂不判断保持原档、提示等级之后归入模糊，重放与列表顺序一致', () {
+  test('暂不判断保持原档、用过提示后归入模糊，重放与列表顺序一致', () {
     final kept = attempt(
       'a2',
       firstDay.add(const Duration(days: 1)),
@@ -103,7 +103,7 @@ void main() {
       'a2',
       firstDay.add(const Duration(days: 1)),
       correct: true,
-      hints: 3,
+      usedHint: true,
     );
     expect(
       deriveHistoryMasteries(
