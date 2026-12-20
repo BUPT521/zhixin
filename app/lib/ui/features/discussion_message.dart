@@ -34,6 +34,8 @@ class DiscussionMessage extends StatelessWidget {
     required this.message,
     required this.imagePath,
     this.onOpenCitation,
+    this.onSaveAsNote,
+    this.noteSaved = false,
     this.highlighted = false,
     this.searchActive = false,
     this.justSettled = false,
@@ -50,6 +52,8 @@ class DiscussionMessage extends StatelessWidget {
     required this.imagePath,
   }) : message = _liveMessage,
        onOpenCitation = null,
+       onSaveAsNote = null,
+       noteSaved = false,
        highlighted = false,
        searchActive = false,
        justSettled = false,
@@ -65,6 +69,12 @@ class DiscussionMessage extends StatelessWidget {
   final ChatMessage message;
   final String Function(String) imagePath;
   final ValueChanged<Citation>? onOpenCitation;
+
+  /// 把这条消息转存成笔记；为空时消息下方不显示入口。
+  final ValueChanged<ChatMessage>? onSaveAsNote;
+
+  /// 这条消息的转存笔记是否仍然有效：回执撤销之后按钮恢复成“转存为笔记”。
+  final bool noteSaved;
 
   /// 生成中的正文与阶段；为空表示这是一条已经保存的消息。
   final LiveReply? live;
@@ -146,13 +156,35 @@ class DiscussionMessage extends StatelessWidget {
 
     final Widget body;
     if (message.role != MessageRole.assistant) {
-      body = _UserBubble(isUser: message.isUser, child: content);
+      final saveNote = onSaveAsNote;
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          _UserBubble(isUser: message.isUser, child: content),
+          if (saveNote != null)
+            Padding(
+              padding: EdgeInsets.only(bottom: theme.space.md),
+              child: _SaveNoteButton(
+                saved: noteSaved,
+                onTap: () => saveNote(message),
+              ),
+            ),
+        ],
+      );
     } else if (live != null) {
       body = _AssistantReply(children: [content]);
     } else {
       final citations = DiscussionService.citationsOf(message)
           .where((citation) => citation.quote.isNotEmpty)
           .toList(growable: false);
+      final saveNote = onSaveAsNote;
+      final actions = <Widget>[
+        if (message.content.trim().isNotEmpty)
+          _CopyReplyButton(text: message.content),
+        if (saveNote != null)
+          _SaveNoteButton(saved: noteSaved, onTap: () => saveNote(message)),
+      ];
       body = _AssistantReply(
         status: message.stopped
             ? '已停止生成'
@@ -166,7 +198,7 @@ class DiscussionMessage extends StatelessWidget {
             : message.interrupted || message.truncated
             ? TagTone.attention
             : TagTone.neutral,
-        copyText: message.content.trim().isEmpty ? null : message.content,
+        actions: actions.isEmpty ? null : Wrap(spacing: 2, children: actions),
         justSettled: justSettled,
         children: [
           content,
@@ -224,26 +256,25 @@ class _AssistantReply extends StatelessWidget {
   const _AssistantReply({
     this.status,
     this.statusTone = TagTone.neutral,
-    this.copyText,
+    this.actions,
     this.justSettled = false,
     required this.children,
   });
 
   final String? status;
   final TagTone statusTone;
-  final String? copyText;
+
+  /// 正文下方的消息操作（复制、转存为笔记）；为空时不显示这一行。
+  final Widget? actions;
   final bool justSettled;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final copyButton = copyText == null
+    final actionRow = actions == null
         ? null
-        : Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: _CopyReplyButton(text: copyText!),
-          );
+        : Align(alignment: AlignmentDirectional.centerStart, child: actions);
     // 上方不再有可见的角色名与图标，读屏仍要听得出这一段是搭子的回答。
     return Semantics(
       label: '搭子的回答',
@@ -264,12 +295,12 @@ class _AssistantReply extends StatelessWidget {
               SizedBox(height: theme.space.sm),
             ],
             ...children,
-            if (copyButton != null) ...[
+            if (actionRow != null) ...[
               SizedBox(height: theme.space.xs),
               if (justSettled)
-                FadeIn(rise: false, child: copyButton)
+                FadeIn(rise: false, child: actionRow)
               else
-                copyButton,
+                actionRow,
             ],
           ],
         ),
@@ -342,6 +373,57 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
                       color: _copied ? colors.primary : colors.onSurfaceVariant,
                     ),
                     child: Text(_copied ? '已复制' : '复制'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// “转存为笔记”的小按钮：转存过之后改成“已转存”，再点是明确提示而不是再存一份。
+class _SaveNoteButton extends StatelessWidget {
+  const _SaveNoteButton({required this.saved, required this.onTap});
+
+  final bool saved;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final foreground = saved ? colors.primary : colors.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      label: '转存为笔记',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: PressFeedback.scale(
+        scale: 0.94,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    saved ? FLucideIcons.check : FLucideIcons.fileText,
+                    size: 14,
+                    color: foreground,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    saved ? '已转存' : '转存为笔记',
+                    style: theme.text.labelMedium.copyWith(color: foreground),
                   ),
                 ],
               ),

@@ -1,5 +1,4 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -75,20 +74,22 @@ void main() {
     await tester.tap(find.text('待结束的讨论'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
+    // 讨论只有进行中一种状态：顶栏更多菜单里没有“结束讨论”，也没有结束标识。
     await tester.tap(discussionMoreMenu());
     await settle(tester);
-    await tester.tap(find.text('结束讨论'));
+    expect(find.text('结束讨论'), findsNothing);
+    expect(find.text('已结束'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
     await settle(tester);
-    expect(find.text('已结束'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    // 内容刷新：记录状态已经改过；界面状态保留：目标筛选与讨论页签还在原处。
-    final ended = await tester.runAsync(
+    // 内容刷新：界面状态保留：目标筛选与讨论页签还在原处。
+    final record = await tester.runAsync(
       () => scope!.chat.discussion.byId(conversationId),
     );
-    expect(ended?.open, isFalse);
+    expect(record, isNotNull);
     expect(find.text('待结束的讨论'), findsOneWidget);
     expect(find.text('另一个讨论'), findsNothing);
 
@@ -268,16 +269,16 @@ void main() {
     expect(find.text('待确认'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
 
-    final dismiss = find.widgetWithText(forui.FButton, '暂缓');
-    await tester.ensureVisible(dismiss);
-    await tester.tap(dismiss);
-    await settle(tester);
+    // 旧版本回答里的下一步建议只读展示：仍能看到当时模型给过什么，但不再
+    // 提供保存为事项或暂缓的入口，也不写新的建议。
     final history = await tester.runAsync(
       () => scope!.chat.discussion.history(id!),
     );
-    expect(history!.last.payload?.dismissedTitles, {'用抽球问题练习条件概率'});
-    await tester.pumpAndSettle();
-    expect(find.text('下一步建议'), findsNothing);
+    expect(history!.last.payload!.nextSteps.single.title, '用抽球问题练习条件概率');
+    expect(find.text('保存为学习事项'), findsNothing);
+    expect(find.text('暂缓'), findsNothing);
+    expect(find.text('下一步建议'), findsOneWidget);
+    expect(await tester.runAsync(() => scope!.testing.tasks.items()), isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -332,7 +333,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('新讨论发消息前可以先选目标，随第一条消息写进记录', (tester) async {
+  testWidgets('新讨论发消息前可以先选课程，随第一条消息写进记录', (tester) async {
     await openApp(tester);
     await tester.runAsync(() => scope!.study.plan.addGoal(title: '期末复习'));
     final navigator = tester.state<NavigatorState>(
@@ -345,11 +346,11 @@ void main() {
     );
     await settle(tester);
     // 还没有记录时上下文条已经在：目标与材料可先选，不再要等第一条消息发出。
-    expect(find.text('选择目标'), findsOneWidget);
+    expect(find.text('选择课程'), findsOneWidget);
     expect(find.text('选择材料'), findsOneWidget);
     expect(find.text('查找'), findsNothing, reason: '查找只在更多菜单里');
 
-    await tester.tap(find.text('选择目标'));
+    await tester.tap(find.text('选择课程'));
     await settle(tester);
     await tester.tap(find.text('期末复习').last);
     await settle(tester);
@@ -414,21 +415,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('结束讨论只改记录状态，发消息重新打开', (tester) async {
+  testWidgets('讨论只有进行中一种状态：没有结束入口，继续发消息不受限', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(() async {
       final conversation = await scope!.testing.conversations.create(
-        title: '待结束的讨论',
+        title: '进行中的讨论',
       );
       await scope!.testing.conversations.append(
         conversation,
         role: MessageRole.user,
-        content: '这条讨论要结束',
+        content: '这条讨论继续',
       );
       await scope!.testing.conversations.append(
         conversation,
         role: MessageRole.assistant,
-        content: '结束后仍可继续',
+        content: '随时可以接着问',
       );
       return conversation;
     });
@@ -442,17 +443,17 @@ void main() {
     );
     await settle(tester);
 
+    // 更多菜单只有查看原文与查找讨论，没有“结束讨论”。
     await tester.tap(discussionMoreMenu());
     await settle(tester);
-    await tester.tap(find.text('结束讨论'));
+    expect(find.text('结束讨论'), findsNothing);
+    expect(find.text('查找讨论'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
     await settle(tester);
     expect(find.byType(forui.FDialog), findsNothing);
-    expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('已结束'), findsOneWidget);
-    expect(find.text('结束讨论'), findsNothing);
-    final ended = await tester.runAsync(() => scope!.chat.discussion.byId(id!));
-    expect(ended!.open, isFalse);
+    expect(find.text('已结束'), findsNothing);
 
+    // 继续发消息不需要“重新打开”：输入框没有锁定，消息正常落库。
     await tester.enterText(
       find
           .byWidgetPredicate(
@@ -461,16 +462,13 @@ void main() {
           .last,
       '再问一句',
     );
-    await tester.tap(find.byIcon(FLucideIcons.arrowUp));
+    await tester.tap(find.bySemanticsLabel('发送'));
     await settle(tester);
-    final reopened = await tester.runAsync(
-      () => scope!.chat.discussion.byId(id!),
+    final messages = await tester.runAsync(
+      () => scope!.chat.discussion.history(id!),
     );
-    expect(reopened!.open, isTrue);
+    expect(messages!.any((message) => message.content == '再问一句'), isTrue);
     expect(find.text('已结束'), findsNothing);
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    expect(find.text('结束讨论'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -555,7 +553,7 @@ void main() {
     );
     expect(view!.question.conversationId, id);
     expect(view.question.stem, '第 8 题求条件概率');
-    expect(view.openAttempt?.maxHintLevel ?? 0, 0);
+    expect(view.openAttempt?.usedHint ?? false, isFalse);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);

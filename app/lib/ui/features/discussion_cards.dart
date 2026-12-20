@@ -439,20 +439,14 @@ class MemoryCard extends StatelessWidget {
   }
 }
 
-/// 一条还没有接受的下一步建议；与记忆建议、题目提取共用提案卡外观。
+/// 旧版本回答里保存的下一步建议，只读展示；与记忆建议、题目提取共用提案卡外观。
+///
+/// AI 工具 `propose_next_steps` 删除后不再写新建议，这条路径也不再接受、暂缓
+/// 或创建待办；留着卡片只为旧数据仍能看出当时模型给过什么。
 class SuggestionCard extends StatelessWidget {
-  const SuggestionCard({
-    super.key,
-    required this.suggestion,
-    required this.onAccept,
-    required this.onStart,
-    required this.onDismiss,
-  });
+  const SuggestionCard({super.key, required this.suggestion});
 
   final PendingSuggestion suggestion;
-  final VoidCallback onAccept;
-  final VoidCallback onStart;
-  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -460,26 +454,7 @@ class SuggestionCard extends StatelessWidget {
     final draft = suggestion.draft;
     return ProposalCard(
       title: '下一步建议',
-      actions: [
-        forui.FButton(
-          variant: forui.FButtonVariant.primary,
-          mainAxisSize: MainAxisSize.min,
-          onPress: onAccept,
-          child: const Text('保存为学习事项'),
-        ),
-        forui.FButton(
-          variant: forui.FButtonVariant.secondary,
-          mainAxisSize: MainAxisSize.min,
-          onPress: onStart,
-          child: const Text('立即开始'),
-        ),
-        forui.FButton(
-          variant: forui.FButtonVariant.ghost,
-          mainAxisSize: MainAxisSize.min,
-          onPress: onDismiss,
-          child: const Text('暂缓'),
-        ),
-      ],
+      hint: '旧版本记录',
       children: [
         Text(
           draft.title,

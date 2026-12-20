@@ -35,14 +35,11 @@ MemoryItemView memory({
   );
 }
 
-PendingSuggestion suggestion({
-  String title = '用抽球问题练习条件概率',
-  String? note = '分别写出已知条件与要求的事件。',
-}) {
+PendingSuggestion suggestion({String title = '用抽球问题练习条件概率'}) {
   return PendingSuggestion(
     messageId: 'msg-1',
     stepId: 's1',
-    draft: NextStepDraft(title: title, note: note),
+    draft: NextStepDraft(title: title),
   );
 }
 
@@ -97,7 +94,7 @@ void main() {
     expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
-    expect(find.text('来自讨论 · 有效至 2026-12-31'), findsOneWidget);
+    expect(find.text('对话中整理 · 有效至 2026-12-31'), findsOneWidget);
     expect(find.text('撤销'), findsNothing);
 
     await tester.tap(find.text('记下'));
@@ -164,51 +161,17 @@ void main() {
     expect(undo.onPress, isNull);
   });
 
-  testWidgets('建议卡与记忆建议共用提案卡外观，三个操作各自回调', (tester) async {
-    var accepted = 0;
-    var started = 0;
-    var dismissed = 0;
-    await tester.pumpWidget(
-      wrap(
-        SuggestionCard(
-          suggestion: suggestion(),
-          onAccept: () => accepted++,
-          onStart: () => started++,
-          onDismiss: () => dismissed++,
-        ),
-      ),
-    );
+  testWidgets('旧版本的下一步建议只读展示，不再提供接受、开始或暂缓', (tester) async {
+    await tester.pumpWidget(wrap(SuggestionCard(suggestion: suggestion())));
 
     expect(find.byType(ProposalCard), findsOneWidget);
     expect(find.text('下一步建议'), findsOneWidget);
+    expect(find.text('旧版本记录'), findsOneWidget);
     expect(find.text('用抽球问题练习条件概率'), findsOneWidget);
-    expect(find.text('分别写出已知条件与要求的事件。'), findsOneWidget);
-
-    await tester.tap(find.text('保存为学习事项'));
-    expect(accepted, 1);
-    await tester.tap(find.text('立即开始'));
-    expect(started, 1);
-    await tester.tap(find.text('暂缓'));
-    expect(dismissed, 1);
-    await tester.pump(const Duration(milliseconds: 150));
-  });
-
-  testWidgets('没有时长与说明的建议不显示多余的标签', (tester) async {
-    await tester.pumpWidget(
-      wrap(
-        SuggestionCard(
-          suggestion: suggestion(note: null),
-          onAccept: () {},
-          onStart: () {},
-          onDismiss: () {},
-        ),
-      ),
-    );
-
-    expect(find.text('用抽球问题练习条件概率'), findsOneWidget);
-    expect(find.textContaining('分钟'), findsNothing);
-    expect(find.textContaining('要做的事'), findsNothing);
-    expect(find.textContaining('结束条件'), findsNothing);
+    expect(find.text('保存为学习事项'), findsNothing);
+    expect(find.text('立即开始'), findsNothing);
+    expect(find.text('暂缓'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('回执按条列出改动，一行灰字加主色撤销，撤销带出对应那一条', (tester) async {
@@ -404,7 +367,7 @@ void main() {
           stem: '求极限 lim(x→0) (sin x − x) / x³',
           mastery: QuestionMastery.vague,
           onAnswer: () => opened++,
-          onLink: () => linked++,
+          onCreateItem: () => linked++,
         ),
       ),
     );
@@ -415,10 +378,10 @@ void main() {
     await tester.tap(find.text('去作答'));
     expect(opened, 1);
 
-    // 更多菜单保留关联已有事项，不把编辑与关联都堆成按钮。
+    // 更多菜单保留新建待办，不把低频操作都堆成按钮。
     await tester.tap(find.byIcon(FLucideIcons.ellipsis));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('关联已有事项'));
+    await tester.tap(find.text('新建待办'));
     await tester.pumpAndSettle();
     expect(linked, 1);
     await tester.pump(const Duration(milliseconds: 150));

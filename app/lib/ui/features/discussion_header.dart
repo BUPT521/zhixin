@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/conversation.dart';
 import '../../domain/models/study.dart';
+import '../../domain/rules/text.dart';
 import '../design/haptics.dart';
 import '../design/theme.dart';
 import '../design/zhixin_header.dart';
@@ -103,14 +104,17 @@ class DiscussionHeader extends StatelessWidget {
   }
 }
 
-/// 讨论页顶部的单行轻量上下文胶囊条：目标与材料。
+/// 讨论页顶部的单行轻量上下文胶囊条：课程与材料。
 ///
 /// 采用单行横向轻滑胶囊代替原先的多行换行状态栏，显著降低顶部视觉占位，
 /// 窄屏上不会折成三行挤压聊天区。
 ///
-/// 新讨论在发出第一条消息之前也显示这一行：目标与材料先记在页面上，随第一条
+/// 新讨论在发出第一条消息之前也显示这一行：课程与材料先记在页面上，随第一条
 /// 消息一起写进新记录，回答从第一句起就按所选材料取上下文。讨论内查找只在
 /// 更多菜单里给一处入口，这一行不再重复。
+///
+/// 求助线程（`conversation.attempt_id` 非空）在最前面补两枚胶囊：本题的题干
+/// （点按打开题目页）与题目的来源讨论（链接指向的讨论已删除时写“来源已删除”）。
 class DiscussionContextBar extends StatelessWidget {
   const DiscussionContextBar({
     super.key,
@@ -120,13 +124,18 @@ class DiscussionContextBar extends StatelessWidget {
     required this.sending,
     required this.onChooseGoal,
     required this.onChooseMaterial,
+    this.helpStem,
+    this.onOpenHelpQuestion,
+    this.originTitle,
+    this.onOpenOrigin,
+    this.originMissing = false,
     this.inline = false,
   });
 
   /// 并进标题行时的形态：不铺满整行、不带页边距，内容放不下时仍可横向轻滑。
   final bool inline;
 
-  /// 当前归属的目标；新讨论是发送前选好的目标。
+  /// 当前归属的课程；新讨论是发送前选好的课程。
   final String? goalId;
   final List<LearningGoal> goals;
 
@@ -137,6 +146,17 @@ class DiscussionContextBar extends StatelessWidget {
   final VoidCallback onChooseGoal;
   final VoidCallback onChooseMaterial;
 
+  /// 求助线程对应题目的题干；自由讨论为空。
+  final String? helpStem;
+  final VoidCallback? onOpenHelpQuestion;
+
+  /// 求助线程题目的来源讨论标题；没有来源链接（或已删除）时为空。
+  final String? originTitle;
+  final VoidCallback? onOpenOrigin;
+
+  /// 题目带有来源讨论链接，但那条讨论已被删除。
+  final bool originMissing;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -145,6 +165,9 @@ class DiscussionContextBar extends StatelessWidget {
         : goals.where((item) => item.id == goalId).firstOrNull;
     final material = materialLabel?.trim();
     final hasMaterial = material != null && material.isNotEmpty;
+    final stem = helpStem?.trim() ?? '';
+    final hasHelpThread = stem.isNotEmpty;
+    final origin = originTitle?.trim() ?? '';
 
     return SizedBox(
       width: inline ? null : double.infinity,
@@ -158,9 +181,35 @@ class DiscussionContextBar extends StatelessWidget {
               ),
         child: Row(
           children: [
+            if (hasHelpThread) ...[
+              _ContextPill(
+                icon: FLucideIcons.messageCircleQuestionMark,
+                label: '本题求助：${truncateCodePoints(stem, 18)}',
+                active: true,
+                onTap: onOpenHelpQuestion,
+              ),
+              SizedBox(width: theme.space.xs),
+            ],
+            if (originMissing) ...[
+              _ContextPill(
+                icon: FLucideIcons.ban,
+                label: '来源已删除',
+                active: false,
+                onTap: null,
+              ),
+              SizedBox(width: theme.space.xs),
+            ] else if (origin.isNotEmpty) ...[
+              _ContextPill(
+                icon: FLucideIcons.messageCircle,
+                label: '来源讨论：${truncateCodePoints(origin, 18)}',
+                active: true,
+                onTap: onOpenOrigin,
+              ),
+              SizedBox(width: theme.space.xs),
+            ],
             _ContextPill(
               icon: FLucideIcons.flag,
-              label: goal?.title ?? '选择目标',
+              label: goal?.title ?? '选择课程',
               active: goal != null,
               onTap: sending ? null : onChooseGoal,
             ),

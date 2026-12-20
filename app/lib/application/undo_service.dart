@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../data/db/question_undo.dart';
+import '../data/db/sql.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/conversation_repository.dart';
@@ -96,7 +97,13 @@ class UndoService {
     final op = payload['op'] as String?;
     switch (op) {
       case 'undo_create':
-        await txn.softDeleteValues(table, rowId);
+        // 材料下面还有页码：只软删除材料行会让回收站缺少本次删除的页码清单，
+        // 恢复时无处找回。材料按整份删除写入清单与页码，恢复与其他删除一致。
+        if (table == 'material') {
+          await _undoCreatedMaterial(txn, rowId);
+        } else {
+          await txn.softDeleteValues(table, rowId);
+        }
       case 'soft_delete':
         if (table == 'conversation') {
           final deletionId = payload['deletion_id'];
@@ -134,5 +141,39 @@ class UndoService {
       default:
         throw const UserFailure('不支持撤销这种操作');
     }
+  }
+
+  /// 撤销一次材料的创建：材料与它的页一起软删除，并按同一次删除写恢复清单。
+  Future<void> _undoCreatedMaterial(
+    WriteTransaction txn,
+    String materialId,
+  ) async {
+    final pages = await txn.executor.selectGenerated(
+      (db) => db.pagesOfMaterial(materialId).get(),
+    );
+    final pageIds = [for (final page in pages) page.id];
+    if (pageIds.isNotEmpty) {
+      await txn.executor.execute(
+        'INSERT OR REPLACE INTO app_meta (key,value,updated_at) VALUES (?,?,?)',
+        [
+          'material_delete:$materialId',
+          jsonEncode({'id': materialId, 'pages': pageIds}),
+          txn.stamp,
+        ],
+      );
+      txn.touchTable('app_meta');
+      for (final pageId in pageIds) {
+        await updateRow(
+          txn.executor,
+          'material_page',
+          {'deleted_at': txn.stamp, 'updated_at': txn.stamp},
+          where: 'id = ?',
+          whereArgs: [pageId],
+        );
+      }
+      txn.touchTable('material_page');
+      await txn.enqueueOutboxBatch('material_page', pageIds);
+    }
+    await txn.softDeleteValues('material', materialId);
   }
 }

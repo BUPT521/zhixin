@@ -29,6 +29,8 @@ class ChatMessagePayload {
     this.dismissedStepIds = const <String>{},
     this.operations = const [],
     this.usedPages = const [],
+    this.noteMaterialId,
+    this.noteReceiptId,
   });
 
   final String? helpKind;
@@ -58,6 +60,15 @@ class ChatMessagePayload {
   final List<ChatOperationReceipt> operations;
   final List<ChatUsedPage> usedPages;
 
+  /// 这条消息转存成的笔记（材料）主键；为空表示还没有转存。
+  ///
+  /// 与 [noteReceiptId] 一起记在消息载荷里，重开讨论后仍能认出“已转存”，
+  /// 不会再存出一份同样的笔记。
+  final String? noteMaterialId;
+
+  /// 转存笔记的回执；回执撤销或过期之后可以重新转存。
+  final String? noteReceiptId;
+
   bool get isEmpty =>
       !reviewHelp &&
       helpKind == null &&
@@ -70,6 +81,8 @@ class ChatMessagePayload {
       !modelFailed &&
       failureName == null &&
       quotaReason == null &&
+      noteMaterialId == null &&
+      noteReceiptId == null &&
       notices.isEmpty &&
       memoryItems.isEmpty &&
       nextSteps.isEmpty &&
@@ -122,7 +135,24 @@ class ChatMessagePayload {
         dismissedStepIds: dismissedStepIds,
         operations: operations,
         usedPages: usedPages,
+        noteMaterialId: noteMaterialId,
+        noteReceiptId: noteReceiptId,
       );
+
+  /// 记下这条消息转存成的笔记与回执，改动回执按同一条路径展示与撤销。
+  ChatMessagePayload noteSaved({
+    required String materialId,
+    required String receiptId,
+    required String title,
+  }) => copyWith(
+    noteMaterialId: materialId,
+    noteReceiptId: receiptId,
+    operations: [
+      for (final receipt in operations)
+        if (receipt.receiptId != receiptId) receipt,
+      ChatOperationReceipt(receiptId: receiptId, text: '转存为笔记：$title'),
+    ],
+  );
 
   ChatMessagePayload acceptedStep(
     String title, {
@@ -233,6 +263,8 @@ class ChatMessagePayload {
     Set<String>? acceptedStepIds,
     Set<String>? dismissedTitles,
     Set<String>? dismissedStepIds,
+    String? noteMaterialId,
+    String? noteReceiptId,
   }) => ChatMessagePayload(
     helpKind: helpKind,
     reviewHelp: reviewHelp,
@@ -256,6 +288,8 @@ class ChatMessagePayload {
     dismissedStepIds: dismissedStepIds ?? this.dismissedStepIds,
     operations: operations ?? this.operations,
     usedPages: usedPages,
+    noteMaterialId: noteMaterialId ?? this.noteMaterialId,
+    noteReceiptId: noteReceiptId ?? this.noteReceiptId,
   );
 
   Map<String, Object?> toJson() => {
@@ -288,6 +322,8 @@ class ChatMessagePayload {
       'operations': [for (final receipt in operations) receipt.toJson()],
     if (usedPages.isNotEmpty)
       'used_pages': [for (final page in usedPages) page.toJson()],
+    if (noteMaterialId != null) 'note_material_id': noteMaterialId,
+    if (noteReceiptId != null) 'note_receipt_id': noteReceiptId,
   };
 
   String? encode() => isEmpty ? null : jsonEncode(toJson());
@@ -370,6 +406,12 @@ class ChatMessagePayload {
         if (map['used_pages'] case final List raw)
           for (final value in raw) ?ChatUsedPage.fromJson(value),
       ],
+      noteMaterialId: map['note_material_id'] is String
+          ? map['note_material_id'] as String
+          : null,
+      noteReceiptId: map['note_receipt_id'] is String
+          ? map['note_receipt_id'] as String
+          : null,
     );
   }
 
