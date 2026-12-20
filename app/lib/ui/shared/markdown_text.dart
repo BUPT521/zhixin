@@ -1,20 +1,26 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../ai/llm_client.dart';
+import '../design/theme.dart';
+import '../design/zhixin_sheet.dart';
+import '../design/zhixin_toast.dart';
+import 'markdown_extensions.dart';
 import 'streaming_markdown.dart';
 import 'streaming_reply.dart';
-import '../design/theme.dart';
-import '../design/zhixin_toast.dart';
 
 /// 回答正文的 Markdown 渲染，流式与完成态共用同一个 [StreamingMarkdownBody]。
 ///
-/// 生成中与完成态都套选择区（原因见 [build] 里的说明）；模型输出里的 HTML
-/// 不解析，防止标签在回答里触发网络请求；`$...$` 按公式渲染。
+/// 生成中与完成态都套选择区（原因见 [build] 里的说明）；HTML 仅启用不含
+/// `img`/`svg` 的安全排版白名单，防止标签在回答里触发静默网络请求；`$...$`
+/// 按公式渲染。支持 `==高亮==`、`^上标^`、`~下标~`、`:::容器:::` 与可折叠
+/// `<details>`，以及引用角标、脚注与公式点击查看/复制。
 /// 流式期间在开启动态效果时采用中文按字柔和渐显与块级平滑展开；结尾收束阶段
 /// 会将末尾三点指示柔和淡出，再衔接正式消息。
 ///
@@ -63,10 +69,20 @@ class MarkdownText extends StatelessWidget {
         streaming: streaming,
         animate: !context.reduceMotion,
         progressive: progressive,
+        onFootnoteTap: (number, body) =>
+            _showFootnoteSheet(context, number, body),
         config: GptMarkdownConfig(
           style: textStyle,
-          html: false,
+          html: true,
+          htmlTags: zhixinHtmlTags,
+          inlinePatterns: zhixinInlinePatterns,
+          blockComponents: zhixinBlockComponents,
           inlineLatexBuilder: _inlineFormula,
+          blockLatexBuilder: _blockFormula,
+          onLatexTap: (details) => _showLatexSheet(context, details),
+          inlineSourceTagBuilder: (details) => _sourceTag(context, details),
+          blockQuoteBuilder: _blockQuote,
+          alertBuilder: _alert,
           imageBuilder: _blockedImage,
           onLinkTap: (url, _) => _openLink(context, url),
         ),
@@ -102,11 +118,351 @@ class MarkdownText extends StatelessWidget {
 
   static InlineSpan _inlineFormula(InlineLatexBuildDetails details) =>
       details.asWidgetSpan(
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: details.onTap,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: details.defaultWidget(),
+          ),
+        ),
+      );
+
+  static Widget _blockFormula(BlockLatexBuildDetails details) =>
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: details.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
           child: details.defaultWidget(),
         ),
       );
+
+  /// 引用块裁切到圆角内，避免左侧竖条两端伸出底色圆角之外；同时显式提供
+  /// [_alert]，避免定制引用块时连带关闭 `[!NOTE]` 等提示块渲染。
+  static Widget _blockQuote(
+    BuildContext context,
+    Widget content,
+    BlockQuoteStyle style,
+  ) {
+    final radius = style.barRadius;
+    final barColor =
+        style.barColor ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    final barWidth = style.barWidth ?? 3;
+    final background = style.backgroundColor;
+    Widget child = content;
+    if (style.padding case final padding?) {
+      child = Padding(padding: padding, child: child);
+    }
+    // 竖条与底色放在内层矩形上，再由外层统一裁成圆角，避免非均匀边框与
+    // BoxDecoration.borderRadius 同用时触发断言。
+    child = DecoratedBox(
+      decoration: BoxDecoration(
+        color: background != null && background.a > 0 ? background : null,
+        border: BorderDirectional(
+          start: BorderSide(color: barColor, width: barWidth),
+        ),
+      ),
+      child: child,
+    );
+    if (radius != null && radius != Radius.zero) {
+      child = ClipRRect(borderRadius: BorderRadius.all(radius), child: child);
+    }
+    if (style.margin case final margin?) {
+      child = Padding(padding: margin, child: child);
+    }
+    return child;
+  }
+
+  static Widget _alert(BuildContext context, AlertBuildDetails details) =>
+      details.defaultAlert();
+
+  InlineSpan _sourceTag(BuildContext context, SourceTagBuildDetails details) {
+    final theme = context.zhixin;
+    final url = details.url;
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Semantics(
+          label: '引用 ${details.id}',
+          button: true,
+          excludeSemantics: true,
+          child: GestureDetector(
+            onTap: () => _showSourceTagSheet(context, details.id, url),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: theme.colors.primaryContainer,
+                borderRadius: const BorderRadius.all(Radius.circular(10)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                child: Text(
+                  details.id,
+                  style: theme.text.labelSmall.copyWith(
+                    color: theme.colors.onPrimaryContainer,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    height: 1.2,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSourceTagSheet(
+    BuildContext context,
+    String id,
+    String? url,
+  ) async {
+    if (url == null || url.trim().isEmpty) {
+      _notice(context, '引用 [$id] 未附带链接');
+      return;
+    }
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    final openable =
+        uri != null &&
+        (uri.scheme == 'https' ||
+            uri.scheme == 'http' ||
+            uri.scheme == 'mailto');
+    await showZhixinSheet<void>(
+      context: context,
+      title: '引用 [$id]',
+      builder: (sheetContext) {
+        final theme = sheetContext.zhixin;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            theme.space.page,
+            theme.space.sm,
+            theme.space.page,
+            theme.space.md,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectableText(
+                trimmed,
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+              SizedBox(height: theme.space.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: forui.FButton(
+                      variant: forui.FButtonVariant.outline,
+                      onPress: () async {
+                        await Clipboard.setData(ClipboardData(text: trimmed));
+                        if (sheetContext.mounted) {
+                          Navigator.of(sheetContext).pop();
+                        }
+                        if (context.mounted) _notice(context, '已复制链接');
+                      },
+                      child: const Text('复制链接'),
+                    ),
+                  ),
+                  if (openable) ...[
+                    SizedBox(width: theme.space.sm),
+                    Expanded(
+                      child: forui.FButton(
+                        onPress: () async {
+                          Navigator.of(sheetContext).pop();
+                          await _openLink(context, trimmed);
+                        },
+                        child: const Text('打开链接'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showFootnoteSheet(
+    BuildContext context,
+    int number,
+    String body,
+  ) async {
+    final text = body.trim();
+    if (text.isEmpty) {
+      _notice(context, '未找到脚注 [$number] 的内容');
+      return;
+    }
+    await showZhixinSheet<void>(
+      context: context,
+      title: '脚注 [$number]',
+      builder: (sheetContext) {
+        final theme = sheetContext.zhixin;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            theme.space.page,
+            theme.space.sm,
+            theme.space.page,
+            theme.space.md,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SelectionArea(
+                child: GptMarkdown(
+                  text,
+                  style: theme.text.bodyMedium,
+                  useDollarSignsForLatex: true,
+                  html: true,
+                  htmlTags: zhixinHtmlTags,
+                  inlinePatterns: zhixinInlinePatterns,
+                  imageBuilder: _blockedImage,
+                  onLinkTap: (url, _) => _openLink(context, url),
+                ),
+              ),
+              SizedBox(height: theme.space.md),
+              forui.FButton(
+                variant: forui.FButtonVariant.outline,
+                onPress: () async {
+                  await Clipboard.setData(ClipboardData(text: text));
+                  if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+                  if (context.mounted) _notice(context, '已复制脚注内容');
+                },
+                child: const Text('复制内容'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showLatexSheet(
+    BuildContext context,
+    LatexTapDetails details,
+  ) async {
+    final source = details.source.trim();
+    if (source.isEmpty) return;
+    final tapped = details.tappedTex?.trim();
+    final hasPart = tapped != null && tapped.isNotEmpty && tapped != source;
+    final href = details.href?.trim();
+    final uri = href == null ? null : Uri.tryParse(href);
+    final openableHref =
+        uri != null &&
+        (uri.scheme == 'https' ||
+            uri.scheme == 'http' ||
+            uri.scheme == 'mailto');
+    await showZhixinSheet<void>(
+      context: context,
+      title: details.inline ? '行内公式' : '块级公式',
+      builder: (sheetContext) {
+        final theme = sheetContext.zhixin;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            theme.space.page,
+            theme.space.sm,
+            theme.space.page,
+            theme.space.md,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colors.card,
+                  borderRadius: const BorderRadius.all(Radius.circular(10)),
+                  border: Border.all(
+                    color: theme.colors.outlineVariant,
+                    width: 0.75,
+                  ),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(theme.space.md),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: GptMarkdown(
+                      '\\[\n$source\n\\]',
+                      style: theme.text.bodyLarge,
+                      html: false,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: theme.space.sm),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colors.surfaceContainerHigh,
+                  borderRadius: const BorderRadius.all(Radius.circular(8)),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(theme.space.sm),
+                  child: SelectableText(
+                    source,
+                    style: theme.text.bodySmall.copyWith(
+                      fontFamily: 'monospace',
+                      color: theme.colors.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: theme.space.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: forui.FButton(
+                      onPress: () async {
+                        await Clipboard.setData(ClipboardData(text: source));
+                        if (sheetContext.mounted) {
+                          Navigator.of(sheetContext).pop();
+                        }
+                        if (context.mounted) _notice(context, '已复制 LaTeX');
+                      },
+                      child: const Text('复制 LaTeX'),
+                    ),
+                  ),
+                  if (hasPart) ...[
+                    SizedBox(width: theme.space.sm),
+                    Expanded(
+                      child: forui.FButton(
+                        variant: forui.FButtonVariant.outline,
+                        onPress: () async {
+                          await Clipboard.setData(ClipboardData(text: tapped));
+                          if (sheetContext.mounted) {
+                            Navigator.of(sheetContext).pop();
+                          }
+                          if (context.mounted) _notice(context, '已复制选中部分');
+                        },
+                        child: const Text('复制部分'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (openableHref) ...[
+                SizedBox(height: theme.space.sm),
+                forui.FButton(
+                  variant: forui.FButtonVariant.outline,
+                  onPress: () async {
+                    Navigator.of(sheetContext).pop();
+                    await _openLink(context, href!);
+                  },
+                  child: const Text('打开公式链接'),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   Widget _blockedImage(
     BuildContext context,

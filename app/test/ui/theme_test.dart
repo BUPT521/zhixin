@@ -139,7 +139,36 @@ void main() {
       zhixinTheme.colorScheme.primaryFixed,
     );
     expect(markdown.styleSheet.table?.overflow, TableOverflow.scroll);
+    expect(markdown.styleSheet.table?.rowStripeColor, isNotNull);
     expect(markdown.styleSheet.latex?.scrollBlockHorizontally, isTrue);
+    // 行内代码使用无描边胶囊底，代码块提示文案中文化并与内部按钮底色分层。
+    expect(markdown.inlineCode.borderWidth, 0);
+    expect(markdown.inlineCode.padding?.horizontal, greaterThan(0));
+    expect(markdown.styleSheet.codeBlock?.copyLabel, '复制代码');
+    expect(markdown.styleSheet.codeBlock?.copiedLabel, '已复制');
+    expect(
+      markdown.styleSheet.codeBlock?.backgroundColor,
+      isNot(zhixinTheme.colorScheme.surfaceContainerHighest),
+    );
+    // 引用块与画布底色分层并带圆角；有序列表编号用 w600 等宽数字。
+    expect(
+      markdown.styleSheet.blockQuote?.backgroundColor,
+      isNot(zhixinTheme.scaffoldBackgroundColor),
+    );
+    expect(markdown.styleSheet.blockQuote?.barRadius, isNotNull);
+    expect(
+      markdown.styleSheet.list?.markerTextStyle?.fontWeight,
+      FontWeight.w600,
+    );
+    expect(
+      markdown.styleSheet.list?.markerTextStyle?.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
+    expect(markdown.styleSheet.alert?.note?.title, '说明');
+    expect(markdown.styleSheet.alert?.tip?.title, '提示');
+    expect(markdown.styleSheet.alert?.important?.title, '重点');
+    expect(markdown.styleSheet.alert?.warning?.title, '注意');
+    expect(markdown.styleSheet.alert?.caution?.title, '风险');
   });
 
   test('深浅两套主题的正文、主色与底色都有足够对比度', () {
