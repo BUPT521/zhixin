@@ -14,11 +14,10 @@ import 'db/sql.dart';
 
 import '../domain/rules/attachments.dart';
 import '../domain/rules/content_identity.dart';
-import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
 
-/// 附件对象：SQLite 的 `asset_object` 只保留元数据与长度，字节内容按内容哈希
-/// 存入 `<filesDir>/assets/<前两位哈希>/<完整哈希>`（ADR-0103）。
+/// 附件对象：字节内容按内容哈希存入 `<filesDir>/assets/<前两位哈希>/<完整哈希>`，
+/// 目录本身就是附件索引（ADR-0103、ADR-0154 决定 3）。
 class AssetStore {
   AssetStore({
     this.filesDir,
@@ -127,7 +126,7 @@ class AssetStore {
     return fileInRoot(root.path, hash);
   }
 
-  /// 写入一份附件：先落盘，再在数据库里登记 `asset_object`。
+  /// 写入一份附件；返回是否新写入了内容（已有同哈希同内容时跳过）。
   Future<bool> putBytes(
     RawExecutor executor,
     String hash,
@@ -135,32 +134,24 @@ class AssetStore {
     String mimeType = 'application/octet-stream',
   }) async {
     final root = await directoryFor(executor);
+    final existing = fileInRoot(root.path, hash);
+    if (await existing.exists()) {
+      try {
+        if (hashBytes(await existing.readAsBytes()) == hash) return false;
+      } on FileSystemException {
+        // 读不到时按缺失处理，重新落盘覆盖。
+      }
+    }
     await writeFileAtomic(root.path, hash, bytes);
-    final existing = await executor.rawQuery(
-      'SELECT hash FROM asset_object WHERE hash = ? LIMIT 1',
-      [hash],
-    );
-    if (existing.isNotEmpty) return false;
-    await executor.execute(
-      'INSERT INTO asset_object (hash, byte_length, mime_type, created_at) '
-      'VALUES (?, ?, ?, ?)',
-      [hash, bytes.length, mimeType, formatDateTime(clock())],
-    );
     return true;
   }
 
   Future<Uint8List?> readBytes(RawExecutor executor, String hash) async {
-    final object = await executor.rawQuery(
-      'SELECT byte_length FROM asset_object WHERE hash = ? LIMIT 1',
-      [hash],
-    );
-    if (object.isEmpty) return null;
-    final length = object.first['byte_length']! as int;
     final file = await fileFor(executor, hash);
     if (!await file.exists()) return null;
     final bytes = await file.readAsBytes();
-    if (bytes.length != length) {
-      throw StateError('附件 $hash 的文件长度与记录不一致');
+    if (hashBytes(bytes) != hash) {
+      throw StateError('附件 $hash 的内容与哈希不一致');
     }
     return bytes;
   }
@@ -176,8 +167,15 @@ class AssetStore {
   }
 
   Future<Set<String>> objectHashes(RawExecutor executor) async {
-    final rows = await executor.rawQuery('SELECT hash FROM asset_object');
-    return {for (final row in rows) row['hash']! as String};
+    final root = await directoryFor(executor);
+    final hashes = <String>{};
+    if (!await root.exists()) return hashes;
+    await for (final entity in root.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      if (isHash(name)) hashes.add(name);
+    }
+    return hashes;
   }
 
   Future<int> collectGarbage(
@@ -186,24 +184,6 @@ class AssetStore {
   }) async {
     final hashes = await objectHashes(executor);
     final removed = hashes.difference(keep).length;
-    if (removed > 0) {
-      if (keep.isEmpty) {
-        await executor.execute('DELETE FROM asset_object');
-      } else if (keep.length > _keepParameterLimit) {
-        for (final hash in hashes) {
-          if (keep.contains(hash)) continue;
-          await executor.execute('DELETE FROM asset_object WHERE hash = ?', [
-            hash,
-          ]);
-        }
-      } else {
-        final placeholders = List.filled(keep.length, '?').join(', ');
-        await executor.execute(
-          'DELETE FROM asset_object WHERE hash NOT IN ($placeholders)',
-          keep.toList(growable: false),
-        );
-      }
-    }
     await collectOrphanFiles(executor, keep: keep);
     return removed;
   }
@@ -248,8 +228,6 @@ class AssetStore {
     await sweepDir(root);
     return deleted;
   }
-
-  static const int _keepParameterLimit = 20000;
 
   /// Sync v2 载荷被引用到的附件哈希；只扫描 [attachmentReferenceColumns] 四列。
   static Set<String> hashesInPayload(

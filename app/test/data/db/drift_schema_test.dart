@@ -9,7 +9,7 @@ import 'package:zhixin/data/db/schema.dart'
     show requiredColumns, schemaIndexNames, schemaTableNames;
 
 void main() {
-  test('drift 建出的库覆盖 schema 27 的全部表与必需列', () async {
+  test('drift 建出的库覆盖 schema 42 的全部表与必需列', () async {
     final db = AppDatabase.memory();
     addTearDown(db.close);
 
@@ -60,14 +60,13 @@ void main() {
         .toList();
     expect(primary, ['table_name', 'row_id']);
 
-    final assetObjectPk = await db
-        .customSelect('PRAGMA table_info("asset_object")')
+    final conversationFks = await db
+        .customSelect('PRAGMA foreign_key_list("conversation")')
         .get();
-    final assetPrimary = assetObjectPk
-        .where((row) => row.read<int>('pk') > 0)
-        .map((row) => row.read<String>('name'))
-        .toList();
-    expect(assetPrimary, ['hash']);
+    final attempt = conversationFks.firstWhere(
+      (row) => row.read<String>('table') == 'attempt',
+    );
+    expect(attempt.read<String>('on_delete'), 'SET NULL');
 
     final autoVacuum = await db.customSelect('PRAGMA auto_vacuum').getSingle();
     expect(autoVacuum.read<int>('auto_vacuum'), 2);

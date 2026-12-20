@@ -9,7 +9,6 @@ import '../application/context_service.dart';
 import '../application/discussion_service.dart';
 import '../application/embedding_settings.dart';
 import '../application/feedback_service.dart';
-import '../application/focus_timer.dart';
 import '../application/learning_service.dart';
 import '../application/material_service.dart';
 import '../application/memory_service.dart';
@@ -18,7 +17,6 @@ import '../application/plan_service.dart';
 import '../application/search_index_service.dart';
 import '../application/search_service.dart';
 import '../application/settings_service.dart';
-import '../application/study_log_service.dart';
 import '../application/sync_service.dart';
 import '../application/trash_service.dart';
 import '../application/undo_service.dart';
@@ -62,20 +60,11 @@ class ChatServices {
   final ContextService context;
 }
 
-/// 安排、学习时长与首页继续入口。
+/// 极简待办与首页继续入口。
 class StudyServices {
-  const StudyServices({
-    required this.plan,
-    required this.studyLogs,
-    required this.focus,
-    required this.continueLast,
-  });
+  const StudyServices({required this.plan, required this.continueLast});
 
   final PlanService plan;
-  final StudyLogService studyLogs;
-
-  /// 专注计时的跨页读数；工作区与材料页的顶栏共用同一份状态。
-  final FocusTimer focus;
   final ContinueService continueLast;
 }
 

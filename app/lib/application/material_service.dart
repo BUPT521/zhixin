@@ -13,7 +13,6 @@ import '../data/repository/material_repository.dart';
 import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/embedding.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
@@ -471,9 +470,6 @@ class MaterialService {
             'content': current.content,
             'label': current.label,
             'image_hash': current.imageHash,
-            'semantic_blocks_json': current.semanticBlocks == null
-                ? null
-                : encodeSemanticBlocks(current.semanticBlocks!),
           },
         }),
         transaction: txn,
@@ -549,9 +545,6 @@ class MaterialService {
           'values': {
             'content': current.content,
             'label': current.label,
-            'semantic_blocks_json': current.semanticBlocks == null
-                ? null
-                : encodeSemanticBlocks(current.semanticBlocks!),
           },
         }),
         transaction: txn,

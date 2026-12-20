@@ -37,7 +37,7 @@ const (
 	// SyncProtocolVersion 是服务端 Sync v2 同步协议版本（ADR-0125）。
 	SyncProtocolVersion = 2
 	// ClientSchemaVersion 是本版服务端接受与期望的客户端库结构版本（ADR-0102、docs/01）。
-	ClientSchemaVersion = 41
+ClientSchemaVersion = 42
 )
 
 // attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。

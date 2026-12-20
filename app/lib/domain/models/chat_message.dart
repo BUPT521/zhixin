@@ -24,9 +24,8 @@ enum MessageRole implements CodedEnum {
 
 /// 一条协助或批改消息的帮助种类（01 `message.help_kind`）。
 enum MessageHelpKind implements CodedEnum {
-  hint('hint', '分级提示'),
+  hint('hint', '提示'),
   explain('explain', '分步讲解'),
-  check('check', '过程检查'),
   grade('grade', '正式批改'),
   unknown('', '普通讨论');
 
@@ -47,8 +46,6 @@ class ChatMessage {
   const ChatMessage({
     required this.id,
     required this.conversationId,
-    this.questionId,
-    this.attemptId,
     required this.role,
     this.helpKind,
     required this.content,
@@ -61,8 +58,6 @@ class ChatMessage {
 
   final String id;
   final String conversationId;
-  final String? questionId;
-  final String? attemptId;
   final MessageRole role;
   final MessageHelpKind? helpKind;
   final String content;
@@ -79,6 +74,12 @@ class ChatMessage {
 
   bool get stopped => payload?.stopped == true;
   bool get interrupted => payload?.interrupted == true;
+
+  /// 聚焦的题目主键；schema 42 起存在 `structured_json` 里（ADR-0155）。
+  String? get questionId => payload?.questionId;
+
+  /// 聚焦的作答主键；schema 42 起存在 `structured_json` 里（ADR-0155）。
+  String? get attemptId => payload?.attemptId;
   bool get truncated =>
       payload?.notices.contains(Notice.answerTruncated) == true;
 
@@ -110,14 +111,10 @@ class ChatMessage {
     List<String>? imageHashes,
     ChatMessagePayload? payload,
     MessageHelpKind? helpKind,
-    String? questionId,
-    String? attemptId,
     DateTime? updatedAt,
   }) => ChatMessage(
     id: id,
     conversationId: conversationId,
-    questionId: questionId ?? this.questionId,
-    attemptId: attemptId ?? this.attemptId,
     role: role,
     helpKind: helpKind ?? this.helpKind,
     content: content ?? this.content,

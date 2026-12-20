@@ -5,20 +5,18 @@ import '../data/db/write_transactions.dart';
 import '../data/repository/settings_repository.dart';
 import '../domain/models/result.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/day_key.dart';
 import '../domain/rules/time_policy.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 
-/// 设置页从库里读到的设置项：每日截止小时与拍照方式。
+/// 设置页从库里读到的设置项：拍照方式。
 class SettingsView {
-  const SettingsView({required this.cutoffHour, required this.useSystemCamera});
+  const SettingsView({required this.useSystemCamera});
 
-  final int cutoffHour;
   final bool useSystemCamera;
 }
 
-/// 设置页读写：模型配置、本地导出恢复、数据清空与每日截止小时。
+/// 设置页读写：模型配置、本地导出恢复与数据清空。
 class SettingsService {
   SettingsService({
     required this.settings,
@@ -66,28 +64,12 @@ class SettingsService {
     return ai.test(prepared);
   }
 
-  Future<int> cutoffHour() async =>
-      requireDayCutoffHour(await settings.cutoffHour() ?? defaultDayCutoffHour);
-
-  Future<WriteResult> saveCutoffHour(int hour) async {
-    requireDayCutoffHour(hour);
-    final result = await transactions.run((txn) async {
-      await settings.setCutoffHour(hour, runtime.policy.now, transaction: txn);
-      return txn.result();
-    });
-    await timePolicy.refresh();
-    return result;
-  }
-
   Future<bool> useSystemCamera() async =>
       await settings.metadata(systemCameraKey) == '1';
 
   Stream<SettingsView> watchSettings() => runtime.watch(
     tables: ScreenTables.settings,
-    read: () async => SettingsView(
-      cutoffHour: await cutoffHour(),
-      useSystemCamera: await useSystemCamera(),
-    ),
+    read: () async => SettingsView(useSystemCamera: await useSystemCamera()),
   );
 
   Future<WriteResult> setUseSystemCamera(bool value) =>
@@ -115,39 +97,23 @@ class SettingsService {
   }
 }
 
-/// 每日截止小时与时间口径的唯一持有者。
+/// 时间口径的唯一持有者。
 ///
-/// 保存截止小时与撤销该提交之后都调用 [refresh] 从设置仓库重读；读到新值时换掉
-/// 缓存并通知一次应用根推进数据代次，页面与共用服务下一次读取就拿到新口径。
-/// 页面只读 [policy]，不再各自缓存截止小时。
+/// 1.0.0 取消每日截止小时设置（ADR-0154），归属日统一按设备本地自然日从零点
+/// 起算；[refresh] 保留为空操作，兼容启动与撤销后统一调用的位置。
 class TimePolicyController {
-  TimePolicyController({
-    required this.settings,
-    required this.clock,
-    required this.onChanged,
-  });
+  TimePolicyController({required this.clock, this.onChanged});
 
-  final SettingsRepository settings;
   final Clock clock;
 
-  /// 截止小时变化后的通知动作；应用根在这里推进数据代次，让页面重读一次。
-  final void Function() onChanged;
+  /// 数据代次推进后的通知动作；当前口径固定，保留给调用方复用。
+  final void Function()? onChanged;
 
-  int _cutoffHour = defaultDayCutoffHour;
+  /// 归属日截止小时；取消设置后固定为零点的默认值。
+  int get cutoffHour => defaultDayCutoffHour;
 
-  /// 当前截止小时；启动时与保存、撤销之后都经 [refresh] 更新。
-  int get cutoffHour => _cutoffHour;
+  /// 当前时间口径；每次读取按固定归属日构造，服务不缓存旧口径。
+  TimePolicy get policy => TimePolicy(clock: clock, cutoffHour: cutoffHour);
 
-  /// 当前时间口径；每次读取按最新截止小时构造，服务不缓存旧口径。
-  TimePolicy get policy => TimePolicy(clock: clock, cutoffHour: _cutoffHour);
-
-  /// 从设置仓库重读截止小时；没有变化时不通知。
-  Future<void> refresh() async {
-    final hour = requireDayCutoffHour(
-      await settings.cutoffHour() ?? defaultDayCutoffHour,
-    );
-    if (hour == _cutoffHour) return;
-    _cutoffHour = hour;
-    onChanged();
-  }
+  Future<void> refresh() async {}
 }

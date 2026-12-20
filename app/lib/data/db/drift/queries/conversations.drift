@@ -1,4 +1,4 @@
--- 单流对话工作区读写查询（Schema 37）。
+-- 单流对话工作区读写查询（Schema 42）。
 
 import '../tables.dart';
 
@@ -9,7 +9,10 @@ SELECT c.*,
   (SELECT COUNT(*) FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
   (SELECT COUNT(*) FROM question q
-   WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count,
+   WHERE q.deleted_at IS NULL
+     AND (q.origin_link LIKE 'zhixin://conversation/' || c.id || '%'
+       OR q.id = (SELECT a.question_id FROM attempt a WHERE a.id = c.attempt_id)))
+    AS question_count,
   (SELECT m.content FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = 'user'
    ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message
@@ -20,7 +23,6 @@ LIMIT 1;
 conversationRecords(
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :materialId AS TEXT OR NULL,
-  REQUIRED :openOnly AS INT,
   REQUIRED :beforeUpdatedAt AS TEXT OR NULL,
   REQUIRED :beforeId AS TEXT OR NULL,
   REQUIRED :rowLimit AS INT OR NULL
@@ -31,7 +33,10 @@ SELECT c.*,
   (SELECT COUNT(*) FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
   (SELECT COUNT(*) FROM question q
-   WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count,
+   WHERE q.deleted_at IS NULL
+     AND (q.origin_link LIKE 'zhixin://conversation/' || c.id || '%'
+       OR q.id = (SELECT a.question_id FROM attempt a WHERE a.id = c.attempt_id)))
+    AS question_count,
   (SELECT m.content FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL
    ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview,
@@ -45,7 +50,6 @@ FROM conversation c
 WHERE c.deleted_at IS NULL
   AND (:goalId IS NULL OR c.goal_id = :goalId)
   AND (:materialId IS NULL OR c.material_id = :materialId)
-  AND (:openOnly = 0 OR c.ended_at IS NULL)
   AND (:beforeUpdatedAt IS NULL
     OR c.updated_at < :beforeUpdatedAt
     OR (c.updated_at = :beforeUpdatedAt AND c.id < :beforeId))
@@ -59,7 +63,10 @@ SELECT c.*,
   (SELECT COUNT(*) FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
   (SELECT COUNT(*) FROM question q
-   WHERE q.conversation_id = c.id AND q.deleted_at IS NULL) AS question_count,
+   WHERE q.deleted_at IS NULL
+     AND (q.origin_link LIKE 'zhixin://conversation/' || c.id || '%'
+       OR q.id = (SELECT a.question_id FROM attempt a WHERE a.id = c.attempt_id)))
+    AS question_count,
   (SELECT m.content FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL
    ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview,
@@ -74,10 +81,16 @@ WHERE c.deleted_at IS NULL
 ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
 LIMIT COALESCE(:limit, -1);
 
+-- 某次作答的专属求助线程（conversation.attempt_id 唯一）；自由讨论返回空。
+conversationForAttempt:
+SELECT * FROM conversation
+WHERE attempt_id = :attemptId AND deleted_at IS NULL
+LIMIT 1;
+
 insertConversationRecord:
 INSERT INTO conversation
-  (id, goal_id, material_id, title, ended_at, created_at, updated_at, deleted_at)
-VALUES (:id, :goalId, :materialId, :title, NULL, :stamp, :stamp, NULL);
+  (id, goal_id, material_id, attempt_id, title, created_at, updated_at, deleted_at)
+VALUES (:id, :goalId, :materialId, :attemptId, :title, :stamp, :stamp, NULL);
 
 updateConversationTitle:
 UPDATE conversation SET title = :title,
@@ -98,13 +111,8 @@ UPDATE conversation SET material_id = :materialId,
   updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
 
-endConversation:
-UPDATE conversation SET ended_at = :stamp,
-  updated_at = :stamp
-WHERE id = :conversationId AND deleted_at IS NULL;
-
-reopenConversation:
-UPDATE conversation SET ended_at = NULL,
+setConversationAttempt:
+UPDATE conversation SET attempt_id = :attemptId,
   updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
 

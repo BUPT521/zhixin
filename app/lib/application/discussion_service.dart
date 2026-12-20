@@ -18,10 +18,10 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/material.dart';
-import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
+import '../domain/models/zhixin_link.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/uuid_v7.dart';
@@ -162,13 +162,11 @@ class DiscussionService {
   Future<List<ConversationRecord>> records({
     String? goalId,
     String? materialId,
-    bool openOnly = false,
     int? limit = 200,
     ({String updatedAt, String id})? after,
   }) => conversations.list(
     goalId: goalId,
     materialId: materialId,
-    openOnly: openOnly,
     limit: limit,
     after: after,
   );
@@ -436,7 +434,6 @@ class DiscussionService {
     }
     final record = await conversations.byId(conversationId);
     if (record == null) throw const UserFailure('未找到这条讨论');
-    final needsReopen = !record.open;
 
     final before = await _promptHistory(conversationId);
     final ingested = await cache.ingest(paths);
@@ -444,9 +441,6 @@ class DiscussionService {
     try {
       userMessage = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
-        if (needsReopen) {
-          await conversations.reopen(conversationId, transaction: txn);
-        }
         for (final item in ingested.pending) {
           await assets.putBytes(txn.executor, item.hash, item.bytes);
         }
@@ -491,7 +485,6 @@ class DiscussionService {
     final requestEpoch = runtime.dataEpoch;
     final record = await conversations.byId(conversationId);
     if (record == null) throw const UserFailure('未找到这条讨论');
-    if (!record.open) await conversations.reopen(conversationId);
     final read = await readModelConfig(
       ai,
       recordFailure: runtime.recordFailure,
@@ -740,12 +733,6 @@ class DiscussionService {
       return txn.result();
     });
   }
-
-  Future<WriteResult> end(String conversationId) =>
-      transactions.run((txn) async {
-        await conversations.end(conversationId, transaction: txn);
-        return txn.result();
-      });
 
   /// 软删除讨论；题目与记忆保留。
   Future<WriteResult> clear(String conversationId) async {
@@ -1102,12 +1089,7 @@ class DiscussionService {
 
       final id = await tasks.createItem(
         title: saved.title,
-        goalId: goalId,
-        conversationId: conversationId,
         questionId: saved.questionId,
-        materialId: saved.materialId ?? record.materialId,
-        pageNo: saved.pageNo,
-        note: saved.note ?? '',
         status: PlanItemStatus.todo,
         transaction: txn,
       );
@@ -1153,10 +1135,7 @@ class DiscussionService {
             stepId: step.id,
             draft: NextStepDraft(
               title: step.title,
-              note: step.note,
               questionId: step.questionId,
-              materialId: step.materialId,
-              pageNo: step.pageNo,
             ),
           ),
         );
@@ -1227,10 +1206,7 @@ class DiscussionService {
         memories: memories,
         receipts: receipts,
         draft: item,
-        sourceKind: item.source == MemorySource.user
-            ? MemorySourceKind.user
-            : MemorySourceKind.conversation,
-        sourceId: messageId,
+        link: ZhixinLink.conversation(conversationId, messageId: messageId),
         conversationId: conversationId,
         clock: runtime.policy.clock,
         recordStatus: (status, receiptId) => _setMemoryCardStatus(

@@ -10,11 +10,10 @@ import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
 
-/// 单流对话工作区（01 `conversation` 与 `message`）。
+/// 单流对话工作区（01 `conversation` 与 `message`，ADR-0155）。
 ///
-/// 一条讨论只承载消息流与归属；题目是独立实体（[QuestionRepository]），一条
-/// 讨论可以关联零到多道题。写入一律经 [WriteTransactions]，业务行与
-/// `sync_outbox` 同一次提交（ADR-0125）。
+/// `conversation.attempt_id` 非空时表示该次作答的专属求助线程，为空时表示自由
+/// 讨论；消息行不再挂题目与作答外键，聚焦信息写进 `structured_json`。
 class ConversationRepository {
   ConversationRepository(this._db, {this._clock = systemClock});
 
@@ -31,8 +30,6 @@ class ConversationRepository {
   static ChatMessage messageFromRow(MessageRow row) => ChatMessage(
     id: row.id,
     conversationId: row.conversationId,
-    questionId: row.questionId,
-    attemptId: row.attemptId,
     role: MessageRole.fromValue(row.role),
     helpKind: MessageHelpKind.fromNullableValue(row.helpKind),
     content: row.content,
@@ -56,8 +53,8 @@ class ConversationRepository {
       id: row.id,
       goalId: row.goalId,
       materialId: row.materialId,
+      attemptId: row.attemptId,
       title: row.title,
-      endedAt: optionalDateTime(row.endedAt),
       createdAt: optionalDateTime(row.createdAt),
       updatedAt: optionalDateTime(row.updatedAt),
       deletedAt: optionalDateTime(row.deletedAt),
@@ -68,6 +65,28 @@ class ConversationRepository {
     );
   }
 
+  /// 某次作答的专属求助线程；还没有时为 `null`。
+  Future<ConversationRecord?> byAttempt(
+    String attemptId, {
+    WriteTransaction? transaction,
+  }) async {
+    final executor = writeExecutor(transaction, _db);
+    final row = await executor.selectGenerated(
+      (db) => db.conversationForAttempt(attemptId).getSingleOrNull(),
+    );
+    if (row == null) return null;
+    return ConversationRecord(
+      id: row.id,
+      goalId: row.goalId,
+      materialId: row.materialId,
+      attemptId: row.attemptId,
+      title: row.title,
+      createdAt: optionalDateTime(row.createdAt),
+      updatedAt: optionalDateTime(row.updatedAt),
+      deletedAt: optionalDateTime(row.deletedAt),
+    );
+  }
+
   /// 记录列表，按最近更新时间倒序，带出消息条数、最后一条消息摘要与末尾用户消息。
   ///
   /// [after] 是上一页最后一条记录的 `(updatedAt, id)`，按游标继续读，写入与翻页
@@ -75,7 +94,6 @@ class ConversationRepository {
   Future<List<ConversationRecord>> list({
     String? goalId,
     String? materialId,
-    bool openOnly = false,
     int? limit = 200,
     ({String updatedAt, String id})? after,
   }) async {
@@ -84,7 +102,6 @@ class ConversationRepository {
           .conversationRecords(
             goalId,
             materialId,
-            openOnly ? 1 : 0,
             after?.updatedAt,
             after?.id,
             limit,
@@ -97,8 +114,8 @@ class ConversationRepository {
           id: row.id,
           goalId: row.goalId,
           materialId: row.materialId,
+          attemptId: row.attemptId,
           title: row.title,
-          endedAt: optionalDateTime(row.endedAt),
           createdAt: optionalDateTime(row.createdAt),
           updatedAt: optionalDateTime(row.updatedAt),
           deletedAt: optionalDateTime(row.deletedAt),
@@ -124,8 +141,8 @@ class ConversationRepository {
           id: row.id,
           goalId: row.goalId,
           materialId: row.materialId,
+          attemptId: row.attemptId,
           title: row.title,
-          endedAt: optionalDateTime(row.endedAt),
           createdAt: optionalDateTime(row.createdAt),
           updatedAt: optionalDateTime(row.updatedAt),
           deletedAt: optionalDateTime(row.deletedAt),
@@ -144,6 +161,7 @@ class ConversationRepository {
     String? title,
     String? goalId,
     String? materialId,
+    String? attemptId,
     WriteTransaction? transaction,
   }) async {
     final id = newUuidV7();
@@ -153,6 +171,7 @@ class ConversationRepository {
           id,
           goalId,
           materialId,
+          attemptId,
           title?.trim() ?? '',
           txn.stamp,
         ),
@@ -195,26 +214,22 @@ class ConversationRepository {
     await txn.enqueueOutbox('conversation', id);
   });
 
+  /// 把讨论标记为某次作答的专属求助线程，或清空关联恢复自由讨论。
+  Future<void> setAttempt(
+    String id, {
+    required String? attemptId,
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.setConversationAttempt(attemptId, txn.stamp, id),
+    );
+    await txn.enqueueOutbox('conversation', id);
+  });
+
   Future<void> touch(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await txn.executor.writeGenerated(
           (db) => db.recordLastMessageTime(txn.stamp, id),
-        );
-        await txn.enqueueOutbox('conversation', id);
-      });
-
-  Future<void> end(String id, {WriteTransaction? transaction}) =>
-      _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.endConversation(txn.stamp, id),
-        );
-        await txn.enqueueOutbox('conversation', id);
-      });
-
-  Future<void> reopen(String id, {WriteTransaction? transaction}) =>
-      _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.reopenConversation(txn.stamp, id),
         );
         await txn.enqueueOutbox('conversation', id);
       });
@@ -397,25 +412,33 @@ class ConversationRepository {
     return null;
   }
 
+  /// 一道题各次作答求助线程里的消息；自由讨论里提到本题的消息不再汇入。
   Future<List<ChatMessage>> messagesForQuestion(String questionId) async {
     final rows = await _db.selectGenerated(
-      (db) => db.messagesForQuestion(questionId).get(),
+      (db) => db.messagesForQuestionHelpThreads(questionId).get(),
     );
     return rows.map(messageFromRow).toList(growable: false);
   }
 
+  /// 某次作答求助线程里的消息；经 `conversation.attempt_id` 定位线程。
   Future<List<ChatMessage>> messagesForAttempt(
     String attemptId, {
     WriteTransaction? transaction,
   }) async {
-    final rows = await writeExecutor(
-      transaction,
-      _db,
-    ).selectGenerated((db) => db.messagesForAttempt(attemptId).get());
+    final executor = writeExecutor(transaction, _db);
+    final conversation = await executor.selectGenerated(
+      (db) => db.conversationForAttempt(attemptId).getSingleOrNull(),
+    );
+    if (conversation == null) return const [];
+    final rows = await executor.selectGenerated(
+      (db) => db.messagesOfConversation(conversation.id).get(),
+    );
     return rows.map(messageFromRow).toList(growable: false);
   }
 
   /// 追加一条消息；正文、图片与结构化补充至少要有一项。
+  ///
+  /// 聚焦的题目与作答不再写消息列，改为写进 `structured_json`（ADR-0155）。
   Future<ChatMessage> append(
     String conversationId, {
     required MessageRole role,
@@ -435,7 +458,11 @@ class ConversationRepository {
       for (final hash in imageHashes)
         if (hash.trim().isNotEmpty) hash.trim(),
     ];
-    if (text.isEmpty && hashes.isEmpty && (payload?.isEmpty ?? true)) {
+    var stored = payload ?? const ChatMessagePayload();
+    if (questionId != null || attemptId != null) {
+      stored = stored.focusedOn(questionId: questionId, attemptId: attemptId);
+    }
+    if (text.isEmpty && hashes.isEmpty && stored.isEmpty) {
       throw ArgumentError('消息不能为空');
     }
     final id = newUuidV7();
@@ -445,13 +472,11 @@ class ConversationRepository {
         (db) => db.insertConversationMessage(
           id,
           conversationId,
-          questionId,
-          attemptId,
           role.value,
           helpKind?.value,
           text,
           ChatMessage.encodeHashes(hashes),
-          payload?.encode(),
+          stored.isEmpty ? null : stored.encode(),
           txn.stamp,
         ),
       );
@@ -464,13 +489,11 @@ class ConversationRepository {
     return ChatMessage(
       id: id,
       conversationId: conversationId,
-      questionId: questionId,
-      attemptId: attemptId,
       role: role,
       helpKind: helpKind,
       content: text,
       imageHashes: hashes,
-      payload: payload,
+      payload: stored.isEmpty ? null : stored,
       createdAt: now,
     );
   }

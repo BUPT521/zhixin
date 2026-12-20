@@ -19,7 +19,6 @@ import 'application/discussion_service.dart';
 import 'application/embedding_settings.dart';
 import 'application/evidence_service.dart';
 import 'application/feedback_service.dart';
-import 'application/focus_timer.dart';
 import 'application/learning_service.dart';
 import 'application/material_service.dart';
 import 'application/memory_service.dart';
@@ -29,7 +28,6 @@ import 'application/search_index_service.dart';
 import 'application/search_service.dart';
 import 'application/service_runtime.dart';
 import 'application/settings_service.dart';
-import 'application/study_log_service.dart';
 import 'application/sync_service.dart';
 import 'application/trash_service.dart';
 import 'application/undo_service.dart';
@@ -57,12 +55,10 @@ import 'data/repository/attempt_repository.dart';
 import 'data/repository/continue_queries.dart';
 import 'data/repository/conversation_repository.dart';
 import 'data/repository/evidence_repository.dart';
-import 'data/repository/knowledge_tag_repository.dart';
 import 'data/repository/material_repository.dart';
 import 'data/repository/memory_repository.dart';
 import 'data/repository/question_repository.dart';
 import 'data/repository/settings_repository.dart';
-import 'data/repository/study_log_repository.dart';
 import 'data/repository/task_repository.dart';
 import 'data/vector/embedding_config_store.dart';
 import 'domain/models/restore_inspection.dart';
@@ -163,13 +159,8 @@ class AppComposition {
     _db,
     clock: clock,
   );
-  late final KnowledgeTagRepository _tags = KnowledgeTagRepository(
-    _db,
-    clock: clock,
-  );
   late final QuestionRepository _questions = QuestionRepository(
     _db,
-    tags: _tags,
     clock: clock,
   );
   late final AttemptRepository _attempts = AttemptRepository(_db, clock: clock);
@@ -179,10 +170,6 @@ class AppComposition {
     _db,
     clock: clock,
     assets: _assets,
-  );
-  late final StudyLogRepository _studyLogs = StudyLogRepository(
-    _db,
-    clock: clock,
   );
   late final ActionReceiptRepository _receipts = ActionReceiptRepository(
     _db,
@@ -222,7 +209,6 @@ class AppComposition {
   AttachmentCache get attachmentCache => _attachmentCache;
 
   late final TimePolicyController _timePolicy = TimePolicyController(
-    settings: _settings,
     clock: clock,
     onChanged: _onTimePolicyChanged,
   );
@@ -241,12 +227,10 @@ class AppComposition {
 
   ConversationRepository get conversations => _conversations;
   QuestionRepository get questions => _questions;
-  KnowledgeTagRepository get tags => _tags;
   AttemptRepository get attempts => _attempts;
   TaskRepository get tasks => _tasks;
   MemoryRepository get memories => _memories;
   MaterialRepository get materials => _materials;
-  StudyLogRepository get studyLogs => _studyLogs;
   ActionReceiptRepository get receipts => _receipts;
 
   late final EvidenceRepository _evidenceRepository = EvidenceRepository(_db);
@@ -322,12 +306,7 @@ class AppComposition {
       learning: _learning,
       context: _context,
     ),
-    study: StudyServices(
-      plan: _plan,
-      studyLogs: _studyLogService,
-      focus: focus,
-      continueLast: _continueLast,
-    ),
+    study: StudyServices(plan: _plan, continueLast: _continueLast),
     library: LibraryServices(
       material: _material,
       search: _search,
@@ -366,8 +345,6 @@ class AppComposition {
     tasks: _tasks,
     attempts: _attempts,
     questions: _questions,
-    tags: _tags,
-    studyLogs: _studyLogs,
     memories: _memories,
     conversations: _conversations,
     materials: _materials,
@@ -427,7 +404,6 @@ class AppComposition {
     questions: _questions,
     attempts: _attempts,
     conversations: _conversations,
-    tags: _tags,
     memories: _memories,
     receipts: _receipts,
     tasks: _tasks,
@@ -443,18 +419,6 @@ class AppComposition {
     transactions: _transactions,
     receipts: _receipts,
   );
-
-  late final StudyLogService _studyLogService = StudyLogService(
-    studyLogs: _studyLogs,
-    settings: _settings,
-    transactions: _transactions,
-    runtime: _runtime,
-    receipts: _receipts,
-  );
-
-  /// 专注计时读数在应用根上只建一份：讨论页、材料页与提示都读同一份状态。
-  FocusTimer? _focusTimer;
-  FocusTimer get focus => _focusTimer ??= FocusTimer(logs: _studyLogService);
 
   late final MemoryService _memoryEdit = MemoryService(
     _memories,
@@ -1004,8 +968,6 @@ class AppComposition {
       }
     }
     _operationEpoch++;
-    _focusTimer?.dispose();
-    _focusTimer = null;
     final attachmentsDone = maintenance.dispose();
     if (_dbWired) {
       _db.stopLiveQueries();

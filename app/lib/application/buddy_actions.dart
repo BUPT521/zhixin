@@ -5,6 +5,7 @@ import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/memory_draft.dart';
+import '../domain/models/zhixin_link.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
@@ -94,8 +95,7 @@ Future<ApplyResult> applyMemoryDrafts({
   required MemoryRepository memories,
   required ActionReceiptRepository receipts,
   required List<MemoryDraft> drafts,
-  required MemorySourceKind sourceKind,
-  String? sourceId,
+  ZhixinLink? link,
   String? conversationId,
   WriteTransaction? transaction,
   Clock clock = systemClock,
@@ -136,8 +136,7 @@ Future<ApplyResult> applyMemoryDrafts({
             id: memoryId,
             content: content,
             isPinned: draft.isPinned,
-            sourceKind: sourceKind,
-            sourceId: sourceId,
+            link: link,
             validUntil: draft.validUntil,
             transaction: txn,
           );
@@ -199,6 +198,7 @@ Future<ApplyResult> applyMemoryDrafts({
             content: content,
             isPinned: nextPinned,
             validUntil: draft.validUntil,
+            link: link,
             transaction: txn,
           );
           final summary = '已修改记忆：$content';
@@ -299,8 +299,7 @@ Future<AcceptedMemory> confirmMemoryDraft({
   required MemoryRepository memories,
   required ActionReceiptRepository receipts,
   required MemoryDraft draft,
-  required MemorySourceKind sourceKind,
-  required String sourceId,
+  ZhixinLink? link,
   String? conversationId,
   required Clock clock,
   required Future<void> Function(MemoryCardStatus status, String? receiptId)
@@ -311,8 +310,7 @@ Future<AcceptedMemory> confirmMemoryDraft({
     memories: memories,
     receipts: receipts,
     drafts: [draft],
-    sourceKind: sourceKind,
-    sourceId: sourceId,
+    link: link,
     conversationId: conversationId,
     transaction: transaction,
     clock: clock,

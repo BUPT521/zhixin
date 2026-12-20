@@ -190,14 +190,7 @@ class TrashService {
             where: 'question_id = ?',
             whereArgs: [entry.id],
           );
-          await deleteRows(
-            txn.executor,
-            'question_tag',
-            where: 'question_id = ?',
-            whereArgs: [entry.id],
-          );
           txn.touchTable('attempt');
-          txn.touchTable('question_tag');
         case TrashKind.conversation:
           await deleteRows(
             txn.executor,

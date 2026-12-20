@@ -10,6 +10,8 @@ class ChatMessagePayload {
     this.helpKind,
     this.reviewHelp = false,
     this.hintLevel,
+    this.questionId,
+    this.attemptId,
     this.fromModel,
     this.stopped = false,
     this.interrupted = false,
@@ -32,6 +34,12 @@ class ChatMessagePayload {
   final String? helpKind;
   final bool reviewHelp;
   final int? hintLevel;
+
+  /// 消息聚焦的题目主键；schema 42 起聚焦信息只存在 `structured_json` 里。
+  final String? questionId;
+
+  /// 消息聚焦的作答主键；schema 42 起聚焦信息只存在 `structured_json` 里。
+  final String? attemptId;
   final bool? fromModel;
   final bool stopped;
   final bool interrupted;
@@ -54,6 +62,8 @@ class ChatMessagePayload {
       !reviewHelp &&
       helpKind == null &&
       hintLevel == null &&
+      questionId == null &&
+      attemptId == null &&
       fromModel == null &&
       !stopped &&
       !interrupted &&
@@ -86,6 +96,33 @@ class ChatMessagePayload {
 
   ChatMessagePayload withNotice(Notice notice) =>
       notices.contains(notice) ? this : copyWith(notices: [...notices, notice]);
+
+  /// 记下本条消息聚焦的题目与作答，其余结构化补充不变。
+  ChatMessagePayload focusedOn({String? questionId, String? attemptId}) =>
+      ChatMessagePayload(
+        helpKind: helpKind,
+        reviewHelp: reviewHelp,
+        hintLevel: hintLevel,
+        questionId: questionId,
+        attemptId: attemptId,
+        fromModel: fromModel,
+        stopped: stopped,
+        interrupted: interrupted,
+        modelFailed: modelFailed,
+        failureName: failureName,
+        quotaReason: quotaReason,
+        notices: notices,
+        memoryItems: memoryItems,
+        nextSteps: nextSteps,
+        citations: citations,
+        questionProposals: questionProposals,
+        acceptedTitles: acceptedTitles,
+        acceptedStepIds: acceptedStepIds,
+        dismissedTitles: dismissedTitles,
+        dismissedStepIds: dismissedStepIds,
+        operations: operations,
+        usedPages: usedPages,
+      );
 
   ChatMessagePayload acceptedStep(
     String title, {
@@ -200,6 +237,8 @@ class ChatMessagePayload {
     helpKind: helpKind,
     reviewHelp: reviewHelp,
     hintLevel: hintLevel,
+    questionId: questionId,
+    attemptId: attemptId,
     fromModel: fromModel,
     stopped: stopped,
     interrupted: interrupted,
@@ -223,6 +262,8 @@ class ChatMessagePayload {
     if (helpKind != null) 'help_kind': helpKind,
     if (reviewHelp) 'review_help': true,
     if (hintLevel != null) 'hint_level': hintLevel,
+    if (questionId != null) 'question_id': questionId,
+    if (attemptId != null) 'attempt_id': attemptId,
     if (fromModel != null) 'model': fromModel,
     if (stopped) 'stopped': true,
     if (interrupted) 'interrupted': true,
@@ -274,6 +315,12 @@ class ChatMessagePayload {
       reviewHelp: map['review_help'] == true,
       helpKind: map['help_kind'] is String ? map['help_kind'] as String : null,
       hintLevel: (map['hint_level'] as num?)?.toInt(),
+      questionId: map['question_id'] is String
+          ? map['question_id'] as String
+          : null,
+      attemptId: map['attempt_id'] is String
+          ? map['attempt_id'] as String
+          : null,
       fromModel: map['model'] is bool ? map['model'] as bool : null,
       stopped: map['stopped'] == true,
       interrupted: map['interrupted'] == true,

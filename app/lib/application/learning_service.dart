@@ -10,7 +10,6 @@ import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
 import '../data/repository/conversation_repository.dart';
-import '../data/repository/knowledge_tag_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
@@ -32,7 +31,7 @@ import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
 
-/// 一道题的当前视图：原题（复习屏蔽态下隐去参考解法）、历史尝试、当前草稿与近期消息。
+/// 一道题的当前视图：原题、历史尝试、当前草稿与帮助线程消息。
 class QuestionView {
   const QuestionView({
     required this.question,
@@ -40,9 +39,7 @@ class QuestionView {
     this.openAttempt,
     this.recentMessages = const [],
     this.memoryItems = const [],
-    this.hideSpoilers = false,
     this.originConversationId,
-    this._hasSubmittedAttempt,
   });
 
   final Question question;
@@ -51,31 +48,27 @@ class QuestionView {
   final List<ChatMessage> recentMessages;
   final List<MemoryItemView> memoryItems;
 
-  /// 这道题真正的来源讨论；求助自动建出的会话没有用户讨论消息，不算来源。
+  /// 这道题真正的来源讨论；求助线程不占用来源，来源为空时这里也为空。
   final String? originConversationId;
 
-  /// 为真时表明正处于防剧透复习状态，界面不得展示历史回答或参考解法。
-  final bool hideSpoilers;
-
-  final bool? _hasSubmittedAttempt;
-
-  /// 是否至少已有一次已提交的作答（防剧透模式下 [attempts] 会被清空，因此单独保留）。
-  bool get hasSubmittedAttempt =>
-      _hasSubmittedAttempt ?? attempts.any((attempt) => attempt.submitted);
+  /// 是否至少已有一次已提交的作答。
+  bool get hasSubmittedAttempt => attempts.any((attempt) => attempt.submitted);
 }
 
 class HelpResult {
   const HelpResult({
     required this.outcome,
     required this.attempt,
-    this.deliveredHintLevel,
+    this.usedHint = false,
     this.gradeResult,
     this.skipped = const [],
   });
 
   final AnswerOutcome outcome;
   final Attempt attempt;
-  final int? deliveredHintLevel;
+
+  /// 本次提示或讲解是否实际交付了有效正文；交付后作答记为借助提示。
+  final bool usedHint;
   final GradeAttemptDraft? gradeResult;
   final List<MemorySkip> skipped;
 
@@ -91,7 +84,7 @@ class RecordsFilter {
     this.goalId,
     this.unassignedOnly = false,
     this.mastery,
-    this.tagId,
+    this.tagName,
   });
 
   static const none = RecordsFilter();
@@ -99,31 +92,31 @@ class RecordsFilter {
   final String? goalId;
   final bool unassignedOnly;
   final QuestionMastery? mastery;
-  final String? tagId;
+  final String? tagName;
 
   bool get isActive =>
-      goalId != null || unassignedOnly || mastery != null || tagId != null;
+      goalId != null || unassignedOnly || mastery != null || tagName != null;
 
   RecordsFilter withGoal({String? goalId, bool unassigned = false}) =>
       RecordsFilter(
         goalId: unassigned ? null : goalId,
         unassignedOnly: unassigned,
         mastery: mastery,
-        tagId: tagId,
+        tagName: tagName,
       );
 
   RecordsFilter withMastery(QuestionMastery? mastery) => RecordsFilter(
     goalId: goalId,
     unassignedOnly: unassignedOnly,
     mastery: mastery,
-    tagId: tagId,
+    tagName: tagName,
   );
 
-  RecordsFilter withTag(String? tagId) => RecordsFilter(
+  RecordsFilter withTag(String? tagName) => RecordsFilter(
     goalId: goalId,
     unassignedOnly: unassignedOnly,
     mastery: mastery,
-    tagId: tagId,
+    tagName: tagName,
   );
 
   @override
@@ -132,10 +125,10 @@ class RecordsFilter {
       other.goalId == goalId &&
       other.unassignedOnly == unassignedOnly &&
       other.mastery == mastery &&
-      other.tagId == tagId;
+      other.tagName == tagName;
 
   @override
-  int get hashCode => Object.hash(goalId, unassignedOnly, mastery, tagId);
+  int get hashCode => Object.hash(goalId, unassignedOnly, mastery, tagName);
 }
 
 class RecordsView {
@@ -149,16 +142,17 @@ class RecordsView {
   final List<LearningGoal> goals;
   final List<ConversationRecord> records;
   final List<Question> questions;
-  final List<KnowledgeTag> tags;
+
+  /// 题库里出现过的知识点名称，供筛选面板使用。
+  final List<String> tags;
 }
 
-/// 题目、作答、分级提示、批改与间隔复习主服务（ADR-0121 / ADR-0123）。
+/// 题目、作答、提示、批改与间隔复习主服务（ADR-0121 / ADR-0154 / ADR-0155）。
 class LearningService {
   LearningService({
     required this.questions,
     required this.attempts,
     required this.conversations,
-    required this.tags,
     required this.memories,
     required this.receipts,
     required this.tasks,
@@ -176,7 +170,6 @@ class LearningService {
   final QuestionRepository questions;
   final AttemptRepository attempts;
   final ConversationRepository conversations;
-  final KnowledgeTagRepository tags;
   final MemoryRepository memories;
   final ActionReceiptRepository receipts;
   final TaskRepository tasks;
@@ -187,50 +180,18 @@ class LearningService {
 
   static const int _recentMessageCount = 10;
 
-  Future<QuestionView> loadQuestion(
-    String questionId, {
-    bool reviewMode = false,
-    bool revealHistory = false,
-  }) async {
+  Future<QuestionView> loadQuestion(String questionId) async {
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
     final recordAttempts = await attempts.forQuestion(questionId);
-    final hasSubmitted = recordAttempts.any((attempt) => attempt.submitted);
     final open = recordAttempts.where((attempt) => attempt.isOpen).firstOrNull;
     final originConversationId = await _originConversationIdOf(loaded);
-    final hideSpoilers =
-        (reviewMode || open?.redoOfAttemptId != null) &&
-        !revealHistory &&
-        (open == null || !open.submitted);
-
-    if (hideSpoilers) {
-      final hints = open == null
-          ? const <ChatMessage>[]
-          : (await conversations.messagesForAttempt(open.id))
-                .where(
-                  (m) =>
-                      m.questionId == questionId &&
-                      m.payload?.reviewHelp == true &&
-                      m.helpKind == MessageHelpKind.hint,
-                )
-                .toList();
-      return QuestionView(
-        question: loaded.copyWith(referenceSolution: ''),
-        attempts: const [],
-        openAttempt: open,
-        recentMessages: hints,
-        memoryItems: await _memoryItemsFromMessages(hints),
-        hideSpoilers: true,
-        originConversationId: originConversationId,
-        hasSubmittedAttempt: hasSubmitted,
-      );
-    }
 
     final byQuestion = await conversations.messagesForQuestion(questionId);
-    final recent = byQuestion.isNotEmpty || loaded.conversationId == null
+    final recent = byQuestion.isNotEmpty || originConversationId == null
         ? byQuestion
         : await conversations.recent(
-            loaded.conversationId!,
+            originConversationId,
             limit: _recentMessageCount,
           );
     final visibleRecent = recent.length <= _recentMessageCount
@@ -243,14 +204,11 @@ class LearningService {
       openAttempt: open,
       recentMessages: visibleRecent,
       memoryItems: memoryItems,
-      hideSpoilers: false,
       originConversationId: originConversationId,
-      hasSubmittedAttempt: hasSubmitted,
     );
   }
 
-  /// 来源讨论只看会话里是否真有用户发言；`question.conversation_id` 也可能
-  /// 由独立题首次求助时自动建立的会话写入，单看编号会把帮助会话误当来源。
+  /// 来源讨论只看链接指向的会话里是否真有用户发言；求助线程不算来源。
   Future<String?> _originConversationIdOf(Question question) async {
     final conversationId = question.conversationId;
     if (conversationId == null) return null;
@@ -258,32 +216,24 @@ class LearningService {
     return first == null ? null : conversationId;
   }
 
-  Stream<QuestionView> watchQuestion(
-    String questionId, {
-    bool reviewMode = false,
-    bool revealHistory = false,
-  }) => runtime.watch(
+  Stream<QuestionView> watchQuestion(String questionId) => runtime.watch(
     tables: ScreenTables.question,
-    read: () => loadQuestion(
-      questionId,
-      reviewMode: reviewMode,
-      revealHistory: revealHistory,
-    ),
+    read: () => loadQuestion(questionId),
   );
 
   Future<List<Question>> dueQuestions() => questions.due(runtime.policy.now);
 
   Future<int> dueQuestionCount() => questions.dueCount(runtime.policy.now);
 
-  /// 主动复习一轮的题号：按目标与标签交集筛选，包含已掌握题。开始时固定
+  /// 主动复习一轮的题号：按课程与标签交集筛选，包含已掌握题。开始时固定
   /// 这组题号，之后每题的调度变化不再影响本轮。
   Future<List<String>> activeReviewIds({
     String? goalId,
-    List<String> tagIds = const [],
+    List<String> tagNames = const [],
   }) async {
     final queue = await questions.reviewQueue(
       goalId: goalId,
-      tagIds: tagIds,
+      tagNames: tagNames,
       now: runtime.policy.now,
     );
     return [for (final question in queue) question.id];
@@ -293,13 +243,13 @@ class LearningService {
     String? goalId,
     String? materialId,
     QuestionMastery? mastery,
-    String? tagId,
+    String? tagName,
     int? limit,
   }) => questions.list(
     goalId: goalId,
     materialId: materialId,
     mastery: mastery,
-    tagId: tagId,
+    tagName: tagName,
     limit: limit,
   );
 
@@ -317,16 +267,15 @@ class LearningService {
     ({String updatedAt, String id})? after,
   }) async {
     final goalFilter = filter.unassignedOnly ? null : filter.goalId;
-    final (goals, rawRecords, rawQuestions, availableTags) = await (
+    final (goals, rawRecords, rawQuestions) = await (
       tasks.goals(),
       conversations.list(goalId: goalFilter, limit: limit, after: after),
       questions.list(
         goalId: goalFilter,
         mastery: filter.mastery,
-        tagId: filter.tagId,
+        tagName: filter.tagName,
         limit: limit,
       ),
-      tags.list(),
     ).wait;
 
     final filteredRecords = filter.unassignedOnly
@@ -335,28 +284,28 @@ class LearningService {
     final filteredQuestions = filter.unassignedOnly
         ? rawQuestions.where((q) => q.goalId == null).toList(growable: false)
         : rawQuestions;
-    // 整页题目的作答与标签各用一条语句取回：逐题查询会把一页变成三倍的
-    // 语句数，页面越长越明显（S2 第 5 节“记录列表与仓库”）。
+    // 整页题目的作答用一条语句取回：逐题查询会把一页变成数倍的语句数。
     final questionIds = [for (final question in filteredQuestions) question.id];
     final latestAttempts = await attempts.latestSubmittedByQuestion(
       questionIds,
     );
     final openAttempts = await attempts.openByQuestion(questionIds);
-    final questionTags = await tags.byQuestion(questionIds);
     final hydratedQuestions = [
       for (final question in filteredQuestions)
         question.copyWith(
           lastAttempt: latestAttempts[question.id],
           openDraft: openAttempts[question.id],
-          tags: questionTags[question.id] ?? const [],
         ),
     ];
+    final tags = <String>{
+      for (final question in hydratedQuestions) ...question.tags,
+    }.toList(growable: false)..sort();
 
     return RecordsView(
       goals: goals,
       records: filteredRecords,
       questions: hydratedQuestions,
-      tags: availableTags,
+      tags: tags,
     );
   }
 
@@ -391,12 +340,7 @@ class LearningService {
         sameImage.add(q);
       }
     }
-    return withQuestionTags([...both, ...sameText, ...sameImage]);
-  }
-
-  Future<List<Question>> withQuestionTags(List<Question> items) async {
-    final byId = await tags.byQuestion(items.map((q) => q.id));
-    return [for (final q in items) q.copyWith(tags: byId[q.id] ?? const [])];
+    return [...both, ...sameText, ...sameImage];
   }
 
   /// 录入一道独立题目，并自动建立初始草稿作答。
@@ -449,11 +393,9 @@ class LearningService {
           stem: text,
           imageHashes: ingested.refs,
           referenceSolution: referenceSolution,
+          tags: tagNames,
           transaction: txn,
         );
-        if (tagNames.isNotEmpty) {
-          await questions.setTags(questionId, tagNames, transaction: txn);
-        }
         await attempts.ensureOpen(questionId, transaction: txn);
         return questionId;
       });
@@ -467,17 +409,10 @@ class LearningService {
     bool independentRedo = false,
   }) async {
     final requestEpoch = runtime.dataEpoch;
-    final previous = independentRedo
-        ? await attempts.latestSubmitted(questionId)
-        : null;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       if (independentRedo) {
-        return attempts.restartAsRedo(
-          questionId,
-          redoOfAttemptId: previous?.id,
-          transaction: txn,
-        );
+        return attempts.restartAsRedo(questionId, transaction: txn);
       }
       return attempts.ensureOpen(questionId, transaction: txn);
     });
@@ -505,16 +440,13 @@ class LearningService {
     });
   }
 
-  /// 对一道题发起分级提示（L1–L5）、分步讲解、过程检查或正式批改（ADR-0123）。
+  /// 对一道题发起提示、分步讲解或正式批改（ADR-0154）。
   ///
-  /// 只有当分级提示实际向界面交付非空有效正文后，才推进 `attempt.maxHintLevel` 与
-  /// `question.hintLevel`；断网、取消或空返回均不推进等级。
+  /// 提示与讲解交付有效正文后把本次作答记为借助提示，随后由掌握度规则按
+  /// “借助提示答对”结算；批改只写入模型结论，不改自评与掌握度。
   Future<HelpResult> help({
     required String questionId,
     required BuddyMode mode,
-    int? hintLevel,
-    bool reviewMode = false,
-    bool revealHistoryInReview = false,
     String draftInput = '',
     Set<String> broughtIdentities = const {},
     void Function(String text)? onText,
@@ -541,27 +473,12 @@ class LearningService {
         : storedAttempt.answerText;
     final activeAttempt = storedAttempt.copyWith(answerText: effectiveDraft);
 
-    final nextLevel = mode == BuddyMode.hint
-        ? (hintLevel ??
-                  (storedAttempt.maxHintLevel < maxHintLevelLimit
-                      ? storedAttempt.maxHintLevel + 1
-                      : maxHintLevelLimit))
-              .clamp(1, maxHintLevelLimit)
-        : null;
-
-    final reviewing = reviewMode || storedAttempt.redoOfAttemptId != null;
-    final reusedPages = await _usedPagesOfLatestHelp(
-      reviewing,
-      storedAttempt.id,
-    );
+    final reusedPages = await _usedPagesOfLatestHelp(storedAttempt.id);
     final facts = await context.load(
       ContextRequest(
         question: loaded,
         attempt: activeAttempt,
         mode: mode,
-        hintLevel: nextLevel,
-        reviewMode: reviewing,
-        revealHistoryInReview: revealHistoryInReview,
         goalId: loaded.goalId,
         materialId: loaded.materialId,
         pageNo: loaded.pageNo,
@@ -572,11 +489,7 @@ class LearningService {
       ),
     );
 
-    final prompt = modePrompt(
-      mode,
-      hintLevel: nextLevel,
-      reviewMode: facts.hideSpoilers,
-    );
+    final prompt = modePrompt(mode);
     final run = await runAnswer(
       ai: ai,
       filesDir: () => runtime.filesDir,
@@ -597,7 +510,7 @@ class LearningService {
       outcome = outcome.copyWith(text: '');
     }
 
-    int? deliveredHintLevel;
+    var usedHint = false;
     final gradeResult = run.usable ? run.answer?.gradeResult : null;
     final skipped = <MemorySkip>[];
     final cards = memoryCards(
@@ -607,8 +520,7 @@ class LearningService {
 
     final deliveredText = outcome.text.trim();
     // 已经到达的正文仍然保存为消息，供界面恢复与重试；只有完整可用的回答才
-    // 算有效提示交付，停止、中断与截断的局部正文不推进提示等级（ADR-0123
-    // 决定 3）。
+    // 算有效提示交付，停止、中断与截断的局部正文不标记使用提示。
     final delivered =
         !outcome.modelFailed && outcome.fromModel && deliveredText.isNotEmpty;
     final effectiveDelivery = outcome.usable && deliveredText.isNotEmpty;
@@ -630,56 +542,22 @@ class LearningService {
             target.questionId != questionId) {
           throw const UserFailure('题目或作答已删除，无法保存回答');
         }
-        var convId = reviewing
-            ? (await conversations.messagesForAttempt(
-                    target.id,
-                    transaction: txn,
-                  ))
-                  .where(
-                    (m) =>
-                        m.payload?.reviewHelp == true &&
-                        m.questionId == questionId,
-                  )
-                  .lastOrNull
-                  ?.conversationId
-            : current.conversationId;
-        if (convId == null ||
-            await conversations.byId(convId, transaction: txn) == null) {
-          convId = await conversations.create(
-            title: current.displayStem,
-            goalId: current.goalId,
-            materialId: current.materialId,
-            transaction: txn,
-          );
-          if (!reviewing) {
-            await txn.updateValues('question', questionId, {
-              'conversation_id': convId,
-            });
-          }
-        }
+        // 每次作答的求助消息都写进它的专属线程；线程经 attempt_id 显式归属。
+        var thread = await conversations.byAttempt(target.id, transaction: txn);
+        final convId =
+            thread?.id ??
+            await conversations.create(
+              title: current.displayStem,
+              goalId: current.goalId,
+              materialId: current.materialId,
+              attemptId: target.id,
+              transaction: txn,
+            );
         String? gradeReceipt;
 
-        if (mode == BuddyMode.hint && nextLevel != null && effectiveDelivery) {
-          final updatedHint = advanceDeliveredHintLevel(
-            currentMaxHintLevel: target.maxHintLevel,
-            deliveredLevel: nextLevel,
-            deliveredContent: deliveredText,
-          );
-          if (updatedHint > target.maxHintLevel) {
-            deliveredHintLevel = updatedHint;
-            await attempts.raiseHintLevel(
-              target.id,
-              updatedHint,
-              transaction: txn,
-            );
-          }
-          if (updatedHint > current.hintLevel) {
-            await questions.raiseHintLevel(
-              questionId,
-              updatedHint,
-              transaction: txn,
-            );
-          }
+        if (mode == BuddyMode.hint && effectiveDelivery) {
+          await attempts.markUsedHint(target.id, transaction: txn);
+          usedHint = true;
         }
         if (mode == BuddyMode.grade && gradeResult != null) {
           await attempts.setModelAssessment(
@@ -710,19 +588,16 @@ class LearningService {
           convId,
           role: MessageRole.assistant,
           questionId: questionId,
-          attemptId: storedAttempt.id,
+          attemptId: target.id,
           helpKind: switch (mode) {
             BuddyMode.hint => MessageHelpKind.hint,
             BuddyMode.explain => MessageHelpKind.explain,
-            BuddyMode.check => MessageHelpKind.check,
             BuddyMode.grade => MessageHelpKind.grade,
             BuddyMode.chat => null,
           },
           content: outcome.text,
           payload: ChatMessagePayload(
             helpKind: mode.value,
-            reviewHelp: reviewing,
-            hintLevel: deliveredHintLevel,
             fromModel: outcome.fromModel,
             stopped: outcome.stopped,
             interrupted: outcome.interrupted,
@@ -761,21 +636,16 @@ class LearningService {
     return HelpResult(
       outcome: outcome,
       attempt: refreshed ?? storedAttempt,
-      deliveredHintLevel: deliveredHintLevel,
+      usedHint: usedHint,
       gradeResult: gradeResult,
       skipped: skipped,
     );
   }
 
-  Future<List<(String, int)>> _usedPagesOfLatestHelp(
-    bool reviewMode,
-    String attemptId,
-  ) async {
+  Future<List<(String, int)>> _usedPagesOfLatestHelp(String attemptId) async {
     final recent = await conversations.messagesForAttempt(attemptId);
     for (final message in recent.reversed) {
-      if (message.role == MessageRole.assistant &&
-          (message.payload?.reviewHelp ?? false) == reviewMode &&
-          message.helpKind != null) {
+      if (message.role == MessageRole.assistant && message.helpKind != null) {
         return reusedPageKeysOf(
           message.payload?.usedPages ?? const <ChatUsedPage>[],
         );
@@ -784,11 +654,11 @@ class LearningService {
     return const [];
   }
 
-  /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0123）。
+  /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0154）。
   ///
   /// [masteryOverride] 是用户在订正视图里手动点选的掌握度；传入时按
   /// `manualMasteryOverride` 计算调度，与自评一起写进同一次提交与同一张回执，
-  /// 撤销时整组恢复。不传时仍按 `nextMasteryTransition` 自动结算，保持兼容。
+  /// 撤销时整组恢复。不传时仍按 `nextMasteryTransition` 自动结算。
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
@@ -830,7 +700,7 @@ class LearningService {
                   transaction: txn,
                 ),
               ),
-              maxHintLevel: before.maxHintLevel,
+              usedHint: before.usedHint,
               now: now,
             )
           : manualMasteryOverride(
@@ -854,15 +724,7 @@ class LearningService {
         isCorrect: effectiveCorrect,
         transaction: txn,
       );
-      await questions.applySchedule(
-        question.id,
-        transition,
-        hintLevel: before.maxHintLevel > question.hintLevel
-            ? before.maxHintLevel
-            : question.hintLevel,
-        lastAttemptedAt: now,
-        transaction: txn,
-      );
+      await questions.applySchedule(question.id, transition, transaction: txn);
       if (tagNames != null) {
         await questions.setTags(question.id, tagNames, transaction: txn);
       }
@@ -913,100 +775,7 @@ class LearningService {
     });
   }
 
-  /// 以当前题为主，保留题干和出处，迁移另一题的练习与关联记录。
-  Future<WriteResult> mergeQuestions({
-    required String sourceId,
-    required String targetId,
-  }) {
-    final epoch = runtime.dataEpoch;
-    return transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, epoch);
-      if (sourceId == targetId) throw const UserFailure('不能合并同一道题');
-      final source = await questions.byId(sourceId, transaction: txn);
-      final target = await questions.byId(targetId, transaction: txn);
-      if (source == null || target == null) throw const UserFailure('题目已经删除');
-      final open = await attempts.openFor(sourceId, transaction: txn);
-      String? redundant;
-      if (open != null &&
-          await attempts.openFor(targetId, transaction: txn) != null) {
-        if (open.answerText.isNotEmpty ||
-            open.solutionNote.isNotEmpty ||
-            open.feedback.isNotEmpty ||
-            open.modelResult != null ||
-            open.maxHintLevel > 0 ||
-            open.redoOfAttemptId != null ||
-            open.modelBasis != null ||
-            open.isCorrect != null ||
-            (await conversations.messagesForAttempt(
-              open.id,
-              transaction: txn,
-            )).isNotEmpty) {
-          throw const UserFailure('两题都有草稿，请先提交其中一份再合并');
-        }
-        redundant = open.id;
-      }
-      final names = <String>{
-        for (final id in [targetId, sourceId])
-          for (final tag in await tags.forQuestion(id, transaction: txn))
-            tag.name,
-      }.toList();
-      final undo = QuestionUndo(txn);
-      await undo.capture(questionId: sourceId);
-      await undo.capture(
-        questionId: targetId,
-        goalId: target.goalId,
-        tagNames: names,
-      );
-      await undo.moveReferences(sourceId, targetId, redundantDraft: redundant);
-      final solutions = {
-        target.referenceSolution.trim(),
-        source.referenceSolution.trim(),
-      }..remove('');
-      final latest =
-          source.lastAttemptedAt != null &&
-              (target.lastAttemptedAt == null ||
-                  source.lastAttemptedAt!.isAfter(target.lastAttemptedAt!))
-          ? source
-          : target;
-      final schedule =
-          target.nextReviewAt == null ||
-              (source.nextReviewAt != null &&
-                  source.nextReviewAt!.isBefore(target.nextReviewAt!))
-          ? (source.nextReviewAt == null ? latest : source)
-          : target;
-      await txn.updateValues('question', targetId, {
-        'stem': target.stem.trim().isEmpty ? source.stem : target.stem,
-        'image_hashes_json': jsonEncode(
-          {...target.imageHashes, ...source.imageHashes}.toList(),
-        ),
-        'reference_solution': solutions.join('\n\n'),
-        'review_count': source.reviewCount + target.reviewCount,
-        'hint_level': source.hintLevel > target.hintLevel
-            ? source.hintLevel
-            : target.hintLevel,
-        'mastery': schedule.mastery.value,
-        'interval_days': schedule.intervalDays,
-        'next_review_at': schedule.nextReviewAt == null
-            ? null
-            : formatDateTime(schedule.nextReviewAt!),
-        'last_attempted_at': latest.lastAttemptedAt == null
-            ? null
-            : formatDateTime(latest.lastAttemptedAt!),
-      });
-      await questions.setTags(targetId, names, transaction: txn);
-      await questions.delete(sourceId, transaction: txn);
-      await receipts.create(
-        actionKind: 'merge_questions',
-        summary: '合并题目：${target.displayStem}',
-        undoPayloadJson: await undo.encode(),
-        conversationId: target.conversationId,
-        transaction: txn,
-      );
-      return txn.result();
-    });
-  }
-
-  /// 删除一道题：题目进入回收站，历史作答与标签关联保留在库里。
+  /// 删除一道题：题目进入回收站，历史作答保留在库里。
   Future<WriteResult> deleteQuestion(String questionId) {
     return transactions.run((txn) async {
       final question = await questions.byId(questionId, transaction: txn);
@@ -1079,9 +848,7 @@ class LearningService {
     });
   }
 
-  /// 把题目移到另一个学习目标或移出目标；只改归属，不动题干与调度。
-  ///
-  /// 返回带回执的写入结果，撤销时把 `question.goal_id` 恢复到写入前的值。
+  /// 把题目移到另一个课程或移出课程；只改归属，不动题干与调度。
   Future<WriteResult> setQuestionGoal(String questionId, String? goalId) {
     return transactions.run((txn) async {
       final question = await questions.byId(questionId, transaction: txn);
