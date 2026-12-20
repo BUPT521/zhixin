@@ -109,23 +109,23 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   }
 
   Future<void> _loadSourceTitles(List<Memory> memories) async {
-    final ids = <String>{};
+    final links = <String, ZhixinLink>{};
     for (final memory in memories) {
       final link = memory.link;
       if (link != null &&
           link.kind == ZhixinLinkKind.conversation &&
           !_sourceTitles.containsKey(link.id)) {
-        ids.add(link.id);
+        links[link.id] = link;
       }
     }
-    if (ids.isEmpty) return;
+    if (links.isEmpty) return;
     final discussion = AppScope.of(context).chat.discussion;
-    for (final id in ids) {
+    for (final entry in links.entries) {
       try {
-        final record = await discussion.conversationOfMessage(id);
-        _sourceTitles[id] = record?.displayTitle ?? '';
+        final record = await discussion.conversationOfLink(entry.value);
+        _sourceTitles[entry.key] = record?.displayTitle ?? '';
       } catch (_) {
-        _sourceTitles[id] = '';
+        _sourceTitles[entry.key] = '';
       }
     }
   }

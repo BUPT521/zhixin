@@ -183,6 +183,20 @@ class DiscussionService {
     return conversations.byId(message.conversationId);
   }
 
+  /// 按记忆出处的站内链接找到来源讨论。
+  ///
+  /// 会话链接可以带精确消息（`#messageId`）：先按消息定位所属讨论，消息已删除
+  /// 时再退回会话主键；两者都不在时返回空，面板写“来源已删除”。
+  Future<ConversationRecord?> conversationOfLink(ZhixinLink link) async {
+    if (link.kind != ZhixinLinkKind.conversation) return null;
+    final messageId = link.messageId;
+    if (messageId != null) {
+      final viaMessage = await conversationOfMessage(messageId);
+      if (viaMessage != null) return viaMessage;
+    }
+    return conversations.byId(link.id);
+  }
+
   Stream<ConversationView> watchConversation(
     String id, {
     List<ChatMessage> olderMessages = const [],
