@@ -18,11 +18,14 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if strings.Contains(terms.Markdown, "'''") || strings.Contains(terms.Markdown, "$legalUpdatedAt") {
 		t.Fatal("用户须知里残留 Dart 的字符串包裹或变量")
 	}
-	if !strings.Contains(terms.Markdown, "最后更新：2026-12-18") {
+	if !strings.Contains(terms.Markdown, "最后更新：2026-12-20") {
 		t.Fatal("用户须知里缺少写死的更新日期")
 	}
 	if !strings.Contains(terms.Markdown, "账号是可选的") {
 		t.Fatal("用户须知的正文没有提到账号是可选的")
+	}
+	if !strings.Contains(terms.Markdown, "百度智能云") || !strings.Contains(terms.Markdown, "PaddleOCR 官方托管 API") {
+		t.Fatal("用户须知没有写明 PaddleOCR 托管 API 的第三方处理")
 	}
 
 	privacy := Privacy()
@@ -35,12 +38,17 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if strings.Contains(privacy.Markdown, "'''") || strings.Contains(privacy.Markdown, "$legalUpdatedAt") {
 		t.Fatal("隐私政策里残留 Dart 的字符串包裹或变量")
 	}
-	if !strings.Contains(privacy.Markdown, "最后更新：2026-12-18") {
+	if !strings.Contains(privacy.Markdown, "最后更新：2026-12-20") {
 		t.Fatal("隐私政策里缺少写死的更新日期")
 	}
 	// 管道表格是两份正文里唯一需要按列解析的结构。
 	if !strings.Contains(privacy.Markdown, "| 场景 | 收集的信息 | 用途 | 是否必需 |") {
 		t.Fatal("隐私政策里的收集信息表格不见了")
+	}
+	if !strings.Contains(privacy.Markdown, "| 云端 PDF 精细解析 |") ||
+		!strings.Contains(privacy.Markdown, "百度智能云（PaddleOCR 官方托管 API）") ||
+		!strings.Contains(privacy.Markdown, "PP-StructureV3") {
+		t.Fatal("隐私政策没有写明云端 PDF 精细解析与百度智能云的第三方处理")
 	}
 }
 
@@ -100,6 +108,8 @@ func TestRenderedHTMLKeepsContent(t *testing.T) {
 		"<table>",
 		"<th>场景</th>",
 		"<td>注册与登录</td>",
+		"<td>云端 PDF 精细解析</td>",
+		"<li>百度智能云（PaddleOCR 官方托管 API）",
 		"<td>更新检查</td>",
 		"<li>阿里云：提供服务器与对象存储，并通过百炼平台计算文本向量（模型为 qwen3.7-text-embedding-flash）。</li>",
 	} {
