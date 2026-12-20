@@ -14,16 +14,6 @@ export '../rules/mastery_rules.dart'
         skippedNextReviewAt,
         Sm2State;
 
-/// 一轮复习的来处：每日复习与主动抽查的标题、跳过菜单和完成回执各按来处显示。
-enum LearningRoundKind {
-  daily('复习'),
-  active('抽查');
-
-  const LearningRoundKind(this.label);
-
-  final String label;
-}
-
 /// 模型批改或检查的结论取值（01 `attempt.model_result`）。
 enum AttemptModelResult implements CodedEnum {
   correct('correct', '正确'),

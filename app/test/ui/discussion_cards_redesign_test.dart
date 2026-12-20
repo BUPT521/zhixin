@@ -378,7 +378,6 @@ void main() {
       final page = tester.widget<LearningPage>(find.byType(LearningPage));
       expect(page.questionId, questionId);
       expect(page.planItemId, 'plan-9');
-      expect(page.reviewMode, isFalse, reason: '去作答进入整页作答，不是复习');
       expect(tester.takeException(), isNull);
     });
 

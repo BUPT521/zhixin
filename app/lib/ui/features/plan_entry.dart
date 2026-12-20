@@ -14,7 +14,7 @@ import 'question_capture_button.dart';
 Future<void> openPlanItem(BuildContext context, PlanItem item) async {
   AppScope.maybeOf(context)?.recordTelemetryFeature('todo');
   if (item.questionId case final questionId?) {
-    await openLearning(context, questionId, reviewMode: true);
+    await openLearning(context, questionId);
     return;
   }
   if (context.mounted) {
@@ -53,13 +53,7 @@ Future<void> openPlanDetail(BuildContext context, String itemId) async {
     redo: (context, item) {
       final questionId = item.questionId;
       if (questionId == null) return Future.value();
-      return openLearning(
-        context,
-        questionId,
-        planItemId: item.id,
-        reviewMode: true,
-        startRedo: true,
-      );
+      return openFreshAttempt(context, questionId, planItemId: item.id);
     },
     captureForItem: (context, item) => captureQuestion(
       context,

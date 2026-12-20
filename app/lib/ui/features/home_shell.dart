@@ -146,7 +146,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         activeTab: _index,
         tabIndex: 0,
         onOpenLearning: _openLearning,
-        onOpenLearningRedo: _openLearningRedo,
+        onOpenLearningRedo: _openFreshAttempt,
         onOpenDiscussion: _openDiscussion,
         onOpenRecords: () => _openRecords(RecordsTab.questions),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),
@@ -160,7 +160,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         request: _recordsRequest,
         onStartQuestion: () => _open(0),
         onOpenLearning: _openLearning,
-        onOpenLearningRedo: _openLearningRedo,
+        onOpenLearningRedo: _openFreshAttempt,
         onOpenDiscussion: _openDiscussion,
         preload: _preload,
       ),
@@ -384,9 +384,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     await openLearning(context, questionId);
   }
 
-  Future<void> _openLearningRedo(String questionId) async {
+  Future<void> _openFreshAttempt(String questionId) async {
     if (!mounted) return;
-    await openLearningRedo(context, questionId);
+    await openFreshAttempt(context, questionId);
   }
 
   Future<void> _openDiscussion(String conversationId) async {

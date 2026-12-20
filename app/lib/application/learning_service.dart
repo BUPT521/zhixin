@@ -279,20 +279,6 @@ class LearningService {
   /// 相似题一次最多比较多少道候选；本机题库规模不大，单条查询取完即可。
   static const int similarCandidateLimit = 200;
 
-  /// 主动复习一轮的题号：按课程与标签交集筛选，包含已掌握题。开始时固定
-  /// 这组题号，之后每题的调度变化不再影响本轮。
-  Future<List<String>> activeReviewIds({
-    String? goalId,
-    List<String> tagNames = const [],
-  }) async {
-    final queue = await questions.reviewQueue(
-      goalId: goalId,
-      tagNames: tagNames,
-      now: runtime.policy.now,
-    );
-    return [for (final question in queue) question.id];
-  }
-
   Future<List<Question>> listQuestions({
     String? goalId,
     String? materialId,

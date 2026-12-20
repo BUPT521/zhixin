@@ -46,38 +46,20 @@ const double learningMaxWidth = 1120;
 /// 题目页只剩读题、草稿、简要提示、完整讲解、提交与批改判定：题卡常显参考解法
 /// 折叠、历次作答与只读相似题，草稿自动保存，离开、暂停、求助与提交前都会
 /// 先落库；提交后同一页切到批改视图，用户改判对错与掌握度后确认才落库。
-///
-/// [reviewMode]、[reviewQueue]、[reviewKind]、[reviewIndex] 与 [startRedo] 是
-/// 复习轮次与独立重做时期的调用参数：批次 1 删掉每日轮次后它们已不再影响页面，
-/// 只留给仍在并行分支里的调用点，等主壳与学习库收口后随调用点一起删除。
 class LearningPage extends StatefulWidget {
   const LearningPage({
     super.key,
     required this.questionId,
-    this.reviewMode = false,
-    this.startRedo = false,
+    this.startFreshAttempt = false,
     this.planItemId,
-    this.reviewQueue,
-    this.reviewKind,
-    this.reviewIndex = 0,
     this.fromDiscussion = false,
   });
 
   final String questionId;
-  final bool reviewMode;
   final String? planItemId;
 
-  /// 从学习库“重做”进入时先清掉旧草稿，新建一次没有作答内容的尝试。
-  final bool startRedo;
-
-  /// 旧复习轮次的题号；批次 2 起不再使用，只为并行分支的调用点保留。
-  final List<String>? reviewQueue;
-
-  /// 旧复习轮次的类型；批次 2 起不再使用。
-  final LearningRoundKind? reviewKind;
-
-  /// 旧复习轮次的下标；批次 2 起不再使用。
-  final int reviewIndex;
+  /// 从学习库“重做”进入时先清掉旧草稿，开始一次新作答。
+  final bool startFreshAttempt;
 
   /// 从讨论页的题目卡整页进入；返回与“来自讨论”都直接退回原讨论，不另开一页。
   final bool fromDiscussion;
@@ -145,9 +127,9 @@ class _LearningPageState extends State<LearningPage>
   String? _lastHelpNotice;
 
   /// 从学习库“重做”进入时，第一次读取之后先清掉旧草稿。
-  bool _autoRedoStarted = false;
+  bool _freshAttemptStarted = false;
 
-  /// 来源讨论的标题；非复习时在题卡上显示“来自讨论：…”。
+  /// 来源讨论的标题；在题卡上显示“来自讨论：…”。
   String? _originConversationId;
   String? _originTitle;
 
@@ -230,7 +212,7 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  /// 订阅回填一屏结果：换掉题目与尝试，并把草稿与独立重做状态一次处理完。
+  /// 订阅回填一屏结果：换掉题目与尝试，并把草稿与新作答的起始状态一次处理完。
   void _onQuestion(QuestionView view) {
     _view = view;
     _readError = null;
@@ -240,9 +222,9 @@ class _LearningPageState extends State<LearningPage>
       _recoverLastHelp(view, open);
     }
     _loadOriginTitle(_originDiscussionOf(view));
-    if (widget.startRedo && !_autoRedoStarted) {
+    if (widget.startFreshAttempt && !_freshAttemptStarted) {
       if (open != null || view.hasSubmittedAttempt) {
-        _autoRedoStarted = true;
+        _freshAttemptStarted = true;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
           if (!mounted) return;
           await _startFreshAnswer();

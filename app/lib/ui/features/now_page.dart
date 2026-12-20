@@ -517,12 +517,7 @@ class _NowPageState extends State<NowPage>
   Future<void> _openTodoRow(TodoRow row) async {
     final questionId = row.questionId;
     if (questionId != null) {
-      await openLearning(
-        context,
-        questionId,
-        planItemId: row.item?.id,
-        reviewMode: true,
-      );
+      await openLearning(context, questionId, planItemId: row.item?.id);
       return;
     }
     final item = row.item;
