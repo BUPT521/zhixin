@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,7 +72,7 @@ func TestOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 	})
 	h.configureModel(provider.URL+"/v1", "zhixin-chat")
 	token, _ := h.seedAccount("open-paid@b.cn", true)
-	_, key := issueKey(t, h, token, "脚本")
+	keyRecord, key := issueKey(t, h, token, "脚本")
 	chat := map[string]any{"model": "zhixin-chat", "input": []any{}, "max_output_tokens": 16}
 
 	quotaUsed := func() int64 {
@@ -133,23 +134,28 @@ func TestOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 		t.Fatalf("错误码应为 quota_exceeded，得到 %+v", p)
 	}
 
-	// 开放门只看购买积分：同一个账号在应用门被免费额度挡住时，开放门照常放行。
-	if code := h.json("POST", "/v1/open/responses", key, chat, nil); code != http.StatusOK {
-		t.Fatalf("开放门只按购买积分放行，得到 %d", code)
-	}
-	// 开放门的用量与结算都不动实例的免费成本预算：实例账本停在第 18 次应用门请求之后
-	// 的 54 微元。
-	if instance := instanceUsed(); instance != 54 {
-		t.Fatalf("实例账本只应记应用门的 54 微元，得到 %d", instance)
-	}
-
 	// 后台按密钥的视图里能看到开放门的两次调用与成本，应用门的调用不计入密钥行。
 	var report api.AdminKeyUsageReport
 	if code := h.json("GET", "/admin/v1/key-usage?days=1", testAdminToken, nil, &report); code != http.StatusOK {
 		t.Fatalf("key usage: %d", code)
 	}
-	if len(report.Keys) != 1 || report.Keys[0].Chat.Attempts != 2 || report.Keys[0].Chat.CostMicroYuan != 6 {
+	var openRow *api.AdminKeyUsage
+	for i := range report.Keys {
+		if report.Keys[i].KeyId == keyRecord {
+			openRow = &report.Keys[i]
+		}
+	}
+	if openRow == nil || openRow.Chat.Attempts != 2 || openRow.Chat.CostMicroYuan != 6 {
 		t.Fatalf("开放门应记两次、6 微元，得到 %+v", report.Keys)
+	}
+
+	// 开放门只看购买积分：同一个账号在应用门被免费额度挡住时，开放门照常放行。
+	if code := h.json("POST", "/v1/open/responses", key, chat, nil); code != http.StatusOK {
+		t.Fatalf("开放门只按购买积分放行，得到 %d", code)
+	}
+	// 开放门的用量与结算都不动实例的免费成本预算：实例账本停在应用门自己的 54 微元。
+	if instance := instanceUsed(); instance != 54 {
+		t.Fatalf("实例账本只应记应用门的 54 微元，得到 %d", instance)
 	}
 }
 
@@ -183,5 +189,51 @@ func TestOpenGateWithoutBalanceIsQuotaExceeded(t *testing.T) {
 	}
 	if code := h.json("GET", "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 0 {
 		t.Fatalf("被拒的开放门请求不应留下用量：%d %+v", code, q)
+	}
+}
+
+// TestOpenGateFailuresAppearInKeyUsage 核对失败的开放门调用留得下记录：来源拒绝
+// 之后 token 记 0、账号额度不动，但后台“按密钥计费”看得到这次尝试与它的失败，
+// 而不是显示“所选范围内没有密钥调用记录”（ADR-0083）。
+func TestOpenGateFailuresAppearInKeyUsage(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":{"message":"bad"}}`)
+	}))
+	defer upstream.Close()
+
+	h := newPaidOpenHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	h.configureModel(upstream.URL+"/v1", "zhixin-chat")
+	token, _ := h.seedAccount("open-fails@b.cn", true)
+	keyRecord, key := issueKey(t, h, token, "脚本")
+
+	for range 2 {
+		if code := h.json("POST", "/v1/open/responses", key,
+			map[string]any{"model": "zhixin-chat", "input": []any{}}, nil); code != http.StatusBadRequest {
+			t.Fatalf("来源拒绝时应把 400 交给调用方，得到 %d", code)
+		}
+	}
+	// 失败不扣额度。
+	var q struct {
+		Used int64 `json:"used_points"`
+	}
+	if code := h.json("GET", "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 0 {
+		t.Fatalf("失败不应扣额度：%d %+v", code, q)
+	}
+
+	// 后台按密钥的视图里能看到这两次尝试与两次失败。
+	var report api.AdminKeyUsageReport
+	if code := h.json("GET", "/admin/v1/key-usage?days=1", testAdminToken, nil, &report); code != http.StatusOK {
+		t.Fatalf("key usage: %d", code)
+	}
+	var row *api.AdminKeyUsage
+	for i := range report.Keys {
+		if report.Keys[i].KeyId == keyRecord {
+			row = &report.Keys[i]
+		}
+	}
+	if row == nil || row.Chat.Attempts != 2 || row.Chat.Failures != 2 || row.Chat.CostMicroYuan != 0 {
+		t.Fatalf("应记 2 次尝试、2 次失败、0 微元，得到 %+v", report.Keys)
 	}
 }
