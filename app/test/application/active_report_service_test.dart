@@ -214,14 +214,14 @@ void main() {
     await store.markNoticeSeen();
     final report = service(client: client, now: now);
 
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await activeStarted.future;
     await report.recordFeature('search');
     activeResponse.complete(telemetryOk(now));
     await report.reportIfDue();
 
     expect(paths, ['/v1/telemetry/active', '/v1/telemetry/features']);
-    expect(bodies[0]['features'], ['records']);
+    expect(bodies[0]['features'], ['library']);
     expect(bodies[1]['features'], ['search']);
     expect(
       await store.unreportedFeatures('2026-11-18'),
@@ -287,10 +287,10 @@ void main() {
     await store.markNoticeSeen();
     final report = service(client: client);
 
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await report.reportIfDue();
     expect(paths, ['/v1/telemetry/active']);
-    expect(bodies.single['features'], ['records']);
+    expect(bodies.single['features'], ['library']);
     expect(bodies.single['app_version'], '0.5.0-dev+1');
     expect(bodies.single['platform'], 'android');
     expect(await store.lastReportDay(), '2026-11-18');
@@ -307,7 +307,7 @@ void main() {
     await report.reportIfDue();
     await report.reportIfDue();
     expect(paths, hasLength(2));
-    expect(await store.usedFeatures('2026-11-18'), {'records', 'search'});
+    expect(await store.usedFeatures('2026-11-18'), {'library', 'search'});
   });
 
   test('登录设备每天上报一次全设备日活，稍后新增功能只补报增量', () async {
@@ -390,14 +390,14 @@ void main() {
     });
     final report = service(client: client);
 
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await report.reportIfDue();
     expect(requests, 0);
     expect(await store.usedFeatures('2026-11-18'), isEmpty);
 
     await store.markNoticeSeen();
     await store.setEnabled(false);
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await report.reportIfDue();
     expect(requests, 0);
     expect(await store.usedFeatures('2026-11-18'), isEmpty);

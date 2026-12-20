@@ -100,17 +100,17 @@ void main() {
   });
 
   test('功能位按自然日去重保存，发送记录只覆盖已经发送的集合', () async {
-    expect(await store.recordFeature('2026-11-18', 'records'), isTrue);
-    expect(await store.recordFeature('2026-11-18', 'records'), isFalse);
+    expect(await store.recordFeature('2026-11-18', 'library'), isTrue);
+    expect(await store.recordFeature('2026-11-18', 'library'), isFalse);
     expect(await store.recordFeature('2026-11-18', 'search'), isTrue);
     expect(
       await store.recordFeature('2026-11-18', 'not_in_whitelist'),
       isFalse,
     );
-    expect(await store.usedFeatures('2026-11-18'), {'records', 'search'});
-    expect(await store.unreportedFeatures('2026-11-18'), {'records', 'search'});
+    expect(await store.usedFeatures('2026-11-18'), {'library', 'search'});
+    expect(await store.unreportedFeatures('2026-11-18'), {'library', 'search'});
 
-    await store.markFeaturesReported('2026-11-18', {'records'});
+    await store.markFeaturesReported('2026-11-18', {'library'});
     expect(await store.unreportedFeatures('2026-11-18'), {'search'});
     // 请求进行期间新增的功能不被记为已发送。
     expect(await store.recordFeature('2026-11-18', 'memory'), isTrue);
@@ -120,8 +120,8 @@ void main() {
     final raw = (jsonDecode(await File(store.path).readAsString()) as Map)
         .cast<String, Object?>();
     expect(raw['feature_day'], '2026-11-18');
-    expect(raw['features'], ['records', 'search', 'memory']);
-    expect(raw['reported_features'], ['records', 'search']);
+    expect(raw['features'], ['library', 'search', 'memory']);
+    expect(raw['reported_features'], ['library', 'search']);
 
     expect(await store.recordFeature('2026-11-19', 'ai_chat'), isTrue);
     expect(await store.usedFeatures('2026-11-19'), {'ai_chat'});
