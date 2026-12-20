@@ -1,6 +1,5 @@
 import '../domain/rules/content_identity.dart';
 import 'agent_tools.dart';
-import 'dsml_tool_calls.dart';
 import 'llm_client.dart';
 import 'llm_context_budget.dart';
 import 'llm_reply_reader.dart';
@@ -186,7 +185,7 @@ class _TurnText {
   void addDelta(String delta) {
     _pending.write(delta);
     if (!hasVisibleText || _clock.elapsed - _lastEmit >= _interval) {
-      _emit(_join(committed, dsmlPreview(_pending.toString())));
+      _emit(_join(committed, _pending.toString()));
     }
   }
 
@@ -197,7 +196,7 @@ class _TurnText {
   }
 
   String finishPreview() {
-    _emit(_join(committed, dsmlPreview(_pending.toString())));
+    _emit(_join(committed, _pending.toString()));
     return _visible;
   }
 

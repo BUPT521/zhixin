@@ -1435,31 +1435,6 @@ void main() {
     expect(requests, 2);
   });
 
-  test('流式中断保存正文，未闭合调用的参数不进入预览和历史', () async {
-    const marker =
-        '｜'
-        'DSML'
-        '｜';
-    final partials = <String>[];
-    final service = await serviceWith(
-      MockClient.streaming(
-        (request, body) async => _stream(
-          '${_textDelta('开头<$marker invoke name="read">内部参数')}'
-          'event: error\ndata: {"type":"error","error":{"message":"服务中断"}}\n\n',
-        ),
-      ),
-    );
-    final reply = await service.ask(
-      context: context(),
-      history: const [],
-      text: '你好',
-      onText: partials.add,
-    );
-    expect(reply.interrupted, isTrue);
-    expect(reply.text, '开头');
-    expect(partials, ['开头']);
-  });
-
   test('工具不可用后的纯文本回答保留截断标记', () async {
     final service = await serviceWith(
       MockClient((request) async {
