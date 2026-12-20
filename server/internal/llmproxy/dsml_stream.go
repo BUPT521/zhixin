@@ -19,7 +19,7 @@ func dsmlIndex(value any) int {
 
 func dsmlEvent(obj dsmlObject) []byte {
 	kind, _ := obj["type"].(string)
-	data, _ := json.Marshal(obj)
+	data, _ := marshalDSMLJSON(obj)
 	if strings.ContainsAny(kind, "\r\n") {
 		return []byte("data: " + string(data) + "\n\n")
 	}
@@ -28,8 +28,15 @@ func dsmlEvent(obj dsmlObject) []byte {
 
 // 上游用量、估算和健康判定仍取原始事件。仅写回客户端的序号与正文随新增事件调整。
 func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]byte, int, error) {
-	if a == nil || len(data) == 0 || a.finished {
+	if a == nil || len(data) == 0 {
 		return [][]byte{block}, streamTextDeltaRunes(data), nil
+	}
+	if a.finished {
+		// 首个终止事件之后的文本不再交付；[DONE] 仍按原样保留为结束标记。
+		if bytes.Equal(data, []byte("[DONE]")) {
+			return [][]byte{block}, 0, nil
+		}
+		return nil, 0, nil
 	}
 	// 常见的正文增量无需解码其余字段，也不重新编码 SSE。
 	if !a.renumber && len(a.parts) == 0 && bytes.Contains(data, []byte("response.output_text.delta")) {
@@ -39,7 +46,7 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 			Index int `json:"output_index"`
 		}
 		if json.Unmarshal(data, &text) == nil && text.Type == "response.output_text.delta" &&
-			text.Index >= 0 && text.Index <= 1<<30 && !strings.Contains(text.Delta, "<") {
+			text.Index >= 0 && text.Index <= 1<<30 && !strings.ContainsAny(text.Delta, "<｜") {
 			a.nextOutput = max(a.nextOutput, text.Index+1)
 			return [][]byte{block}, utf8.RuneCountInString(text.Delta), nil
 		}
@@ -62,10 +69,19 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 		// [DONE] 不占 Responses 事件序号。
 		seq = progress.next
 	}
+	tooLarge := false
 	emit := func(event dsmlObject) {
+		if tooLarge {
+			return
+		}
 		event["sequence_number"] = seq
 		seq++
-		lines = append(lines, dsmlEvent(event))
+		line := dsmlEvent(event)
+		if len(line) > maxStreamEventBytes+2 {
+			tooLarge = true
+			return
+		}
+		lines = append(lines, line)
 	}
 	flush := func(k [2]int) {
 		s := a.parts[k]
@@ -75,6 +91,7 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 		delete(a.parts, k)
 		if tail := s.feed(a, "", true); tail != "" {
 			emit(dsmlObject{"type": "response.output_text.delta", "output_index": k[0], "content_index": k[1], "item_id": s.itemID, "delta": tail})
+			runes += utf8.RuneCountInString(tail)
 		}
 	}
 	terminal := done || kind == "response.completed" || kind == "response.failed" || kind == "response.incomplete"
@@ -104,7 +121,7 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 		runes = utf8.RuneCountInString(delta)
 		s := a.parts[key]
 		if s == nil {
-			if !strings.Contains(delta, "<") {
+			if !strings.ContainsAny(delta, "<｜") {
 				break
 			}
 			if len(a.parts) >= 16 {
@@ -169,6 +186,9 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 		block = dsmlEvent(obj)
 	}
 	if len(block) > maxStreamEventBytes+2 {
+		return nil, 0, errStreamEventTooLarge
+	}
+	if tooLarge {
 		return nil, 0, errStreamEventTooLarge
 	}
 	return append(lines, block), runes, nil

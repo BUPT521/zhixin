@@ -87,7 +87,7 @@ func (s *dsmlText) finishInvoke(a *dsmlAdapter) {
 	if !s.overflow && a.allowed[s.name] {
 		if s.wrapper == "" {
 			a.add(s.name, s.body.String())
-		} else if s.wrapper != "invalid" {
+		} else {
 			s.wrappedBytes += len(s.name) + s.body.Len() + 64
 			if s.wrappedBytes <= maxDSMLBytes {
 				s.wrapped = append(s.wrapped, dsmlInvocation{s.name, s.body.String()})
@@ -113,7 +113,29 @@ func (s *dsmlText) feed(a *dsmlAdapter, text string, final bool) string {
 			out.WriteString(chunk)
 		}
 	}
+	const bar = "｜"
 	for len(text) > 0 {
+		// 普通的 DSML 标记即使没有尖括号标签也要从正文里去掉；参数值里的
+		// 同名文字保留给 add 校验并拒绝损坏的调用。
+		if s.wrapper == "" && s.name == "" && !s.overflow {
+			barAt := strings.Index(text, bar)
+			lt := strings.IndexByte(text, '<')
+			if barAt >= 0 && (lt < 0 || barAt < lt) {
+				write(text[:barAt])
+				rest := text[barAt:]
+				if strings.HasPrefix(rest, dsmlMarker) {
+					text = rest[len(dsmlMarker):]
+					continue
+				}
+				if !final && strings.HasPrefix(dsmlMarker, rest) {
+					s.pending = strings.Clone(rest)
+					break
+				}
+				write(bar)
+				text = rest[len(bar):]
+				continue
+			}
+		}
 		i := strings.IndexByte(text, '<')
 		if i < 0 {
 			write(text)
@@ -134,8 +156,18 @@ func (s *dsmlText) feed(a *dsmlAdapter, text string, final bool) string {
 		end := strings.IndexByte(text, '>')
 		if end < 0 || end > 1024 {
 			if len(text) > 1024 {
-				s.wrapper = "invalid"
-				s.overflow = true
+				if s.name != "" || s.overflow {
+					s.overflow = true
+				} else {
+					// 普通正文里的超长“标签”不是可解析的 DSML，只丢掉
+					// 标签前缀后继续处理后面的文字，不能吞掉整段正文。
+					prefixLen := len(dsmlOpen)
+					if closing {
+						prefixLen = len(dsmlClose)
+					}
+					text = text[prefixLen:]
+					continue
+				}
 			} else if !final {
 				s.pending = strings.Clone(text)
 			}
@@ -174,8 +206,7 @@ func (s *dsmlText) feed(a *dsmlAdapter, text string, final bool) string {
 			}
 		case s.name != "" || s.overflow:
 			write(tag)
-		case !closing:
-			s.wrapper = "invalid"
+			// 未知或畸形标签在普通正文中只丢掉标签本身，不改变后续正文。
 		}
 	}
 	return out.String()
@@ -266,7 +297,7 @@ func (a *dsmlAdapter) add(name, body string) {
 	if len(args) == 0 {
 		return
 	}
-	encoded, err := json.Marshal(args)
+	encoded, err := marshalDSMLJSON(args)
 	if err != nil {
 		return
 	}
@@ -325,13 +356,40 @@ func (a *dsmlAdapter) cleanResponse(response dsmlObject, completed bool) bool {
 }
 
 func (a *dsmlAdapter) response(body []byte) []byte {
-	if a == nil || !bytes.Contains(body, []byte("DSML")) && !bytes.Contains(body, []byte("\\u")) {
-		return body
+	data, _ := a.responseLimited(body, 0)
+	return data
+}
+
+func (a *dsmlAdapter) mayRewrite(body []byte) bool {
+	return a != nil && (bytes.Contains(body, []byte("DSML")) || bytes.Contains(body, []byte("\\u")))
+}
+
+// responseLimited 返回清理后的响应体，并把改写后的字节数限制在上限内。
+func (a *dsmlAdapter) responseLimited(body []byte, maxBytes int64) ([]byte, error) {
+	if !a.mayRewrite(body) {
+		return body, nil
 	}
 	obj, _ := decodeDSMLJSON(string(body)).(dsmlObject)
 	if !a.cleanResponse(obj, obj["status"] == "completed" || obj["status"] == nil) {
-		return body
+		return body, nil
 	}
-	data, _ := json.Marshal(obj)
-	return data
+	data, err := marshalDSMLJSON(obj)
+	if err != nil {
+		return body, nil
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, errResponseTooLarge
+	}
+	return data, nil
+}
+
+// marshalDSMLJSON 保留正文里的普通小于号等字符，不按 HTML 规则转义。
+func marshalDSMLJSON(value any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }

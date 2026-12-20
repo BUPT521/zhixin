@@ -540,9 +540,27 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		// 非流式正文在写回客户端期间仍占用实例预算：占位从读取响应时开始，写回
 		// 结束之后才归还，否则并发写回时实际持有的字节会超过 MaxInstanceBytes。
 		defer reply.releaseBody()
+		body := reply.body
+		if adapter != nil && adapter.mayRewrite(reply.body) {
+			// 改写会另外生成一份响应体；先把这份内存计入实例预算，再解码和写回。
+			release, reserved := p.mem.reserve(p.cfg.MaxResponseBytes)
+			if !reserved {
+				httpx.TooMany(w, r, 1)
+				return
+			}
+			defer release()
+			var err error
+			body, err = adapter.responseLimited(reply.body, p.cfg.MaxResponseBytes)
+			if err != nil {
+				detail := fmt.Sprintf("provider response exceeds %d bytes", p.cfg.MaxResponseBytes)
+				httpx.WriteProblemExtra(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, detail,
+					map[string]any{"reason": "candidates_exhausted"})
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.status)
-		_, _ = w.Write(adapter.response(reply.body))
+		_, _ = w.Write(body)
 		return
 	}
 
@@ -1882,6 +1900,7 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 		return nil
 	}
 	var delivered streamProgress
+	var deliveredBytes int64
 	defer func() {
 		if clientWriteFailed {
 			return
@@ -1943,6 +1962,10 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 		}
 		ev, ok, done, readErr := q.pop()
 		if ok {
+			if p.cfg.MaxResponseBytes > 0 && deliveredBytes+int64(ev.bytes) > p.cfg.MaxResponseBytes {
+				stopReader()
+				return result, end, errResponseTooLarge, false
+			}
 			writeErr, canceled := writeEvent(ev)
 			if canceled {
 				stopReader()
@@ -1954,6 +1977,7 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 			}
 			resetHeartbeat()
 			delivered = ev.progress
+			deliveredBytes += int64(ev.bytes)
 			end = max(end, ev.completion)
 			result.outputEstimate += ev.outputEstimate
 			if ev.usage.Total() > 0 {

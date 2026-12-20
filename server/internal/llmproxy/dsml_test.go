@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,6 +81,129 @@ func TestDSMLArguments(t *testing.T) {
 		if got := new(dsmlText).feed(a, "前"+tc.block, true); got != "前" || len(a.calls) != 0 {
 			t.Fatalf("got %q calls=%v", got, a.calls)
 		}
+	}
+}
+
+func TestDSMLBareMarkerAndUnknownTag(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"前a｜DSML｜b后", "前ab后"},
+		{"前<｜DSML｜bogus>中</｜DSML｜bogus>后", "前中后"},
+	} {
+		for i := range tc.raw {
+			a := testDSML("")
+			var s dsmlText
+			got := s.feed(a, tc.raw[:i], false) + s.feed(a, tc.raw[i:], true)
+			if got != tc.want || len(a.calls) != 0 {
+				t.Fatalf("%q at %d: got %q, calls %v", tc.raw, i, got, a.calls)
+			}
+		}
+	}
+
+	a := testDSML("")
+	body, _ := json.Marshal(dsmlObject{"status": "completed", "output": []any{dsmlMessage("a｜DSML｜b")}})
+	got := a.response(body)
+	if !bytes.Contains(got, []byte(`"text":"ab"`)) || bytes.Contains(got, []byte("DSML")) {
+		t.Fatalf("bare marker not removed: %s", got)
+	}
+}
+
+func TestDSMLResponseLimitAndNoHTMLEscaping(t *testing.T) {
+	a := testDSML("")
+	text := "前" + strings.Repeat("<", 100) + "中｜DSML｜后"
+	body, _ := json.Marshal(dsmlObject{"status": "completed", "output": []any{dsmlMessage(text)}})
+	got := a.response(body)
+	if !bytes.Contains(got, []byte(strings.Repeat("<", 100))) || bytes.Contains(got, []byte(`\u003c`)) {
+		t.Fatalf("text was HTML-escaped or lost: %s", got)
+	}
+	if _, err := a.responseLimited(body, int64(len(got)-1)); !errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("want errResponseTooLarge, got %v", err)
+	}
+	if out, err := a.responseLimited(body, int64(len(got))); err != nil || !bytes.Equal(out, got) {
+		t.Fatalf("exact limit should pass: %v", err)
+	}
+}
+
+func TestDSMLStreamIgnoresTrailingEvents(t *testing.T) {
+	a := testDSML("")
+	var progress streamProgress
+	seq := 0
+	send := func(event dsmlObject) [][]byte {
+		event["sequence_number"] = seq
+		seq++
+		block := dsmlEvent(event)
+		data := streamEventData(block)
+		parseStreamData(data, &progress)
+		lines, _, err := a.event(block, data, &progress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lines
+	}
+	delta := send(dsmlObject{"type": "response.output_text.delta", "output_index": 0, "delta": searchBlock})
+	completed := send(dsmlObject{
+		"type": "response.completed",
+		"response": dsmlObject{
+			"status": "completed", "usage": dsmlObject{"total_tokens": 120},
+			"output": []any{dsmlMessage(searchBlock)},
+		},
+	})
+	all := append(delta, completed...)
+	if len(all) != 6 {
+		t.Fatalf("want 1 delta and 4 synthesized call events plus completed, got %d", len(all))
+	}
+	for i, line := range all {
+		obj, ok := decodeDSMLJSON(string(streamEventData(line))).(dsmlObject)
+		if !ok || dsmlIndex(obj["sequence_number"]) != i {
+			t.Fatalf("sequence at %d: %s", i, streamEventData(line))
+		}
+	}
+	if bytes.Contains(bytes.Join(all, nil), []byte("DSML")) {
+		t.Fatal("DSML leaked in renumbered events")
+	}
+	if lines := send(dsmlObject{
+		"type":     "response.completed",
+		"response": dsmlObject{"status": "completed", "output": []any{dsmlMessage(searchBlock)}},
+	}); len(lines) != 0 {
+		t.Fatalf("duplicate terminal must be ignored, got %q", lines)
+	}
+	if lines := send(dsmlObject{"type": "response.output_text.delta", "output_index": 0, "delta": searchBlock}); len(lines) != 0 {
+		t.Fatalf("events after terminal must be ignored, got %q", lines)
+	}
+	done := []byte("data: [DONE]\n\n")
+	doneData := streamEventData(done)
+	parseStreamData(doneData, &progress)
+	lines, _, err := a.event(done, doneData, &progress)
+	if err != nil || len(lines) != 1 || !bytes.Equal(lines[0], done) {
+		t.Fatalf("[DONE] should still pass through: %q %v", lines, err)
+	}
+}
+
+func TestDSMLFlushCountsTailRunes(t *testing.T) {
+	a := testDSML("")
+	var progress streamProgress
+	seq := 0
+	send := func(event dsmlObject) ([][]byte, int) {
+		event["sequence_number"] = seq
+		seq++
+		block := dsmlEvent(event)
+		data := streamEventData(block)
+		parseStreamData(data, &progress)
+		lines, runes, err := a.event(block, data, &progress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lines, runes
+	}
+	if _, runes := send(dsmlObject{"type": "response.output_text.delta", "output_index": 0, "delta": "x <"}); runes != 2 {
+		t.Fatalf("delta runes = %d, want 2", runes)
+	}
+	lines, runes := send(dsmlObject{"type": "response.completed", "response": dsmlObject{"status": "completed"}})
+	if runes != 1 || len(lines) != 2 {
+		t.Fatalf("terminal flush runes = %d, lines = %d", runes, len(lines))
+	}
+	tail, _ := decodeDSMLJSON(string(streamEventData(lines[0]))).(dsmlObject)
+	if tail["delta"] != "<" {
+		t.Fatalf("tail = %v", tail)
 	}
 }
 
