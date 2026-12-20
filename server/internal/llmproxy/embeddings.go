@@ -133,25 +133,60 @@ func parseEmbedding(raw json.RawMessage) ([]float32, error) {
 	return out, nil
 }
 
-// Embeddings 代理 OpenAI Embeddings。一次请求可以带多条输入；路由配置了
+// embeddingOptions 区分两扇门的嵌入请求（ADR-0156 决定 3）：应用门要求 purpose
+// 并保留后台批次头，开放门按标准 OpenAI 形状处理。
+type embeddingOptions struct {
+	// workload 是应用门的 X-Zhixin-Workload，开放门没有这个扩展。
+	workload *string
+	// requirePurpose 为真表示应用门：purpose 必填；开放门省略时按 document 处理。
+	requirePurpose bool
+	// standard 为真表示开放门：429 只按购买积分口径回答。
+	standard bool
+}
+
+// Embeddings 代理应用门的 OpenAI Embeddings。一次请求可以带多条输入；路由配置了
 // max_batch 时拆成几批并发发给同一个来源，再按原顺序合并。一批失败时整次请求
 // 换下一个来源重做，所以同一次请求的向量总是来自同一个来源。
 func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
+	p.embeddings(w, r, embeddingOptions{workload: params.XZhixinWorkload, requirePurpose: true})
+}
+
+// OpenEmbeddings 是开放门的嵌入入口（ADR-0156 决定 3）：只接受模型代理密钥，
+// 请求与响应是标准 OpenAI Embeddings 形状，purpose 可省略，额度只使用购买积分。
+func (p *Proxy) OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
+	if !p.allowOpen(auth.MustPrincipal(r.Context()).KeyID, w, r) {
+		return
+	}
+	p.embeddings(w, r, embeddingOptions{standard: true})
+}
+
+func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddingOptions) {
 	userID := auth.MustPrincipal(r.Context()).UserID
-	background := backgroundWorkload(params.XZhixinWorkload)
+	background := backgroundWorkload(opts.workload)
 	done, ok := p.beginRequest(w, r, userID, background)
 	if !ok {
 		return
 	}
 	defer done()
 	fields, ok := p.readBody(w, r)
-	if !ok || !allowFields(w, r, fields, false, embeddingFields) {
+	// 开放门按标准 OpenAI 形状处理：第三方客户端多带的字段删掉，不让整次请求
+	// 因为一个用不上的参数失败（ADR-0082、ADR-0156 决定 3）。
+	if !ok || !allowFields(w, r, fields, !opts.requirePurpose, embeddingFields) {
 		return
 	}
-	_, err := parseEmbeddingPurpose(fields["purpose"])
-	if err != nil {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+	switch raw, present := fields["purpose"]; {
+	case present && len(bytes.TrimSpace(raw)) > 0:
+		if _, err := parseEmbeddingPurpose(raw); err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+			return
+		}
+	case opts.requirePurpose:
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "purpose is required")
 		return
+	default:
+		// 标准 OpenAI Embeddings 没有查询与文档之分；来源侧的用途只影响百炼
+		// 原生接口的 text_type，省略时按进入索引的文本处理。
+		fields["purpose"] = json.RawMessage(`"document"`)
 	}
 	inputs, err := parseInputs(fields["input"])
 	if err != nil {
@@ -201,7 +236,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 	var budgetError quotaReservationError
 	switch {
 	case errors.Is(res.err, ErrQuotaExceeded):
-		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, quotaReasonOf(res.err))
+		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, p.quotaReason(res.err, opts.standard))
 	case errors.Is(res.err, errInstanceBusy):
 		httpx.TooMany(w, r, 1)
 	case errors.Is(res.err, errRouteMissingPrice):

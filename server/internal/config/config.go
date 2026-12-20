@@ -276,6 +276,11 @@ type LLMConfig struct {
 	// ConcurrentPerUser 是同一账号同时进行的托管请求上限；在读取请求体之前就
 	// 检查，超出的请求直接 429。
 	ConcurrentPerUser int
+	// OpenRatePerSecond 与 OpenBurst 是开放门按模型代理密钥的令牌桶参数：外部
+	// 脚本的突发流量与应用内的请求各自限流，互不挤占（ADR-0156 决定 3）。
+	// 速率非正表示关闭开放门的独立限流。
+	OpenRatePerSecond float64
+	OpenBurst         int
 	// MaxInstanceBytes 是整个实例同时在途的托管请求可占用的内存上限，按字节计。
 	// 请求体、非流式响应与嵌入批次在读写之前从这一份预算里预留，占不到时返回
 	// 429；它把实例内存与账号数量解耦（ADR-0036）。输出上限放大到 32768 token
@@ -515,6 +520,8 @@ func Load(getenv func(string) string) (Config, error) {
 			MaxRequestBytes:           num("ZHIXIN_LLM_MAX_REQUEST_BYTES", "8388608"),
 			RequireVerifiedContact:    boolean("ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT", "1"),
 			ConcurrentPerUser:         int(num("ZHIXIN_LLM_CONCURRENT_PER_USER", "4")),
+			OpenRatePerSecond:         fnum("ZHIXIN_LLM_OPEN_RATE", "1"),
+			OpenBurst:                 int(num("ZHIXIN_LLM_OPEN_BURST", "10")),
 			MaxInstanceBytes:          num("ZHIXIN_LLM_MAX_INSTANCE_BYTES", "536870912"),
 			MaxResponseBytes:          num("ZHIXIN_LLM_MAX_RESPONSE_BYTES", "33554432"),
 			StreamIdleTimeout:         dur("ZHIXIN_LLM_STREAM_IDLE_TIMEOUT", "90s"),

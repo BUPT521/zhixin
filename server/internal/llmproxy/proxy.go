@@ -1,12 +1,16 @@
 // Package llmproxy forwards model requests to the sources configured by the
 // administrator, with server-held keys (ADR-0008, ADR-0029). The only wire
-// format is the Responses API (ADR-0052): the client sends its access token as
-// the key to <server>/v1/llm/responses. The proxy looks the model name up in
-// the routing table, checks the account's daily budget for that kind of model,
-// swaps in the source's model name and key, and copies the response through.
-// Streams are flushed chunk by chunk; embedding batches are split per route
-// and merged back in order. Usage records contain counters; request and
-// response bodies are never logged or stored by the proxy.
+// format is the Responses API (ADR-0052). Two gates share this engine
+// (ADR-0156 决定 3): the application gate /v1/llm/* takes account session
+// tokens only and keeps the Zhixin stream extensions and pacing, while the
+// open gate /v1/open/* takes personal API keys only, speaks plain OpenAI
+// compatible Responses embeddings, forwards at full speed and bills solely
+// against purchased points. The proxy looks the model name up in the routing
+// table, checks the account's budget for that kind of model, swaps in the
+// source's model name and key, and copies the response through. Streams are
+// flushed chunk by chunk; embedding batches are split per route and merged
+// back in order. Usage records contain counters; request and response bodies
+// are never logged or stored by the proxy.
 package llmproxy
 
 import (
@@ -65,6 +69,10 @@ type Proxy struct {
 	// 账号，账号数量增加时实例总内存仍会跟着涨；请求体、非流式响应与嵌入批次都
 	// 从这一份预算里预留，占不到时在读写之前拒绝。
 	mem *byteBudget
+
+	// openLimits 是开放门按模型代理密钥的令牌桶（ADR-0156 决定 3）：外部脚本
+	// 的突发流量与应用内的请求各自限流，互不挤占。nil 表示不限制。
+	openLimits *httpx.Limiter
 
 	// scanLimit 供测试覆盖首字前思考流的扫描上限；为 0 时使用默认上限。
 	scanLimit int64
@@ -143,6 +151,10 @@ func (p *Proxy) SetConcurrencyLimit(n int) {
 	defer p.mu.Unlock()
 	p.maxPerUser = n
 }
+
+// SetOpenLimiter 设置开放门按模型代理密钥的令牌桶，由 server.New 按
+// ZHIXIN_LLM_OPEN_RATE 与 ZHIXIN_LLM_OPEN_BURST 注入；传 nil 表示不限制。
+func (p *Proxy) SetOpenLimiter(l *httpx.Limiter) { p.openLimits = l }
 
 // acquireConcurrency 给账号占一个并发名额；达到上限时返回 false。名额在请求
 // 结束时由 defer 归还，上游失败、超时与客户端断开都不例外。background 表示材料
@@ -381,6 +393,10 @@ type RequestOptions struct {
 	RoundBudgetMs *int64
 	// SessionID 是客户端为一条讨论生成的稳定标识，见 sessionKey。
 	SessionID *string
+	// Standard 为真表示这是开放门（/v1/open/*）：请求与响应是标准 OpenAI
+	// Responses 形状，不读知新的本轮预算与讨论标识扩展，流式正文原速转发不
+	// 经过 stream_pacer，429 只按购买积分口径回答（ADR-0156 决定 3、4）。
+	Standard bool
 }
 
 // Responses 转发客户端唯一的对话请求（ADR-0052）。服务端做字段白名单校验、
@@ -390,10 +406,12 @@ type RequestOptions struct {
 func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOptions) {
 	principal := auth.MustPrincipal(r.Context())
 	userID := principal.UserID
+	standard := opts.Standard
 	// 用接入密钥调用的是用户自己的脚本与第三方工具，请求形状不受我们控制，
 	// 按放宽的口径处理：不认识的字段删掉、超出范围的上限截断，不让整次请求
 	// 因为一个用不上的参数失败。知新客户端用访问令牌，仍按 ADR-0052 的字段与
-	// 上限严格校验（ADR-0063 的密钥就是给这些工具用的）。
+	// 上限严格校验。两扇门分开之后，放宽口径只出现在开放门（ADR-0063、
+	// ADR-0156 决定 3）。
 	lenient := principal.KeyID != ""
 	done, ok := p.beginRequest(w, r, userID, false)
 	if !ok {
@@ -506,7 +524,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 			return
 		}
 		if errors.Is(err, ErrQuotaExceeded) {
-			p.writeQuotaExceeded(w, r, userID, day, KindChat, quotaReasonOf(err))
+			p.writeQuotaExceeded(w, r, userID, day, KindChat, p.quotaReason(err, standard))
 			return
 		}
 		if errors.Is(err, errRouteMissingPrice) {
@@ -569,7 +587,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if p.cfg.MaxResponseBytes > 0 {
 		body = &streamLimit{body: body, left: p.cfg.MaxResponseBytes}
 	}
-	result, end, streamErr, clientWriteFailed := p.forwardStream(reqCtx, w, body, reply.stream, deadline, &reply.stats, adapter)
+	result, end, streamErr, clientWriteFailed := p.forwardStream(reqCtx, w, body, reply.stream, deadline, &reply.stats, adapter, !standard)
 	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
 	outcome := end.outcome()
 	outcome.sourceReached = true
@@ -596,6 +614,38 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	}
 	result.outputLimited = end == responseOutputLimit
 	p.finishAttempt(&plan, reply.attempt, result, reply.status, outcome)
+}
+
+// OpenResponses 是开放门的对话入口（ADR-0156 决定 3）：只接受个人 API Key，
+// 按标准 OpenAI Responses 协议转发，与应用门共用同一台引擎。它不走知新的本轮
+// 预算与讨论标识扩展，流式正文原速转发，额度只使用购买积分。
+func (p *Proxy) OpenResponses(w http.ResponseWriter, r *http.Request) {
+	if !p.allowOpen(auth.MustPrincipal(r.Context()).KeyID, w, r) {
+		return
+	}
+	p.Responses(w, r, RequestOptions{Standard: true})
+}
+
+// allowOpen 扣一次开放门按密钥的限流令牌；超出时写好 429 rate_limited 并返回
+// false。开放门的桶与应用门分开，外部脚本的突发流量不会挤占应用内的请求。
+func (p *Proxy) allowOpen(keyID string, w http.ResponseWriter, r *http.Request) bool {
+	if p.openLimits == nil {
+		return true
+	}
+	if wait := p.openLimits.Take(keyID); wait > 0 {
+		httpx.TooMany(w, r, wait)
+		return false
+	}
+	return true
+}
+
+// quotaReason 返回 429 的原因：开放门只使用购买积分，一律按 points 回答，脚本
+// 据此知道要去充值或等余额同步，不会看到应用门的免费额度原因（ADR-0156 决定 4）。
+func (p *Proxy) quotaReason(err error, standard bool) QuotaReason {
+	if standard {
+		return QuotaReasonPoints
+	}
+	return quotaReasonOf(err)
 }
 
 // writeRoundExpired 表示这一轮回答的预算已经用完，服务端没有交付任何有效输出。
@@ -1795,10 +1845,12 @@ func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemp
 }
 
 func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
-	return p.forwardStream(ctx, w, body, closer, deadline, &streamStats{}, nil)
+	return p.forwardStream(ctx, w, body, closer, deadline, &streamStats{}, nil, true)
 }
 
-func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats, adapter *dsmlAdapter) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
+// paced 为真时正文增量按 stream_pacer 摊开（应用门，ADR-0116）；开放门传 false，
+// 原速转发（ADR-0156 决定 3）。
+func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats, adapter *dsmlAdapter, paced bool) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
 	now := p.now
 	if now == nil {
 		now = time.Now
@@ -1921,7 +1973,7 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 		}
 	}()
 	writeEvent := func(ev streamQueuedEvent) (writeErr error, canceled bool) {
-		if ev.textRunes > 0 {
+		if paced && ev.textRunes > 0 {
 			if !pacer.waitContext(ctx, ev.textRunes) {
 				return ctx.Err(), true
 			}

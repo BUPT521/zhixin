@@ -21,6 +21,7 @@ tags:
   - name: sync
   - name: backup
   - name: llm
+  - name: open
   - name: app
   - name: cloud
   - name: payment
@@ -394,10 +395,11 @@ paths:
       tags: [auth]
       summary: 列出本账号的模型代理密钥，新的在前
       description: |
-        密钥只用于用户自己的脚本或第三方工具调用 `/v1/llm` 下的模型接口，与账号
-        共用每日额度、并发上限、实例预算与“登录方式已验证”的门槛，不持有学习数据
-        （ADR-0063）。响应不含明文密钥与
-        摘要，只有展示用的前缀；已经撤销的密钥仍然列出，`revoked` 为真。
+        密钥只用于用户自己的脚本或第三方工具调用开放门 `/v1/open/*`，与账号共用
+        并发上限、实例预算与“登录方式已验证”的门槛，但不享每日免费积分，全部按
+        已购买积分结算（ADR-0063、ADR-0156 决定 3、4）。密钥不持有学习数据。
+        响应不含明文密钥与摘要，只有展示用的前缀；已经撤销的密钥仍然列出，
+        `revoked` 为真。
       responses:
         "200":
           description: OK
@@ -894,7 +896,8 @@ paths:
       description: |
         列出管理后台启用、并且至少有一条可用路由的对外模型。每一项带 `kind`，聊天
         模型是 `chat`，嵌入模型是 `embedding`；嵌入模型配置了维度时带 `dimensions`，
-        客户端据此建立索引。
+        客户端据此建立索引。这条接口属于应用门，只接受账号会话令牌；模型代理密钥
+        请用 `GET /v1/open/models`（ADR-0156 决定 3）。
       responses:
         "200":
           description: OK
@@ -905,6 +908,11 @@ paths:
     get:
       tags: [llm]
       summary: 今日用量与额度
+      description: |
+        应用门的额度视图。`used_points` 是聊天、嵌入与云端 PDF 解析当天已结算成本
+        按积分计的合计，`free_points` 是账号当天的每日免费积分。使用模型代理密钥
+        的调用（开放门）同样按账号汇总在这里，但不占每日免费积分，全部由已购买
+        积分承担（ADR-0156 决定 4）。
       responses:
         "200":
           description: OK
@@ -932,15 +940,14 @@ paths:
         Responses 接口在缺少该字段时默认让上游保存响应。
         用访问令牌调用时，未知字段与超出 16 到 32768 的输出上限返回 400
         `invalid_request`，省略 `max_output_tokens` 时使用 4096。
-        用接入密钥调用时按放宽的口径处理（见 ADR-0082）：
-        字符串 `input` 转成一条用户消息；`max_completion_tokens`、`max_tokens` 按此顺序
-        补充 `max_output_tokens`，`thinking` 与 `reasoning_effort` 补充 `reasoning.effort`，
-        `response_format` 的 `text` 与 `json_object` 转成 `text.format`。Responses 正式
-        字段优先，未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768 的边界，
-        省略、为 `null` 或无法解析为整数时使用 32768。
         选择 DeepSeek 官方路由时，服务端保留 `text.format` 与实际生效的推理强度，
         按官方定义换算 `minimal`、`medium`、`xhigh`，移除该来源忽略的
-        `reasoning.summary`、`text.verbosity` 和 `parallel_tool_calls`。
+         `reasoning.summary`、`text.verbosity` 和 `parallel_tool_calls`。
+        这条接口只接受账号会话令牌，是“应用门”：用模型代理密钥调用一律返回 403
+        `key_scope_denied`，密钥改走 `POST /v1/open/responses`（ADR-0156 决定 3）。
+        应用门保留知新的流式扩展与正文摊开节奏（`X-Zhixin-Round-Budget-Ms`、
+        `X-Zhixin-Session-Id`，ADR-0116），额度先扣每日免费积分、再扣购买积分；
+        接入密钥的放宽口径（ADR-0082）只适用于开放门，见 `POST /v1/open/responses`。
         额度预留与结算取流里
         `response.completed` 的 `usage`（`input_tokens`、`output_tokens`），非流式
         取响应体的 `usage`；缺少用量时按 ADR-0070 分档结算，没有产生上游费用的失败记 0，
@@ -989,7 +996,7 @@ paths:
                 instructions: { type: string }
                 input:
                   description: |
-                    输入条目列表，使用接入密钥时也可写成一条用户消息的文本。
+                    输入条目列表；开放门也接受一条用户消息的文本。
                   oneOf:
                     - type: array
                       items:
@@ -1007,7 +1014,7 @@ paths:
                   minimum: 16
                   maximum: 32768
                   description: |
-                    省略时接入密钥调用默认 32768，访问令牌调用默认 4096。
+                    省略时访问令牌调用默认 4096；开放门的默认值与边界见 `/v1/open/responses`。
                 stream: { type: boolean, default: false }
                 store:
                   type: boolean
@@ -1044,7 +1051,8 @@ paths:
         按原顺序合并，`index` 从 0 连续编号；一批失败时整次请求换下一个来源重做，
         同一次请求的向量因此总是来自同一个来源。`dimensions` 与模型配置不一致时返回
         400 `invalid_request`。服务端不保存向量，每次请求都直接转发给来源
-        （ADR-0156 决定 1）。
+        （ADR-0156 决定 1）。这条接口只接受账号会话令牌，是应用门；模型代理密钥
+        改走 `POST /v1/open/embeddings`。
       parameters:
         - name: X-Zhixin-Workload
           in: header
@@ -1072,12 +1080,152 @@ paths:
         "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/open/models:
+    get:
+      tags: [open]
+      summary: 开放门可用的模型列表，只接受模型代理密钥
+      description: |
+        开放门的模型元数据接口，返回与应用门 `GET /v1/llm/models` 同一份列表。
+        开放门只接受个人 API Key，用访问令牌调用返回 403 `key_required`；模型代理
+        密钥调用应用门同样返回 403 `key_scope_denied`（ADR-0156 决定 3）。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelList" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: "`key_required`：用访问令牌调用开放门，开放门只接受模型代理密钥"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/open/responses:
+    post:
+      tags: [open]
+      summary: 开放门的 Responses 代理，标准协议、只接受模型代理密钥
+      description: |
+        开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥（`zx_` 开头，
+        用登录令牌调 `POST /v1/me/api-keys` 签发），用访问令牌调用返回 403
+        `key_required`。请求与响应是标准 OpenAI Responses 形状，不读知新的本轮
+        预算与讨论标识扩展；服务端仍按账号散列 `prompt_cache_key` 供来源缓存亲和，
+        第三方会话头也照旧识别（ADR-0063、ADR-0156 决定 3）。
+        这条门的额度只使用已购买积分：不享每日免费积分，也不计入全站免费成本预算
+        （`llm_instance_usage`），当天免费额度只冲抵应用门的用量（ADR-0156 决定 4）。
+        没有可用的购买积分余额、实例没有开通收款，或余额副本缺失、过期时返回
+        429 `quota_exceeded`，`extra.reason` 固定为 `points`。用量照常按账号记入
+        `llm_usage`，按签发这次调用的密钥分列，后台可查。
+        开放门与应用门共用同一份路由、健康状态与上游适配层，DeepSeek 来源偶发的
+        正文 DSML 工具标记同样由服务端解析为标准 `function_call` 输出项事件
+        （ADR-0156 决定 5）。流式响应原速转发，不经过应用门的正文摊开节奏；开放门
+        另有独立的按键令牌桶（`ZHIXIN_LLM_OPEN_RATE`、`ZHIXIN_LLM_OPEN_BURST`），
+        超出时返回 429 `rate_limited`，应用门不受这个桶影响。
+        请求体按放宽的口径处理（ADR-0082）：字符串 `input` 转成一条用户消息；
+        `max_completion_tokens`、`max_tokens` 按此顺序补充 `max_output_tokens`，
+        `thinking` 与 `reasoning_effort` 补充 `reasoning.effort`，`response_format`
+        的 `text` 与 `json_object` 转成 `text.format`。Responses 正式字段优先，
+        未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768 的边界，
+        省略、为 `null` 或无法解析为整数时使用 32768。必填 `model` 与 `input`，
+        省略 `stream` 时返回非流式响应。PDF 精细解析不开放，密钥调用
+        `POST /v1/materials/pdf/parse` 返回 403 `key_scope_denied`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model: { type: string }
+                instructions: { type: string }
+                input:
+                  description: 输入条目列表，也可以写成一条用户消息的文本。
+                  oneOf:
+                    - type: array
+                      items:
+                        type: object
+                        additionalProperties: true
+                    - type: string
+                tools:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+                tool_choice: {}
+                max_output_tokens:
+                  type: integer
+                  description: 省略时为 32768；超出 16 到 32768 时取最近的边界。
+                stream: { type: boolean, default: false }
+                store:
+                  type: boolean
+                  description: 接受但不使用客户端的取值；服务端转发给来源时固定写成 false
+      responses:
+        "200":
+          description: 提供方的响应，流式时为 text/event-stream，事件名为 response.*
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: "`key_required`：用访问令牌调用开放门；`contact_unverified`：账号还没有任何一种已验证的登录方式"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+        "504":
+          description: "`upstream_failed`：服务端的整段时限用完，没有任何来源交付有效输出"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /v1/open/embeddings:
+    post:
+      tags: [open]
+      summary: 开放门的 Embeddings 代理，标准 OpenAI 形状
+      description: |
+        开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥，用访问令牌
+        调用返回 403 `key_required`。请求与响应沿用 OpenAI Embeddings 形状，
+        `purpose` 可选：`query` 表示检索查询，`document` 表示进入索引的文本，
+        省略时按 `document` 处理；服务端把 `purpose` 传给支持查询与文档角色的
+        来源（百炼原生接口的 `text_type`），OpenAI 兼容来源保持原请求含义。
+        `input` 只接受字符串或字符串数组，条数上限由
+        `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 决定。其余未识别的字段在转发前删除，
+        不因为第三方客户端的多余参数让整次请求失败。
+        开放门的额度只使用已购买积分：不享每日免费积分，也不计入全站免费成本
+        预算，余额不足或实例没有开通收款时返回 429 `quota_exceeded`，
+        `extra.reason` 固定为 `points`（ADR-0156 决定 3、4）。服务端不保存向量，
+        每次请求都直接转发给来源（ADR-0156 决定 1）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenEmbeddingRequest" }
+      responses:
+        "200":
+          description: 合并之后的向量列表；提供方的错误状态与响应体原样返回
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmbeddingList" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: "`key_required`：用访问令牌调用开放门；`contact_unverified`：账号还没有任何一种已验证的登录方式"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
   /v1/materials/pdf/parse:
     post:
       tags: [llm]
       summary: 按页精细解析已上传的 PDF 材料并计入共享积分
       description: |
         首次导入 PDF 由客户端在端侧完成轻量文字提取，本接口只负责按需精细解析（ADR-0132）。
+        这条接口属于应用门，只接受账号会话令牌；模型代理密钥调用返回 403
+        `key_scope_denied`，开放门不提供 PDF 精细解析（ADR-0156 决定 3）。
         校验当前账号上传的原件。请求头 `X-Zhixin-PDF-Reuse: 1` 允许按原件哈希、引擎配置与页码复用七天内的结果。
         命中页不调用上游、不预留或扣分。缺少此请求头时不读取或写入缓存。原始字节连同未命中的页范围
          `[page_from, page_to]`（1-based 闭区间）交给当前实例配置的解析服务，上游只应处理
@@ -1806,7 +1954,7 @@ components:
     bearer:
       type: http
       scheme: bearer
-      description: 不透明访问令牌，一小时过期；刷新令牌三十天过期并在每次刷新时轮换。`zx_` 开头、共 39 个字符的是模型代理密钥，末尾 4 位是校验码；密钥只接受 `/v1/llm` 下的模型接口，与账号共用额度，没有有效期（ADR-0063）。
+      description: 不透明访问令牌，一小时过期；刷新令牌三十天过期并在每次刷新时轮换。`zx_` 开头、共 39 个字符的是模型代理密钥，末尾 4 位是校验码；密钥只接受开放门 `/v1/open/*`，与账号共用并发上限与“登录方式已验证”的门槛，但不享每日免费积分，没有有效期（ADR-0063、ADR-0156）。
     admin:
       type: http
       scheme: bearer
@@ -1911,6 +2059,28 @@ components:
             - { type: array, items: { type: string } }
         purpose:
           $ref: "#/components/schemas/EmbeddingPurpose"
+        dimensions:
+          type: integer
+          description: 期望的向量维度；模型配置了维度时必须与配置一致
+        encoding_format:
+          type: string
+          description: 可选值为 `float` 或 `base64`；百炼原生接口固定返回浮点数组，`base64` 由服务端转换
+    OpenEmbeddingRequest:
+      type: object
+      required: [model, input]
+      additionalProperties: true
+      properties:
+        model: { type: string }
+        input:
+          description: 一段文本或文本数组
+          oneOf:
+            - { type: string }
+            - { type: array, items: { type: string } }
+        purpose:
+          $ref: "#/components/schemas/EmbeddingPurpose"
+          description: |
+            可选，省略时按 `document` 处理。`query` 表示检索查询，`document`
+            表示进入索引的文本；两种用途使用同一个嵌入模型。
         dimensions:
           type: integer
           description: 期望的向量维度；模型配置了维度时必须与配置一致
@@ -2467,6 +2637,7 @@ components:
             - email_domain_not_allowed
             - contact_unverified
             - key_scope_denied
+            - key_required
             - not_found
             - conflict
             - payload_too_large

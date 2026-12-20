@@ -200,9 +200,9 @@ func specOperations(t *testing.T) (public, all map[string]bool) {
 	return public, all
 }
 
-// TestKeyOperationsAreModelEndpointsOnly 守住模型代理密钥的作用域：只收 /v1/llm
-// 下的模型接口，契约里确实存在，且不是公开操作；账号、同步与备份接口都不接受
-// 密钥（ADR-0063）。
+// TestKeyOperationsAreModelEndpointsOnly 守住模型代理密钥的作用域：只收开放门
+// /v1/open/* 下的模型接口，契约里确实存在，且不是公开操作；账号、同步、备份、
+// 云端 PDF 解析与应用门 /v1/llm/* 都不接受密钥（ADR-0063、ADR-0156 决定 3）。
 func TestKeyOperationsAreModelEndpointsOnly(t *testing.T) {
 	public, all := specOperations(t)
 	if len(KeyOperations()) == 0 {
@@ -215,8 +215,11 @@ func TestKeyOperationsAreModelEndpointsOnly(t *testing.T) {
 		if public[pattern] {
 			t.Errorf("%s 是公开操作，不应在密钥作用域里", pattern)
 		}
-		if !strings.HasPrefix(pattern, "GET /v1/llm/") && !strings.HasPrefix(pattern, "POST /v1/llm/") {
-			t.Errorf("密钥只应调用模型接口，%s 不在 /v1/llm 下", pattern)
+		if !strings.HasPrefix(pattern, "GET /v1/open/") && !strings.HasPrefix(pattern, "POST /v1/open/") {
+			t.Errorf("密钥只应调用开放门接口，%s 不在 /v1/open 下", pattern)
+		}
+		if !RequiresKey(pattern) {
+			t.Errorf("开放门接口 %s 应当只接受密钥", pattern)
 		}
 	}
 	for _, pattern := range []string{
@@ -227,9 +230,25 @@ func TestKeyOperationsAreModelEndpointsOnly(t *testing.T) {
 		"GET /v2/sync/state",
 		"POST /v1/backups",
 		"DELETE /v1/cloud",
+		"POST /v1/llm/responses",
+		"POST /v1/llm/embeddings",
+		"GET /v1/llm/models",
+		"GET /v1/llm/quota",
+		"POST /v1/materials/pdf/parse",
 	} {
 		if AllowsKey(pattern) {
 			t.Errorf("%s 不应接受模型代理密钥", pattern)
+		}
+	}
+	// 应用门的接口都不要求密钥，只接受会话令牌。
+	for _, pattern := range []string{
+		"POST /v1/llm/responses",
+		"POST /v1/llm/embeddings",
+		"GET /v1/llm/models",
+		"GET /v1/llm/quota",
+	} {
+		if RequiresKey(pattern) {
+			t.Errorf("应用门接口 %s 不应只接受密钥", pattern)
 		}
 	}
 }
