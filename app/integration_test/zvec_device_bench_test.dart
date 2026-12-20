@@ -29,7 +29,7 @@ import 'package:zhixin/data/vector/zvec_bridge.dart';
 /// 默认 20）、`BENCH_TOPK`（默认 40）。每次运行输出一行
 /// `ZVEC_DEVICE_BENCH {...}`，同一台设备连续跑两次取较小值。
 ///
-/// [向量检索基准]: ../../docs/向量检索基准.md
+/// [向量检索基准]: ../../docs/archive/2026/向量检索基准.md
 const _metrics = String.fromEnvironment(
   'BENCH_METRICS',
   defaultValue: 'cosine',

@@ -46,4 +46,4 @@
 
 ## 影响
 
-用例与白名单见 [architecture_test.dart](../../app/test/architecture_test.dart)。整改批次与各项状态见[分层与接口整改记录](../分层整改清单与提示词.md)。批 10 的范围与验收见[客户端实现审查与批次](../客户端实现审查与批次.md)。`AGENTS.md`、`CONTRIBUTING.md` 与 [03](../03-团队分工与协作.md) 的分层口径由批 11 统一核对。
+用例与白名单见 [architecture_test.dart](../../app/test/architecture_test.dart)。整改批次与各项状态见[分层与接口整改记录](../archive/2026/分层整改清单与提示词.md)。批 10 的范围与验收见[客户端实现审查与批次](../archive/2026/客户端实现审查与批次.md)。`AGENTS.md`、`CONTRIBUTING.md` 与 [03](../03-团队分工与协作.md) 的分层口径由批 11 统一核对。
