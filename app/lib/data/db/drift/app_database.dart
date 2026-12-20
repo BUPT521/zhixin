@@ -14,13 +14,12 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
   _databaseCloseHooks[key] = hook;
 }
 
-/// drift 版的本地库（Schema 41，16 张表与 29 个索引）。
+/// drift 版的本地库（Schema 42，12 张表与 16 个索引）。
 @DriftDatabase(
   include: {
     'queries/attempts.drift',
     'queries/conversations.drift',
     'queries/goals.drift',
-    'queries/knowledge_tags.drift',
     'queries/material_pages.drift',
     'queries/materials.drift',
     'queries/memories.drift',
@@ -28,25 +27,20 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
     'queries/plan_items.drift',
     'queries/questions.drift',
     'queries/settings.drift',
-    'queries/study_logs.drift',
   },
   tables: [
     // Sync v2 同步表（按无环外键拓扑依赖顺序排列）：
     LearningGoals,
     Materials,
     MaterialPages,
-    KnowledgeTags,
-    Conversations,
     Questions,
-    QuestionTags,
     Attempts,
+    Conversations,
     Messages,
     PlanItems,
-    StudyLogs,
     Memories,
-    // 本地非同步辅助 4 表：
+    // 本地非同步辅助 3 表：
     AppMeta,
-    AssetObjects,
     SyncOutbox,
     ActionReceipts,
   ],

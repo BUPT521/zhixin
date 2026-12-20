@@ -6,10 +6,9 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/schema_upgrade.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
-import 'package:zhixin/domain/rules/uuid_v5.dart';
 
 void main() {
-  test('schema 39 无损升级至 40：精简 learning_goal 并全局去重 knowledge_tag', () async {
+  test('schema 39 无损升级至 42：精简 learning_goal 并合成题目标签', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_v40_upgrade_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -276,34 +275,23 @@ PRAGMA user_version = 39;
         'deleted_at',
       ]);
 
-      final tagCols = upgraded
-          .select('PRAGMA table_info("knowledge_tag")')
-          .map((row) => row['name'] as String)
-          .toList();
-      expect(tagCols, [
-        'id',
-        'name',
-        'normalized_name',
-        'created_at',
-        'updated_at',
-        'deleted_at',
-      ]);
+      final tables = {
+        for (final row in upgraded.select(
+          "SELECT name FROM sqlite_master WHERE type = 'table' "
+          "AND name NOT LIKE 'sqlite_%'",
+        ))
+          row['name'] as String,
+      };
+      expect(tables, isNot(contains('knowledge_tag')));
+      expect(tables, isNot(contains('question_tag')));
+      expect(tables, isNot(contains('study_log')));
 
-      final expectedTagId = knowledgeTagId(normalizedName: '极限');
-      final tagRows = upgraded.select('SELECT * FROM knowledge_tag');
-      expect(tagRows, hasLength(1));
-      expect(tagRows.single['id'], expectedTagId);
-      expect(tagRows.single['deleted_at'], isNull);
-
-      final expectedLinkId = questionTagId(
-        questionId: 'q1',
-        tagId: expectedTagId,
-      );
-      final linkRows = upgraded.select('SELECT * FROM question_tag');
-      expect(linkRows, hasLength(1));
-      expect(linkRows.single['id'], expectedLinkId);
-      expect(linkRows.single['tag_id'], expectedTagId);
-      expect(linkRows.single['deleted_at'], isNull);
+      final question = upgraded
+          .select("SELECT * FROM question WHERE id = 'q1'")
+          .single;
+      expect(question['tags'], '["极限"]');
+      expect(question['origin_link'], isNull);
+      expect(question.containsKey('conversation_id'), isFalse);
     } finally {
       upgraded.close();
     }

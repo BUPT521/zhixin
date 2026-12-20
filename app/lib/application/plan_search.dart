@@ -1,8 +1,7 @@
-/// 安排查找与安排页筛选的条件、命中与分页规则（docs/02 第 3.14 节、V10）。
+/// 待办查找与待办页筛选的条件、命中与分页规则（docs/02、V10）。
 ///
-/// 查找覆盖学习事项（含系统学习步骤），在同一次查找的条件之上按标题与说明匹配
-/// 关键词；目标归属、状态与截止日期收在 [PlanFilter] 里，由安排页与查找页共用，
-/// 两页打开的是同一张筛选面板、改的是同一份条件。
+/// schema 42 起待办只保留题目关联、标题、两态状态与可选开始日期，因此查找与
+/// 筛选只按状态和标题关键词进行。
 library;
 
 import '../domain/models/study.dart';
@@ -10,134 +9,63 @@ import '../domain/rules/search_terms.dart';
 import 'paged_result.dart';
 import 'user_failure.dart';
 
-/// 一次安排查找的条件；全部为空时页面只显示入口提示，不发起查询。
+/// 一次待办查找的条件；全部为空时页面只显示入口提示，不发起查询。
 class PlanSearchQuery {
-  const PlanSearchQuery({
-    this.keyword = '',
-    this.goalId,
-    this.unassignedOnly = false,
-    this.status,
-    this.day,
-  });
+  const PlanSearchQuery({this.keyword = '', this.status});
 
-  /// 关键词；按 [planSearchMatches] 的规则匹配事项标题与说明。
+  /// 关键词；按 [planSearchMatches] 的规则匹配事项标题。
   final String keyword;
-
-  /// 目标筛选；为空表示全部目标。
-  final String? goalId;
-
-  /// 只查没有归属的事项；与 [goalId] 互斥，为真时 [goalId] 一律按空处理。
-  final bool unassignedOnly;
 
   /// 状态筛选；为空表示全部状态。
   final PlanItemStatus? status;
 
-  /// 日期筛选的自然日；为空表示全部日期。
-  final DateTime? day;
-
-  bool get isEmpty =>
-      keyword.trim().isEmpty &&
-      goalId == null &&
-      !unassignedOnly &&
-      status == null &&
-      day == null;
+  bool get isEmpty => keyword.trim().isEmpty && status == null;
 
   @override
   bool operator ==(Object other) =>
       other is PlanSearchQuery &&
       other.keyword == keyword &&
-      other.goalId == goalId &&
-      other.unassignedOnly == unassignedOnly &&
-      other.status == status &&
-      other.day == day;
+      other.status == status;
 
   @override
-  int get hashCode => Object.hash(keyword, goalId, unassignedOnly, status, day);
+  int get hashCode => Object.hash(keyword, status);
 }
 
-/// 安排页与查找页共用的一份筛选：目标归属、状态与截止日期。
-///
-/// 安排页用它筛事项列表，查找页在它之内按关键词查，两个页面打开的是同一张面板、
-/// 改的是同一份条件。目标归属分全部、无归属与某个目标三种，用 [unassignedOnly]
-/// 把“无归属”与“全部”分开，不使用空串之类的哨兵。
+/// 待办页与查找页共用的一份筛选：只看状态。
 class PlanFilter {
-  const PlanFilter({
-    this.goalId,
-    this.unassignedOnly = false,
-    this.status,
-    this.day,
-  });
+  const PlanFilter({this.status});
 
   /// 没有筛选。
   static const none = PlanFilter();
 
-  /// 目标筛选；为空表示全部目标，[unassignedOnly] 为真时表示无归属。
-  final String? goalId;
-  final bool unassignedOnly;
-
   /// 状态筛选；为空表示全部状态。
   final PlanItemStatus? status;
 
-  /// 截止日期的自然日；为空表示全部日期。
-  final DateTime? day;
-
-  bool get isActive =>
-      goalId != null || unassignedOnly || status != null || day != null;
-
-  /// 换目标归属，其余条件不变。
-  PlanFilter withGoal({String? goalId, bool unassigned = false}) => PlanFilter(
-    goalId: unassigned ? null : goalId,
-    unassignedOnly: unassigned,
-    status: status,
-    day: day,
-  );
+  bool get isActive => status != null;
 
   /// 换状态，其余条件不变。
-  PlanFilter withStatus(PlanItemStatus? status) => PlanFilter(
-    goalId: goalId,
-    unassignedOnly: unassignedOnly,
-    status: status,
-    day: day,
-  );
-
-  /// 换截止日期，其余条件不变。
-  PlanFilter withDay(DateTime? day) => PlanFilter(
-    goalId: goalId,
-    unassignedOnly: unassignedOnly,
-    status: status,
-    day: day,
-  );
+  PlanFilter withStatus(PlanItemStatus? status) => PlanFilter(status: status);
 
   /// 带上关键词的一次查找条件。
-  PlanSearchQuery withKeyword(String keyword) => PlanSearchQuery(
-    keyword: keyword,
-    goalId: goalId,
-    unassignedOnly: unassignedOnly,
-    status: status,
-    day: day,
-  );
+  PlanSearchQuery withKeyword(String keyword) =>
+      PlanSearchQuery(keyword: keyword, status: status);
 
   @override
   bool operator ==(Object other) =>
-      other is PlanFilter &&
-      other.goalId == goalId &&
-      other.unassignedOnly == unassignedOnly &&
-      other.status == status &&
-      other.day == day;
+      other is PlanFilter && other.status == status;
 
   @override
-  int get hashCode => Object.hash(goalId, unassignedOnly, status, day);
+  int get hashCode => Object.hash(status);
 }
 
-/// 关键词是否命中一份事项：按空白与标点切词，每一段都出现在标题或说明里。
+/// 关键词是否命中一份事项：按空白与标点切词，每一段都出现在标题里。
 ///
 /// 切词沿用本地检索的 [searchTerms]，与记录页的关键词规则是同一份；拉丁字母
-/// 不区分大小写，中文按原样比对。关键词为空时视为命中，由调用方决定是否按
-/// 其他筛选条件查询。
-bool planSearchMatches(String keyword, {required String title, String? note}) {
+/// 不区分大小写，中文按原样比对。关键词为空时视为命中。
+bool planSearchMatches(String keyword, {required String title}) {
   final terms = searchTerms(keyword.trim());
   if (terms.isEmpty) return true;
-  final haystack = (note == null ? title : '$title\n$note').toLowerCase();
+  final haystack = title.toLowerCase();
   return terms.every((term) => haystack.contains(term.toLowerCase()));
 }
 
@@ -149,9 +77,8 @@ class PlanSearchHit {
 
   String get id => item.id;
   String get title => item.title;
-  String? get note => item.note;
   PlanItemStatus get status => item.status;
-  DateTime? get at => item.dueAt;
+  DateTime? get at => item.startAt;
 }
 
 /// 最终顺序：有时间的结果按时间从晚到早，没有时间的排在最后，同一时刻按

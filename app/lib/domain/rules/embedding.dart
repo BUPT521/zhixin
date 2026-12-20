@@ -148,6 +148,24 @@ String renderSemanticBlocks(Iterable<SemanticBlock> blocks) {
   return '${body.join('\n\n')}\n\n备注\n${notes.join('\n\n')}';
 }
 
+/// 从材料页正文推导页内语义块（schema 42 不再持久化语义块列）。
+///
+/// 导入 PPTX 时以“备注”标记分隔正文与演讲者备注；读回时按同一标记还原
+/// 正文组与备注组，切片仍保持两组边界，其余格式的正文没有标记、按整页切片。
+List<SemanticBlock> semanticBlocksOfContent(String content) {
+  const marker = '\n\n备注\n';
+  final index = content.lastIndexOf(marker);
+  if (index < 0) return const [];
+  final body = content.substring(0, index).trim();
+  final notes = content.substring(index + marker.length).trim();
+  return [
+    if (body.isNotEmpty)
+      SemanticBlock(kind: SemanticBlockKind.body, text: body),
+    if (notes.isNotEmpty)
+      SemanticBlock(kind: SemanticBlockKind.notes, text: notes),
+  ];
+}
+
 /// 一页文本按语义块切块：正文块与备注块各自切片，片段只属于这一页。
 ///
 /// 没有语义块的页按整页文本沿用普通切块规则。带块的页把标题、形状与表格

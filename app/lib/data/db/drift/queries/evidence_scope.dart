@@ -20,7 +20,7 @@ class EvidenceScopeRule {
     final filter = _goalOrMaterialScope(
       goalIdColumn: c.goalId,
       materialIdColumn: c.materialId,
-      conversationIdColumn: c.id,
+      conversationCondition: (conversationId) => c.id.equals(conversationId),
       kind: 'message',
       itemIdColumn: msg.id,
     );
@@ -33,7 +33,9 @@ class EvidenceScopeRule {
     final filter = _goalOrMaterialScope(
       goalIdColumn: q.goalId,
       materialIdColumn: q.materialId,
-      conversationIdColumn: q.conversationId,
+      conversationCondition: (conversationId) =>
+          q.originLink.like('zhixin://conversation/$conversationId%') |
+          _helpThreadClause('"question"."id"', conversationId),
       kind: 'question',
       itemIdColumn: q.id,
     );
@@ -47,7 +49,9 @@ class EvidenceScopeRule {
     final filter = _goalOrMaterialScope(
       goalIdColumn: q.goalId,
       materialIdColumn: q.materialId,
-      conversationIdColumn: q.conversationId,
+      conversationCondition: (conversationId) =>
+          q.originLink.like('zhixin://conversation/$conversationId%') |
+          _helpThreadClause('"attempt"."question_id"', conversationId),
       kind: 'attempt',
       itemIdColumn: a.id,
     );
@@ -92,7 +96,8 @@ class EvidenceScopeRule {
   Expression<bool>? _goalOrMaterialScope({
     required TextColumn goalIdColumn,
     required TextColumn materialIdColumn,
-    required TextColumn conversationIdColumn,
+    required Expression<bool> Function(String conversationId)
+    conversationCondition,
     required String kind,
     required TextColumn itemIdColumn,
   }) {
@@ -109,7 +114,7 @@ class EvidenceScopeRule {
         final clauses = <Expression<bool>>[];
         if (scope.goalId == null) {
           if (scope.conversationId != null) {
-            clauses.add(conversationIdColumn.equals(scope.conversationId!));
+            clauses.add(conversationCondition(scope.conversationId!));
           }
         } else {
           clauses.add(
@@ -135,6 +140,19 @@ class EvidenceScopeRule {
       result = result | clause;
     }
     return result;
+  }
+
+  /// 求助线程归属：题目是否是某条讨论里作答对应的题目（会话经 attempt_id 关联）。
+  static Expression<bool> _helpThreadClause(
+    String questionColumn,
+    String conversationId,
+  ) {
+    final escaped = conversationId.replaceAll("'", "''");
+    return CustomExpression<bool>(
+      '$questionColumn IN ('
+      'SELECT a.question_id FROM attempt a '
+      "JOIN conversation c ON c.attempt_id = a.id WHERE c.id = '$escaped')",
+    );
   }
 }
 

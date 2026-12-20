@@ -3,14 +3,15 @@ import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
 import '../../domain/models/memory.dart';
+import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
 
 /// 长期记忆（01 `memory`）。
 ///
-/// 记忆是扁平自由文本条目，只保留内容、置顶常驻标记、可选有效期与来源标识
-/// （供复习防剧透隔离按来源排除），不再维护作用域或本机使用热度表。
+/// 记忆是扁平自由文本条目，只保留内容、置顶常驻标记、可选有效期与出处链接
+/// （ADR-0155 第 5 条），不再维护作用域或本机使用热度表。
 class MemoryRepository {
   MemoryRepository(this._db, {this._clock = systemClock});
 
@@ -29,8 +30,7 @@ class MemoryRepository {
     required String content,
     required bool isPinned,
     required String? validUntil,
-    required String sourceKind,
-    required String? sourceId,
+    required String? link,
     required String createdAt,
     required String updatedAt,
     required String? deletedAt,
@@ -39,8 +39,7 @@ class MemoryRepository {
     content: content,
     isPinned: isPinned,
     validUntil: optionalDateTime(validUntil),
-    sourceKind: MemorySourceKind.fromValue(sourceKind),
-    sourceId: sourceId,
+    link: ZhixinLink.tryParse(link),
     createdAt: optionalDateTime(createdAt),
     updatedAt: optionalDateTime(updatedAt),
     deletedAt: optionalDateTime(deletedAt),
@@ -57,8 +56,7 @@ class MemoryRepository {
           content: row.content,
           isPinned: row.isPinned,
           validUntil: row.validUntil,
-          sourceKind: row.sourceKind,
-          sourceId: row.sourceId,
+          link: row.link,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
           deletedAt: row.deletedAt,
@@ -77,8 +75,7 @@ class MemoryRepository {
       content: row.content,
       isPinned: row.isPinned,
       validUntil: row.validUntil,
-      sourceKind: row.sourceKind,
-      sourceId: row.sourceId,
+      link: row.link,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       deletedAt: row.deletedAt,
@@ -100,8 +97,7 @@ class MemoryRepository {
           content: row.content,
           isPinned: row.isPinned,
           validUntil: row.validUntil,
-          sourceKind: row.sourceKind,
-          sourceId: row.sourceId,
+          link: row.link,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
           deletedAt: row.deletedAt,
@@ -114,8 +110,7 @@ class MemoryRepository {
     required String content,
     bool isPinned = false,
     DateTime? validUntil,
-    MemorySourceKind sourceKind = MemorySourceKind.user,
-    String? sourceId,
+    ZhixinLink? link,
     WriteTransaction? transaction,
   }) async {
     final text = content.trim();
@@ -131,8 +126,7 @@ class MemoryRepository {
           text,
           isPinned,
           validUntil == null ? null : formatDateTime(validUntil),
-          sourceKind.value,
-          sourceId,
+          link?.uri,
           txn.stamp,
         ),
       );
@@ -146,6 +140,7 @@ class MemoryRepository {
     required String content,
     bool isPinned = false,
     DateTime? validUntil,
+    ZhixinLink? link,
     WriteTransaction? transaction,
   }) async {
     final text = content.trim();
@@ -159,6 +154,7 @@ class MemoryRepository {
         'content': text,
         'is_pinned': isPinned,
         'valid_until': validUntil == null ? null : formatDateTime(validUntil),
+        'link': link?.uri,
       }),
     );
   }

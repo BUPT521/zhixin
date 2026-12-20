@@ -2,34 +2,31 @@
 
 import 'package:drift/drift.dart';
 
-// Schema 41（知新 1.0.0）共 16 张表（12 张同步业务表 + 4 张本机非同步辅助表）与 29 个索引，
+// Schema 42（知新 1.0.0）共 12 张表（9 张同步业务表 + 3 张本机非同步辅助表）与 16 个索引，
 // 作为本地库建表、Sync v2 同步清单与 docs/01-ER数据模型.md 校验的唯一结构来源。
+// 9 张同步表严格按无环外键拓扑依赖顺序排列，且只保留 UUIDv7 主键。
 
-/// 参与 Sync v2 跨端同步的 12 张业务表（按外键无环拓扑依赖顺序排列）。
+/// 参与 Sync v2 跨端同步的 9 张业务表（按外键无环拓扑依赖顺序排列）。
 const List<String> syncedTableNames = [
   'learning_goal',
   'material',
   'material_page',
-  'knowledge_tag',
-  'conversation',
   'question',
-  'question_tag',
   'attempt',
+  'conversation',
   'message',
   'plan_item',
-  'study_log',
   'memory',
 ];
 
 /// 本地非同步辅助表（不进 Sync v2 与 `sync_outbox`）。
 const Set<String> localAuxiliaryTableNames = {
   'app_meta',
-  'asset_object',
   'sync_outbox',
   'action_receipt',
 };
 
-/// 导出 `.zhixin.zip` 与整库校验时包含的表（Synced 12 表 + `app_meta`）。
+/// 导出 `.zhixin.zip` 与整库校验时包含的表（Synced 9 表 + `app_meta`）。
 const List<String> backupIncludedTables = syncedTableNames;
 
 // 列取值集合（CHECK 字符串枚举），供表约束及 value_set_test 核对。
@@ -56,16 +53,8 @@ const List<String> attemptModelResults = [
   'uncertain',
 ];
 const List<String> messageRoles = ['user', 'assistant'];
-const List<String> messageHelpKinds = ['hint', 'explain', 'check', 'grade'];
+const List<String> messageHelpKinds = ['hint', 'explain', 'grade'];
 const List<String> planItemStatuses = ['todo', 'done'];
-const List<String> studyLogModes = ['focus', 'manual'];
-const List<String> memorySourceKinds = [
-  'user',
-  'conversation',
-  'question',
-  'attempt',
-  'manual',
-];
 
 /// 所有带字符串 IN 枚举 CHECK 的列；键是“表名.列名”。
 const Map<String, List<String>> checkValueSets = {
@@ -76,8 +65,6 @@ const Map<String, List<String>> checkValueSets = {
   'message.role': messageRoles,
   'message.help_kind': messageHelpKinds,
   'plan_item.status': planItemStatuses,
-  'study_log.mode': studyLogModes,
-  'memory.source_kind': memorySourceKinds,
 };
 
 /// 附件引用列：附件收集、孤立清理与 `.zhixin.zip` 打包只扫描以下四列（01 第 1 章）。
@@ -151,7 +138,6 @@ class MaterialPages extends Table {
   IntColumn get pageNo => integer().check(pageNo.isBiggerOrEqualValue(1))();
   TextColumn get label => text().withDefault(const Constant(''))();
   TextColumn get content => text().withDefault(const Constant(''))();
-  TextColumn get semanticBlocksJson => text().nullable()();
   TextColumn get imageHash => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
@@ -166,25 +152,14 @@ class MaterialPages extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@TableIndex(name: 'idx_knowledge_tag_norm', columns: {#normalizedName})
-@DataClassName('KnowledgeTagRow')
-class KnowledgeTags extends Table {
-  @override
-  String get tableName => 'knowledge_tag';
-  TextColumn get id => text()();
-  TextColumn get name => text()();
-  TextColumn get normalizedName => text()();
-  TextColumn get createdAt => text()();
-  TextColumn get updatedAt => text()();
-  TextColumn get deletedAt => text().nullable()();
-
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
 @TableIndex(name: 'idx_conversation_updated', columns: {#updatedAt})
 @TableIndex(name: 'idx_conversation_goal', columns: {#goalId})
 @TableIndex(name: 'idx_conversation_material', columns: {#materialId})
+@TableIndex(
+  name: 'idx_conversation_attempt',
+  columns: {#attemptId},
+  unique: true,
+)
 @DataClassName('ConversationRow')
 class Conversations extends Table {
   @override
@@ -200,8 +175,12 @@ class Conversations extends Table {
     #id,
     onDelete: KeyAction.setNull,
   )();
+  TextColumn get attemptId => text().nullable().references(
+    Attempts,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
   TextColumn get title => text().withDefault(const Constant(''))();
-  TextColumn get endedAt => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
   TextColumn get deletedAt => text().nullable()();
@@ -211,7 +190,6 @@ class Conversations extends Table {
 }
 
 @TableIndex(name: 'idx_question_goal', columns: {#goalId})
-@TableIndex(name: 'idx_question_conversation', columns: {#conversationId})
 @TableIndex(name: 'idx_question_material', columns: {#materialId})
 @TableIndex(
   name: 'idx_question_review',
@@ -227,12 +205,6 @@ class Questions extends Table {
     #id,
     onDelete: KeyAction.setNull,
   )();
-  TextColumn get conversationId => text().nullable().references(
-    Conversations,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get originMessageId => text().nullable()();
   TextColumn get materialId => text().nullable().references(
     Materials,
     #id,
@@ -241,15 +213,14 @@ class Questions extends Table {
   IntColumn get pageNo => integer().nullable().check(
     pageNo.isNull() | pageNo.isBiggerOrEqualValue(1),
   )();
+  TextColumn get originLink => text().nullable()();
   TextColumn get stem => text().withDefault(const Constant(''))();
   TextColumn get imageHashesJson => text().withDefault(const Constant('[]'))();
   TextColumn get referenceSolution => text().withDefault(const Constant(''))();
+  TextColumn get tags => text().withDefault(const Constant('[]'))();
   TextColumn get mastery => text()
       .withDefault(const Constant('unmastered'))
       .check(mastery.isIn(questionMasteries))();
-  IntColumn get hintLevel => integer()
-      .withDefault(const Constant(0))
-      .check(hintLevel.isBetweenValues(0, 5))();
   IntColumn get intervalDays => integer()
       .withDefault(const Constant(0))
       .check(intervalDays.isBiggerOrEqualValue(0))();
@@ -257,40 +228,15 @@ class Questions extends Table {
       .withDefault(const Constant(0))
       .check(reviewCount.isBiggerOrEqualValue(0))();
   TextColumn get nextReviewAt => text().nullable()();
-  TextColumn get lastAttemptedAt => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
   TextColumn get deletedAt => text().nullable()();
-
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-@TableIndex(name: 'idx_question_tag_tag', columns: {#tagId})
-@DataClassName('QuestionTagRow')
-class QuestionTags extends Table {
-  @override
-  String get tableName => 'question_tag';
-  TextColumn get id => text()();
-  TextColumn get questionId =>
-      text().references(Questions, #id, onDelete: KeyAction.cascade)();
-  TextColumn get tagId =>
-      text().references(KnowledgeTags, #id, onDelete: KeyAction.cascade)();
-  TextColumn get createdAt => text()();
-  TextColumn get updatedAt => text()();
-  TextColumn get deletedAt => text().nullable()();
-
-  @override
-  List<Set<Column>> get uniqueKeys => [
-    {questionId, tagId},
-  ];
 
   @override
   Set<Column> get primaryKey => {id};
 }
 
 @TableIndex(name: 'idx_attempt_question', columns: {#questionId, #submittedAt})
-@TableIndex(name: 'idx_attempt_redo', columns: {#redoOfAttemptId})
 @DataClassName('AttemptRow')
 class Attempts extends Table {
   @override
@@ -302,18 +248,11 @@ class Attempts extends Table {
   TextColumn get answerText => text().withDefault(const Constant(''))();
   TextColumn get solutionNote => text().withDefault(const Constant(''))();
   BoolColumn get isCorrect => boolean().nullable()();
-  IntColumn get maxHintLevel => integer()
-      .withDefault(const Constant(0))
-      .check(maxHintLevel.isBetweenValues(0, 5))();
+  BoolColumn get usedHint => boolean().withDefault(const Constant(false))();
   TextColumn get feedback => text().withDefault(const Constant(''))();
   TextColumn get modelResult =>
       text().nullable().check(modelResult.isIn(attemptModelResults))();
   TextColumn get modelBasis => text().nullable()();
-  TextColumn get redoOfAttemptId => text().nullable().references(
-    Attempts,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
   TextColumn get submittedAt => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
@@ -327,8 +266,6 @@ class Attempts extends Table {
   name: 'idx_message_conversation',
   columns: {#conversationId, #createdAt},
 )
-@TableIndex(name: 'idx_message_question', columns: {#questionId})
-@TableIndex(name: 'idx_message_attempt', columns: {#attemptId})
 @DataClassName('MessageRow')
 class Messages extends Table {
   @override
@@ -336,16 +273,6 @@ class Messages extends Table {
   TextColumn get id => text()();
   TextColumn get conversationId =>
       text().references(Conversations, #id, onDelete: KeyAction.cascade)();
-  TextColumn get questionId => text().nullable().references(
-    Questions,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get attemptId => text().nullable().references(
-    Attempts,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
   TextColumn get role => text().check(role.isIn(messageRoles))();
   TextColumn get helpKind =>
       text().nullable().check(helpKind.isIn(messageHelpKinds))();
@@ -360,90 +287,23 @@ class Messages extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@TableIndex(name: 'idx_plan_item_status_due', columns: {#status, #dueAt})
-@TableIndex(name: 'idx_plan_item_goal', columns: {#goalId})
-@TableIndex(name: 'idx_plan_item_conversation', columns: {#conversationId})
+@TableIndex(name: 'idx_plan_item_status_start', columns: {#status, #startAt})
 @TableIndex(name: 'idx_plan_item_question', columns: {#questionId})
-@TableIndex(name: 'idx_plan_item_material', columns: {#materialId})
 @DataClassName('PlanItemRow')
 class PlanItems extends Table {
   @override
   String get tableName => 'plan_item';
   TextColumn get id => text()();
-  TextColumn get goalId => text().nullable().references(
-    LearningGoals,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get conversationId => text().nullable().references(
-    Conversations,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
   TextColumn get questionId => text().nullable().references(
     Questions,
     #id,
     onDelete: KeyAction.setNull,
   )();
-  TextColumn get materialId => text().nullable().references(
-    Materials,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  IntColumn get pageNo => integer().nullable().check(
-    pageNo.isNull() | pageNo.isBiggerOrEqualValue(1),
-  )();
   TextColumn get title => text()();
-  TextColumn get note => text().withDefault(const Constant(''))();
   TextColumn get status => text()
       .withDefault(const Constant('todo'))
       .check(status.isIn(planItemStatuses))();
-  TextColumn get dueAt => text().nullable()();
-  TextColumn get completedAt => text().nullable()();
-  TextColumn get createdAt => text()();
-  TextColumn get updatedAt => text()();
-  TextColumn get deletedAt => text().nullable()();
-
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-@TableIndex(name: 'idx_study_log_started', columns: {#startedAt})
-@TableIndex(name: 'idx_study_log_goal', columns: {#goalId})
-@TableIndex(name: 'idx_study_log_material', columns: {#materialId})
-@TableIndex(name: 'idx_study_log_conversation', columns: {#conversationId})
-@TableIndex(name: 'idx_study_log_question', columns: {#questionId})
-@DataClassName('StudyLogRow')
-class StudyLogs extends Table {
-  @override
-  String get tableName => 'study_log';
-  TextColumn get id => text()();
-  TextColumn get goalId => text().nullable().references(
-    LearningGoals,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get materialId => text().nullable().references(
-    Materials,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get conversationId => text().nullable().references(
-    Conversations,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get questionId => text().nullable().references(
-    Questions,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get mode => text().check(mode.isIn(studyLogModes))();
-  TextColumn get startedAt => text()();
-  TextColumn get endedAt => text()();
-  IntColumn get durationSeconds =>
-      integer().check(durationSeconds.isBiggerThanValue(0))();
-  TextColumn get note => text().withDefault(const Constant(''))();
+  TextColumn get startAt => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
   TextColumn get deletedAt => text().nullable()();
@@ -464,10 +324,7 @@ class Memories extends Table {
   TextColumn get content => text()();
   BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
   TextColumn get validUntil => text().nullable()();
-  TextColumn get sourceKind => text()
-      .withDefault(const Constant('user'))
-      .check(sourceKind.isIn(memorySourceKinds))();
-  TextColumn get sourceId => text().nullable()();
+  TextColumn get link => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
   TextColumn get deletedAt => text().nullable()();
@@ -486,21 +343,6 @@ class AppMeta extends Table {
 
   @override
   Set<Column> get primaryKey => {key};
-}
-
-@DataClassName('AssetObjectRow')
-class AssetObjects extends Table {
-  @override
-  String get tableName => 'asset_object';
-  TextColumn get hash => text()();
-  IntColumn get byteLength =>
-      integer().check(byteLength.isBiggerOrEqualValue(0))();
-  TextColumn get mimeType =>
-      text().withDefault(const Constant('application/octet-stream'))();
-  TextColumn get createdAt => text()();
-
-  @override
-  Set<Column> get primaryKey => {hash};
 }
 
 @DataClassName('SyncOutboxRow')

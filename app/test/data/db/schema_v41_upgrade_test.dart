@@ -7,7 +7,7 @@ import 'package:zhixin/data/db/schema_upgrade.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
 void main() {
-  test('schema 40 无损升级至 41：精简事项、扁平记忆并清理 active 心跳行', () async {
+  test('schema 40 无损升级至 42：精简事项、扁平记忆并丢弃学习时长', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_v41_upgrade_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -278,6 +278,9 @@ PRAGMA user_version = 40;
           .map((row) => row['name'] as String)
           .toSet();
       expect(tables, isNot(contains('memory_usage')));
+      expect(tables, isNot(contains('study_log')));
+      expect(tables, isNot(contains('knowledge_tag')));
+      expect(tables, isNot(contains('question_tag')));
 
       final attemptCols = upgraded
           .select('PRAGMA table_info("attempt")')
@@ -285,6 +288,9 @@ PRAGMA user_version = 40;
           .toSet();
       expect(attemptCols, isNot(contains('draft_text')));
       expect(attemptCols, isNot(contains('user_basis')));
+      expect(attemptCols, isNot(contains('max_hint_level')));
+      expect(attemptCols, isNot(contains('redo_of_attempt_id')));
+      expect(attemptCols, contains('used_hint'));
       final openAttempt = upgraded
           .select("SELECT answer_text FROM attempt WHERE id = 'a-open'")
           .single;
@@ -300,6 +306,9 @@ PRAGMA user_version = 40;
           .toSet();
       expect(planCols, isNot(contains('priority')));
       expect(planCols, isNot(contains('estimated_minutes')));
+      expect(planCols, isNot(contains('due_at')));
+      expect(planCols, contains('start_at'));
+      expect(planCols, isNot(contains('completed_at')));
       final statuses = {
         for (final row in upgraded.select('SELECT id, status FROM plan_item'))
           row['id'] as String: row['status'] as String,
@@ -310,22 +319,18 @@ PRAGMA user_version = 40;
         'p-done': 'done',
       });
 
-      final logs = upgraded
-          .select('SELECT id, mode FROM study_log ORDER BY id')
-          .map((row) => '${row['id']}:${row['mode']}')
-          .toList();
-      expect(logs, ['s-focus:focus', 's-manual:manual']);
-
       final memCols = upgraded
           .select('PRAGMA table_info("memory")')
           .map((row) => row['name'] as String)
           .toSet();
       expect(memCols, isNot(contains('goal_id')));
       expect(memCols, isNot(contains('material_id')));
+      expect(memCols, isNot(contains('source_kind')));
+      expect(memCols, isNot(contains('source_id')));
+      expect(memCols, contains('link'));
       final memRow = upgraded.select('SELECT * FROM memory').single;
       expect(memRow['content'], '喜欢先看反例');
-      expect(memRow['source_kind'], 'conversation');
-      expect(memRow['source_id'], 'conv-9');
+      expect(memRow['link'], isNull, reason: '来源会话不存在时保留事实但不写悬空链接');
     } finally {
       upgraded.close();
     }

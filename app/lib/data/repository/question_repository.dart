@@ -1,26 +1,25 @@
-import 'dart:convert' show jsonEncode;
+import 'dart:convert' show jsonDecode, jsonEncode;
 
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
 import '../../domain/models/question.dart';
-import '../../domain/models/study.dart';
+import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/attachments.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
-import 'knowledge_tag_repository.dart';
 
-/// 独立题目（01 `question`）：题干、参考解法、掌握度、间隔复习调度与知识点关联。
+/// 独立题目（01 `question`）：题干、参考解法、掌握度、间隔复习调度、知识点标签
+/// 与来源讨论链接。
 ///
 /// 写入一律经 [WriteTransactions]：业务行与 `sync_outbox` 同一次提交，推送阶段
 /// 按表依赖顺序把脏行发到服务端（ADR-0125）。
 class QuestionRepository {
-  QuestionRepository(this._db, {required this.tags, this._clock = systemClock});
+  QuestionRepository(this._db, {this._clock = systemClock});
 
   final RawDatabase _db;
-  final KnowledgeTagRepository tags;
   final Clock _clock;
 
   late final WriteTransactions _tx = WriteTransactions(_db, clock: _clock);
@@ -33,19 +32,17 @@ class QuestionRepository {
   static Question fromRow(QuestionRow row) => Question(
     id: row.id,
     goalId: row.goalId,
-    conversationId: row.conversationId,
-    originMessageId: row.originMessageId,
     materialId: row.materialId,
     pageNo: row.pageNo,
+    originLink: ZhixinLink.tryParse(row.originLink),
     stem: row.stem,
     imageHashes: decodeStoredAttachmentPaths(row.imageHashesJson),
     referenceSolution: row.referenceSolution,
+    tags: decodeQuestionTags(row.tags),
     mastery: QuestionMastery.fromValue(row.mastery),
-    hintLevel: row.hintLevel,
     intervalDays: row.intervalDays,
     reviewCount: row.reviewCount,
     nextReviewAt: optionalDateTime(row.nextReviewAt),
-    lastAttemptedAt: optionalDateTime(row.lastAttemptedAt),
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
     deletedAt: optionalDateTime(row.deletedAt),
@@ -63,32 +60,32 @@ class QuestionRepository {
     (db) => db.dueQuestionCount(formatDateTime(now)).getSingle(),
   );
 
-  /// 主动复习队列：按目标与标签交集筛选，包含已掌握题；先列到期题，组内按
-  /// 最久未练排序，没练过的排最前，同一时刻按题目 ID 升序。
+  /// 主动复习队列：按课程与标签交集筛选，包含已掌握题；先列到期题，组内按
+  /// 最久未练排序，同一时刻按题目 ID 升序。
   Future<List<Question>> reviewQueue({
     String? goalId,
-    List<String> tagIds = const [],
+    List<String> tagNames = const [],
     required DateTime now,
   }) async {
     final rows = await _db.selectGenerated(
       (db) => db
-          .reviewQuestions(goalId, jsonEncode(tagIds), formatDateTime(now))
+          .reviewQuestions(goalId, jsonEncode(tagNames), formatDateTime(now))
           .get(),
     );
     return rows.map(fromRow).toList(growable: false);
   }
 
-  /// 题库列表：按目标、材料、掌握度或知识点筛选，按最近练习时间倒序。
+  /// 题库列表：按课程、材料、掌握度或知识点筛选，按最近练习时间倒序。
   Future<List<Question>> list({
     String? goalId,
     String? materialId,
     QuestionMastery? mastery,
-    String? tagId,
+    String? tagName,
     int? limit,
   }) async {
     final rows = await _db.selectGenerated(
       (db) => db
-          .questionsList(goalId, materialId, mastery?.value, tagId, limit)
+          .questionsList(goalId, materialId, mastery?.value, tagName, limit)
           .get(),
     );
     return rows.map(fromRow).toList(growable: false);
@@ -109,31 +106,29 @@ class QuestionRepository {
     return row == null ? null : fromRow(row);
   }
 
-  /// 带知识点标签的题目；学习页、题库与复习队列都按这一份读。
-  Future<Question?> load(String id, {WriteTransaction? transaction}) async {
-    final question = await byId(id, transaction: transaction);
-    if (question == null) return null;
-    final attached = await tags.forQuestion(id);
-    return question.copyWith(tags: attached);
-  }
+  Future<Question?> load(String id, {WriteTransaction? transaction}) =>
+      byId(id, transaction: transaction);
 
   /// 新建一道题；主键由写入方生成，图片以内容哈希保存。
+  ///
+  /// 来源讨论既可以传 [originLink]，也可以传旧的会话与消息标识，内部统一合成
+  /// `zhixin://conversation/<id>[#<消息>]` 链接。
   Future<String> create({
     String? id,
     String? goalId,
-    String? conversationId,
-    String? originMessageId,
     String? materialId,
     int? pageNo,
+    ZhixinLink? originLink,
+    String? conversationId,
+    String? originMessageId,
     String stem = '',
     List<String> imageHashes = const [],
     String referenceSolution = '',
+    List<String> tags = const [],
     QuestionMastery mastery = QuestionMastery.unmastered,
-    int hintLevel = 0,
     int intervalDays = 0,
     int reviewCount = 0,
     DateTime? nextReviewAt,
-    DateTime? lastAttemptedAt,
     WriteTransaction? transaction,
   }) async {
     final questionId = id ?? newUuidV7();
@@ -141,24 +136,32 @@ class QuestionRepository {
       for (final hash in imageHashes)
         if (hash.trim().isNotEmpty) hash.trim(),
     ];
+    final link =
+        originLink ??
+        (conversationId == null
+            ? null
+            : ZhixinLink.of(
+                ZhixinLinkKind.conversation,
+                conversationId,
+                messageId: originMessageId,
+              ));
+    final normalizedTags = normalizeQuestionTags(tags);
     await _scope(transaction, (txn) async {
       await txn.executor.writeGenerated(
         (db) => db.insertQuestion(
           questionId,
           goalId,
-          conversationId,
-          originMessageId,
           materialId,
           pageNo,
+          link?.uri,
           stem.trim(),
           images.isEmpty ? '[]' : _encodeHashes(images),
           referenceSolution,
+          normalizedTags.isEmpty ? '[]' : jsonEncode(normalizedTags),
           mastery.value,
-          hintLevel.clamp(minHintLevel, maxHintLevelLimit),
           intervalDays,
           reviewCount,
           nextReviewAt == null ? null : formatDateTime(nextReviewAt),
-          lastAttemptedAt == null ? null : formatDateTime(lastAttemptedAt),
           txn.stamp,
         ),
       );
@@ -167,15 +170,7 @@ class QuestionRepository {
     return questionId;
   }
 
-  static String _encodeHashes(List<String> hashes) {
-    final buffer = StringBuffer('[');
-    for (var index = 0; index < hashes.length; index++) {
-      if (index > 0) buffer.write(',');
-      buffer.write('"${hashes[index]}"');
-    }
-    buffer.write(']');
-    return buffer.toString();
-  }
+  static String _encodeHashes(List<String> hashes) => jsonEncode(hashes);
 
   /// 改写题干、题图、参考解法与出处；掌握度与调度只经 [applySchedule] 变化。
   Future<void> updateContent(
@@ -199,44 +194,31 @@ class QuestionRepository {
     }),
   );
 
-  /// 分级提示实际交付有效正文之后才推进层级（ADR-0123 决定第 3 条）。
-  Future<void> raiseHintLevel(
+  /// 改写来源讨论链接；传空表示清空来源。
+  Future<void> setOriginLink(
     String id,
-    int level, {
+    ZhixinLink? link, {
     WriteTransaction? transaction,
-  }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
-      (db) => db.updateQuestionHintLevel(
-        level.clamp(minHintLevel, maxHintLevelLimit),
-        txn.stamp,
-        id,
-      ),
-    );
-    await txn.enqueueOutbox('question', id);
-  });
+  }) => _scope(
+    transaction,
+    (txn) => txn.updateValues('question', id, {'origin_link': link?.uri}),
+  );
 
   /// 一次提交结算之后的掌握度、间隔与到期时间；[MasteryTransition] 已保证
   /// 已掌握时到期时间为空。
   Future<void> applySchedule(
     String id,
     MasteryTransition transition, {
-    int? hintLevel,
-    DateTime? lastAttemptedAt,
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
     (txn) => txn.updateValues('question', id, {
       'mastery': transition.mastery.value,
-      if (hintLevel != null)
-        'hint_level': hintLevel.clamp(minHintLevel, maxHintLevelLimit),
       'interval_days': transition.intervalDays,
       'review_count': transition.reviewCount,
       'next_review_at': transition.nextReviewAt == null
           ? null
           : formatDateTime(transition.nextReviewAt!),
-      'last_attempted_at': lastAttemptedAt == null
-          ? null
-          : formatDateTime(lastAttemptedAt),
     }),
   );
 
@@ -252,28 +234,28 @@ class QuestionRepository {
     }),
   );
 
-  /// 只记下本次开始练习，不改掌握度。
-  Future<void> markAttempted(
-    String id,
-    DateTime at, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('question', id, {
-      'last_attempted_at': formatDateTime(at),
-    }),
-  );
-
+  /// 覆盖知识点名称数组；去空白、去重并保持字典序，多端并发按后写覆盖。
   Future<void> setTags(
     String questionId,
     Iterable<String> names, {
     WriteTransaction? transaction,
-  }) => tags.setForQuestion(questionId, names, transaction: transaction);
+  }) => _scope(transaction, (txn) async {
+    await txn.executor.writeGenerated(
+      (db) => db.updateQuestionTags(
+        jsonEncode(normalizeQuestionTags(names)),
+        txn.stamp,
+        questionId,
+      ),
+    );
+    await txn.enqueueOutbox('question', questionId);
+  });
 
-  Future<List<KnowledgeTag>> tagsFor(String questionId) =>
-      tags.forQuestion(questionId);
+  Future<List<String>> tagsFor(String questionId) async {
+    final question = await byId(questionId);
+    return question?.tags ?? const [];
+  }
 
-  /// 软删除题目；历史作答与标签关联保留，题目恢复后原来的标签关系仍在。
+  /// 软删除题目；历史作答与标签保留，题目恢复后原来的标签仍在。
   Future<void> delete(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await txn.executor.writeGenerated(
@@ -289,4 +271,29 @@ class QuestionRepository {
         );
         await txn.enqueueOutbox('question', id);
       });
+}
+
+/// 解析 `question.tags` 的 JSON 名称数组；损坏或非数组时按空处理。
+List<String> decodeQuestionTags(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return [
+      for (final item in decoded)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+  } on FormatException {
+    return const [];
+  }
+}
+
+/// 标签名称的写入规范化：去首尾空白、丢弃空名、去重并稳定排序。
+List<String> normalizeQuestionTags(Iterable<String> names) {
+  final unique = <String>{
+    for (final name in names)
+      if (name.trim().isNotEmpty) name.trim(),
+  }.toList(growable: false);
+  unique.sort();
+  return unique;
 }

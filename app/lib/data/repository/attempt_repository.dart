@@ -14,7 +14,7 @@ import '../../domain/rules/uuid_v7.dart';
 ///
 /// 未提交的草稿直接写在同一行的 `answer_text` 里（`submitted_at` 为空），提交时
 /// 写入最终答案、自评结果与 `submitted_at`；`feedback` 仅保存模型批改反馈，
-/// 提示层级只记录本次实际交付的最高等级。
+/// 借助过提示或讲解时把 `used_hint` 置为 1。
 class AttemptRepository {
   AttemptRepository(this._db, {this._clock = systemClock});
 
@@ -35,13 +35,12 @@ class AttemptRepository {
     answerText: row.answerText,
     solutionNote: row.solutionNote,
     isCorrect: row.isCorrect,
-    maxHintLevel: row.maxHintLevel,
+    usedHint: row.usedHint,
     feedback: row.feedback,
     modelResult: row.modelResult == null
         ? null
         : AttemptModelResult.fromValue(row.modelResult),
     modelBasis: row.modelBasis,
-    redoOfAttemptId: row.redoOfAttemptId,
     submittedAt: optionalDateTime(row.submittedAt),
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
@@ -137,7 +136,6 @@ class AttemptRepository {
   Future<Attempt> ensureOpen(
     String questionId, {
     String? sourceMessageId,
-    String? redoOfAttemptId,
     String draftText = '',
     String solutionNote = '',
     WriteTransaction? transaction,
@@ -155,7 +153,6 @@ class AttemptRepository {
           sourceMessageId,
           draftText,
           solutionNote,
-          redoOfAttemptId,
           txn.stamp,
         ),
       );
@@ -177,18 +174,13 @@ class AttemptRepository {
   /// 消息留在各自的表里，重做只从这一行重新开始。
   Future<Attempt> restartAsRedo(
     String questionId, {
-    String? redoOfAttemptId,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     final existing = await txn.executor.selectGenerated(
       (db) => db.openAttemptForQuestion(questionId).getSingleOrNull(),
     );
     if (existing == null) {
-      return ensureOpen(
-        questionId,
-        redoOfAttemptId: redoOfAttemptId,
-        transaction: txn,
-      );
+      return ensureOpen(questionId, transaction: txn);
     }
     await updateRow(
       txn.executor,
@@ -197,11 +189,10 @@ class AttemptRepository {
         'answer_text': '',
         'solution_note': '',
         'is_correct': null,
-        'max_hint_level': 0,
+        'used_hint': 0,
         'feedback': '',
         'model_result': null,
         'model_basis': null,
-        'redo_of_attempt_id': redoOfAttemptId,
         'submitted_at': null,
         'updated_at': txn.stamp,
       },
@@ -289,18 +280,13 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 本次实际交付的有效提示层级。
-  Future<void> raiseHintLevel(
-    String attemptId,
-    int level, {
+  /// 本次作答借助过提示或讲解；提示正文实际交付后才标记。
+  Future<void> markUsedHint(
+    String attemptId, {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await txn.executor.writeGenerated(
-      (db) => db.setAttemptMaxHintLevel(
-        level.clamp(minHintLevel, maxHintLevelLimit),
-        txn.stamp,
-        attemptId,
-      ),
+      (db) => db.markAttemptUsedHint(txn.stamp, attemptId),
     );
     await txn.enqueueOutbox('attempt', attemptId);
   });

@@ -1,4 +1,4 @@
--- 独立题目与间隔复习队列查询（Schema 37、01 §3.1/§6）。
+-- 独立题目与间隔复习队列查询（Schema 42、01 §3.1/§6）。
 
 import '../tables.dart';
 
@@ -8,9 +8,19 @@ SELECT * FROM question WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 questionByIdAny:
 SELECT * FROM question WHERE id = :id LIMIT 1;
 
+-- 讨论里的题目：来源讨论（origin_link 指向本会话）与本次作答的求助线程
+-- （conversation.attempt_id → attempt.question_id）都算这道讨论涉及的题目。
 questionsOfConversation:
 SELECT * FROM question
-WHERE conversation_id = :conversationId AND deleted_at IS NULL
+WHERE deleted_at IS NULL
+  AND (
+    origin_link LIKE 'zhixin://conversation/' || :conversationId || '%'
+    OR id IN (
+      SELECT a.question_id FROM attempt a
+      JOIN conversation c ON c.attempt_id = a.id
+      WHERE c.id = :conversationId
+    )
+  )
 ORDER BY created_at ASC, id ASC;
 
 -- 今日待复习到期队列（01 §6 典型查询 1）：
@@ -30,37 +40,36 @@ WHERE q.deleted_at IS NULL
   AND q.next_review_at IS NOT NULL
   AND q.next_review_at <= :nowUtcIso;
 
--- 主动复习队列（02 第 4 章）：按目标与标签交集筛选，包含已掌握题；先列到期题，
--- 组内按最久未练排序，没练过的排最前，同一时刻按题目 ID 升序。
+-- 主动复习队列（02 第 4 章）：按课程与标签交集筛选，包含已掌握题；先列到期题，
+-- 组内按最久未练排序，同一时刻按题目 ID 升序。标签是 question.tags 里的名称数组。
 reviewQuestions(
   REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :tagIds AS TEXT,
+  REQUIRED :tagNames AS TEXT,
   REQUIRED :nowUtcIso AS TEXT
 ):
 SELECT q.* FROM question q
 WHERE q.deleted_at IS NULL
   AND (:goalId IS NULL OR q.goal_id = :goalId)
   AND (
-    json_array_length(:tagIds) = 0
+    json_array_length(:tagNames) = 0
     OR (
-      SELECT COUNT(DISTINCT qt.tag_id) FROM question_tag qt
-      WHERE qt.question_id = q.id
-        AND qt.deleted_at IS NULL
-        AND qt.tag_id IN (SELECT value FROM json_each(:tagIds))
-    ) = json_array_length(:tagIds)
+      SELECT COUNT(DISTINCT j.value)
+      FROM json_each(q.tags) j
+      WHERE j.value IN (SELECT value FROM json_each(:tagNames))
+    ) = json_array_length(:tagNames)
   )
 ORDER BY
   CASE
     WHEN q.next_review_at IS NOT NULL AND q.next_review_at <= :nowUtcIso
     THEN 0 ELSE 1 END,
-  q.last_attempted_at ASC,
+  q.updated_at ASC,
   q.id ASC;
 
 questionsList(
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :materialId AS TEXT OR NULL,
   REQUIRED :masteryFilter AS TEXT OR NULL,
-  REQUIRED :tagId AS TEXT OR NULL,
+  REQUIRED :tagName AS TEXT OR NULL,
   REQUIRED :rowLimit AS INT OR NULL
 ):
 SELECT q.* FROM question q
@@ -68,23 +77,20 @@ WHERE q.deleted_at IS NULL
   AND (:goalId IS NULL OR q.goal_id = :goalId)
   AND (:materialId IS NULL OR q.material_id = :materialId)
   AND (:masteryFilter IS NULL OR q.mastery = :masteryFilter)
-  AND (:tagId IS NULL OR EXISTS (
-    SELECT 1 FROM question_tag qt
-    WHERE qt.question_id = q.id AND qt.tag_id = :tagId AND qt.deleted_at IS NULL
+  AND (:tagName IS NULL OR EXISTS (
+    SELECT 1 FROM json_each(q.tags) j WHERE j.value = :tagName
   ))
-ORDER BY COALESCE(q.last_attempted_at, q.updated_at) DESC, q.id DESC
+ORDER BY q.updated_at DESC, q.id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
 insertQuestion:
 INSERT INTO question
-  (id, goal_id, conversation_id, origin_message_id, material_id, page_no,
-   stem, image_hashes_json, reference_solution, mastery, hint_level,
-   interval_days, review_count, next_review_at, last_attempted_at,
+  (id, goal_id, material_id, page_no, origin_link, stem, image_hashes_json,
+   reference_solution, tags, mastery, interval_days, review_count, next_review_at,
    created_at, updated_at, deleted_at)
 VALUES
-  (:id, :goalId, :conversationId, :originMessageId, :materialId, :pageNo,
-   :stem, :imageHashesJson, :referenceSolution, :mastery, :hintLevel,
-   :intervalDays, :reviewCount, :nextReviewAt, :lastAttemptedAt,
+  (:id, :goalId, :materialId, :pageNo, :originLink, :stem, :imageHashesJson,
+   :referenceSolution, :tags, :mastery, :intervalDays, :reviewCount, :nextReviewAt,
    :stamp, :stamp, NULL);
 
 updateQuestionContent:
@@ -98,20 +104,24 @@ UPDATE question SET
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
-updateQuestionHintLevel:
+updateQuestionOrigin:
 UPDATE question SET
-  hint_level = MAX(hint_level, :hintLevel),
+  origin_link = :originLink,
+  updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+updateQuestionTags:
+UPDATE question SET
+  tags = :tags,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
 updateQuestionSchedule:
 UPDATE question SET
   mastery = :mastery,
-  hint_level = :hintLevel,
   interval_days = :intervalDays,
   review_count = :reviewCount,
   next_review_at = :nextReviewAt,
-  last_attempted_at = :lastAttemptedAt,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
@@ -127,14 +137,14 @@ WHERE id = :id;
 
 -- 统一索引与证据查询（zvec 单集合）：
 evidenceQuestionSources:
-SELECT q.id, q.goal_id, q.conversation_id, q.material_id, q.page_no,
+SELECT q.id, q.goal_id, q.origin_link, q.material_id, q.page_no,
   q.stem, q.reference_solution, q.updated_at
 FROM question q
 WHERE q.deleted_at IS NULL
 ORDER BY q.updated_at DESC, q.id DESC;
 
 evidenceQuestionSourceById:
-SELECT q.id, q.goal_id, q.conversation_id, q.material_id, q.page_no,
+SELECT q.id, q.goal_id, q.origin_link, q.material_id, q.page_no,
   q.stem, q.reference_solution, q.updated_at
 FROM question q
 WHERE q.id = :id AND q.deleted_at IS NULL

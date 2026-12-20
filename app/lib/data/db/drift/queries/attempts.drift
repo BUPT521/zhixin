@@ -1,4 +1,4 @@
--- 作答与草稿读写查询（Schema 37、ADR-0123）。
+-- 作答与草稿读写查询（Schema 42、ADR-0154）。
 
 import '../tables.dart';
 
@@ -21,7 +21,7 @@ WHERE question_id = :questionId
   ORDER BY submitted_at DESC, id DESC
   LIMIT COALESCE(:rowLimit, -1);
 
--- 一段归属时间内已提交的作答：统计页按日算做题数量与正确率。
+-- 一段归属时间内已提交的作答。
 submittedAttemptsInRange:
 SELECT * FROM attempt
 WHERE deleted_at IS NULL
@@ -45,8 +45,7 @@ WHERE question_id = :questionId
 ORDER BY submitted_at DESC, id DESC
 LIMIT 1;
 
--- 记录列表按页批量取每道题的最近一次已提交作答：一条语句覆盖整页题目，
--- 不再逐题查询（S2 第 5 节“记录列表与仓库”）。
+-- 记录列表按页批量取每道题的最近一次已提交作答：一条语句覆盖整页题目。
 latestSubmittedAttemptsForQuestions:
 SELECT * FROM attempt a
 WHERE a.deleted_at IS NULL
@@ -79,11 +78,11 @@ WHERE a.deleted_at IS NULL
 insertOpenAttempt:
 INSERT INTO attempt
   (id, question_id, source_message_id, answer_text, solution_note,
-   is_correct, max_hint_level, feedback, model_result, model_basis,
-   redo_of_attempt_id, submitted_at, created_at, updated_at, deleted_at)
+   is_correct, used_hint, feedback, model_result, model_basis,
+   submitted_at, created_at, updated_at, deleted_at)
 SELECT :id, :questionId, :sourceMessageId, :answerText, :solutionNote,
   NULL, 0, '', NULL, NULL,
-  :redoOfAttemptId, NULL, :stamp, :stamp, NULL
+  NULL, :stamp, :stamp, NULL
 WHERE NOT EXISTS (
   SELECT 1 FROM attempt
   WHERE question_id = :questionId AND deleted_at IS NULL AND submitted_at IS NULL
@@ -96,9 +95,10 @@ UPDATE attempt SET
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL AND submitted_at IS NULL;
 
-setAttemptMaxHintLevel:
+-- 求助过提示或讲解的作答标记 used_hint，供掌握度规则区分独立作答与有提示作答。
+markAttemptUsedHint:
 UPDATE attempt SET
-  max_hint_level = MAX(max_hint_level, :hintLevel),
+  used_hint = 1,
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;
 
@@ -138,7 +138,7 @@ WHERE id = :attemptId;
 -- 检索索引与来源核对：只收已提交且未软删的作答。
 evidenceAnswerSources:
 SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback,
-  a.submitted_at, q.conversation_id, q.material_id
+  a.submitted_at, q.origin_link, q.material_id
 FROM attempt a
 JOIN question q ON q.id = a.question_id
 WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL
@@ -155,7 +155,7 @@ LIMIT 1;
 
 evidenceAttemptSourceById:
 SELECT a.answer_text, a.solution_note, a.feedback, a.submitted_at,
-  a.question_id, q.conversation_id, q.material_id
+  a.question_id, q.origin_link, q.material_id
 FROM attempt a
 JOIN question q ON q.id = a.question_id
 WHERE a.id = :attemptId AND a.deleted_at IS NULL AND q.deleted_at IS NULL
@@ -164,7 +164,7 @@ LIMIT 1;
 
 evidenceAnswersCurrent:
 SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback,
-  a.submitted_at, q.conversation_id, q.material_id, q.page_no, q.stem
+  a.submitted_at, q.origin_link, q.material_id, q.page_no, q.stem
 FROM attempt a
 JOIN question q ON q.id = a.question_id
 WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL
@@ -184,7 +184,7 @@ evidenceThreadAttempts(
   REQUIRED :rowLimit AS INT
 ):
 SELECT a.*,
-  q.conversation_id AS thread_conversation_id,
+  q.origin_link AS thread_origin_link,
   q.material_id AS thread_material_id,
   q.page_no AS thread_page_no,
   q.goal_id AS thread_goal_id,
@@ -195,7 +195,13 @@ WHERE a.deleted_at IS NULL
   AND q.deleted_at IS NULL
   AND a.submitted_at IS NOT NULL
   AND (:questionId IS NULL OR q.id = :questionId)
-  AND (:conversationId IS NULL OR q.conversation_id = :conversationId)
+  AND (:conversationId IS NULL
+    OR q.origin_link LIKE 'zhixin://conversation/' || :conversationId || '%'
+    OR q.id IN (
+      SELECT a2.question_id FROM attempt a2
+      JOIN conversation c ON c.attempt_id = a2.id
+      WHERE c.id = :conversationId
+    ))
   AND (:stem IS NULL OR q.stem = :stem)
   AND (:materialId IS NULL OR (q.material_id = :materialId
     AND (:pageNo IS NULL OR q.page_no = :pageNo)))

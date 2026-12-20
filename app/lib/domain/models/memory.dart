@@ -1,30 +1,10 @@
 import '../rules/coded_enum.dart';
 import '../rules/time_format.dart';
+import 'zhixin_link.dart';
 
 /// 一轮提示词里记忆的总字数预算与常驻层字数预算（01 §3.3）。
 const int memoryPromptBudgetChars = 4000;
 const int memoryResidentBudgetChars = 2000;
-
-/// 记忆来源类型（01 `memory.source_kind`）；供复习防剧透隔离按来源排除。
-enum MemorySourceKind implements CodedEnum {
-  user('user', '你说的'),
-  conversation('conversation', '来自讨论'),
-  question('question', '来自题目'),
-  attempt('attempt', '来自作答'),
-  manual('manual', '手动整理'),
-  unknown('', '来自本机');
-
-  const MemorySourceKind(this.value, this.label);
-
-  @override
-  final String value;
-
-  @override
-  final String label;
-
-  static MemorySourceKind fromValue(String? value) =>
-      codedValueOr(MemorySourceKind.values, value, unknown: unknown);
-}
 
 /// 搭子记得的一条扁平自由文本记忆（01 `memory`）。
 class Memory {
@@ -33,8 +13,7 @@ class Memory {
     required this.content,
     this.isPinned = false,
     this.validUntil,
-    this.sourceKind = MemorySourceKind.user,
-    this.sourceId,
+    this.link,
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
@@ -46,8 +25,9 @@ class Memory {
   /// 为真且未过期时优先进入常驻上下文。
   final bool isPinned;
   final DateTime? validUntil;
-  final MemorySourceKind sourceKind;
-  final String? sourceId;
+
+  /// 记忆出处（01 `memory.link`）：站内链接，目标删除后显示“来源已删除”。
+  final ZhixinLink? link;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
@@ -64,8 +44,23 @@ class Memory {
     return until == null || until.toUtc().isAfter(now.toUtc());
   }
 
-  String get sourceLabel => sourceKind.label;
+  /// 来源展示名；没有出处时显示本机整理。
+  String get sourceLabel =>
+      link == null ? '手动整理' : '来自${_kindLabel(link!.kind)}';
+  bool get hasLink => link != null;
   String get validLabel => formatMemoryValidUntil(validUntil);
+
+  static String _kindLabel(ZhixinLinkKind kind) => switch (kind) {
+    ZhixinLinkKind.conversation => '讨论',
+    ZhixinLinkKind.question => '题目',
+    ZhixinLinkKind.attempt => '作答',
+    ZhixinLinkKind.material => '材料',
+    ZhixinLinkKind.materialPage => '材料页',
+    ZhixinLinkKind.learningGoal => '课程',
+    ZhixinLinkKind.message => '消息',
+    ZhixinLinkKind.planItem => '待办',
+    ZhixinLinkKind.memory => '记忆',
+  };
 }
 
 String formatMemoryValidUntil(DateTime? validUntil) {

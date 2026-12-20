@@ -1,4 +1,4 @@
--- 单流对话消息读写查询（Schema 37）。
+-- 单流对话消息读写查询（Schema 42）。
 
 import '../tables.dart';
 
@@ -36,31 +36,30 @@ WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
 ORDER BY created_at ASC, id ASC
 LIMIT 1;
 
+-- 一道题各次作答专属求助线程里的消息：求助线程经 conversation.attempt_id 显式
+-- 关联作答（ADR-0155），不再从消息行上猜题目。
+messagesForQuestionHelpThreads:
+SELECT m.* FROM message m
+JOIN conversation c ON c.id = m.conversation_id
+JOIN attempt a ON a.id = c.attempt_id
+WHERE a.question_id = :questionId AND m.deleted_at IS NULL
+ORDER BY m.created_at ASC, m.id ASC;
+
 lastUserMessageOf:
 SELECT * FROM message
 WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
-messagesForQuestion:
-SELECT * FROM message
-WHERE question_id = :questionId AND deleted_at IS NULL
-ORDER BY created_at ASC, id ASC;
-
-messagesForAttempt:
-SELECT * FROM message
-WHERE attempt_id = :attemptId AND deleted_at IS NULL
-ORDER BY created_at ASC, id ASC;
-
 messageById:
 SELECT * FROM message WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
 insertConversationMessage:
 INSERT INTO message
-  (id, conversation_id, question_id, attempt_id, role, help_kind, content,
+  (id, conversation_id, role, help_kind, content,
    image_hashes_json, structured_json, created_at, updated_at, deleted_at)
 VALUES
-  (:id, :conversationId, :questionId, :attemptId, :role, :helpKind, :content,
+  (:id, :conversationId, :role, :helpKind, :content,
    :imageHashesJson, :structuredJson, :stamp, :stamp, NULL);
 
 setMessageStructuredState:
@@ -71,13 +70,6 @@ WHERE id = :messageId AND deleted_at IS NULL;
 setMessageContentAndStructured:
 UPDATE message SET content = :content,
   structured_json = :structuredJson,
-  updated_at = :stamp
-WHERE id = :messageId AND deleted_at IS NULL;
-
-linkMessageQuestionAndAttempt:
-UPDATE message SET
-  question_id = COALESCE(:questionId, question_id),
-  attempt_id = COALESCE(:attemptId, attempt_id),
   updated_at = :stamp
 WHERE id = :messageId AND deleted_at IS NULL;
 
@@ -92,7 +84,7 @@ UPDATE message SET deleted_at = :stamp,
 WHERE conversation_id = :conversationId AND deleted_at IS NULL;
 
 evidenceMessageSources:
-SELECT m.id, m.conversation_id, m.question_id, m.content, m.created_at,
+SELECT m.id, m.conversation_id, m.content, m.created_at,
   c.goal_id, c.material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
@@ -107,7 +99,7 @@ WHERE id = :messageId AND deleted_at IS NULL
 LIMIT 1;
 
 evidenceMessageSourceById:
-SELECT m.id, m.conversation_id, m.question_id, m.content, m.created_at, m.updated_at,
+SELECT m.id, m.conversation_id, m.content, m.created_at, m.updated_at,
   c.goal_id, c.material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
@@ -115,7 +107,7 @@ WHERE m.id = :messageId AND m.deleted_at IS NULL AND c.deleted_at IS NULL
 LIMIT 1;
 
 evidenceMessagesCurrent:
-SELECT m.id, m.content, m.created_at, m.question_id, c.id AS conversation_id,
+SELECT m.id, m.content, m.created_at, c.id AS conversation_id,
   c.goal_id, c.material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
