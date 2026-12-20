@@ -163,36 +163,6 @@ class DataServices {
   /// 兼容已经持有包字节的预检入口；生产恢复走 [inspectRestorePackageFile]。
   Future<RestoreInspection> inspectRestorePackage(Uint8List bytes) =>
       packages.inspectPackage(bytes);
-
-  /// 是否为 `ZHIXIN-ENC-1` 认证加密包；恢复入口据此先问口令。
-  bool isEncryptedPackage(Uint8List bytes) =>
-      DataPackageService.isEncryptedPackage(bytes);
-
-  /// 只读文件头判断选中的文件是否为认证加密包，不把整包读进内存。
-  Future<bool> isEncryptedPackageFile(String path) =>
-      DataPackageService.isEncryptedPackageFile(path);
-
-  /// 导出认证加密包：界面只拿文件，不拿整包字节。
-  Future<void> exportEncryptedPackageTo(
-    String path, {
-    required String password,
-  }) => packages.exportEncryptedPackageTo(path, password: password);
-
-  /// 整包字节的加密导出入口；界面导出走 [exportEncryptedPackageTo]。
-  Future<Uint8List> exportEncryptedPackage({required String password}) =>
-      packages.exportEncryptedPackage(password: password);
-
-  /// 解密加密包并预检；口令不对或包损坏时抛备份异常。
-  Future<RestoreInspection> inspectEncryptedPackage(
-    Uint8List bytes, {
-    required String password,
-  }) => packages.inspectEncryptedPackage(bytes, password: password);
-
-  /// 按文件路径解密加密包并预检；口令不对或包损坏时抛备份异常。
-  Future<RestoreInspection> inspectEncryptedPackageFile(
-    String path, {
-    required String password,
-  }) => packages.inspectEncryptedPackageFile(path, password: password);
 }
 
 /// 账号、云端备份与行级游标同步 v2。
