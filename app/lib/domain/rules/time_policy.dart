@@ -47,24 +47,4 @@ class TimePolicy {
       endExclusive: DateTime(monday.year, monday.month, monday.day + 7),
     );
   }
-
-  /// 一段学习记录落在区间内的秒数：按时间交集裁剪，且不超过记录自身时长。
-  ///
-  /// 跨过自然日边界的 `active`、`focus` 与 `manual` 记录因此只计入自然日落在
-  /// 区间内的部分，不会被两天各算一次。
-  int overlapSeconds({
-    required DateTime startedAt,
-    required DateTime endedAt,
-    required int durationSeconds,
-    required DateTime rangeStart,
-    required DateTime rangeEndExclusive,
-  }) {
-    final start = startedAt.isAfter(rangeStart) ? startedAt : rangeStart;
-    final end = endedAt.isBefore(rangeEndExclusive)
-        ? endedAt
-        : rangeEndExclusive;
-    final seconds = end.difference(start).inSeconds;
-    if (seconds <= 0) return 0;
-    return seconds > durationSeconds ? durationSeconds : seconds;
-  }
 }
