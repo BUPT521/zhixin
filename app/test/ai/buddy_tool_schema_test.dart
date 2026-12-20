@@ -183,12 +183,13 @@ void main() {
       toolName: proposeNextStepsTool,
       arguments: {
         'steps': [
-          {'title': '重做第 8 题', 'note': '不看答案独立重做'},
+          {'title': '重做第 8 题', 'question_id': 'q-1'},
         ],
       },
-      signature: (reply) =>
-          [for (final draft in reply.nextSteps) '${draft.title}|${draft.note}']
-              .join(';'),
+      signature: (reply) => [
+        for (final draft in reply.nextSteps)
+          '${draft.title}|${draft.questionId ?? ''}',
+      ].join(';'),
     ),
     _Contract(
       mode: BuddyMode.chat,

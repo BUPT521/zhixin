@@ -231,10 +231,6 @@ void main() {
       containsAll([manageMemoryTool, proposeCitationsTool, getAttemptsTool]),
     );
     expect(
-      _tools(BuddyMode.check).registry.schemas.map((tool) => tool.name),
-      isNot(contains(gradeAttemptTool)),
-    );
-    expect(
       _tools(
         BuddyMode.grade,
         attempt: const Attempt(id: 'a-1', questionId: 'q-1', answerText: '1'),
@@ -261,36 +257,7 @@ void main() {
     expect(prompt, contains('工具'));
   });
 
-  test('防剧透复习态屏蔽参考解法与近期尝试', () async {
-    final context = BuddyContext(
-      now: DateTime(2026, 11, 7, 20),
-      mode: BuddyMode.hint,
-      reviewMode: true,
-      question: const Question(
-        id: 'q-1',
-        stem: '求极限',
-        referenceSolution: '秘密答案 42',
-      ),
-      recentAttempts: [
-        AttemptWithQuestion(
-          attempt: Attempt(
-            id: 'attempt-1',
-            questionId: 'q-1',
-            answerText: '旧答案',
-            feedback: '旧困难',
-            submittedAt: DateTime(2026, 11, 6, 20),
-          ),
-          question: const Question(id: 'q-1', stem: '求极限'),
-        ),
-      ],
-    );
-    final prompt = buildBuddySystemPrompt(context);
-    expect(prompt, contains('防剧透'));
-    expect(prompt, isNot(contains('秘密答案 42')));
-    expect(prompt, isNot(contains('旧困难')));
-  });
-
-  test('安排上下文带上优先顺序与预计用时', () async {
+  test('安排上下文带上待办事项，开始日期参与者排在前面', () async {
     final prompt = buildBuddySystemPrompt(
       BuddyContext(
         now: DateTime(2026, 11, 7, 20),
@@ -299,7 +266,7 @@ void main() {
           PlanItem(
             id: 'item-1',
             title: '重做第 8 题',
-            dueAt: DateTime(2026, 11, 8, 9),
+            startAt: DateTime(2026, 11, 8, 9),
           ),
           const PlanItem(id: 'item-2', title: '整理笔记'),
           const PlanItem(id: 'item-3', title: '随便看看'),

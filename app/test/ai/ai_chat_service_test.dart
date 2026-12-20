@@ -537,7 +537,7 @@ void main() {
             if (step == 1)
               _callItem('another_proposal', proposeNextStepsTool, {
                 'steps': [
-                  {'title': '核对定义', 'note': '检验公式'},
+                  {'title': '检验公式'},
                 ],
               }),
             _callItem('read_$step', readMaterialPageTool, {
@@ -568,7 +568,7 @@ void main() {
     );
     expect(requests, 7);
     expect(reply.text, '已根据材料回答。');
-    expect(reply.nextSteps.map((step) => step.note), ['读原文', '检验公式']);
+    expect(reply.nextSteps.map((step) => step.title), ['核对定义', '检验公式']);
   });
 
   test('批改工具参数错误时可修正后再成功提交', () async {
