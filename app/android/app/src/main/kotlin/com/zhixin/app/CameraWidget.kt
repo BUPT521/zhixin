@@ -33,17 +33,30 @@ abstract class ActionWidget(
         fun pending(context: Context, action: String): PendingIntent =
             PendingIntent.getActivity(context, 0, intent(context, action), PendingIntent.FLAG_IMMUTABLE)
 
+        // 快捷方式按 ID 留在系统里，应用升级不会自动刷新标签；旧版本装过的
+        // resume 标签要在这次升级时改掉，所以按 ID 比对，只补缺失和改文案不一致的。
         fun shortcuts(context: Context) {
             val manager = context.getSystemService(ShortcutManager::class.java)
-            val labels = mapOf("resume" to "继续上次学习", "new" to "新建讨论", "camera" to "拍题")
-            if (manager.dynamicShortcuts.map { it.id }.containsAll(labels.keys)) return
-            manager.addDynamicShortcuts(labels.entries.take(manager.maxShortcutCountPerActivity).map { (key, label) ->
+            val labels = linkedMapOf("resume" to "最近讨论", "new" to "新建讨论", "camera" to "拍题")
+            val existing = manager.dynamicShortcuts.associateBy { it.id }
+            fun shortcut(key: String, label: String) =
                 ShortcutInfo.Builder(context, key)
                     .setShortLabel(label)
                     .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
                     .setIntent(intent(context, key))
                     .build()
-            })
+            val additions = labels.filterKeys { it !in existing }
+            if (additions.isNotEmpty()) {
+                manager.addDynamicShortcuts(
+                    additions.entries.take(manager.maxShortcutCountPerActivity)
+                        .map { (key, label) -> shortcut(key, label) },
+                )
+            }
+            val renamed = labels.filterKeys { it in existing }
+                .filter { (key, label) -> existing[key]?.shortLabel?.toString() != label }
+            if (renamed.isNotEmpty()) {
+                manager.updateShortcuts(renamed.map { (key, label) -> shortcut(key, label) })
+            }
         }
     }
 }
