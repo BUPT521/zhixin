@@ -5,16 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../design/theme.dart';
 
 import '../../app_scope.dart';
-import '../../application/plan_service.dart';
 import '../../domain/models/study.dart';
-import '../../domain/rules/plan_due.dart';
-import '../../domain/rules/time_format.dart' show formatDate;
+import '../../domain/rules/time_format.dart' show monthDay;
 import '../shared/failure_feedback.dart';
-import '../shared/format.dart';
-import 'goal_dialog.dart';
-import '../shared/goal_picker.dart';
-import 'focus_timer_sheet.dart';
-import '../design/zhixin_sheet_options.dart';
 import '../design/haptics.dart';
 import 'plan_dialogs.dart';
 import '../shared/undo_feedback.dart';
@@ -23,240 +16,83 @@ import '../design/zhixin_dialog.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 
-/// 从事项打开学习页；页面把导航入口传进来，动作层不依赖 navigation.dart，
+/// 从待办打开学习页；页面把导航入口传进来，动作层不依赖 navigation.dart，
 /// 也就不会经由导航模块反向依赖页面。
 typedef PlanOpenStudy = Future<void> Function(
   BuildContext context,
   PlanItem item,
 );
 
-/// 打开一条已有讨论。
-typedef PlanOpenDiscussion = Future<void> Function(
-  BuildContext context,
-  String conversationId, {
-  String? planItemId,
-});
+/// 待办面板选中的命令：跳转与改状态各一条，不再用字符串约定动作。
+enum _ItemCommand { study, redo, capture, complete, restore, edit, delete }
 
-/// 事项面板选中的命令：跳转与改状态各一条，不再用字符串约定动作。
+/// 待办的写入动作：首屏待办区块只负责排列界面，对话框、服务调用与回执都走这里。
 ///
-/// 面板把命令交回页面，由 [PlanActions.openItem] 分派；写成枚举之后，增删一条
-/// 命令时编译器会检查分派是否补齐，字符串拼错不会静默变成“什么都不做”。
-enum _ItemCommand {
-  study,
-  redo,
-  capture,
-  source,
-  complete,
-  restore,
-  focus,
-  edit,
-  delete,
-}
-
-/// 事项的写入动作：全部事项、目标页与详情面板只负责排列界面，对话框、服务调用与回执都走这里。
-///
-/// 动作使用页面传入的数据与导航回调，写入后的数据由页面订阅更新。
+/// schema 42 起 `plan_item` 只保留题目关联、标题、两态状态与可选开始日期
+/// （ADR-0154 决定 3），归属、说明与截止日期不再存在。
 class PlanActions {
   PlanActions({
     required this.context,
-    required this.week,
-    required this.goalName,
     required this.openStudy,
     required this.redo,
     required this.captureForItem,
-    required this.openDiscussion,
-    required this.startReview,
   });
 
   /// 页面传进来的上下文；每次重建都换一份，对话框与提示都从这里取主题。
   final BuildContext context;
 
-  /// 页面当前这一周的数据；为空表示首读还没有完成。
-  final PlanOverview? week;
-
-  /// 事项所属目标的名称；目标已删除或没有归属时给出说明。
-  final String? Function(String? goalId) goalName;
-
-  /// 打开学习页、重做、录题或来源讨论；导航入口由页面注入。
+  /// 打开学习页、重做或录题；导航入口由页面注入。
   final PlanOpenStudy openStudy;
   final PlanOpenStudy redo;
   final PlanOpenStudy captureForItem;
-  final PlanOpenDiscussion openDiscussion;
 
-  /// 按目标开始一轮主动复习；题目在进入第一题前固定。
-  final Future<void> Function(LearningGoal goal) startReview;
-
-  /// 新建事项；对话框里没有选择目标时写入无归属的事项。归属选项只列进行中的
-  /// 目标，已暂停与已结束的目标不再接受新事项。
-  Future<void> addItem() => createItem(context, goals: _goalOptionsFor(null));
-
-  static Future<void> linkRecord(
-    BuildContext context,
-    String? conversationId, {
-    String? questionId,
-  }) async {
-    try {
-      final scope = AppScope.of(context);
-      final data = await scope.study.plan.loadOverview();
-      if (!context.mounted) return;
-      final items = data.items.where(
-        (item) =>
-            item.open && item.questionId == null && item.conversationId == null,
-      );
-      if (items.isEmpty) {
-        showToast(context, '没有可关联的事项，请先在全部事项中新建事项');
-        return;
-      }
-      final selected = await showZhixinSheet<PlanItem>(
-        context: context,
-        title: '关联已有事项',
-        subtitle: '选择尚未关联内容的待办事项。记录和事项各自的目标保持不变。',
-        detents: const [0.6, 0.9],
-        builder: (sheet) => ZhixinSheetList(
-          children: [
-            GroupCard(
-              children: [
-                for (final item in items)
-                  ZhixinSheetOption(
-                    title: item.title,
-                    subtitle: [
-                      goalNameOf(data.goals, item.goalId),
-                      item.status.label,
-                      if (item.dueAt case final due?) '截止 ${dateText(due)}',
-                      if (item.note.isNotEmpty) item.note,
-                    ].join(' · '),
-                    onPress: () => Navigator.pop(sheet, item),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      );
-      if (!context.mounted || selected == null) return;
-      final result = await scope.study.plan.linkTarget(
-        selected.id,
-        conversationId: conversationId,
-        questionId: questionId,
-      );
-      if (!context.mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId != null) {
-        showActionToast(
-          context,
-          '已关联“${selected.title}”',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, receiptId),
-        );
-      } else if (result.changed) {
-        showToast(context, '已关联“${selected.title}”');
-      }
-    } catch (error, stack) {
-      if (context.mounted) {
-        showFailureToast(
-          context,
-          error,
-          stack,
-          action: '关联已有事项',
-          kind: 'plan_link_record',
-          kept: '原有记录和事项保留',
-        );
-      }
-    }
-  }
-
+  /// 新建一条待办；可以关联一道题目，也可以只写标题。
   static Future<void> createItem(
     BuildContext context, {
-    List<LearningGoal>? goals,
-    String? initialGoalId,
-    String? conversationId,
     String? questionId,
-    String? materialId,
-    int? pageNo,
     String? suggestedTitle,
   }) async {
     try {
       final plan = AppScope.of(context).study.plan;
-      final options = goals ?? await plan.activeGoals();
-      if (!context.mounted) return;
       final draft = await showZhixinDialog<ItemDraft>(
         context: context,
-        builder: (_) => ItemDialog(
-          goals: options,
-          suggestedTitle: suggestedTitle,
-          initialGoalId: initialGoalId,
-        ),
+        builder: (_) => ItemDialog(suggestedTitle: suggestedTitle),
       );
       if (draft == null || !context.mounted) return;
       await plan.addItem(
-        conversationId: conversationId,
         questionId: questionId,
-        materialId: materialId,
-        pageNo: pageNo,
         title: draft.title,
-        goalId: draft.goalId,
-        note: draft.note,
-        dueAt: draft.dueAt,
+        startAt: draft.startAt,
       );
-      if ((conversationId != null || questionId != null) && context.mounted) {
-        showToast(context, '已保存到全部事项，可从全部事项回到原题');
-      }
     } catch (error, stack) {
       if (!context.mounted) return;
       showFailureToast(
         context,
         error,
         stack,
-        action: '保存学习事项',
+        action: '保存待办',
         kind: 'plan_item_save',
-        kept: '事项没有创建',
+        kept: '待办没有创建',
       );
     }
   }
 
-  /// 新建目标；结束日期可以不填。
-  Future<void> addGoal() async {
-    final draft = await showGoalDialog(context);
-    if (draft == null || !context.mounted) return;
-    try {
-      await AppScope.of(context).study.plan.addGoal(
-        title: draft.title,
-        targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '保存目标',
-        kind: 'plan_goal_save',
-        kept: '目标没有创建',
-      );
-    }
-  }
-
-  /// 修改一项事项的标题、说明、归属与截止日期。
+  /// 修改一条待办的名称与开始日期。
   Future<void> editItem(PlanItem item) async {
     final draft = await showZhixinDialog<ItemDraft>(
       context: context,
-      builder: (_) =>
-          ItemDialog(goals: _goalOptionsFor(item.goalId), initial: item),
+      builder: (_) => ItemDialog(initial: item),
     );
     if (draft == null || !context.mounted) return;
     try {
-      final result = await AppScope.of(context).study.plan.updateItem(
-        id: item.id,
-        title: draft.title,
-        goalId: draft.goalId,
-        note: draft.note,
-        dueAt: draft.dueAt,
-      );
+      final result = await AppScope.of(context).study.plan
+          .updateItem(id: item.id, title: draft.title, startAt: draft.startAt);
       if (!context.mounted) return;
       final receiptId = result.receiptId;
       if (receiptId == null) return;
       showActionToast(
         context,
-        '已修改事项',
+        '已修改待办',
         label: '撤销',
         onPressed: () => undoCommitWithFeedback(context, receiptId),
       );
@@ -266,19 +102,19 @@ class PlanActions {
         context,
         error,
         stack,
-        action: '修改学习事项',
+        action: '修改待办',
         kind: 'plan_item_update',
-        kept: '事项保持原来的内容',
+        kept: '待办保持原来的内容',
       );
     }
   }
 
-  /// 删除一项事项；由它开始的学习记录保留，提示条提供撤销。
+  /// 删除一条待办；由它开始的学习记录保留，提示条提供撤销。
   Future<void> deleteItem(PlanItem item) async {
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「${item.title}」',
-      content: const Text('删除后这项事项从全部事项里消失，由它开始的学习记录与作答保留。可以在提示条里撤销。'),
+      content: const Text('删除后这条待办从首屏消失，由它开始的学习记录与作答保留。可以在提示条里撤销。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -290,7 +126,7 @@ class PlanActions {
       if (receiptId == null) return;
       showActionToast(
         context,
-        '已删除事项',
+        '已删除待办',
         label: '撤销',
         onPressed: () => undoCommitWithFeedback(context, receiptId),
       );
@@ -300,82 +136,14 @@ class PlanActions {
         context,
         error,
         stack,
-        action: '删除学习事项',
+        action: '删除待办',
         kind: 'plan_item_delete',
-        kept: '事项还在全部事项里',
+        kept: '待办还在',
       );
     }
   }
 
-  /// 修改目标名称与可选截止日期。
-  Future<void> editGoal(LearningGoal goal) async {
-    final draft = await showGoalDialog(context, initial: goal);
-    if (draft == null || !context.mounted) return;
-    try {
-      final result = await AppScope.of(context).study.plan.updateGoal(
-        id: goal.id,
-        title: draft.title,
-        targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
-      );
-      if (!context.mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId == null) return;
-      showActionToast(
-        context,
-        '已修改目标',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '修改目标',
-        kind: 'plan_goal_update',
-        kept: '目标的名称与截止日期保持原样',
-      );
-    }
-  }
-
-  /// 删除目标；已有讨论、事项与材料保留并变为无归属。
-  Future<bool> deleteGoal(LearningGoal goal) async {
-    final confirmed = await confirmZhixin(
-      context: context,
-      title: '删除目标「${goal.title}」',
-      content: const Text('这个目标下的讨论、事项与材料会保留，归属变为无归属；系统学习计划也保留。可以在提示条里撤销。'),
-      confirmLabel: '删除',
-      destructive: true,
-    );
-    if (!confirmed || !context.mounted) return false;
-    try {
-      final result = await AppScope.of(context).study.plan.deleteGoal(goal.id);
-      if (!context.mounted) return false;
-      final receiptId = result.receiptId;
-      if (receiptId == null) return true;
-      showActionToast(
-        context,
-        '已删除目标',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-      return true;
-    } catch (error, stack) {
-      if (!context.mounted) return false;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '删除目标',
-        kind: 'plan_goal_delete',
-        kept: '目标、讨论与事项都还在',
-      );
-      return false;
-    }
-  }
-
-  /// 修改事项状态；写入之后的数据由订阅带回，提示条给出撤销。
+  /// 修改待办状态；写入之后的数据由订阅带回，提示条给出撤销。
   Future<void> setStatus(PlanItem item, PlanItemStatus status) async {
     try {
       final result = await AppScope.of(context).study.plan
@@ -388,7 +156,7 @@ class PlanActions {
       if (receiptId == null) return;
       showActionToast(
         context,
-        _statusMessage(item, status),
+        _statusMessage(status),
         label: '撤销',
         onPressed: () => undoCommitWithFeedback(context, receiptId),
       );
@@ -398,38 +166,21 @@ class PlanActions {
         context,
         error,
         stack,
-        action: '修改事项状态',
+        action: '修改待办状态',
         kind: 'plan_item_status',
-        kept: '事项状态没有改动',
+        kept: '待办状态没有改动',
       );
     }
   }
 
-  String _statusMessage(PlanItem item, PlanItemStatus status) =>
-      switch (status) {
-        PlanItemStatus.done => '已完成事项',
-        PlanItemStatus.todo => '已恢复为待办',
-        PlanItemStatus.unknown => '已更新事项状态',
-      };
+  String _statusMessage(PlanItemStatus status) => switch (status) {
+    PlanItemStatus.done => '已完成待办',
+    PlanItemStatus.todo => '已恢复为待办',
+    PlanItemStatus.unknown => '已更新待办状态',
+  };
 
-  /// 归属选项：新建时只列进行中的目标；修改时把事项原来的目标一并保留，即使
-  /// 它已暂停或结束，否则下拉框里没有这一项，看起来像没有归属，保存还会清掉它。
-  List<LearningGoal> _goalOptionsFor(String? currentGoalId) {
-    final data = week;
-    if (data == null) return const [];
-    return data.goals
-        .where((goal) => goal.active || goal.id == currentGoalId)
-        .toList(growable: false);
-  }
-
-  /// 打开事项的操作面板，按用户选择跳转或改状态。
+  /// 打开一条待办的操作面板，按用户选择跳转或改状态。
   Future<void> openItem(PlanItem item) async {
-    final canLink =
-        item.open && item.questionId == null && item.conversationId == null;
-    final hasTarget =
-        item.questionId != null ||
-        item.conversationId != null ||
-        item.materialId != null;
     var canRedo = false;
     if (item.questionId case final questionId? when !item.done) {
       try {
@@ -474,19 +225,11 @@ class PlanActions {
               prefix: const Icon(FLucideIcons.rotateCcw),
               child: const Text('复查（先不看上次）'),
             ),
-          if (canLink)
+          if (item.open && item.questionId == null)
             forui.FButton(
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.capture),
               prefix: const Icon(FLucideIcons.imagePlus),
               child: const Text('贴一道题'),
-            ),
-          if (item.conversationId != null)
-            forui.FButton(
-              variant: forui.FButtonVariant.outline,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => Navigator.pop(sheetContext, _ItemCommand.source),
-              prefix: const Icon(FLucideIcons.messageCircle),
-              child: const Text('打开来源讨论'),
             ),
         ];
         final status = <Widget>[
@@ -496,7 +239,7 @@ class PlanActions {
               mainAxisSize: MainAxisSize.min,
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.complete),
               prefix: const Icon(FLucideIcons.check),
-              child: const Text('完成事项'),
+              child: const Text('完成待办'),
             ),
           if (!item.open)
             forui.FButton(
@@ -505,26 +248,19 @@ class PlanActions {
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.restore),
               child: const Text('恢复待办'),
             ),
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            mainAxisSize: MainAxisSize.min,
-            onPress: () => Navigator.pop(sheetContext, _ItemCommand.focus),
-            prefix: const Icon(FLucideIcons.timer),
-            child: const Text('开始专注'),
-          ),
         ];
         final maintenance = <Widget>[
           forui.FButton(
             variant: forui.FButtonVariant.outline,
             mainAxisSize: MainAxisSize.min,
             onPress: () => Navigator.pop(sheetContext, _ItemCommand.edit),
-            child: const Text('编辑事项'),
+            child: const Text('编辑待办'),
           ),
           forui.FButton(
             variant: forui.FButtonVariant.ghost,
             mainAxisSize: MainAxisSize.min,
             onPress: () => Navigator.pop(sheetContext, _ItemCommand.delete),
-            child: const Text('删除事项'),
+            child: const Text('删除待办'),
           ),
         ];
         return SingleChildScrollView(
@@ -541,10 +277,6 @@ class PlanActions {
               TagRow(
                 children: [
                   StatusTag(
-                    goalName(item.goalId) ?? '',
-                    icon: FLucideIcons.flag,
-                  ),
-                  StatusTag(
                     item.status.label,
                     tone: item.open ? TagTone.accent : TagTone.muted,
                   ),
@@ -552,41 +284,15 @@ class PlanActions {
               ),
               SizedBox(height: theme.space.sm),
               Text(item.title, style: theme.text.headlineSmall),
-              if (item.pageNo != null)
-                fact(FLucideIcons.bookOpen, '关联第 ${item.pageNo} 页'),
-              if (item.dueAt case final due?)
-                fact(
-                  FLucideIcons.calendar,
-                  '截止于 ${dateText(due)}'
-                  '${planItemOverdue(due, AppScope.of(context).timePolicy.now) ? ' · 已过期' : ''}',
-                ),
-              if (!item.open)
-                fact(
-                  FLucideIcons.circleCheck,
-                  '状态：${item.status.label}'
-                  '${item.completedAt == null ? '' : '，完成于 ${shortTime(item.completedAt!)}'}',
-                ),
-              if (item.note.isNotEmpty) ...[
-                SizedBox(height: theme.space.md),
-                Container(
-                  width: double.infinity,
-                  padding: EdgeInsets.all(theme.space.md),
-                  decoration: ShapeDecoration(
-                    color: theme.colors.surfaceContainerHigh,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: theme.radius.card,
-                    ),
-                  ),
-                  child: Text(item.note, style: theme.text.bodyMedium),
-                ),
-              ],
+              if (item.startAt case final startAt?)
+                fact(FLucideIcons.calendar, '开始于 ${monthDay(startAt)}'),
               SizedBox(height: theme.space.page),
-              if (hasTarget) ...[
+              if (item.questionId != null) ...[
                 forui.FButton(
                   onPress: () =>
                       Navigator.pop(sheetContext, _ItemCommand.study),
                   prefix: const Icon(FLucideIcons.play),
-                  child: Text(item.questionId != null ? '回到原题' : '打开关联内容'),
+                  child: const Text('回到原题'),
                 ),
                 SizedBox(height: theme.space.sm),
               ],
@@ -612,18 +318,10 @@ class PlanActions {
         await redo(context, item);
       case _ItemCommand.study:
         await openStudy(context, item);
-      case _ItemCommand.source:
-        await openDiscussion(
-          context,
-          item.conversationId!,
-          planItemId: item.id,
-        );
       case _ItemCommand.complete:
         await setStatus(item, PlanItemStatus.done);
       case _ItemCommand.restore:
         await setStatus(item, PlanItemStatus.todo);
-      case _ItemCommand.focus:
-        await showFocusTimerSheet(context);
       case _ItemCommand.edit:
         await editItem(item);
       case _ItemCommand.delete:

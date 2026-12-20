@@ -31,7 +31,6 @@ import 'materials_list.dart' show addMaterialPage, changeMaterialGoal;
 import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import '../shared/paged_list.dart';
-import 'plan_actions.dart';
 import 'plan_rows.dart';
 import 'record_actions.dart';
 import 'question_capture_button.dart';
@@ -202,22 +201,33 @@ class _RecordsPageState extends State<RecordsPage>
       if (goal.active) goal,
   ];
 
-  List<KnowledgeTag> get _tags => _view?.tags ?? const <KnowledgeTag>[];
+  /// 知识点筛选项：取当前已读题目的标签并集（schema 42 起标签是字符串数组）。
+  List<String> get _tags {
+    final names = <String>{};
+    for (final question in _view?.questions ?? const <Question>[]) {
+      names.addAll(question.tags);
+    }
+    final list = names.toList()..sort();
+    return list;
+  }
 
-  /// 题目一屏；到期筛选只在已读的题目里按日期再筛一次。
+  /// 题目一屏；到期与知识点筛选只在已读的题目里再筛一次。
   List<Question> get _questions {
     final all = _view?.questions ?? const <Question>[];
+    final tag = _tagId;
     final due = _due;
-    if (due == null) return all;
+    if (due == null && tag == null) return all;
     return [
       for (final question in all)
-        if (_matchesDue(question, due)) question,
+        if ((tag == null || question.tags.contains(tag)) &&
+            (due == null || _matchesDue(question, due)))
+          question,
     ];
   }
 
-  /// 题目侧的条件：目标 + 掌握度 + 知识点；到期不在 [RecordsFilter] 里。
+  /// 题目侧的条件：目标 + 掌握度；知识点与到期在已读题目里再筛。
   RecordsFilter get _questionFilter =>
-      RecordsFilter(goalId: _goalId, mastery: _mastery, tagId: _tagId);
+      RecordsFilter(goalId: _goalId, mastery: _mastery);
 
   /// 讨论只按目标归属筛；掌握度、知识点与到期不作用于讨论。
   RecordsFilter get _discussionFilter => RecordsFilter(goalId: _goalId);
@@ -1094,16 +1104,10 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   List<Widget> _questionFilters(ZhixinTheme theme, {bool dense = false}) {
-    final tagName = _tagId == null
-        ? null
-        : _tags
-              .where((tag) => tag.id == _tagId)
-              .map((tag) => tag.name)
-              .firstOrNull;
     return [
       _FilterTrigger(
         key: const ValueKey('records-filter-tag'),
-        label: tagName ?? '知识点',
+        label: _tagId ?? '知识点',
         active: _tagId != null,
         dense: dense,
         onTap: _openTagSheet,
@@ -1237,7 +1241,7 @@ class _RecordsPageState extends State<RecordsPage>
     final canRedo = !hasDraft && attempt?.submitted == true;
     final meta = [
       if (hasDraft) '草稿未提交',
-      for (final tag in question.tags.take(2)) tag.name,
+      ...question.tags.take(2),
       if (question.goalId != null) _goalLabel(question.goalId),
       _reviewLabel(question),
     ].join(' · ');
@@ -1285,15 +1289,6 @@ class _RecordsPageState extends State<RecordsPage>
               icon: FLucideIcons.messageCircle,
               onSelected: () => _openDiscussion(convId),
             ),
-          ZhixinContextAction(
-            label: '关联已有事项',
-            icon: FLucideIcons.calendarPlus,
-            onSelected: () => PlanActions.linkRecord(
-              context,
-              question.conversationId,
-              questionId: question.id,
-            ),
-          ),
           ZhixinContextAction(
             label: '删除题目',
             icon: FLucideIcons.trash2,
@@ -2016,11 +2011,6 @@ class _RecordsPageState extends State<RecordsPage>
             label: '打开讨论',
             icon: FLucideIcons.messageCircle,
             onSelected: () => _openDiscussion(record.id),
-          ),
-          ZhixinContextAction(
-            label: '关联已有事项',
-            icon: FLucideIcons.calendarPlus,
-            onSelected: () => PlanActions.linkRecord(context, record.id),
           ),
           ZhixinContextAction(
             label: '改归属',

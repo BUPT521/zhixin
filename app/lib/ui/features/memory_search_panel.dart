@@ -10,6 +10,7 @@ import '../../app_scope.dart';
 import '../../application/memory_service.dart';
 import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
+import '../../domain/models/zhixin_link.dart';
 import '../shared/copy.dart';
 import '../shared/format.dart';
 import 'memory_actions.dart';
@@ -110,11 +111,11 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   Future<void> _loadSourceTitles(List<Memory> memories) async {
     final ids = <String>{};
     for (final memory in memories) {
-      final id = memory.sourceId;
-      if (memory.sourceKind == MemorySourceKind.conversation &&
-          id != null &&
-          !_sourceTitles.containsKey(id)) {
-        ids.add(id);
+      final link = memory.link;
+      if (link != null &&
+          link.kind == ZhixinLinkKind.conversation &&
+          !_sourceTitles.containsKey(link.id)) {
+        ids.add(link.id);
       }
     }
     if (ids.isEmpty) return;
@@ -353,9 +354,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
                   const StatusTag('置顶', tone: TagTone.accent, animated: false),
                 StatusTag(
                   memory.sourceLabel,
-                  tone: memory.sourceKind == MemorySourceKind.user
-                      ? TagTone.neutral
-                      : TagTone.attention,
+                  tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
                 ),
                 if (memory.deleted)
                   const StatusTag('已删除', tone: TagTone.muted, animated: false)
@@ -403,24 +402,28 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   String _sourceText(Memory memory) {
     final date = memory.createdAt ?? memory.updatedAt;
     final day = date == null ? '' : ' ${monthDay(date)}';
-    switch (memory.sourceKind) {
-      case MemorySourceKind.conversation:
-        final id = memory.sourceId;
-        final title = id == null ? null : _sourceTitles[id];
+    final link = memory.link;
+    if (link == null) return '手动整理';
+    switch (link.kind) {
+      case ZhixinLinkKind.conversation:
+        final title = _sourceTitles[link.id];
         final name = title?.trim() ?? '';
-        if (name.isNotEmpty) return '来自$day $name讨论';
-        // 来源消息或它所在的讨论已经删除时保留一句降级说明，不写空标题。
-        return id == null ? '来自$day 讨论' : '来自$day 讨论（来源已删除）';
-      case MemorySourceKind.question:
+        return name.isEmpty ? '来源已删除' : '来自$day $name';
+      case ZhixinLinkKind.question:
         return '来自$day 题目';
-      case MemorySourceKind.attempt:
+      case ZhixinLinkKind.attempt:
         return '来自$day 作答';
-      case MemorySourceKind.user:
-        return '来自$day 你的补充';
-      case MemorySourceKind.manual:
-        return '手动整理';
-      case MemorySourceKind.unknown:
-        return '来自本机';
+      case ZhixinLinkKind.material:
+      case ZhixinLinkKind.materialPage:
+        return '来自$day 材料';
+      case ZhixinLinkKind.learningGoal:
+        return '来自$day 课程';
+      case ZhixinLinkKind.message:
+        return '来自$day 消息';
+      case ZhixinLinkKind.planItem:
+        return '来自$day 待办';
+      case ZhixinLinkKind.memory:
+        return '来自$day 记忆';
     }
   }
 

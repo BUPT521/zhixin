@@ -13,7 +13,6 @@ import '../../application/material_service.dart';
 import '../../domain/models/material.dart';
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
-import 'focus_timer_sheet.dart';
 import '../shared/format.dart';
 import '../shared/live_view.dart';
 import 'material_find_controller.dart';
@@ -693,7 +692,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
           showBack: widget.onPage == null,
           actions: [
-            const FocusTimerHeaderButton(),
             if (material != null)
               moreMenu(label: '更多', items: _menuItems(material)),
           ],

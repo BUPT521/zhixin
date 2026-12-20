@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../application/context_service.dart';
-import '../../domain/rules/time_format.dart' show clockDuration;
 import '../design/theme.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
@@ -343,7 +342,7 @@ class NowSectionHeader extends StatelessWidget {
   }
 }
 
-/// 区块标题右侧的文字入口，例如“全部事项”；可点区域高 44。
+/// 区块标题右侧的文字入口，例如“去学习库”；可点区域高 44。
 class NowTextLink extends StatelessWidget {
   const NowTextLink({super.key, required this.label, required this.onPressed});
 
@@ -449,81 +448,6 @@ class NowPrimaryButton extends StatelessWidget {
                       ),
                     ],
                   ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 操作行右侧的专注入口：空闲写“专注”，计时中显示读数胶囊，待确认时写提醒。
-///
-/// 点按始终打开同一个专注计时面板；读数与待确认状态直接读页面传入的计时值。
-class NowFocusButton extends StatelessWidget {
-  const NowFocusButton({
-    super.key,
-    required this.active,
-    required this.pending,
-    required this.elapsed,
-    required this.onPressed,
-  });
-
-  final bool active;
-  final bool pending;
-  final Duration elapsed;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    final background = pending ? colors.attentionContainer : colors.primarySoft;
-    final foreground = pending ? colors.onAttentionContainer : colors.primary;
-    final label = pending
-        ? '专注待确认'
-        : active
-        ? '专注 ${clockDuration(elapsed)}'
-        : '专注';
-    final icon = pending ? FLucideIcons.triangleAlert : FLucideIcons.timer;
-    return Semantics(
-      button: true,
-      label: pending
-          ? '专注待确认，点开计时面板'
-          : active
-          ? '专注计时中，点开计时面板'
-          : '开始专注计时',
-      excludeSemantics: true,
-      child: PressFeedback.scale(
-        scale: 0.97,
-        child: Material(
-          color: background,
-          shape: RoundedSuperellipseBorder(borderRadius: theme.radius.pill),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            splashFactory: NoSplash.splashFactory,
-            highlightColor: Colors.transparent,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 15),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 18, color: foreground),
-                    const SizedBox(width: 6),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      style: theme.text.labelLarge.copyWith(
-                        color: foreground,
-                        fontFeatures: theme.text.figures.fontFeatures,
-                      ),
-                    ),
-                  ],
                 ),
               ),
             ),
@@ -1033,15 +957,15 @@ class _ComposerIconButton extends StatelessWidget {
   }
 }
 
-/// 主动抽查的选择结果：目标可空（全部），标签为空表示不限。
-typedef NowReviewSelection = ({String? goalId, List<String> tagIds});
+/// 主动抽查的选择结果：目标可空（全部）。
+typedef NowReviewSelection = ({String? goalId});
 
 /// 打开主动抽查的目标与知识点筛选面板；取消返回空。
 Future<NowReviewSelection?> showNowActiveReviewSheet(BuildContext context) {
   return showZhixinSheet<NowReviewSelection>(
     context: context,
     title: '主动抽查',
-    subtitle: '按目标和知识点挑题，已掌握的题也会出现。',
+    subtitle: '按目标挑题，已掌握的题也会出现。',
     detents: const [0.72, 0.94],
     builder: (sheetContext) => const _NowActiveReviewSheet(),
   );
@@ -1056,7 +980,6 @@ class _NowActiveReviewSheet extends StatefulWidget {
 
 class _NowActiveReviewSheetState extends State<_NowActiveReviewSheet> {
   String? _goalId;
-  final Set<String> _tagIds = {};
   ActiveReviewOptions? _options;
   bool _loading = true;
   bool _failed = false;
@@ -1078,7 +1001,6 @@ class _NowActiveReviewSheetState extends State<_NowActiveReviewSheet> {
       if (!mounted || token != _loadToken) return;
       setState(() {
         _options = options;
-        _tagIds.removeWhere((id) => !options.tags.any((tag) => tag.id == id));
         _loading = false;
         _failed = false;
       });
@@ -1105,18 +1027,11 @@ class _NowActiveReviewSheetState extends State<_NowActiveReviewSheet> {
     if (_goalId == goalId && !_failed) return;
     setState(() {
       _goalId = goalId;
-      _tagIds.clear();
       _options = null;
       _loading = true;
       _failed = false;
     });
     unawaited(_load());
-  }
-
-  void _toggleTag(String tagId) {
-    setState(() {
-      if (!_tagIds.add(tagId)) _tagIds.remove(tagId);
-    });
   }
 
   @override
@@ -1143,7 +1058,6 @@ class _NowActiveReviewSheetState extends State<_NowActiveReviewSheet> {
       );
     }
     final goals = options.goals;
-    final tags = options.tags;
     return ZhixinSheetList(
       children: [
         const ZhixinSheetSection(first: true, title: '目标'),
@@ -1164,49 +1078,15 @@ class _NowActiveReviewSheetState extends State<_NowActiveReviewSheet> {
               ),
           ],
         ),
-        const ZhixinSheetSection(title: '知识点', description: '可多选；不选表示不限。'),
-        if (_loading)
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: theme.space.md),
-            child: Text(
-              '正在读取知识点…',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          )
-        else if (tags.isEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-            child: Text(
-              '还没有可用的知识点标签，可以不选直接开始。',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          )
-        else
-          GroupCard(
-            children: [
-              for (final tag in tags)
-                ZhixinSheetOption(
-                  key: ValueKey('active-review-tag-${tag.id}'),
-                  title: tag.name,
-                  selected: _tagIds.contains(tag.id),
-                  onPress: () => _toggleTag(tag.id),
-                ),
-            ],
-          ),
         SizedBox(height: theme.space.lg),
         NowPrimaryButton(
           key: const ValueKey('active-review-confirm'),
           label: '开始抽查',
           onPressed: _loading
               ? null
-              : () => Navigator.of(context).pop<NowReviewSelection>((
-                  goalId: _goalId,
-                  tagIds: _tagIds.toList(growable: false),
-                )),
+              : () =>
+                    Navigator.of(context)
+                        .pop<NowReviewSelection>((goalId: _goalId)),
         ),
       ],
     );

@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../application/continue_service.dart';
 import '../../application/context_service.dart';
-import '../../application/focus_timer.dart';
 import '../../domain/models/persona.dart';
 import '../../domain/models/question.dart' show LearningRoundKind;
 import '../../domain/models/study.dart';
@@ -26,14 +25,13 @@ import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
-import 'focus_timer_sheet.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'persona_dialog.dart';
 
 /// 今天：顶栏是当前人格与查找，一句只写今天该做之事的问候，下面依次是温故区、
-/// 今日时间条、接着来与快到期的事项；输入条固定在底栏上方。
+/// 接着来与快到期的事项；输入条固定在底栏上方。
 ///
 /// 温故区是首屏主体：到期题数决定大数字，十格与本轮已做数量只表示这一轮。
 /// 一轮开始之后题号留在页面状态里，返回时按当前到期列表算出已做题数；跨过归属
@@ -46,7 +44,6 @@ class NowPage extends StatefulWidget {
     required this.onOpenLearning,
     required this.onOpenLearningRedo,
     required this.onOpenDiscussion,
-    required this.onOpenPlan,
     required this.onOpenRecords,
     required this.onOpenMaterials,
     required this.onOpenDiscussions,
@@ -59,9 +56,6 @@ class NowPage extends StatefulWidget {
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String questionId) onOpenLearningRedo;
   final Future<void> Function(String conversationId) onOpenDiscussion;
-
-  /// 打开全部事项页。
-  final VoidCallback onOpenPlan;
 
   /// 学习库的题目页签。
   final VoidCallback onOpenRecords;
@@ -103,9 +97,6 @@ class _NowPageState extends State<NowPage>
   /// 当前启用的人格；为空表示未启用人格或清单读不出来，顶栏写“知新”。
   Persona? _persona;
 
-  /// 应用根上唯一的专注计时；页面监听它来更新问候与专注按钮读数。
-  FocusTimer? _focus;
-
   /// 账号快照是否已登录；还没读到时为空，不显示未登录说明。
   bool? _signedIn;
 
@@ -134,11 +125,6 @@ class _NowPageState extends State<NowPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = AppScope.of(context);
-    final focus = scope.study.focus;
-    if (!identical(focus, _focus)) {
-      _focus?.removeListener(_onFocusTick);
-      _focus = focus..addListener(_onFocusTick);
-    }
     // 未显示的页面不提前订阅，也不在后台读；切到今天时再开始。
     if (_stream == null && isTabActive) _stream = _createStream();
     _syncPersona(rebuild: false);
@@ -156,7 +142,6 @@ class _NowPageState extends State<NowPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _focus?.removeListener(_onFocusTick);
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -211,10 +196,6 @@ class _NowPageState extends State<NowPage>
       _stream ??= _createStream();
       _persona = _activePersona;
     });
-  }
-
-  void _onFocusTick() {
-    if (mounted) setState(() {});
   }
 
   /// 当前启用的对话风格；未启用时为空，顶栏写“知新”。
@@ -351,10 +332,6 @@ class _NowPageState extends State<NowPage>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final focus = _focus;
-    final focusing = focus?.isActive ?? false;
-    final focusPending = focus?.needsConfirmation ?? false;
-    final focusElapsed = focus?.elapsed ?? Duration.zero;
     final persona = _persona;
     final name = persona?.name.trim() ?? '';
     final label = name.isEmpty
@@ -367,16 +344,8 @@ class _NowPageState extends State<NowPage>
       stream: _stream,
       onData: _onHome,
       onError: _onHomeError,
-      builder: (context, home, loading) => _homeBody(
-        context,
-        theme,
-        home,
-        bounded: bounded,
-        loading: loading,
-        focusing: focusing,
-        focusPending: focusPending,
-        focusElapsed: focusElapsed,
-      ),
+      builder: (context, home, loading) =>
+          _homeBody(context, theme, home, bounded: bounded, loading: loading),
     );
     final composer = _floatingComposer(context, theme, bounded: bounded);
     return LayoutBuilder(
@@ -452,9 +421,6 @@ class _NowPageState extends State<NowPage>
     NowHome? home, {
     required bool bounded,
     required bool loading,
-    required bool focusing,
-    required bool focusPending,
-    required Duration focusElapsed,
   }) {
     final failed = _loadFailure != null && loading;
     final now = AppScope.of(context).clock();
@@ -464,9 +430,6 @@ class _NowPageState extends State<NowPage>
       home,
       now,
       failed: failed,
-      focusing: focusing,
-      focusPending: focusPending,
-      focusElapsed: focusElapsed,
       roundQuestionIds: roundIds,
     );
     final body = <Widget>[
@@ -545,7 +508,7 @@ class _NowPageState extends State<NowPage>
     return _roundIds;
   }
 
-  /// 横屏双栏让温故和时间条并排，宽竖屏仍将两者放在左栏，窄屏按原顺序单栏。
+  /// 横屏双栏让温故与接着来并排，宽竖屏仍将两者放在左栏，窄屏按原顺序单栏。
   Widget _todayContent(
     ZhixinTheme theme,
     NowHome home,
@@ -558,25 +521,19 @@ class _NowPageState extends State<NowPage>
     final left = Column(
       key: const ValueKey('now-column-left'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _reviewSection(theme, home, roundIds),
-        const SizedBox(height: 26),
-        _timeSection(theme, activity, now),
-      ],
+      children: [_reviewSection(theme, home, roundIds)],
     );
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final right = <Widget>[
-      if (landscape)
-        _timeSection(theme, activity, now)
-      else if (entries.isNotEmpty)
+      if (!landscape && entries.isNotEmpty)
         _continueSection(theme, entries, roundIds, now),
       if ((landscape || entries.isNotEmpty) && upcoming.isNotEmpty)
         const _BlockRule(),
-      if (upcoming.isNotEmpty) _upcomingSection(theme, upcoming, activity, now),
+      if (upcoming.isNotEmpty) _upcomingSection(theme, upcoming, now),
     ];
-    // 手机横屏只有三百来点高、六百多点宽：单栏一屏只看得到温故，时间条与事项
-    // 全在折叠线下，按宽屏分两栏才能一眼看全。
+    // 手机横屏只有三百来点高、六百多点宽：单栏一屏只看得到温故，事项全在折叠线
+    // 下，按宽屏分两栏才能一眼看全。
     final shortLandscape = landscape && TabScaffold.hasShortBody(context);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -619,8 +576,7 @@ class _NowPageState extends State<NowPage>
             if (entries.isNotEmpty)
               _continueSection(theme, entries, roundIds, now),
             if (upcoming.isNotEmpty) const _BlockRule(),
-            if (upcoming.isNotEmpty)
-              _upcomingSection(theme, upcoming, activity, now),
+            if (upcoming.isNotEmpty) _upcomingSection(theme, upcoming, now),
           ],
         );
       },
@@ -749,24 +705,10 @@ class _NowPageState extends State<NowPage>
           },
         ),
         const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: NowPrimaryButton(
-                key: const ValueKey('now-review-primary'),
-                label: actionLabel,
-                onPressed: action,
-              ),
-            ),
-            const SizedBox(width: 10),
-            NowFocusButton(
-              key: const ValueKey('now-focus-entry'),
-              active: _focus?.isActive ?? false,
-              pending: _focus?.needsConfirmation ?? false,
-              elapsed: _focus?.elapsed ?? Duration.zero,
-              onPressed: () => showFocusTimerSheet(context),
-            ),
-          ],
+        NowPrimaryButton(
+          key: const ValueKey('now-review-primary'),
+          label: actionLabel,
+          onPressed: action,
         ),
       ],
     );
@@ -807,10 +749,7 @@ class _NowPageState extends State<NowPage>
     final learning = AppScope.of(context).chat.learning;
     final List<String> ids;
     try {
-      ids = await learning.activeReviewIds(
-        goalId: selection.goalId,
-        tagIds: selection.tagIds,
-      );
+      ids = await learning.activeReviewIds(goalId: selection.goalId);
     } catch (error, stack) {
       if (mounted) {
         showFailureToast(
@@ -827,50 +766,10 @@ class _NowPageState extends State<NowPage>
     }
     if (!mounted) return;
     if (ids.isEmpty) {
-      showToast(context, '没有符合条件的题目，换个目标或标签再试。');
+      showToast(context, '没有符合条件的题目，换个目标再试。');
       return;
     }
     await openReviewRound(context, ids, kind: LearningRoundKind.active);
-  }
-
-  /// 今日时间条：标题、右侧总分钟，下面按真实时段画出三种学习记录。
-  Widget _timeSection(ZhixinTheme theme, NowActivity activity, DateTime now) {
-    final minutes = (activity.todayStudySeconds / 60).ceil();
-    final dayStart =
-        activity.dayStart ?? DateTime(now.year, now.month, now.day);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '今日投入',
-                style: theme.text.bodySmall.copyWith(
-                  fontSize: 13,
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-            Text(
-              '$minutes 分钟',
-              key: const ValueKey('now-study-time'),
-              style: theme.text.figures.copyWith(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: theme.colors.onSurface,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ZhixinStudyTimeBar(
-          logs: activity.todayLogs,
-          dayStart: dayStart,
-          now: now,
-        ),
-      ],
-    );
   }
 
   /// 接着来：最多三行按最近时间混排，无条目时整节不出现。
@@ -970,53 +869,34 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 快到期的事项：最多三条，圆圈完成并出撤销提示，右侧入口进全部事项。
+  /// 快到期的事项：最多三条，圆圈完成并出撤销提示。
   Widget _upcomingSection(
     ZhixinTheme theme,
     List<PlanItem> items,
-    NowActivity activity,
     DateTime now,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        NowSectionHeader(
-          title: '快到期的事项',
-          action: NowTextLink(
-            key: const ValueKey('now-all-items'),
-            label: '全部事项',
-            onPressed: widget.onOpenPlan,
-          ),
-        ),
+        const NowSectionHeader(title: '快到期的事项'),
         const SizedBox(height: 2),
         for (var index = 0; index < items.length; index++) ...[
           if (index > 0) _rowDivider(theme),
-          _planRow(theme, items[index], activity, now),
+          _planRow(theme, items[index], now),
         ],
       ],
     );
   }
 
-  Widget _planRow(
-    ZhixinTheme theme,
-    PlanItem item,
-    NowActivity activity,
-    DateTime now,
-  ) {
-    final due = item.dueAt!;
-    final overdue = nowDueOverdue(due, now);
-    final goalName = item.goalId == null
-        ? null
-        : activity.goalNames[item.goalId];
-    final meta = <String>[
-      if (goalName != null && goalName.trim().isNotEmpty) goalName.trim(),
-    ];
+  Widget _planRow(ZhixinTheme theme, PlanItem item, DateTime now) {
+    final startAt = item.startAt;
+    final overdue = startAt != null && nowDueOverdue(startAt, now);
     return NowPlanRow(
       key: ValueKey('now-plan-item-${item.id}'),
       completeKey: ValueKey('now-plan-complete-${item.id}'),
       title: item.title,
-      meta: meta,
-      dueLabel: nowDueLabel(due, now),
+      meta: const [],
+      dueLabel: startAt == null ? '未安排时间' : nowDueLabel(startAt, now),
       overdue: overdue,
       onComplete: () => unawaited(_completeItem(item)),
       onPressed: () => unawaited(openPlanDetail(context, item.id)),

@@ -1,14 +1,13 @@
 /// 首页的问候、继续行标题、相对时间与截止日期写法：只做纯文本计算，不读
 /// 主题，也不碰界面。
 ///
-/// 问候只说一句和今天有关、且温故区没写的事，按固定顺序取第一条成立的：
-/// 首读失败、空库、未提交的草稿、专注计时、快到期的事项、仅时段问候。到期题数
-/// 已经写在温故区的大数字里，问候不再重复。
+/// 问候只说一句和今天有关、且温故区没写的事，按固定顺序取第一条成立的：首读
+/// 失败、空库、未提交的草稿、快到期的事项、仅时段问候。到期题数已经写在温故区
+/// 的大数字里，问候不再重复。
 library;
 
 import '../../application/continue_service.dart';
 import '../../domain/models/conversation.dart';
-import '../../domain/rules/time_format.dart' show clockDuration, monthDay;
 import '../shared/format.dart';
 
 /// 日期戳“12月12日 周六”：读的人知道“今天”是哪天。
@@ -17,15 +16,11 @@ String nowDateStamp(DateTime now) => dayLabel(now);
 /// 今天页的问候：时段开头加一句与今天有关的事；[home] 为空表示首读还没回来。
 ///
 /// [failed] 为首读失败：说明下面可以重试、输入框仍能用。
-/// [focusing] / [focusPending] / [focusElapsed] 来自应用根上的专注计时。
 /// [roundQuestionIds] 是这一轮已经开始的题号，用来把草稿写成“这一轮的第 N 题”。
 String nowGreeting(
   NowHome? home,
   DateTime now, {
   bool failed = false,
-  bool focusing = false,
-  bool focusPending = false,
-  Duration focusElapsed = Duration.zero,
   List<String> roundQuestionIds = const [],
 }) {
   final time = _timeGreeting(now.hour);
@@ -44,11 +39,6 @@ String nowGreeting(
       return '$time这一轮的第 ${index + 1} 题还有一份草稿没交。';
     }
     return '$time还有一份草稿还没交。';
-  }
-
-  if (focusPending) return '$time专注计时还在等确认，打开计时面板确认时长。';
-  if (focusing) {
-    return '$time专注计时中，已经过去 ${clockDuration(focusElapsed)}。';
   }
 
   final items = home.activity.upcomingItems;

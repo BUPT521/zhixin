@@ -353,11 +353,6 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                     onPress: () => openMemory(context),
                   ),
                   GroupRow(
-                    icon: FLucideIcons.chartBar,
-                    title: '学习统计',
-                    onPress: () => openStudyStats(context),
-                  ),
-                  GroupRow(
                     icon: FLucideIcons.trash2,
                     title: '回收站',
                     onPress: () => openTrash(context),

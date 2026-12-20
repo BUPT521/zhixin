@@ -47,8 +47,8 @@ const double learningMaxWidth = 1120;
 
 /// 学习中：读题、写草稿、按提示推进，提交后在同一页切换为订正视图。
 ///
-/// 题卡、草稿、提示、检查与订正分层排列；防剧透时参考解法、历次作答和来源讨论
-/// 都不出现。草稿自动保存，离开、暂停、求助与提交前都会先落库。
+/// 题卡、草稿、提示或讲解与订正分层排列；复习时参考解法、历次作答和来源讨论
+/// 默认收起。草稿自动保存，离开、暂停、求助与提交前都会先落库。
 class LearningPage extends StatefulWidget {
   const LearningPage({
     super.key,
@@ -141,16 +141,12 @@ class _LearningPageState extends State<LearningPage>
   /// 最近一次本轮求助的交付结果（流式结束后展示卡片与恢复入口）。
   AnswerOutcome? _lastHelpOutcome;
   BuddyMode? _lastHelpMode;
-  int? _lastHelpLevel;
-  int? _lastDeliveredHintLevel;
   String? _lastHelpNotice;
-  int? _lastCheckLineNo;
-  String? _lastHelpDraftInput;
 
   /// 最近一次求助是否只为这一次请求放开参考解法与历史；失败重试沿用同一次口径。
   bool _lastHelpRevealHistory = false;
 
-  /// 复习模式下默认防剧透；进入订正视图时才放开参考解法与历次作答。
+  /// 复习模式下默认收起参考解法与历次作答；进入订正视图时才放开。
   bool _revealHistoryInReview = false;
 
   /// 用户选择先不看上次答案重做时，隐藏历次尝试，求助不带入旧讨论回答与困难。
@@ -253,20 +249,13 @@ class _LearningPageState extends State<LearningPage>
     _view = view;
     _readError = null;
     final open = view.openAttempt;
-    // 只把数据库里明确记着重做的尝试标成重做；刚点“重做”之后旧订阅还可能
-    // 送来上一份草稿，不能据此把本次重做状态清掉。
-    if (!_submittedView && open?.redoOfAttemptId != null) {
-      _independentRedo = true;
-    }
     if (!_submittedView) {
       _applyDraft(open);
       _recoverLastHelp(view, open);
     }
     _loadOriginTitle(_originDiscussionOf(view));
     if (widget.startRedo && !_autoRedoStarted) {
-      if (open?.redoOfAttemptId != null) {
-        _autoRedoStarted = true;
-      } else if (open != null || view.hasSubmittedAttempt) {
+      if (open != null || view.hasSubmittedAttempt) {
         _autoRedoStarted = true;
         _autoRedoPending = true;
         WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -342,7 +331,6 @@ class _LearningPageState extends State<LearningPage>
       final mode = switch (message.helpKind!) {
         MessageHelpKind.hint => BuddyMode.hint,
         MessageHelpKind.explain => BuddyMode.explain,
-        MessageHelpKind.check => BuddyMode.check,
         MessageHelpKind.grade => BuddyMode.grade,
         MessageHelpKind.unknown => BuddyMode.hint,
       };
@@ -362,12 +350,6 @@ class _LearningPageState extends State<LearningPage>
         answerNoticeText(recovered),
         const [],
       );
-      _lastDeliveredHintLevel = null;
-      if (mode == BuddyMode.hint) {
-        _lastHelpLevel =
-            message.payload?.hintLevel ??
-            _clampHintLevel(open.maxHintLevel + 1);
-      }
       break;
     }
   }
@@ -526,33 +508,11 @@ class _LearningPageState extends State<LearningPage>
     if (!_draftFocus.hasFocus) _draftFocus.requestFocus();
   }
 
-  /// 草稿最后一行（跳过末尾空行）及其行号；只用于“检查这一步”。
-  ({int lineNo, String text})? _lastDraftLine() {
-    final raw = _answerDraft.text
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n');
-    if (raw.trim().isEmpty) return null;
-    final lines = raw.split('\n');
-    var index = lines.length - 1;
-    while (index >= 0 && lines[index].trim().isEmpty) {
-      index--;
-    }
-    if (index < 0) return null;
-    return (lineNo: index + 1, text: lines[index].trim());
-  }
+  // ───────────────────────── 提示、讲解与失败恢复 ─────────────────────────
 
-  // ───────────────────────── 提示、检查与失败恢复 ─────────────────────────
-
-  int get _maxHint =>
-      _view?.openAttempt?.maxHintLevel ?? _form?.maxHintLevel ?? 0;
-
-  int get _nextHintLevel => _clampHintLevel(_maxHint + 1);
-
-  int _clampHintLevel(int value) {
-    if (value < 1) return 1;
-    if (value > maxHintLevelLimit) return maxHintLevelLimit;
-    return value;
-  }
+  /// 本次作答是否已经用到提示或讲解（01 `attempt.used_hint`）。
+  bool get _usedHint =>
+      _view?.openAttempt?.usedHint ?? _form?.usedHint ?? false;
 
   bool _helpFailed(AnswerOutcome? outcome) {
     if (outcome == null) return false;
@@ -567,176 +527,20 @@ class _LearningPageState extends State<LearningPage>
   bool _helpNeedsModel(AnswerOutcome? outcome) =>
       outcome != null && (!outcome.fromModel || _helpFailed(outcome));
 
+  /// 要提示：请求一次简要提示；是否用到提示由服务按实际交付记入 used_hint。
   Future<void> _onHintButton() async {
     if (_busy || _submittedView) return;
-    final maxHint = _maxHint;
-    if (maxHint >= maxHintLevelLimit) return;
-    if (maxHint >= maxHintLevelLimit - 1) {
-      await _requestFullExplanation();
-      return;
-    }
-    await _askHelp(BuddyMode.hint, hintLevel: maxHint + 1);
+    await _askHelp(BuddyMode.hint);
   }
 
-  /// 看完整讲解：复习/抽查等防剧透场景先拉起页内确认面板，非复习直接请求 L5。
+  /// 查看完整讲解：直接请求分步讲解，取消 L1–L5 阶梯与防剧透确认。
   Future<void> _requestFullExplanation() async {
     if (_busy || _submittedView) return;
-    final view = _view;
-    if (view == null) return;
-    if (_maxHint >= maxHintLevelLimit) return;
-    if (_isSpoilerHidden(view)) {
-      final confirmed = await _confirmFullExplanation();
-      if (confirmed != true || !mounted) return;
-    }
-    await _askHelp(
-      BuddyMode.hint,
-      hintLevel: maxHintLevelLimit,
-      revealHistoryInReview: true,
-    );
+    await _askHelp(BuddyMode.explain, revealHistoryInReview: true);
   }
 
-  Future<bool?> _confirmFullExplanation() {
-    FocusScope.of(context).unfocus();
-    final theme = context.zhixin;
-    return showZhixinSheet<bool>(
-      context: context,
-      title: '看完整讲解',
-      builder: (sheetContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '这次记为按提示完成，掌握度最多到模糊，明天再出现。',
-            style: theme.text.bodyMedium.copyWith(height: 1.6),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(sheetContext).pop(false),
-                child: const Text('先不看'),
-              ),
-              quizButton(
-                key: const ValueKey('confirm-full-explanation'),
-                label: '看完整讲解',
-                onPress: () => Navigator.of(sheetContext).pop(true),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 检查这一步：先拉起页内面板写明检查第几行，确认后只把最后一行交给检查。
-  Future<void> _startCheck() async {
-    if (_busy || _submittedView) return;
-    final last = _lastDraftLine();
-    if (last == null) {
-      setState(() {
-        _failure = null;
-        _failureIsHelp = false;
-        _failureRetry = null;
-        _failureRetryLabel = null;
-        _hint = '先写下要检查的步骤，再从最后一行开始检查。';
-      });
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    final theme = context.zhixin;
-    final confirmed = await showZhixinSheet<bool>(
-      context: context,
-      title: '检查这一步',
-      builder: (sheetContext) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '检查第 ${last.lineNo} 行',
-            style: sheetContext.zhixin.text.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: ShapeDecoration(
-              color: theme.colors.card,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${last.lineNo}',
-                  style: theme.text.figures.copyWith(
-                    fontSize: 13,
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    last.text,
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.bodyMedium,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '只看这一行，不给后续步骤，也不算提交。',
-            style: theme.text.bodySmall.copyWith(
-              fontSize: 13,
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(sheetContext).pop(false),
-                child: const Text('取消'),
-              ),
-              quizButton(
-                key: const ValueKey('confirm-check-line'),
-                label: '检查这一行',
-                onPress: () => Navigator.of(sheetContext).pop(true),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await _askHelp(
-      BuddyMode.check,
-      draftInput: last.text,
-      checkLineNo: last.lineNo,
-    );
-  }
-
-  /// 提示与检查共用一次求助：先落草稿，再调 help；只把成功交付记为提示等级。
-  Future<void> _askHelp(
-    BuddyMode mode, {
-    int? hintLevel,
-    String? draftInput,
-    int? checkLineNo,
-    bool? revealHistoryInReview,
-  }) async {
+  /// 提示与讲解共用一次求助：先落草稿，再调 help。
+  Future<void> _askHelp(BuddyMode mode, {bool? revealHistoryInReview}) async {
     if (_busy || _submittedView) return;
     final app = AppScope.of(context);
     final service = app.chat.learning;
@@ -756,10 +560,6 @@ class _LearningPageState extends State<LearningPage>
       _lastHelpOutcome = null;
       _lastHelpNotice = null;
       _lastHelpMode = mode;
-      _lastHelpLevel = hintLevel;
-      _lastDeliveredHintLevel = null;
-      _lastCheckLineNo = checkLineNo;
-      _lastHelpDraftInput = draftInput ?? _answerDraft.text;
       _lastHelpRevealHistory = revealHistory;
     });
     final saved = await _saveDraft(notify: false);
@@ -774,10 +574,9 @@ class _LearningPageState extends State<LearningPage>
       final result = await service.help(
         questionId: widget.questionId,
         mode: mode,
-        hintLevel: hintLevel,
         reviewMode: widget.reviewMode || _independentRedo || _autoRedoPending,
         revealHistoryInReview: revealHistory,
-        draftInput: draftInput ?? _answerDraft.text,
+        draftInput: _answerDraft.text,
         broughtIdentities: brought,
         cancelToken: cancel,
         onText: (text) {
@@ -792,8 +591,6 @@ class _LearningPageState extends State<LearningPage>
       setState(() {
         _lastHelpOutcome = result.outcome;
         _lastHelpMode = mode;
-        _lastHelpLevel = hintLevel;
-        _lastDeliveredHintLevel = result.deliveredHintLevel;
         _lastHelpNotice = mergeAnswerNotice(
           answerNoticeText(result.outcome),
           result.skipped,
@@ -831,41 +628,23 @@ class _LearningPageState extends State<LearningPage>
     _cancelToken?.cancel();
   }
 
-  /// 用同一个模式、同一级提示或同一行草稿重试上一次求助。
+  /// 用同一个模式重试上一次求助。
   Future<void> _retryLastHelp() async {
     if (_busy || _submittedView) return;
     final mode = _lastHelpMode;
     if (mode == null) return;
-    if (mode == BuddyMode.hint) {
-      await _askHelp(
-        BuddyMode.hint,
-        hintLevel: _clampHintLevel(_lastHelpLevel ?? _nextHintLevel),
-        revealHistoryInReview: _lastHelpRevealHistory,
-      );
-    } else if (mode == BuddyMode.check) {
-      final last = _lastDraftLine();
-      final text = (_lastHelpDraftInput?.trim().isNotEmpty ?? false)
-          ? _lastHelpDraftInput!.trim()
-          : (last?.text ?? '');
-      if (text.isEmpty) {
-        setState(() => _hint = '先写下要检查的步骤，再从最后一行开始检查。');
-        return;
-      }
-      await _askHelp(
-        BuddyMode.check,
-        draftInput: text,
-        checkLineNo: _lastCheckLineNo ?? last?.lineNo,
-      );
-    } else if (mode == BuddyMode.grade) {
+    if (mode == BuddyMode.grade) {
       final form = _form;
       if (form != null) await _grade(form);
     } else if (mode == BuddyMode.explain || mode == BuddyMode.chat) {
       await _askHelp(mode);
+    } else if (mode == BuddyMode.hint) {
+      await _askHelp(
+        BuddyMode.hint,
+        revealHistoryInReview: _lastHelpRevealHistory,
+      );
     }
   }
-
-  String _checkTitle() =>
-      _lastCheckLineNo == null ? '检查这一步' : '检查第 $_lastCheckLineNo 行';
 
   /// 失败后的恢复按钮：已登录给重试，未登录或需要重新登录时并排给登录入口。
   Widget _recoveryButtons(AnswerOutcome? outcome) {
@@ -877,13 +656,10 @@ class _LearningPageState extends State<LearningPage>
             quotaReason: outcome.quotaReason,
           );
     final retry = outcome == null || _helpFailed(outcome) || !outcome.fromModel;
-    final mode = _lastHelpMode;
     return ModelRecoveryButtons(
       signedIn: _configured,
       loginRequired: status.loginRequired,
-      primaryLabel: retry
-          ? (mode == BuddyMode.check ? '重试这次检查' : '重试这次回答')
-          : '用模型重新获取',
+      primaryLabel: retry ? '重试这次回答' : '用模型重新获取',
       onPrimary: () => unawaited(_retryLastHelp()),
       onSignIn: () => unawaited(_openModelAccount()),
       onPurchasePoints: status.canPurchasePoints
@@ -946,7 +722,7 @@ class _LearningPageState extends State<LearningPage>
         attemptId: attempt.id,
         answer: answer,
         solutionNote: _solutionDraft.text,
-        maxHintLevel: attempt.maxHintLevel,
+        usedHint: attempt.usedHint,
         masteryBefore: revealed.question.mastery,
         intervalBefore: revealed.question.intervalDays,
         reviewCountBefore: revealed.question.reviewCount,
@@ -1197,9 +973,7 @@ class _LearningPageState extends State<LearningPage>
         _independentRedo = false;
         _lastHelpOutcome = null;
         _lastHelpMode = null;
-        _lastHelpLevel = null;
         _lastHelpNotice = null;
-        _lastDeliveredHintLevel = null;
         _lastHelpRevealHistory = false;
       });
       _retryRead();
@@ -1280,11 +1054,7 @@ class _LearningPageState extends State<LearningPage>
       _hint = null;
       _lastHelpOutcome = null;
       _lastHelpMode = null;
-      _lastHelpLevel = null;
       _lastHelpNotice = null;
-      _lastDeliveredHintLevel = null;
-      _lastCheckLineNo = null;
-      _lastHelpDraftInput = null;
       _lastHelpRevealHistory = false;
     });
     _retryRead();
@@ -1306,9 +1076,6 @@ class _LearningPageState extends State<LearningPage>
       (widget.reviewQueue?.isNotEmpty ?? false) ||
       _independentRedo ||
       _autoRedoPending;
-
-  bool _isSpoilerHidden(QuestionView view) =>
-      view.hideSpoilers || _independentRedo || _autoRedoPending;
 
   String _headerTitle() {
     final kind = _roundKind;
@@ -1450,11 +1217,7 @@ class _LearningPageState extends State<LearningPage>
       _hint = null;
       _lastHelpOutcome = null;
       _lastHelpMode = null;
-      _lastHelpLevel = null;
       _lastHelpNotice = null;
-      _lastDeliveredHintLevel = null;
-      _lastCheckLineNo = null;
-      _lastHelpDraftInput = null;
       _lastHelpRevealHistory = false;
     });
     try {
@@ -1494,40 +1257,6 @@ class _LearningPageState extends State<LearningPage>
       );
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _editTags(Question question) async {
-    final raw = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) => TagEditorDialog(
-        initialText: question.tags.map((tag) => tag.name).join('、'),
-      ),
-    );
-    if (raw == null || !mounted) return;
-    final names = raw
-        .split(RegExp(r'[,，、\s]+'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList(growable: false);
-    try {
-      await AppScope.of(context).chat.learning
-          .setQuestionTags(question.id, names);
-      if (mounted) showToast(context, '知识点标签已更新');
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '保存知识点标签',
-          kind: 'learning_tags',
-          kept: '原有标签未改动',
-          next: retryNext,
-        ),
-      );
     }
   }
 
@@ -1602,8 +1331,7 @@ class _LearningPageState extends State<LearningPage>
     setState(() => _busy = true);
     final Question question;
     try {
-      // 防剧透视图里的 referenceSolution 已被置空，编辑前读取完整题目，避免
-      // 只改题干时把空串写回参考解法。
+      // 编辑前读取完整题目，避免只改题干时把参考解法写回空串。
       question = (await learning.loadQuestion(
         widget.questionId,
         revealHistory: true,
@@ -1632,7 +1360,6 @@ class _LearningPageState extends State<LearningPage>
       builder: (_) => QuestionEditorDialog(
         initialStem: question.stem,
         initialSolution: question.referenceSolution,
-        initialTags: question.tags.map((tag) => tag.name).join('、'),
       ),
     );
     if (result == null || !mounted) return;
@@ -1646,7 +1373,6 @@ class _LearningPageState extends State<LearningPage>
         question.id,
         stem: result.stem,
         referenceSolution: result.referenceSolution,
-        tagNames: result.tagNames,
       );
       if (mounted) showToast(context, '题目已更新');
     } catch (error, stack) {
@@ -1693,10 +1419,7 @@ class _LearningPageState extends State<LearningPage>
     if (_busy) return;
     await PlanActions.createItem(
       context,
-      conversationId: view.question.conversationId,
       questionId: widget.questionId,
-      materialId: view.question.materialId,
-      pageNo: view.question.pageNo,
       suggestedTitle: '复习：${plainSummary(view.question.displayStem, max: 32)}',
     );
   }
@@ -1826,7 +1549,6 @@ class _LearningPageState extends State<LearningPage>
   }
 
   List<ZhixinMenuItem> _menuItems(QuestionView view) {
-    final maxHint = _submittedView ? (_form?.maxHintLevel ?? 0) : _maxHint;
     final items = <ZhixinMenuItem>[];
     if (!_submittedView) {
       if (_isRound) {
@@ -1843,8 +1565,7 @@ class _LearningPageState extends State<LearningPage>
       items.add(
         ZhixinMenuItem(
           label: '查看完整讲解',
-          subtitle: maxHint >= maxHintLevelLimit ? '已经看过完整讲解' : null,
-          enabled: !_busy && maxHint < maxHintLevelLimit,
+          enabled: !_busy,
           onSelected: () => unawaited(_requestFullExplanation()),
         ),
       );
@@ -1880,7 +1601,6 @@ class _LearningPageState extends State<LearningPage>
   Widget _questionBody(BuildContext context, QuestionView view) {
     final theme = context.zhixin;
     final editing = !_submittedView;
-    final hidden = _isSpoilerHidden(view);
     final images = [
       for (final hash in view.question.imageHashes)
         AppScope.of(context).paths.resolveImage(hash),
@@ -1898,7 +1618,6 @@ class _LearningPageState extends State<LearningPage>
       card.add(
         QuizQuestionCard(
           question: view.question,
-          hidden: hidden,
           imagePaths: images,
           originConversationId: _originConversationId,
           originTitle: _originTitle,
@@ -1907,7 +1626,6 @@ class _LearningPageState extends State<LearningPage>
           showOrigin: !_reviewContext,
           showLastAttempt: !_reviewContext,
           onOpenDiscussion: () => unawaited(_openDiscussion()),
-          onEditTags: () => unawaited(_editTags(view.question)),
         ),
       );
       if (AppScope.of(context).broughtSources.length > 0) {
@@ -1945,7 +1663,6 @@ class _LearningPageState extends State<LearningPage>
           ),
         );
       }
-      study.add(QuizHintLadder(level: view.openAttempt?.maxHintLevel ?? 0));
       study.addAll(_helpCards(context, view));
       final memoryItems = view.memoryItems;
       if (memoryItems.isNotEmpty) {
@@ -1971,7 +1688,6 @@ class _LearningPageState extends State<LearningPage>
       card.add(
         QuizQuestionCard(
           question: view.question,
-          hidden: false,
           imagePaths: images,
           originConversationId: _originConversationId,
           originTitle: _originTitle,
@@ -1979,7 +1695,6 @@ class _LearningPageState extends State<LearningPage>
           showOrigin: _originConversationId != null,
           showLastAttempt: false,
           onOpenDiscussion: () => unawaited(_openDiscussion()),
-          onEditTags: null,
         ),
       );
       work.add(_correctionBody(context, view));
@@ -2157,15 +1872,23 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  /// 帮助卡：已交付的提示卡、正在生成的那一条、检查结果、说明与恢复入口。
+  /// 帮助卡的类型标签：提示、讲解与批改各写各的。
+  static String _helpModeLabel(BuddyMode? mode) => switch (mode) {
+    BuddyMode.explain => '讲解',
+    BuddyMode.grade => '批改',
+    _ => '提示',
+  };
+
+  /// 帮助卡：已交付的提示与讲解卡、正在生成的那一条、说明与恢复入口。
   List<Widget> _helpCards(BuildContext context, QuestionView view) {
     final widgets = <Widget>[];
     final openId = view.openAttempt?.id;
     final delivered = <ChatMessage>[];
     for (final message in view.recentMessages) {
-      if (message.helpKind != MessageHelpKind.hint) continue;
-      final level = message.payload?.hintLevel;
-      if (level == null || level <= 0) continue;
+      if (message.helpKind != MessageHelpKind.hint &&
+          message.helpKind != MessageHelpKind.explain) {
+        continue;
+      }
       if (message.content.trim().isEmpty) continue;
       if (openId != null &&
           message.attemptId != null &&
@@ -2177,76 +1900,36 @@ class _LearningPageState extends State<LearningPage>
     final streaming = _helpStream.active;
     final outcome = _lastHelpOutcome;
     final mode = _lastHelpMode;
-    final level = _lastHelpLevel;
-    final deliveredLevels = {
-      for (final message in delivered) message.payload!.hintLevel!,
+    final deliveredText = {
+      for (final message in delivered) message.content.trim(),
     };
-    // 生成中也保留已经交付的提示卡。正在生成的这一张排在它们之后，收尾时
-    // 由同样位置、同样等级的正式卡片接替，不先把旧卡撤掉再放回来。
-    final activeHintLevel = streaming && mode == BuddyMode.hint
-        ? _clampHintLevel(
-            _lastDeliveredHintLevel ??
-                level ??
-                (view.openAttempt?.maxHintLevel ?? 0) + 1,
-          )
-        : null;
     for (final message in delivered) {
-      final messageLevel = message.payload!.hintLevel!;
-      // 新消息可能已经写入视图、流式正文还在收尾窗口内，这时不重复显示。
-      if (messageLevel == activeHintLevel) continue;
       widgets.add(
-        QuizHintCard(level: messageLevel, text: message.content.trim()),
+        QuizHintCard(
+          label: message.helpKind == MessageHelpKind.explain ? '讲解' : '提示',
+          text: message.content.trim(),
+        ),
       );
     }
     if (streaming) {
-      if (mode == BuddyMode.check) {
-        widgets.add(
-          QuizCheckCard(
-            title: _checkTitle(),
-            status: '正在检查',
-            child: QuizReplyBody(buffer: _helpStream),
-          ),
-        );
-      } else if (activeHintLevel != null) {
+      widgets.add(
+        QuizHintCard(
+          label: _helpModeLabel(mode),
+          status: '正在生成',
+          child: QuizReplyBody(buffer: _helpStream),
+        ),
+      );
+    } else if (outcome != null &&
+        (mode == BuddyMode.hint || mode == BuddyMode.explain)) {
+      final text = outcome.text.trim();
+      final duplicate = text.isNotEmpty && deliveredText.contains(text);
+      if (!duplicate) {
+        final failed = _helpFailed(outcome);
         widgets.add(
           QuizHintCard(
-            level: activeHintLevel,
-            status: '正在生成',
-            child: QuizReplyBody(buffer: _helpStream),
-          ),
-        );
-      }
-    } else {
-      if (outcome != null && mode == BuddyMode.hint) {
-        final text = outcome.text.trim();
-        final deliveredLevel = _lastDeliveredHintLevel;
-        // 已经交付到视图的正文由上面的卡片显示；新消息还没读回来时先由结果
-        // 卡片占住同一位置，不因正文与旧提示相同就把这一张省掉。
-        final duplicate = deliveredLevel != null
-            ? deliveredLevels.contains(deliveredLevel)
-            : text.isNotEmpty &&
-                  delivered.any((message) => message.content.trim() == text);
-        if (!duplicate) {
-          final cardLevel = _clampHintLevel(
-            deliveredLevel ??
-                level ??
-                (view.openAttempt?.maxHintLevel ?? 0) + 1,
-          );
-          final failed = _helpFailed(outcome);
-          widgets.add(
-            QuizHintCard(
-              level: cardLevel,
-              text: text,
-              status: failed || !outcome.fromModel ? '这次未计入提示等级' : null,
-            ),
-          );
-        }
-      } else if (outcome != null && mode == BuddyMode.check) {
-        final text = outcome.text.trim();
-        widgets.add(
-          QuizCheckCard(
-            title: _checkTitle(),
-            child: text.isEmpty ? null : QuizReplyBody(text: text),
+            label: _helpModeLabel(mode),
+            text: text,
+            status: failed || !outcome.fromModel ? '这次未计入' : null,
           ),
         );
       }
@@ -2393,26 +2076,18 @@ class _LearningPageState extends State<LearningPage>
 
   Widget _editActionBar(BuildContext context) {
     final busy = _busy;
-    final maxHint = _maxHint;
-    final hintLabel = maxHint >= maxHintLevelLimit
-        ? '已看完整讲解'
-        : maxHint >= maxHintLevelLimit - 1
-        ? '看完整讲解'
-        : '要提示 L${maxHint + 1}';
     final hint = quizButton(
       key: const ValueKey('learning-hint-button'),
-      label: hintLabel,
+      label: _usedHint ? '再要提示' : '要提示',
       variant: forui.FButtonVariant.outline,
-      onPress: busy || maxHint >= maxHintLevelLimit
-          ? null
-          : () => unawaited(_onHintButton()),
+      onPress: busy ? null : () => unawaited(_onHintButton()),
       expand: true,
     );
-    final check = quizButton(
-      key: const ValueKey('learning-check-button'),
-      label: '检查这一步',
+    final explain = quizButton(
+      key: const ValueKey('learning-explain-button'),
+      label: '查看完整讲解',
       variant: forui.FButtonVariant.outline,
-      onPress: busy ? null : () => unawaited(_startCheck()),
+      onPress: busy ? null : () => unawaited(_requestFullExplanation()),
       expand: true,
     );
     final submit = quizButton(
@@ -2422,7 +2097,7 @@ class _LearningPageState extends State<LearningPage>
       expand: true,
     );
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-    // 大字号或窄浮窗下，三键同排会把“检查这一步”“提交作答”省略成残词。
+    // 大字号或窄浮窗下，三键同排会把“查看完整讲解”“提交作答”省略成残词。
     // 以操作条实际可用宽度判断，不足一排放完整标签时把提交键整行放到第二排。
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2435,7 +2110,7 @@ class _LearningPageState extends State<LearningPage>
                 children: [
                   Expanded(child: hint),
                   const SizedBox(width: 8),
-                  Expanded(child: check),
+                  Expanded(child: explain),
                 ],
               ),
               const SizedBox(height: 8),
@@ -2447,7 +2122,7 @@ class _LearningPageState extends State<LearningPage>
           children: [
             Expanded(flex: 4, child: hint),
             const SizedBox(width: 8),
-            Expanded(flex: 4, child: check),
+            Expanded(flex: 4, child: explain),
             const SizedBox(width: 8),
             Expanded(flex: 3, child: submit),
           ],

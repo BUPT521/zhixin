@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/question.dart';
-import '../../domain/models/study.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../shared/workspace_widgets.dart';
@@ -59,10 +58,10 @@ Future<void> showRecordsMasterySheet(
   if (picked != null) onSelected(picked.value);
 }
 
-/// 知识点筛选面板：选项来自当前目标下已有的标签。
+/// 知识点筛选面板：选项来自当前已读题目的标签名称。
 Future<void> showRecordsTagSheet(
   BuildContext context, {
-  required List<KnowledgeTag> tags,
+  required List<String> tags,
   required String? selected,
   required ValueChanged<String?> onSelected,
 }) async {
@@ -83,10 +82,10 @@ Future<void> showRecordsTagSheet(
             ),
             for (final tag in tags)
               ZhixinSheetOption(
-                key: ValueKey('records-filter-tag-${tag.id}'),
-                title: tag.name,
-                selected: selected == tag.id,
-                onPress: () => Navigator.of(sheet).pop((value: tag.id)),
+                key: ValueKey('records-filter-tag-$tag'),
+                title: tag,
+                selected: selected == tag,
+                onPress: () => Navigator.of(sheet).pop((value: tag)),
               ),
           ],
         ),

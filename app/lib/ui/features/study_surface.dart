@@ -13,7 +13,6 @@ import '../../app_scope.dart';
 import '../../application/continue_service.dart';
 import '../../domain/models/question.dart' show LearningRoundKind;
 import 'capture_entry.dart';
-import 'focus_timer_sheet.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import '../shared/workspace_widgets.dart';
@@ -43,7 +42,6 @@ class StudySurface {
       if (call.method == 'ready') unawaited(_take());
     });
     unawaited(_take());
-    unawaited(_publishWidget());
   }
 
   void dispose() {
@@ -56,22 +54,9 @@ class StudySurface {
 
   void _invalidate() {
     _sequence++;
-    unawaited(_publishWidget());
     if (_tracking != null) {
       _tracking = null;
       unawaited(_invoke<void>('clear'));
-    }
-  }
-
-  /// 把当前空间的到期总数交给桌面小组件；小组件只显示数量，不缓存题目。
-  Future<void> _publishWidget() async {
-    if (!_current) return;
-    try {
-      final due = await scope.chat.learning.dueQuestionCount();
-      if (!_current) return;
-      await _invoke<void>('widget', {'due': due});
-    } catch (_) {
-      // 小组件不可用时不影响应用内流程。
     }
   }
 
@@ -239,20 +224,6 @@ class StudySurface {
               for (final q in due.take(10)) q.id,
             ], kind: LearningRoundKind.daily),
           );
-        case 'focus':
-          final timer = scope.study.focus;
-          await timer.load();
-          if (!context.mounted || !valid()) return unavailable(expired);
-          home();
-          if (timer.isActive) {
-            await showFocusTimerSheet(context);
-            return;
-          }
-          final seconds = await scope.study.studyLogs.focusCountdownSeconds();
-          if (!context.mounted || !valid()) return;
-          await timer.start(countdownSeconds: seconds);
-          if (!context.mounted || !valid()) return;
-          await showFocusTimerSheet(context);
         case 'new':
           unawaited(openNewDiscussion(context, autoSend: false));
         case 'camera':

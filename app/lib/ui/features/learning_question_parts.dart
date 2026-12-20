@@ -88,20 +88,20 @@ String masteryLabel(QuestionMastery mastery) =>
     ? QuestionMastery.unmastered.label
     : mastery.label;
 
-/// 一次作答的一句话摘要：提示层级与自评结果。
+/// 一次作答的一句话摘要：是否借助提示与自评结果。
 String attemptSummary(Attempt attempt) {
   final String verdict;
   if (attempt.isCorrect == false) {
     verdict = '自评做错';
   } else if (attempt.isCorrect == null) {
     verdict = '暂不判断';
-  } else if (attempt.maxHintLevel > 0) {
+  } else if (attempt.usedHint) {
     verdict = '自评做对';
   } else {
     verdict = '独立做对';
   }
-  if (attempt.maxHintLevel > 0) {
-    return '用到提示 L${attempt.maxHintLevel}，$verdict';
+  if (attempt.usedHint) {
+    return '用到过提示，$verdict';
   }
   return verdict;
 }
@@ -110,13 +110,13 @@ String attemptSummary(Attempt attempt) {
 ///
 /// 确认提交之后开放尝试会变成已提交，订阅读到的新视图不再有草稿；订正与回执都读
 /// 这份快照，页面因此不会在确认后跳回“草稿为空”。撤销时删掉本次提交再回到表单，
-/// 仍用同一份快照，参考解法与历次作答不重新从防剧透视图里取。
+/// 仍用同一份快照，参考解法与历次作答不重新从收起视图里取。
 class CorrectionForm {
   CorrectionForm({
     required this.attemptId,
     required this.answer,
     required this.solutionNote,
-    required this.maxHintLevel,
+    required this.usedHint,
     required this.masteryBefore,
     required this.intervalBefore,
     required this.reviewCountBefore,
@@ -128,7 +128,9 @@ class CorrectionForm {
   final String attemptId;
   final String answer;
   final String solutionNote;
-  final int maxHintLevel;
+
+  /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
+  final bool usedHint;
 
   /// 订正前的掌握度与调度，历史行的“当时掌握度”和本轮建议都用这一份。
   final QuestionMastery masteryBefore;
@@ -211,7 +213,7 @@ class CorrectionForm {
         currentReviewCount: reviewCountBefore,
         isCorrect: effective,
         memory: reviewMemory(history),
-        maxHintLevel: maxHintLevel,
+        usedHint: usedHint,
         now: now,
       ),
     );
@@ -267,13 +269,13 @@ List<QuestionMastery> deriveHistoryMasteries({
       currentIntervalDays: intervalDays,
       currentReviewCount: reviewCount,
       isCorrect: attempt.isCorrect,
-      maxHintLevel: attempt.maxHintLevel,
+      usedHint: attempt.usedHint,
       now:
           attempt.submittedAt ??
           attempt.createdAt ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
-    memory = memory.record(attempt.isCorrect, attempt.maxHintLevel);
+    memory = memory.record(attempt.isCorrect, attempt.usedHint);
     mastery = transition.mastery;
     intervalDays = transition.intervalDays;
     reviewCount = transition.reviewCount;
@@ -368,12 +370,10 @@ class QuestionEditResult {
   const QuestionEditResult({
     required this.stem,
     required this.referenceSolution,
-    required this.tagNames,
   });
 
   final String stem;
   final String referenceSolution;
-  final List<String> tagNames;
 }
 
 /// 画在草稿上的数学符号栏；顺序固定，点按插入到光标处。

@@ -960,29 +960,6 @@ class DiscussionController extends ChangeNotifier {
     await cards.undoMemory(context, item: item);
   }
 
-  Future<void> end(BuildContext context) async {
-    final id = _conversationId;
-    final current = record;
-    if (id == null || current == null || !current.open) return;
-    final service = AppScope.of(context).chat.discussion;
-    try {
-      await service.end(id);
-    } catch (error, stack) {
-      if (_disposed || !context.mounted) return;
-      showFailure(
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '结束这条讨论',
-          kind: 'discussion_end',
-          kept: '讨论仍是进行中',
-          next: retryNext,
-        ),
-      );
-    }
-  }
-
   String? _visibleAnswerNotice(AnswerOutcome outcome) {
     const covered = {
       Notice.modelNotConfigured,
