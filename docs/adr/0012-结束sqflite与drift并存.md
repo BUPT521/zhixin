@@ -39,6 +39,6 @@
 
 ## 影响
 
-- 数据层：[raw_executor.dart](../../app/lib/data/db/raw_executor.dart)、[data_package_service.dart](../../app/lib/data/backup/data_package_service.dart)、[restore_validation.dart](../../app/lib/data/backup/restore_validation.dart)、[revision_package.dart](../../app/lib/data/revisions/revision_package.dart)、[app_scope.dart](../../app/lib/app_scope.dart)。
+- 数据层：[raw_executor.dart](../../app/lib/data/db/raw_executor.dart)、[data_package_service.dart](../../app/lib/data/backup/data_package_service.dart)、[restore_validation.dart](../../app/lib/data/backup/restore_validation.dart)、`revision_package.dart`、[app_scope.dart](../../app/lib/app_scope.dart)。
 - 依赖与测试：[app/pubspec.yaml](../../app/pubspec.yaml)、`app/test/` 下的 40 个测试文件与 [test_db.dart](../../app/test/support/test_db.dart)。
 - 文档：[ADR-0004](0004-数据层改用drift与自带sqlite.md) 的收尾状态、[app/README 的数据一节](../../app/README.md)、[评估第 2.2 节](../archive/2026/轮子与技术选型评估.md#22-结束-sqflite-与-drift-并存)。

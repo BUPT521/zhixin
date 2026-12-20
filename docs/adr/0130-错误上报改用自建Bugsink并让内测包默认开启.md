@@ -40,7 +40,7 @@
 
 ## 影响
 
-- 客户端：[启动与 DSN](../../app/lib/main.dart)、[诊断开关默认值](../../app/lib/platform/diagnostics_store.dart)、[事件过滤](../../app/lib/data/diagnostics/crash_log.dart)、[设置页](../../app/lib/ui/features/settings_page.dart)
+- 客户端：[启动与 DSN](../../app/lib/main.dart)、诊断开关默认值（`app/lib/platform/diagnostics_store.dart`）、[事件过滤](../../app/lib/data/diagnostics/crash_log.dart)、[设置页](../../app/lib/ui/features/settings_page.dart)
 - 发版：[release.yml](../../.github/workflows/release.yml)、[应用工程说明](../../app/README.md#发布)
 - 服务端：[运维手册](../../server/运维手册.md#419-自建错误上报bugsink)、[隐私政策](../../server/internal/server/privacy.md)
 - 文档：[02 产品与交互](../02-产品与交互.md#311-外观设置与诊断)、[隐私政策草稿](../用户须知与隐私政策草稿.md)
