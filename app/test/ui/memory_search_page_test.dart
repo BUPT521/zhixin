@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
 import 'package:zhixin/ui/features/memory_search_panel.dart';
 import 'package:zhixin/ui/shared/search_result_widgets.dart';
@@ -164,7 +165,8 @@ void main() {
     expect(find.textContaining('来自讨论'), findsOneWidget);
     // 来源行写日期与来源类型：作答条目写“来自 11月10日 作答”。
     expect(find.text('来自 11月10日 作答'), findsOneWidget);
-    expect(find.text('来自 11月10日 讨论'), findsOneWidget);
+    // 来源编号存的是消息标识；这条消息不存在，来源行保留降级说明。
+    expect(find.text('来自 11月10日 讨论（来源已删除）'), findsOneWidget);
     expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
 
@@ -188,6 +190,35 @@ void main() {
     await tester.tap(find.text('取消').last);
     await settle(tester);
 
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('来源消息还在时写出来源讨论的标题', (tester) async {
+    await openApp(tester);
+
+    // 记忆来源存的是消息标识，按它找到消息与所在讨论，来源行写讨论标题。
+    final messageId = await seed(tester, () async {
+      final conversationId = await scope!.testing.conversations.create(
+        title: '矩阵',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.user,
+        content: '矩阵先给例子',
+      );
+      return message.id;
+    });
+    await insertMemory(
+      tester,
+      id: 'memory-from-discussion',
+      content: '讲矩阵先给 2 阶例子',
+      sourceKind: 'conversation',
+      sourceId: messageId,
+    );
+
+    await openSearch(tester);
+
+    expect(find.text('来自 11月10日 矩阵讨论'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
