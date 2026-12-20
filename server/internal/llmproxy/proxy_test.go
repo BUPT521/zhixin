@@ -39,6 +39,13 @@ func (a testAPI) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, para
 func (a testAPI) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
 	a.p.Embeddings(w, r, params)
 }
+func (a testAPI) GetV1OpenModels(w http.ResponseWriter, r *http.Request) { a.p.Models(w, r) }
+func (a testAPI) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
+	a.p.OpenResponses(w, r)
+}
+func (a testAPI) PostV1OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
+	a.p.OpenEmbeddings(w, r)
+}
 
 type testEnv struct {
 	c       *testutil.Client
@@ -63,11 +70,38 @@ func baseConfig() config.LLMConfig {
 	}
 }
 
+// paidOpenQuota 在代理层用例里替真实存储放行开放门的预留：开放门只使用购买
+// 积分，而这些用例的环境没有开通即刻收，由这个替身假装余额充足。结算仍交给真实
+// 存储，开放门的用量因此照常落库。免费额度与积分余额的判定本身由
+// internal/store/pg 的用例覆盖，这里只核对两扇门的行为差异。
+type paidOpenQuota struct{ *TestStore }
+
+func (q paidOpenQuota) Reserve(ctx context.Context, userID, day string, kind Kind, keyID string, want int64) (int64, error) {
+	if keyID != "" {
+		return want, nil
+	}
+	return q.TestStore.Reserve(ctx, userID, day, kind, keyID, want)
+}
+
 // newTestServer 装配本包处理器与鉴权中间件。cfg 里的 BaseURL 与 APIKey 构成
 // 环境变量来源；setup 可以在第一次读路由之前往测试库 里写来源与模型。
 func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *config.Box)) *testEnv {
+	return newTestServerWithOpenBalance(t, cfg, setup, true)
+}
+
+// newTestServerWithoutOpenBalance 与 newTestServer 相同，但开放门的预留照真实
+// 存储判断：没有开通即刻收时开放门一律因余额不足被拒。
+func newTestServerWithoutOpenBalance(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *config.Box)) *testEnv {
+	return newTestServerWithOpenBalance(t, cfg, setup, false)
+}
+
+func newTestServerWithOpenBalance(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *config.Box), openBalance bool) *testEnv {
 	t.Helper()
 	quota := OpenTestStore(t)
+	var backend TestBackend = quota
+	if openBalance {
+		backend = paidOpenQuota{TestStore: quota}
+	}
 	authSvc := auth.NewService(quota, time.Hour, 24*time.Hour)
 	logs := &usageLog{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
@@ -82,7 +116,7 @@ func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *conf
 	if err := router.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	proxy := NewRoutedHandler(cfg, router, quota, quota, time.UTC, log)
+	proxy := NewRoutedHandler(cfg, router, backend, backend, time.UTC, log)
 	c := testutil.NewClient(t, testutil.NewServer(
 		testAPI{p: proxy},
 		auth.Middleware(authSvc, log),
@@ -298,9 +332,9 @@ func TestHandlerResponsesDropsClientHints(t *testing.T) {
 	}
 }
 
-// TestHandlerResponsesLenientForAPIKeys 断言“内部严、外部松”：用接入密钥调用
-// 时，不认识的字段删掉、超出范围的输出上限截到 32768，整次请求照常转发；同一个
-// 请求换成访问令牌仍然按 ADR-0052 的字段与上限回 400。
+// TestHandlerResponsesLenientForAPIKeys 断言“内部严、外部松”：开放门用接入密钥
+// 调用时，不认识的字段删掉、超出范围的输出上限截到 32768，整次请求照常转发；
+// 应用门的访问令牌仍然按 ADR-0052 的字段与上限回 400（ADR-0156 决定 3）。
 func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 	var gotBody map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -341,7 +375,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 		t.Fatalf("访问令牌的上限超出范围应回 400，得到 %d", code)
 	}
 	// 接入密钥：未知字段删掉，上限截到边界，转发照常进行。
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, body, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, body, nil); code != http.StatusOK {
 		t.Fatalf("接入密钥应放行，得到 %d", code)
 	}
 	if _, present := gotBody["some_future_field"]; present {
@@ -353,20 +387,21 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
+		path      string
 		token     string
 		options   map[string]any
 		wantLimit float64
 	}{
-		{name: "密钥省略可选字段", token: apiKey, wantLimit: 32768},
-		{name: "密钥提供无效上限", token: apiKey, options: map[string]any{"max_output_tokens": "auto"}, wantLimit: 32768},
-		{name: "访问令牌省略可选字段", token: tokens.AccessToken, wantLimit: 4096},
+		{name: "密钥省略可选字段", path: "/v1/open/responses", token: apiKey, wantLimit: 32768},
+		{name: "密钥提供无效上限", path: "/v1/open/responses", token: apiKey, options: map[string]any{"max_output_tokens": "auto"}, wantLimit: 32768},
+		{name: "访问令牌省略可选字段", path: "/v1/llm/responses", token: tokens.AccessToken, wantLimit: 4096},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := map[string]any{"model": "deepseek-flash", "input": []any{}}
 			for name, value := range tc.options {
 				request[name] = value
 			}
-			if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", tc.token, request, nil); code != http.StatusOK {
+			if code := env.c.JSON(http.MethodPost, tc.path, tc.token, request, nil); code != http.StatusOK {
 				t.Fatalf("请求应成功，得到 %d", code)
 			}
 			if got := gotBody["max_output_tokens"]; got != tc.wantLimit {
@@ -387,7 +422,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 		map[string]any{"model": "deepseek-flash", "input": alias["input"]}, nil); code != http.StatusBadRequest {
 		t.Fatalf("访问令牌应拒绝字符串输入，得到 %d", code)
 	}
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, alias, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, alias, nil); code != http.StatusOK {
 		t.Fatalf("接入密钥应转换第三方字段，得到 %d", code)
 	}
 	for _, name := range []string{"max_tokens", "max_completion_tokens", "reasoning_effort", "thinking", "response_format", "title"} {
@@ -404,7 +439,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 	alias["max_output_tokens"] = nil
 	alias["reasoning"] = map[string]any{"effort": "low", "summary": "auto"}
 	alias["text"] = map[string]any{"format": map[string]any{"type": "text"}}
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, alias, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, alias, nil); code != http.StatusOK {
 		t.Fatalf("同时带正式字段和别名应成功，得到 %d", code)
 	}
 	if gotBody["max_output_tokens"] != float64(32768) ||

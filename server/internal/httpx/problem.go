@@ -25,6 +25,7 @@ const (
 	CodeEmailDomainNotAllowed   = api.ProblemCodeEmailDomainNotAllowed
 	CodeContactUnverified       = api.ProblemCodeContactUnverified
 	CodeKeyScopeDenied          = api.ProblemCodeKeyScopeDenied
+	CodeKeyRequired             = api.ProblemCodeKeyRequired
 	CodeNotFound                = api.ProblemCodeNotFound
 	CodeConflict                = api.ProblemCodeConflict
 	CodePayloadTooLarge         = api.ProblemCodePayloadTooLarge

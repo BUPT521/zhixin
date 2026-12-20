@@ -85,14 +85,14 @@ var rosterWrites = map[string]bool{
 // WritesRoster 报告这条已匹配的读接口是否还会写设备名册。
 func WritesRoster(pattern string) bool { return rosterWrites[pattern] }
 
-// keyOperations 是模型代理密钥可以访问的路由：只有模型调用与它们的元数据。
-// 密钥不持有学习数据，所以同步、备份、附件与账号管理都不在其中；密钥访问其余
-// 受保护路由时回 403 key_scope_denied（ADR-0063）。
+// keyOperations 是模型代理密钥可以访问的路由，即开放门 /v1/open/*（ADR-0156
+// 决定 3）：只有模型调用与它们的元数据。密钥不持有学习数据，所以同步、备份、
+// 附件、云端 PDF 解析与账号管理都不在其中，应用门 /v1/llm/* 也只接受账号会话
+// 令牌；密钥访问其余受保护路由时回 403 key_scope_denied（ADR-0063）。
 var keyOperations = []string{
-	"POST /v1/llm/responses",
-	"POST /v1/llm/embeddings",
-	"GET /v1/llm/models",
-	"GET /v1/llm/quota",
+	"POST /v1/open/responses",
+	"POST /v1/open/embeddings",
+	"GET /v1/open/models",
 }
 
 // cacheableOperations 是明确可以缓存的公开响应，值是 max-age 的秒数。目前只有
@@ -119,6 +119,11 @@ func IsUpload(pattern string) bool { return cloudWrites[pattern].Upload }
 
 // AllowsKey 报告这条已匹配的路由是否接受模型代理密钥。
 func AllowsKey(pattern string) bool { return slices.Contains(keyOperations, pattern) }
+
+// RequiresKey 报告这条已匹配的路由是否只接受模型代理密钥。开放门与应用门是两
+// 扇门：会话令牌调用开放门回 403 key_required，密钥调用应用门回 403
+// key_scope_denied（ADR-0156 决定 3）。
+func RequiresKey(pattern string) bool { return slices.Contains(keyOperations, pattern) }
 
 // KeyOperations 返回密钥可以访问的操作副本，供契约测试核对。
 func KeyOperations() []string {

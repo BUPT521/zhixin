@@ -37,7 +37,7 @@ const (
 	// SyncProtocolVersion 是服务端 Sync v2 同步协议版本（ADR-0125）。
 	SyncProtocolVersion = 2
 	// ClientSchemaVersion 是本版服务端接受与期望的客户端库结构版本（ADR-0102、docs/01）。
-ClientSchemaVersion = 42
+	ClientSchemaVersion = 42
 )
 
 // attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。
@@ -236,6 +236,9 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	telemetryGlobal := newLimiter(cfg.TelemetryGlobalRatePerSecond, cfg.TelemetryGlobalBurst, cfg.RateLimitKeys)
 	// 管理接口的令牌校验也有失败预算，与其余限流器同一段构造。
 	adminLimits := newLimiter(cfg.AdminRatePerSecond, cfg.AdminBurst, cfg.RateLimitKeys)
+	// 开放门的按键限流与应用门分开：外部脚本的突发流量不挤占应用内的请求
+	// （ADR-0156 决定 3）。速率非正时 newLimiter 返回 nil，开放门据此关闭独立限流。
+	openLimits := newLimiter(cfg.LLM.OpenRatePerSecond, cfg.LLM.OpenBurst, cfg.RateLimitKeys)
 	// 发信按登录方式分发：现在只有邮箱走 SMTP，手机号与微信没有对应发送方时
 	// 请求返回 501（ADR-0038）。
 	authSvc.ConfigureCodes(auth.NewSenders(startup.mailer), startup.codeSecret, cfg.CodeTTL, cfg.CodeCooldown)
@@ -321,6 +324,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	llmProxy := llmproxy.NewRoutedHandler(cfg.LLM, startup.router, st.Quota, st.Quota, cfg.Location, log)
 	llmProxy.SetPDFParser(st.Blobs, blobSvc, nil)
 	llmProxy.SetConcurrencyLimit(cfg.LLM.ConcurrentPerUser)
+	llmProxy.SetOpenLimiter(openLimits)
 	if cfg.LLM.RequireVerifiedContact {
 		llmProxy.SetContactVerifier(func(ctx context.Context, _ string) (bool, error) {
 			return auth.MustPrincipal(ctx).ContactVerified, nil

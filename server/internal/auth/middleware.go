@@ -22,8 +22,9 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 // 请求上下文。
 //
 // 凭据有两种，靠固定前缀、长度与校验码区分：zx_ 开头的是模型代理密钥，其余是访问
-// 令牌。密钥只接受 /v1/llm 下的模型接口，访问其余受保护路由时回 403
-// key_scope_denied；密钥本身不参与登录，也不持有学习数据（ADR-0063）。
+// 令牌。模型调用分两扇门（ADR-0156 决定 3）：应用门 /v1/llm/* 只接受访问令牌，
+// 密钥调用回 403 key_scope_denied；开放门 /v1/open/* 只接受密钥，访问令牌调用回
+// 403 key_required。密钥本身不参与登录，也不持有学习数据（ADR-0063）。
 //
 // 是否要求令牌只由 r.Pattern 决定：生成的路由处理器里，mux 已经把注册模式
 // （例如 "GET /v1/me"）写进 r.Pattern。编码路径先归一再匹配，HEAD 落到 GET
@@ -67,6 +68,11 @@ func Middleware(svc *Service, log *slog.Logger) func(http.Handler) http.Handler 
 				// 密钥只做模型调用；数据接口与管理接口都要求登录令牌。
 				httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeKeyScopeDenied,
 					"api keys may only call the model endpoints")
+			case p.KeyID == "" && routepolicy.RequiresKey(r.Pattern):
+				// 开放门是给用户自己的脚本与第三方工具的，只接受模型代理密钥；
+				// 应用内的会话令牌走 /v1/llm/*。
+				httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeKeyRequired,
+					"the open endpoints require an api key")
 			default:
 				// 只用密钥的脚本请求不计入日活：日活按本人打开应用计算，定时任务
 				// 不应该抬高留存指标（ADR-0063）。活跃统计本身是尽力而为，存储

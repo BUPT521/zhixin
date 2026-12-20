@@ -9,8 +9,14 @@
 
 -- 账号当天的共享额度用量，额度判定看已结算成本与在途预留之和：同时发起的请求
 -- 必须互相看得见，否则各自按旧值通过（ADR-0063、ADR-0071、ADR-0072）。
+--
+-- 按调用凭据拆成两份：应用门（访问令牌，api_key_id 为空）与开放门（模型代理
+-- 密钥，api_key_id 非空）。每日免费额度只冲抵应用门这一份，开放门的用量全部
+-- 由购买积分承担（ADR-0156 决定 4）。
 -- name: UsedCostMicroYuan :one
-SELECT COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan), 0)::bigint
+SELECT
+  COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+  COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
 FROM llm_usage
 WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date;
 
@@ -18,6 +24,17 @@ WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date;
 -- 算进去会在并发时多扣积分（ADR-0071、ADR-0072）。
 -- name: SettledCostMicroYuan :one
 SELECT COALESCE(SUM(cost_micro_yuan), 0)::bigint
+FROM llm_usage
+WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date
+  AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind));
+
+-- 账号当天已经结算的成本微元，按调用凭据拆成应用门与开放门两份；核销与余额
+-- 放行用这一份：免费额度只冲抵应用门用量，开放门用量整额由购买积分承担
+-- （ADR-0156 决定 4）。用途为空时汇总全部用途。
+-- name: SettledCostMicroYuanBySource :one
+SELECT
+  COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+  COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
 FROM llm_usage
 WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date
   AND (sqlc.arg(kind)::text = '' OR kind = sqlc.arg(kind));

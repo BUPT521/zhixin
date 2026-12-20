@@ -379,3 +379,35 @@ func TestDSMLProxy(t *testing.T) {
 		t.Fatalf("usage: %d %+v", code, quota)
 	}
 }
+
+// TestDSMLOpenGateUsesSameAdapter 确认开放门与应用门共用同一台上游适配层：DeepSeek
+// 来源偶发的正文 DSML 工具标记在开放门同样由服务端解析为标准 function_call 输出项，
+// 外部脚本直接拿到标准 Responses 形状（ADR-0156 决定 5）。
+func TestDSMLOpenGateUsesSameAdapter(t *testing.T) {
+	raw := "前" + searchBlock + "后"
+	item := dsmlMessage(raw)
+	response := dsmlObject{"id": "resp", "status": "completed", "output": []any{item}, "usage": dsmlObject{"total_tokens": 120}}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer upstream.Close()
+
+	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
+		putProvider(t, c, box, "up", upstream.URL, "test")
+		putModel(t, c, ModelRecord{Name: "chat", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash", SupportsTools: true}}})
+	})
+	_, apiKey := newOpenGateAccount(t, env, "dsml-open@example.com")
+	body, err := json.Marshal(dsmlObject{"model": "chat", "input": []any{}, "tools": json.RawMessage(dsmlTools)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := testutil.ReadBody(t, env.c.Do(http.MethodPost, "/v1/open/responses", apiKey, bytes.NewReader(body), nil))
+	if bytes.Contains(data, []byte("DSML")) {
+		t.Fatalf("标记不应出现在开放门的响应里：%s", data)
+	}
+	if !bytes.Contains(data, []byte("前后")) || bytes.Count(data, []byte("function_call")) != 1 ||
+		!bytes.Contains(data, []byte("内部参数")) {
+		t.Fatalf("开放门应拿到改写后的标准 function_call 输出项：%s", data)
+	}
+}
