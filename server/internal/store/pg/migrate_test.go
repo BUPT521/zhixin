@@ -326,3 +326,55 @@ func TestMigrate0004CostMicroYuanBillingPreservesDataAndPassesCheckSchema(t *tes
 		t.Fatalf("cost_micro_yuan = %d, err = %v", chargeCost, err)
 	}
 }
+
+// TestMigrate0015RenamesTelemetryFeatureNamesWithExistingRows 覆盖 0015 在仍有
+// 旧功能位数据的库上的行为：0010 的约束只允许 records/review_plan，迁移必须先
+// 放宽约束再补新名，否则整个迁移事务回滚、部署在 migrate 一步中止。
+func TestMigrate0015RenamesTelemetryFeatureNamesWithExistingRows(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	// 退回 0015 之前的状态：删掉迁移登记、约束收回 0010 的名表，并种入旧功能位。
+	if _, err := st.pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 15`); err != nil {
+		t.Fatalf("删除 0015 登记失败: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `ALTER TABLE install_feature_active
+		DROP CONSTRAINT install_feature_active_feature_check,
+		ADD CONSTRAINT install_feature_active_feature_check CHECK (feature IN
+			('records', 'search', 'ai_chat', 'review_plan', 'materials', 'memory', 'sync_backup', 'import_export'))`); err != nil {
+		t.Fatalf("收回旧约束失败: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO install_feature_active (install_hash, day, feature)
+		VALUES ('h-mig15', DATE '2026-12-01', 'records'), ('h-mig15', DATE '2026-12-01', 'review_plan')`); err != nil {
+		t.Fatalf("种入旧功能位失败: %v", err)
+	}
+
+	ran, err := st.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("含旧功能位的库执行 0015 失败: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("期望只执行 0015 一条迁移，实际 %d 条", ran)
+	}
+
+	var renamed int
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*) FROM install_feature_active WHERE install_hash = 'h-mig15' AND feature IN ('library', 'todo')`).Scan(&renamed); err != nil {
+		t.Fatalf("统计新功能位失败: %v", err)
+	}
+	if renamed != 2 {
+		t.Fatalf("旧功能位应改名为 library/todo 各一行，实际 %d 行", renamed)
+	}
+	var stale int
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*) FROM install_feature_active WHERE feature IN ('records', 'review_plan')`).Scan(&stale); err != nil {
+		t.Fatalf("统计旧功能位失败: %v", err)
+	}
+	if stale != 0 {
+		t.Fatalf("旧功能位应清零，实际仍有 %d 行", stale)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO install_feature_active (install_hash, day, feature) VALUES ('h-mig15', DATE '2026-12-02', 'records')`); err == nil {
+		t.Fatal("迁移之后的约束应拒绝旧功能位名称")
+	}
+}
