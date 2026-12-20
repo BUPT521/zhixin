@@ -474,10 +474,6 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, apiKey, err := env.authSvc.CreateAPIKey(t.Context(), principal, "测试")
-	if err != nil {
-		t.Fatal(err)
-	}
 	otherToken := signIn(t, env.authSvc, "other-affinity@b.cn")
 	type observedRequest struct {
 		header http.Header
@@ -526,11 +522,11 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 
 	raw := "discussion-7"
 	key := sessionKey(principal.UserID, &raw, maxSessionIDBytes)
-	call(apiKey, "opencode", "首条消息", `"discussion-7"`, nil)
+	call(token, "opencode", "首条消息", `"discussion-7"`, nil)
 	check(0, key, nil)
-	call(apiKey, "opencode", "压缩之后", `null`, map[string]string{"X-DeepSeek-Harness-Session-Id": raw})
+	call(token, "opencode", "压缩之后", `null`, map[string]string{"X-DeepSeek-Harness-Session-Id": raw})
 	check(0, key, nil)
-	call(apiKey, "command", "压缩之后", `"fallback"`, map[string]string{"X-OpenCode-Session": raw})
+	call(token, "command", "压缩之后", `"fallback"`, map[string]string{"X-OpenCode-Session": raw})
 	check(0, "", key)
 	call(token, "command", "继续讨论", `"fallback"`, map[string]string{"X-Zhixin-Session-Id": raw, "X-OpenCode-Session": "other"})
 	check(0, "", key)
@@ -542,7 +538,7 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 	check(0, "", nil)
 
 	longSession := "ses_" + strings.Repeat("a", 64)
-	call(apiKey, "opencode", "OpenCode 会话", `null`, map[string]string{"X-Session-Affinity": longSession})
+	call(token, "opencode", "OpenCode 会话", `null`, map[string]string{"X-Session-Affinity": longSession})
 	check(0, sessionKey(principal.UserID, &longSession, maxClientSessionIDBytes), nil)
 	call(token, "command", "回退到首条消息", `null`, nil)
 	derivedKey := observed[0].body["prompt_cache_key"]
@@ -552,7 +548,7 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 	call(token, "command", "回退到首条消息", `42`, map[string]string{"X-OpenCode-Session": strings.Repeat("x", maxClientSessionIDBytes+1)})
 	check(0, "", derivedKey)
 
-	call(apiKey, "failover", "切换来源", `"discussion-7"`, nil)
+	call(token, "failover", "切换来源", `"discussion-7"`, nil)
 	if len(observed) != 2 {
 		t.Fatalf("应从 DeepSeek 官方切换到 Command Code，得到 %d 次尝试", len(observed))
 	}

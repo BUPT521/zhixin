@@ -36,18 +36,14 @@ func newOpenGateAccount(t *testing.T, env *testEnv, email string) (token, apiKey
 }
 
 // TestOpenGateForwardsStreamAtFullSpeed 核对两扇门的流式节奏：应用门的正文增量按
-// stream_pacer 摊开，开放门原速转发（ADR-0116、ADR-0156 决定 3）。上游分三批、
-// 每批背靠背写两条二十字的增量，再停三百毫秒让节奏追上；应用门每批多等约八十
-// 毫秒，三次合计两百多毫秒，开放门不应出现这段等待。
+// stream_pacer 摊开，开放门原速转发（ADR-0116、ADR-0156 决定 3）。上游一次读出
+// 六个二十字的增量，摊开额度会把应用门的这段下发压到两百毫秒的上限，开放门
+// 不应出现这段等待。
 func TestOpenGateForwardsStreamAtFullSpeed(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		for range 3 {
-			for range 2 {
-				fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", bytes.Repeat([]byte("字"), 20))
-			}
-			w.(http.Flusher).Flush()
-			time.Sleep(300 * time.Millisecond)
+		for range 6 {
+			fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", bytes.Repeat([]byte("字"), 20))
 		}
 		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"total_tokens\":120}}}\n\n")
 	}))
