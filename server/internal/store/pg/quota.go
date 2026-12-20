@@ -25,8 +25,11 @@ func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuan
 // lock 排成队，因为实例预算是当天所有账号的合计，行锁管不住并发插入的新行；账
 // 号额度与实例预算因此在同一个临界区里检查并扣减，不会各自按旧值通过。
 //
-// 聊天与嵌入先占用共享的每日免费额度，超出部分再用积分余额。余额取本地副本。
-// 预留要么拿到 want，要么返回带原因的错误，不按剩余量截断（ADR-0071、ADR-0072）。
+// 两扇门共用一份额度：应用门（访问令牌，keyID 为空）先占用每日免费额度，超出
+// 部分再用购买积分；开放门（模型代理密钥，keyID 非空）不享免费额度，整额由购买
+// 积分承担，也不占实例的免费成本预算（ADR-0156 决定 3、4）。免费额度的判定只看
+// 应用门自己的用量，开放门的用量从这份用量里剥离。余额取本地副本。预留要么拿到
+// want，要么返回带原因的错误，不按剩余量截断（ADR-0071、ADR-0072）。
 func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.Kind, keyID string, want int64) (int64, error) {
 	if want < 0 {
 		return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonAccount}
@@ -64,27 +67,40 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	if err != nil {
 		return 0, err
 	}
+	// 免费额度只冲抵应用门的用量：开放门的用量从免费额度的判定里剥离，不享每日
+	// 免费积分（ADR-0156 决定 4）。
 	freeRemaining := int64(0)
 	if limited {
-		freeRemaining = llmproxy.FreeRemaining(limit, used)
+		freeRemaining = llmproxy.FreeRemaining(limit, used.App)
 	}
-	// 免费额度不够这一次预留时才算余额：额度内的请求不读副本，也不触发查询。
-	// want 为 0 且免费额度已耗尽时同样检查是否仍有积分可用。
-	if paidNeeded := want - freeRemaining; limited && (paidNeeded > 0 || (want == 0 && freeRemaining <= 0)) {
+	// 这次预留里应当由购买积分承担的量：应用门是免费额度之外的部分，开放门是整额。
+	paidDue := want - freeRemaining
+	if keyID != "" {
+		paidDue = want
+	}
+	// 应用门只在免费额度不够这一次预留时才读余额（额度内的请求不读副本，也不触发
+	// 查询）；want 为 0 且免费额度已耗尽时同样检查是否仍有积分可用。开放门一律核对
+	// 购买积分，没有余额或实例没有开通收款时回 points。
+	if keyID != "" || (limited && (paidDue > 0 || (want == 0 && freeRemaining <= 0))) {
+		// 可用积分的判定按两扇门的累计用量算：免费额度只冲抵应用门这一份。
+		paidUsage := used.Chargeable(limit, limited)
 		var paid int64
 		var hasPoints, syncing bool
 		if s.nowpay != nil {
-			paid, hasPoints, syncing, err = s.paidMicroYuan(ctx, q, userID, date, used, limit)
+			paid, hasPoints, syncing, err = s.paidMicroYuan(ctx, q, userID, date, paidUsage)
 			if err != nil {
 				return 0, err
 			}
 		}
-		if paidNeeded > paid || (want == 0 && paid <= 0 && !hasPoints) {
+		if paidDue > paid || (want == 0 && paid <= 0 && !hasPoints) {
 			// 余额副本缺失或过期、刷新刚刚入队时，这一轮说不准是不是真的不够，
-			// 回 syncing 让客户端稍后重试；副本新鲜却不够时，有积分是 points，
-			// 没有积分是 account（ADR-0073）。
+			// 回 syncing 让应用门的客户端稍后重试；副本新鲜却不够时，有积分是
+			// points，没有积分是 account（ADR-0073）。开放门一律回 points，脚本
+			// 据此去充值（ADR-0156 决定 4）。
 			reason := llmproxy.QuotaReasonAccount
 			switch {
+			case keyID != "":
+				reason = llmproxy.QuotaReasonPoints
 			case syncing:
 				reason = llmproxy.QuotaReasonSyncing
 			case hasPoints:
@@ -93,10 +109,14 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 			return 0, &llmproxy.QuotaExceededError{Reason: reason}
 		}
 	}
-	// 实例账本只累计免费额度内的部分：超出免费额度、由积分承担的量已经有收入
-	// 覆盖，不再占用给免费额度兜底的实例预算（ADR-0070）。
-	instance := llmproxy.InstancePortion(want, freeRemaining, limited)
-	if s.instanceDailyMicroYuan > 0 {
+	// 实例账本只累计应用门免费额度内的部分：超出免费额度、由积分承担的量已经有
+	// 收入覆盖，开放门的用量整额由购买积分承担，两者都不占用给免费额度兜底的实例
+	// 预算（ADR-0070、ADR-0156 决定 4）。
+	instance := int64(0)
+	if keyID == "" {
+		instance = llmproxy.InstancePortion(want, freeRemaining, limited)
+	}
+	if instance > 0 && s.instanceDailyMicroYuan > 0 {
 		instanceUsed, err := q.InstanceCostMicroYuan(ctx, date)
 		if err != nil {
 			return 0, fmt.Errorf("pg: 读取实例当日用量失败: %w", err)
@@ -188,17 +208,15 @@ func quotaOverride(ctx context.Context, q *db.Queries, userID string) (int64, bo
 	return limit.Int64, limit.Valid, nil
 }
 
-// usedCost 返回账号当天占用的成本微元，即已结算成本与在途预留之和；额度判定
-// 必须看这个合计，否则同时发起的请求会各自按旧值通过。没有行时是 0。
-func usedCost(ctx context.Context, q *db.Queries, userID string, day pgtype.Date) (int64, error) {
+// usedCost 返回账号当天占用的成本微元，即已结算成本与在途预留之和，按调用凭据
+// 拆成应用门与开放门两份；额度判定必须看这个合计，否则同时发起的请求会各自按
+// 旧值通过。没有行时两份都是 0（聚合查询总会返回一行）。
+func usedCost(ctx context.Context, q *db.Queries, userID string, day pgtype.Date) (llmproxy.SplitCost, error) {
 	used, err := q.UsedCostMicroYuan(ctx, db.UsedCostMicroYuanParams{UserID: userID, Day: day})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
-	}
 	if err != nil {
-		return 0, fmt.Errorf("pg: 读取账号当日用量失败: %w", err)
+		return llmproxy.SplitCost{}, fmt.Errorf("pg: 读取账号当日用量失败: %w", err)
 	}
-	return used, nil
+	return llmproxy.SplitCost{App: used.AppMicroYuan, Key: used.KeyMicroYuan}, nil
 }
 
 // settledCost 返回账号当天已经结算的成本微元，核销与展示只看这一份：在途
@@ -212,6 +230,19 @@ func settledCost(ctx context.Context, q *db.Queries, userID string, day pgtype.D
 		return 0, fmt.Errorf("pg: 读取账号已结算用量失败: %w", err)
 	}
 	return settled, nil
+}
+
+// settledCostSplit 返回账号当天已经结算的成本微元，按调用凭据拆成应用门与开放门
+// 两份；核销与购买积分放行看这一份，用途为空时汇总全部用途。聚合查询总会返回
+// 一行，没有用量时两份都是 0。
+func settledCostSplit(ctx context.Context, q *db.Queries, userID string, day pgtype.Date, kind llmproxy.Kind) (llmproxy.SplitCost, error) {
+	settled, err := q.SettledCostMicroYuanBySource(ctx, db.SettledCostMicroYuanBySourceParams{
+		UserID: userID, Day: day, Kind: string(kind),
+	})
+	if err != nil {
+		return llmproxy.SplitCost{}, fmt.Errorf("pg: 读取账号已结算用量失败: %w", err)
+	}
+	return llmproxy.SplitCost{App: settled.AppMicroYuan, Key: settled.KeyMicroYuan}, nil
 }
 
 // QuotaOverrides 批量读取管理后台用到的额度覆盖行；没有覆盖的账号不出现在
@@ -354,13 +385,17 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	if err != nil {
 		return err
 	}
-	if limited {
-		// 结算前的账号用量含这次预留，减掉它才是这次请求开始时的用量。
+	// 实例账本只加减应用门免费额度内的那一段：开放门的用量由购买积分承担，整额
+	// 都不进实例的免费成本预算（ADR-0156 决定 4）。结算前的应用门用量含这次预留，
+	// 减掉它才是这次请求开始时的用量。
+	if p.keyID != "" {
+		instanceDelta = 0
+	} else if limited {
 		used, err := usedCost(ctx, q, p.userID, p.day)
 		if err != nil {
 			return err
 		}
-		free := llmproxy.FreeRemaining(limit, max(0, used-p.reserved))
+		free := llmproxy.FreeRemaining(limit, max(0, used.App-p.reserved))
 		instanceDelta = llmproxy.InstanceDelta(p.reserved, p.actual, free, true)
 	}
 	if err := q.SettleCost(ctx, db.SettleCostParams{
@@ -375,13 +410,15 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	}
 	// 核销申请另起一步，用量与待办在同一个事务里落库：进程在那一步之前退出、或者
 	// 那一步读失败时，这一行让补查按当天的累计成本重新申请，跨日也不会漏（ADR-0087）。
-	// 只算已经结算的成本，在途预留还没有产生费用（ADR-0071）。
-	if limited && s.nowpay != nil && p.actual > 0 {
-		settled, err := settledCost(ctx, q, p.userID, p.day, "")
+	// 只算已经结算的成本，在途预留还没有产生费用（ADR-0071）。开放门的用量由购买
+	// 积分整额承担，免费额度只冲抵应用门这一份（ADR-0156 决定 4），所以这里不受
+	// “有没有配置免费额度”限制：没有免费额度时应用门不产生扣费，只剩开放门的量。
+	if s.nowpay != nil && p.actual > 0 {
+		settled, err := settledCostSplit(ctx, q, p.userID, p.day, "")
 		if err != nil {
 			return err
 		}
-		if chargeable := chargeableMicroYuan(settled, limit); chargeable > 0 {
+		if chargeable := chargeableMicroYuan(settled, limit, limited); chargeable > 0 {
 			if err := q.UpsertPendingCharge(ctx, db.UpsertPendingChargeParams{
 				UserID: p.userID, Day: p.day, ChargeableMicroYuan: chargeable,
 			}); err != nil {

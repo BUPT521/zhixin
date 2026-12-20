@@ -218,6 +218,36 @@ func (q *Queries) SettledCostMicroYuan(ctx context.Context, arg SettledCostMicro
 	return column_1, err
 }
 
+const settledCostMicroYuanBySource = `-- name: SettledCostMicroYuanBySource :one
+SELECT
+  COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+  COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
+FROM llm_usage
+WHERE user_id = $1 AND day = $2::date
+  AND ($3::text = '' OR kind = $3)
+`
+
+type SettledCostMicroYuanBySourceParams struct {
+	UserID string
+	Day    pgtype.Date
+	Kind   string
+}
+
+type SettledCostMicroYuanBySourceRow struct {
+	AppMicroYuan int64
+	KeyMicroYuan int64
+}
+
+// 账号当天已经结算的成本微元，按调用凭据拆成应用门与开放门两份；核销与余额
+// 放行用这一份：免费额度只冲抵应用门用量，开放门用量整额由购买积分承担
+// （ADR-0156 决定 4）。用途为空时汇总全部用途。
+func (q *Queries) SettledCostMicroYuanBySource(ctx context.Context, arg SettledCostMicroYuanBySourceParams) (SettledCostMicroYuanBySourceRow, error) {
+	row := q.db.QueryRow(ctx, settledCostMicroYuanBySource, arg.UserID, arg.Day, arg.Kind)
+	var i SettledCostMicroYuanBySourceRow
+	err := row.Scan(&i.AppMicroYuan, &i.KeyMicroYuan)
+	return i, err
+}
+
 const upsertAccountQuota = `-- name: UpsertAccountQuota :exec
 INSERT INTO llm_quota (user_id, daily_points, note, updated_at)
 VALUES (
@@ -245,7 +275,9 @@ func (q *Queries) UpsertAccountQuota(ctx context.Context, arg UpsertAccountQuota
 
 const usedCostMicroYuan = `-- name: UsedCostMicroYuan :one
 
-SELECT COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan), 0)::bigint
+SELECT
+  COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+  COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
 FROM llm_usage
 WHERE user_id = $1 AND day = $2::date
 `
@@ -253,6 +285,11 @@ WHERE user_id = $1 AND day = $2::date
 type UsedCostMicroYuanParams struct {
 	UserID string
 	Day    pgtype.Date
+}
+
+type UsedCostMicroYuanRow struct {
+	AppMicroYuan int64
+	KeyMicroYuan int64
 }
 
 // 模型代理额度的实例日账本与结算（internal/store/schema.sql 的 llm_usage 与
@@ -265,9 +302,13 @@ type UsedCostMicroYuanParams struct {
 // 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次。
 // 账号当天的共享额度用量，额度判定看已结算成本与在途预留之和：同时发起的请求
 // 必须互相看得见，否则各自按旧值通过（ADR-0063、ADR-0071、ADR-0072）。
-func (q *Queries) UsedCostMicroYuan(ctx context.Context, arg UsedCostMicroYuanParams) (int64, error) {
+//
+// 按调用凭据拆成两份：应用门（访问令牌，api_key_id 为空）与开放门（模型代理
+// 密钥，api_key_id 非空）。每日免费额度只冲抵应用门这一份，开放门的用量全部
+// 由购买积分承担（ADR-0156 决定 4）。
+func (q *Queries) UsedCostMicroYuan(ctx context.Context, arg UsedCostMicroYuanParams) (UsedCostMicroYuanRow, error) {
 	row := q.db.QueryRow(ctx, usedCostMicroYuan, arg.UserID, arg.Day)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+	var i UsedCostMicroYuanRow
+	err := row.Scan(&i.AppMicroYuan, &i.KeyMicroYuan)
+	return i, err
 }

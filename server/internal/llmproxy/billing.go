@@ -63,6 +63,28 @@ func hasNonZeroPrice(kind Kind, rt Route) bool {
 		(rt.OutputPrice != nil && *rt.OutputPrice > 0)
 }
 
+// SplitCost 是当天账号用量按调用凭据拆开的两份成本微元：App 是访问令牌发起的
+// 应用门用量，Key 是模型代理密钥发起的开放门用量。两扇门的口径不同：每日免费
+// 额度只冲抵 App 这一份，Key 这一份整额由购买积分承担，也不进实例的免费成本
+// 预算（llm_instance_usage），见 ADR-0156 决定 4。
+type SplitCost struct{ App, Key int64 }
+
+// Total 返回两份之和。
+func (s SplitCost) Total() int64 { return s.App + s.Key }
+
+// Chargeable 返回应当由购买积分承担的成本微元：先让免费额度冲抵应用门的用量，
+// 剩下的应用门用量与开放门用量相加。limited 为假表示这个实例没有配置免费额度，
+// 应用门用量不产生扣费，只剩开放门的用量。
+func (s SplitCost) Chargeable(limit int64, limited bool) int64 {
+	app := s.App
+	if limited {
+		app = max(0, app-limit)
+	} else {
+		app = 0
+	}
+	return app + s.Key
+}
+
 // CostMicroYuan 按路由单价（微元每百万 token）计算本次用量的成本微元（ADR-0072）。
 // 路由缺价时返回 (0, false)；单价齐全时三项用量乘各自单价累加后除以一百万并四舍五入。
 func CostMicroYuan(kind Kind, rt Route, u Usage) (int64, bool) {

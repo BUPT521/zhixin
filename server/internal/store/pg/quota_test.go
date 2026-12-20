@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
@@ -230,13 +231,20 @@ func TestPostgresQuotaInstanceCountsFreePortionOnly(t *testing.T) {
 
 // TestPostgresQuotaAttributesUsageToKey 核实用量行按模型代理密钥分开记，账号合计
 // 仍是各行之和，用访问令牌的调用记空字符串，结算落到同一把密钥那一行（ADR-0063）。
+// 密钥的预留按开放门口径只用购买积分，所以这里先打开购买积分的放行（ADR-0156
+// 决定 4）。
 func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "attr@b.cn"); err != nil {
 		t.Fatalf("user: %v", err)
 	}
+	enablePaidQuota(t, st)
+	st.SetNowPay(&fakeRecorder{perPoint: 1})
 	st.SetQuotaLimits(1000, 0, 1)
+	if err := st.SaveBalance(ctx, "u1", 1000, time.Now()); err != nil {
+		t.Fatalf("save balance: %v", err)
+	}
 	const day = "2026-11-18"
 	for _, call := range []struct {
 		keyID string
@@ -290,5 +298,84 @@ func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	}
 	if used, err := st.Used(ctx, "u1", day, llmproxy.KindChat); err != nil || used != 130 {
 		t.Fatalf("结算之后账号合计应为 130，得到 %d %v", used, err)
+	}
+}
+
+// TestPostgresOpenGateUsesPurchasedPointsOnly 核对开放门的额度口径（ADR-0156
+// 决定 3、4）：开放门不享每日免费额度、整额由购买积分放行；它的用量与结算都不进
+// 实例的免费成本预算；核销时免费额度只冲抵应用门用量。
+func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "open@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	enablePaidQuota(t, st)
+	recorder := &fakeRecorder{perPoint: 1}
+	st.SetNowPay(recorder)
+	// 免费额度 300 微元、实例预算 1000 微元；一个积分折一微元，便于逐微元核对。
+	st.SetQuotaLimits(300, 1000, 1)
+	const day = "2026-12-01"
+
+	// 没有购买积分副本时开放门一律回 points，不动免费额度与实例账本。
+	var quota *llmproxy.QuotaExceededError
+	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "key-a", 200); !errors.As(err, &quota) || quota.Reason != llmproxy.QuotaReasonPoints {
+		t.Fatalf("没有购买积分时开放门应回 points，得到 %v", err)
+	}
+	if used, err := st.Used(ctx, "u1", day, ""); err != nil || used != 0 {
+		t.Fatalf("被拒的开放门请求不应留下用量，得到 %d %v", used, err)
+	}
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 0 {
+		t.Fatalf("被拒的开放门请求不应占实例预算，得到 %d %v", used, err)
+	}
+
+	// 写入 1000 个积分的余额副本之后，开放门按购买积分放行，整额不进免费额度。
+	if err := st.SaveBalance(ctx, "u1", 1000, time.Now()); err != nil {
+		t.Fatalf("save balance: %v", err)
+	}
+	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "key-a", 200); err != nil || got != 200 {
+		t.Fatalf("有购买积分时开放门应放行 200，得到 %d %v", got, err)
+	}
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 0 {
+		t.Fatalf("开放门的在途预留不应进实例账本，得到 %d %v", used, err)
+	}
+	// 应用门仍能用完整的免费额度：开放门的用量不从这一份里扣。
+	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 300); err != nil || got != 300 {
+		t.Fatalf("应用门应能预留完整的免费额度 300，得到 %d %v", got, err)
+	}
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 300 {
+		t.Fatalf("实例账本只记应用门免费额度内的 300，得到 %d %v", used, err)
+	}
+
+	// 结算开放门：实例账本不动；结算应用门：按实际用量多退少补。
+	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "key-a", 200, 200, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
+		t.Fatalf("settle open: %v", err)
+	}
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 300 {
+		t.Fatalf("开放门结算后实例账本仍只记应用门的 300，得到 %d %v", used, err)
+	}
+	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "", 300, 100, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
+		t.Fatalf("settle app: %v", err)
+	}
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 100 {
+		t.Fatalf("应用门退回之后实例账本应为 100，得到 %d %v", used, err)
+	}
+
+	// 核销口径：应用门的 100 微元仍在免费额度（300）之内，开放门的 200 微元整额
+	// 由购买积分承担。按“总用量减免费额度”的老口径这里会是 0。
+	reconciliation, err := st.DailyChargeReconciliation(ctx, day)
+	if err != nil {
+		t.Fatalf("reconciliation: %v", err)
+	}
+	if len(reconciliation) != 1 || reconciliation[0].ChargeableMicroYuan != 200 {
+		t.Fatalf("应只对开放门的 200 微元申请核销，得到 %+v", reconciliation)
+	}
+	if len(recorder.charged) == 0 || recorder.charged[len(recorder.charged)-1] != 200 {
+		t.Fatalf("核销申请应只含开放门的 200 微元，得到 %+v", recorder.charged)
+	}
+
+	// 账号合计仍是两扇门之和，展示口径不变。
+	if used, err := st.Used(ctx, "u1", day, ""); err != nil || used != 300 {
+		t.Fatalf("账号当天合计应为 100+200=300，得到 %d %v", used, err)
 	}
 }

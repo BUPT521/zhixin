@@ -22,15 +22,19 @@ type Quota interface {
 	DailyLimit(ctx context.Context, userID string) (int64, bool, error)
 	// Reserve 原子预留 want 微元成本，成功时返回 want。keyID 是这次调用用的
 	// 模型代理密钥编号，用访问令牌调用时为空字符串；用量按它分开记，额度仍按账号
-	// 合计。账号额度或实例预算不足以覆盖 want 时返回 *QuotaExceededError，原因写
-	// 在 Reason 里，不再按剩余量截断：调用方据此回 429 并说明是哪种额度用完。
+	// 合计。两扇门的口径不同（ADR-0156 决定 3、4）：keyID 为空时是应用门，先占用
+	// 每日免费额度，超出部分再用购买积分；keyID 非空时是开放门，整额由购买积分
+	// 承担、不享免费额度，也不占实例的免费成本预算。账号额度或实例预算不足以覆盖
+	// want 时返回 *QuotaExceededError，原因写在 Reason 里，不再按剩余量截断：调用方
+	// 据此回 429 并说明是哪种额度用完。
 	Reserve(ctx context.Context, userID, day string, kind Kind, keyID string, want int64) (reserved int64, err error)
 	// Settle 把这次预留转成实际成本：reserved 从在途预留里扣掉，actual 记进已
 	// 结算成本微元。keyID 必须与这次预留相同，结算才会落到同一行。reserved 与 actual
 	// 都以微元计（见 CostMicroYuan）；usage 是来源报告的原始拆分，只为统计缓存
-	// 命中，不参与扣减。实例账本只调整免费额度内的那一段，超出部分由积分承担
-	// （ADR-0070、ADR-0072）。失败按 0 结算时 actual 是 0，成本两列都不变，所以
-	// 另外传一次尝试与它失败与否，让后台看得见失败的调用（ADR-0083）。
+	// 命中，不参与扣减。实例账本只调整应用门免费额度内的那一段，超出部分由积分
+	// 承担，开放门的整额都不进这本账（ADR-0070、ADR-0072、ADR-0156 决定 4）。失败
+	// 按 0 结算时 actual 是 0，成本两列都不变，所以另外传一次尝试与它失败与否，
+	// 让后台看得见失败的调用（ADR-0083）。
 	//
 	// 返回错误时这笔预留不能继续留在账上：实现要退回它，或者留下一条待补偿记录
 	// 由之后的请求或补查退掉，不能只把错误交回调用方（ADR-0086）。
