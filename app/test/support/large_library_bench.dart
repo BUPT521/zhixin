@@ -9,7 +9,6 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
@@ -67,21 +66,21 @@ class LargeLibraryScale {
 }
 
 /// 基准摘要要逐表报出的行数；空库也按这份表名补零。
+///
+/// schema 42 共 12 张表：9 张同步业务表与 3 张本机辅助表。
 const List<String> benchRowCountTables = [
   'learning_goal',
   'material',
   'material_page',
-  'knowledge_tag',
-  'conversation',
   'question',
-  'question_tag',
   'attempt',
+  'conversation',
   'message',
   'plan_item',
-  'study_log',
   'memory',
-  'asset_object',
+  'app_meta',
   'sync_outbox',
+  'action_receipt',
 ];
 
 /// 空库的行数摘要：每张表都是 0，字段与 [seedLargeLibrary] 的返回保持一致。
@@ -123,9 +122,8 @@ Future<Map<String, Object?>> seedLargeLibrary({
       clock: clock,
       assets: AssetStore(filesDir: filesDir, clock: clock),
     );
-    final tags = KnowledgeTagRepository(db, clock: clock);
     final conversations = ConversationRepository(db, clock: clock);
-    final questions = QuestionRepository(db, tags: tags, clock: clock);
+    final questions = QuestionRepository(db, clock: clock);
     final attempts = AttemptRepository(db, clock: clock);
     final memories = MemoryRepository(db, clock: clock);
     final transactions = WriteTransactions(db, clock: clock);
@@ -145,20 +143,14 @@ Future<Map<String, Object?>> seedLargeLibrary({
 
       final tagsByGoal = <String, List<String>>{};
       for (var g = 0; g < goalIds.length; g++) {
-        final list = <String>[];
-        for (var k = 0; k < 3; k++) {
-          list.add(
-            await tags.ensure('知识点 ${g + 1}-${k + 1}', transaction: txn),
-          );
-        }
+        final list = <String>[
+          for (var k = 0; k < 3; k++) '知识点 ${g + 1}-${k + 1}',
+        ];
         tagsByGoal[goalIds[g]] = list;
       }
-      final unassignedTags = <String>[];
-      for (var k = 0; k < 4; k++) {
-        unassignedTags.add(
-          await tags.ensure('通用知识点 ${k + 1}', transaction: txn),
-        );
-      }
+      final unassignedTags = <String>[
+        for (var k = 0; k < 4; k++) '通用知识点 ${k + 1}',
+      ];
 
       final materialIds = <String>[];
       for (var m = 0; m < scale.materials; m++) {
@@ -235,6 +227,7 @@ Future<Map<String, Object?>> seedLargeLibrary({
         final pageNo = scale.pagesPerMaterial > 0
             ? (i % scale.pagesPerMaterial) + 1
             : null;
+        final pool = goalId != null ? tagsByGoal[goalId]! : unassignedTags;
         final questionId = await questions.create(
           goalId: goalId,
           conversationId: conversationIds.isEmpty
@@ -244,6 +237,10 @@ Future<Map<String, Object?>> seedLargeLibrary({
           pageNo: pageNo,
           stem: questionStem(scale.seed, i),
           referenceSolution: questionSolution(scale.seed, i),
+          tags: [
+            pool[i % pool.length],
+            if (i % 4 == 0) pool[(i + 1) % pool.length],
+          ],
           transaction: txn,
         );
         // 每道题都有一条已提交作答；每三题再留一份未提交的二次作答草稿，
@@ -259,17 +256,7 @@ Future<Map<String, Object?>> seedLargeLibrary({
         if (i % 3 == 0) {
           await attempts.ensureOpen(
             questionId,
-            redoOfAttemptId: attempt.id,
             draftText: '第二次作答还在整理步骤',
-            transaction: txn,
-          );
-        }
-        final pool = goalId != null ? tagsByGoal[goalId]! : unassignedTags;
-        await tags.attach(questionId, pool[i % pool.length], transaction: txn);
-        if (i % 4 == 0) {
-          await tags.attach(
-            questionId,
-            pool[(i + 1) % pool.length],
             transaction: txn,
           );
         }
