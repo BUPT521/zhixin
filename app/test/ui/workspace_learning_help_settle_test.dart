@@ -112,7 +112,7 @@ void main() {
     expect(tester.renderObject(firstTail), same(firstTailParagraph));
 
     // 第二次求助还在生成时，已经交付的提示仍留在原位，正文不跟着重建。
-    await tester.tap(find.text('再要提示'));
+    await tester.tap(find.text('要提示'));
     await tester.pump();
     final secondLead = find.text('第二步代入原式验算。', findRichText: true);
     await _waitFor(tester, secondLead);

@@ -266,12 +266,12 @@ void main() {
     expect(reused.single.content, '第 2 页原文');
   });
 
-  testWidgets('学习页可以进入先不看上次答案的独立重做', (tester) async {
+  testWidgets('学习库重做入口会先清掉旧草稿再开始新作答', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(
-        stem: '独立重做界面',
-        referenceSolution: '旧参考解法不能提前显示',
+        stem: '重新开始作答的界面',
+        referenceSolution: '参考：先换元再代入',
       );
       final attempt = await scope!.chat.learning.openAttempt(id);
       await scope!.chat.learning.submit(
@@ -283,22 +283,27 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
     expect(find.text('参考解法'), findsOneWidget);
-    expect(find.textContaining('上次作答：独立做对'), findsOneWidget);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
 
-    await openLearningMenu(tester);
-    expect(find.text('重做这道题'), findsOneWidget);
-    await tester.tap(find.text('重做这道题'));
+    // 学习库“重做（先不看上次）”的入口直接带着 startRedo 打开学习页。
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await pushLearning(
+      tester,
+      LearningPage(questionId: questionId, startRedo: true),
+    );
     await settle(tester);
 
-    expect(find.text('参考解法'), findsNothing);
-    expect(find.textContaining('旧参考解法不能提前显示'), findsNothing);
-    expect(find.textContaining('上次作答：'), findsNothing);
+    // 重新开始只清空本次草稿，不防剧透也不隐藏参考解法与历次作答。
+    expect(find.text('参考解法'), findsOneWidget);
+    expect(find.textContaining('参考：先换元再代入'), findsNothing);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
     expect(find.textContaining('旧的答案'), findsNothing);
     expect(find.text('我的草稿'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('已有开放草稿时重做会真正开始独立重做并结算', (tester) async {
+  testWidgets('已有开放草稿时重新开始会真正清掉草稿并结算', (tester) async {
     final now = DateTime.utc(2026, 12, 17, 4, 30);
     await openApp(tester, clock: () => now, size: const Size(390, 1400));
     final (questionId, firstId, draftId) = (await tester.runAsync(() async {
@@ -318,10 +323,14 @@ void main() {
       return (id, first.id, draft.id);
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
-    expect(find.textContaining('上次作答：独立做对'), findsOneWidget);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
 
-    await openLearningMenu(tester);
-    await tester.tap(find.text('重做这道题'));
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await pushLearning(
+      tester,
+      LearningPage(questionId: questionId, startRedo: true),
+    );
     await waitFor(tester, find.text('我的草稿'));
     await settle(tester);
 
@@ -332,7 +341,7 @@ void main() {
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!;
     expect(attempts, hasLength(2));
-    // 重做沿用同一条开放草稿，上一次已提交的作答原样保留。
+    // 重新开始沿用同一条开放草稿，上一次已提交的作答原样保留。
     expect(
       attempts.where((attempt) => attempt.id == firstId && attempt.submitted),
       hasLength(1),
@@ -349,11 +358,13 @@ void main() {
     await tester.enterText(draftField(), '重做时写下的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，自评和对照参考解法照常可用。'));
+    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
     await settle(tester);
-    await tester.ensureVisible(find.text('做对了'));
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('learning-verdict-correct')),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('做对了'));
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
@@ -572,12 +583,12 @@ void main() {
         answerText: '上一次的答案',
         isCorrect: false,
       );
-      await scope!.chat.learning.openAttempt(id, independentRedo: true);
+      await scope!.chat.learning.openAttempt(id, fresh: true);
       return id;
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
-    // 重做把开放草稿清空，重开页面时草稿与旧答案都不再出现。
+    // 重新开始把开放草稿清空，重开页面时草稿与旧答案都不再出现。
     expect(find.text('我的草稿'), findsOneWidget);
     expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
     expect(find.textContaining('上一次的答案'), findsNothing);
@@ -614,7 +625,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('学习页不再在题卡下方列出最近讨论，复习时隐藏来源讨论', (tester) async {
+  testWidgets('学习页不在题卡下方列最近讨论，也不因旧复习参数隐藏来源讨论', (tester) async {
     await openApp(tester);
     final id = (await tester.runAsync(() async {
       final result = await scope!.chat.discussion.reply(text: '讨论里的条件概率');
@@ -633,10 +644,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     await pushLearning(tester, LearningPage(questionId: id, reviewMode: true));
-    expect(find.textContaining('来自讨论：'), findsNothing);
+    await waitFor(tester, find.textContaining('来自讨论：'));
+    // 取消防剧透之后，旧复习参数不再隐藏来源讨论与参考解法。
+    expect(find.textContaining('来自讨论：'), findsOneWidget);
     expect(find.textContaining('你：讨论里的条件概率'), findsNothing);
     expect(find.textContaining('搭子：'), findsNothing);
-    expect(find.text('参考解法'), findsNothing);
+    expect(find.text('参考解法'), findsNothing, reason: '这道题没有参考解法');
     expect(tester.takeException(), isNull);
   });
 
@@ -686,13 +699,13 @@ void main() {
     expect(savedDraft.openAttempt!.submitted, isFalse);
     expect(savedDraft.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
 
-    // 点提交作答先进入订正视图：无模型时没有批改段，自评不预选。
+    // 点提交作答先进入订正视图：无模型时没有批改段，判定不预选。
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，自评和对照参考解法照常可用。'));
+    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
-    expect(find.text('这次没有模型批改，自评和对照参考解法照常可用。'), findsOneWidget);
-    expect(find.text('选一项，或者直接确认、保持原档。'), findsOneWidget);
+    expect(find.text('这次没有模型批改，对错自己判，参考解法照常可看。'), findsOneWidget);
+    expect(find.text('选一项再确认，或直接确认按未判定记录。'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-confirm-button')),
       findsOneWidget,
@@ -702,8 +715,8 @@ void main() {
     );
     expect(beforeConfirm!.submitted, isFalse);
 
-    // 自评后确认才落库。
-    await tester.tap(find.text('做错了'));
+    // 判定后确认才落库。
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-wrong')));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
@@ -850,8 +863,8 @@ void main() {
     }
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('参考解法'), findsNothing);
-    expect(find.textContaining('上次作答：'), findsNothing);
+    expect(find.text('参考解法'), findsNothing, reason: '这道题没有参考解法');
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
     expect(find.textContaining('上次写下的答案'), findsNothing);
     expect(tester.takeException(), isNull);
   });

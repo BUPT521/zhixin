@@ -140,7 +140,7 @@ void main() {
     expect(usedHints, [false, false, false, true]);
   });
 
-  testWidgets('正式批改落在已提交作答上，暂不判断按未判定结算', (tester) async {
+  testWidgets('正式批改落在已提交作答上，未改判时按未判定结算', (tester) async {
     final ai = _ScriptedAi();
     await openApp(tester, ai: ai, size: const Size(390, 1400));
 
@@ -165,7 +165,7 @@ void main() {
     ];
 
     final checked = (await tester.runAsync(() async {
-      // 模型批改：写入模型结论与依据，不改写用户自评，也不新建第二条作答。
+      // 模型批改：写入模型结论与依据，不改写用户改判，也不新建第二条作答。
       await scope!.chat.learning.help(
         questionId: questionId,
         mode: BuddyMode.grade,
@@ -182,7 +182,7 @@ void main() {
         await scope!.testing.receipts.byId(payload.operations.single.receiptId),
         isNotNull,
       );
-      // 用户选择“暂不判断”提交：保留模型批改结论，但这次不作对错结算。
+      // 用户没有改判就提交：保留模型批改结论，但这次不作对错结算。
       await scope!.chat.learning.submit(
         attemptId: graded.openAttempt!.id,
         answerText: '作答内容',
@@ -212,17 +212,17 @@ void main() {
 
     expect(checked.$1, 1);
     expect(checked.$2, 1);
-    expect(checked.$3, isNull, reason: '模型批改不写入用户自评字段');
+    expect(checked.$3, isNull, reason: '模型批改不写入用户改判字段');
     expect(checked.$4, AttemptModelResult.wrong);
     expect(checked.$5, QuestionMastery.unmastered);
   });
 
-  testWidgets('独立重做隐藏参考解法与上次作答，提示照常请求', (tester) async {
+  testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {
     final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
     await openApp(tester, ai: ai, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(
-        stem: '重做时要藏解法',
+        stem: '重新开始时也要能看解法',
         referenceSolution: '参考解法：先求导再代值',
       );
       final attempt = await scope!.chat.learning.openAttempt(id);
@@ -245,33 +245,33 @@ void main() {
     await settle(tester);
     // 非复习时题卡保留折叠的参考解法与一行上次作答摘要。
     expect(find.text('参考解法'), findsOneWidget);
-    expect(find.textContaining('上次作答：独立做对'), findsOneWidget);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
 
-    await tester.tap(
-      find.descendant(
-        of: find.byType(LearningPage),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+    // 从学习库“重做”进入：只清掉本次草稿，参考解法与上次作答摘要照常显示。
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle(tester);
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => LearningPage(questionId: questionId, startRedo: true),
       ),
     );
     await settle(tester);
-    await tester.tap(find.text('重做这道题'));
-    await settle(tester);
-    expect(find.text('参考解法'), findsNothing);
+    expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('参考解法：先求导再代值'), findsNothing);
-    expect(find.textContaining('上次作答：'), findsNothing);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
     expect(find.textContaining('旧答案'), findsNothing);
 
     await tester.tap(find.text('要提示'));
     await settle(tester);
     expect(ai.contexts.last.mode, BuddyMode.hint);
-    expect(ai.contexts.last.question!.stem, '重做时要藏解法');
+    expect(ai.contexts.last.question!.stem, '重新开始时也要能看解法');
     expect(find.textContaining('先看题目里的条件', findRichText: true), findsWidgets);
     final open = (await tester.runAsync(
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!.openAttempt!;
     expect(open.usedHint, isTrue);
 
-    // 独立重做不属于本轮，菜单里没有跳过或移出本轮。
+    // 不再有复习轮次，菜单里没有跳过或移出本轮。
     await tester.tap(
       find.descendant(
         of: find.byType(LearningPage),
