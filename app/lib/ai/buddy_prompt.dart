@@ -9,9 +9,6 @@ export 'material_page_tool.dart' show readMaterialPageTool;
 export 'prompt_text.dart';
 export 'search_sources_tool.dart' show searchSourcesTool;
 
-/// 根据辅导模式、提示层级与复习防剧透状态生成当轮请求说明。
-///
-/// 文案均来自 `assets/prompts/buddy_prompts.md`。
 /// 根据辅导模式生成当轮请求说明。
 ///
 /// 文案均来自 `assets/prompts/buddy_prompts.md`。
