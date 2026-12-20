@@ -35,7 +35,6 @@ import 'settings_page.dart';
 import '../shared/space_switch_guard.dart';
 import '../design/theme.dart';
 import 'trash_page.dart';
-import '../../domain/models/question.dart' show LearningRoundKind;
 
 export 'plan_entry.dart' show openPlanDetail, openPlanItem;
 
@@ -77,67 +76,33 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
 }
 
 /// 打开学习页：原题、历次作答、简要提示、完整讲解与批改判定。
-///
-/// [reviewMode]、[reviewKind]、[reviewQueue] 与 [reviewIndex] 是每日复习与主动
-/// 抽查轮次的参数：批次 2 取消复习轮次后，题目页不再显示“复习 X / N”与跳过，
-/// 页面对这几个参数只做兼容；等主壳与学习库的调用点收口后一起删除。
 Future<void> openLearning(
   BuildContext context,
   String questionId, {
   String? planItemId,
-  bool reviewMode = false,
-  bool startRedo = false,
-  LearningRoundKind? reviewKind,
-  List<String>? reviewQueue,
-  int reviewIndex = 0,
   bool fromDiscussion = false,
 }) => _push<void>(
   context,
   (_) => LearningPage(
     questionId: questionId,
     planItemId: planItemId,
-    reviewMode: reviewMode,
-    startRedo: startRedo,
-    reviewKind: reviewKind,
-    reviewQueue: reviewQueue,
-    reviewIndex: reviewIndex,
     fromDiscussion: fromDiscussion,
   ),
 );
 
 /// 打开学习页并直接开始一次新作答：清掉旧草稿，从空白写起。
-Future<void> openLearningRedo(BuildContext context, String questionId) =>
-    _push<void>(
-      context,
-      (_) => LearningPage(
-        questionId: questionId,
-        reviewMode: true,
-        startRedo: true,
-      ),
-    );
-
-/// 旧复习轮次入口：批次 2 取消每日十格轮次与主动抽查，只打开其中的一题。
-///
-/// 对话首屏与系统入口仍在调用，等主壳收口后连同这个函数一起删除。
-Future<void> openReviewRound(
+Future<void> openFreshAttempt(
   BuildContext context,
-  List<String> questionIds, {
-  LearningRoundKind kind = LearningRoundKind.active,
-  int startIndex = 0,
-}) {
-  if (questionIds.isEmpty) return Future.value();
-  final index = startIndex.clamp(0, questionIds.length - 1).toInt();
-  return _push<void>(
-    context,
-    (_) => LearningPage(
-      questionId: questionIds[index],
-      reviewMode: true,
-      reviewQueue: questionIds,
-      reviewKind: kind,
-      reviewIndex: index,
-    ),
-  );
-}
+  String questionId, {
+  String? planItemId,
+}) => _push<void>(
+  context,
+  (_) => LearningPage(
+    questionId: questionId,
+    planItemId: planItemId,
+    startFreshAttempt: true,
+  ),
+);
 
 /// 打开一条已有讨论。
 Future<void> openDiscussion(
@@ -197,16 +162,12 @@ Future<void> openMaterial(
   ),
 );
 
-/// 宽屏学习库右栏里的题目页：与 [openLearning] 和 [openLearningRedo] 打开的是
+/// 宽屏学习库右栏里的题目页：与 [openLearning] 和 [openFreshAttempt] 打开的是
 /// 同一个页面，只是放进右栏自己的导航里（界面重设计方案第 6 节）。
 Widget questionDetailPane(String questionId, {bool redo = false}) =>
     SpaceSwitchGuard(
       child: redo
-          ? LearningPage(
-              questionId: questionId,
-              reviewMode: true,
-              startRedo: true,
-            )
+          ? LearningPage(questionId: questionId, startFreshAttempt: true)
           : LearningPage(questionId: questionId),
     );
 
@@ -312,7 +273,7 @@ Future<void> openSearchPage(
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
     onOpenLearningRedo:
-        onOpenLearningRedo ?? (id) => openLearningRedo(route, id),
+        onOpenLearningRedo ?? (id) => openFreshAttempt(route, id),
   ),
 );
 

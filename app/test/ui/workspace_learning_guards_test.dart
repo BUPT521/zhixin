@@ -252,7 +252,8 @@ void main() {
     await settle(tester);
     navigator.push(
       MaterialPageRoute<void>(
-        builder: (_) => LearningPage(questionId: questionId, startRedo: true),
+        builder: (_) =>
+            LearningPage(questionId: questionId, startFreshAttempt: true),
       ),
     );
     await settle(tester);

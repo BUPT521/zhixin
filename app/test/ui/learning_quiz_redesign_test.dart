@@ -1073,32 +1073,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('旧复习轮次参数不再显示轮次标题与跳过', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
-    final questionId = (await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '事项里的复习题'),
-    ))!;
-    await pushLearning(
-      tester,
-      LearningPage(
-        questionId: questionId,
-        reviewMode: true,
-        reviewQueue: [questionId],
-        reviewKind: LearningRoundKind.daily,
-      ),
-    );
-    expect(find.text('题目'), findsOneWidget);
-    expect(find.textContaining('复习 1 / 1'), findsNothing);
-    await openLearningMenu(tester);
-    expect(menuItem('跳过，24 小时后再出现'), findsNothing);
-    expect(menuItem('移出本轮'), findsNothing);
-    expect(menuItem('编辑题目'), findsOneWidget);
-    expect(menuItem('删除题目'), findsOneWidget);
-    expect(menuItem('重做这道题'), findsNothing);
-    expect(menuItem('查看完整讲解'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('提交后批改视图仍显示来源讨论并可打开', (tester) async {
     await openApp(tester, size: const Size(390, 1400), clock: () => now);
     final (conversationId, questionId) = (await tester.runAsync(() async {

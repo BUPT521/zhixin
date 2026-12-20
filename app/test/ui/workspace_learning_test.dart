@@ -285,12 +285,12 @@ void main() {
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
 
-    // 学习库“重做（先不看上次）”的入口直接带着 startRedo 打开学习页。
+    // 学习库“重做（先不看上次）”的入口直接带着 startFreshAttempt 打开学习页。
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     await pushLearning(
       tester,
-      LearningPage(questionId: questionId, startRedo: true),
+      LearningPage(questionId: questionId, startFreshAttempt: true),
     );
     await settle(tester);
 
@@ -329,7 +329,7 @@ void main() {
     await settle(tester);
     await pushLearning(
       tester,
-      LearningPage(questionId: questionId, startRedo: true),
+      LearningPage(questionId: questionId, startFreshAttempt: true),
     );
     await waitFor(tester, find.text('我的草稿'));
     await settle(tester);
@@ -405,7 +405,7 @@ void main() {
     }))!;
     await pushLearning(
       tester,
-      LearningPage(questionId: questionId, reviewMode: true, startRedo: true),
+      LearningPage(questionId: questionId, startFreshAttempt: true),
     );
 
     Attempt? redoOpen;
@@ -437,7 +437,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('复习中只改题干后参考解法仍在', (tester) async {
+  testWidgets('只改题干后参考解法仍在', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(
       () => scope!.chat.learning.capture(
@@ -445,15 +445,7 @@ void main() {
         referenceSolution: '参考：先换元再代回',
       ),
     ))!;
-    await pushLearning(
-      tester,
-      LearningPage(
-        questionId: questionId,
-        reviewMode: true,
-        reviewQueue: [questionId],
-        reviewKind: LearningRoundKind.daily,
-      ),
-    );
+    await pushLearning(tester, LearningPage(questionId: questionId));
     expect(find.textContaining('参考：先换元再代回'), findsNothing);
 
     await openLearningMenu(tester);
@@ -625,7 +617,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('学习页不在题卡下方列最近讨论，也不因旧复习参数隐藏来源讨论', (tester) async {
+  testWidgets('学习页不在题卡下方列最近讨论', (tester) async {
     await openApp(tester);
     final id = (await tester.runAsync(() async {
       final result = await scope!.chat.discussion.reply(text: '讨论里的条件概率');
@@ -640,16 +632,6 @@ void main() {
     expect(find.textContaining('来自讨论：'), findsOneWidget);
     expect(find.textContaining('你：讨论里的条件概率'), findsNothing);
     expect(find.textContaining('搭子：'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    await pushLearning(tester, LearningPage(questionId: id, reviewMode: true));
-    await waitFor(tester, find.textContaining('来自讨论：'));
-    // 取消防剧透之后，旧复习参数不再隐藏来源讨论与参考解法。
-    expect(find.textContaining('来自讨论：'), findsOneWidget);
-    expect(find.textContaining('你：讨论里的条件概率'), findsNothing);
-    expect(find.textContaining('搭子：'), findsNothing);
-    expect(find.text('参考解法'), findsNothing, reason: '这道题没有参考解法');
     expect(tester.takeException(), isNull);
   });
 

@@ -231,12 +231,7 @@ class StudySurface {
           final questionId = row.questionId;
           if (questionId != null) {
             unawaited(
-              openLearning(
-                context,
-                questionId,
-                planItemId: row.item?.id,
-                reviewMode: true,
-              ),
+              openLearning(context, questionId, planItemId: row.item?.id),
             );
           } else if (row.item case final item?) {
             unawaited(openPlanDetail(context, item.id));
