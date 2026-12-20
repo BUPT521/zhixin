@@ -167,6 +167,7 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	h := newHarness(t, map[string]string{
 		"ZHIXIN_ADMIN_TOKEN":                testAdminToken,
 		"ZHIXIN_LLM_DAILY_FREE_POINTS":      "6",
+		"ZHIXIN_PDF_PARSER_PROFILE":         "off",
 		"ZHIXIN_MICRO_YUAN_PER_POINT":       "2000",
 		"ZHIXIN_PDF_PARSER_URL":             upstream.URL,
 		"ZHIXIN_PDF_PARSER_KEY":             "pdf-secret",

@@ -533,11 +533,25 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       blockRegistry: blockRegistry,
       html: html,
     );
-    final withFootnotes =
-        widget.onFootnoteTap != null && normalized.contains('[^')
-        ? _rewriteFootnoteRefs(
+    final hasFootnotes =
+        normalized.contains('[^') && _hasFootnoteDefinitions(normalized);
+    final footnoteNumbers = hasFootnotes
+        ? _assignFootnoteNumbers(
             normalized,
             collectedDefinitions,
+            useDollarSignsForLatex: widget.useDollarSignsForLatex,
+          )
+        : const <String, int>{};
+    if (footnoteNumbers.isNotEmpty) {
+      _collectRawFootnotes(normalized, footnoteNumbers);
+    } else if (_footnoteBodies.isNotEmpty) {
+      _footnoteBodies.clear();
+    }
+    final withFootnotes =
+        widget.onFootnoteTap != null && footnoteNumbers.isNotEmpty
+        ? _rewriteFootnoteRefs(
+            normalized,
+            footnoteNumbers,
             useDollarSignsForLatex: widget.useDollarSignsForLatex,
           )
         : normalized;
@@ -809,7 +823,6 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       // 只有没查过任何定义的段才会进共享缓存，查找记录照样是空的。
       _lookups[segment] = <String>{};
       streamingMarkdownDiagnostics.sharedDocumentHits += 1;
-      _collectFootnotes(shared);
       return shared;
     }
     streamingMarkdownDiagnostics.parses += 1;
@@ -821,7 +834,6 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       html: html,
       definitions: _definitions.recording(lookups),
     );
-    _collectFootnotes(document);
     if (share && lookups.isEmpty) {
       _SharedMarkdownCache.storeDocument(
         segment,
@@ -834,82 +846,64 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     return document;
   }
 
-  void _collectFootnotes(MdDocument document) {
-    for (final node in document.children) {
-      if (node is! MdFootnoteDefinitions) continue;
-      for (final footnote in node.footnotes) {
-        final buffer = StringBuffer();
-        _appendPlainText(footnote.children, buffer);
-        final body = buffer.toString().trim();
-        if (body.isNotEmpty) _footnoteBodies[footnote.number] = body;
+  /// 直接从规范化源码中提取每个已定义脚注的原始 Markdown 正文，保留加粗、
+  /// 链接目标、公式、表格与容器语法，避免 AST 压成纯文本时丢失信息。
+  void _collectRawFootnotes(String source, Map<String, int> footnoteNumbers) {
+    _footnoteBodies.clear();
+    final lines = source.split('\n');
+    ({String marker, int count})? fence;
+    var i = 0;
+    while (i < lines.length) {
+      final line = lines[i];
+      final unquoted = _unquoteLine(line);
+      final opens = fence == null ? _fenceAt(unquoted) : null;
+      if (fence != null || opens != null) {
+        if (fence != null && _closesFence(unquoted, fence)) {
+          fence = null;
+        } else if (opens != null) {
+          fence = opens;
+        }
+        i += 1;
+        continue;
       }
-    }
-  }
-
-  static void _appendPlainText(List<MdNode> nodes, StringBuffer buffer) {
-    for (final node in nodes) {
-      switch (node) {
-        case MdText(:final text):
-          buffer.write(text);
-        case MdInlineCode(:final text):
-          buffer.write(text);
-        case MdInlineLatex(:final tex):
-          buffer.write('\$$tex\$');
-        case MdBlockLatex(:final tex):
-          buffer.write('\$\$$tex\$\$');
-        case MdCodeBlock(:final code):
-          buffer.write(code);
-        case MdLineBreak():
-          buffer.write('\n');
-        case MdParagraph(:final children):
-          if (buffer.isNotEmpty) buffer.write('\n');
-          _appendPlainText(children, buffer);
-        case MdHeading(:final children):
-          _appendPlainText(children, buffer);
-        case MdBlockQuote(:final children):
-          _appendPlainText(children, buffer);
-        case MdBold(:final children):
-          _appendPlainText(children, buffer);
-        case MdItalic(:final children):
-          _appendPlainText(children, buffer);
-        case MdStrike(:final children):
-          _appendPlainText(children, buffer);
-        case MdUnderline(:final children):
-          _appendPlainText(children, buffer);
-        case MdSuperscript(:final children):
-          _appendPlainText(children, buffer);
-        case MdSubscript(:final children):
-          _appendPlainText(children, buffer);
-        case MdHighlight(:final children):
-          _appendPlainText(children, buffer);
-        case MdLink(:final children):
-          _appendPlainText(children, buffer);
-        case MdCheckbox(:final children):
-          _appendPlainText(children, buffer);
-        case MdRadio(:final children):
-          _appendPlainText(children, buffer);
-        case MdUnorderedList(:final items):
-          for (final item in items) {
-            if (buffer.isNotEmpty) buffer.write('\n');
-            _appendPlainText(item.children, buffer);
+      final match = _footnoteDefStart.firstMatch(line);
+      if (match == null) {
+        i += 1;
+        continue;
+      }
+      final label = match.group(1)!;
+      final number = footnoteNumbers[label.toLowerCase()];
+      final bodyLines = <String>[match.group(2)!];
+      var j = i + 1;
+      while (j < lines.length) {
+        final next = lines[j];
+        if (next.trim().isEmpty) {
+          var peek = j + 1;
+          while (peek < lines.length && lines[peek].trim().isEmpty) {
+            peek += 1;
           }
-        case MdOrderedList(:final items):
-          for (final item in items) {
-            if (buffer.isNotEmpty) buffer.write('\n');
-            _appendPlainText(item.children, buffer);
+          if (peek < lines.length && _footnoteIndent.hasMatch(lines[peek])) {
+            while (j < peek) {
+              bodyLines.add('');
+              j += 1;
+            }
+            continue;
           }
-        case MdImage(:final alt):
-          buffer.write(alt);
-        case MdSourceTag(:final id):
-          buffer.write('[$id]');
-        case MdFootnoteReference(:final number):
-          buffer.write('[$number]');
-        case MdTable():
-        case MdFootnoteDefinitions():
-        case MdHorizontalRule():
-        case MdCustomBlock():
           break;
+        }
+        final cont = _footnoteIndent.firstMatch(next);
+        if (cont == null) break;
+        bodyLines.add(next.substring(cont.end));
+        j += 1;
       }
+      while (bodyLines.isNotEmpty && bodyLines.last.trim().isEmpty) {
+        bodyLines.removeLast();
+      }
+      if (number != null) {
+        final body = bodyLines.join('\n').trim();
+        if (body.isNotEmpty) _footnoteBodies[number] = body;
+      }
+      i = j;
     }
   }
 
@@ -1010,6 +1004,14 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
           holdMathDollars: widget.useDollarSignsForLatex,
           html: html,
         );
+    if (!_holdExpired && widget.config.inlinePatterns != null) {
+      final highlightHold = _partialHighlightStart(
+        last.substring(scanFrom, mathStart),
+      );
+      if (highlightHold != null && scanFrom + highlightHold < safe) {
+        safe = scanFrom + highlightHold;
+      }
+    }
     final tailStart = source.lastIndexOf(last);
     if (tailStart >= 0) {
       final floor = _holdHighWater - tailStart;
@@ -2248,12 +2250,172 @@ final RegExp _partialDollarCloser = RegExp(r'(?<!\\)\$$');
 
 const String _footnoteSchemePrefix = 'zhixin-footnote://';
 final RegExp _footnoteRefPattern = RegExp(r'\[\^([^\s\[\]]+)\]');
+final RegExp _footnoteDefStart = RegExp(
+  r'^\s{0,3}\[\^([^\s\[\]]+)\]:[ \t]?(.*)$',
+);
+final RegExp _footnoteIndent = RegExp(r'^(?: {2,4}|\t)');
+
+/// 识别段内末尾尚未闭合的 `==` 高亮标记，跳过代码段与 `===` 等号串，
+/// 避免流式期间先闪出裸 `==` 再跳成高亮块。
+int? _partialHighlightStart(String text) {
+  if (!text.contains('==')) return null;
+  final n = text.length;
+  int? open;
+  var i = 0;
+  while (i < n) {
+    final c = text.codeUnitAt(i);
+    if (c == 0x5C /* \ */ && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    if (c == 0x60 /* ` */ ) {
+      final close = _codeSpanEnd(text, i);
+      if (close != -1) {
+        i = close;
+        continue;
+      }
+    }
+    if (c == 0x24 /* $ */ &&
+        i + 1 < n &&
+        text.codeUnitAt(i + 1) != 0x24 &&
+        !_isSpace(text.codeUnitAt(i + 1))) {
+      var j = i + 1;
+      var matched = -1;
+      while (j < n && text.codeUnitAt(j) != 0x0A) {
+        if (text.codeUnitAt(j) == 0x5C && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (text.codeUnitAt(j) == 0x24) {
+          if (!_isSpace(text.codeUnitAt(j - 1)) &&
+              (j + 1 >= n || text.codeUnitAt(j + 1) != 0x24)) {
+            matched = j;
+          }
+          break;
+        }
+        j += 1;
+      }
+      if (matched != -1) {
+        i = matched + 1;
+        continue;
+      }
+    }
+    if (c == 0x3D /* = */ ) {
+      var run = 1;
+      while (i + run < n && text.codeUnitAt(i + run) == 0x3D) {
+        run += 1;
+      }
+      if (run == 2) {
+        if (open == null) {
+          if (i + 2 >= n || !_isSpace(text.codeUnitAt(i + 2))) {
+            open = i;
+          }
+        } else {
+          if (i > open + 2 && !_isSpace(text.codeUnitAt(i - 1))) {
+            open = null;
+          }
+        }
+      }
+      i += run;
+      continue;
+    }
+    if (c == 0x0A /* \n */ ) {
+      open = null;
+    }
+    i += 1;
+  }
+  return open;
+}
+
+bool _hasFootnoteDefinitions(String source) => source.contains(']:');
+
+/// 为文档中全部已定义的 `[^label]`（包括位于自定义 `:::` 容器内的引用）
+/// 分配统一编号，优先复用 `MarkdownDefinitions.footnote` 的结果。
+Map<String, int> _assignFootnoteNumbers(
+  String source,
+  MarkdownDefinitions definitions, {
+  required bool useDollarSignsForLatex,
+}) {
+  final numbers = <String, int>{};
+  var next = 1;
+  final shielded = useDollarSignsForLatex && source.contains('\$')
+      ? _shieldInlineDollarMath(source)
+      : null;
+  final input = shielded?.text ?? source;
+  final n = input.length;
+  ({String marker, int count})? fence;
+  var atLineStart = true;
+  var i = 0;
+  while (i < n) {
+    if (atLineStart) {
+      final lineEnd = input.indexOf('\n', i);
+      final end = lineEnd == -1 ? n : lineEnd;
+      final line = input.substring(i, end);
+      final unquoted = _unquoteLine(line);
+      final opens = fence == null ? _fenceAt(unquoted) : null;
+      if (fence != null || opens != null) {
+        if (fence != null && _closesFence(unquoted, fence)) {
+          fence = null;
+        } else if (opens != null) {
+          fence = opens;
+        }
+        i = lineEnd == -1 ? n : lineEnd + 1;
+        continue;
+      }
+      atLineStart = false;
+    }
+    final c = input.codeUnitAt(i);
+    if (c == 0x0A /* \n */ ) {
+      atLineStart = true;
+      i += 1;
+      continue;
+    }
+    if (c == 0x5C /* \ */ && i + 1 < n) {
+      i += 2;
+      continue;
+    }
+    if (c == 0x60 /* ` */ ) {
+      final close = _codeSpanEnd(input, i);
+      if (close != -1) {
+        i = close;
+        continue;
+      }
+    }
+    if (c == 0x5B /* [ */ && i + 1 < n && input.codeUnitAt(i + 1) == 0x5E) {
+      final match = _footnoteRefPattern.matchAsPrefix(input, i);
+      if (match != null) {
+        final after = match.end;
+        final isDefinition = after < n && input.codeUnitAt(after) == 0x3A;
+        if (!isDefinition) {
+          final label = match.group(1)!;
+          final key = label.toLowerCase();
+          if (!numbers.containsKey(key) && definitions.definesFootnote(label)) {
+            final existing = definitions.footnote(label);
+            if (existing != null) {
+              numbers[key] = existing;
+              if (existing >= next) next = existing + 1;
+            } else {
+              while (numbers.values.contains(next)) {
+                next += 1;
+              }
+              numbers[key] = next++;
+            }
+          }
+        }
+        i = after;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return numbers;
+}
 
 /// 将已定义的 `[^label]` 脚注引用改写为内部链接，交给 `inlineLinkBuilder`
 /// 渲染为可点击的上标数字；跳过代码围栏、行内代码、行内公式与脚注定义行本身。
 String _rewriteFootnoteRefs(
   String source,
-  MarkdownDefinitions definitions, {
+  Map<String, int> footnoteNumbers, {
   required bool useDollarSignsForLatex,
 }) {
   final shielded = useDollarSignsForLatex && source.contains('\$')
@@ -2312,7 +2474,9 @@ String _rewriteFootnoteRefs(
         final after = match.end;
         final isDefinition = after < n && input.codeUnitAt(after) == 0x3A;
         final label = match.group(1)!;
-        final number = isDefinition ? null : definitions.footnote(label);
+        final number = isDefinition
+            ? null
+            : footnoteNumbers[label.toLowerCase()];
         if (number != null) {
           buffer.write('[$number]($_footnoteSchemePrefix$number)');
           i = after;

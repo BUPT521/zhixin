@@ -268,6 +268,15 @@ type NowpayPurchase struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type PdfPageCache struct {
+	Sha256    string
+	Profile   string
+	PageNo    int32
+	OwnerID   string
+	Payload   []byte
+	ExpiresAt pgtype.Timestamptz
+}
+
 type SchemaMigration struct {
 	Version   int32
 	Name      string

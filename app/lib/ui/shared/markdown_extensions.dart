@@ -25,26 +25,37 @@ final Map<String, HtmlTag?> zhixinHtmlTags = Map<String, HtmlTag?>.unmodifiable(
   },
 );
 
+final InlinePattern _superscriptPattern = InlinePattern(
+  pattern: RegExp(r'(?<!\[|\^)\^(?!\s)[^\^\s\[\]\n]{1,24}\^(?!\^)'),
+  builder: _buildSuperscriptSpan,
+);
+final InlinePattern _subscriptPattern = InlinePattern(
+  pattern: RegExp(r'(?<!~)~(?!\s)[^~\s\n]{1,24}~(?!~)'),
+  builder: _buildSubscriptSpan,
+);
+final List<InlinePattern> _highlightInnerPatterns =
+    List<InlinePattern>.unmodifiable(<InlinePattern>[
+      _superscriptPattern,
+      _subscriptPattern,
+    ]);
+
 /// 知新正文共用的行内扩展规则。
 ///
 /// 保持顶层唯一引用，避免每次重建重新失效分段与解析缓存。
-/// - `==重点==`：高亮标记（跳过首尾空白与 `===`）。
+/// - `==重点==`：高亮标记（跳过首尾空白与 `===`，支持内部强调/代码等嵌套格式）。
 /// - `^上标^`：短上标（跳过空白与 `[^1]` 脚注语法）。
 /// - `~下标~`：短下标（跳过空白与 `~~删除线~~`）。
+///
+/// 注：`^...^` 与 `~...~` 使用 `WidgetSpan` 渲染以兼容中文字体缺字形与统一缩放，
+/// 代价是 `SelectionArea` 复制时不会带上占位盒中的上下标文字。
 final List<InlinePattern> zhixinInlinePatterns =
     List<InlinePattern>.unmodifiable(<InlinePattern>[
       InlinePattern(
         pattern: RegExp(r'(?<!=)==(?!\s)(?:[^=\n]|=(?!=))+?(?<!\s)==(?!=)'),
         builder: _buildHighlightSpan,
       ),
-      InlinePattern(
-        pattern: RegExp(r'(?<!\[|\^)\^(?!\s)[^\^\s\[\]\n]{1,24}\^(?!\^)'),
-        builder: _buildSuperscriptSpan,
-      ),
-      InlinePattern(
-        pattern: RegExp(r'(?<!~)~(?!\s)[^~\s\n]{1,24}~(?!~)'),
-        builder: _buildSubscriptSpan,
-      ),
+      _superscriptPattern,
+      _subscriptPattern,
     ]);
 
 /// 知新正文共用的块级扩展容器规则。
@@ -75,6 +86,8 @@ class _ContainerDepth extends InheritedWidget {
       oldWidget.depth != depth;
 }
 
+final RegExp _inlineMarkupHint = RegExp(r'[*_`$^~\[<\\]');
+
 InlineSpan _buildHighlightSpan(
   BuildContext context,
   RegExpMatch match,
@@ -87,13 +100,25 @@ InlineSpan _buildHighlightSpan(
       (GptMarkdownTheme.of(context).styleSheet.highlight ??
               const HighlightStyle())
           .resolve(Theme.of(context).colorScheme);
-  return TextSpan(
-    text: inner,
-    style: style.copyWith(
-      backgroundColor: highlight.backgroundColor,
-      color: highlight.color ?? style.color,
-    ),
+  final highlightStyle = style.copyWith(
+    backgroundColor: highlight.backgroundColor,
+    color: highlight.color ?? style.color,
   );
+  if (!_inlineMarkupHint.hasMatch(inner)) {
+    return TextSpan(text: inner, style: highlightStyle);
+  }
+  final rendered = PlusparseRenderer.render(
+    context,
+    inner,
+    GptMarkdownConfig(
+      style: highlightStyle,
+      html: true,
+      htmlTags: zhixinHtmlTags,
+      inlinePatterns: _highlightInnerPatterns,
+    ),
+    inlineOnly: true,
+  );
+  return TextSpan(children: rendered, style: highlightStyle);
 }
 
 InlineSpan _buildSuperscriptSpan(
@@ -224,6 +249,7 @@ class _ContainerBlockSyntax extends MarkdownBlockSyntax {
     r'^(:{3,})\s*([a-zA-Z][a-zA-Z0-9_-]*)(?:\s+(.*))?$',
   );
   static final RegExp _closer = RegExp(r'^(:{3,})\s*$');
+  static final RegExp _codeFence = RegExp(r'^(`{3,}|~{3,})');
 
   static const Set<String> _supportedKinds = <String>{
     'details',
@@ -254,26 +280,56 @@ class _ContainerBlockSyntax extends MarkdownBlockSyntax {
     if (!_supportedKinds.contains(kind)) return null;
     final title = (openMatch.group(3) ?? '').trim();
 
-    var depth = 1;
+    // 维护容器冒号长度栈并跳过代码围栏内部，防止代码示例里的 `:::` 截断容器，
+    // 也避免内层短围栏误关外层长围栏。
+    final stack = <int>[fenceLen];
+    ({String marker, int count})? codeFence;
     var end = startLine + 1;
     while (end < lines.length) {
       final line = lines[end].trimLeft();
+      if (codeFence != null) {
+        final rest = line;
+        var count = 0;
+        while (count < rest.length && rest[count] == codeFence.marker) {
+          count += 1;
+        }
+        if (count >= codeFence.count && rest.substring(count).trim().isEmpty) {
+          codeFence = null;
+        }
+        end += 1;
+        continue;
+      }
+      final fenceMatch = _codeFence.firstMatch(line);
+      if (fenceMatch != null) {
+        final markerRun = fenceMatch.group(1)!;
+        final info = line.substring(markerRun.length);
+        if (!(markerRun[0] == '`' && info.contains('`'))) {
+          codeFence = (marker: markerRun[0], count: markerRun.length);
+          end += 1;
+          continue;
+        }
+      }
       final closeMatch = _closer.firstMatch(line);
-      if (closeMatch != null && closeMatch.group(1)!.length >= fenceLen) {
-        depth -= 1;
-        if (depth == 0) break;
+      if (closeMatch != null) {
+        final closeLen = closeMatch.group(1)!.length;
+        if (closeLen >= stack.last) {
+          stack.removeLast();
+          if (stack.isEmpty) break;
+        }
       } else {
         final nestedOpen = _opener.firstMatch(line);
         if (nestedOpen != null &&
-            nestedOpen.group(1)!.length >= fenceLen &&
             _supportedKinds.contains(nestedOpen.group(2)!.toLowerCase())) {
-          depth += 1;
+          final nestedLen = nestedOpen.group(1)!.length;
+          if (nestedLen <= stack.last) {
+            stack.add(nestedLen);
+          }
         }
       }
       end += 1;
     }
 
-    final closed = depth == 0 && end < lines.length;
+    final closed = stack.isEmpty && end < lines.length;
     final body = lines.sublist(startLine + 1, end).join('\n');
     return MarkdownBlockMatch(
       node: MdCustomBlock(
@@ -303,7 +359,14 @@ class _ContainerVisual {
 
 _ContainerVisual _visualForContainer(BuildContext context, String kind) {
   final theme = context.zhixin;
+  final alert = GptMarkdownTheme.of(context).styleSheet.alert;
   final light = Theme.of(context).brightness == Brightness.light;
+  final tipColor =
+      alert?.tip?.color ??
+      (light ? const Color(0xFF1A7F37) : const Color(0xFF56C96E));
+  final importantColor =
+      alert?.important?.color ??
+      (light ? const Color(0xFF6D28D9) : const Color(0xFFA78BFA));
   return switch (kind) {
     'details' => _ContainerVisual(
       label: '展开详情',
@@ -311,25 +374,29 @@ _ContainerVisual _visualForContainer(BuildContext context, String kind) {
       accent: theme.colors.primary,
     ),
     'tip' => _ContainerVisual(
-      label: '提示',
+      label: alert?.tip?.title ?? '提示',
       icon: FLucideIcons.lightbulb,
-      accent: light ? const Color(0xFF1A7F37) : const Color(0xFF56C96E),
+      accent: tipColor,
+      background: alert?.tip?.backgroundColor,
     ),
     'important' => _ContainerVisual(
-      label: '重点',
+      label: alert?.important?.title ?? '重点',
       icon: FLucideIcons.bookmark,
-      accent: light ? const Color(0xFF6D28D9) : const Color(0xFFA78BFA),
+      accent: importantColor,
+      background: alert?.important?.backgroundColor,
     ),
     'warning' => _ContainerVisual(
-      label: '注意',
+      label: alert?.warning?.title ?? '注意',
       icon: FLucideIcons.triangleAlert,
-      accent: theme.colors.attention,
-      background: theme.colors.attentionContainer,
+      accent: alert?.warning?.color ?? theme.colors.attention,
+      background:
+          alert?.warning?.backgroundColor ?? theme.colors.attentionContainer,
     ),
     'caution' => _ContainerVisual(
-      label: '风险',
+      label: alert?.caution?.title ?? '风险',
       icon: FLucideIcons.circleAlert,
-      accent: theme.colors.error,
+      accent: alert?.caution?.color ?? theme.colors.error,
+      background: alert?.caution?.backgroundColor,
     ),
     'example' => _ContainerVisual(
       label: '例题',
@@ -344,19 +411,52 @@ _ContainerVisual _visualForContainer(BuildContext context, String kind) {
     'theorem' => _ContainerVisual(
       label: '定理',
       icon: FLucideIcons.sparkles,
-      accent: light ? const Color(0xFF6D28D9) : const Color(0xFFA78BFA),
+      accent: importantColor,
     ),
     'summary' => _ContainerVisual(
       label: '小结',
       icon: FLucideIcons.listChecks,
-      accent: light ? const Color(0xFF1A7F37) : const Color(0xFF56C96E),
+      accent: tipColor,
     ),
     _ => _ContainerVisual(
-      label: '说明',
+      label: alert?.note?.title ?? '说明',
       icon: FLucideIcons.info,
-      accent: theme.colors.primary,
+      accent: alert?.note?.color ?? theme.colors.primary,
+      background: alert?.note?.backgroundColor,
     ),
   };
+}
+
+Widget _buildContainerTitle(
+  BuildContext context,
+  String title,
+  TextStyle style,
+  GptMarkdownConfig config,
+) {
+  if (!_inlineMarkupHint.hasMatch(title) && !title.contains('==')) {
+    return Text(title, style: style);
+  }
+  return GptMarkdown(
+    title,
+    style: style,
+    textScaler: TextScaler.noScaling,
+    textDirection: config.textDirection,
+    textAlign: config.textAlign,
+    useDollarSignsForLatex: true,
+    html: config.html,
+    htmlTags: config.htmlTags,
+    inlinePatterns: config.inlinePatterns,
+    inlineDirectives: config.inlineDirectives,
+    imageBuilder: config.imageBuilder,
+    onLinkTap: config.onLinkTap,
+    inlineLinkBuilder: config.inlineLinkBuilder,
+    onLatexTap: config.onLatexTap,
+    inlineLatexBuilder: config.inlineLatexBuilder,
+    blockLatexBuilder: config.blockLatexBuilder,
+    inlineSourceTagBuilder: config.inlineSourceTagBuilder,
+    onSourceTagTap: config.onSourceTagTap,
+    isStreaming: false,
+  );
 }
 
 Widget _buildContainerBlock(
@@ -389,6 +489,7 @@ Widget _buildContainerBlock(
             blockComponents: config.blockComponents,
             imageBuilder: config.imageBuilder,
             onLinkTap: config.onLinkTap,
+            inlineLinkBuilder: config.inlineLinkBuilder,
             onLatexTap: config.onLatexTap,
             inlineLatexBuilder: config.inlineLatexBuilder,
             blockLatexBuilder: config.blockLatexBuilder,
@@ -401,19 +502,21 @@ Widget _buildContainerBlock(
         );
 
   if (meta.kind == 'details') {
+    final titleStyle = theme.text.bodyMedium.copyWith(
+      fontWeight: FontWeight.w600,
+      color: theme.colors.onSurface,
+    );
     return _CollapsibleDisclosure(
-      title: Text(
-        displayTitle,
-        style: theme.text.bodyMedium.copyWith(
-          fontWeight: FontWeight.w600,
-          color: theme.colors.onSurface,
-        ),
-      ),
+      title: _buildContainerTitle(context, displayTitle, titleStyle, config),
       initialExpanded: !node.closed,
       child: node.body.trim().isEmpty ? const SizedBox.shrink() : bodyWidget,
     );
   }
 
+  final titleStyle = theme.text.bodyMedium.copyWith(
+    fontWeight: FontWeight.w600,
+    color: visual.accent,
+  );
   final light = Theme.of(context).brightness == Brightness.light;
   final background =
       visual.background ?? visual.accent.withValues(alpha: light ? 0.07 : 0.13);
@@ -440,12 +543,11 @@ Widget _buildContainerBlock(
                   Icon(visual.icon, size: 15, color: visual.accent),
                   const SizedBox(width: 6),
                   Flexible(
-                    child: Text(
+                    child: _buildContainerTitle(
+                      context,
                       displayTitle,
-                      style: theme.text.bodyMedium.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: visual.accent,
-                      ),
+                      titleStyle,
+                      config,
                     ),
                   ),
                 ],

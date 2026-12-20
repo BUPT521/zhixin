@@ -61,9 +61,13 @@ func (p *Proxy) SetPDFParser(blobs PdfBlobReader, images PdfImageSink, parser Pd
 	p.pdfBlobs = blobs
 	p.pdfImages = images
 	p.pdfParser = parser
+	p.pdfCache = nil
+	if p.cfg.PDFParserProfile != "off" {
+		p.pdfCache, _ = blobs.(PDFPageCache)
+	}
 }
 
-// ParsePDF 处理 POST /v1/materials/pdf/parse：核对邮箱验证状态、按请求页数预留积分、
+// ParsePDF 处理 POST /v1/materials/pdf/parse：核对邮箱验证状态、按未命中页数预留积分、
 // 调用云端解析后端精细解析请求页范围并结算 KindPDF 用量。首次导入 PDF 的轻量解析在
 // 客户端完成，这里只处理客户端按需请求的页面（ADR-0132）。未配置解析后端时返回 503，
 // 不扣减积分。
@@ -116,7 +120,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := p.pdfBlobs.Stat(r.Context(), pr.UserID, sha)
+	ctx := r.Context()
+	_, err := p.pdfBlobs.Stat(ctx, pr.UserID, sha)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "不存在") || strings.Contains(strings.ToLower(err.Error()), "not found") {
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment is not uploaded for this account")
@@ -126,12 +131,58 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	reuse := p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
+	if reuse {
+		unlock, err := p.lockPDF(ctx, sha)
+		if err != nil {
+			return
+		}
+		defer unlock()
+	}
+	// 只接受当前账号已上传、字节与摘要一致的文件。仅知道摘要不能探测缓存。
+	rc, size, err := p.pdfBlobs.Open(ctx, pr.UserID, sha)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment could not be opened")
+		return
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(rc, (64<<20)+1))
+	rc.Close()
+	if readErr != nil || len(raw) > 64<<20 || int64(len(raw)) != size || fmt.Sprintf("%x", sha256.Sum256(raw)) != sha {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
+		return
+	}
+	profile := p.pdfProfile()
+	pages := make(map[int]CachedPDFPage)
+	if reuse {
+		cached, err := p.pdfCache.ReadPDFPages(ctx, sha, profile, in.PageFrom, in.PageTo)
+		if errors.Is(err, ErrPDFRangeTooLarge) {
+			httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "request a smaller PDF page range")
+			return
+		}
+		if err != nil {
+			// 查询故障时不能把原本免费的请求改成付费请求。
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "PDF cache unavailable")
+			return
+		}
+		for _, page := range cached {
+			if page.Number >= in.PageFrom && page.Number <= in.PageTo && strings.TrimSpace(page.Content) != "" {
+				pages[page.Number] = page
+			}
+		}
+	}
+	missing := missingPDFRanges(in.PageFrom, in.PageTo, pages)
+	if len(missing) > 32 {
+		httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "request a smaller PDF page range")
+		return
+	}
+	if len(missing) == 0 {
+		httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{Pages: p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages)})
+		return
+	}
 	perPage := max(int64(0), p.cfg.PDFParserPageMicroYuan)
-	requestedPages := int64(in.PageTo - in.PageFrom + 1)
-	want := requestedPages * perPage
-
+	want := int64(in.PageTo-in.PageFrom+1-len(pages)) * perPage
 	day := p.day()
-	reserved, err := p.quota.Reserve(r.Context(), pr.UserID, day, KindPDF, pr.KeyID, want)
+	reserved, err := p.quota.Reserve(ctx, pr.UserID, day, KindPDF, pr.KeyID, want)
 	if err != nil {
 		if errors.Is(err, ErrQuotaExceeded) {
 			p.writeQuotaExceeded(w, r, pr.UserID, day, KindPDF, quotaReasonOf(err))
@@ -140,40 +191,49 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-
-	rc, objSize, err := p.pdfBlobs.Open(r.Context(), pr.UserID, sha)
-	if err != nil {
-		p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment could not be opened")
-		return
+	var fresh []CachedPDFPage
+	var total int
+	parseCtx := ctx
+	if p.cfg.PDFParserTimeout > 0 {
+		var cancel context.CancelFunc
+		parseCtx, cancel = context.WithTimeout(ctx, p.cfg.PDFParserTimeout)
+		defer cancel()
 	}
-	defer rc.Close()
-
-	out, parseErr := parser.ParsePDF(r.Context(), pr.UserID, sha, rc, objSize, in.PageFrom, in.PageTo)
-	if parseErr != nil {
-		p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
-		if r.Context().Err() != nil {
+	for _, span := range missing {
+		out, parseErr := parser.ParsePDF(parseCtx, pr.UserID, sha, bytes.NewReader(raw), size, span.first, span.last)
+		if parseErr != nil {
+			p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(parseErr, errPDFBlobNotFound) {
+				httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment missing")
+				return
+			}
+			httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "cloud pdf parser request failed")
 			return
 		}
-		if errors.Is(parseErr, errPDFBlobNotFound) {
-			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment missing")
-			return
+		for _, page := range filterPDFPages(out.Pages, span.first, span.last) {
+			item := parsedPDFPage(page, out.Images)
+			total += len(item.Content) + len(item.Label) + ((len(item.Image)+2)/3)*4
+			if total > 64<<20 {
+				p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
+				httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "request a smaller PDF page range")
+				return
+			}
+			pages[item.Number] = item
+			fresh = append(fresh, item)
 		}
-		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "cloud pdf parser request failed")
-		return
 	}
-
-	// 只保留请求页范围内的页，按页码去重并升序；范围外页直接丢弃。
-	pages := filterPDFPages(out.Pages, in.PageFrom, in.PageTo)
-	// 页图字节随解析结果返回时先写入该账号附件；随后只回传实际可下载的哈希，
-	// 避免客户端按 image_hash 下载时 404 导致整次解析失败。
-	p.ingestPDFImages(r.Context(), pr.UserID, out.Images)
-	p.filterDownloadablePDFImages(r.Context(), pr.UserID, pages)
-	actualCost := int64(len(pages)) * perPage
+	if reuse && len(fresh) > 0 {
+		if err := p.pdfCache.SavePDFPages(ctx, pr.UserID, sha, profile, fresh); err != nil {
+			p.log.Warn("PDF cache write failed", "error", err)
+		}
+	}
+	actualCost := int64(len(fresh)) * perPage
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
-
 	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
-		Pages:      pages,
+		Pages:      p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages),
 		CostPoints: MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),
 	})
 }

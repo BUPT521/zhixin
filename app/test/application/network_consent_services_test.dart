@@ -57,6 +57,7 @@ class _RecordingClient extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     paths.add('${request.method} ${request.url.path}');
     if (request.url.path.endsWith('/pdf/parse')) {
+      expect(request.headers['X-Zhixin-PDF-Reuse'], '1');
       final body = request is http.Request
           ? (jsonDecode(request.body) as Map).cast<String, Object?>()
           : const <String, Object?>{};

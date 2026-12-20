@@ -334,6 +334,8 @@ type LLMConfig struct {
 	// PaddleOCRToken 是 PaddleOCR 官方托管 API 的访问令牌；与
 	// ZHIXIN_PDF_PARSER_URL 互斥，token 只用于向官方服务提交与查询任务。
 	PaddleOCRToken string
+	// PDFParserProfile 标识引擎版本与识别参数，off 关闭复用。
+	PDFParserProfile string
 	// PDFParserPageMicroYuan 是每页精细解析的默认预留与结算单价（微元），
 	// 默认 2000 微元/页（即 1 积分/页）。
 	PDFParserPageMicroYuan int64
@@ -534,6 +536,7 @@ func Load(getenv func(string) string) (Config, error) {
 			BackgroundInstancePercent: int(nonnegNum("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT", "60")),
 			PDFParserProvider:         strings.ToLower(strings.TrimSpace(get("ZHIXIN_PDF_PARSER_PROVIDER", ""))),
 			PDFParserURL:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_URL", "")),
+			PDFParserProfile:          strings.TrimSpace(get("ZHIXIN_PDF_PARSER_PROFILE", "v1")),
 			PDFParserKey:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_KEY", "")),
 			PaddleOCRToken:            strings.TrimSpace(get("ZHIXIN_PADDLEOCR_ACCESS_TOKEN", "")),
 			PDFParserPageMicroYuan:    nonnegNum("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN", "2000"),

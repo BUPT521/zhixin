@@ -19,4 +19,13 @@ void main() {
   test('空文本给出空串', () {
     expect(plainSummary('   \n  '), '');
   });
+
+  test('摘要剥离高亮、容器围栏与常见安全 HTML 排版标签', () {
+    const source =
+        ':::details 解析\n'
+        '==核心结论==，<mark>重点</mark>与<kbd>Ctrl</kbd>。\n'
+        ':::\n'
+        '<details><summary>提示</summary>再看 <u>这里</u> H<sub>2</sub>O</details>';
+    expect(plainSummary(source), '核心结论，重点与Ctrl。 提示再看 这里 H2O');
+  });
 }

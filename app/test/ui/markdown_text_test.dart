@@ -1311,4 +1311,65 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('容器内代码围栏中的 ::: 不截断容器，且长围栏与短围栏按长度配对', (tester) async {
+    await tester.pumpWidget(
+      app(
+        '::::details 查看 **示例**\n\n'
+        '```markdown\n'
+        ':::tip\n'
+        '示例内容\n'
+        ':::\n'
+        '```\n\n'
+        ':::tip 内层\n\n'
+        '真正的内层提示[^1]\n\n'
+        ':::\n\n'
+        '围栏后的正文\n\n'
+        '::::\n\n'
+        '[^1]: 详见[参考](https://example.com/guide)与 **粗体说明**',
+        scrollable: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('查看 示例', findRichText: true), findsOneWidget);
+    expect(find.textContaining('**示例**', findRichText: true), findsNothing);
+
+    await tester.tap(find.textContaining('查看', findRichText: true).first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('示例内容', findRichText: true), findsOneWidget);
+    expect(find.textContaining('围栏后的正文', findRichText: true), findsOneWidget);
+    expect(find.textContaining('真正的内层提示', findRichText: true), findsOneWidget);
+
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '脚注 1',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('脚注 [1]'), findsOneWidget);
+    expect(find.textContaining('粗体说明', findRichText: true), findsOneWidget);
+    expect(find.textContaining('参考', findRichText: true), findsOneWidget);
+    expect(find.textContaining('**粗体说明**', findRichText: true), findsNothing);
+    expect(
+      find.textContaining('https://example.com/guide', findRichText: true),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流式未闭合 == 先暂存，闭合后支持嵌套加粗并在深色主题正常渲染', (tester) async {
+    await tester.pumpWidget(app('先看', streaming: true, dark: true));
+    await tester.pumpWidget(app('先看 ==未闭合', streaming: true, dark: true));
+    expect(find.textContaining('未闭合', findRichText: true), findsNothing);
+
+    await tester.pumpWidget(
+      app('先看 ==**加粗重点**== 完成。', streaming: true, dark: true),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('加粗重点', findRichText: true), findsOneWidget);
+    expect(find.textContaining('**加粗重点**', findRichText: true), findsNothing);
+    expect(find.textContaining('==', findRichText: true), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

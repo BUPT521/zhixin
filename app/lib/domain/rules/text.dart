@@ -44,11 +44,20 @@ String truncateCodePoints(String text, int max, {String ellipsis = '…'}) {
 String plainSummary(String text, {int max = 60}) {
   final plain = text
       .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
-      // 行内代码、加粗与斜体按捕获组取回文字：`replaceAll` 的替换串不认 `$1`，
-      // 记录页原先写在这里的三行会把标记换成字面上的 “$1”。
+      .replaceAll(RegExp(r'^\s*:{3,}[^\n]*$', multiLine: true), ' ')
+      // 行内代码、加粗、斜体、高亮与常见安全 HTML 排版标签按捕获组取回文字：
+      // `replaceAll` 的替换串不认 `$1`，直接用回调取出内容。
       .replaceAllMapped(RegExp(r'`([^`]*)`'), (match) => match[1]!)
+      .replaceAllMapped(RegExp(r'==([^=\n]+)=='), (match) => match[1]!)
       .replaceAllMapped(RegExp(r'(\*\*|__)(.*?)\1'), (match) => match[2]!)
       .replaceAllMapped(RegExp(r'(\*|_)(.*?)\1'), (match) => match[2]!)
+      .replaceAllMapped(
+        RegExp(
+          r'</?(?:mark|u|ins|sup|sub|kbd|details|summary|span|small|big)\b[^>]*>',
+          caseSensitive: false,
+        ),
+        (_) => '',
+      )
       .replaceAll(RegExp(r'^\s{0,3}(?:#{1,6}\s+|>\s+)', multiLine: true), '');
   final flat = plain.replaceAll(RegExp(r'\s+'), ' ').trim();
   return truncateCodePoints(flat, max);

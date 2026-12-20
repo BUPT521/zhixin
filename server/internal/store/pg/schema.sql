@@ -446,6 +446,19 @@ CREATE TABLE attachment (
 );
 CREATE INDEX attachment_probe_idx ON attachment (COALESCE(probe_at, created_at), user_id, sha256);
 
+CREATE TABLE pdf_page_cache (
+  sha256       TEXT NOT NULL,
+  profile      TEXT NOT NULL,
+  page_no      INTEGER NOT NULL CHECK (page_no BETWEEN 1 AND 5000),
+  owner_id     TEXT NOT NULL,
+  payload      BYTEA NOT NULL,
+  expires_at   TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (sha256, profile, page_no),
+  FOREIGN KEY (owner_id, sha256) REFERENCES attachment(user_id, sha256) ON DELETE CASCADE
+);
+CREATE INDEX pdf_page_cache_expiry ON pdf_page_cache (expires_at);
+CREATE INDEX pdf_page_cache_owner ON pdf_page_cache (owner_id, sha256);
+
 -- 模型来源：一个基础地址、接口协议与一把 key，由管理后台维护（ADR-0029、
 -- ADR-0035、ADR-0133）。protocol 为 dashscope 时走百炼原生文本向量接口，只用于
 -- 嵌入模型；默认的 openai 走 OpenAI 兼容接口。key 只存 AES-256-GCM 密文，密钥是

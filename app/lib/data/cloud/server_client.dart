@@ -618,6 +618,7 @@ class ServerClient {
       'POST',
       '/v1/materials/pdf/parse',
       accessToken: accessToken,
+      headers: const {'X-Zhixin-PDF-Reuse': '1'},
       body: {'sha256': sha256, 'page_from': pageFrom, 'page_to': pageTo},
     );
     return ServerPdfParseResult.fromJson(json);

@@ -79,6 +79,8 @@ type Proxy struct {
 	pdfImages       PdfImageSink
 	pdfParser       PdfParser
 	hostedPDFParser *paddleOCRHostedParser
+	pdfCache        PDFPageCache
+	pdfFlights      sync.Map
 }
 
 // NewRoutedHandler 使用服务端从数据库读出的路由快照。quota 负责预留与结算，

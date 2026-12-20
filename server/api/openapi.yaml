@@ -1129,14 +1129,16 @@ paths:
       summary: 按页精细解析已上传的 PDF 材料并计入共享积分
       description: |
         首次导入 PDF 由客户端在端侧完成轻量文字提取，本接口只负责按需精细解析（ADR-0132）。
-        读取客户端已通过 `PUT /v1/blobs/{sha256}` 上传的 PDF 文件，把原始字节连同请求页范围
-        `[page_from, page_to]`（1-based 闭区间）交给上游 PaddleOCR 文档解析服务，上游只应处理
-        请求范围内的页面。服务端只保留范围内的页，按 `page_no` 去重并升序返回（复杂页可附
+        校验当前账号上传的原件。请求头 `X-Zhixin-PDF-Reuse: 1` 允许按原件哈希、引擎配置与页码复用七天内的结果。
+        命中页不调用上游、不预留或扣分。缺少此请求头时不读取或写入缓存。原始字节连同未命中的页范围
+         `[page_from, page_to]`（1-based 闭区间）交给当前实例配置的解析服务，上游只应处理
+        请求的缺页范围。服务端只保留范围内的页，按 `page_no` 去重并升序返回（复杂页可附
         关联图像哈希），并按实际成本通过统一积分链路计入每日免费额度与已购买积分余额：
-        额度预留按请求页数乘以每页单价计算，结算时只计算请求范围内正文非空的页，
+        额度预留按未命中页数乘以每页单价计算，结算时只计算新识别且正文非空的页，
         同一页码只计一次，没有成功页时不扣分（ADR-0125）。未确认邮箱
         返回 403 `contact_unverified`；PDF 附件尚未上传返回 404 `not_found`；积分不足返回
         429 `quota_exceeded`；实例未配置解析后端返回 503 `unavailable`（不扣减积分）；
+        超出结果容量或缺页分段过多时返回 413，请缩小范围。缓存查询失败时返回 503，不扣分。
         解析后端失败或超时返回 502 `upstream_failed`，释放预留并按失败结算 0。
       requestBody:
         required: true
@@ -1156,6 +1158,7 @@ paths:
         "429": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
   /v1/app/releases:
     get:
       tags: [app]
