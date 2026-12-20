@@ -213,17 +213,26 @@ class DiscussionController extends ChangeNotifier {
       !_readFailed &&
       _draftMessages.isEmpty;
 
+  // 分页、订阅和草稿都以新列表替换旧列表。同一批消息在查找、定位和
+  // 组装时间线时共享去重结果，任意一路换页都会使缓存失效。
+  (List<ChatMessage>, List<ChatMessage>?, List<ChatMessage>)? _messageSources;
+  List<ChatMessage> _mergedMessages = const [];
+
   /// 屏幕上正在显示的消息：更早几页 + 订阅最近一页 + 待回填草稿，按编号去重。
   List<ChatMessage> get messages {
+    final sources = (_olderMessages, _view?.messages, _draftMessages);
+    if (sources == _messageSources) return _mergedMessages;
     final seen = <String>{};
-    return [
+    _mergedMessages = List.unmodifiable([
       for (final message in _olderMessages)
         if (seen.add(message.id)) message,
       for (final message in _view?.messages ?? const <ChatMessage>[])
         if (seen.add(message.id)) message,
       for (final message in _draftMessages)
         if (seen.add(message.id)) message,
-    ];
+    ]);
+    _messageSources = sources;
+    return _mergedMessages;
   }
 
   void _notify() {
@@ -242,11 +251,19 @@ class DiscussionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _searchWasOpen = false;
+  String? _previousHighlight;
+
   void _notifySearch() {
     if (_disposed) return;
-    _contextBarSignal.fire();
+    final changed = _searchWasOpen != search.open;
+    _searchWasOpen = search.open;
+    if (changed) _headerSignal.fire();
     _searchSignal.fire();
-    _timelineSignal.fire();
+    if (changed || _previousHighlight != highlightedMessageId) {
+      _previousHighlight = highlightedMessageId;
+      _timelineSignal.fire();
+    }
     notifyListeners();
   }
 

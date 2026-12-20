@@ -41,6 +41,7 @@ class FakeTimeline extends BuddyTimelineAdapter {
     this.scrollable = false,
     this.hasOlder = false,
     this.emptyState,
+    this.bottomClearance,
   });
 
   @override
@@ -51,6 +52,8 @@ class FakeTimeline extends BuddyTimelineAdapter {
   final bool hasOlder;
   @override
   final Widget? emptyState;
+  @override
+  final ValueNotifier<double>? bottomClearance;
 
   var loaded = 0;
   var accepted = 0;
@@ -101,6 +104,31 @@ ChatMessage reply(String id, String content) => ChatMessage(
 );
 
 void main() {
+  testWidgets('输入条高度连续变化时保留已有消息，只调整倒序列表底部留白', (tester) async {
+    final clearance = ValueNotifier(76.0);
+    addTearDown(clearance.dispose);
+    final timeline = FakeTimeline(
+      [BuddyMessageEntry(message: reply('answer', '**第一段**\n\n第二段'))],
+      scrollable: true,
+      bottomClearance: clearance,
+    );
+    await tester.pumpWidget(
+      wrap(BuddyTimeline(adapter: timeline), scrollable: true),
+    );
+    final finder = find.byType(DiscussionMessage);
+    final original = tester.widget<DiscussionMessage>(finder);
+    final bottom = tester.getBottomLeft(finder).dy;
+    for (final height in [90.0, 120.0, 76.0]) {
+      clearance.value = height;
+      await tester.pump();
+      expect(tester.widget<DiscussionMessage>(finder), same(original));
+      expect(
+        tester.getBottomLeft(finder).dy,
+        closeTo(bottom + 76 - height, 0.1),
+      );
+    }
+  });
+
   testWidgets('待确认的记忆卡片沿用共用的确认与忽略操作', (tester) async {
     final timeline = FakeTimeline([BuddyMemoryEntry(memory())]);
     await tester.pumpWidget(wrap(BuddyTimeline(adapter: timeline)));
