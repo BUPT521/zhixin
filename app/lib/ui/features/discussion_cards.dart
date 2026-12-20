@@ -615,7 +615,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
   }
 }
 
-/// 提案卡里的一道题：勾选框与题干、页码、题图、知识点与参考解法。
+/// 提案卡里的一道题：勾选框与题干、页码、题图、标签与参考解法。
 class _ProposalQuestionRow extends StatelessWidget {
   const _ProposalQuestionRow({
     super.key,
@@ -688,7 +688,7 @@ class _ProposalQuestionRow extends StatelessWidget {
                   ],
                   if (draft.suggestedTags.isNotEmpty) ...[
                     SizedBox(height: 2),
-                    Text('知识点：${draft.suggestedTags.join('、')}', style: muted),
+                    Text('标签：${draft.suggestedTags.join('、')}', style: muted),
                   ],
                   if (draft.referenceSolution.isNotEmpty) ...[
                     SizedBox(height: 2),

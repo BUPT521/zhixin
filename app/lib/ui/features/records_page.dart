@@ -349,7 +349,7 @@ class _RecordsPageState extends State<RecordsPage>
     });
   }
 
-  /// 掌握度、知识点与到期变化只重读题目，讨论与材料保持原来的订阅。
+  /// 掌握度、标签与到期变化只重读题目，讨论与材料保持原来的订阅。
   void _reloadQuestions() {
     setState(() {
       _notice = null;

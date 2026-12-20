@@ -253,7 +253,7 @@ class ContextService {
     );
   }
 
-  /// 题库里出现过的知识点名称，供模型在提案与批改时沿用已有写法。
+  /// 题库里出现过的标签名称，供模型在提案与批改时沿用已有写法。
   Future<List<String>> _availableTags() async {
     final repository = questions;
     if (repository == null) return const [];

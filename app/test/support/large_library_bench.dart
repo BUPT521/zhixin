@@ -144,12 +144,12 @@ Future<Map<String, Object?>> seedLargeLibrary({
       final tagsByGoal = <String, List<String>>{};
       for (var g = 0; g < goalIds.length; g++) {
         final list = <String>[
-          for (var k = 0; k < 3; k++) '知识点 ${g + 1}-${k + 1}',
+          for (var k = 0; k < 3; k++) '标签 ${g + 1}-${k + 1}',
         ];
         tagsByGoal[goalIds[g]] = list;
       }
       final unassignedTags = <String>[
-        for (var k = 0; k < 4; k++) '通用知识点 ${k + 1}',
+        for (var k = 0; k < 4; k++) '通用标签 ${k + 1}',
       ];
 
       final materialIds = <String>[];

@@ -769,7 +769,7 @@ void main() {
     );
     expect(deferred!.payload!.questionProposals.last.deferred, isTrue);
 
-    // 收入题库：按改好的题干保存，页码、参考解法、知识点仍取自原提案。
+    // 收入题库：按改好的题干保存，页码、参考解法、标签仍取自原提案。
     await tester.ensureVisible(find.text('收进题库'));
     await tester.tap(find.text('收进题库'));
     await settle(tester);

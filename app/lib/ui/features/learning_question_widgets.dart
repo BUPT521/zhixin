@@ -133,7 +133,7 @@ class _QuizFoldState extends State<QuizFold> {
   }
 }
 
-/// 题卡：题干、题图缩略图、知识点、掌握度四格与文字、来源与只读相似题。
+/// 题卡：题干、题图缩略图、标签、掌握度四格与文字、来源与只读相似题。
 ///
 /// 订正视图通过 [showReference] 等开关复用同一张题卡，参考解法统一放在订正
 /// 内容里折叠。
@@ -248,8 +248,7 @@ class QuizQuestionCard extends StatelessWidget {
             runSpacing: 4,
             children: [
               for (final tag in question.tags) _TagChip(label: tag),
-              if (question.tags.isEmpty)
-                Text('未加知识点', style: _noteStyle(theme)),
+              if (question.tags.isEmpty) Text('未加标签', style: _noteStyle(theme)),
             ],
           ),
           const SizedBox(height: 4),

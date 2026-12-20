@@ -41,6 +41,33 @@ void main() {
     expect(calmTeacherPersona.text, isNot(contains('三句话')));
   });
 
+  test('提示词不再保留已删除的提示阶梯与防剧透段落', () {
+    final text = PromptText.instance;
+    for (final removed in const [
+      'request.hint_level',
+      'request.review_guard',
+      'system.rule.review_guard',
+      'system.review_spoiler_hidden',
+      'system.attempt_hint',
+    ]) {
+      expect(
+        text.keys,
+        isNot(contains(removed)),
+        reason: '已删除的段落不应回来：$removed',
+      );
+    }
+    for (final key in text.keys) {
+      expect(text[key], isNot(contains('防剧透')), reason: '$key 仍在讲防剧透');
+      expect(
+        text[key],
+        isNot(contains('reviewMode')),
+        reason: '$key 仍在讲 reviewMode',
+      );
+      expect(text[key], isNot(contains('跳级')), reason: '$key 仍在讲跳级');
+      expect(text[key], isNot(contains('L1')), reason: '$key 仍在讲 L1 至 L5 阶梯');
+    }
+  });
+
   test('单遍替换：替换值里出现的另一个占位符不会被再展开一次', () {
     final text = PromptText.instance;
     // 用户写下的目标名里带着 {{due}}，它不能被当成归属段落的截止日期占位符。
