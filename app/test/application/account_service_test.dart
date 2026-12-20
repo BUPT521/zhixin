@@ -32,7 +32,7 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 import '../support/fake_server.dart';
 import '../support/test_db.dart';
 
-/// 保存模型配置的用例用固定时刻：提交时间与截止小时口径都落在这里。
+/// 保存模型配置的用例用固定时刻：提交时间落在这里。
 DateTime _fixedClock() => DateTime(2026, 11, 7, 20);
 
 void main() {

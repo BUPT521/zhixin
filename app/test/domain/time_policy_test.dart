@@ -20,6 +20,39 @@ void main() {
     );
   });
 
+  test('凌晨时刻仍算当天，跨过零点才换天', () {
+    // 1.0.0 取消每日截止小时（ADR-0154），原来的凌晨 4 点切日不再生效。
+    final earlyMorning = DateTime(2026, 11, 7, 3, 30);
+    final policy = policyAt(earlyMorning);
+    expect(policy.naturalDate(earlyMorning), DateTime(2026, 11, 7));
+    final range = policy.naturalDayRange(earlyMorning);
+    expect(range.start, DateTime(2026, 11, 7));
+    expect(range.endExclusive, DateTime(2026, 11, 8));
+
+    final beforeMidnight = DateTime(2026, 11, 6, 23, 59);
+    final afterMidnight = DateTime(2026, 11, 7, 0, 1);
+    expect(policy.naturalDate(beforeMidnight), DateTime(2026, 11, 6));
+    expect(policy.naturalDate(afterMidnight), DateTime(2026, 11, 7));
+    expect(
+      policy
+          .naturalDate(afterMidnight)
+          .difference(policy.naturalDate(beforeMidnight))
+          .inDays,
+      1,
+    );
+  });
+
+  test('数据库里的 UTC 时刻按设备本地时区取自然日', () {
+    final utc = DateTime.utc(2026, 11, 15, 16, 30);
+    final local = utc.toLocal();
+    final policy = policyAt(local);
+
+    expect(
+      policy.naturalDate(utc),
+      DateTime(local.year, local.month, local.day),
+    );
+  });
+
   test('自然周从周一零点起算，跨月也取同一周区间', () {
     final monday = DateTime(2026, 11, 9, 0, 56);
     final policy = policyAt(monday);

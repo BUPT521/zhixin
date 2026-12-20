@@ -271,7 +271,7 @@ class _RecordsPageState extends State<RecordsPage>
     super.didChangeDependencies();
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
-    // 截止小时改变与整库恢复都会推进数据版本；页面常驻，日期分组要跟着重画。
+    // 整库恢复、清空与导入都会推进数据版本；页面常驻，日期分组要跟着重画。
     final nextVersion = AppScope.of(context).dataVersion;
     if (_dataVersion != nextVersion) {
       _dataVersion?.removeListener(_onDataVersionChanged);
@@ -469,7 +469,7 @@ class _RecordsPageState extends State<RecordsPage>
     _recordedActiveTab = true;
     AppScope.of(context).recordTelemetryFeature('library');
     _ensurePreloaded();
-    // 期间可能改过截止小时，切回来按当前口径重排一次日期分组。
+    // 期间可能恢复或清空过数据，切回来按当前数据重排一次日期分组。
     setState(() {});
   }
 
@@ -783,7 +783,7 @@ class _RecordsPageState extends State<RecordsPage>
     },
   );
 
-  /// 到期筛选在已读题目里的判定：已到期看复习规则，今天与三天内看归属日。
+  /// 到期筛选在已读题目里的判定：已到期看复习规则，今天与三天内看自然日。
   bool _matchesDue(Question question, RecordsDueFilter due) {
     final policy = AppScope.of(context).timePolicy;
     final now = policy.now;
@@ -793,12 +793,12 @@ class _RecordsPageState extends State<RecordsPage>
         return question.isDueAt(now);
       case RecordsDueFilter.today:
         if (next == null) return false;
-        return policy.attributionDate(next) == policy.attributionDate(now);
+        return policy.naturalDate(next) == policy.naturalDate(now);
       case RecordsDueFilter.threeDays:
         if (next == null) return false;
         final days = policy
-            .attributionDate(next)
-            .difference(policy.attributionDate(now))
+            .naturalDate(next)
+            .difference(policy.naturalDate(now))
             .inDays;
         return days >= 0 && days <= 3;
       case RecordsDueFilter.unscheduled:
@@ -808,7 +808,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   String _goalLabel(String? goalId) => goalNameOf(_goals, goalId);
 
-  /// 下次复习日期与状态按学习日口径写成一句，放在题目行的辅助行里。
+  /// 下次复习日期与状态按自然日口径写成一句，放在题目行的辅助行里。
   String _reviewLabel(Question question) {
     final next = question.nextReviewAt;
     if (next == null) {
@@ -816,8 +816,8 @@ class _RecordsPageState extends State<RecordsPage>
     }
     final policy = AppScope.of(context).timePolicy;
     final days = policy
-        .attributionDate(next)
-        .difference(policy.attributionDate(policy.now))
+        .naturalDate(next)
+        .difference(policy.naturalDate(policy.now))
         .inDays;
     if (days < 0) return '已到期';
     if (days == 0) return '今天到期';
@@ -1954,11 +1954,11 @@ class _RecordsPageState extends State<RecordsPage>
 
     final groups = <String, List<ConversationRecord>>{};
     final policy = AppScope.of(context).timePolicy;
-    final today = policy.attributionDate(policy.now);
+    final today = policy.naturalDate(policy.now);
     for (final entry in items) {
       final key = entry.date.year <= 1970
           ? '更早'
-          : relativeDayHeading(policy.attributionDate(entry.date), now: today);
+          : relativeDayHeading(policy.naturalDate(entry.date), now: today);
       groups.putIfAbsent(key, () => []).add(entry.record);
     }
 

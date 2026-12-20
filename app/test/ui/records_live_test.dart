@@ -182,6 +182,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('讨论按自然日分组，零点后的记录不再并到前一天', (tester) async {
+    // 时钟先停在零点前，再拨到零点后：两条讨论的最近更新时间分属两天。
+    var now = DateTime(2026, 11, 15, 23, 30);
+    await openApp(tester, clock: () => now);
+    await seed(
+      tester,
+      () => scope!.chat.discussion.createConversation(title: '零点前的讨论'),
+    );
+    now = DateTime(2026, 11, 16, 0, 30);
+    await seed(
+      tester,
+      () => scope!.chat.discussion.createConversation(title: '零点后的讨论'),
+    );
+    // 分组以“今天”为 11 月 16 日计算：凌晨 1 点的记录按自然日算当天。
+    now = DateTime(2026, 11, 16, 1, 0);
+
+    await openLibrary(tester);
+    await openDiscussions(tester);
+    await pumpUntil(tester, find.text('零点后的讨论'));
+    expect(find.text('零点前的讨论'), findsOneWidget);
+    expect(find.textContaining('今天 ·'), findsOneWidget);
+    expect(find.textContaining('昨天 ·'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('撤销与整库恢复之后，学习库按当前数据重读', (tester) async {
     await openApp(tester);
     await openLibrary(tester);

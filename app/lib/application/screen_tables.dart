@@ -56,7 +56,7 @@ abstract final class ScreenTables {
   /// 记忆页：记忆条目。
   static const Set<String> memoryPage = {'memory'};
 
-  /// 设置页：截止小时与拍照方式都在 `app_meta` 里。
+  /// 设置页：拍照方式等设置都在 `app_meta` 里。
   static const Set<String> settings = {'app_meta'};
 
   /// 安排页的目标选项。
