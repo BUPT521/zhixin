@@ -243,28 +243,25 @@ class _StreamingFooterState extends State<_StreamingFooter>
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final status = widget.statusLabel;
-    return AnimatedBuilder(
-      animation: _opacity,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          StreamingHint(opacity: _opacity),
-          if (status != null) ...[
-            SizedBox(width: theme.space.sm),
-            Flexible(
-              child: AnimatedLabel(
-                status,
-                alignment: Alignment.centerLeft,
-                textAlign: TextAlign.start,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
+    // 三点画笔已直接监听透明度，淡出不需要逐帧重建整行。
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StreamingHint(opacity: _opacity),
+        if (status != null) ...[
+          SizedBox(width: theme.space.sm),
+          Flexible(
+            child: AnimatedLabel(
+              status,
+              alignment: Alignment.centerLeft,
+              textAlign: TextAlign.start,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
               ),
             ),
-          ],
+          ),
         ],
-      ),
-      builder: (context, child) => child!,
+      ],
     );
   }
 }

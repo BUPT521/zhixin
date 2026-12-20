@@ -18,7 +18,7 @@ const String streamingMarkdownProbeStdoutPrefix =
 const int streamingMarkdownProbePayloadVersion = 1;
 
 /// 真机探针与报告口径版本。
-const int streamingMarkdownProbeVersion = 1;
+const int streamingMarkdownProbeVersion = 2;
 
 /// PLK110 的 120Hz 预算与用作参考的 60Hz 预算，阈值统一以微秒比较。
 const int streamingMarkdownProbeBudgetHz = 120;

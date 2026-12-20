@@ -200,6 +200,9 @@ void main() {
     final saved = await _saveProbeReport(report, generatedAt);
     report['output_files'] = saved.files;
     report['latest_output_files'] = saved.latest;
+    // 默认 drive 结束后会卸载测试包，长日志也可能截断。由驱动在主机
+    // build/integration_response_data.json 再保留一份完整的逐帧数据。
+    binding.reportData = report;
     final pretty = '${const JsonEncoder.withIndent('  ').convert(report)}\n';
     for (final path in <String>[...saved.files, ...saved.latest]) {
       await File(path).writeAsString(pretty, flush: true);
@@ -252,8 +255,7 @@ Future<_ProbeRunResult> _runProbeOnce({
 
     if (input.prefix.isNotEmpty) {
       streamingMarkdownDiagnostics.reset();
-      buffer.showPartial(input.prefix);
-      await tester.pump();
+      await _deliver(tester, buffer, input.prefix);
       // 等前缀完成渐显、块入场，再把前缀帧全部算完并清掉。
       await Future<void>.delayed(settle);
     }
@@ -263,8 +265,7 @@ Future<_ProbeRunResult> _runProbeOnce({
 
     final startWallUs = DateTime.now().microsecondsSinceEpoch;
     // 场景要求的一次到达：只有一个 showPartial 调用，不人为分片。
-    buffer.showPartial(input.fullText);
-    await tester.pump();
+    await _deliver(tester, buffer, input.fullText);
     await Future<void>.delayed(settle);
 
     final collected = await _collectWindowFrames(
@@ -310,6 +311,29 @@ Future<_ProbeRunResult> _runProbeOnce({
   }
 }
 
+// 默认测试策略在 pump 后会跳过动画帧，一直开 fullyLive 又会让测试框架
+// 在动画结束后继续请求空帧。只在生产组件仍请求下一帧时保持实时绘制。
+Future<void> _deliver(
+  WidgetTester tester,
+  StreamingReplyBuffer buffer,
+  String text,
+) async {
+  final binding = IntegrationTestWidgetsFlutterBinding.instance;
+  final previous = binding.framePolicy;
+  void checkNextFrame(Duration _) {
+    if (binding.hasScheduledFrame) {
+      binding.addPostFrameCallback(checkNextFrame);
+    } else {
+      binding.framePolicy = previous;
+    }
+  }
+
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  binding.addPostFrameCallback(checkNextFrame);
+  buffer.showPartial(text);
+  await tester.pump();
+}
+
 Widget _probeApp(StreamingReplyBuffer buffer, Key key) {
   final style = zhixinTheme.textTheme.bodyLarge;
   return MaterialApp(
@@ -345,6 +369,7 @@ Map<String, Object?> _readDeviceSnapshot(BuildContext context) {
     'accessible_navigation': media.accessibleNavigation,
     'platform': Platform.operatingSystem,
     'platform_version': Platform.operatingSystemVersion,
+    'display_refresh_hz': View.of(context).display.refreshRate,
     'target_refresh_hz': streamingMarkdownProbeBudgetHz,
   };
 }

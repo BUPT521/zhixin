@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart' show GestureRecognizer;
-import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, Ticker;
 import 'package:flutter/widgets.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart'
@@ -125,18 +125,22 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   final Map<(int, String), String> _plainText = {};
   final _segmentCache = MarkdownSegmentCache();
   final List<ValueNotifier<int>> _segmentFrames = [];
+  final List<Widget?> _settledViews = [];
 
   MarkdownDefinitions _definitions = MarkdownDefinitions.empty;
   List<String> _segments = const [];
   final List<List<InlineSpan>> _rendered = [];
   final List<int> _starts = [];
   final List<int> _counts = [];
+  final List<bool> _atomic = [];
+  final List<bool> _fadeTogether = [];
+  Duration? _burstStart;
+  int? _batchCallback;
   int _total = 0;
   bool _prepared = false;
 
-  /// 上一次规范化后的原文与合法 UTF-16 结果，追加时据此只检查新增文本。
+  /// 上一次规范化后的原文与 UTF-16 检查结果，追加时据此只检查新增文本。
   String _trimmedSource = '';
-  String _wellFormedSource = '';
   bool _wellFormedReusable = true;
 
   /// 上次渲染读取的环境样式；只有它变化才需要丢弃样式相关的缓存。
@@ -192,6 +196,8 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       _stamps.reset();
       _mountOffset = 0;
       _holdHighWater = 0;
+      _burstStart = null;
+      _settledViews.clear();
     }
   }
 
@@ -231,9 +237,12 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   void _invalidateRendering() {
     _spans.clear();
     _settled.clear();
+    _settledViews.clear();
     _rendered.clear();
     _starts.clear();
     _counts.clear();
+    _atomic.clear();
+    _fadeTogether.clear();
     _prepared = false;
   }
 
@@ -249,6 +258,9 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
 
   @override
   void dispose() {
+    if (_batchCallback case final id?) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
+    }
     _holdRelease?.cancel();
     _ticker?.dispose();
     for (final frame in _segmentFrames) {
@@ -276,7 +288,12 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     final fadingStartBefore = _stamps.settledBelow;
     final keepGoing = _stamps.tick(dt);
     final fadingEnd = _stamps.fadingEnd;
-    if (!keepGoing) _stopTicking();
+    if (!keepGoing) {
+      _stopTicking();
+      // 还原正文的语义树。段监听器只更新段内内容，不会重建外层的
+      // ExcludeSemantics；若后面没有新分片，读屏会一直跳过这些段。
+      setState(() {});
+    }
 
     // 一帧只重建与 [上一帧渐显头, 本帧已开始渐显的位置) 相交的段：该范围之后
     // 的段透明度仍为 0，等渐显头推进到它们再重建，不提前逐帧重排；范围之前
@@ -284,13 +301,9 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     // 内，再刷一次让它切回无拆分稳态。
     if (fadingEnd <= fadingStartBefore) return;
     final first = math.max(0, _segmentIndexOf(fadingStartBefore));
-    for (
-      var i = first;
-      i < _segments.length && i < _segmentFrames.length;
-      i++
-    ) {
+    for (var i = first; i < _rendered.length; i++) {
       if (_starts[i] >= fadingEnd) break;
-      if (_rendered[i].isEmpty) continue;
+      if (_rendered[i].isEmpty || _atomic[i]) continue;
       _segmentFrames[i].value++;
       streamingMarkdownDiagnostics.frameNotifications += 1;
       streamingMarkdownDiagnostics.notificationsBySegment[i] =
@@ -316,7 +329,11 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       widget.config.copyWith(blocksRenderDirectly: true);
 
   void _prepareDocument(BuildContext context) {
-    if (_prepared) return;
+    if (_prepared) {
+      if (_rendered.length < _segments.length) _prepareBatch(context);
+      return;
+    }
+    final previousLength = _trimmedSource.length;
     final source = _normalizedSource();
     final rawSegments = _segmentCache.update(source, html: MarkdownHtml.none);
     final next = _visibleSegments(source, rawSegments);
@@ -342,13 +359,44 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       }
     }
     _segments = next;
+    _settledViews.length = reuse;
+    _settledViews.length = next.length;
     _rendered.length = reuse;
     _starts.length = reuse;
     _counts.length = reuse;
-    var offset = reuse == 0 ? 0 : _starts[reuse - 1] + _counts[reuse - 1];
+    _atomic.length = reuse;
+    _fadeTogether.length = reuse;
+    _total = reuse == 0 ? 0 : _starts[reuse - 1] + _counts[reuse - 1];
     streamingMarkdownDiagnostics.segmentsReused += reuse;
-    for (var i = reuse; i < next.length; i++) {
-      final segment = next[i];
+    if (source.length - previousLength >= 1536 && next.length > reuse + 1) {
+      _burstStart ??= SchedulerBinding.instance.currentFrameTimeStamp;
+    }
+    _prepared = true;
+    _prepareBatch(context);
+  }
+
+  // 一次到达的长回答只分段、收集定义一次，后续帧沿用同一份结果。
+  // 表格、围栏和公式不从内部截断。连续追加不会推迟截止时间，收尾时
+  // 立即排完剩余正文，让末字沿用原有的 220ms 渐显预算。
+  void _prepareBatch(BuildContext context) {
+    final binding = SchedulerBinding.instance;
+    final burst = _burstStart;
+    final split =
+        burst != null &&
+        widget.fadeBudget == null &&
+        binding.currentFrameTimeStamp - burst <
+            const Duration(milliseconds: 120);
+    final first = _rendered.length;
+    var units = 0;
+    var offset = _total;
+    for (var i = first; i < _segments.length; i++) {
+      final segment = _segments[i];
+      if (split &&
+          i > first &&
+          (i - first >= 3 || units + segment.length > 512)) {
+        break;
+      }
+      units += segment.length;
       final spans = _spans[(i, segment)] ??= _renderSegment(context, segment);
       var count = _characterCounts[(i, segment)];
       if (count == null) {
@@ -359,24 +407,35 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       _rendered.add(spans);
       _starts.add(offset);
       _counts.add(count);
+      _atomic.add(_isAtomic(spans));
+      // 只有整段新到达时才按段淡入，已显示过的尾段继续逐字追加。
+      _fadeTogether.add(burst != null && offset >= _stamps.knownTotal);
       offset += count;
       streamingMarkdownDiagnostics.segmentsPrepared += 1;
     }
     _total = offset;
-    while (_segmentFrames.length < next.length) {
+    while (_segmentFrames.length < _rendered.length) {
       _segmentFrames.add(ValueNotifier<int>(0));
     }
-    while (_segmentFrames.length > next.length) {
+    while (_segmentFrames.length > _rendered.length) {
       _segmentFrames.removeLast().dispose();
     }
+    final pending = _rendered.length < _segments.length;
     if (_snapPending) {
-      _snapPending = false;
+      _snapPending = pending;
       _mountOffset = _total;
       _stamps.snapToEnd(_total);
     } else {
       _stamps.updateTotal(_total);
     }
-    _prepared = true;
+    if (pending) {
+      _batchCallback ??= binding.scheduleFrameCallback((_) {
+        _batchCallback = null;
+        if (mounted && _rendered.length < _segments.length) setState(() {});
+      });
+    } else {
+      _burstStart = null;
+    }
   }
 
   /// 规范化原文：换行与首尾空白之后只对合法 UTF-16 检查做增量复用。
@@ -389,16 +448,12 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
                 ? widget.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n')
                 : widget.text)
             .trim();
-    final String wellFormed;
-    if (_wellFormedReusable && trimmed.startsWith(_trimmedSource)) {
-      wellFormed =
-          _wellFormedSource +
-          _wellFormed(trimmed.substring(_trimmedSource.length));
-    } else {
-      wellFormed = _wellFormed(trimmed);
-    }
+    // 合法文本直接返回原串，避免每个分片都复制一遍已有的长回答。
+    final from = _wellFormedReusable && trimmed.startsWith(_trimmedSource)
+        ? _trimmedSource.length
+        : 0;
+    final wellFormed = _wellFormed(trimmed, from);
     _trimmedSource = trimmed;
-    _wellFormedSource = wellFormed;
     _wellFormedReusable =
         wellFormed == trimmed && !_endsWithHighSurrogate(trimmed);
     // 没有 `$$` 时转换直接返回；定义收集同理在无 `]:` 时只做一次快速扫描，
@@ -568,6 +623,21 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     });
   }
 
+  Widget _segmentView(int index) {
+    final settled =
+        _atomic[index] ||
+        _starts[index] + _counts[index] <= _stamps.settledBelow;
+    // 保留整个监听组件，让 Flutter 跳过稳定前缀的 build。渐显中的段仍需
+    // 响应收尾预算变化，即使这一帧没有收到新的文字。
+    if (settled && _settledViews[index] != null) return _settledViews[index]!;
+    final view = ValueListenableBuilder<int>(
+      valueListenable: _segmentFrames[index],
+      builder: (context, _, _) => _buildSegment(context, index),
+    );
+    if (settled) _settledViews[index] = view;
+    return view;
+  }
+
   Widget _buildSegment(BuildContext context, int index) {
     final segment = _segments[index];
     final spans = _rendered[index];
@@ -576,7 +646,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     final settledBelow = _stamps.settledBelow;
 
     final Widget paragraph;
-    if (end <= settledBelow) {
+    if (_atomic[index] || _fadeTogether[index] || end <= settledBelow) {
       paragraph = _settled[(index, segment)] ??= RepaintBoundary(
         child: _paragraph(spans),
       );
@@ -591,10 +661,17 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
         progressFor: (offset) => _stamps.progressFor(start + offset),
         defaultColor: fallbackColor,
       );
-      paragraph = _paragraph(revealedSpans);
+      // 渐显结束时保持相同的组件层级，避免公式、代码块和表格被卸载再挂载。
+      paragraph = RepaintBoundary(child: _paragraph(revealedSpans));
     }
 
-    if (start < _mountOffset || !_isAtomic(spans)) {
+    if (_fadeTogether[index] && !_atomic[index]) {
+      return Opacity(
+        opacity: Curves.easeOut.transform(_stamps.progressFor(start)),
+        child: paragraph,
+      );
+    }
+    if (start < _mountOffset || !_atomic[index]) {
       return paragraph;
     }
     return GptMarkdownBlockEntrance(
@@ -701,12 +778,8 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     }
 
     final children = <Widget>[
-      for (var i = 0; i < _segments.length; i++)
-        if (_rendered[i].isNotEmpty)
-          ValueListenableBuilder<int>(
-            valueListenable: _segmentFrames[i],
-            builder: (context, _, _) => _buildSegment(context, i),
-          ),
+      for (var i = 0; i < _rendered.length; i++)
+        if (_rendered[i].isNotEmpty) _segmentView(i),
     ];
 
     final column = Column(
@@ -735,7 +808,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
 
   String _semanticsLabel() {
     final buffer = StringBuffer();
-    for (var i = 0; i < _segments.length; i++) {
+    for (var i = 0; i < _rendered.length; i++) {
       final text = _plainText[(i, _segments[i])] ??= TextSpan(
         children: _rendered[i],
       ).toPlainText(includeSemanticsLabels: false, includePlaceholders: false);
@@ -762,6 +835,7 @@ class _RevealStamps {
   Float64List _ring = Float64List(256);
 
   int get settledBelow => _settledBelow;
+  int get knownTotal => _knownTotal;
   bool get hasActiveFade => _settledBelow < _knownTotal;
 
   /// 已开始渐显的字符范围右端：`[settledBelow, fadingEnd)` 内的字符进度在
@@ -769,11 +843,18 @@ class _RevealStamps {
   int get fadingEnd {
     if (fadeSeconds <= 0) return _knownTotal;
     final mask = _ring.length - 1;
-    var i = _settledBelow;
-    while (i < _knownTotal && _ring[i & mask] < _clock) {
-      i++;
+    // 追加时按时间递增排定，突发长段无需在每一帧从头扫描。
+    var low = _settledBelow;
+    var high = _knownTotal;
+    while (low < high) {
+      final mid = (low + high) >> 1;
+      if (_ring[mid & mask] < _clock) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
     }
-    return i;
+    return low;
   }
 
   void reset() {
@@ -877,6 +958,11 @@ class _RevealStamps {
 // ---------------------------------------------------------------------------
 
 const int _progressLevels = 32;
+final _easedLevels = List<double>.generate(
+  _progressLevels,
+  (level) => Curves.easeOut.transform(level / _progressLevels),
+  growable: false,
+);
 
 int _count(InlineSpan span) {
   if (span is RevealableSpan) return countRevealCharacters(span.content);
@@ -1107,9 +1193,7 @@ void _emitTextPieces({
     } else if (pieceFrom >= 0 && level == pieceLevel) {
       // 与前一段落入同一个透明度档位，合并成同一个 TextSpan 降低布局开销。
     } else {
-      final eased = Curves.easeOut.transform(
-        (level / _progressLevels).clamp(0.0, 1.0),
-      );
+      final eased = _easedLevels[level];
       final delta = TextStyle(color: color.withValues(alpha: color.a * eased));
       flushPiece(i);
       flushPlain(i);
@@ -1117,6 +1201,8 @@ void _emitTextPieces({
       pieceLevel = level;
       pieceStyle = delta;
     }
+    // 后面的字只会更晚开始渐显，同一段剩余的透明文字可一次合并。
+    if (level == 0) break;
     i = next;
   }
   flushPiece(end);
@@ -1311,11 +1397,11 @@ int _pairStart(String text, int start, int index) {
 bool _endsWithHighSurrogate(String text) =>
     text.isNotEmpty && _isHighSurrogate(text.codeUnitAt(text.length - 1));
 
-String _wellFormed(String text) {
+String _wellFormed(String text, int from) {
   final n = text.length;
   StringBuffer? out;
   var copied = 0;
-  for (var i = 0; i < n; i++) {
+  for (var i = from; i < n; i++) {
     final c = text.codeUnitAt(i);
     if (c < 0xD800 || c > 0xDFFF) continue;
     final high = c <= 0xDBFF;
