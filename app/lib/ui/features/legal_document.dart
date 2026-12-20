@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app_scope.dart';
 import '../../application/failure_notice.dart';
 import '../../application/legal_document_service.dart';
+import '../../platform/legal_assets.dart';
 import '../shared/failure_feedback.dart';
 import 'legal_links.dart';
 import '../shared/markdown_text.dart';
@@ -19,10 +20,10 @@ import '../design/zhixin_toast.dart';
 
 /// 应用内的用户须知或隐私政策正文。
 ///
-/// 正文从当前知新实例的 `/legal` 页面读取：应用不再内置一份，改文案不用发版。
-/// 读取失败时这一页只剩“重新加载”与“用浏览器打开”两个出口，不退回旧文本，
-/// 用户不会在不知情的情况下同意一份已经过期的说明。读取发生在同意之前，请求
-/// 不带账号与安装标识（ADR-0110）。
+/// 联网时优先从当前知新实例的 `/legal` 页面读取，改文案不用发版；请求失败时
+/// 回退随包内置副本，离线或没有配置服务地址时也能读到全文（ADR-0154 决定 4）。
+/// 两个出口都读不到时这一页才显示“重新加载”与“用浏览器打开”。读取发生在
+/// 同意之前，请求不带账号与安装标识（ADR-0110）。
 class LegalDocumentPage extends StatefulWidget {
   const LegalDocumentPage._({
     required this.kind,
@@ -90,6 +91,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     } else {
       final service = LegalDocumentService(
         serverBaseUrl: AppScope.of(context).serverBaseUrl,
+        bundled: loadBundledLegalDocument,
       );
       _source = service;
       _ownsSource = true;
@@ -127,7 +129,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
         _error = failureNotice(
           error,
           action: '打开${widget.kind.title}',
-          kept: '没有显示旧版正文',
+          kept: '没有显示任何正文',
           next: error.needsServerAddress
               ? '请先检查服务地址，再重新加载'
               : uri == null
@@ -148,7 +150,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
           stack,
           action: '打开${widget.kind.title}',
           kind: 'legal_document',
-          kept: '没有显示旧版正文，应用内的数据没有改动',
+          kept: '没有显示任何正文，应用内的数据没有改动',
           next: '可以检查网络后重新加载',
         );
       });
