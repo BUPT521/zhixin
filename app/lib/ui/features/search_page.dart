@@ -4,7 +4,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
-import '../../application/plan_search.dart';
 import '../../domain/models/evidence.dart';
 import '../design/theme.dart';
 import '../shared/format.dart';
@@ -13,14 +12,13 @@ import '../shared/search_result_widgets.dart';
 import '../shared/workspace_widgets.dart';
 import 'memory_filter_sheet.dart';
 import 'memory_search_panel.dart';
-import 'plan_search_panel.dart';
 import 'records_search_panel.dart';
 
 /// 查找页：顶部搜索框与“取消”，下面一排范围胶囊；输入停下后由当前范围自己查。
 ///
-/// 单范围直接显示该范围的分页列表；“全部”把题目、材料、讨论、事项与记忆五组
+/// 单范围直接显示该范围的分页列表；“全部”把题目、材料、讨论与记忆四组
 /// 各取前三条并排在一页，组名写条数，超过三条时“查看全部”切到对应范围并保留
-/// 关键词。五组都没有命中才显示总空态。
+/// 关键词。四组都没有命中才显示总空态。
 class SearchPage extends StatefulWidget {
   const SearchPage({
     super.key,
@@ -28,15 +26,12 @@ class SearchPage extends StatefulWidget {
     required this.onOpenLearning,
     required this.onOpenDiscussion,
     required this.onOpenLearningRedo,
-    this.planFilter,
   });
 
   final SearchRange initialRange;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
   final Future<void> Function(String) onOpenLearningRedo;
-  final ValueNotifier<PlanFilter>? planFilter;
-
   @override
   State<SearchPage> createState() => _SearchPageState();
 }
@@ -44,7 +39,6 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   late SearchRange _range = widget.initialRange;
   late final _input = SearchInput(select: _select);
-  final _localPlanFilter = ValueNotifier(PlanFilter.none);
   final _recordScope = ValueNotifier<EvidenceScope>(
     const EvidenceScope.userAll(),
   );
@@ -53,12 +47,9 @@ class _SearchPageState extends State<SearchPage> {
     onlyDeleted: false,
   ));
 
-  // 记录范围、事项与记忆三组筛选各自保留；“全部”里的对应组沿用它们，
+  // 记录范围与记忆两组筛选各自保留；“全部”里的对应组沿用它们，
   // 切换范围不把用户已经选好的条件清掉。
-  ValueNotifier<PlanFilter> get _planFilter =>
-      widget.planFilter ?? _localPlanFilter;
-
-  /// “全部”里五组预览的落定状态；各组查到第一页后更新，SearchPage 据此画总空态。
+  /// “全部”里四组预览的落定状态；各组查到第一页后更新，SearchPage 据此画总空态。
   late final Map<SearchRange, SearchPreviewStatus> _previewStatus = {
     for (final range in SearchRange.values)
       if (range != SearchRange.all) range: SearchPreviewStatus(),
@@ -99,7 +90,6 @@ class _SearchPageState extends State<SearchPage> {
     _debounce.dispose();
     _input.dispose();
     _scroll.dispose();
-    _localPlanFilter.dispose();
     _recordScope.dispose();
     _memoryFilter.dispose();
     super.dispose();
@@ -178,12 +168,6 @@ class _SearchPageState extends State<SearchPage> {
         onOpenDiscussion: widget.onOpenDiscussion,
         onOpenLearningRedo: widget.onOpenLearningRedo,
       ),
-      SearchRange.plan => PlanSearchPanel(
-        key: key,
-        input: input,
-        preview: preview,
-        filter: _planFilter,
-      ),
       SearchRange.memory => MemorySearchPanel(
         key: key,
         input: input,
@@ -206,7 +190,7 @@ class _SearchPageState extends State<SearchPage> {
       range: _range,
       searchFieldKey: const ValueKey('all-search-field'),
       input: _input,
-      hint: '搜索题目、材料、讨论、事项和记忆',
+      hint: '搜索题目、材料、讨论和记忆',
       onChanged: (text) {
         if (text.trim().isEmpty) {
           _submit('');
@@ -228,7 +212,7 @@ class _SearchPageState extends State<SearchPage> {
             ? const EmptyCard(
                 icon: FLucideIcons.search,
                 title: '输入要查找的文字',
-                description: '输入题号、公式或关键词，查找题目、材料、讨论、事项和记忆。',
+                description: '输入题号、公式或关键词，查找题目、材料、讨论和记忆。',
               )
             : !anyResult && allSettled && !anyFailed
             ? SearchEmptyState(

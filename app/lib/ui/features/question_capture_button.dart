@@ -43,14 +43,9 @@ Future<void> captureQuestion(
 
   final String id;
   try {
-    String? goalId;
-    if (planItemId != null) {
-      goalId = (await scope.study.plan.itemById(planItemId))?.goalId;
-    }
     var reused = false;
     id = await scope.chat.learning.capture(
       stem: draft.stem,
-      goalId: goalId,
       referenceSolution: draft.contextText ?? '',
       imagePaths: paths,
       chooseDuplicate: (matches) async {

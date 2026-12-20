@@ -550,7 +550,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
                 goalId: _controller.goalId,
                 goals: _controller.goals,
                 materialLabel: _controller.materialLabel,
-                closed: _controller.record?.open == false,
                 sending: _controller.reply.sending,
                 onChooseGoal: () => _controller.chooseGoal(context),
                 onChooseMaterial: () => _controller.chooseMaterial(context),
@@ -589,7 +588,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
                         );
                       }
                     },
-                    onEnd: () => _controller.end(context),
                     onOpenSearch: _controller.openSearch,
                     searchOpen: _controller.search.open,
                   ),
@@ -739,11 +737,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                       .busy,
                                                   sending:
                                                       _controller.reply.sending,
-                                                  conversationClosed:
-                                                      _controller
-                                                          .record
-                                                          ?.open ==
-                                                      false,
                                                   onClearBroughtSources: () =>
                                                       _controller
                                                           .clearBroughtSources(
@@ -1089,19 +1082,9 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   }
 
   @override
-  void linkQuestion(Question question) {
-    PlanActions.linkRecord(
-      _state.context,
-      question.conversationId,
-      questionId: question.id,
-    );
-  }
-
-  @override
   void createItemForQuestion(Question question) {
     PlanActions.createItem(
       _state.context,
-      conversationId: question.conversationId,
       questionId: question.id,
       suggestedTitle: question.displayStem,
     );

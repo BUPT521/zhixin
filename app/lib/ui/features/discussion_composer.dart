@@ -19,7 +19,6 @@ class DiscussionComposer extends StatelessWidget {
     required this.pickedPhotos,
     required this.pickingPhotos,
     required this.sending,
-    required this.conversationClosed,
     required this.onClearBroughtSources,
     required this.onPickPhotos,
     required this.onRemovePhoto,
@@ -37,7 +36,6 @@ class DiscussionComposer extends StatelessWidget {
   final List<XFile> pickedPhotos;
   final bool pickingPhotos;
   final bool sending;
-  final bool conversationClosed;
   final VoidCallback onClearBroughtSources;
   final VoidCallback onPickPhotos;
   final ValueChanged<int> onRemovePhoto;
@@ -149,7 +147,7 @@ class DiscussionComposer extends StatelessWidget {
               ),
               ComposerBar(
                 controller: controller,
-                hint: conversationClosed ? '这条讨论已结束，发消息会重新打开' : '输入问题或添加内容',
+                hint: '输入问题或添加内容',
                 onSend: onSend,
                 sending: sending,
                 onStop: onStop,

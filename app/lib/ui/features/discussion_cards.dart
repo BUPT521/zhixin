@@ -11,7 +11,7 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
-import '../../domain/models/memory.dart' show MemorySourceKind;
+import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show QuestionMastery;
 import 'discussion_message.dart' show discussionCardRadius;
 import '../shared/image_preview.dart';
@@ -138,7 +138,6 @@ class QuestionCard extends StatelessWidget {
     required this.stem,
     required this.mastery,
     required this.onAnswer,
-    this.onLink,
     this.onCreateItem,
     this.imagePaths = const [],
     this.answerLabel = '去作答',
@@ -157,10 +156,7 @@ class QuestionCard extends StatelessWidget {
   final int stemMaxLines;
   final VoidCallback onAnswer;
 
-  /// 关联到已有学习事项；没有题目编号的占位卡不提供。
-  final VoidCallback? onLink;
-
-  /// 以这道题新建一条学习事项。
+  /// 以这道题新建一条待办。
   final VoidCallback? onCreateItem;
 
   /// 题图在本机的路径；有图时在题干右侧显示缩略图，多张图标出余量。
@@ -179,7 +175,7 @@ class QuestionCard extends StatelessWidget {
         : mastery == QuestionMastery.unknown
         ? QuestionMastery.unmastered.label
         : mastery.label;
-    final hasMenu = onLink != null || onCreateItem != null;
+    final hasMenu = onCreateItem != null;
     return _CardSurface(
       margin: margin,
       child: Column(
@@ -256,12 +252,7 @@ class QuestionCard extends StatelessWidget {
                   label: '题目操作',
                   items: [
                     ZhixinMenuItem(
-                      label: '关联已有事项',
-                      enabled: onLink != null,
-                      onSelected: onLink,
-                    ),
-                    ZhixinMenuItem(
-                      label: '新建学习事项',
+                      label: '新建待办',
                       enabled: onCreateItem != null,
                       onSelected: onCreateItem,
                     ),
@@ -369,11 +360,7 @@ class MemoryCard extends StatelessWidget {
       );
     }
     // 来源用领域标签：卡片与记忆页对同一条记忆说同一个词。
-    final source =
-        (draft.source == MemorySource.user
-                ? MemorySourceKind.user
-                : MemorySourceKind.conversation)
-            .label;
+    final source = draft.source == MemorySource.user ? '你说的' : '对话中整理';
     final valid = draft.validLabel;
     final title = switch (action) {
       MemoryCardAction.add => '建议记住',

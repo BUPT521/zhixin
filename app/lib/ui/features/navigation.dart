@@ -15,7 +15,6 @@ library;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../application/plan_search.dart';
 import 'about_page.dart';
 import 'account_page.dart';
 import 'camera_capture_page.dart';
@@ -30,12 +29,10 @@ import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
-import 'all_items_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
 import 'settings_page.dart';
 import '../shared/space_switch_guard.dart';
-import 'study_stats_page.dart';
 import '../design/theme.dart';
 import 'trash_page.dart';
 import '../../domain/models/question.dart' show LearningRoundKind;
@@ -156,10 +153,6 @@ Future<void> replaceReviewQuestion(
   ),
 );
 
-/// 打开全部学习事项：从今天的“快到期的事项”进入，按截止日期分组。
-Future<void> openAllItemsPage(BuildContext context) =>
-    _push<void>(context, (_) => const AllItemsPage());
-
 /// 打开一条已有讨论。
 Future<void> openDiscussion(
   BuildContext context,
@@ -273,10 +266,6 @@ Future<void> openMemory(BuildContext context) =>
     _push<void>(context, (_) => const MemoryPage());
 
 /// 打开回收站页：保留期内可还原，过期或提前清理后本机不可恢复。
-/// 打开学习统计页：今日、本周与各模式时长，掌握度分布和手动补录。
-Future<void> openStudyStats(BuildContext context) =>
-    _push<void>(context, (_) => const StudyStatsPage());
-
 Future<void> openTrash(BuildContext context) =>
     _push<void>(context, (_) => const TrashPage());
 
@@ -327,7 +316,6 @@ Future<void> openFeedback(BuildContext context) =>
 Future<void> openSearchPage(
   BuildContext context, {
   SearchRange range = SearchRange.all,
-  ValueNotifier<PlanFilter>? planFilter,
   Future<void> Function(String)? onOpenLearning,
   Future<void> Function(String)? onOpenDiscussion,
   Future<void> Function(String)? onOpenLearningRedo,
@@ -335,7 +323,6 @@ Future<void> openSearchPage(
   context,
   (route) => SearchPage(
     initialRange: range,
-    planFilter: planFilter,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
     onOpenLearningRedo:

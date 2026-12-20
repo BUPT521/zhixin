@@ -260,8 +260,7 @@ abstract class BuddyTimelineAdapter {
   /// 点题目卡的“去作答”：整页进入题目页。
   void openQuestion(Question question) {}
 
-  /// 题目卡菜单：关联已有事项、以这道题新建学习事项。
-  void linkQuestion(Question question) {}
+  /// 题目卡菜单：以这道题新建一条待办。
   void createItemForQuestion(Question question) {}
 
   /// 纯文字讨论的占位题目卡：沿用最近一次提问收进题库并进入题目页。
@@ -622,7 +621,6 @@ class BuddyTimelineEntryView extends StatelessWidget {
           for (final hash in question.imageHashes) adapter.imagePath(hash),
         ],
         onAnswer: () => adapter.openQuestion(question),
-        onLink: () => adapter.linkQuestion(question),
         onCreateItem: () => adapter.createItemForQuestion(question),
       ),
       BuddyPromptQuestionEntry(:final stem, :final imageHashes) => QuestionCard(

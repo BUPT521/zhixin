@@ -3,17 +3,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/conversation.dart';
 import '../../domain/models/study.dart';
-import 'focus_timer_sheet.dart';
 import '../design/haptics.dart';
 import '../design/theme.dart';
-import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
 
 /// 讨论页精简顶栏：标题居中，右侧只留更多操作菜单。
 ///
 /// 开始作答不再占顶栏：消息流里的题目卡负责进入题目页，顶栏留出位置给标题
-/// 与上下文胶囊。更多菜单只放低频操作：查看原文、查找讨论、结束讨论。原先的
+/// 与上下文胶囊。更多菜单只放低频操作：查看原文与查找讨论。原先的
 /// “系统学习”只是打开材料页，与查看原文里的“打开完整材料”是同一个去处，
 /// 名字却像要生成学习计划，已去掉；[onStartStudyPlan] 为兼容旧调用处保留。
 class DiscussionHeader extends StatelessWidget {
@@ -29,7 +27,6 @@ class DiscussionHeader extends StatelessWidget {
     this.onStartAnswering,
     required this.onShowSource,
     this.onStartStudyPlan,
-    required this.onEnd,
     this.onOpenSearch,
     this.searchOpen = false,
     this.inlineContext,
@@ -53,7 +50,6 @@ class DiscussionHeader extends StatelessWidget {
 
   final VoidCallback onShowSource;
   final VoidCallback? onStartStudyPlan;
-  final VoidCallback onEnd;
   final VoidCallback? onOpenSearch;
   final bool searchOpen;
 
@@ -103,13 +99,11 @@ class DiscussionHeader extends StatelessWidget {
           enabled: !searchOpen,
           onSelected: onOpenSearch,
         ),
-      if (current.open)
-        ZhixinMenuItem(label: '结束讨论', enabled: !sending, onSelected: onEnd),
     ];
   }
 }
 
-/// 讨论页顶部的单行轻量上下文胶囊条：专注计时、目标、材料与结束状态。
+/// 讨论页顶部的单行轻量上下文胶囊条：目标与材料。
 ///
 /// 采用单行横向轻滑胶囊代替原先的多行换行状态栏，显著降低顶部视觉占位，
 /// 窄屏上不会折成三行挤压聊天区。
@@ -123,7 +117,6 @@ class DiscussionContextBar extends StatelessWidget {
     required this.goalId,
     required this.goals,
     required this.materialLabel,
-    required this.closed,
     required this.sending,
     required this.onChooseGoal,
     required this.onChooseMaterial,
@@ -140,8 +133,6 @@ class DiscussionContextBar extends StatelessWidget {
   /// 关联材料的名称；为空表示还没有材料。
   final String? materialLabel;
 
-  /// 讨论已结束：行尾写“已结束”。
-  final bool closed;
   final bool sending;
   final VoidCallback onChooseGoal;
   final VoidCallback onChooseMaterial;
@@ -167,10 +158,6 @@ class DiscussionContextBar extends StatelessWidget {
               ),
         child: Row(
           children: [
-            // 专注胶囊放在最前：单行横向滚动时它始终在屏幕内，运行中的读数不会被
-            // 目标与材料名称挤出可见区域。
-            const FocusTimerCapsule(),
-            SizedBox(width: theme.space.xs),
             _ContextPill(
               icon: FLucideIcons.flag,
               label: goal?.title ?? '选择目标',
@@ -184,14 +171,6 @@ class DiscussionContextBar extends StatelessWidget {
               active: hasMaterial,
               onTap: sending ? null : onChooseMaterial,
             ),
-            if (closed) ...[
-              SizedBox(width: theme.space.xs),
-              const StatusTag(
-                '已结束',
-                tone: TagTone.muted,
-                icon: FLucideIcons.circleCheck,
-              ),
-            ],
           ],
         ),
       ),

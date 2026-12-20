@@ -9,7 +9,6 @@ import '../../application/active_report_service.dart';
 import '../../application/update_check_service.dart';
 import '../../platform/share_intake_channel.dart';
 import '../shared/copy.dart';
-import 'focus_surface.dart';
 import '../design/haptics.dart';
 import '../design/keyboard_inset.dart';
 import 'mine_page.dart';
@@ -29,8 +28,8 @@ import '../design/zhixin_side_rail.dart';
 import '../design/zhixin_toast.dart';
 
 /// 底部三栏（界面重设计方案第 3 节）：今天 / 学习库 / 我的；账号、设置与其余
-/// 次级入口都收在“我的”里。目标与事项不再单独占一栏：目标并入学习库顶部的
-/// 筛选条，事项按截止日期进入今天与“全部事项”。
+/// 次级入口都收在“我的”里。目标与待办不再单独占一栏：目标并入学习库顶部的
+/// 筛选条，待办在首屏按开始日期出现。
 ///
 /// 三栏常驻，不按数据版本换 key：返回详情之后由打开它的栏目自己重读数据，
 /// 其他栏目的筛选、输入与滚动位置不跟着重建。切栏只走底栏的点按与拖动，
@@ -70,7 +69,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
   StudySurface? _surface;
-  FocusSurface? _focusSurface;
   bool _handlingShare = false;
   String? _activeShareFingerprint;
   Set<String> _activeSharePaths = const <String>{};
@@ -131,7 +129,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _preloadTimer = Timer(preloadDelay, _releasePreload);
         _showPendingAccountNotice();
         _surface = StudySurface(context, scope, () => _open(0))..attach();
-        _focusSurface = FocusSurface(scope.study.focus)..attach();
       });
     }
     // 引导里同意用户须知之后联网开关才打开；在本机模式下启动时这一段不执行，
@@ -154,7 +151,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         onOpenLearning: _openLearning,
         onOpenLearningRedo: _openLearningRedo,
         onOpenDiscussion: _openDiscussion,
-        onOpenPlan: _openAllItems,
         onOpenRecords: () => _openRecords(RecordsTab.questions),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),
         onOpenDiscussions: () => _openRecords(RecordsTab.discussions),
@@ -187,7 +183,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
     _removeDragOverlay();
     _surface?.dispose();
-    _focusSurface?.dispose();
     _shareChannel.dispose();
     _preloadTimer?.cancel();
     // 这些 notifier 由各栏共享，页面卸载时还会移除自己的监听，所以不在这里
@@ -198,10 +193,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    // 专注计时按壁钟读数：回到前台重新读一次状态，读数自动追上，
-    // 也能把重启之前没有发出去的通知补上。
-    final focus = _focusSurface;
-    if (focus != null) unawaited(focus.refresh());
     // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
     // 上方，看起来就像没有收到分享；返回首页时又会被发现。
     if (_shareChannel.pending.value == null) return;
@@ -389,11 +380,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       case QuickCreateKind.question:
         await captureQuestion(context, onOpenLearning: _openLearning);
     }
-  }
-
-  Future<void> _openAllItems() async {
-    if (!mounted) return;
-    await openAllItemsPage(context);
   }
 
   Future<void> _openLearning(String questionId) async {

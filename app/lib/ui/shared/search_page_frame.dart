@@ -12,7 +12,6 @@ enum SearchRange {
   questions('题目'),
   materials('材料'),
   discussions('讨论'),
-  plan('事项'),
   memory('记忆');
 
   const SearchRange(this.label);
@@ -292,7 +291,7 @@ class _SearchTopBar extends StatelessWidget {
   }
 }
 
-/// 范围胶囊条：全部、题目、材料、讨论、事项、记忆，横向可滑。
+/// 范围胶囊条：全部、题目、材料、讨论、记忆，横向可滑。
 ///
 /// 筛选入口放在顶栏搜索框与“取消”之间；单独挂载面板（没有范围胶囊）时仍把
 /// 入口排在这一行，供不带查找页的用例使用。
