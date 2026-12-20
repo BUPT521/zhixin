@@ -59,16 +59,16 @@ assets/prompts/                              ← 系统规则、请求文本与�
 lib/
 ├── main.dart / app.dart / app_scope.dart   ← 启动、主题、开库与依赖装配
 ├── app_composition.dart / app_maintenance.dart / app_space_coordinator.dart ← 应用根装配、首帧后的索引与同步维护、账号空间切换
-├── app_services.dart                        ← 七组服务（对话、学习、材料、记忆、设置、数据、账号）
+├── app_services.dart                        ← 七组服务（对话、学习、学习库、记忆、设置、数据、账号）
 ├── ai/                                     ← 模型配置、HTTP 客户端、搭子提示词、7 项扁平工具与代理循环
-├── application/                            ← 用例：对话、学习、计划、学习时长、端侧 PDF 与 PPTX 解析、按页 PDF 精细解析、检索、记忆、人格清单、设置、账号、行级同步、云端备份、撤销、更新检查与反馈
+├── application/                            ← 用例：对话、学习、计划、端侧 PDF 与 PPTX 解析、按页 PDF 精细解析、检索、记忆、人格清单、设置、账号、行级同步、云端备份、撤销、更新检查与反馈
 ├── data/
 │   ├── db/                                 ← drift 表结构与索引（docs/01 的唯一结构来源）、开库、访问协调、无损升级与写入事务
 │   │   └── drift/queries/                  ← 一张表一个 .drift 文件，由 build_runner 生成类型化方法
 │   ├── backup/                             ← .zhixin.zip 导出与恢复：备份清单、包服务、恢复阶段记录与暂存校验（备份包不加密）
 │   ├── cloud/                              ← 服务端 HTTP 客户端、账号令牌、服务地址、同步偏好、发布清单验签与匿名上报状态
 │   ├── diagnostics/                        ← 本机崩溃记录与自建 Sentry 上报
-│   ├── repository/                         ← 目标、材料、讨论、题目、作答、事项、学习时长、记忆、操作回执与同步仓储
+│   ├── repository/                         ← 材料、讨论、题目、作答、事项、记忆、设置、操作回执与同步仓储
 │   └── vector/                             ← 单一 zvec 文档混合 collection：C 库桥接、嵌入编码、索引存储与后台 isolate
 ├── domain/
 │   ├── models/                             ← 数据对象、值对象（ClockTime、TimeRange、Score、EvidenceId）与序列化；对话人格对象与 800 字校验
@@ -86,9 +86,9 @@ hook/build.dart                              ← 原生资产构建钩子：编�
 
 提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，分成 `buddy_system.md`、`buddy_prompts.md` 与 `buddy_tools.md` 三份，每份按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符。工具说明与 7 项扁平工具一一对应，另有只用于设置页连接测试的 `submit_probe`，不计入业务工具。回答质量评测样例在 `test/evaluation/answer_quality_cases.dart`，模拟响应回放按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
 
-`application/service_runtime.dart` 是服务共用的运行环境：时间口径、数据代次、附件目录与模型调用失败的本机记录。应用根只装配一次，保存每日截止小时、整库恢复与清空之后，服务读到的是新值，不必给每个服务各传一个闭包；测试从 `test/support/service_runtime.dart` 取同一份装配。
+`application/service_runtime.dart` 是服务共用的运行环境：时间口径、数据代次、附件目录与模型调用失败的本机记录。应用根只装配一次，整库恢复与清空之后数据代次递增，服务读到的是新值，不必给每个服务各传一个闭包；测试从 `test/support/service_runtime.dart` 取同一份装配。
 
-学习库的列表与课程筛选在 `records_page.dart`，课程的新建与改名在 `goal_dialog.dart`，事项的编辑表单与写入动作在 `plan_dialogs.dart`、`plan_actions.dart` 与 `plan_entry.dart`（1.0.0 取消独立目标页与全部事项页，事项按需打开操作面板）；讨论消息与四类卡片展示位于 `discussion_message.dart` 与 `discussion_cards.dart`。页面继续负责加载数据与执行用户操作，行与卡片只接收已加载的数据并把操作交回页面。
+学习库的列表与课程筛选在 `records_page.dart`，课程的新建与改名在 `goal_dialog.dart`，事项的编辑表单与写入动作在 `plan_dialogs.dart`、`plan_actions.dart` 与 `plan_entry.dart`（1.0.0 取消独立课程页与全部事项页，事项按需打开操作面板）；讨论消息与四类卡片展示位于 `discussion_message.dart` 与 `discussion_cards.dart`。页面继续负责加载数据与执行用户操作，行与卡片只接收已加载的数据并把操作交回页面。
 
 ### S3 收尾项
 
