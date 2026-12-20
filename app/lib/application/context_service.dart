@@ -16,6 +16,7 @@ import '../domain/models/study.dart';
 import 'evidence_service.dart';
 import 'memory_recall.dart';
 import 'service_runtime.dart';
+import 'todo_merge.dart';
 
 /// 一次回答最多带上的其他材料页与较早讨论条数。
 const int maxContextMaterialHits = 5;
@@ -261,84 +262,40 @@ class ContextService {
     return names.toList(growable: false)..sort();
   }
 
-  /// 给首页提供最近到期的待办与今日待复习题目。
+  /// 给对话首屏提供未完成的待办与到期复习题目。
+  ///
+  /// 两类读取互不依赖，同时发出；结果不在这里合并，首屏与学习库共用
+  /// [mergeTodoRows] 与 [orderedTodoItems] 的同一套判定。
   Future<NowActivity> loadActivity() async {
     final now = runtime.policy.now;
     final openFuture = tasks.items(includeDone: false);
-    final goalsFuture = tasks.goals();
     final dueFuture = questions == null
         ? Future<List<Question>>.value(const <Question>[])
         : questions!.due(now);
-    final (open, goals, due) = await (openFuture, goalsFuture, dueFuture).wait;
+    final (open, due) = await (openFuture, dueFuture).wait;
     return NowActivity(
-      pending: open.firstOrNull,
-      dueQuestions: due,
-      upcomingItems: upcomingPlanItems(open, now),
-      goalNames: {for (final goal in goals) goal.id: goal.title},
+      todoItems: orderedTodoItems(open),
+      dueQuestions: orderedDueQuestions(due),
     );
   }
-
-  /// 主动抽查筛选面板要用的课程与题库知识点名称。
-  Future<ActiveReviewOptions> activeReviewOptions() async {
-    final (goals, tags) = await (tasks.activeGoals(), _availableTags()).wait;
-    return (goals: goals, tags: tags);
-  }
 }
 
-/// 主动抽查筛选面板的一项读取结果：进行中的课程与可选的标签名称。
-typedef ActiveReviewOptions = ({List<LearningGoal> goals, List<String> tags});
-
-/// 快到期的事项窗口：开始日在今天起三天内（含今天）或已经过期。
-const int upcomingPlanWindowDays = 3;
-
-/// 从待办事项里挑出快到期的事项，按开始时间升序。
-///
-/// 输入是 `tasks.items(includeDone: false)` 的结果；开始日按设备本地自然日
-/// 判断：今天、明天、后天与三天后的当天都算“三天内”，更早的日期按已过期
-/// 保留（不设下限），三天之后与不设开始日的不出现。
-List<PlanItem> upcomingPlanItems(List<PlanItem> open, DateTime now) {
-  final localNow = now.toLocal();
-  final cutoff = DateTime(
-    localNow.year,
-    localNow.month,
-    localNow.day + upcomingPlanWindowDays + 1,
-  );
-  final items = <PlanItem>[];
-  for (final item in open) {
-    if (!item.open) continue;
-    final start = item.startAt;
-    if (start == null || !start.toLocal().isBefore(cutoff)) continue;
-    items.add(item);
-  }
-  items.sort((left, right) {
-    final byStart = left.startAt!.compareTo(right.startAt!);
-    if (byStart != 0) return byStart;
-    return right.id.compareTo(left.id);
-  });
-  return items;
-}
-
-/// 首页“快到期的事项”与今日待复习题目。
+/// 对话首屏待办区块的两类来源：未完成的人工待办与到期复习题目。
 class NowActivity {
-  const NowActivity({
-    this.pending,
-    this.dueQuestions = const [],
-    this.upcomingItems = const [],
-    this.goalNames = const {},
-  });
+  const NowActivity({this.todoItems = const [], this.dueQuestions = const []});
 
-  /// 旧版首页与桌面小组件“下一项”沿用的第一条未完成事项。
-  final PlanItem? pending;
+  /// 未完成的待办，按开始日期升序、没有开始日期的排在后面。
+  final List<PlanItem> todoItems;
+
+  /// 依据 `question.next_review_at` 到期的复习题，按到期时间升序。
   final List<Question> dueQuestions;
 
-  /// 快到期的事项，最多按需要截取前三条显示。
-  final List<PlanItem> upcomingItems;
-
-  /// 课程编号到课程名称的映射，事项行用它写出所属课程。
-  final Map<String, String> goalNames;
+  /// 首屏待办区块的行：人工待办与到期题按 `question_id` 去重。
+  List<TodoRow> get todoRows =>
+      mergeTodoRows(items: todoItems, dueQuestions: dueQuestions);
 
   int get dueQuestionCount => dueQuestions.length;
-  bool get isEmpty => pending == null && dueQuestions.isEmpty;
+  bool get isEmpty => todoItems.isEmpty && dueQuestions.isEmpty;
 }
 
 /// 一次上下文组装的输入；单流讨论、题目复习与批改共用这一个请求对象。

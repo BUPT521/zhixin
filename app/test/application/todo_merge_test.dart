@@ -1,0 +1,135 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/application/todo_merge.dart';
+import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/study.dart';
+
+PlanItem item(
+  String id, {
+  String? questionId,
+  String title = '整理例题',
+  PlanItemStatus status = PlanItemStatus.todo,
+  DateTime? startAt,
+}) => PlanItem(
+  id: id,
+  questionId: questionId,
+  title: title,
+  status: status,
+  startAt: startAt,
+);
+
+Question question(String id, {String stem = '一道题', DateTime? dueAt}) =>
+    Question(id: id, stem: stem, nextReviewAt: dueAt);
+
+/// 对话首屏待办区块的判定：人工待办与到期复习题按 `question_id` 去重。
+void main() {
+  test('同一道题既有人工待办又到期时只出一行，保留持久化待办', () {
+    final due = DateTime.utc(2026, 12, 20, 9);
+    final rows = mergeTodoRows(
+      items: [item('item-1', questionId: 'q-1', title: '复习条件概率')],
+      dueQuestions: [question('q-1', stem: '条件概率题干', dueAt: due)],
+    );
+
+    expect(rows, hasLength(1));
+    expect(rows.single.persistent, isTrue);
+    expect(rows.single.item!.id, 'item-1');
+    expect(rows.single.title, '复习条件概率');
+    // 这一行同时带上到期时间，界面据此写出“到期复习”。
+    expect(rows.single.dueAt, due);
+    expect(rows.single.temporaryDue, isFalse);
+  });
+
+  test('同一道题有两条人工待办时只留排序靠前的那一条', () {
+    final rows = mergeTodoRows(
+      items: [
+        item('item-late', questionId: 'q-1', startAt: DateTime(2026, 12, 25)),
+        item('item-early', questionId: 'q-1', startAt: DateTime(2026, 12, 21)),
+      ],
+      dueQuestions: [question('q-1')],
+    );
+
+    expect(rows, hasLength(1));
+    expect(rows.single.item!.id, 'item-early');
+  });
+
+  test('没有人工待办的到期题生成临时行，排在人工待办之后', () {
+    final rows = mergeTodoRows(
+      items: [item('item-1', title: '人工待办', startAt: DateTime(2026, 12, 22))],
+      dueQuestions: [
+        question('q-late', dueAt: DateTime.utc(2026, 12, 20, 10)),
+        question('q-early', dueAt: DateTime.utc(2026, 12, 19, 10)),
+      ],
+    );
+
+    expect(rows.map((row) => row.title), ['人工待办', '一道题', '一道题']);
+    expect(rows.map((row) => row.questionId), [null, 'q-early', 'q-late']);
+    expect(rows[1].temporaryDue, isTrue);
+    expect(rows[1].persistent, isFalse);
+    expect(rows[1].startAt, isNull);
+  });
+
+  test('未开始的待办排在后面，同一时刻按编号倒序', () {
+    final rows = mergeTodoRows(
+      items: [
+        PlanItem(
+          id: 'item-done',
+          title: '已完成',
+          status: PlanItemStatus.done,
+          startAt: DateTime(2026, 12, 1),
+        ),
+        item('item-none', title: '没开始日期'),
+        item('item-a', title: 'A', startAt: DateTime(2026, 12, 21)),
+        item('item-b', title: 'B', startAt: DateTime(2026, 12, 21)),
+      ],
+      dueQuestions: const [],
+    );
+
+    expect(rows.map((row) => row.title), ['B', 'A', '没开始日期']);
+  });
+
+  test('已删除与已完成的待办不进入首屏', () {
+    final rows = mergeTodoRows(
+      items: [
+        PlanItem(id: 'item-1', title: '已完成', status: PlanItemStatus.done),
+        PlanItem(
+          id: 'item-2',
+          title: '已删除',
+          status: PlanItemStatus.todo,
+          deletedAt: DateTime(2026, 12, 18),
+        ),
+      ],
+      dueQuestions: const [],
+    );
+
+    expect(rows, isEmpty);
+  });
+
+  test('limit 截断按合并后的顺序取前几行', () {
+    final rows = mergeTodoRows(
+      items: [item('item-1', title: '人工待办')],
+      dueQuestions: [
+        question('q-1', stem: '第一道'),
+        question('q-2', stem: '第二道'),
+      ],
+      limit: 2,
+    );
+
+    expect(rows.map((row) => row.title), ['人工待办', '第一道']);
+    expect(
+      mergeTodoRows(items: [item('item-1')], dueQuestions: const [], limit: 0),
+      isEmpty,
+    );
+  });
+
+  test('到期题按到期时间升序排，同一时刻按编号', () {
+    final rows = mergeTodoRows(
+      items: const [],
+      dueQuestions: [
+        question('q-b', dueAt: DateTime.utc(2026, 12, 20, 10)),
+        question('q-a', dueAt: DateTime.utc(2026, 12, 20, 10)),
+        question('q-c', dueAt: DateTime.utc(2026, 12, 19, 10)),
+      ],
+    );
+
+    expect(rows.map((row) => row.questionId), ['q-c', 'q-a', 'q-b']);
+  });
+}
