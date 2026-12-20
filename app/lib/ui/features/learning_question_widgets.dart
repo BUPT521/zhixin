@@ -618,11 +618,12 @@ class QuizHintCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final settled = text?.trim();
     final content =
         child ??
-        (text == null || text!.trim().isEmpty
+        (settled == null || settled.isEmpty
             ? null
-            : MarkdownText(text!.trim(), large: false));
+            : QuizReplyBody(text: settled));
     if (content == null) return const SizedBox.shrink();
     return Container(
       key: ValueKey('learning-hint-card-$level'),
@@ -707,46 +708,93 @@ class QuizCheckCard extends StatelessWidget {
   }
 }
 
-/// 帮助的流式正文：等待时显示阶段，正文到达后按 Markdown 展示。
-class QuizStreamingBody extends StatelessWidget {
-  const QuizStreamingBody({
+/// 帮助与批改的正文：生成中读取 [buffer]，生成完显示这一次保存的 [text]。
+///
+/// 两种状态返回同一层 [MarkdownText]，收尾时只把它从流式改为完整态，正文
+/// 连同已经排好的段落原地落定；生成期间也只重建这一块正文。
+class QuizReplyBody extends StatefulWidget {
+  const QuizReplyBody({
     super.key,
-    required this.buffer,
+    this.buffer,
+    this.text,
     this.showWaiting = true,
-  });
+  }) : assert(buffer != null || text != null);
 
-  final StreamingReplyBuffer buffer;
+  /// 正在生成的正文、阶段与收尾信号；为空时显示 [text]。
+  final StreamingReplyBuffer? buffer;
+
+  /// 生成结束后的完整正文；生成中不使用。
+  final String? text;
   final bool showWaiting;
 
   @override
+  State<QuizReplyBody> createState() => _QuizReplyBodyState();
+}
+
+class _QuizReplyBodyState extends State<QuizReplyBody> {
+  Listenable? _listening;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(covariant QuizReplyBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.buffer != widget.buffer) _listen();
+  }
+
+  void _listen() {
+    _listening?.removeListener(_changed);
+    final buffer = widget.buffer;
+    _listening = buffer == null
+        ? null
+        : Listenable.merge([buffer.text, buffer.phase, buffer.settling]);
+    _listening?.addListener(_changed);
+  }
+
+  void _changed() => setState(() {});
+
+  @override
+  void dispose() {
+    _listening?.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return AnimatedBuilder(
-      animation: Listenable.merge([buffer.text, buffer.phase, buffer.settling]),
-      builder: (context, _) {
-        final text = buffer.text.value;
-        final phase = buffer.phase.value;
-        if (text.trim().isEmpty) {
-          if (!showWaiting) return const SizedBox.shrink();
-          return Row(
-            children: [
-              const forui.FCircularProgress(),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(answerPhaseLabel(phase), style: _noteStyle(theme)),
-              ),
-            ],
-          );
-        }
-        return MarkdownText(
-          text,
-          streaming: true,
-          large: false,
-          phase: phase,
-          settling: buffer.settling.value,
-          fadeBudget: buffer.fadeBudget,
-        );
-      },
+    final buffer = widget.buffer;
+    if (buffer == null) {
+      final text = widget.text?.trim() ?? '';
+      if (text.isEmpty) return const SizedBox.shrink();
+      return MarkdownText(text, large: false);
+    }
+    final text = buffer.text.value;
+    if (text.trim().isEmpty) {
+      if (!widget.showWaiting) return const SizedBox.shrink();
+      final theme = context.zhixin;
+      return Row(
+        children: [
+          const forui.FCircularProgress(),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              answerPhaseLabel(buffer.phase.value),
+              style: _noteStyle(theme),
+            ),
+          ),
+        ],
+      );
+    }
+    return MarkdownText(
+      text,
+      streaming: true,
+      large: false,
+      phase: buffer.phase.value,
+      settling: buffer.settling.value,
+      fadeBudget: buffer.fadeBudget,
     );
   }
 }

@@ -845,35 +845,40 @@ Widget _helpCard(BuildContext context, BuddyHelpEntry entry) {
       title: '搭子的帮助',
       status: entry.generating ? '正在生成' : null,
       children: [
-        if (entry.generating)
-          _HelpStreamingBody(
-            streaming: entry.streaming,
-            phase: entry.phase,
-            settling: entry.settling,
-          )
-        else
-          MarkdownText(entry.text!, large: true),
+        _HelpReplyBody(
+          generating: entry.generating,
+          text: entry.text,
+          streaming: entry.streaming,
+          phase: entry.phase,
+          settling: entry.settling,
+        ),
       ],
     ),
   );
 }
 
-class _HelpStreamingBody extends StatefulWidget {
-  const _HelpStreamingBody({
+/// 帮助卡正文：生成中与完成后使用同一层 [MarkdownText]，收尾时已排好的段落
+/// 留在原地，不随状态切换卸载重建。
+class _HelpReplyBody extends StatefulWidget {
+  const _HelpReplyBody({
+    required this.generating,
     required this.streaming,
+    this.text,
     this.phase,
     this.settling,
   });
 
+  final bool generating;
+  final String? text;
   final ValueListenable<String> streaming;
   final ValueListenable<AnswerPhase>? phase;
   final ValueListenable<bool>? settling;
 
   @override
-  State<_HelpStreamingBody> createState() => _HelpStreamingBodyState();
+  State<_HelpReplyBody> createState() => _HelpReplyBodyState();
 }
 
-class _HelpStreamingBodyState extends State<_HelpStreamingBody> {
+class _HelpReplyBodyState extends State<_HelpReplyBody> {
   bool _sawEmpty = false;
   late Listenable _merged = _buildMerged();
 
@@ -883,18 +888,20 @@ class _HelpStreamingBodyState extends State<_HelpStreamingBody> {
   @override
   void initState() {
     super.initState();
-    _sawEmpty = widget.streaming.value.trim().isEmpty;
+    _sawEmpty = widget.generating && widget.streaming.value.trim().isEmpty;
   }
 
   @override
-  void didUpdateWidget(covariant _HelpStreamingBody oldWidget) {
+  void didUpdateWidget(covariant _HelpReplyBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.streaming != widget.streaming ||
         oldWidget.phase != widget.phase ||
         oldWidget.settling != widget.settling) {
       _merged = _buildMerged();
     }
-    if (widget.streaming.value.trim().isEmpty) _sawEmpty = true;
+    if (widget.generating && widget.streaming.value.trim().isEmpty) {
+      _sawEmpty = true;
+    }
   }
 
   @override
@@ -902,20 +909,25 @@ class _HelpStreamingBodyState extends State<_HelpStreamingBody> {
     return AnimatedBuilder(
       animation: _merged,
       builder: (context, _) {
-        final text = widget.streaming.value;
-        final phase = widget.phase?.value;
-        if (text.trim().isEmpty) {
-          return StreamingWaitingIndicator(
-            label: phase == null ? '正在生成' : answerPhaseLabel(phase),
+        final Widget markdown;
+        if (widget.generating) {
+          final text = widget.streaming.value;
+          final phase = widget.phase?.value;
+          if (text.trim().isEmpty) {
+            return StreamingWaitingIndicator(
+              label: phase == null ? '正在生成' : answerPhaseLabel(phase),
+            );
+          }
+          markdown = MarkdownText(
+            text,
+            streaming: true,
+            large: true,
+            phase: phase,
+            settling: widget.settling?.value ?? false,
           );
+        } else {
+          markdown = MarkdownText(widget.text ?? '', large: true);
         }
-        final markdown = MarkdownText(
-          text,
-          streaming: true,
-          large: true,
-          phase: phase,
-          settling: widget.settling?.value ?? false,
-        );
         return _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
       },
     );

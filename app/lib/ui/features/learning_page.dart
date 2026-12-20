@@ -28,7 +28,6 @@ import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/live_view.dart';
-import '../shared/markdown_text.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart';
@@ -2152,7 +2151,7 @@ class _LearningPageState extends State<LearningPage>
       onClearMasteryOverride: _onClearMasteryOverride,
       onContinueEditing: _exitCorrection,
       onArrangeReview: () => unawaited(_arrangeReview(view)),
-      gradingBody: QuizStreamingBody(buffer: _helpStream, showWaiting: false),
+      gradingBody: QuizReplyBody(buffer: _helpStream, showWaiting: false),
       gradeActions: _gradeActions(form),
       notice: _failure == null ? null : _correctionNotice(),
     );
@@ -2182,48 +2181,51 @@ class _LearningPageState extends State<LearningPage>
     final deliveredLevels = {
       for (final message in delivered) message.payload!.hintLevel!,
     };
+    // 生成中也保留已经交付的提示卡。正在生成的这一张排在它们之后，收尾时
+    // 由同样位置、同样等级的正式卡片接替，不先把旧卡撤掉再放回来。
+    final activeHintLevel = streaming && mode == BuddyMode.hint
+        ? _clampHintLevel(
+            _lastDeliveredHintLevel ??
+                level ??
+                (view.openAttempt?.maxHintLevel ?? 0) + 1,
+          )
+        : null;
+    for (final message in delivered) {
+      final messageLevel = message.payload!.hintLevel!;
+      // 新消息可能已经写入视图、流式正文还在收尾窗口内，这时不重复显示。
+      if (messageLevel == activeHintLevel) continue;
+      widgets.add(
+        QuizHintCard(level: messageLevel, text: message.content.trim()),
+      );
+    }
     if (streaming) {
       if (mode == BuddyMode.check) {
         widgets.add(
           QuizCheckCard(
             title: _checkTitle(),
             status: '正在检查',
-            child: QuizStreamingBody(buffer: _helpStream),
+            child: QuizReplyBody(buffer: _helpStream),
           ),
         );
-      } else if (mode == BuddyMode.hint) {
-        final activeLevel =
-            _lastDeliveredHintLevel ??
-            level ??
-            (view.openAttempt?.maxHintLevel ?? 0) + 1;
-        final clamped = _clampHintLevel(activeLevel);
-        if (!deliveredLevels.contains(clamped)) {
-          widgets.add(
-            QuizHintCard(
-              level: clamped,
-              status: '正在生成',
-              child: QuizStreamingBody(buffer: _helpStream),
-            ),
-          );
-        }
-      }
-    } else {
-      for (final message in delivered) {
+      } else if (activeHintLevel != null) {
         widgets.add(
           QuizHintCard(
-            level: message.payload!.hintLevel!,
-            text: message.content.trim(),
+            level: activeHintLevel,
+            status: '正在生成',
+            child: QuizReplyBody(buffer: _helpStream),
           ),
         );
       }
+    } else {
       if (outcome != null && mode == BuddyMode.hint) {
         final text = outcome.text.trim();
         final deliveredLevel = _lastDeliveredHintLevel;
-        final duplicate =
-            (deliveredLevel != null &&
-                deliveredLevels.contains(deliveredLevel)) ||
-            (text.isNotEmpty &&
-                delivered.any((message) => message.content.trim() == text));
+        // 已经交付到视图的正文由上面的卡片显示；新消息还没读回来时先由结果
+        // 卡片占住同一位置，不因正文与旧提示相同就把这一张省掉。
+        final duplicate = deliveredLevel != null
+            ? deliveredLevels.contains(deliveredLevel)
+            : text.isNotEmpty &&
+                  delivered.any((message) => message.content.trim() == text);
         if (!duplicate) {
           final cardLevel = _clampHintLevel(
             deliveredLevel ??
@@ -2244,7 +2246,7 @@ class _LearningPageState extends State<LearningPage>
         widgets.add(
           QuizCheckCard(
             title: _checkTitle(),
-            child: text.isEmpty ? null : MarkdownText(text, large: false),
+            child: text.isEmpty ? null : QuizReplyBody(text: text),
           ),
         );
       }

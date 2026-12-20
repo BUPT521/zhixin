@@ -320,6 +320,39 @@ void main() {
     expect(find.text('正在查阅资料'), findsNothing);
   });
 
+  testWidgets('学习页帮助卡收尾沿用生成中的正文与已排好的段落', (tester) async {
+    const answer = '第一段讲思路。\n\n第二段给结论。';
+    final streaming = ValueNotifier<String>(answer);
+    addTearDown(streaming.dispose);
+    final adapter = FakeTimeline([]);
+    Widget help({required bool generating, String? text}) => wrap(
+      BuddyTimelineEntryView(
+        adapter: adapter,
+        entry: BuddyHelpEntry(
+          generating: generating,
+          text: text,
+          streaming: streaming,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(help(generating: true));
+    await tester.pump(const Duration(milliseconds: 400));
+    final lead = find.text('第一段讲思路。', findRichText: true);
+    final bodyFinder = find.ancestor(
+      of: lead,
+      matching: find.byType(StreamingMarkdownBody),
+    );
+    final body = tester.state(bodyFinder);
+    final paragraph = tester.renderObject(lead);
+
+    await tester.pumpWidget(help(generating: false, text: answer));
+    await tester.pump();
+    expect(tester.state(bodyFinder), same(body));
+    expect(tester.renderObject(lead), same(paragraph));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('时间线从流式切换到正式消息时不重播整条进入并平滑显示附带动作', (tester) async {
     final streaming = ValueNotifier<String>('整理好的回答正文。');
     addTearDown(streaming.dispose);
