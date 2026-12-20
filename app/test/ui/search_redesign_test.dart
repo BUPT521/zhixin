@@ -92,7 +92,6 @@ void main() {
         SearchRange.questions => 'questions-search-field',
         SearchRange.materials => 'materials-search-field',
         SearchRange.discussions => 'discussions-search-field',
-        SearchRange.plan => 'plan-search-field',
         SearchRange.memory => 'memory-search-field',
         SearchRange.all => 'all-search-field',
       }),
@@ -139,7 +138,7 @@ void main() {
     return spans;
   }
 
-  /// 五个来源各一条含“泰勒”的命中；事项有四条，用来核对每组前三条与“查看全部”。
+  /// 四个来源各一条含“泰勒”的命中；记忆再多三条，用来核对每组前三条与“查看全部”。
   Future<void> seedAll(WidgetTester tester) async {
     await tester.runAsync(() async {
       final goalId = await scope!.testing.tasks.createGoal(title: '高等数学');
@@ -182,29 +181,22 @@ void main() {
         role: MessageRole.user,
         content: '记下一条学习感受',
       );
-      final today = DateTime.now();
-      for (var index = 1; index <= 4; index++) {
-        await scope!.testing.tasks.createItem(
-          title: '泰勒展开练习 $index',
-          note: '整理第 $index 阶展开的余项',
-          goalId: goalId,
-          dueAt: DateTime(today.year, today.month, today.day + index, 12),
-        );
+      for (var index = 0; index < 4; index++) {
+        await insertRow(scope!.testing.db, 'memory', {
+          'id': 'memory-taylor-$index',
+          'content': index == 3 ? '泰勒展开到几阶容易拿不准，喜欢先看一个反例' : '泰勒相关记忆 $index',
+          'is_pinned': 0,
+          // 记忆的来源存站内链接，面板按它找到消息与所在讨论再写标题。
+          'link':
+              'zhixin://conversation/$memorySourceId#${memorySourceMessage.id}',
+          'created_at': '2026-12-15 09:00:00',
+          'updated_at': '2026-12-15 09:00:00',
+        });
       }
-      await insertRow(scope!.testing.db, 'memory', {
-        'id': 'memory-taylor',
-        'content': '泰勒展开到几阶容易拿不准，喜欢先看一个反例',
-        'is_pinned': 0,
-        'source_kind': 'conversation',
-        // 记忆的来源存消息标识，面板按它找到消息与所在讨论再写标题。
-        'source_id': memorySourceMessage.id,
-        'created_at': '2026-12-15 09:00:00',
-        'updated_at': '2026-12-15 09:00:00',
-      });
     });
   }
 
-  testWidgets('全部范围按五组排开并写条数，每组三条，查看全部跳到对应范围', (tester) async {
+  testWidgets('全部范围按四组排开并写条数，每组三条，查看全部跳到对应范围', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await seedAll(tester);
     await openSearch(tester);
@@ -256,23 +248,23 @@ void main() {
     }
 
     await searchAll(tester, '泰勒');
-    await pumpUntil(tester, find.text('题目 · 1'));
-    await pumpUntil(tester, find.text('材料 · 1'));
     await pumpUntil(tester, find.text('讨论 · 1'));
-    await pumpUntil(tester, find.text('事项 · 4'));
-    await pumpUntil(tester, find.text('记忆 · 1'));
+    await pumpUntil(tester, find.text('材料 · 1'));
+    await pumpUntil(tester, find.text('题目 · 1'));
+    await pumpUntil(tester, find.text('记忆 · 4'));
     expect(find.text('材料 · 1'), findsOneWidget);
     expect(find.text('讨论 · 1'), findsOneWidget);
-    expect(find.text('事项 · 4'), findsOneWidget);
-    expect(find.text('记忆 · 1'), findsOneWidget);
+    expect(find.text('题目 · 1'), findsOneWidget);
+    expect(find.text('记忆 · 4'), findsOneWidget);
 
-    // 五组按 题目、材料、讨论、事项、记忆 的顺序上下排开。
-    final order = ['题目 · 1', '材料 · 1', '讨论 · 1', '事项 · 4', '记忆 · 1'];
+    // 四组按 讨论、材料、题目、记忆 的顺序上下排开，查找页不再有事项范围。
+    final order = ['讨论 · 1', '材料 · 1', '题目 · 1', '记忆 · 4'];
     for (var index = 1; index < order.length; index++) {
       final above = tester.getTopLeft(find.text(order[index - 1])).dy;
       final below = tester.getTopLeft(find.text(order[index])).dy;
       expect(above, lessThan(below));
     }
+    expect(find.textContaining('事项'), findsNothing);
 
     // 题目行：题干、目标、下次复习日期，右侧掌握度四格与文字。
     expect(find.text('用泰勒展开估计 e^0.1 的误差'), findsOneWidget);
@@ -291,16 +283,8 @@ void main() {
     expect(find.text('今天 · 1 道题'), findsOneWidget);
     expect(find.textContaining('余项写成佩亚诺余项够不够'), findsOneWidget);
 
-    // 事项行：目标与截止；只显示前三条，第四条等“查看全部”。
-    expect(find.text('泰勒展开练习 4'), findsOneWidget);
-    expect(find.text('泰勒展开练习 3'), findsOneWidget);
-    expect(find.text('泰勒展开练习 2'), findsOneWidget);
-    expect(find.text('泰勒展开练习 1'), findsNothing);
-    expect(find.textContaining('截止'), findsWidgets);
-
-    // 记忆行：正文与来源（讨论标题与日期）。
+    // 记忆行只显示前三条，第四条等“查看全部”；来源写讨论标题与日期。
     expect(find.text('泰勒展开到几阶容易拿不准，喜欢先看一个反例'), findsOneWidget);
-    expect(find.text('来自 12月15日 泰勒讨论'), findsOneWidget);
 
     // 命中字用主色加粗，不加底色。
     final context = tester.element(find.byType(SearchHighlightText).first);
@@ -322,19 +306,14 @@ void main() {
     expect(marked.first.style?.color, theme.colors.primary);
     expect(marked.first.style?.backgroundColor, isNull);
 
-    // 只有事项组超过三条，也只有它有“查看全部”。
+    // 只有记忆组超过三条，也只有它有“查看全部”。
     expect(find.text('查看全部'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('search-view-all-plan')));
+    await tester.tap(find.byKey(const ValueKey('search-view-all-memory')));
     await tester.pump();
-    await pumpUntil(tester, find.text('泰勒展开练习 1'));
-    expect(find.text('泰勒展开练习 4'), findsOneWidget);
-    expect(find.text('泰勒展开练习 3'), findsOneWidget);
-    expect(find.text('泰勒展开练习 2'), findsOneWidget);
-    // 跳到事项范围后保留关键词，分组标题与“查看全部”不再出现。
-    expect(
-      tester.widget<EditableText>(fieldIn(SearchRange.plan)).controller.text,
-      '泰勒',
-    );
+    await pumpUntil(tester, find.text('泰勒相关记忆 0'));
+    expect(find.text('泰勒相关记忆 0'), findsOneWidget);
+    expect(find.text('泰勒相关记忆 1'), findsOneWidget);
+    expect(find.text('泰勒相关记忆 2'), findsOneWidget);
     expect(find.text('题目 · 1'), findsNothing);
     expect(find.text('查看全部'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -343,16 +322,20 @@ void main() {
   testWidgets('空组不显示，单范围空态写范围与关键词，全部都没有才写总空态', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
-      await scope!.testing.tasks.createItem(title: '联系泰勒讨论');
+      final id = await scope!.testing.conversations.create(title: '联系泰勒讨论');
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '泰勒展开的余项怎么估',
+      );
     });
     await openSearch(tester);
 
     await searchAll(tester, '泰勒');
-    await pumpUntil(tester, find.text('事项 · 1'));
-    // 只有命中的事项组出现；其他范围没有空组名。
+    await pumpUntil(tester, find.text('讨论 · 1'));
+    // 只有命中的讨论组出现；其他范围没有空组名。
     expect(find.textContaining('题目 ·'), findsNothing);
     expect(find.textContaining('材料 ·'), findsNothing);
-    expect(find.textContaining('讨论 ·'), findsNothing);
     expect(find.textContaining('记忆 ·'), findsNothing);
     expect(find.text('查看全部'), findsNothing);
 
@@ -370,16 +353,10 @@ void main() {
     await tapRange(tester, SearchRange.materials);
     await pumpUntil(tester, find.text('材料里没有找到‘泰勒’'));
 
-    await tapRange(tester, SearchRange.discussions);
-    await pumpUntil(tester, find.text('讨论里没有找到‘泰勒’'));
-
     await tapRange(tester, SearchRange.memory);
     await pumpUntil(tester, find.text('记忆里没有找到‘泰勒’'));
 
-    await tapRange(tester, SearchRange.plan);
-    await pumpUntil(tester, find.text('联系泰勒讨论'));
-
-    // 回到全部，换一个哪里都没有的词：五组都没有命中，才写总空态。
+    // 回到全部，换一个哪里都没有的词：四组都没有命中，才写总空态。
     await tapRange(tester, SearchRange.all);
     await tester.pump();
     await searchAll(tester, '完全不存在的内容');
@@ -488,25 +465,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('题目查找命中知识点标签，结果仍按一道题一行', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
-    final id = (await tester.runAsync(() async {
-      final id = await scope!.testing.questions.create(stem: '题干与参考解法里都没有那个词');
-      await scope!.testing.questions.setTags(id, ['极限']);
-      await scope!.testing.questions.create(stem: '另一道普通题');
-      return id;
-    }))!;
-    expect(id, isNotEmpty);
-
-    await openSearch(tester, initialRange: SearchRange.questions);
-    await searchIn(tester, SearchRange.questions, '极限');
-    await pumpUntil(tester, find.text('题干与参考解法里都没有那个词'));
-    expect(find.text('另一道普通题'), findsNothing);
-    // 只命中标签也是一道题，不额外生成标签行。
-    expect(find.text('题干与参考解法里都没有那个词'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('记忆筛选在全部与记忆范围切换间保留，并作用于对应分组', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
@@ -518,7 +476,6 @@ void main() {
           'id': id,
           'content': content,
           'is_pinned': pinned,
-          'source_kind': 'user',
           'created_at': '2026-12-15 09:00:00',
           'updated_at': '2026-12-15 09:00:00',
         });

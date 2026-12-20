@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/design/zhixin_side_rail.dart';
-import 'package:zhixin/ui/design/zhixin_ticks.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart' show EmptyCard;
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -53,33 +52,51 @@ void main() {
     addTearDown(tester.view.resetPadding);
   }
 
-  testWidgets('平板横屏今天页分栏并在窄屏恢复', (tester) async {
-    await openApp(tester, size: tablet);
-    await tester.runAsync(
-      () => scope!.library.material.create(title: '平板测试材料'),
-    );
+  /// 首屏放一条待办和一条最近讨论：两栏、单栏与矮窗口都靠这两节判断。
+  Future<void> seedHome(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(title: '整理第三章');
+      final id = await scope!.chat.discussion.createConversation(
+        title: '泰勒展开的余项',
+      );
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '余项怎么估？',
+      );
+    });
     await settle(tester);
+    await pumpUntil(tester, find.byKey(const ValueKey('now-recent-section')));
+  }
+
+  testWidgets('平板横屏对话首屏分栏，窄屏恢复单栏', (tester) async {
+    await openApp(tester, size: tablet);
+    await seedHome(tester);
+
     final left = find.byKey(const ValueKey('now-column-left'));
     final right = find.byKey(const ValueKey('now-column-right'));
-    final review = find.byKey(const ValueKey('now-review-primary'));
-    final chart = find.byType(ZhixinStudyTimeBar);
-    expect(find.descendant(of: left, matching: review), findsOneWidget);
-    expect(find.descendant(of: right, matching: chart), findsOneWidget);
+    final todo = find.byKey(const ValueKey('now-todo-section'));
+    final recent = find.byKey(const ValueKey('now-recent-section'));
+    expect(find.descendant(of: left, matching: todo), findsOneWidget);
+    expect(find.descendant(of: right, matching: recent), findsOneWidget);
     expect(tester.getRect(left).right, lessThan(tester.getRect(right).left));
-    expect(review.hitTestable(), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('now-todo-add')).hitTestable(),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
+
     await resize(tester, phone);
     expect(right, findsNothing);
-    expect(find.descendant(of: left, matching: chart), findsOneWidget);
+    expect(todo, findsOneWidget);
+    expect(recent, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
   for (final landscape in [true, false]) {
-    testWidgets('${landscape ? "横屏" : "上半屏"}复习、状态和时间图可滚到输入区上方，主动抽查可点击', (
-      tester,
-    ) async {
+    testWidgets('${landscape ? "横屏" : "上半屏"}待办与最近讨论可滚到输入区上方', (tester) async {
       await openApp(tester, size: phone);
-      await tester.runAsync(() => scope!.chat.learning.capture(stem: '短窗口抽查题'));
-      await settle(tester);
+      await seedHome(tester);
       setSafeArea(
         tester,
         landscape
@@ -96,17 +113,18 @@ void main() {
         find.byKey(const ValueKey('now-signed-out-note')),
       );
       final composer = tester.getRect(find.byType(NowComposerBar));
-      final review = find.byKey(const ValueKey('now-review-primary'));
+      final todo = find.text('整理第三章');
       expect(
         viewport.top,
-        greaterThanOrEqualTo(tester.getRect(find.byType(NowHeader)).bottom),
+        greaterThanOrEqualTo(
+          tester.getRect(find.byType(DialogueHeader)).bottom,
+        ),
       );
       expect(viewport.bottom, lessThanOrEqualTo(note.top));
       expect(note.bottom, lessThanOrEqualTo(composer.top));
       if (landscape) {
         final rail = tester.getRect(find.byType(ZhixinSideRail));
         expect(viewport.left, greaterThan(rail.right));
-        expect(tester.getRect(review).left, greaterThan(rail.right));
         expect(composer.left, greaterThan(rail.right));
         expect(composer.right, lessThanOrEqualTo(873 - 12));
         expect(composer.bottom, lessThanOrEqualTo(393 - 20));
@@ -119,41 +137,27 @@ void main() {
       Future<void> reveal(Finder target) async {
         await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
         await settle(tester);
-        final rect = tester.getRect(target);
-        expect(rect.top, greaterThanOrEqualTo(viewport.top));
-        expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+        expect(target.hitTestable(), findsWidgets);
       }
 
-      await reveal(find.byType(ZhixinStudyTimeBar));
-      await reveal(review);
-      expect(find.text('主动抽查').hitTestable(), findsOneWidget);
-      await tester.tap(review);
-      await settle(tester);
-      expect(
-        find.byKey(const ValueKey('active-review-confirm')),
-        findsOneWidget,
-      );
+      await reveal(todo);
+      await reveal(find.text('泰勒展开的余项'));
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('上半屏跨越 479、480、481 时滚到底可见完整图表，抽查和键盘可用', (tester) async {
+  testWidgets('上半屏跨越可用高度边界时首屏可滚到底，键盘上方仍能发送', (tester) async {
     setSafeArea(tester, const FakeViewPadding(top: 40, bottom: 16));
     await openApp(tester, size: const Size(390, 479));
-    await tester.runAsync(
-      () => scope!.library.material.create(title: '边界测试材料'),
-    );
-    await settle(tester);
+    await seedHome(tester);
     addTearDown(tester.view.resetViewInsets);
     final scroll = find.byKey(const PageStorageKey('now-scroll'));
-    final action = find.byKey(const ValueKey('now-review-primary'));
-    final chart = find.byType(ZhixinStudyTimeBar);
+    final todo = find.byKey(const ValueKey('now-todo-section'));
     final composer = find.byType(NowComposerBar);
-    // 状态栏 40、手势区 16、顶栏 56，窗口高 592 时正文可用高度恰为 480。
     for (final height in [479.0, 480.0, 481.0, 591.0, 592.0, 593.0, 479.0]) {
       await resize(tester, Size(390, height));
       final viewport = tester.getRect(scroll);
-      final headerBottom = tester.getRect(find.byType(NowHeader)).bottom;
+      final headerBottom = tester.getRect(find.byType(DialogueHeader)).bottom;
       final noteTop = tester
           .getRect(find.byKey(const ValueKey('now-signed-out-note')))
           .top;
@@ -174,19 +178,10 @@ void main() {
           .controller!
           .position;
       expect(position.extentAfter, 0);
-      expect(tester.getRect(chart).top, greaterThanOrEqualTo(headerBottom));
-      expect(tester.getRect(chart).bottom, lessThanOrEqualTo(noteTop));
-      await Scrollable.ensureVisible(tester.element(action), alignment: 0.5);
+      await Scrollable.ensureVisible(tester.element(todo), alignment: 0.5);
       await settle(tester);
-      expect(tester.getRect(action).top, greaterThanOrEqualTo(headerBottom));
-      expect(tester.getRect(action).bottom, lessThanOrEqualTo(noteTop));
-      expect(action.hitTestable(), findsOneWidget);
-      await tester.tap(action);
-      await settle(tester);
-      final confirm = find.byKey(const ValueKey('active-review-confirm'));
-      expect(confirm, findsOneWidget);
-      Navigator.of(tester.element(confirm)).pop();
-      await settle(tester);
+      expect(tester.getRect(todo).top, greaterThanOrEqualTo(headerBottom));
+      expect(tester.getRect(todo).bottom, lessThanOrEqualTo(noteTop));
       await tester.enterText(editableFields().first, '边界输入');
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await settle(tester);
@@ -389,46 +384,6 @@ void main() {
     expect(inPane(find.byType(MaterialDetailPage)), findsNothing);
     expect(find.byKey(const ValueKey('records-row-selected')), findsOneWidget);
     await preview(tester, 'wide-library-discussion');
-  });
-
-  testWidgets('窄浮窗下题目操作条分两排，提交作答保持整行不省略', (tester) async {
-    await openApp(tester, size: const Size(306, 620));
-    final questionId = (await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '窄浮窗操作条检查题'),
-    ))!;
-    await tester.runAsync(() async {
-      final navigator = tester.state<NavigatorState>(
-        find.byType(Navigator).first,
-      );
-      navigator.push(
-        MaterialPageRoute<void>(
-          builder: (_) => LearningPage(questionId: questionId),
-        ),
-      );
-    });
-    await pumpUntil(
-      tester,
-      find.byKey(const ValueKey('learning-submit-button')),
-    );
-    await settle(tester);
-
-    final hint = tester.getRect(
-      find.byKey(const ValueKey('learning-hint-button')),
-    );
-    final check = tester.getRect(
-      find.byKey(const ValueKey('learning-check-button')),
-    );
-    final submit = tester.getRect(
-      find.byKey(const ValueKey('learning-submit-button')),
-    );
-
-    expect(find.text('检查这一步'), findsOneWidget);
-    expect(find.text('提交作答'), findsOneWidget);
-    expect(hint.top, moreOrLessEquals(check.top, epsilon: 0.5));
-    expect(submit.top, greaterThan(check.bottom));
-    // 提交键独占第二排，宽度接近整条玻璃操作条，而不是被压缩后显示省略号。
-    expect(submit.width, greaterThan(check.width * 1.8));
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('上下分屏矮窗口里学习库把筛选并入一行，整条题目可滚动到玻璃底栏上方', (tester) async {

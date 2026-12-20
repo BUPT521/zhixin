@@ -37,14 +37,12 @@ void main() {
   group('四类卡片外观', () {
     testWidgets('题目卡：题干摘要、掌握度四格与文字、去作答和更多菜单', (tester) async {
       var answered = 0;
-      var linked = 0;
       await tester.pumpWidget(
         wrap(
           QuestionCard(
             stem: '求极限 lim(x→0) (sin x − x) / x³',
             mastery: QuestionMastery.basic,
             onAnswer: () => answered++,
-            onLink: () => linked++,
           ),
         ),
       );
@@ -55,17 +53,6 @@ void main() {
       expect(find.text('求极限 lim(x→0) (sin x − x) / x³'), findsOneWidget);
       await tester.tap(find.text('去作答'));
       expect(answered, 1);
-      expect(linked, 0);
-
-      // 编辑、关联这类低频操作收进菜单，不堆在卡片上。
-      await tester.tap(find.byIcon(FLucideIcons.ellipsis));
-      await tester.pumpAndSettle();
-      expect(find.text('关联已有事项'), findsOneWidget);
-      expect(find.text('新建学习事项'), findsOneWidget);
-      await tester.tap(find.text('关联已有事项'));
-      await tester.pumpAndSettle();
-      expect(linked, 1);
-      await tester.pump(const Duration(milliseconds: 150));
     });
 
     testWidgets('题目卡有题图时在右侧显示缩略图，多张图标出余量', (tester) async {

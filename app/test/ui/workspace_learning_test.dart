@@ -367,10 +367,9 @@ void main() {
     expect(attempts, hasLength(2));
     final open = attempts.firstWhere((attempt) => !attempt.submitted);
     expect(open.id, draftId);
-    expect(open.redoOfAttemptId, firstId);
     expect(open.answerText, isEmpty);
     expect(open.isCorrect, isNull);
-    expect(open.maxHintLevel, 0);
+    expect(open.usedHint, isFalse);
     expect(open.feedback, isEmpty);
     expect(open.modelBasis, isNull);
 
@@ -392,7 +391,6 @@ void main() {
     ))!;
     final submitted = attempts.firstWhere((attempt) => attempt.id == draftId);
     expect(submitted.submitted, isTrue);
-    expect(submitted.redoOfAttemptId, firstId);
     expect(submitted.isCorrect, isTrue);
     expect(submitted.answerText, '重做时写下的答案');
     final question = (await tester.runAsync(
@@ -432,7 +430,7 @@ void main() {
         () => scope!.testing.attempts.forQuestion(questionId),
       ))!;
       redoOpen = rows.where((attempt) => !attempt.submitted).firstOrNull;
-      if (redoOpen?.redoOfAttemptId == firstId) break;
+      if (redoOpen != null) break;
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
@@ -442,7 +440,6 @@ void main() {
 
     expect(redoOpen, isNotNull);
     expect(redoOpen!.id, draftId);
-    expect(redoOpen.redoOfAttemptId, firstId);
     expect(redoOpen.answerText, isEmpty);
     expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
     expect(find.textContaining('旧草稿还会显示'), findsNothing);
@@ -497,7 +494,7 @@ void main() {
     await settle(tester);
 
     var question = (await tester.runAsync(
-      () => scope!.chat.learning.loadQuestion(questionId, revealHistory: true),
+      () => scope!.chat.learning.loadQuestion(questionId),
     ))!.question;
     expect(question.stem, '修改后的题干');
     expect(question.referenceSolution, '参考：先换元再代回');
@@ -510,7 +507,7 @@ void main() {
       ),
     );
     question = (await tester.runAsync(
-      () => scope!.chat.learning.loadQuestion(questionId, revealHistory: true),
+      () => scope!.chat.learning.loadQuestion(questionId),
     ))!.question;
     expect(question.stem, '再次只改题干');
     expect(question.referenceSolution, '参考：先换元再代回');
@@ -535,7 +532,7 @@ void main() {
     expect(tester.takeException(), isNull);
     final names = (await tester.runAsync(() async {
       final view = await scope!.chat.learning.loadQuestion(questionId);
-      return view.question.tags.map((tag) => tag.name).toList();
+      return view.question.tags;
     }))!;
     expect(names, ['calculus']);
   });

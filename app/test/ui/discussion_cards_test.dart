@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -35,14 +34,11 @@ MemoryItemView memory({
   );
 }
 
-PendingSuggestion suggestion({
-  String title = '用抽球问题练习条件概率',
-  String? note = '分别写出已知条件与要求的事件。',
-}) {
+PendingSuggestion suggestion({String title = '用抽球问题练习条件概率'}) {
   return PendingSuggestion(
     messageId: 'msg-1',
     stepId: 's1',
-    draft: NextStepDraft(title: title, note: note),
+    draft: NextStepDraft(title: title),
   );
 }
 
@@ -197,7 +193,7 @@ void main() {
     await tester.pumpWidget(
       wrap(
         SuggestionCard(
-          suggestion: suggestion(note: null),
+          suggestion: suggestion(),
           onAccept: () {},
           onStart: () {},
           onDismiss: () {},
@@ -397,14 +393,12 @@ void main() {
 
   testWidgets('题目卡显示题干、掌握度四格与文字，去作答回调', (tester) async {
     var opened = 0;
-    var linked = 0;
     await tester.pumpWidget(
       wrap(
         QuestionCard(
           stem: '求极限 lim(x→0) (sin x − x) / x³',
           mastery: QuestionMastery.vague,
           onAnswer: () => opened++,
-          onLink: () => linked++,
         ),
       ),
     );
@@ -414,13 +408,5 @@ void main() {
     expect(find.text('模糊'), findsOneWidget);
     await tester.tap(find.text('去作答'));
     expect(opened, 1);
-
-    // 更多菜单保留关联已有事项，不把编辑与关联都堆成按钮。
-    await tester.tap(find.byIcon(FLucideIcons.ellipsis));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('关联已有事项'));
-    await tester.pumpAndSettle();
-    expect(linked, 1);
-    await tester.pump(const Duration(milliseconds: 150));
   });
 }

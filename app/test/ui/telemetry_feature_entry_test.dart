@@ -126,7 +126,7 @@ void main() {
     expect(find.byType(RecordsPage), findsOneWidget);
     expect(entries, ['library']);
 
-    await tester.tap(find.text(tabNow).last);
+    await tester.tap(find.text(tabDialogue).last);
     await settle(tester);
     entries.clear();
     await tester.tap(find.text(tabLearning).last);
@@ -149,9 +149,7 @@ void main() {
       return id;
     }))!;
     await settle(tester);
-    final entry = find.byKey(
-      ValueKey('now-continue-discussion-$conversationId'),
-    );
+    final entry = find.byKey(ValueKey('now-recent-$conversationId'));
     await pumpUntil(tester, entry);
 
     await tester.tap(entry);
@@ -204,17 +202,17 @@ void main() {
     final itemId = (await tester.runAsync(
       () => scope!.testing.tasks.createItem(
         title: '整理矩阵的秩',
-        dueAt: DateTime(2026, 12, 17, 23),
+        startAt: DateTime(2026, 12, 17, 23),
       ),
     ))!;
     await settle(tester);
-    final entry = find.byKey(ValueKey('now-plan-item-$itemId'));
+    final entry = find.byKey(ValueKey('now-todo-$itemId'));
     await pumpUntil(tester, entry);
 
     await tester.tap(entry);
     await settle(tester);
 
-    expect(find.text('完成事项'), findsOneWidget);
+    expect(find.text('完成待办'), findsOneWidget);
     expect(entries, ['todo']);
     expect(tester.takeException(), isNull);
   });

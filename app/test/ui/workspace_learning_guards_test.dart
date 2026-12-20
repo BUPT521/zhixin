@@ -92,13 +92,9 @@ void main() {
       expect(await scope!.testing.receipts.byId(receipt), isNotNull);
       final memory = (await scope!.testing.memories.list()).single;
       for (var i = 0; i < 2; i++) {
-        await learning.help(
-          questionId: id,
-          mode: BuddyMode.hint,
-          reviewMode: true,
-        );
+        await learning.help(questionId: id, mode: BuddyMode.hint);
       }
-      final review = await learning.loadQuestion(id, reviewMode: true);
+      final review = await learning.loadQuestion(id);
       expect(review.question.conversationId, original);
       expect(review.recentMessages.map((m) => m.content), ['复习提示', '复习提示']);
       expect(
@@ -113,30 +109,6 @@ void main() {
       expect(await scope!.testing.memories.list(), isEmpty);
       expect((await learning.loadQuestion(id)).memoryItems, isEmpty);
     });
-  });
-
-  testWidgets('截断、停止与中断的帮助不推进提示等级', (tester) async {
-    final ai = _ScriptedAi()
-      ..replies = const [
-        BuddyReply(text: '截断的半句提示', truncated: true),
-        BuddyReply(text: '停止前的半句提示', stopped: true),
-        BuddyReply(text: '中断前的半句提示', interrupted: true),
-        BuddyReply(text: '完整的提示'),
-      ];
-    await openApp(tester, ai: ai, size: const Size(390, 1400));
-
-    final levels = (await tester.runAsync(() async {
-      final id = await scope!.chat.learning.capture(stem: '提示推进边界');
-      final result = <int>[];
-      for (var i = 0; i < 4; i++) {
-        await scope!.chat.learning.help(questionId: id, mode: BuddyMode.hint);
-        final view = await scope!.chat.learning.loadQuestion(id);
-        result.add(view.openAttempt!.maxHintLevel);
-      }
-      return result;
-    }))!;
-
-    expect(levels, [0, 0, 0, 1]);
   });
 
   testWidgets('正式批改落在已提交作答上，暂不判断按未判定结算', (tester) async {
@@ -261,8 +233,6 @@ void main() {
 
     await tester.tap(find.text('要提示 L1'));
     await settle(tester);
-    expect(ai.contexts.last.hideSpoilers, isTrue);
-    expect(ai.contexts.last.reviewMode, isTrue);
     expect(find.textContaining('先看题目里的条件', findRichText: true), findsWidgets);
 
     // 独立重做不属于本轮，菜单里没有跳过或移出本轮。

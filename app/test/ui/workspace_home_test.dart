@@ -169,23 +169,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('首页把三天内到期的事项放进快到期的事项', (tester) async {
+  testWidgets('对话首屏把未完成的待办放进待办区块', (tester) async {
     await openApp(tester, clock: () => DateTime(2026, 11, 10, 10));
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '整理错题',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       scope!.dataVersion.value++;
     });
     await settle(tester);
 
-    expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.text('全部事项'), findsOneWidget);
+    expect(find.text('待办'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
-    // 事项行右侧写截止日期（只写自然日）。
+    // 待办行右侧写开始日期（只写自然日）。
     expect(find.text('11月12日'), findsOneWidget);
-    expect(find.text('接下来'), findsNothing);
+    // 不再有独立的待复习主区与“全部事项”入口。
+    expect(find.text('全部事项'), findsNothing);
+    expect(find.text('温故'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -205,7 +206,7 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '完成今日复习',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '历史讨论 $i');
@@ -214,7 +215,8 @@ void main() {
     });
     await settle(tester);
 
-    expect(find.text('快到期的事项'), findsOneWidget);
+    expect(find.text('待办'), findsOneWidget);
+    expect(find.text('完成今日复习'), findsOneWidget);
     final populatedComposer = tester.getRect(composerFinder);
     expect(populatedComposer.top, closeTo(initialComposer.top, 0.5));
     expect(populatedComposer.bottom, closeTo(initialComposer.bottom, 0.5));

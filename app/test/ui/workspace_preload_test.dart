@@ -170,7 +170,7 @@ void main() {
     // 底栏只有今天、学习库与我的；安排不再单独占一栏，目标与题目都收在学习库里。
     final bar = tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
     expect(bar.items.map((item) => item.label).toList(), [
-      tabNow,
+      tabDialogue,
       tabLearning,
       tabMine,
     ]);
@@ -304,7 +304,7 @@ void main() {
     expect(find.byKey(const ValueKey('records-filter-clear')), findsOneWidget);
     expect(find.byKey(const ValueKey('records-filter-entry')), findsNothing);
 
-    await tester.tap(_bottomTab(tabNow));
+    await tester.tap(_bottomTab(tabDialogue));
     await settle(tester);
     await tester.tap(_bottomTab(tabLearning));
     await tester.pump();
@@ -456,15 +456,7 @@ void main() {
       await openApp(tester, clock: () => now);
       final seeded = (await tester.runAsync(() async {
         // 首屏放一件待开始的事项：外观复核也要拍到首页的待办主角行。
-        final goal = await scope!.testing.tasks.createGoal(
-          title: '高等数学 · 导数与微分',
-        );
-        await scope!.testing.tasks.createItem(
-          title: '做完第三章的课后题',
-          goalId: goal,
-          dueAt: now,
-          note: '先看例题，再独立做一遍。',
-        );
+        await scope!.testing.tasks.createItem(title: '做完第三章的课后题', startAt: now);
         final questionId = await scope!.chat.learning.capture(stem: '外观复核的题目');
         final attempt = await scope!.chat.learning.openAttempt(questionId);
         await scope!.chat.learning.submit(
@@ -510,33 +502,25 @@ void main() {
       expect(find.byType(NowPage), findsOneWidget);
       await preview(tester, '$name-home');
 
-      // 有内容的今天页：温故区、今天时间条与快到期的事项都从问候的页边开始，
-      // 主操作行铺到同一条右页边；旧版比正文宽出一档的活动浮岛已移除。
+      // 有内容的对话首屏：新对话引导、待办与最近讨论都从问候的页边开始，
+      // “添加”入口落到同一条右页边；旧版比正文宽出一档的活动浮岛已移除。
       expect(find.byKey(const ValueKey('now-activity-island')), findsNothing);
       final greeting = tester.getRect(
         find.byKey(const ValueKey('now-greeting')),
       );
-      for (final title in const ['温故', '今日投入', '快到期的事项']) {
+      for (final section in const [
+        'now-dialogue-guide',
+        'now-todo-section',
+        'now-recent-section',
+      ]) {
         expect(
-          tester.getRect(find.text(title)).left,
+          tester.getRect(find.byKey(ValueKey(section))).left,
           closeTo(greeting.left, 0.5),
-          reason: '$title 与问候左对齐',
+          reason: '$section 与问候左对齐',
         );
       }
       expect(
-        tester.getRect(find.byKey(const ValueKey('now-review-count'))).left,
-        closeTo(greeting.left, 0.5),
-      );
-      expect(
-        tester.getRect(find.byKey(const ValueKey('now-review-progress'))).right,
-        closeTo(greeting.right, 0.5),
-      );
-      expect(
-        tester.getRect(find.byKey(const ValueKey('now-review-primary'))).left,
-        closeTo(greeting.left, 0.5),
-      );
-      expect(
-        tester.getRect(find.byKey(const ValueKey('now-focus-entry'))).right,
+        tester.getRect(find.byKey(const ValueKey('now-todo-add'))).right,
         closeTo(greeting.right, 0.5),
       );
 
@@ -663,7 +647,7 @@ void main() {
 
         await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
         await settle(tester);
-        await tester.tap(_bottomTab(tabNow));
+        await tester.tap(_bottomTab(tabDialogue));
         await settle(tester);
         await preview(tester, 'accent-${accent.name}-$name-home');
 

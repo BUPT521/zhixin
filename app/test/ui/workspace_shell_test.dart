@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
@@ -47,7 +46,7 @@ void main() {
 
     final bar = find.byType(ZhixinBottomBar);
     expect(bar, findsOneWidget);
-    expect(bottomTab(tabNow), findsOneWidget);
+    expect(bottomTab(tabDialogue), findsOneWidget);
     expect(bottomTab(tabLearning), findsOneWidget);
     expect(bottomTab(tabMine), findsOneWidget);
     expect(bottomTab('安排'), findsNothing);
@@ -216,31 +215,9 @@ void main() {
     );
     expect(find.text(emptyMaterials), findsOneWidget);
 
-    await tester.tap(bottomTab(tabNow));
+    await tester.tap(bottomTab(tabDialogue));
     await settle(tester);
     expect(find.text('保留这个问题'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('今天页的“全部事项”进入全部事项页，事项按截止日期分组', (tester) async {
-    await openApp(tester);
-    await tester.runAsync(() async {
-      await scope!.testing.tasks.createItem(
-        title: '快到期的事项',
-        dueAt: DateTime.now().add(const Duration(days: 1)),
-      );
-    });
-    await settle(tester);
-    final entry = find.byKey(const ValueKey('now-all-items'));
-    await tester.ensureVisible(entry);
-    await tester.pumpAndSettle();
-    await tester.tap(entry);
-    await settle(tester);
-    expect(find.byType(AllItemsPage), findsOneWidget);
-    expect(find.text('全部事项'), findsWidgets);
-    expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.text('三天内'), findsOneWidget);
-    expect(find.byKey(const ValueKey('all-items-add-entry')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -290,11 +267,14 @@ void main() {
         find.descendant(of: bar, matching: find.byIcon(data));
     Color? iconColor(IconData data) => tester.widget<Icon>(icon(data)).color;
 
-    final start = tester.getCenter(icon(FLucideIcons.sun));
+    final start = tester.getCenter(icon(FLucideIcons.messageCircle));
     final targetIcon = icon(FLucideIcons.library);
     final targetRect = tester.getRect(targetIcon);
     final next = targetRect.center;
-    expect(iconColor(FLucideIcons.sun), isNot(iconColor(FLucideIcons.library)));
+    expect(
+      iconColor(FLucideIcons.messageCircle),
+      isNot(iconColor(FLucideIcons.library)),
+    );
 
     final gesture = await tester.startGesture(next);
     await tester.pump();
@@ -307,22 +287,25 @@ void main() {
     await settle(tester);
     // 在“学习库”的位置松手之后切到第二栏；颜色互换，图标位置不动。
     expect(tester.widget<ZhixinBottomBar>(bar).index, 1);
-    expect(iconColor(FLucideIcons.library), isNot(iconColor(FLucideIcons.sun)));
+    expect(
+      iconColor(FLucideIcons.library),
+      isNot(iconColor(FLucideIcons.messageCircle)),
+    );
     expect(
       tester.getCenter(icon(FLucideIcons.library)),
       offsetMoreOrLessEquals(next),
     );
 
-    await tester.tap(icon(FLucideIcons.sun));
+    await tester.tap(icon(FLucideIcons.messageCircle));
     await settle(tester);
     expect(tester.widget<ZhixinBottomBar>(bar).index, 0);
     expect(
-      iconColor(FLucideIcons.sun),
+      iconColor(FLucideIcons.messageCircle),
       isNot(iconColor(FLucideIcons.library)),
-      reason: '切回今天之后这一栏换成选中色',
+      reason: '切回对话之后这一栏换成选中色',
     );
     expect(
-      tester.getCenter(icon(FLucideIcons.sun)),
+      tester.getCenter(icon(FLucideIcons.messageCircle)),
       offsetMoreOrLessEquals(start),
     );
   });
@@ -360,8 +343,7 @@ void main() {
       final goal = await scope!.testing.tasks.createGoal(title: '窄屏目标');
       await scope!.testing.tasks.createItem(
         title: '整理第三章笔记',
-        goalId: goal,
-        dueAt: DateTime.now().add(const Duration(days: 1)),
+        startAt: DateTime.now().add(const Duration(days: 1)),
       );
       await scope!.chat.learning.capture(stem: '窄屏里的一道题');
       return goal;
@@ -385,21 +367,8 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester);
 
-    // 全部事项页同样不溢出。
-    await tester.tap(bottomTab(tabNow));
-    await settle(tester);
-    final all = find.byKey(const ValueKey('now-all-items'));
-    await tester.ensureVisible(all);
-    await tester.pumpAndSettle();
-    await tester.tap(all);
-    await settle(tester);
-    expect(find.byType(AllItemsPage), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    // 返回今天并弹出键盘：页面与输入区照常排布。
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    await tester.tap(bottomTab(tabNow));
+    // 返回对话首屏并弹出键盘：页面与输入区照常排布。
+    await tester.tap(bottomTab(tabDialogue));
     await settle(tester);
     await tester.tap(editableFields().first);
     await settle(tester);
@@ -440,7 +409,7 @@ void main() {
     final page = tester.getRect(find.byType(NowPage));
     expect(page.height, closeTo(screenHeight - keyboard, 1));
     // 页面自己的骨架不再让一次：滚动区域充满页面高度以穿过悬浮顶栏，首个内容仍落于顶栏下方。
-    final header = tester.getSize(find.byType(NowHeader));
+    final header = tester.getSize(find.byType(DialogueHeader));
     final scroll = tester.getRect(
       find.byKey(const PageStorageKey('now-scroll')),
     );

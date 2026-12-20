@@ -9,7 +9,7 @@ void main() {
         id: id,
         questionId: 'question-1',
         isCorrect: correct,
-        maxHintLevel: hints,
+        usedHint: hints > 0,
         submittedAt: at,
       );
 

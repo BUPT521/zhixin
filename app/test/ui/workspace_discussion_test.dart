@@ -1,8 +1,6 @@
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
@@ -14,94 +12,12 @@ import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
-import 'package:zhixin/ui/features/records_page.dart';
-import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 void main() {
   registerWorkspaceTests();
-
-  testWidgets('从记录打开讨论再返回，筛选与首页输入都不重置', (tester) async {
-    await openApp(tester);
-    late String goalId;
-    late String otherId;
-    late String conversationId;
-    await tester.runAsync(() async {
-      goalId = await scope!.testing.tasks.createGoal(title: '概率练习');
-      final conversation = await scope!.testing.conversations.create(
-        title: '待结束的讨论',
-        goalId: goalId,
-      );
-      conversationId = conversation;
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.user,
-        content: '从记录里打开这条讨论',
-      );
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.assistant,
-        content: '返回之后记录仍然刷新',
-      );
-      otherId = await scope!.chat.discussion.createConversation(title: '另一个讨论');
-    });
-    await tester.enterText(
-      find
-          .byWidgetPredicate(
-            (widget) => widget is EditableText && !widget.readOnly,
-          )
-          .first,
-      '保留这个问题',
-    );
-    tester.testTextInput.hide();
-    await tester.tap(
-      find.descendant(
-        of: find.byType(ZhixinBottomBar),
-        matching: find.text(tabLearning),
-      ),
-    );
-    await settle(tester);
-
-    // 学习库按目标筛选后只留这个目标的讨论；返回后筛选保持原样。
-    await tester.tap(find.byKey(ValueKey('records-goal-chip-$goalId')));
-    await settle(tester);
-    await tester.tap(find.text(recordsTabDiscussions).first);
-    await settle(tester);
-    expect(find.text('待结束的讨论'), findsOneWidget);
-    expect(find.text('另一个讨论'), findsNothing);
-    expect(otherId, isNotEmpty);
-    await tester.tap(find.text('待结束的讨论'));
-    await settle(tester);
-    expect(find.byType(DiscussionPage), findsOneWidget);
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    await tester.tap(find.text('结束讨论'));
-    await settle(tester);
-    expect(find.text('已结束'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
-    await settle(tester);
-    expect(find.byType(RecordsPage), findsOneWidget);
-    // 内容刷新：记录状态已经改过；界面状态保留：目标筛选与讨论页签还在原处。
-    final ended = await tester.runAsync(
-      () => scope!.chat.discussion.byId(conversationId),
-    );
-    expect(ended?.open, isFalse);
-    expect(find.text('待结束的讨论'), findsOneWidget);
-    expect(find.text('另一个讨论'), findsNothing);
-
-    await tester.tap(
-      find.descendant(
-        of: find.byType(ZhixinBottomBar),
-        matching: find.text(tabNow),
-      ),
-    );
-    await settle(tester);
-    expect(find.text('保留这个问题'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('讨论页打开时标题与正文各自入场，不整页淡入', (tester) async {
     await openApp(tester);
@@ -315,9 +231,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
-    // 返回今天页：新讨论出现在“接着来”，点按回到同一条讨论。
+    // 返回对话首屏：新讨论出现在“最近讨论”，点按回到同一条讨论。
     await tester.scrollUntilVisible(
-      find.byKey(ValueKey('now-continue-discussion-$newId')),
+      find.byKey(ValueKey('now-recent-$newId')),
       180,
       scrollable: find
           .descendant(
@@ -326,7 +242,7 @@ void main() {
           )
           .first,
     );
-    await tester.tap(find.byKey(ValueKey('now-continue-discussion-$newId')));
+    await tester.tap(find.byKey(ValueKey('now-recent-$newId')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -414,66 +330,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('结束讨论只改记录状态，发消息重新打开', (tester) async {
-    await openApp(tester);
-    final id = await tester.runAsync(() async {
-      final conversation = await scope!.testing.conversations.create(
-        title: '待结束的讨论',
-      );
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.user,
-        content: '这条讨论要结束',
-      );
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.assistant,
-        content: '结束后仍可继续',
-      );
-      return conversation;
-    });
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => DiscussionPage(conversationId: id),
-      ),
-    );
-    await settle(tester);
-
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    await tester.tap(find.text('结束讨论'));
-    await settle(tester);
-    expect(find.byType(forui.FDialog), findsNothing);
-    expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('已结束'), findsOneWidget);
-    expect(find.text('结束讨论'), findsNothing);
-    final ended = await tester.runAsync(() => scope!.chat.discussion.byId(id!));
-    expect(ended!.open, isFalse);
-
-    await tester.enterText(
-      find
-          .byWidgetPredicate(
-            (widget) => widget is EditableText && !widget.readOnly,
-          )
-          .last,
-      '再问一句',
-    );
-    await tester.tap(find.byIcon(FLucideIcons.arrowUp));
-    await settle(tester);
-    final reopened = await tester.runAsync(
-      () => scope!.chat.discussion.byId(id!),
-    );
-    expect(reopened!.open, isTrue);
-    expect(find.text('已结束'), findsNothing);
-    await tester.tap(discussionMoreMenu());
-    await settle(tester);
-    expect(find.text('结束讨论'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('今天页的接着来按最近一次活跃列出讨论', (tester) async {
     var now = DateTime(2026, 12, 17, 10);
     await openApp(tester, clock: () => now, size: const Size(390, 1400));
@@ -501,18 +357,18 @@ void main() {
       );
     });
     await settle(tester);
-    // 今天页的“接着来”按最近活跃排序，点按进入对应讨论。
-    expect(find.byType(NowContinueRow), findsNWidgets(2));
+    // 对话首屏的“最近讨论”按最近活跃排序，点按进入对应讨论。
+    expect(find.byType(NowDiscussionRow), findsNWidgets(2));
     expect(find.text('写出条件概率公式'), findsOneWidget);
     expect(find.text('概率讨论'), findsOneWidget);
     final later = tester
-        .getTopLeft(find.byKey(ValueKey('now-continue-discussion-$secondId')))
+        .getTopLeft(find.byKey(ValueKey('now-recent-$secondId')))
         .dy;
     final earlier = tester
-        .getTopLeft(find.byKey(ValueKey('now-continue-discussion-$firstId')))
+        .getTopLeft(find.byKey(ValueKey('now-recent-$firstId')))
         .dy;
     expect(later, lessThan(earlier));
-    await tester.tap(find.byKey(ValueKey('now-continue-discussion-$secondId')));
+    await tester.tap(find.byKey(ValueKey('now-recent-$secondId')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -555,7 +411,7 @@ void main() {
     );
     expect(view!.question.conversationId, id);
     expect(view.question.stem, '第 8 题求条件概率');
-    expect(view.openAttempt?.maxHintLevel ?? 0, 0);
+    expect(view.openAttempt?.usedHint ?? false, isFalse);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);

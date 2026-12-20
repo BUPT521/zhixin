@@ -40,7 +40,7 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    await waitFor(tester, find.text('知新：问点什么，或拍一道题'), rounds: 80);
+    await waitFor(tester, find.text('问点什么，或拍一道题'), rounds: 80);
   }
 
   Future<void> ask(WidgetTester tester, String text) async {
