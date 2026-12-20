@@ -52,11 +52,15 @@ class QuestionUndo {
     String? messageId,
     String? goalId,
     List<String>? tagNames,
+    Iterable<String> planItemIds = const [],
   }) async {
     final keys = <_Key>{
       ('question', questionId),
       if (attemptId != null) ('attempt', attemptId),
       if (messageId != null) ('message', messageId),
+      // 提交作答会顺带完成这道题关联的复习待办，撤销时状态要一起回到未完成。
+      for (final id in planItemIds)
+        if (id.isNotEmpty) ('plan_item', id),
     };
     for (final key in keys) {
       _before[key] = await _read(key);

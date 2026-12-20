@@ -13,7 +13,7 @@ import '../../domain/rules/uuid_v7.dart';
 /// 作答（01 `attempt`）：挂在确定的题目下，一次练习一行。
 ///
 /// 未提交的草稿直接写在同一行的 `answer_text` 里（`submitted_at` 为空），提交时
-/// 写入最终答案、自评结果与 `submitted_at`；`feedback` 仅保存模型批改反馈，
+/// 写入最终答案、用户改判的对错与 `submitted_at`；`feedback` 仅保存模型批改反馈，
 /// 借助过提示或讲解时把 `used_hint` 置为 1。
 class AttemptRepository {
   AttemptRepository(this._db, {this._clock = systemClock});
@@ -169,9 +169,9 @@ class AttemptRepository {
 
   /// 把这道题当前的开放草稿转成一次新的独立重做。
   ///
-  /// 同一道题仍只保留一条未提交尝试：已有草稿时在原行上清掉作答、反馈、自评、
-  /// 模型批改与提示等级，并记下重做对象；没有草稿时新建一条。草稿正文与旧提示
-  /// 消息留在各自的表里，重做只从这一行重新开始。
+  /// 同一道题仍只保留一条未提交尝试：已有草稿时在原行上清掉作答、反馈、用户改判
+  /// 的对错与模型批改；没有草稿时新建一条。草稿正文与旧提示消息留在各自的表里，
+  /// 重新开始只从这一行重新来。
   Future<Attempt> restartAsRedo(
     String questionId, {
     WriteTransaction? transaction,
@@ -228,7 +228,7 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 模型批改结论与反馈；不改写用户自评 `is_correct` 或题目掌握度。
+  /// 模型批改结论与反馈；不改写用户改判 `is_correct` 或题目掌握度。
   Future<void> setModelAssessment(
     String attemptId, {
     required AttemptModelResult result,
@@ -260,7 +260,7 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 提交这次作答：写最终答案、思路笔记、自评结果与提交时刻，保留模型批改反馈。
+  /// 提交这次作答：写最终答案、思路笔记、用户改判的对错与提交时刻，保留模型批改反馈。
   Future<void> submit(
     String attemptId, {
     required String answerText,
