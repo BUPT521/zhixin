@@ -41,7 +41,7 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('底栏三栏：今天、学习库与我的；学习库默认题目页签，右侧查找与新增', (tester) async {
+  testWidgets('底栏三栏：对话、学习库与我的；学习库默认讨论页签，右侧查找与新增', (tester) async {
     await openApp(tester);
 
     final bar = find.byType(ZhixinBottomBar);
@@ -57,7 +57,7 @@ void main() {
     await openLibrary(tester);
     expect(tester.widget<ZhixinBottomBar>(bar).index, 1);
     expect(find.byType(RecordsPage), findsOneWidget);
-    // 标题是“学习库”，默认题目页签。
+    // 标题是“学习库”，默认讨论页签。
     expect(
       find.descendant(
         of: find.byType(ZhixinHeader),
@@ -71,9 +71,9 @@ void main() {
             find.byType(ZhixinSegmented<RecordsTab>),
           )
           .selected,
-      RecordsTab.questions,
+      RecordsTab.discussions,
     );
-    expect(find.text(emptyQuestions), findsOneWidget);
+    expect(find.text(emptyDiscussions), findsOneWidget);
     // 右侧只有查找与新增两枚动作，没有旧的漏斗筛选按钮。
     final search = find.byKey(const ValueKey('records-search-entry'));
     final add = find.byKey(const ValueKey('records-add-entry'));
@@ -362,7 +362,7 @@ void main() {
     // 目标操作面板在最窄屏与放大文字下不溢出。
     await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goalId')));
     await settle(tester);
-    expect(find.text('主动抽查'), findsOneWidget);
+    expect(find.text('修改课程'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.binding.handlePopRoute();
     await settle(tester);

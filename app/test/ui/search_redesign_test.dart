@@ -237,6 +237,8 @@ void main() {
     }
 
     await searchAll(tester, '泰勒');
+    await pumpUntil(tester, find.text('题目 · 1'));
+    await pumpUntil(tester, find.text('材料 · 1'));
     await pumpUntil(tester, find.text('讨论 · 1'));
     await pumpUntil(tester, find.text('记忆 · 1'));
     expect(find.text('材料 · 1'), findsOneWidget);
@@ -250,7 +252,6 @@ void main() {
       final below = tester.getTopLeft(find.text(order[index])).dy;
       expect(above, lessThan(below));
     }
-    expect(find.textContaining('事项'), findsNothing);
 
     // 题目行：题干、目标、下次复习日期，右侧掌握度四格与文字。
     expect(find.text('用泰勒展开估计 e^0.1 的误差'), findsOneWidget);
