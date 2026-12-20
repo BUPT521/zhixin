@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart'
+    show RenderSliverMultiBoxAdaptor, SliverMultiBoxAdaptorParentData;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
@@ -211,7 +213,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
         }
         if (answerId == null) return;
         final target = _messageKeys[answerId]?.currentContext;
-        final box = target?.findRenderObject();
+        if (target == null || !_onStage(target)) return;
+        final box = target.findRenderObject();
         if (box is! RenderBox || !box.attached) return;
         final height = box.size.height;
         if (height <= 1) return;
@@ -307,7 +310,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
         return;
       }
       final target = _messageKeys[id]?.currentContext;
-      if (target != null) {
+      if (target != null && _onStage(target)) {
         Scrollable.ensureVisible(
           target,
           alignment: 0.5,
@@ -350,6 +353,23 @@ class _DiscussionChatState extends State<DiscussionChat> {
         byPage: byPage,
       );
     });
+  }
+
+  /// 这条消息此刻是否排在列表里。
+  ///
+  /// 时间线会留住滑出视口的长消息，它们仍然挂着、拿得到上下文，但位置停在
+  /// 上次排版的旧值；按旧值定位会滚错地方，这种情况按估算位置逐步靠近。
+  static bool _onStage(BuildContext target) {
+    RenderObject? node = target.findRenderObject();
+    while (node != null) {
+      final parent = node.parent;
+      if (parent is RenderSliverMultiBoxAdaptor) {
+        final data = node.parentData;
+        return data is! SliverMultiBoxAdaptorParentData || !data.keptAlive;
+      }
+      node = parent;
+    }
+    return true;
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
@@ -1024,6 +1044,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   Key? messageKey(String messageId) => _state._messageKey(messageId);
+
+  @override
+  void adoptMessageKey(String messageId, GlobalKey key) =>
+      _state._messageKeys[messageId] = key;
 
   @override
   bool get revealAll => _c.search.open;

@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -221,6 +223,10 @@ abstract class BuddyTimelineAdapter {
   /// 当前一处消息的定位键；只有正在查找时需要，跳转靠它滚到屏幕外的那一条。
   Key? messageKey(String messageId) => null;
 
+  /// 生成中的回答保存成消息后，沿用回答原来的定位键；页面据此更新自己记下的
+  /// 键，之后按消息编号定位时拿到的是同一个。
+  void adoptMessageKey(String messageId, GlobalKey key) {}
+
   /// 查找打开时把整列消息都建出来，滚动定位才能拿到屏幕外那条的上下文。
   bool get revealAll => false;
 
@@ -290,12 +296,55 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
   bool _hadContent = false;
   bool _hadStreaming = false;
 
+  /// 播过进入动画的条目身份。之后重建仍要保留同一层淡入组件，换成别的外层
+  /// 会让整条内容卸载重建；其余条目不套淡入，少一层控制器与重绘边界。
+  final Set<Object> _animated = {};
+
+  /// 生成中回答在列表里的键与消息键。收尾时保存后的消息沿用这两个键，在同一
+  /// 个列表位置原地更新，已经排好版的正文不卸载、不重排；之后这条消息一直用
+  /// 它们，换键同样会让整条回答重建。
+  int _replySerial = 0;
+  Object? _streamListKey;
+  GlobalKey? _streamMessageKey;
+  final Map<String, (Object, GlobalKey)> _successors = {};
+
+  /// 讨论列表里留住已经排好版的长消息，来回滑动时不必反复重建与排版。
+  final _KeepAliveBudget _keepAlive = _KeepAliveBudget(limit: 8);
+
   /// 本次需要播进入动画的条目身份。
   ///
   /// 只认追加在最后一条已知条目之后的条目：读取更早的讨论把条目插在前面，
   /// 重新订阅换掉整屏内容时都找不到上一个已知位置，因此不播。
   Set<Object> _freshOf(List<BuddyTimelineEntry> entries) {
     final identities = [for (final entry in entries) entry.identity];
+    final streamingNow = identities.contains('streaming');
+    if (_hadStreaming && !streamingNow) {
+      // 流式回答收尾时，同一条回答换成保存后的消息：正文不再从透明开始，并
+      // 接过回答的列表键与消息键。题目卡等已见过的条目可能排在它后面，所以
+      // 不按位置判断，只认这一次新出现的回答。
+      BuddyMessageEntry? successor;
+      for (final entry in entries) {
+        if (entry is BuddyMessageEntry &&
+            entry.message.role == MessageRole.assistant &&
+            !_seen.contains(entry.identity)) {
+          _settledFromStreaming.add(entry.message.id);
+          successor = entry;
+        }
+      }
+      final listKey = _streamListKey;
+      final messageKey = _streamMessageKey;
+      if (successor != null && listKey != null && messageKey != null) {
+        final id = successor.message.id;
+        _successors[id] = (listKey, messageKey);
+        widget.adapter.adoptMessageKey(id, messageKey);
+      }
+      _streamListKey = null;
+      _streamMessageKey = null;
+    }
+    if (streamingNow && _streamListKey == null) {
+      _streamListKey = ('reply', ++_replySerial);
+      _streamMessageKey = GlobalKey();
+    }
     final fresh = <Object>{};
     if (_hadContent && identities.isNotEmpty) {
       var lastKnown = -1;
@@ -305,22 +354,28 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
       if (lastKnown >= 0) {
         for (var index = lastKnown + 1; index < identities.length; index++) {
           final entry = entries[index];
-          // 流式回答收尾时，同一条回答换成保存后的消息，不再从透明开始。
-          if (_hadStreaming &&
-              entry is BuddyMessageEntry &&
-              entry.message.role == MessageRole.assistant) {
-            _settledFromStreaming.add(entry.message.id);
+          if (entry is BuddyMessageEntry &&
+              _settledFromStreaming.contains(entry.message.id)) {
             continue;
           }
           fresh.add(identities[index]);
+          _animated.add(_listKeyOf(entry));
         }
       }
     }
     _seen.addAll(identities);
     if (entries.isNotEmpty) _hadContent = true;
-    _hadStreaming = identities.contains('streaming');
+    _hadStreaming = streamingNow;
     return fresh;
   }
+
+  /// 条目在列表里的键：生成中的回答与接替它的消息共用一个，其余按身份。
+  Object _listKeyOf(BuddyTimelineEntry entry) => switch (entry) {
+    BuddyStreamingEntry() => _streamListKey ?? entry.identity,
+    BuddyMessageEntry(:final message) =>
+      _successors[message.id]?.$1 ?? entry.identity,
+    _ => entry.identity,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -335,20 +390,62 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
     );
   }
 
-  Widget _entryView(BuddyTimelineEntry entry, Set<Object> fresh) {
+  @override
+  void dispose() {
+    _keepAlive.clear();
+    super.dispose();
+  }
+
+  Widget _entryView(
+    BuddyTimelineEntry entry,
+    Set<Object> fresh, {
+    bool progressive = false,
+  }) {
     final identity = entry.identity;
-    final justSettled =
-        entry is BuddyMessageEntry &&
-        _settledFromStreaming.contains(entry.message.id);
-    return FadeIn(
-      key: ValueKey<Object>(identity),
-      playOnInit: fresh.contains(identity),
-      child: BuddyTimelineEntryView(
-        adapter: widget.adapter,
-        entry: entry,
-        justSettled: justSettled,
-      ),
+    final listKey = _listKeyOf(entry);
+    final messageId = entry is BuddyMessageEntry ? entry.message.id : null;
+    Widget child = BuddyTimelineEntryView(
+      adapter: widget.adapter,
+      entry: entry,
+      justSettled:
+          messageId != null && _settledFromStreaming.contains(messageId),
+      messageKey: messageId != null
+          ? _successors[messageId]?.$2
+          : entry is BuddyStreamingEntry
+          ? _streamMessageKey
+          : null,
+      progressive: progressive,
     );
+    // 生成中的回答也套同一层，收尾换成保存后的消息时层级不变。
+    if (widget.adapter.scrollable &&
+        (entry is BuddyMessageEntry || entry is BuddyStreamingEntry)) {
+      child = _KeepAliveSlot(
+        budget: _keepAlive,
+        // 短消息重建很快，只留住排版成本高的长消息，限制常驻的内存。
+        eligible:
+            entry is BuddyMessageEntry && entry.message.content.length >= 400,
+        child: child,
+      );
+    }
+    final key = ValueKey<Object>(listKey);
+    if (!_animated.contains(listKey)) {
+      return KeyedSubtree(key: key, child: child);
+    }
+    return FadeIn(key: key, playOnInit: fresh.contains(identity), child: child);
+  }
+
+  /// 列表正在向较早的消息滚动，或者刚打开停在最新处：这时新建的条目都在
+  /// 读者上方、以底边为锚，长回答可以先排最后几段再向上补齐。
+  bool _buildsAboveReader() {
+    if (widget.adapter.revealAll) return false;
+    final controller = widget.adapter.controller;
+    if (controller == null || !controller.hasClients) return false;
+    final position = controller.position;
+    return switch (position.userScrollDirection) {
+      ScrollDirection.reverse => true,
+      ScrollDirection.idle => position.pixels <= 0.5,
+      ScrollDirection.forward => false,
+    };
   }
 
   Widget _scrolling(
@@ -362,14 +459,20 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
     // 或读取更早的一页之后，已经有元素的 key 能跟着条目移动而不是重建。
     final indices = <Object, int>{
       for (var index = 0; index < entries.length; index++)
-        entries[index].identity: entries.length - 1 - index,
+        _listKeyOf(entries[index]): entries.length - 1 - index,
     };
     // 输入条换行、附件展开时只有底部留白变化。复用同一个 delegate，
     // 让 SliverList 保留视口里已经构建好的消息和选择区。
     final delegate = SliverChildBuilderDelegate(
       (context, index) {
         if (index == entries.length) return _olderFooter(context);
-        return _entryView(entries[entries.length - 1 - index], fresh);
+        final entry = entries[entries.length - 1 - index];
+        // 条目在布局时才按需建出，这里读到的是此刻的滚动方向。
+        return _entryView(
+          entry,
+          fresh,
+          progressive: !fresh.contains(entry.identity) && _buildsAboveReader(),
+        );
       },
       childCount: entries.length + (adapter.hasOlder ? 1 : 0),
       findChildIndexCallback: (key) =>
@@ -432,11 +535,19 @@ class BuddyTimelineEntryView extends StatelessWidget {
     required this.adapter,
     required this.entry,
     this.justSettled = false,
+    this.messageKey,
+    this.progressive = false,
   });
 
   final BuddyTimelineAdapter adapter;
   final BuddyTimelineEntry entry;
   final bool justSettled;
+
+  /// 生成中的回答与接替它的消息共用的消息键；为空时按 [adapter] 给的键。
+  final GlobalKey? messageKey;
+
+  /// 消息正文第一次挂载时从最后几段排起，见 [MarkdownText.progressive]。
+  final bool progressive;
 
   @override
   Widget build(BuildContext context) {
@@ -445,12 +556,13 @@ class BuddyTimelineEntryView extends StatelessWidget {
       BuddyMessageEntry(:final message) => Padding(
         padding: EdgeInsets.symmetric(horizontal: space.page),
         child: DiscussionMessage(
-          key: adapter.messageKey(message.id),
+          key: messageKey ?? adapter.messageKey(message.id),
           message: message,
           imagePath: adapter.imagePath,
           highlighted: adapter.isHighlighted(message.id),
           searchActive: adapter.revealAll,
           justSettled: justSettled,
+          progressive: progressive,
           onOpenCitation: adapter.openCitation,
         ),
       ),
@@ -462,12 +574,13 @@ class BuddyTimelineEntryView extends StatelessWidget {
       ) =>
         Padding(
           padding: EdgeInsets.symmetric(horizontal: space.page),
-          child: AnimatedBuilder(
-            animation: Listenable.merge([text, ?phase, ?settling]),
-            builder: (context, _) => StreamingMessage(
-              text: text.value,
-              phase: phase?.value,
-              settling: settling?.value ?? false,
+          child: DiscussionMessage.live(
+            key: messageKey,
+            imagePath: adapter.imagePath,
+            live: LiveReply(
+              text: text,
+              phase: phase,
+              settling: settling,
               fadeBudget: fadeBudget,
             ),
           ),
@@ -541,6 +654,97 @@ class BuddyTimelineEntryView extends StatelessWidget {
           ),
         ),
     };
+  }
+}
+
+/// 讨论列表里常驻的长消息名额。
+///
+/// 滑出视口的消息默认随列表回收，滑回来要重新构建、排版并注册选择区；来回
+/// 翻看时每次都在同一帧里付这笔成本。这里按最近使用留住少量长消息，超出
+/// 名额时放掉最久没有建过的那条。
+class _KeepAliveBudget {
+  _KeepAliveBudget({required this.limit});
+
+  final int limit;
+  final Set<_KeepAliveSlotState> _held = <_KeepAliveSlotState>{};
+
+  /// 这条消息刚建过：排到最新，超出名额时放掉最旧的。
+  void touch(_KeepAliveSlotState slot) {
+    _held.remove(slot);
+    _held.add(slot);
+    while (_held.length > limit) {
+      final oldest = _held.first;
+      _held.remove(oldest);
+      oldest._release();
+    }
+  }
+
+  void forget(_KeepAliveSlotState slot) => _held.remove(slot);
+
+  void clear() => _held.clear();
+}
+
+class _KeepAliveSlot extends StatefulWidget {
+  const _KeepAliveSlot({
+    required this.budget,
+    required this.eligible,
+    required this.child,
+  });
+
+  final _KeepAliveBudget budget;
+  final bool eligible;
+  final Widget child;
+
+  @override
+  State<_KeepAliveSlot> createState() => _KeepAliveSlotState();
+}
+
+class _KeepAliveSlotState extends State<_KeepAliveSlot>
+    with AutomaticKeepAliveClientMixin {
+  bool _keep = false;
+  bool _touchScheduled = false;
+
+  @override
+  bool get wantKeepAlive => _keep;
+
+  void _release() {
+    if (!_keep || !mounted) return;
+    _keep = false;
+    updateKeepAlive();
+  }
+
+  /// 帧末再记一次使用。跳转或快速翻页时，列表要把途经的消息逐条建出来量
+  /// 高度，量完就在同一帧里回收；这些读者没看到的消息不该挤掉真正看过的。
+  void _scheduleTouch() {
+    if (_touchScheduled) return;
+    _touchScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _touchScheduled = false;
+      if (!mounted || !widget.eligible) return;
+      final wasKept = _keep;
+      _keep = true;
+      widget.budget.touch(this);
+      if (!wasKept) updateKeepAlive();
+    }, debugLabel: 'BuddyTimeline.keepAlive');
+  }
+
+  @override
+  void dispose() {
+    widget.budget.forget(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.eligible) {
+      _scheduleTouch();
+    } else if (_keep) {
+      _keep = false;
+      widget.budget.forget(this);
+      updateKeepAlive();
+    }
+    super.build(context);
+    return widget.child;
   }
 }
 

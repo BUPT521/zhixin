@@ -20,6 +20,7 @@ Widget app(
   bool large = false,
   bool scrollable = false,
   MediaQueryData? mediaQuery,
+  bool progressive = false,
 }) => MediaQuery(
   data: mediaQuery ?? MediaQueryData(disableAnimations: disableAnimations),
   child: MaterialApp(
@@ -38,6 +39,7 @@ Widget app(
                   phase: phase,
                   settling: settling,
                   fadeBudget: fadeBudget,
+                  progressive: progressive,
                 ),
               )
             : MarkdownText(
@@ -47,6 +49,7 @@ Widget app(
                 phase: phase,
                 settling: settling,
                 fadeBudget: fadeBudget,
+                progressive: progressive,
               ),
       ),
     ),
@@ -438,8 +441,101 @@ void main() {
     await tester.pumpWidget(
       app('先看第一段。', streaming: true, disableAnimations: true),
     );
-    expect(find.byType(StreamingMarkdownBody), findsNothing);
+    // 减少动态效果时仍用同一个正文组件，只是每次更新直接落定，不排渐显、
+    // 不请求后续帧。
+    final body = tester.widget<StreamingMarkdownBody>(
+      find.byType(StreamingMarkdownBody),
+    );
+    expect(body.animate, isFalse);
     expect(find.text('先看第一段。', findRichText: true), findsOneWidget);
+    await tester.pumpWidget(
+      app('先看第一段。然后第二段。', streaming: true, disableAnimations: true),
+    );
+    expect(find.text('先看第一段。然后第二段。', findRichText: true), findsOneWidget);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('同一位置的流式正文落定为完成态时沿用已排好的段落，只补出暂存的尾部', (tester) async {
+    const settled = '第一段已经完成。\n\n第二段也完成了。';
+    await tester.pumpWidget(app('$settled\n\n收尾 **还没闭合', streaming: true));
+    await tester.pump(const Duration(milliseconds: 400));
+    // 生成中未闭合的粗体先暂存，不把星号露出来。
+    expect(find.textContaining('还没闭合', findRichText: true), findsNothing);
+    final selection = tester.state(find.byType(SelectionArea));
+    final state = tester.state(find.byType(StreamingMarkdownBody));
+    final first = tester.renderObject(
+      find.text('第一段已经完成。', findRichText: true),
+    );
+    final second = tester.renderObject(
+      find.text('第二段也完成了。', findRichText: true),
+    );
+
+    streamingMarkdownDiagnostics.reset();
+    await tester.pumpWidget(app('$settled\n\n收尾 **还没闭合'));
+
+    expect(tester.state(find.byType(SelectionArea)), same(selection));
+    expect(tester.state(find.byType(StreamingMarkdownBody)), same(state));
+    expect(find.byType(StreamingHint), findsNothing);
+    expect(
+      tester.renderObject(find.text('第一段已经完成。', findRichText: true)),
+      same(first),
+    );
+    expect(
+      tester.renderObject(find.text('第二段也完成了。', findRichText: true)),
+      same(second),
+    );
+    // 完成态按原文展示，暂存的尾段这时才解析一次；前面的段不再解析与渲染。
+    expect(find.text('收尾 **还没闭合', findRichText: true), findsOneWidget);
+    expect(streamingMarkdownDiagnostics.parses, 1);
+    expect(streamingMarkdownDiagnostics.renders, 1);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('完成态正文再次挂载时沿用共享的分段与解析结果', (tester) async {
+    final text = _longAnswer();
+    await tester.pumpWidget(app(text, scrollable: true));
+    expect(streamingMarkdownDiagnostics.parses, _longParagraphCount);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(app(text, scrollable: true));
+    expect(streamingMarkdownDiagnostics.parses, _longParagraphCount);
+    expect(
+      streamingMarkdownDiagnostics.sharedDocumentHits,
+      _longParagraphCount,
+    );
+    expect(find.text(_longParagraph(0), findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('完成态长回答可以先排最后几段，再逐帧向上补齐', (tester) async {
+    final text = List.generate(
+      60,
+      (index) => '${_longParagraph(index)}这里再补一句，让每段长一些。',
+    ).join('\n\n');
+    String paragraph(int index) => '${_longParagraph(index)}这里再补一句，让每段长一些。';
+
+    await tester.pumpWidget(app(text, progressive: true, scrollable: true));
+    expect(find.text(paragraph(59), findRichText: true), findsOneWidget);
+    expect(find.text(paragraph(0), findRichText: true), findsNothing);
+    final last = tester.renderObject(
+      find.text(paragraph(59), findRichText: true),
+    );
+
+    var frames = 0;
+    while (find.text(paragraph(0), findRichText: true).evaluate().isEmpty) {
+      await tester.pump();
+      frames++;
+      expect(frames, lessThan(10));
+    }
+    expect(frames, greaterThan(1));
+    // 向上补齐的段插在前面，已经排好的末段保持原来的组件与排版。
+    expect(
+      tester.renderObject(find.text(paragraph(59), findRichText: true)),
+      same(last),
+    );
+    expect(find.text(paragraph(30), findRichText: true), findsOneWidget);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('长回答逐片追加只重算尾段，稳定前缀的解析、渲染与组件继续复用', (tester) async {

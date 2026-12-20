@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -36,11 +37,37 @@ class DiscussionMessage extends StatelessWidget {
     this.highlighted = false,
     this.searchActive = false,
     this.justSettled = false,
-  });
+    this.progressive = false,
+  }) : live = null;
+
+  /// 还在生成的回答。
+  ///
+  /// 与保存后的回答搭出同一套组件层级：时间线让保存后的消息沿用这条回答的
+  /// 列表位置与键，收尾时整条回答原地更新，已经排好版的正文不重建、不重排。
+  const DiscussionMessage.live({
+    super.key,
+    required LiveReply this.live,
+    required this.imagePath,
+  }) : message = _liveMessage,
+       onOpenCitation = null,
+       highlighted = false,
+       searchActive = false,
+       justSettled = false,
+       progressive = false;
+
+  static const ChatMessage _liveMessage = ChatMessage(
+    id: '',
+    conversationId: '',
+    role: MessageRole.assistant,
+    content: '',
+  );
 
   final ChatMessage message;
   final String Function(String) imagePath;
   final ValueChanged<Citation>? onOpenCitation;
+
+  /// 生成中的正文与阶段；为空表示这是一条已经保存的消息。
+  final LiveReply? live;
 
   /// 讨论内查找的当前一处：整条消息带底色与描边，切到下一处后随之消失。
   final bool highlighted;
@@ -51,10 +78,15 @@ class DiscussionMessage extends StatelessWidget {
   /// 刚从流式生成气泡接管而来：正文保持稳定不重播淡入，只让下方附带动作轻柔出现。
   final bool justSettled;
 
+  /// 见 [MarkdownText.progressive]。
+  final bool progressive;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final content = Column(
+      // 回答状态标签收尾时才插到正文前面，按键配对，正文不随之重建。
+      key: const ValueKey<String>('content'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -101,9 +133,13 @@ class DiscussionMessage extends StatelessWidget {
                 ),
             ],
           ),
-        if (message.content.trim().isNotEmpty) ...[
+        if (live != null || message.content.trim().isNotEmpty) ...[
           if (message.hasImages) SizedBox(height: theme.space.gap),
-          MarkdownText(message.content, large: true),
+          _MessageText(
+            text: message.content,
+            live: live,
+            progressive: progressive,
+          ),
         ],
       ],
     );
@@ -111,6 +147,8 @@ class DiscussionMessage extends StatelessWidget {
     final Widget body;
     if (message.role != MessageRole.assistant) {
       body = _UserBubble(isUser: message.isUser, child: content);
+    } else if (live != null) {
+      body = _AssistantReply(children: [content]);
     } else {
       final citations = DiscussionService.citationsOf(message)
           .where((citation) => citation.quote.isNotEmpty)
@@ -502,8 +540,25 @@ class _CitationStripState extends State<CitationStrip> {
   }
 }
 
-/// 还没有写入记录的回答：边生成边显示，完成后由正式消息替换。
-class StreamingMessage extends StatefulWidget {
+/// 生成中回答的实时数据：正文、阶段与收尾信号都按帧变化，只让正文这一块
+/// 跟着重建。
+class LiveReply {
+  const LiveReply({
+    required this.text,
+    this.phase,
+    this.settling,
+    this.fadeBudget,
+  });
+
+  final ValueListenable<String> text;
+  final ValueListenable<AnswerPhase>? phase;
+  final ValueListenable<bool>? settling;
+  final FadeBudget? fadeBudget;
+}
+
+/// 还没有写入记录的回答：边生成边显示。讨论时间线用 [DiscussionMessage.live]，
+/// 收尾时原地换成保存后的消息；这个组件给只需要显示一段生成中正文的地方用。
+class StreamingMessage extends StatelessWidget {
   const StreamingMessage({
     super.key,
     required this.text,
@@ -518,45 +573,126 @@ class StreamingMessage extends StatefulWidget {
   final FadeBudget? fadeBudget;
 
   @override
-  State<StreamingMessage> createState() => _StreamingMessageState();
+  Widget build(BuildContext context) {
+    return _AssistantReply(
+      children: [
+        _MessageText(
+          text: text,
+          streaming: true,
+          phase: phase,
+          settling: settling,
+          fadeBudget: fadeBudget,
+        ),
+      ],
+    );
+  }
 }
 
-class _StreamingMessageState extends State<StreamingMessage> {
+/// 一条消息的正文：生成中显示等待提示或流式正文，保存后显示完整正文。
+///
+/// 两种状态返回同一层 [MarkdownText]，生成中由 [live] 驱动重建；从等待提示
+/// 切到正文时淡入一次，之后一直保留这层淡入，结构不变，收尾时正文原地更新。
+class _MessageText extends StatefulWidget {
+  const _MessageText({
+    required this.text,
+    this.live,
+    this.streaming = false,
+    this.phase,
+    this.settling = false,
+    this.fadeBudget,
+    this.progressive = false,
+  });
+
+  final String text;
+  final LiveReply? live;
+  final bool streaming;
+  final AnswerPhase? phase;
+  final bool settling;
+  final FadeBudget? fadeBudget;
+  final bool progressive;
+
+  @override
+  State<_MessageText> createState() => _MessageTextState();
+}
+
+class _MessageTextState extends State<_MessageText> {
   bool _sawEmpty = false;
+  Listenable? _listening;
+
+  bool get _streaming => widget.live != null || widget.streaming;
+  String get _text => widget.live?.text.value ?? widget.text;
 
   @override
   void initState() {
     super.initState();
-    _sawEmpty = widget.text.trim().isEmpty;
+    _sawEmpty = _streaming && _text.trim().isEmpty;
+    _listen();
   }
 
   @override
-  void didUpdateWidget(covariant StreamingMessage oldWidget) {
+  void didUpdateWidget(covariant _MessageText oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text.trim().isEmpty) _sawEmpty = true;
+    final previous = oldWidget.live;
+    final next = widget.live;
+    if (previous?.text != next?.text ||
+        previous?.phase != next?.phase ||
+        previous?.settling != next?.settling) {
+      _listen();
+    }
+    if (_streaming && _text.trim().isEmpty) _sawEmpty = true;
+  }
+
+  void _listen() {
+    _listening?.removeListener(_changed);
+    final live = widget.live;
+    _listening = live == null
+        ? null
+        : Listenable.merge([live.text, ?live.phase, ?live.settling]);
+    _listening?.addListener(_changed);
+  }
+
+  void _changed() {
+    setState(() {
+      if (_text.trim().isEmpty) _sawEmpty = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _listening?.removeListener(_changed);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final empty = widget.text.trim().isEmpty;
-    Widget body;
-    if (empty) {
-      final phase = widget.phase;
-      body = StreamingWaitingIndicator(
-        label: phase == null ? '正在回答' : answerPhaseLabel(phase),
-      );
-    } else {
-      final markdown = MarkdownText(
-        widget.text,
+    final text = _text;
+    final live = widget.live;
+    final Widget markdown;
+    if (_streaming) {
+      final phase = live == null ? widget.phase : live.phase?.value;
+      if (text.trim().isEmpty) {
+        return StreamingWaitingIndicator(
+          label: phase == null ? '正在回答' : answerPhaseLabel(phase),
+        );
+      }
+      markdown = MarkdownText(
+        text,
         streaming: true,
         large: true,
-        phase: widget.phase,
-        settling: widget.settling,
-        fadeBudget: widget.fadeBudget,
+        phase: phase,
+        settling: live == null
+            ? widget.settling
+            : live.settling?.value ?? false,
+        fadeBudget: live == null ? widget.fadeBudget : live.fadeBudget,
       );
-      body = _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
+    } else {
+      markdown = MarkdownText(
+        text,
+        large: true,
+        progressive: widget.progressive,
+      );
     }
-    return _AssistantReply(children: [body]);
+    return _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
   }
 }
 

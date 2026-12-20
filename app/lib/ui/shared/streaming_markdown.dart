@@ -43,7 +43,11 @@ class StreamingMarkdownDiagnostics {
   /// 逐帧通知中每个段下标被通知的次数。
   final Map<int, int> notificationsBySegment = <int, int>{};
 
-  /// 清零全部计数，开始一次新的观测。
+  /// 命中跨组件共享解析缓存、没有重新解析的段数。
+  int sharedDocumentHits = 0;
+
+  /// 清零全部计数并清空共享解析缓存，开始一次新的观测；否则前一个用例留下的
+  /// 解析结果会让本次的解析次数偏少。
   void reset() {
     parses = 0;
     renders = 0;
@@ -51,7 +55,56 @@ class StreamingMarkdownDiagnostics {
     segmentsPrepared = 0;
     segmentsReused = 0;
     frameNotifications = 0;
+    sharedDocumentHits = 0;
     notificationsBySegment.clear();
+    _SharedMarkdownCache.clear();
+  }
+}
+
+/// 跨组件共享的分段与解析结果。
+///
+/// 讨论列表里的消息滑出缓存区就会销毁状态，滑回来要重新分段、重新解析；同一条
+/// 回答在流式结束交给正式消息时也是同一份正文。解析文档只取决于段原文、美元
+/// 公式开关与 HTML 策略（这里固定不解析 HTML），没有查过链接或脚注定义的段与
+/// 定义无关，可以按原文共享。渲染出的 span 里可能带控制器与全局键，不共享。
+class _SharedMarkdownCache {
+  static const int _documentLimit = 512;
+  static const int _splitLimit = 48;
+
+  static final Map<(String, bool), MdDocument> _documents = {};
+  static final Map<String, List<String>> _splits = {};
+
+  static MdDocument? document(String segment, bool dollars) {
+    final key = (segment, dollars);
+    final hit = _documents.remove(key);
+    if (hit != null) _documents[key] = hit;
+    return hit;
+  }
+
+  static void storeDocument(String segment, bool dollars, MdDocument document) {
+    final key = (segment, dollars);
+    _documents.remove(key);
+    _documents[key] = document;
+    if (_documents.length > _documentLimit) {
+      _documents.remove(_documents.keys.first);
+    }
+  }
+
+  static List<String> segments(String source, List<String> Function() split) {
+    final hit = _splits.remove(source);
+    if (hit != null) {
+      _splits[source] = hit;
+      return hit;
+    }
+    final result = List<String>.unmodifiable(split());
+    _splits[source] = result;
+    if (_splits.length > _splitLimit) _splits.remove(_splits.keys.first);
+    return result;
+  }
+
+  static void clear() {
+    _documents.clear();
+    _splits.clear();
   }
 }
 
@@ -92,9 +145,11 @@ class _StyleDependencies {
 /// 流式 Markdown 正文渲染：按段缓存已落定内容，对中文及中英混排正文做逐字/词组
 /// 柔和渐显，并对代码块、表格、公式块与分隔线做平滑展开入场。
 ///
-/// 与全篇完成态共用同一套 [Plusparse] 解析器与 [GptMarkdownConfig] 配置，
-/// 确保流式收尾切到正式消息时字号、间距与排版完全一致；系统开启“减少动态效果”
-/// 时直接走静态展示，不启动任何帧调度。
+/// 完成态的回答也用这个组件（[streaming] 为假）：流式收尾时页面在同一位置把
+/// [streaming] 改为假，这个状态连同已经排好版的段落原地落定，不再整条重新解析
+/// 与排版；两种状态共用同一套 [Plusparse] 解析器与 [GptMarkdownConfig] 配置，
+/// 字号、间距与排版完全一致。[animate] 为假（系统开启“减少动态效果”）时直接
+/// 走静态展示，不启动任何帧调度。
 class StreamingMarkdownBody extends StatefulWidget {
   const StreamingMarkdownBody({
     super.key,
@@ -103,6 +158,9 @@ class StreamingMarkdownBody extends StatefulWidget {
     this.useDollarSignsForLatex = true,
     this.fadeDuration = const Duration(milliseconds: 220),
     this.fadeBudget,
+    this.streaming = true,
+    this.animate = true,
+    this.progressive = false,
   });
 
   final String text;
@@ -110,6 +168,20 @@ class StreamingMarkdownBody extends StatefulWidget {
   final bool useDollarSignsForLatex;
   final Duration fadeDuration;
   final FadeBudget? fadeBudget;
+
+  /// 正文是否还在生成。为假时按完整正文展示：不暂存未闭合的标记，不补全
+  /// 公式，不逐字渐显，也不分批淡入。
+  final bool streaming;
+
+  /// 是否播放逐字渐显、整段淡入与块级入场；为假时每次更新直接落定。
+  final bool animate;
+
+  /// 完成态的长回答第一次挂载时，先排最后几段，再逐帧向上补齐前面的段。
+  ///
+  /// 只适合挂载在倒序列表远离读者一侧的消息：这类条目以底边为锚，向上长高
+  /// 不会推动屏幕里已有的内容，读者从下往上读，最先看到的正是最后几段。挂载
+  /// 之后再改这个值没有作用。
+  final bool progressive;
 
   @override
   State<StreamingMarkdownBody> createState() => _StreamingMarkdownBodyState();
@@ -158,6 +230,16 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   bool _holdExpired = false;
   int _holdHighWater = 0;
 
+  /// 逐帧向上补齐时，已经放进列里的第一段；其余模式恒为 0。
+  int _firstBuilt = 0;
+  int? _fillCallback;
+
+  /// 逐帧补齐时每帧最多新排的原文长度；单段超过时仍整段排，不截断表格与公式。
+  static const int _fillUnitsPerFrame = 900;
+
+  /// 是否逐字渐显：只有生成中且允许动态效果时才需要时间表与帧调度。
+  bool get _reveals => widget.streaming && widget.animate;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -176,11 +258,21 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     super.didUpdateWidget(oldWidget);
     final dollarMathChanged =
         widget.useDollarSignsForLatex != oldWidget.useDollarSignsForLatex;
-    if (widget.text != oldWidget.text || dollarMathChanged) {
+    final modeChanged =
+        widget.streaming != oldWidget.streaming ||
+        widget.animate != oldWidget.animate;
+    if (widget.text != oldWidget.text || dollarMathChanged || modeChanged) {
       _prepared = false;
       _holdRelease?.cancel();
       _holdRelease = null;
       _holdExpired = false;
+      // 正文变了就不再逐帧补齐，下一次准备直接排出全部段落。
+      _firstBuilt = 0;
+    }
+    if (modeChanged && !_reveals) {
+      // 收尾交给正式消息或系统关闭动态效果：剩余的渐显直接落定。
+      _burstStart = null;
+      _stamps.snapToEnd(_stamps.knownTotal);
     }
     if (dollarMathChanged) {
       _invalidateParsing();
@@ -261,6 +353,9 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     if (_batchCallback case final id?) {
       SchedulerBinding.instance.cancelFrameCallbackWithId(id);
     }
+    if (_fillCallback case final id?) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
+    }
     _holdRelease?.cancel();
     _ticker?.dispose();
     for (final frame in _segmentFrames) {
@@ -325,8 +420,15 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     return low;
   }
 
-  GptMarkdownConfig get _renderConfig =>
-      widget.config.copyWith(blocksRenderDirectly: true);
+  // 缓存的 span 会跨越多次重建，流式收尾后完成态也继续沿用；链接点按转给
+  // 当前这一版配置，不让 span 留住早先那一版组件的上下文。
+  GptMarkdownConfig get _renderConfig => widget.config.copyWith(
+    blocksRenderDirectly: true,
+    onLinkTap: widget.config.onLinkTap == null ? null : _onLinkTap,
+  );
+
+  void _onLinkTap(String url, String title) =>
+      widget.config.onLinkTap?.call(url, title);
 
   void _prepareDocument(BuildContext context) {
     if (_prepared) {
@@ -335,9 +437,18 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     }
     final previousLength = _trimmedSource.length;
     final source = _normalizedSource();
-    final rawSegments = _segmentCache.update(source, html: MarkdownHtml.none);
-    final next = _visibleSegments(source, rawSegments);
     final previous = _segments;
+    // 完成态第一次挂载时按原文取共享的分段结果：同一条消息滑出列表再滑回来，
+    // 不用把整篇重新切一遍。
+    final rawSegments = !widget.streaming && previous.isEmpty
+        ? _SharedMarkdownCache.segments(
+            source,
+            () => _segmentCache.update(source, html: MarkdownHtml.none),
+          )
+        : _segmentCache.update(source, html: MarkdownHtml.none);
+    final next = widget.streaming
+        ? _visibleSegments(source, rawSegments)
+        : rawSegments;
     final prefix = _commonSegmentPrefix(previous, next);
     final stale = _applyDefinitions(
       MarkdownDefinitions.collect(source, html: MarkdownHtml.none),
@@ -368,11 +479,42 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _fadeTogether.length = reuse;
     _total = reuse == 0 ? 0 : _starts[reuse - 1] + _counts[reuse - 1];
     streamingMarkdownDiagnostics.segmentsReused += reuse;
-    if (source.length - previousLength >= 1536 && next.length > reuse + 1) {
+    if (_reveals &&
+        source.length - previousLength >= 1536 &&
+        next.length > reuse + 1) {
       _burstStart ??= SchedulerBinding.instance.currentFrameTimeStamp;
     }
     _prepared = true;
     _prepareBatch(context);
+    // 只在第一次挂载时逐帧补齐；流式收尾或正文更新时前面的段已经在屏幕上，
+    // 再从末段排起会让它们消失一两帧。
+    if (!widget.streaming && widget.progressive && previous.isEmpty) {
+      _firstBuilt = _fillStart(next.length);
+      _scheduleFill();
+    }
+  }
+
+  /// 从 [end] 往前数，一帧排得下的第一段；至少包含一段。
+  int _fillStart(int end) {
+    var units = 0;
+    var index = end;
+    while (index > 0) {
+      final length = _segments[index - 1].length;
+      if (index < end && units + length > _fillUnitsPerFrame) break;
+      units += length;
+      index--;
+    }
+    return index;
+  }
+
+  void _scheduleFill() {
+    if (_firstBuilt <= 0 || _fillCallback != null) return;
+    _fillCallback = SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _fillCallback = null;
+      if (!mounted || _firstBuilt <= 0) return;
+      setState(() => _firstBuilt = _fillStart(_firstBuilt));
+      _scheduleFill();
+    });
   }
 
   // 一次到达的长回答只分段、收集定义一次，后续帧沿用同一份结果。
@@ -397,7 +539,12 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
         break;
       }
       units += segment.length;
-      final spans = _spans[(i, segment)] ??= _renderSegment(context, segment);
+      final spans = _spans[(i, segment)] ??= _renderSegment(
+        context,
+        segment,
+        // 生成中的尾段每个分片都不一样，不放进共享缓存，免得挤掉有用的结果。
+        share: !widget.streaming || i < _segments.length - 1,
+      );
       var count = _characterCounts[(i, segment)];
       if (count == null) {
         count = countRevealCharacters(spans);
@@ -424,6 +571,8 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     if (_snapPending) {
       _snapPending = pending;
       _mountOffset = _total;
+      _stamps.snapToEnd(_total);
+    } else if (!_reveals) {
       _stamps.snapToEnd(_total);
     } else {
       _stamps.updateTotal(_total);
@@ -502,18 +651,38 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _plainText.removeWhere((key, _) => removed(key));
   }
 
-  MdDocument _parseSegment(String segment) {
+  MdDocument _parseSegment(String segment, {required bool share}) {
+    final dollars = widget.useDollarSignsForLatex;
+    final shared = _SharedMarkdownCache.document(segment, dollars);
+    if (shared != null) {
+      // 只有没查过任何定义的段才会进共享缓存，查找记录照样是空的。
+      _lookups[segment] = <String>{};
+      streamingMarkdownDiagnostics.sharedDocumentHits += 1;
+      return shared;
+    }
     streamingMarkdownDiagnostics.parses += 1;
-    return Plusparse.parse(
+    final lookups = _lookups[segment] = <String>{};
+    final document = Plusparse.parse(
       segment,
-      useDollarSignsForLatex: widget.useDollarSignsForLatex,
+      useDollarSignsForLatex: dollars,
       html: MarkdownHtml.none,
-      definitions: _definitions.recording(_lookups[segment] = <String>{}),
+      definitions: _definitions.recording(lookups),
     );
+    if (share && lookups.isEmpty) {
+      _SharedMarkdownCache.storeDocument(segment, dollars, document);
+    }
+    return document;
   }
 
-  List<InlineSpan> _renderSegment(BuildContext context, String segment) {
-    final document = _documents[segment] ??= _parseSegment(segment);
+  List<InlineSpan> _renderSegment(
+    BuildContext context,
+    String segment, {
+    required bool share,
+  }) {
+    final document = _documents[segment] ??= _parseSegment(
+      segment,
+      share: share,
+    );
     streamingMarkdownDiagnostics.renders += 1;
     return PlusparseRenderer.renderDocument(context, document, _renderConfig);
   }
@@ -631,6 +800,8 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     // 响应收尾预算变化，即使这一帧没有收到新的文字。
     if (settled && _settledViews[index] != null) return _settledViews[index]!;
     final view = ValueListenableBuilder<int>(
+      // 逐帧补齐时新段插在列的前面，按段号配对才不会把后面的段整列重建。
+      key: ValueKey<int>(index),
       valueListenable: _segmentFrames[index],
       builder: (context, _, _) => _buildSegment(context, index),
     );
@@ -671,7 +842,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
         child: paragraph,
       );
     }
-    if (start < _mountOffset || !_atomic[index]) {
+    if (!widget.animate || start < _mountOffset || !_atomic[index]) {
       return paragraph;
     }
     return GptMarkdownBlockEntrance(
@@ -778,7 +949,11 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     }
 
     final children = <Widget>[
-      for (var i = 0; i < _rendered.length; i++)
+      for (
+        var i = math.min(_firstBuilt, _rendered.length);
+        i < _rendered.length;
+        i++
+      )
         if (_rendered[i].isNotEmpty) _segmentView(i),
     ];
 

@@ -10,12 +10,15 @@ import 'streaming_reply.dart';
 import '../design/theme.dart';
 import '../design/zhixin_toast.dart';
 
-/// 回答正文的 Markdown 渲染，流式与完成态共用同一套解析与样式配置。
+/// 回答正文的 Markdown 渲染，流式与完成态共用同一个 [StreamingMarkdownBody]。
 ///
-/// 完成态才套选择区，生成过程中不套，避免每个分片重建选择区域；模型输出
-/// 里的 HTML 不解析，防止标签在回答里触发网络请求；`$...$` 按公式渲染。
+/// 生成中与完成态都套选择区（原因见 [build] 里的说明）；模型输出里的 HTML
+/// 不解析，防止标签在回答里触发网络请求；`$...$` 按公式渲染。
 /// 流式期间在开启动态效果时采用中文按字柔和渐显与块级平滑展开；结尾收束阶段
 /// 会将末尾三点指示柔和淡出，再衔接正式消息。
+///
+/// 生成中与完成态搭出同一套组件层级：同一位置的 [streaming] 由真变假时，
+/// 正文连同已经排好的段落原地落定，收尾那一帧不再整条重新解析、构建与排版。
 class MarkdownText extends StatelessWidget {
   const MarkdownText(
     this.text, {
@@ -25,7 +28,11 @@ class MarkdownText extends StatelessWidget {
     this.phase,
     this.settling = false,
     this.fadeBudget,
+    this.progressive = false,
   });
+
+  /// 见 [StreamingMarkdownBody.progressive]；只对完成态生效。
+  final bool progressive;
 
   final String text;
   final bool streaming;
@@ -44,58 +51,40 @@ class MarkdownText extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final textStyle = large ? theme.text.bodyLarge : theme.text.bodyMedium;
-    if (!streaming) {
-      return SelectionArea(
-        child: GptMarkdown(
-          text,
-          style: textStyle,
-          isStreaming: false,
-          html: false,
-          useDollarSignsForLatex: true,
-          imageBuilder: _blockedImage,
-          onLinkTap: (url, _) => _openLink(context, url),
-        ),
-      );
-    }
-
-    final Widget markdown;
-    if (context.reduceMotion) {
-      markdown = GptMarkdown(
-        text,
-        style: textStyle,
-        isStreaming: true,
-        html: false,
-        useDollarSignsForLatex: true,
-        imageBuilder: _blockedImage,
-        onLinkTap: (url, _) => _openLink(context, url),
-      );
-    } else {
-      markdown = StreamingMarkdownBody(
-        fadeBudget: settling ? fadeBudget : null,
+    // 选择区在生成中也套上：Flutter 的 Text 在有没有选择区时会搭出不同的
+    // 结构，收尾时才套会让每一段都换掉渲染对象、重新排版。正文按段缓存，
+    // 每个分片只有尾段的选区片段重新注册，前面的段不受影响。
+    final markdown = SelectionArea(
+      child: StreamingMarkdownBody(
+        fadeBudget: streaming && settling ? fadeBudget : null,
         text: text,
         useDollarSignsForLatex: true,
+        streaming: streaming,
+        animate: !context.reduceMotion,
+        progressive: progressive,
         config: GptMarkdownConfig(
           style: textStyle,
           html: false,
           imageBuilder: _blockedImage,
           onLinkTap: (url, _) => _openLink(context, url),
         ),
-      );
-    }
-
-    final showReading = !settling && phase == AnswerPhase.reading;
+      ),
+    );
+    final showReading = streaming && !settling && phase == AnswerPhase.reading;
+    // 完成态同样放在这一列里，只是不带末尾的三点提示，层级与生成中一致。
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         markdown,
-        Padding(
-          padding: EdgeInsets.only(top: theme.space.sm),
-          child: _StreamingFooter(
-            visible: !settling,
-            statusLabel: showReading ? answerPhaseLabel(phase!) : null,
+        if (streaming)
+          Padding(
+            padding: EdgeInsets.only(top: theme.space.sm),
+            child: _StreamingFooter(
+              visible: !settling,
+              statusLabel: showReading ? answerPhaseLabel(phase!) : null,
+            ),
           ),
-        ),
       ],
     );
   }

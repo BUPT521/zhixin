@@ -8,6 +8,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/buddy_timeline.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/streaming_markdown.dart';
 
 MemoryItemView memory({
   MemoryCardStatus status = MemoryCardStatus.pending,
@@ -42,6 +43,7 @@ class FakeTimeline extends BuddyTimelineAdapter {
     this.hasOlder = false,
     this.emptyState,
     this.bottomClearance,
+    this.controller,
   });
 
   @override
@@ -54,6 +56,8 @@ class FakeTimeline extends BuddyTimelineAdapter {
   final Widget? emptyState;
   @override
   final ValueNotifier<double>? bottomClearance;
+  @override
+  final ScrollController? controller;
 
   var loaded = 0;
   var accepted = 0;
@@ -350,5 +354,159 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 300));
     expect(copyFade.opacity.value, 1);
+  });
+
+  testWidgets('流式回答收尾交给正式消息时沿用同一个正文与已排好的段落', (tester) async {
+    const answer = '第一段讲思路。\n\n第二段给结论。';
+    final streaming = ValueNotifier<String>(answer);
+    addTearDown(streaming.dispose);
+    // 已经见过的说明排在回答后面时，仍然认得出接替气泡的是哪条回答。
+    const notice = BuddyNoticeEntry(message: '这次回答没有引用材料。', failed: false);
+    final entries = <BuddyTimelineEntry>[
+      BuddyMessageEntry(message: message(content: '请问怎么做？')),
+      BuddyStreamingEntry(streaming),
+      notice,
+    ];
+    final timeline = FakeTimeline(entries, scrollable: true);
+    Widget host() => wrap(BuddyTimeline(adapter: timeline), scrollable: true);
+
+    await tester.pumpWidget(host());
+    await tester.pump(const Duration(milliseconds: 400));
+    final answerBody = find.ancestor(
+      of: find.text('第一段讲思路。', findRichText: true),
+      matching: find.byType(StreamingMarkdownBody),
+    );
+    final body = tester.state(answerBody);
+    final paragraph = tester.renderObject(
+      find.text('第一段讲思路。', findRichText: true),
+    );
+
+    entries[1] = BuddyMessageEntry(message: reply('msg-2', answer));
+    await tester.pumpWidget(host());
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(tester.state(answerBody), same(body));
+    expect(
+      tester.renderObject(find.text('第一段讲思路。', findRichText: true)),
+      same(paragraph),
+    );
+    expect(
+      tester
+          .widget<DiscussionMessage>(
+            find.ancestor(
+              of: find.text('第一段讲思路。', findRichText: true),
+              matching: find.byType(DiscussionMessage),
+            ),
+          )
+          .justSettled,
+      isTrue,
+    );
+
+    // 之后的重建继续用接过来的正文键，正文不会再换一份。
+    await tester.pumpWidget(host());
+    expect(tester.state(answerBody), same(body));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('讨论列表留住滑出视口的长回答，短消息照常回收，常驻名额有上限', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    String long(int index) =>
+        '第 $index 条长回答。${'这一句用来把回答撑长，确认滑出视口之后仍然留在列表里。' * 16}';
+    final entries = <BuddyTimelineEntry>[
+      for (var index = 0; index < 12; index++) ...[
+        BuddyMessageEntry(
+          message: ChatMessage(
+            id: 'u$index',
+            conversationId: 'conv-1',
+            role: MessageRole.user,
+            content: '短问题 $index',
+          ),
+        ),
+        BuddyMessageEntry(message: reply('a$index', long(index))),
+      ],
+    ];
+    final timeline = FakeTimeline(
+      entries,
+      scrollable: true,
+      controller: controller,
+    );
+    await tester.pumpWidget(
+      wrap(BuddyTimeline(adapter: timeline), scrollable: true),
+    );
+    await tester.pumpAndSettle();
+    Finder newest({bool skipOffstage = true}) => find.textContaining(
+      '第 11 条长回答',
+      findRichText: true,
+      skipOffstage: skipOffstage,
+    );
+    expect(newest(), findsOneWidget);
+
+    // 倒序列表的偏移越大越靠近较早的消息。
+    controller.jumpTo(1600);
+    await tester.pumpAndSettle();
+    expect(newest(), findsNothing);
+    expect(newest(skipOffstage: false), findsOneWidget);
+    expect(find.text('短问题 11', skipOffstage: false), findsNothing);
+
+    while (controller.position.pixels < controller.position.maxScrollExtent) {
+      controller.jumpTo(
+        (controller.position.pixels + 400).clamp(
+          0,
+          controller.position.maxScrollExtent,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(find.textContaining('第 0 条长回答', findRichText: true), findsOneWidget);
+    // 一路翻到最早，最先留下的那条超出名额后放回列表回收。
+    expect(newest(skipOffstage: false), findsNothing);
+    final mounted = find
+        .textContaining('条长回答', findRichText: true, skipOffstage: false)
+        .evaluate()
+        .length;
+    expect(mounted, lessThanOrEqualTo(10));
+  });
+
+  testWidgets('打开讨论时长回答先排最后几段，向上补齐时末段位置不动', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    String paragraph(int index) => '第 $index 段讲解，先把条件写清楚，再一步步推出结论。';
+    final entries = <BuddyTimelineEntry>[
+      BuddyMessageEntry(
+        message: reply(
+          'answer',
+          [for (var index = 0; index < 60; index++) paragraph(index)]
+              .join('\n\n'),
+        ),
+      ),
+    ];
+    final timeline = FakeTimeline(
+      entries,
+      scrollable: true,
+      controller: controller,
+    );
+    await tester.pumpWidget(
+      wrap(BuddyTimeline(adapter: timeline), scrollable: true),
+    );
+    final last = find.text(paragraph(59), findRichText: true);
+    final first = find.text(
+      paragraph(0),
+      findRichText: true,
+      skipOffstage: false,
+    );
+    expect(last, findsOneWidget);
+    expect(first, findsNothing);
+    final bottom = tester.getBottomLeft(last);
+
+    var frames = 0;
+    while (first.evaluate().isEmpty) {
+      await tester.pump();
+      frames++;
+      expect(frames, lessThan(10));
+    }
+    expect(tester.getBottomLeft(last).dy, closeTo(bottom.dy, 0.01));
+    expect(controller.position.pixels, 0);
   });
 }

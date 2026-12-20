@@ -54,6 +54,11 @@ class _StreamingAnswerAi implements BuddyAi {
   }
 }
 
+/// 时间线里还在生成的那条回答。
+final Finder _liveReply = find.byWidgetPredicate(
+  (widget) => widget is DiscussionMessage && widget.live != null,
+);
+
 void main() {
   registerWorkspaceTests();
 
@@ -86,7 +91,7 @@ void main() {
     for (var frame = 0; frame < 30; frame++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
-    expect(find.byType(StreamingMessage), findsOneWidget);
+    expect(_liveReply, findsOneWidget);
     final streamed = find.textContaining('乘法是加法', findRichText: true);
     expect(streamed, findsOneWidget);
 
@@ -94,7 +99,7 @@ void main() {
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(find.byType(StreamingMessage), findsNothing);
+    expect(_liveReply, findsNothing);
 
     final answer = find.byWidgetPredicate(
       (widget) =>
