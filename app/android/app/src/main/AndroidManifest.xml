@@ -25,12 +25,6 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/camera_widget" />
         </receiver>
-        <receiver android:name=".StudyWidget" android:label="知新 · 学习入口" android:exported="false">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/study_widget" />
-        </receiver>
         <activity
             android:name=".MainActivity"
             android:exported="true"

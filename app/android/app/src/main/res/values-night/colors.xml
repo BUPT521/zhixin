@@ -4,7 +4,6 @@
 
     <!-- 深色桌面卡片取深色卡片色与深色品牌蓝，文字同深色页面的正文色。 -->
     <color name="widget_surface">#1A1A1A</color>
-    <color name="widget_ink">#ECECEE</color>
     <color name="widget_primary">#5B9BFF</color>
     <color name="widget_on_primary">#111111</color>
 
