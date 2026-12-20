@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/prompt_text.dart';
+import 'package:zhixin/domain/rules/builtin_personas.dart';
 
 void main() {
   test('提示词资源覆盖系统提示、模式与请求文本', () {
@@ -29,6 +30,15 @@ void main() {
       text.format('system.time', {'time': '2026-11-16 {{clock}}'}),
       '当前时间：2026-11-16 {{clock}}',
     );
+  });
+
+  test('普通回答不再设固定句数上限，默认人格采用温和讲题语气', () {
+    final text = PromptText.instance;
+    final lengthRule = text['system.rule.length'];
+    expect(lengthRule, isNot(contains('三到五句')));
+    expect(lengthRule, contains('温和自然'));
+    expect(lengthRule, contains('篇幅服从需要'));
+    expect(calmTeacherPersona.text, isNot(contains('三句话')));
   });
 
   test('单遍替换：替换值里出现的另一个占位符不会被再展开一次', () {

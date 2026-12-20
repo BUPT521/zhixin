@@ -1,7 +1,8 @@
 /// 人格清单与当前启用项：读写通过 [PersonaStore] 完成，不依赖具体数据层或连接。
 ///
 /// `persona.items` 保存 JSON 列表，第一次运行时由 [PersonaCatalog.ensureInitialized]
-/// 写入四个内置人格；`persona.active` 保存当前启用的标识，空串表示没有启用。
+/// 写入四个内置人格并默认启用内置“温和讲题”（ADR-0154 决定 2）；`persona.active`
+/// 保存当前启用的标识，空串表示没有启用。
 /// 整库备份包含 `app_meta`，恢复或清空之后重新读取就能拿到新状态。
 ///
 /// 读取路径 [PersonaCatalog.load] 只读：每次回答前都会调它一次，写库会让一次
@@ -51,11 +52,18 @@ class PersonaCatalog {
 
   /// 第一次运行时把内置人格写进 `app_meta`；由应用装配在启动时调用。
   ///
+  /// 只在第一次写入清单时启用 [defaultPersonaId]（内置“温和讲题”）；已经有清单
+  /// 的设备不替用户改动当前选择。
+  ///
   /// 写入只发生在这一处显式初始化里，读取路径不写库。
   Future<void> ensureInitialized() async {
     final raw = await store.read(personaItemsKey);
     if (raw == null || raw.trim().isEmpty) {
       await store.write(personaItemsKey, encodePersonaItems(builtinPersonas));
+      final active = await store.read(personaActiveKey);
+      if (active == null || active.trim().isEmpty) {
+        await store.write(personaActiveKey, defaultPersonaId);
+      }
     }
     await load();
   }

@@ -15,7 +15,7 @@ const calmTeacherPersona = Persona(
       '用户卡住时先复述他这一步想做什么，再指出可以从哪里接着想。'
       '讲解按“先看什么、再算什么、最后检查什么”的顺序展开，出现公式时写出符号含义。'
       '一次只讲一个关键点，用户说懂了再继续。'
-      '篇幅服从需要，能用三句话说清就不写五句；用户要完整讲解时按步骤分段写全。'
+      '篇幅服从需要，简单的问题简短回答；用户要完整讲解时按步骤分段写全。'
       '不夸大进步，也不因为答错而评价用户。',
 );
 
@@ -69,6 +69,12 @@ const builtinPersonas = [
   socraticGuidePersona,
   outlineReviewerPersona,
 ];
+
+/// 首次初始化默认启用的人格（ADR-0154 决定 2）。
+///
+/// 只在第一次写入内置人格清单时写进 `persona.active`；已有配置的设备不替用户
+/// 改动当前选择，用户之后仍可以在“对话与学习风格”里换用其他内置人格或停用。
+const String defaultPersonaId = 'calm-teacher';
 
 /// 内置人格标识集合；内置条目只读，不允许覆盖或删除。
 final Set<String> builtinPersonaIds = {
