@@ -8,7 +8,6 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
@@ -88,10 +87,7 @@ Future<_Corpus> _seed(TestRig rig) async {
   final tasks = TaskRepository(rig.db);
   final materials = MaterialRepository(rig.db);
   final conversations = ConversationRepository(rig.db);
-  final questions = QuestionRepository(
-    rig.db,
-    tags: KnowledgeTagRepository(rig.db),
-  );
+  final questions = QuestionRepository(rig.db);
   final attempts = AttemptRepository(rig.db);
   final goal = await tasks.createGoal(title: '概率论期末');
   final materialA = await materials.create(title: '概率论讲义', goalId: goal);
@@ -293,7 +289,7 @@ Future<_Rig> _buildRig({
     repository: repository,
     materials: MaterialRepository(rig.db),
     conversations: ConversationRepository(rig.db),
-    questions: QuestionRepository(rig.db, tags: KnowledgeTagRepository(rig.db)),
+    questions: QuestionRepository(rig.db),
     attempts: AttemptRepository(rig.db),
     index: index,
     service: service,
@@ -627,15 +623,14 @@ void main() {
     final pages = await r.materials.pages(materialId);
     final first = pages.firstWhere((page) => page.pageNo == 1);
     final blocks = first.semanticBlocks!;
-    expect(
-      blocks.map((block) => block.kind),
-      containsAll([
-        SemanticBlockKind.title,
-        SemanticBlockKind.body,
-        SemanticBlockKind.table,
-        SemanticBlockKind.notes,
-      ]),
-    );
+    expect(blocks.map((block) => block.kind).toList(), [
+      SemanticBlockKind.body,
+      SemanticBlockKind.notes,
+    ], reason: 'schema 42 不再持久化语义块，读回时按“备注”标记还原正文组与备注组');
+    expect(blocks.first.text, contains('条件概率'), reason: '标题并入正文组');
+    expect(blocks.first.text, contains('条件概率的定义是 P(A|B)'));
+    expect(blocks.first.text, contains('事件'), reason: '表格正文并入正文组');
+    expect(blocks.last.text, contains('先复习条件概率的定义'));
     final chunks = semanticPageChunks(first.content, blocks: blocks);
     final bodyChunk = chunks.firstWhere(
       (chunk) => chunk.text.contains('条件概率的定义是'),
@@ -679,21 +674,20 @@ void main() {
     );
 
     await r.materials.correctPage(pageId: first.id, content: '手工更正的正文');
-    expect((await r.materials.page(materialId, 1))!.semanticBlocks, isNull);
-    final notesOnly = pages.firstWhere(
-      (page) =>
-          page.semanticBlocks != null &&
-          page.semanticBlocks!.every(
-            (block) => block.kind == SemanticBlockKind.notes,
-          ),
+    expect(
+      (await r.materials.page(materialId, 1))!.semanticBlocks,
+      isEmpty,
+      reason: '正文没有“备注”标记时不再还原语义块',
     );
+    final notesOnly = pages.firstWhere((page) => page.pageNo == 4);
+    expect(notesOnly.content, contains('只有备注也要保留'));
     await r.materials.replacePageContent(
       pageId: notesOnly.id,
       content: '精细解析返回的正文',
     );
     expect(
       (await r.materials.page(materialId, notesOnly.pageNo))!.semanticBlocks,
-      isNull,
+      isEmpty,
     );
   });
 

@@ -6,8 +6,8 @@ import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/memory_draft.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 
 import '../support/test_db.dart';
 
@@ -23,7 +23,7 @@ Future<String> _seedMemory(
     'id': id,
     'content': content,
     'is_pinned': isPinned ? 1 : 0,
-    'source_kind': 'user',
+    'link': null,
     'valid_until': validUntil,
     'created_at': '2026-11-10T09:00:00',
     'updated_at': '2026-11-10T09:00:00',
@@ -42,6 +42,7 @@ void main() {
       transactions: rig.transactions,
     );
 
+    final link = ZhixinLink.of(ZhixinLinkKind.conversation, 'conv-1');
     final applied = await applyMemoryDrafts(
       transactions: rig.transactions,
       memories: memories,
@@ -51,8 +52,7 @@ void main() {
         MemoryDraft(isPinned: true, content: '本周晚上只有半小时'),
         MemoryDraft(isPinned: true, content: '先给例子再给定义'),
       ],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-1',
+      link: link,
     );
     expect(applied.changes, hasLength(3));
     expect(applied.changes.first.memoryId, isNotNull);
@@ -63,8 +63,7 @@ void main() {
     expect(stored['第 8 题在放缩处卡住']!.isPinned, isFalse);
     expect(stored['本周晚上只有半小时']!.isPinned, isTrue);
     expect(stored['先给例子再给定义']!.isPinned, isTrue);
-    expect(stored['第 8 题在放缩处卡住']!.sourceKind, MemorySourceKind.conversation);
-    expect(stored['第 8 题在放缩处卡住']!.sourceId, 'conv-1');
+    expect(stored['第 8 题在放缩处卡住']!.link, link);
 
     for (final change in applied.changes) {
       await undo.undoReceipt(change.receiptId);
@@ -83,8 +82,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: drafts,
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-1',
     );
 
     final first = await apply(const [MemoryDraft(content: '本周晚上只有半小时')]);
@@ -118,7 +115,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: const [MemoryDraft(isPinned: true, content: '本周晚上只有半小时')],
-      sourceKind: MemorySourceKind.user,
       clock: () => now,
     );
     final receiptId = applied.changes.single.receiptId;
@@ -137,7 +133,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: const [MemoryDraft(content: '过期测试条目')],
-      sourceKind: MemorySourceKind.user,
       clock: () => now,
     );
     now = now.add(const Duration(days: 31));
@@ -165,7 +160,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: const [MemoryDraft(content: '同一内容')],
-      sourceKind: MemorySourceKind.conversation,
       clock: () => now,
     );
     expect(first.changes, hasLength(1), reason: '过期的记录不阻止再次写入');
@@ -175,7 +169,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: const [MemoryDraft(content: '同一内容')],
-      sourceKind: MemorySourceKind.conversation,
       clock: () => now,
     );
     expect(again.changes, isEmpty);
@@ -209,8 +202,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: [MemoryDraft(content: '长' * (memoryContentLimit + 1))],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-1',
     );
     expect(applied.changes, isEmpty, reason: '写入上限是 $memoryContentLimit 字');
     expect(applied.skipped.single.message, contains('$memoryContentLimit'));
@@ -234,8 +225,6 @@ void main() {
       memories: memories,
       receipts: receipts,
       drafts: [MemoryDraft.fromJson(draft.toJson())!],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv',
     );
     final update = MemoryDraft(
       action: MemoryCardAction.update,
@@ -296,8 +285,6 @@ void main() {
           content: '改后的一条',
         ),
       ],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-2',
     );
     expect(edited.changes.single.text, contains('已修改记忆'));
     expect((await memories.byId(id))!.content, '改后的一条');
@@ -321,8 +308,6 @@ void main() {
           content: '原来的一条',
         ),
       ],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-3',
     );
     expect(deleted.changes.single.text, contains('已删除记忆'));
     expect(await memories.byId(id), isNull);
@@ -351,8 +336,7 @@ void main() {
         memories: memories,
         receipts: receipts,
         draft: draft,
-        sourceKind: MemorySourceKind.conversation,
-        sourceId: 'conv-1',
+        conversationId: 'conv-1',
         clock: () => DateTime(2026, 11, 30),
         recordStatus: (status, receiptId) async {
           statuses.add((status, receiptId));
@@ -412,7 +396,6 @@ void main() {
           content: '改后的一条',
         ),
       ],
-      sourceKind: MemorySourceKind.conversation,
     );
     expect(missing.changes, isEmpty);
     expect(missing.skipped.single.reason, MemorySkipReason.missingTarget);
@@ -430,7 +413,6 @@ void main() {
           content: '原来的一条',
         ),
       ],
-      sourceKind: MemorySourceKind.conversation,
     );
     expect(unchanged.changes, isEmpty);
     expect(unchanged.skipped.single.reason, MemorySkipReason.noChange);
@@ -463,8 +445,6 @@ void main() {
           isPinned: false,
         ),
       ],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-1',
     );
     expect(applied.changes, hasLength(1));
     final saved = (await memories.byId(id))!;
@@ -514,8 +494,6 @@ void main() {
           content: '改后的一条',
         ),
       ],
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-1',
     );
     expect(applied.changes, isEmpty);
     expect(applied.skipped.single.reason, MemorySkipReason.missingTarget);

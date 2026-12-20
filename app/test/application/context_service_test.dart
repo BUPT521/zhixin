@@ -4,7 +4,6 @@ import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
@@ -23,7 +22,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final materials = MaterialRepository(db);
@@ -132,7 +131,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final now = DateTime(2026, 11, 7, 20);
@@ -189,7 +188,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final now = DateTime(2026, 11, 7, 20);
@@ -231,7 +230,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final conversations = ConversationRepository(db);
     final materials = MaterialRepository(db);

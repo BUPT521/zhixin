@@ -15,7 +15,6 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
@@ -81,7 +80,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
-  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final questions = QuestionRepository(db);
   final attempts = AttemptRepository(db);
   final probability = await tasks.createGoal(title: '概率论期末');
   final linear = await tasks.createGoal(title: '线性代数作业');

@@ -3,6 +3,7 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/application/memory_recall.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/test_db.dart';
@@ -13,14 +14,12 @@ Future<String> _create(
   required String content,
   bool isPinned = false,
   DateTime? validUntil,
-  MemorySourceKind sourceKind = MemorySourceKind.user,
-  String? sourceId,
+  ZhixinLink? link,
 }) => repo.create(
   id: id,
   content: content,
   isPinned: isPinned,
-  sourceKind: sourceKind,
-  sourceId: sourceId,
+  link: link,
   validUntil: validUntil,
 );
 
@@ -158,7 +157,7 @@ void main() {
     expect(result.all.map((memory) => memory.content), ['晚上学习']);
   });
 
-  test('带来源的条目保留来源，同类里最近的排在前面', () async {
+  test('带来源的条目保留站内链接，最近的排在前面', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final now = DateTime(2026, 11, 12, 10);
@@ -167,22 +166,23 @@ void main() {
     final repo = MemoryRepository(db, clock: _clockAt(older));
     await _create(repo, id: 'm-manual', content: '手工写下的进展');
     final laterRepo = MemoryRepository(db, clock: _clockAt(newer));
+    final link = ZhixinLink.of(ZhixinLinkKind.attempt, 'attempt-7');
     await _create(
       laterRepo,
       id: 'm-attempt',
       content: '来自作答的进展：第 8 题独立完成',
-      sourceKind: MemorySourceKind.attempt,
-      sourceId: 'attempt-7',
+      link: link,
     );
 
     final result = await MemoryRecallService(repo)
         .recall(now: now, query: '进展');
     expect(result.related, hasLength(2));
     expect(result.related.first.id, 'm-attempt');
-    expect(result.related.first.sourceKind, MemorySourceKind.attempt);
-    expect(result.related.first.sourceId, 'attempt-7');
+    expect(result.related.first.link, link);
+    expect(result.related.first.sourceLabel, '来自作答');
     expect(result.related.last.content, '手工写下的进展');
-    expect(result.related.last.sourceKind, MemorySourceKind.user);
+    expect(result.related.last.link, isNull);
+    expect(result.related.last.sourceLabel, '手动整理');
   });
 
   test('主动搜索按置顶、相关性与更新时间排序，零星重合不返回', () async {

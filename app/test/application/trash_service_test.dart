@@ -12,7 +12,6 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
@@ -35,11 +34,7 @@ TrashService _service(
   clock: clock.call,
   tasks: TaskRepository(rig.db, clock: clock.call),
   materials: MaterialRepository(rig.db, clock: clock.call, assets: rig.assets),
-  questions: QuestionRepository(
-    rig.db,
-    tags: KnowledgeTagRepository(rig.db, clock: clock.call),
-    clock: clock.call,
-  ),
+  questions: QuestionRepository(rig.db, clock: clock.call),
   memories: MemoryRepository(rig.db, clock: clock.call),
   conversations: ConversationRepository(rig.db, clock: clock.call),
 );
@@ -84,16 +79,12 @@ void main() {
       clock: clock.call,
       assets: rig.assets,
     );
-    final questions = QuestionRepository(
-      rig.db,
-      tags: KnowledgeTagRepository(rig.db, clock: clock.call),
-      clock: clock.call,
-    );
+    final questions = QuestionRepository(rig.db, clock: clock.call);
     final memories = MemoryRepository(rig.db, clock: clock.call);
     final trash = _service(rig, clock);
 
     final goalId = await tasks.createGoal(title: '期末复习');
-    final itemId = await tasks.createItem(title: '整理错题', goalId: goalId);
+    final itemId = await tasks.createItem(title: '整理错题');
     final memoryId = await memories.create(content: '喜欢先看例子再看定义');
     final questionId = await questions.create(stem: '求极限');
     final materialId = await materials.createWithPages(
@@ -179,11 +170,7 @@ void main() {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
-    final questions = QuestionRepository(
-      rig.db,
-      tags: KnowledgeTagRepository(rig.db, clock: clock.call),
-      clock: clock.call,
-    );
+    final questions = QuestionRepository(rig.db, clock: clock.call);
     final trash = _service(rig, clock);
     const missingHash =
         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

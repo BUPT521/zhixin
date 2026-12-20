@@ -348,11 +348,7 @@ void main() {
         policySource: () => TimePolicy(clock: _fixedClock),
         filesDirSource: () => rig.filesDir,
       ),
-      timePolicy: TimePolicyController(
-        settings: settings,
-        clock: _fixedClock,
-        onChanged: () {},
-      ),
+      timePolicy: TimePolicyController(clock: _fixedClock, onChanged: () {}),
       packages: DataPackageService(
         filesDir: rig.filesDir,
         dbPath: p.join(rig.filesDir, zhixinDbFileName),

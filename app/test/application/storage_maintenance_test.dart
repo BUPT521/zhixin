@@ -88,10 +88,7 @@ void main() {
 
     await composition.maintenance.maintainAttachments();
 
-    final objects = {
-      for (final row in await selectRows(composition.db, 'asset_object'))
-        row['hash'] as String,
-    };
+    final objects = await composition.assets.objectHashes(composition.db);
     expect(objects, contains(liveHash));
     expect(objects, isNot(contains(expiredHash)));
 
