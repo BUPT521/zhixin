@@ -68,9 +68,10 @@ func (u *paddleTestUpstream) serve(w http.ResponseWriter, r *http.Request) {
 		file.Close()
 		u.mu.Lock()
 		u.submissions = append(u.submissions, sub)
+		jobID := len(u.submissions)
 		u.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"code": 0, "data": map[string]string{"jobId": "job-" + strconv.Itoa(len(u.submissions))},
+			"code": 0, "data": map[string]string{"jobId": "job-" + strconv.Itoa(jobID)},
 		})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v2/ocr/jobs/"):
 		if r.Header.Get("Authorization") != "Bearer ocr-secret" {
@@ -159,6 +160,18 @@ func (u *paddleTestUpstream) parser() *paddleOCRHostedParser {
 	return p
 }
 
+func (u *paddleTestUpstream) submissionSnapshot() []paddleTestSubmission {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]paddleTestSubmission(nil), u.submissions...)
+}
+
+func (u *paddleTestUpstream) resultSnapshot() (int, string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.resultCalls, u.authOnResult
+}
+
 func TestPaddleOCRHostedParserSubmitsPageRangeAndMapsPages(t *testing.T) {
 	up := newPaddleTestUpstream(t)
 	up.pages = map[int]string{4: "第 4 页\n\n$$E=mc^2$$", 5: "", 6: "| 列 | 值 |\n|---|---|\n| 甲 | 乙 |"}
@@ -169,10 +182,11 @@ func TestPaddleOCRHostedParserSubmitsPageRangeAndMapsPages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePDF: %v", err)
 	}
-	if len(up.submissions) != 1 {
-		t.Fatalf("submissions = %d, want 1", len(up.submissions))
+	submissions := up.submissionSnapshot()
+	if len(submissions) != 1 {
+		t.Fatalf("submissions = %d, want 1", len(submissions))
 	}
-	sub := up.submissions[0]
+	sub := submissions[0]
 	if sub.model != "PP-StructureV3" || sub.pageRanges != "4-6" || !bytes.Equal(sub.file, pdf) {
 		t.Fatalf("unexpected submission: %+v", sub)
 	}
@@ -187,8 +201,9 @@ func TestPaddleOCRHostedParserSubmitsPageRangeAndMapsPages(t *testing.T) {
 	if !strings.Contains(out.Pages[0].Content, "E=mc^2") || !strings.Contains(out.Pages[1].Content, "| 甲 | 乙 |") {
 		t.Fatalf("markdown content was not preserved: %+v", out.Pages)
 	}
-	if up.authOnResult != "" || up.resultCalls != 1 {
-		t.Fatalf("result download shouldn't carry API token: calls=%d auth=%q", up.resultCalls, up.authOnResult)
+	resultCalls, authOnResult := up.resultSnapshot()
+	if authOnResult != "" || resultCalls != 1 {
+		t.Fatalf("result download shouldn't carry API token: calls=%d auth=%q", resultCalls, authOnResult)
 	}
 }
 
@@ -201,10 +216,9 @@ func TestPaddleOCRHostedParserChunksPageRanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePDF: %v", err)
 	}
-	up.mu.Lock()
-	defer up.mu.Unlock()
-	if len(up.submissions) != 2 || up.submissions[0].pageRanges != "3-4" || up.submissions[1].pageRanges != "5-6" {
-		t.Fatalf("chunk ranges = %+v", up.submissions)
+	submissions := up.submissionSnapshot()
+	if len(submissions) != 2 || submissions[0].pageRanges != "3-4" || submissions[1].pageRanges != "5-6" {
+		t.Fatalf("chunk ranges = %+v", submissions)
 	}
 	if len(out.Pages) != 4 {
 		t.Fatalf("pages = %+v", out.Pages)
