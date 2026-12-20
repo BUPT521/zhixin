@@ -1090,7 +1090,8 @@ paths:
       description: |
         开放门的模型元数据接口，返回与应用门 `GET /v1/llm/models` 同一份列表。
         开放门只接受个人 API Key，用访问令牌调用返回 403 `key_required`；模型代理
-        密钥调用应用门同样返回 403 `key_scope_denied`（ADR-0156 决定 3）。
+        密钥调用应用门同样返回 403 `key_scope_denied`（ADR-0156 决定 3）。这条接口
+        只读模型元数据，不经过开放门按密钥的令牌桶，因此不声明 429。
       responses:
         "200":
           description: OK
@@ -1103,7 +1104,6 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/open/responses:
     post:
       tags: [open]
