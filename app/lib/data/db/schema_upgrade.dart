@@ -729,6 +729,12 @@ _V37UpgradeBundle _projectToV42(_V37UpgradeBundle bundle) {
   }
 
   // 6. message 行：删除题目与作答外键，check 不再作为帮助种类。
+  //
+  // 这里不把旧的 question_id 与 attempt_id 写进 structured_json，是已知取舍：
+  // 历史消息的聚焦信息因此不回填，升级后题目页只按 conversation.attempt_id
+  // 识别求助线程，旧自由讨论里提及本题的消息留在原讨论中，由 origin_link 回到
+  // 来源讨论查看。补写会改掉历史载荷形状，并让消息与题目之间重新出现无主引用，
+  // 所以按不回填处理。
   final nextMessages = <Map<String, Object?>>[];
   for (final row in rows['message'] ?? const <Map<String, Object?>>[]) {
     final helpKind = row['help_kind'];

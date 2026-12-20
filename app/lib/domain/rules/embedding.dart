@@ -110,28 +110,6 @@ class SemanticBlock {
   }
 }
 
-/// 把语义块序列化为 `material_page.semantic_blocks_json` 的 JSON 文本。
-String encodeSemanticBlocks(Iterable<SemanticBlock> blocks) =>
-    jsonEncode([for (final block in blocks) block.toJson()]);
-
-/// 解出页内语义块；空值、损坏或包含未知类型的文本按没有块处理。
-List<SemanticBlock>? decodeSemanticBlocks(String? raw) {
-  if (raw == null || raw.isEmpty) return null;
-  try {
-    final value = jsonDecode(raw);
-    if (value is! List) return null;
-    final blocks = <SemanticBlock>[];
-    for (final item in value) {
-      final block = SemanticBlock.fromJson(item);
-      if (block == null) return null;
-      blocks.add(block);
-    }
-    return blocks;
-  } on FormatException {
-    return null;
-  }
-}
-
 /// 按块类型渲染材料页的展示正文：正文与备注各自成段，备注前保留“备注”标记。
 String renderSemanticBlocks(Iterable<SemanticBlock> blocks) {
   final body = <String>[];
