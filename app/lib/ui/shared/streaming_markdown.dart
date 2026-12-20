@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/gestures.dart' show GestureRecognizer;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, Ticker;
 import 'package:flutter/widgets.dart';
@@ -65,24 +66,40 @@ class StreamingMarkdownDiagnostics {
 ///
 /// 讨论列表里的消息滑出缓存区就会销毁状态，滑回来要重新分段、重新解析；同一条
 /// 回答在流式结束交给正式消息时也是同一份正文。解析文档只取决于段原文、美元
-/// 公式开关与 HTML 策略（这里固定不解析 HTML），没有查过链接或脚注定义的段与
-/// 定义无关，可以按原文共享。渲染出的 span 里可能带控制器与全局键，不共享。
+/// 公式开关、HTML 策略与块级扩展规则，没有查过链接或脚注定义的段与定义无关，
+/// 可以按原文共享。渲染出的 span 里可能带控制器与全局键，不共享。
 class _SharedMarkdownCache {
   static const int _documentLimit = 512;
   static const int _splitLimit = 48;
 
-  static final Map<(String, bool), MdDocument> _documents = {};
-  static final Map<String, List<String>> _splits = {};
+  static final Map<
+    (String, bool, MarkdownHtml, MarkdownBlockRegistry?),
+    MdDocument
+  >
+  _documents = {};
+  static final Map<(String, MarkdownHtml, MarkdownBlockRegistry?), List<String>>
+  _splits = {};
 
-  static MdDocument? document(String segment, bool dollars) {
-    final key = (segment, dollars);
+  static MdDocument? document(
+    String segment,
+    bool dollars,
+    MarkdownHtml html,
+    MarkdownBlockRegistry? blockRegistry,
+  ) {
+    final key = (segment, dollars, html, blockRegistry);
     final hit = _documents.remove(key);
     if (hit != null) _documents[key] = hit;
     return hit;
   }
 
-  static void storeDocument(String segment, bool dollars, MdDocument document) {
-    final key = (segment, dollars);
+  static void storeDocument(
+    String segment,
+    bool dollars,
+    MarkdownHtml html,
+    MarkdownBlockRegistry? blockRegistry,
+    MdDocument document,
+  ) {
+    final key = (segment, dollars, html, blockRegistry);
     _documents.remove(key);
     _documents[key] = document;
     if (_documents.length > _documentLimit) {
@@ -90,14 +107,20 @@ class _SharedMarkdownCache {
     }
   }
 
-  static List<String> segments(String source, List<String> Function() split) {
-    final hit = _splits.remove(source);
+  static List<String> segments(
+    String source,
+    MarkdownHtml html,
+    MarkdownBlockRegistry? blockRegistry,
+    List<String> Function() split,
+  ) {
+    final key = (source, html, blockRegistry);
+    final hit = _splits.remove(key);
     if (hit != null) {
-      _splits[source] = hit;
+      _splits[key] = hit;
       return hit;
     }
     final result = List<String>.unmodifiable(split());
-    _splits[source] = result;
+    _splits[key] = result;
     if (_splits.length > _splitLimit) _splits.remove(_splits.keys.first);
     return result;
   }
@@ -161,6 +184,7 @@ class StreamingMarkdownBody extends StatefulWidget {
     this.streaming = true,
     this.animate = true,
     this.progressive = false,
+    this.onFootnoteTap,
   });
 
   final String text;
@@ -168,6 +192,9 @@ class StreamingMarkdownBody extends StatefulWidget {
   final bool useDollarSignsForLatex;
   final Duration fadeDuration;
   final FadeBudget? fadeBudget;
+
+  /// 点击脚注引用 `[^1]` 时回调脚注编号与正文纯文本；为空时脚注引用只作展示。
+  final void Function(int number, String body)? onFootnoteTap;
 
   /// 正文是否还在生成。为假时按完整正文展示：不暂存未闭合的标记，不补全
   /// 公式，不逐字渐显，也不分批淡入。
@@ -200,6 +227,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   final List<Widget?> _settledViews = [];
 
   MarkdownDefinitions _definitions = MarkdownDefinitions.empty;
+  final Map<int, String> _footnoteBodies = {};
   List<String> _segments = const [];
   final List<List<InlineSpan>> _rendered = [];
   final List<int> _starts = [];
@@ -277,7 +305,24 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     if (dollarMathChanged) {
       _invalidateParsing();
     }
-    if (!oldWidget.config.isSame(widget.config)) {
+    final parseConfigChanged =
+        oldWidget.config.html != widget.config.html ||
+        !mapEquals(oldWidget.config.htmlTags, widget.config.htmlTags) ||
+        !listEquals(
+          oldWidget.config.inlinePatterns,
+          widget.config.inlinePatterns,
+        ) ||
+        !listEquals(
+          oldWidget.config.inlineDirectives,
+          widget.config.inlineDirectives,
+        ) ||
+        !listEquals(
+          oldWidget.config.blockComponents,
+          widget.config.blockComponents,
+        );
+    if (parseConfigChanged) {
+      _invalidateParsing();
+    } else if (!oldWidget.config.isSame(widget.config)) {
       _invalidateRendering();
     }
     if (widget.fadeDuration != oldWidget.fadeDuration) {
@@ -343,6 +388,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _documents.clear();
     _lookups.clear();
     _definitions = MarkdownDefinitions.empty;
+    _footnoteBodies.clear();
     _characterCounts.clear();
     _plainText.clear();
     _invalidateRendering();
@@ -425,10 +471,53 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   GptMarkdownConfig get _renderConfig => widget.config.copyWith(
     blocksRenderDirectly: true,
     onLinkTap: widget.config.onLinkTap == null ? null : _onLinkTap,
+    inlineLinkBuilder: widget.onFootnoteTap == null ? null : _inlineLink,
   );
 
   void _onLinkTap(String url, String title) =>
       widget.config.onLinkTap?.call(url, title);
+
+  InlineSpan _inlineLink(LinkBuildDetails details) {
+    if (details.url.startsWith(_footnoteSchemePrefix)) {
+      final number = int.tryParse(
+        details.url.substring(_footnoteSchemePrefix.length),
+      );
+      if (number != null) {
+        final style = details.style;
+        final fontSize = (style.fontSize ?? 14) * 0.75;
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.top,
+          child: Semantics(
+            label: '脚注 $number',
+            button: true,
+            excludeSemantics: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => widget.onFootnoteTap?.call(
+                number,
+                _footnoteBodies[number] ?? '',
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                child: Text(
+                  '$number',
+                  style: style.copyWith(
+                    fontSize: fontSize,
+                    color: Theme.of(details.context).colorScheme.primary,
+                    decoration: TextDecoration.none,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return widget.config.inlineLinkBuilder?.call(details) ??
+        details.defaultSpan();
+  }
 
   void _prepareDocument(BuildContext context) {
     if (_prepared) {
@@ -436,23 +525,47 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       return;
     }
     final previousLength = _trimmedSource.length;
-    final source = _normalizedSource();
+    final html = widget.config.markdownHtml;
+    final blockRegistry = widget.config.blockRegistry;
+    final normalized = _normalizedSource();
+    final collectedDefinitions = MarkdownDefinitions.collect(
+      normalized,
+      blockRegistry: blockRegistry,
+      html: html,
+    );
+    final withFootnotes =
+        widget.onFootnoteTap != null && normalized.contains('[^')
+        ? _rewriteFootnoteRefs(
+            normalized,
+            collectedDefinitions,
+            useDollarSignsForLatex: widget.useDollarSignsForLatex,
+          )
+        : normalized;
+    final source = _maskExtensions(withFootnotes, blockRegistry);
     final previous = _segments;
     // 完成态第一次挂载时按原文取共享的分段结果：同一条消息滑出列表再滑回来，
     // 不用把整篇重新切一遍。
     final rawSegments = !widget.streaming && previous.isEmpty
         ? _SharedMarkdownCache.segments(
             source,
-            () => _segmentCache.update(source, html: MarkdownHtml.none),
+            html,
+            blockRegistry,
+            () => _segmentCache.update(
+              source,
+              blockRegistry: blockRegistry,
+              html: html,
+            ),
           )
-        : _segmentCache.update(source, html: MarkdownHtml.none);
+        : _segmentCache.update(
+            source,
+            blockRegistry: blockRegistry,
+            html: html,
+          );
     final next = widget.streaming
-        ? _visibleSegments(source, rawSegments)
+        ? _visibleSegments(source, rawSegments, html)
         : rawSegments;
     final prefix = _commonSegmentPrefix(previous, next);
-    final stale = _applyDefinitions(
-      MarkdownDefinitions.collect(source, html: MarkdownHtml.none),
-    );
+    final stale = _applyDefinitions(collectedDefinitions);
     _trimCaches(previous, next, prefix);
 
     // 稳定前缀的段不进入对账：它们的 span、渲染结果、偏移与字符计数已经在位。
@@ -612,6 +725,37 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
         : wellFormed;
   }
 
+  /// 在分段与解析前按顺序屏蔽行内指令与行内扩展模式，同时保护 `$...$` 行内公式
+  /// 不被正则误改写。
+  String _maskExtensions(String source, MarkdownBlockRegistry? blockRegistry) {
+    final directives = widget.config.inlineDirectives;
+    final patterns = widget.config.inlinePatterns;
+    final hasDirectives = directives != null && directives.isNotEmpty;
+    final hasPatterns = patterns != null && patterns.isNotEmpty;
+    if (!hasDirectives && !hasPatterns) return source;
+    final shieldDollar = widget.useDollarSignsForLatex && source.contains('\$');
+    final shielded = shieldDollar ? _shieldInlineDollarMath(source) : null;
+    var result = shielded?.text ?? source;
+    if (hasDirectives) {
+      result = maskInlineDirectives(
+        result,
+        directives,
+        blockRegistry: blockRegistry,
+      );
+    }
+    if (hasPatterns) {
+      result = maskInlinePatterns(
+        result,
+        patterns,
+        blockRegistry: blockRegistry,
+      );
+    }
+    if (shielded != null && shielded.entries.isNotEmpty) {
+      result = _restoreInlineDollarMath(result, shielded.entries);
+    }
+    return result;
+  }
+
   static int _commonSegmentPrefix(List<String> previous, List<String> next) {
     final limit = math.min(previous.length, next.length);
     var i = 0;
@@ -653,11 +797,19 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
 
   MdDocument _parseSegment(String segment, {required bool share}) {
     final dollars = widget.useDollarSignsForLatex;
-    final shared = _SharedMarkdownCache.document(segment, dollars);
+    final html = widget.config.markdownHtml;
+    final blockRegistry = widget.config.blockRegistry;
+    final shared = _SharedMarkdownCache.document(
+      segment,
+      dollars,
+      html,
+      blockRegistry,
+    );
     if (shared != null) {
       // 只有没查过任何定义的段才会进共享缓存，查找记录照样是空的。
       _lookups[segment] = <String>{};
       streamingMarkdownDiagnostics.sharedDocumentHits += 1;
+      _collectFootnotes(shared);
       return shared;
     }
     streamingMarkdownDiagnostics.parses += 1;
@@ -665,13 +817,100 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     final document = Plusparse.parse(
       segment,
       useDollarSignsForLatex: dollars,
-      html: MarkdownHtml.none,
+      blockRegistry: blockRegistry,
+      html: html,
       definitions: _definitions.recording(lookups),
     );
+    _collectFootnotes(document);
     if (share && lookups.isEmpty) {
-      _SharedMarkdownCache.storeDocument(segment, dollars, document);
+      _SharedMarkdownCache.storeDocument(
+        segment,
+        dollars,
+        html,
+        blockRegistry,
+        document,
+      );
     }
     return document;
+  }
+
+  void _collectFootnotes(MdDocument document) {
+    for (final node in document.children) {
+      if (node is! MdFootnoteDefinitions) continue;
+      for (final footnote in node.footnotes) {
+        final buffer = StringBuffer();
+        _appendPlainText(footnote.children, buffer);
+        final body = buffer.toString().trim();
+        if (body.isNotEmpty) _footnoteBodies[footnote.number] = body;
+      }
+    }
+  }
+
+  static void _appendPlainText(List<MdNode> nodes, StringBuffer buffer) {
+    for (final node in nodes) {
+      switch (node) {
+        case MdText(:final text):
+          buffer.write(text);
+        case MdInlineCode(:final text):
+          buffer.write(text);
+        case MdInlineLatex(:final tex):
+          buffer.write('\$$tex\$');
+        case MdBlockLatex(:final tex):
+          buffer.write('\$\$$tex\$\$');
+        case MdCodeBlock(:final code):
+          buffer.write(code);
+        case MdLineBreak():
+          buffer.write('\n');
+        case MdParagraph(:final children):
+          if (buffer.isNotEmpty) buffer.write('\n');
+          _appendPlainText(children, buffer);
+        case MdHeading(:final children):
+          _appendPlainText(children, buffer);
+        case MdBlockQuote(:final children):
+          _appendPlainText(children, buffer);
+        case MdBold(:final children):
+          _appendPlainText(children, buffer);
+        case MdItalic(:final children):
+          _appendPlainText(children, buffer);
+        case MdStrike(:final children):
+          _appendPlainText(children, buffer);
+        case MdUnderline(:final children):
+          _appendPlainText(children, buffer);
+        case MdSuperscript(:final children):
+          _appendPlainText(children, buffer);
+        case MdSubscript(:final children):
+          _appendPlainText(children, buffer);
+        case MdHighlight(:final children):
+          _appendPlainText(children, buffer);
+        case MdLink(:final children):
+          _appendPlainText(children, buffer);
+        case MdCheckbox(:final children):
+          _appendPlainText(children, buffer);
+        case MdRadio(:final children):
+          _appendPlainText(children, buffer);
+        case MdUnorderedList(:final items):
+          for (final item in items) {
+            if (buffer.isNotEmpty) buffer.write('\n');
+            _appendPlainText(item.children, buffer);
+          }
+        case MdOrderedList(:final items):
+          for (final item in items) {
+            if (buffer.isNotEmpty) buffer.write('\n');
+            _appendPlainText(item.children, buffer);
+          }
+        case MdImage(:final alt):
+          buffer.write(alt);
+        case MdSourceTag(:final id):
+          buffer.write('[$id]');
+        case MdFootnoteReference(:final number):
+          buffer.write('[$number]');
+        case MdTable():
+        case MdFootnoteDefinitions():
+        case MdHorizontalRule():
+        case MdCustomBlock():
+          break;
+      }
+    }
   }
 
   List<InlineSpan> _renderSegment(
@@ -708,7 +947,11 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     return stale;
   }
 
-  List<String> _visibleSegments(String source, List<String> segments) {
+  List<String> _visibleSegments(
+    String source,
+    List<String> segments,
+    MarkdownHtml html,
+  ) {
     if (segments.isEmpty) return segments;
     final last = segments.last;
     List<String> withTail(String tail) => [
@@ -765,7 +1008,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
         inlineSafeLength(
           last.substring(scanFrom, mathStart),
           holdMathDollars: widget.useDollarSignsForLatex,
-          html: MarkdownHtml.none,
+          html: html,
         );
     final tailStart = source.lastIndexOf(last);
     if (tailStart >= 0) {
@@ -1967,4 +2210,193 @@ final RegExp _partialDollarCloser = RegExp(r'(?<!\\)\$$');
   }
   if (body.trim().isEmpty) return null;
   return (start: start, completed: '$opener$body $closer');
+}
+
+const String _footnoteSchemePrefix = 'zhixin-footnote://';
+final RegExp _footnoteRefPattern = RegExp(r'\[\^([^\s\[\]]+)\]');
+
+/// 将已定义的 `[^label]` 脚注引用改写为内部链接，交给 `inlineLinkBuilder`
+/// 渲染为可点击的上标数字；跳过代码围栏、行内代码、行内公式与脚注定义行本身。
+String _rewriteFootnoteRefs(
+  String source,
+  MarkdownDefinitions definitions, {
+  required bool useDollarSignsForLatex,
+}) {
+  final shielded = useDollarSignsForLatex && source.contains('\$')
+      ? _shieldInlineDollarMath(source)
+      : null;
+  final input = shielded?.text ?? source;
+  final buffer = StringBuffer();
+  final n = input.length;
+  ({String marker, int count})? fence;
+  var atLineStart = true;
+  var i = 0;
+
+  while (i < n) {
+    if (atLineStart) {
+      final lineEnd = input.indexOf('\n', i);
+      final end = lineEnd == -1 ? n : lineEnd;
+      final line = input.substring(i, end);
+      final unquoted = _unquoteLine(line);
+      final opens = fence == null ? _fenceAt(unquoted) : null;
+      if (fence != null || opens != null) {
+        if (fence != null && _closesFence(unquoted, fence)) {
+          fence = null;
+        } else if (opens != null) {
+          fence = opens;
+        }
+        buffer.write(line);
+        if (lineEnd != -1) buffer.write('\n');
+        i = lineEnd == -1 ? n : lineEnd + 1;
+        continue;
+      }
+      atLineStart = false;
+    }
+    final c = input.codeUnitAt(i);
+    if (c == 0x0A /* \n */ ) {
+      buffer.writeCharCode(c);
+      atLineStart = true;
+      i++;
+      continue;
+    }
+    if (c == 0x5C /* \ */ && i + 1 < n) {
+      buffer.write(input.substring(i, i + 2));
+      i += 2;
+      continue;
+    }
+    if (c == 0x60 /* ` */ ) {
+      final close = _codeSpanEnd(input, i);
+      if (close != -1) {
+        buffer.write(input.substring(i, close));
+        i = close;
+        continue;
+      }
+    }
+    if (c == 0x5B /* [ */ && i + 1 < n && input.codeUnitAt(i + 1) == 0x5E) {
+      final match = _footnoteRefPattern.matchAsPrefix(input, i);
+      if (match != null) {
+        final after = match.end;
+        final isDefinition = after < n && input.codeUnitAt(after) == 0x3A;
+        final label = match.group(1)!;
+        final number = isDefinition ? null : definitions.footnote(label);
+        if (number != null) {
+          buffer.write('[$number]($_footnoteSchemePrefix$number)');
+          i = after;
+          continue;
+        }
+      }
+    }
+    buffer.writeCharCode(c);
+    i++;
+  }
+  final out = buffer.toString();
+  return shielded != null && shielded.entries.isNotEmpty
+      ? _restoreInlineDollarMath(out, shielded.entries)
+      : out;
+}
+
+const String _dollarShieldOpen = '\u{E020}';
+const String _dollarShieldClose = '\u{E021}';
+final RegExp _dollarShieldPattern = RegExp(
+  '$_dollarShieldOpen(\\d+)$_dollarShieldClose',
+);
+
+/// 在调用 `maskInlinePatterns` 之前临时替身化闭合的 `$...$` 行内公式，避免
+/// `==`、`^`、`~` 等行内扩展正则误改写公式内容。跳过代码围栏与反引号代码段。
+({String text, List<String> entries}) _shieldInlineDollarMath(String source) {
+  final entries = <String>[];
+  final buffer = StringBuffer();
+  final n = source.length;
+  ({String marker, int count})? fence;
+  var atLineStart = true;
+  var i = 0;
+
+  while (i < n) {
+    if (atLineStart) {
+      final lineEnd = source.indexOf('\n', i);
+      final end = lineEnd == -1 ? n : lineEnd;
+      final line = source.substring(i, end);
+      final unquoted = _unquoteLine(line);
+      final opens = fence == null ? _fenceAt(unquoted) : null;
+      if (fence != null || opens != null) {
+        if (fence != null && _closesFence(unquoted, fence)) {
+          fence = null;
+        } else if (opens != null) {
+          fence = opens;
+        }
+        buffer.write(line);
+        if (lineEnd != -1) buffer.write('\n');
+        i = lineEnd == -1 ? n : lineEnd + 1;
+        continue;
+      }
+      atLineStart = false;
+    }
+
+    final c = source.codeUnitAt(i);
+    if (c == 0x0A /* \n */ ) {
+      buffer.writeCharCode(c);
+      atLineStart = true;
+      i++;
+      continue;
+    }
+    if (c == 0x5C /* \ */ && i + 1 < n) {
+      buffer.write(source.substring(i, i + 2));
+      i += 2;
+      continue;
+    }
+    if (c == 0x60 /* ` */ ) {
+      final close = _codeSpanEnd(source, i);
+      if (close != -1) {
+        buffer.write(source.substring(i, close));
+        i = close;
+        continue;
+      }
+    }
+    if (c == 0x24 /* $ */ &&
+        (i + 1 >= n || source.codeUnitAt(i + 1) != 0x24) &&
+        i + 1 < n &&
+        !_isSpace(source.codeUnitAt(i + 1))) {
+      var j = i + 1;
+      var found = -1;
+      while (j < n) {
+        final ch = source.codeUnitAt(j);
+        if (ch == 0x0A /* \n */ ) break;
+        if (ch == 0x5C /* \ */ && j + 1 < n) {
+          j += 2;
+          continue;
+        }
+        if (ch == 0x24 /* $ */ ) {
+          if (!_isSpace(source.codeUnitAt(j - 1)) &&
+              (j + 1 >= n || source.codeUnitAt(j + 1) != 0x24)) {
+            found = j;
+          }
+          break;
+        }
+        j++;
+      }
+      if (found != -1) {
+        final index = entries.length;
+        entries.add(source.substring(i, found + 1));
+        buffer
+          ..write(_dollarShieldOpen)
+          ..write(index)
+          ..write(_dollarShieldClose);
+        i = found + 1;
+        continue;
+      }
+    }
+    buffer.writeCharCode(c);
+    i++;
+  }
+  return (text: buffer.toString(), entries: entries);
+}
+
+String _restoreInlineDollarMath(String source, List<String> entries) {
+  return source.replaceAllMapped(_dollarShieldPattern, (match) {
+    final index = int.tryParse(match.group(1) ?? '');
+    if (index == null || index < 0 || index >= entries.length) {
+      return match.group(0)!;
+    }
+    return entries[index];
+  });
 }

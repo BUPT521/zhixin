@@ -36,6 +36,7 @@ final ThemeData zhixinDarkTheme = _cachedMaterial(
 ThemeData _materialTheme(_Tokens tokens) {
   final palette = tokens.palette;
   final text = tokens.text;
+  final light = palette.brightness == Brightness.light;
   final colors = ColorScheme(
     brightness: palette.brightness,
     primary: palette.brand,
@@ -128,12 +129,16 @@ ThemeData _materialTheme(_Tokens tokens) {
       labelSmall: text.labelSmall,
     ),
     // 回答正文的 Markdown 与界面共用一套颜色和字号：标题压到聊天气泡能用的
-    // 级别，链接用主色、悬停用提醒色，不再落到组件默认的颜色。
+    // 级别，链接用主色、悬停用提醒色，行内代码、代码块、引用、表格、列表与
+    // 提示块都按中性底色与主色克制搭配，深浅两套外观和六种主题色同步切换。
     extensions: <ThemeExtension<dynamic>>[
       GptMarkdownThemeData(
         brightness: palette.brightness,
         linkColor: palette.brand,
         linkHoverColor: palette.attention,
+        hrLineThickness: 0.75,
+        hrLineColor: palette.border,
+        hrLinePadding: const EdgeInsets.symmetric(vertical: 4),
         // 聊天里的 h1 不画文档式分隔线。
         autoAddDividerLineAfterH1: false,
         h1: text.titleLarge.copyWith(
@@ -157,36 +162,132 @@ ThemeData _materialTheme(_Tokens tokens) {
           fontSize: 13,
           fontWeight: FontWeight.w600,
           height: 1.4,
+          color: palette.muted,
+        ),
+        inlineCode: InlineCodeStyle(
+          fontSizeFactor: 0.90,
+          fontWeight: FontWeight.w500,
+          color: palette.ink,
+          backgroundColor: palette.ink.withValues(alpha: light ? 0.065 : 0.13),
+          borderColor: Colors.transparent,
+          borderWidth: 0,
+          borderRadius: const Radius.circular(5),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
         ),
         styleSheet: GptMarkdownStyleSheet(
+          blockSpacing: 12,
+          heading: const HeadingStyle(
+            padding: EdgeInsets.only(top: 6, bottom: 1),
+          ),
+          link: LinkStyle(
+            color: palette.brand,
+            hoverColor: palette.attention,
+            decoration: TextDecoration.underline,
+            decorationThickness: 1.0,
+            fontWeight: FontWeight.w500,
+          ),
+          list: ListStyle(
+            bulletSize: 5,
+            bulletColor: palette.muted,
+            markerTextStyle: TextStyle(
+              color: palette.muted,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+            indent: 6,
+            gapAfterMarker: 8,
+          ),
+          checkbox: CheckboxStyle(
+            checkedColor: palette.brand,
+            uncheckedColor: palette.inputBorder,
+            checkColor: palette.onAccent,
+            borderRadius: const Radius.circular(4),
+            gapAfterBox: 6,
+          ),
+          hr: HrStyle(
+            thickness: 0.75,
+            color: palette.border,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+          ),
           latex: const LatexStyle(scrollBlockHorizontally: true),
+          highlight: HighlightStyle(
+            backgroundColor: palette.attentionLight,
+            color: palette.ink,
+          ),
+          script: const ScriptStyle(scale: 0.75),
+          sourceTag: SourceTagStyle(
+            backgroundColor: palette.brandContainer,
+            textStyle: text.labelSmall.copyWith(
+              color: palette.onBrandContainer,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
           table: TableStyle(
             borderColor: palette.border,
-            borderWidth: 1,
-            borderRadius: _controlRadius,
+            borderWidth: 0.75,
+            borderRadius: const Radius.circular(8),
             cellPadding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 6,
+              horizontal: 12,
+              vertical: 8,
             ),
             headerBackground: palette.brandLight,
             headerTextStyle: text.bodyMedium.copyWith(
               fontWeight: FontWeight.w600,
+              color: palette.ink,
             ),
+            rowStripeColor: palette.ink.withValues(alpha: light ? 0.025 : 0.04),
             overflow: TableOverflow.scroll,
           ),
           codeBlock: CodeBlockStyle(
-            backgroundColor: palette.code,
+            backgroundColor: palette.card,
             borderColor: palette.border,
-            borderWidth: 1,
+            borderWidth: 0.75,
             borderRadius: _controlRadius,
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+            headerPadding: const EdgeInsets.fromLTRB(10, 8, 8, 2),
+            fontSize: 13.5,
+            textColor: palette.ink,
+            languageStyle: text.labelSmall.copyWith(
+              color: palette.muted,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
+            ),
+            copyLabel: '复制代码',
+            copiedLabel: '已复制',
             // 围栏没闭合前不逐片高亮，闭合后再上色。
             highlightWhileStreaming: false,
           ),
           blockQuote: BlockQuoteStyle(
+            barWidth: 3.5,
             barColor: palette.brand,
-            backgroundColor: palette.paper,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            margin: const EdgeInsets.symmetric(vertical: 4),
+            barRadius: const Radius.circular(8),
+            backgroundColor: palette.card,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            margin: const EdgeInsets.symmetric(vertical: 2),
+            textStyle: TextStyle(color: palette.muted),
+          ),
+          alert: AlertStyle(
+            barWidth: 3.5,
+            borderRadius: _controlRadius,
+            padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 14, 10),
+            margin: const EdgeInsets.symmetric(vertical: 2),
+            titleGap: 6,
+            note: AlertStyle(title: '说明', color: palette.brand),
+            tip: AlertStyle(
+              title: '提示',
+              color: light ? const Color(0xFF1A7F37) : const Color(0xFF56C96E),
+            ),
+            important: AlertStyle(
+              title: '重点',
+              color: light ? const Color(0xFF6D28D9) : const Color(0xFFA78BFA),
+            ),
+            warning: AlertStyle(
+              title: '注意',
+              color: palette.attention,
+              backgroundColor: palette.attentionLight,
+            ),
+            caution: AlertStyle(title: '风险', color: palette.error),
           ),
         ),
       ),

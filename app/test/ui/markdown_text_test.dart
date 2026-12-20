@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart'
-    show GptMarkdownBlockEntrance, LinkTextSpan;
+    show GptMarkdownBlockEntrance, GptMarkdownThemeData, LinkTextSpan;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
@@ -26,24 +26,16 @@ Widget app(
   data: mediaQuery ?? MediaQueryData(disableAnimations: disableAnimations),
   child: MaterialApp(
     theme: dark ? zhixinDarkTheme : zhixinTheme,
-    // 正文的字号与颜色现在从 Forui 主题的应用扩展读取；Markdown 内部仍要
-    // Material 的 ThemeData 取 GptMarkdownThemeData，所以两层都装上。
-    home: forui.FTheme(
+    // 与应用入口一致，将 FTheme 挂在 MaterialApp.builder 下，让弹出的底部面板
+    // 与按钮共享 Forui 主题和无障碍焦点范围。
+    builder: (context, child) => forui.FTheme(
       data: dark ? zhixinDarkForuiTheme : zhixinForuiTheme,
-      child: Scaffold(
-        body: scrollable
-            ? SingleChildScrollView(
-                child: MarkdownText(
-                  text,
-                  streaming: streaming,
-                  large: large,
-                  phase: phase,
-                  settling: settling,
-                  fadeBudget: fadeBudget,
-                  progressive: progressive,
-                ),
-              )
-            : MarkdownText(
+      child: child ?? const SizedBox.shrink(),
+    ),
+    home: Scaffold(
+      body: scrollable
+          ? SingleChildScrollView(
+              child: MarkdownText(
                 text,
                 streaming: streaming,
                 large: large,
@@ -52,7 +44,16 @@ Widget app(
                 fadeBudget: fadeBudget,
                 progressive: progressive,
               ),
-      ),
+            )
+          : MarkdownText(
+              text,
+              streaming: streaming,
+              large: large,
+              phase: phase,
+              settling: settling,
+              fadeBudget: fadeBudget,
+              progressive: progressive,
+            ),
     ),
   ),
 );
@@ -943,6 +944,191 @@ void main() {
         reason: '第 $i 段进入渐显窗口后应开始重建',
       );
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('引用块带圆角裁切与左竖条，且提示块仍以中文标题正常渲染', (tester) async {
+    await tester.pumpWidget(
+      app('> 引文内容\n\n> [!NOTE]\n> 补充信息\n\n> [!WARNING]\n> 提前确认'),
+    );
+    expect(find.textContaining('引文内容', findRichText: true), findsOneWidget);
+    expect(find.textContaining('说明', findRichText: true), findsOneWidget);
+    expect(find.textContaining('补充信息', findRichText: true), findsOneWidget);
+    expect(find.textContaining('注意', findRichText: true), findsOneWidget);
+    expect(find.textContaining('提前确认', findRichText: true), findsOneWidget);
+    expect(find.byType(ClipRRect), findsAtLeastNWidgets(1));
+    final hasDirectionalBorder = tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .any((box) {
+          final decoration = box.decoration;
+          return decoration is BoxDecoration &&
+              decoration.border is BorderDirectional;
+        });
+    expect(hasDirectionalBorder, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('安全白名单 HTML 支持高亮、上下标、下划线、按键与表格，禁用 img 和 svg', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      app(
+        '<mark>重点</mark>、x<sup>2</sup>、H<sub>2</sub>O、<u>下划线</u>、<kbd>Ctrl</kbd>\n\n'
+        '<img src="https://example.com/a.png">\n\n'
+        '<svg><circle r="10"/></svg>\n\n'
+        '<table>'
+        '<caption>合并表格</caption>'
+        '<thead><tr><th colspan="2">标题</th></tr></thead>'
+        '<tbody><tr><td>左</td><td>右</td></tr></tbody>'
+        '<tfoot><tr><td colspan="2">表尾</td></tr></tfoot>'
+        '</table>',
+        scrollable: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Image), findsNothing);
+    expect(find.textContaining('重点', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Ctrl', findRichText: true), findsOneWidget);
+    expect(find.textContaining('下划线', findRichText: true), findsOneWidget);
+    expect(find.textContaining('合并表格', findRichText: true), findsOneWidget);
+    expect(find.textContaining('左', findRichText: true), findsOneWidget);
+    expect(find.textContaining('表尾', findRichText: true), findsOneWidget);
+    // img 被置为 null 后仅作为纯文本保留，不构建图片组件。
+    expect(
+      find.textContaining(
+        '<img src="https://example.com/a.png">',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('行内扩展支持高亮和上下标，且不误伤代码、公式、删除线与脚注', (tester) async {
+    await tester.pumpWidget(
+      app(
+        '这是==核心结论==，还有 x^2^、H~2~O、~~删除~~、`==代码==`、a === b、'
+        '公式 \$a == b\$ 与 \$x^2 + y^2\$，以及脚注[^1]。\n\n'
+        '[^1]: 脚注原文说明',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('核心结论', findRichText: true), findsOneWidget);
+    expect(find.textContaining('==核心结论==', findRichText: true), findsNothing);
+    expect(find.textContaining('==代码==', findRichText: true), findsOneWidget);
+    expect(find.textContaining('a === b', findRichText: true), findsOneWidget);
+    expect(find.textContaining('删除', findRichText: true), findsOneWidget);
+    expect(find.textContaining('脚注原文说明', findRichText: true), findsOneWidget);
+    // 高亮文字带有主题提醒浅底。
+    final highlightColor = zhixinTheme
+        .extension<GptMarkdownThemeData>()!
+        .styleSheet
+        .highlight!
+        .backgroundColor!;
+    final hasHighlightBg = _bodyRichTexts(tester).any((rich) {
+      var matched = false;
+      void visit(InlineSpan span) {
+        if (span is TextSpan) {
+          if ((span.text?.contains('核心结论') ?? false) &&
+              span.style?.backgroundColor == highlightColor) {
+            matched = true;
+          }
+          span.children?.forEach(visit);
+        }
+      }
+
+      visit(rich.text);
+      return matched;
+    });
+    expect(hasHighlightBg, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('HTML details 与自定义 ::: 容器支持折叠、嵌套、大字号且内部外链图片仍被拦截', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      app(
+        '<details><summary>点开看提示</summary>\n\n隐藏的提示文字\n</details>\n\n'
+        ':::details 查看解析\n\n'
+        ':::tip 内层技巧\n\n先画辅助线\n\n:::\n\n'
+        '![图](https://example.com/inside.png)\n\n'
+        ':::\n\n'
+        ':::example\n\n例题正文\n:::',
+        scrollable: true,
+        mediaQuery: const MediaQueryData(textScaler: TextScaler.linear(2)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('点开看提示'), findsOneWidget);
+    expect(find.text('查看解析'), findsOneWidget);
+    expect(find.text('例题'), findsOneWidget);
+    expect(find.textContaining('例题正文', findRichText: true), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+
+    await tester.tap(find.text('点开看提示'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('隐藏的提示文字', findRichText: true), findsOneWidget);
+
+    await tester.tap(find.text('查看解析'));
+    await tester.pumpAndSettle();
+    expect(find.text('内层技巧'), findsOneWidget);
+    expect(find.textContaining('先画辅助线', findRichText: true), findsOneWidget);
+    expect(find.textContaining('外链图片'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点击引用角标、脚注与公式可打开详情面板', (tester) async {
+    await tester.pumpWidget(
+      app(
+        '参考[1]与脚注[^1]。\n\n'
+        '\$\$E=mc^2\$\$\n\n'
+        '[1]: https://example.com/doc\n\n'
+        '[^1]: 这是脚注详情正文',
+        scrollable: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '引用 1',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('引用 [1]'), findsOneWidget);
+    expect(find.text('https://example.com/doc'), findsOneWidget);
+    expect(find.text('打开链接'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '脚注 1',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('脚注 [1]'), findsOneWidget);
+    expect(find.text('复制内容'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // 块级公式支持点击公式或周围留白打开详情与复制面板。
+    final formula = find.byWidgetPredicate(
+      (w) => w is MouseRegion && w.cursor == SystemMouseCursors.click,
+    );
+    await tester.tapAt(tester.getTopLeft(formula.first) + const Offset(4, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('块级公式'), findsOneWidget);
+    expect(find.text('E=mc^2'), findsOneWidget);
+    expect(find.text('复制 LaTeX'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
     expect(tester.takeException(), isNull);
   });
 }
