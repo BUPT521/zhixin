@@ -75,9 +75,10 @@ type Proxy struct {
 	scanLimit int64
 
 	// pdfBlobs 与 pdfParser 用于 /v1/materials/pdf/parse 云端 PDF 解析与计费。
-	pdfBlobs  PdfBlobReader
-	pdfImages PdfImageSink
-	pdfParser PdfParser
+	pdfBlobs        PdfBlobReader
+	pdfImages       PdfImageSink
+	pdfParser       PdfParser
+	hostedPDFParser *paddleOCRHostedParser
 }
 
 // NewRoutedHandler 使用服务端从数据库读出的路由快照。quota 负责预留与结算，
@@ -108,7 +109,7 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 		publicTransport.DialContext = dialPublicProvider
 		publicClient = &http.Client{Transport: publicTransport, CheckRedirect: noRedirect}
 	}
-	return &Proxy{
+	p := &Proxy{
 		cfg: cfg, router: router, quota: quota, points: points,
 		// 不跟随重定向：同主机从 https 跳到 http 时标准库会带着 Authorization
 		// 再发一次，key 会以明文出现在网络上。来源的地址应当直接写对。
@@ -116,6 +117,14 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 		loc: loc, now: time.Now, log: log, inflight: map[string]int{}, background: map[string]int{},
 		mem: newByteBudget(cfg.MaxInstanceBytes).withBackgroundShare(cfg.BackgroundInstancePercent),
 	}
+	if cfg.PDFParserProvider == "paddleocr" {
+		apiClient := p.client
+		if p.publicClient != nil {
+			apiClient = p.publicClient
+		}
+		p.hostedPDFParser = newPaddleOCRHostedParser(cfg.PaddleOCRToken, apiClient, cfg.PDFParserTimeout)
+	}
+	return p
 }
 
 // dayTime 返回配置时区下的当前时间；自然日只从它取，响应里的 date 与用量

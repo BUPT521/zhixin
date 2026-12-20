@@ -256,6 +256,9 @@ func (p *Proxy) effectivePDFParser() PdfParser {
 	if p.pdfParser != nil {
 		return p.pdfParser
 	}
+	if p.hostedPDFParser != nil {
+		return p.hostedPDFParser
+	}
 	if p.cfg.PDFParserURL == "" {
 		return nil
 	}

@@ -324,10 +324,16 @@ type LLMConfig struct {
 	// BackgroundInstancePercent 是实例在途字节预算中后台批次最多占用的百分比，
 	// 其余留给前台。0 与 100 都表示不单独限制后台，具体比例按并发走查确定。
 	BackgroundInstancePercent int
-	// PDFParserURL 与 PDFParserKey 是按页精细解析上游地址与鉴权密钥；为空时
-	// `/v1/materials/pdf/parse` 返回 503，不扣减积分（ADR-0132）。
+	// PDFParserProvider 选择按页精细解析后端：http 表示自托管的 HTTP 适配器，
+	// paddleocr 表示 PaddleOCR 官方托管 API；为空时按已填写的地址或令牌推断。
+	PDFParserProvider string
+	// PDFParserURL 与 PDFParserKey 是 http 模式的上游地址与鉴权密钥；为空时
+	// `/v1/materials/pdf/parse` 返回 503，不扣减积分（ADR-0132、ADR-0151）。
 	PDFParserURL string
 	PDFParserKey string
+	// PaddleOCRToken 是 PaddleOCR 官方托管 API 的访问令牌；与
+	// ZHIXIN_PDF_PARSER_URL 互斥，token 只用于向官方服务提交与查询任务。
+	PaddleOCRToken string
 	// PDFParserPageMicroYuan 是每页精细解析的默认预留与结算单价（微元），
 	// 默认 2000 微元/页（即 1 积分/页）。
 	PDFParserPageMicroYuan int64
@@ -526,8 +532,10 @@ func Load(getenv func(string) string) (Config, error) {
 			RoundBudgetMax:            dur("ZHIXIN_LLM_ROUND_BUDGET_MAX", "5m"),
 			ForegroundReserved:        int(nonnegNum("ZHIXIN_LLM_FOREGROUND_RESERVED", "2")),
 			BackgroundInstancePercent: int(nonnegNum("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT", "60")),
+			PDFParserProvider:         strings.ToLower(strings.TrimSpace(get("ZHIXIN_PDF_PARSER_PROVIDER", ""))),
 			PDFParserURL:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_URL", "")),
 			PDFParserKey:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_KEY", "")),
+			PaddleOCRToken:            strings.TrimSpace(get("ZHIXIN_PADDLEOCR_ACCESS_TOKEN", "")),
 			PDFParserPageMicroYuan:    nonnegNum("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN", "2000"),
 			PDFParserTimeout:          dur("ZHIXIN_PDF_PARSER_TIMEOUT", "2m"),
 		},
@@ -574,13 +582,36 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.LLM.PDFParserTimeout < time.Second || cfg.LLM.PDFParserTimeout > time.Hour {
 		errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_TIMEOUT 必须在 1 秒到 1 小时之间"))
 	}
-	if u := cfg.LLM.PDFParserURL; u != "" {
-		parsed, parseErr := url.Parse(u)
-		if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	provider := cfg.LLM.PDFParserProvider
+	if provider == "" {
+		switch {
+		case cfg.LLM.PDFParserURL != "":
+			provider = "http"
+		case cfg.LLM.PaddleOCRToken != "":
+			provider = "paddleocr"
+		}
+	}
+	cfg.LLM.PDFParserProvider = provider
+	switch provider {
+	case "":
+	case "http":
+		if cfg.LLM.PDFParserURL == "" {
+			errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_URL 在 http 模式下不能为空"))
+		} else if parsed, parseErr := url.Parse(cfg.LLM.PDFParserURL); parseErr != nil ||
+			(parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 			errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_URL 必须是合法的 http 或 https URL"))
 		} else if cfg.LLM.RestrictProviders && parsed.Scheme != "https" {
 			errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_URL 在生产数据库模式下必须使用 https"))
 		}
+	case "paddleocr":
+		if cfg.LLM.PaddleOCRToken == "" {
+			errs = append(errs, errors.New("ZHIXIN_PADDLEOCR_ACCESS_TOKEN 在 paddleocr 模式下不能为空"))
+		}
+		if cfg.LLM.PDFParserURL != "" {
+			errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_URL 与 paddleocr 模式互斥，请删除地址或改用 http 模式"))
+		}
+	default:
+		errs = append(errs, errors.New("ZHIXIN_PDF_PARSER_PROVIDER 只能是 http 或 paddleocr"))
 	}
 	if raw := get("ZHIXIN_SECRET_KEY", ""); raw != "" {
 		key, err := ParseKey(raw)
