@@ -2,7 +2,12 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart'
-    show GptMarkdownBlockEntrance, LinkTextSpan;
+    show
+        BlockQuoteStyle,
+        GptMarkdownBlockEntrance,
+        GptMarkdownConfig,
+        GptMarkdownStyleSheet,
+        LinkTextSpan;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
@@ -154,6 +159,79 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  testWidgets('多层引用按实际内边距为末项保留可读宽度', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 240,
+            child: StreamingMarkdownBody(
+              text: '${'> ' * 10}末项',
+              streaming: false,
+              config: GptMarkdownConfig(
+                styleSheet: const GptMarkdownStyleSheet(
+                  blockQuote: BlockQuoteStyle(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final last = find.textContaining('末项', findRichText: true).last;
+    expect(tester.getSize(last).width, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('固定高度的正文从流式到完成态都能竖向滚动到底部', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(240, 160));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final text = '${_longAnswer()}\n\n——验收船长';
+    await tester.pumpWidget(app(text, streaming: true));
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ErrorWidget), findsNothing);
+    final vertical = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+    );
+    await tester.drag(vertical, const Offset(0, -100));
+    await tester.pump();
+    final position = tester.state<ScrollableState>(vertical).position;
+    expect(position.pixels, greaterThan(0));
+    await tester.pumpWidget(app(text));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(vertical).position, same(position));
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    expect(
+      find.textContaining('验收船长', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
+  });
+
+  for (final source in ['[x] 选项', '(x) 选项', '```dart\nprint(1);\n```']) {
+    testWidgets('独立控件在窄屏和字号变化后不溢出 ${source.split('\n').first}', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      for (final (width, scale) in [(320.0, 1.0), (120.0, 3.0), (80.0, 1.0)]) {
+        await tester.binding.setSurfaceSize(Size(width, 240));
+        await tester.pumpWidget(
+          app(
+            source,
+            scrollable: true,
+            large: true,
+            mediaQuery: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(ErrorWidget), findsNothing);
+      }
+    });
+  }
+
   for (final source in [
     '> > > ```dart\n> > > print(1);\n> > > ```',
     '> > > - [x] 文字',

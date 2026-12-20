@@ -826,38 +826,72 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   // 按解析树中最宽的一条缩进路径预留空间，普通段落仍按可用宽度换行。
   double _minimumBlockWidth(List<MdNode> nodes) {
     if (!nodes.any(
-      (n) => n is MdBlockQuote || n is MdOrderedList || n is MdUnorderedList,
+      (n) =>
+          n is MdBlockQuote ||
+          n is MdOrderedList ||
+          n is MdUnorderedList ||
+          n is MdCheckbox ||
+          n is MdRadio ||
+          n is MdCodeBlock,
     )) {
       return 0;
     }
     final em = widget.config.style?.fontSize ?? 14;
     final scaler = widget.config.textScaler ?? MediaQuery.textScalerOf(context);
     final scale = em > 0 ? math.max(1.0, scaler.scale(em) / em) : 1.0;
-    // 引用左右各留 12，列表的缩进与标记间距、控件尺寸沿用 gpt_markdown 1.4.2 默认值。
+    final theme = GptMarkdownTheme.of(context).styleSheet;
+    final sheet = widget.config.styleSheet?.merge(theme) ?? theme;
+    final quote = sheet.blockQuote;
+    final list = sheet.list;
+    final checkbox = sheet.checkbox;
+    final code = sheet.codeBlock;
+    // 标记两侧都有间距，复选框按 Material 默认触摸区域预留宽度。
+    final marker = (checkbox?.size ?? 48) + 2 * (checkbox?.gapAfterBox ?? 5);
+    // 代码头的语言标签内边距与图标占 36，复制按钮及间距占 40。
+    final header =
+        (code?.headerPadding?.horizontal ?? 18) +
+        2 * (code?.borderWidth ?? 1) +
+        36 +
+        40 +
+        em;
     // 最内层至少留两个汉字。嵌套块作为 WidgetSpan 随所在段落整体缩放。
-    double measure(List<MdNode> blocks) {
+    double measure(List<MdNode> blocks, {bool root = false}) {
       var width = 2 * em;
       for (final block in blocks) {
         switch (block) {
           case MdBlockQuote(:final children):
-            width = math.max(width, 24 + measure(children));
+            final inset = block.alert == null
+                ? (quote?.padding?.horizontal ?? 0) +
+                      (quote?.margin?.horizontal ?? 0)
+                : (sheet.alert?.padding?.horizontal ?? 24) +
+                      (sheet.alert?.margin?.horizontal ?? 0);
+            width = math.max(width, inset + measure(children));
           case MdOrderedList(:final items, :final start):
             for (final item in items) {
               final digits = (item.number ?? start).toString().length;
               width = math.max(
                 width,
-                12 + (digits + 1) * em + measure(item.children),
+                (list?.indent ?? 6) +
+                    (list?.gapAfterMarker ?? 6) +
+                    (digits + 1) * em +
+                    measure(item.children),
               );
             }
           case MdUnorderedList(:final items):
             for (final item in items) {
-              width = math.max(width, 17 + 0.3 * em + measure(item.children));
+              width = math.max(
+                width,
+                (list?.indent ?? 7) +
+                    (list?.gapAfterMarker ?? 10) +
+                    (list?.bulletSize ?? 0.3 * em) +
+                    measure(item.children),
+              );
             }
           case MdCheckbox() || MdRadio():
-            width = math.max(width, 58 + 2 * em);
+            width = math.max(width, marker + 2 * em);
           case MdCodeBlock():
-            // 标题内边距、终端图标、间距、复制按钮及边框。
-            width = math.max(width, 96 + em);
+            // 顶层代码头的图标和按钮不随正文字号放大。
+            width = math.max(width, root ? header / scale : header);
           default:
             break;
         }
@@ -865,7 +899,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       return width;
     }
 
-    return measure(nodes) * scale;
+    return measure(nodes, root: true) * scale;
   }
 
   Widget _buildSegment(BuildContext context, int index) {

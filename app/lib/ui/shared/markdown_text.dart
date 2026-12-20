@@ -74,7 +74,7 @@ class MarkdownText extends StatelessWidget {
     );
     final showReading = streaming && !settling && phase == AnswerPhase.reading;
     // 完成态同样放在这一列里，只是不带末尾的三点提示，层级与生成中一致。
-    return Column(
+    final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -97,6 +97,13 @@ class MarkdownText extends StatelessWidget {
             ),
           ),
       ],
+    );
+    // 对话列表给正文无限高度，由列表统一滚动。独立放进限高窗口时，
+    // 正文和生成提示共用一个滚动区，避免提示占满剩余高度。
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.hasBoundedHeight
+          ? SingleChildScrollView(primary: false, child: content)
+          : content,
     );
   }
 
