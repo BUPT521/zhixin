@@ -354,14 +354,12 @@ class _FakeEmbeddingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async => _vectorFor(text);
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async => [for (final text in texts) _vectorFor(text)];
 
   List<double> _vectorFor(String text) {
@@ -1011,7 +1009,6 @@ Map<String, Object?> _refreshCounts(IndexRefreshResult result) => {
   'failed': result.failed,
   'removed': result.removed,
   'total': result.total,
-  'cached': result.cached,
   'failure': result.failure.name,
   if (result.sourceProblem != null) 'source_problem': result.sourceProblem,
   'embed_ms': result.embedMs,

@@ -320,20 +320,18 @@ class _FailableClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     if (failing.contains(text.trim())) {
       throw const EmbeddingUnavailable('测试里这一段没有算出来');
     }
     embedded.add(text.trim());
-    return inner.embed(text, purpose: purpose, writeCache: writeCache);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     for (final text in texts) {
       if (failing.contains(text.trim())) {
@@ -361,7 +359,6 @@ class _AnyTextClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async => const [1, 0, 0, 0];
 
   @override
@@ -384,21 +381,19 @@ class _GatedEmbeddingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
-  }) => inner.embed(text, purpose: purpose, writeCache: writeCache);
+  }) => inner.embed(text, purpose: purpose);
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     if (purpose == EmbeddingPurpose.document && !_gated) {
       _gated = true;
       if (!started.isCompleted) started.complete();
       await release.future;
     }
-    return inner.embedBatch(texts, purpose: purpose, writeCache: writeCache);
+    return inner.embedBatch(texts, purpose: purpose);
   }
 
   @override
@@ -418,7 +413,6 @@ class _NoteQueryClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     final normalized = text.trim();
     return normalized == query || normalized == note
@@ -444,7 +438,6 @@ class _LateWriteClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     await onEmbed(text.trim());
     return inner.embed(text, purpose: purpose);
@@ -454,7 +447,6 @@ class _LateWriteClient extends EmbeddingClient {
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     for (final text in texts) {
       await onEmbed(text.trim());
