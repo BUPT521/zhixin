@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -33,6 +32,10 @@ func (s *Store) State(ctx context.Context, userID string) (syncsvc.State, error)
 }
 
 func (s *Store) Push(ctx context.Context, userID string, clientGen int64, rows []syncsvc.RowInput, deviceID string) (syncsvc.PushResult, error) {
+	return s.pushWithLimit(ctx, userID, clientGen, rows, deviceID, syncsvc.MaxAccountBytes)
+}
+
+func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int64, rows []syncsvc.RowInput, deviceID string, limit int64) (syncsvc.PushResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return syncsvc.PushResult{}, err
@@ -54,97 +57,42 @@ func (s *Store) Push(ctx context.Context, userID string, clientGen int64, rows [
 		}, syncsvc.ErrGenerationMismatch
 	}
 
-	payloads := make([][]byte, 0, len(rows))
-	var metaEst int64
-	for _, in := range rows {
-		if in.DeletedAt == nil && len(in.Payload) > 0 {
-			payloads = append(payloads, in.Payload)
-		}
-		metaEst += int64(len(in.TableName) + len(in.RowID) + 128)
-	}
-	used, err := q.SyncRowBytes(ctx, userID)
+	versions, err := loadSyncVersions(ctx, q, userID, rows)
 	if err != nil {
 		return syncsvc.PushResult{}, err
 	}
-	incoming, err := q.SyncIncomingRowBytes(ctx, payloads)
-	if err != nil {
-		return syncsvc.PushResult{}, err
-	}
-	if used+incoming+metaEst > syncsvc.MaxAccountBytes {
-		return syncsvc.PushResult{
-			Head:       locked.Head,
-			Generation: int64(locked.Generation),
-		}, syncsvc.ErrStorageFull
-	}
-
 	head := locked.Head
 	results := make([]syncsvc.PushRowResult, len(rows))
-	changed := false
+	writes := make([]db.UpsertSyncRowParams, 0, len(rows))
 	for i, in := range rows {
-		existing, err := q.GetSyncRowForUpdate(ctx, db.GetSyncRowForUpdateParams{
-			UserID:    userID,
-			TableName: string(in.TableName),
-			RowID:     in.RowID,
-		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return syncsvc.PushResult{}, err
+		key := syncKey{in.TableName, in.RowID}
+		ts := syncsvc.EffectiveTimestamp(in.UpdatedAt, in.DeletedAt)
+		current, found := versions[key]
+		results[i] = syncsvc.PushRowResult{TableName: in.TableName, RowID: in.RowID, ServerSeq: current.seq}
+		if found && !ts.After(current.at) {
+			continue
 		}
-		if err == nil {
-			var existingDel *time.Time
-			if existing.DeletedAt.Valid {
-				d := existing.DeletedAt.Time
-				existingDel = &d
-			}
-			inTS := syncsvc.EffectiveTimestamp(in.UpdatedAt, in.DeletedAt)
-			exTS := syncsvc.EffectiveTimestamp(existing.UpdatedAt.Time, existingDel)
-			if !inTS.After(exTS) {
-				results[i] = syncsvc.PushRowResult{
-					TableName: in.TableName,
-					RowID:     in.RowID,
-					Applied:   false,
-					ServerSeq: existing.ServerSeq,
-				}
-				continue
-			}
-		}
-
 		head++
-		changed = true
-		updatedAt, err := pgTime(in.UpdatedAt)
+		write, err := syncWrite(userID, head, in)
 		if err != nil {
 			return syncsvc.PushResult{}, err
 		}
-		var deletedAt pgtype.Timestamptz
-		var payloadBytes []byte
-		if in.DeletedAt != nil {
-			deletedAt, err = pgTime(*in.DeletedAt)
-			if err != nil {
-				return syncsvc.PushResult{}, err
-			}
-			payloadBytes = nil
-		} else {
-			payloadBytes = in.Payload
-		}
-		if err := q.UpsertSyncRow(ctx, db.UpsertSyncRowParams{
-			UserID:    userID,
-			TableName: string(in.TableName),
-			RowID:     in.RowID,
-			ServerSeq: head,
-			UpdatedAt: updatedAt,
-			DeletedAt: deletedAt,
-			Payload:   payloadBytes,
-		}); err != nil {
+		writes = append(writes, write)
+		// 同一批可以多次修改同一行，后续比较和回执都以最近一次胜出的版本为准。
+		versions[key] = syncVersion{ts, head}
+		results[i].Applied = true
+		results[i].ServerSeq = head
+	}
+	if len(writes) > 0 {
+		if err := writeSyncBatch(ctx, q, writes); err != nil {
 			return syncsvc.PushResult{}, err
 		}
-		results[i] = syncsvc.PushRowResult{
-			TableName: in.TableName,
-			RowID:     in.RowID,
-			Applied:   true,
-			ServerSeq: head,
+		if err := checkSyncUsage(ctx, q, userID, limit); err != nil {
+			if errors.Is(err, syncsvc.ErrStorageFull) {
+				return syncsvc.PushResult{Head: locked.Head, Generation: int64(locked.Generation)}, err
+			}
+			return syncsvc.PushResult{}, err
 		}
-	}
-
-	if changed {
 		if err := q.SetSyncAccountHead(ctx, db.SetSyncAccountHeadParams{
 			UserID: userID,
 			Head:   head,
@@ -170,6 +118,73 @@ func (s *Store) Push(ctx context.Context, userID string, clientGen int64, rows [
 		Generation: int64(locked.Generation),
 		Results:    results,
 	}, nil
+}
+
+type syncKey struct {
+	table api.SyncTable
+	id    string
+}
+type syncVersion struct {
+	at  time.Time
+	seq int64
+}
+
+func loadSyncVersions(ctx context.Context, q *db.Queries, userID string, rows []syncsvc.RowInput) (map[syncKey]syncVersion, error) {
+	versions := make(map[syncKey]syncVersion, len(rows))
+	if len(rows) == 0 {
+		return versions, nil
+	}
+	keys := make([]db.GetSyncRowForUpdateParams, len(rows))
+	for i, in := range rows {
+		keys[i] = db.GetSyncRowForUpdateParams{UserID: userID, TableName: string(in.TableName), RowID: in.RowID}
+	}
+	batch := q.GetSyncRowForUpdate(ctx, keys)
+	var firstErr error
+	batch.QueryRow(func(i int, row db.GetSyncRowForUpdateRow, err error) {
+		if err != nil {
+			if firstErr == nil && !errors.Is(err, pgx.ErrNoRows) {
+				firstErr = err
+			}
+			return
+		}
+		var deleted *time.Time
+		if row.DeletedAt.Valid {
+			deleted = &row.DeletedAt.Time
+		}
+		versions[syncKey{rows[i].TableName, rows[i].RowID}] = syncVersion{syncsvc.EffectiveTimestamp(row.UpdatedAt.Time, deleted), row.ServerSeq}
+	})
+	return versions, errors.Join(firstErr, batch.Close())
+}
+
+func syncWrite(userID string, seq int64, in syncsvc.RowInput) (db.UpsertSyncRowParams, error) {
+	updated, err := pgTime(in.UpdatedAt)
+	if err != nil {
+		return db.UpsertSyncRowParams{}, err
+	}
+	write := db.UpsertSyncRowParams{UserID: userID, TableName: string(in.TableName), RowID: in.RowID, ServerSeq: seq, UpdatedAt: updated}
+	if in.DeletedAt != nil {
+		write.DeletedAt, err = pgTime(*in.DeletedAt)
+	} else {
+		write.Payload = in.Payload
+	}
+	return write, err
+}
+
+func writeSyncBatch(ctx context.Context, q *db.Queries, writes []db.UpsertSyncRowParams) error {
+	// pgx 的 Close 会执行剩余语句，消费响应并返回首个错误。
+	return q.UpsertSyncRow(ctx, writes).Close()
+}
+
+// 在持有账号锁的事务内按最终行计量。超限时调用方回滚整个事务，覆盖和删除只计新版本。
+func checkSyncUsage(ctx context.Context, q *db.Queries, userID string, limit int64) error {
+	used, err := q.SyncRowBytes(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if used > limit {
+		return syncsvc.ErrStorageFull
+	}
+	return nil
 }
 
 func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (syncsvc.PullPage, error) {
@@ -270,6 +285,10 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 }
 
 func (s *Store) Rebaseline(ctx context.Context, userID string, expected syncsvc.State, rows []syncsvc.RowInput, deviceID string) (syncsvc.RebaselineResult, error) {
+	return s.rebaselineWithLimit(ctx, userID, expected, rows, deviceID, syncsvc.MaxAccountBytes)
+}
+
+func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected syncsvc.State, rows []syncsvc.RowInput, deviceID string, limit int64) (syncsvc.RebaselineResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return syncsvc.RebaselineResult{}, err
@@ -287,53 +306,30 @@ func (s *Store) Rebaseline(ctx context.Context, userID string, expected syncsvc.
 	if int64(locked.Generation) != expected.Generation || locked.Head != expected.Head {
 		return syncsvc.RebaselineResult{}, syncsvc.ErrBaselineChanged
 	}
-	payloads := make([][]byte, 0, len(rows))
-	var metaEst int64
-	for _, in := range rows {
-		if in.DeletedAt == nil && len(in.Payload) > 0 {
-			payloads = append(payloads, in.Payload)
-		}
-		metaEst += int64(len(in.TableName) + len(in.RowID) + 128)
-	}
-	incoming, err := q.SyncIncomingRowBytes(ctx, payloads)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if incoming+metaEst > syncsvc.MaxAccountBytes {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrStorageFull
-	}
 
 	if err := q.DeleteSyncRowsByUser(ctx, userID); err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
 	var head int64
-	for _, in := range rows {
+	// 整库恢复最多五万行，限制每次发送给驱动的参数数量。
+	const batchSize = 500
+	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(rows)))
+	for i, in := range rows {
 		head++
-		updatedAt, err := pgTime(in.UpdatedAt)
+		write, err := syncWrite(userID, head, in)
 		if err != nil {
 			return syncsvc.RebaselineResult{}, err
 		}
-		var deletedAt pgtype.Timestamptz
-		var payloadBytes []byte
-		if in.DeletedAt != nil {
-			deletedAt, err = pgTime(*in.DeletedAt)
-			if err != nil {
+		writes = append(writes, write)
+		if len(writes) == batchSize || i == len(rows)-1 {
+			if err := writeSyncBatch(ctx, q, writes); err != nil {
 				return syncsvc.RebaselineResult{}, err
 			}
-		} else {
-			payloadBytes = in.Payload
+			writes = writes[:0]
 		}
-		if err := q.UpsertSyncRow(ctx, db.UpsertSyncRowParams{
-			UserID:    userID,
-			TableName: string(in.TableName),
-			RowID:     in.RowID,
-			ServerSeq: head,
-			UpdatedAt: updatedAt,
-			DeletedAt: deletedAt,
-			Payload:   payloadBytes,
-		}); err != nil {
-			return syncsvc.RebaselineResult{}, err
-		}
+	}
+	if err := checkSyncUsage(ctx, q, userID, limit); err != nil {
+		return syncsvc.RebaselineResult{}, err
 	}
 
 	updatedAcc, err := q.RebaselineSyncAccount(ctx, db.RebaselineSyncAccountParams{

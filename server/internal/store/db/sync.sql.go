@@ -42,42 +42,6 @@ func (q *Queries) EnsureSyncAccount(ctx context.Context, userID string) error {
 	return err
 }
 
-const getSyncRowForUpdate = `-- name: GetSyncRowForUpdate :one
-SELECT table_name, row_id, server_seq, updated_at, deleted_at
-FROM sync_row
-WHERE user_id = $1
-  AND table_name = $2
-  AND row_id = $3
-FOR UPDATE
-`
-
-type GetSyncRowForUpdateParams struct {
-	UserID    string
-	TableName string
-	RowID     string
-}
-
-type GetSyncRowForUpdateRow struct {
-	TableName string
-	RowID     string
-	ServerSeq int64
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
-}
-
-func (q *Queries) GetSyncRowForUpdate(ctx context.Context, arg GetSyncRowForUpdateParams) (GetSyncRowForUpdateRow, error) {
-	row := q.db.QueryRow(ctx, getSyncRowForUpdate, arg.UserID, arg.TableName, arg.RowID)
-	var i GetSyncRowForUpdateRow
-	err := row.Scan(
-		&i.TableName,
-		&i.RowID,
-		&i.ServerSeq,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-	)
-	return i, err
-}
-
 const hasMoreSyncRowsAfter = `-- name: HasMoreSyncRowsAfter :one
 SELECT EXISTS (
   SELECT 1
@@ -315,21 +279,6 @@ func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccount, 
 	return i, err
 }
 
-const syncIncomingRowBytes = `-- name: SyncIncomingRowBytes :one
-SELECT COALESCE(
-  sum(COALESCE(pg_column_size(p), 0)::bigint + 128),
-  0
-)::bigint
-FROM unnest($1::jsonb[]) AS p
-`
-
-func (q *Queries) SyncIncomingRowBytes(ctx context.Context, payloads [][]byte) (int64, error) {
-	row := q.db.QueryRow(ctx, syncIncomingRowBytes, payloads)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const syncRowBytes = `-- name: SyncRowBytes :one
 SELECT COALESCE(
   sum(COALESCE(pg_column_size(payload), 0)::bigint + octet_length(table_name) + octet_length(row_id) + 128),
@@ -502,42 +451,4 @@ func (q *Queries) UnreferencedAttachmentsBefore(ctx context.Context, arg Unrefer
 		return nil, err
 	}
 	return items, nil
-}
-
-const upsertSyncRow = `-- name: UpsertSyncRow :exec
-INSERT INTO sync_row (
-  user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload
-)
-VALUES (
-  $1, $2, $3,
-  $4, $5, $6, $7
-)
-ON CONFLICT (user_id, table_name, row_id) DO UPDATE SET
-  server_seq = EXCLUDED.server_seq,
-  updated_at = EXCLUDED.updated_at,
-  deleted_at = EXCLUDED.deleted_at,
-  payload = EXCLUDED.payload
-`
-
-type UpsertSyncRowParams struct {
-	UserID    string
-	TableName string
-	RowID     string
-	ServerSeq int64
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
-	Payload   []byte
-}
-
-func (q *Queries) UpsertSyncRow(ctx context.Context, arg UpsertSyncRowParams) error {
-	_, err := q.db.Exec(ctx, upsertSyncRow,
-		arg.UserID,
-		arg.TableName,
-		arg.RowID,
-		arg.ServerSeq,
-		arg.UpdatedAt,
-		arg.DeletedAt,
-		arg.Payload,
-	)
-	return err
 }

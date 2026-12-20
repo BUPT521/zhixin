@@ -21,7 +21,7 @@ FROM sync_account
 WHERE user_id = sqlc.arg(user_id)
 FOR UPDATE;
 
--- name: GetSyncRowForUpdate :one
+-- name: GetSyncRowForUpdate :batchone
 SELECT table_name, row_id, server_seq, updated_at, deleted_at
 FROM sync_row
 WHERE user_id = sqlc.arg(user_id)
@@ -29,7 +29,7 @@ WHERE user_id = sqlc.arg(user_id)
   AND row_id = sqlc.arg(row_id)
 FOR UPDATE;
 
--- name: UpsertSyncRow :exec
+-- name: UpsertSyncRow :batchexec
 INSERT INTO sync_row (
   user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload
 )
@@ -65,13 +65,6 @@ SELECT COALESCE(
 )::bigint
 FROM sync_row
 WHERE user_id = sqlc.arg(user_id);
-
--- name: SyncIncomingRowBytes :one
-SELECT COALESCE(
-  sum(COALESCE(pg_column_size(p), 0)::bigint + 128),
-  0
-)::bigint
-FROM unnest(sqlc.arg(payloads)::jsonb[]) AS p;
 
 -- 增量游标分页拉取：REPEATABLE READ 只读事务内调用，按 (user_id, server_seq)
 -- 索引顺序取出单页；至少返回第一条超界行，其余按页预算截止，并发重基线与清空不会
