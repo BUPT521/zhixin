@@ -23,10 +23,7 @@ void main() {
     final receipts = ActionReceiptRepository(rig.db);
     final memories = MemoryRepository(rig.db);
     final service = _service(rig, receipts: receipts);
-    final id = await memories.create(
-      content: '以为条件概率和独立性等价',
-      sourceKind: MemorySourceKind.conversation,
-    );
+    final id = await memories.create(content: '以为条件概率和独立性等价');
     final memory = (await memories.byId(id))!;
     expect(memory.isPinned, isFalse);
 
@@ -50,7 +47,7 @@ void main() {
     expect(await memories.list(), hasLength(1), reason: '修改不新增行');
   });
 
-  test('新增的手写记忆按用户来源写库', () async {
+  test('新增的手写记忆没有站内来源', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final receipts = ActionReceiptRepository(rig.db);
@@ -62,7 +59,8 @@ void main() {
     final saved = (await memories.list()).single;
     expect(saved.content, '每次先问我要推哪一步');
     expect(saved.isPinned, isTrue);
-    expect(saved.sourceKind, MemorySourceKind.user);
+    expect(saved.link, isNull);
+    expect(saved.sourceLabel, '手动整理');
   });
 
   test('删除记忆返回撤销回执，撤销后恢复为未删除', () async {

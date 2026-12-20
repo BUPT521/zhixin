@@ -4,13 +4,10 @@ import 'package:zhixin/application/continue_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/continue_queries.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
-import 'package:zhixin/data/repository/study_log_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
-import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -33,8 +30,7 @@ void main() {
     test('只取有内容的未提交草稿，按最近保存倒序，修改时间跟着最新', () async {
       await open();
       final queries = ContinueQueries(db);
-      final tags = KnowledgeTagRepository(db, clock: clock);
-      final questions = QuestionRepository(db, tags: tags, clock: clock);
+      final questions = QuestionRepository(db, clock: clock);
       final attempts = AttemptRepository(db, clock: clock);
 
       final first = await questions.create(stem: '第一题');
@@ -183,15 +179,11 @@ void main() {
       final queries = ContinueQueries(db);
       expect(await queries.isLibraryEmpty(), isTrue);
 
-      await QuestionRepository(
-        db,
-        tags: KnowledgeTagRepository(db, clock: clock),
-        clock: clock,
-      ).create(stem: '有题了');
+      await QuestionRepository(db, clock: clock).create(stem: '有题了');
       expect(await queries.isLibraryEmpty(), isFalse);
     });
 
-    test('只有材料、讨论、事项、目标或学习记录也不是空库', () async {
+    test('只有材料、讨论、事项或目标也不是空库', () async {
       Future<bool> after(Future<void> Function() seed) async {
         await open();
         await seed();
@@ -222,25 +214,13 @@ void main() {
         ),
         isFalse,
       );
-      expect(
-        await after(
-          () => StudyLogRepository(db, clock: clock).insert(
-            mode: StudyLogMode.manual,
-            startedAt: now.subtract(const Duration(minutes: 30)),
-            endedAt: now,
-            durationSeconds: 30 * 60,
-          ),
-        ),
-        isFalse,
-      );
     });
   });
 
   group('继续入口合并', () {
     test('草稿、材料与讨论按最近时间混排并只取前三条', () async {
       await open();
-      final tags = KnowledgeTagRepository(db, clock: clock);
-      final questions = QuestionRepository(db, tags: tags, clock: clock);
+      final questions = QuestionRepository(db, clock: clock);
       final attempts = AttemptRepository(db, clock: clock);
       final materials = MaterialRepository(db, clock: clock);
       final conversations = ConversationRepository(db, clock: clock);
@@ -282,8 +262,7 @@ void main() {
 
     test('同一时刻草稿排在材料前，材料排在讨论前', () async {
       await open();
-      final tags = KnowledgeTagRepository(db, clock: clock);
-      final questions = QuestionRepository(db, tags: tags, clock: clock);
+      final questions = QuestionRepository(db, clock: clock);
       final attempts = AttemptRepository(db, clock: clock);
       final materials = MaterialRepository(db, clock: clock);
       final conversations = ConversationRepository(db, clock: clock);

@@ -11,7 +11,6 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
@@ -87,8 +86,7 @@ void main() {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final counted = _CountingDatabase(rig.db);
-    final tags = KnowledgeTagRepository(counted);
-    final questions = QuestionRepository(counted, tags: tags);
+    final questions = QuestionRepository(counted);
     final attempts = AttemptRepository(counted);
     final conversations = ConversationRepository(counted);
     final memories = MemoryRepository(counted);
@@ -98,7 +96,6 @@ void main() {
       questions: questions,
       attempts: attempts,
       conversations: conversations,
-      tags: tags,
       memories: memories,
       receipts: receipts,
       tasks: tasks,
@@ -128,7 +125,7 @@ void main() {
     counted.selects = 0;
     var view = await learning.recordsView(limit: 30);
     final twoQuestions = counted.selects;
-    expect(twoQuestions, 7, reason: '目标、记录、题目、标签各一条，页内作答两条');
+    expect(twoQuestions, 5, reason: '目标、记录、题目各一条，页内作答两条');
 
     for (var index = 2; index < 24; index++) {
       await seed(index);
@@ -136,11 +133,11 @@ void main() {
     counted.selects = 0;
     view = await learning.recordsView(limit: 30);
     expect(counted.selects, twoQuestions, reason: '一页题目共用固定条数的语句');
-    expect(counted.selects, lessThanOrEqualTo(8));
+    expect(counted.selects, lessThanOrEqualTo(5));
 
     expect(view.questions, hasLength(24));
     final first = view.questions.firstWhere((q) => q.stem == '第 0 题');
-    expect(first.tags.single.name, '知识点 0');
+    expect(first.tags.single, '知识点 0');
     expect(first.openDraft, isNotNull);
     expect(first.lastAttempt, isNull);
   });

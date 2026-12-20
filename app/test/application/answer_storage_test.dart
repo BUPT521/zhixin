@@ -23,13 +23,14 @@ void main() {
     final steps = answerSteps(const [
       NextStepDraft(title: '整理笔记'),
       NextStepDraft(title: '整理笔记'),
-      NextStepDraft(title: '重做第 8 题', note: '不看提示'),
+      NextStepDraft(title: '重做第 8 题', questionId: 'q-8'),
       NextStepDraft(title: '整理笔记'),
     ]);
 
     expect(steps.map((step) => step.id), ['s1', 's2']);
     expect(steps.map((step) => step.title), ['整理笔记', '重做第 8 题']);
-    expect(steps.last.note, '不看提示');
+    expect(steps.last.questionId, 'q-8');
+    expect(steps.last.note, isNull);
   });
 
   test('记忆卡只保留待确认与回执仍有效的已记下，撤销和未知状态都不出现', () async {

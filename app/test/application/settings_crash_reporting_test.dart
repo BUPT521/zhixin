@@ -46,11 +46,7 @@ SettingsService _settingsService(TestRig rig) {
       filesDirSource: () => rig.filesDir,
       live: rig.db.live,
     ),
-    timePolicy: TimePolicyController(
-      settings: settings,
-      clock: _fixedNow,
-      onChanged: () {},
-    ),
+    timePolicy: TimePolicyController(clock: _fixedNow, onChanged: () {}),
     diagnostics: DiagnosticsStore(rig.filesDir),
     packages: DataPackageService(
       filesDir: rig.filesDir,

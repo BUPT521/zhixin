@@ -4,7 +4,6 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
@@ -55,7 +54,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
-  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final questions = QuestionRepository(db);
   final attempts = AttemptRepository(db);
   final goal = await tasks.createGoal(title: '概率论期末');
   final material = await materials.create(title: '概率论讲义', goalId: goal);
@@ -81,7 +80,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final threadA = await thread(stem: '例 3-2 求条件概率');
   final conversationA = threadA.conversationId;
   final helped = await attempts.ensureOpen(threadA.questionId);
-  await attempts.raiseHintLevel(helped.id, 1);
+  await attempts.markUsedHint(helped.id);
   await attempts.submit(helped.id, answerText: '看过提示才写对。', isCorrect: true);
   await conversations.append(
     conversationA,
@@ -101,10 +100,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
     where: 'id = ?',
     whereArgs: [helped.id],
   );
-  final independent = await attempts.ensureOpen(
-    threadA.questionId,
-    redoOfAttemptId: helped.id,
-  );
+  final independent = await attempts.restartAsRedo(threadA.questionId);
   await attempts.submit(
     independent.id,
     answerText: 'P(A|B)=P(AB)/P(B)',
@@ -360,7 +356,7 @@ void main() {
     addTearDown(db.close);
     final tasks = TaskRepository(db);
     final conversations = ConversationRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final goal = await tasks.createGoal(title: '概率论期末');
     final conversation = await conversations.create(goalId: goal);
@@ -379,16 +375,12 @@ void main() {
       required String submittedAt,
       required String answer,
       required bool? isCorrect,
-      int maxHintLevel = 0,
-      String? redoOfAttemptId,
+      bool usedHint = false,
       bool withHint = false,
     }) async {
-      final attempt = await attempts.ensureOpen(
-        questionId,
-        redoOfAttemptId: redoOfAttemptId,
-      );
-      if (maxHintLevel > 0) {
-        await attempts.raiseHintLevel(attempt.id, maxHintLevel);
+      final attempt = await attempts.ensureOpen(questionId);
+      if (usedHint) {
+        await attempts.markUsedHint(attempt.id);
       }
       await attempts.submit(
         attempt.id,
@@ -432,7 +424,7 @@ void main() {
       submittedAt: _stamp(2026, 10, 3, 9, 0, 0),
       answer: '看过提示才写对',
       isCorrect: true,
-      maxHintLevel: 1,
+      usedHint: true,
       withHint: true,
     );
     await addAttempt(
@@ -449,7 +441,6 @@ void main() {
       submittedAt: _stamp(2026, 10, 6, 9, 0, 0),
       answer: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
       isCorrect: true,
-      redoOfAttemptId: helped,
     );
 
     final service = CrossSessionService(repository: EvidenceRepository(db));
@@ -479,7 +470,7 @@ void main() {
     );
     final laterIds = [for (final entry in later.attempts) entry.attempt.id];
     expect(laterIds, containsAll([helped, independent]));
-    expect(later.narrative, contains('使用至 L1 提示'), reason: '当时一次要保留用了什么帮助');
+    expect(later.narrative, contains('借助过提示'), reason: '当时一次要保留用了什么帮助');
     expect(later.narrative, contains('独立做对'), reason: '之后一次要保留独立表现');
     final times = later.attempts
         .map((entry) => entry.attempt.submittedAt)
@@ -494,7 +485,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final conversations = ConversationRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
 
     Future<({String conversationId, String questionId})> record() async {
@@ -551,7 +542,7 @@ void main() {
     addTearDown(db.close);
     final tasks = TaskRepository(db);
     final conversations = ConversationRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final goalA = await tasks.createGoal(title: '概率论期末');
     final goalB = await tasks.createGoal(title: '线性代数作业');

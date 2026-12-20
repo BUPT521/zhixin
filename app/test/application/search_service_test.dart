@@ -7,7 +7,6 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -56,7 +55,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
     final conversations = ConversationRepository(db);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final materials = MaterialRepository(db);
     final repository = EvidenceRepository(db);
