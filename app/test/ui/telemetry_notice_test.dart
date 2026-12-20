@@ -8,9 +8,9 @@ import 'package:zhixin/data/cloud/telemetry_store.dart';
 
 import '../support/app_scope_teardown.dart';
 
-/// 首次使用的匿名统计说明（ADR-0019）：启动之后只弹一次，说明采集内容与用途，
-/// 并提供“关闭上报”。选择结果写进本机状态在服务层用例里覆盖，这里只核对说明
-/// 在哪一次启动出现、看了之后不再出现。
+/// 首次使用的隐私上报说明（ADR-0019、ADR-0154 决定 4）：启动之后只弹一次，
+/// 说明匿名统计与崩溃诊断的采集内容与用途，默认关闭，可以开启。选择结果写进
+/// 本机状态在服务层用例里覆盖，这里只核对说明在哪一次启动出现、看了之后不再出现。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
@@ -50,20 +50,26 @@ void main() {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
-      if (find.text('关于使用统计').evaluate().isNotEmpty) return;
+      if (find.text('关于使用统计与诊断').evaluate().isNotEmpty) return;
     }
     fail('首次使用说明没有出现');
   }
 
-  testWidgets('首次启动说明采集内容，可以关闭上报', (tester) async {
+  testWidgets('首次启动说明采集内容，默认保持关闭', (tester) async {
     await openApp(tester);
-    expect(find.text('关于使用统计'), findsOneWidget);
+    expect(find.text('关于使用统计与诊断'), findsOneWidget);
     expect(find.textContaining('不含学习内容'), findsOneWidget);
     expect(find.textContaining('随机安装标识'), findsOneWidget);
 
-    await tester.tap(find.text('关闭上报'));
+    await tester.tap(find.text('保持关闭'));
     await tester.pumpAndSettle();
-    expect(find.text('关于使用统计'), findsNothing);
+    expect(find.text('关于使用统计与诊断'), findsNothing);
+    expect(
+      await tester.runAsync(
+        () => TelemetryStore(filesDir: directory.path).enabled(),
+      ),
+      isFalse,
+    );
   });
 
   testWidgets('看过说明之后再次启动不再弹出', (tester) async {
@@ -86,6 +92,6 @@ void main() {
     for (var round = 0; round < 20; round++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('关于使用统计'), findsNothing);
+    expect(find.text('关于使用统计与诊断'), findsNothing);
   });
 }

@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/cloud/telemetry_store.dart';
 
-/// 匿名活跃上报的本机状态：安装标识只生成一次，默认开启，说明与日期都按文件
-/// 保存；文件损坏时退回空状态，不影响启动。
+/// 隐私上报的本机状态：安装标识只生成一次，统一开关默认关闭，说明与日期都按
+/// 文件保存；文件损坏时退回空状态，不影响启动。
 void main() {
   late Directory directory;
   late TelemetryStore store;
@@ -26,10 +26,10 @@ void main() {
     expect(await store.installId(), first);
   });
 
-  test('默认开启，关闭之后读出关闭状态', () async {
-    expect(await store.enabled(), isTrue);
-    await store.setEnabled(false);
+  test('默认关闭，打开之后读出打开状态', () async {
     expect(await store.enabled(), isFalse);
+    await store.setEnabled(true);
+    expect(await store.enabled(), isTrue);
   });
 
   test('首次说明默认没看过，看过之后不再弹出', () async {
@@ -50,7 +50,7 @@ void main() {
   test('文件损坏时按空状态处理', () async {
     await File(store.path).parent.create(recursive: true);
     await File(store.path).writeAsString('not-json');
-    expect(await store.enabled(), isTrue);
+    expect(await store.enabled(), isFalse);
     expect(await store.lastReportDay(), isNull);
     expect(await store.installId(), hasLength(32));
   });

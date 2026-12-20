@@ -13,14 +13,6 @@ on:
       notes:
         description: 更新说明
         required: true
-      crash_reporting_default:
-        description: 新安装是否默认开启崩溃报告；内测包选 true，公开包按隐私口径选择
-        required: true
-        type: choice
-        default: "true"
-        options:
-          - "true"
-          - "false"
 
 permissions:
   contents: read
@@ -186,7 +178,6 @@ jobs:
           flutter build apk \
             --dart-define=RELEASE_TRUST_JSON="${RELEASE_TRUST_JSON:?}" \
             --dart-define=SENTRY_DSN="$SENTRY_DSN" \
-            --dart-define=CRASH_REPORTING_DEFAULT="${{ inputs.crash_reporting_default }}" \
             --release --target-platform android-arm64
 
       # 同 ci.yml 对 debug 包的核对：桥接层由 NDK 编译，默认会动态依赖

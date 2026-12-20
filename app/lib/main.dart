@@ -17,7 +17,6 @@ import 'data/cloud/telemetry_store.dart';
 import 'data/diagnostics/crash_log.dart';
 import 'platform/app_license.dart';
 import 'platform/app_paths.dart';
-import 'platform/diagnostics_store.dart';
 import 'platform/first_frame.dart';
 import 'platform/landscape_system_bars.dart';
 import 'platform/legacy_layout.dart';
@@ -102,11 +101,10 @@ Future<void> main() async {
         filesDir: paths.filesDir,
         noticeSeen: telemetry?.seen ?? false,
       );
+  // 匿名统计与崩溃上报共用一个开关（ADR-0154 决定 4）：默认关闭，用户同意须知
+  // 并主动打开之后才初始化 Sentry、才发出上报请求。
   final reporting =
-      paths != null &&
-      consentCurrent &&
-      await DiagnosticsStore(paths.filesDir)
-          .read(fallback: crashReportingEnabledByDefault);
+      paths != null && consentCurrent && (telemetry?.enabled ?? false);
   CrashLog.reportEnabled = reporting;
 
   void run() {
@@ -123,7 +121,7 @@ Future<void> main() async {
         onboardingRecord: onboarding,
         existingUser: existingUser,
         signedIn: opened?.signedIn ?? false,
-        telemetryEnabled: telemetry?.enabled ?? true,
+        reportingEnabled: telemetry?.enabled ?? false,
       ),
     );
     SchedulerBinding.instance.addPostFrameCallback((_) {

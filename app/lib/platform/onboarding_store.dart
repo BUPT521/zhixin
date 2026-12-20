@@ -63,8 +63,8 @@ class OnboardingRecord {
 /// 引导状态存在设备级位置：应用私有目录根下的小文件，不放进账号空间。
 ///
 /// 按 ADR-0056，退出登录会新建一个空的未登录空间，换账号又换一个空间；引导
-/// 状态若按空间保存，退出登录之后会重复出现。写入照 `DiagnosticsStore` 的
-/// 做法先写临时文件再改名，读失败按未完成处理。
+/// 状态若按空间保存，退出登录之后会重复出现。写入照 `TelemetryStore` 的做法
+/// 先写临时文件再改名，读失败按未完成处理。
 class OnboardingStore {
   const OnboardingStore(this.filesDir);
 

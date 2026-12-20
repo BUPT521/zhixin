@@ -255,7 +255,7 @@ void main() {
     expect(calls, contains('SystemNavigator.pop'), reason: '暂时退出结束应用');
   }
 
-  /// 等匿名统计的首次说明状态写完；同意之后它跟文件写入一起完成。
+  /// 等隐私上报的首次说明状态写完；同意之后它跟文件写入一起完成。
   Future<void> waitForTelemetry(
     WidgetTester tester, {
     required bool enabled,
@@ -268,7 +268,7 @@ void main() {
       });
       await tester.pump(const Duration(milliseconds: 20));
     }
-    expect(seen, isTrue, reason: '同意之后没有写下匿名统计的说明状态');
+    expect(seen, isTrue, reason: '同意之后没有写下隐私上报的说明状态');
     await tester.runAsync(() async {
       expect(await TelemetryStore(filesDir: directory.path).enabled(), enabled);
     });
@@ -540,12 +540,12 @@ void main() {
     );
   });
 
-  testWidgets('同意对话框里关掉匿名统计，同意的值写进首次说明状态', (tester) async {
+  testWidgets('同意对话框里打开隐私开关，同意的值写进首次说明状态', (tester) async {
     await openApp(tester);
     await pumpUntil(tester, find.text('用户须知与隐私政策'));
 
-    // 关掉匿名使用统计，再看这个值有没有随同意一起写下去。
-    await tester.tap(find.text('匿名使用统计'));
+    // 打开匿名使用统计与崩溃报告，再看这个值有没有随同意一起写下去。
+    await tester.tap(find.text('匿名使用统计与崩溃报告'));
     await tester.pump();
     await tester.tap(find.text('本人已阅读并同意《用户须知》与《隐私政策》'));
     await tester.pump();
@@ -560,7 +560,7 @@ void main() {
     await settle(tester);
     expect(find.text('用户须知与隐私政策'), findsNothing, reason: '同意之后对话框关闭');
 
-    await waitForTelemetry(tester, enabled: false);
+    await waitForTelemetry(tester, enabled: true);
     expect(server.actives, isEmpty, reason: '引导里同意时不发这次上报');
     expect(server.loginRequests, 0, reason: '同意不等于登录');
   });

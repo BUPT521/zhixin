@@ -129,7 +129,7 @@ void main() {
       entry: OnboardingEntry.full,
       record: const OnboardingRecord(),
       signedIn: false,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(controller.dispose);
     expect(controller.stage, OnboardingStage.login);
@@ -148,7 +148,7 @@ void main() {
       entry: OnboardingController.entryFor(saved, existingUser: false),
       record: saved,
       signedIn: false,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(reopened.dispose);
     expect(reopened.stage, OnboardingStage.appearance);
@@ -167,7 +167,7 @@ void main() {
       entry: OnboardingEntry.full,
       record: record,
       signedIn: true,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(signedIn.dispose);
     expect(signedIn.stage, OnboardingStage.appearance);
@@ -177,7 +177,7 @@ void main() {
       entry: OnboardingEntry.full,
       record: record,
       signedIn: false,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(signedOut.dispose);
     expect(signedOut.stage, OnboardingStage.login);
@@ -191,7 +191,7 @@ void main() {
       entry: OnboardingEntry.full,
       record: OnboardingRecord(termsVersion: kTermsVersion, agreed: true),
       signedIn: false,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(consented.dispose);
     await consented.useLocally();
@@ -212,7 +212,7 @@ void main() {
       entry: OnboardingEntry.full,
       record: const OnboardingRecord(),
       signedIn: false,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(fresh.dispose);
     await fresh.useLocally();
@@ -228,7 +228,7 @@ void main() {
       entry: OnboardingEntry.full,
       record: OnboardingRecord(termsVersion: kTermsVersion, agreed: false),
       signedIn: false,
-      telemetryEnabled: true,
+      reportingEnabled: true,
     );
     addTearDown(declined.dispose);
     expect(declined.stage, OnboardingStage.appearance);

@@ -40,7 +40,7 @@ class ZhixinApp extends StatefulWidget {
     this.onboardingRecord,
     this.existingUser = false,
     this.signedIn = false,
-    this.telemetryEnabled = true,
+    this.reportingEnabled = false,
     this.updates,
   });
 
@@ -74,8 +74,9 @@ class ZhixinApp extends StatefulWidget {
   /// 启动时是否已经登录；中途退出引导之后据此直接到外观这一步。
   final bool signedIn;
 
-  /// 匿名使用统计的当前开关；同意对话框按它显示，默认开启。
-  final bool telemetryEnabled;
+  /// 匿名使用统计与崩溃与诊断上报共用的当前开关；同意对话框按它显示，默认关闭
+  /// （ADR-0154 决定 4）。
+  final bool reportingEnabled;
 
   /// 更新检查服务；测试注入计数用的替身，为空时按当前服务地址新建。
   final UpdateCheckService? updates;
@@ -140,7 +141,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       entry: entry,
       record: record,
       signedIn: widget.signedIn,
-      telemetryEnabled: widget.telemetryEnabled,
+      reportingEnabled: widget.reportingEnabled,
     )..addListener(_onOnboardingChanged);
     // 引导不读数据库：首帧显示引导，原生启动图到现在就让位，开库在后台继续。
     WidgetsBinding.instance.addPostFrameCallback(

@@ -34,11 +34,11 @@ class OnboardingController extends ChangeNotifier {
     required this.entry,
     required OnboardingRecord record,
     required bool signedIn,
-    required bool telemetryEnabled,
+    required bool reportingEnabled,
   }) : _record = record,
        _signedIn = signedIn,
        _stage = _initialStage(record, entry, signedIn) {
-    _telemetryEnabled = telemetryEnabled;
+    _reportingEnabled = reportingEnabled;
   }
 
   /// 按状态决定走完整引导、在首页补同意还是直接进首页。
@@ -85,7 +85,7 @@ class OnboardingController extends ChangeNotifier {
   OnboardingRecord _record;
   OnboardingStage _stage;
   bool _signedIn;
-  late bool _telemetryEnabled;
+  late bool _reportingEnabled;
   bool _finished = false;
 
   OnboardingRecord get record => _record;
@@ -105,8 +105,9 @@ class OnboardingController extends ChangeNotifier {
   /// 联网功能是否可用：同意过当前版本之后才会启动匿名上报与更新检查。
   bool get networkAllowed => _record.consentCurrent;
 
-  /// 同意对话框里匿名使用统计的初始开关；默认开启，与 ADR-0019 一致。
-  bool get telemetryEnabled => _telemetryEnabled;
+  /// 同意对话框里匿名使用统计与崩溃上报共用开关的初始值；默认关闭，
+  /// 内测包与公开包同一口径（ADR-0154 决定 4）。
+  bool get reportingEnabled => _reportingEnabled;
 
   /// 进度点个数：登录与外观两段。
   int get progressCount => 2;
