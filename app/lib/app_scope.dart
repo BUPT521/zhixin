@@ -20,11 +20,9 @@ import 'data/diagnostics/crash_log.dart';
 import 'data/repository/action_receipt_repository.dart';
 import 'data/repository/attempt_repository.dart';
 import 'data/repository/conversation_repository.dart';
-import 'data/repository/knowledge_tag_repository.dart';
 import 'data/repository/material_repository.dart';
 import 'data/repository/memory_repository.dart';
 import 'data/repository/question_repository.dart';
-import 'data/repository/study_log_repository.dart';
 import 'data/repository/task_repository.dart';
 import 'domain/rules/time_policy.dart';
 import 'platform/app_paths.dart';
@@ -352,12 +350,10 @@ final class AppScopeTesting {
 
   ConversationRepository get conversations => _state._composition.conversations;
   QuestionRepository get questions => _state._composition.questions;
-  KnowledgeTagRepository get tags => _state._composition.tags;
   AttemptRepository get attempts => _state._composition.attempts;
   TaskRepository get tasks => _state._composition.tasks;
   MemoryRepository get memories => _state._composition.memories;
   MaterialRepository get materials => _state._composition.materials;
-  StudyLogRepository get studyLogs => _state._composition.studyLogs;
   ActionReceiptRepository get receipts => _state._composition.receipts;
 
   /// 用替身替换本次测试经 [AppScopeState] 取到的服务集合。

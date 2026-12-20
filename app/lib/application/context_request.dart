@@ -7,9 +7,6 @@ class ContextRequest {
     this.question,
     this.attempt,
     this.mode = BuddyMode.chat,
-    this.hintLevel,
-    this.reviewMode = false,
-    this.revealHistoryInReview = false,
     this.goalId,
     this.materialId,
     this.pageNo,
@@ -24,9 +21,6 @@ class ContextRequest {
   final Question? question;
   final Attempt? attempt;
   final BuddyMode mode;
-  final int? hintLevel;
-  final bool reviewMode;
-  final bool revealHistoryInReview;
   final String? goalId;
   final String? materialId;
   final int? pageNo;

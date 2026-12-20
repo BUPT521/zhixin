@@ -106,9 +106,6 @@ class BuddyTurnTools {
         return const AgentToolResult.unchanged('本轮未开放作答历史查询');
       }
       final questionId = (args['question_id'] as String).trim();
-      if (_context.hideSpoilers && questionId == _context.question?.id) {
-        return const AgentToolResult.unchanged('当前处于复习防剧透模式，提交前隐藏这道题的历史作答');
-      }
       final limit = (args['limit'] as int? ?? 5).clamp(1, 10);
       final list = await lookup(questionId, limit: limit);
       if (list.isEmpty) {
@@ -124,7 +121,7 @@ class BuddyTurnTools {
                   ? null
                   : formatDateTime(a.submittedAt!),
               'judgment': a.judgmentLabel,
-              'max_hint_level': a.maxHintLevel,
+              'used_hint': a.hintUsed,
               if (a.answerText.trim().isNotEmpty) 'answer': a.answerText.trim(),
               if (a.feedback.trim().isNotEmpty) 'feedback': a.feedback.trim(),
             },
@@ -516,10 +513,7 @@ AgentTool _proposeNextSteps(_Proposals<NextStepDraft> proposals) => AgentTool(
     for (final item in (args['steps'] as List).cast<ToolArguments>())
       NextStepDraft(
         title: (item['title'] as String).trim(),
-        note: _optionalText(item, 'note'),
         questionId: _optionalText(item, 'question_id'),
-        materialId: _optionalText(item, 'material_id'),
-        pageNo: item['page_no'] as int?,
       ),
   ]),
 );

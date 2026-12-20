@@ -7,22 +7,19 @@ import '../data/diagnostics/crash_log.dart';
 import '../data/repository/settings_repository.dart';
 import '../domain/models/result.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/day_key.dart';
-import '../domain/rules/time_policy.dart';
 import 'crash_reporting.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'time_policy_controller.dart';
 
-/// 设置页从库里读到的设置项：每日截止小时与拍照方式。
+/// 设置页从库里读到的设置项：拍照方式。
 class SettingsView {
-  const SettingsView({required this.cutoffHour, required this.useSystemCamera});
+  const SettingsView({required this.useSystemCamera});
 
-  final int cutoffHour;
   final bool useSystemCamera;
 }
 
-/// 设置页读写：模型配置、本地导出恢复、数据清空、崩溃开关与每日截止小时。
+/// 设置页读写：模型配置、本地导出恢复、数据清空与崩溃开关。
 class SettingsService {
   SettingsService({
     required this.settings,
@@ -75,28 +72,12 @@ class SettingsService {
     return ai.test(prepared);
   }
 
-  Future<int> cutoffHour() async =>
-      requireDayCutoffHour(await settings.cutoffHour() ?? defaultDayCutoffHour);
-
-  Future<WriteResult> saveCutoffHour(int hour) async {
-    requireDayCutoffHour(hour);
-    final result = await transactions.run((txn) async {
-      await settings.setCutoffHour(hour, runtime.policy.now, transaction: txn);
-      return txn.result();
-    });
-    await timePolicy.refresh();
-    return result;
-  }
-
   Future<bool> useSystemCamera() async =>
       await settings.metadata(systemCameraKey) == '1';
 
   Stream<SettingsView> watchSettings() => runtime.watch(
     tables: ScreenTables.settings,
-    read: () async => SettingsView(
-      cutoffHour: await cutoffHour(),
-      useSystemCamera: await useSystemCamera(),
-    ),
+    read: () async => SettingsView(useSystemCamera: await useSystemCamera()),
   );
 
   Future<WriteResult> setUseSystemCamera(bool value) =>

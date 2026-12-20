@@ -22,9 +22,7 @@ class BuddyCapabilities {
       getAttempts: true,
       planContext: true,
     ),
-    BuddyMode.hint ||
-    BuddyMode.explain ||
-    BuddyMode.check => const BuddyCapabilities._(
+    BuddyMode.hint || BuddyMode.explain => const BuddyCapabilities._(
       memories: true,
       nextSteps: false,
       citations: true,

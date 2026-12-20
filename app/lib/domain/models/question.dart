@@ -3,7 +3,6 @@ library;
 
 import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
-import 'study.dart';
 import 'zhixin_link.dart';
 
 export '../rules/mastery_rules.dart'

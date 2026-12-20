@@ -8,7 +8,7 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
-import '../domain/models/memory.dart';
+import '../domain/models/zhixin_link.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/notices.dart';
 import 'answer_outcome.dart';
@@ -113,10 +113,7 @@ List<ChatNextStep> answerSteps(Iterable<NextStepDraft> nextSteps) => [
     ChatNextStep(
       id: 's${index + 1}',
       title: step.title,
-      note: step.note,
       questionId: step.questionId,
-      materialId: step.materialId,
-      pageNo: step.pageNo,
     ),
 ];
 
@@ -179,8 +176,10 @@ Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
           memories: memories,
           receipts: receipts,
           drafts: userMemoryDrafts,
-          sourceKind: MemorySourceKind.user,
-          sourceId: assistantMessage.id,
+          link: ZhixinLink.conversation(
+            conversationId,
+            messageId: assistantMessage.id,
+          ),
           conversationId: conversationId,
           transaction: txn,
           clock: runtime.policy.clock,

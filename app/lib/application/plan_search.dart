@@ -55,7 +55,7 @@ class PlanFilter {
       other is PlanFilter && other.status == status;
 
   @override
-  int get hashCode => Object.hash(status);
+  int get hashCode => status.hashCode;
 }
 
 /// 关键词是否命中一份事项：按空白与标点切词，每一段都出现在标题里。
