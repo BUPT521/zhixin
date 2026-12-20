@@ -18,6 +18,7 @@ class ZhixinSideRail extends StatelessWidget {
     required this.index,
     required this.items,
     required this.onChange,
+    this.onCreate,
   }) : assert(items.length > 0);
 
   /// 左侧竖排导航与分栏布局共用的宽度门槛，与今天页分栏同一档。
@@ -28,7 +29,7 @@ class ZhixinSideRail extends StatelessWidget {
       MediaQuery.sizeOf(context).width >= wideBreakpoint;
 
   /// 胶囊宽度。
-  static const double railWidth = 76;
+  static const double railWidth = 56;
 
   /// 胶囊离屏幕左缘的距离。
   static const double _edgeMargin = 12;
@@ -42,12 +43,19 @@ class ZhixinSideRail extends StatelessWidget {
   /// 胶囊与内部选中块之间的内边距。
   static const double _innerPadding = 4;
 
+  /// 窗口高到这个尺寸时竖排胶囊顶对齐，否则竖直居中。
+  static const double tallHeight = 600;
+
+  /// 顶对齐时胶囊离安全区上沿的距离：让过一行标题栏（56）再留 8。
+  static const double _tallTopOffset = 64;
+
   /// 内容区左侧需要让出的宽度（不含系统左侧安全区）。
   static const double clearance = _edgeMargin + railWidth + _contentGap;
 
   final int index;
   final List<ZhixinBottomBarItem> items;
   final ValueChanged<int> onChange;
+  final VoidCallback? onCreate;
 
   @override
   Widget build(BuildContext context) {
@@ -58,74 +66,116 @@ class ZhixinSideRail extends StatelessWidget {
     final duration = context.motionOf(const ZhixinMotion().emphasized);
     final count = items.length;
     final trackHeight = _slotHeight * count;
+    // 高窗口（平板）里竖排胶囊从标题栏下方排起，和页面内容同一个起点，
+    // 不悬在半屏高的位置；手机横屏这种矮窗口仍竖直居中。
+    final tall = MediaQuery.sizeOf(context).height >= tallHeight;
     return Padding(
       padding: EdgeInsets.only(
         left: safe.left + _edgeMargin,
-        top: safe.top,
+        top: safe.top + (tall ? _tallTopOffset : 0),
         bottom: safe.bottom,
       ),
       child: Align(
         alignment: Alignment.centerLeft,
         child: SizedBox(
           width: railWidth,
-          height: trackHeight + _innerPadding * 2,
-          child: RepaintBoundary(
-            child: ZhixinLiquidGlass(
-              borderRadius: BorderRadius.circular(railWidth / 2),
-              child: Padding(
-                padding: const EdgeInsets.all(_innerPadding),
-                child: Stack(
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Column(
+                  mainAxisAlignment: tall
+                      ? MainAxisAlignment.start
+                      : MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    AnimatedPositioned(
-                      duration: duration,
-                      curve: const ZhixinMotion().springSnappy,
-                      top: _slotHeight * index.clamp(0, count - 1),
-                      left: 0,
-                      right: 0,
-                      height: _slotHeight,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          key: const ValueKey('side-rail-selection'),
-                          decoration: ShapeDecoration(
-                            color: reduceTransparency
-                                ? (light
-                                      ? theme.colors.surfaceContainerHigh
-                                      : theme.colors.surfaceSelected)
-                                // 与底栏静息态同一块平底：不带投影与切面。
-                                : ZhixinGlassLens.platterOnGlass(theme),
-                            shape: RoundedSuperellipseBorder(
-                              borderRadius: BorderRadius.circular(
-                                (railWidth - _innerPadding * 2) / 2,
-                              ),
-                              side: reduceTransparency
-                                  ? BorderSide(
-                                      color: theme.colors.outlineVariant,
-                                      width: 0.75,
-                                    )
-                                  : BorderSide.none,
+                    SizedBox(
+                      width: railWidth,
+                      height: trackHeight + _innerPadding * 2,
+                      child: RepaintBoundary(
+                        child: ZhixinLiquidGlass(
+                          borderRadius: BorderRadius.circular(railWidth / 2),
+                          child: Padding(
+                            padding: const EdgeInsets.all(_innerPadding),
+                            child: Stack(
+                              children: [
+                                AnimatedPositioned(
+                                  duration: duration,
+                                  curve: const ZhixinMotion().springSnappy,
+                                  top: _slotHeight * index.clamp(0, count - 1),
+                                  left: 0,
+                                  right: 0,
+                                  height: _slotHeight,
+                                  child: IgnorePointer(
+                                    child: DecoratedBox(
+                                      key: const ValueKey(
+                                        'side-rail-selection',
+                                      ),
+                                      decoration: ShapeDecoration(
+                                        color: reduceTransparency
+                                            ? (light
+                                                  ? theme
+                                                        .colors
+                                                        .surfaceContainerHigh
+                                                  : theme
+                                                        .colors
+                                                        .surfaceSelected)
+                                            // 与底栏静息态同一块平底：不带投影与切面。
+                                            : ZhixinGlassLens.platterOnGlass(
+                                                theme,
+                                              ),
+                                        shape: RoundedSuperellipseBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            (railWidth - _innerPadding * 2) / 2,
+                                          ),
+                                          side: reduceTransparency
+                                              ? BorderSide(
+                                                  color: theme
+                                                      .colors
+                                                      .outlineVariant,
+                                                  width: 0.75,
+                                                )
+                                              : BorderSide.none,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Column(
+                                  children: [
+                                    for (final (i, item) in items.indexed)
+                                      SizedBox(
+                                        height: _slotHeight,
+                                        width: double.infinity,
+                                        child: _RailSlot(
+                                          key: ValueKey('side-rail-$i'),
+                                          item: item,
+                                          selected: i == index,
+                                          onTap: () => onChange(i),
+                                          onStep: (delta) {
+                                            final next = (i + delta).clamp(
+                                              0,
+                                              count - 1,
+                                            );
+                                            if (next != i) onChange(next);
+                                          },
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
                       ),
                     ),
-                    Column(
-                      children: [
-                        for (final (i, item) in items.indexed)
-                          SizedBox(
-                            height: _slotHeight,
-                            child: _RailSlot(
-                              key: ValueKey('side-rail-$i'),
-                              item: item,
-                              selected: i == index,
-                              onTap: () => onChange(i),
-                              onStep: (delta) {
-                                final next = (i + delta).clamp(0, count - 1);
-                                if (next != i) onChange(next);
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
+                    if (onCreate != null) ...[
+                      const SizedBox(height: 8),
+                      ZhixinNavCreateButton(
+                        onPressed: onCreate!,
+                        hitKey: const ValueKey('side-rail-create'),
+                      ),
+                    ],
                   ],
                 ),
               ),

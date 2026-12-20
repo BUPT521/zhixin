@@ -258,33 +258,43 @@ class DetailLoadingView extends StatelessWidget {
 /// 两页的边距与页签位置因此只写一份：换页签时页签本身不移动，内容只在下面换。
 /// 搜索与筛选入口都在标题栏右侧，页签上方不再单独留一行。
 class TabbedPageFrame extends StatelessWidget {
-  const TabbedPageFrame({super.key, required this.tabBar, required this.child});
+  const TabbedPageFrame({
+    super.key,
+    required this.compact,
+    required this.tabBar,
+    required this.child,
+  });
 
-  /// 分段页签，由页面给出。
-  final Widget tabBar;
+  final bool compact;
+
+  /// 分段页签，由页面给出；为空时页签已经放进标题栏（手机横屏），这里不再
+  /// 单独占一行。
+  final Widget? tabBar;
 
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final tabs = tabBar;
     // 系统上下分屏只给应用一半高度时，压缩页签上下的固定留白，把高度留给列表。
-    final compact = MediaQuery.sizeOf(context).height < 480;
     return SafeArea(
-      bottom: false,
+      bottom: compact,
       child: PageWidth(
         child: Column(
           children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.page,
-                compact ? 2 : theme.space.md,
-                theme.space.page,
-                0,
+            if (tabs != null) ...[
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  theme.space.page,
+                  compact ? 2 : theme.space.md,
+                  theme.space.page,
+                  0,
+                ),
+                child: tabs,
               ),
-              child: tabBar,
-            ),
-            SizedBox(height: compact ? 2 : theme.space.sm),
+              SizedBox(height: compact ? 2 : theme.space.sm),
+            ],
             Expanded(child: child),
           ],
         ),
@@ -300,6 +310,14 @@ class TabbedPageFrame extends StatelessWidget {
 /// 输入区与发送按钮因此被裁掉，键盘上方只剩一条空白。所以这里固定不再按键盘
 /// 缩放，需要弹出键盘的详情页仍用 [DetailScaffold] 的默认行为。
 class TabScaffold extends StatelessWidget {
+  /// 在主栏消费安全区之前判断。键盘起落不改变 viewPadding，避免逐帧切换布局。
+  static bool hasShortBody(BuildContext context) {
+    final height =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewPaddingOf(context).vertical;
+    return height - ZhixinHeader.largeMinHeight < 480;
+  }
+
   const TabScaffold({
     super.key,
     this.header,

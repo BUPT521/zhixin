@@ -267,7 +267,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
                 bar,
                 if (onCreate != null) ...[
                   const SizedBox(width: ZhixinBottomBar._actionGap),
-                  _BottomBarCreateButton(onPressed: onCreate),
+                  ZhixinNavCreateButton(onPressed: onCreate),
                 ],
               ],
             ),
@@ -364,10 +364,15 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
 ///
 /// 按下时与顶栏圆形玻璃按钮一样鼓起并从指尖亮起；系统减少透明度或高对比度时
 /// 随 [ZhixinLiquidGlass] 退回实色圆片。
-class _BottomBarCreateButton extends StatelessWidget {
-  const _BottomBarCreateButton({required this.onPressed});
+class ZhixinNavCreateButton extends StatelessWidget {
+  const ZhixinNavCreateButton({
+    super.key,
+    required this.onPressed,
+    this.hitKey = const ValueKey('bottom-bar-create'),
+  });
 
   final VoidCallback onPressed;
+  final Key hitKey;
 
   @override
   Widget build(BuildContext context) {
@@ -379,7 +384,7 @@ class _BottomBarCreateButton extends StatelessWidget {
         message: '新建',
         child: PressFeedback.glass(
           child: GestureDetector(
-            key: const ValueKey('bottom-bar-create'),
+            key: hitKey,
             behavior: HitTestBehavior.opaque,
             onTap: onPressed,
             child: ZhixinLiquidGlass(

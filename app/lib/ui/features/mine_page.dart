@@ -15,6 +15,7 @@ import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../design/haptics.dart';
 import 'navigation.dart';
+import 'now_widgets.dart' show dashboardMaxWidth;
 import 'persona_dialog.dart';
 import 'restore_flow.dart';
 import '../shared/tab_aware_state.dart';
@@ -288,10 +289,69 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     showToast(context, message);
   }
 
+  /// 横向窗口分两栏：平板横屏与手机横屏都是，左栏账号与学习数据，右栏其余
+  /// 入口。手机横屏单栏一屏只看得到账号卡，分栏后不用滚就能看到大半入口。
+  bool _twoColumns(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width > size.height && size.width >= 720;
+  }
+
+  List<Widget> _mineSections(BuildContext context, List<Widget> items) {
+    if (!_twoColumns(context)) return items;
+    // Account, optional notice, and the learning-data heading and card.
+    final split = (_notice == null ? 1 : 2) + 2;
+    final right = items.sublist(split);
+    // 右栏的第一个节标题与左栏的账号卡顶边对齐，不再留节与节之间的空。
+    if (right.firstOrNull case SectionHeading(
+      :final title,
+      :final subtitle,
+      :final action,
+    )) {
+      right[0] = SectionHeading(
+        title: title,
+        subtitle: subtitle,
+        action: action,
+        first: true,
+      );
+    }
+    return [
+      Row(
+        key: const ValueKey('mine-tablet-columns'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: items.sublist(0, split),
+            ),
+          ),
+          const SizedBox(width: 28),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: right,
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final signedIn = _account?.signedIn ?? false;
+    final scaffold = _buildScaffold(context, theme, signedIn);
+    // 分两栏时与今天页同样放宽，两栏各有五百来点，不在 720 里挤两栏。
+    if (!_twoColumns(context)) return scaffold;
+    return PageWidthScope(maxWidth: dashboardMaxWidth, child: scaffold);
+  }
+
+  Widget _buildScaffold(
+    BuildContext context,
+    ZhixinTheme theme,
+    bool signedIn,
+  ) {
     return TabScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(nested: false, title: Text(tabMine)),
@@ -304,7 +364,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
               bottom: theme.space.page,
               includeBottom: true,
             ),
-            children: [
+            children: _mineSections(context, [
               FadeIn(
                 trigger: _loaded,
                 playOnInit: false,
@@ -421,7 +481,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                   ),
                 ],
               ),
-            ],
+            ]),
           ),
         ),
       ),

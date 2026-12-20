@@ -477,6 +477,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     index: index,
                     items: _items,
                     onChange: _open,
+                    onCreate: _showCreateMenu,
                   ),
                 ),
               )
@@ -536,7 +537,12 @@ class _KeyboardArea extends StatelessWidget {
         : theme.space.sm;
     return Padding(
       // 让位与键盘同一帧：用当帧高度，不取上一次的落点。
-      padding: EdgeInsets.only(bottom: keyboardHeight),
+      // 在切栏动画外为侧栏和屏幕开孔留位，滑出的页面也不能画到侧栏下方。
+      padding: EdgeInsets.only(
+        left: restingPadding.left,
+        right: restingPadding.right,
+        bottom: keyboardHeight,
+      ),
       child: KeyboardInsetScope(
         height: keyboardHeight,
         restingBottom: restingBottom,
@@ -544,12 +550,14 @@ class _KeyboardArea extends StatelessWidget {
           // 键盘弹起时内容区结束在键盘上沿，底栏被键盘盖住，底部不再为安全区与
           // 底栏留空；动画过程中只有让位在变，这里的数据保持不变。
           data: media.copyWith(
-            padding: keyboardHeight > 0
-                ? restingPadding.copyWith(bottom: 0)
-                : restingPadding,
+            padding: EdgeInsets.only(
+              top: restingPadding.top,
+              bottom: keyboardHeight > 0 ? 0 : restingPadding.bottom,
+            ),
+            viewPadding: media.viewPadding.copyWith(left: 0, right: 0),
             viewInsets: EdgeInsets.zero,
           ),
-          child: child,
+          child: ClipRect(child: child),
         ),
       ),
     );

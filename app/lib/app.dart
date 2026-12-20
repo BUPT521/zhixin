@@ -12,6 +12,7 @@ import 'domain/rules/time_policy.dart';
 import 'data/diagnostics/crash_log.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
+import 'platform/landscape_system_bars.dart';
 import 'platform/onboarding_store.dart';
 import 'platform/theme_preference_store.dart';
 import 'ui/features/home_shell.dart';
@@ -473,42 +474,49 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
             data: foruiThemes[Theme.of(context).brightness]!,
             child: ZhixinToaster(
               child: NarrowWindowGuard(
-                child: AppScope(
-                  key: _scopeKey,
-                  spaces: widget.spaces,
-                  spaceId: _spaceId,
-                  changeSpace: widget.spaces == null ? null : _changeSpace,
-                  serverClientFactory: widget.serverClientFactory,
-                  crashLog: widget.crashLog,
-                  ai: widget.ai,
-                  clock: widget.clock,
-                  themeMode: _themeMode,
-                  themeAccent: _themeAccent,
-                  // 有引导装配时才加这层开关；测试等没有引导的装配保持原来的样子。
-                  networkAllowed: _onboardingStore == null
-                      ? null
-                      : _networkAllowed,
-                  onAgreeTerms: _onboardingStore == null ? null : _agreeToTerms,
-                  updates: widget.updates,
-                  onAccountNotice: (notice) {
-                    _pendingAccountNotice = notice.isEmpty ? null : notice;
-                  },
-                  onTakeAccountNotice: () {
-                    final notice = _pendingAccountNotice;
-                    _pendingAccountNotice = null;
-                    return notice ?? '';
-                  },
-                  // 完整引导只需要本地状态：先不等开库，第一帧就能显示登录页；
-                  // 在首页补同意时首页本身要等数据，照常等。
-                  waitForData: !showingOnboarding,
-                  child: SpaceSwitchScope(
-                    switching: _changingSpace,
-                    child: Stack(
-                      children: [
-                        AbsorbPointer(absorbing: _changingSpace, child: child!),
-                        if (_changingSpace)
-                          const ModalBarrier(dismissible: false),
-                      ],
+                child: LandscapeTopInset(
+                  child: AppScope(
+                    key: _scopeKey,
+                    spaces: widget.spaces,
+                    spaceId: _spaceId,
+                    changeSpace: widget.spaces == null ? null : _changeSpace,
+                    serverClientFactory: widget.serverClientFactory,
+                    crashLog: widget.crashLog,
+                    ai: widget.ai,
+                    clock: widget.clock,
+                    themeMode: _themeMode,
+                    themeAccent: _themeAccent,
+                    // 有引导装配时才加这层开关；测试等没有引导的装配保持原来的样子。
+                    networkAllowed: _onboardingStore == null
+                        ? null
+                        : _networkAllowed,
+                    onAgreeTerms: _onboardingStore == null
+                        ? null
+                        : _agreeToTerms,
+                    updates: widget.updates,
+                    onAccountNotice: (notice) {
+                      _pendingAccountNotice = notice.isEmpty ? null : notice;
+                    },
+                    onTakeAccountNotice: () {
+                      final notice = _pendingAccountNotice;
+                      _pendingAccountNotice = null;
+                      return notice ?? '';
+                    },
+                    // 完整引导只需要本地状态：先不等开库，第一帧就能显示登录页；
+                    // 在首页补同意时首页本身要等数据，照常等。
+                    waitForData: !showingOnboarding,
+                    child: SpaceSwitchScope(
+                      switching: _changingSpace,
+                      child: Stack(
+                        children: [
+                          AbsorbPointer(
+                            absorbing: _changingSpace,
+                            child: child!,
+                          ),
+                          if (_changingSpace)
+                            const ModalBarrier(dismissible: false),
+                        ],
+                      ),
                     ),
                   ),
                 ),

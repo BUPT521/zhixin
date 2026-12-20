@@ -175,6 +175,49 @@ class ZhixinDialogLayout extends StatelessWidget {
     final style = context.theme.dialogStyle;
     // 间距取 space 令牌，和各页面、各面板用同一套数字，不再各写 24、20、16。
     final space = context.zhixin.space;
+    final size = MediaQuery.sizeOf(context);
+    // 手机横屏只有三百来点高：标题一行、按钮一行再加上下留白，正文只剩两三行。
+    // 矮而宽的窗口把按钮收到标题同一行的右侧（与 iOS 横屏表单的导航栏一样），
+    // 上下留白也收一档，正文区多出一行按钮的高度。
+    if (size.height < 480 && size.width > size.height) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(space.xl, space.lg, space.xl, space.md),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: DefaultTextStyle(
+                      style: style.titleTextStyle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      child: title,
+                    ),
+                  ),
+                  SizedBox(width: space.md),
+                  Wrap(
+                    spacing: space.sm,
+                    runSpacing: space.sm,
+                    children: actions,
+                  ),
+                ],
+              ),
+              SizedBox(height: space.sm),
+              Flexible(
+                child: DefaultTextStyle(
+                  style: style.bodyTextStyle,
+                  child: SingleChildScrollView(child: content),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: EdgeInsets.fromLTRB(space.xl, space.page, space.xl, space.lg),
       child: SizedBox(

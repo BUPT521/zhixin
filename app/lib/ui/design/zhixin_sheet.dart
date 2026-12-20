@@ -63,13 +63,18 @@ Future<T?> showZhixinSheet<T>({
       sheetAnimationStyle: animationStyle,
       builder: (sheetContext) {
         if (detents != null && detents.isNotEmpty) {
-          final sorted = [...detents]..sort();
+          // 手机横屏只有三百来点高，半屏档只露得出标题和半行内容：矮窗口
+          // 加一档近全屏并直接停在那里，仍可往下拖回低档或收起。
+          final short = MediaQuery.sizeOf(sheetContext).height < 480;
+          final sorted = [
+            ...detents,
+            if (short && detents.every((d) => d < 0.92)) 0.92,
+          ]..sort();
           final minSize = sorted.first.clamp(0.2, 0.95);
           final maxSize = sorted.last.clamp(minSize, 0.98);
-          final initial = (initialDetent ?? sorted.first).clamp(
-            minSize,
-            maxSize,
-          );
+          final initial = short
+              ? maxSize
+              : (initialDetent ?? sorted.first).clamp(minSize, maxSize);
           return _DetentsSheetHost(
             title: title,
             subtitle: subtitle,

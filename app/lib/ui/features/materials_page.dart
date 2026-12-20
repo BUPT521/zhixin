@@ -805,10 +805,42 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return LayoutBuilder(
+      builder: (context, constraints) => _pageStack(
+        context,
+        theme,
+        material,
+        page,
+        pageNo,
+        total,
+        unit,
+        topInset: topInset,
+        bottomInset: bottomInset,
+        // 滑条排成一行时（横屏、平板）只让出一行玻璃条的高度；手机横屏
+        // 若也让出竖屏的 200，正文只剩一百来点高。
+        scrubReserve: constraints.maxWidth - 24 >= MaterialPageScrubber.rowWidth
+            ? MaterialPageScrubber.rowReserve
+            : _scrubReserve,
+      ),
+    );
+  }
+
+  Widget _pageStack(
+    BuildContext context,
+    ZhixinTheme theme,
+    Material material,
+    MaterialPage? page,
+    int pageNo,
+    int total,
+    String unit, {
+    required double topInset,
+    required double bottomInset,
+    required double scrubReserve,
+  }) {
     return Stack(
       children: [
         Padding(
-          padding: EdgeInsets.only(bottom: _scrubReserve + bottomInset),
+          padding: EdgeInsets.only(bottom: scrubReserve + bottomInset),
           child: Column(
             children: [
               if (_findOpen) _findBar(theme, topInset),

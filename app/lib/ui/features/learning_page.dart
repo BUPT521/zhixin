@@ -20,7 +20,6 @@ import '../../domain/rules/notices.dart';
 import '../../domain/rules/text.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_dialog.dart';
-import '../design/zhixin_glass.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
 import '../design/zhixin_sheet.dart';
@@ -2049,7 +2048,10 @@ class _LearningPageState extends State<LearningPage>
                 children: children,
               ),
             ),
-            bottom,
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+              child: bottom,
+            ),
           ],
         );
       },
@@ -2098,7 +2100,13 @@ class _LearningPageState extends State<LearningPage>
                   children: right,
                 ),
               ),
-              bottom,
+              Padding(
+                padding: EdgeInsets.only(
+                  left: theme.space.page / 2,
+                  right: theme.space.page,
+                ),
+                child: bottom,
+              ),
             ],
           ),
         ),
@@ -2392,19 +2400,15 @@ class _LearningPageState extends State<LearningPage>
         expand: true,
       );
     }
+    // 操作条排在正文下方、不压在内容上，不再套一层玻璃底座：按钮自己就是
+    // 实底，外面再包一圈玻璃只是多一道框。左右边距由两种排法各自给，
+    // 与上方正文的左右边缘对齐。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      padding: const EdgeInsets.only(top: 8, bottom: 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ...children,
-          ZhixinLiquidGlass(
-            borderRadius: BorderRadius.circular(28),
-            subtleShadow: true,
-            child: Padding(padding: const EdgeInsets.all(8), child: bar),
-          ),
-        ],
+        children: [...children, bar],
       ),
     );
   }
@@ -2441,7 +2445,7 @@ class _LearningPageState extends State<LearningPage>
     );
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     // 大字号或窄浮窗下，三键同排会把“检查这一步”“提交作答”省略成残词。
-    // 以玻璃条内实际可用宽度判断，不足一排放完整标签时把提交键整行放到第二排。
+    // 以操作条实际可用宽度判断，不足一排放完整标签时把提交键整行放到第二排。
     return LayoutBuilder(
       builder: (context, constraints) {
         if (scale > 1.1 || constraints.maxWidth < 300) {

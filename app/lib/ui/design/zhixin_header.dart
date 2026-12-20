@@ -69,12 +69,16 @@ class ZhixinPaneRoot extends InheritedWidget {
 /// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。
 const double _headerHorizontalMargin = 20.0;
 
-/// 悬浮液态玻璃按钮组与单枚动作按钮的统一尺寸高度。
+/// 顶栏悬浮液态玻璃按钮组、单枚动作按钮与首页查找胶囊的统一净高。
 ///
 /// 不取 [ZhixinSpace.controlHeight]：顶栏这枚胶囊里的切面高光、暗色轮廓与图标
 /// 居中都是按 44 调的，跟着表单控件一起长高之后，玻璃的明暗落在错误的位置、
 /// 图标也偏上，所以这里单独固定一档。
-const double _pillHeight = 44;
+const double kHeaderActionHeight = 44;
+
+/// 根页面顶栏标题展开与收起时的字号：展开取 22，滚动收起到 20，与二级页同档。
+const double kRootHeaderTitleSize = 22;
+const double kRootHeaderCompactTitleSize = 20;
 
 /// 将内容区的垂直滚动折叠进度（0.0 = 位于顶部，1.0 = 已滚动收起）传递给
 /// [ZhixinHeader]，仅触发顶栏局部重绘，不重建页面内容。
@@ -123,6 +127,7 @@ class ZhixinHeader extends StatelessWidget {
     this.showBack = false,
     this.onBack,
     this.nested = true,
+    this.titleStaysLeading = false,
     super.key,
   });
 
@@ -133,10 +138,10 @@ class ZhixinHeader extends StatelessWidget {
   final VoidCallback? onBack;
   final bool nested;
 
-  /// 四栏主栏标题的字号：展开态取 22，比二级页标题（`titleLarge` 的 20）大一档；
-  /// 滚动收起的过程中回到 20，与二级页标题同档。
-  static const _rootTitleSize = 22.0;
-  static const _rootCompactTitleSize = 20.0;
+  /// 主栏标题滚动收起时仍贴左、不移到中间：标题行里还带着分段页签时
+  /// （手机横屏把页签并进标题栏），整行居中会让页签跟着横移。
+  final bool titleStaysLeading;
+
   static const largeMinHeight = 56.0;
   static const compactMinHeight = 48.0;
   static const nestedMinHeight = 56.0;
@@ -153,10 +158,10 @@ class ZhixinHeader extends StatelessWidget {
   static double clearanceForContext(BuildContext context, Widget? header) {
     final base = clearanceFor(header);
     final text = context.zhixin.text.titleLarge;
-    // 四栏主栏的标题比二级页大一档，放大文字时预留的顶部留白按各自字号算。
-    final fontSize = header is ZhixinHeader && !header.nested
-        ? _rootTitleSize
-        : text.fontSize ?? 20.0;
+    // 四栏主栏的标题比二级页大一档，放大文字时预留的顶部留白按各自字号算；
+    // 今天页自带根页面顶栏，也按根页标题字号留白。
+    final rootTitle = header is ZhixinHeader ? !header.nested : header != null;
+    final fontSize = rootTitle ? kRootHeaderTitleSize : text.fontSize ?? 20.0;
     final lineHeight = text.height ?? 1.3;
     final titleHeight =
         MediaQuery.textScalerOf(context).scale(fontSize) * lineHeight;
@@ -333,7 +338,11 @@ class ZhixinHeader extends StatelessWidget {
     // 根页面（四栏主 Tab）的标题展开时 22，收起时 20：比二级页标题大一档，
     // 滚动过程中随高度一起收到同一档；标题只有一个短词，逐帧重排的代价很小。
     final titleStyle = theme.text.titleLarge.copyWith(
-      fontSize: lerpDouble(_rootTitleSize, _rootCompactTitleSize, progress),
+      fontSize: lerpDouble(
+        kRootHeaderTitleSize,
+        kRootHeaderCompactTitleSize,
+        progress,
+      ),
     );
     final minHeight = lerpDouble(largeMinHeight, compactMinHeight, progress)!;
 
@@ -354,18 +363,18 @@ class ZhixinHeader extends StatelessWidget {
 
     final suffixes = cachedActions == null ? const <Widget>[] : [cachedActions];
 
+    final travel = titleStaysLeading ? 0.0 : progress;
     final header = forui.FHeader.nested(
       style: style,
       titleAlignment: Alignment.lerp(
         Alignment.centerLeft,
         Alignment.center,
-        progress,
+        travel,
       )!,
       title: Transform.translate(
         offset: Offset(
           _snapToPixel(
-            (theme.space.page - (_headerHorizontalMargin + 10)) *
-                (1 - progress),
+            (theme.space.page - (_headerHorizontalMargin + 10)) * (1 - travel),
             MediaQuery.devicePixelRatioOf(context),
           ),
           0,
@@ -421,8 +430,8 @@ class _HeaderGlassCircle extends StatelessWidget {
   Widget build(BuildContext context) {
     return ConstrainedBox(
       constraints: const BoxConstraints(
-        minWidth: _pillHeight,
-        minHeight: _pillHeight,
+        minWidth: kHeaderActionHeight,
+        minHeight: kHeaderActionHeight,
       ),
       // 按下时整枚玻璃鼓起一点而不是缩下去：与 iOS 26 的可交互玻璃一致，也与
       // 底栏、分段控件按住时透镜放大同一个方向。松手时以中心为轴缩回。
@@ -464,8 +473,8 @@ class _HeaderGlassCapsule extends StatelessWidget {
 
     return ConstrainedBox(
       constraints: const BoxConstraints(
-        minWidth: _pillHeight,
-        minHeight: _pillHeight,
+        minWidth: kHeaderActionHeight,
+        minHeight: kHeaderActionHeight,
       ),
       // 玻璃胶囊本身不缩放：按下哪一枚就缩哪一枚，多枚动作排在一起时一眼看得出
       // 按的是哪一枚。动作自己的弹跳已在 FHeaderActionStyle 与 FButton 的样式里
@@ -771,8 +780,8 @@ class ZhixinHeaderButton extends StatelessWidget {
         // 图标居中都是按 44 调的，按钮撑到 48 会把玻璃拉长、文字偏上。
         contentStyle: const .delta(
           constraints: BoxConstraints(
-            minWidth: _pillHeight,
-            minHeight: _pillHeight,
+            minWidth: kHeaderActionHeight,
+            minHeight: kHeaderActionHeight,
           ),
         ),
         decoration: .delta([

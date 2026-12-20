@@ -62,6 +62,7 @@ class EmptyState extends StatelessWidget {
 class EmptyCard extends StatelessWidget {
   const EmptyCard({
     super.key,
+    this.compact = false,
     required this.icon,
     required this.title,
     required this.description,
@@ -75,12 +76,14 @@ class EmptyCard extends StatelessWidget {
   /// [EmptyState]。
   EmptyCard.filtered({
     Key? key,
+    bool compact = false,
     required String title,
     required String description,
     required VoidCallback onClear,
     IconData icon = FLucideIcons.filterX,
   }) : this(
          key: key,
+         compact: compact,
          icon: icon,
          title: title,
          description: description,
@@ -93,6 +96,7 @@ class EmptyCard extends StatelessWidget {
          ),
        );
 
+  final bool compact;
   final IconData icon;
   final String title;
   final String description;
@@ -102,12 +106,35 @@ class EmptyCard extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     width: double.infinity,
     child: forui.FCard(
-      child: EmptyState(
-        icon: icon,
-        title: title,
-        description: description,
-        action: action,
-      ),
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text(title, style: context.zhixin.text.titleMedium),
+                    ?action,
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  style: context.zhixin.text.bodyMedium.copyWith(
+                    color: context.zhixin.colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            )
+          : EmptyState(
+              icon: icon,
+              title: title,
+              description: description,
+              action: action,
+            ),
     ),
   );
 }
@@ -389,7 +416,10 @@ class ListSkeleton extends StatelessWidget {
     // 矮卡片收紧上下内边距，至少留得下标题与一行正文。
     final vertical = rowHeight < 80 ? theme.space.md : theme.space.lg;
     final inner = rowHeight - vertical * 2;
-    return Padding(
+    // 手机横屏的固定高度区域可能放不下全部卡片：多出来的裁掉，不报溢出。
+    return SingleChildScrollView(
+      primary: false,
+      physics: const NeverScrollableScrollPhysics(),
       padding: padding,
       child: Column(
         mainAxisSize: MainAxisSize.min,

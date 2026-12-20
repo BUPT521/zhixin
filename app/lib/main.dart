@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/scheduler.dart' show Priority, SchedulerBinding;
-import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -20,6 +19,7 @@ import 'platform/app_license.dart';
 import 'platform/app_paths.dart';
 import 'platform/diagnostics_store.dart';
 import 'platform/first_frame.dart';
+import 'platform/landscape_system_bars.dart';
 import 'platform/legacy_layout.dart';
 import 'platform/onboarding_store.dart';
 import 'platform/pdfium_license.dart';
@@ -42,7 +42,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 材料首次导入在本机用 PDFium 取文字层；不初始化时只影响 PDF 导入。
   await pdfrxFlutterInitialize();
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // 全面屏；手机横屏时另外收起顶部状态栏，随旋转切换。
+  await LandscapeSystemBars.install();
   // 开启触控事件重采样，对齐显示刷新节拍，消除高刷屏或触控采样不同步时的拖动微抖。
   GestureBinding.instance.resamplingEnabled = true;
   // 原生启动图直接接上首页：先压住第一帧，AppScope 准备好首屏数据后再放行。

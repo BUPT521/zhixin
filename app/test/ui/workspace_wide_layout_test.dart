@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/design/zhixin_side_rail.dart';
+import 'package:zhixin/ui/design/zhixin_ticks.dart';
+import 'package:zhixin/ui/features/now_widgets.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart' show EmptyCard;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
@@ -42,6 +45,242 @@ void main() {
     }
     fail('等待界面出现超时：$finder');
   }
+
+  void setSafeArea(WidgetTester tester, FakeViewPadding safe) {
+    tester.view.viewPadding = safe;
+    tester.view.padding = safe;
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+  }
+
+  testWidgets('平板横屏今天页分栏并在窄屏恢复', (tester) async {
+    await openApp(tester, size: tablet);
+    await tester.runAsync(
+      () => scope!.library.material.create(title: '平板测试材料'),
+    );
+    await settle(tester);
+    final left = find.byKey(const ValueKey('now-column-left'));
+    final right = find.byKey(const ValueKey('now-column-right'));
+    final review = find.byKey(const ValueKey('now-review-primary'));
+    final chart = find.byType(ZhixinStudyTimeBar);
+    expect(find.descendant(of: left, matching: review), findsOneWidget);
+    expect(find.descendant(of: right, matching: chart), findsOneWidget);
+    expect(tester.getRect(left).right, lessThan(tester.getRect(right).left));
+    expect(review.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await resize(tester, phone);
+    expect(right, findsNothing);
+    expect(find.descendant(of: left, matching: chart), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  for (final landscape in [true, false]) {
+    testWidgets('${landscape ? "横屏" : "上半屏"}复习、状态和时间图可滚到输入区上方，主动抽查可点击', (
+      tester,
+    ) async {
+      await openApp(tester, size: phone);
+      await tester.runAsync(() => scope!.chat.learning.capture(stem: '短窗口抽查题'));
+      await settle(tester);
+      setSafeArea(
+        tester,
+        landscape
+            ? const FakeViewPadding(left: 36, right: 12, bottom: 20)
+            : const FakeViewPadding(top: 40),
+      );
+      await resize(
+        tester,
+        landscape ? const Size(873, 393) : const Size(363, 372),
+      );
+      final scroll = find.byKey(const PageStorageKey('now-scroll'));
+      final viewport = tester.getRect(scroll);
+      final note = tester.getRect(
+        find.byKey(const ValueKey('now-signed-out-note')),
+      );
+      final composer = tester.getRect(find.byType(NowComposerBar));
+      final review = find.byKey(const ValueKey('now-review-primary'));
+      expect(
+        viewport.top,
+        greaterThanOrEqualTo(tester.getRect(find.byType(NowHeader)).bottom),
+      );
+      expect(viewport.bottom, lessThanOrEqualTo(note.top));
+      expect(note.bottom, lessThanOrEqualTo(composer.top));
+      if (landscape) {
+        final rail = tester.getRect(find.byType(ZhixinSideRail));
+        expect(viewport.left, greaterThan(rail.right));
+        expect(tester.getRect(review).left, greaterThan(rail.right));
+        expect(composer.left, greaterThan(rail.right));
+        expect(composer.right, lessThanOrEqualTo(873 - 12));
+        expect(composer.bottom, lessThanOrEqualTo(393 - 20));
+      } else {
+        expect(
+          composer.bottom,
+          lessThanOrEqualTo(tester.getRect(find.byType(ZhixinBottomBar)).top),
+        );
+      }
+      Future<void> reveal(Finder target) async {
+        await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+        await settle(tester);
+        final rect = tester.getRect(target);
+        expect(rect.top, greaterThanOrEqualTo(viewport.top));
+        expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+      }
+
+      await reveal(find.byType(ZhixinStudyTimeBar));
+      await reveal(review);
+      expect(find.text('主动抽查').hitTestable(), findsOneWidget);
+      await tester.tap(review);
+      await settle(tester);
+      expect(
+        find.byKey(const ValueKey('active-review-confirm')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('上半屏跨越 479、480、481 时滚到底可见完整图表，抽查和键盘可用', (tester) async {
+    setSafeArea(tester, const FakeViewPadding(top: 40, bottom: 16));
+    await openApp(tester, size: const Size(390, 479));
+    await tester.runAsync(
+      () => scope!.library.material.create(title: '边界测试材料'),
+    );
+    await settle(tester);
+    addTearDown(tester.view.resetViewInsets);
+    final scroll = find.byKey(const PageStorageKey('now-scroll'));
+    final action = find.byKey(const ValueKey('now-review-primary'));
+    final chart = find.byType(ZhixinStudyTimeBar);
+    final composer = find.byType(NowComposerBar);
+    // 状态栏 40、手势区 16、顶栏 56，窗口高 592 时正文可用高度恰为 480。
+    for (final height in [479.0, 480.0, 481.0, 591.0, 592.0, 593.0, 479.0]) {
+      await resize(tester, Size(390, height));
+      final viewport = tester.getRect(scroll);
+      final headerBottom = tester.getRect(find.byType(NowHeader)).bottom;
+      final noteTop = tester
+          .getRect(find.byKey(const ValueKey('now-signed-out-note')))
+          .top;
+      if (height < 592) {
+        expect(viewport.top, greaterThanOrEqualTo(headerBottom));
+        expect(viewport.bottom, lessThanOrEqualTo(noteTop));
+      } else {
+        expect(viewport.height, height);
+      }
+      expect(
+        tester.getRect(composer).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(ZhixinBottomBar)).top),
+      );
+      await tester.drag(scroll, const Offset(0, -600));
+      await settle(tester);
+      final position = tester
+          .widget<CustomScrollView>(scroll)
+          .controller!
+          .position;
+      expect(position.extentAfter, 0);
+      expect(tester.getRect(chart).top, greaterThanOrEqualTo(headerBottom));
+      expect(tester.getRect(chart).bottom, lessThanOrEqualTo(noteTop));
+      await Scrollable.ensureVisible(tester.element(action), alignment: 0.5);
+      await settle(tester);
+      expect(tester.getRect(action).top, greaterThanOrEqualTo(headerBottom));
+      expect(tester.getRect(action).bottom, lessThanOrEqualTo(noteTop));
+      expect(action.hitTestable(), findsOneWidget);
+      await tester.tap(action);
+      await settle(tester);
+      final confirm = find.byKey(const ValueKey('active-review-confirm'));
+      expect(confirm, findsOneWidget);
+      Navigator.of(tester.element(confirm)).pop();
+      await settle(tester);
+      await tester.enterText(editableFields().first, '边界输入');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await settle(tester);
+      final send = find.byKey(const ValueKey('now-composer-send'));
+      expect(send.hitTestable(), findsOneWidget);
+      expect(tester.getRect(composer).bottom, lessThanOrEqualTo(height - 260));
+      if (height < 592) {
+        expect(
+          tester.getRect(scroll).bottom,
+          lessThanOrEqualTo(tester.getRect(composer).top),
+        );
+      }
+      expect(tester.getRect(composer).top, greaterThanOrEqualTo(headerBottom));
+      tester.view.resetViewInsets();
+      tester.testTextInput.hide();
+      await settle(tester);
+      expect(find.text('边界输入'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('横屏键盘上方保留输入和发送，竖屏恢复草稿', (tester) async {
+    setSafeArea(tester, const FakeViewPadding(left: 36, top: 24, bottom: 16));
+    await openApp(tester, size: const Size(844, 390));
+    await tester.enterText(editableFields().first, '横屏草稿');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+    final send = find.byKey(const ValueKey('now-composer-send'));
+    expect(send.hitTestable(), findsOneWidget);
+    expect(tester.getRect(send).bottom, lessThanOrEqualTo(150));
+    expect(
+      tester.widget<EditableText>(editableFields().first).focusNode.hasFocus,
+      isTrue,
+    );
+    tester.view.resetViewInsets();
+    tester.view.resetViewPadding();
+    tester.view.resetPadding();
+    await resize(tester, phone);
+    expect(find.text('横屏草稿'), findsOneWidget);
+    expect(find.byType(ZhixinBottomBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('横屏侧栏宽度和新建入口', (tester) async {
+    setSafeArea(tester, const FakeViewPadding(left: 36, top: 24, bottom: 24));
+    await openApp(tester, size: const Size(844, 360));
+    final slot = find.byKey(const ValueKey('side-rail-0'));
+    final create = find.byKey(const ValueKey('side-rail-create'));
+    expect(tester.getSize(slot).width, 48);
+    expect(tester.getCenter(create).dx, tester.getCenter(slot).dx);
+    await tester.tap(create);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('quick-create-question')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-create-material')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('quick-create-discussion')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    Navigator.of(tester.element(create)).pop();
+    await settle(tester);
+    await resize(tester, const Size(844, 260));
+    await tester.ensureVisible(create);
+    await settle(tester);
+    expect(create.hitTestable(), findsOneWidget);
+    await tester.tap(create);
+    await settle(tester);
+    expect(find.byKey(const ValueKey('quick-create-question')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('横屏学习库三种空卡片的操作首屏可点，避开底部手势区', (tester) async {
+    setSafeArea(tester, const FakeViewPadding(left: 36, top: 24, bottom: 24));
+    await openApp(tester, size: const Size(844, 360));
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    for (final (tab, label) in [
+      ('题目', '贴一道题'),
+      ('材料', '导入材料'),
+      ('讨论', '去今天提问'),
+    ]) {
+      await tester.tap(find.text(tab).first);
+      await settle(tester);
+      final card = find.byType(EmptyCard);
+      final action = find.descendant(of: card, matching: find.text(label));
+      expect(action.hitTestable(), findsOneWidget);
+      expect(tester.getRect(card).bottom, lessThanOrEqualTo(360 - 24));
+      expect(
+        tester.getRect(card).left,
+        greaterThan(tester.getRect(find.byType(ZhixinSideRail)).right),
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('宽屏左侧竖排导航，学习库点题在右栏打开，关闭回到空白说明', (tester) async {
     await openApp(tester, size: tablet);
@@ -218,13 +457,11 @@ void main() {
     final viewport = tester.getRect(list);
     final rows = find.descendant(
       of: list,
-      matching: find.byType(ZhixinInteractiveRow),
+      matching: find.byType(ZhixinInteractiveRow, skipOffstage: false),
+      skipOffstage: false,
     );
     expect(rows, findsNWidgets(2));
-    debugPrint(
-      'COMPACT rects viewport=$viewport bar=$bar rows=${[for (final row in rows.evaluate()) tester.getRect(find.byElementPredicate((e) => identical(e, row)))]}',
-    );
-
+    expect(viewport.bottom, lessThanOrEqualTo(bar.top));
     // 首屏就有一条完整题目位于玻璃底栏上方，而不是只露出被裁掉的标题。
     final first = tester.getRect(rows.first);
     expect(first.top, greaterThanOrEqualTo(viewport.top));
@@ -288,8 +525,10 @@ void main() {
       final viewport = tester.getRect(list);
       final rows = find.descendant(
         of: list,
-        matching: find.byType(ZhixinInteractiveRow),
+        matching: find.byType(ZhixinInteractiveRow, skipOffstage: false),
+        skipOffstage: false,
       );
+      expect(viewport.bottom, lessThanOrEqualTo(bar.top));
       expect(rows, findsNWidgets(2), reason: '$tab应有两行');
       final first = tester.getRect(rows.first);
       expect(

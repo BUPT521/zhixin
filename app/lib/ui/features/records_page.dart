@@ -54,6 +54,10 @@ import '../design/zhixin_ticks.dart';
 import '../design/zhixin_toast.dart';
 import '../design/haptics.dart';
 
+/// 学习库左列表右详情的最小窗口宽度：平板横屏（1100 上下）分栏，
+/// 平板竖屏（800 上下）与手机横屏整页打开。
+const double librarySplitWidth = 960;
+
 /// 学习库的三个页签：题目、材料、讨论（界面重设计方案 4.2 节）。
 ///
 /// 题目排第一：题目是复习、掌握度与统计的主体；原来“全部记录”里的学习主题流
@@ -711,7 +715,14 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final wide = ZhixinSideRail.isWide(context);
+    // 分栏要两栏都够宽够高：手机横屏只有三百来点高，平板竖屏（800 宽上下）
+    // 去掉侧栏后左右各分到三百多点宽，题目页的操作条放不下、筛选折成两行。
+    // 这两种窗口不分栏，点开一项整页打开，题目页与材料页会按整页宽度自己
+    // 分两栏；平板横屏与大屏才左列表右详情。
+    final wide =
+        ZhixinSideRail.isWide(context) &&
+        !TabScaffold.hasShortBody(context) &&
+        MediaQuery.sizeOf(context).width >= librarySplitWidth;
     _wide = wide;
     final list = KeyedSubtree(key: _listKey, child: _listColumn(theme));
     if (!wide) {
@@ -719,35 +730,26 @@ class _RecordsPageState extends State<RecordsPage>
       return list;
     }
     // 左栏列表、右栏详情：列表宽度随窗口在 320 至 420 之间取四成，右栏占余下。
-    final media = MediaQuery.of(context);
-    final content = media.size.width - media.padding.left;
-    final listWidth = media.padding.left + (content * 0.4).clamp(320.0, 420.0);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          width: listWidth,
-          child: MediaQuery.removePadding(
-            context: context,
-            removeRight: true,
-            child: list,
-          ),
-        ),
-        ColoredBox(
-          color: theme.colors.outlineVariant,
-          child: const SizedBox(width: 0.5),
-        ),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeLeft: true,
-            child: LibraryDetailPane(
-              key: const ValueKey('library-detail-pane'),
-              controller: _pane,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final listWidth = (constraints.maxWidth * 0.4).clamp(320.0, 420.0);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: listWidth, child: list),
+            ColoredBox(
+              color: theme.colors.outlineVariant,
+              child: const SizedBox(width: 0.5),
             ),
-          ),
-        ),
-      ],
+            Expanded(
+              child: LibraryDetailPane(
+                key: const ValueKey('library-detail-pane'),
+                controller: _pane,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -803,8 +805,52 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
+  bool get _compactViewport => TabScaffold.hasShortBody(context);
+
+  /// 矮窗口由页框扣除底栏与安全区，末行不再重复预留。
+  double _listBottomInset(BuildContext context, ZhixinTheme theme) =>
+      _compactViewport
+      ? 0
+      : MediaQuery.paddingOf(context).bottom + theme.space.xl;
+
   /// 列表一栏：标题栏、页签、目标筛选条与三个页签的列表。
   Widget _listColumn(ZhixinTheme theme) {
+    // 手机横屏：页签并进标题栏，省下一整行高度给列表。
+    final tabsInHeader =
+        _compactViewport &&
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final tabBar = Builder(
+      builder: (tabContext) => ZhixinSegmented<RecordsTab>(
+        segments: const [
+          ZhixinSegment(
+            value: RecordsTab.questions,
+            label: recordsTabQuestions,
+          ),
+          ZhixinSegment(
+            value: RecordsTab.materials,
+            label: recordsTabMaterials,
+          ),
+          ZhixinSegment(
+            value: RecordsTab.discussions,
+            label: recordsTabDiscussions,
+          ),
+        ],
+        selected: _tab,
+        onChanged: (tab) {
+          final target = switch (tab) {
+            RecordsTab.questions => _questionsScroll,
+            RecordsTab.materials => _materialsScroll,
+            RecordsTab.discussions => _discussionsScroll,
+          };
+          final offset = target.hasClients ? target.offset : 0.0;
+          ZhixinHeaderScrollScope.sync(tabContext, offset);
+          setState(() {
+            _tab = tab;
+            _visited.add(tab);
+          });
+        },
+      ),
+    );
     return TabScaffold(
       // 只把当前页签的控制器交给外层：状态栏点击回顶因此只滚当前页签的列表。
       primaryScrollController: switch (_tab) {
@@ -814,7 +860,17 @@ class _RecordsPageState extends State<RecordsPage>
       },
       header: ZhixinHeader(
         nested: false,
-        title: const Text(tabLearning),
+        titleStaysLeading: tabsInHeader,
+        title: tabsInHeader
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(tabLearning),
+                  SizedBox(width: theme.space.lg),
+                  SizedBox(width: 264, child: tabBar),
+                ],
+              )
+            : const Text(tabLearning),
         actions: [
           ZhixinHeaderAction(
             key: const ValueKey('records-search-entry'),
@@ -835,38 +891,8 @@ class _RecordsPageState extends State<RecordsPage>
         ],
       ),
       child: TabbedPageFrame(
-        tabBar: Builder(
-          builder: (tabContext) => ZhixinSegmented<RecordsTab>(
-            segments: const [
-              ZhixinSegment(
-                value: RecordsTab.questions,
-                label: recordsTabQuestions,
-              ),
-              ZhixinSegment(
-                value: RecordsTab.materials,
-                label: recordsTabMaterials,
-              ),
-              ZhixinSegment(
-                value: RecordsTab.discussions,
-                label: recordsTabDiscussions,
-              ),
-            ],
-            selected: _tab,
-            onChanged: (tab) {
-              final target = switch (tab) {
-                RecordsTab.questions => _questionsScroll,
-                RecordsTab.materials => _materialsScroll,
-                RecordsTab.discussions => _discussionsScroll,
-              };
-              final offset = target.hasClients ? target.offset : 0.0;
-              ZhixinHeaderScrollScope.sync(tabContext, offset);
-              setState(() {
-                _tab = tab;
-                _visited.add(tab);
-              });
-            },
-          ),
-        ),
+        compact: _compactViewport,
+        tabBar: tabsInHeader ? null : tabBar,
         // 三个页签常驻，切换只换显示：各栏的滚动位置与已经读到的数据都留住，
         // 切回来不再整棵重建、不再重读。首次进入某页签时才把它建出来。
         child: Column(
@@ -903,7 +929,7 @@ class _RecordsPageState extends State<RecordsPage>
   /// 点未选中的目标＝筛选三个页签；点已选中的目标或长按任一目标＝进入目标页。
   Widget _goalBar(ZhixinTheme theme) {
     final active = _activeGoals;
-    final compact = _compactViewport(context);
+    final compact = _compactViewport;
     return SizedBox(
       height: compact ? 38 : 52,
       child: ListView(
@@ -1017,7 +1043,7 @@ class _RecordsPageState extends State<RecordsPage>
   Widget _questionsTab(ZhixinTheme theme) {
     return Column(
       children: [
-        if (!_compactViewport(context)) _questionFilterRow(theme),
+        if (!_compactViewport) _questionFilterRow(theme),
         _noticeLine(theme, _notice, _reloadQuestions),
         Expanded(
           child: LiveView<RecordsView>(
@@ -1041,11 +1067,13 @@ class _RecordsPageState extends State<RecordsPage>
                         ),
                         child: _questionFiltered
                             ? EmptyCard.filtered(
+                                compact: _compactViewport,
                                 title: '没有符合筛选的题目',
                                 description: '可以调整筛选条件，或清除筛选查看全部题目。',
                                 onClear: _clearAllFilters,
                               )
                             : EmptyCard(
+                                compact: _compactViewport,
                                 icon: FLucideIcons.notebookPen,
                                 title: emptyQuestions,
                                 description: '提问、拍题与贴一道题都会把题目和掌握度记在这里。',
@@ -1289,11 +1317,13 @@ class _RecordsPageState extends State<RecordsPage>
                         ),
                         child: _goalId != null
                             ? EmptyCard.filtered(
+                                compact: _compactViewport,
                                 title: '这个目标下还没有材料',
                                 description: '可以导入一份，或回到“全部”查看其他材料。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
+                                compact: _compactViewport,
                                 icon: FLucideIcons.bookOpenText,
                                 title: emptyMaterials,
                                 description:
@@ -1725,11 +1755,13 @@ class _RecordsPageState extends State<RecordsPage>
                         ),
                         child: _goalId != null
                             ? EmptyCard.filtered(
+                                compact: _compactViewport,
                                 title: '这个目标下还没有讨论',
                                 description: '可以提问或新建一条讨论，也可以回到“全部”查看其他讨论。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
+                                compact: _compactViewport,
                                 icon: FLucideIcons.messageCircle,
                                 title: emptyDiscussions,
                                 description: '在今天的输入条提问，或直接新建一条讨论；讨论按日期收在这里。',
@@ -1747,7 +1779,7 @@ class _RecordsPageState extends State<RecordsPage>
                                 ),
                               ),
                       )
-                    : _discussionList(theme, records),
+                    : _discussionList(context, theme, records),
               );
             },
           ),
@@ -1757,7 +1789,11 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   /// 把讨论按最近一条消息的日期分组，再排进一列可续读的列表。
-  Widget _discussionList(ZhixinTheme theme, List<ConversationRecord> records) {
+  Widget _discussionList(
+    BuildContext context,
+    ZhixinTheme theme,
+    List<ConversationRecord> records,
+  ) {
     final items = <({DateTime date, ConversationRecord record})>[
       for (final record in records)
         (
@@ -2025,16 +2061,6 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 }
-
-/// 上下分屏或矮浮窗只给主栏约四百逻辑像素时，把筛选并入横向条并收紧控件高度。
-bool _compactViewport(BuildContext context) =>
-    MediaQuery.sizeOf(context).height < 480;
-
-/// 矮窗口的列表视口本身只有一小段；底栏预留已含在 [MediaQuery.padding] 中，
-/// 再叠加整屏用的 24dp 呼吸留白会把末项顶出视口，这里只保留底栏让位。
-double _listBottomInset(BuildContext context, ZhixinTheme theme) =>
-    MediaQuery.paddingOf(context).bottom +
-    (_compactViewport(context) ? 0 : theme.space.xl);
 
 /// 目标胶囊：选中的一项与全应用其他选中态同用主色浅底配主色文字，其余用页面底色
 /// 与描边；长按进入目标页。

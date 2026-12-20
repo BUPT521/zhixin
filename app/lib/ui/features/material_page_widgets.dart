@@ -132,6 +132,12 @@ class MaterialPageScrubber extends StatelessWidget {
   /// 与页首一致：普通材料是“页”，Word 材料是“个片段”。
   final String unit;
 
+  /// 玻璃条宽到这个尺寸时排成一行（页码、滑条、核对状态与提问）。
+  static const double rowWidth = 520;
+
+  /// 排成一行时玻璃条连同离底边的距离一共占多高，正文按它让出底部。
+  static const double rowReserve = 88;
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -147,94 +153,109 @@ class MaterialPageScrubber extends StatelessWidget {
     }
 
     final verified = citationVerified;
+    final slider = SliderTheme(
+      data: SliderThemeData(
+        trackHeight: 4,
+        activeTrackColor: colors.primary,
+        inactiveTrackColor: colors.primarySoft,
+        overlayColor: colors.primary.withValues(alpha: 0.12),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+        thumbShape: _ScrubThumbShape(
+          fill: colors.surface,
+          ring: colors.primary,
+        ),
+        trackShape: const RoundedRectSliderTrackShape(),
+        showValueIndicator: ShowValueIndicator.never,
+        disabledActiveTrackColor: colors.primary.withValues(alpha: 0.45),
+        disabledInactiveTrackColor: colors.primarySoft,
+      ),
+      child: Slider(
+        key: const ValueKey('material-page-slider'),
+        value: position,
+        onChanged: total <= 1 ? null : (value) => onPreviewPage(pageAt(value)),
+        onChangeEnd: total <= 1 ? null : (value) => onCommitPage(pageAt(value)),
+        semanticFormatterCallback: (value) => '第 ${pageAt(value)} $unit',
+      ),
+    );
+    final pageLabel = Text(
+      '第 $current $unit',
+      key: const ValueKey('material-page-label'),
+      style: theme.text.figures.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w400,
+        color: colors.onSurfaceVariant,
+      ),
+    );
+    final verifiedLabel = verified == null
+        ? null
+        : Text(
+            verified ? '引文已核对' : '引文待核实',
+            style: theme.text.labelMedium.copyWith(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: verified ? colors.primary : colors.attention,
+            ),
+          );
+    final ask = forui.FButton(
+      key: const ValueKey('material-ask-button'),
+      variant: forui.FButtonVariant.primary,
+      size: forui.FButtonSizeVariant.sm,
+      mainAxisSize: MainAxisSize.min,
+      onPress: onAsk,
+      child: const Text('就这一页提问'),
+    );
     // Slider 需要一个 Material 祖先；材料页正文直接铺在 FScaffold 上，没有
     // Material，这里给滑条这一层补一个透明 Material，不改变玻璃表面。
     return Material(
       type: MaterialType.transparency,
       child: ZhixinLiquidGlass(
         borderRadius: const BorderRadius.all(Radius.circular(24)),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SliderTheme(
-                data: SliderThemeData(
-                  trackHeight: 4,
-                  activeTrackColor: colors.primary,
-                  inactiveTrackColor: colors.primarySoft,
-                  overlayColor: colors.primary.withValues(alpha: 0.12),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 18,
-                  ),
-                  thumbShape: _ScrubThumbShape(
-                    fill: colors.surface,
-                    ring: colors.primary,
-                  ),
-                  trackShape: const RoundedRectSliderTrackShape(),
-                  showValueIndicator: ShowValueIndicator.never,
-                  disabledActiveTrackColor: colors.primary.withValues(
-                    alpha: 0.45,
-                  ),
-                  disabledInactiveTrackColor: colors.primarySoft,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // 横屏与平板上够宽：页码、滑条、核对状态与提问排成一行，玻璃条
+            // 只有一个按钮高；手机竖屏照旧滑条一行、页码与提问一行。
+            if (constraints.maxWidth >= MaterialPageScrubber.rowWidth) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
+                child: Row(
+                  children: [
+                    pageLabel,
+                    Expanded(child: slider),
+                    if (verifiedLabel != null) ...[
+                      verifiedLabel,
+                      SizedBox(width: theme.space.sm),
+                    ],
+                    ask,
+                  ],
                 ),
-                child: Slider(
-                  key: const ValueKey('material-page-slider'),
-                  value: position,
-                  onChanged: total <= 1
-                      ? null
-                      : (value) => onPreviewPage(pageAt(value)),
-                  onChangeEnd: total <= 1
-                      ? null
-                      : (value) => onCommitPage(pageAt(value)),
-                  semanticFormatterCallback: (value) =>
-                      '第 ${pageAt(value)} $unit',
-                ),
-              ),
-              const SizedBox(height: 2),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: theme.space.sm,
-                runSpacing: theme.space.xs,
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
+                  slider,
+                  const SizedBox(height: 2),
                   Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: theme.space.sm,
                     runSpacing: theme.space.xs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        '第 $current $unit',
-                        key: const ValueKey('material-page-label'),
-                        style: theme.text.figures.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w400,
-                          color: colors.onSurfaceVariant,
-                        ),
+                      Wrap(
+                        spacing: theme.space.sm,
+                        runSpacing: theme.space.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [pageLabel, ?verifiedLabel],
                       ),
-                      if (verified != null)
-                        Text(
-                          verified ? '引文已核对' : '引文待核实',
-                          style: theme.text.labelMedium.copyWith(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: verified ? colors.primary : colors.attention,
-                          ),
-                        ),
+                      ask,
                     ],
-                  ),
-                  forui.FButton(
-                    key: const ValueKey('material-ask-button'),
-                    variant: forui.FButtonVariant.primary,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: onAsk,
-                    child: const Text('就这一页提问'),
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

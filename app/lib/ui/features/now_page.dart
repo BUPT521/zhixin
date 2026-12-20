@@ -16,6 +16,7 @@ import '../../domain/models/study.dart';
 import '../design/haptics.dart';
 import '../design/keyboard_inset.dart';
 import '../design/theme.dart';
+import '../design/zhixin_header.dart' show PageWidthScope;
 import '../design/zhixin_ticks.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/failure_feedback.dart';
@@ -361,46 +362,77 @@ class _NowPageState extends State<NowPage>
         : name.length <= 8
         ? name
         : '${name.substring(0, 8)}…';
-    return ColoredBox(
-      color: theme.colors.surface,
-      child: TabScaffold(
-        primaryScrollController: _scroll,
-        header: NowHeader(
-          personaLabel: label,
-          personaIcon: persona == null ? null : _builtinPersonaIcon(persona.id),
-          sprout: persona == null,
-          onPersona: _openPersonaPage,
-          onSearch: _openSearch,
-        ),
-        child: PageWidth(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: LiveView<NowHome>(
-                  stream: _stream,
-                  onData: _onHome,
-                  onError: _onHomeError,
-                  builder: (context, home, loading) => _homeBody(
-                    context,
-                    theme,
-                    home,
-                    loading: loading,
-                    focusing: focusing,
-                    focusPending: focusPending,
-                    focusElapsed: focusElapsed,
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _floatingComposer(context, theme),
-              ),
-            ],
-          ),
-        ),
+    final bounded = TabScaffold.hasShortBody(context);
+    final content = LiveView<NowHome>(
+      stream: _stream,
+      onData: _onHome,
+      onError: _onHomeError,
+      builder: (context, home, loading) => _homeBody(
+        context,
+        theme,
+        home,
+        bounded: bounded,
+        loading: loading,
+        focusing: focusing,
+        focusPending: focusPending,
+        focusElapsed: focusElapsed,
       ),
+    );
+    final composer = _floatingComposer(context, theme, bounded: bounded);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 横屏键盘弹起后可能只剩一行输入区，优先保留编辑和发送操作。
+        final hideHeader =
+            bounded &&
+            constraints.maxHeight < MediaQuery.sizeOf(context).height &&
+            constraints.maxHeight - MediaQuery.paddingOf(context).vertical <
+                150;
+        return ColoredBox(
+          color: theme.colors.surface,
+          // 平板横屏按两栏排，放宽到 [dashboardMaxWidth]，不在 720 里挤两栏、
+          // 两边各空出两百多点。
+          child: PageWidthScope(
+            maxWidth: dashboardMaxWidth,
+            child: TabScaffold(
+              primaryScrollController: _scroll,
+              header: hideHeader
+                  ? null
+                  : NowHeader(
+                      personaLabel: label,
+                      personaIcon: persona == null
+                          ? FLucideIcons.sprout
+                          : _builtinPersonaIcon(persona.id),
+                      onPersona: _openPersonaPage,
+                      onSearch: _openSearch,
+                    ),
+              child: PageWidth(
+                // 矮窗口按输入区实际高度分配剩余空间，滚动和点击都止于输入区上沿。
+                child: bounded
+                    ? SafeArea(
+                        bottom: false,
+                        child: Column(
+                          children: [
+                            Expanded(child: content),
+                            composer,
+                          ],
+                        ),
+                      )
+                    : Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: composer,
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -418,6 +450,7 @@ class _NowPageState extends State<NowPage>
     BuildContext context,
     ZhixinTheme theme,
     NowHome? home, {
+    required bool bounded,
     required bool loading,
     required bool focusing,
     required bool focusPending,
@@ -446,7 +479,7 @@ class _NowPageState extends State<NowPage>
           color: theme.colors.onSurfaceVariant,
         ),
       ),
-      const SizedBox(height: 26),
+      SizedBox(height: MediaQuery.sizeOf(context).height < 480 ? 10 : 26),
       if (home == null && !failed)
         const NowSkeleton()
       else if (failed)
@@ -461,29 +494,41 @@ class _NowPageState extends State<NowPage>
       else
         _todayContent(theme, home, now, roundIds),
     ];
+    final sliver = SliverToBoxAdapter(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: body,
+      ),
+    );
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        ValueListenableBuilder<double>(
-          valueListenable: _composerClearance,
-          builder: (context, composerHeight, child) => SliverPadding(
-            padding: EdgeInsets.fromLTRB(
+        if (bounded)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
               nowPageInset,
-              MediaQuery.paddingOf(context).top + 4,
+              4,
               nowPageInset,
-              MediaQuery.paddingOf(context).bottom + composerHeight + 24,
+              12,
             ),
-            sliver: child,
-          ),
-          child: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: body,
+            sliver: sliver,
+          )
+        else
+          ValueListenableBuilder<double>(
+            valueListenable: _composerClearance,
+            builder: (context, composerHeight, child) => SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                nowPageInset,
+                MediaQuery.paddingOf(context).top + 4,
+                nowPageInset,
+                MediaQuery.paddingOf(context).bottom + composerHeight + 24,
+              ),
+              sliver: child,
             ),
+            child: sliver,
           ),
-        ),
       ],
     );
   }
@@ -500,7 +545,7 @@ class _NowPageState extends State<NowPage>
     return _roundIds;
   }
 
-  /// 今日内容按宽度分栏：宽屏左温故与时间条、右接着来与事项，窄屏按同一顺序单栏。
+  /// 横屏双栏让温故和时间条并排，宽竖屏仍将两者放在左栏，窄屏按原顺序单栏。
   Widget _todayContent(
     ZhixinTheme theme,
     NowHome home,
@@ -519,18 +564,42 @@ class _NowPageState extends State<NowPage>
         _timeSection(theme, activity, now),
       ],
     );
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     final right = <Widget>[
-      if (entries.isNotEmpty) _continueSection(theme, entries, roundIds, now),
-      if (entries.isNotEmpty && upcoming.isNotEmpty) const _BlockRule(),
+      if (landscape)
+        _timeSection(theme, activity, now)
+      else if (entries.isNotEmpty)
+        _continueSection(theme, entries, roundIds, now),
+      if ((landscape || entries.isNotEmpty) && upcoming.isNotEmpty)
+        const _BlockRule(),
       if (upcoming.isNotEmpty) _upcomingSection(theme, upcoming, activity, now),
     ];
+    // 手机横屏只有三百来点高、六百多点宽：单栏一屏只看得到温故，时间条与事项
+    // 全在折叠线下，按宽屏分两栏才能一眼看全。
+    final shortLandscape = landscape && TabScaffold.hasShortBody(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= nowWideBreakpoint - 2 * nowPageInset) {
+        if (constraints.maxWidth >= nowWideBreakpoint - 2 * nowPageInset ||
+            (shortLandscape &&
+                constraints.maxWidth >= nowLandscapeSplitWidth)) {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: left),
+              Expanded(
+                child: !landscape
+                    ? left
+                    : Column(
+                        key: const ValueKey('now-column-left'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _reviewSection(theme, home, roundIds),
+                          if (entries.isNotEmpty) const _BlockRule(),
+                          if (entries.isNotEmpty)
+                            _continueSection(theme, entries, roundIds, now),
+                        ],
+                      ),
+              ),
               const SizedBox(width: 36),
               Expanded(
                 child: Column(
@@ -1033,7 +1102,11 @@ class _NowPageState extends State<NowPage>
 
   /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，键盘进入它的停靠范围后贴着
   /// 键盘上沿升起，收起时回到停靠位就停住。
-  Widget _floatingComposer(BuildContext context, ZhixinTheme theme) {
+  Widget _floatingComposer(
+    BuildContext context,
+    ZhixinTheme theme, {
+    required bool bounded,
+  }) {
     return _KeyboardRidingComposer(
       activeTab: widget.activeTab,
       tabIndex: widget.tabIndex,
@@ -1056,6 +1129,7 @@ class _NowPageState extends State<NowPage>
               ),
             ),
           NowComposerBar(
+            compact: bounded,
             controller: _input,
             focusNode: _inputFocus,
             busy: _opening,

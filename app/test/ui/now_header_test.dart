@@ -1,7 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/ui/design/companion_badge.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_glass.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
 import 'package:zhixin/ui/features/search_page.dart';
@@ -23,14 +27,50 @@ void main() {
     expect(find.byKey(const ValueKey('now-new-discussion')), findsNothing);
     expect(find.text('知新'), findsOneWidget);
 
-    // 头像 32 见方，与右侧 44 的查找入口落在同一条水平中线上。
+    // 顶栏与其它页眉同高 56，内容净高 44；人格名取根页标题的 22 号字。
+    expect(
+      tester.getSize(find.byType(NowHeader)).height,
+      ZhixinHeader.largeMinHeight,
+    );
+    final name = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(NowPersonaButton),
+        matching: find.text('知新'),
+      ),
+    );
+    expect(name.style?.fontSize, kRootHeaderTitleSize);
+
+    // 头像 32 见方，与右侧 44 高的查找胶囊落在同一条水平中线上。
     final avatar = tester.getRect(
       find.byKey(const ValueKey('now-persona-avatar')),
     );
     final search = tester.getRect(find.byKey(const ValueKey('now-search')));
     expect(avatar.width, 32);
     expect(avatar.height, 32);
+    expect(search.height, kHeaderActionHeight);
     expect(avatar.center.dy, closeTo(search.center.dy, 1));
+
+    // 查找胶囊的玻璃净高、圆角与图标跟顶栏动作同一档，说明文字取控件字号。
+    final glass = find.descendant(
+      of: find.byKey(const ValueKey('now-search')),
+      matching: find.byType(ZhixinLiquidGlass),
+    );
+    expect(glass, findsOneWidget);
+    expect(tester.getSize(glass).height, kHeaderActionHeight);
+    final icon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-search')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(icon.size, 20);
+    final prompt = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-search')),
+        matching: find.text('查找题目、材料与讨论'),
+      ),
+    );
+    expect(prompt.style?.fontSize, 15);
     expect(tester.takeException(), isNull);
   });
 
@@ -47,6 +87,37 @@ void main() {
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.text('简短直接'), findsOneWidget);
     expect(find.text('知新'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('默认语气与内置人格的头像使用同一档线条图标', (tester) async {
+    await openApp(tester);
+    final theme = tester.element(find.byType(NowPage)).zhixin;
+    final avatar = find.byKey(const ValueKey('now-persona-avatar'));
+    Icon glyph() => tester.widget<Icon>(
+      find.descendant(of: avatar, matching: find.byType(Icon)),
+    );
+
+    expect(glyph().icon, FLucideIcons.sprout);
+    expect(glyph().size, 18);
+    expect(glyph().color, theme.colors.onPrimaryContainer);
+    expect(
+      find.descendant(of: avatar, matching: find.byType(ZhixinMark)),
+      findsNothing,
+    );
+
+    await tester.runAsync(
+      () => scope!.settings.personas.setActive('brief-coach'),
+    );
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(tabNow).last);
+    await settle(tester);
+
+    expect(find.text('简短直接'), findsOneWidget);
+    expect(glyph().icon, FLucideIcons.zap);
+    expect(glyph().size, 18);
+    expect(glyph().color, theme.colors.onPrimaryContainer);
     expect(tester.takeException(), isNull);
   });
 
@@ -68,6 +139,46 @@ void main() {
     await settle(tester);
     expect(find.text('知新'), findsOneWidget);
     expect(find.text('简短直接'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('长人格名在窄屏放大字号时省略，查找入口仍放得下', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const name = '验收船长验收船长';
+    const persona = Persona(
+      id: 'accept-captain',
+      name: name,
+      description: '语气沉稳，结尾带固定称呼',
+      author: '验收样例',
+      text: '称呼用户为船员。',
+    );
+    await openApp(tester, size: const Size(360, 800));
+    await tester.runAsync(() async {
+      await scope!.settings.personas.save(persona);
+      await scope!.settings.personas.setActive(persona.id);
+    });
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(tabNow).last);
+    await settle(tester);
+
+    final personaRect = tester.getRect(
+      find.descendant(
+        of: find.byType(NowPersonaButton),
+        matching: find.text(name),
+      ),
+    );
+    final searchRect = tester.getRect(find.byKey(const ValueKey('now-search')));
+    expect(personaRect.right, lessThanOrEqualTo(searchRect.left));
+    expect(searchRect.width, NowSearchPill.minWidth);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-search')),
+        matching: find.text('查找'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -143,7 +254,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('减少动效时顶栏与新芽头像直接显示静止状态', (tester) async {
+  testWidgets('减少动效时顶栏直接显示静止状态', (tester) async {
     tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(
@@ -152,13 +263,13 @@ void main() {
     await openApp(tester);
 
     expect(find.byType(CompanionBadge), findsNothing);
-    expect(
+    final glyph = tester.widget<Icon>(
       find.descendant(
         of: find.byKey(const ValueKey('now-persona-avatar')),
-        matching: find.byType(ZhixinMark),
+        matching: find.byType(Icon),
       ),
-      findsOneWidget,
     );
+    expect(glyph.icon, FLucideIcons.sprout);
     // 温故区没有动效也会直接出现，不因减少动效而空白。
     expect(find.text('先做一件事'), findsOneWidget);
     expect(tester.takeException(), isNull);

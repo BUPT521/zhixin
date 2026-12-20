@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -10,7 +11,7 @@ import '../../domain/rules/time_format.dart' show clockDuration;
 import '../design/theme.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
-import '../design/zhixin_icon_button.dart';
+import '../design/zhixin_glass.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../shared/workspace_widgets.dart';
@@ -24,9 +25,19 @@ const double nowBlockGap = 28;
 /// 达到这个宽度时今天页分两栏：左温故与时间条，右接着来与事项。
 const double nowWideBreakpoint = 740;
 
+/// 今天页与“我的”这类分栏总览页在大屏上的最大内容宽度：平板横屏两栏各有
+/// 五百来点，不在 720 的单栏阅读宽度里挤两栏。
+const double dashboardMaxWidth = 1040;
+
+/// 手机横屏（矮窗口）时内容区达到这个宽度就分两栏，每栏约 270 宽，
+/// 温故的十格与大数字仍放得下。
+const double nowLandscapeSplitWidth = 560;
+
 /// 今天页顶栏：左边头像与当前人格名，右边查找；不再放新建圆钮。
 ///
-/// 头像与名字是同一个点按区域，打开人格面板；查找按钮仍是 44 见方的可点范围。
+/// 常规字号下总高与其它页眉同为 56，内容净高 44，放大字号时随文字顺延；人格名
+/// 取根页标题字号，查找胶囊与顶栏动作同高。头像与名字是同一个点按区域，
+/// 打开人格面板。
 class NowHeader extends StatelessWidget {
   const NowHeader({
     super.key,
@@ -34,18 +45,20 @@ class NowHeader extends StatelessWidget {
     required this.onPersona,
     required this.onSearch,
     this.personaIcon,
-    this.sprout = false,
   });
 
   final String personaLabel;
   final IconData? personaIcon;
-  final bool sprout;
   final VoidCallback onPersona;
   final VoidCallback onSearch;
 
-  static const double actionSize = 44;
+  static const double actionSize = kHeaderActionHeight;
   static const double avatarSize = 32;
-  static const double topPadding = 6;
+  static const double verticalPadding = 6;
+  static const double _personaGap = 16;
+
+  /// 22 号字的八个汉字加头像、间隔与箭头正好放得下。
+  static const double _personaMaxWidth = 240;
 
   @override
   Widget build(BuildContext context) {
@@ -55,31 +68,48 @@ class NowHeader extends StatelessWidget {
       bottom: false,
       child: PageWidth(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(nowPageInset, topPadding, 9, 0),
-          child: SizedBox(
-            height: actionSize,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: NowPersonaButton(
-                      label: personaLabel,
-                      icon: personaIcon,
-                      sprout: sprout,
-                      onPressed: onPersona,
-                    ),
+          padding: const EdgeInsets.fromLTRB(
+            nowPageInset,
+            verticalPadding,
+            nowPageInset,
+            verticalPadding,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: actionSize),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 窄屏先给查找入口留出图标和“查找”两字的位置，人格名超出就省略；
+                // 普通手机宽度下八个汉字与完整的查找说明都能放下。
+                final personaMaxWidth = math.max(
+                  0.0,
+                  math.min(
+                    _personaMaxWidth,
+                    constraints.maxWidth - _personaGap - NowSearchPill.minWidth,
                   ),
-                ),
-                ZhixinIconButton(
-                  key: const ValueKey('now-search'),
-                  tooltip: '查找',
-                  onPressed: onSearch,
-                  icon: FLucideIcons.search,
-                  iconSize: 22,
-                  iconColor: theme.colors.onSurface,
-                ),
-              ],
+                );
+                return Row(
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: personaMaxWidth),
+                      child: NowPersonaButton(
+                        label: personaLabel,
+                        icon: personaIcon,
+                        onPressed: onPersona,
+                      ),
+                    ),
+                    const SizedBox(width: _personaGap),
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: NowSearchPill(
+                          key: const ValueKey('now-search'),
+                          onPressed: onSearch,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -104,36 +134,111 @@ class NowHeader extends StatelessWidget {
   }
 }
 
+/// 今天页顶栏右侧的查找入口：一枚写着“查找”的玻璃胶囊，而不是一颗孤零零的
+/// 放大镜。
+///
+/// 首页是最常从这里开始找东西的地方，入口长得像搜索框，一眼看得出能搜什么；
+/// 胶囊按顶栏剩余宽度伸缩，最宽 [maxWidth]，窄到放不下说明时只留“查找”两字。
+/// 底座与标题栏右侧的玻璃按钮同一种材质、同一档净高、同一档图标，按下时鼓起、
+/// 从指尖亮起。
+class NowSearchPill extends StatelessWidget {
+  const NowSearchPill({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  static const double height = kHeaderActionHeight;
+  static const double maxWidth = 300;
+
+  /// 窄屏上留给查找入口的最小宽度：左右各 14、20 的图标与 8 的间隔之外，
+  /// 还放得下 1.3 倍字号的两个字“查找”。
+  static const double minWidth = 96;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final style = theme.text.control.copyWith(color: colors.onSurfaceVariant);
+    return Semantics(
+      button: true,
+      label: '查找题目、材料与讨论',
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: maxWidth),
+        child: PressFeedback.glass(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onPressed,
+            child: ZhixinLiquidGlass(
+              subtleShadow: true,
+              interactive: true,
+              borderRadius: BorderRadius.circular(height / 2),
+              child: SizedBox(
+                height: height,
+                width: double.infinity,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // 图标 20 加间隔 8 之外还放得下整句说明时写全，
+                      // 否则只写“查找”。
+                      final roomy = constraints.maxWidth >= 184;
+                      return Row(
+                        children: [
+                          Icon(
+                            FLucideIcons.search,
+                            size: 20,
+                            color: colors.onSurface,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              roomy ? '查找题目、材料与讨论' : '查找',
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.fade,
+                              style: style,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 顶栏左侧的人格入口：32dp 圆头像、当前人格名与一个向下的小箭头。
 ///
-/// 没有启用人格或清单读不出来时名字写“知新”、头像用启动图的双色新芽；自定义
-/// 人格取名字第一个字。点按打开人格面板。
+/// 人格名与根页标题同档 22 号字，头像、箭头与文字在 44 高的点按区域内居中。
+/// 没有启用人格或清单读不出来时名字写“知新”、头像用与内置人格同规格的 Lucide
+/// 新芽线稿图标；自定义人格取名字第一个字。点按打开人格面板。
 class NowPersonaButton extends StatelessWidget {
   const NowPersonaButton({
     super.key,
     required this.label,
     required this.onPressed,
     this.icon,
-    this.sprout = false,
   });
 
   final String label;
   final VoidCallback onPressed;
   final IconData? icon;
-  final bool sprout;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
     final glyphKey = ValueKey((
-      sprout,
       icon,
       label.isEmpty ? '知' : label.substring(0, 1),
     ));
-    final glyph = sprout
-        ? ZhixinMark(key: glyphKey, size: 20)
-        : icon != null
+    final glyph = icon != null
         ? Icon(icon, key: glyphKey, size: 18, color: colors.onPrimaryContainer)
         : Text(
             label.isEmpty ? '知' : label.substring(0, 1),
@@ -173,9 +278,8 @@ class NowPersonaButton extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.text.bodyMedium.copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                    style: theme.text.titleLarge.copyWith(
+                      fontSize: kRootHeaderTitleSize,
                       color: colors.onSurface,
                     ),
                   ),
@@ -790,6 +894,7 @@ class NowSkeleton extends StatelessWidget {
 /// 键盘上的发送键提交。占位文字“知新：问点什么，或拍一道题”与温故区呼应。
 class NowComposerBar extends StatelessWidget {
   const NowComposerBar({
+    this.compact = false,
     super.key,
     required this.controller,
     required this.focusNode,
@@ -799,6 +904,7 @@ class NowComposerBar extends StatelessWidget {
     this.busy = false,
   });
 
+  final bool compact;
   final TextEditingController controller;
   final FocusNode focusNode;
   final VoidCallback onSend;
@@ -827,7 +933,7 @@ class NowComposerBar extends StatelessWidget {
               focusNode: focusNode,
               enabled: !busy,
               minLines: 1,
-              maxLines: 5,
+              maxLines: compact ? 1 : 5,
               textAlignVertical: TextAlignVertical.center,
               textInputAction: TextInputAction.send,
               onSubmit: busy ? null : (_) => onSend(),
