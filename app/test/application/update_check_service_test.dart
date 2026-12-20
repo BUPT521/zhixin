@@ -300,7 +300,7 @@ void main() {
 
   test('可信密钥清单通过时验签通过，内置公钥为空也提示更新', () async {
     final fixture = jsonDecode(
-      File('test/data/cloud/mldsa_vector.json').readAsStringSync(),
+      File('test/data/cloud/release_vector.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final entry = (fixture['releases'] as List).single as Map<String, dynamic>;
     final signed = ServerRelease.fromJson({...entry, 'key_id': 'release-test'});
@@ -317,7 +317,7 @@ void main() {
 
   test('清单的 key_id 不在可信密钥清单里时按签名不通过处理', () async {
     final fixture = jsonDecode(
-      File('test/data/cloud/mldsa_vector.json').readAsStringSync(),
+      File('test/data/cloud/release_vector.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final entry = (fixture['releases'] as List).single as Map<String, dynamic>;
     final signed = ServerRelease.fromJson({
@@ -351,7 +351,6 @@ String _trustJsonFromFixture(Map<String, dynamic> fixture) {
       {
         'id': 'release-test',
         'ed25519_public_key': ed25519,
-        'ml_dsa_public_key': fixture['public'],
         'not_before': '2020-01-01T00:00:00Z',
         'not_after': '2099-01-01T00:00:00Z',
       },

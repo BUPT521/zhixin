@@ -3,7 +3,11 @@
 /// 签名对象是安装包 SHA-256 的小写十六进制字符串本身（64 个 ASCII 字节），
 /// 不是安装包内容；清单里的 `signature` 是 64 字节 Ed25519 签名的 base64。
 /// 公钥来自构建参数里的可信密钥清单，见 `platform/release_signing_key.dart`；
-/// 没有配置清单时退回单把 Ed25519 公钥（PEM）与 ML-DSA-65 公钥。
+/// 没有配置清单时退回单把 Ed25519 公钥（PEM）。
+///
+/// 1.0.0 起客户端只验 Ed25519（ADR-0154 决定 6、复审 4.8）：服务端继续双签，
+/// 清单与可信密钥里的 ML-DSA-65 字段读到也忽略，已装的 0.x 客户端继续按双签
+/// 拒收或接受更新不受影响。
 library;
 
 import 'dart:convert';
@@ -11,18 +15,11 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
-import 'package:purepq/purepq.dart' show MlDsa;
 
 import '../../domain/models/server_models.dart';
 
 /// Ed25519 公钥的原始字节长度；服务端信任文件里存的是裸公钥 base64。
 const int _ed25519PublicKeyLength = 32;
-
-/// ML-DSA-65 公钥的字节长度（FIPS 204 参数集 ML-DSA-65）。
-const int _mlDsa65PublicKeyLength = 1952;
-
-/// ML-DSA-65 签名 base64 的字符长度：3309 字节编码后固定 4412 个字符。
-const int _mlDsa65SignatureBase64Length = 4412;
 
 /// 安装包字节的 SHA-256 小写十六进制，与清单里的 `sha256` 使用同一表示。
 String releaseSha256Hex(List<int> bytes) =>
@@ -32,15 +29,15 @@ String releaseSha256Hex(List<int> bytes) =>
 bool isReleaseSha256Hex(String value) =>
     RegExp(r'^[0-9a-f]{64}$').hasMatch(value.trim());
 
-/// 服务端信任文件里的一把发布密钥：Ed25519 与 ML-DSA-65 公钥，以及生效与撤销时间。
+/// 服务端信任文件里的一把发布密钥：Ed25519 公钥与生效、失效与撤销时间。
 ///
 /// 字段与服务端 `ZHIXIN_RELEASE_TRUST_FILE` 的 `keys` 数组一致。客户端只做验签，
-/// 不持有私钥；整份清单由构建参数 `RELEASE_TRUST_JSON` 随包下发。
+/// 不持有私钥；整份清单由构建参数 `RELEASE_TRUST_JSON` 随包下发。服务端信任
+/// 文件里的 `ml_dsa_public_key` 读到也不使用。
 class ReleaseTrustKey {
   const ReleaseTrustKey({
     required this.id,
     required this.ed25519PublicKey,
-    required this.mlDsaPublicKey,
     required this.notBefore,
     required this.notAfter,
     this.revokedAt,
@@ -56,8 +53,6 @@ class ReleaseTrustKey {
     if (ed25519 == null || ed25519.length != _ed25519PublicKeyLength) {
       return null;
     }
-    final mlDsa = _base64Bytes(json['ml_dsa_public_key']);
-    if (mlDsa == null || mlDsa.length != _mlDsa65PublicKeyLength) return null;
     final notBefore = _parseTrustTime(json['not_before']);
     final notAfter = _parseTrustTime(json['not_after']);
     if (notBefore == null || notAfter == null) return null;
@@ -72,7 +67,6 @@ class ReleaseTrustKey {
     return ReleaseTrustKey(
       id: id.trim(),
       ed25519PublicKey: ed25519,
-      mlDsaPublicKey: mlDsa,
       notBefore: notBefore,
       notAfter: notAfter,
       revokedAt: revokedAt,
@@ -83,9 +77,6 @@ class ReleaseTrustKey {
 
   /// 32 字节 raw Ed25519 公钥。
   final Uint8List ed25519PublicKey;
-
-  /// ML-DSA-65 公钥原始字节。
-  final Uint8List mlDsaPublicKey;
 
   /// 生效时刻（UTC），当前时刻早于它时这把密钥不可用。
   final DateTime notBefore;
@@ -226,65 +217,19 @@ DateTime? _parseTrustTime(Object? value) {
   return DateTime.tryParse(value.trim())?.toUtc();
 }
 
-/// 与 server/cmd/signrelease 保持一致。每项单独编码，避免字段分隔符歧义。
-String _manifestPayload(ServerRelease entry) {
-  final fields = [
-    entry.platform,
-    entry.version,
-    entry.build.toString(),
-    entry.publishedAt,
-    entry.url,
-    entry.sha256,
-    entry.signature,
-    entry.size.toString(),
-    entry.minVersion,
-    entry.notes,
-  ];
-  return fields.map((value) => base64.encode(utf8.encode(value))).join('.');
-}
-
-/// 用 ML-DSA-65 公钥核对整条清单记录的签名。
-bool _verifyMlDsaSignature(ServerRelease entry, List<int> publicKeyBytes) {
-  if (publicKeyBytes.length != _mlDsa65PublicKeyLength) return false;
-  if (entry.mlDsaSignature.length != _mlDsa65SignatureBase64Length) {
-    return false;
-  }
-  final signatureBytes = _base64Bytes(entry.mlDsaSignature);
-  if (signatureBytes == null) return false;
-  try {
-    return MlDsa.mlDsa65.verify(
-      Uint8List.fromList(publicKeyBytes),
-      Uint8List.fromList(
-        utf8.encode('zhixin.release.v2.${_manifestPayload(entry)}'),
-      ),
-      signatureBytes,
-    );
-  } catch (_) {
-    return false;
-  }
-}
-
-/// 用 base64 的 ML-DSA-65 公钥核对清单记录的签名。
-bool verifyManifestSignature(ServerRelease entry, String publicKey) {
-  final keyBytes = _base64Bytes(publicKey);
-  if (keyBytes == null) return false;
-  return _verifyMlDsaSignature(entry, keyBytes);
-}
-
-/// 核对一条发布记录：Ed25519 与 ML-DSA-65 都通过才返回 true。
+/// 核对一条发布记录：Ed25519 通过才返回 true。
 ///
 /// [releaseTrustJson] 非空时只使用清单里的密钥：按 [ServerRelease.keyId] 选择
 /// 一把，为空时按顺序尝试全部在有效期内的密钥；找不到或密钥已过期、未生效、
-/// 已撤销时一律返回 false，不退回单密钥。清单为空时退回 [publicKeyPem] 与
-/// [mlDsaPublicKey] 的单密钥实现，旧构建与现有调用不受影响。
+/// 已撤销时一律返回 false，不退回单密钥。清单为空时退回 [publicKeyPem] 的
+/// 单密钥实现，旧构建与现有调用不受影响。
+///
+/// 清单里的 `ml_dsa_signature` 不再参与验签；服务端仍双签，读到该字段直接忽略。
 ///
 /// [now] 只供测试注入固定时刻，生产路径使用当前时间。
 Future<bool> verifySignedRelease({
   required String publicKeyPem,
   required ServerRelease release,
-  String mlDsaPublicKey = const String.fromEnvironment(
-    'RELEASE_MLDSA_PUBLIC_KEY',
-  ),
   String releaseTrustJson = '',
   DateTime? now,
 }) async {
@@ -307,27 +252,17 @@ Future<bool> verifySignedRelease({
     }
     return false;
   }
-  if (!await verifyReleaseSignature(
+  return verifyReleaseSignature(
     publicKeyPem: publicKeyPem,
     sha256Hex: release.sha256,
     signatureBase64: release.signature,
-  )) {
-    return false;
-  }
-  return verifyManifestSignature(release, mlDsaPublicKey);
+  );
 }
 
-/// 用一把可信密钥核对记录：两项签名都通过才算通过。
-Future<bool> _verifyWithTrustKey(
-  ServerRelease release,
-  ReleaseTrustKey key,
-) async {
-  if (!await _verifyEd25519Signature(
-    publicKeyBytes: key.ed25519PublicKey,
-    sha256Hex: release.sha256,
-    signatureBase64: release.signature,
-  )) {
-    return false;
-  }
-  return _verifyMlDsaSignature(release, key.mlDsaPublicKey);
-}
+/// 用一把可信密钥核对记录：Ed25519 签名通过才算通过。
+Future<bool> _verifyWithTrustKey(ServerRelease release, ReleaseTrustKey key) =>
+    _verifyEd25519Signature(
+      publicKeyBytes: key.ed25519PublicKey,
+      sha256Hex: release.sha256,
+      signatureBase64: release.signature,
+    );
