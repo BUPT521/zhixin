@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../application/continue_service.dart';
-import '../../application/context_service.dart';
 import '../../domain/models/persona.dart';
 import '../../domain/models/question.dart' show LearningRoundKind;
 import '../../domain/models/study.dart';
@@ -100,11 +99,10 @@ class _NowPageState extends State<NowPage>
   /// 账号快照是否已登录；还没读到时为空，不显示未登录说明。
   bool? _signedIn;
 
-  /// 这一轮已经开始的题号（最多 10 个）与它所属的归属日起点。
+  /// 这一轮已经开始的题号（最多 10 个）。
   ///
   /// 返回今天页之后不再单独记账：当前到期列表里已经没有的题号就是做过的题。
   List<String> _roundIds = const [];
-  DateTime? _roundDayStart;
 
   /// 底部悬浮输入条的净高度，供滚动列表底边距同步让位。
   final _composerClearance = ClearanceNotifier(56.0);
@@ -424,8 +422,7 @@ class _NowPageState extends State<NowPage>
   }) {
     final failed = _loadFailure != null && loading;
     final now = AppScope.of(context).clock();
-    final activity = home?.activity;
-    final roundIds = _activeRoundIds(activity);
+    final roundIds = _activeRoundIds();
     final greeting = nowGreeting(
       home,
       now,
@@ -496,17 +493,8 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 当前有效的本轮题号：跨过归属日之后上一轮的题号不再算数。
-  List<String> _activeRoundIds(NowActivity? activity) {
-    if (_roundIds.isEmpty) return const [];
-    final current = activity?.dayStart;
-    final started = _roundDayStart;
-    if (current == null || started == null) return _roundIds;
-    if (current.microsecondsSinceEpoch != started.microsecondsSinceEpoch) {
-      return const [];
-    }
-    return _roundIds;
-  }
+  /// 本轮已经开始的题号；没有开始时为空。
+  List<String> _activeRoundIds() => _roundIds;
 
   /// 横屏双栏让温故与接着来并排，宽竖屏仍将两者放在左栏，窄屏按原顺序单栏。
   Widget _todayContent(
@@ -732,7 +720,6 @@ class _NowPageState extends State<NowPage>
     final startIndex = continuing ? queue.indexOf(remaining.first) : 0;
     setState(() {
       _roundIds = queue;
-      _roundDayStart = home.activity.dayStart;
     });
     await openReviewRound(
       context,

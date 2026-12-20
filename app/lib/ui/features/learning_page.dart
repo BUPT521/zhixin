@@ -22,7 +22,6 @@ import '../design/haptics.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
-import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
@@ -36,7 +35,6 @@ import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'navigation.dart';
 import 'plan_actions.dart';
-import 'question_picker.dart';
 
 /// 题目页按左右两栏排的宽度门槛（界面重设计方案第 6 节），按页面自己拿到的
 /// 宽度判断：宽屏学习库右栏较窄时仍是一列。
@@ -143,12 +141,6 @@ class _LearningPageState extends State<LearningPage>
   BuddyMode? _lastHelpMode;
   String? _lastHelpNotice;
 
-  /// 最近一次求助是否只为这一次请求放开参考解法与历史；失败重试沿用同一次口径。
-  bool _lastHelpRevealHistory = false;
-
-  /// 复习模式下默认收起参考解法与历次作答；进入订正视图时才放开。
-  bool _revealHistoryInReview = false;
-
   /// 用户选择先不看上次答案重做时，隐藏历次尝试，求助不带入旧讨论回答与困难。
   bool _independentRedo = false;
 
@@ -218,11 +210,7 @@ class _LearningPageState extends State<LearningPage>
   // ───────────────────────── 读取与订阅 ─────────────────────────
 
   Stream<QuestionView> _createQuestionStream() =>
-      AppScope.of(context).chat.learning.watchQuestion(
-        widget.questionId,
-        reviewMode: widget.reviewMode,
-        revealHistory: _revealHistoryInReview,
-      );
+      AppScope.of(context).chat.learning.watchQuestion(widget.questionId);
 
   @override
   void didChangeDependencies() {
@@ -536,15 +524,14 @@ class _LearningPageState extends State<LearningPage>
   /// 查看完整讲解：直接请求分步讲解，取消 L1–L5 阶梯与防剧透确认。
   Future<void> _requestFullExplanation() async {
     if (_busy || _submittedView) return;
-    await _askHelp(BuddyMode.explain, revealHistoryInReview: true);
+    await _askHelp(BuddyMode.explain);
   }
 
   /// 提示与讲解共用一次求助：先落草稿，再调 help。
-  Future<void> _askHelp(BuddyMode mode, {bool? revealHistoryInReview}) async {
+  Future<void> _askHelp(BuddyMode mode) async {
     if (_busy || _submittedView) return;
     final app = AppScope.of(context);
     final service = app.chat.learning;
-    final revealHistory = revealHistoryInReview ?? _revealHistoryInReview;
     final progress = AnswerProgress();
     final cancel = LlmCancelToken(progress: progress);
     final token = ++_helpToken;
@@ -560,7 +547,6 @@ class _LearningPageState extends State<LearningPage>
       _lastHelpOutcome = null;
       _lastHelpNotice = null;
       _lastHelpMode = mode;
-      _lastHelpRevealHistory = revealHistory;
     });
     final saved = await _saveDraft(notify: false);
     if (!saved || cancel.isCancelled || token != _helpToken) {
@@ -574,8 +560,6 @@ class _LearningPageState extends State<LearningPage>
       final result = await service.help(
         questionId: widget.questionId,
         mode: mode,
-        reviewMode: widget.reviewMode || _independentRedo || _autoRedoPending,
-        revealHistoryInReview: revealHistory,
         draftInput: _answerDraft.text,
         broughtIdentities: brought,
         cancelToken: cancel,
@@ -639,10 +623,7 @@ class _LearningPageState extends State<LearningPage>
     } else if (mode == BuddyMode.explain || mode == BuddyMode.chat) {
       await _askHelp(mode);
     } else if (mode == BuddyMode.hint) {
-      await _askHelp(
-        BuddyMode.hint,
-        revealHistoryInReview: _lastHelpRevealHistory,
-      );
+      await _askHelp(BuddyMode.hint);
     }
   }
 
@@ -709,11 +690,7 @@ class _LearningPageState extends State<LearningPage>
       }
       if (!mounted) return;
       final attempt = await service.openAttempt(widget.questionId);
-      final revealed = await service.loadQuestion(
-        widget.questionId,
-        reviewMode: widget.reviewMode,
-        revealHistory: true,
-      );
+      final revealed = await service.loadQuestion(widget.questionId);
       if (!mounted) return;
       final prior = revealed.attempts
           .where((item) => item.submitted && item.id != attempt.id)
@@ -741,7 +718,6 @@ class _LearningPageState extends State<LearningPage>
         _manualMastery = null;
         _appliedTransition = null;
         _formBeforeConfirm = null;
-        _revealHistoryInReview = true;
         _draftFocus.unfocus();
       });
       _retryRead();
@@ -817,8 +793,6 @@ class _LearningPageState extends State<LearningPage>
       final result = await app.chat.learning.help(
         questionId: widget.questionId,
         mode: BuddyMode.grade,
-        reviewMode: widget.reviewMode || _independentRedo || _autoRedoPending,
-        revealHistoryInReview: true,
         draftInput: form.answer,
         broughtIdentities: app.broughtSources.identities,
         cancelToken: cancel,
@@ -974,7 +948,6 @@ class _LearningPageState extends State<LearningPage>
         _lastHelpOutcome = null;
         _lastHelpMode = null;
         _lastHelpNotice = null;
-        _lastHelpRevealHistory = false;
       });
       _retryRead();
       _scrollToTop();
@@ -1020,7 +993,6 @@ class _LearningPageState extends State<LearningPage>
           _selfEval = snapshot?.selfEval;
           _manualMastery = snapshot?.manualMastery;
           _formBeforeConfirm = null;
-          _revealHistoryInReview = false;
           _busy = false;
         });
         _retryRead();
@@ -1045,7 +1017,6 @@ class _LearningPageState extends State<LearningPage>
       _manualMastery = null;
       _appliedTransition = null;
       _formBeforeConfirm = null;
-      _revealHistoryInReview = false;
       _busy = false;
       _failure = null;
       _failureIsHelp = false;
@@ -1055,7 +1026,6 @@ class _LearningPageState extends State<LearningPage>
       _lastHelpOutcome = null;
       _lastHelpMode = null;
       _lastHelpNotice = null;
-      _lastHelpRevealHistory = false;
     });
     _retryRead();
   }
@@ -1218,7 +1188,6 @@ class _LearningPageState extends State<LearningPage>
       _lastHelpOutcome = null;
       _lastHelpMode = null;
       _lastHelpNotice = null;
-      _lastHelpRevealHistory = false;
     });
     try {
       await service.openAttempt(widget.questionId, independentRedo: true);
@@ -1233,7 +1202,6 @@ class _LearningPageState extends State<LearningPage>
       }
       setState(() {
         _independentRedo = true;
-        _revealHistoryInReview = false;
         _draftAttemptId = null;
         _lastSavedDraft = const AnswerDraft();
         _draftSaveState = DraftSaveStatus.idle;
@@ -1260,71 +1228,6 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  Future<void> _mergeQuestion(Question target) async {
-    if (_busy || !await _saveDraft() || !mounted) return;
-    final learning = AppScope.of(context).chat.learning;
-    setState(() => _busy = true);
-    try {
-      final choices = await learning.withQuestionTags(
-        (await learning.listQuestions())
-            .where((q) => q.id != target.id)
-            .toList(),
-      );
-      if (!mounted) return;
-      if (choices.isEmpty) {
-        showToast(context, '题库里没有其他题目');
-        return;
-      }
-      final id = await showZhixinSheet<String>(
-        context: context,
-        title: '选择要并入的题目',
-        subtitle: '保留当前题的题干、目标和出处。',
-        detents: const [0.7, 0.92],
-        builder: (_) => QuestionPicker(questions: choices),
-      );
-      if (id == null || !mounted) return;
-      final source = choices.firstWhere((q) => q.id == id);
-      final confirmed = await confirmZhixin(
-        context: context,
-        title: '合并到当前题？',
-        content: Text(
-          '“${truncateCodePoints(source.displayStem, 32)}”将移入回收站。作答、题图、解法、知识点、消息、事项和学习记录将归入当前题，复习取较早的到期日。',
-          maxLines: 8,
-          overflow: TextOverflow.ellipsis,
-        ),
-        confirmLabel: '合并',
-      );
-      if (!confirmed || !mounted) return;
-      final result = await learning.mergeQuestions(
-        sourceId: id,
-        targetId: target.id,
-      );
-      if (!mounted) return;
-      showActionToast(
-        context,
-        '已合并到当前题',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, result.receiptId!),
-      );
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '合并题目',
-          kind: 'merge_questions',
-          kept: '两道题均已保留',
-          next: retryNext,
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _editQuestion() async {
     if (_busy) return;
     final learning = AppScope.of(context).chat.learning;
@@ -1332,10 +1235,7 @@ class _LearningPageState extends State<LearningPage>
     final Question question;
     try {
       // 编辑前读取完整题目，避免只改题干时把参考解法写回空串。
-      question = (await learning.loadQuestion(
-        widget.questionId,
-        revealHistory: true,
-      )).question;
+      question = (await learning.loadQuestion(widget.questionId)).question;
     } catch (error, stack) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -1517,10 +1417,7 @@ class _LearningPageState extends State<LearningPage>
                 ),
                 showBack: true,
                 onBack: view == null ? null : () => unawaited(_handleBack()),
-                actions: [
-                  if (view != null)
-                    moreMenu(itemsBuilder: () => _menuItems(view)),
-                ],
+                actions: [if (view != null) moreMenu(itemsBuilder: _menuItems)],
               ),
               child: Builder(
                 builder: (context) => view == null
@@ -1548,7 +1445,7 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  List<ZhixinMenuItem> _menuItems(QuestionView view) {
+  List<ZhixinMenuItem> _menuItems() {
     final items = <ZhixinMenuItem>[];
     if (!_submittedView) {
       if (_isRound) {
@@ -1578,15 +1475,6 @@ class _LearningPageState extends State<LearningPage>
           ),
         );
       }
-    }
-    if (!_isRound && !_reviewContext && !_submittedView) {
-      items.add(
-        ZhixinMenuItem(
-          label: '合并其他题目',
-          enabled: !_busy,
-          onSelected: () => unawaited(_mergeQuestion(view.question)),
-        ),
-      );
     }
     items.add(
       ZhixinMenuItem(
