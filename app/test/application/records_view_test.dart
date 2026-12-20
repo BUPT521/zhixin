@@ -115,7 +115,7 @@ void main() {
     Future<String> seed(int index) async {
       final id = await questions.create(stem: '第 $index 题');
       await attempts.ensureOpen(id);
-      await questions.setTags(id, ['知识点 $index']);
+      await questions.setTags(id, ['标签 $index']);
       return id;
     }
 
@@ -137,7 +137,7 @@ void main() {
 
     expect(view.questions, hasLength(24));
     final first = view.questions.firstWhere((q) => q.stem == '第 0 题');
-    expect(first.tags.single, '知识点 0');
+    expect(first.tags.single, '标签 0');
     expect(first.openDraft, isNotNull);
     expect(first.lastAttempt, isNull);
   });

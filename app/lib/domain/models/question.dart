@@ -68,7 +68,7 @@ class Question {
   final List<String> imageHashes;
   final String referenceSolution;
 
-  /// 规范化后的知识点名称数组（01 `question.tags`）。
+  /// 规范化后的标签名称数组（01 `question.tags`）。
   final List<String> tags;
   final QuestionMastery mastery;
   final int intervalDays;

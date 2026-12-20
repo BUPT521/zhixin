@@ -11,7 +11,7 @@ import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
 
-/// 独立题目（01 `question`）：题干、参考解法、掌握度、间隔复习调度、知识点标签
+/// 独立题目（01 `question`）：题干、参考解法、掌握度、间隔复习调度、标签
 /// 与来源讨论链接。
 ///
 /// 写入一律经 [WriteTransactions]：业务行与 `sync_outbox` 同一次提交，推送阶段
@@ -75,7 +75,7 @@ class QuestionRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
-  /// 题库列表：按课程、材料、掌握度或知识点筛选，按最近练习时间倒序。
+  /// 题库列表：按课程、材料、掌握度或标签筛选，按最近练习时间倒序。
   Future<List<Question>> list({
     String? goalId,
     String? materialId,
@@ -234,7 +234,7 @@ class QuestionRepository {
     }),
   );
 
-  /// 覆盖知识点名称数组；去空白、去重并保持字典序，多端并发按后写覆盖。
+  /// 覆盖标签名称数组；去空白、去重并保持字典序，多端并发按后写覆盖。
   Future<void> setTags(
     String questionId,
     Iterable<String> names, {

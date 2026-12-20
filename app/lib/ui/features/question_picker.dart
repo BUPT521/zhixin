@@ -88,7 +88,7 @@ String _clip(String text, int max) {
   return flat.length <= max ? flat : '${flat.substring(0, max)}…';
 }
 
-/// 题目候选：按题干与知识点在本机过滤，输入变化即时生效。
+/// 题目候选：按题干与标签在本机过滤，输入变化即时生效。
 class QuestionPicker extends StatefulWidget {
   const QuestionPicker({super.key, required this.questions});
 
@@ -136,7 +136,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
         ZhixinSearchField(
           key: const ValueKey('question-picker-search'),
           controller: _query,
-          hint: '按题干或知识点查找',
+          hint: '按题干或标签查找',
           onChanged: _apply,
           onSubmitted: _apply,
           onCleared: () => _apply(''),

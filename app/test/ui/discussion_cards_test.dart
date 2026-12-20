@@ -203,7 +203,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
   });
 
-  testWidgets('题目提案合在一张提案卡里逐题勾选，写明题干、页码、题图、知识点与参考解法', (tester) async {
+  testWidgets('题目提案合在一张提案卡里逐题勾选，写明题干、页码、题图、标签与参考解法', (tester) async {
     List<PendingQuestionProposal>? accepted;
     await tester.pumpWidget(
       wrap(
@@ -230,7 +230,7 @@ void main() {
     expect(find.text('已知数列极限，证明收敛'), findsOneWidget);
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('第 12 页 · 含 2 张题图'), findsOneWidget);
-    expect(find.text('知识点：数列极限、单调有界'), findsOneWidget);
+    expect(find.text('标签：数列极限、单调有界'), findsOneWidget);
     expect(find.text('参考解法：先判断单调有界，再取极限。'), findsOneWidget);
 
     // 取消第二道题：只收被勾选的那一道。
@@ -264,7 +264,7 @@ void main() {
 
     expect(find.text('识别出 1 道题'), findsOneWidget);
     expect(find.text('补全证明'), findsOneWidget);
-    expect(find.textContaining('知识点'), findsNothing);
+    expect(find.textContaining('标签'), findsNothing);
     expect(find.textContaining('参考解法'), findsNothing);
     expect(find.textContaining('含 0 张题图'), findsNothing);
     expect(tester.takeException(), isNull);

@@ -158,7 +158,7 @@ class RecordsView {
   final List<ConversationRecord> records;
   final List<Question> questions;
 
-  /// 题库里出现过的知识点名称，供筛选面板使用。
+  /// 题库里出现过的标签名称，供筛选面板使用。
   final List<String> tags;
 }
 
@@ -879,7 +879,7 @@ class LearningService {
     await questions.setTags(questionId, names);
   }
 
-  /// 改写题干、参考解法与知识点标签；掌握度与复习调度保持不变。
+  /// 改写题干、参考解法与标签；掌握度与复习调度保持不变。
   Future<void> updateQuestionContent(
     String questionId, {
     required String stem,
