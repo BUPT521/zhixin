@@ -252,7 +252,7 @@ void main() {
     expect(tombstone['id'], itemId);
     expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
     expect(tombstone['title'], '');
-    expect(tombstone['note'], '');
+    expect(tombstone['start_at'], isNull);
     expect(await trash.entries(), isEmpty, reason: '墓碑没有正文，回收站不再列出');
     expect(
       (await selectRows(
@@ -437,12 +437,11 @@ void main() {
     expect(push.payload, isNull, reason: '推送墓碑只带删除事实，与云端 Sync v2 的永久轻量墓碑一致');
   });
 
-  test('题目到期清理只留墓碑，作答与标签关联硬删除', () async {
+  test('题目到期清理只留墓碑，作答硬删除', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
-    final tags = KnowledgeTagRepository(rig.db, clock: clock.call);
-    final questions = QuestionRepository(rig.db, tags: tags, clock: clock.call);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
     final attempts = AttemptRepository(rig.db, clock: clock.call);
     const imageHash =
         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -450,9 +449,8 @@ void main() {
       stem: '求极限',
       imageHashes: const [imageHash],
       referenceSolution: '用洛必达法则',
+      tags: const ['微积分'],
     );
-    final tagId = await tags.ensure('微积分');
-    await tags.attach(questionId, tagId);
     await attempts.ensureOpen(questionId, draftText: '先通分');
     await questions.delete(questionId);
     await _confirmDelete(rig, 'question', questionId);
@@ -472,16 +470,6 @@ void main() {
       await selectRows(
         rig.db,
         'attempt',
-        where: 'question_id = ?',
-        whereArgs: [questionId],
-      ),
-      isEmpty,
-      reason: '子表继续硬删除',
-    );
-    expect(
-      await selectRows(
-        rig.db,
-        'question_tag',
         where: 'question_id = ?',
         whereArgs: [questionId],
       ),
@@ -553,10 +541,11 @@ void main() {
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db, clock: clock.call);
     final memories = MemoryRepository(rig.db, clock: clock.call);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
     final goalId = await tasks.createGoal(title: '期末复习');
-    final itemId = await tasks.createItem(title: '整理错题', goalId: goalId);
+    final itemId = await questions.create(stem: '整理错题', goalId: goalId);
     final memoryId = await memories.create(content: '喜欢先看例子再看定义');
-    final itemBefore = (await _row(rig, 'plan_item', itemId))!;
+    final itemBefore = (await _row(rig, 'question', itemId))!;
     await tasks.deleteGoal(goalId);
     await memories.delete(memoryId);
     await _confirmDelete(rig, 'learning_goal', goalId);
@@ -574,7 +563,7 @@ void main() {
     expect(memory['deleted_at'], isNotNull);
 
     // 父行保留之后外键级联不会触发，子行的归属与审计时间保持原样。
-    final itemAfter = (await _row(rig, 'plan_item', itemId))!;
+    final itemAfter = (await _row(rig, 'question', itemId))!;
     expect(itemAfter['goal_id'], goalId);
     expect(itemAfter['updated_at'], itemBefore['updated_at']);
     expect(await trash.entries(), isEmpty);
