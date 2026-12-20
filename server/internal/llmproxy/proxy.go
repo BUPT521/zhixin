@@ -535,13 +535,14 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		writeUpstreamStatus(w, r, reply.status, reply.retryAfter)
 		return
 	}
+	adapter := newDSMLAdapter(reply.route, fields)
 	if !stream {
 		// 非流式正文在写回客户端期间仍占用实例预算：占位从读取响应时开始，写回
 		// 结束之后才归还，否则并发写回时实际持有的字节会超过 MaxInstanceBytes。
 		defer reply.releaseBody()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.status)
-		_, _ = w.Write(reply.body)
+		_, _ = w.Write(adapter.response(reply.body))
 		return
 	}
 
@@ -553,7 +554,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if p.cfg.MaxResponseBytes > 0 {
 		body = &streamLimit{body: body, left: p.cfg.MaxResponseBytes}
 	}
-	result, end, streamErr, clientWriteFailed := p.forwardStream(reqCtx, w, body, reply.stream, deadline, &reply.stats)
+	result, end, streamErr, clientWriteFailed := p.forwardStream(reqCtx, w, body, reply.stream, deadline, &reply.stats, adapter)
 	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
 	outcome := end.outcome()
 	outcome.sourceReached = true
@@ -1779,10 +1780,10 @@ func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemp
 }
 
 func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
-	return p.forwardStream(ctx, w, body, closer, deadline, &streamStats{})
+	return p.forwardStream(ctx, w, body, closer, deadline, &streamStats{}, nil)
 }
 
-func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
+func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats, adapter *dsmlAdapter) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
 	now := p.now
 	if now == nil {
 		now = time.Now
@@ -1826,14 +1827,21 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 					block = append(block, '\n')
 				}
 				completion, usage := parseStreamData(data, &progress)
+				lines, runes, adaptErr := adapter.event(block, data, &progress)
+				if adaptErr != nil {
+					q.finish(adaptErr)
+					return
+				}
 				ev := streamQueuedEvent{
 					progress:       progress,
-					lines:          [][]byte{block},
-					bytes:          len(block),
-					textRunes:      streamTextDeltaRunes(data),
+					lines:          lines,
+					textRunes:      runes,
 					completion:     completion,
 					outputEstimate: streamOutputTokens(data),
 					usage:          usage,
+				}
+				for _, line := range lines {
+					ev.bytes += len(line)
 				}
 				stats.runes += ev.textRunes
 				if !q.push(readCtx, ev) {

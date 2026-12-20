@@ -1,0 +1,257 @@
+package llmproxy
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/BUPT521/zhixin/server/internal/config"
+	"github.com/BUPT521/zhixin/server/internal/testutil"
+)
+
+const (
+	dsmlTools    = "[{\"type\":\"function\",\"name\":\"search\"}]"
+	invokeSearch = dsmlOpen + " invoke name=\"search\">"
+	endSearch    = dsmlClose + " invoke>"
+	queryParam   = dsmlOpen + " parameter name=\"query\">内部参数" + dsmlClose + " parameter>"
+	searchBlock  = invokeSearch + queryParam + endSearch
+)
+
+func testDSML(choice string) *dsmlAdapter {
+	fields := map[string]json.RawMessage{"tools": []byte(dsmlTools), "tool_choice": []byte(choice)}
+	return newDSMLAdapter(liveRoute{Provider: &liveProvider{ProviderRecord: ProviderRecord{BaseURL: "https://api.deepseek.com/v1"}}}, fields)
+}
+
+func TestDSMLSplit(t *testing.T) {
+	for _, wrapper := range []string{"", "calls", "function_calls", "tool_calls"} {
+		block := searchBlock
+		if wrapper != "" {
+			block = dsmlOpen + wrapper + ">" + block + dsmlClose + wrapper + ">"
+		}
+		raw := "前" + block + "中" + block + "后"
+		for i := range raw {
+			a := testDSML("\"auto\"")
+			var s dsmlText
+			first := s.feed(a, raw[:i], false)
+			got := first + s.feed(a, raw[i:], true)
+			if got != "前中后" || len(a.calls) != 1 || a.calls[0]["arguments"] != "{\"query\":\"内部参数\"}" {
+				t.Fatalf("%s at %d: %q %+v", wrapper, i, got, a.calls)
+			}
+		}
+	}
+	var s dsmlText
+	a := testDSML("")
+	want := []string{"x ", "", "< 2", " ", "<x>"}
+	for i, part := range []string{"x ", "<", " 2", " <", "x>"} {
+		if got := s.feed(a, part, false); got != want[i] {
+			t.Fatalf("step %d: %q, want %q", i, got, want[i])
+		}
+	}
+	if len(a.calls) != 0 {
+		t.Fatal(a.calls)
+	}
+}
+
+func TestDSMLArguments(t *testing.T) {
+	nested := dsmlOpen + " parameter name=\"input\" string=\"false\">[{\"type\":\"input_text\",\"text\":\"{\\\"limit\\\":9007199254740993}\"}]" + dsmlClose + " parameter>"
+	typed := dsmlOpen + "parameter name=\"active\" string=\"false\">true" + dsmlClose + "parameter>"
+	a := testDSML("{\"type\":\"function\",\"name\":\"search\"}")
+	new(dsmlText).feed(a, invokeSearch+nested+typed+endSearch+searchBlock, true)
+	if len(a.calls) != 2 || a.calls[0]["arguments"] != "{\"active\":true,\"limit\":9007199254740993}" || a.calls[0]["call_id"] == a.calls[1]["call_id"] {
+		t.Fatal(a.calls)
+	}
+	for _, tc := range []struct{ choice, block string }{
+		{"\"none\"", searchBlock},
+		{"{\"type\":\"function\",\"name\":\"other\"}", searchBlock},
+		{"", strings.Replace(searchBlock, "search", "other", 1)},
+		{"", invokeSearch + queryParam},
+		{"", dsmlOpen + "calls>" + searchBlock},
+		{"", invokeSearch + queryParam + queryParam + endSearch},
+		{"", invokeSearch + strings.Replace(typed, "true", "broken", 1) + endSearch},
+		{"", strings.Replace(searchBlock, "内部参数", strings.Repeat("x", maxDSMLBytes), 1)},
+	} {
+		a := testDSML(tc.choice)
+		if got := new(dsmlText).feed(a, "前"+tc.block, true); got != "前" || len(a.calls) != 0 {
+			t.Fatalf("got %q calls=%v", got, a.calls)
+		}
+	}
+}
+
+func dsmlMessage(text string) dsmlObject {
+	return dsmlObject{"type": "message", "content": []any{dsmlObject{"type": "output_text", "text": text}}}
+}
+
+func TestDSMLNativeAndIncomplete(t *testing.T) {
+	for _, status := range []string{"completed", "incomplete", "failed"} {
+		output := []any{dsmlMessage(searchBlock)}
+		if status == "completed" {
+			output = append(output, dsmlObject{"type": "function_call", "name": "search", "call_id": "native"})
+		}
+		body, _ := json.Marshal(dsmlObject{"status": status, "output": output})
+		got := testDSML("").response(body)
+		if bytes.Contains(got, []byte("DSML")) || bytes.Contains(got, []byte("fc_")) || (status == "completed" && !bytes.Contains(got, []byte("native"))) {
+			t.Fatal(string(got))
+		}
+	}
+	if a := newDSMLAdapter(liveRoute{Provider: &liveProvider{}, Route: Route{UpstreamModel: "other"}}, map[string]json.RawMessage{"tools": []byte(dsmlTools)}); a != nil {
+		t.Fatal("unrelated route")
+	}
+}
+
+func TestDSMLStreamTermination(t *testing.T) {
+	for _, end := range []string{"response.failed", "response.incomplete", "response.completed", "[DONE]"} {
+		t.Run(end, func(t *testing.T) {
+			a := testDSML("")
+			var progress streamProgress
+			send := func(event dsmlObject) [][]byte {
+				block := dsmlEvent(event)
+				if event == nil {
+					block = []byte("data: [DONE]\n\n")
+				}
+				data := streamEventData(block)
+				parseStreamData(data, &progress)
+				lines, _, err := a.event(block, data, &progress)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return lines
+			}
+			delta := func(index int, text string) string {
+				lines := send(dsmlObject{"type": "response.output_text.delta", "output_index": index, "delta": text})
+				obj := decodeDSMLJSON(string(streamEventData(lines[0]))).(dsmlObject)
+				return obj["delta"].(string)
+			}
+			if delta(0, "x <") != "x " || delta(1, invokeSearch) != "" ||
+				delta(0, " 3 <") != "< 3 " || delta(1, queryParam+endSearch) != "" {
+				t.Fatal("正文与工具调用相互干扰")
+			}
+			var terminal dsmlObject
+			if end != "[DONE]" {
+				terminal = dsmlObject{"type": end}
+			}
+			lines := send(terminal)
+			tail := decodeDSMLJSON(string(streamEventData(lines[0]))).(dsmlObject)
+			if tail["delta"] != "<" || dsmlIndex(tail["sequence_number"]) != 4 {
+				t.Fatal(tail)
+			}
+			want := 2
+			if end == "response.completed" || end == "[DONE]" {
+				want += 4
+				added := decodeDSMLJSON(string(streamEventData(lines[1]))).(dsmlObject)
+				if dsmlIndex(added["output_index"]) != 2 {
+					t.Fatal(added)
+				}
+			}
+			if len(lines) != want || len(send(nil)) != 1 {
+				t.Fatalf("unexpected events: %s", lines)
+			}
+		})
+	}
+}
+
+func TestDSMLProxy(t *testing.T) {
+	raw := "前" + searchBlock + "后"
+	item := dsmlMessage(raw)
+	response := dsmlObject{"id": "resp", "status": "completed", "output": []any{item}, "usage": dsmlObject{"total_tokens": 120}}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Stream bool }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if !req.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(response)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		seq := 0
+		emit := func(obj dsmlObject) {
+			obj["sequence_number"] = seq
+			seq++
+			_, _ = w.Write(dsmlEvent(obj))
+		}
+		for _, ch := range raw {
+			emit(dsmlObject{"type": "response.output_text.delta", "output_index": 0, "delta": string(ch)})
+		}
+		emit(dsmlObject{"type": "response.output_text.done", "text": raw})
+		emit(dsmlObject{"type": "response.content_part.done", "part": item["content"].([]any)[0]})
+		emit(dsmlObject{"type": "response.output_item.done", "item": item})
+		emit(dsmlObject{"type": "response.completed", "response": response})
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	cfg := baseConfig()
+	cfg.DailyMicroYuan = 65536
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
+		putProvider(t, c, box, "up", upstream.URL, "test")
+		putModel(t, c, ModelRecord{Name: "chat", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash", SupportsTools: true}}})
+	})
+	token := signIn(t, env.authSvc, "dsml@example.com")
+	for _, stream := range []bool{false, true} {
+		body, _ := json.Marshal(dsmlObject{"model": "chat", "input": []any{}, "tools": json.RawMessage(dsmlTools), "stream": stream})
+		data := testutil.ReadBody(t, env.c.Do(http.MethodPost, "/v1/llm/responses", token, bytes.NewReader(body), nil))
+		if bytes.Contains(data, []byte("DSML")) {
+			t.Fatalf("marker leaked: %s", data)
+		}
+		if !stream {
+			if !bytes.Contains(data, []byte("前后")) || bytes.Count(data, []byte("function_call")) != 1 || !bytes.Contains(data, []byte("内部参数")) {
+				t.Fatal(string(data))
+			}
+			continue
+		}
+		rd := bufio.NewReader(bytes.NewReader(data))
+		var text, callID string
+		var kinds []string
+		seq := 0
+		for {
+			block, err := readStreamEvent(rd)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := streamEventData(block)
+			if len(payload) == 0 || string(payload) == "[DONE]" {
+				continue
+			}
+			obj, ok := decodeDSMLJSON(string(payload)).(dsmlObject)
+			if !ok || dsmlIndex(obj["sequence_number"]) != seq {
+				t.Fatalf("seq %d: %s", seq, payload)
+			}
+			seq++
+			kind := obj["type"].(string)
+			if kind == "response.output_text.delta" {
+				text += obj["delta"].(string)
+				continue
+			}
+			kinds = append(kinds, kind)
+			if kind == "response.output_item.done" && dsmlIndex(obj["output_index"]) == 1 {
+				call := obj["item"].(dsmlObject)
+				callID = call["call_id"].(string)
+				if call["arguments"] != "{\"query\":\"内部参数\"}" {
+					t.Fatal(call)
+				}
+			}
+			if kind == "response.completed" && (callID == "" || !bytes.Contains(payload, []byte(callID)) || bytes.Count(payload, []byte("function_call")) != 1) {
+				t.Fatal(string(payload))
+			}
+		}
+		if text != "前后" || strings.Join(kinds, ",") != "response.output_text.done,response.content_part.done,response.output_item.done,response.output_item.added,response.function_call_arguments.delta,response.function_call_arguments.done,response.output_item.done,response.completed" {
+			t.Fatalf("%q %v", text, kinds)
+		}
+	}
+	var quota struct {
+		Used int64 `json:"used_points"`
+	}
+	if code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota); code != http.StatusOK || quota.Used != 240 {
+		t.Fatalf("usage: %d %+v", code, quota)
+	}
+}
