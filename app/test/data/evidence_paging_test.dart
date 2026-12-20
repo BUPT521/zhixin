@@ -3,7 +3,6 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -15,7 +14,7 @@ import '../support/test_db.dart';
 /// 四类来源各有命中、且时间精度只到秒的语料：字面查找要分页读完全部候选。
 Future<void> _seed(RawDatabase db) async {
   final conversations = ConversationRepository(db);
-  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final questions = QuestionRepository(db);
   final attempts = AttemptRepository(db);
   final materials = MaterialRepository(db);
 

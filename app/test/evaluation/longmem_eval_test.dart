@@ -7,7 +7,6 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -99,7 +98,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
-  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final questions = QuestionRepository(db);
   final attempts = AttemptRepository(db);
 
   final goalProbability = await tasks.createGoal(title: '概率论期末');
@@ -186,7 +185,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     questionProbability,
     sourceMessageId: questionMsg.id,
   );
-  await attempts.raiseHintLevel(helped.id, 1);
+  await attempts.markUsedHint(helped.id);
   await attempts.setModelAssessment(
     helped.id,
     result: AttemptModelResult.correct,
@@ -242,10 +241,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     whereArgs: [wrong.id],
   );
 
-  final independent = await attempts.ensureOpen(
-    questionProbability,
-    redoOfAttemptId: helped.id,
-  );
+  final independent = await attempts.ensureOpen(questionProbability);
   await attempts.submit(
     independent.id,
     answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',

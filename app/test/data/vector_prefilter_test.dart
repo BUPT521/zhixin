@@ -5,7 +5,6 @@ import 'package:zhixin/data/db/drift/queries/evidence_scope.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
@@ -181,7 +180,7 @@ Future<_Fixture> _seedFixture(RawDatabase raw, Random random) async {
   final tasks = TaskRepository(raw);
   final materials = MaterialRepository(raw);
   final conversations = ConversationRepository(raw);
-  final questions = QuestionRepository(raw, tags: KnowledgeTagRepository(raw));
+  final questions = QuestionRepository(raw);
   final attempts = AttemptRepository(raw);
 
   final goals = [

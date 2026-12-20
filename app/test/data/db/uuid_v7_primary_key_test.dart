@@ -9,6 +9,7 @@ import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/domain/rules/uuid_v7.dart';
 
 import '../../support/test_db.dart';
@@ -143,12 +144,12 @@ void main() {
     );
     final questionId = await questions.create(
       goalId: goalId,
-      conversationId: conversationId,
+      originLink: ZhixinLink.conversation(conversationId),
       materialId: materialId,
       pageNo: 1,
       stem: '求 P(A|B)',
+      tags: const ['条件概率'],
     );
-    await questions.setTags(questionId, ['条件概率']);
     final attempt = await attempts.ensureOpen(questionId);
     final message = await conversations.append(
       conversationId,
@@ -158,8 +159,12 @@ void main() {
     final itemId = await tasks.createItem(
       title: '整理笔记',
       questionId: questionId,
+      startAt: DateTime.utc(2026, 11, 17),
     );
-    final memoryId = await memories.create(content: '先给提示，再看完整解答');
+    final memoryId = await memories.create(
+      content: '先给提示，再看完整解答',
+      link: ZhixinLink.conversation(conversationId),
+    );
 
     final ids = <String, String>{
       'learning_goal': goalId,
@@ -227,6 +232,7 @@ void main() {
       final itemId = await tasks.createItem(
         title: '整理笔记',
         questionId: questionId,
+        startAt: DateTime.utc(2026, 11, 18),
         transaction: txn,
       );
       return (
@@ -246,6 +252,9 @@ void main() {
       whereArgs: [written.itemId],
     )).single;
     expect(itemRow['question_id'], written.questionId);
+    expect(itemRow['title'], '整理笔记');
+    expect(itemRow['status'], 'todo');
+    expect(itemRow['start_at'], '2026-11-18T00:00:00.000Z');
 
     final attemptRow = (await selectRows(
       rig.raw,
@@ -254,6 +263,19 @@ void main() {
       whereArgs: [written.attemptId],
     )).single;
     expect(attemptRow['question_id'], written.questionId);
+    expect(attemptRow['used_hint'], 0);
+
+    final questionRow = (await selectRows(
+      rig.raw,
+      'question',
+      where: 'id = ?',
+      whereArgs: [written.questionId],
+    )).single;
+    expect(questionRow['goal_id'], written.goalId);
+    expect(
+      questionRow['origin_link'],
+      ZhixinLink.conversation(written.conversationId).uri,
+    );
 
     final messageRow = (await selectRows(
       rig.raw,

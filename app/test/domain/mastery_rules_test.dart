@@ -1,24 +1,31 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/rules/mastery_rules.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
-import 'package:zhixin/domain/rules/uuid_v5.dart';
 
 void main() {
-  test('SM-2 根据错题历史调节长间隔，深提示重置，未判定不影响易度', () {
+  test('SM-2 按答错、借助提示答对与独立答对三档评分，未判定不影响易度', () {
     const initial = Sm2State();
-    final once = initial.record(true, 0);
-    final twice = once.record(true, 0);
+    final once = initial.record(true, false);
+    final twice = once.record(true, false);
     expect(initial.interval(0), 1);
     expect(once.interval(1), 6);
     expect(twice.interval(6), 17);
     expect(
-      initial.record(false, 0).record(true, 0).record(true, 0).interval(6),
+      initial
+          .record(false, false)
+          .record(true, false)
+          .record(true, false)
+          .interval(6),
       13,
     );
-    expect(twice.record(true, 3).interval(6), 1);
-    expect(twice.record(null, 5), same(twice));
+    expect(twice.record(true, true).interval(6), 1);
+    expect(twice.record(null, true), same(twice));
     expect(
-      initial.record(false, 0).record(false, 0).record(false, 0).ease,
+      initial
+          .record(false, false)
+          .record(false, false)
+          .record(false, false)
+          .ease,
       130,
     );
   });
@@ -29,21 +36,7 @@ void main() {
     expect(requiredDateTime('2026-12-15T22:05:09.042Z'), utc);
   });
 
-  test('knowledge_tag 与 question_tag UUIDv5 主键按全局规范键确定性防重', () {
-    final normA = normalizeKnowledgeTagName('  线性代数   特征值  ');
-    final normB = normalizeKnowledgeTagName('线性代数 特征值');
-    expect(normA, normB);
-    expect(
-      knowledgeTagId(normalizedName: normA),
-      knowledgeTagId(normalizedName: normB),
-    );
-    expect(
-      knowledgeTagId(normalizedName: normA),
-      isNot(knowledgeTagId(normalizedName: '概率论 特征值')),
-    );
-  });
-
-  test('间隔重复与掌握度跃迁：mastered 强制清空 nextReviewAt，提示交付才推进', () {
+  test('间隔重复与掌握度跃迁：mastered 强制清空 nextReviewAt，提示归入模糊', () {
     final now = DateTime.utc(2026, 12, 15, 10);
 
     // 独立答对（初始 -> basic, 1天）
@@ -52,7 +45,7 @@ void main() {
       currentIntervalDays: 0,
       currentReviewCount: 0,
       isCorrect: true,
-      maxHintLevel: 0,
+      usedHint: false,
       now: now,
     );
     expect(step1.mastery, QuestionMastery.basic);
@@ -66,11 +59,24 @@ void main() {
       currentReviewCount: 3,
       memory: const Sm2State(successes: 3, ease: 280),
       isCorrect: true,
-      maxHintLevel: 0,
+      usedHint: false,
       now: now,
     );
     expect(stepMastered.mastery, QuestionMastery.mastered);
     expect(stepMastered.nextReviewAt, isNull);
+
+    // 借助提示答对 -> 模糊，间隔最多 3 天，不直接升到已掌握
+    final hinted = nextMasteryTransition(
+      currentMastery: QuestionMastery.unmastered,
+      currentIntervalDays: 0,
+      currentReviewCount: 0,
+      isCorrect: true,
+      usedHint: true,
+      now: now,
+    );
+    expect(hinted.mastery, QuestionMastery.vague);
+    expect(hinted.intervalDays, lessThanOrEqualTo(3));
+    expect(hinted.nextReviewAt, isNotNull);
 
     // 标定答错 -> 重置 1 天，mastered 降为 vague，其余降为 unmastered
     final wrongFromMastered = nextMasteryTransition(
@@ -78,28 +84,48 @@ void main() {
       currentIntervalDays: 15,
       currentReviewCount: 5,
       isCorrect: false,
-      maxHintLevel: 0,
+      usedHint: false,
       now: now,
     );
     expect(wrongFromMastered.mastery, QuestionMastery.vague);
     expect(wrongFromMastered.intervalDays, 1);
 
-    // 提示交付：空内容不推进，非空有效内容向前取最大值
-    expect(
-      advanceDeliveredHintLevel(
-        currentMaxHintLevel: 1,
-        deliveredLevel: 3,
-        deliveredContent: '   ',
-      ),
-      1,
+    // 未判定对错时保留当前掌握度，不提前升级
+    final undecided = nextMasteryTransition(
+      currentMastery: QuestionMastery.basic,
+      currentIntervalDays: 6,
+      currentReviewCount: 2,
+      isCorrect: null,
+      usedHint: false,
+      now: now,
     );
-    expect(
-      advanceDeliveredHintLevel(
-        currentMaxHintLevel: 1,
-        deliveredLevel: 3,
-        deliveredContent: '尝试写出贝叶斯公式分子部分。',
-      ),
-      3,
+    expect(undecided.mastery, QuestionMastery.basic);
+    expect(undecided.nextReviewAt, isNotNull);
+  });
+
+  test('手动覆盖掌握度：标定已掌握清空到期时间，其余档位给出至少一天间隔', () {
+    final now = DateTime.utc(2026, 12, 15, 10);
+
+    final mastered = manualMasteryOverride(
+      targetMastery: QuestionMastery.mastered,
+      currentIntervalDays: 6,
+      currentReviewCount: 2,
+      now: now,
     );
+    expect(mastered.mastery, QuestionMastery.mastered);
+    expect(mastered.nextReviewAt, isNull);
+    expect(mastered.reviewCount, 2);
+
+    final vague = manualMasteryOverride(
+      targetMastery: QuestionMastery.vague,
+      currentIntervalDays: 6,
+      currentReviewCount: 2,
+      now: now,
+    );
+    expect(vague.mastery, QuestionMastery.vague);
+    expect(vague.intervalDays, 1);
+    expect(vague.nextReviewAt, now.add(const Duration(days: 1)));
+
+    expect(skippedNextReviewAt(now), now.add(const Duration(days: 1)));
   });
 }

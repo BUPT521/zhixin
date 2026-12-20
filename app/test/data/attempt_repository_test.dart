@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -27,7 +26,7 @@ void main() {
   test('作答记录按题目聚合：区分未提交草稿与最近一次已提交结果', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final questionId = await _createQuestion(
       questions,
@@ -40,9 +39,9 @@ void main() {
     expect((await attempts.openFor(questionId))?.id, first.id);
     expect(await attempts.latestSubmitted(questionId), isNull);
 
-    await attempts.raiseHintLevel(first.id, 2);
+    await attempts.markUsedHint(first.id);
     var stored = await attempts.forQuestion(questionId);
-    expect(stored.single.maxHintLevel, 2);
+    expect(stored.single.usedHint, isTrue);
 
     await attempts.submit(first.id, answerText: '用夹逼准则', isCorrect: true);
     expect(await attempts.openFor(questionId), isNull);
@@ -52,12 +51,9 @@ void main() {
     expect(latestFirst.isCorrect, isTrue);
     expect(latestFirst.answerText, '用夹逼准则');
 
-    final second = await attempts.ensureOpen(
-      questionId,
-      redoOfAttemptId: first.id,
-    );
+    final second = await attempts.ensureOpen(questionId);
     expect(second.id, isNot(first.id));
-    expect(second.redoOfAttemptId, first.id);
+    expect(second.submitted, isFalse);
     await attempts.submit(second.id, answerText: '写不出步骤', isCorrect: false);
 
     stored = await attempts.forQuestion(questionId);
@@ -68,7 +64,7 @@ void main() {
   test('模型批改与用户自评分别写入各自字段', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final questionId = await _createQuestion(questions, attempts, stem: '求导数');
     final attempt = await attempts.ensureOpen(questionId);
@@ -95,7 +91,7 @@ void main() {
   test('保存草稿写入内容并可清空', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final questionId = await _createQuestion(questions, attempts, stem: '写出推导');
     final attempt = await attempts.ensureOpen(questionId);
@@ -123,7 +119,7 @@ void main() {
     addTearDown(db.close);
     final tasks = TaskRepository(db);
     final goalId = await tasks.createGoal(title: '数学分析');
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
 
     final hash = 'b' * 64;
@@ -142,11 +138,10 @@ void main() {
     expect(await attempts.forQuestion(photoId), hasLength(1));
   });
 
-  test('整页题目的最近作答、草稿与标签按主键批量取回', () async {
+  test('整页题目的最近作答与草稿按主键批量取回，标签随题读写', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final tags = KnowledgeTagRepository(db);
-    final questions = QuestionRepository(db, tags: tags);
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
 
     final retried = await _createQuestion(questions, attempts, stem: '甲');
@@ -156,10 +151,7 @@ void main() {
 
     final first = await attempts.ensureOpen(retried);
     await attempts.submit(first.id, answerText: '第一轮答案', isCorrect: false);
-    final second = await attempts.ensureOpen(
-      retried,
-      redoOfAttemptId: first.id,
-    );
+    final second = await attempts.ensureOpen(retried);
     await attempts.saveDraft(second.id, draftText: '第二轮草稿');
     final draft = await attempts.ensureOpen(drafting);
     await attempts.saveDraft(draft.id, draftText: '乙还没交');
@@ -176,17 +168,14 @@ void main() {
     expect(open[drafting]!.answerText, '乙还没交');
     expect(open.containsKey(untouched), isFalse);
 
-    final grouped = await tags.byQuestion(ids);
-    expect(grouped.keys.toSet(), {retried, drafting});
-    expect(
-      [for (final tag in grouped[retried]!) tag.id],
-      [for (final tag in await tags.forQuestion(retried)) tag.id],
-      reason: '批量读取的标签顺序要与单题查询一致',
-    );
-    expect(grouped[drafting]!.single.name, '导数');
+    expect((await questions.byId(retried))!.tags, [
+      '数列',
+      '极限',
+    ], reason: '标签随题目行读写，写入时去空白、去重并按字典序存放');
+    expect((await questions.byId(drafting))!.tags, ['导数']);
+    expect(await questions.tagsFor(untouched), isEmpty);
 
     expect(await attempts.latestSubmittedByQuestion(const []), isEmpty);
     expect(await attempts.openByQuestion(const []), isEmpty);
-    expect(await tags.byQuestion(const []), isEmpty);
   });
 }

@@ -8,7 +8,6 @@ import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/backup_error.dart';
 import 'package:zhixin/domain/rules/attachments.dart';
@@ -52,7 +51,7 @@ void main() {
 
   Future<String> seedAsset(Uint8List bytes) async {
     final hash = AssetStore.hashBytes(bytes);
-    final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+    final questions = QuestionRepository(db);
     final id = await questions.create(stem: '导出前的题目', imageHashes: [hash]);
     await AttemptRepository(db).ensureOpen(id);
     await AssetStore(filesDir: dir.path).putBytes(db, hash, bytes);

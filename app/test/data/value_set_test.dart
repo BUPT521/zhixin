@@ -12,7 +12,6 @@ import 'package:zhixin/data/db/drift/tables.dart'
         questionMasteries;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 
