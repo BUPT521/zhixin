@@ -62,6 +62,50 @@ func TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys(t *testing.T) {
 	})
 }
 
+// TestValidateRowInputAcceptsOnlyCurrentSyncTables 核对 SyncTable 收窄到 schema 42 的
+// 9 张同步业务表之后，这 9 张表名（按拓扑依赖序）全部通过校验；服务端只认这一份表名
+// 清单，DDL 与业务行载荷不参与校验（ADR-0154、ADR-0155）。
+func TestValidateRowInputAcceptsOnlyCurrentSyncTables(t *testing.T) {
+	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	tables := []api.SyncTable{
+		api.LearningGoal, api.Material, api.MaterialPage, api.Question,
+		api.Attempt, api.Conversation, api.Message, api.PlanItem, api.Memory,
+	}
+	for _, table := range tables {
+		t.Run(string(table), func(t *testing.T) {
+			if _, err := ValidateRowInput(api.SyncRowInput{
+				TableName: table,
+				RowId:     "r1",
+				UpdatedAt: now,
+				Payload:   rawPayload(`{"id":"r1"}`),
+			}); err != nil {
+				t.Fatalf("现行同步表 %q 应通过校验：%v", table, err)
+			}
+		})
+	}
+}
+
+// TestValidateRowInputRejectsDroppedTables 核对 schema 42 删除的三张表名不再被接受：
+// 客户端只有 9 张同步表，旧客户端仍推送 knowledge_tag、question_tag 或 study_log 的
+// 整行时按未知表名返回 400 invalid_request，逼它随同版升级，而不是把已删除的表写进
+// 云端（ADR-0001 开发阶段不向下兼容、ADR-0154 决定 6）。
+func TestValidateRowInputRejectsDroppedTables(t *testing.T) {
+	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	for _, table := range []api.SyncTable{"knowledge_tag", "question_tag", "study_log"} {
+		t.Run(string(table), func(t *testing.T) {
+			_, err := ValidateRowInput(api.SyncRowInput{
+				TableName: table,
+				RowId:     "r1",
+				UpdatedAt: now,
+				Payload:   rawPayload(`{"id":"r1"}`),
+			})
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("已删除的表名 %q 应返回 ErrInvalid，得到 %v", table, err)
+			}
+		})
+	}
+}
+
 // TestValidateRowInputRejectsMissingRequiredFields 核对必需字段缺失一律拒绝：
 // 表名、主键与更新时间是传输层必需列，非墓碑行还必须有 JSON 对象载荷；校验只
 // 盯这些必需项，拒绝原因不指向任何业务列。

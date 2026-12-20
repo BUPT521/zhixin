@@ -386,7 +386,6 @@ func (e ReadyStatus) Valid() bool {
 const (
 	Attempt      SyncTable = "attempt"
 	Conversation SyncTable = "conversation"
-	KnowledgeTag SyncTable = "knowledge_tag"
 	LearningGoal SyncTable = "learning_goal"
 	Material     SyncTable = "material"
 	MaterialPage SyncTable = "material_page"
@@ -394,8 +393,6 @@ const (
 	Message      SyncTable = "message"
 	PlanItem     SyncTable = "plan_item"
 	Question     SyncTable = "question"
-	QuestionTag  SyncTable = "question_tag"
-	StudyLog     SyncTable = "study_log"
 )
 
 // Valid indicates whether the value is a known member of the SyncTable enum.
@@ -404,8 +401,6 @@ func (e SyncTable) Valid() bool {
 	case Attempt:
 		return true
 	case Conversation:
-		return true
-	case KnowledgeTag:
 		return true
 	case LearningGoal:
 		return true
@@ -420,10 +415,6 @@ func (e SyncTable) Valid() bool {
 	case PlanItem:
 		return true
 	case Question:
-		return true
-	case QuestionTag:
-		return true
-	case StudyLog:
 		return true
 	default:
 		return false
@@ -1669,7 +1660,7 @@ type SyncRow struct {
 	RowId     string           `json:"row_id"`
 	ServerSeq int64            `json:"server_seq"`
 
-	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -1685,7 +1676,7 @@ type SyncRowInput struct {
 	Payload *json.RawMessage `json:"payload,omitempty"`
 	RowId   string           `json:"row_id"`
 
-	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 
 	// UpdatedAt UTC 毫秒 ISO-8601
@@ -1699,7 +1690,7 @@ type SyncRowPushResult struct {
 	RowId     string `json:"row_id"`
 	ServerSeq int64  `json:"server_seq"`
 
-	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 }
 
@@ -1712,7 +1703,7 @@ type SyncState struct {
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
 
-// SyncTable 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+// SyncTable 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 type SyncTable string
 
 // TelemetryFeaturesPing defines model for TelemetryFeaturesPing.
