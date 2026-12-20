@@ -1206,34 +1206,6 @@ type EmbeddingList struct {
 	} `json:"usage"`
 }
 
-// EmbeddingLookupRequest defines model for EmbeddingLookupRequest.
-type EmbeddingLookupRequest struct {
-	// Hashes 片段文本按 UTF-8 字节计算的 SHA-256，小写十六进制
-	Hashes []string `json:"hashes"`
-	Model  string   `json:"model"`
-}
-
-// EmbeddingLookupResult defines model for EmbeddingLookupResult.
-type EmbeddingLookupResult struct {
-	// Dimensions 模型配置的维度；没有配置时取命中行的维度，全部未命中时省略
-	Dimensions *int `json:"dimensions,omitempty"`
-
-	// Model 对外模型名
-	Model string `json:"model"`
-
-	// Vectors 命中的条目，顺序与请求无关
-	Vectors []EmbeddingLookupVector `json:"vectors"`
-}
-
-// EmbeddingLookupVector defines model for EmbeddingLookupVector.
-type EmbeddingLookupVector struct {
-	// Embedding 小端序 FP16 的 base64
-	Embedding string `json:"embedding"`
-
-	// Hash 请求里的文本哈希
-	Hash string `json:"hash"`
-}
-
 // EmbeddingPurpose `query` 表示用户发出的检索查询，`document` 表示材料、题目等进入索引的文本。
 // 两者使用同一个嵌入模型，但服务端按用途传递来源侧的查询与文档角色。
 type EmbeddingPurpose string
@@ -1857,21 +1829,10 @@ type DeleteV1CloudJSONBody struct {
 
 // PostV1LlmEmbeddingsParams defines parameters for PostV1LlmEmbeddings.
 type PostV1LlmEmbeddingsParams struct {
-	// XZhixinEmbeddingCache 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
-	XZhixinEmbeddingCache *string `json:"X-Zhixin-Embedding-Cache,omitempty"`
-
 	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
 	// 这类可以等的后台批次；后台批次在账号并发与实例内存上只能用前台之外的
 	// 剩余容量，占不到时返回 429，由客户端稍后重试。省略时按 `query` 处理。
 	// 这个请求头只影响调度，不改变请求体里 `purpose` 决定的向量用途。
-	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
-}
-
-// PostV1LlmEmbeddingsLookupParams defines parameters for PostV1LlmEmbeddingsLookup.
-type PostV1LlmEmbeddingsLookupParams struct {
-	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
-	// 这类可以等的后台批次；两者都只影响并发与内存的排队顺序，不改变返回内容。
-	// 省略时按 `query` 处理，旧客户端因此不受限制。
 	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
 }
 
@@ -2042,9 +2003,6 @@ type PostV1FeedbackJSONRequestBody = Feedback
 
 // PostV1LlmEmbeddingsJSONRequestBody defines body for PostV1LlmEmbeddings for application/json ContentType.
 type PostV1LlmEmbeddingsJSONRequestBody = EmbeddingRequest
-
-// PostV1LlmEmbeddingsLookupJSONRequestBody defines body for PostV1LlmEmbeddingsLookup for application/json ContentType.
-type PostV1LlmEmbeddingsLookupJSONRequestBody = EmbeddingLookupRequest
 
 // PostV1LlmResponsesJSONRequestBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONRequestBody PostV1LlmResponsesJSONBody
@@ -2483,9 +2441,6 @@ type ServerInterface interface {
 	// PostV1LlmEmbeddings Embeddings 代理，支持批量与查询、文档用途
 	// (POST /v1/llm/embeddings)
 	PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsParams)
-	// PostV1LlmEmbeddingsLookup 批量查找已缓存的嵌入向量
-	// (POST /v1/llm/embeddings/lookup)
-	PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsLookupParams)
 	// GetV1LlmModels 当前可用的模型，OpenAI 列表格式
 	// (GET /v1/llm/models)
 	GetV1LlmModels(w http.ResponseWriter, r *http.Request)
@@ -3858,25 +3813,6 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "X-Zhixin-Embedding-Cache" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Embedding-Cache")]; found {
-		var XZhixinEmbeddingCache string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Embedding-Cache", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Embedding-Cache", valueList[0], &XZhixinEmbeddingCache, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Embedding-Cache", Err: err})
-			return
-		}
-
-		params.XZhixinEmbeddingCache = &XZhixinEmbeddingCache
-
-	}
-
 	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
 		var XZhixinWorkload string
@@ -3898,47 +3834,6 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1LlmEmbeddings(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PostV1LlmEmbeddingsLookup operation middleware
-func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PostV1LlmEmbeddingsLookupParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
-		var XZhixinWorkload string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Workload", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Workload", valueList[0], &XZhixinWorkload, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Workload", Err: err})
-			return
-		}
-
-		params.XZhixinWorkload = &XZhixinWorkload
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1LlmEmbeddingsLookup(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4702,7 +4597,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/quota", wrapper.GetV1LlmQuota)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/responses", wrapper.PostV1LlmResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings", wrapper.PostV1LlmEmbeddings)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings/lookup", wrapper.PostV1LlmEmbeddingsLookup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)

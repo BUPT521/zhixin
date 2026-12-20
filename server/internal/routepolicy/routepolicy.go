@@ -91,7 +91,6 @@ func WritesRoster(pattern string) bool { return rosterWrites[pattern] }
 var keyOperations = []string{
 	"POST /v1/llm/responses",
 	"POST /v1/llm/embeddings",
-	"POST /v1/llm/embeddings/lookup",
 	"GET /v1/llm/models",
 	"GET /v1/llm/quota",
 }

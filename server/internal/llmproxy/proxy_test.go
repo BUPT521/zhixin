@@ -39,9 +39,6 @@ func (a testAPI) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, para
 func (a testAPI) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
 	a.p.Embeddings(w, r, params)
 }
-func (a testAPI) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsLookupParams) {
-	a.p.EmbeddingLookup(w, r, params)
-}
 
 type testEnv struct {
 	c       *testutil.Client
@@ -1164,8 +1161,6 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "no-usage@b.cn")
 
 	var out embedOut
@@ -1229,8 +1224,6 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 				putProvider(t, c, box, "p", tc.url, "sk")
 				putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 			})
-			usage := env.quota
-			env.proxy.SetUsageStore(usage)
 			token := signIn(t, env.authSvc, tc.name+"@b.cn")
 
 			var p testutil.Problem

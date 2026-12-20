@@ -360,8 +360,6 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 			{ProviderID: "only", UpstreamModel: "m-embed", InputPrice: ptr64(500_000)},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "cost-step2@b.cn")
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{
 		"model": "zhixin-chat",

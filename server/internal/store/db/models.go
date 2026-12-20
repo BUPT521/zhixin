@@ -67,34 +67,6 @@ type DeviceActive struct {
 	Platform    pgtype.Text
 }
 
-type EmbeddingCacheGeneration struct {
-	UserID     string
-	Generation int64
-}
-
-type EmbeddingCacheLink struct {
-	UserID    string
-	Model     string
-	TextHash  string
-	CreatedAt pgtype.Timestamptz
-}
-
-type EmbeddingCacheUsage struct {
-	Day    pgtype.Date
-	Model  string
-	Hits   int64
-	Writes int64
-}
-
-type EmbeddingVector struct {
-	Model      string
-	TextHash   string
-	Dim        int32
-	Bytes      int64
-	CreatedAt  pgtype.Timestamptz
-	LastUsedAt pgtype.Timestamptz
-}
-
 type Feedback struct {
 	ID          string
 	Content     string

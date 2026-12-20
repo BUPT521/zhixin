@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -38,7 +39,7 @@ var embeddingFields = map[string]bool{
 }
 
 // EmbeddingPurpose 区分一次嵌入是检索查询还是进入索引的文档。用途由客户端在
-// 请求体里明确给出，不能从是否携带共享缓存写入标记推断（ADR-0133）。
+// 请求体里明确给出，不从其他请求头推断（ADR-0133）。
 type EmbeddingPurpose string
 
 const (
@@ -88,6 +89,50 @@ func parseEmbeddingEncodingFormat(raw json.RawMessage) (string, error) {
 	return format, nil
 }
 
+// backgroundWorkload 报告这次请求是不是可以等的后台批次：客户端用请求头
+// X-Zhixin-Workload: batch 标明材料导入、索引重建与补算，其余取值与缺省都按前台
+// 处理，旧客户端因此不受限制。后台批次只能用没有留给前台的那部分并发名额与
+// 内存，占不到时返回 429，由客户端稍后重试。
+func backgroundWorkload(workload *string) bool {
+	return workload != nil && strings.EqualFold(strings.TrimSpace(*workload), "batch")
+}
+
+// parseEmbedding 把提供方返回的一条向量解成浮点数。OpenAI 兼容接口默认返回浮点
+// 数组，请求带 encoding_format=base64 时返回小端序 FP32 的 base64；两种都要能读，
+// 因为客户端可以自己指定编码格式。
+func parseEmbedding(raw json.RawMessage) ([]float32, error) {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return nil, errors.New("llmproxy: 向量为空")
+	}
+	if t[0] == '[' {
+		var v []float32
+		if err := json.Unmarshal(t, &v); err != nil {
+			return nil, fmt.Errorf("llmproxy: 向量不是浮点数组: %w", err)
+		}
+		return v, nil
+	}
+	var s string
+	if err := json.Unmarshal(t, &s); err != nil {
+		return nil, errors.New("llmproxy: 向量既不是浮点数组也不是 base64 字符串")
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		b, err = base64.RawStdEncoding.DecodeString(s)
+	}
+	if err != nil {
+		return nil, errors.New("llmproxy: 向量的 base64 不合法")
+	}
+	if len(b) == 0 || len(b)%4 != 0 {
+		return nil, errors.New("llmproxy: base64 向量的长度不是 FP32 的整数倍")
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return out, nil
+}
+
 // Embeddings 代理 OpenAI Embeddings。一次请求可以带多条输入；路由配置了
 // max_batch 时拆成几批并发发给同一个来源，再按原顺序合并。一批失败时整次请求
 // 换下一个来源重做，所以同一次请求的向量总是来自同一个来源。
@@ -103,7 +148,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 	if !ok || !allowFields(w, r, fields, false, embeddingFields) {
 		return
 	}
-	purpose, err := parseEmbeddingPurpose(fields["purpose"])
+	_, err := parseEmbeddingPurpose(fields["purpose"])
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
@@ -148,15 +193,6 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		ctx, cancel = context.WithTimeout(ctx, p.cfg.StreamTotalTimeout)
 		defer cancel()
 	}
-	// 缓存代次必须在调用来源之前读：清除可能发生在嵌入进行中，那时请求已经
-	// 拿到旧代次，写回时对不上就丢弃这次写入（ADR-0037）。
-	var generation int64
-	var generationOK bool
-	// 共享池只保存文档向量；查询请求不读也不写池。是否写缓存与用途相互独立：
-	// document 请求没有缓存头时仍然生成文档向量，只是不写池（ADR-0133）。
-	if purpose == EmbeddingPurposeDocument {
-		generation, generationOK = p.embeddingCacheGeneration(ctx, r, userID)
-	}
 	plan := attemptPlan{
 		model: m, candidates: p.router.candidates(m, "", capabilities{}), reserve: p.budget(r, userID, day, m),
 		background: background,
@@ -187,8 +223,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(res.body)
-		// 响应已经写出，再把向量写进缓存；客户端带缓存请求头时才有这一步。
-		p.cacheEmbeddings(r, userID, m.Name, m.Dimensions, purpose, inputs, res.vectors, generation, generationOK)
+		// 服务端不再保存向量：嵌入改为无状态代理（ADR-0156 决定 1）。
 	}
 }
 

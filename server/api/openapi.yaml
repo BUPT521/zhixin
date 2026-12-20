@@ -1037,21 +1037,15 @@ paths:
       description: |
         请求体沿用 OpenAI Embeddings 的响应形状，并增加必填的 `purpose`：
         `query` 是用户检索查询，`document` 是材料、题目等待索引的文本。用途由请求体
-        明确给出，不从缓存请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
+        明确给出，不从其他请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
         来源（百炼原生接口的 `text_type`），OpenAI 兼容来源保持原请求含义。`input`
         只接受字符串或字符串数组，条数上限由 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS`
         决定。服务端按路由的 `max_batch` 把一次请求拆成几批并发发给同一个来源，再
         按原顺序合并，`index` 从 0 连续编号；一批失败时整次请求换下一个来源重做，
         同一次请求的向量因此总是来自同一个来源。`dimensions` 与模型配置不一致时返回
-        400 `invalid_request`。只有 `purpose=document` 且请求头带
-        `X-Zhixin-Embedding-Cache: 1` 时，服务端在嵌入成功之后才把向量写入共享嵌入
-        池，重复写入不覆盖已有向量；查询请求不会写入共享池。
+        400 `invalid_request`。服务端不保存向量，每次请求都直接转发给来源
+        （ADR-0156 决定 1）。
       parameters:
-        - name: X-Zhixin-Embedding-Cache
-          in: header
-          required: false
-          description: 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
-          schema: { type: string }
         - name: X-Zhixin-Workload
           in: header
           required: false
@@ -1076,51 +1070,6 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-
-  /v1/llm/embeddings/lookup:
-    post:
-      tags: [llm]
-      summary: 批量查找已缓存的嵌入向量
-      description: |
-        按对外模型和文本哈希查找共享嵌入池里已经算过的文档向量，命中时客户端不再
-        重复嵌入。`hashes` 是
-        片段文本按 UTF-8 字节计算的 SHA-256 小写十六进制，单次最多
-        `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条，与 `/v1/llm/embeddings` 一致。响应只含
-        命中的条目，全部未命中不是错误；查找不消耗额度，不写 `llm_usage`，访问日志
-        与嵌入接口一样只记录路由、状态与字节数。`embedding` 是小端序 FP16 的 base64，
-        客户端解码之后按现有方式归一化。缓存属于派生数据，可以从业务库与嵌入服务
-        重建：只在 `purpose=document` 且客户端带 `X-Zhixin-Embedding-Cache: 1` 的
-        嵌入请求成功之后写入，随清除云端数据与删除账号一起删除，不进入数据包与整库
-        备份（ADR-0030、ADR-0133）。
-      parameters:
-        - name: X-Zhixin-Workload
-          in: header
-          required: false
-          description: |
-            `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
-            这类可以等的后台批次；两者都只影响并发与内存的排队顺序，不改变返回内容。
-            省略时按 `query` 处理，旧客户端因此不受限制。
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/EmbeddingLookupRequest" }
-      responses:
-        "200":
-          description: 命中的向量；全部未命中时 `vectors` 为空数组并省略 `dimensions`
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/EmbeddingLookupResult" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "403":
-          description: "`contact_unverified`：账号还没有任何一种已验证的登录方式，托管额度未开放"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "413": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
   /v1/materials/pdf/parse:
@@ -1995,34 +1944,6 @@ components:
           properties:
             prompt_tokens: { type: integer, format: int64 }
             total_tokens: { type: integer, format: int64 }
-    EmbeddingLookupRequest:
-      type: object
-      required: [model, hashes]
-      additionalProperties: false
-      properties:
-        model: { type: string }
-        hashes:
-          type: array
-          description: 片段文本按 UTF-8 字节计算的 SHA-256，小写十六进制
-          items: { type: string }
-    EmbeddingLookupResult:
-      type: object
-      required: [model, vectors]
-      properties:
-        model: { type: string, description: 对外模型名 }
-        dimensions:
-          type: integer
-          description: 模型配置的维度；没有配置时取命中行的维度，全部未命中时省略
-        vectors:
-          type: array
-          description: 命中的条目，顺序与请求无关
-          items: { $ref: "#/components/schemas/EmbeddingLookupVector" }
-    EmbeddingLookupVector:
-      type: object
-      required: [hash, embedding]
-      properties:
-        hash: { type: string, description: 请求里的文本哈希 }
-        embedding: { type: string, description: 小端序 FP16 的 base64 }
     AdminProbe:
       type: object
       required: [ok, latency_ms]

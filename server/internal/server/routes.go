@@ -191,9 +191,6 @@ func (rt routes) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, para
 func (rt routes) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
 	rt.llm.Embeddings(w, r, params)
 }
-func (rt routes) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsLookupParams) {
-	rt.llm.EmbeddingLookup(w, r, params)
-}
 func (rt routes) PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request) {
 	rt.llm.ParsePDF(w, r)
 }

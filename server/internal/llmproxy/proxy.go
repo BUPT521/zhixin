@@ -43,7 +43,6 @@ type Proxy struct {
 	router       *Router
 	quota        Quota
 	points       Points
-	usage        UsageStore
 	client       *http.Client
 	publicClient *http.Client
 	loc          *time.Location
@@ -53,10 +52,6 @@ type Proxy struct {
 	// verifyContact 判断账号是否至少有一种登录方式已经确认；由 server.New 注入
 	// 鉴权得到的 Principal。没有注入时按已认证处理。
 	verifyContact func(ctx context.Context, userID string) (bool, error)
-
-	// cache 保存按账号隔离的嵌入向量缓存（ADR-0030），由 server 装配时经
-	// SetEmbeddingCache 注入；为空时查找返回空结果、嵌入不写缓存。
-	cache EmbeddingCache
 
 	// maxPerUser 是同一账号同时进行的托管请求上限，由 SetConcurrencyLimit 设置，
 	// 小于等于 0 表示不限制。inflight 记在途请求数，background 记其中可以等的
