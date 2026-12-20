@@ -1,8 +1,8 @@
 # 知新 · zvec 实现审查与优化方案
 
-> **状态：阶段优化档案（2026-12-15 更新）。** 本文记录 zvec 0.9.0 与 C++ 桥接层的性能排查与四轮整改结果，全部有效机制继续沿用；1.0.0 将原本拆分的文本与向量双 collection 合并为单个文档混合 collection 并取消 `memory_index`，详见 [ADR-0124](adr/0124-单集合混合检索、记忆统计简化与能力原生化.md)。正文第 1 至 12 节的双 collection 分析与参数为单集合改造前的记录，现行实现以 ADR-0124 为准。
+> **状态：阶段优化档案（2026-12-15 更新）。** 本文记录 zvec 0.9.0 与 C++ 桥接层的性能排查与四轮整改结果，全部有效机制继续沿用；1.0.0 将原本拆分的文本与向量双 collection 合并为单个文档混合 collection 并取消 `memory_index`，详见 [ADR-0124](../../adr/0124-单集合混合检索、记忆统计简化与能力原生化.md)。正文第 1 至 12 节的双 collection 分析与参数为单集合改造前的记录，现行实现以 ADR-0124 为准。
 
-> 当前状态：四个批次与三轮复核的改动都已合入 `main`（2026-12-12 基于提交 `8f7af664` 的只读审查，同日按四个批次实现；第 10 节记同日第二轮八组，第 11 节记 2026-12-13 第三轮十九组）。2026-12-14 第四轮在 PLK110 上补完 0.9.0 的真机复测与批 3 的前后对照，ZV-18 按数据保持余弦度量与单查询线程，iOS 打包按同日决定暂不做；仍未做的只剩全量刷新按窗口加载正文与单条检索的向量协议两处，见第 12 节。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](adr/0022-语义索引改用zvec.md)、[ADR-0030](adr/0030-服务端不建检索索引.md) 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。第 9 节记下四个批次的实施结论与第四轮之前未完成的部分，第 12 节记下这一轮补完的复测与对照，第 13 节记同日按源码重建做的安装包体积归属，结论是不裁剪 zvec（[ADR-0114](adr/0114-zvec保持上游SDK不做裁剪构建.md)）。
+> 当前状态：四个批次与三轮复核的改动都已合入 `main`（2026-12-12 基于提交 `8f7af664` 的只读审查，同日按四个批次实现；第 10 节记同日第二轮八组，第 11 节记 2026-12-13 第三轮十九组）。2026-12-14 第四轮在 PLK110 上补完 0.9.0 的真机复测与批 3 的前后对照，ZV-18 按数据保持余弦度量与单查询线程，iOS 打包按同日决定暂不做；仍未做的只剩全量刷新按窗口加载正文与单条检索的向量协议两处，见第 12 节。本文记录自研 C++ 桥接层与 zvec 0.9.0 接入之后的并发隐患、性能瓶颈与功能遗漏，按优先级给出改法、代价与实施批次。既有的存储选型（Flat FP32 不量化、文本与向量拆成两个 collection、0 号片段承担来源提交记录）见 [ADR-0022](../../adr/0022-语义索引改用zvec.md)、[ADR-0030](../../adr/0030-服务端不建检索索引.md) 与 [ADR-0112](../../adr/0112-zvec接入改用自建C++桥接层.md)，本文在此基础上优化实现路径，不推翻既有架构决定。第 9 节记下四个批次的实施结论与第四轮之前未完成的部分，第 12 节记下这一轮补完的复测与对照，第 13 节记同日按源码重建做的安装包体积归属，结论是不裁剪 zvec（[ADR-0114](../../adr/0114-zvec保持上游SDK不做裁剪构建.md)）。
 
 ## 1. 范围与总体判断
 
@@ -42,11 +42,11 @@
 
 **ZV-02 `upsert` 字符串字节长度在 Dart 与 C++ 之间存在错位与空串溢出。** 位置：`app/lib/data/vector/zvec_bridge.dart:667-671` 与 `app/native/zvec_bridge/src/zvec_bridge.cc:1050-1055`。Dart 侧写入 `strLen = pointer.length - 1`，C++ 侧再写 `size = field.str_len + 1`。经核对 `package:ffi` 的 `Utf8Pointer.length` 实现，它返回的是不含结尾 `\0` 的 UTF-8 字节数并且会再扫描一遍字符串；两边一减一加虽然在非空字符串上抵消为不含 `\0` 的字节数，但与 C++ 注释所写的“按含结尾 NUL 的长度交给引擎”不一致，且当字符串为空串 `""` 时，`pointer.length - 1` 得到 `-1`，经无符号 `size_t` 转为最大值后再加一才会溢出绕回 `0`。改法是在 Dart 侧用 `utf8.encode(field.string!)` 一次性写入缓冲区并将准确的字节长度交给 C++，由 C++ 侧按明确约定传入 `zvec_doc_add_field_by_value`，同时消除额外的 `strlen` 扫描。
 
-**ZV-03 查询侧 `source_key in (...)` 过滤表达式未作长度分块保护。** 位置：`app/lib/data/vector/zvec_vector_index.dart:734-751` 与 `app/lib/application/search_index_memory.dart:137-145`。`pruneSources` 已在 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md) 中改用文档迭代器以绕开 `IN` 列表长度上限，但 `_sourceKeysFilter` 与 `_conversationFilter` 仍将所有 `sourceKeys` 拼入单条 `source_key in (...)`。记忆召回会将当前范围内全部有效记忆标识写入 `SourceKeysVectorPrefilter`，随着用户长期记忆或对话带入来源增加，超长列表可能触发 0.9.0 关系表达式上限而抛出异常，导致记忆排序静默退回二元组或检索降级。改法是按安全上限将键列表分块为 `(source_key in (...) or source_key in (...))`，或者在记忆候选覆盖绝大多数记忆时直接跳过索引预过滤而在回表后过滤。
+**ZV-03 查询侧 `source_key in (...)` 过滤表达式未作长度分块保护。** 位置：`app/lib/data/vector/zvec_vector_index.dart:734-751` 与 `app/lib/application/search_index_memory.dart:137-145`。`pruneSources` 已在 [ADR-0112](../../adr/0112-zvec接入改用自建C++桥接层.md) 中改用文档迭代器以绕开 `IN` 列表长度上限，但 `_sourceKeysFilter` 与 `_conversationFilter` 仍将所有 `sourceKeys` 拼入单条 `source_key in (...)`。记忆召回会将当前范围内全部有效记忆标识写入 `SourceKeysVectorPrefilter`，随着用户长期记忆或对话带入来源增加，超长列表可能触发 0.9.0 关系表达式上限而抛出异常，导致记忆排序静默退回二元组或检索降级。改法是按安全上限将键列表分块为 `(source_key in (...) or source_key in (...))`，或者在记忆候选覆盖绝大多数记忆时直接跳过索引预过滤而在回表后过滤。
 
 **ZV-04 打开已有 collection 时未校验实际 Schema。** 位置：`app/native/zvec_bridge/src/zvec_bridge.cc:927-953` 与 `app/lib/data/vector/zvec_vector_index.dart:93-109`。`zb_collection_open` 打开目录后只读取字段名称与标量类型表，既不核对预期字段是否缺失，也不核对向量维度与索引类型，完全依赖同级 `<hash>.json` 状态文件判断兼容性。改法是在 `zb_collection_open` 或 `ZvecVectorIndex.open` 中核对关键字段（`embedding`/`content`、`source_key` 等）及向量维度的实际值，不一致时按结构损坏触发重建，避免错误延迟到写入或检索阶段才暴露。
 
-**ZV-05 Android `defaultConfig` 缺少 `ndk.abiFilters` 约束。** 位置：`app/android/app/build.gradle.kts:77-89,174-185` 与 `app/tool/zvec_sdk.json`。Gradle 任务 `stageZvecNativeLibraries` 仅将 `libzvec_c_api.so` 复制进 `arm64-v8a`，而 `zvec_sdk.json` 也不提供 `android-x64` 构建产物。虽然 CI 与 `app/tool/build_debug.ps1` 默认传入 `--target-platform android-arm64`，但直接执行不带平台参数的 `flutter build apk` 时，原生资产钩子会为多个 ABI 编译 `libzvec_bridge.so` 而 APK 内缺少对应架构的 `libzvec_c_api.so`。改法是在 `defaultConfig` 中显式配置 `ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }`：Flutter 的 Gradle 插件在 apply 时先 clear 再填入自己支持的三个 ABI，只写加号加不减，最终仍是三个 ABI，使 Gradle 产物与 [ADR-0003](adr/0003-最低系统版本与打包架构.md) 口径保持一致。
+**ZV-05 Android `defaultConfig` 缺少 `ndk.abiFilters` 约束。** 位置：`app/android/app/build.gradle.kts:77-89,174-185` 与 `app/tool/zvec_sdk.json`。Gradle 任务 `stageZvecNativeLibraries` 仅将 `libzvec_c_api.so` 复制进 `arm64-v8a`，而 `zvec_sdk.json` 也不提供 `android-x64` 构建产物。虽然 CI 与 `app/tool/build_debug.ps1` 默认传入 `--target-platform android-arm64`，但直接执行不带平台参数的 `flutter build apk` 时，原生资产钩子会为多个 ABI 编译 `libzvec_bridge.so` 而 APK 内缺少对应架构的 `libzvec_c_api.so`。改法是在 `defaultConfig` 中显式配置 `ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }`：Flutter 的 Gradle 插件在 apply 时先 clear 再填入自己支持的三个 ABI，只写加号加不减，最终仍是三个 ABI，使 Gradle 产物与 [ADR-0003](../../adr/0003-最低系统版本与打包架构.md) 口径保持一致。
 
 ---
 
@@ -92,7 +92,7 @@
 
 ## 7. 清理与待验证项（P2）
 
-**ZV-19 历史兼容残留清理与 ADR-0112 待补验证。** 位置：`app/lib/data/vector/zvec_vector_index.dart:275-347` 与 [ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md#代价与边界)。如 [过度设计审查](过度设计审查.md#6-数据层与检索) 第 6.9 项所记，`_deleteLegacyDatabase` 负责删除早已下线的旧 SQLite 索引文件，属于兼容残留；`_cleanupSiblings` 先逐个 `openCollection` 探测是否加锁再关闭和删除的逻辑也可随并发切换保护策略一并简化。此外，ADR-0112 遗留的“zvec 0.9.0 在真机（PLK110）上的过滤查询性能与内存占用复测”以及“iOS XCFramework 打包接入（若后续恢复 iOS 交付）”仍需单独补齐并回写 [向量检索基准](向量检索基准.md)。
+**ZV-19 历史兼容残留清理与 ADR-0112 待补验证。** 位置：`app/lib/data/vector/zvec_vector_index.dart:275-347` 与 [ADR-0112](../../adr/0112-zvec接入改用自建C++桥接层.md#代价与边界)。如 [过度设计审查](过度设计审查.md#6-数据层与检索) 第 6.9 项所记，`_deleteLegacyDatabase` 负责删除早已下线的旧 SQLite 索引文件，属于兼容残留；`_cleanupSiblings` 先逐个 `openCollection` 探测是否加锁再关闭和删除的逻辑也可随并发切换保护策略一并简化。此外，ADR-0112 遗留的“zvec 0.9.0 在真机（PLK110）上的过滤查询性能与内存占用复测”以及“iOS XCFramework 打包接入（若后续恢复 iOS 交付）”仍需单独补齐并回写 [向量检索基准](向量检索基准.md)。
 
 ---
 
@@ -191,7 +191,7 @@
 
 这一轮不改实现，只补数据：ZV-18 的内积度量与查询线程、ADR-0112 遗留的 0.9.0 真机复测、批 3 的前后对照，另外核对了 FTS 分词参数的生产取值。脚本与完整数字见[向量检索基准](向量检索基准.md)第 11、12 节，这里只记结论。
 
-**ZV-18 保持余弦与单查询线程，内积与四线程都没有收益。** 在 PLK110 上按应用的集合选项建二十万条 1024 维索引（821.8 MB），余弦查询 p50 38.1 毫秒、p95 52.4 毫秒；换成内积 p50 40.8 毫秒，前 40 条命中的来源键与余弦完全一致；查询线程从 1 提到 4，p50 升到 41.5 毫秒、p95 升到 92.3 毫秒。度量与线程数按测量结果保持原值，[ADR-0112](adr/0112-zvec接入改用自建C++桥接层.md) 的代价与边界一节已回写。
+**ZV-18 保持余弦与单查询线程，内积与四线程都没有收益。** 在 PLK110 上按应用的集合选项建二十万条 1024 维索引（821.8 MB），余弦查询 p50 38.1 毫秒、p95 52.4 毫秒；换成内积 p50 40.8 毫秒，前 40 条命中的来源键与余弦完全一致；查询线程从 1 提到 4，p50 升到 41.5 毫秒、p95 升到 92.3 毫秒。度量与线程数按测量结果保持原值，[ADR-0112](../../adr/0112-zvec接入改用自建C++桥接层.md) 的代价与边界一节已回写。
 
 **0.9.0 真机复测完成，0.8.0 的数字继续成立。** 同一份索引上过滤查询按 `chunk = 1`（三分之一命中）走 p50 23.2 毫秒，按 `source_key in (...)` 放 128 个键走 p50 0.87 毫秒；写完之后进程常驻内存 772 MB、整轮峰值 1196 MB。与 0.8.0 的 42.7 毫秒 p50 同一量级，ADR-0022 决定第 3 条引用的耗时、磁盘与内存口径不需要改。索引超出可用内存会退化：同一脚本写到六十万片段（2.46 GB）时查询 p50 到 3.9 秒，这是规模边界，不是本轮要解决的问题。
 
@@ -199,7 +199,7 @@
 
 **FTS 分词参数保持引擎默认。** ZV-17 问的是要不要把 `cut_mode` 等参数透传给生产路径。核对结果：显式传入的参数会原样存进集合，不传时引擎存下的表示无法用任何一种候选字符串（`search`、`mix`、`full`、`hmm`、空对象）比对成功，也就是说生产路径一旦改成显式传参，既有 collection 在打开时的 schema 核对都会判为不符并按结构损坏重建，代价是一次整库重新嵌入。默认分词管道在检索里没有观察到问题，因此继续传空、由引擎决定，桥接层的参数透传能力保留给以后的检索质量实验。
 
-这一轮没有改代码，`flutter analyze`、带 `ZVEC_LIBRARY_PATH` 的全量 `flutter test` 与真机基准都通过；新增的 [zvec_device_bench_test.dart](../app/integration_test/zvec_device_bench_test.dart) 与 `integration_test` 依赖是这一轮唯一的工程改动。
+这一轮没有改代码，`flutter analyze`、带 `ZVEC_LIBRARY_PATH` 的全量 `flutter test` 与真机基准都通过；新增的 [zvec_device_bench_test.dart](../../../app/integration_test/zvec_device_bench_test.dart) 与 `integration_test` 依赖是这一轮唯一的工程改动。
 
 ## 13. 安装包体积归属（2026-12-14）
 
@@ -242,4 +242,4 @@
 
 Arrow 与 RocksDB 这两块 17.6 MB 动不了：Parquet 负责列式落盘，Acero 承担查询执行计划，compute 提供过滤与标量计算，RocksDB 是 KV 底座，去掉任何一个都等于重写存储层。内置词典移出 `.so` 的净收益也不足 0.5 MB，因为词典本身已经是压缩数据，而 `.so` 在安装包里本来就是不压缩存放的。
 
-结论是不做裁剪构建，继续使用上游 SDK 并锁定版本与校验和，理由与代价写在 [ADR-0114](adr/0114-zvec保持上游SDK不做裁剪构建.md)。重建只在本机做实验：Windows 主机上还要额外处理三处（lz4 的 `make` 构建步骤换成 CMake、给第三方项目补 CMake 4 的策略下限、snowball 的代码生成器改用宿主 clang 编译），上游 CI 在 Linux 上不会遇到，构建树不进仓库。
+结论是不做裁剪构建，继续使用上游 SDK 并锁定版本与校验和，理由与代价写在 [ADR-0114](../../adr/0114-zvec保持上游SDK不做裁剪构建.md)。重建只在本机做实验：Windows 主机上还要额外处理三处（lz4 的 `make` 构建步骤换成 CMake、给第三方项目补 CMake 4 的策略下限、snowball 的代码生成器改用宿主 clang 编译），上游 CI 在 Linux 上不会遇到，构建树不进仓库。

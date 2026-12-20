@@ -21,7 +21,7 @@
 | D2-3 | 第二批 | 共享元素转场（拍题缩略图、接着来条目、材料阅读页） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat.dart`、`learning_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
 | D2-4 | 第二批 | iOS 日期/时间选择器滚轮分流 | 已做 | `date_time_dialogs.dart` |
 | D2-5 | 第二批 | 多段高度 Sheet（Detents） | 已做（底层页面微缩已下线，见 [ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)） | `zhixin_sheet.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
-| D3-0 | 第三批 | iOS 上架合规（IAP 内购、备案资质、更新跳转、加密与隐私清单） | 待排期 | `quota_purchase_controller.dart`、`update_notice.dart`、`Info.plist`、`PrivacyInfo.xcprivacy`、[积分规则](积分规则.md)、[计量与计费审查](计量与计费审查.md) |
+| D3-0 | 第三批 | iOS 上架合规（IAP 内购、备案资质、更新跳转、加密与隐私清单） | 待排期 | `quota_purchase_controller.dart`、`update_notice.dart`、`Info.plist`、`PrivacyInfo.xcprivacy`、[积分规则](积分规则.md)、[计量与计费审查](archive/2026/计量与计费审查.md) |
 | D3-1 | 第三批 | iOS 工程脚手架、Keychain 生命周期、目录保护、无网重试与权限说明 | 待排期 | `app/ios/`、`Info.plist`、首次启动引导与原生辅助通道 |
 | D3-2 | 第三批 | iOS 系统扩展接收（Share Extension 与选中文字 Action Extension） | 待排期 | `share_intake_channel.dart`、`app/ios/` |
 | D3-3 | 第三批 | 双端桌面与锁屏小组件（WidgetKit / Glance） | 待排期 | App Group 快照（“接下来”待办 + 拍题直达 + 继续上次） |
@@ -94,7 +94,7 @@
 ## 4. 第三批：双端系统生态融合与上架准备（iOS 发版阶段）
 
 ### 4.0 上架合规（D3-0）
-1. **积分购买改为 Apple 应用内购买（IAP）**：`app/lib/application/quota_purchase_controller.dart` 当前通过拉起支付宝完成付款，而模型积分属于应用内消费的数字内容，依据 App Store 审核指南 3.1.1 在 iOS 端必须走 Apple 应用内购买（IAP），且中国区无法取得外部支付链接豁免。因为该项牵连客户端购买流程、服务端收据核验与退款通知处理、积分商品价格对齐 Apple 价格档位，以及 30% / 15% 平台分成对[积分规则](积分规则.md)与[计量与计费审查](计量与计费审查.md)口径的影响，所以必须独立成项并优先排期。
+1. **积分购买改为 Apple 应用内购买（IAP）**：`app/lib/application/quota_purchase_controller.dart` 当前通过拉起支付宝完成付款，而模型积分属于应用内消费的数字内容，依据 App Store 审核指南 3.1.1 在 iOS 端必须走 Apple 应用内购买（IAP），且中国区无法取得外部支付链接豁免。因为该项牵连客户端购买流程、服务端收据核验与退款通知处理、积分商品价格对齐 Apple 价格档位，以及 30% / 15% 平台分成对[积分规则](积分规则.md)与[计量与计费审查](archive/2026/计量与计费审查.md)口径的影响，所以必须独立成项并优先排期。
 2. **中国区上架合规材料**：中国区 App Store 要求在提审前填写应用 ICP 备案号，并为带生成式 AI 功能的应用提供大模型备案或登记证明；两项材料审批周期较长，需在发版排期前尽早启动办理。
 3. **应用内更新提示改造**：`app/lib/ui/features/update_notice.dart` 当前主按钮为“打开下载地址”，点击后会把外部安装包链接交给系统浏览器；在 iOS 上架包中必须改为跳转 App Store 应用页面，或者在 iOS 端直接不显示该弹窗。
 4. **加密出口合规**：应用引入 `cryptography` 且全站使用 HTTPS，提审时需要在 `Info.plist` 中声明 `ITSAppUsesNonExemptEncryption` 并按实际加密算法用途完成出口合规申报。

@@ -27,7 +27,7 @@ import 'package:zhixin/domain/rules/embedding.dart';
 /// `ZHIXIN_BENCH_CHUNKS`（每个来源的片段数，默认 3）、`ZHIXIN_BENCH_DIM`
 /// （向量维度，默认 1024）、`ZHIXIN_BENCH_QUERIES`（查询次数，默认 20）。
 ///
-/// [文档]: ../../docs/向量检索基准.md
+/// [文档]: ../../../docs/archive/2026/向量检索基准.md
 const _enabledKey = 'ZHIXIN_INDEX_BENCH';
 
 int _envInt(String key, int fallback) {

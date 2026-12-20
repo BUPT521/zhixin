@@ -12,7 +12,7 @@
 
 [ADR-0004](0004-数据层改用drift与自带sqlite.md) 用 drift 与随包 SQLite 换掉了 sqflite，目标是“表结构与查询在编译期就被检查”，并明确版本引擎、备份与恢复校验的原生 SQL 不改写成 DSL。主库换成 drift 之后，表结构这一半做到了，查询这一半没有：`lib/data/repository/` 下的 12 个仓库文件全部经 `DriftRawDatabase` 调用字符串 SQL，仓库层共有 50 处 `rawQuery`、1 处 `rawInsert`、1 处 `rawUpdate` 与 1 处 `rawDelete`，`customSelect` 与 `.watch` 没有一处使用；行数据靠 94 处 `fromRow` 与约 510 处 `as String`、`as int?` 一类强制转换还原成领域模型。列名拼错、可空性写错或者参数顺序颠倒，只有在跑到那条查询时才会暴露，而 drift 已经付出的代价是约 1.2 万行生成代码。
 
-评估见 [轮子与技术选型评估第 2.1 节](../轮子与技术选型评估.md#21-仓库查询改用-drift-文件生成)。
+评估见 [轮子与技术选型评估第 2.1 节](../archive/2026/轮子与技术选型评估.md#21-仓库查询改用-drift-文件生成)。
 
 ## 决定
 
@@ -44,4 +44,4 @@
 - 数据层：[app_database.dart](../../app/lib/data/db/drift/app_database.dart)、[drift_raw.dart](../../app/lib/data/db/drift/drift_raw.dart)、[guarded_database.dart](../../app/lib/data/db/guarded_database.dart) 与 `app/lib/data/repository/` 下的仓库文件。
 - 构建配置：[app/pubspec.yaml](../../app/pubspec.yaml) 的 `build_runner` 段落、[ci.yml](../../.github/workflows/ci.yml) 的重生成核对。
 - 测试：`app/test/` 下引用仓库方法的测试与 [test_db.dart](../../app/test/support/test_db.dart)。
-- 文档：[01 第 6 章](../01-ER数据模型.md#6-索引与典型查询)、[app/README 的数据一节](../../app/README.md)、[评估第 2.1 节](../轮子与技术选型评估.md#21-仓库查询改用-drift-文件生成)。
+- 文档：[01 第 6 章](../01-ER数据模型.md#6-索引与典型查询)、[app/README 的数据一节](../../app/README.md)、[评估第 2.1 节](../archive/2026/轮子与技术选型评估.md#21-仓库查询改用-drift-文件生成)。
