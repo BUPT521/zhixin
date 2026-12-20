@@ -58,7 +58,7 @@ func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {
 	store := OpenTestStore(t)
 	authSvc := auth.NewService(store.Auth, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := NewHandler(NewService(store, store.Objects, fakeAttachmentKeys{}, testMaxBytes, testKept, testSchemaVersion), log)
+	handler := NewHandler(NewService(store, store.Objects, testMaxBytes, testKept, testSchemaVersion), log)
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: handler},
 		auth.Middleware(authSvc, log),

@@ -286,7 +286,8 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
 	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
-	backupSvc := backup.NewService(st.Backups, st.Objects, st.Blobs, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
+	// 附件前缀的遗留字节由 blobs 包的对账负责，备份包只管备份。
+	backupSvc := backup.NewService(st.Backups, st.Objects, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
 	backupSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
 	backupSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
 	backupSvc.SetLogger(log)
@@ -308,6 +309,14 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		HasInstallMarker(context.Context) (bool, error)
 	}); ok {
 		blobSvc.SetInstallMarkerChecker(marker.HasInstallMarker)
+	}
+	blobSvc.SetObjectStore(st.Objects)
+	blobSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
+	blobSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
+	if checker, ok := st.Auth.(interface {
+		HasAnyUser(context.Context) (bool, error)
+	}); ok {
+		blobSvc.SetAccountChecker(checker.HasAnyUser)
 	}
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
 
@@ -430,6 +439,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		go syncSvc.PruneLoop(ctx, log)
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
+		go blobSvc.ReconcileLoop(ctx, log)
 		if cache, ok := st.Blobs.(llmproxy.PDFPageCache); ok {
 			go periodic.Run(ctx, time.Hour, func() {
 				if err := cache.PrunePDFPages(ctx); err != nil {

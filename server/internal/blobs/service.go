@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
 const releaseTimeout = 5 * time.Second
@@ -37,12 +39,29 @@ type Service struct {
 	// hasInstallMarker 核对库里的建库标记，避免在错连的库上删行；没有注入时
 	// 不做这项核对。
 	hasInstallMarker func(context.Context) (bool, error)
+	// objects 是附件字节所在的对象存储，后台对账用它列出 attachments/ 下的对象；
+	// 没有注入时跳过对象对账。
+	objects objectstore.Store
+	// reconcileInterval 是附件遗留对象对账的周期；0 表示只在启动时跑一次。
+	reconcileInterval time.Duration
+	// reconcileEnabled 控制对账是否启用（含启动时那一次）。
+	reconcileEnabled bool
+	// hasAccounts 判断库里是否至少存在一个账号，用于防止空库误删对象存储（Z10）。
+	hasAccounts func(context.Context) (bool, error)
+	now         func() time.Time
+	log         *slog.Logger
 }
 
 // NewService 组装附件服务。maxBytes 管单个附件；账号总量上限用
 // SetAccountBytes 设置，对应 ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES。
 func NewService(store Store, maxBytes int64) *Service {
-	return &Service{store: store, maxBytes: maxBytes}
+	return &Service{
+		store:            store,
+		maxBytes:         maxBytes,
+		reconcileEnabled: true,
+		now:              time.Now,
+		log:              slog.Default(),
+	}
 }
 
 // SetInstallMarkerChecker 注入建库标记检查，避免在未写入标记的空库或错库上删行。

@@ -3,16 +3,11 @@ package pg
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 
-	"time"
-
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/BUPT521/zhixin/server/internal/backup"
-	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
@@ -162,42 +157,4 @@ func (s *Store) DeleteAll(ctx context.Context, userID string) error {
 		return err
 	}
 	return s.objects.RemovePrefix(ctx, objectstore.BackupPrefix(userID))
-}
-
-// Used 返回当天已经结算的成本微元。用途为空时返回两类合计。
-func (s *Store) Used(ctx context.Context, userID, day string, kind llmproxy.Kind) (int64, error) {
-	date, err := pgDate(day)
-	if err != nil {
-		return 0, err
-	}
-	return settledCost(ctx, s.q, userID, date, kind)
-}
-
-// DailyLimit 返回账号单独调整过的每日共享额度，未设置时由调用方使用默认值。
-// DailyLimit 返回按账号调整的每日免费额度，已经按积分面值折成成本微元。
-func (s *Store) DailyLimit(ctx context.Context, userID string) (int64, bool, error) {
-	points, ok, err := quotaOverride(ctx, s.q, userID)
-	return llmproxy.PointsToMicroYuan(points, s.microYuanPerPoint), ok, err
-}
-
-// quotaOverride 读出按账号调整的每日免费积分；没有行或者列为空时 ok 为 false。
-func quotaOverride(ctx context.Context, q *db.Queries, userID string) (int64, bool, error) {
-	limit, err := q.LLMQuotaOverride(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return limit.Int64, limit.Valid, nil
-}
-
-// pgDate 把 YYYY-MM-DD 转成 PostgreSQL 的 date。格式不对时返回错误并由调用方
-// 上抛：以前给零值会让用量悄悄记到“没有这一天”上，查出来的数看着像 0。
-func pgDate(day string) (pgtype.Date, error) {
-	parsed, err := time.Parse("2006-01-02", day)
-	if err != nil {
-		return pgtype.Date{}, fmt.Errorf("pg: 自然日 %q 不是 YYYY-MM-DD: %w", day, err)
-	}
-	return pgtype.Date{Time: parsed, Valid: true}, nil
 }

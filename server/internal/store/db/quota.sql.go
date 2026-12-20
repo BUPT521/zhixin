@@ -11,6 +11,38 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const accountQuotasByUsers = `-- name: AccountQuotasByUsers :many
+SELECT user_id, daily_points, note, updated_at
+FROM llm_quota
+WHERE user_id = ANY($1::text[])
+`
+
+// 管理后台的账号列表一次读回一页账号的覆盖行，避免逐账号查询。
+func (q *Queries) AccountQuotasByUsers(ctx context.Context, userIds []string) ([]LlmQuotum, error) {
+	rows, err := q.db.Query(ctx, accountQuotasByUsers, userIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LlmQuotum{}
+	for rows.Next() {
+		var i LlmQuotum
+		if err := rows.Scan(
+			&i.UserID,
+			&i.DailyPoints,
+			&i.Note,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const addInstanceCostMicroYuan = `-- name: AddInstanceCostMicroYuan :exec
 INSERT INTO llm_instance_usage (day, cost_micro_yuan)
 VALUES ($1::date, GREATEST($2::bigint, 0))
@@ -30,22 +62,55 @@ func (q *Queries) AddInstanceCostMicroYuan(ctx context.Context, arg AddInstanceC
 	return err
 }
 
-const instanceCostMicroYuan = `-- name: InstanceCostMicroYuan :one
+const addReservedCostMicroYuan = `-- name: AddReservedCostMicroYuan :exec
+INSERT INTO llm_usage (user_id, day, kind, api_key_id, reserved_micro_yuan)
+VALUES (
+  $1, $2::date, $3,
+  $4, $5::bigint
+)
+ON CONFLICT (user_id, day, kind, api_key_id)
+DO UPDATE SET
+  reserved_micro_yuan = llm_usage.reserved_micro_yuan + EXCLUDED.reserved_micro_yuan
+`
 
+type AddReservedCostMicroYuanParams struct {
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	ReservedMicroYuan int64
+}
+
+// 记一笔在途预留。api_key_id 记录这次调用用的是哪把密钥，用访问令牌时为空字符串；
+// 结算时由 SettleCost 把它转进 cost_micro_yuan。
+func (q *Queries) AddReservedCostMicroYuan(ctx context.Context, arg AddReservedCostMicroYuanParams) error {
+	_, err := q.db.Exec(ctx, addReservedCostMicroYuan,
+		arg.UserID,
+		arg.Day,
+		arg.Kind,
+		arg.ApiKeyID,
+		arg.ReservedMicroYuan,
+	)
+	return err
+}
+
+const deleteAccountQuota = `-- name: DeleteAccountQuota :exec
+DELETE FROM llm_quota
+WHERE user_id = $1
+`
+
+func (q *Queries) DeleteAccountQuota(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, deleteAccountQuota, userID)
+	return err
+}
+
+const instanceCostMicroYuan = `-- name: InstanceCostMicroYuan :one
 SELECT COALESCE(
   (SELECT cost_micro_yuan FROM llm_instance_usage WHERE day = $1::date),
   0
 )::bigint
 `
 
-// 模型代理额度的实例日账本与结算（internal/store/schema.sql 的 llm_usage 与
-// llm_instance_usage）。
-//
-// 账号当天的预留行由 backup.sql 的 AddReservedCost 写入；这里补实例预算需要的账本，
-// 以及结算时按预留与实际用量的差额调整同一个行。实例账本独立于账号，删号不会
-// 减少它（ADR-0036、ADR-0072）。
-//
-// 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次。
 // 实例当天已经占用的成本微元。账本行不存在时返回 0，调用方不必区分“没有行”
 // 与“用量为零”。
 func (q *Queries) InstanceCostMicroYuan(ctx context.Context, day pgtype.Date) (int64, error) {
@@ -53,6 +118,20 @@ func (q *Queries) InstanceCostMicroYuan(ctx context.Context, day pgtype.Date) (i
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const lLMQuotaOverride = `-- name: LLMQuotaOverride :one
+SELECT daily_points
+FROM llm_quota
+WHERE user_id = $1
+`
+
+// 按账号调整的每日免费积分；没有行或者对应列为空时用配置的默认值。
+func (q *Queries) LLMQuotaOverride(ctx context.Context, userID string) (pgtype.Int8, error) {
+	row := q.db.QueryRow(ctx, lLMQuotaOverride, userID)
+	var daily_points pgtype.Int8
+	err := row.Scan(&daily_points)
+	return daily_points, err
 }
 
 const settleCost = `-- name: SettleCost :exec
@@ -115,4 +194,80 @@ func (q *Queries) SettleCost(ctx context.Context, arg SettleCostParams) error {
 		arg.Reserved,
 	)
 	return err
+}
+
+const settledCostMicroYuan = `-- name: SettledCostMicroYuan :one
+SELECT COALESCE(SUM(cost_micro_yuan), 0)::bigint
+FROM llm_usage
+WHERE user_id = $1 AND day = $2::date
+  AND ($3::text = '' OR kind = $3)
+`
+
+type SettledCostMicroYuanParams struct {
+	UserID string
+	Day    pgtype.Date
+	Kind   string
+}
+
+// 账号当天已经结算的成本微元，核销只按这一份算：在途预留还没有产生实际用量，
+// 算进去会在并发时多扣积分（ADR-0071、ADR-0072）。
+func (q *Queries) SettledCostMicroYuan(ctx context.Context, arg SettledCostMicroYuanParams) (int64, error) {
+	row := q.db.QueryRow(ctx, settledCostMicroYuan, arg.UserID, arg.Day, arg.Kind)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const upsertAccountQuota = `-- name: UpsertAccountQuota :exec
+INSERT INTO llm_quota (user_id, daily_points, note, updated_at)
+VALUES (
+  $1, $2,
+  $3, now()
+)
+ON CONFLICT (user_id) DO UPDATE SET
+  daily_points = EXCLUDED.daily_points,
+  note = EXCLUDED.note,
+  updated_at = now()
+`
+
+type UpsertAccountQuotaParams struct {
+	UserID      string
+	DailyPoints pgtype.Int8
+	Note        string
+}
+
+// 管理后台整体替换一个账号的覆盖值；额度与备注都为空时调用方先删除这一行，不写
+// 一条没有意义的记录。updated_at 在更新分支同样推进，页面据此看出最近一次保存。
+func (q *Queries) UpsertAccountQuota(ctx context.Context, arg UpsertAccountQuotaParams) error {
+	_, err := q.db.Exec(ctx, upsertAccountQuota, arg.UserID, arg.DailyPoints, arg.Note)
+	return err
+}
+
+const usedCostMicroYuan = `-- name: UsedCostMicroYuan :one
+
+SELECT COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan), 0)::bigint
+FROM llm_usage
+WHERE user_id = $1 AND day = $2::date
+`
+
+type UsedCostMicroYuanParams struct {
+	UserID string
+	Day    pgtype.Date
+}
+
+// 模型代理额度的实例日账本与结算（internal/store/schema.sql 的 llm_usage 与
+// llm_instance_usage）。
+//
+// 账号当天的共享额度用量、预留与结算，以及按账号调整的每日免费积分都写在这里；
+// 实例账本独立于账号，删号不会减少它（ADR-0036、ADR-0072）。额度与备份是两件事，
+// 这两组查询不放在 backup.sql。
+//
+// 参数一律用 sqlc.arg(名字)：同一个名字在一句里出现多次也只绑一次。
+// 账号当天的共享额度用量，额度判定看已结算成本与在途预留之和：同时发起的请求
+// 必须互相看得见，否则各自按旧值通过（ADR-0063、ADR-0071、ADR-0072）。
+func (q *Queries) UsedCostMicroYuan(ctx context.Context, arg UsedCostMicroYuanParams) (int64, error) {
+	row := q.db.QueryRow(ctx, usedCostMicroYuan, arg.UserID, arg.Day)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
