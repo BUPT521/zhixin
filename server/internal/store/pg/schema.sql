@@ -127,8 +127,10 @@ CREATE TABLE sync_account (
 );
 
 -- 账号同步业务行与永久轻量软删除墓碑（Sync v2）：同一主键只保留最新一行或墓碑，
--- 拉取按 (user_id, server_seq) 游标分页读取。当 deleted_at 非空时，payload 置为 NULL，
--- 不保存业务正文。时间戳由客户端 UTC 毫秒 ISO-8601 解析为 TIMESTAMPTZ 比较胜出。
+-- 拉取按 (user_id, server_seq) 游标分页读取。活跃行写入胜出时按 jsonb || 做顶层
+-- 按键合并，同键以来行为准，其余键与未知键保留，结构只加不改；deleted_at 非空时
+-- payload 整行置为 NULL，不保存业务正文也不与历史载荷合并。时间戳由客户端 UTC
+-- 毫秒 ISO-8601 解析为 TIMESTAMPTZ 比较胜出。
 CREATE TABLE sync_row (
   user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   table_name  TEXT NOT NULL,

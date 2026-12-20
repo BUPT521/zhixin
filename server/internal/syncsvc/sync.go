@@ -146,6 +146,12 @@ func EffectiveTimestamp(updatedAt time.Time, deletedAt *time.Time) time.Time {
 }
 
 // ValidateRowInput 校验并规范化来自推送或重基线请求的单行数据。
+//
+// 服务端只校验传输层必需字段：表名必须是已知同步表，主键非空且不超过长度上限，
+// 更新时间非零，非墓碑行必须带一个 JSON 对象载荷。载荷按不透明 JSONB 存储，不按
+// 各表列集合校验键，因此未知键原样保留（供更新版本客户端读取）、缺少可选列允许、
+// 只带部分列的旧客户端也能写入；列级的“必需列存在”宽容读取由客户端负责
+// （ADR-0154 决定 5）。墓碑语义优先：删除标记非空时载荷一律丢弃，既不校验也不合并。
 func ValidateRowInput(in api.SyncRowInput) (RowInput, error) {
 	if !in.TableName.Valid() {
 		return RowInput{}, ErrInvalid

@@ -132,7 +132,8 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 		t.Fatalf("PUT /v1/sync/devices: %d %+v", code, dev)
 	}
 
-	// 未知字段拒绝
+	// 请求外层（传输层字段）的未知字段仍按通用 JSON 绑定拒绝；载荷内部的未知业务键
+	// 不校验，见 TestHandlerSyncPushPayloadCompatibility。
 	resp = c.Do(http.MethodPost, "/v2/sync/push", tok, strings.NewReader(`{"generation":1,"extra":true,"rows":[]}`),
 		map[string]string{"Content-Type": "application/json"})
 	if bad := testutil.ReadProblem(t, resp); bad.Status != http.StatusBadRequest {
@@ -164,5 +165,97 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 		}},
 	}, &rbOut); code != http.StatusOK || rbOut.Generation != 2 || rbOut.Head != 1 {
 		t.Fatalf("POST /v2/sync/rebaseline: %d %+v", code, rbOut)
+	}
+}
+
+// TestHandlerSyncPushPayloadCompatibility 固化 Sync v2 载荷协议口径（ADR-0154 决定 5）：
+// 服务端只校验传输层必需字段，载荷内部不按表列集合校验键，未知键原样保留、缺可选列
+// 允许；写入胜出时按顶层键合并，墓碑整行清空载荷。请求外层字段仍按通用绑定严格解码。
+func TestHandlerSyncPushPayloadCompatibility(t *testing.T) {
+	c, authSvc, _ := newTestSyncServer(t)
+	tok := authtest.SignUp(t, authSvc, "payload-compat@b.cn").AccessToken
+	base := time.Date(2026, 12, 20, 11, 0, 0, 0, time.UTC)
+	at := func(minute int) string { return base.Add(time.Duration(minute) * time.Minute).Format(time.RFC3339Nano) }
+
+	// 1. 旧客户端少列写入，附带未来版本才有的未知键：不拒绝，原样保留。
+	var first api.SyncPushResult
+	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
+		"generation": 1,
+		"rows": []map[string]any{{
+			"table_name": "learning_goal",
+			"row_id":     "g1",
+			"updated_at": at(0),
+			"payload":    map[string]any{"id": "g1", "title": "线代", "future_column": "保留"},
+		}},
+	}, &first, nil); code != http.StatusOK || first.Head != 1 || !first.Results[0].Applied {
+		t.Fatalf("旧客户端少列载荷写入：%d %+v", code, first)
+	}
+
+	// 2. 新客户端多列写入：新增 tags 与 origin_link。
+	var second api.SyncPushResult
+	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
+		"generation": 1,
+		"rows": []map[string]any{{
+			"table_name": "learning_goal",
+			"row_id":     "g1",
+			"updated_at": at(1),
+			"payload":    map[string]any{"id": "g1", "title": "高等代数", "tags": `["特征值"]`, "origin_link": nil},
+		}},
+	}, &second, nil); code != http.StatusOK || second.Head != 2 || !second.Results[0].Applied {
+		t.Fatalf("新客户端多列载荷写入：%d %+v", code, second)
+	}
+
+	// 3. 拉取到的载荷同时包含两端键：新列与未知键都保留，同键以新值为准。
+	var page api.SyncPullPage
+	if code := jsonWithHeaders(t, c, http.MethodGet, "/v2/sync/pull?after_seq=0&generation=1", tok, nil, &page, nil); code != http.StatusOK ||
+		len(page.Rows) != 1 || page.Rows[0].Payload == nil {
+		t.Fatalf("拉取合并后的行：%d %+v", code, page)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(*page.Rows[0].Payload, &merged); err != nil {
+		t.Fatalf("载荷解码：%v", err)
+	}
+	if merged["title"] != "高等代数" || merged["future_column"] != "保留" || merged["tags"] != `["特征值"]` {
+		t.Fatalf("两次写入的键集合应合并保留：%+v", merged)
+	}
+	if v, ok := merged["origin_link"]; !ok || v != nil {
+		t.Fatalf("新列 origin_link 应保留为 null：%+v", merged)
+	}
+
+	// 4. 必需字段缺失或不合法时返回 400 invalid_request。
+	for _, body := range []string{
+		`{"generation":1,"rows":[{"table_name":"learning_goal","row_id":"g2","payload":{"id":"g2"}}]}`,
+		`{"generation":1,"rows":[{"table_name":"learning_goal","row_id":"g2","updated_at":"` + at(2) + `"}]}`,
+		`{"generation":1,"rows":[{"row_id":"g2","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
+		`{"generation":1,"rows":[{"table_name":"learning_goal","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
+		`{"generation":1,"rows":[{"table_name":"learning_goal","row_id":"g2","updated_at":"` + at(2) + `","payload":["id"]}]}`,
+		`{"generation":1,"rows":[{"table_name":"unknown_table","row_id":"g2","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
+	} {
+		resp := c.Do(http.MethodPost, "/v2/sync/push", tok, strings.NewReader(body),
+			map[string]string{"Content-Type": "application/json"})
+		if problem := testutil.ReadProblem(t, resp); problem.Status != http.StatusBadRequest ||
+			problem.Code != string(httpx.CodeInvalidRequest) {
+			t.Fatalf("缺少必需字段应回 400 invalid_request：%s -> %+v", body, problem)
+		}
+	}
+
+	// 5. 墓碑整行清空载荷，旧键值不残留。
+	var tomb api.SyncPushResult
+	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
+		"generation": 1,
+		"rows": []map[string]any{{
+			"table_name": "learning_goal",
+			"row_id":     "g1",
+			"updated_at": at(3),
+			"deleted_at": at(3),
+			"payload":    map[string]any{"id": "g1", "title": "墓碑前的正文"},
+		}},
+	}, &tomb, nil); code != http.StatusOK || !tomb.Results[0].Applied {
+		t.Fatalf("墓碑推送：%d %+v", code, tomb)
+	}
+	var tombPage api.SyncPullPage
+	if code := jsonWithHeaders(t, c, http.MethodGet, "/v2/sync/pull?after_seq=2&generation=1", tok, nil, &tombPage, nil); code != http.StatusOK ||
+		len(tombPage.Rows) != 1 || tombPage.Rows[0].DeletedAt == nil || tombPage.Rows[0].Payload != nil {
+		t.Fatalf("墓碑应清空载荷：%d %+v", code, tombPage)
 	}
 }
