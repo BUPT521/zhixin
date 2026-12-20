@@ -471,10 +471,8 @@ class SuggestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final draft = suggestion.draft;
-    final minutes = draft.estimatedMinutes;
     return ProposalCard(
       title: '下一步建议',
-      hint: minutes != null && minutes > 0 ? '约 $minutes 分钟' : null,
       actions: [
         forui.FButton(
           variant: forui.FButtonVariant.primary,

@@ -125,7 +125,6 @@ final List<AnswerQualityCase> answerQualityCases = [
         questionId: 'q-6',
         answerText: '3',
         maxHintLevel: 1,
-        userBasis: '自己重算了一遍',
         submittedAt: DateTime(2026, 11, 16, 9, 10),
       );
       return BuddyContext(

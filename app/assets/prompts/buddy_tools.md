@@ -102,10 +102,6 @@
 
 具体做法或完成条件说明
 
-## tool.propose_next_steps.estimated_minutes
-
-预计投入分钟数（5 到 240，可省略）
-
 ## tool.propose_next_steps.question_id
 
 可选，关联的题目编号
@@ -140,7 +136,7 @@
 
 ## tool.manage_memory.is_pinned
 
-全局常驻标志：仅对不限目标与材料、确需每轮稳定带入的重要全局偏好设为 true
+常驻标志：确需每轮稳定带入的重要偏好或约束设为 true
 
 ## tool.manage_memory.valid_until
 

@@ -65,8 +65,6 @@ class ApplyResult {
     if (content.isEmpty && draft.action != MemoryCardAction.delete) continue;
     final card = MemoryDraft(
       id: 'm${index++}',
-      goalId: draft.goalId,
-      materialId: draft.materialId,
       isPinned: draft.isPinned,
       content: content,
       validUntil: draft.validUntil,
@@ -98,8 +96,6 @@ Future<ApplyResult> applyMemoryDrafts({
   required List<MemoryDraft> drafts,
   required MemorySourceKind sourceKind,
   String? sourceId,
-  String? goalId,
-  String? materialId,
   String? conversationId,
   WriteTransaction? transaction,
   Clock clock = systemClock,
@@ -113,12 +109,7 @@ Future<ApplyResult> applyMemoryDrafts({
     final existing = await memories.list();
     final keys = <String>{
       for (final memory in existing)
-        if (memory.isValidAt(now))
-          _memoryKey(
-            goalId: memory.goalId,
-            materialId: memory.materialId,
-            content: memory.content,
-          ),
+        if (memory.isValidAt(now)) memory.content.trim(),
     };
     final touched = <String>{};
 
@@ -138,22 +129,11 @@ Future<ApplyResult> applyMemoryDrafts({
 
       switch (draft.action) {
         case MemoryCardAction.add:
-          final nextGoalId = draft.isPinned ? null : (draft.goalId ?? goalId);
-          final nextMaterialId = draft.isPinned
-              ? null
-              : (draft.materialId ?? materialId);
-          final key = _memoryKey(
-            goalId: nextGoalId,
-            materialId: nextMaterialId,
-            content: content,
-          );
-          if (!keys.add(key)) continue;
+          if (!keys.add(content)) continue;
 
           final memoryId = newUuidV7();
           await memories.create(
             id: memoryId,
-            goalId: nextGoalId,
-            materialId: nextMaterialId,
             content: content,
             isPinned: draft.isPinned,
             sourceKind: sourceKind,
@@ -202,12 +182,7 @@ Future<ApplyResult> applyMemoryDrafts({
           }
           // 工具解析时已经补齐省略的字段，false 和 null 是用户要保存的最终值。
           final nextPinned = draft.isPinned;
-          // 显式的 null 表示解除归属，不能再用旧值兜底。
-          final nextGoalId = nextPinned ? null : draft.goalId;
-          final nextMaterialId = nextPinned ? null : draft.materialId;
           if (target.content == content &&
-              target.goalId == nextGoalId &&
-              target.materialId == nextMaterialId &&
               target.isPinned == nextPinned &&
               _sameValidUntil(target.validUntil, draft.validUntil)) {
             skipped.add(
@@ -222,8 +197,6 @@ Future<ApplyResult> applyMemoryDrafts({
           await memories.updateContent(
             target.id,
             content: content,
-            goalId: nextGoalId,
-            materialId: nextMaterialId,
             isPinned: nextPinned,
             validUntil: draft.validUntil,
             transaction: txn,
@@ -238,8 +211,6 @@ Future<ApplyResult> applyMemoryDrafts({
               'row_id': target.id,
               'values': {
                 'content': target.content,
-                'goal_id': target.goalId,
-                'material_id': target.materialId,
                 'is_pinned': target.isPinned ? 1 : 0,
                 'valid_until': target.validUntil == null
                     ? null
@@ -321,12 +292,6 @@ bool _targetMatchesDraft(MemoryDraft draft, Memory target) {
   return draft.previousContent!.trim() == target.content.trim();
 }
 
-String _memoryKey({
-  required String? goalId,
-  required String? materialId,
-  required String content,
-}) => '${goalId ?? ''}\u0000${materialId ?? ''}\u0000$content';
-
 /// 确认写入一条记忆提案，再更新来源消息卡片状态与回执编号。
 Future<AcceptedMemory> confirmMemoryDraft({
   required WriteTransaction transaction,
@@ -336,8 +301,6 @@ Future<AcceptedMemory> confirmMemoryDraft({
   required MemoryDraft draft,
   required MemorySourceKind sourceKind,
   required String sourceId,
-  String? goalId,
-  String? materialId,
   String? conversationId,
   required Clock clock,
   required Future<void> Function(MemoryCardStatus status, String? receiptId)
@@ -350,8 +313,6 @@ Future<AcceptedMemory> confirmMemoryDraft({
     drafts: [draft],
     sourceKind: sourceKind,
     sourceId: sourceId,
-    goalId: goalId,
-    materialId: materialId,
     conversationId: conversationId,
     transaction: transaction,
     clock: clock,

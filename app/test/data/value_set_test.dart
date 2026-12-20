@@ -120,8 +120,8 @@ void main() {
     expect(attemptModelResults, ['correct', 'partial', 'wrong', 'uncertain']);
     expect(messageRoles, ['user', 'assistant']);
     expect(messageHelpKinds, ['hint', 'explain', 'check', 'grade']);
-    expect(planItemStatuses, ['todo', 'doing', 'done', 'deferred']);
-    expect(studyLogModes, ['active', 'focus', 'manual']);
+    expect(planItemStatuses, ['todo', 'done']);
+    expect(studyLogModes, ['focus', 'manual']);
     expect(memorySourceKinds, [
       'user',
       'conversation',

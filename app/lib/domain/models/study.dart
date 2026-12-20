@@ -8,7 +8,7 @@ import '../rules/time_format.dart';
 
 /// 学习目标（01 `learning_goal`）。
 ///
-/// 只承载名称与可选截止日期，用于学习库分组筛选、记忆作用域与时长统计。
+/// 只承载名称与可选截止日期，用于学习库分组筛选与按课程时长统计。
 class LearningGoal {
   const LearningGoal({
     required this.id,
@@ -72,9 +72,7 @@ class QuestionTag {
 
 enum PlanItemStatus implements CodedEnum {
   todo('todo', '待办'),
-  doing('doing', '进行中'),
   done('done', '已完成'),
-  deferred('deferred', '已暂缓'),
   unknown('', '状态未知');
 
   const PlanItemStatus(this.value, this.label);
@@ -85,13 +83,13 @@ enum PlanItemStatus implements CodedEnum {
   @override
   final String label;
 
-  bool get open => this == todo || this == doing;
+  bool get open => this == todo;
 
   static PlanItemStatus fromValue(String? value) =>
       codedValueOr(PlanItemStatus.values, value, unknown: unknown);
 }
 
-/// 轻量待办与复习行动事项（01 `plan_item`）。
+/// 轻量待办事项（01 `plan_item`）。
 class PlanItem {
   const PlanItem({
     required this.id,
@@ -103,8 +101,6 @@ class PlanItem {
     required this.title,
     this.note = '',
     this.status = PlanItemStatus.todo,
-    this.priority = 0,
-    this.estimatedMinutes,
     this.dueAt,
     this.completedAt,
     this.createdAt,
@@ -121,8 +117,6 @@ class PlanItem {
   final String title;
   final String note;
   final PlanItemStatus status;
-  final int priority;
-  final int? estimatedMinutes;
   final DateTime? dueAt;
   final DateTime? completedAt;
   final DateTime? createdAt;
@@ -136,7 +130,6 @@ class PlanItem {
 
 /// 学习时长记录轨迹（01 `study_log.mode`）。
 enum StudyLogMode implements CodedEnum {
-  active('active', '学习活跃'),
   focus('focus', '专注计时'),
   manual('manual', '手动补录'),
   unknown('', '未知');

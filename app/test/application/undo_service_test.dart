@@ -14,7 +14,6 @@ void main() {
     await insertRow(rig.raw, 'learning_goal', {
       'id': 'goal-1',
       'title': '撤销目标',
-      'status': 'active',
       'created_at': '2026-12-16 09:00:00',
       'updated_at': '2026-12-16 09:00:00',
     });
@@ -82,7 +81,7 @@ void main() {
     await insertRow(rig.raw, 'attempt', {
       'id': attemptId,
       'question_id': questionId,
-      'draft_text': '2+1=3',
+      'answer_text': '2+1=3',
       'is_correct': 0,
       'max_hint_level': 5,
       'model_result': 'wrong',
@@ -121,7 +120,6 @@ void main() {
       'attempt',
       {
         'answer_text': '2+1=3',
-        'draft_text': '',
         'submitted_at': '2026-12-18T19:01:35.411Z',
         'updated_at': '2026-12-18T19:01:35.411Z',
       },
@@ -202,8 +200,7 @@ void main() {
       where: 'id = ?',
       whereArgs: [attemptId],
     )).single;
-    expect(attempt['draft_text'], '2+1=3');
-    expect(attempt['answer_text'], '');
+    expect(attempt['answer_text'], '2+1=3');
     expect(attempt['submitted_at'], isNull);
     final receipt = (await selectRows(
       rig.raw,

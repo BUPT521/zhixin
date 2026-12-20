@@ -1010,7 +1010,6 @@ class _NowPageState extends State<NowPage>
         : activity.goalNames[item.goalId];
     final meta = <String>[
       if (goalName != null && goalName.trim().isNotEmpty) goalName.trim(),
-      if ((item.estimatedMinutes ?? 0) > 0) '预计 ${item.estimatedMinutes} 分钟',
     ];
     return NowPlanRow(
       key: ValueKey('now-plan-item-${item.id}'),

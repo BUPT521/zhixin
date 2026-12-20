@@ -11,24 +11,21 @@ import '../../application/memory_service.dart';
 import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
 import '../shared/copy.dart';
-import '../design/filter_condition_line.dart';
 import '../shared/format.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
 import '../shared/search_page_frame.dart';
+import '../shared/search_panel_shell.dart';
 import '../shared/search_result_widgets.dart';
 import '../shared/search_state.dart';
-import '../shared/search_results_view.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_menu.dart';
 
-/// 记忆查找：按正文、类别、适用范围与状态筛选，只查本机。
+/// 记忆查找：按正文、置顶常驻与删除状态筛选，只查本机。
 ///
-/// 结果沿用记忆页的修改、删除与过期恢复入口；行内写正文、来源（“来自 12月15日
-/// 泰勒讨论”一类）、有效期与状态，命中的字用主色加粗。默认只列有效与已过期的
-/// 记忆，已删除的条目不在这里重新列出，追溯删除前的改动去数据版本页。查找不调用
-/// 模型，也不改变回答时使用的记忆范围。
+/// 结果沿用记忆页的修改、删除与恢复入口；外框、预览状态与筛选条件行由
+/// [SearchPanelShell] 统一渲染。
 class MemorySearchPanel extends StatefulWidget {
   const MemorySearchPanel({super.key, this.input, this.preview, this.filter});
 
@@ -48,30 +45,18 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   FocusNode get _searchFocus => _input.focus;
   final ScrollController _scroll = ScrollController();
 
-  /// 本页的查找状态：请求序号、输入防抖、分页与结果都在这一份里。
   late final SearchState<Memory> _matches = SearchState<Memory>(
     pageSize: widget.preview == null ? kSearchPageSize : searchPreviewSize,
   );
 
   late final ValueNotifier<MemoryFilterChoice> _filter =
-      widget.filter ??
-      ValueNotifier((
-        onlyPinned: false,
-        onlyDeleted: false,
-        scope: const MemoryScopeFilter.all(),
-      ));
+      widget.filter ?? ValueNotifier((onlyPinned: false, onlyDeleted: false));
   bool get _onlyPinned => _filter.value.onlyPinned;
-  MemoryScopeFilter get _scope => _filter.value.scope;
   bool get _onlyDeleted => _filter.value.onlyDeleted;
-
-  /// 范围标识到显示名的对应：打开页面时从记忆页的整屏读法取一次，用于筛选
-  /// 选项与来源标签；查找结果不再带回这一份。
-  Map<String, String> _scopeLabels = const {};
 
   /// 讨论来源的记忆要写出来源讨论的标题；按来源编号缓存这一次读到的名字。
   final Map<String, String> _sourceTitles = {};
 
-  /// 查找失败的就地说明；重试按当前条件重取第一页。
   String? _notice;
   bool _started = false;
 
@@ -91,9 +76,6 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    // 范围选项要读应用根上的目标与材料；读不到时仍可按其他条件查找。
-    unawaited(_loadScopeOptions());
-    // 第一页立即取，首帧就按读取中显示骨架，不先闪一下入口提示。
     unawaited(_search());
   }
 
@@ -110,43 +92,21 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
 
   void _onSearchChanged() {
     if (!mounted) return;
-    // 说明只在这一次读取失败之后显示：新的读取一开始（两个失败位都清掉）就收起。
     if (!_matches.isFailed && !_matches.loadMoreFailed) _notice = null;
-    _publishPreview();
+    publishSearchPreview(
+      widget.preview,
+      _matches,
+      settled: _matches.isFailed || _matches.page != null,
+    );
     setState(() {});
   }
 
-  /// 共享的筛选条件变了：按新条件立即重取第一页。
   void _onFilterChanged() {
     if (!mounted) return;
     setState(() {});
     unawaited(_search());
   }
 
-  /// 把这一组的落定情况交给“全部”页：是否读完、有没有失败、条数与是否还有更多。
-  void _publishPreview() {
-    final preview = widget.preview;
-    if (preview == null) return;
-    final state = _matches;
-    preview.status.update(
-      settled: state.isFailed || state.page != null,
-      failed: state.isFailed,
-      count: state.total ?? state.items.length,
-      hasMore: state.hasMore,
-    );
-  }
-
-  Future<void> _loadScopeOptions() async {
-    try {
-      final view = await AppScope.of(context).memory.edit.loadPage();
-      if (!mounted) return;
-      setState(() => _scopeLabels = view.scopeLabels);
-    } catch (_) {
-      // 范围名字只是补充说明，读不到时不影响按正文、类别与状态查找。
-    }
-  }
-
-  /// 补读记忆来源里的讨论标题；读不到时来源仍写成“讨论”。
   Future<void> _loadSourceTitles(List<Memory> memories) async {
     final ids = <String>{};
     for (final memory in memories) {
@@ -171,14 +131,10 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
 
   MemorySearchQuery get _queryCondition => MemorySearchQuery(
     text: _query.text,
-    scope: _scope,
     onlyPinned: _onlyPinned,
     onlyDeleted: _onlyDeleted,
   );
 
-  /// 按一组条件取一页：服务按共用分页结果返回，命中总数随页带回。
-  ///
-  /// 失败说明在这里生成，保留原始调用栈。
   SearchPage<Memory> _pageFetcher(MemorySearchQuery query) {
     return (offset) async {
       final loadingMore = _matches.loadingMore;
@@ -204,125 +160,71 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     };
   }
 
-  /// 立即按当前条件重取第一页；筛选变化、重试与写入之后都走这里。
   Future<void> _search() async {
     await _matches.refresh(active: true, fetch: _pageFetcher(_queryCondition));
   }
 
-  /// 输入变化：先按有条件的读取中显示，等输入停下来再查，只留最后一次。
   void _onTextChanged(String _) {
-    final query = _queryCondition;
-    _matches.onQueryChanged(active: true, fetch: _pageFetcher(query));
+    _matches.onQueryChanged(active: true, fetch: _pageFetcher(_queryCondition));
   }
 
   void _resetFilters() {
     _query.clear();
-    _filter.value = (
-      onlyPinned: false,
-      onlyDeleted: false,
-      scope: const MemoryScopeFilter.all(),
-    );
+    _filter.value = (onlyPinned: false, onlyDeleted: false);
   }
 
-  /// 只清筛选、保留关键词；条件行里的“清除”走这里。
   void _clearFilters() {
     if (!_filtersActive) return;
-    _filter.value = (
-      onlyPinned: false,
-      onlyDeleted: false,
-      scope: const MemoryScopeFilter.all(),
-    );
+    _filter.value = (onlyPinned: false, onlyDeleted: false);
   }
 
-  /// 三组条件里有没有不是默认值的一项。
-  bool get _filtersActive => _onlyPinned || !_scope.isAll || _onlyDeleted;
+  bool get _filtersActive => _onlyPinned || _onlyDeleted;
 
-  /// 当前条件的一句话：置顶、状态与适用范围按固定次序拼起来。
-  String get _filterSummary => [
-    if (_onlyPinned) '仅置顶常驻',
-    if (_onlyDeleted) '仅已删除',
-    if (!_scope.isAll) '范围：${_scopeOptions[_scope] ?? '全部范围'}',
-  ].join(' · ');
+  String get _filterSummary =>
+      [if (_onlyPinned) '仅置顶常驻', if (_onlyDeleted) '仅已删除'].join(' · ');
 
-  Map<MemoryScopeFilter, String> get _scopeOptions => {
-    const MemoryScopeFilter.all(): '全部范围',
-    const MemoryScopeFilter.unscoped(): '全部学习（不限定范围）',
-    for (final entry in _scopeLabels.entries)
-      MemoryScopeFilter.scoped(entry.key): entry.value,
-  };
-
-  /// 打开标题栏的筛选面板：置顶、状态与适用范围三组，选中一项就生效。
-  Future<void> _openFilterSheet() async {
-    // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
-    _searchFocus.unfocus();
-    await showMemoryFilterSheet(
-      context,
-      onlyPinned: _onlyPinned,
-      onlyDeleted: _onlyDeleted,
-      scope: _scope,
-      scopeOptions: _scopeOptions,
-      onSelected: _selectFilter,
-    );
-  }
-
-  /// 面板选中一项之后落到页面上，再按新条件重取第一页。
-  void _selectFilter(MemoryFilterChoice choice) {
-    if (_onlyPinned == choice.onlyPinned &&
-        _onlyDeleted == choice.onlyDeleted &&
-        _scope == choice.scope) {
-      return;
-    }
-    _filter.value = choice;
-  }
+  Future<void> _openFilterSheet() => showMemoryFilterSheet(
+    context,
+    onlyPinned: _onlyPinned,
+    onlyDeleted: _onlyDeleted,
+    onSelected: (choice) {
+      if (_onlyPinned == choice.onlyPinned &&
+          _onlyDeleted == choice.onlyDeleted) {
+        return;
+      }
+      _filter.value = choice;
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    if (widget.preview != null) return _resultsArea(theme);
-    return SearchPageFrame(
+    final query = _queryCondition;
+    final page = _matches.page;
+    return SearchPanelShell<Memory>(
       range: SearchRange.memory,
-      // 三组条件收进范围条右侧的一枚筛选入口，与记录、事项两页同一种写法。
-      actions: [
-        SearchFilterButton(
-          key: const ValueKey('memory-search-filter-entry'),
-          icon: FLucideIcons.listFilter,
-          tooltip: '筛选记忆',
-          active: _filtersActive,
-          onPressed: _openFilterSheet,
-        ),
-      ],
       searchFieldKey: const ValueKey('memory-search-field'),
+      filterButtonKey: const ValueKey('memory-search-filter-entry'),
+      filterTooltip: '筛选记忆',
       input: _input,
       hint: '搜索记忆正文',
+      scroll: _scroll,
+      state: _matches,
+      preview: widget.preview,
+      notice: _notice,
+      onRetry: _search,
       onChanged: _onTextChanged,
       onSubmitted: (_) => _search(),
       onCleared: _search,
-      scroll: _scroll,
-      controls: _filtersActive
-          ? FilterConditionLine(
-              text: '当前筛选：$_filterSummary',
-              onClear: _clearFilters,
-            )
-          : null,
-      busy: _matches.isLoading && _matches.page != null,
-      results: _resultsArea(theme),
-    );
-  }
-
-  Widget _resultsArea(ZhixinTheme theme) {
-    final query = _queryCondition;
-    final page = _matches.page;
-    return SearchResultsView<Memory>(
-      state: _matches,
-      preview: widget.preview,
-      controller: _scroll,
-      notice: _notice,
-      onRetry: _search,
+      filtersActive: _filtersActive,
+      filterSummary: _filterSummary,
+      onOpenFilter: _openFilterSheet,
+      onClearFilter: _clearFilters,
       loadingPadding: EdgeInsets.zero,
       entry: const EmptyCard(
         icon: FLucideIcons.search,
         title: '输入要查找的文字',
-        description: '可以按正文关键词、类别、适用范围与状态查找；查找只在本机完成，不调用模型。',
+        description: '可以按正文关键词、置顶与状态查找；查找只在本机完成，不调用模型。',
       ),
       empty: (context) {
         final keyword = query.text.trim();
@@ -372,23 +274,20 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
               ),
             ),
       itemBuilder: (context, memory, index) =>
-          _memoryTile(context, memory, _scopeLabels, query: query.text),
+          _memoryTile(context, memory, query: query.text),
     );
   }
 
-  /// 一条记忆：正文（命中词主色加粗）、来源、有效期与状态，沿用修改与删除动作。
   Widget _memoryTile(
     BuildContext context,
-    Memory memory,
-    Map<String, String> scopeLabels, {
+    Memory memory, {
     required String query,
   }) {
     final theme = context.zhixin;
     final now = AppScope.of(context).timePolicy.now;
     final expired = memory.active && !memory.isValidAt(now);
-    final scope = memoryScopeOf(scopeLabels, memory);
     final label = _snippet(memory.content, query);
-    final validLine = ['有效期：${memory.validLabel}', ?scope].join(' · ');
+    final validLine = '有效期：${memory.validLabel}';
     final sourceLine = _sourceText(memory);
     Future<void> run(Future<bool> Function() action) async {
       final changed = await action();
@@ -399,8 +298,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     void restore() =>
         run(() => restoreMemory(context, memory, reload: _search));
     void edit() => run(() => editMemory(context, memory, reload: _search));
-    void remove() =>
-        run(() => deleteMemory(context, memory, scopeLabels, reload: _search));
+    void remove() => run(() => deleteMemory(context, memory, reload: _search));
     final canRestore = memory.deleted || expired;
     return ZhixinInteractiveRow(
       rowKey: ValueKey('memory-search-row-${memory.id}'),
@@ -497,15 +395,11 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
             ],
           ],
         ),
-        // 点按沿用记忆页的修改入口；已删除的条目点按恢复。
         onTap: memory.deleted ? restore : edit,
       ),
     );
   }
 
-  /// 记忆来源的一句说明：日期 + 来源类型；来自讨论时补上讨论标题。
-  ///
-  /// 例如“来自 12月15日 泰勒讨论”“来自 11月10日 作答”“来自 11月10日 你的补充”。
   String _sourceText(Memory memory) {
     final date = memory.createdAt ?? memory.updatedAt;
     final day = date == null ? '' : ' ${monthDay(date)}';
@@ -529,7 +423,6 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     }
   }
 
-  /// 正文片段：命中位置附近截一段，长内容也能看见关键词。
   String _snippet(String content, String rawQuery) {
     final query = rawQuery.trim();
     if (query.isEmpty) return content;

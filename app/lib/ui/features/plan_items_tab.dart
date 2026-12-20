@@ -27,7 +27,7 @@ class PlanItemsTab extends StatelessWidget {
     this.controller,
   });
 
-  /// 未完成与已暂缓的事项、目标列表；由 `watchOverview` 带来。
+  /// 待办事项与目标列表；由 `watchOverview` 带来。
   final PlanOverview overview;
 
   /// 已完成事项（按完成时间倒序）；这里只留下最近 7 天完成的。

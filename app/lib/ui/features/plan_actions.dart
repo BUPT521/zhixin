@@ -46,9 +46,7 @@ enum _ItemCommand {
   redo,
   capture,
   source,
-  start,
   complete,
-  defer,
   restore,
   focus,
   edit,
@@ -112,7 +110,7 @@ class PlanActions {
       final selected = await showZhixinSheet<PlanItem>(
         context: context,
         title: '关联已有事项',
-        subtitle: '选择尚未关联内容的待办或进行中事项。记录和事项各自的目标保持不变。',
+        subtitle: '选择尚未关联内容的待办事项。记录和事项各自的目标保持不变。',
         detents: const [0.6, 0.9],
         builder: (sheet) => ZhixinSheetList(
           children: [
@@ -198,7 +196,6 @@ class PlanActions {
         goalId: draft.goalId,
         note: draft.note,
         dueAt: draft.dueAt,
-        minutes: draft.minutes,
       );
       if ((conversationId != null || questionId != null) && context.mounted) {
         showToast(context, '已保存到全部事项，可从全部事项回到原题');
@@ -238,10 +235,7 @@ class PlanActions {
     }
   }
 
-  /// 修改一项事项的标题、说明、归属、截止日期与预计用时。
-  ///
-  /// 已经建立的系统学习步骤不在这里改：顺序与页码由学习计划决定，入口给一句
-  /// 说明，不再弹一个保存不了的对话框。
+  /// 修改一项事项的标题、说明、归属与截止日期。
   Future<void> editItem(PlanItem item) async {
     final draft = await showZhixinDialog<ItemDraft>(
       context: context,
@@ -256,7 +250,6 @@ class PlanActions {
         goalId: draft.goalId,
         note: draft.note,
         dueAt: draft.dueAt,
-        estimatedMinutes: draft.minutes,
       );
       if (!context.mounted) return;
       final receiptId = result.receiptId;
@@ -415,38 +408,9 @@ class PlanActions {
   String _statusMessage(PlanItem item, PlanItemStatus status) =>
       switch (status) {
         PlanItemStatus.done => '已完成事项',
-        PlanItemStatus.deferred => '已暂缓事项',
         PlanItemStatus.todo => '已恢复为待办',
-        PlanItemStatus.doing => '已标记进行中',
         PlanItemStatus.unknown => '已更新事项状态',
       };
-
-  /// 修改优先顺序；0 表示不标优先，提示条给出撤销。
-  Future<void> setPriority(PlanItem item, int priority) async {
-    try {
-      final result = await AppScope.of(context).study.plan
-          .setPriority(item.id, priority);
-      if (!context.mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId == null) return;
-      showActionToast(
-        context,
-        '已调整优先顺序',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '修改优先顺序',
-        kind: 'plan_item_priority',
-        kept: '优先顺序没有改动',
-      );
-    }
-  }
 
   /// 归属选项：新建时只列进行中的目标；修改时把事项原来的目标一并保留，即使
   /// 它已暂停或结束，否则下拉框里没有这一项，看起来像没有归属，保存还会清掉它。
@@ -526,13 +490,6 @@ class PlanActions {
             ),
         ];
         final status = <Widget>[
-          if (item.status == PlanItemStatus.todo)
-            forui.FButton(
-              variant: forui.FButtonVariant.ghost,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => Navigator.pop(sheetContext, _ItemCommand.start),
-              child: const Text('标记进行中'),
-            ),
           if (item.open)
             forui.FButton(
               variant: forui.FButtonVariant.ghost,
@@ -541,21 +498,12 @@ class PlanActions {
               prefix: const Icon(FLucideIcons.check),
               child: const Text('完成事项'),
             ),
-          // 已完成与已暂缓的事项都从这里回到待办；列表行里的菜单提供同一条命令。
           if (!item.open)
             forui.FButton(
               variant: forui.FButtonVariant.ghost,
               mainAxisSize: MainAxisSize.min,
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.restore),
               child: const Text('恢复待办'),
-            ),
-          if (item.status != PlanItemStatus.deferred)
-            forui.FButton(
-              variant: forui.FButtonVariant.ghost,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => Navigator.pop(sheetContext, _ItemCommand.defer),
-              prefix: const Icon(FLucideIcons.clock),
-              child: const Text('暂缓'),
             ),
           forui.FButton(
             variant: forui.FButtonVariant.ghost,
@@ -612,8 +560,6 @@ class PlanActions {
                   '截止于 ${dateText(due)}'
                   '${planItemOverdue(due, AppScope.of(context).timePolicy.now) ? ' · 已过期' : ''}',
                 ),
-              if (item.estimatedMinutes != null)
-                fact(FLucideIcons.timer, '预计 ${item.estimatedMinutes} 分钟'),
               if (!item.open)
                 fact(
                   FLucideIcons.circleCheck,
@@ -672,12 +618,8 @@ class PlanActions {
           item.conversationId!,
           planItemId: item.id,
         );
-      case _ItemCommand.start:
-        await setStatus(item, PlanItemStatus.doing);
       case _ItemCommand.complete:
         await setStatus(item, PlanItemStatus.done);
-      case _ItemCommand.defer:
-        await setStatus(item, PlanItemStatus.deferred);
       case _ItemCommand.restore:
         await setStatus(item, PlanItemStatus.todo);
       case _ItemCommand.focus:

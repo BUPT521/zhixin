@@ -1,11 +1,11 @@
 import '../rules/coded_enum.dart';
 import '../rules/time_format.dart';
 
-/// 一轮提示词里记忆的总字数预算与常驻层字数预算（01 §3.3、ADR-0051）。
+/// 一轮提示词里记忆的总字数预算与常驻层字数预算（01 §3.3）。
 const int memoryPromptBudgetChars = 4000;
 const int memoryResidentBudgetChars = 2000;
 
-/// 记忆来源类型（01 `memory.source_kind`）。
+/// 记忆来源类型（01 `memory.source_kind`）；供复习防剧透隔离按来源排除。
 enum MemorySourceKind implements CodedEnum {
   user('user', '你说的'),
   conversation('conversation', '来自讨论'),
@@ -26,28 +26,11 @@ enum MemorySourceKind implements CodedEnum {
       codedValueOr(MemorySourceKind.values, value, unknown: unknown);
 }
 
-/// 记忆使用统计：不按设备聚类、不上云同步，只随 `.zhixin.zip` 迁移（01 `memory_usage`）。
-class MemoryUsage {
-  const MemoryUsage({
-    required this.memoryId,
-    this.recallCount = 0,
-    this.searchCount = 0,
-    this.lastUsedAt,
-  });
-
-  final String memoryId;
-  final int recallCount;
-  final int searchCount;
-  final DateTime? lastUsedAt;
-}
-
 /// 搭子记得的一条扁平自由文本记忆（01 `memory`）。
 class Memory {
   const Memory({
     required this.id,
     required this.content,
-    this.goalId,
-    this.materialId,
     this.isPinned = false,
     this.validUntil,
     this.sourceKind = MemorySourceKind.user,
@@ -55,17 +38,12 @@ class Memory {
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
-    this.recallCount = 0,
-    this.searchCount = 0,
-    this.lastUsedAt,
   });
 
   final String id;
-  final String? goalId;
-  final String? materialId;
   final String content;
 
-  /// 为真且归属全局（[goalId] 与 [materialId] 均为空）时优先进入常驻上下文。
+  /// 为真且未过期时优先进入常驻上下文。
   final bool isPinned;
   final DateTime? validUntil;
   final MemorySourceKind sourceKind;
@@ -74,39 +52,16 @@ class Memory {
   final DateTime? updatedAt;
   final DateTime? deletedAt;
 
-  /// 关联本机 `memory_usage` 统计热度，仅供检索排序与展示。
-  final int recallCount;
-  final int searchCount;
-  final DateTime? lastUsedAt;
-
   bool get active => deletedAt == null;
   bool get deleted => deletedAt != null;
 
-  /// 固定常驻全局记忆：有效、置顶且未限定目标或材料。
-  bool get resident =>
-      active && isPinned && goalId == null && materialId == null;
+  /// 固定常驻记忆：未删除且置顶。
+  bool get resident => active && isPinned;
 
   bool isValidAt(DateTime now) {
     if (!active) return false;
     final until = validUntil;
     return until == null || until.toUtc().isAfter(now.toUtc());
-  }
-
-  /// 是否适用于当前目标/材料范围：全局条目总是适用，限定条目标配对应上下文。
-  bool appliesTo({String? goalId, String? materialId}) {
-    if (this.goalId == null && this.materialId == null) return true;
-    if (this.goalId != null && this.goalId != goalId) return false;
-    if (this.materialId != null && this.materialId != materialId) {
-      return false;
-    }
-    return true;
-  }
-
-  String get scopeLabel {
-    if (goalId == null && materialId == null) return '全局';
-    if (goalId != null && materialId != null) return '当前目标与材料';
-    if (goalId != null) return '限定目标';
-    return '限定材料';
   }
 
   String get sourceLabel => sourceKind.label;

@@ -9,21 +9,8 @@ import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
 import '../design/zhixin_select.dart';
 
-/// 预计用时的下限与上限（分钟），与 `plan_item.est_minutes` 的 CHECK 一致。
-///
-/// 界面上限校验与库里的约束写同一个数：输入超范围时在对话框里说明，不让它落到
-/// 数据库才报一句“事项没有创建”。
-const int planItemMinutesMin = 5;
-const int planItemMinutesMax = 240;
-
 class ItemDraft {
-  const ItemDraft({
-    required this.title,
-    this.goalId,
-    this.note,
-    this.dueAt,
-    this.minutes,
-  });
+  const ItemDraft({required this.title, this.goalId, this.note, this.dueAt});
 
   final String title;
   final String? goalId;
@@ -31,7 +18,6 @@ class ItemDraft {
   /// 一句话说明这次做什么、做到什么程度算完成。
   final String? note;
   final DateTime? dueAt;
-  final int? minutes;
 }
 
 /// 新建或修改一项学习事项；[initial] 非空时按它预填，保存后由调用方整份写入。
@@ -50,7 +36,7 @@ class ItemDialog extends StatefulWidget {
   final PlanItem? initial;
   final String? suggestedTitle;
 
-  /// 新建时的默认目标；从目标页进入时预先选上这个目标。
+  /// 新建时的默认目标。
   final String? initialGoalId;
 
   @override
@@ -60,7 +46,6 @@ class ItemDialog extends StatefulWidget {
 class _ItemDialogState extends State<ItemDialog> {
   final _title = TextEditingController();
   final _note = TextEditingController();
-  final _minutes = TextEditingController();
   GoalChoice _goal = GoalChoice.unassigned;
   DateTime? _due;
   String? _titleError;
@@ -81,7 +66,6 @@ class _ItemDialogState extends State<ItemDialog> {
       return;
     }
     _note.text = initial.note;
-    _minutes.text = initial.estimatedMinutes?.toString() ?? '';
     _goal = GoalChoice(initial.goalId);
     _due = initial.dueAt;
   }
@@ -90,7 +74,6 @@ class _ItemDialogState extends State<ItemDialog> {
   void dispose() {
     _title.dispose();
     _note.dispose();
-    _minutes.dispose();
     super.dispose();
   }
 
@@ -100,33 +83,19 @@ class _ItemDialogState extends State<ItemDialog> {
     for (final goal in widget.goals) GoalChoice(goal.id): goal.title,
   };
 
-  /// 预计时长的输入问题；没有填写时为空。
-  String? get _minutesError {
-    final text = _minutes.text.trim();
-    if (text.isEmpty) return null;
-    final minutes = int.tryParse(text);
-    if (minutes == null) return '预计时长要填整数分钟';
-    if (minutes < planItemMinutesMin || minutes > planItemMinutesMax) {
-      return '预计时长在 $planItemMinutesMin 到 $planItemMinutesMax 分钟之间';
-    }
-    return null;
-  }
-
-  /// 保存按钮保持可点，点按之后统一校验；名称没写或预计时长超范围时把问题
-  /// 写在对应字段下方，对话框不关闭。
+  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方。
   void _save() {
     final title = _title.text.trim();
     setState(() {
       _titleError = title.isEmpty ? '先写一个事项名称再保存。' : null;
     });
-    if (_titleError != null || _minutesError != null) return;
+    if (_titleError != null) return;
     Navigator.of(context).pop(
       ItemDraft(
         title: title,
         goalId: _goal.goalId,
         note: nullableText(_note.text),
         dueAt: _due,
-        minutes: int.tryParse(_minutes.text.trim()),
       ),
     );
   }
@@ -164,23 +133,6 @@ class _ItemDialogState extends State<ItemDialog> {
             hint: '合上笔记重做第 8 题，写清放缩依据',
           ),
           SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(
-              controller: _minutes,
-              onChange: (_) => setState(() {}),
-            ),
-            keyboardType: TextInputType.number,
-            label: const Text(
-              '预计时长（分钟，可选，$planItemMinutesMin–$planItemMinutesMax）',
-            ),
-            error: switch (_minutesError) {
-              final message? => Text(message),
-              null => null,
-            },
-          ),
-          SizedBox(height: theme.space.gap),
-          // 截止日期与新建目标、记忆的有效期共用同一套日期字段写法：选中之后
-          // 回显日期，旁边可以清除。
           ZhixinDueDateField(
             value: _due,
             onChanged: (value) => setState(() => _due = value),

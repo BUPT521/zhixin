@@ -125,7 +125,6 @@ void main() {
         title: '练习导数定义',
         conversationId: conversation,
         note: '阅读第 1 页后独立写出定义，解释差商与极限的关系',
-        estimatedMinutes: 20,
       );
       await scope!.testing.tasks.createItem(title: '另一项任务');
       return (conversation: conversation, item: item);
@@ -180,30 +179,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('全部事项里的事项行点按打开操作面板，暂缓后仍留在列表并可撤销', (tester) async {
+  testWidgets('全部事项里的事项行点按打开操作面板，完成后可恢复待办', (tester) async {
     await openApp(tester, size: const Size(390, 1400), clock: () => fixedNow);
     final item = await tester.runAsync(
-      () => scope!.testing.tasks.createItem(title: '可以暂缓的一项'),
+      () => scope!.testing.tasks.createItem(title: '可以完成的一项'),
     );
     await settle(tester);
     await pushAllItems(tester);
 
-    await tester.tap(find.text('可以暂缓的一项'));
+    await tester.tap(find.text('可以完成的一项'));
     await settle(tester);
-    await tester.tap(find.text('暂缓'));
+    await tester.tap(find.text('完成事项'));
     await settle(tester);
-    await pumpUntil(tester, find.text('已暂缓事项'));
-    expect(find.text('已暂缓事项'), findsOneWidget);
+    await pumpUntil(tester, find.text('已完成事项'));
     expect(
       (await tester.runAsync(() => scope!.testing.tasks.byId(item!)))!.status,
-      PlanItemStatus.deferred,
+      PlanItemStatus.done,
     );
-    // 暂缓不是删除也不是完成：事项仍在未完成分组里。
-    expect(find.text('可以暂缓的一项'), findsOneWidget);
     await clearToasts(tester);
 
-    // 撤销：状态回到待办。
-    await tester.tap(find.text('可以暂缓的一项'));
+    await tester.tap(find.text('可以完成的一项'));
     await settle(tester);
     await tester.tap(find.text('恢复待办'));
     await settle(tester);

@@ -5053,18 +5053,6 @@ class $AttemptsTable extends Attempts
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _draftTextMeta = const VerificationMeta(
-    'draftText',
-  );
-  @override
-  late final GeneratedColumn<String> draftText = GeneratedColumn<String>(
-    'draft_text',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(''),
-  );
   static const VerificationMeta _solutionNoteMeta = const VerificationMeta(
     'solutionNote',
   );
@@ -5139,17 +5127,6 @@ class $AttemptsTable extends Attempts
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _userBasisMeta = const VerificationMeta(
-    'userBasis',
-  );
-  @override
-  late final GeneratedColumn<String> userBasis = GeneratedColumn<String>(
-    'user_basis',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _redoOfAttemptIdMeta = const VerificationMeta(
     'redoOfAttemptId',
   );
@@ -5214,14 +5191,12 @@ class $AttemptsTable extends Attempts
     questionId,
     sourceMessageId,
     answerText,
-    draftText,
     solutionNote,
     isCorrect,
     maxHintLevel,
     feedback,
     modelResult,
     modelBasis,
-    userBasis,
     redoOfAttemptId,
     submittedAt,
     createdAt,
@@ -5268,12 +5243,6 @@ class $AttemptsTable extends Attempts
         answerText.isAcceptableOrUnknown(data['answer_text']!, _answerTextMeta),
       );
     }
-    if (data.containsKey('draft_text')) {
-      context.handle(
-        _draftTextMeta,
-        draftText.isAcceptableOrUnknown(data['draft_text']!, _draftTextMeta),
-      );
-    }
     if (data.containsKey('solution_note')) {
       context.handle(
         _solutionNoteMeta,
@@ -5317,12 +5286,6 @@ class $AttemptsTable extends Attempts
       context.handle(
         _modelBasisMeta,
         modelBasis.isAcceptableOrUnknown(data['model_basis']!, _modelBasisMeta),
-      );
-    }
-    if (data.containsKey('user_basis')) {
-      context.handle(
-        _userBasisMeta,
-        userBasis.isAcceptableOrUnknown(data['user_basis']!, _userBasisMeta),
       );
     }
     if (data.containsKey('redo_of_attempt_id')) {
@@ -5390,10 +5353,6 @@ class $AttemptsTable extends Attempts
         DriftSqlType.string,
         data['${effectivePrefix}answer_text'],
       )!,
-      draftText: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}draft_text'],
-      )!,
       solutionNote: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}solution_note'],
@@ -5417,10 +5376,6 @@ class $AttemptsTable extends Attempts
       modelBasis: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}model_basis'],
-      ),
-      userBasis: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}user_basis'],
       ),
       redoOfAttemptId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -5456,14 +5411,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
   final String questionId;
   final String? sourceMessageId;
   final String answerText;
-  final String draftText;
   final String solutionNote;
   final bool? isCorrect;
   final int maxHintLevel;
   final String feedback;
   final String? modelResult;
   final String? modelBasis;
-  final String? userBasis;
   final String? redoOfAttemptId;
   final String? submittedAt;
   final String createdAt;
@@ -5474,14 +5427,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     required this.questionId,
     this.sourceMessageId,
     required this.answerText,
-    required this.draftText,
     required this.solutionNote,
     this.isCorrect,
     required this.maxHintLevel,
     required this.feedback,
     this.modelResult,
     this.modelBasis,
-    this.userBasis,
     this.redoOfAttemptId,
     this.submittedAt,
     required this.createdAt,
@@ -5497,7 +5448,6 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       map['source_message_id'] = Variable<String>(sourceMessageId);
     }
     map['answer_text'] = Variable<String>(answerText);
-    map['draft_text'] = Variable<String>(draftText);
     map['solution_note'] = Variable<String>(solutionNote);
     if (!nullToAbsent || isCorrect != null) {
       map['is_correct'] = Variable<bool>(isCorrect);
@@ -5509,9 +5459,6 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     }
     if (!nullToAbsent || modelBasis != null) {
       map['model_basis'] = Variable<String>(modelBasis);
-    }
-    if (!nullToAbsent || userBasis != null) {
-      map['user_basis'] = Variable<String>(userBasis);
     }
     if (!nullToAbsent || redoOfAttemptId != null) {
       map['redo_of_attempt_id'] = Variable<String>(redoOfAttemptId);
@@ -5535,7 +5482,6 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
           ? const Value.absent()
           : Value(sourceMessageId),
       answerText: Value(answerText),
-      draftText: Value(draftText),
       solutionNote: Value(solutionNote),
       isCorrect: isCorrect == null && nullToAbsent
           ? const Value.absent()
@@ -5548,9 +5494,6 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       modelBasis: modelBasis == null && nullToAbsent
           ? const Value.absent()
           : Value(modelBasis),
-      userBasis: userBasis == null && nullToAbsent
-          ? const Value.absent()
-          : Value(userBasis),
       redoOfAttemptId: redoOfAttemptId == null && nullToAbsent
           ? const Value.absent()
           : Value(redoOfAttemptId),
@@ -5575,14 +5518,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       questionId: serializer.fromJson<String>(json['questionId']),
       sourceMessageId: serializer.fromJson<String?>(json['sourceMessageId']),
       answerText: serializer.fromJson<String>(json['answerText']),
-      draftText: serializer.fromJson<String>(json['draftText']),
       solutionNote: serializer.fromJson<String>(json['solutionNote']),
       isCorrect: serializer.fromJson<bool?>(json['isCorrect']),
       maxHintLevel: serializer.fromJson<int>(json['maxHintLevel']),
       feedback: serializer.fromJson<String>(json['feedback']),
       modelResult: serializer.fromJson<String?>(json['modelResult']),
       modelBasis: serializer.fromJson<String?>(json['modelBasis']),
-      userBasis: serializer.fromJson<String?>(json['userBasis']),
       redoOfAttemptId: serializer.fromJson<String?>(json['redoOfAttemptId']),
       submittedAt: serializer.fromJson<String?>(json['submittedAt']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
@@ -5598,14 +5539,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       'questionId': serializer.toJson<String>(questionId),
       'sourceMessageId': serializer.toJson<String?>(sourceMessageId),
       'answerText': serializer.toJson<String>(answerText),
-      'draftText': serializer.toJson<String>(draftText),
       'solutionNote': serializer.toJson<String>(solutionNote),
       'isCorrect': serializer.toJson<bool?>(isCorrect),
       'maxHintLevel': serializer.toJson<int>(maxHintLevel),
       'feedback': serializer.toJson<String>(feedback),
       'modelResult': serializer.toJson<String?>(modelResult),
       'modelBasis': serializer.toJson<String?>(modelBasis),
-      'userBasis': serializer.toJson<String?>(userBasis),
       'redoOfAttemptId': serializer.toJson<String?>(redoOfAttemptId),
       'submittedAt': serializer.toJson<String?>(submittedAt),
       'createdAt': serializer.toJson<String>(createdAt),
@@ -5619,14 +5558,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     String? questionId,
     Value<String?> sourceMessageId = const Value.absent(),
     String? answerText,
-    String? draftText,
     String? solutionNote,
     Value<bool?> isCorrect = const Value.absent(),
     int? maxHintLevel,
     String? feedback,
     Value<String?> modelResult = const Value.absent(),
     Value<String?> modelBasis = const Value.absent(),
-    Value<String?> userBasis = const Value.absent(),
     Value<String?> redoOfAttemptId = const Value.absent(),
     Value<String?> submittedAt = const Value.absent(),
     String? createdAt,
@@ -5639,14 +5576,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
         ? sourceMessageId.value
         : this.sourceMessageId,
     answerText: answerText ?? this.answerText,
-    draftText: draftText ?? this.draftText,
     solutionNote: solutionNote ?? this.solutionNote,
     isCorrect: isCorrect.present ? isCorrect.value : this.isCorrect,
     maxHintLevel: maxHintLevel ?? this.maxHintLevel,
     feedback: feedback ?? this.feedback,
     modelResult: modelResult.present ? modelResult.value : this.modelResult,
     modelBasis: modelBasis.present ? modelBasis.value : this.modelBasis,
-    userBasis: userBasis.present ? userBasis.value : this.userBasis,
     redoOfAttemptId: redoOfAttemptId.present
         ? redoOfAttemptId.value
         : this.redoOfAttemptId,
@@ -5667,7 +5602,6 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       answerText: data.answerText.present
           ? data.answerText.value
           : this.answerText,
-      draftText: data.draftText.present ? data.draftText.value : this.draftText,
       solutionNote: data.solutionNote.present
           ? data.solutionNote.value
           : this.solutionNote,
@@ -5682,7 +5616,6 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       modelBasis: data.modelBasis.present
           ? data.modelBasis.value
           : this.modelBasis,
-      userBasis: data.userBasis.present ? data.userBasis.value : this.userBasis,
       redoOfAttemptId: data.redoOfAttemptId.present
           ? data.redoOfAttemptId.value
           : this.redoOfAttemptId,
@@ -5702,14 +5635,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
           ..write('questionId: $questionId, ')
           ..write('sourceMessageId: $sourceMessageId, ')
           ..write('answerText: $answerText, ')
-          ..write('draftText: $draftText, ')
           ..write('solutionNote: $solutionNote, ')
           ..write('isCorrect: $isCorrect, ')
           ..write('maxHintLevel: $maxHintLevel, ')
           ..write('feedback: $feedback, ')
           ..write('modelResult: $modelResult, ')
           ..write('modelBasis: $modelBasis, ')
-          ..write('userBasis: $userBasis, ')
           ..write('redoOfAttemptId: $redoOfAttemptId, ')
           ..write('submittedAt: $submittedAt, ')
           ..write('createdAt: $createdAt, ')
@@ -5725,14 +5656,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     questionId,
     sourceMessageId,
     answerText,
-    draftText,
     solutionNote,
     isCorrect,
     maxHintLevel,
     feedback,
     modelResult,
     modelBasis,
-    userBasis,
     redoOfAttemptId,
     submittedAt,
     createdAt,
@@ -5747,14 +5676,12 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
           other.questionId == this.questionId &&
           other.sourceMessageId == this.sourceMessageId &&
           other.answerText == this.answerText &&
-          other.draftText == this.draftText &&
           other.solutionNote == this.solutionNote &&
           other.isCorrect == this.isCorrect &&
           other.maxHintLevel == this.maxHintLevel &&
           other.feedback == this.feedback &&
           other.modelResult == this.modelResult &&
           other.modelBasis == this.modelBasis &&
-          other.userBasis == this.userBasis &&
           other.redoOfAttemptId == this.redoOfAttemptId &&
           other.submittedAt == this.submittedAt &&
           other.createdAt == this.createdAt &&
@@ -5767,14 +5694,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
   final Value<String> questionId;
   final Value<String?> sourceMessageId;
   final Value<String> answerText;
-  final Value<String> draftText;
   final Value<String> solutionNote;
   final Value<bool?> isCorrect;
   final Value<int> maxHintLevel;
   final Value<String> feedback;
   final Value<String?> modelResult;
   final Value<String?> modelBasis;
-  final Value<String?> userBasis;
   final Value<String?> redoOfAttemptId;
   final Value<String?> submittedAt;
   final Value<String> createdAt;
@@ -5786,14 +5711,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     this.questionId = const Value.absent(),
     this.sourceMessageId = const Value.absent(),
     this.answerText = const Value.absent(),
-    this.draftText = const Value.absent(),
     this.solutionNote = const Value.absent(),
     this.isCorrect = const Value.absent(),
     this.maxHintLevel = const Value.absent(),
     this.feedback = const Value.absent(),
     this.modelResult = const Value.absent(),
     this.modelBasis = const Value.absent(),
-    this.userBasis = const Value.absent(),
     this.redoOfAttemptId = const Value.absent(),
     this.submittedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -5806,14 +5729,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     required String questionId,
     this.sourceMessageId = const Value.absent(),
     this.answerText = const Value.absent(),
-    this.draftText = const Value.absent(),
     this.solutionNote = const Value.absent(),
     this.isCorrect = const Value.absent(),
     this.maxHintLevel = const Value.absent(),
     this.feedback = const Value.absent(),
     this.modelResult = const Value.absent(),
     this.modelBasis = const Value.absent(),
-    this.userBasis = const Value.absent(),
     this.redoOfAttemptId = const Value.absent(),
     this.submittedAt = const Value.absent(),
     required String createdAt,
@@ -5829,14 +5750,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     Expression<String>? questionId,
     Expression<String>? sourceMessageId,
     Expression<String>? answerText,
-    Expression<String>? draftText,
     Expression<String>? solutionNote,
     Expression<bool>? isCorrect,
     Expression<int>? maxHintLevel,
     Expression<String>? feedback,
     Expression<String>? modelResult,
     Expression<String>? modelBasis,
-    Expression<String>? userBasis,
     Expression<String>? redoOfAttemptId,
     Expression<String>? submittedAt,
     Expression<String>? createdAt,
@@ -5849,14 +5768,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
       if (questionId != null) 'question_id': questionId,
       if (sourceMessageId != null) 'source_message_id': sourceMessageId,
       if (answerText != null) 'answer_text': answerText,
-      if (draftText != null) 'draft_text': draftText,
       if (solutionNote != null) 'solution_note': solutionNote,
       if (isCorrect != null) 'is_correct': isCorrect,
       if (maxHintLevel != null) 'max_hint_level': maxHintLevel,
       if (feedback != null) 'feedback': feedback,
       if (modelResult != null) 'model_result': modelResult,
       if (modelBasis != null) 'model_basis': modelBasis,
-      if (userBasis != null) 'user_basis': userBasis,
       if (redoOfAttemptId != null) 'redo_of_attempt_id': redoOfAttemptId,
       if (submittedAt != null) 'submitted_at': submittedAt,
       if (createdAt != null) 'created_at': createdAt,
@@ -5871,14 +5788,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     Value<String>? questionId,
     Value<String?>? sourceMessageId,
     Value<String>? answerText,
-    Value<String>? draftText,
     Value<String>? solutionNote,
     Value<bool?>? isCorrect,
     Value<int>? maxHintLevel,
     Value<String>? feedback,
     Value<String?>? modelResult,
     Value<String?>? modelBasis,
-    Value<String?>? userBasis,
     Value<String?>? redoOfAttemptId,
     Value<String?>? submittedAt,
     Value<String>? createdAt,
@@ -5891,14 +5806,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
       questionId: questionId ?? this.questionId,
       sourceMessageId: sourceMessageId ?? this.sourceMessageId,
       answerText: answerText ?? this.answerText,
-      draftText: draftText ?? this.draftText,
       solutionNote: solutionNote ?? this.solutionNote,
       isCorrect: isCorrect ?? this.isCorrect,
       maxHintLevel: maxHintLevel ?? this.maxHintLevel,
       feedback: feedback ?? this.feedback,
       modelResult: modelResult ?? this.modelResult,
       modelBasis: modelBasis ?? this.modelBasis,
-      userBasis: userBasis ?? this.userBasis,
       redoOfAttemptId: redoOfAttemptId ?? this.redoOfAttemptId,
       submittedAt: submittedAt ?? this.submittedAt,
       createdAt: createdAt ?? this.createdAt,
@@ -5923,9 +5836,6 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     if (answerText.present) {
       map['answer_text'] = Variable<String>(answerText.value);
     }
-    if (draftText.present) {
-      map['draft_text'] = Variable<String>(draftText.value);
-    }
     if (solutionNote.present) {
       map['solution_note'] = Variable<String>(solutionNote.value);
     }
@@ -5943,9 +5853,6 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     }
     if (modelBasis.present) {
       map['model_basis'] = Variable<String>(modelBasis.value);
-    }
-    if (userBasis.present) {
-      map['user_basis'] = Variable<String>(userBasis.value);
     }
     if (redoOfAttemptId.present) {
       map['redo_of_attempt_id'] = Variable<String>(redoOfAttemptId.value);
@@ -5975,14 +5882,12 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
           ..write('questionId: $questionId, ')
           ..write('sourceMessageId: $sourceMessageId, ')
           ..write('answerText: $answerText, ')
-          ..write('draftText: $draftText, ')
           ..write('solutionNote: $solutionNote, ')
           ..write('isCorrect: $isCorrect, ')
           ..write('maxHintLevel: $maxHintLevel, ')
           ..write('feedback: $feedback, ')
           ..write('modelResult: $modelResult, ')
           ..write('modelBasis: $modelBasis, ')
-          ..write('userBasis: $userBasis, ')
           ..write('redoOfAttemptId: $redoOfAttemptId, ')
           ..write('submittedAt: $submittedAt, ')
           ..write('createdAt: $createdAt, ')
@@ -6837,32 +6742,6 @@ class $PlanItemsTable extends PlanItems
     requiredDuringInsert: false,
     defaultValue: const Constant('todo'),
   );
-  static const VerificationMeta _priorityMeta = const VerificationMeta(
-    'priority',
-  );
-  @override
-  late final GeneratedColumn<int> priority = GeneratedColumn<int>(
-    'priority',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _estimatedMinutesMeta = const VerificationMeta(
-    'estimatedMinutes',
-  );
-  @override
-  late final GeneratedColumn<int> estimatedMinutes = GeneratedColumn<int>(
-    'estimated_minutes',
-    aliasedName,
-    true,
-    check: () =>
-        estimatedMinutes.isNull() |
-        ComparableExpr(estimatedMinutes).isBetweenValues(5, 240),
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _dueAtMeta = const VerificationMeta('dueAt');
   @override
   late final GeneratedColumn<String> dueAt = GeneratedColumn<String>(
@@ -6927,8 +6806,6 @@ class $PlanItemsTable extends PlanItems
     title,
     note,
     status,
-    priority,
-    estimatedMinutes,
     dueAt,
     completedAt,
     createdAt,
@@ -7003,21 +6880,6 @@ class $PlanItemsTable extends PlanItems
       context.handle(
         _statusMeta,
         status.isAcceptableOrUnknown(data['status']!, _statusMeta),
-      );
-    }
-    if (data.containsKey('priority')) {
-      context.handle(
-        _priorityMeta,
-        priority.isAcceptableOrUnknown(data['priority']!, _priorityMeta),
-      );
-    }
-    if (data.containsKey('estimated_minutes')) {
-      context.handle(
-        _estimatedMinutesMeta,
-        estimatedMinutes.isAcceptableOrUnknown(
-          data['estimated_minutes']!,
-          _estimatedMinutesMeta,
-        ),
       );
     }
     if (data.containsKey('due_at')) {
@@ -7102,14 +6964,6 @@ class $PlanItemsTable extends PlanItems
         DriftSqlType.string,
         data['${effectivePrefix}status'],
       )!,
-      priority: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}priority'],
-      )!,
-      estimatedMinutes: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}estimated_minutes'],
-      ),
       dueAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}due_at'],
@@ -7149,8 +7003,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   final String title;
   final String note;
   final String status;
-  final int priority;
-  final int? estimatedMinutes;
   final String? dueAt;
   final String? completedAt;
   final String createdAt;
@@ -7166,8 +7018,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     required this.title,
     required this.note,
     required this.status,
-    required this.priority,
-    this.estimatedMinutes,
     this.dueAt,
     this.completedAt,
     required this.createdAt,
@@ -7196,10 +7046,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     map['title'] = Variable<String>(title);
     map['note'] = Variable<String>(note);
     map['status'] = Variable<String>(status);
-    map['priority'] = Variable<int>(priority);
-    if (!nullToAbsent || estimatedMinutes != null) {
-      map['estimated_minutes'] = Variable<int>(estimatedMinutes);
-    }
     if (!nullToAbsent || dueAt != null) {
       map['due_at'] = Variable<String>(dueAt);
     }
@@ -7235,10 +7081,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
       title: Value(title),
       note: Value(note),
       status: Value(status),
-      priority: Value(priority),
-      estimatedMinutes: estimatedMinutes == null && nullToAbsent
-          ? const Value.absent()
-          : Value(estimatedMinutes),
       dueAt: dueAt == null && nullToAbsent
           ? const Value.absent()
           : Value(dueAt),
@@ -7268,8 +7110,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
       title: serializer.fromJson<String>(json['title']),
       note: serializer.fromJson<String>(json['note']),
       status: serializer.fromJson<String>(json['status']),
-      priority: serializer.fromJson<int>(json['priority']),
-      estimatedMinutes: serializer.fromJson<int?>(json['estimatedMinutes']),
       dueAt: serializer.fromJson<String?>(json['dueAt']),
       completedAt: serializer.fromJson<String?>(json['completedAt']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
@@ -7290,8 +7130,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
       'title': serializer.toJson<String>(title),
       'note': serializer.toJson<String>(note),
       'status': serializer.toJson<String>(status),
-      'priority': serializer.toJson<int>(priority),
-      'estimatedMinutes': serializer.toJson<int?>(estimatedMinutes),
       'dueAt': serializer.toJson<String?>(dueAt),
       'completedAt': serializer.toJson<String?>(completedAt),
       'createdAt': serializer.toJson<String>(createdAt),
@@ -7310,8 +7148,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     String? title,
     String? note,
     String? status,
-    int? priority,
-    Value<int?> estimatedMinutes = const Value.absent(),
     Value<String?> dueAt = const Value.absent(),
     Value<String?> completedAt = const Value.absent(),
     String? createdAt,
@@ -7329,10 +7165,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     title: title ?? this.title,
     note: note ?? this.note,
     status: status ?? this.status,
-    priority: priority ?? this.priority,
-    estimatedMinutes: estimatedMinutes.present
-        ? estimatedMinutes.value
-        : this.estimatedMinutes,
     dueAt: dueAt.present ? dueAt.value : this.dueAt,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     createdAt: createdAt ?? this.createdAt,
@@ -7356,10 +7188,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
       title: data.title.present ? data.title.value : this.title,
       note: data.note.present ? data.note.value : this.note,
       status: data.status.present ? data.status.value : this.status,
-      priority: data.priority.present ? data.priority.value : this.priority,
-      estimatedMinutes: data.estimatedMinutes.present
-          ? data.estimatedMinutes.value
-          : this.estimatedMinutes,
       dueAt: data.dueAt.present ? data.dueAt.value : this.dueAt,
       completedAt: data.completedAt.present
           ? data.completedAt.value
@@ -7382,8 +7210,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
           ..write('title: $title, ')
           ..write('note: $note, ')
           ..write('status: $status, ')
-          ..write('priority: $priority, ')
-          ..write('estimatedMinutes: $estimatedMinutes, ')
           ..write('dueAt: $dueAt, ')
           ..write('completedAt: $completedAt, ')
           ..write('createdAt: $createdAt, ')
@@ -7404,8 +7230,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     title,
     note,
     status,
-    priority,
-    estimatedMinutes,
     dueAt,
     completedAt,
     createdAt,
@@ -7425,8 +7249,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
           other.title == this.title &&
           other.note == this.note &&
           other.status == this.status &&
-          other.priority == this.priority &&
-          other.estimatedMinutes == this.estimatedMinutes &&
           other.dueAt == this.dueAt &&
           other.completedAt == this.completedAt &&
           other.createdAt == this.createdAt &&
@@ -7444,8 +7266,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   final Value<String> title;
   final Value<String> note;
   final Value<String> status;
-  final Value<int> priority;
-  final Value<int?> estimatedMinutes;
   final Value<String?> dueAt;
   final Value<String?> completedAt;
   final Value<String> createdAt;
@@ -7462,8 +7282,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
     this.title = const Value.absent(),
     this.note = const Value.absent(),
     this.status = const Value.absent(),
-    this.priority = const Value.absent(),
-    this.estimatedMinutes = const Value.absent(),
     this.dueAt = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -7481,8 +7299,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
     required String title,
     this.note = const Value.absent(),
     this.status = const Value.absent(),
-    this.priority = const Value.absent(),
-    this.estimatedMinutes = const Value.absent(),
     this.dueAt = const Value.absent(),
     this.completedAt = const Value.absent(),
     required String createdAt,
@@ -7503,8 +7319,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
     Expression<String>? title,
     Expression<String>? note,
     Expression<String>? status,
-    Expression<int>? priority,
-    Expression<int>? estimatedMinutes,
     Expression<String>? dueAt,
     Expression<String>? completedAt,
     Expression<String>? createdAt,
@@ -7522,8 +7336,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
       if (title != null) 'title': title,
       if (note != null) 'note': note,
       if (status != null) 'status': status,
-      if (priority != null) 'priority': priority,
-      if (estimatedMinutes != null) 'estimated_minutes': estimatedMinutes,
       if (dueAt != null) 'due_at': dueAt,
       if (completedAt != null) 'completed_at': completedAt,
       if (createdAt != null) 'created_at': createdAt,
@@ -7543,8 +7355,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
     Value<String>? title,
     Value<String>? note,
     Value<String>? status,
-    Value<int>? priority,
-    Value<int?>? estimatedMinutes,
     Value<String?>? dueAt,
     Value<String?>? completedAt,
     Value<String>? createdAt,
@@ -7562,8 +7372,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
       title: title ?? this.title,
       note: note ?? this.note,
       status: status ?? this.status,
-      priority: priority ?? this.priority,
-      estimatedMinutes: estimatedMinutes ?? this.estimatedMinutes,
       dueAt: dueAt ?? this.dueAt,
       completedAt: completedAt ?? this.completedAt,
       createdAt: createdAt ?? this.createdAt,
@@ -7603,12 +7411,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
     if (status.present) {
       map['status'] = Variable<String>(status.value);
     }
-    if (priority.present) {
-      map['priority'] = Variable<int>(priority.value);
-    }
-    if (estimatedMinutes.present) {
-      map['estimated_minutes'] = Variable<int>(estimatedMinutes.value);
-    }
     if (dueAt.present) {
       map['due_at'] = Variable<String>(dueAt.value);
     }
@@ -7642,8 +7444,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
           ..write('title: $title, ')
           ..write('note: $note, ')
           ..write('status: $status, ')
-          ..write('priority: $priority, ')
-          ..write('estimatedMinutes: $estimatedMinutes, ')
           ..write('dueAt: $dueAt, ')
           ..write('completedAt: $completedAt, ')
           ..write('createdAt: $createdAt, ')
@@ -7669,32 +7469,6 @@ class $MemoriesTable extends Memories
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-  );
-  static const VerificationMeta _goalIdMeta = const VerificationMeta('goalId');
-  @override
-  late final GeneratedColumn<String> goalId = GeneratedColumn<String>(
-    'goal_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES learning_goal (id) ON DELETE SET NULL',
-    ),
-  );
-  static const VerificationMeta _materialIdMeta = const VerificationMeta(
-    'materialId',
-  );
-  @override
-  late final GeneratedColumn<String> materialId = GeneratedColumn<String>(
-    'material_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES material (id) ON DELETE SET NULL',
-    ),
   );
   static const VerificationMeta _contentMeta = const VerificationMeta(
     'content',
@@ -7793,8 +7567,6 @@ class $MemoriesTable extends Memories
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    goalId,
-    materialId,
     content,
     isPinned,
     validUntil,
@@ -7820,18 +7592,6 @@ class $MemoriesTable extends Memories
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
-    }
-    if (data.containsKey('goal_id')) {
-      context.handle(
-        _goalIdMeta,
-        goalId.isAcceptableOrUnknown(data['goal_id']!, _goalIdMeta),
-      );
-    }
-    if (data.containsKey('material_id')) {
-      context.handle(
-        _materialIdMeta,
-        materialId.isAcceptableOrUnknown(data['material_id']!, _materialIdMeta),
-      );
     }
     if (data.containsKey('content')) {
       context.handle(
@@ -7900,14 +7660,6 @@ class $MemoriesTable extends Memories
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      goalId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}goal_id'],
-      ),
-      materialId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}material_id'],
-      ),
       content: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}content'],
@@ -7951,8 +7703,6 @@ class $MemoriesTable extends Memories
 
 class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   final String id;
-  final String? goalId;
-  final String? materialId;
   final String content;
   final bool isPinned;
   final String? validUntil;
@@ -7963,8 +7713,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   final String? deletedAt;
   const MemoryRow({
     required this.id,
-    this.goalId,
-    this.materialId,
     required this.content,
     required this.isPinned,
     this.validUntil,
@@ -7978,12 +7726,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    if (!nullToAbsent || goalId != null) {
-      map['goal_id'] = Variable<String>(goalId);
-    }
-    if (!nullToAbsent || materialId != null) {
-      map['material_id'] = Variable<String>(materialId);
-    }
     map['content'] = Variable<String>(content);
     map['is_pinned'] = Variable<bool>(isPinned);
     if (!nullToAbsent || validUntil != null) {
@@ -8004,12 +7746,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   MemoriesCompanion toCompanion(bool nullToAbsent) {
     return MemoriesCompanion(
       id: Value(id),
-      goalId: goalId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(goalId),
-      materialId: materialId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(materialId),
       content: Value(content),
       isPinned: Value(isPinned),
       validUntil: validUntil == null && nullToAbsent
@@ -8034,8 +7770,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MemoryRow(
       id: serializer.fromJson<String>(json['id']),
-      goalId: serializer.fromJson<String?>(json['goalId']),
-      materialId: serializer.fromJson<String?>(json['materialId']),
       content: serializer.fromJson<String>(json['content']),
       isPinned: serializer.fromJson<bool>(json['isPinned']),
       validUntil: serializer.fromJson<String?>(json['validUntil']),
@@ -8051,8 +7785,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'goalId': serializer.toJson<String?>(goalId),
-      'materialId': serializer.toJson<String?>(materialId),
       'content': serializer.toJson<String>(content),
       'isPinned': serializer.toJson<bool>(isPinned),
       'validUntil': serializer.toJson<String?>(validUntil),
@@ -8066,8 +7798,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
 
   MemoryRow copyWith({
     String? id,
-    Value<String?> goalId = const Value.absent(),
-    Value<String?> materialId = const Value.absent(),
     String? content,
     bool? isPinned,
     Value<String?> validUntil = const Value.absent(),
@@ -8078,8 +7808,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     Value<String?> deletedAt = const Value.absent(),
   }) => MemoryRow(
     id: id ?? this.id,
-    goalId: goalId.present ? goalId.value : this.goalId,
-    materialId: materialId.present ? materialId.value : this.materialId,
     content: content ?? this.content,
     isPinned: isPinned ?? this.isPinned,
     validUntil: validUntil.present ? validUntil.value : this.validUntil,
@@ -8092,10 +7820,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   MemoryRow copyWithCompanion(MemoriesCompanion data) {
     return MemoryRow(
       id: data.id.present ? data.id.value : this.id,
-      goalId: data.goalId.present ? data.goalId.value : this.goalId,
-      materialId: data.materialId.present
-          ? data.materialId.value
-          : this.materialId,
       content: data.content.present ? data.content.value : this.content,
       isPinned: data.isPinned.present ? data.isPinned.value : this.isPinned,
       validUntil: data.validUntil.present
@@ -8115,8 +7839,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   String toString() {
     return (StringBuffer('MemoryRow(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
-          ..write('materialId: $materialId, ')
           ..write('content: $content, ')
           ..write('isPinned: $isPinned, ')
           ..write('validUntil: $validUntil, ')
@@ -8132,8 +7854,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   @override
   int get hashCode => Object.hash(
     id,
-    goalId,
-    materialId,
     content,
     isPinned,
     validUntil,
@@ -8148,8 +7868,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
       identical(this, other) ||
       (other is MemoryRow &&
           other.id == this.id &&
-          other.goalId == this.goalId &&
-          other.materialId == this.materialId &&
           other.content == this.content &&
           other.isPinned == this.isPinned &&
           other.validUntil == this.validUntil &&
@@ -8162,8 +7880,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
 
 class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   final Value<String> id;
-  final Value<String?> goalId;
-  final Value<String?> materialId;
   final Value<String> content;
   final Value<bool> isPinned;
   final Value<String?> validUntil;
@@ -8175,8 +7891,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   final Value<int> rowid;
   const MemoriesCompanion({
     this.id = const Value.absent(),
-    this.goalId = const Value.absent(),
-    this.materialId = const Value.absent(),
     this.content = const Value.absent(),
     this.isPinned = const Value.absent(),
     this.validUntil = const Value.absent(),
@@ -8189,8 +7903,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   });
   MemoriesCompanion.insert({
     required String id,
-    this.goalId = const Value.absent(),
-    this.materialId = const Value.absent(),
     required String content,
     this.isPinned = const Value.absent(),
     this.validUntil = const Value.absent(),
@@ -8206,8 +7918,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
        updatedAt = Value(updatedAt);
   static Insertable<MemoryRow> custom({
     Expression<String>? id,
-    Expression<String>? goalId,
-    Expression<String>? materialId,
     Expression<String>? content,
     Expression<bool>? isPinned,
     Expression<String>? validUntil,
@@ -8220,8 +7930,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (goalId != null) 'goal_id': goalId,
-      if (materialId != null) 'material_id': materialId,
       if (content != null) 'content': content,
       if (isPinned != null) 'is_pinned': isPinned,
       if (validUntil != null) 'valid_until': validUntil,
@@ -8236,8 +7944,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
 
   MemoriesCompanion copyWith({
     Value<String>? id,
-    Value<String?>? goalId,
-    Value<String?>? materialId,
     Value<String>? content,
     Value<bool>? isPinned,
     Value<String?>? validUntil,
@@ -8250,8 +7956,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   }) {
     return MemoriesCompanion(
       id: id ?? this.id,
-      goalId: goalId ?? this.goalId,
-      materialId: materialId ?? this.materialId,
       content: content ?? this.content,
       isPinned: isPinned ?? this.isPinned,
       validUntil: validUntil ?? this.validUntil,
@@ -8269,12 +7973,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
-    }
-    if (goalId.present) {
-      map['goal_id'] = Variable<String>(goalId.value);
-    }
-    if (materialId.present) {
-      map['material_id'] = Variable<String>(materialId.value);
     }
     if (content.present) {
       map['content'] = Variable<String>(content.value);
@@ -8310,8 +8008,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   String toString() {
     return (StringBuffer('MemoriesCompanion(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
-          ..write('materialId: $materialId, ')
           ..write('content: $content, ')
           ..write('isPinned: $isPinned, ')
           ..write('validUntil: $validUntil, ')
@@ -9704,344 +9400,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
   }
 }
 
-class $MemoryUsagesTable extends MemoryUsages
-    with TableInfo<$MemoryUsagesTable, MemoryUsageRow> {
-  @override
-  final GeneratedDatabase attachedDatabase;
-  final String? _alias;
-  $MemoryUsagesTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _memoryIdMeta = const VerificationMeta(
-    'memoryId',
-  );
-  @override
-  late final GeneratedColumn<String> memoryId = GeneratedColumn<String>(
-    'memory_id',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES memory (id) ON DELETE CASCADE',
-    ),
-  );
-  static const VerificationMeta _recallCountMeta = const VerificationMeta(
-    'recallCount',
-  );
-  @override
-  late final GeneratedColumn<int> recallCount = GeneratedColumn<int>(
-    'recall_count',
-    aliasedName,
-    false,
-    check: () => ComparableExpr(recallCount).isBiggerOrEqualValue(0),
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _searchCountMeta = const VerificationMeta(
-    'searchCount',
-  );
-  @override
-  late final GeneratedColumn<int> searchCount = GeneratedColumn<int>(
-    'search_count',
-    aliasedName,
-    false,
-    check: () => ComparableExpr(searchCount).isBiggerOrEqualValue(0),
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _lastUsedAtMeta = const VerificationMeta(
-    'lastUsedAt',
-  );
-  @override
-  late final GeneratedColumn<String> lastUsedAt = GeneratedColumn<String>(
-    'last_used_at',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  @override
-  List<GeneratedColumn> get $columns => [
-    memoryId,
-    recallCount,
-    searchCount,
-    lastUsedAt,
-  ];
-  @override
-  String get aliasedName => _alias ?? actualTableName;
-  @override
-  String get actualTableName => $name;
-  static const String $name = 'memory_usage';
-  @override
-  VerificationContext validateIntegrity(
-    Insertable<MemoryUsageRow> instance, {
-    bool isInserting = false,
-  }) {
-    final context = VerificationContext();
-    final data = instance.toColumns(true);
-    if (data.containsKey('memory_id')) {
-      context.handle(
-        _memoryIdMeta,
-        memoryId.isAcceptableOrUnknown(data['memory_id']!, _memoryIdMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_memoryIdMeta);
-    }
-    if (data.containsKey('recall_count')) {
-      context.handle(
-        _recallCountMeta,
-        recallCount.isAcceptableOrUnknown(
-          data['recall_count']!,
-          _recallCountMeta,
-        ),
-      );
-    }
-    if (data.containsKey('search_count')) {
-      context.handle(
-        _searchCountMeta,
-        searchCount.isAcceptableOrUnknown(
-          data['search_count']!,
-          _searchCountMeta,
-        ),
-      );
-    }
-    if (data.containsKey('last_used_at')) {
-      context.handle(
-        _lastUsedAtMeta,
-        lastUsedAt.isAcceptableOrUnknown(
-          data['last_used_at']!,
-          _lastUsedAtMeta,
-        ),
-      );
-    }
-    return context;
-  }
-
-  @override
-  Set<GeneratedColumn> get $primaryKey => {memoryId};
-  @override
-  MemoryUsageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
-    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return MemoryUsageRow(
-      memoryId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}memory_id'],
-      )!,
-      recallCount: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}recall_count'],
-      )!,
-      searchCount: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}search_count'],
-      )!,
-      lastUsedAt: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}last_used_at'],
-      ),
-    );
-  }
-
-  @override
-  $MemoryUsagesTable createAlias(String alias) {
-    return $MemoryUsagesTable(attachedDatabase, alias);
-  }
-}
-
-class MemoryUsageRow extends DataClass implements Insertable<MemoryUsageRow> {
-  final String memoryId;
-  final int recallCount;
-  final int searchCount;
-  final String? lastUsedAt;
-  const MemoryUsageRow({
-    required this.memoryId,
-    required this.recallCount,
-    required this.searchCount,
-    this.lastUsedAt,
-  });
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    map['memory_id'] = Variable<String>(memoryId);
-    map['recall_count'] = Variable<int>(recallCount);
-    map['search_count'] = Variable<int>(searchCount);
-    if (!nullToAbsent || lastUsedAt != null) {
-      map['last_used_at'] = Variable<String>(lastUsedAt);
-    }
-    return map;
-  }
-
-  MemoryUsagesCompanion toCompanion(bool nullToAbsent) {
-    return MemoryUsagesCompanion(
-      memoryId: Value(memoryId),
-      recallCount: Value(recallCount),
-      searchCount: Value(searchCount),
-      lastUsedAt: lastUsedAt == null && nullToAbsent
-          ? const Value.absent()
-          : Value(lastUsedAt),
-    );
-  }
-
-  factory MemoryUsageRow.fromJson(
-    Map<String, dynamic> json, {
-    ValueSerializer? serializer,
-  }) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return MemoryUsageRow(
-      memoryId: serializer.fromJson<String>(json['memoryId']),
-      recallCount: serializer.fromJson<int>(json['recallCount']),
-      searchCount: serializer.fromJson<int>(json['searchCount']),
-      lastUsedAt: serializer.fromJson<String?>(json['lastUsedAt']),
-    );
-  }
-  @override
-  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return <String, dynamic>{
-      'memoryId': serializer.toJson<String>(memoryId),
-      'recallCount': serializer.toJson<int>(recallCount),
-      'searchCount': serializer.toJson<int>(searchCount),
-      'lastUsedAt': serializer.toJson<String?>(lastUsedAt),
-    };
-  }
-
-  MemoryUsageRow copyWith({
-    String? memoryId,
-    int? recallCount,
-    int? searchCount,
-    Value<String?> lastUsedAt = const Value.absent(),
-  }) => MemoryUsageRow(
-    memoryId: memoryId ?? this.memoryId,
-    recallCount: recallCount ?? this.recallCount,
-    searchCount: searchCount ?? this.searchCount,
-    lastUsedAt: lastUsedAt.present ? lastUsedAt.value : this.lastUsedAt,
-  );
-  MemoryUsageRow copyWithCompanion(MemoryUsagesCompanion data) {
-    return MemoryUsageRow(
-      memoryId: data.memoryId.present ? data.memoryId.value : this.memoryId,
-      recallCount: data.recallCount.present
-          ? data.recallCount.value
-          : this.recallCount,
-      searchCount: data.searchCount.present
-          ? data.searchCount.value
-          : this.searchCount,
-      lastUsedAt: data.lastUsedAt.present
-          ? data.lastUsedAt.value
-          : this.lastUsedAt,
-    );
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('MemoryUsageRow(')
-          ..write('memoryId: $memoryId, ')
-          ..write('recallCount: $recallCount, ')
-          ..write('searchCount: $searchCount, ')
-          ..write('lastUsedAt: $lastUsedAt')
-          ..write(')'))
-        .toString();
-  }
-
-  @override
-  int get hashCode =>
-      Object.hash(memoryId, recallCount, searchCount, lastUsedAt);
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      (other is MemoryUsageRow &&
-          other.memoryId == this.memoryId &&
-          other.recallCount == this.recallCount &&
-          other.searchCount == this.searchCount &&
-          other.lastUsedAt == this.lastUsedAt);
-}
-
-class MemoryUsagesCompanion extends UpdateCompanion<MemoryUsageRow> {
-  final Value<String> memoryId;
-  final Value<int> recallCount;
-  final Value<int> searchCount;
-  final Value<String?> lastUsedAt;
-  final Value<int> rowid;
-  const MemoryUsagesCompanion({
-    this.memoryId = const Value.absent(),
-    this.recallCount = const Value.absent(),
-    this.searchCount = const Value.absent(),
-    this.lastUsedAt = const Value.absent(),
-    this.rowid = const Value.absent(),
-  });
-  MemoryUsagesCompanion.insert({
-    required String memoryId,
-    this.recallCount = const Value.absent(),
-    this.searchCount = const Value.absent(),
-    this.lastUsedAt = const Value.absent(),
-    this.rowid = const Value.absent(),
-  }) : memoryId = Value(memoryId);
-  static Insertable<MemoryUsageRow> custom({
-    Expression<String>? memoryId,
-    Expression<int>? recallCount,
-    Expression<int>? searchCount,
-    Expression<String>? lastUsedAt,
-    Expression<int>? rowid,
-  }) {
-    return RawValuesInsertable({
-      if (memoryId != null) 'memory_id': memoryId,
-      if (recallCount != null) 'recall_count': recallCount,
-      if (searchCount != null) 'search_count': searchCount,
-      if (lastUsedAt != null) 'last_used_at': lastUsedAt,
-      if (rowid != null) 'rowid': rowid,
-    });
-  }
-
-  MemoryUsagesCompanion copyWith({
-    Value<String>? memoryId,
-    Value<int>? recallCount,
-    Value<int>? searchCount,
-    Value<String?>? lastUsedAt,
-    Value<int>? rowid,
-  }) {
-    return MemoryUsagesCompanion(
-      memoryId: memoryId ?? this.memoryId,
-      recallCount: recallCount ?? this.recallCount,
-      searchCount: searchCount ?? this.searchCount,
-      lastUsedAt: lastUsedAt ?? this.lastUsedAt,
-      rowid: rowid ?? this.rowid,
-    );
-  }
-
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    if (memoryId.present) {
-      map['memory_id'] = Variable<String>(memoryId.value);
-    }
-    if (recallCount.present) {
-      map['recall_count'] = Variable<int>(recallCount.value);
-    }
-    if (searchCount.present) {
-      map['search_count'] = Variable<int>(searchCount.value);
-    }
-    if (lastUsedAt.present) {
-      map['last_used_at'] = Variable<String>(lastUsedAt.value);
-    }
-    if (rowid.present) {
-      map['rowid'] = Variable<int>(rowid.value);
-    }
-    return map;
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('MemoryUsagesCompanion(')
-          ..write('memoryId: $memoryId, ')
-          ..write('recallCount: $recallCount, ')
-          ..write('searchCount: $searchCount, ')
-          ..write('lastUsedAt: $lastUsedAt, ')
-          ..write('rowid: $rowid')
-          ..write(')'))
-        .toString();
-  }
-}
-
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   late final $LearningGoalsTable learningGoals = $LearningGoalsTable(this);
@@ -10060,7 +9418,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AssetObjectsTable assetObjects = $AssetObjectsTable(this);
   late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
   late final $ActionReceiptsTable actionReceipts = $ActionReceiptsTable(this);
-  late final $MemoryUsagesTable memoryUsages = $MemoryUsagesTable(this);
   late final Index idxMaterialGoal = Index(
     'idx_material_goal',
     'CREATE INDEX idx_material_goal ON material (goal_id)',
@@ -10173,14 +9530,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_memory_active',
     'CREATE INDEX idx_memory_active ON memory (deleted_at, is_pinned, valid_until)',
   );
-  late final Index idxMemoryGoal = Index(
-    'idx_memory_goal',
-    'CREATE INDEX idx_memory_goal ON memory (goal_id)',
-  );
-  late final Index idxMemoryMaterial = Index(
-    'idx_memory_material',
-    'CREATE INDEX idx_memory_material ON memory (material_id)',
-  );
   late final Index idxActionReceiptCreated = Index(
     'idx_action_receipt_created',
     'CREATE INDEX idx_action_receipt_created ON action_receipt (created_at)',
@@ -10240,25 +9589,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(stamp),
       ],
       updates: {this.studyLogs},
-    );
-  }
-
-  Future<int> extendActiveStudyLog(
-    String endedAt,
-    int durationSeconds,
-    String stamp,
-    String id,
-  ) {
-    return customUpdate(
-      'UPDATE study_log SET ended_at = ?1, duration_seconds = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL AND mode = \'active\'',
-      variables: [
-        Variable<String>(endedAt),
-        Variable<int>(durationSeconds),
-        Variable<String>(stamp),
-        Variable<String>(id),
-      ],
-      updates: {this.studyLogs},
-      updateKind: UpdateKind.update,
     );
   }
 
@@ -10700,17 +10030,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String? goalId,
     String? statusFilter,
     int includeDone,
-    int includeDeferred,
     String? dueFrom,
     String? dueTo,
   ) {
     return customSelect(
-      'SELECT * FROM plan_item WHERE deleted_at IS NULL AND (?1 IS NULL OR goal_id = ?1) AND (?2 IS NULL OR status = ?2) AND (?3 = 1 OR status != \'done\') AND (?4 = 1 OR status != \'deferred\') AND (?5 IS NULL OR (due_at IS NOT NULL AND due_at >= ?5)) AND (?6 IS NULL OR (due_at IS NOT NULL AND due_at < ?6)) ORDER BY CASE status WHEN \'doing\' THEN 0 WHEN \'todo\' THEN 1 WHEN \'deferred\' THEN 2 ELSE 3 END, priority DESC, due_at IS NULL, due_at ASC, updated_at DESC, id DESC',
+      'SELECT * FROM plan_item WHERE deleted_at IS NULL AND (?1 IS NULL OR goal_id = ?1) AND (?2 IS NULL OR status = ?2) AND (?3 = 1 OR status != \'done\') AND (?4 IS NULL OR (due_at IS NOT NULL AND due_at >= ?4)) AND (?5 IS NULL OR (due_at IS NOT NULL AND due_at < ?5)) ORDER BY CASE status WHEN \'todo\' THEN 0 ELSE 1 END, due_at IS NULL, due_at ASC, updated_at DESC, id DESC',
       variables: [
         Variable<String>(goalId),
         Variable<String>(statusFilter),
         Variable<int>(includeDone),
-        Variable<int>(includeDeferred),
         Variable<String>(dueFrom),
         Variable<String>(dueTo),
       ],
@@ -10770,14 +10098,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String title,
     String note,
     String status,
-    int priority,
-    int? estimatedMinutes,
     String? dueAt,
     String? completedAt,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO plan_item (id, goal_id, conversation_id, question_id, material_id, page_no, title, note, status, priority, estimated_minutes, due_at, completed_at, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, NULL)',
+      'INSERT INTO plan_item (id, goal_id, conversation_id, question_id, material_id, page_no, title, note, status, due_at, completed_at, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(goalId),
@@ -10788,8 +10114,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(title),
         Variable<String>(note),
         Variable<String>(status),
-        Variable<int>(priority),
-        Variable<int>(estimatedMinutes),
         Variable<String>(dueAt),
         Variable<String>(completedAt),
         Variable<String>(stamp),
@@ -10802,20 +10126,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String? goalId,
     String title,
     String note,
-    int priority,
-    int? estimatedMinutes,
     String? dueAt,
     String stamp,
     String id,
   ) {
     return customUpdate(
-      'UPDATE plan_item SET goal_id = ?1, title = ?2, note = ?3, priority = ?4, estimated_minutes = ?5, due_at = ?6, updated_at = ?7 WHERE id = ?8 AND deleted_at IS NULL',
+      'UPDATE plan_item SET goal_id = ?1, title = ?2, note = ?3, due_at = ?4, updated_at = ?5 WHERE id = ?6 AND deleted_at IS NULL',
       variables: [
         Variable<String>(goalId),
         Variable<String>(title),
         Variable<String>(note),
-        Variable<int>(priority),
-        Variable<int>(estimatedMinutes),
         Variable<String>(dueAt),
         Variable<String>(stamp),
         Variable<String>(id),
@@ -10836,19 +10156,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [
         Variable<String>(status),
         Variable<String>(completedAt),
-        Variable<String>(stamp),
-        Variable<String>(id),
-      ],
-      updates: {this.planItems},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> setPlanItemPriority(int priority, String stamp, String id) {
-    return customUpdate(
-      'UPDATE plan_item SET priority = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<int>(priority),
         Variable<String>(stamp),
         Variable<String>(id),
       ],
@@ -11129,153 +10436,32 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<MemoryUsageRow> usageOfMemory(String memoryId) {
+  Selectable<MemoryRow> listMemories(int includeDeleted) {
     return customSelect(
-      'SELECT * FROM memory_usage WHERE memory_id = ?1 LIMIT 1',
-      variables: [Variable<String>(memoryId)],
-      readsFrom: {this.memoryUsages},
-    ).asyncMap(this.memoryUsages.mapFromRow);
+      'SELECT * FROM memory WHERE (?1 = 1 OR deleted_at IS NULL) ORDER BY CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, is_pinned DESC, updated_at DESC, id DESC',
+      variables: [Variable<int>(includeDeleted)],
+      readsFrom: {this.memories},
+    ).asyncMap(this.memories.mapFromRow);
   }
 
-  Selectable<MemoryUsageRow> listAllMemoryUsages() {
+  Selectable<MemoryRow> memoryById(String id) {
     return customSelect(
-      'SELECT * FROM memory_usage ORDER BY last_used_at DESC, memory_id',
-      variables: [],
-      readsFrom: {this.memoryUsages},
-    ).asyncMap(this.memoryUsages.mapFromRow);
-  }
-
-  Future<int> recordMemoryRecall(String memoryId, String? usedAt) {
-    return customInsert(
-      'INSERT INTO memory_usage (memory_id, recall_count, search_count, last_used_at) VALUES (?1, 1, 0, ?2) ON CONFLICT (memory_id) DO UPDATE SET recall_count = memory_usage.recall_count + 1, last_used_at = excluded.last_used_at',
-      variables: [Variable<String>(memoryId), Variable<String>(usedAt)],
-      updates: {this.memoryUsages},
-    );
-  }
-
-  Future<int> recordMemorySearch(String memoryId, String? usedAt) {
-    return customInsert(
-      'INSERT INTO memory_usage (memory_id, recall_count, search_count, last_used_at) VALUES (?1, 0, 1, ?2) ON CONFLICT (memory_id) DO UPDATE SET search_count = memory_usage.search_count + 1, last_used_at = excluded.last_used_at',
-      variables: [Variable<String>(memoryId), Variable<String>(usedAt)],
-      updates: {this.memoryUsages},
-    );
-  }
-
-  Future<int> upsertMemoryUsage(
-    String memoryId,
-    int recallCount,
-    int searchCount,
-    String? lastUsedAt,
-  ) {
-    return customInsert(
-      'INSERT INTO memory_usage (memory_id, recall_count, search_count, last_used_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (memory_id) DO UPDATE SET recall_count = excluded.recall_count, search_count = excluded.search_count, last_used_at = excluded.last_used_at',
-      variables: [
-        Variable<String>(memoryId),
-        Variable<int>(recallCount),
-        Variable<int>(searchCount),
-        Variable<String>(lastUsedAt),
-      ],
-      updates: {this.memoryUsages},
-    );
-  }
-
-  Selectable<ListMemoriesResult> listMemories(
-    int includeDeleted,
-    String? goalId,
-    String? materialId,
-  ) {
-    return customSelect(
-      'SELECT m.*, COALESCE(u.recall_count, 0) AS recall_count, COALESCE(u.search_count, 0) AS search_count, u.last_used_at FROM memory AS m LEFT JOIN memory_usage AS u ON u.memory_id = m.id WHERE (?1 = 1 OR m.deleted_at IS NULL) AND (?2 IS NULL OR m.goal_id = ?2) AND (?3 IS NULL OR m.material_id = ?3) ORDER BY CASE WHEN m.deleted_at IS NULL THEN 0 ELSE 1 END, m.is_pinned DESC, m.updated_at DESC, m.id DESC',
-      variables: [
-        Variable<int>(includeDeleted),
-        Variable<String>(goalId),
-        Variable<String>(materialId),
-      ],
-      readsFrom: {this.memoryUsages, this.memories},
-    ).map(
-      (QueryRow row) => ListMemoriesResult(
-        id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
-        materialId: row.readNullable<String>('material_id'),
-        content: row.read<String>('content'),
-        isPinned: row.read<bool>('is_pinned'),
-        validUntil: row.readNullable<String>('valid_until'),
-        sourceKind: row.read<String>('source_kind'),
-        sourceId: row.readNullable<String>('source_id'),
-        createdAt: row.read<String>('created_at'),
-        updatedAt: row.read<String>('updated_at'),
-        deletedAt: row.readNullable<String>('deleted_at'),
-        recallCount: row.read<int>('recall_count'),
-        searchCount: row.read<int>('search_count'),
-        lastUsedAt: row.readNullable<String>('last_used_at'),
-      ),
-    );
-  }
-
-  Selectable<MemoryByIdResult> memoryById(String id) {
-    return customSelect(
-      'SELECT m.*, COALESCE(u.recall_count, 0) AS recall_count, COALESCE(u.search_count, 0) AS search_count, u.last_used_at FROM memory AS m LEFT JOIN memory_usage AS u ON u.memory_id = m.id WHERE m.id = ?1 AND m.deleted_at IS NULL LIMIT 1',
+      'SELECT * FROM memory WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.memoryUsages, this.memories},
-    ).map(
-      (QueryRow row) => MemoryByIdResult(
-        id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
-        materialId: row.readNullable<String>('material_id'),
-        content: row.read<String>('content'),
-        isPinned: row.read<bool>('is_pinned'),
-        validUntil: row.readNullable<String>('valid_until'),
-        sourceKind: row.read<String>('source_kind'),
-        sourceId: row.readNullable<String>('source_id'),
-        createdAt: row.read<String>('created_at'),
-        updatedAt: row.read<String>('updated_at'),
-        deletedAt: row.readNullable<String>('deleted_at'),
-        recallCount: row.read<int>('recall_count'),
-        searchCount: row.read<int>('search_count'),
-        lastUsedAt: row.readNullable<String>('last_used_at'),
-      ),
-    );
+      readsFrom: {this.memories},
+    ).asyncMap(this.memories.mapFromRow);
   }
 
-  Selectable<MemoriesForContextResult> memoriesForContext(
-    String nowUtcIso,
-    String? goalId,
-    String? materialId,
-    int? rowLimit,
-  ) {
+  Selectable<MemoryRow> memoriesForContext(String nowUtcIso, int? rowLimit) {
     return customSelect(
-      'SELECT m.*, COALESCE(u.recall_count, 0) AS recall_count, COALESCE(u.search_count, 0) AS search_count, u.last_used_at FROM memory AS m LEFT JOIN memory_usage AS u ON u.memory_id = m.id WHERE m.deleted_at IS NULL AND (m.valid_until IS NULL OR m.valid_until > ?1) AND (m.goal_id IS NULL OR (?2 IS NOT NULL AND m.goal_id = ?2)) AND (m.material_id IS NULL OR (?3 IS NOT NULL AND m.material_id = ?3)) ORDER BY CASE WHEN m.is_pinned = 1 AND m.goal_id IS NULL AND m.material_id IS NULL THEN 0 ELSE 1 END, u.last_used_at DESC, m.updated_at DESC, m.id DESC LIMIT COALESCE(?4, -1)',
-      variables: [
-        Variable<String>(nowUtcIso),
-        Variable<String>(goalId),
-        Variable<String>(materialId),
-        Variable<int>(rowLimit),
-      ],
-      readsFrom: {this.memoryUsages, this.memories},
-    ).map(
-      (QueryRow row) => MemoriesForContextResult(
-        id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
-        materialId: row.readNullable<String>('material_id'),
-        content: row.read<String>('content'),
-        isPinned: row.read<bool>('is_pinned'),
-        validUntil: row.readNullable<String>('valid_until'),
-        sourceKind: row.read<String>('source_kind'),
-        sourceId: row.readNullable<String>('source_id'),
-        createdAt: row.read<String>('created_at'),
-        updatedAt: row.read<String>('updated_at'),
-        deletedAt: row.readNullable<String>('deleted_at'),
-        recallCount: row.read<int>('recall_count'),
-        searchCount: row.read<int>('search_count'),
-        lastUsedAt: row.readNullable<String>('last_used_at'),
-      ),
-    );
+      'SELECT * FROM memory WHERE deleted_at IS NULL AND (valid_until IS NULL OR valid_until > ?1) ORDER BY is_pinned DESC, updated_at DESC, id DESC LIMIT COALESCE(?2, -1)',
+      variables: [Variable<String>(nowUtcIso), Variable<int>(rowLimit)],
+      readsFrom: {this.memories},
+    ).asyncMap(this.memories.mapFromRow);
   }
 
   Future<int> insertMemory(
     String id,
-    String? goalId,
-    String? materialId,
     String content,
     bool isPinned,
     String? validUntil,
@@ -11284,11 +10470,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO memory (id, goal_id, material_id, content, is_pinned, valid_until, source_kind, source_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, NULL)',
+      'INSERT INTO memory (id, content, is_pinned, valid_until, source_kind, source_id, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)',
       variables: [
         Variable<String>(id),
-        Variable<String>(goalId),
-        Variable<String>(materialId),
         Variable<String>(content),
         Variable<bool>(isPinned),
         Variable<String>(validUntil),
@@ -11301,8 +10485,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Future<int> updateMemoryContent(
-    String? goalId,
-    String? materialId,
     String content,
     bool isPinned,
     String? validUntil,
@@ -11310,10 +10492,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String memoryId,
   ) {
     return customUpdate(
-      'UPDATE memory SET goal_id = ?1, material_id = ?2, content = ?3, is_pinned = ?4, valid_until = ?5, updated_at = ?6 WHERE id = ?7 AND deleted_at IS NULL',
+      'UPDATE memory SET content = ?1, is_pinned = ?2, valid_until = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
-        Variable<String>(goalId),
-        Variable<String>(materialId),
         Variable<String>(content),
         Variable<bool>(isPinned),
         Variable<String>(validUntil),
@@ -12214,18 +11394,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String id,
     String questionId,
     String? sourceMessageId,
-    String draftText,
+    String answerText,
     String solutionNote,
     String? redoOfAttemptId,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO attempt (id, question_id, source_message_id, answer_text, draft_text, solution_note, is_correct, max_hint_level, feedback, model_result, model_basis, user_basis, redo_of_attempt_id, submitted_at, created_at, updated_at, deleted_at) SELECT ?1, ?2, ?3, \'\', ?4, ?5, NULL, 0, \'\', NULL, NULL, NULL, ?6, NULL, ?7, ?7, NULL WHERE NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ?2 AND deleted_at IS NULL AND submitted_at IS NULL)',
+      'INSERT INTO attempt (id, question_id, source_message_id, answer_text, solution_note, is_correct, max_hint_level, feedback, model_result, model_basis, redo_of_attempt_id, submitted_at, created_at, updated_at, deleted_at) SELECT ?1, ?2, ?3, ?4, ?5, NULL, 0, \'\', NULL, NULL, ?6, NULL, ?7, ?7, NULL WHERE NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ?2 AND deleted_at IS NULL AND submitted_at IS NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(questionId),
         Variable<String>(sourceMessageId),
-        Variable<String>(draftText),
+        Variable<String>(answerText),
         Variable<String>(solutionNote),
         Variable<String>(redoOfAttemptId),
         Variable<String>(stamp),
@@ -12235,15 +11415,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Future<int> saveOpenAttemptDraft(
-    String draftText,
+    String answerText,
     String solutionNote,
     String stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET draft_text = ?1, solution_note = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL AND submitted_at IS NULL',
+      'UPDATE attempt SET answer_text = ?1, solution_note = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL AND submitted_at IS NULL',
       variables: [
-        Variable<String>(draftText),
+        Variable<String>(answerText),
         Variable<String>(solutionNote),
         Variable<String>(stamp),
         Variable<String>(attemptId),
@@ -12274,17 +11454,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String? modelResult,
     String? modelBasis,
     String feedback,
-    bool? isCorrect,
     String stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET model_result = ?1, model_basis = ?2, feedback = ?3, is_correct = COALESCE(?4, is_correct), updated_at = ?5 WHERE id = ?6 AND deleted_at IS NULL',
+      'UPDATE attempt SET model_result = ?1, model_basis = ?2, feedback = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(modelResult),
         Variable<String>(modelBasis),
         Variable<String>(feedback),
-        Variable<bool>(isCorrect),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -12295,17 +11473,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> setAttemptUserJudgment(
     bool? isCorrect,
-    String? userBasis,
-    String feedback,
     String stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET is_correct = ?1, user_basis = ?2, feedback = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE attempt SET is_correct = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
       variables: [
         Variable<bool>(isCorrect),
-        Variable<String>(userBasis),
-        Variable<String>(feedback),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -12318,19 +11492,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String answerText,
     String solutionNote,
     bool? isCorrect,
-    String feedback,
-    String? userBasis,
     String? stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET answer_text = ?1, draft_text = \'\', solution_note = ?2, is_correct = ?3, feedback = ?4, user_basis = ?5, submitted_at = ?6, updated_at = ?6 WHERE id = ?7 AND deleted_at IS NULL',
+      'UPDATE attempt SET answer_text = ?1, solution_note = ?2, is_correct = ?3, submitted_at = ?4, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(answerText),
         Variable<String>(solutionNote),
         Variable<bool>(isCorrect),
-        Variable<String>(feedback),
-        Variable<String>(userBasis),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -12469,14 +11639,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         questionId: row.read<String>('question_id'),
         sourceMessageId: row.readNullable<String>('source_message_id'),
         answerText: row.read<String>('answer_text'),
-        draftText: row.read<String>('draft_text'),
         solutionNote: row.read<String>('solution_note'),
         isCorrect: row.readNullable<bool>('is_correct'),
         maxHintLevel: row.read<int>('max_hint_level'),
         feedback: row.read<String>('feedback'),
         modelResult: row.readNullable<String>('model_result'),
         modelBasis: row.readNullable<String>('model_basis'),
-        userBasis: row.readNullable<String>('user_basis'),
         redoOfAttemptId: row.readNullable<String>('redo_of_attempt_id'),
         submittedAt: row.readNullable<String>('submitted_at'),
         createdAt: row.read<String>('created_at'),
@@ -12514,7 +11682,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     assetObjects,
     syncOutbox,
     actionReceipts,
-    memoryUsages,
     idxMaterialGoal,
     idxMaterialSourceFileHash,
     idxMaterialPageImageHash,
@@ -12543,8 +11710,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     idxStudyLogConversation,
     idxStudyLogQuestion,
     idxMemoryActive,
-    idxMemoryGoal,
-    idxMemoryMaterial,
     idxActionReceiptCreated,
   ];
   @override
@@ -12703,27 +11868,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       ),
       result: [TableUpdate('plan_item', kind: UpdateKind.update)],
     ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'learning_goal',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('memory', kind: UpdateKind.update)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'material',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('memory', kind: UpdateKind.update)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'memory',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('memory_usage', kind: UpdateKind.delete)],
-    ),
   ]);
 }
 
@@ -12831,105 +11975,6 @@ class EvidenceMessagesCurrentResult {
     required this.conversationId,
     this.goalId,
     this.materialId,
-  });
-}
-
-class ListMemoriesResult {
-  final String id;
-  final String? goalId;
-  final String? materialId;
-  final String content;
-  final bool isPinned;
-  final String? validUntil;
-  final String sourceKind;
-  final String? sourceId;
-  final String createdAt;
-  final String updatedAt;
-  final String? deletedAt;
-  final int recallCount;
-  final int searchCount;
-  final String? lastUsedAt;
-  ListMemoriesResult({
-    required this.id,
-    this.goalId,
-    this.materialId,
-    required this.content,
-    required this.isPinned,
-    this.validUntil,
-    required this.sourceKind,
-    this.sourceId,
-    required this.createdAt,
-    required this.updatedAt,
-    this.deletedAt,
-    required this.recallCount,
-    required this.searchCount,
-    this.lastUsedAt,
-  });
-}
-
-class MemoryByIdResult {
-  final String id;
-  final String? goalId;
-  final String? materialId;
-  final String content;
-  final bool isPinned;
-  final String? validUntil;
-  final String sourceKind;
-  final String? sourceId;
-  final String createdAt;
-  final String updatedAt;
-  final String? deletedAt;
-  final int recallCount;
-  final int searchCount;
-  final String? lastUsedAt;
-  MemoryByIdResult({
-    required this.id,
-    this.goalId,
-    this.materialId,
-    required this.content,
-    required this.isPinned,
-    this.validUntil,
-    required this.sourceKind,
-    this.sourceId,
-    required this.createdAt,
-    required this.updatedAt,
-    this.deletedAt,
-    required this.recallCount,
-    required this.searchCount,
-    this.lastUsedAt,
-  });
-}
-
-class MemoriesForContextResult {
-  final String id;
-  final String? goalId;
-  final String? materialId;
-  final String content;
-  final bool isPinned;
-  final String? validUntil;
-  final String sourceKind;
-  final String? sourceId;
-  final String createdAt;
-  final String updatedAt;
-  final String? deletedAt;
-  final int recallCount;
-  final int searchCount;
-  final String? lastUsedAt;
-  MemoriesForContextResult({
-    required this.id,
-    this.goalId,
-    this.materialId,
-    required this.content,
-    required this.isPinned,
-    this.validUntil,
-    required this.sourceKind,
-    this.sourceId,
-    required this.createdAt,
-    required this.updatedAt,
-    this.deletedAt,
-    required this.recallCount,
-    required this.searchCount,
-    this.lastUsedAt,
   });
 }
 
@@ -13299,14 +12344,12 @@ class EvidenceThreadAttemptsResult {
   final String questionId;
   final String? sourceMessageId;
   final String answerText;
-  final String draftText;
   final String solutionNote;
   final bool? isCorrect;
   final int maxHintLevel;
   final String feedback;
   final String? modelResult;
   final String? modelBasis;
-  final String? userBasis;
   final String? redoOfAttemptId;
   final String? submittedAt;
   final String createdAt;
@@ -13322,14 +12365,12 @@ class EvidenceThreadAttemptsResult {
     required this.questionId,
     this.sourceMessageId,
     required this.answerText,
-    required this.draftText,
     required this.solutionNote,
     this.isCorrect,
     required this.maxHintLevel,
     required this.feedback,
     this.modelResult,
     this.modelBasis,
-    this.userBasis,
     this.redoOfAttemptId,
     this.submittedAt,
     required this.createdAt,

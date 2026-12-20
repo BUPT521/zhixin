@@ -116,24 +116,25 @@ void main() {
     }
   });
 
-  test('全部事项与事项详情各自独立，GoalPage 与旧目标页签不再保留', () {
+  test('全部事项独立保留，GoalPage、PlanPage 薄壳与旧目标页签不再保留', () {
     final lib = Directory('lib').absolute;
     final features = p.join(lib.path, 'ui', 'features');
     final allItems = File(p.join(features, 'all_items_page.dart'));
     final goal = File(p.join(features, 'goal_page.dart'));
     final detail = File(p.join(features, 'plan_page.dart'));
+    final entry = File(p.join(features, 'plan_entry.dart'));
     expect(allItems.existsSync(), isTrue, reason: '全部事项应保留独立页面');
     expect(goal.existsSync(), isFalse, reason: 'ADR-0152 已取消独立 GoalPage');
-    expect(detail.existsSync(), isTrue, reason: '事项详情入口应保留独立页面');
+    expect(detail.existsSync(), isFalse, reason: 'ADR-0153 已取消薄壳 PlanPage');
+    expect(
+      entry.readAsStringSync().contains('Future<void> openPlanDetail('),
+      isTrue,
+      reason: 'openPlanDetail 应直接从 plan_entry.dart 弹出操作面板',
+    );
     expect(
       File(p.join(features, 'plan_goals_tab.dart')).existsSync(),
       isFalse,
       reason: '安排页已并入学习库与全部事项，旧的目标页签不再保留',
-    );
-    expect(
-      detail.readAsStringSync().contains('CustomScrollView('),
-      isFalse,
-      reason: '事项详情入口只负责按编号打开操作面板，列表与卡片放进独立组件',
     );
 
     final allItemsPath = p.normalize(allItems.absolute.path);

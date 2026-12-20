@@ -23,7 +23,6 @@ import 'application/feedback_service.dart';
 import 'application/focus_timer.dart';
 import 'application/learning_service.dart';
 import 'application/material_service.dart';
-import 'application/memory_scope_service.dart';
 import 'application/memory_service.dart';
 import 'application/persona_catalog.dart';
 import 'application/plan_service.dart';
@@ -409,17 +408,12 @@ class AppComposition {
     runtime: _runtime,
   );
 
-  late final MemoryScopeService _memoryScope = MemoryScopeService(
-    conversations: _conversations,
-  );
-
   late final DiscussionService _discussion = DiscussionService(
     conversations: _conversations,
     questions: _questions,
     attempts: _attempts,
     ai: _ai,
     context: _context,
-    memoryScope: _memoryScope,
     memories: _memories,
     receipts: _receipts,
     tasks: _tasks,
@@ -468,8 +462,6 @@ class AppComposition {
 
   late final MemoryService _memoryEdit = MemoryService(
     _memories,
-    tasks: _tasks,
-    materials: _materials,
     transactions: _transactions,
     runtime: _runtime,
     receipts: _receipts,

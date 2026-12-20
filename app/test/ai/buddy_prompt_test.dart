@@ -104,7 +104,7 @@ void main() {
         }),
         call(proposeNextStepsTool, {
           'steps': [
-            {'title': '重做第 8 题', 'note': '不看答案独立重做', 'estimated_minutes': 20},
+            {'title': '重做第 8 题', 'note': '不看答案独立重做'},
           ],
         }),
         call(proposeCitationsTool, {
@@ -121,7 +121,6 @@ void main() {
     expect(reply.memories.single.source, MemorySource.user);
     expect(reply.questionProposals.single.stem, '已知数列极限，证明收敛');
     expect(reply.nextSteps.single.title, '重做第 8 题');
-    expect(reply.nextSteps.single.estimatedMinutes, 20);
     expect(reply.citations.single.pageNo, 3);
   });
 
@@ -301,17 +300,12 @@ void main() {
             id: 'item-1',
             title: '重做第 8 题',
             dueAt: DateTime(2026, 11, 8, 9),
-            estimatedMinutes: 45,
-            priority: 2,
           ),
-          const PlanItem(id: 'item-2', title: '整理笔记', priority: 1),
+          const PlanItem(id: 'item-2', title: '整理笔记'),
           const PlanItem(id: 'item-3', title: '随便看看'),
         ],
       ),
     );
-    expect(prompt, contains('；优先：高'));
-    expect(prompt, contains('；优先：中'));
-    expect(prompt, contains('；预计 45 分钟'));
     expect(prompt, contains('重做第 8 题'));
     expect(prompt, contains('随便看看'));
   });

@@ -4,7 +4,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
-import '../../application/memory_service.dart';
 import '../../application/plan_search.dart';
 import '../../domain/models/evidence.dart';
 import '../design/theme.dart';
@@ -52,7 +51,6 @@ class _SearchPageState extends State<SearchPage> {
   final _memoryFilter = ValueNotifier<MemoryFilterChoice>((
     onlyPinned: false,
     onlyDeleted: false,
-    scope: const MemoryScopeFilter.all(),
   ));
 
   // 记录范围、事项与记忆三组筛选各自保留；“全部”里的对应组沿用它们，

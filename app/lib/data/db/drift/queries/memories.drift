@@ -1,72 +1,46 @@
--- 扁平长期记忆读写查询（Schema 37、01 §6 典型查询 2）。
+-- 扁平长期记忆读写查询（Schema 41、01 §3.3、§6 典型查询 2）。
 
 import '../tables.dart';
 
 listMemories(
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :materialId AS TEXT OR NULL,
   REQUIRED :includeDeleted AS INT
 ):
-SELECT m.*,
-  COALESCE(u.recall_count, 0) AS recall_count,
-  COALESCE(u.search_count, 0) AS search_count,
-  u.last_used_at
-FROM memory m
-LEFT JOIN memory_usage u ON u.memory_id = m.id
-WHERE (:includeDeleted = 1 OR m.deleted_at IS NULL)
-  AND (:goalId IS NULL OR m.goal_id = :goalId)
-  AND (:materialId IS NULL OR m.material_id = :materialId)
+SELECT * FROM memory
+WHERE (:includeDeleted = 1 OR deleted_at IS NULL)
 ORDER BY
-  CASE WHEN m.deleted_at IS NULL THEN 0 ELSE 1 END,
-  m.is_pinned DESC,
-  m.updated_at DESC,
-  m.id DESC;
+  CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END,
+  is_pinned DESC,
+  updated_at DESC,
+  id DESC;
 
 memoryById:
-SELECT m.*,
-  COALESCE(u.recall_count, 0) AS recall_count,
-  COALESCE(u.search_count, 0) AS search_count,
-  u.last_used_at
-FROM memory m
-LEFT JOIN memory_usage u ON u.memory_id = m.id
-WHERE m.id = :id AND m.deleted_at IS NULL
+SELECT * FROM memory
+WHERE id = :id AND deleted_at IS NULL
 LIMIT 1;
 
 memoriesForContext(
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :materialId AS TEXT OR NULL,
   REQUIRED :nowUtcIso AS TEXT,
   REQUIRED :rowLimit AS INT OR NULL
 ):
-SELECT m.*,
-  COALESCE(u.recall_count, 0) AS recall_count,
-  COALESCE(u.search_count, 0) AS search_count,
-  u.last_used_at
-FROM memory m
-LEFT JOIN memory_usage u ON u.memory_id = m.id
-WHERE m.deleted_at IS NULL
-  AND (m.valid_until IS NULL OR m.valid_until > :nowUtcIso)
-  AND (m.goal_id IS NULL OR (:goalId IS NOT NULL AND m.goal_id = :goalId))
-  AND (m.material_id IS NULL OR (:materialId IS NOT NULL AND m.material_id = :materialId))
+SELECT * FROM memory
+WHERE deleted_at IS NULL
+  AND (valid_until IS NULL OR valid_until > :nowUtcIso)
 ORDER BY
-  CASE WHEN m.is_pinned = 1 AND m.goal_id IS NULL AND m.material_id IS NULL THEN 0 ELSE 1 END,
-  u.last_used_at DESC,
-  m.updated_at DESC,
-  m.id DESC
+  is_pinned DESC,
+  updated_at DESC,
+  id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
 insertMemory:
 INSERT INTO memory
-  (id, goal_id, material_id, content, is_pinned, valid_until,
+  (id, content, is_pinned, valid_until,
    source_kind, source_id, created_at, updated_at, deleted_at)
 VALUES
-  (:id, :goalId, :materialId, :content, :isPinned, :validUntil,
+  (:id, :content, :isPinned, :validUntil,
    :sourceKind, :sourceId, :stamp, :stamp, NULL);
 
 updateMemoryContent:
 UPDATE memory SET
-  goal_id = :goalId,
-  material_id = :materialId,
   content = :content,
   is_pinned = :isPinned,
   valid_until = :validUntil,

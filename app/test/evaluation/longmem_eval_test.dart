@@ -187,11 +187,15 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     sourceMessageId: questionMsg.id,
   );
   await attempts.raiseHintLevel(helped.id, 1);
+  await attempts.setModelAssessment(
+    helped.id,
+    result: AttemptModelResult.correct,
+    feedback: '看过提示之后才写对。',
+  );
   await attempts.submit(
     helped.id,
     answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
     isCorrect: true,
-    feedback: '看过提示之后才写对。',
   );
   await conversations.append(
     conversationQuestion,

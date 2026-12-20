@@ -21,7 +21,7 @@ import 'question_capture_button.dart';
 
 /// 全部事项页：从今天的“快到期的事项”右侧进入，按截止日期分五组列出。
 ///
-/// 数据是两份订阅合起来的一份：`watchOverview` 给未完成/已暂缓事项与目标，
+/// 数据是两份订阅合起来的一份：`watchOverview` 给待办事项与目标，
 /// `watchDoneItems` 给已完成事项（[PlanItemsTab] 只留最近 7 天完成的）。完成、
 /// 恢复、编辑、删除与新建都走 [PlanActions]，确认与回执沿用同一条路径。
 class AllItemsPage extends StatefulWidget {

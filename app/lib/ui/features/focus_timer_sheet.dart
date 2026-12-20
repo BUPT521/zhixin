@@ -339,7 +339,7 @@ class _FocusTimerSheetState extends State<_FocusTimerSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          '正计时累计到 120 分钟会自动暂停，倒计时到点自动停止。专注期间自动停记活跃心跳，学习时长不会重复计算。',
+          '正计时累计到 120 分钟会自动暂停，倒计时到点自动停止。',
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),

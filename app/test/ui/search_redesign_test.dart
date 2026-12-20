@@ -188,7 +188,6 @@ void main() {
           title: '泰勒展开练习 $index',
           note: '整理第 $index 阶展开的余项',
           goalId: goalId,
-          estimatedMinutes: 20 + index,
           dueAt: DateTime(today.year, today.month, today.day + index, 12),
         );
       }
@@ -291,12 +290,11 @@ void main() {
     expect(find.text('今天 · 1 道题'), findsOneWidget);
     expect(find.textContaining('余项写成佩亚诺余项够不够'), findsOneWidget);
 
-    // 事项行：目标、预计用时与截止；只显示前三条，第四条等“查看全部”。
+    // 事项行：目标与截止；只显示前三条，第四条等“查看全部”。
     expect(find.text('泰勒展开练习 4'), findsOneWidget);
     expect(find.text('泰勒展开练习 3'), findsOneWidget);
     expect(find.text('泰勒展开练习 2'), findsOneWidget);
     expect(find.text('泰勒展开练习 1'), findsNothing);
-    expect(find.textContaining('预计 24 分钟'), findsOneWidget);
     expect(find.textContaining('截止'), findsWidgets);
 
     // 记忆行：正文与来源（讨论标题与日期）。

@@ -233,7 +233,6 @@ void main() {
               id: 's1',
               title: '用抽球问题练习条件概率',
               note: '分别写出已知条件与要求的事件。',
-              estimatedMinutes: 10,
             ),
           ],
         ),
@@ -259,7 +258,6 @@ void main() {
     expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
     expect(find.text('下一步建议'), findsOneWidget);
-    expect(find.text('约 10 分钟'), findsOneWidget);
     await preview(tester, 'model-cards');
 
     // 点“记下”之后记忆按语义标签写进库，提案卡换成一行回执并给出撤销。

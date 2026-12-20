@@ -34,8 +34,8 @@ void main() {
     updatedAt: updatedAt ?? evening.subtract(const Duration(hours: 2)),
   );
 
-  PlanItem item(String id, {DateTime? dueAt, int priority = 0}) =>
-      PlanItem(id: id, title: '事项 $id', dueAt: dueAt, priority: priority);
+  PlanItem item(String id, {DateTime? dueAt}) =>
+      PlanItem(id: id, title: '事项 $id', dueAt: dueAt);
 
   NowHome home({
     List<ContinueEntry> entries = const [],
@@ -288,31 +288,12 @@ void main() {
           dueAt: DateTime(2026, 12, 17, 9),
           status: PlanItemStatus.done,
         ),
-        PlanItem(
-          id: 'deferred',
-          title: '已暂缓',
-          dueAt: DateTime(2026, 12, 17, 9),
-          status: PlanItemStatus.deferred,
-        ),
       ];
       expect(upcomingPlanItems(items, now).map((entry) => entry.id), [
         'overdue',
         'today',
         'tomorrow',
         'later',
-      ]);
-    });
-
-    test('同一截止时间时优先顺序高的在前', () {
-      final now = DateTime(2026, 12, 17, 10);
-      final due = DateTime(2026, 12, 18, 9);
-      final items = [
-        item('low', dueAt: due, priority: 0),
-        item('high', dueAt: due, priority: 2),
-      ];
-      expect(upcomingPlanItems(items, now).map((entry) => entry.id), [
-        'high',
-        'low',
       ]);
     });
   });

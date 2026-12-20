@@ -10,10 +10,9 @@ import '../domain/rules/uuid_v7.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
 
-/// 学习时长三轨统计与专注计时器服务（ADR-0123 第 5 条）。
+/// 学习时长统计与专注计时器服务（ADR-0153）。
 ///
 /// 职责边界：
-/// - `active`：工作区或材料阅读页前台活跃时节流累加，并在专注计时器处于运行态时自动跳过，避免双算。
 /// - `focus`：专注计时状态持久化在 `app_meta['focus_timer_state_json']`，结束时把累计壁钟秒数结算写入 `study_log`。
 /// - `manual`：用户手动补录指定起止或时长，生成可撤销回执。
 class StudyLogService {
@@ -30,8 +29,6 @@ class StudyLogService {
   final WriteTransactions transactions;
   final ServiceRuntime runtime;
   final ActionReceiptRepository? receipts;
-
-  static const Duration activeBeatGapLimit = Duration(minutes: 5);
 
   /// 上一次手动选择的专注时长；`0` 表示正计时。桌面小组件的“开始专注”
   /// 用它复用上次设置，不影响正在进行或暂停中的一轮。
@@ -63,10 +60,6 @@ class StudyLogService {
   );
 
   /// 读取计时状态，并把超过上限或时钟异常的记录落成本机状态。
-  ///
-  /// 事务内先截断再返回：正计时累计到 120 分钟自动暂停，起点晚于当前时间
-  /// 一分钟以上时保留待确认状态。两种处理都要在结算之前完成，否则结束操作
-  /// 会按错误时长写入学习记录。
   Future<FocusTimerState> _readFocus(WriteTransaction txn, DateTime now) async {
     final current = await focusState(transaction: txn);
     if (!current.isActive || current.needsConfirmation) return current;
@@ -119,16 +112,13 @@ class StudyLogService {
   }) => transactions.run((txn) async {
     final now = runtime.policy.now.toUtc();
     final current = await _readFocus(txn, now);
-    // 待确认的记录不能直接开始下一轮，先确认或舍弃。
     if (current.isRunning || current.needsConfirmation) return current;
-    // 累计已经到上限的暂停记录先结算再开始新一轮，避免把上一轮的时长重复计入。
     final reachedLimit =
         current.isPaused &&
         current.accumulatedMillis >=
             (current.countdownMillis ??
                 FocusTimerState.maxDuration.inMilliseconds);
     final carrying = current.isPaused && !reachedLimit;
-    // 新一轮开始时记下这次的选择，桌面小组件随后沿用；暂停后继续不改写。
     if (!carrying) {
       await settings.setMetadata(
         focusCountdownMetaKey,
@@ -174,9 +164,6 @@ class StudyLogService {
   });
 
   /// 结束专注计时：累计至少 1 秒时写入 `study_log(mode='focus')` 并清空状态。
-  ///
-  /// [instanceId] 是调用方读取计时状态时带回来的实例编号。旧页面拿旧编号来
-  /// 结束时不会误结算已经开始的新一轮；不传时只按当前状态结算一次。
   Future<WriteResult> finishFocus({String? instanceId}) =>
       transactions.run((txn) async {
         final now = runtime.policy.now.toUtc();
@@ -256,51 +243,6 @@ class StudyLogService {
     (txn) => _saveFocusState(const FocusTimerState(), transaction: txn),
   );
 
-  /// 记录一次前台活跃心跳；若专注计时器正运行则按防双算原则直接跳过。
-  Future<String?> recordActiveBeat({
-    String? activeLogId,
-    required DateTime beatAt,
-    required int incrementSeconds,
-    String? goalId,
-    String? materialId,
-    String? conversationId,
-    String? questionId,
-  }) => transactions.run((txn) async {
-    if (incrementSeconds <= 0) return activeLogId;
-    final focus = await _readFocus(txn, beatAt.toUtc());
-    if (focus.isRunning) return activeLogId;
-    final utcBeat = beatAt.toUtc();
-    if (activeLogId != null) {
-      final existing = await studyLogs.byId(activeLogId, transaction: txn);
-      if (existing != null &&
-          existing.mode == StudyLogMode.active &&
-          existing.goalId == goalId &&
-          existing.materialId == materialId &&
-          existing.conversationId == conversationId &&
-          existing.questionId == questionId &&
-          utcBeat.difference(existing.endedAt) <= activeBeatGapLimit) {
-        await studyLogs.extendActive(
-          existing.id,
-          transaction: txn,
-          endedAt: utcBeat,
-          durationSeconds: existing.durationSeconds + incrementSeconds,
-        );
-        return existing.id;
-      }
-    }
-    return studyLogs.insert(
-      goalId: goalId,
-      materialId: materialId,
-      conversationId: conversationId,
-      questionId: questionId,
-      mode: StudyLogMode.active,
-      transaction: txn,
-      startedAt: utcBeat.subtract(Duration(seconds: incrementSeconds)),
-      endedAt: utcBeat,
-      durationSeconds: incrementSeconds,
-    );
-  });
-
   /// 手动补录学习时长（至少 1 分钟，至多 12 小时）。
   Future<WriteResult> addManualLog({
     required DateTime startedAt,
@@ -346,9 +288,7 @@ class StudyLogService {
   }
 
   /// 计算指定归属日（遵循每日截止小时）的分模式累计秒数。
-  Future<
-    ({int totalSeconds, int focusSeconds, int activeSeconds, int manualSeconds})
-  >
+  Future<({int totalSeconds, int focusSeconds, int manualSeconds})>
   summaryForDay(DateTime day, {String? goalId}) async {
     final range = runtime.policy.attributionDayRange(day);
     final logs = await studyLogs.inRange(
@@ -357,7 +297,6 @@ class StudyLogService {
       goalId: goalId,
     );
     var focus = 0;
-    var active = 0;
     var manual = 0;
     for (final log in logs) {
       final seconds = runtime.policy.overlapSeconds(
@@ -370,18 +309,15 @@ class StudyLogService {
       switch (log.mode) {
         case StudyLogMode.focus:
           focus += seconds;
-        case StudyLogMode.active:
-          active += seconds;
         case StudyLogMode.manual:
           manual += seconds;
         case StudyLogMode.unknown:
-          active += seconds;
+          manual += seconds;
       }
     }
     return (
-      totalSeconds: focus + active + manual,
+      totalSeconds: focus + manual,
       focusSeconds: focus,
-      activeSeconds: active,
       manualSeconds: manual,
     );
   }

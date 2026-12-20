@@ -44,12 +44,7 @@ void main() {
     var stored = await attempts.forQuestion(questionId);
     expect(stored.single.maxHintLevel, 2);
 
-    await attempts.submit(
-      first.id,
-      answerText: '用夹逼准则',
-      isCorrect: true,
-      userBasis: '两端极限相等',
-    );
+    await attempts.submit(first.id, answerText: '用夹逼准则', isCorrect: true);
     expect(await attempts.openFor(questionId), isNull);
     final latestFirst = (await attempts.latestSubmitted(questionId))!;
     expect(latestFirst.id, first.id);
@@ -87,18 +82,14 @@ void main() {
     var current = (await attempts.byId(attempt.id))!;
     expect(current.modelResult, AttemptModelResult.partial);
     expect(current.modelBasis, '链式法则少乘了内层导数');
-    expect(current.isCorrect, isNull, reason: '未指定 isCorrect 时不覆盖用户判断');
+    expect(current.feedback, '链式求导漏项');
+    expect(current.isCorrect, isNull, reason: '模型批改不覆盖用户判断');
 
-    await attempts.setUserJudgment(
-      attempt.id,
-      isCorrect: false,
-      userBasis: '自己核对确实漏掉常数项导数',
-      feedback: '重做一遍复合函数求导',
-    );
+    await attempts.setUserJudgment(attempt.id, isCorrect: false);
     current = (await attempts.byId(attempt.id))!;
     expect(current.isCorrect, isFalse);
-    expect(current.userBasis, '自己核对确实漏掉常数项导数');
-    expect(current.feedback, '重做一遍复合函数求导');
+    expect(current.modelResult, AttemptModelResult.partial);
+    expect(current.feedback, '链式求导漏项');
   });
 
   test('保存草稿写入内容并可清空', () async {
@@ -117,12 +108,12 @@ void main() {
 
     var stored = (await attempts.byId(attempt.id))!;
     expect(stored.submitted, isFalse);
-    expect(stored.draftText, '先写两步');
+    expect(stored.answerText, '先写两步');
     expect(stored.solutionNote, '注意放缩方向');
 
     await attempts.saveDraft(attempt.id, draftText: '');
     stored = (await attempts.byId(attempt.id))!;
-    expect(stored.draftText, isEmpty);
+    expect(stored.answerText, isEmpty);
     expect(stored.solutionNote, isEmpty);
     expect(stored.submitted, isFalse);
   });
@@ -181,8 +172,8 @@ void main() {
     expect(latest[retried]!.answerText, '第一轮答案');
 
     final open = await attempts.openByQuestion(ids);
-    expect(open[retried]!.draftText, '第二轮草稿');
-    expect(open[drafting]!.draftText, '乙还没交');
+    expect(open[retried]!.answerText, '第二轮草稿');
+    expect(open[drafting]!.answerText, '乙还没交');
     expect(open.containsKey(untouched), isFalse);
 
     final grouped = await tags.byQuestion(ids);

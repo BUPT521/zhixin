@@ -180,17 +180,9 @@ void main() {
 
     await tester.tap(find.text('整理错题'));
     await settle(tester);
-    await tester.tap(find.text('标记进行中'));
-    await settle(tester);
-    var stored = await tester.runAsync(() => scope!.testing.tasks.items());
-    expect(stored!.single.status, PlanItemStatus.doing);
-    await clearToasts(tester);
-
-    await tester.tap(find.text('整理错题'));
-    await settle(tester);
     await tester.tap(find.text('完成事项'));
     await settle(tester);
-    stored = await tester.runAsync(
+    final stored = await tester.runAsync(
       () => scope!.testing.tasks.items(includeDone: true),
     );
     expect(stored!.single.status, PlanItemStatus.done);

@@ -164,7 +164,7 @@ void main() {
     ];
 
     final checked = (await tester.runAsync(() async {
-      // 模型批改：写入判分与依据，不新建第二条作答。
+      // 模型批改：写入模型结论与依据，不改写用户自评，也不新建第二条作答。
       await scope!.chat.learning.help(
         questionId: questionId,
         mode: BuddyMode.grade,
@@ -207,7 +207,7 @@ void main() {
 
     expect(checked.$1, 1);
     expect(checked.$2, 1);
-    expect(checked.$3, isFalse);
+    expect(checked.$3, isNull, reason: '模型批改不写入用户自评字段');
     expect(checked.$4, AttemptModelResult.wrong);
     expect(checked.$5, QuestionMastery.unmastered);
   });

@@ -80,7 +80,6 @@ class PlanService {
         goalId: filter.unassignedOnly ? null : filter.goalId,
         status: filter.status,
         includeDone: false,
-        includeDeferred: true,
         dueFrom: dueFrom,
         dueTo: dueTo,
       ),
@@ -164,9 +163,7 @@ class PlanService {
     String? goalId,
     String? note,
     DateTime? dueAt,
-    int? minutes,
   }) {
-    _checkMinutes(minutes);
     return transactions.run((txn) async {
       final id = newUuidV7();
       await tasks.createItem(
@@ -179,7 +176,6 @@ class PlanService {
         goalId: goalId,
         note: note ?? '',
         dueAt: dueAt,
-        estimatedMinutes: minutes,
         transaction: txn,
       );
       await receipts?.create(
@@ -255,31 +251,22 @@ class PlanService {
         return txn.result();
       });
 
-  Future<WriteResult> setPriority(String id, int priority) =>
-      transactions.run((txn) async {
-        await tasks.setItemPriority(id, priority, transaction: txn);
-        return txn.result();
-      });
-
   Future<WriteResult> updateItem({
     required String id,
     required String title,
     String? goalId,
     String? note,
     DateTime? dueAt,
-    int? estimatedMinutes,
   }) {
     return transactions.run((txn) async {
       final current = await tasks.byId(id, transaction: txn);
       if (current == null) return const WriteResult.skipped('这项事项已不存在');
-      _checkMinutes(estimatedMinutes);
       await tasks.updateItem(
         id,
         title: title,
         goalId: goalId,
         note: note ?? '',
         dueAt: dueAt,
-        estimatedMinutes: estimatedMinutes,
         transaction: txn,
       );
       return txn.result();
@@ -373,11 +360,4 @@ class PlanService {
         ? txn.result()
         : WriteResult.applied(receiptId: receiptId);
   });
-
-  static void _checkMinutes(int? minutes) {
-    if (minutes == null) return;
-    if (minutes < 5 || minutes > 240) {
-      throw const UserFailure('预计时长在 5 到 240 分钟之间');
-    }
-  }
 }

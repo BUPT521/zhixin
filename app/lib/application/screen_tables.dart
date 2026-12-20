@@ -61,14 +61,8 @@ abstract final class ScreenTables {
   /// 材料详情与单页原文。
   static const Set<String> materialPages = {'material', 'material_page'};
 
-  /// 记忆页：记忆条目、本机使用统计、目标与材料标题。
-  static const Set<String> memoryPage = {
-    'memory',
-    'memory_usage',
-    'learning_goal',
-    'material',
-    'material_page',
-  };
+  /// 记忆页：记忆条目。
+  static const Set<String> memoryPage = {'memory'};
 
   /// 设置页：截止小时与拍照方式都在 `app_meta` 里。
   static const Set<String> settings = {'app_meta'};

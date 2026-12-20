@@ -32,7 +32,6 @@ import 'buddy_actions.dart';
 import 'buddy_answer.dart';
 import 'context_request.dart';
 import 'context_service.dart';
-import 'memory_scope_service.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
@@ -135,7 +134,6 @@ class DiscussionService {
     this.attempts,
     required this.ai,
     required this.context,
-    required this.memoryScope,
     required this.memories,
     required this.receipts,
     required this.tasks,
@@ -153,7 +151,6 @@ class DiscussionService {
   final AttemptRepository? attempts;
   final BuddyAi ai;
   final ContextService context;
-  final MemoryScopeService memoryScope;
   final MemoryRepository memories;
   final ActionReceiptRepository receipts;
   final TaskRepository tasks;
@@ -539,7 +536,6 @@ class DiscussionService {
     void Function(String text)? onPartial,
     LlmCancelToken? cancelToken,
   }) async {
-    final resolved = await memoryScope.resolve(conversationId, record: record);
     Question? activeQuestion;
     Attempt? activeAttempt;
     if (questionId != null && questions != null) {
@@ -554,7 +550,7 @@ class DiscussionService {
         question: activeQuestion,
         attempt: activeAttempt,
         mode: BuddyMode.chat,
-        goalId: resolved.goalId,
+        goalId: record.goalId,
         materialId: record.materialId,
         pageNo: pageNo ?? activeQuestion?.pageNo,
         conversationId: conversationId,
@@ -677,8 +673,6 @@ class DiscussionService {
       conversations: conversations,
       runtime: runtime,
       requestEpoch: requestEpoch,
-      goalId: resolved.goalId,
-      materialId: resolved.materialId,
       skipped: skipped,
     );
     assistantMessage = saved.message;
@@ -1106,8 +1100,7 @@ class DiscussionService {
         materialId: saved.materialId ?? record.materialId,
         pageNo: saved.pageNo,
         note: saved.note ?? '',
-        status: start ? PlanItemStatus.doing : PlanItemStatus.todo,
-        estimatedMinutes: saved.estimatedMinutes,
+        status: PlanItemStatus.todo,
         transaction: txn,
       );
       final receiptId = await receipts.create(
@@ -1153,7 +1146,6 @@ class DiscussionService {
             draft: NextStepDraft(
               title: step.title,
               note: step.note,
-              estimatedMinutes: step.estimatedMinutes,
               questionId: step.questionId,
               materialId: step.materialId,
               pageNo: step.pageNo,
@@ -1202,7 +1194,6 @@ class DiscussionService {
     required String messageId,
     required String itemId,
   }) async {
-    final resolved = await memoryScope.resolve(conversationId);
     return transactions.run((txn) async {
       final record = await conversations.byId(conversationId, transaction: txn);
       if (record == null) throw const UserFailure('未找到这条讨论');
@@ -1232,8 +1223,6 @@ class DiscussionService {
             ? MemorySourceKind.user
             : MemorySourceKind.conversation,
         sourceId: messageId,
-        goalId: resolved.goalId,
-        materialId: resolved.materialId,
         conversationId: conversationId,
         clock: runtime.policy.clock,
         recordStatus: (status, receiptId) => _setMemoryCardStatus(

@@ -38,7 +38,6 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
   String? _undoReceiptId;
   int _todaySeconds = 0;
   int _focusSeconds = 0;
-  int _activeSeconds = 0;
   int _manualSeconds = 0;
   int _weekSeconds = 0;
   Map<QuestionMastery, int> _mastery = const {};
@@ -98,7 +97,6 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
         _days = days;
         _todaySeconds = today.totalSeconds;
         _focusSeconds = today.focusSeconds;
-        _activeSeconds = today.activeSeconds;
         _manualSeconds = today.manualSeconds;
         _weekSeconds = days.fold<int>(0, (sum, day) => sum + day.totalSeconds);
         _mastery = counts;
@@ -136,7 +134,6 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
         DateTime(date.year, date.month, date.day, 12),
       );
       var focus = 0;
-      var active = 0;
       var manual = 0;
       final entries = <_DayLog>[];
       for (final log in logs) {
@@ -151,12 +148,10 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
         switch (log.mode) {
           case StudyLogMode.focus:
             focus += seconds;
-          case StudyLogMode.active:
-            active += seconds;
           case StudyLogMode.manual:
             manual += seconds;
           case StudyLogMode.unknown:
-            active += seconds;
+            manual += seconds;
         }
         entries.add(_DayLog(log: log, seconds: seconds));
       }
@@ -167,7 +162,6 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
           endExclusive: range.endExclusive,
           entries: entries,
           focusSeconds: focus,
-          activeSeconds: active,
           manualSeconds: manual,
           isToday: index == todayIndex,
           isFuture: index > todayIndex,
@@ -310,11 +304,6 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
                     value: _duration(_focusSeconds),
                   ),
                   _MetricRow(
-                    key: const ValueKey('stats-mode-active'),
-                    label: '活跃学习',
-                    value: _duration(_activeSeconds),
-                  ),
-                  _MetricRow(
                     key: const ValueKey('stats-mode-manual'),
                     label: '手动补录',
                     value: _duration(_manualSeconds),
@@ -405,7 +394,6 @@ class _StudyDay {
     required this.endExclusive,
     required this.entries,
     required this.focusSeconds,
-    required this.activeSeconds,
     required this.manualSeconds,
     required this.isToday,
     required this.isFuture,
@@ -418,12 +406,11 @@ class _StudyDay {
   final DateTime endExclusive;
   final List<_DayLog> entries;
   final int focusSeconds;
-  final int activeSeconds;
   final int manualSeconds;
   final bool isToday;
   final bool isFuture;
 
-  int get totalSeconds => focusSeconds + activeSeconds + manualSeconds;
+  int get totalSeconds => focusSeconds + manualSeconds;
 }
 
 class _DayLog {
@@ -824,9 +811,6 @@ class _WeekTimeBar extends StatelessWidget {
     final parts = <String>[];
     if (day.focusSeconds > 0) {
       parts.add('专注 ${_WeekDayRow._minutesText(day.focusSeconds)}');
-    }
-    if (day.activeSeconds > 0) {
-      parts.add('活跃 ${_WeekDayRow._minutesText(day.activeSeconds)}');
     }
     if (day.manualSeconds > 0) {
       parts.add('补录 ${_WeekDayRow._minutesText(day.manualSeconds)}');

@@ -2,9 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_service.dart';
 import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
-import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
-import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
 
 import '../support/service_runtime.dart';
@@ -13,8 +11,6 @@ import '../support/test_db.dart';
 MemoryService _service(TestRig rig, {ActionReceiptRepository? receipts}) =>
     MemoryService(
       MemoryRepository(rig.db),
-      tasks: TaskRepository(rig.db),
-      materials: MaterialRepository(rig.db),
       transactions: rig.transactions,
       runtime: testRuntime(live: rig.db.live),
       receipts: receipts,
@@ -43,7 +39,6 @@ void main() {
     final saved = (await memories.byId(id))!;
     expect(saved.content, '条件概率不等于独立性，需要单独判断');
     expect(saved.isPinned, isTrue);
-    expect(saved.goalId, isNull);
 
     await UndoService(
       receipts: receipts,
@@ -94,18 +89,18 @@ void main() {
     addTearDown(rig.close);
     final service = _service(rig);
     await MemoryRepository(rig.db).create(content: '晚上学习');
-    final views = <MemoryPageView>[];
+    final views = <List<Memory>>[];
     final subscription = service.watchMemories().listen(views.add);
     addTearDown(subscription.cancel);
 
     await _settle(rig);
     expect(views, hasLength(1), reason: '订阅之后先读一次');
-    expect(views.single.memories.single.content, '晚上学习');
+    expect(views.single.single.content, '晚上学习');
 
-    await service.delete(views.last.memories.single.id);
+    await service.delete(views.last.single.id);
     await _settle(rig);
     expect(views, hasLength(2), reason: '删除之后重读一次');
-    expect(views.last.memories, isEmpty);
+    expect(views.last, isEmpty);
   });
 }
 

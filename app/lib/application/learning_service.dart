@@ -540,8 +540,8 @@ class LearningService {
         });
     final effectiveDraft = draftInput.trim().isNotEmpty
         ? draftInput.trim()
-        : storedAttempt.draftText;
-    final activeAttempt = storedAttempt.copyWith(draftText: effectiveDraft);
+        : storedAttempt.answerText;
+    final activeAttempt = storedAttempt.copyWith(answerText: effectiveDraft);
 
     final nextLevel = mode == BuddyMode.hint
         ? (hintLevel ??
@@ -689,13 +689,6 @@ class LearningService {
             result: gradeResult.modelResult,
             modelBasis: gradeResult.modelBasis,
             feedback: gradeResult.feedback,
-            isCorrect: switch (gradeResult.modelResult) {
-              AttemptModelResult.correct => true,
-              AttemptModelResult.wrong => false,
-              AttemptModelResult.partial ||
-              AttemptModelResult.uncertain ||
-              AttemptModelResult.unknown => null,
-            },
             transaction: txn,
           );
           gradeReceipt = await receipts.create(
@@ -709,7 +702,6 @@ class LearningService {
                 'model_result': target.modelResult?.value,
                 'model_basis': target.modelBasis,
                 'feedback': target.feedback,
-                'is_correct': target.isCorrect,
               },
             }),
             conversationId: convId,
@@ -762,8 +754,6 @@ class LearningService {
         conversations: conversations,
         runtime: runtime,
         requestEpoch: requestEpoch,
-        goalId: loaded.goalId,
-        materialId: loaded.materialId,
         skipped: skipped,
       );
       outcome = saved.outcome;
@@ -806,8 +796,6 @@ class LearningService {
     required String answerText,
     String solutionNote = '',
     required bool? isCorrect,
-    String? userBasis,
-    String feedback = '',
     List<String>? tagNames,
     QuestionMastery? masteryOverride,
   }) {
@@ -866,8 +854,6 @@ class LearningService {
         answerText: answerText,
         solutionNote: solutionNote,
         isCorrect: effectiveCorrect,
-        userBasis: userBasis,
-        feedback: feedback,
         transaction: txn,
       );
       await questions.applySchedule(
@@ -945,14 +931,12 @@ class LearningService {
       String? redundant;
       if (open != null &&
           await attempts.openFor(targetId, transaction: txn) != null) {
-        if (open.draftText.isNotEmpty ||
-            open.answerText.isNotEmpty ||
+        if (open.answerText.isNotEmpty ||
             open.solutionNote.isNotEmpty ||
             open.feedback.isNotEmpty ||
             open.modelResult != null ||
             open.maxHintLevel > 0 ||
             open.redoOfAttemptId != null ||
-            open.userBasis != null ||
             open.modelBasis != null ||
             open.isCorrect != null ||
             (await conversations.messagesForAttempt(

@@ -96,13 +96,6 @@ void main() {
         durationSeconds: 1800,
       ),
       StudyLog(
-        id: 'active',
-        mode: StudyLogMode.active,
-        startedAt: day.add(const Duration(hours: 9)),
-        endedAt: day.add(const Duration(hours: 9, minutes: 20)),
-        durationSeconds: 1200,
-      ),
-      StudyLog(
         id: 'manual',
         mode: StudyLogMode.manual,
         startedAt: day.add(const Duration(hours: 10)),

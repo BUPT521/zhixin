@@ -166,14 +166,12 @@ class Attempt {
     required this.questionId,
     this.sourceMessageId,
     this.answerText = '',
-    this.draftText = '',
     this.solutionNote = '',
     this.isCorrect,
     this.maxHintLevel = 0,
     this.feedback = '',
     this.modelResult,
     this.modelBasis,
-    this.userBasis,
     this.redoOfAttemptId,
     this.submittedAt,
     this.createdAt,
@@ -185,14 +183,12 @@ class Attempt {
   final String questionId;
   final String? sourceMessageId;
   final String answerText;
-  final String draftText;
   final String solutionNote;
   final bool? isCorrect;
   final int maxHintLevel;
   final String feedback;
   final AttemptModelResult? modelResult;
   final String? modelBasis;
-  final String? userBasis;
   final String? redoOfAttemptId;
   final DateTime? submittedAt;
   final DateTime? createdAt;
@@ -212,14 +208,12 @@ class Attempt {
 
   Attempt copyWith({
     String? answerText,
-    String? draftText,
     String? solutionNote,
     bool? isCorrect,
     int? maxHintLevel,
     String? feedback,
     AttemptModelResult? modelResult,
     String? modelBasis,
-    String? userBasis,
     DateTime? submittedAt,
     DateTime? updatedAt,
   }) => Attempt(
@@ -227,14 +221,12 @@ class Attempt {
     questionId: questionId,
     sourceMessageId: sourceMessageId,
     answerText: answerText ?? this.answerText,
-    draftText: draftText ?? this.draftText,
     solutionNote: solutionNote ?? this.solutionNote,
     isCorrect: isCorrect ?? this.isCorrect,
     maxHintLevel: maxHintLevel ?? this.maxHintLevel,
     feedback: feedback ?? this.feedback,
     modelResult: modelResult ?? this.modelResult,
     modelBasis: modelBasis ?? this.modelBasis,
-    userBasis: userBasis ?? this.userBasis,
     redoOfAttemptId: redoOfAttemptId,
     submittedAt: submittedAt ?? this.submittedAt,
     createdAt: createdAt,

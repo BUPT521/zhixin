@@ -6,7 +6,6 @@ import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
-import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/memory_draft.dart';
 
@@ -18,16 +17,12 @@ Future<String> _seedMemory(
   required String id,
   required String content,
   bool isPinned = false,
-  String? goalId,
-  String? materialId,
   String? validUntil,
 }) async {
   await insertRow(rig.db, 'memory', {
     'id': id,
     'content': content,
     'is_pinned': isPinned ? 1 : 0,
-    'goal_id': goalId,
-    'material_id': materialId,
     'source_kind': 'user',
     'valid_until': validUntil,
     'created_at': '2026-11-10T09:00:00',
@@ -37,10 +32,9 @@ Future<String> _seedMemory(
 }
 
 void main() {
-  test('把模型给的记忆写进库：常驻记忆保持全局，普通记忆跟本次范围，可用回执撤销', () async {
+  test('把模型给的记忆写进库：保留置顶标记与来源，可用回执撤销', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
-    final goalId = await TaskRepository(rig.db).createGoal(title: '概率论');
     final memories = MemoryRepository(rig.db);
     final receipts = ActionReceiptRepository(rig.db);
     final undo = UndoService(
@@ -59,7 +53,6 @@ void main() {
       ],
       sourceKind: MemorySourceKind.conversation,
       sourceId: 'conv-1',
-      goalId: goalId,
     );
     expect(applied.changes, hasLength(3));
     expect(applied.changes.first.memoryId, isNotNull);
@@ -67,11 +60,9 @@ void main() {
     final stored = {
       for (final memory in await memories.list()) memory.content: memory,
     };
-    expect(stored['第 8 题在放缩处卡住']!.goalId, goalId);
     expect(stored['第 8 题在放缩处卡住']!.isPinned, isFalse);
-    expect(stored['本周晚上只有半小时']!.goalId, isNull);
     expect(stored['本周晚上只有半小时']!.isPinned, isTrue);
-    expect(stored['先给例子再给定义']!.goalId, isNull);
+    expect(stored['先给例子再给定义']!.isPinned, isTrue);
     expect(stored['第 8 题在放缩处卡住']!.sourceKind, MemorySourceKind.conversation);
     expect(stored['第 8 题在放缩处卡住']!.sourceId, 'conv-1');
 
@@ -159,7 +150,6 @@ void main() {
   test('记忆去重按正文与范围逐字比较，过期记录不参与', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
-    final goalId = await TaskRepository(rig.db).createGoal(title: '概率论');
     final memories = MemoryRepository(rig.db);
     final receipts = ActionReceiptRepository(rig.db);
     final now = DateTime(2026, 11, 12, 10);
@@ -167,7 +157,6 @@ void main() {
       rig,
       id: 'memory-1',
       content: '同一内容',
-      goalId: goalId,
       validUntil: now.subtract(const Duration(days: 1)).toIso8601String(),
     );
 
@@ -177,7 +166,6 @@ void main() {
       receipts: receipts,
       drafts: const [MemoryDraft(content: '同一内容')],
       sourceKind: MemorySourceKind.conversation,
-      goalId: goalId,
       clock: () => now,
     );
     expect(first.changes, hasLength(1), reason: '过期的记录不阻止再次写入');
@@ -188,44 +176,27 @@ void main() {
       receipts: receipts,
       drafts: const [MemoryDraft(content: '同一内容')],
       sourceKind: MemorySourceKind.conversation,
-      goalId: goalId,
       clock: () => now,
     );
     expect(again.changes, isEmpty);
   });
 
-  test('常驻记忆保持全局可见，指定目标的记忆只在对应目标下进入上下文', () async {
+  test('记忆扁平存储后不按目标隔离，置顶条目排在前面', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
-    final tasks = TaskRepository(rig.db);
-    final goal3 = await tasks.createGoal(title: '目标3');
-    final goal4 = await tasks.createGoal(title: '目标4');
     final memories = MemoryRepository(rig.db);
-    await _seedMemory(
-      rig,
-      id: 'memory-scoped',
-      content: '放缩方向不确定',
-      goalId: goal3,
-    );
+    await _seedMemory(rig, id: 'memory-normal', content: '放缩方向不确定');
     await _seedMemory(
       rig,
       id: 'memory-pinned',
       content: '喜欢先看例子',
       isPinned: true,
     );
-    final other = await memories.activeForContext(
-      now: DateTime.now(),
-      goalId: goal4,
-    );
-    expect(other.map((memory) => memory.content), ['喜欢先看例子']);
-    final same = await memories.activeForContext(
-      now: DateTime.now(),
-      goalId: goal3,
-    );
-    expect(
-      same.map((memory) => memory.content),
-      containsAll(['放缩方向不确定', '喜欢先看例子']),
-    );
+    final active = await memories.activeForContext(now: DateTime.now());
+    expect(active.map((memory) => memory.content).toList(), [
+      '喜欢先看例子',
+      '放缩方向不确定',
+    ]);
   });
 
   test('超过写入上限的记忆经写入路径跳过，不落库', () async {
@@ -465,26 +436,16 @@ void main() {
     expect(unchanged.skipped.single.reason, MemorySkipReason.noChange);
   });
 
-  test('修改草稿按最终状态写入，显式的 null 解除归属', () async {
+  test('修改草稿按最终状态写入并可撤销', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final memories = MemoryRepository(rig.db);
     final receipts = ActionReceiptRepository(rig.db);
-    final goalId = await TaskRepository(rig.db).createGoal(title: '概率论');
-    await insertRow(rig.db, 'material', {
-      'id': 'material-1',
-      'title': '讲义',
-      'source_kind': 'text',
-      'created_at': '2026-11-10T09:00:00',
-      'updated_at': '2026-11-10T09:00:00',
-    });
     final id = await _seedMemory(
       rig,
       id: 'memory-1',
       content: '原来的一条',
       isPinned: true,
-      goalId: goalId,
-      materialId: 'material-1',
       validUntil: '2030-01-01T00:00:00.000Z',
     );
     final target = (await memories.byId(id))!;
@@ -507,8 +468,6 @@ void main() {
     );
     expect(applied.changes, hasLength(1));
     final saved = (await memories.byId(id))!;
-    expect(saved.goalId, isNull);
-    expect(saved.materialId, isNull);
     expect(saved.isPinned, isFalse);
     expect(saved.validUntil, isNull);
 
@@ -517,8 +476,6 @@ void main() {
       transactions: rig.transactions,
     ).undoReceipt(applied.changes.single.receiptId);
     final restored = (await memories.byId(id))!;
-    expect(restored.goalId, goalId);
-    expect(restored.materialId, 'material-1');
     expect(restored.isPinned, isTrue);
     expect(restored.validUntil, DateTime.utc(2030));
   });

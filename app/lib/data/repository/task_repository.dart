@@ -9,8 +9,8 @@ import '../../domain/rules/uuid_v7.dart';
 
 /// 学习目标与轻量待办（01 `learning_goal` / `plan_item`）。
 ///
-/// 目标只承载名称与可选截止日期；事项可以关联目标、讨论、题目或
-/// 材料页，不再承载逐页切片序号与来源类型。
+/// 目标只承载名称与可选截止日期；事项只保留待办与已完成两态，可关联目标、
+/// 讨论、题目或材料页，不再承载优先级、预计时长、进行中与已暂缓状态。
 class TaskRepository {
   TaskRepository(this._db, {this._clock = systemClock});
 
@@ -43,8 +43,6 @@ class TaskRepository {
     title: row.title,
     note: row.note,
     status: PlanItemStatus.fromValue(row.status),
-    priority: row.priority,
-    estimatedMinutes: row.estimatedMinutes,
     dueAt: optionalDateTime(row.dueAt),
     completedAt: optionalDateTime(row.completedAt),
     createdAt: optionalDateTime(row.createdAt),
@@ -127,7 +125,6 @@ class TaskRepository {
     String? goalId,
     PlanItemStatus? status,
     bool includeDone = false,
-    bool includeDeferred = true,
     String? dueFrom,
     String? dueTo,
     WriteTransaction? transaction,
@@ -135,14 +132,7 @@ class TaskRepository {
     final executor = writeExecutor(transaction, _db);
     final rows = await executor.selectGenerated(
       (db) => db
-          .items(
-            goalId,
-            status?.value,
-            includeDone ? 1 : 0,
-            includeDeferred ? 1 : 0,
-            dueFrom,
-            dueTo,
-          )
+          .items(goalId, status?.value, includeDone ? 1 : 0, dueFrom, dueTo)
           .get(),
     );
     return rows.map(itemFromRow).toList(growable: false);
@@ -166,8 +156,6 @@ class TaskRepository {
     required String title,
     String note = '',
     PlanItemStatus status = PlanItemStatus.todo,
-    int priority = 0,
-    int? estimatedMinutes,
     DateTime? dueAt,
     WriteTransaction? transaction,
   }) async {
@@ -184,8 +172,6 @@ class TaskRepository {
           title.trim(),
           note.trim(),
           status.value,
-          priority,
-          estimatedMinutes,
           dueAt == null ? null : formatDateTime(dueAt),
           null,
           txn.stamp,
@@ -201,8 +187,6 @@ class TaskRepository {
     required String title,
     String? goalId,
     String note = '',
-    int priority = 0,
-    int? estimatedMinutes,
     DateTime? dueAt,
     WriteTransaction? transaction,
   }) => _scope(
@@ -211,8 +195,6 @@ class TaskRepository {
       'title': title.trim(),
       'goal_id': goalId,
       'note': note.trim(),
-      'priority': priority,
-      'estimated_minutes': estimatedMinutes,
       'due_at': dueAt == null ? null : formatDateTime(dueAt),
     }),
   );
@@ -228,15 +210,6 @@ class TaskRepository {
       'status': status.value,
       'completed_at': completedAt == null ? null : formatDateTime(completedAt),
     }),
-  );
-
-  Future<void> setItemPriority(
-    String id,
-    int priority, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('plan_item', id, {'priority': priority}),
   );
 
   Future<void> deleteItem(String id, {WriteTransaction? transaction}) =>
@@ -255,16 +228,16 @@ class TaskRepository {
         await txn.enqueueOutbox('plan_item', id);
       });
 
-  /// 首页最近到期的一条未完成事项（含正在进行、不包含已暂缓）。
+  /// 首页最近到期的一条待办事项。
   Future<PlanItem?> nextDue() async {
-    final open = await items(includeDone: false, includeDeferred: false);
+    final open = await items(includeDone: false);
     return open.firstOrNull;
   }
 
-  /// 当前仍在进行中的目标及其下未分配目标的未完成事项。
+  /// 当前仍在进行中的目标及其下未分配目标的待办事项。
   Future<List<PlanItem>> openForActiveGoals() async {
     final activeIds = {for (final goal in await activeGoals()) goal.id};
-    final open = await items(includeDone: false, includeDeferred: false);
+    final open = await items(includeDone: false);
     return [
       for (final item in open)
         if (item.goalId == null || activeIds.contains(item.goalId)) item,
@@ -272,7 +245,7 @@ class TaskRepository {
   }
 
   Future<PlanItem?> byConversation(String conversationId) async {
-    final all = await items(includeDone: true, includeDeferred: true);
+    final all = await items(includeDone: true);
     for (final item in all) {
       if (item.conversationId == conversationId) return item;
     }
@@ -323,7 +296,6 @@ class TaskRepository {
     goalId: goalId,
     status: status,
     includeDone: status == null || status == PlanItemStatus.done,
-    includeDeferred: true,
     dueFrom: dayStart,
     dueTo: dayEnd,
   );

@@ -12,9 +12,9 @@ import '../../domain/rules/uuid_v7.dart';
 
 /// 作答（01 `attempt`）：挂在确定的题目下，一次练习一行。
 ///
-/// 未提交的草稿直接写在同一行的 `draft_text` 里（`submitted_at` 为空），提交时
-/// 写入 `answer_text`、对错判断、批改结论与 `submitted_at`；提示层级只记录本次
-/// 实际交付的最高等级。
+/// 未提交的草稿直接写在同一行的 `answer_text` 里（`submitted_at` 为空），提交时
+/// 写入最终答案、自评结果与 `submitted_at`；`feedback` 仅保存模型批改反馈，
+/// 提示层级只记录本次实际交付的最高等级。
 class AttemptRepository {
   AttemptRepository(this._db, {this._clock = systemClock});
 
@@ -33,7 +33,6 @@ class AttemptRepository {
     questionId: row.questionId,
     sourceMessageId: row.sourceMessageId,
     answerText: row.answerText,
-    draftText: row.draftText,
     solutionNote: row.solutionNote,
     isCorrect: row.isCorrect,
     maxHintLevel: row.maxHintLevel,
@@ -42,7 +41,6 @@ class AttemptRepository {
         ? null
         : AttemptModelResult.fromValue(row.modelResult),
     modelBasis: row.modelBasis,
-    userBasis: row.userBasis,
     redoOfAttemptId: row.redoOfAttemptId,
     submittedAt: optionalDateTime(row.submittedAt),
     createdAt: optionalDateTime(row.createdAt),
@@ -197,14 +195,12 @@ class AttemptRepository {
       'attempt',
       {
         'answer_text': '',
-        'draft_text': '',
         'solution_note': '',
         'is_correct': null,
         'max_hint_level': 0,
         'feedback': '',
         'model_result': null,
         'model_basis': null,
-        'user_basis': null,
         'redo_of_attempt_id': redoOfAttemptId,
         'submitted_at': null,
         'updated_at': txn.stamp,
@@ -241,13 +237,12 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 模型批改结论；不改变题目的掌握度，掌握度由提交路径统一结算。
+  /// 模型批改结论与反馈；不改写用户自评 `is_correct` 或题目掌握度。
   Future<void> setModelAssessment(
     String attemptId, {
     required AttemptModelResult result,
     String? modelBasis,
     String feedback = '',
-    bool? isCorrect,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await txn.executor.writeGenerated(
@@ -255,7 +250,6 @@ class AttemptRepository {
         result.value,
         modelBasis?.trim().isEmpty ?? true ? null : modelBasis!.trim(),
         feedback.trim(),
-        isCorrect,
         txn.stamp,
         attemptId,
       ),
@@ -263,34 +257,24 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 用户自己改对错判断与依据；与模型结论分开保存，界面以用户判断为准。
+  /// 用户自己改对错判断；与模型批改结论 `model_result` 分开保存。
   Future<void> setUserJudgment(
     String attemptId, {
     bool? isCorrect,
-    String? userBasis,
-    String feedback = '',
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await txn.executor.writeGenerated(
-      (db) => db.setAttemptUserJudgment(
-        isCorrect,
-        userBasis?.trim().isEmpty ?? true ? null : userBasis!.trim(),
-        feedback.trim(),
-        txn.stamp,
-        attemptId,
-      ),
+      (db) => db.setAttemptUserJudgment(isCorrect, txn.stamp, attemptId),
     );
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 提交这次作答：写答案、参考解法、对错、依据与提交时刻，草稿清空。
+  /// 提交这次作答：写最终答案、思路笔记、自评结果与提交时刻，保留模型批改反馈。
   Future<void> submit(
     String attemptId, {
     required String answerText,
     String solutionNote = '',
     bool? isCorrect,
-    String? userBasis,
-    String feedback = '',
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await txn.executor.writeGenerated(
@@ -298,8 +282,6 @@ class AttemptRepository {
         answerText.trim(),
         solutionNote.trim(),
         isCorrect,
-        feedback.trim(),
-        userBasis?.trim().isEmpty ?? true ? null : userBasis!.trim(),
         txn.stamp,
         attemptId,
       ),

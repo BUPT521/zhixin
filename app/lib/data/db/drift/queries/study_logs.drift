@@ -1,4 +1,4 @@
--- 学习投入时长三轨统计查询（Schema 37、01 §3.2）。
+-- 学习投入时长查询（Schema 41、01 §3.2）。
 
 import '../tables.dart';
 
@@ -26,13 +26,6 @@ INSERT INTO study_log
 VALUES
   (:id, :goalId, :materialId, :conversationId, :questionId, :mode,
    :startedAt, :endedAt, :durationSeconds, :note, :stamp, :stamp, NULL);
-
-extendActiveStudyLog:
-UPDATE study_log SET
-  ended_at = :endedAt,
-  duration_seconds = :durationSeconds,
-  updated_at = :stamp
-WHERE id = :id AND deleted_at IS NULL AND mode = 'active';
 
 softDeleteStudyLog:
 UPDATE study_log SET deleted_at = :stamp,

@@ -378,11 +378,10 @@ void main() {
       materials: MaterialRepository(db),
       runtime: testRuntime(policy: () => policy),
     );
-    await tasks.createItem(title: '整理笔记', estimatedMinutes: 25);
+    await tasks.createItem(title: '整理笔记');
 
     final activity = await service.loadActivity();
 
     expect(activity.pending!.title, '整理笔记');
-    expect(activity.pending!.estimatedMinutes, 25);
   });
 }

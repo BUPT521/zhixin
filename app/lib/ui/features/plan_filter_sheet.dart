@@ -64,8 +64,6 @@ Future<void> showPlanFilterSheet(
               ),
               for (final status in const [
                 PlanItemStatus.todo,
-                PlanItemStatus.doing,
-                PlanItemStatus.deferred,
                 PlanItemStatus.done,
               ])
                 ZhixinSheetOption(

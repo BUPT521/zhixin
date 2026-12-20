@@ -8,58 +8,31 @@ import '../../application/answer_outcome.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 
-/// 草稿的五项内容：四段文字与旧版自评。
-///
-/// 界面现在只直接编辑答案与思路；困难（feedback）、核对依据（checkable）与自评
-/// 仍从旧草稿读回并随提交写回，避免历史数据在精简界面时丢失。比较只看四段文字，
-/// 旧自评不参与“是否有未保存改动”的判断。
+/// 草稿的两项内容：答案步骤与思路笔记。
 class AnswerDraft {
-  const AnswerDraft({
-    this.answer = '',
-    this.solution = '',
-    this.feedback = '',
-    this.checkable = '',
-    this.correct,
-  });
+  const AnswerDraft({this.answer = '', this.solution = ''});
 
   factory AnswerDraft.from(Attempt? attempt) {
     if (attempt == null) return const AnswerDraft();
     return AnswerDraft(
-      answer: attempt.draftText,
+      answer: attempt.answerText,
       solution: attempt.solutionNote,
-      feedback: attempt.feedback,
-      checkable: attempt.userBasis ?? '',
-      correct: attempt.isCorrect,
     );
   }
 
   final String answer;
   final String solution;
-  final String feedback;
-  final String checkable;
-  final bool? correct;
 
-  bool get hasContent =>
-      answer.trim().isNotEmpty ||
-      solution.trim().isNotEmpty ||
-      feedback.trim().isNotEmpty ||
-      checkable.trim().isNotEmpty;
+  bool get hasContent => answer.trim().isNotEmpty || solution.trim().isNotEmpty;
 
   @override
   bool operator ==(Object other) =>
       other is AnswerDraft &&
       other.answer.trim() == answer.trim() &&
-      other.solution.trim() == solution.trim() &&
-      other.feedback.trim() == feedback.trim() &&
-      other.checkable.trim() == checkable.trim();
+      other.solution.trim() == solution.trim();
 
   @override
-  int get hashCode => Object.hash(
-    answer.trim(),
-    solution.trim(),
-    feedback.trim(),
-    checkable.trim(),
-  );
+  int get hashCode => Object.hash(answer.trim(), solution.trim());
 }
 
 /// 草稿自动保存的状态：没有草稿时为 idle，输入后先 saving，落库后 saved。
@@ -143,8 +116,6 @@ class CorrectionForm {
     required this.attemptId,
     required this.answer,
     required this.solutionNote,
-    required this.feedback,
-    required this.userBasis,
     required this.maxHintLevel,
     required this.masteryBefore,
     required this.intervalBefore,
@@ -152,14 +123,11 @@ class CorrectionForm {
     required this.history,
     required this.referenceSolution,
     required this.conversationId,
-    this.modelIsCorrect,
   });
 
   final String attemptId;
   final String answer;
   final String solutionNote;
-  final String feedback;
-  final String? userBasis;
   final int maxHintLevel;
 
   /// 订正前的掌握度与调度，历史行的“当时掌握度”和本轮建议都用这一份。
@@ -171,9 +139,6 @@ class CorrectionForm {
   final List<Attempt> history;
   final String referenceSolution;
   final String? conversationId;
-
-  /// 模型批改写入 `is_correct` 的判定快照；只作记录，不参与自评结算。
-  bool? modelIsCorrect;
 
   AttemptModelResult? modelResult;
   String modelBasis = '';

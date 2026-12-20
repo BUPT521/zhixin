@@ -47,8 +47,6 @@ void main() {
                 'title': 'remote',
                 'created_at': time,
                 'updated_at': time,
-                'description': '',
-                'status': 'active',
                 'target_date': null,
                 'deleted_at': null,
               },
@@ -143,7 +141,7 @@ void main() {
   test('未知列、缺列与错误类型均回滚整页和游标', () async {
     for (final mutate in <void Function(Map<String, Object?>)>[
       (data) => data['unknown'] = 'x',
-      (data) => data.remove('description'),
+      (data) => data.remove('target_date'),
       (data) => data['title'] = 123,
       (data) => data['unknown'] = data.remove('target_date'),
     ]) {

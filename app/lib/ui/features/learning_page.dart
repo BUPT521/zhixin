@@ -123,8 +123,6 @@ class _LearningPageState extends State<LearningPage>
   /// 草稿留在页面上，检查与提交都读这一份；未提交尝试是它的保存处。
   final _answerDraft = TextEditingController();
   final _solutionDraft = TextEditingController();
-  final _feedbackDraft = TextEditingController();
-  final _checkableDraft = TextEditingController();
   final _draftFocus = FocusNode();
   final ScrollController _scroll = ScrollController();
 
@@ -185,8 +183,6 @@ class _LearningPageState extends State<LearningPage>
     WidgetsBinding.instance.addObserver(this);
     _answerDraft.addListener(_onDraftChanged);
     _solutionDraft.addListener(_onDraftChanged);
-    _feedbackDraft.addListener(_onDraftChanged);
-    _checkableDraft.addListener(_onDraftChanged);
     _draftFocus.addListener(_onDraftFocusChanged);
   }
 
@@ -202,12 +198,6 @@ class _LearningPageState extends State<LearningPage>
       ..removeListener(_onDraftChanged)
       ..dispose();
     _solutionDraft
-      ..removeListener(_onDraftChanged)
-      ..dispose();
-    _feedbackDraft
-      ..removeListener(_onDraftChanged)
-      ..dispose();
-    _checkableDraft
       ..removeListener(_onDraftChanged)
       ..dispose();
     _scroll.dispose();
@@ -327,8 +317,6 @@ class _LearningPageState extends State<LearningPage>
     try {
       _answerDraft.text = draft.answer;
       _solutionDraft.text = draft.solution;
-      _feedbackDraft.text = draft.feedback;
-      _checkableDraft.text = draft.checkable;
       _lastSavedDraft = draft;
       _draftSaveState = draft.hasContent
           ? DraftSaveStatus.saved
@@ -408,12 +396,8 @@ class _LearningPageState extends State<LearningPage>
 
   // ───────────────────────── 草稿与自动保存 ─────────────────────────
 
-  AnswerDraft get _draft => AnswerDraft(
-    answer: _answerDraft.text,
-    solution: _solutionDraft.text,
-    feedback: _feedbackDraft.text,
-    checkable: _checkableDraft.text,
-  );
+  AnswerDraft get _draft =>
+      AnswerDraft(answer: _answerDraft.text, solution: _solutionDraft.text);
 
   bool get _hasPendingDraft => _draft != _lastSavedDraft;
 
@@ -963,8 +947,6 @@ class _LearningPageState extends State<LearningPage>
         attemptId: attempt.id,
         answer: answer,
         solutionNote: _solutionDraft.text,
-        feedback: _feedbackDraft.text.trim(),
-        userBasis: nullableText(_checkableDraft.text),
         maxHintLevel: attempt.maxHintLevel,
         masteryBefore: revealed.question.mastery,
         intervalBefore: revealed.question.intervalDays,
@@ -972,7 +954,6 @@ class _LearningPageState extends State<LearningPage>
         history: prior,
         referenceSolution: revealed.question.referenceSolution.trim(),
         conversationId: _originConversationId,
-        modelIsCorrect: attempt.isCorrect,
       );
       // 先按“正在批改”占住按钮与自评；没有模型时查完再退回无批改段。
       form.grading = true;
@@ -1083,7 +1064,6 @@ class _LearningPageState extends State<LearningPage>
         form.grading = false;
         form.graded = grade != null;
         form.modelResult = grade?.modelResult ?? updated.modelResult;
-        form.modelIsCorrect = updated.isCorrect;
         form.modelBasis = (grade?.modelBasis ?? updated.modelBasis ?? '')
             .trim();
         form.firstErrorPoint = grade?.firstErrorPoint;
@@ -1202,8 +1182,6 @@ class _LearningPageState extends State<LearningPage>
         answerText: form.answer,
         solutionNote: form.solutionNote,
         isCorrect: _selfEval?.isCorrect,
-        userBasis: form.userBasis,
-        feedback: form.feedback,
         masteryOverride: _manualMastery,
       );
       ZhixinHaptics.medium();
@@ -1488,8 +1466,6 @@ class _LearningPageState extends State<LearningPage>
       try {
         _answerDraft.clear();
         _solutionDraft.clear();
-        _feedbackDraft.clear();
-        _checkableDraft.clear();
       } finally {
         _applyingDraft = false;
       }

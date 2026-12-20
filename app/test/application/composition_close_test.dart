@@ -61,7 +61,6 @@ void main() {
       await insertRow(txn, 'learning_goal', {
         'id': 'queued-under-hung-read',
         'title': '不应写入',
-        'status': 'active',
         'created_at': '2026-12-01T10:00:00',
         'updated_at': '2026-12-01T10:00:00',
       });
@@ -115,7 +114,6 @@ void main() {
       await insertRow(txn, 'learning_goal', {
         'id': 'goal-active-before-close',
         'title': '活动事务应提交',
-        'status': 'active',
         'created_at': '2026-12-01T10:00:00',
         'updated_at': '2026-12-01T10:00:00',
       });

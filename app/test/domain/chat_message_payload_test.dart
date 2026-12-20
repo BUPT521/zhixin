@@ -26,7 +26,6 @@ ChatMessagePayload sample() => ChatMessagePayload(
       id: 's1',
       title: '用抽球问题练习条件概率',
       note: '分别写出已知条件与要求的事件，能独立写对两题。',
-      estimatedMinutes: 10,
     ),
   ],
   citations: const [
@@ -64,7 +63,6 @@ void main() {
     final step = restored.nextSteps.single;
     expect(step.id, 's1');
     expect(step.note, '分别写出已知条件与要求的事件，能独立写对两题。');
-    expect(step.estimatedMinutes, 10);
     expect(restored.citations.single.materialTitle, '概率论讲义');
     expect(restored.isStepHandled('s1', '用抽球问题练习条件概率'), isTrue);
     expect(restored.operations.single.text, '已添加安排：用抽球问题练习条件概率');
@@ -128,7 +126,6 @@ void main() {
     )!;
     expect(payload.fromModel, isFalse);
     expect(payload.nextSteps.single.id, 's2');
-    expect(payload.nextSteps.single.estimatedMinutes, 5);
     expect(payload.isStepHandled('s2', '复习错题'), isTrue);
 
     final byId = ChatMessagePayload.decode(

@@ -141,12 +141,7 @@ void main() {
         content: '先收下这条安排，再自己独立做一遍。',
         payload: const ChatMessagePayload(
           nextSteps: [
-            ChatNextStep(
-              id: 's1',
-              title: '再独立做一遍第 8 题',
-              note: '合上笔记重新做一遍。',
-              estimatedMinutes: 10,
-            ),
+            ChatNextStep(id: 's1', title: '再独立做一遍第 8 题', note: '合上笔记重新做一遍。'),
           ],
         ),
       );
@@ -169,7 +164,7 @@ void main() {
     await settle(tester);
     final stored = await tester.runAsync(() => scope!.testing.tasks.items());
     expect(stored!.single.title, '再独立做一遍第 8 题');
-    expect(stored.single.status, PlanItemStatus.doing);
+    expect(stored.single.status, PlanItemStatus.todo);
     expect(find.text('已添加事项：再独立做一遍第 8 题'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -180,7 +175,6 @@ void main() {
       await scope!.testing.tasks.createItem(
         title: '整理错题',
         dueAt: DateTime(2026, 11, 12),
-        estimatedMinutes: 25,
       );
       scope!.dataVersion.value++;
     });
@@ -189,8 +183,7 @@ void main() {
     expect(find.text('快到期的事项'), findsOneWidget);
     expect(find.text('全部事项'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
-    // 事项行第二行写预计用时，右侧写截止日期（只写自然日）。
-    expect(find.text('预计 25 分钟'), findsOneWidget);
+    // 事项行右侧写截止日期（只写自然日）。
     expect(find.text('11月12日'), findsOneWidget);
     expect(find.text('接下来'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -213,7 +206,6 @@ void main() {
       await scope!.testing.tasks.createItem(
         title: '完成今日复习',
         dueAt: DateTime(2026, 11, 12),
-        estimatedMinutes: 20,
       );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '历史讨论 $i');

@@ -68,7 +68,7 @@
 
 ## system.rule.memory_scope
 
-只记录长期有价值或当前目标周期内有用的信息（如偏好、薄弱点规律、截止边界或明确约束）；寒暄、情绪和单次偶然笔误不要记成长期记忆。需要全范围每轮常驻携带的关键全局约束才把 is_pinned 设为 true。
+只记录长期有价值的信息（如偏好、薄弱点规律、截止边界或明确约束）；寒暄、情绪和单次偶然笔误不要记成长期记忆。需要每轮常驻携带的关键约束才把 is_pinned 设为 true。
 
 ## system.rule.memory_conflict
 
@@ -76,7 +76,7 @@
 
 ## system.rule.next_steps
 
-propose_next_steps 只是 1 到 3 条轻量待办建议，需写清具体动作与预计分钟数（5 至 240 分钟），由用户决定是否保存；没有规划或后续动作需要时不要提交。
+propose_next_steps 只是 1 到 3 条轻量待办建议，需写清具体动作，由用户决定是否保存；没有规划或后续动作需要时不要提交。
 
 ## system.rule.no_goal
 
@@ -236,7 +236,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.plan_line
 
-- id={{id}} {{title}}{{note}}{{due}}{{priority}}{{minutes}}
+- id={{id}} {{title}}{{note}}{{due}}
 
 ## system.plan_note
 
@@ -245,22 +245,6 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 ## system.plan_due
 
 ；截止：{{date}}
-
-## system.plan_priority
-
-；优先：{{label}}
-
-## system.plan_priority_high
-
-高
-
-## system.plan_priority_normal
-
-中
-
-## system.plan_minutes
-
-；预计 {{minutes}} 分钟
 
 ## system.recent_attempts
 

@@ -7,8 +7,6 @@ import 'memory.dart';
 class MemoryDraft {
   const MemoryDraft({
     required this.content,
-    this.goalId,
-    this.materialId,
     this.isPinned = false,
     this.validUntil,
     this.source = MemorySource.inferred,
@@ -21,8 +19,6 @@ class MemoryDraft {
     this.receiptId,
   });
 
-  final String? goalId;
-  final String? materialId;
   final bool isPinned;
   final String content;
   final DateTime? validUntil;
@@ -49,8 +45,6 @@ class MemoryDraft {
   String get contentId => identity.contentId('memory', [
     action.value,
     targetId,
-    goalId,
-    materialId,
     isPinned,
     content.trim(),
     validUntil?.toUtc().toIso8601String(),
@@ -63,8 +57,6 @@ class MemoryDraft {
     bool clearReceiptId = false,
   }) => MemoryDraft(
     content: content,
-    goalId: goalId,
-    materialId: materialId,
     isPinned: isPinned,
     validUntil: validUntil,
     source: source,
@@ -79,8 +71,6 @@ class MemoryDraft {
 
   Map<String, Object?> toJson() => {
     'id': id,
-    if (goalId != null) 'goal_id': goalId,
-    if (materialId != null) 'material_id': materialId,
     'is_pinned': isPinned,
     'content': content,
     'valid_until': validUntil == null ? null : formatDateTime(validUntil!),
@@ -106,8 +96,6 @@ class MemoryDraft {
     final previousContent = value['previous_content'];
     final previous = MemoryDraftSnapshot.fromJson(value['previous_state']);
     final receiptId = value['receipt_id'];
-    final goalId = value['goal_id'];
-    final materialId = value['material_id'];
     final DateTime? parsedUntil;
     try {
       parsedUntil = validUntil is String ? optionalDateTime(validUntil) : null;
@@ -116,10 +104,6 @@ class MemoryDraft {
     }
     return MemoryDraft(
       id: id is String ? id : '',
-      goalId: goalId is String && goalId.isNotEmpty ? goalId : null,
-      materialId: materialId is String && materialId.isNotEmpty
-          ? materialId
-          : null,
       isPinned: value['is_pinned'] == true,
       content: content.trim(),
       validUntil: parsedUntil,
@@ -143,44 +127,33 @@ class MemoryDraft {
 
 /// 建议生成时目标记忆的状态。
 ///
-/// 只要内容、归属、常驻或有效期有一项在生成之后被改过，就说明用户已经动过
+/// 只要内容、常驻或有效期有一项在生成之后被改过，就说明用户已经动过
 /// 这条记忆，应用建议之前要先提示冲突，不能按旧状态覆盖。
 class MemoryDraftSnapshot {
   const MemoryDraftSnapshot({
     required this.content,
-    this.goalId,
-    this.materialId,
     this.isPinned = false,
     this.validUntil,
   });
 
   factory MemoryDraftSnapshot.of(Memory memory) => MemoryDraftSnapshot(
     content: memory.content,
-    goalId: memory.goalId,
-    materialId: memory.materialId,
     isPinned: memory.isPinned,
     validUntil: memory.validUntil,
   );
 
   final String content;
-  final String? goalId;
-  final String? materialId;
   final bool isPinned;
   final DateTime? validUntil;
 
   bool matches(Memory memory) {
     if (memory.content.trim() != content.trim()) return false;
-    if (memory.goalId != goalId || memory.materialId != materialId) {
-      return false;
-    }
     if (memory.isPinned != isPinned) return false;
     return _sameValidUntil(memory.validUntil, validUntil);
   }
 
   Map<String, Object?> toJson() => {
     'content': content,
-    'goal_id': goalId,
-    'material_id': materialId,
     'is_pinned': isPinned,
     'valid_until': validUntil == null ? null : formatDateTime(validUntil!),
   };
@@ -195,14 +168,8 @@ class MemoryDraftSnapshot {
     } on FormatException {
       return null;
     }
-    final goalId = value['goal_id'];
-    final materialId = value['material_id'];
     return MemoryDraftSnapshot(
       content: content is String ? content : '',
-      goalId: goalId is String && goalId.isNotEmpty ? goalId : null,
-      materialId: materialId is String && materialId.isNotEmpty
-          ? materialId
-          : null,
       isPinned: value['is_pinned'] == true,
       validUntil: parsedUntil,
     );

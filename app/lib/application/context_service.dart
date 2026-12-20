@@ -100,15 +100,7 @@ class ContextService {
     final recallService = MemoryRecallService(memories);
     final recalled = spoilerShielded
         ? const MemoryRecallResult.empty()
-        : await recallService.recall(
-            now: now,
-            goalId: goalId,
-            materialId: materialId,
-            query: query,
-          );
-    for (final memory in recalled.all) {
-      _recordMemoryRecall(memory.id);
-    }
+        : await recallService.recall(now: now, query: query);
 
     Material? material;
     MaterialPage? page;
@@ -279,23 +271,14 @@ class ContextService {
             },
       memorySearch: spoilerShielded
           ? (query, limit) async => const []
-          : (query, limit) => recallService.search(
-              now: now,
-              goalId: goalId,
-              materialId: materialId,
-              query: query,
-              limit: limit,
-            ),
+          : (query, limit) =>
+                recallService.search(now: now, query: query, limit: limit),
       memoryLookup: (id) async {
         if (spoilerShielded) return null;
         final memory = await memories.byId(id);
         if (memory == null || !memory.isValidAt(now)) return null;
-        if (!memory.appliesTo(goalId: goalId, materialId: materialId)) {
-          return null;
-        }
         return memory;
       },
-      onMemoryRead: (memory) => _recordMemorySearch(memory.id),
       questionAttemptsLookup: (questionId, {int limit = 5}) async {
         if (spoilerShielded && questionId == question?.id) {
           return const <Attempt>[];
@@ -321,20 +304,12 @@ class ContextService {
     return false;
   }
 
-  void _recordMemoryRecall(String memoryId) {
-    unawaited(memories.recordRecall(memoryId).catchError((Object _) {}));
-  }
-
-  void _recordMemorySearch(String memoryId) {
-    unawaited(memories.recordSearch(memoryId).catchError((Object _) {}));
-  }
-
   /// 给首页提供最近到期的待办、今日待复习题目与今日投入时长。
   Future<NowActivity> loadActivity() async {
     final now = runtime.policy.now;
     final dayRange = runtime.policy.attributionDayRange(now);
     final weekRange = runtime.policy.naturalWeekRange(now);
-    final openFuture = tasks.items(includeDone: false, includeDeferred: false);
+    final openFuture = tasks.items(includeDone: false);
     final goalsFuture = tasks.goals();
     final dueFuture = questions == null
         ? Future<List<Question>>.value(const <Question>[])
@@ -404,9 +379,9 @@ typedef ActiveReviewOptions = ({
 /// 快到期的事项窗口：截止日在今天起三天内（含今天）或已经过期。
 const int upcomingPlanWindowDays = 3;
 
-/// 从尚未完成、未暂缓的事项里挑出快到期的事项，按截止时间升序。
+/// 从待办事项里挑出快到期的事项，按截止时间升序。
 ///
-/// 输入是 `tasks.items(includeDone: false, includeDeferred: false)` 的结果；
+/// 输入是 `tasks.items(includeDone: false)` 的结果；
 /// 截止日按设备本地自然日判断：今天、明天、后天与三天后的当天都算“三天内”，
 /// 更早的日期按已过期保留（不设下限），三天之后与不设截止日的不出现。
 List<PlanItem> upcomingPlanItems(List<PlanItem> open, DateTime now) {
@@ -426,8 +401,6 @@ List<PlanItem> upcomingPlanItems(List<PlanItem> open, DateTime now) {
   items.sort((left, right) {
     final byDue = left.dueAt!.compareTo(right.dueAt!);
     if (byDue != 0) return byDue;
-    final byPriority = right.priority.compareTo(left.priority);
-    if (byPriority != 0) return byPriority;
     return right.id.compareTo(left.id);
   });
   return items;
@@ -452,7 +425,7 @@ class NowActivity {
   final int todayStudySeconds;
   final int weekStudySeconds;
 
-  /// 归属今天的学习记录原文，供今日时间条按时段画出活跃、专注与补录。
+  /// 归属今天的学习记录原文，供今日时间条按时段画出专注与补录。
   final List<StudyLog> todayLogs;
 
   /// 今日归属日的起点（每日截止时刻）；时间条的横轴从这里开始。

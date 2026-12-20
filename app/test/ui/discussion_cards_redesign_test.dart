@@ -130,10 +130,7 @@ void main() {
                 suggestion: const PendingSuggestion(
                   messageId: 'msg-1',
                   stepId: 's1',
-                  draft: NextStepDraft(
-                    title: '用抽球问题练习条件概率',
-                    estimatedMinutes: 10,
-                  ),
+                  draft: NextStepDraft(title: '用抽球问题练习条件概率'),
                 ),
                 onAccept: () {},
                 onStart: () {},
@@ -515,13 +512,7 @@ void main() {
                 source: MemorySource.inferred,
               ),
             ],
-            nextSteps: [
-              ChatNextStep(
-                id: 's1',
-                title: '用抽球问题练习条件概率',
-                estimatedMinutes: 10,
-              ),
-            ],
+            nextSteps: [ChatNextStep(id: 's1', title: '用抽球问题练习条件概率')],
           ),
         );
       });

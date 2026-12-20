@@ -31,7 +31,6 @@ import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
 import 'all_items_page.dart';
-import 'plan_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
 import 'settings_page.dart';
@@ -41,7 +40,7 @@ import '../design/theme.dart';
 import 'trash_page.dart';
 import '../../domain/models/question.dart' show LearningRoundKind;
 
-export 'plan_entry.dart' show openPlanItem;
+export 'plan_entry.dart' show openPlanDetail, openPlanItem;
 
 /// 打开一页：路由类型与全屏设置只在这里出现。
 Future<T?> _push<T>(
@@ -257,10 +256,6 @@ Widget materialDetailPane(String materialId) =>
 /// 宽屏学习库右栏里的讨论页，与 [openDiscussion] 相同。
 Widget discussionDetailPane(String conversationId) =>
     SpaceSwitchGuard(child: DiscussionPage(conversationId: conversationId));
-
-/// 打开一条学习事项的详情；安排页本身仍是底栏页，详情走这个入口。
-Future<void> openPlanDetail(BuildContext context, String itemId) =>
-    _push<void>(context, (_) => PlanPage.detail(itemId: itemId));
 
 /// 打开设置页。
 Future<void> openSettings(BuildContext context) =>

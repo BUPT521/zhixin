@@ -9,9 +9,8 @@ import '../../domain/rules/uuid_v7.dart';
 
 /// 学习时长记录（01 `study_log`）。
 ///
-/// 三轨记录真实投入：`active` 由前台活跃心跳按节流累计，`focus` 由显式专注
-/// 计时器结算，`manual` 由用户补录；专注计时运行期间不得再写活跃心跳，避免
-/// 同一段时间被算两次（ADR-0123 决定第 5 条）。
+/// 只记录显式专注计时（`focus`）与手动补录（`manual`），不再采集前台自动心跳
+/// （ADR-0153）。
 class StudyLogRepository {
   StudyLogRepository(this._db, {this._clock = systemClock});
 
@@ -84,20 +83,6 @@ class StudyLogRepository {
     });
     return id;
   }
-
-  /// 活跃心跳把当前这一条继续往后延：结束时间与累计秒数一起更新。
-  Future<void> extendActive(
-    String id, {
-    required DateTime endedAt,
-    required int durationSeconds,
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('study_log', id, {
-      'ended_at': formatDateTime(endedAt),
-      'duration_seconds': durationSeconds,
-    }),
-  );
 
   /// 区间内的记录：与 `[from, to)` 有交集的都算，按开始时间倒序。
   Future<List<StudyLog>> inRange({

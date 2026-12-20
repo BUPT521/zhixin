@@ -47,10 +47,8 @@ void main() {
 
   Finder weekRow(int index) => find.byKey(ValueKey('stats-week-day-$index'));
 
-  /// 打开整个应用并把生命周期切到非前台：`ActiveBeat` 每 30 秒会写一条活跃
-  /// 记录，多条用例累计推进的假时间会跨过这个间隔，改写掉本用例要核对的时长。
-  /// 统计页的数据走真实写入，不依赖心跳，所以这里停掉心跳之后数字才是用例
-  /// 种下的那几笔。
+  /// 打开整个应用并把生命周期切到非前台，避免前台计时影响统计用例。
+  /// 统计页的数据走真实写入，数字只来自用例种下的那几笔记录。
   Future<void> openAppForStats(WidgetTester tester) async {
     await openApp(tester, clock: () => DateTime(2026, 12, 17, 9));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -93,18 +91,12 @@ void main() {
   testWidgets('学习统计页展示累计、分模式、今日做题与掌握度分布', (tester) async {
     await openAppForStats(tester);
 
-    // 今日：专注 10 分钟、活跃 5 分钟、手动补录 30 分钟，合计 45 分钟。
+    // 今日：专注 10 分钟、手动补录 30 分钟，合计 40 分钟。
     await addLog(
       tester,
       startedAt: DateTime(2026, 12, 17, 7),
       duration: const Duration(minutes: 10),
       mode: StudyLogMode.focus,
-    );
-    await addLog(
-      tester,
-      startedAt: DateTime(2026, 12, 17, 7, 20),
-      duration: const Duration(minutes: 5),
-      mode: StudyLogMode.active,
     );
     await addLog(
       tester,
@@ -151,24 +143,19 @@ void main() {
     expect(find.byType(StudyStatsPage), findsOneWidget);
     expect(find.text('今日累计'), findsOneWidget);
     expect(
-      under(find.byKey(const ValueKey('stats-today-total')), '45 分钟'),
+      under(find.byKey(const ValueKey('stats-today-total')), '40 分钟'),
       findsOneWidget,
     );
     expect(
-      under(find.byKey(const ValueKey('stats-week-total')), '45 分钟'),
+      under(find.byKey(const ValueKey('stats-week-total')), '40 分钟'),
       findsOneWidget,
     );
 
     await scrollStatsTo(tester, find.text('今日分模式'));
     expect(find.text('专注计时'), findsOneWidget);
-    expect(find.text('活跃学习'), findsOneWidget);
     expect(find.text('手动补录'), findsWidgets);
     expect(
       under(find.byKey(const ValueKey('stats-mode-focus')), '10 分钟'),
-      findsOneWidget,
-    );
-    expect(
-      under(find.byKey(const ValueKey('stats-mode-active')), '5 分钟'),
       findsOneWidget,
     );
     expect(
@@ -246,12 +233,6 @@ void main() {
       duration: const Duration(minutes: 10),
       mode: StudyLogMode.focus,
     );
-    await addLog(
-      tester,
-      startedAt: DateTime(2026, 12, 17, 7),
-      duration: const Duration(minutes: 5),
-      mode: StudyLogMode.active,
-    );
     await settle(tester);
 
     await openStats(tester);
@@ -265,7 +246,7 @@ void main() {
       );
     }
 
-    // 周一 30 分钟；周二没有记录；周三 60 + 30 = 90 分钟；周四 30 + 15 + 10 + 5 = 60 分钟。
+    // 周一 30 分钟；周二没有记录；周三 60 + 30 = 90 分钟；周四 30 + 15 + 10 = 55 分钟。
     expect(under(weekRow(0), '周一'), findsOneWidget);
     expect(under(weekRow(0), '12/14'), findsOneWidget);
     expect(under(weekRow(0), '30 分钟'), findsOneWidget);
@@ -278,7 +259,7 @@ void main() {
     expect(under(weekRow(3), '周四'), findsOneWidget);
     expect(under(weekRow(3), '12/17'), findsOneWidget);
     expect(under(weekRow(3), '今天'), findsOneWidget);
-    expect(under(weekRow(3), '1 小时'), findsOneWidget);
+    expect(under(weekRow(3), '55 分钟'), findsOneWidget);
 
     // 未来三天只留空条与“—”。
     for (var index = 4; index < 7; index++) {
@@ -310,7 +291,7 @@ void main() {
       find.descendant(of: weekRow(1), matching: find.byType(CustomPaint)),
       findsNothing,
     );
-    // 周四同时有专注（主色实色）、活跃（主色半透明）与补录（斜线）。
+    // 周四同时有专注（主色实色）与补录（斜线）。
     final thursdayBoxes = tester
         .widgetList<DecoratedBox>(
           find.descendant(of: weekRow(3), matching: find.byType(DecoratedBox)),
@@ -318,28 +299,23 @@ void main() {
         .map((box) => (box.decoration as BoxDecoration).color)
         .toList();
     expect(thursdayBoxes, contains(colors.primary));
-    expect(thursdayBoxes, contains(colors.primary.withValues(alpha: 0.55)));
     expect(
       find.descendant(of: weekRow(3), matching: find.byType(CustomPaint)),
       findsNWidgets(2),
       reason: '周四有凌晨拆过来的 30 分钟与 08:45 的 15 分钟两笔补录',
     );
 
-    // 累计与今日分模式取自同一组归属桶：本周 30 + 0 + 90 + 60 = 180 分钟。
+    // 累计与今日分模式取自同一组归属桶：本周 30 + 0 + 90 + 55 = 175 分钟。
     expect(
-      under(find.byKey(const ValueKey('stats-week-total')), '3 小时'),
+      under(find.byKey(const ValueKey('stats-week-total')), '2 小时 55 分钟'),
       findsOneWidget,
     );
     expect(
-      under(find.byKey(const ValueKey('stats-today-total')), '1 小时'),
+      under(find.byKey(const ValueKey('stats-today-total')), '55 分钟'),
       findsOneWidget,
     );
     expect(
       under(find.byKey(const ValueKey('stats-mode-focus')), '10 分钟'),
-      findsOneWidget,
-    );
-    expect(
-      under(find.byKey(const ValueKey('stats-mode-active')), '5 分钟'),
       findsOneWidget,
     );
     expect(
@@ -353,7 +329,7 @@ void main() {
         tester
             .getSemantics(find.byKey(const ValueKey('stats-week-bar-3')))
             .label,
-        contains('周四 12月17日 学习 1 小时：专注 10 分钟，活跃 5 分钟，补录 45 分钟'),
+        contains('周四 12月17日 学习 55 分钟：专注 10 分钟，补录 45 分钟'),
       );
       expect(
         tester

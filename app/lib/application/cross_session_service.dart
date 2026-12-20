@@ -41,7 +41,7 @@ class CrossSessionSummary {
           : '，未使用提示';
       final feedbackText = attempt.feedback.trim().isEmpty
           ? ''
-          : '，当时卡在${attempt.feedback.trim()}';
+          : '，批改反馈：${attempt.feedback.trim()}';
       lines.add('$when：${attempt.judgmentLabel}$hintText$feedbackText');
     }
     return lines.join('\n');
@@ -254,7 +254,7 @@ class CrossSessionService {
       '$when 提交',
       attempt.judgmentLabel,
       if (answer.isNotEmpty) '答案：$shortAnswer',
-      if (attempt.feedback.trim().isNotEmpty) '当时卡在：${attempt.feedback.trim()}',
+      if (attempt.feedback.trim().isNotEmpty) '批改反馈：${attempt.feedback.trim()}',
       if (attempt.hintUsed) '使用分级提示 L${attempt.maxHintLevel}',
       if (attempt.redoOfAttemptId != null) '重做练习',
     ];

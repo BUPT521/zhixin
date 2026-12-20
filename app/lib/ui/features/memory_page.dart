@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../design/theme.dart';
 
 import '../../app_scope.dart';
-import '../../application/memory_service.dart';
 import '../../domain/models/memory.dart';
 import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
@@ -18,10 +17,9 @@ import '../design/zhixin_header.dart';
 
 /// 记忆：搭子记得什么，可改、可删、可补一条。
 ///
-/// 有效条目按情景、语义、程序三类分组（ADR-0051 决定第 1 条）：情景是发生过的
-/// 一件事，语义是稳定的事实与限制，程序是该怎么做的做法；常驻的条目是语义或
-/// 程序、范围是全局、没有有效期，每轮必带。过期的仍留在原来那一组里并标
-/// 「已过期」，可以延长有效期或删除。已删除的条目不在这里出现，追溯走数据版本页。
+/// 记忆是扁平自由文本条目，按置顶常驻与其他记忆两组排列；已过期的排在本组
+/// 末尾并标“已过期”，可以延长有效期或删除。已删除的条目不在这里出现，可从
+/// 右上角查找里筛选并恢复。
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
 
@@ -31,13 +29,13 @@ class MemoryPage extends StatefulWidget {
 
 class _MemoryPageState extends State<MemoryPage>
     with FailureReporting<MemoryPage> {
-  /// 记忆页一屏的订阅：记忆条目与范围名字一起读回（ADR-0014）。
+  /// 记忆页一屏的订阅：记忆条目。
   ///
   /// 保存、删除与撤销之后的重新读取都由数据层完成，页面不再自己重读。
-  Stream<MemoryPageView>? _stream;
+  Stream<List<Memory>>? _stream;
 
   /// 一级界面切进来时已经读好的首屏；有它就先显示内容，不再摆骨架。
-  MemoryPageView? _initial;
+  List<Memory>? _initial;
 
   /// 读取失败时就地说明；有内容时仍显示上一份结果。
   String? _notice;
@@ -104,17 +102,17 @@ class _MemoryPageState extends State<MemoryPage>
           ),
         ],
       ),
-      child: LiveView<MemoryPageView>(
+      child: LiveView<List<Memory>>(
         stream: _stream,
         initial: _initial,
         onError: _onReadError,
         onData: (_) => _clearNotice(),
-        builder: (context, view, loading) {
+        builder: (context, memories, loading) {
           final entries = loading
               ? <Widget Function(BuildContext)>[
                   (_) => const ListSkeleton(rows: 3),
                 ]
-              : _entries(theme, view!, AppScope.of(context).timePolicy.now);
+              : _entries(theme, memories!, AppScope.of(context).timePolicy.now);
           final itemCount = (_notice != null ? 1 : 0) + entries.length;
           return ListView.builder(
             controller: _scroll,
@@ -139,10 +137,9 @@ class _MemoryPageState extends State<MemoryPage>
   /// 按置顶常驻与普通记忆分组列出；过期的排在本组末尾并标出，已删除的留一句查找引导。
   List<Widget Function(BuildContext)> _entries(
     ZhixinTheme theme,
-    MemoryPageView view,
+    List<Memory> memories,
     DateTime now,
   ) {
-    final memories = view.memories;
     final active = memories.where((memory) => memory.active).toList();
     final inactive = memories.where((memory) => !memory.active).toList();
     if (active.isEmpty && inactive.isEmpty) {
@@ -182,12 +179,7 @@ class _MemoryPageState extends State<MemoryPage>
           (context) => GroupCard(
             children: [
               for (final memory in ordered)
-                memoryRow(
-                  context,
-                  memory,
-                  view.scopeLabels,
-                  withSourceDetail: false,
-                ),
+                memoryRow(context, memory, withSourceDetail: false),
             ],
           ),
         );
@@ -200,12 +192,7 @@ class _MemoryPageState extends State<MemoryPage>
             (context) => GroupCardSlice(
               index: sliceIndex,
               count: sliceCount,
-              child: memoryRow(
-                context,
-                memory,
-                view.scopeLabels,
-                withSourceDetail: false,
-              ),
+              child: memoryRow(context, memory, withSourceDetail: false),
             ),
           );
         }

@@ -14,7 +14,6 @@ import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
 import 'package:zhixin/ui/features/navigation.dart' show openPlanItem;
 import 'package:zhixin/ui/features/now_page.dart';
-import 'package:zhixin/ui/features/plan_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/features/search_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -217,7 +216,7 @@ void main() {
     await tester.tap(entry);
     await settle(tester);
 
-    expect(find.byType(PlanPage), findsOneWidget);
+    expect(find.text('完成事项'), findsOneWidget);
     expect(entries, ['review_plan']);
     expect(tester.takeException(), isNull);
   });

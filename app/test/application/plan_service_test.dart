@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/plan_search.dart';
 import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/application/undo_service.dart';
-import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/study.dart';
@@ -64,26 +63,25 @@ void main() {
     );
 
     final keep = await tasks.createItem(title: '继续做的一项');
-    final deferred = await tasks.createItem(
-      title: '暂时放下的一项',
+    final done = await tasks.createItem(
+      title: '完成的一项',
       dueAt: DateTime.utc(2026, 11, 9),
     );
-    await service.setStatus(deferred, PlanItemStatus.deferred);
+    await service.setStatus(done, PlanItemStatus.done);
 
     final week = await service.loadOverview();
-    expect(week.items.map((item) => item.id), [keep, deferred]);
-    expect(week.items.last.status, PlanItemStatus.deferred);
-    expect(week.doneItemCount, 0, reason: '暂缓不是完成，不进入已完成计数');
+    expect(week.items.map((item) => item.id), [keep]);
+    expect(week.doneItemCount, 1);
     expect((await tasks.nextDue())?.id, keep);
 
-    await service.setStatus(deferred, PlanItemStatus.todo);
+    await service.setStatus(done, PlanItemStatus.todo);
     expect(
-      (await service.loadOverview()).items.last.status,
-      PlanItemStatus.todo,
+      (await service.loadOverview()).items.map((item) => item.id),
+      containsAll([keep, done]),
     );
   });
 
-  test('事项可以改标题、归属、说明、截止与预计用时', () async {
+  test('事项可以改标题、归属、说明与截止日期', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db);
@@ -96,7 +94,6 @@ void main() {
       title: '旧标题',
       note: '旧说明',
       dueAt: DateTime.utc(2026, 11, 12),
-      estimatedMinutes: 30,
     );
 
     final edited = await service.updateItem(
@@ -105,7 +102,6 @@ void main() {
       goalId: goalId,
       note: '合上笔记重做第 8 题',
       dueAt: DateTime.utc(2026, 11, 20),
-      estimatedMinutes: 45,
     );
     expect(edited.changed, isTrue);
     final saved = (await tasks.byId(item))!;
@@ -113,30 +109,6 @@ void main() {
     expect(saved.goalId, goalId);
     expect(saved.note, '合上笔记重做第 8 题');
     expect(saved.dueAt, DateTime.utc(2026, 11, 20));
-    expect(saved.estimatedMinutes, 45);
-  });
-
-  test('预计用时超出 5–240 分钟时写入前就给出说明', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final tasks = TaskRepository(rig.db);
-    final service = _service(
-      rig,
-      policy: TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 10)),
-    );
-    final item = await tasks.createItem(title: '估时超范围');
-
-    await expectLater(
-      service.updateItem(id: item, title: '估时超范围', estimatedMinutes: 3),
-      throwsA(
-        isA<UserFailure>().having(
-          (error) => error.message,
-          'message',
-          contains('5 到 240'),
-        ),
-      ),
-    );
-    expect((await tasks.byId(item))!.estimatedMinutes, isNull);
   });
 
   test('安排页的筛选按状态、目标与截止日期收窄列表，已完成计数跟着算', () async {
@@ -232,7 +204,7 @@ void main() {
     expect((await tasks.byId(item))?.title, '写错的名称');
   });
 
-  test('安排列表与“接下来”先按优先顺序、再按截止日期排', () async {
+  test('安排列表与“接下来”按截止日期升序排', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db);
@@ -241,28 +213,26 @@ void main() {
       policy: TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 10)),
     );
     final near = await tasks.createItem(
-      title: '截止最近的普通项',
+      title: '截止最近的事项',
       dueAt: DateTime.utc(2026, 11, 11, 9),
     );
     final far = await tasks.createItem(
-      title: '截止较晚的普通项',
+      title: '截止较晚的事项',
       dueAt: DateTime.utc(2026, 11, 20, 9),
     );
-    final top = await tasks.createItem(
-      title: '最高优先但截止较晚',
+    final latest = await tasks.createItem(
+      title: '截止最晚的事项',
       dueAt: DateTime.utc(2026, 11, 25, 9),
     );
-    await service.setPriority(top, 2);
-    await service.setPriority(near, 1);
 
     final overview = await service.loadOverview();
     expect(overview.items.map((item) => item.title).toList(), [
-      '最高优先但截止较晚',
-      '截止最近的普通项',
-      '截止较晚的普通项',
+      '截止最近的事项',
+      '截止较晚的事项',
+      '截止最晚的事项',
     ]);
-    expect((await tasks.nextDue())!.title, '最高优先但截止较晚');
-    expect({for (final item in overview.items) item.id}, {top, near, far});
+    expect((await tasks.nextDue())!.title, '截止最近的事项');
+    expect({for (final item in overview.items) item.id}, {latest, near, far});
   });
 
   test('目标可以改名与目标日期，删除后事项保留并变为无归属，撤销后目标恢复', () async {

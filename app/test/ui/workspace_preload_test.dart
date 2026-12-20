@@ -463,7 +463,6 @@ void main() {
           title: '做完第三章的课后题',
           goalId: goal,
           dueAt: now,
-          estimatedMinutes: 25,
           note: '先看例题，再独立做一遍。',
         );
         final questionId = await scope!.chat.learning.capture(stem: '外观复核的题目');

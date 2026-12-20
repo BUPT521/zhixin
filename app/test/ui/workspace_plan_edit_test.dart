@@ -61,14 +61,10 @@ void main() {
     await pumpUntil(tester, find.byType(AllItemsPage));
   }
 
-  testWidgets('事项面板可以改标题、说明、截止与预计用时，超范围的时长不放过', (tester) async {
+  testWidgets('事项面板可以改标题与说明', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
-      await scope!.testing.tasks.createItem(
-        title: '原来的名称',
-        note: '原来的说明',
-        estimatedMinutes: 30,
-      );
+      await scope!.testing.tasks.createItem(title: '原来的名称', note: '原来的说明');
     });
     await settle(tester);
     await pushAllItems(tester);
@@ -83,66 +79,34 @@ void main() {
       tester.widget<EditableText>(dialogFields().at(0)).controller.text,
       '原来的名称',
     );
-    expect(
-      tester.widget<EditableText>(dialogFields().at(2)).controller.text,
-      '30',
-    );
     await tester.enterText(dialogFields().at(0), '改好的名称');
-    await tester.enterText(dialogFields().at(2), '45');
     await settle(tester);
     await tester.tap(dialogButton('保存'));
     await settle(tester);
 
     expect(find.text('改好的名称'), findsOneWidget);
     expect(find.text('原来的名称'), findsNothing);
-    expect(find.textContaining('预计 45 分钟'), findsOneWidget);
-    await clearToasts(tester);
-
-    // 预计时长超出 5–240 分钟时停在对话框里说明原因；保存按钮保持可点，点按
-    // 之后统一校验，不通过就留在对话框里。
-    await tester.tap(find.text('改好的名称'));
-    await settle(tester);
-    await tester.tap(find.text('编辑事项'));
-    await settle(tester);
-    await tester.enterText(dialogFields().at(2), '3');
-    await settle(tester);
-    expect(find.text('预计时长在 5 到 240 分钟之间'), findsOneWidget);
-    expect(tester.widget<forui.FButton>(dialogButton('保存')).onPress, isNotNull);
-    await tester.tap(dialogButton('保存'));
-    await settle(tester);
-    expect(
-      find.text('预计时长在 5 到 240 分钟之间'),
-      findsOneWidget,
-      reason: '字段错误写在字段旁',
-    );
-    expect(
-      find.byType(ZhixinDialogLayout),
-      findsOneWidget,
-      reason: '校验不通过时留在对话框',
-    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('同一组内设为最高优先的事项排在前面', (tester) async {
+  testWidgets('同一组内按截止日期升序排列', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
-        title: '截止最近的普通项',
+        title: '截止最近的一项',
         dueAt: DateTime.now().add(const Duration(days: 1)),
       );
-      final top = await scope!.testing.tasks.createItem(
-        title: '最高优先的一项',
+      await scope!.testing.tasks.createItem(
+        title: '截止较晚的一项',
         dueAt: DateTime.now().add(const Duration(days: 2)),
       );
-      await scope!.study.plan.setPriority(top, 2);
     });
     await settle(tester);
     await pushAllItems(tester);
 
-    // 同属“三天内”：组内先按优先顺序，最高优先排在普通项前面。
     expect(
-      tester.getTopLeft(find.text('最高优先的一项')).dy,
-      lessThan(tester.getTopLeft(find.text('截止最近的普通项')).dy),
+      tester.getTopLeft(find.text('截止最近的一项')).dy,
+      lessThan(tester.getTopLeft(find.text('截止较晚的一项')).dy),
     );
     expect(find.text('三天内'), findsOneWidget);
     expect(tester.takeException(), isNull);

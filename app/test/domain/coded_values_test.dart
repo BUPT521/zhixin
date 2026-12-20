@@ -90,7 +90,6 @@ void main() {
 
   test('事项 open 语义保持一致', () {
     expect(PlanItemStatus.todo.open, isTrue);
-    expect(PlanItemStatus.doing.open, isTrue);
     expect(PlanItemStatus.done.open, isFalse);
     expect(PlanItemStatus.unknown.open, isFalse);
   });

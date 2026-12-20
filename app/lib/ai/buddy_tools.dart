@@ -320,8 +320,6 @@ class BuddyTurnTools {
       MemoryDraft(
         content: content,
         isPinned: isPinned,
-        goalId: isPinned ? null : _context.goal?.id,
-        materialId: isPinned ? null : _context.material?.id,
         validUntil: expiry.at,
         source: source,
       ),
@@ -361,8 +359,6 @@ class BuddyTurnTools {
         targetId: target.id,
         previousContent: target.content,
         previous: MemoryDraftSnapshot.of(target),
-        goalId: target.goalId,
-        materialId: target.materialId,
         isPinned: args.containsKey('is_pinned')
             ? args['is_pinned'] == true
             : target.isPinned,
@@ -391,8 +387,6 @@ class BuddyTurnTools {
         action: MemoryCardAction.delete,
         targetId: target.id,
         previousContent: target.content,
-        goalId: target.goalId,
-        materialId: target.materialId,
         isPinned: target.isPinned,
         content: target.content,
         validUntil: target.validUntil,
@@ -440,7 +434,6 @@ class BuddyTurnTools {
   Map<String, Object?> _memoryResult(Memory memory) => {
     'id': _memoryCodes[memory.id],
     'is_pinned': memory.isPinned,
-    'scope': memory.scopeLabel,
     'valid': memory.validLabel,
     'content': memory.content,
   };
@@ -503,7 +496,6 @@ AgentTool _proposeNextSteps(_Proposals<NextStepDraft> proposals) => AgentTool(
       NextStepDraft(
         title: (item['title'] as String).trim(),
         note: _optionalText(item, 'note'),
-        estimatedMinutes: item['estimated_minutes'] as int?,
         questionId: _optionalText(item, 'question_id'),
         materialId: _optionalText(item, 'material_id'),
         pageNo: item['page_no'] as int?,
@@ -664,13 +656,6 @@ LlmTool get _nextStepsSchema {
               'note': {
                 'type': ['string', 'null'],
                 'description': text['tool.propose_next_steps.note'],
-              },
-              'estimated_minutes': {
-                'type': ['integer', 'null'],
-                'minimum': 5,
-                'maximum': 240,
-                'description':
-                    text['tool.propose_next_steps.estimated_minutes'],
               },
               'question_id': {
                 'type': ['string', 'null'],

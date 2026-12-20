@@ -1,61 +1,36 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/application/plan_service.dart';
-import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/features/plan_page.dart';
-import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/features/navigation.dart';
+import 'package:zhixin/ui/features/now_page.dart';
 
 import 'workspace_support.dart';
 
-/// 从首页或查找结果打开事项详情：查不到与读失败要分开，后者不能静默（A9）。
+/// 从首页或查找结果直接打开事项操作面板：查不到时给出提示且不弹面板。
 void main() {
   registerWorkspaceTests();
 
-  const empty = PlanOverview(items: []);
-
-  /// 直接推入详情页，换掉按编号补读的读法，模拟“查不到”与“读失败”。
-  Future<void> pushDetail(
-    WidgetTester tester, {
-    required String itemId,
-    required Future<PlanItem?> Function(String id) itemById,
-  }) async {
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlanPage.detail(
-          itemId: itemId,
-          watchOverview: (_) => Stream<PlanOverview>.value(empty),
-          itemById: itemById,
-        ),
-      ),
-    );
-    await settle(tester);
-  }
-
-  testWidgets('查不到这条事项时不打开操作面板，也不报错', (tester) async {
+  testWidgets('查不到这条事项时不打开操作面板并给出提示', (tester) async {
     await openApp(tester);
-    await pushDetail(tester, itemId: '已删除的事项', itemById: (_) async => null);
+    final context = tester.element(find.byType(NowPage));
+    await tester.runAsync(() => openPlanDetail(context, '已删除的事项'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
-    // 详情页照常显示安排的内容，没有弹出“完成事项”之类的操作面板。
     expect(find.text('完成事项'), findsNothing);
-    expect(find.text('标记进行中'), findsNothing);
-    expect(find.byType(InlineNotice), findsNothing);
+    expect(find.text('没有找到这项事项，它可能已经被删除。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('补读事项失败时在详情页就地说明并给出重试', (tester) async {
+  testWidgets('存在事项时直接弹出操作面板，不先推入薄壳详情页', (tester) async {
     await openApp(tester);
-    await pushDetail(
-      tester,
-      itemId: '读不到的事项',
-      itemById: (_) async => throw StateError('测试里的读取失败'),
-    );
+    final itemId = (await tester.runAsync(
+      () => scope!.testing.tasks.createItem(title: '直接弹面板的事项'),
+    ))!;
+    final context = tester.element(find.byType(NowPage));
+    openPlanDetail(context, itemId);
+    await settle(tester);
 
-    expect(find.byType(InlineNotice), findsOneWidget);
-    expect(find.textContaining('读取事项详情没有完成'), findsOneWidget);
-    expect(find.text('重试'), findsOneWidget);
+    expect(find.text('直接弹面板的事项'), findsOneWidget);
+    expect(find.text('完成事项'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

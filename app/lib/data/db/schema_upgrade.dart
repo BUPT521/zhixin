@@ -22,7 +22,7 @@ import 'raw_executor.dart';
 import 'sql.dart';
 import 'sqlite_settings.dart';
 
-/// 从这一版起的本地库提供无损数据转换升级至 schema 40。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 41。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
 class ClientSchemaDowngradeUnsupported implements Exception {
@@ -49,7 +49,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并从 v33–v39 无损转换升级至 schema 40（01 §7.3）。
+/// 打开本地库前检查并从 v33–v40 无损转换升级至 schema 41（01 §7.4）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -136,7 +136,8 @@ Future<void> _upgradeDatabase({
             snapshot: snapshot,
             now: now,
           );
-    final v37Data = fromVersion < 40 ? _projectToV40(rawBundle) : rawBundle;
+    final v40Data = fromVersion < 40 ? _projectToV40(rawBundle) : rawBundle;
+    final v37Data = fromVersion < 41 ? _projectToV41(v40Data) : v40Data;
     final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
     for (final hash in requiredHashes) {
       if (!snapshot.assetLengths.containsKey(hash)) {
@@ -299,10 +300,9 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'assessment')
         : const <Map<String, Object?>>[];
 
-    // v37 已经把业务表收拢为 Sync v2 的 12 张同步表；从 v37 升到 v38
-    // 只放开 PPTX 来源类型，业务行原样带入新结构，不再经过 v36 的投影。
+    // v37 至 v40 的旧本机辅助表 memory_usage 在升至 v41 时已丢弃，不再作为必读源表。
     final sourceTables = fromVersion >= 37
-        ? const [...syncedTableNames, 'memory_usage']
+        ? syncedTableNames
         : _legacyBusinessTables;
     final legacyTables = <String, Map<String, Map<String, Object?>>>{};
     for (final table in sourceTables) {
@@ -510,6 +510,52 @@ _V37UpgradeBundle _projectToV40(_V37UpgradeBundle bundle) {
     syncedRows: nextSynced,
     memoryUsages: bundle.memoryUsages,
   );
+}
+
+/// 升至 schema 41（ADR-0153）：
+/// 1. `plan_item` 去掉 `priority` 与 `estimated_minutes`，状态收为 `todo`/`done`；
+/// 2. `memory` 去掉 `goal_id` 与 `material_id`（保留 `source_kind`/`source_id` 供复习隔离），丢弃 `memory_usage`；
+/// 3. `study_log` 直接清理历史 `active` 自动心跳行，只保留 `focus` 与 `manual`；
+/// 4. `attempt` 将 `draft_text` 合入 `answer_text` 并去掉 `user_basis`。
+_V37UpgradeBundle _projectToV41(_V37UpgradeBundle bundle) {
+  final nextAttempts = <Map<String, Object?>>[
+    for (final row in bundle.syncedRows['attempt'] ?? const [])
+      () {
+        final next = Map<String, Object?>.from(row);
+        final draft = (next.remove('draft_text') as String?) ?? '';
+        next.remove('user_basis');
+        final answer = (next['answer_text'] as String?) ?? '';
+        if (next['submitted_at'] == null && answer.isEmpty) {
+          next['answer_text'] = draft;
+        }
+        return next;
+      }(),
+  ];
+  final nextPlanItems = <Map<String, Object?>>[
+    for (final row in bundle.syncedRows['plan_item'] ?? const [])
+      (Map<String, Object?>.from(row)
+          ..remove('priority')
+          ..remove('estimated_minutes'))
+        ..['status'] = row['status'] == 'done' ? 'done' : 'todo',
+  ];
+  final nextStudyLogs = <Map<String, Object?>>[
+    for (final row in bundle.syncedRows['study_log'] ?? const [])
+      if (row['mode'] != 'active') Map<String, Object?>.from(row),
+  ];
+  final nextMemories = <Map<String, Object?>>[
+    for (final row in bundle.syncedRows['memory'] ?? const [])
+      Map<String, Object?>.from(row)
+        ..remove('goal_id')
+        ..remove('material_id'),
+  ];
+  final nextSynced = <String, List<Map<String, Object?>>>{
+    for (final entry in bundle.syncedRows.entries) entry.key: entry.value,
+    'attempt': nextAttempts,
+    'plan_item': nextPlanItems,
+    'study_log': nextStudyLogs,
+    'memory': nextMemories,
+  };
+  return _V37UpgradeBundle(syncedRows: nextSynced, memoryUsages: const []);
 }
 
 Map<String, Map<String, Map<String, Object?>>> _upgradeLegacyToV36Shape(
@@ -1062,10 +1108,6 @@ Future<void> _populateUpgradedDatabaseV37(
         'queued_at': stamp,
       }, replace: true);
     }
-  }
-
-  for (final usage in v37Data.memoryUsages) {
-    await insertRow(txn, 'memory_usage', usage, replace: true);
   }
 }
 

@@ -419,7 +419,6 @@ class ChatNextStep {
     this.questionId,
     required this.title,
     this.note,
-    this.estimatedMinutes,
   });
 
   final String id;
@@ -428,7 +427,6 @@ class ChatNextStep {
   final String? questionId;
   final String title;
   final String? note;
-  final int? estimatedMinutes;
 
   static ChatNextStep? fromJson(Object? value, {required int index}) {
     if (value is! Map) return null;
@@ -436,7 +434,6 @@ class ChatNextStep {
     if (title is! String || title.trim().isEmpty) return null;
     final id = value['id'];
     final note = value['note'];
-    final minutes = value['estimated_minutes'] ?? value['minutes'];
     return ChatNextStep(
       pageNo: value['page_no'] is int ? value['page_no'] as int? : null,
       materialId: value['material_id'] is String
@@ -448,7 +445,6 @@ class ChatNextStep {
       id: id is String && id.isNotEmpty ? id : 's${index + 1}',
       title: title.trim(),
       note: note is String ? note.trim() : null,
-      estimatedMinutes: minutes is int ? minutes : null,
     );
   }
 
@@ -459,7 +455,6 @@ class ChatNextStep {
     if (questionId != null) 'question_id': questionId,
     'title': title,
     if (note != null) 'note': note,
-    if (estimatedMinutes != null) 'estimated_minutes': estimatedMinutes,
   };
 }
 

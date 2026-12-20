@@ -489,7 +489,6 @@ void main() {
         title: '已过期事项',
         goalId: goal,
         dueAt: fixedNow.subtract(const Duration(days: 2)),
-        estimatedMinutes: 40,
       );
       final soon = await scope!.testing.tasks.createItem(
         title: '明天到期事项',
@@ -541,7 +540,6 @@ void main() {
     expect(find.text('不设截止事项'), findsOneWidget);
     expect(find.text('刚完成的事项'), findsOneWidget);
     expect(find.text('早些完成的事项'), findsNothing);
-    expect(find.textContaining('预计 40 分钟'), findsOneWidget);
     // 已过期的日期用正文色加粗。
     final overdueDate = tester.widget<Text>(find.text('12月15日'));
     expect(overdueDate.style?.fontWeight, FontWeight.w600);
@@ -628,7 +626,6 @@ void main() {
         title: '复习第三章',
         goalId: goal,
         dueAt: fixedNow.add(const Duration(days: 1)),
-        estimatedMinutes: 30,
       );
       final material = await scope!.testing.materials.create(
         title: '高数讲义',

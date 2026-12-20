@@ -202,13 +202,6 @@ class TrashService {
           );
           txn.touchTable('message');
         case TrashKind.memory:
-          await deleteRows(
-            txn.executor,
-            'memory_usage',
-            where: 'memory_id = ?',
-            whereArgs: [entry.id],
-          );
-          txn.touchTable('memory_usage');
         case TrashKind.goal:
         case TrashKind.planItem:
           break;

@@ -41,8 +41,6 @@ void main() {
     required String id,
     required String content,
     bool isPinned = false,
-    String? goalId,
-    String? materialId,
     String? validUntil,
     String sourceKind = 'user',
     String? sourceId,
@@ -51,8 +49,6 @@ void main() {
     await seed(tester, () async {
       await insertRow(scope!.testing.db, 'memory', {
         'id': id,
-        'goal_id': goalId,
-        'material_id': materialId,
         'content': content,
         'is_pinned': isPinned ? 1 : 0,
         'valid_until': validUntil,
@@ -127,14 +123,6 @@ void main() {
   testWidgets('默认列出有效与已过期，结果带来源、有效期与编辑入口', (tester) async {
     await openApp(tester);
 
-    final goalId = await seed(
-      tester,
-      () => scope!.testing.tasks.createGoal(title: '概率论期末'),
-    );
-    final materialId = await seed(
-      tester,
-      () => scope!.testing.materials.create(title: '线性代数讲义'),
-    );
     await insertMemory(
       tester,
       id: 'memory-1',
@@ -146,7 +134,6 @@ void main() {
       tester,
       id: 'memory-2',
       content: '容易漏加主对角元素',
-      goalId: goalId,
       sourceKind: 'attempt',
       sourceId: 'attempt-0001',
     );
@@ -154,7 +141,6 @@ void main() {
       tester,
       id: 'memory-3',
       content: '第 8 题独立完成',
-      materialId: materialId,
       sourceKind: 'conversation',
       sourceId: 'conv-0001',
     );
@@ -180,7 +166,6 @@ void main() {
     expect(find.text('来自 11月10日 作答'), findsOneWidget);
     expect(find.text('来自 11月10日 讨论'), findsOneWidget);
     expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
-    expect(find.textContaining('目标：概率论期末'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
 
     // 修改入口沿用记忆页的弹窗；取消之后结果不动。
@@ -206,41 +191,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('按正文、类别与适用范围筛选，结果只保留命中的记忆', (tester) async {
+  testWidgets('按正文与置顶筛选，结果只保留命中的记忆', (tester) async {
     await openApp(tester);
 
-    final goalId = await seed(
-      tester,
-      () => scope!.testing.tasks.createGoal(title: '概率论期末'),
-    );
-    final materialId = await seed(
-      tester,
-      () => scope!.testing.materials.create(title: '线性代数讲义'),
-    );
     await insertMemory(
       tester,
       id: 'memory-global',
       isPinned: true,
       content: '全局偏好：先看例题',
     );
-    await insertMemory(
-      tester,
-      id: 'memory-goal',
-      content: '目标困难：漏主对角',
-      goalId: goalId,
-    );
+    await insertMemory(tester, id: 'memory-goal', content: '目标困难：漏主对角');
     await insertMemory(
       tester,
       id: 'memory-procedural',
       content: '材料进展：独立完成第 8 题',
-      materialId: materialId,
     );
-    await insertMemory(
-      tester,
-      id: 'memory-material',
-      content: '材料困难：把秩算错',
-      materialId: materialId,
-    );
+    await insertMemory(tester, id: 'memory-material', content: '材料困难：把秩算错');
 
     await openSearch(tester);
 
@@ -265,20 +231,6 @@ void main() {
     expect(find.text('材料进展：独立完成第 8 题'), findsNothing);
     expect(find.text('材料困难：把秩算错'), findsNothing);
     await selectOption(tester, '全部记忆');
-
-    // 适用范围叠加：目标范围只保留这一范围的条目。
-    await selectOption(tester, '目标：概率论期末');
-    expect(find.text('目标困难：漏主对角'), findsOneWidget);
-    expect(find.text('材料困难：把秩算错'), findsNothing);
-    expect(find.text('全局偏好：先看例题'), findsNothing);
-
-    // 换材料范围，两个材料内的记忆重新出现。
-    await selectOption(tester, '材料：线性代数讲义');
-    expect(find.text('材料困难：把秩算错'), findsOneWidget);
-    expect(find.text('目标困难：漏主对角'), findsNothing);
-
-    // 清除范围之后回到默认结果：全部记忆都回来。
-    await selectOption(tester, '全部范围');
     expect(find.text('材料进展：独立完成第 8 题'), findsOneWidget);
     expect(find.text('材料困难：把秩算错'), findsOneWidget);
     expect(find.text('全局偏好：先看例题'), findsOneWidget);

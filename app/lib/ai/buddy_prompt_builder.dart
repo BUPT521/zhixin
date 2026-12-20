@@ -191,9 +191,7 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
 
     if (context.attempt case final attempt?) {
       attemptIds.add(attempt.id);
-      final answerBody = attempt.submitted
-          ? attempt.answerText.trim()
-          : attempt.draftText.trim();
+      final answerBody = attempt.answerText.trim();
       lines.add(
         text.format('system.attempt', {
           'id': attempt.id,
@@ -248,20 +246,6 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
                 : text.format('system.plan_due', {
                     'date': formatDateTime(item.dueAt!),
                   }),
-            'priority': switch (item.priority) {
-              2 => text.format('system.plan_priority', {
-                'label': text['system.plan_priority_high'],
-              }),
-              1 => text.format('system.plan_priority', {
-                'label': text['system.plan_priority_normal'],
-              }),
-              _ => '',
-            },
-            'minutes': item.estimatedMinutes == null
-                ? ''
-                : text.format('system.plan_minutes', {
-                    'minutes': '${item.estimatedMinutes}',
-                  }),
           }),
         );
       }
@@ -300,7 +284,7 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
     for (final memory in memories) {
       final body = memory.content.trim();
       code += 1;
-      final flags = [if (memory.isPinned) '常驻', memory.scopeLabel].join('·');
+      final flags = memory.isPinned ? '常驻' : '普通';
       lines.add(
         text.format('system.memory_line', {
           'code': 'm$code',

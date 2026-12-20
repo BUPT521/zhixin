@@ -2,7 +2,6 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
-import '../../application/memory_service.dart';
 import '../../domain/models/memory.dart';
 import '../design/date_time_dialogs.dart';
 import '../shared/failure_feedback.dart';
@@ -41,8 +40,6 @@ Future<bool> addMemory(
       content: draft.content,
       isPinned: draft.isPinned,
       validUntil: draft.validUntil,
-      goalId: draft.goalId,
-      materialId: draft.materialId,
     );
     if (!context.mounted || !writeResult.changed) return false;
     showMemoryReceipt(
@@ -199,19 +196,16 @@ Future<bool> restoreMemory(
   }
 }
 
-/// 删除一条记忆：先说明会影响哪些建议，确认之后软删除并给出撤销。
+/// 删除一条记忆：先说明影响，确认之后软删除并给出撤销。
 Future<bool> deleteMemory(
   BuildContext context,
-  Memory memory,
-  Map<String, String> scopeLabels, {
+  Memory memory, {
   Future<void> Function()? reload,
 }) async {
   final confirmed = await confirmZhixin(
     context: context,
     title: '删除这条记忆',
-    content: Text(
-      '${memoryDeleteImpact(memory, scopeLabels)}“${memory.content}”',
-    ),
+    content: Text('${memoryDeleteImpact(memory)}“${memory.content}”'),
     confirmLabel: '删除',
     destructive: true,
   );
@@ -239,22 +233,8 @@ Future<bool> deleteMemory(
   }
 }
 
-/// 删除前说明会影响哪些建议：按类型说清不再被参考的内容，按范围说清影响面。
-String memoryDeleteImpact(Memory memory, Map<String, String> scopeLabels) {
-  final scope = memoryScopeOf(scopeLabels, memory);
-  final place = scope == null ? '全部学习里' : '「$scope」下';
-  return '删除后，$place不再参考这条记忆。';
-}
-
-/// 目标或材料被删除之后范围名字的写法：记忆页、记忆查找页共用这一处。
-const String memoryScopeDeleted = '范围已删除';
-
-/// 范围标识换成显示名；不限定范围时返回空，由调用方决定要不要显示这一行。
-String? memoryScopeOf(Map<String, String>? scopeLabels, Memory memory) =>
-    MemoryPageView(
-      memories: const [],
-      scopeLabels: scopeLabels ?? const {},
-    ).labelFor(memory);
+/// 删除前说明会影响哪些建议。
+String memoryDeleteImpact(Memory memory) => '删除后，后续对话不再参考这条记忆。';
 
 /// 保存、删除与恢复的提示条指向各自撤销回执；撤销按反向规则写回。
 void showMemoryReceipt(
@@ -285,8 +265,7 @@ void showMemoryReceipt(
 /// 条件重查一次，撤销也走这一份重读。
 Widget memoryRow(
   BuildContext context,
-  Memory memory,
-  Map<String, String> scopeLabels, {
+  Memory memory, {
   required bool withSourceDetail,
   String? title,
   Future<void> Function()? reload,
@@ -294,7 +273,6 @@ Widget memoryRow(
   final theme = context.zhixin;
   final now = AppScope.of(context).timePolicy.now;
   final expired = memory.active && !memory.isValidAt(now);
-  final scope = memoryScopeOf(scopeLabels, memory);
   final label = title ?? memory.content;
   // 写入成功之后重读一次自己的结果；撤销也从提示条走同一次重读。
   Future<void> run(Future<bool> Function() action) async {
@@ -305,8 +283,7 @@ Widget memoryRow(
 
   void restore() => run(() => restoreMemory(context, memory, reload: reload));
   void edit() => run(() => editMemory(context, memory, reload: reload));
-  void remove() =>
-      run(() => deleteMemory(context, memory, scopeLabels, reload: reload));
+  void remove() => run(() => deleteMemory(context, memory, reload: reload));
   final canRestore = memory.deleted || expired;
   final sourceTag = StatusTag(
     memory.sourceLabel,
@@ -321,7 +298,7 @@ Widget memoryRow(
           : 'memory-row-${memory.id}',
     ),
     previewTitle: label,
-    previewSubtitle: ['有效期：${memory.validLabel}', ?scope].join(' · '),
+    previewSubtitle: '有效期：${memory.validLabel}',
     clipRadius: BorderRadius.zero,
     leadingSwipe: ZhixinSwipeAction(
       label: canRestore ? '恢复' : '修改',
@@ -379,7 +356,7 @@ Widget memoryRow(
           ),
           SizedBox(height: theme.space.xs),
           Text(
-            ['有效期：${memory.validLabel}', ?scope].join(' · '),
+            '有效期：${memory.validLabel}',
             style: theme.text.bodySmall.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),

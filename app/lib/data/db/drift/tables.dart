@@ -2,7 +2,7 @@
 
 import 'package:drift/drift.dart';
 
-// Schema 40（知新 1.0.0）共 17 张表（12 张同步业务表 + 5 张本机非同步辅助表）与 31 个索引，
+// Schema 41（知新 1.0.0）共 16 张表（12 张同步业务表 + 4 张本机非同步辅助表）与 29 个索引，
 // 作为本地库建表、Sync v2 同步清单与 docs/01-ER数据模型.md 校验的唯一结构来源。
 
 /// 参与 Sync v2 跨端同步的 12 张业务表（按外键无环拓扑依赖顺序排列）。
@@ -27,11 +27,10 @@ const Set<String> localAuxiliaryTableNames = {
   'asset_object',
   'sync_outbox',
   'action_receipt',
-  'memory_usage',
 };
 
-/// 导出 `.zhixin.zip` 与整库校验时包含的表（Synced 12 表 + `memory_usage` + `app_meta`）。
-const List<String> backupIncludedTables = [...syncedTableNames, 'memory_usage'];
+/// 导出 `.zhixin.zip` 与整库校验时包含的表（Synced 12 表 + `app_meta`）。
+const List<String> backupIncludedTables = syncedTableNames;
 
 // 列取值集合（CHECK 字符串枚举），供表约束及 value_set_test 核对。
 const List<String> materialSourceKinds = [
@@ -58,8 +57,8 @@ const List<String> attemptModelResults = [
 ];
 const List<String> messageRoles = ['user', 'assistant'];
 const List<String> messageHelpKinds = ['hint', 'explain', 'check', 'grade'];
-const List<String> planItemStatuses = ['todo', 'doing', 'done', 'deferred'];
-const List<String> studyLogModes = ['active', 'focus', 'manual'];
+const List<String> planItemStatuses = ['todo', 'done'];
+const List<String> studyLogModes = ['focus', 'manual'];
 const List<String> memorySourceKinds = [
   'user',
   'conversation',
@@ -301,7 +300,6 @@ class Attempts extends Table {
       text().references(Questions, #id, onDelete: KeyAction.cascade)();
   TextColumn get sourceMessageId => text().nullable()();
   TextColumn get answerText => text().withDefault(const Constant(''))();
-  TextColumn get draftText => text().withDefault(const Constant(''))();
   TextColumn get solutionNote => text().withDefault(const Constant(''))();
   BoolColumn get isCorrect => boolean().nullable()();
   IntColumn get maxHintLevel => integer()
@@ -311,7 +309,6 @@ class Attempts extends Table {
   TextColumn get modelResult =>
       text().nullable().check(modelResult.isIn(attemptModelResults))();
   TextColumn get modelBasis => text().nullable()();
-  TextColumn get userBasis => text().nullable()();
   TextColumn get redoOfAttemptId => text().nullable().references(
     Attempts,
     #id,
@@ -401,10 +398,6 @@ class PlanItems extends Table {
   TextColumn get status => text()
       .withDefault(const Constant('todo'))
       .check(status.isIn(planItemStatuses))();
-  IntColumn get priority => integer().withDefault(const Constant(0))();
-  IntColumn get estimatedMinutes => integer().nullable().check(
-    estimatedMinutes.isNull() | estimatedMinutes.isBetweenValues(5, 240),
-  )();
   TextColumn get dueAt => text().nullable()();
   TextColumn get completedAt => text().nullable()();
   TextColumn get createdAt => text()();
@@ -463,23 +456,11 @@ class StudyLogs extends Table {
   name: 'idx_memory_active',
   columns: {#deletedAt, #isPinned, #validUntil},
 )
-@TableIndex(name: 'idx_memory_goal', columns: {#goalId})
-@TableIndex(name: 'idx_memory_material', columns: {#materialId})
 @DataClassName('MemoryRow')
 class Memories extends Table {
   @override
   String get tableName => 'memory';
   TextColumn get id => text()();
-  TextColumn get goalId => text().nullable().references(
-    LearningGoals,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
-  TextColumn get materialId => text().nullable().references(
-    Materials,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
   TextColumn get content => text()();
   BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
   TextColumn get validUntil => text().nullable()();
@@ -551,22 +532,4 @@ class ActionReceipts extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
-}
-
-@DataClassName('MemoryUsageRow')
-class MemoryUsages extends Table {
-  @override
-  String get tableName => 'memory_usage';
-  TextColumn get memoryId =>
-      text().references(Memories, #id, onDelete: KeyAction.cascade)();
-  IntColumn get recallCount => integer()
-      .withDefault(const Constant(0))
-      .check(recallCount.isBiggerOrEqualValue(0))();
-  IntColumn get searchCount => integer()
-      .withDefault(const Constant(0))
-      .check(searchCount.isBiggerOrEqualValue(0))();
-  TextColumn get lastUsedAt => text().nullable()();
-
-  @override
-  Set<Column> get primaryKey => {memoryId};
 }

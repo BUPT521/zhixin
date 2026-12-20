@@ -2,11 +2,10 @@ import '../data/repository/memory_repository.dart';
 import '../domain/models/memory.dart';
 import '../domain/rules/search_terms.dart';
 
-/// 按常驻与相关两层取本次回答要带的扁平自由文本记忆（ADR-0124 决定第 2、3 条）。
+/// 按常驻与相关两层取本次回答要带的扁平自由文本记忆（ADR-0153）。
 ///
-/// 在业务库筛除已删除、已过期及不匹配当前目标/材料范围的条目后，进程内直接按
-/// 字面与二元组重合度、使用热度及更新时间排序；常驻（全局、未过期、已置顶）优先
-/// 进入 [memoryResidentBudgetChars]，其余按相关性竞争剩余上下文预算。
+/// 去掉作用域与 `memory_usage` 热度统计后，排序只看 `is_pinned` 优先、关键词与
+/// 二元组重合度以及 `updated_at` 倒序，行为对用户可预期。
 class MemoryRecallService {
   MemoryRecallService(this.repository);
 
@@ -17,34 +16,23 @@ class MemoryRecallService {
 
   Future<MemoryRecallResult> recall({
     required DateTime now,
-    String? goalId,
-    String? materialId,
     String query = '',
     int limit = defaultLimit,
   }) async {
-    final candidates = await _loadCandidates(
-      now,
-      goalId: goalId,
-      materialId: materialId,
-    );
+    final candidates = await _loadCandidates(now);
     return rank(candidates: candidates, now: now, query: query, limit: limit);
   }
 
-  /// 主动搜索记忆：在有效、范围允许的条目里按查询相关性与使用热度排序，取前 [limit] 条。
+  /// 主动搜索记忆：在未删除且未过期的条目里按置顶常驻、关键词与二元组命中及
+  /// 更新时间排序，取前 [limit] 条。
   Future<List<Memory>> search({
     required DateTime now,
-    String? goalId,
-    String? materialId,
     required String query,
     int limit = 5,
   }) async {
     final text = query.trim();
     if (text.isEmpty || limit <= 0) return const [];
-    final candidates = await _loadCandidates(
-      now,
-      goalId: goalId,
-      materialId: materialId,
-    );
+    final candidates = await _loadCandidates(now);
     if (candidates.isEmpty) return const [];
     final wanted = bigrams(text).toSet();
     final lowerQuery = text.toLowerCase();
@@ -67,10 +55,12 @@ class MemoryRecallService {
       if (score > 0) scored.add((score, memory));
     }
     scored.sort((left, right) {
+      final byPinned = (right.$2.isPinned ? 1 : 0).compareTo(
+        left.$2.isPinned ? 1 : 0,
+      );
+      if (byPinned != 0) return byPinned;
       final byScore = right.$1.compareTo(left.$1);
       if (byScore != 0) return byScore;
-      final byUsage = _heat(right.$2).compareTo(_heat(left.$2));
-      if (byUsage != 0) return byUsage;
       final byTime = _byUpdatedDesc(left.$2, right.$2);
       if (byTime != 0) return byTime;
       return right.$2.id.compareTo(left.$2.id);
@@ -78,17 +68,11 @@ class MemoryRecallService {
     return [for (final entry in scored.take(limit)) entry.$2];
   }
 
-  Future<List<Memory>> _loadCandidates(
-    DateTime now, {
-    String? goalId,
-    String? materialId,
-  }) async {
+  Future<List<Memory>> _loadCandidates(DateTime now) async {
     final active = await repository.list();
     return [
       for (final memory in active)
-        if (memory.isValidAt(now) &&
-            memory.appliesTo(goalId: goalId, materialId: materialId))
-          memory,
+        if (memory.isValidAt(now)) memory,
     ];
   }
 
@@ -128,8 +112,6 @@ class MemoryRecallService {
       ..sort((left, right) {
         final byRelevance = (ranks[left.id] ?? 0) - (ranks[right.id] ?? 0);
         if (byRelevance != 0) return byRelevance;
-        final byUsage = _heat(right).compareTo(_heat(left));
-        if (byUsage != 0) return byUsage;
         final byTime = _byUpdatedDesc(left, right);
         if (byTime != 0) return byTime;
         return right.id.compareTo(left.id);
@@ -177,8 +159,6 @@ class MemoryRecallService {
       for (final entry in scores.entries) entry.key: rankOfScore[entry.value]!,
     };
   }
-
-  static int _heat(Memory memory) => memory.recallCount + memory.searchCount;
 
   static int _byUpdatedDesc(Memory left, Memory right) {
     final leftTime = left.updatedAt?.millisecondsSinceEpoch ?? 0;

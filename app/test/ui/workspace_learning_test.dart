@@ -368,13 +368,11 @@ void main() {
     final open = attempts.firstWhere((attempt) => !attempt.submitted);
     expect(open.id, draftId);
     expect(open.redoOfAttemptId, firstId);
-    expect(open.draftText, isEmpty);
     expect(open.answerText, isEmpty);
     expect(open.isCorrect, isNull);
     expect(open.maxHintLevel, 0);
     expect(open.feedback, isEmpty);
     expect(open.modelBasis, isNull);
-    expect(open.userBasis, isNull);
 
     await tester.enterText(draftField(), '重做时写下的答案');
     await tester.pump();
@@ -445,7 +443,7 @@ void main() {
     expect(redoOpen, isNotNull);
     expect(redoOpen!.id, draftId);
     expect(redoOpen.redoOfAttemptId, firstId);
-    expect(redoOpen.draftText, isEmpty);
+    expect(redoOpen.answerText, isEmpty);
     expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
     expect(find.textContaining('旧草稿还会显示'), findsNothing);
     expect(find.text('题目'), findsOneWidget);
@@ -698,11 +696,11 @@ void main() {
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(stem: '写出条件概率公式');
       final attempt = await scope!.chat.learning.openAttempt(id);
-      // 旧界面里的“困难/核对依据”不再单列输入，仍要随草稿读回并随提交保留。
-      await scope!.testing.attempts.setUserJudgment(
+      await scope!.testing.attempts.setModelAssessment(
         attempt.id,
-        userBasis: '与标准答案一致',
-        feedback: '卡在定义',
+        result: AttemptModelResult.wrong,
+        modelBasis: '漏掉条件',
+        feedback: '模型批改反馈',
       );
       await scope!.chat.learning.saveDraft(
         attemptId: attempt.id,
@@ -725,7 +723,7 @@ void main() {
     final draft = (await tester.runAsync(
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!.openAttempt!;
-    expect(draft.draftText, '先写出 P(A|B)=P(AB)/P(B)');
+    expect(draft.answerText, '先写出 P(A|B)=P(AB)/P(B)');
     expect(draft.solutionNote, '旧思路');
     expect(draft.submitted, isFalse);
 
@@ -744,7 +742,7 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!;
     expect(checked.openAttempt!.submitted, isFalse);
-    expect(checked.openAttempt!.draftText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
+    expect(checked.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
 
     // 点提交作答先进入订正视图：无模型时没有批改段，自评不预选。
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
@@ -774,8 +772,8 @@ void main() {
     expect(submitted.submitted, isTrue);
     expect(submitted.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
     expect(submitted.isCorrect, isFalse);
-    expect(submitted.feedback, '卡在定义');
-    expect(submitted.userBasis, '与标准答案一致');
+    expect(submitted.feedback, '模型批改反馈');
+    expect(submitted.modelResult, AttemptModelResult.wrong);
     expect(submitted.solutionNote, '旧思路');
     expect(
       (await tester.runAsync(
@@ -808,7 +806,7 @@ void main() {
     ))!;
     expect(undone.openAttempt, isNotNull);
     expect(undone.openAttempt!.submitted, isFalse);
-    expect(undone.openAttempt!.draftText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
+    expect(undone.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
     expect(undone.question.mastery, QuestionMastery.unmastered);
     expect(tester.takeException(), isNull);
   });
@@ -984,7 +982,7 @@ void main() {
     final saved = await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(id),
     );
-    expect(saved!.single.draftText, '还没提交的答案草稿');
+    expect(saved!.single.answerText, '还没提交的答案草稿');
     expect(saved.single.solutionNote, '还没提交的思路草稿');
     expect(saved.single.submitted, isFalse);
     expect(tester.takeException(), isNull);

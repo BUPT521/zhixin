@@ -93,7 +93,7 @@ void main() {
       drafts = await queries.drafts();
       expect(drafts.map((draft) => draft.questionId), [imageOnly, second]);
       expect(submittedAttempt.id, isNotEmpty);
-      expect((await attempts.openFor(empty))!.draftText, isEmpty);
+      expect((await attempts.openFor(empty))!.answerText, isEmpty);
     });
 
     test('没有草稿时返回空', () async {

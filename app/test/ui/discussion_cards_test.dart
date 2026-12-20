@@ -38,16 +38,11 @@ MemoryItemView memory({
 PendingSuggestion suggestion({
   String title = '用抽球问题练习条件概率',
   String? note = '分别写出已知条件与要求的事件。',
-  int? estimatedMinutes,
 }) {
   return PendingSuggestion(
     messageId: 'msg-1',
     stepId: 's1',
-    draft: NextStepDraft(
-      title: title,
-      note: note,
-      estimatedMinutes: estimatedMinutes,
-    ),
+    draft: NextStepDraft(title: title, note: note),
   );
 }
 
@@ -176,7 +171,7 @@ void main() {
     await tester.pumpWidget(
       wrap(
         SuggestionCard(
-          suggestion: suggestion(estimatedMinutes: 10),
+          suggestion: suggestion(),
           onAccept: () => accepted++,
           onStart: () => started++,
           onDismiss: () => dismissed++,
@@ -186,7 +181,6 @@ void main() {
 
     expect(find.byType(ProposalCard), findsOneWidget);
     expect(find.text('下一步建议'), findsOneWidget);
-    expect(find.text('约 10 分钟'), findsOneWidget);
     expect(find.text('用抽球问题练习条件概率'), findsOneWidget);
     expect(find.text('分别写出已知条件与要求的事件。'), findsOneWidget);
 

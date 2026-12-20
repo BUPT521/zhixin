@@ -14,7 +14,7 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
   _databaseCloseHooks[key] = hook;
 }
 
-/// drift 版的本地库（Schema 38，17 张表与 33 个索引）。
+/// drift 版的本地库（Schema 41，16 张表与 29 个索引）。
 @DriftDatabase(
   include: {
     'queries/attempts.drift',
@@ -24,7 +24,6 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
     'queries/material_pages.drift',
     'queries/materials.drift',
     'queries/memories.drift',
-    'queries/memory_usage.drift',
     'queries/messages.drift',
     'queries/plan_items.drift',
     'queries/questions.drift',
@@ -45,12 +44,11 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
     PlanItems,
     StudyLogs,
     Memories,
-    // 本地非同步辅助 5 表：
+    // 本地非同步辅助 4 表：
     AppMeta,
     AssetObjects,
     SyncOutbox,
     ActionReceipts,
-    MemoryUsages,
   ],
 )
 class AppDatabase extends _$AppDatabase {

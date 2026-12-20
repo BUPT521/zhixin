@@ -121,38 +121,21 @@ void main() {
     );
   });
 
-  test('带目标与材料归属的记忆只在同一范围内进入上下文，全局与固定条目始终生效', () async {
+  test('扁平记忆不按目标隔离，未过期条目全部进入上下文', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final repo = MemoryRepository(rig.db);
     final now = DateTime.utc(2026, 11, 15, 10);
 
-    await insertRow(rig.db, 'learning_goal', {
-      'id': 'goal-1',
-      'title': '概率论',
-      'status': 'active',
-      'created_at': '2026-11-10T09:00:00.000Z',
-      'updated_at': '2026-11-10T09:00:00.000Z',
-    });
-    await insertRow(rig.db, 'learning_goal', {
-      'id': 'goal-2',
-      'title': '线代',
-      'status': 'active',
-      'created_at': '2026-11-10T09:00:00.000Z',
-      'updated_at': '2026-11-10T09:00:00.000Z',
-    });
-
     await repo.create(content: '晚上学习');
-    await repo.create(content: '放缩方向不确定', goalId: 'goal-1');
-    await repo.create(content: '能独立做矩阵题', goalId: 'goal-2');
+    await repo.create(content: '放缩方向不确定');
+    await repo.create(content: '能独立做矩阵题');
 
-    final second = await repo.activeForContext(now: now, goalId: 'goal-2');
-    expect(second.map((memory) => memory.content), contains('晚上学习'));
-    expect(second.map((memory) => memory.content), contains('能独立做矩阵题'));
-    expect(second.map((memory) => memory.content), isNot(contains('放缩方向不确定')));
-
-    final global = await repo.activeForContext(now: now);
-    expect(global.map((memory) => memory.content), ['晚上学习']);
+    final all = await repo.activeForContext(now: now);
+    expect(
+      all.map((memory) => memory.content),
+      containsAll(['晚上学习', '放缩方向不确定', '能独立做矩阵题']),
+    );
   });
 
   test('修改是原地改写：同一行更新内容与固定标记，更新时间前进', () async {
@@ -180,26 +163,5 @@ void main() {
       isTrue,
     );
     expect(await selectRows(rig.db, 'memory'), hasLength(1));
-  });
-
-  test('使用次数在本机统计表按 recall 与 search 累计', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final repo = MemoryRepository(
-      rig.db,
-      clock: () => DateTime.utc(2026, 11, 12, 10),
-    );
-    final id = await repo.create(content: '晚上学习');
-    expect(await repo.usageOf(id), isNull);
-
-    await repo.recordRecall(id);
-    await repo.recordRecall(id);
-    await repo.recordSearch(id);
-
-    final usage = (await repo.usageOf(id))!;
-    expect(usage.recallCount, 2);
-    expect(usage.searchCount, 1);
-    expect(usage.lastUsedAt, DateTime.utc(2026, 11, 12, 10));
-    expect((await repo.allUsages()).single.memoryId, id);
   });
 }

@@ -114,7 +114,6 @@ List<ChatNextStep> answerSteps(Iterable<NextStepDraft> nextSteps) => [
       id: 's${index + 1}',
       title: step.title,
       note: step.note,
-      estimatedMinutes: step.estimatedMinutes,
       questionId: step.questionId,
       materialId: step.materialId,
       pageNo: step.pageNo,
@@ -165,8 +164,6 @@ Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
   required ConversationRepository conversations,
   required ServiceRuntime runtime,
   required int requestEpoch,
-  required String? goalId,
-  required String? materialId,
   required List<MemorySkip> skipped,
 }) async {
   final conversationId = assistantMessage.conversationId;
@@ -184,8 +181,6 @@ Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
           drafts: userMemoryDrafts,
           sourceKind: MemorySourceKind.user,
           sourceId: assistantMessage.id,
-          goalId: goalId,
-          materialId: materialId,
           conversationId: conversationId,
           transaction: txn,
           clock: runtime.policy.clock,

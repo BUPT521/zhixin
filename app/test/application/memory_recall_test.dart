@@ -2,20 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/application/memory_recall.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
-import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/test_db.dart';
 
-/// 用仓库写一条扁平长期记忆。
 Future<String> _create(
   MemoryRepository repo, {
   String? id,
   required String content,
   bool isPinned = false,
-  String? goalId,
-  String? materialId,
   DateTime? validUntil,
   MemorySourceKind sourceKind = MemorySourceKind.user,
   String? sourceId,
@@ -23,15 +19,13 @@ Future<String> _create(
   id: id,
   content: content,
   isPinned: isPinned,
-  goalId: goalId,
-  materialId: materialId,
   sourceKind: sourceKind,
   sourceId: sourceId,
   validUntil: validUntil,
 );
 
 void main() {
-  test('常驻全局记忆排在普通记忆之前，按更新时间倒序排列', () async {
+  test('置顶常驻记忆排在普通记忆之前，按更新时间倒序排列', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final now = DateTime(2026, 11, 12, 10);
@@ -70,31 +64,6 @@ void main() {
       '这周晚上只有半小时',
       '放缩方向不确定',
     ]);
-  });
-
-  test('常驻必须满足：已置顶且不限定目标与材料', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final goalId = await TaskRepository(db).createGoal(title: '概率论');
-    final repo = MemoryRepository(db);
-    final now = DateTime(2026, 11, 12, 10);
-    await _create(
-      repo,
-      id: 'm-scoped',
-      isPinned: true,
-      content: '这个目标下的限制',
-      goalId: goalId,
-    );
-    await _create(repo, id: 'm-unpinned', content: '第 8 题独立完成');
-    await _create(repo, id: 'm-resident', isPinned: true, content: '先给例子再给定义');
-
-    final result = await MemoryRecallService(repo)
-        .recall(now: now, goalId: goalId);
-    expect(result.resident.map((memory) => memory.id), ['m-resident']);
-    expect(
-      result.related.map((memory) => memory.id),
-      unorderedEquals(['m-scoped', 'm-unpinned']),
-    );
   });
 
   test('候选超过 40 条时截到 40 条，常驻先占名额', () async {
@@ -147,12 +116,9 @@ void main() {
     expect(result.related.first.content, contains('条件概率与独立性'));
   });
 
-  test('过期、删除与其他范围的记忆不进入召回', () async {
+  test('过期与已删除的记忆不进入召回', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final tasks = TaskRepository(db);
-    final goal1 = await tasks.createGoal(title: '概率论');
-    final goal2 = await tasks.createGoal(title: '高数');
     final repo = MemoryRepository(db);
     final now = DateTime(2026, 11, 12, 10);
     await _create(repo, id: 'm-global', isPinned: true, content: '晚上学习');
@@ -165,10 +131,8 @@ void main() {
     );
     await _create(repo, id: 'm-deleted', content: '暂时不再用这条');
     await repo.delete('m-deleted');
-    await _create(repo, id: 'm-other', content: '另一个目标的卡点', goalId: goal2);
 
-    final result = await MemoryRecallService(repo)
-        .recall(now: now, goalId: goal1);
+    final result = await MemoryRecallService(repo).recall(now: now);
     expect(result.all.map((memory) => memory.content), ['晚上学习']);
   });
 
@@ -198,72 +162,33 @@ void main() {
     expect(result.related.last.sourceKind, MemorySourceKind.user);
   });
 
-  test('主动搜索只在本次范围里按相关性与热度返回，零星重合不返回', () async {
+  test('主动搜索按置顶、相关性与更新时间排序，零星重合不返回', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final tasks = TaskRepository(db);
-    final goal1 = await tasks.createGoal(title: '概率论');
-    final goal2 = await tasks.createGoal(title: '线性代数');
     final repo = MemoryRepository(db);
-    await _create(repo, id: 'm-other', content: '放缩时先看上下界与放缩方向', goalId: goal2);
-    await _create(repo, id: 'm-mine', content: '放缩时先看上下界', goalId: goal1);
+    await _create(repo, id: 'm-normal', content: '放缩上下界');
+    await _create(repo, id: 'm-pinned', isPinned: true, content: '放缩时先看上下界与方向');
     await _create(repo, id: 'm-plain', content: '先给结论再推导');
 
     final service = MemoryRecallService(repo);
     final hits = await service.search(
       now: DateTime(2026, 11, 12, 10),
-      goalId: goal1,
       query: '放缩上下界',
-      limit: 1,
+      limit: 2,
     );
-    expect(hits.map((memory) => memory.id), ['m-mine']);
+    expect(hits.map((memory) => memory.id), ['m-pinned', 'm-normal']);
 
     final unrelated = await service.search(
       now: DateTime(2026, 11, 12, 10),
-      goalId: goal1,
       query: '怎么安排本周时间',
       limit: 5,
     );
     expect(unrelated, isEmpty);
   });
 
-  test('相关性相同时按使用热度与更新时间排序', () async {
-    final db = await openTestDb();
-    addTearDown(db.close);
-    final goalId = await TaskRepository(db).createGoal(title: '高等数学');
-    final first = DateTime(2026, 11, 12, 9);
-    final second = DateTime(2026, 11, 12, 9, 30);
-    await _create(
-      MemoryRepository(db, clock: _clockAt(first)),
-      id: 'm-first',
-      content: '第一条记录',
-      goalId: goalId,
-    );
-    await _create(
-      MemoryRepository(db, clock: _clockAt(second)),
-      id: 'm-second',
-      content: '第二条记录',
-      goalId: goalId,
-    );
-    final repo = MemoryRepository(db);
-    final base = await MemoryRecallService(
-      repo,
-    ).recall(now: DateTime(2026, 11, 12, 10), goalId: goalId, query: '无关的查询');
-    expect(base.related.map((memory) => memory.id), ['m-second', 'm-first']);
-
-    // 提高较早条目的使用热度，在同等不命中下应排到前面。
-    await repo.recordRecall('m-first');
-    await repo.recordSearch('m-first');
-    final boosted = await MemoryRecallService(
-      repo,
-    ).recall(now: DateTime(2026, 11, 12, 10), goalId: goalId, query: '无关的查询');
-    expect(boosted.related.map((memory) => memory.id), ['m-first', 'm-second']);
-  });
-
   test('常驻超出自己的预算退回相关层，两层合计不超过总预算', () async {
     final db = await openTestDb();
     addTearDown(db.close);
-    final goalId = await TaskRepository(db).createGoal(title: '数学');
     final first = DateTime(2026, 11, 12, 9);
     final second = DateTime(2026, 11, 12, 9, 10);
     await _create(
@@ -282,11 +207,10 @@ void main() {
       MemoryRepository(db, clock: _clockAt(DateTime(2026, 11, 12, 8))),
       id: 'episode',
       content: '丙' * 1500,
-      goalId: goalId,
     );
 
     final result = await MemoryRecallService(MemoryRepository(db))
-        .recall(now: DateTime(2026, 11, 12, 10), goalId: goalId);
+        .recall(now: DateTime(2026, 11, 12, 10));
     expect(result.resident.map((memory) => memory.id), ['resident-new']);
     expect(result.related.map((memory) => memory.id), ['resident-old']);
     expect(
@@ -318,22 +242,21 @@ void main() {
     ]);
   });
 
-  test('提示词展示扁平长期记忆的范围与常驻标记', () {
+  test('提示词展示扁平长期记忆的常驻与普通标记', () {
     const memories = [
-      Memory(id: 'm-1', goalId: 'g-1', content: '第 8 题在放缩这一步卡住'),
+      Memory(id: 'm-1', content: '第 8 题在放缩这一步卡住'),
       Memory(id: 'm-2', isPinned: true, content: '每周只有两晚能学习'),
-      Memory(id: 'm-3', materialId: 'mat-1', content: '讲义第 2 章先看定理'),
+      Memory(id: 'm-3', content: '讲义第 2 章先看定理'),
     ];
     final prompt = buildBuddySystemPrompt(
       BuddyContext(now: DateTime(2026, 11, 12), memories: memories),
     );
     expect(prompt, contains('长期记忆是扁平自由文本条目'));
-    expect(prompt, contains('- [m1]（限定目标）第 8 题在放缩这一步卡住'));
-    expect(prompt, contains('- [m2]（常驻·全局）每周只有两晚能学习'));
-    expect(prompt, contains('- [m3]（限定材料）讲义第 2 章先看定理'));
+    expect(prompt, contains('- [m1]（普通）第 8 题在放缩这一步卡住'));
+    expect(prompt, contains('- [m2]（常驻）每周只有两晚能学习'));
+    expect(prompt, contains('- [m3]（普通）讲义第 2 章先看定理'));
   });
 }
 
-/// 固定时钟，供需要显式时刻的用例使用。
 Clock _clockAt(DateTime at) =>
     () => at;

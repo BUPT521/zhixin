@@ -14,7 +14,6 @@ import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/application/learning_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/application/evidence_service.dart';
-import 'package:zhixin/application/memory_scope_service.dart';
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/attachment_store.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
@@ -169,7 +168,6 @@ class _Harness {
         runtime: testRuntime(policy: () => policy),
         evidence: EvidenceService(repository: EvidenceRepository(db)),
       ),
-      memoryScope: MemoryScopeService(conversations: conversations),
       memories: memories,
       receipts: receipts,
       tasks: tasks,
@@ -285,7 +283,7 @@ void main() {
       learning.mergeQuestions(sourceId: source, targetId: target),
       throwsA(isA<UserFailure>()),
     );
-    expect((await h.attempts.openFor(source))!.draftText, '尚未提交');
+    expect((await h.attempts.openFor(source))!.answerText, '尚未提交');
     await learning.submit(
       attemptId: draft.id,
       answerText: '答案',
@@ -605,8 +603,7 @@ void main() {
         await h.undo.undoReceipt(rid);
         final restored = (await h.attempts.openFor(qid))!;
         expect(restored.id, draft.id);
-        expect(restored.draftText, '草稿');
-        expect(restored.answerText, isEmpty);
+        expect(restored.answerText, '草稿');
         expect((await h.questions.byId(qid))!.nextReviewAt, isNull);
         expect((await h.questions.tagsFor(qid)).single.name, '原标签');
         expect((await h.receipts.byId(rid))!.reverted, isTrue);
@@ -1191,9 +1188,7 @@ void main() {
     final h = _Harness(
       reply: const BuddyReply(
         text: '可以先把这一问做完',
-        nextSteps: [
-          NextStepDraft(title: '重做第 8 题', note: '不看答案', estimatedMinutes: 20),
-        ],
+        nextSteps: [NextStepDraft(title: '重做第 8 题', note: '不看答案')],
       ),
     );
     await h.open();
@@ -1228,7 +1223,7 @@ void main() {
       reply: const BuddyReply(
         text: '先做这两步',
         nextSteps: [
-          NextStepDraft(title: '重做第 8 题', estimatedMinutes: 20),
+          NextStepDraft(title: '重做第 8 题'),
           NextStepDraft(title: '整理条件概率的定义'),
         ],
       ),
@@ -1435,8 +1430,8 @@ void main() {
       reply: const BuddyReply(
         text: '接下来可以这样练。',
         nextSteps: [
-          NextStepDraft(title: '做一组练习', estimatedMinutes: 20),
-          NextStepDraft(title: '做一组练习', estimatedMinutes: 30),
+          NextStepDraft(title: '做一组练习', note: '第一组'),
+          NextStepDraft(title: '做一组练习', note: '第二组'),
         ],
       ),
     );

@@ -345,7 +345,6 @@ void main() {
         await insertRow(txn, 'learning_goal', {
           'id': 'goal-rollback',
           'title': '会被回滚',
-          'status': 'active',
           'created_at': '2026-12-01T10:00:00',
           'updated_at': '2026-12-01T10:00:00',
         });
@@ -374,7 +373,6 @@ void main() {
       await insertRow(rig.db, 'learning_goal', {
         'id': 'goal-outer-1',
         'title': '外层写锁内写入',
-        'status': 'active',
         'created_at': '2026-12-01T10:00:00',
         'updated_at': '2026-12-01T10:00:00',
       });
@@ -435,7 +433,6 @@ void main() {
     await insertRow(rig.db, 'learning_goal', {
       'id': 'goal-after-notify',
       'title': '已提交的写入',
-      'status': 'active',
       'created_at': '2026-12-01T10:00:00',
       'updated_at': '2026-12-01T10:00:00',
     });

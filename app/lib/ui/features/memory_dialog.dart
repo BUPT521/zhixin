@@ -29,10 +29,8 @@ class MemoryDialogResult {
 
 /// 记一条或修改一条记忆的弹窗；记忆页与记忆查找页共用这一份。
 ///
-/// 类别只有情景、语义、程序三项（ADR-0051 决定第 1 条）：情景是发生过的一件事，
-/// 语义是稳定的事实与限制，程序是该怎么做的做法。用户手写不从内容推断程序类，
-/// 新建时默认语义。新建时边写边查相似的已有条目，用户可以转去改那一条，保存
-/// 本身不被拦截（长期记忆整理方案第 3 节）。
+/// 记忆是扁平自由文本条目，只维护正文、置顶常驻标记与可选有效期。新建时边写
+/// 边查相似的已有条目，用户可以转去改那一条，保存本身不被拦截。
 class MemoryDialog extends StatefulWidget {
   const MemoryDialog({super.key, this.memory});
 
@@ -121,8 +119,6 @@ class _MemoryDialogState extends State<MemoryDialog> {
           content: content,
           isPinned: _isPinned,
           validUntil: _until,
-          goalId: widget.memory?.goalId,
-          materialId: widget.memory?.materialId,
           source: MemorySource.user,
         ),
       ),

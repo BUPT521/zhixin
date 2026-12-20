@@ -188,7 +188,6 @@ class NextStepDraft {
   const NextStepDraft({
     required this.title,
     this.note,
-    this.estimatedMinutes,
     this.questionId,
     this.materialId,
     this.pageNo,
@@ -196,7 +195,6 @@ class NextStepDraft {
 
   final String title;
   final String? note;
-  final int? estimatedMinutes;
   final String? questionId;
   final String? materialId;
   final int? pageNo;
@@ -204,7 +202,6 @@ class NextStepDraft {
   String get contentId => identity.contentId('next-step', [
     title.trim(),
     note?.trim() ?? '',
-    estimatedMinutes,
     questionId ?? '',
     materialId ?? '',
     pageNo,

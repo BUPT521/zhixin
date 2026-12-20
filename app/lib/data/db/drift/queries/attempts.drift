@@ -78,11 +78,11 @@ WHERE a.deleted_at IS NULL
 
 insertOpenAttempt:
 INSERT INTO attempt
-  (id, question_id, source_message_id, answer_text, draft_text, solution_note,
-   is_correct, max_hint_level, feedback, model_result, model_basis, user_basis,
+  (id, question_id, source_message_id, answer_text, solution_note,
+   is_correct, max_hint_level, feedback, model_result, model_basis,
    redo_of_attempt_id, submitted_at, created_at, updated_at, deleted_at)
-SELECT :id, :questionId, :sourceMessageId, '', :draftText, :solutionNote,
-  NULL, 0, '', NULL, NULL, NULL,
+SELECT :id, :questionId, :sourceMessageId, :answerText, :solutionNote,
+  NULL, 0, '', NULL, NULL,
   :redoOfAttemptId, NULL, :stamp, :stamp, NULL
 WHERE NOT EXISTS (
   SELECT 1 FROM attempt
@@ -91,7 +91,7 @@ WHERE NOT EXISTS (
 
 saveOpenAttemptDraft:
 UPDATE attempt SET
-  draft_text = :draftText,
+  answer_text = :answerText,
   solution_note = :solutionNote,
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL AND submitted_at IS NULL;
@@ -102,31 +102,25 @@ UPDATE attempt SET
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;
 
-setAttemptModelAssessment(REQUIRED :isCorrect AS BOOL OR NULL):
+setAttemptModelAssessment:
 UPDATE attempt SET
   model_result = :modelResult,
   model_basis = :modelBasis,
   feedback = :feedback,
-  is_correct = COALESCE(:isCorrect, is_correct),
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;
 
 setAttemptUserJudgment:
 UPDATE attempt SET
   is_correct = :isCorrect,
-  user_basis = :userBasis,
-  feedback = :feedback,
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;
 
 submitAttempt:
 UPDATE attempt SET
   answer_text = :answerText,
-  draft_text = '',
   solution_note = :solutionNote,
   is_correct = :isCorrect,
-  feedback = :feedback,
-  user_basis = :userBasis,
   submitted_at = :stamp,
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;

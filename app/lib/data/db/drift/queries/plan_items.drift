@@ -1,4 +1,4 @@
--- 轻量待办与复习行动事项查询（Schema 37）。
+-- 轻量待办事项查询（Schema 41）。
 
 import '../tables.dart';
 
@@ -9,7 +9,6 @@ items(
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :statusFilter AS TEXT OR NULL,
   REQUIRED :includeDone AS INT,
-  REQUIRED :includeDeferred AS INT,
   REQUIRED :dueFrom AS TEXT OR NULL,
   REQUIRED :dueTo AS TEXT OR NULL
 ):
@@ -18,12 +17,10 @@ WHERE deleted_at IS NULL
   AND (:goalId IS NULL OR goal_id = :goalId)
   AND (:statusFilter IS NULL OR status = :statusFilter)
   AND (:includeDone = 1 OR status != 'done')
-  AND (:includeDeferred = 1 OR status != 'deferred')
   AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
   AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo))
 ORDER BY
-  CASE status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 WHEN 'deferred' THEN 2 ELSE 3 END,
-  priority DESC,
+  CASE status WHEN 'todo' THEN 0 ELSE 1 END,
   due_at IS NULL, due_at ASC,
   updated_at DESC, id DESC;
 
@@ -72,11 +69,11 @@ WHERE deleted_at IS NULL
 insertPlanItem:
 INSERT INTO plan_item
   (id, goal_id, conversation_id, question_id, material_id, page_no,
-   title, note, status, priority, estimated_minutes, due_at, completed_at,
+   title, note, status, due_at, completed_at,
    created_at, updated_at, deleted_at)
 VALUES
   (:id, :goalId, :conversationId, :questionId, :materialId, :pageNo,
-   :title, :note, :status, :priority, :estimatedMinutes, :dueAt, :completedAt,
+   :title, :note, :status, :dueAt, :completedAt,
    :stamp, :stamp, NULL);
 
 updatePlanItem:
@@ -84,8 +81,6 @@ UPDATE plan_item SET
   goal_id = :goalId,
   title = :title,
   note = :note,
-  priority = :priority,
-  estimated_minutes = :estimatedMinutes,
   due_at = :dueAt,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
@@ -94,12 +89,6 @@ setPlanItemStatus:
 UPDATE plan_item SET
   status = :status,
   completed_at = :completedAt,
-  updated_at = :stamp
-WHERE id = :id AND deleted_at IS NULL;
-
-setPlanItemPriority:
-UPDATE plan_item SET
-  priority = :priority,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 

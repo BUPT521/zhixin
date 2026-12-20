@@ -30,10 +30,9 @@ WHERE a.deleted_at IS NULL
   AND a.submitted_at IS NULL
   AND q.deleted_at IS NULL
   AND (
-    TRIM(a.draft_text) <> ''
+    TRIM(a.answer_text) <> ''
     OR TRIM(a.solution_note) <> ''
     OR TRIM(a.feedback) <> ''
-    OR TRIM(COALESCE(a.user_basis, '')) <> ''
     OR a.is_correct IS NOT NULL
   )
 ORDER BY a.updated_at DESC, a.id DESC

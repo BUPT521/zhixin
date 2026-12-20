@@ -7,7 +7,6 @@ import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
-import 'package:zhixin/ui/features/plan_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -219,7 +218,6 @@ void main() {
       final overdue = await scope!.testing.tasks.createItem(
         title: '复习第三章例题 3.4 至 3.9',
         goalId: goalId,
-        estimatedMinutes: 40,
         dueAt: DateTime(2026, 12, 16, 21),
       );
       final today = await scope!.testing.tasks.createItem(
@@ -267,7 +265,6 @@ void main() {
     expect(find.text('不设截止的事'), findsNothing);
     expect(find.text('已经做完的事'), findsNothing);
     expect(find.text('高等数学'), findsNWidgets(2), reason: '前两行都属于这个目标');
-    expect(find.text('预计 40 分钟'), findsOneWidget);
     expect(find.text('已过期 1 天'), findsOneWidget);
     expect(
       find.descendant(of: find.byType(NowPage), matching: find.text('今天')),
@@ -304,14 +301,10 @@ void main() {
       PlanItemStatus.todo,
     );
 
-    // 行点按进入事项详情。
+    // 行点按直接弹出事项操作面板；收起面板后仍留在今天页。
     await tester.tap(find.byKey(ValueKey('now-plan-item-${seeded.today}')));
     await settle(tester);
-    expect(find.byType(PlanPage), findsOneWidget);
-    // 点行先打开事项操作面板；收起面板后仍留在事项详情，再返回今天页。
-    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-    await settle(tester);
-    expect(find.byType(PlanPage), findsOneWidget);
+    expect(find.text('完成事项'), findsOneWidget);
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await settle(tester);
     expect(find.byType(NowPage), findsOneWidget);
@@ -382,7 +375,6 @@ void main() {
       await scope!.testing.materials.create(title: '一页讲义', totalPages: 5);
       await scope!.testing.tasks.createItem(
         title: '复习第三章例题',
-        estimatedMinutes: 40,
         dueAt: DateTime(2026, 12, 16, 9),
       );
     });

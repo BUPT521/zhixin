@@ -277,7 +277,6 @@ Future<Map<String, Object?>> seedLargeLibrary({
 
       for (var i = 0; i < scale.memories; i++) {
         await memories.create(
-          goalId: goalIds.isEmpty ? null : goalIds[i % goalIds.length],
           content: memoryText(scale.seed, i),
           isPinned: i % 10 == 0,
           transaction: txn,

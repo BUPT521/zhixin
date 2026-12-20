@@ -1154,7 +1154,7 @@ void main() {
     );
     final open = await r.attempts.openFor(questionId);
     expect(open, isNotNull);
-    expect(open!.draftText, '还没提交的草稿');
+    expect(open!.answerText, '还没提交的草稿');
     expect(open.solutionNote, '草稿里的思路');
     expect(open.submittedAt, isNull);
 

@@ -236,7 +236,7 @@ void main() {
     var draft = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
-    expect(draft.draftText, '第一行');
+    expect(draft.answerText, '第一行');
     expect(draft.submitted, isFalse);
 
     // 把光标放到“第一”之后，点 ∫ 插到光标处而不是末尾。
@@ -252,7 +252,7 @@ void main() {
     draft = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
-    expect(draft.draftText, '第一∫行');
+    expect(draft.answerText, '第一∫行');
     expect(tester.takeException(), isNull);
   });
 
@@ -419,7 +419,7 @@ void main() {
     expect(ai.contexts, hasLength(1));
     expect(ai.contexts.single.mode, BuddyMode.check);
     expect(ai.contexts.single.hintLevel, isNull);
-    expect(ai.contexts.single.attempt?.draftText, '第二行写结论');
+    expect(ai.contexts.single.attempt?.answerText, '第二行写结论');
     expect(find.text('检查第 2 行'), findsOneWidget);
     expect(find.textContaining('第 2 行的等号右边再核对一次'), findsWidgets);
     expect(find.text('已用到 L1'), findsNothing);
@@ -427,7 +427,7 @@ void main() {
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
     expect(attempt.submitted, isFalse);
-    expect(attempt.draftText, '第一行写条件\n第二行写结论');
+    expect(attempt.answerText, '第一行写条件\n第二行写结论');
     expect(attempt.maxHintLevel, 0);
     final question = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
@@ -601,8 +601,7 @@ void main() {
       () => scope!.testing.attempts.byId(openAttemptId),
     ))!;
     expect(undoneAttempt.submitted, isFalse);
-    expect(undoneAttempt.answerText, isEmpty);
-    expect(undoneAttempt.draftText, answer);
+    expect(undoneAttempt.answerText, answer);
     final undoneQuestion = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
@@ -856,7 +855,7 @@ void main() {
     var attempt = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
-    expect(attempt.isCorrect, isTrue);
+    expect(attempt.isCorrect, isNull, reason: '模型批改不写入用户自评字段');
     expect(attempt.modelResult, AttemptModelResult.correct);
 
     // 改选“暂不判断”后，预览按未判定分支保持基本掌握与 3 天间隔。

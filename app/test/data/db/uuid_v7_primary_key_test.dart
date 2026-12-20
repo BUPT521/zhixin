@@ -181,7 +181,6 @@ void main() {
       goalId: goalId,
       conversationId: conversationId,
       questionId: questionId,
-      estimatedMinutes: 30,
     );
     final studyLogId = await logs.insert(
       goalId: goalId,
@@ -191,10 +190,7 @@ void main() {
       endedAt: DateTime.utc(2026, 11, 16, 9),
       durationSeconds: 1800,
     );
-    final memoryId = await memories.create(
-      content: '先给提示，再看完整解答',
-      goalId: goalId,
-    );
+    final memoryId = await memories.create(content: '先给提示，再看完整解答');
 
     final ids = <String, String>{
       'learning_goal': goalId,
@@ -276,7 +272,6 @@ void main() {
         goalId: goalId,
         conversationId: conversationId,
         questionId: questionId,
-        estimatedMinutes: 30,
         transaction: txn,
       );
       return (

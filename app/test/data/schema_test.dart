@@ -23,13 +23,13 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('新库是 Schema 40：17 张表、31 个索引且无 triggers/FTS', () async {
+  test('新库是 Schema 41：16 张表、29 个索引且无 triggers/FTS', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
-    expect(zhixinSchemaVersion, 40);
+    expect(zhixinSchemaVersion, 41);
     expect(zhixinSyncProtocolVersion, 2);
 
     final tables = await db.rawQuery(
@@ -37,9 +37,9 @@ void main() {
     );
     final names = {for (final row in tables) row['name']! as String};
     expect(names, equals(schemaTableNames()));
-    expect(names, hasLength(17));
+    expect(names, hasLength(16));
     expect(syncedTableNames, hasLength(12));
-    expect(localAuxiliaryTableNames, hasLength(5));
+    expect(localAuxiliaryTableNames, hasLength(4));
     expect({...syncedTableNames, ...localAuxiliaryTableNames}, equals(names));
     expect(await unexpectedDatabaseObjects(db), isEmpty);
 
@@ -103,12 +103,12 @@ void main() {
         'id',
         'question_id',
         'answer_text',
-        'draft_text',
         'solution_note',
         'is_correct',
         'max_hint_level',
         'feedback',
         'model_result',
+        'model_basis',
         'submitted_at',
         'deleted_at',
       ]),
@@ -117,13 +117,25 @@ void main() {
       await columns('attempt'),
       isNot(
         contains(
-          anyOf(['independent', 'delayed', 'model_at', 'conversation_id']),
+          anyOf([
+            'draft_text',
+            'user_basis',
+            'independent',
+            'delayed',
+            'model_at',
+            'conversation_id',
+          ]),
         ),
       ),
     );
+    expect(names, isNot(contains('memory_usage')));
     expect(
-      await columns('memory_usage'),
-      equals({'memory_id', 'recall_count', 'search_count', 'last_used_at'}),
+      await columns('memory'),
+      isNot(contains(anyOf(['goal_id', 'material_id']))),
+    );
+    expect(
+      await columns('plan_item'),
+      isNot(contains(anyOf(['priority', 'estimated_minutes']))),
     );
     expect(
       await columns('sync_outbox'),
@@ -324,12 +336,8 @@ void main() {
 
     final memories = await selectRows(upgraded, 'memory');
     expect(memories.single['is_pinned'], 1);
-
-    final usages = await selectRows(upgraded, 'memory_usage');
-    expect(usages.single['memory_id'], 'mem1');
-    expect(usages.single['recall_count'], 3);
-    expect(usages.single['search_count'], 1);
-    expect(usages.single['last_used_at'], '2026-12-01T10:00:00.000Z');
+    expect(memories.single.containsKey('goal_id'), isFalse);
+    expect(memories.single.containsKey('material_id'), isFalse);
 
     expect(
       (await selectRows(

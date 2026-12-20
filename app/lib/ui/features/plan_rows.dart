@@ -35,11 +35,9 @@ TextStyle planMetaStyle(ZhixinTheme theme) => theme.text.bodySmall.copyWith(
   return (label: monthDay(dueAt), overdue: false);
 }
 
-/// 事项标题下方的一行：目标名与预计用时，空项不占位。
-String planItemMeta(PlanItem item, String? goalName) => [
-  if (goalName != null && goalName.isNotEmpty) goalName,
-  if (item.estimatedMinutes != null) '预计 ${item.estimatedMinutes} 分钟',
-].join(' · ');
+/// 事项标题下方的一行：目标名，空项不占位。
+String planItemMeta(PlanItem item, String? goalName) =>
+    goalName != null && goalName.isNotEmpty ? goalName : '';
 
 /// 一条事项：行首圆圈完成或恢复，中间是标题与目标/用时，右侧是截止日期。
 ///

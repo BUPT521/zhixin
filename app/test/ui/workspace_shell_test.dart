@@ -361,7 +361,6 @@ void main() {
       await scope!.testing.tasks.createItem(
         title: '整理第三章笔记',
         goalId: goal,
-        estimatedMinutes: 30,
         dueAt: DateTime.now().add(const Duration(days: 1)),
       );
       await scope!.chat.learning.capture(stem: '窄屏里的一道题');

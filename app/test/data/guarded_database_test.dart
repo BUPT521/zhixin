@@ -13,7 +13,6 @@ void main() {
     await insertRow(rig.db, 'learning_goal', {
       'id': 'goal-committed',
       'title': '复习线代',
-      'status': 'active',
       'created_at': '2026-11-10T09:00:00',
       'updated_at': '2026-11-10T09:00:00',
     });

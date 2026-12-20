@@ -19,15 +19,14 @@ import '../../domain/models/question.dart';
 import '../../domain/models/search.dart';
 import '../../domain/models/study.dart';
 import '../shared/failure_feedback.dart';
-import '../design/filter_condition_line.dart';
 import '../shared/goal_picker.dart';
 import 'navigation.dart';
 import 'record_actions.dart';
 import 'records_search_filter_sheet.dart';
 import '../shared/search_page_frame.dart';
+import '../shared/search_panel_shell.dart';
 import '../shared/search_result_widgets.dart';
 import '../shared/search_state.dart';
-import '../shared/search_results_view.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_ticks.dart';
@@ -183,18 +182,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     if (query.isNotEmpty) unawaited(_search(query));
   }
 
-  /// 把这一组的落定情况交给“全部”页：是否读完、有没有失败、条数与是否还有更多。
-  void _publishPreview() {
-    final preview = widget.preview;
-    if (preview == null) return;
-    final state = _searchState;
-    preview.status.update(
-      settled: state.isFailed || state.page != null || !state.active,
-      failed: state.isFailed,
-      count: state.total ?? state.items.length,
-      hasMore: state.hasMore,
-    );
-  }
+  void _publishPreview() => publishSearchPreview(widget.preview, _searchState);
 
   @override
   void didChangeDependencies() {
@@ -691,120 +679,32 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final state = _searchState;
-    if (widget.preview != null) return _resultsArea(theme);
-    return SearchPageFrame(
+    final scoped = _scope.kind != EvidenceScopeKind.all;
+    final hasQuery = _appliedQuery.isNotEmpty;
+    return SearchPanelShell<SearchEntry>(
       range: widget.range,
-      // 每页各有一枚筛选入口，放范围条右侧：三个记录类范围共用同一份查找范围。
-      actions: [
-        SearchFilterButton(
-          key: const ValueKey('records-search-filter-entry'),
-          icon: FLucideIcons.listFilter,
-          tooltip: '筛选查找范围',
-          active: _scope.kind != EvidenceScopeKind.all,
-          onPressed: _openFilterSheet,
-        ),
-      ],
       searchFieldKey: _searchFieldKey,
+      filterButtonKey: const ValueKey('records-search-filter-entry'),
+      filterTooltip: '筛选查找范围',
       input: _input,
       hint: _hint,
+      scroll: _scroll,
+      state: _searchState,
+      preview: widget.preview,
+      notice: _notice,
+      onRetry: _retrySearch,
       onChanged: _onQueryChanged,
       onSubmitted: _search,
       onCleared: () => _search(''),
-      scroll: _scroll,
-      controls: _controls(theme),
-      busy: state.isLoading && state.page != null,
+      filtersActive: scoped,
+      filterSummary: _scopeLabel,
+      onOpenFilter: _openFilterSheet,
+      onClearFilter: _resetScope,
+      extraControls: _semanticControls(theme),
       banner: _broughtBanner(theme),
-      results: _resultsArea(theme),
-    );
-  }
-
-  /// 已经加入下一次回答的来源与清除入口；没有来源时不占位置。
-  Widget? _broughtBanner(ZhixinTheme theme) {
-    if (AppScope.of(context).broughtSources.length == 0) return null;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        theme.space.xs,
-        theme.space.page,
-        0,
-      ),
-      child: Row(
-        children: [
-          Icon(FLucideIcons.listChecks, size: 16, color: theme.colors.primary),
-          SizedBox(width: theme.space.xs),
-          Expanded(
-            child: Text(
-              '已加入 ${AppScope.of(context).broughtSources.length} 条来源，'
-              '只对下一次回答有效。',
-              style: theme.text.bodySmall,
-            ),
-          ),
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: () {
-              setState(() => AppScope.of(context).broughtSources.clear());
-            },
-            child: const Text('清除'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 当前筛选的说明与“按意思找”；没有打开开发者模式时只剩条件行。
-  Widget? _controls(ZhixinTheme theme) {
-    final scoped = _scope.kind != EvidenceScopeKind.all;
-    final condition = scoped
-        ? FilterConditionLine(text: '当前筛选：$_scopeLabel', onClear: _resetScope)
-        : null;
-    if (!_developerMode) return condition;
-    final configured = AppScope.of(context).library.searchIndex.configured;
-    final status = _semanticStatus;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (condition != null) ...[condition, SizedBox(height: theme.space.xs)],
-        forui.FButton(
-          variant: forui.FButtonVariant.outline,
-          size: forui.FButtonSizeVariant.sm,
-          mainAxisSize: MainAxisSize.min,
-          onPress: configured && !_semanticLoading ? _searchByMeaning : null,
-          prefix: const Icon(FLucideIcons.brain),
-          child: const Text('按意思找'),
-        ),
-        if (!configured)
-          Padding(
-            padding: EdgeInsets.only(top: theme.space.xs),
-            child: Text('配置语义索引后可以按意思找', style: theme.text.bodySmall),
-          ),
-        if (status != null)
-          Padding(
-            padding: EdgeInsets.only(top: theme.space.xs),
-            // 请求失败才用 InlineNotice；“正在按意思找”与“索引为空”仍是状态行。
-            child: _semanticFailed
-                ? InlineNotice(message: status, onRetry: _searchByMeaning)
-                : Text(status, style: theme.text.bodySmall),
-          ),
-      ],
-    );
-  }
-
-  Widget _resultsArea(ZhixinTheme theme) {
-    return SearchResultsView<SearchEntry>(
-      state: _searchState,
-      preview: widget.preview,
-      controller: _scroll,
-      notice: _notice,
-      onRetry: _retrySearch,
-      // “按意思找”还在进行时本地可能暂时为空，空态等这一步结束再判断。
       holdEmpty: _semanticLoading,
       entry: _entry(),
       empty: (context) {
-        final scoped = _scope.kind != EvidenceScopeKind.all;
-        final hasQuery = _appliedQuery.isNotEmpty;
         return SearchEmptyState(
           message: hasQuery
               ? '${widget.range.label}里没有找到‘$_appliedQuery’'
@@ -847,6 +747,74 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                 ),
               ),
             ),
+    );
+  }
+
+  /// 已经加入下一次回答的来源与清除入口；没有来源时不占位置。
+  Widget? _broughtBanner(ZhixinTheme theme) {
+    if (AppScope.of(context).broughtSources.length == 0) return null;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        theme.space.page,
+        theme.space.xs,
+        theme.space.page,
+        0,
+      ),
+      child: Row(
+        children: [
+          Icon(FLucideIcons.listChecks, size: 16, color: theme.colors.primary),
+          SizedBox(width: theme.space.xs),
+          Expanded(
+            child: Text(
+              '已加入 ${AppScope.of(context).broughtSources.length} 条来源，'
+              '只对下一次回答有效。',
+              style: theme.text.bodySmall,
+            ),
+          ),
+          forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            size: forui.FButtonSizeVariant.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPress: () {
+              setState(() => AppScope.of(context).broughtSources.clear());
+            },
+            child: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// “按意思找”控制区；没有打开开发者模式时不占位置。
+  Widget? _semanticControls(ZhixinTheme theme) {
+    if (!_developerMode) return null;
+    final configured = AppScope.of(context).library.searchIndex.configured;
+    final status = _semanticStatus;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        forui.FButton(
+          variant: forui.FButtonVariant.outline,
+          size: forui.FButtonSizeVariant.sm,
+          mainAxisSize: MainAxisSize.min,
+          onPress: configured && !_semanticLoading ? _searchByMeaning : null,
+          prefix: const Icon(FLucideIcons.brain),
+          child: const Text('按意思找'),
+        ),
+        if (!configured)
+          Padding(
+            padding: EdgeInsets.only(top: theme.space.xs),
+            child: Text('配置语义索引后可以按意思找', style: theme.text.bodySmall),
+          ),
+        if (status != null)
+          Padding(
+            padding: EdgeInsets.only(top: theme.space.xs),
+            // 请求失败才用 InlineNotice；“正在按意思找”与“索引为空”仍是状态行。
+            child: _semanticFailed
+                ? InlineNotice(message: status, onRetry: _searchByMeaning)
+                : Text(status, style: theme.text.bodySmall),
+          ),
+      ],
     );
   }
 

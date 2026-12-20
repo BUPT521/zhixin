@@ -230,7 +230,6 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '完成今日练习',
-        estimatedMinutes: 20,
         dueAt: DateTime.now().add(const Duration(days: 1)),
       );
       for (var index = 0; index < 4; index++) {
