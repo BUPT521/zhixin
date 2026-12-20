@@ -1808,9 +1808,13 @@ class EvidenceRepository {
     final match = literalMatchAny(['q.stem', 'q.reference_solution'], text);
     final rows = await _db.selectGenerated((db) async {
       final questions = db.alias(db.questions, 'q');
+      final helpThreadQuestionId = await helpThreadQuestionIdFor(db, scope);
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope).question(questions),
+        EvidenceScopeRule(
+          scope,
+          helpThreadQuestionId: helpThreadQuestionId,
+        ).question(questions),
       );
       final where = [
         ...before,
@@ -1908,9 +1912,13 @@ class EvidenceRepository {
     final rows = await _db.selectGenerated((db) async {
       final questions = db.alias(db.questions, 'q');
       final attempts = db.alias(db.attempts, 'a');
+      final helpThreadQuestionId = await helpThreadQuestionIdFor(db, scope);
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope).answer(questions, attempts),
+        EvidenceScopeRule(
+          scope,
+          helpThreadQuestionId: helpThreadQuestionId,
+        ).answer(questions, attempts),
       );
       final where = [
         ...before,

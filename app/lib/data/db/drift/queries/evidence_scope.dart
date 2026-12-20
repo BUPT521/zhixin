@@ -10,9 +10,15 @@ import '../tables.dart';
 
 /// 检索范围规则的唯一实现：把一次查找的 [EvidenceScope] 变成一条 SQL 条件。
 class EvidenceScopeRule {
-  const EvidenceScopeRule(this.scope);
+  const EvidenceScopeRule(this.scope, {this.helpThreadQuestionId});
 
   final EvidenceScope scope;
+
+  /// 当前讨论作为求助线程时对应的题目主键；由 [helpThreadQuestionIdFor] 先解析。
+  ///
+  /// 范围条件里不能再把表名写死进 SQL：命中查询会用 `db.alias` 把 question 与
+  /// attempt 换成 q、a，条件必须由带别名的列表达式构造。
+  final String? helpThreadQuestionId;
 
   /// 对话级消息范围条件。
   Expression<bool>? message(Conversations c, Messages msg) {
@@ -35,7 +41,7 @@ class EvidenceScopeRule {
       materialIdColumn: q.materialId,
       conversationCondition: (conversationId) =>
           q.originLink.like('zhixin://conversation/$conversationId%') |
-          _helpThreadClause('"question"."id"', conversationId),
+          _helpThreadCondition(q.id),
       kind: 'question',
       itemIdColumn: q.id,
     );
@@ -51,7 +57,7 @@ class EvidenceScopeRule {
       materialIdColumn: q.materialId,
       conversationCondition: (conversationId) =>
           q.originLink.like('zhixin://conversation/$conversationId%') |
-          _helpThreadClause('"attempt"."question_id"', conversationId),
+          _helpThreadCondition(q.id),
       kind: 'attempt',
       itemIdColumn: a.id,
     );
@@ -142,18 +148,35 @@ class EvidenceScopeRule {
     return result;
   }
 
-  /// 求助线程归属：题目是否是某条讨论里作答对应的题目（会话经 attempt_id 关联）。
-  static Expression<bool> _helpThreadClause(
-    String questionColumn,
-    String conversationId,
-  ) {
-    final escaped = conversationId.replaceAll("'", "''");
-    return CustomExpression<bool>(
-      '$questionColumn IN ('
-      'SELECT a.question_id FROM attempt a '
-      "JOIN conversation c ON c.attempt_id = a.id WHERE c.id = '$escaped')",
-    );
+  /// 求助线程归属：题目的主键是否等于当前讨论关联作答的题目。
+  ///
+  /// 用列表达式比较而不是拼 SQL 文本，查询把 question 别名成 q 时 drift 会渲染
+  /// 成 `q.id = ?`，不会出现 `"question"."id"` 找不到列的问题。
+  Expression<bool> _helpThreadCondition(TextColumn questionIdColumn) {
+    final questionId = helpThreadQuestionId;
+    if (questionId == null) return const Constant(false);
+    return questionIdColumn.equals(questionId);
   }
+}
+
+/// 解析当前讨论作为求助线程时关联的题目主键（conversation.attempt_id →
+/// attempt.question_id）；没有讨论、不是作答来源或讨论不是求助线程时返回空。
+Future<String?> helpThreadQuestionIdFor(
+  AppDatabase db,
+  EvidenceScope scope,
+) async {
+  final conversationId = scope.conversationId;
+  if (scope.origin != EvidenceOrigin.answer || conversationId == null) {
+    return null;
+  }
+  final rows = await db
+      .customSelect(
+        'SELECT a.question_id AS question_id FROM conversation c '
+        'JOIN attempt a ON a.id = c.attempt_id WHERE c.id = ? LIMIT 1',
+        variables: [Variable<String>(conversationId)],
+      )
+      .get();
+  return rows.isEmpty ? null : rows.first.readNullable<String>('question_id');
 }
 
 ({String sql, List<Object> values})? renderInSql(
@@ -215,7 +238,10 @@ Future<Set<String>> hitsInScope(
     }
   }
   final allowed = <String>{};
-  final rule = EvidenceScopeRule(scope);
+  final rule = EvidenceScopeRule(
+    scope,
+    helpThreadQuestionId: await helpThreadQuestionIdFor(db, scope),
+  );
   if (pageKeys.isNotEmpty) {
     final material = db.materials;
     final page = db.materialPages;
@@ -288,7 +314,10 @@ Future<bool> hitInScope(
   EvidenceHit hit,
   EvidenceScope scope,
 ) async {
-  final rule = EvidenceScopeRule(scope);
+  final rule = EvidenceScopeRule(
+    scope,
+    helpThreadQuestionId: await helpThreadQuestionIdFor(db, scope),
+  );
   switch (hit.kind) {
     case EvidenceKind.materialPage:
       final materialId = hit.location.materialId;
