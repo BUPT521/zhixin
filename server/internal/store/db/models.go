@@ -67,34 +67,6 @@ type DeviceActive struct {
 	Platform    pgtype.Text
 }
 
-type EmbeddingCacheGeneration struct {
-	UserID     string
-	Generation int64
-}
-
-type EmbeddingCacheLink struct {
-	UserID    string
-	Model     string
-	TextHash  string
-	CreatedAt pgtype.Timestamptz
-}
-
-type EmbeddingCacheUsage struct {
-	Day    pgtype.Date
-	Model  string
-	Hits   int64
-	Writes int64
-}
-
-type EmbeddingVector struct {
-	Model      string
-	TextHash   string
-	Dim        int32
-	Bytes      int64
-	CreatedAt  pgtype.Timestamptz
-	LastUsedAt pgtype.Timestamptz
-}
-
 type Feedback struct {
 	ID          string
 	Content     string
@@ -182,33 +154,6 @@ type LlmRoute struct {
 	InputPrice       pgtype.Int8
 	OutputPrice      pgtype.Int8
 	Position         int32
-}
-
-type LlmRouteUsage struct {
-	Day                   pgtype.Date
-	Kind                  string
-	Model                 string
-	ProviderID            string
-	UpstreamModel         string
-	Attempts              int64
-	FirstAttempts         int64
-	FailoverAttempts      int64
-	Successes             int64
-	TruncatedAttempts     int64
-	CanceledAttempts      int64
-	Tokens                int64
-	EstimatedTokens       int64
-	InputTokens           int64
-	CachedTokens          int64
-	FirstInputTokens      int64
-	FirstCachedTokens     int64
-	FailoverInputTokens   int64
-	FailoverCachedTokens  int64
-	FirstInputReports     int64
-	FirstCachedReports    int64
-	FailoverInputReports  int64
-	FailoverCachedReports int64
-	CostMicroYuan         int64
 }
 
 type LlmSettlementFailure struct {

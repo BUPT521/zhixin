@@ -47,8 +47,6 @@ func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
 					{ProviderID: "p", UpstreamModel: "a"},
 				}})
 			})
-			usage := env.quota
-			env.proxy.SetUsageStore(usage)
 			m, _ := env.proxy.router.current().model("m")
 			h := env.proxy.router.health
 			h.random = &healthRandom{next: func() float64 { return 0 }}
@@ -80,18 +78,19 @@ func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
 			if got := h.modelViews(m)[0]; got.phase() != tc.phase || got.source.phase != healthReady {
 				t.Fatalf("unexpected health: %+v", got)
 			}
-			day := env.proxy.day()
-			rows, err := usage.RouteUsage(t.Context(), day, day)
-			var truncated, canceled int64
-			if tc.name == "output limit" {
-				truncated = 1
+			records := env.log.routeUsage(t)
+			wantOutcome := "success"
+			switch {
+			case tc.name == "output limit":
+				wantOutcome = "truncated"
+			case tc.cancel:
+				wantOutcome = "canceled"
+			case tc.success == 0:
+				wantOutcome = "failed"
 			}
-			if tc.cancel {
-				canceled = 1
-			}
-			if err != nil || len(rows) != 1 || rows[0].Successes != tc.success || rows[0].FirstAttempts != 1 ||
-				rows[0].TruncatedAttempts != truncated || rows[0].CanceledAttempts != canceled || (!tc.cancel && rows[0].Tokens != 7) {
-				t.Fatalf("unexpected usage: %+v, %v", rows, err)
+			if len(records) != 1 || usageString(t, records[0], "outcome") != wantOutcome ||
+				!usageBool(t, records[0], "first_attempt") || (!tc.cancel && usageInt(t, records[0], "tokens") != 7) {
+				t.Fatalf("unexpected usage: %+v", records)
 			}
 		})
 	}
@@ -166,8 +165,6 @@ func TestStreamAtResponseBytesLimitCompletes(t *testing.T) {
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "test")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
@@ -181,10 +178,10 @@ func TestStreamAtResponseBytesLimitCompletes(t *testing.T) {
 	if got := env.proxy.router.health.modelViews(m)[0]; got.phase() != healthReady || got.route.failures != 0 {
 		t.Fatalf("正常结束的响应不应记成故障，得到 %+v", got)
 	}
-	day := env.proxy.day()
-	rows, err := usage.RouteUsage(t.Context(), day, day)
-	if err != nil || len(rows) != 1 || rows[0].Successes != 1 || rows[0].Tokens != 7 {
-		t.Fatalf("恰好等于上限的响应应记成一次成功，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 1 || usageString(t, records[0], "outcome") != "success" ||
+		usageInt(t, records[0], "tokens") != 7 {
+		t.Fatalf("恰好等于上限的响应应记成一次成功，得到 %+v", records)
 	}
 }
 

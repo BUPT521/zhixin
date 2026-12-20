@@ -93,8 +93,6 @@ func TestStreamAttemptSwitchesBeforeFirstOutput(t *testing.T) {
 			{ProviderID: "fast", UpstreamModel: "b", Priority: 2},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "switch@b.cn")
 
 	start := time.Now()
@@ -111,19 +109,19 @@ func TestStreamAttemptSwitchesBeforeFirstOutput(t *testing.T) {
 		t.Fatalf("每个来源应各尝试一次，得到 slow=%d fast=%d", slowHits.Load(), fastHits.Load())
 	}
 
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("应有两条尝试记录，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 2 {
+		t.Fatalf("应有两条尝试记录，得到 %+v", records)
 	}
-	for _, row := range rows {
-		switch row.ProviderID {
+	for _, record := range records {
+		switch usageString(t, record, "provider_id") {
 		case "slow":
-			if row.FirstAttempts != 1 || row.Successes != 0 {
-				t.Fatalf("首发尝试应记为失败，得到 %+v", row)
+			if !usageBool(t, record, "first_attempt") || usageString(t, record, "outcome") == "success" {
+				t.Fatalf("首发尝试应记为失败，得到 %+v", record)
 			}
 		case "fast":
-			if row.FailoverAttempts != 1 || row.Successes != 1 {
-				t.Fatalf("备用尝试应记为故障切换并成功，得到 %+v", row)
+			if usageBool(t, record, "first_attempt") || usageString(t, record, "outcome") != "success" {
+				t.Fatalf("备用尝试应记为故障切换并成功，得到 %+v", record)
 			}
 		}
 	}

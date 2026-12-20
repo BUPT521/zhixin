@@ -34,14 +34,15 @@ const (
 )
 
 // FeatureNames 是功能使用白名单，顺序同时用于报告输出。客户端与文档必须
-// 使用同一组编号（ADR-0138）。
+// 使用同一组编号（ADR-0138）；1.0.0 起按 ADR-0154 决定 4 把 records 改名为
+// library、review_plan 改名为 todo，旧编号由迁移脚本换成新值。
 var FeatureNames = []string{
-	"records", "search", "ai_chat", "review_plan",
+	"library", "search", "ai_chat", "todo",
 	"materials", "memory", "sync_backup", "import_export",
 }
 
 var (
-	featureSet       = map[string]bool{"records": true, "search": true, "ai_chat": true, "review_plan": true, "materials": true, "memory": true, "sync_backup": true, "import_export": true}
+	featureSet       = map[string]bool{"library": true, "search": true, "ai_chat": true, "todo": true, "materials": true, "memory": true, "sync_backup": true, "import_export": true}
 	platformSet      = map[string]bool{"android": true, "ios": true, "fuchsia": true, "linux": true, "macos": true, "windows": true, "web": true}
 	appVersionFormat = regexp.MustCompile(`^[0-9A-Za-z._+\-]{1,64}$`)
 )
@@ -51,9 +52,6 @@ var ErrInvalid = errors.New("retention: invalid ping")
 
 // Store 保存活跃数据。记录写入 PostgreSQL。
 type Store interface {
-	// MarkInstallActive 保存一次匿名活跃。同一个安装标识在同一天重复上报只留
-	// 一行，交给存储的幂等写入处理。
-	MarkInstallActive(ctx context.Context, hash, day string) error
 	// RecordInstallActive 保存一次未登录活跃、全设备日活及其版本、平台与当天
 	// 功能位；三张表在同一个事务里幂等写入。
 	RecordInstallActive(ctx context.Context, hash, day, appVersion, platform string, features []string) error

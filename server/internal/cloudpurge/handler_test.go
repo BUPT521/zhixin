@@ -28,15 +28,15 @@ func (a testAPI) DeleteV1Cloud(w http.ResponseWriter, r *http.Request) { a.h.Pur
 // newTestServer 装配清除处理器与鉴权中间件，返回客户端与账号服务。
 func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {
 	t.Helper()
-	return newTestServerWith(t, &fakeBackups{}, &fakeSync{}, &fakeBlobs{}, &fakeEmbeddings{})
+	return newTestServerWith(t, &fakeBackups{}, &fakeSync{}, &fakeBlobs{})
 }
 
 // newTestServerWith 与 newTestServer 相同，只是允许用例传入会失败的步骤实现。
-func newTestServerWith(t *testing.T, backups Backups, syncLog SyncLog, blobs Attachments, embeddings Embeddings) (*testutil.Client, *auth.Service) {
+func newTestServerWith(t *testing.T, backups Backups, syncLog SyncLog, blobs Attachments) (*testutil.Client, *auth.Service) {
 	t.Helper()
 	authSvc := auth.NewService(pgtest.New(t).DB, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := New(backups, syncLog, blobs, embeddings, objectstore.NewMemory())
+	svc := New(backups, syncLog, blobs, objectstore.NewMemory())
 	handler := NewHandler(svc, log)
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: handler},
@@ -74,7 +74,7 @@ func TestHandlerPurgeEmptyAccount(t *testing.T) {
 // 从头再走一遍；错误里不带内部细节。
 func TestHandlerPurgeFailureIs500(t *testing.T) {
 	boom := errors.New("备份存储不可用")
-	c, authSvc := newTestServerWith(t, &fakeBackups{errs: []error{boom}}, &fakeSync{}, &fakeBlobs{}, &fakeEmbeddings{})
+	c, authSvc := newTestServerWith(t, &fakeBackups{errs: []error{boom}}, &fakeSync{}, &fakeBlobs{})
 	tokens := signIn(t, authSvc, "fail@b.cn")
 
 	p := testutil.ReadProblem(t, c.Do(http.MethodDelete, "/v1/cloud", tokens.AccessToken, nil, nil))

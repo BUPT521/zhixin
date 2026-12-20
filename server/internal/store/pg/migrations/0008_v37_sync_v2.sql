@@ -55,9 +55,15 @@ ALTER TABLE llm_settlement_failure DROP CONSTRAINT IF EXISTS llm_settlement_fail
 ALTER TABLE llm_settlement_failure
   ADD CONSTRAINT llm_settlement_failure_kind_check CHECK (kind IN ('chat', 'embedding', 'pdf'));
 
-ALTER TABLE llm_route_usage DROP CONSTRAINT IF EXISTS llm_route_usage_kind_check;
-ALTER TABLE llm_route_usage
-  ADD CONSTRAINT llm_route_usage_kind_check CHECK (kind IN ('chat', 'embedding', 'pdf'));
+-- llm_route_usage 已在 0016 删除，按表存在与否执行，升级链可以重放。
+DO $$
+BEGIN
+  IF to_regclass('llm_route_usage') IS NOT NULL THEN
+    ALTER TABLE llm_route_usage DROP CONSTRAINT IF EXISTS llm_route_usage_kind_check;
+    ALTER TABLE llm_route_usage
+      ADD CONSTRAINT llm_route_usage_kind_check CHECK (kind IN ('chat', 'embedding', 'pdf'));
+  END IF;
+END $$;
 
 ALTER TABLE attachment
   DROP COLUMN IF EXISTS orphaned_at;

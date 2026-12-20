@@ -360,8 +360,6 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 			{ProviderID: "only", UpstreamModel: "m-embed", InputPrice: ptr64(500_000)},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "cost-step2@b.cn")
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{
 		"model": "zhixin-chat",
@@ -387,16 +385,15 @@ func TestHandlerSettlesByRouteCostMicroYuan(t *testing.T) {
 		t.Fatalf("第二步结算应为 used=902 embed=500，得到 %+v", quota)
 	}
 
-	day := env.proxy.dayTime().Format("2006-01-02")
-	rows, err := usage.RouteUsage(context.Background(), day, day)
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("route usage rows = %+v err = %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 2 {
+		t.Fatalf("应有两条路由用量的日志，得到 %+v", records)
 	}
-	gotCost := map[Kind]int64{}
-	for _, row := range rows {
-		gotCost[row.Kind] = row.CostMicroYuan
+	gotCost := map[string]int64{}
+	for _, row := range records {
+		gotCost[usageString(t, row, "kind")] = usageInt(t, row, "cost_micro_yuan")
 	}
-	if gotCost[KindChat] != 402 || gotCost[KindEmbedding] != 500 {
+	if gotCost[string(KindChat)] != 402 || gotCost[string(KindEmbedding)] != 500 {
 		t.Fatalf("路由成本微元应为 chat=402 embed=500，得到 %+v", gotCost)
 	}
 }

@@ -1040,21 +1040,15 @@ paths:
       description: |
         请求体沿用 OpenAI Embeddings 的响应形状，并增加必填的 `purpose`：
         `query` 是用户检索查询，`document` 是材料、题目等待索引的文本。用途由请求体
-        明确给出，不从缓存请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
+        明确给出，不从其他请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
         来源（百炼原生接口的 `text_type`），OpenAI 兼容来源保持原请求含义。`input`
         只接受字符串或字符串数组，条数上限由 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS`
         决定。服务端按路由的 `max_batch` 把一次请求拆成几批并发发给同一个来源，再
         按原顺序合并，`index` 从 0 连续编号；一批失败时整次请求换下一个来源重做，
         同一次请求的向量因此总是来自同一个来源。`dimensions` 与模型配置不一致时返回
-        400 `invalid_request`。只有 `purpose=document` 且请求头带
-        `X-Zhixin-Embedding-Cache: 1` 时，服务端在嵌入成功之后才把向量写入共享嵌入
-        池，重复写入不覆盖已有向量；查询请求不会写入共享池。
+        400 `invalid_request`。服务端不保存向量，每次请求都直接转发给来源
+        （ADR-0156 决定 1）。
       parameters:
-        - name: X-Zhixin-Embedding-Cache
-          in: header
-          required: false
-          description: 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
-          schema: { type: string }
         - name: X-Zhixin-Workload
           in: header
           required: false
@@ -1079,51 +1073,6 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-
-  /v1/llm/embeddings/lookup:
-    post:
-      tags: [llm]
-      summary: 批量查找已缓存的嵌入向量
-      description: |
-        按对外模型和文本哈希查找共享嵌入池里已经算过的文档向量，命中时客户端不再
-        重复嵌入。`hashes` 是
-        片段文本按 UTF-8 字节计算的 SHA-256 小写十六进制，单次最多
-        `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条，与 `/v1/llm/embeddings` 一致。响应只含
-        命中的条目，全部未命中不是错误；查找不消耗额度，不写 `llm_usage`，访问日志
-        与嵌入接口一样只记录路由、状态与字节数。`embedding` 是小端序 FP16 的 base64，
-        客户端解码之后按现有方式归一化。缓存属于派生数据，可以从业务库与嵌入服务
-        重建：只在 `purpose=document` 且客户端带 `X-Zhixin-Embedding-Cache: 1` 的
-        嵌入请求成功之后写入，随清除云端数据与删除账号一起删除，不进入数据包与整库
-        备份（ADR-0030、ADR-0133）。
-      parameters:
-        - name: X-Zhixin-Workload
-          in: header
-          required: false
-          description: |
-            `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
-            这类可以等的后台批次；两者都只影响并发与内存的排队顺序，不改变返回内容。
-            省略时按 `query` 处理，旧客户端因此不受限制。
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/EmbeddingLookupRequest" }
-      responses:
-        "200":
-          description: 命中的向量；全部未命中时 `vectors` 为空数组并省略 `dimensions`
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/EmbeddingLookupResult" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "403":
-          description: "`contact_unverified`：账号还没有任何一种已验证的登录方式，托管额度未开放"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "413": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
   /v1/materials/pdf/parse:
@@ -1389,26 +1338,6 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProbe" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
-  /admin/v1/usage:
-    get:
-      tags: [admin]
-      security: [{ admin: [] }]
-      summary: 托管模型的每日用量与路由汇总
-      description: 只读视图。按日给出对话与嵌入的用量，按路由给出区间总量与逐日用量；另按模型给出嵌入池的查找命中与写入条数，不含账号、文本与哈希。
-      parameters:
-        - name: days
-          in: query
-          description: 包含今天，按服务端时区计算
-          schema: { type: integer, minimum: 1, maximum: 30, default: 7 }
-      responses:
-        "200":
-          description: 按日及按路由汇总的托管调用
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AdminUsageReport" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
   /admin/v1/key-usage:
     get:
       tags: [admin]
@@ -2018,34 +1947,6 @@ components:
           properties:
             prompt_tokens: { type: integer, format: int64 }
             total_tokens: { type: integer, format: int64 }
-    EmbeddingLookupRequest:
-      type: object
-      required: [model, hashes]
-      additionalProperties: false
-      properties:
-        model: { type: string }
-        hashes:
-          type: array
-          description: 片段文本按 UTF-8 字节计算的 SHA-256，小写十六进制
-          items: { type: string }
-    EmbeddingLookupResult:
-      type: object
-      required: [model, vectors]
-      properties:
-        model: { type: string, description: 对外模型名 }
-        dimensions:
-          type: integer
-          description: 模型配置的维度；没有配置时取命中行的维度，全部未命中时省略
-        vectors:
-          type: array
-          description: 命中的条目，顺序与请求无关
-          items: { $ref: "#/components/schemas/EmbeddingLookupVector" }
-    EmbeddingLookupVector:
-      type: object
-      required: [hash, embedding]
-      properties:
-        hash: { type: string, description: 请求里的文本哈希 }
-        embedding: { type: string, description: 小端序 FP16 的 base64 }
     AdminProbe:
       type: object
       required: [ok, latency_ms]
@@ -2127,81 +2028,6 @@ components:
         `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
         向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
         来源时为 `openai`。
-    AdminUsageCounts:
-      type: object
-      required: [attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens, input_tokens, cached_tokens, first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens, first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports, cost_micro_yuan]
-      properties:
-        attempts: { type: integer, format: int64, description: 尝试路由的次数，嵌入拆批仍计一次 }
-        first_attempts: { type: integer, format: int64, description: 每次请求首次执行的路由尝试 }
-        failover_attempts: { type: integer, format: int64, description: 同一请求内首次尝试失败后实际执行的路由尝试 }
-        successes: { type: integer, format: int64 }
-        truncated_attempts: { type: integer, format: int64, description: 达到输出上限的尝试 }
-        canceled_attempts: { type: integer, format: int64, description: 客户端取消或断开时未完成的尝试 }
-        tokens: { type: integer, format: int64, description: 原始 token 合计；按 0 结算的尝试不计入，嵌入没有用量时的估算量只记在 estimated_tokens }
-        estimated_tokens: { type: integer, format: int64, description: 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减 }
-        input_tokens: { type: integer, format: int64, description: 上游报告的输入量之和；没有报告时为 0 }
-        cached_tokens: { type: integer, format: int64, description: input_tokens 中命中上游缓存的部分，用于计算缓存命中占比 }
-        first_input_tokens: { type: integer, format: int64, description: 首次尝试报告的输入量之和 }
-        first_cached_tokens: { type: integer, format: int64, description: 首次尝试的输入量中命中缓存的部分 }
-        failover_input_tokens: { type: integer, format: int64, description: 故障切换后执行的尝试报告的输入量之和 }
-        failover_cached_tokens: { type: integer, format: int64, description: 故障切换后的输入量中命中缓存的部分 }
-        first_input_reports: { type: integer, format: int64, description: 首次尝试中来源给出输入量的条数 }
-        first_cached_reports: { type: integer, format: int64, description: 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数 }
-        failover_input_reports: { type: integer, format: int64, description: 故障切换后的尝试中来源给出输入量的条数 }
-        failover_cached_reports: { type: integer, format: int64, description: 故障切换后的尝试中也给出 cached_tokens 的条数 }
-        cost_micro_yuan: { type: integer, format: int64, description: 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0 }
-    AdminUsageDay:
-      type: object
-      required: [day, chat, embedding]
-      properties:
-        day: { type: string, format: date }
-        chat: { $ref: "#/components/schemas/AdminUsageCounts" }
-        embedding: { $ref: "#/components/schemas/AdminUsageCounts" }
-    AdminUsageRoute:
-      type: object
-      required: [model, kind, provider_id, upstream_model, usage, daily]
-      properties:
-        model: { type: string }
-        kind: { $ref: "#/components/schemas/ModelKind" }
-        provider_id: { type: string }
-        upstream_model: { type: string }
-        usage: { $ref: "#/components/schemas/AdminUsageCounts" }
-        daily:
-          type: object
-          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
-          additionalProperties: { $ref: "#/components/schemas/AdminUsageCounts" }
-    AdminUsageCacheCounts:
-      type: object
-      required: [hits, writes]
-      properties:
-        hits: { type: integer, format: int64, description: 查找命中的条数 }
-        writes: { type: integer, format: int64, description: 写入池的条数 }
-    AdminUsageCache:
-      type: object
-      required: [model, hits, writes, daily]
-      properties:
-        model: { type: string, description: 对外模型名 }
-        hits: { type: integer, format: int64, description: 查找命中的条数合计 }
-        writes: { type: integer, format: int64, description: 写入池的条数合计 }
-        daily:
-          type: object
-          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
-          additionalProperties: { $ref: "#/components/schemas/AdminUsageCacheCounts" }
-    AdminUsageReport:
-      type: object
-      required: [timezone, daily, routes, cache]
-      properties:
-        timezone: { type: string }
-        daily:
-          type: array
-          items: { $ref: "#/components/schemas/AdminUsageDay" }
-        routes:
-          type: array
-          items: { $ref: "#/components/schemas/AdminUsageRoute" }
-        cache:
-          type: array
-          description: 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
-          items: { $ref: "#/components/schemas/AdminUsageCache" }
     AdminKeyUsageCounts:
       type: object
       required: [cost_micro_yuan, reserved_micro_yuan, input_tokens, cached_tokens, attempts, failures]
@@ -2318,7 +2144,7 @@ components:
       properties:
         feature:
           type: string
-          description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+          description: library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
         used_installs: { type: integer, format: int64, description: 用过该功能的去重安装数 }
         active_installs: { type: integer, format: int64, description: 全设备日活的去重安装数（使用率分母） }
     AdminFeatureWindow:
@@ -3156,7 +2982,7 @@ components:
           description: 当天进入过入口的功能名称，服务端按白名单去重；可选
           items:
             type: string
-            description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+            description: library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
     TelemetryFeaturesPing:
       type: object
       required: [install_id]
@@ -3173,4 +2999,4 @@ components:
           description: 当天新用过或尚未发送的功能名称；服务端按白名单去重
           items:
             type: string
-            description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+            description: library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export

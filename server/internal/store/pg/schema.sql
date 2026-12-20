@@ -247,44 +247,6 @@ CREATE TABLE llm_charge_pending (
 -- 补查按创建时间取最早的一批；行在收齐之后立即删除，正常时这张表接近空的。
 CREATE INDEX llm_charge_pending_created_idx ON llm_charge_pending (created_at);
 
--- 每条模型路由的每日汇总，与账号额度各自记录。
---
--- input_tokens 与 cached_tokens 是合计；first_* 与 failover_* 是同一组数字按
--- “这次请求实际执行的第一条路由”与“此前的尝试失败后接手的路由”拆开的两栏。
--- *_reports 是上报条数：input_reports 记来源给了 input_tokens 的尝试数，
--- cached_reports 记其中也给了 cached_tokens 的尝试数。来源报了 0 与来源没有这个
--- 字段是两件事，前者算零命中，后者只增加两者的差额（上游缺报），因此命中率与
--- 上报覆盖率要分开算。
-CREATE TABLE llm_route_usage (
-  day               DATE NOT NULL,
-  kind              TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'pdf')),
-  model             TEXT NOT NULL,
-  provider_id       TEXT NOT NULL,
-  upstream_model    TEXT NOT NULL,
-  attempts          BIGINT NOT NULL,
-  first_attempts    BIGINT NOT NULL,
-  failover_attempts BIGINT NOT NULL,
-  successes         BIGINT NOT NULL,
-  truncated_attempts BIGINT NOT NULL,
-  canceled_attempts BIGINT NOT NULL,
-  tokens            BIGINT NOT NULL,
-  estimated_tokens  BIGINT NOT NULL,
-  input_tokens      BIGINT NOT NULL,
-  cached_tokens     BIGINT NOT NULL,
-  first_input_tokens      BIGINT NOT NULL,
-  first_cached_tokens     BIGINT NOT NULL,
-  failover_input_tokens   BIGINT NOT NULL,
-  failover_cached_tokens  BIGINT NOT NULL,
-  first_input_reports     BIGINT NOT NULL,
-  first_cached_reports    BIGINT NOT NULL,
-  failover_input_reports  BIGINT NOT NULL,
-  failover_cached_reports BIGINT NOT NULL,
-  -- 按路由单价计算的成本合计，单位微元（1 元 = 1000000 微元，ADR-0072）。路由尚未
-  -- 配置单价或未产生结算时记 0。
-  cost_micro_yuan         BIGINT NOT NULL DEFAULT 0 CHECK (cost_micro_yuan >= 0),
-  PRIMARY KEY (day, kind, model, provider_id, upstream_model)
-);
-
 -- 应用内反馈：登录与否都可以提交，不关联账号，删号也不影响已经提交的反馈。
 -- 正文与诊断摘要是用户主动写的，服务端不解析；读取由管理员直接查这张表，
 -- 不另开列表接口（ADR-0025）。
@@ -335,7 +297,7 @@ CREATE TABLE install_feature_active (
   install_hash  TEXT NOT NULL,
   day           DATE NOT NULL,
   feature       TEXT NOT NULL CHECK (feature IN
-    ('records', 'search', 'ai_chat', 'review_plan', 'materials', 'memory', 'sync_backup', 'import_export')),
+    ('library', 'search', 'ai_chat', 'todo', 'materials', 'memory', 'sync_backup', 'import_export')),
   PRIMARY KEY (install_hash, day, feature)
 );
 
@@ -512,65 +474,6 @@ CREATE TABLE llm_route (
   PRIMARY KEY (model, provider_id, upstream_model)
 );
 CREATE INDEX llm_route_provider ON llm_route(provider_id);
-
--- 共享嵌入池：一段文本在同一个对外模型下只存一份元数据，原文与向量各存一个
--- 对象，键是 chunks/<文本哈希> 与 embeddings/<对外模型>/<哈希前两位>/<文本哈希>
--- （ADR-0030 决定第 3 条）。检索索引由客户端维护，服务端只承担“模型与文本到
--- 向量”这一层；池是派生数据，可以从业务库与嵌入服务重建，不进入数据包与整库
--- 备份，字节不进关系库（8 GiB 压在系统盘上会占掉两成，还会被每日 pg_dump
--- 复制十四天，见该 ADR 的替代方案）。
---
--- 主键是模型与文本哈希，不含账号：同一个模型与同一段文本算出的向量与谁先算
--- 无关，公共教材因此只付一次嵌入费用。dim 是向量的分量数，向量本体是对象存储
--- 里的 FP16；bytes 是这一条对应的原文与向量两个对象的字节合计，实例级上限按
--- 它求和（见 ZHIXIN_LLM_EMBEDDING_CACHE_BYTES）。写入重复时 ON CONFLICT DO
--- NOTHING，已经算过的向量保持原值；命中时同一条语句更新 last_used_at，上限按
--- 它淘汰最久未用的条目。
-CREATE TABLE embedding_vector (
-  model         TEXT NOT NULL,                     -- 对外模型名
-  text_hash     TEXT NOT NULL CHECK (text_hash ~ '^[0-9a-f]{64}$'),
-  dim           INTEGER NOT NULL CHECK (dim BETWEEN 1 AND 8192),
-  bytes         BIGINT NOT NULL CHECK (bytes >= 0), -- 原文对象与向量对象的字节合计
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_used_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (model, text_hash)
-);
--- 实例级上限淘汰按 last_used_at 取最久未用的条目，不按账号过滤。
-CREATE INDEX embedding_vector_by_used ON embedding_vector(last_used_at);
-
--- 账号与池里条目的链接：哪个账号存过哪一段文本。主键按账号、模型与文本哈希，
--- 删号时随外键级联；查找按池返回、不查这张表，它只服务于删除与回收：先删链接，
--- 再删没有任何链接的元数据行与两类对象，只被一个账号用过的片段因此同时回收，
--- 被别的账号用过的那一行保留（ADR-0030 决定第 3 条）。
-CREATE TABLE embedding_cache_link (
-  user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
-  model       TEXT NOT NULL,
-  text_hash   TEXT NOT NULL CHECK (text_hash ~ '^[0-9a-f]{64}$'),
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (user_id, model, text_hash)
-);
--- 清除一个账号的数据之后回收只被它用过的条目，按 (model, text_hash) 查链接。
-CREATE INDEX embedding_cache_link_by_vector ON embedding_cache_link(model, text_hash);
-
--- 嵌入池的清除代次：清空云端数据时加一，之前发出的嵌入请求即使之后才写回来，
--- 也因为代次对不上而被丢弃（ADR-0037）。比较的对象是链接：元数据可以与别的
--- 账号共用，代次只决定这次请求能不能写链接。账号删除时随外键级联。
-CREATE TABLE embedding_cache_generation (
-  user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
-  generation  BIGINT NOT NULL DEFAULT 0
-);
-
--- 嵌入池按自然日与对外模型汇总的查找命中与写入计数（ADR-0030 实施方案第 5 节
--- 第 8 条）。它和路由用量同一个出口：后台能看出命中比例，重建慢时能分辨是没
--- 命中还是对象存储慢。只记录数字，不含账号、文本与哈希；与实例用量一样不与账号
--- 关联，删号与清空云端数据都不减少它。
-CREATE TABLE embedding_cache_usage (
-  day     DATE NOT NULL,                          -- ZHIXIN_TIMEZONE 下的自然日
-  model   TEXT NOT NULL,                          -- 对外模型名
-  hits    BIGINT NOT NULL DEFAULT 0,
-  writes  BIGINT NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, model)
-);
 
 -- ADR-0143，来源与路由分别记录冷却和试探租约。
 CREATE TABLE llm_health (

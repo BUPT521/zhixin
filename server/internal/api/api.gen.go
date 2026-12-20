@@ -667,7 +667,7 @@ type AdminFeatureUsage struct {
 	// ActiveInstalls 全设备日活的去重安装数（使用率分母）
 	ActiveInstalls int64 `json:"active_installs"`
 
-	// Feature records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+	// Feature library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
 	Feature string `json:"feature"`
 
 	// UsedInstalls 用过该功能的去重安装数
@@ -1112,115 +1112,6 @@ type AdminSettingsInput struct {
 	RegisterEmailDomains []string `json:"register_email_domains"`
 }
 
-// AdminUsageCache defines model for AdminUsageCache.
-type AdminUsageCache struct {
-	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
-	Daily map[string]AdminUsageCacheCounts `json:"daily"`
-
-	// Hits 查找命中的条数合计
-	Hits int64 `json:"hits"`
-
-	// Model 对外模型名
-	Model string `json:"model"`
-
-	// Writes 写入池的条数合计
-	Writes int64 `json:"writes"`
-}
-
-// AdminUsageCacheCounts defines model for AdminUsageCacheCounts.
-type AdminUsageCacheCounts struct {
-	// Hits 查找命中的条数
-	Hits int64 `json:"hits"`
-
-	// Writes 写入池的条数
-	Writes int64 `json:"writes"`
-}
-
-// AdminUsageCounts defines model for AdminUsageCounts.
-type AdminUsageCounts struct {
-	// Attempts 尝试路由的次数，嵌入拆批仍计一次
-	Attempts int64 `json:"attempts"`
-
-	// CachedTokens input_tokens 中命中上游缓存的部分，用于计算缓存命中占比
-	CachedTokens int64 `json:"cached_tokens"`
-
-	// CanceledAttempts 客户端取消或断开时未完成的尝试
-	CanceledAttempts int64 `json:"canceled_attempts"`
-
-	// CostMicroYuan 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0
-	CostMicroYuan int64 `json:"cost_micro_yuan"`
-
-	// EstimatedTokens 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减
-	EstimatedTokens int64 `json:"estimated_tokens"`
-
-	// FailoverAttempts 同一请求内首次尝试失败后实际执行的路由尝试
-	FailoverAttempts int64 `json:"failover_attempts"`
-
-	// FailoverCachedReports 故障切换后的尝试中也给出 cached_tokens 的条数
-	FailoverCachedReports int64 `json:"failover_cached_reports"`
-
-	// FailoverCachedTokens 故障切换后的输入量中命中缓存的部分
-	FailoverCachedTokens int64 `json:"failover_cached_tokens"`
-
-	// FailoverInputReports 故障切换后的尝试中来源给出输入量的条数
-	FailoverInputReports int64 `json:"failover_input_reports"`
-
-	// FailoverInputTokens 故障切换后执行的尝试报告的输入量之和
-	FailoverInputTokens int64 `json:"failover_input_tokens"`
-
-	// FirstAttempts 每次请求首次执行的路由尝试
-	FirstAttempts int64 `json:"first_attempts"`
-
-	// FirstCachedReports 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数
-	FirstCachedReports int64 `json:"first_cached_reports"`
-
-	// FirstCachedTokens 首次尝试的输入量中命中缓存的部分
-	FirstCachedTokens int64 `json:"first_cached_tokens"`
-
-	// FirstInputReports 首次尝试中来源给出输入量的条数
-	FirstInputReports int64 `json:"first_input_reports"`
-
-	// FirstInputTokens 首次尝试报告的输入量之和
-	FirstInputTokens int64 `json:"first_input_tokens"`
-
-	// InputTokens 上游报告的输入量之和；没有报告时为 0
-	InputTokens int64 `json:"input_tokens"`
-	Successes   int64 `json:"successes"`
-
-	// Tokens 原始 token 合计；按 0 结算的尝试不计入，嵌入没有用量时的估算量只记在 estimated_tokens
-	Tokens int64 `json:"tokens"`
-
-	// TruncatedAttempts 达到输出上限的尝试
-	TruncatedAttempts int64 `json:"truncated_attempts"`
-}
-
-// AdminUsageDay defines model for AdminUsageDay.
-type AdminUsageDay struct {
-	Chat      AdminUsageCounts   `json:"chat"`
-	Day       openapi_types.Date `json:"day"`
-	Embedding AdminUsageCounts   `json:"embedding"`
-}
-
-// AdminUsageReport defines model for AdminUsageReport.
-type AdminUsageReport struct {
-	// Cache 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
-	Cache    []AdminUsageCache `json:"cache"`
-	Daily    []AdminUsageDay   `json:"daily"`
-	Routes   []AdminUsageRoute `json:"routes"`
-	Timezone string            `json:"timezone"`
-}
-
-// AdminUsageRoute defines model for AdminUsageRoute.
-type AdminUsageRoute struct {
-	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
-	Daily         map[string]AdminUsageCounts `json:"daily"`
-	Kind          ModelKind                   `json:"kind"`
-	Model         string                      `json:"model"`
-	ProviderId    string                      `json:"provider_id"`
-	UpstreamModel string                      `json:"upstream_model"`
-	Usage         AdminUsageCounts            `json:"usage"`
-}
-
 // ApiKey defines model for ApiKey.
 type ApiKey struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -1313,34 +1204,6 @@ type EmbeddingList struct {
 		PromptTokens int64 `json:"prompt_tokens"`
 		TotalTokens  int64 `json:"total_tokens"`
 	} `json:"usage"`
-}
-
-// EmbeddingLookupRequest defines model for EmbeddingLookupRequest.
-type EmbeddingLookupRequest struct {
-	// Hashes 片段文本按 UTF-8 字节计算的 SHA-256，小写十六进制
-	Hashes []string `json:"hashes"`
-	Model  string   `json:"model"`
-}
-
-// EmbeddingLookupResult defines model for EmbeddingLookupResult.
-type EmbeddingLookupResult struct {
-	// Dimensions 模型配置的维度；没有配置时取命中行的维度，全部未命中时省略
-	Dimensions *int `json:"dimensions,omitempty"`
-
-	// Model 对外模型名
-	Model string `json:"model"`
-
-	// Vectors 命中的条目，顺序与请求无关
-	Vectors []EmbeddingLookupVector `json:"vectors"`
-}
-
-// EmbeddingLookupVector defines model for EmbeddingLookupVector.
-type EmbeddingLookupVector struct {
-	// Embedding 小端序 FP16 的 base64
-	Embedding string `json:"embedding"`
-
-	// Hash 请求里的文本哈希
-	Hash string `json:"hash"`
 }
 
 // EmbeddingPurpose `query` 表示用户发出的检索查询，`document` 表示材料、题目等进入索引的文本。
@@ -1916,12 +1779,6 @@ type GetAdminV1RetentionParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
 }
 
-// GetAdminV1UsageParams defines parameters for GetAdminV1Usage.
-type GetAdminV1UsageParams struct {
-	// Days 包含今天，按服务端时区计算
-	Days *int `form:"days,omitempty" json:"days,omitempty"`
-}
-
 // PostV1AuthLoginVerificationJSONBody defines body for PostV1AuthLoginVerification for application/json ContentType.
 type PostV1AuthLoginVerificationJSONBody struct {
 	Identifier string `json:"identifier"`
@@ -1976,21 +1833,10 @@ type DeleteV1CloudJSONBody struct {
 
 // PostV1LlmEmbeddingsParams defines parameters for PostV1LlmEmbeddings.
 type PostV1LlmEmbeddingsParams struct {
-	// XZhixinEmbeddingCache 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
-	XZhixinEmbeddingCache *string `json:"X-Zhixin-Embedding-Cache,omitempty"`
-
 	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
 	// 这类可以等的后台批次；后台批次在账号并发与实例内存上只能用前台之外的
 	// 剩余容量，占不到时返回 429，由客户端稍后重试。省略时按 `query` 处理。
 	// 这个请求头只影响调度，不改变请求体里 `purpose` 决定的向量用途。
-	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
-}
-
-// PostV1LlmEmbeddingsLookupParams defines parameters for PostV1LlmEmbeddingsLookup.
-type PostV1LlmEmbeddingsLookupParams struct {
-	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
-	// 这类可以等的后台批次；两者都只影响并发与内存的排队顺序，不改变返回内容。
-	// 省略时按 `query` 处理，旧客户端因此不受限制。
 	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
 }
 
@@ -2161,9 +2007,6 @@ type PostV1FeedbackJSONRequestBody = Feedback
 
 // PostV1LlmEmbeddingsJSONRequestBody defines body for PostV1LlmEmbeddings for application/json ContentType.
 type PostV1LlmEmbeddingsJSONRequestBody = EmbeddingRequest
-
-// PostV1LlmEmbeddingsLookupJSONRequestBody defines body for PostV1LlmEmbeddingsLookup for application/json ContentType.
-type PostV1LlmEmbeddingsLookupJSONRequestBody = EmbeddingLookupRequest
 
 // PostV1LlmResponsesJSONRequestBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONRequestBody PostV1LlmResponsesJSONBody
@@ -2530,9 +2373,6 @@ type ServerInterface interface {
 	// PutAdminV1Settings 更新可动态调整的实例运行配置
 	// (PUT /admin/v1/settings)
 	PutAdminV1Settings(w http.ResponseWriter, r *http.Request)
-	// GetAdminV1Usage 托管模型的每日用量与路由汇总
-	// (GET /admin/v1/usage)
-	GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params GetAdminV1UsageParams)
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -2605,9 +2445,6 @@ type ServerInterface interface {
 	// PostV1LlmEmbeddings Embeddings 代理，支持批量与查询、文档用途
 	// (POST /v1/llm/embeddings)
 	PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsParams)
-	// PostV1LlmEmbeddingsLookup 批量查找已缓存的嵌入向量
-	// (POST /v1/llm/embeddings/lookup)
-	PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsLookupParams)
 	// GetV1LlmModels 当前可用的模型，OpenAI 列表格式
 	// (GET /v1/llm/models)
 	GetV1LlmModels(w http.ResponseWriter, r *http.Request)
@@ -3514,39 +3351,6 @@ func (siw *ServerInterfaceWrapper) PutAdminV1Settings(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
-// GetAdminV1Usage operation middleware
-func (siw *ServerInterfaceWrapper) GetAdminV1Usage(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetAdminV1UsageParams
-
-	// ------------- Optional query parameter "days" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "days"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAdminV1Usage(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetHealthz operation middleware
 func (siw *ServerInterfaceWrapper) GetHealthz(w http.ResponseWriter, r *http.Request) {
 
@@ -4013,25 +3817,6 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "X-Zhixin-Embedding-Cache" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Embedding-Cache")]; found {
-		var XZhixinEmbeddingCache string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Embedding-Cache", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Embedding-Cache", valueList[0], &XZhixinEmbeddingCache, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Embedding-Cache", Err: err})
-			return
-		}
-
-		params.XZhixinEmbeddingCache = &XZhixinEmbeddingCache
-
-	}
-
 	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
 		var XZhixinWorkload string
@@ -4053,47 +3838,6 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1LlmEmbeddings(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PostV1LlmEmbeddingsLookup operation middleware
-func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PostV1LlmEmbeddingsLookupParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
-		var XZhixinWorkload string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Workload", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Workload", valueList[0], &XZhixinWorkload, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Workload", Err: err})
-			return
-		}
-
-		params.XZhixinWorkload = &XZhixinWorkload
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1LlmEmbeddingsLookup(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4857,7 +4601,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/quota", wrapper.GetV1LlmQuota)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/responses", wrapper.PostV1LlmResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings", wrapper.PostV1LlmEmbeddings)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings/lookup", wrapper.PostV1LlmEmbeddingsLookup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)
@@ -4869,7 +4612,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.DeleteAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.PutAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/providers/{id}/test", wrapper.PostAdminV1ProvidersIdTest)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/usage", wrapper.GetAdminV1Usage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/key-usage", wrapper.GetAdminV1KeyUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/retention", wrapper.GetAdminV1Retention)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues", wrapper.GetAdminV1ErrorsIssues)

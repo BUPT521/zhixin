@@ -59,13 +59,9 @@ type Stores struct {
 	Backups  backup.Store
 	Blobs    blobs.Store
 	Quota    llmproxy.QuotaStore
-	Usage    llmproxy.UsageStore
 	payments *nowpay.Handler
 	// Catalog 保存管理后台配置的模型来源与路由（ADR-0029）。
-	Catalog llmproxy.Catalog
-	// Cache 保存按账号隔离的嵌入向量缓存（ADR-0030），派生数据，清空云端数据
-	// 与删号时一并删除。
-	Cache     llmproxy.EmbeddingCache
+	Catalog   llmproxy.Catalog
 	Feedback  feedback.Repository
 	Retention RetentionStore
 	Settings  admin.SettingStore
@@ -99,26 +95,22 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 	} else {
 		payments = nowpay.NewDisabledHandler(log, cfg.RateLimitKeys)
 	}
-	// PostgreSQL owns metadata, while backups, attachments and the embedding
-	// pool share the object store for their bytes. Account deletion must remove
-	// those objects too.
+	// PostgreSQL owns metadata, while backups and attachments share the object
+	// store for their bytes. Account deletion must remove those objects too.
 	blobStore := pg.NewBlobStore(db)
-	cacheStore := pg.NewEmbeddingCache(db)
 	return Stores{
 		Auth:          db,
 		Sync:          db,
 		Backups:       db,
 		Blobs:         blobStore,
 		Quota:         db,
-		Usage:         db,
 		payments:      payments,
 		Catalog:       db,
-		Cache:         cacheStore,
 		Feedback:      db,
 		Retention:     db,
 		Settings:      db,
 		Objects:       objects,
-		DeleteAccount: DeleteAccountData(db.DeleteUserObjects, blobStore.DeleteUser, cacheStore.DeleteUser),
+		DeleteAccount: DeleteAccountData(db.DeleteUserObjects, blobStore.DeleteUser),
 		Ready: func(ctx context.Context) error {
 			if err := db.Ping(ctx); err != nil {
 				return err
@@ -178,9 +170,6 @@ func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, 
 func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool, mailer auth.Mailer) (http.Handler, error) {
 	if cfg.NowPay != nil && cfg.DatabaseURL == "" {
 		return nil, errors.New("ZHIXIN_NOWPAY_PRODUCT_ID requires PostgreSQL")
-	}
-	if !setup {
-		retireLegacyEmbeddingCache(ctx, st.Cache, st.Settings, log)
 	}
 	startup, err := prepareStartup(ctx, cfg, st.Catalog, log, rand.Reader, setup)
 	if err != nil {
@@ -286,7 +275,8 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
 	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
-	backupSvc := backup.NewService(st.Backups, st.Objects, st.Blobs, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
+	// 附件前缀的遗留字节由 blobs 包的对账负责，备份包只管备份。
+	backupSvc := backup.NewService(st.Backups, st.Objects, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
 	backupSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
 	backupSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
 	backupSvc.SetLogger(log)
@@ -309,23 +299,27 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	}); ok {
 		blobSvc.SetInstallMarkerChecker(marker.HasInstallMarker)
 	}
+	blobSvc.SetObjectStore(st.Objects)
+	blobSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
+	blobSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
+	if checker, ok := st.Auth.(interface {
+		HasAnyUser(context.Context) (bool, error)
+	}); ok {
+		blobSvc.SetAccountChecker(checker.HasAnyUser)
+	}
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
 
 	// 云端清除编排备份、提交序列、附件与遗留对象；清除与写请求的互斥、清除
 	// 期间写请求的 409 由进程内的 cloudOperations 中间件保证（审查 9.3 的 V10）。
 	// 管理后台注销账号与清除共用同一个对象：两条路径都按前缀删对象存储里的字节，
 	// 都要独占这个账号的云端写入。
-	purgeSvc := cloudpurge.New(st.Backups, st.Sync, st.Blobs, st.Cache, st.Objects)
+	purgeSvc := cloudpurge.New(st.Backups, st.Sync, st.Blobs, st.Objects)
 	cloudOps := newCloudOperations(cfg.DatabaseURL != "")
 
 	adminGuard := admin.Middleware(admin.Options{Token: cfg.AdminToken, Limiter: adminLimits, ClientHost: clientHost})
 
 	llmProxy := llmproxy.NewRoutedHandler(cfg.LLM, startup.router, st.Quota, st.Quota, cfg.Location, log)
-	llmProxy.SetUsageStore(st.Usage)
 	llmProxy.SetPDFParser(st.Blobs, blobSvc, nil)
-	// 嵌入向量缓存是派生数据：按账号隔离，命中时省掉嵌入与计费；清除云端数据
-	// 期间不写，清除与删号时一并删除（ADR-0030）。
-	llmProxy.SetEmbeddingCache(st.Cache)
 	llmProxy.SetConcurrencyLimit(cfg.LLM.ConcurrentPerUser)
 	if cfg.LLM.RequireVerifiedContact {
 		llmProxy.SetContactVerifier(func(ctx context.Context, _ string) (bool, error) {
@@ -430,6 +424,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		go syncSvc.PruneLoop(ctx, log)
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
+		go blobSvc.ReconcileLoop(ctx, log)
 		if cache, ok := st.Blobs.(llmproxy.PDFPageCache); ok {
 			go periodic.Run(ctx, time.Hour, func() {
 				if err := cache.PrunePDFPages(ctx); err != nil {
@@ -445,16 +440,6 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 					log.Error("prune attachment rows without bytes", slog.String("error", err.Error()))
 				}
 			})
-		}
-		// 嵌入池的对账：每小时只比当天写入的范围，全量列举放在每周（ADR-0030
-		// 实施方案第 5 节第 7 条）；受 ZHIXIN_RECONCILE_ENABLED 总开关控制（Z10）。
-		if cfg.ReconcileEnabled {
-			if cache, ok := st.Cache.(embeddingCacheReconciler); ok {
-				go reconcileEmbeddingCacheHourly(ctx, cache, log)
-				go reconcileEmbeddingCacheWeekly(ctx, cache, log)
-			}
-		} else {
-			log.Info("embedding pool reconcile disabled")
 		}
 	}
 

@@ -815,3 +815,13 @@ func pgTime(t time.Time) (pgtype.Timestamptz, error) {
 	}
 	return pgtype.Timestamptz{Time: t, Valid: true}, nil
 }
+
+// pgDate 把 YYYY-MM-DD 转成 PostgreSQL 的 date。格式不对时返回错误并由调用方
+// 上抛：以前给零值会让用量悄悄记到“没有这一天”上，查出来的数看着像 0。
+func pgDate(day string) (pgtype.Date, error) {
+	parsed, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return pgtype.Date{}, fmt.Errorf("pg: 自然日 %q 不是 YYYY-MM-DD: %w", day, err)
+	}
+	return pgtype.Date{Time: parsed, Valid: true}, nil
+}

@@ -105,10 +105,10 @@ func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 	if err := h.stores.Retention.RecordInstallActive(ctx, "install-a", day(-1), "0.4.0", "android", []string{"search"}); err != nil {
 		t.Fatalf("seed yesterday: %v", err)
 	}
-	if err := h.stores.Retention.RecordInstallActive(ctx, "install-a", day(0), "1.0.0", "android", []string{"records", "search"}); err != nil {
+	if err := h.stores.Retention.RecordInstallActive(ctx, "install-a", day(0), "1.0.0", "android", []string{"library", "search"}); err != nil {
 		t.Fatalf("seed install-a: %v", err)
 	}
-	if err := h.stores.Retention.RecordInstallActive(ctx, "install-b", day(0), "1.0.0", "ios", []string{"records"}); err != nil {
+	if err := h.stores.Retention.RecordInstallActive(ctx, "install-b", day(0), "1.0.0", "ios", []string{"library"}); err != nil {
 		t.Fatalf("seed install-b: %v", err)
 	}
 	// 登录设备只写全设备日活与功能位：一个用了查找，另一个当天没有用八项功能；
@@ -155,8 +155,8 @@ func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 	for _, row := range report.Features {
 		features[row.Feature] = row
 	}
-	if features["records"].UsedInstalls != 2 || features["records"].ActiveInstalls != 4 {
-		t.Fatalf("records 使用率不对：%+v", features["records"])
+	if features["library"].UsedInstalls != 2 || features["library"].ActiveInstalls != 4 {
+		t.Fatalf("library 使用率不对：%+v", features["library"])
 	}
 	if features["search"].UsedInstalls != 2 || features["search"].ActiveInstalls != 4 {
 		t.Fatalf("search 使用率不对：%+v", features["search"])
@@ -181,7 +181,7 @@ func TestAdminRetentionShowsProfileFeatureUsageAndWindows(t *testing.T) {
 	for _, row := range today.Features {
 		todayUse[row.Feature] = row.UsedInstalls
 	}
-	if todayUse["records"] != 2 || todayUse["search"] != 2 {
+	if todayUse["library"] != 2 || todayUse["search"] != 2 {
 		t.Fatalf("今天功能分子不对：%+v", today.Features)
 	}
 	yesterday := report.FeatureDaily[5]

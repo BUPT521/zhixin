@@ -9,18 +9,9 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/periodic"
 )
 
-// ReconcileGrace 是遗留对象要超过多久才会被对账删除。上传在对象与元数据之间
-// 有一段窗口：备份先写对象、后写元数据行，附件先写索引行、后写对象。宽限期把
-// 这段窗口排除在外，避免对账删掉一次还没写完的上传。一小时与 ADR-0037 决定的
-// 一致。
-const ReconcileGrace = time.Hour
-
-// AttachmentKeys 列出仍然登记在附件索引里的对象键，由附件存储实现。对账用它把
-// attachments/ 下的对象分成仍登记与遗留字节；装配处经 NewService 传入，对账
-// 不会只处理备份而让附件遗留字节一直占着对象存储。
-type AttachmentKeys interface {
-	ListAllKeys(ctx context.Context) ([]string, error)
-}
+// ReconcileGrace 是遗留对象要超过多久才会被对账处理；定义在 objectstore 里，
+// 附件对账用同一个值，这里只给本包的测试与说明留一个引用。
+const ReconcileGrace = objectstore.ReconcileGrace
 
 // SetReconcileInterval 设置后台对账的周期，与配置项
 // ZHIXIN_BACKUP_RECONCILE_INTERVAL 对应；设成 0 时只在启动时跑一次。
@@ -52,8 +43,8 @@ func (s *Service) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// Reconcile 清理 backups/ 与 attachments/ 下没有元数据的遗留对象，返回本轮移入隔离区
-// 与清理到期隔离对象的总数。
+// Reconcile 清理 backups/ 下没有元数据的遗留对象，返回本轮移入隔离区与清理到期
+// 隔离对象的总数。附件前缀的遗留对象由 blobs 包的对账负责，备份包只管备份。
 //
 // 为防止空库、错库或误配置导致整桶删除（Z10）：
 //  1. 开关关闭时直接返回；
@@ -80,11 +71,7 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	attachmentKeys, err := s.attachmentKeys.ListAllKeys(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if len(backupKeys) == 0 && len(attachmentKeys) == 0 {
+	if len(backupKeys) == 0 {
 		hasAccounts := false
 		if s.hasAccounts != nil {
 			hasAccounts, err = s.hasAccounts(ctx)
@@ -99,26 +86,16 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	}
 	now := s.now().UTC()
 	cutoff := now.Add(-ReconcileGrace)
-	handled := 0
-	for _, scope := range []struct {
-		prefix string
-		known  []string
-	}{
-		{prefix: objectstore.BackupObjectPrefix, known: backupKeys},
-		{prefix: objectstore.AttachmentObjectPrefix, known: attachmentKeys},
-	} {
-		live := make(map[string]bool, len(scope.known))
-		for _, key := range scope.known {
-			live[key] = true
-		}
-		count, err := objectstore.QuarantineOrphans(ctx, s.objects, scope.prefix, live, cutoff, now, log)
-		handled += count
-		if err != nil {
-			return handled, err
-		}
+	live := make(map[string]bool, len(backupKeys))
+	for _, key := range backupKeys {
+		live[key] = true
+	}
+	handled, err := objectstore.QuarantineOrphans(ctx, s.objects, objectstore.BackupObjectPrefix, live, cutoff, now, log)
+	if err != nil {
+		return handled, err
 	}
 	purged, err := objectstore.PurgeQuarantine(ctx, s.objects,
-		[]string{objectstore.BackupObjectPrefix, objectstore.AttachmentObjectPrefix}, now, log)
+		[]string{objectstore.BackupObjectPrefix}, now, log)
 	handled += purged
 	return handled, err
 }
