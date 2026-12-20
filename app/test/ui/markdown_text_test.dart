@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart'
@@ -153,6 +154,75 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  final formula = List.filled(35, 'x').join('+');
+  final columns = List.generate(12, (i) => 'column$i').join('|');
+  final wideBlocks = {
+    '代码块': '```dart\nfinal value = $formula;\n```',
+    '块级公式': '\$\$$formula\$\$',
+    '行内公式': '公式 \$$formula\$ 结束',
+    '表格': '|$columns|\n|${'---|' * 12}\n|$columns|',
+  };
+  for (final block in wideBlocks.entries) {
+    testWidgets('窄屏${block.key}支持触摸和鼠标横拖，竖拖仍滚动对话', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 480));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        app(
+          '${block.value}\n\n${_longAnswer()}',
+          scrollable: true,
+          large: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final horizontal = find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+      );
+      final x = tester.state<ScrollableState>(horizontal).position;
+      final y = tester
+          .state<ScrollableState>(
+            find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .position;
+      expect(x.maxScrollExtent, greaterThan(0));
+      await tester.drag(horizontal, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(x.pixels, greaterThan(0));
+      expect(y.pixels, 0);
+      x.jumpTo(0);
+      await tester.pump();
+      await tester.drag(
+        horizontal,
+        const Offset(-100, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(x.pixels, greaterThan(0));
+      await tester.drag(horizontal, const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(y.pixels, greaterThan(0));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        app(
+          '${block.value}\n\n继续生成',
+          streaming: true,
+          disableAnimations: true,
+          scrollable: true,
+          large: true,
+        ),
+      );
+      await tester.pump();
+      await tester.drag(horizontal, const Offset(-100, 0));
+      await tester.pump();
+      expect(
+        tester.state<ScrollableState>(horizontal).position.pixels,
+        greaterThan(0),
+      );
+    });
+  }
+
   testWidgets('末批突发和收尾期间追加的文字都在各自窗口内完全可见', (tester) async {
     var calls = 0;
     final buffer = StreamingReplyBuffer(onSettled: () => calls++)..begin(null);

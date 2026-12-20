@@ -138,7 +138,8 @@ void main() {
       markdown.styleSheet.table?.headerBackground,
       zhixinTheme.colorScheme.primaryFixed,
     );
-    expect(markdown.styleSheet.table?.overflow, TableOverflow.wrap);
+    expect(markdown.styleSheet.table?.overflow, TableOverflow.scroll);
+    expect(markdown.styleSheet.latex?.scrollBlockHorizontally, isTrue);
   });
 
   test('深浅两套主题的正文、主色与底色都有足够对比度', () {

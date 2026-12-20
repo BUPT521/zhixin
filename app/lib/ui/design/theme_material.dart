@@ -159,6 +159,7 @@ ThemeData _materialTheme(_Tokens tokens) {
           height: 1.4,
         ),
         styleSheet: GptMarkdownStyleSheet(
+          latex: const LatexStyle(scrollBlockHorizontally: true),
           table: TableStyle(
             borderColor: palette.border,
             borderWidth: 1,
@@ -171,7 +172,7 @@ ThemeData _materialTheme(_Tokens tokens) {
             headerTextStyle: text.bodyMedium.copyWith(
               fontWeight: FontWeight.w600,
             ),
-            overflow: TableOverflow.wrap,
+            overflow: TableOverflow.scroll,
           ),
           codeBlock: CodeBlockStyle(
             backgroundColor: palette.code,

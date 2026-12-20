@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -65,6 +66,7 @@ class MarkdownText extends StatelessWidget {
         config: GptMarkdownConfig(
           style: textStyle,
           html: false,
+          inlineLatexBuilder: _inlineFormula,
           imageBuilder: _blockedImage,
           onLinkTap: (url, _) => _openLink(context, url),
         ),
@@ -76,7 +78,16 @@ class MarkdownText extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        markdown,
+        // 只扩展正文内部的横向拖动，外层对话列表仍使用平台默认手势。
+        ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(
+            dragDevices: {
+              ...ScrollConfiguration.of(context).dragDevices,
+              PointerDeviceKind.mouse,
+            },
+          ),
+          child: markdown,
+        ),
         if (streaming)
           Padding(
             padding: EdgeInsets.only(top: theme.space.sm),
@@ -88,6 +99,14 @@ class MarkdownText extends StatelessWidget {
       ],
     );
   }
+
+  static InlineSpan _inlineFormula(InlineLatexBuildDetails details) =>
+      details.asWidgetSpan(
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: details.defaultWidget(),
+        ),
+      );
 
   Widget _blockedImage(
     BuildContext context,
