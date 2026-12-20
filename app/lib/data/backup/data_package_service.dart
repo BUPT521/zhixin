@@ -20,7 +20,6 @@ import '../db/raw_executor.dart';
 import '../db/sqlite_settings.dart';
 import '../../domain/rules/time_policy.dart';
 import 'backup_manifest.dart';
-import 'encrypted_package.dart';
 import '../../domain/models/restore_inspection.dart';
 import 'restore_journal.dart';
 import 'restore_validation.dart';
@@ -219,127 +218,6 @@ class DataPackageService {
       return await target.readAsBytes();
     } finally {
       await _deleteQuietly(temp);
-    }
-  }
-
-  /// 是否为 `ZHIXIN-ENC-1` 认证加密包；恢复入口据此决定是否先问口令。
-  static bool isEncryptedPackage(Uint8List bytes) =>
-      EncryptedPackage.hasMagic(bytes);
-
-  /// 只读文件头的 magic，判断选中的文件是否为认证加密包。
-  static Future<bool> isEncryptedPackageFile(String path) async {
-    try {
-      if (!await File(path).exists()) return false;
-      final input = await File(path).open();
-      try {
-        final header = await input.read(encryptedPackageMagic.length);
-        return EncryptedPackage.hasMagic(Uint8List.fromList(header));
-      } finally {
-        await input.close();
-      }
-    } on FileSystemException {
-      return false;
-    }
-  }
-
-  /// 把当前空间导出成认证加密包写到 [path]（格式见 [EncryptedPackage]）。
-  ///
-  /// 先复用 [exportPackageTo] 生成临时 zip，再由后台隔离区按块加密；目标先写
-  /// 同目录的 `.partial`，成功后改名，失败时删掉半成品与临时 zip。包上限仍按
-  /// [budget] 在 zip 那一层判断，加密只增加文件头与每块的认证标签。
-  Future<void> exportEncryptedPackageTo(
-    String path, {
-    required String password,
-  }) async {
-    final temp = await Directory.systemTemp.createTemp(
-      'zhixin_encrypted_export_',
-    );
-    final plain = File(p.join(temp.path, 'package.zip'));
-    final partial = File('$path.partial');
-    final target = File(path);
-    try {
-      await exportPackageTo(plain.path);
-      await Isolate.run(
-        () => const EncryptedPackage().encryptFile(
-          sourcePath: plain.path,
-          targetPath: partial.path,
-          password: password,
-        ),
-      );
-      if (await target.exists()) await target.delete();
-      await partial.rename(target.path);
-    } catch (_) {
-      try {
-        if (await partial.exists()) await partial.delete();
-      } catch (_) {
-        // 半成品删不掉时留给下次导出覆盖，不影响本次失败结果。
-      }
-      rethrow;
-    } finally {
-      await _deleteQuietly(temp);
-    }
-  }
-
-  /// 整包字节的加密导出入口；界面走 [exportEncryptedPackageTo] 的文件流方式。
-  Future<Uint8List> exportEncryptedPackage({required String password}) async {
-    final temp = await Directory.systemTemp.createTemp(
-      'zhixin_encrypted_bytes_',
-    );
-    final target = File(p.join(temp.path, 'package.zhixin.enc'));
-    try {
-      await exportEncryptedPackageTo(target.path, password: password);
-      return await target.readAsBytes();
-    } finally {
-      await _deleteQuietly(temp);
-    }
-  }
-
-  /// 解密加密包并按 [inspectPackage] 的同一套规则预检。
-  ///
-  /// 兼容已经持有字节的调用方；整包先落成临时文件，解密与预检都按路径读取。
-  /// 认证失败与损坏统一抛 [BackupException]（[encryptedPackageCorruptMessage]）。
-  Future<RestoreInspection> inspectEncryptedPackage(
-    Uint8List bytes, {
-    required String password,
-  }) async {
-    final temp = await Directory.systemTemp.createTemp(
-      '${restoreStagingPrefix}bytes_',
-    );
-    try {
-      final source = File(p.join(temp.path, 'package.zhixin.enc'));
-      await source.writeAsBytes(bytes, flush: true);
-      return await inspectEncryptedPackageFile(source.path, password: password);
-    } finally {
-      await _deleteQuietly(temp);
-    }
-  }
-
-  /// 解密文件形式的加密包，再把解出的普通 zip 交给同一个按路径预检。
-  ///
-  /// 解密按认证分块逐块落盘，明文临时 zip 在预检返回前删除；返回的预检产物
-  /// 只指向它自己的隔离暂存目录。解密只校验格式、长度与认证，包结构、版本、
-  /// 预算与附件哈希仍只有一份实现。
-  Future<RestoreInspection> inspectEncryptedPackageFile(
-    String path, {
-    required String password,
-  }) async {
-    final plain = await Directory.systemTemp.createTemp(
-      '${restoreStagingPrefix}decrypt_',
-    );
-    try {
-      final plainPath = p.join(plain.path, 'package.zip');
-      final maxPlaintextBytes = budget.maxPackageBytes;
-      await Isolate.run(
-        () => const EncryptedPackage().decryptFile(
-          sourcePath: path,
-          targetPath: plainPath,
-          password: password,
-          maxPlaintextBytes: maxPlaintextBytes,
-        ),
-      );
-      return await inspectPackageFile(plainPath);
-    } finally {
-      await _deleteQuietly(plain);
     }
   }
 

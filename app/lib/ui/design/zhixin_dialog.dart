@@ -21,6 +21,9 @@ import 'zhixin_glass.dart';
 /// [barrierDismissible] 为假时点遮罩不关闭对话框，只留按钮这一个出口；同意
 /// 对话框用它，避免没读完就关掉。
 ///
+/// 卡片的左右边距默认是 Forui 的 40；日期选择这类内容本身较宽的对话框传入
+/// 更小的 [insetPadding]，让月历的七列有地方摆。
+///
 /// 遮罩的整屏模糊与长按快捷菜单同一档，按动画分成四档复用现成的滤镜
 /// （[ZhixinGlass.dialogBarrierFilter]）：forui 默认每帧新建一个整屏高斯核，
 /// 关闭时与页面自己的工作挤在一起会掉帧。卡片的底色与长按快捷菜单同取
@@ -29,6 +32,7 @@ Future<T?> showZhixinDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  EdgeInsetsGeometry? insetPadding,
 }) {
   return forui.showFDialog<T>(
     context: context,
@@ -38,7 +42,14 @@ Future<T?> showZhixinDialog<T>({
     ),
     builder: (context, style, animation) => forui.FDialog(
       animation: animation,
-      style: ZhixinGlass.dialogStyle(context),
+      style: insetPadding == null
+          ? ZhixinGlass.dialogStyle(context)
+          : forui.FDialogStyleDelta.delta(
+              decoration: forui.DecorationDelta.value(
+                ZhixinGlass.frostedCard(context),
+              ),
+              insetPadding: forui.EdgeInsetsGeometryDelta.value(insetPadding),
+            ),
       builder: (context, style) => builder(context),
     ),
   );

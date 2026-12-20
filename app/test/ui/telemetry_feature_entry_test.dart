@@ -1,13 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/features/cloud_backup_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -246,20 +244,6 @@ void main() {
     await openMineEntry(tester, '导出本地备份');
 
     expect(entries, ['import_export']);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('打开加密导出入口记 import_export，取消口令仍已进入入口', (tester) async {
-    final entries = <String>[];
-    await openWithRecorder(tester, entries);
-
-    await openMineEntry(tester, '导出加密备份');
-
-    expect(entries, ['import_export']);
-    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
-    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
-    await settle(tester);
-    expect(find.byType(ZhixinDialogLayout), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

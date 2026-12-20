@@ -2,20 +2,21 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import 'haptics.dart';
 import 'theme.dart';
 import '../shared/workspace_widgets.dart';
-import 'zhixin_calendar.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_sheet.dart';
 
 /// 选择日期；范围与返回值都按天对齐，初始日期落进范围里再打开。
 ///
 /// iOS 端使用底部毛玻璃面板承载原生滚轮选择器（[CupertinoDatePicker]），
-/// Android 与桌面端使用统一外观的紧凑日历对话框（[ZhixinDatePickerDialog]）。
+/// Android 与桌面端使用 Forui 现成的月历（[forui.FCalendar]），取消与确定
+/// 沿用本应用对话框的按钮。
 Future<DateTime?> showZhixinDatePicker({
   required BuildContext context,
   required DateTime initialDate,
@@ -39,7 +40,9 @@ Future<DateTime?> showZhixinDatePicker({
   final today = AppScope.maybeOf(context)?.timePolicy.now ?? DateTime.now();
   final picked = await showZhixinDialog<DateTime>(
     context: context,
-    builder: (_) => ZhixinDatePickerDialog(
+    // 月历按固定日格排七列，比确认框更宽；两侧边距收小一档给月历让位置。
+    insetPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 24),
+    builder: (_) => _ZhixinDatePickerDialog(
       initialDate: selected,
       firstDate: first,
       lastDate: last,
@@ -95,6 +98,194 @@ Future<TimeOfDay?> showZhixinTimePicker({
       child: child!,
     ),
   );
+}
+
+/// Android 与桌面端的日期对话框：Forui 月历加统一的取消与确定。
+///
+/// 范围、初始日期与今天由调用方给出；点选只更新这一次要交出的日期，点“确定”
+/// 才关掉对话框并返回。标题行与日格的大小按对话框实际宽度排，窄屏上不横向
+/// 溢出，放大字号时只收月历内部的比例。
+class _ZhixinDatePickerDialog extends StatefulWidget {
+  const _ZhixinDatePickerDialog({
+    required this.initialDate,
+    required this.firstDate,
+    required this.lastDate,
+    required this.today,
+  });
+
+  final DateTime initialDate;
+  final DateTime firstDate;
+  final DateTime lastDate;
+  final DateTime today;
+
+  @override
+  State<_ZhixinDatePickerDialog> createState() =>
+      _ZhixinDatePickerDialogState();
+}
+
+class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
+  late final DateTime _first = DateUtils.dateOnly(widget.firstDate);
+  late final DateTime _last = DateUtils.dateOnly(
+    widget.lastDate.isBefore(widget.firstDate)
+        ? widget.firstDate
+        : widget.lastDate,
+  );
+
+  late DateTime _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = DateUtils.dateOnly(widget.initialDate);
+    _selected = initial.isBefore(_first)
+        ? _first
+        : (initial.isAfter(_last) ? _last : initial);
+  }
+
+  /// Forui 要求今天落在可选范围里，范围整体在将来或过去时把今天收进最近的
+  /// 一天：那个月里本来就没有“今天”可高亮，收边之后只是让选中态有一处起点。
+  DateTime get _today {
+    final today = DateUtils.dateOnly(widget.today);
+    return today.isBefore(_first)
+        ? _first
+        : (today.isAfter(_last) ? _last : today);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Padding(
+      padding: EdgeInsets.only(top: theme.space.xl, bottom: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
+            child: Semantics(
+              header: true,
+              child: Text('选择日期', style: theme.text.titleMedium),
+            ),
+          ),
+          SizedBox(height: theme.space.lg),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Padding(
+                // 月历按七列排，左右各留一档很窄的边，给对话框本身的圆角让位。
+                padding: EdgeInsets.symmetric(horizontal: theme.space.xs),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    // 日格按七列均分可用宽度，收在 24 到 56 之间：窄屏不横向溢出，
+                    // 平板上也不把日格拉得过大。
+                    final daySize = (width / DateTime.daysPerWeek)
+                        .floorToDouble()
+                        .clamp(24.0, 56.0);
+                    // Forui 的标题行在 100% 字号下约 270 点宽，字号每放大一档多出
+                    // 约 128 点；标题行比日格总宽还宽时把月历里的字号收在放得下
+                    // 的比例，标题行与日期格因此不会横向溢出。
+                    final headerWidth = daySize * DateTime.daysPerWeek;
+                    final scale = MediaQuery.textScalerOf(context).scale(1);
+                    final maxScale = (1 + (headerWidth - 274) / 128).clamp(
+                      1.0,
+                      3.0,
+                    );
+                    return Center(
+                      child: MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          textScaler: TextScaler.linear(
+                            scale > maxScale ? maxScale : scale,
+                          ),
+                        ),
+                        child: forui.FCalendar.grid(
+                          control: forui.FGridCalendarControl(
+                            start: _first,
+                            end: _last,
+                            today: _today,
+                            initial: _selected,
+                          ),
+                          selectionControl:
+                              forui.FDateSelectionControl.managedSingle(
+                                initial: _selected,
+                                // 再点一次已选日期不取消选择：这个对话框总要交出一
+                                // 个日期。
+                                toggleable: false,
+                                onChange: (date) {
+                                  if (date == null) return;
+                                  ZhixinHaptics.selection();
+                                  _selected = DateTime(
+                                    date.year,
+                                    date.month,
+                                    date.day,
+                                  );
+                                },
+                              ),
+                          style: forui.FCalendarStyleDelta.delta(
+                            dayPickerStyle:
+                                forui.FCalendarDayPickerStyleDelta.delta(
+                                  daySize: Size.square(daySize),
+                                ),
+                            monthPickerStyle:
+                                forui.FCalendarMonthPickerStyleDelta.delta(
+                                  monthSize: Size(
+                                    daySize * DateTime.daysPerWeek / 3,
+                                    daySize,
+                                  ),
+                                ),
+                            yearPickerStyle:
+                                forui.FCalendarYearPickerStyleDelta.delta(
+                                  yearSize: Size(
+                                    daySize * DateTime.daysPerWeek / 3,
+                                    daySize,
+                                  ),
+                                ),
+                          ),
+                          dayBuilder:
+                              (context, styles, localizations, date, variants) {
+                                final style = styles.resolve(variants);
+                                return DecoratedBox(
+                                  decoration: style.background,
+                                  child: DecoratedBox(
+                                    decoration: style.foreground,
+                                    child: Center(
+                                      // 只写日号：中文的“日”字在等分的日格里放大字号
+                                      // 后会换行。
+                                      child: Text(
+                                        '${date.day}',
+                                        style: style.textStyle,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          SizedBox(height: theme.space.lg),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                cancelZhixinButton(context),
+                SizedBox(width: theme.space.sm),
+                confirmZhixinButton(
+                  context,
+                  label: '确定',
+                  onPress: () => Navigator.of(context).pop(_selected),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// iOS 日期与时间共用的滚轮面板：面板、标题行、取消与确定的返回值只在这里维护。
