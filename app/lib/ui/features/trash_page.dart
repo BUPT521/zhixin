@@ -15,7 +15,8 @@ import '../design/zhixin_toast.dart';
 /// 回收站：保留期内可以还原，到期或提前清理后本机不可恢复（02 第 3.9 节）。
 ///
 /// 只列本机有正文的删除，云端墓碑不在这一页出现；缺失附件的条目给出说明并
-/// 禁用还原，清理需要二次确认，等待同步确认的删除先不清理。
+/// 禁用还原，清理需要二次确认，等待同步确认的删除先不清理。清理之后本机只留
+/// 一条不带正文的墓碑，所以这一页也不会再显示它。
 class TrashPage extends StatefulWidget {
   const TrashPage({super.key});
 
@@ -102,7 +103,7 @@ class _TrashPageState extends State<TrashPage> {
     final first = await confirmZhixin(
       context: context,
       title: '提前清理「${entry.title}」',
-      content: const Text('清理后本机无法恢复，其他设备与已有备份不受影响。确定现在清理？'),
+      content: const Text('清理后本机正文与附件无法恢复，回收站条目会移除；其他设备与已有备份不受影响。确定现在清理？'),
       confirmLabel: '继续',
       destructive: true,
     );
@@ -110,7 +111,7 @@ class _TrashPageState extends State<TrashPage> {
     final second = await confirmZhixin(
       context: context,
       title: '再次确认清理',
-      content: const Text('这会删除本机的正文、附件与回执，之后无法在回收站还原。'),
+      content: const Text('这会清空本机的正文与附件、删除撤销回执，只保留一条删除标记，之后无法在回收站还原。'),
       confirmLabel: '清理',
       destructive: true,
     );
@@ -182,7 +183,7 @@ class _TrashPageState extends State<TrashPage> {
                       icon: FLucideIcons.trash2,
                       title: _filter == null ? '回收站是空的' : '没有这一类内容',
                       description: _filter == null
-                          ? '删除的目标、材料、题目、待办、记忆与讨论会在这里保留 30 天。'
+                          ? '删除的目标、材料、题目、待办、记忆与讨论会在这里保留 14 天。'
                           : '换一个类型看看，或返回继续学习。',
                     )
                   else
@@ -199,8 +200,9 @@ class _TrashPageState extends State<TrashPage> {
   Widget _intro(ZhixinTheme theme) => Padding(
     padding: EdgeInsets.only(bottom: theme.space.tight),
     child: Text(
-      '删除的内容在本机保留 30 天，只有本机还有正文与附件时才能还原。'
-      '到期或提前清理只影响本机，整库备份仍可能含旧数据。',
+      '删除的内容在本机保留 14 天，只有本机还有正文与附件时才能还原。'
+      '到期或提前清理只清空本机保存的正文与附件，保留一条删除标记；'
+      '整库备份仍可能含旧数据。',
       style: theme.text.bodySmall.copyWith(
         color: theme.colors.onSurfaceVariant,
       ),

@@ -66,8 +66,8 @@ enum TrashPurgeResult { purged, deferred }
 ///
 /// 只列本机有正文的软删除行；云端墓碑只说明别处删过，不在这里出现。还原按原
 /// 主键、新时间和空删除时间同步，附件缺失时先提示从备份恢复。到期或用户提前
-/// 清理时先确认删除事实已经同步，再删正文、回执与依赖行，附件由维护任务按引用
-/// 回收。
+/// 清理时先确认删除事实已经同步，再把父行改成只留删除标记的轻量墓碑、删掉回执
+/// 与子行，附件由维护任务按引用回收。
 class TrashService {
   TrashService(
     this._db,
@@ -154,10 +154,15 @@ class TrashService {
     });
   }
 
-  /// 永久清理一条记录。
+  /// 永久清理一条记录：子表硬删除，父行只留下轻量墓碑。
   ///
   /// 删除事实还在待推队列里且账号可用网络时先不清理，等这一轮同步确认；否则
-  /// 本机删掉正文之后，另一端还没有墓碑可对齐。
+  /// 本机清掉正文之后，另一端还没有墓碑可对齐。
+  ///
+  /// 父行不再物理删除：清空正文与关联列，保留 `id`、`deleted_at` 与审计列，再按
+  /// 软删除的写法登记 `sync_outbox`。云端 Sync v2 的永久轻量墓碑同样只保留删除
+  /// 事实，所以本机与云端对“已经清理”的理解一致；父行还在，外键
+  /// `ON DELETE SET NULL` 就不会在清理时静默改写子行且不更新 `updated_at`。
   Future<TrashPurgeResult> purge(TrashEntry entry) async {
     if (await _deletePending(entry.kind.table, entry.id) &&
         await _syncActive()) {
@@ -206,20 +211,13 @@ class TrashService {
         case TrashKind.planItem:
           break;
       }
-      await deleteRows(
-        txn.executor,
+      // 墓碑只留主键、删除时间与审计列；正文与关联列清空之后，回收站列表的
+      // 正文条件不再成立，界面上不会再出现这一条。
+      await txn.updateValues(
         entry.kind.table,
-        where: 'id = ?',
-        whereArgs: [entry.id],
+        entry.id,
+        _tombstoneValues(entry.kind),
       );
-      txn.touchTable(entry.kind.table);
-      await deleteRows(
-        txn.executor,
-        'sync_outbox',
-        where: 'table_name = ? AND row_id = ?',
-        whereArgs: [entry.kind.table, entry.id],
-      );
-      txn.touchTable('sync_outbox');
       await deleteRows(
         txn.executor,
         'app_meta',
@@ -230,6 +228,66 @@ class TrashService {
     });
     return TrashPurgeResult.purged;
   }
+
+  /// 墓碑要清空的列：`id`、`deleted_at` 与 `created_at` 不在其中，`updated_at`
+  /// 由 [WriteTransaction.updateValues] 写成清理时刻并登记待推。
+  ///
+  /// 必填列回到列默认值；`material.source_kind` 没有空值且受枚举约束，保留原
+  /// 值。子行已经在上面硬删除，所以页数、消息数这类计数一并归零。
+  Map<String, Object?> _tombstoneValues(TrashKind kind) => switch (kind) {
+    TrashKind.goal => {'title': '', 'target_date': null},
+    TrashKind.material => {
+      'goal_id': null,
+      'title': '',
+      'source_file_name': null,
+      'source_file_hash': null,
+      'last_read_page': 1,
+      'total_pages': 0,
+      'outline_json': null,
+      'parse_status': 'ready',
+    },
+    TrashKind.question => {
+      'goal_id': null,
+      'conversation_id': null,
+      'origin_message_id': null,
+      'material_id': null,
+      'page_no': null,
+      'stem': '',
+      'image_hashes_json': '[]',
+      'reference_solution': '',
+      'mastery': 'unmastered',
+      'hint_level': 0,
+      'interval_days': 0,
+      'review_count': 0,
+      'next_review_at': null,
+      'last_attempted_at': null,
+    },
+    TrashKind.planItem => {
+      'goal_id': null,
+      'conversation_id': null,
+      'question_id': null,
+      'material_id': null,
+      'page_no': null,
+      'title': '',
+      'note': '',
+      'status': 'todo',
+      'due_at': null,
+      'completed_at': null,
+    },
+    TrashKind.memory => {
+      'content': '',
+      'is_pinned': false,
+      'valid_until': null,
+      'source_kind': 'user',
+      'source_id': null,
+    },
+    TrashKind.conversation => {
+      'goal_id': null,
+      'material_id': null,
+      'title': '',
+      'ended_at': null,
+    },
+  };
 
   /// 清理过了保留期的记录，返回实际清理的条数；待同步确认的先跳过。
   Future<int> purgeExpired({DateTime? now}) async {

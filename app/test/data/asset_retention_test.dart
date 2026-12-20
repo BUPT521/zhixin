@@ -177,7 +177,7 @@ void main() {
     expect(await fileExists(pageOld), isFalse);
   });
 
-  test('保留期按整 30 天算，边界当天仍保留', () async {
+  test('保留期按整 14 天算，边界当天仍保留', () async {
     final boundary = await put([21]);
     final stale = await put([22]);
     clock.now = clock().add(const Duration(days: 2));

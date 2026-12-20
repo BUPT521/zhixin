@@ -91,7 +91,7 @@ void main() {
     expect(
       await tester.runAsync(() => scope!.testing.tasks.byId(itemId)),
       isNull,
-      reason: '两次确认之后正文与本机记录一起删掉',
+      reason: '两次确认之后正文清空，只留一条不显示的墓碑',
     );
     expect(find.text('整理错题'), findsNothing);
     expect(find.text('回收站是空的'), findsOneWidget);

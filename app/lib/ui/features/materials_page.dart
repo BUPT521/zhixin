@@ -520,7 +520,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「${material.title}」',
-      content: const Text('材料与它的页码会移入回收站，保留 30 天，可以在“我的 → 回收站”还原。'),
+      content: const Text('材料与它的页码会移入回收站，保留 14 天，可以在“我的 → 回收站”还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
