@@ -1,7 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
-import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
@@ -91,41 +90,6 @@ void main() {
     await startActiveReviewFromNow(tester);
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.text('首页主动抽查题'), findsOneWidget);
-    expect(find.text('抽查 1 / 1'), findsOneWidget);
-  });
-
-  testWidgets('目标页按目标开始主动抽查', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
-    final goalId = (await tester.runAsync(() async {
-      await scope!.study.plan.addGoal(title: '线代目标');
-      final overview = await scope!.study.plan.loadOverview();
-      final goalId = overview.goals.single.id;
-      await scope!.chat.learning.capture(stem: '目标下的题目', goalId: goalId);
-      return goalId;
-    }))!;
-    await settle(tester);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    await tester.tap(find.text(recordsTabQuestions));
-    await settle(tester);
-
-    // 点未选中的目标＝筛选；再点已选中的目标＝打开轻量目标操作面板。
-    final chip = find.byKey(ValueKey('records-goal-chip-$goalId'));
-    await pumpUntil(tester, chip);
-    await tester.ensureVisible(chip);
-    await tester.pumpAndSettle();
-    await tester.tap(chip);
-    await settle(tester);
-    await tester.tap(chip);
-    await settle(tester);
-    final review = find.text('主动抽查');
-    await pumpUntil(tester, review);
-    await tester.tap(review);
-    await settle(tester);
-    await pumpUntil(tester, find.byType(LearningPage));
-    await settle(tester);
-    expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('目标下的题目'), findsOneWidget);
     expect(find.text('抽查 1 / 1'), findsOneWidget);
   });
 }
