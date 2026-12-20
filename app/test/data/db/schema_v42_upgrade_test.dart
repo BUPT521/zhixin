@@ -314,6 +314,9 @@ void main() {
         "INSERT INTO app_meta VALUES ('sync_generation', '2', '$t1')",
       );
       legacy.execute(
+        "INSERT INTO app_meta VALUES ('sync_baseline_push_started', '1', '$t1')",
+      );
+      legacy.execute(
         "INSERT INTO app_meta VALUES ('day_cutoff_hour', '4', '$t1')",
       );
       legacy.execute(
@@ -438,6 +441,7 @@ void main() {
       expect(meta['sync_restore_pending'], '1');
       expect(meta.containsKey('sync_last_seq'), isFalse);
       expect(meta.containsKey('sync_generation'), isFalse);
+      expect(meta.containsKey('sync_baseline_push_started'), isFalse);
       expect(meta.containsKey('day_cutoff_hour'), isFalse);
       expect(meta.containsKey('conversation_delete:c9'), isTrue);
     } finally {

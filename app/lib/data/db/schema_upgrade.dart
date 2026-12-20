@@ -1333,7 +1333,8 @@ Future<void> _populateUpgradedDatabaseV37(
         key == 'focus_timer_state_json' ||
         key.startsWith('plugin.enabled.') ||
         key == 'sync_last_seq' ||
-        key == 'sync_generation') {
+        key == 'sync_generation' ||
+        key == 'sync_baseline_push_started') {
       continue;
     }
     await insertRow(txn, 'app_meta', row, replace: true);
