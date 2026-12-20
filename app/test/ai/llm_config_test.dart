@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/llm_config.dart';
-import 'package:zhixin/ai/llm_config_store.dart';
 import 'package:zhixin/ai/llm_protocol.dart';
 import 'package:zhixin/domain/models/result.dart';
 
