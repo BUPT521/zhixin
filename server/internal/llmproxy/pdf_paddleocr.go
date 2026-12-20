@@ -318,7 +318,7 @@ func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, wan
 			return nil, errors.New("paddleocr layoutParsingResults is malformed")
 		}
 		for _, page := range pages {
-			texts = append(texts, page.Markdown.Text)
+			texts = append(texts, paddleOCRReadableText(page.Markdown.Text))
 		}
 	}
 	if len(texts) != want {
