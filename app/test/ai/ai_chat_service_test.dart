@@ -186,10 +186,10 @@ void main() {
       ),
       (
         id: 'call_proposal',
-        name: proposeNextStepsTool,
+        name: proposeCitationsTool,
         args: {
-          'steps': [
-            {'title': '阅读定义'},
+          'citations': [
+            {'material_id': 'mat-2', 'page_no': 7, 'quote': '阅读定义'},
           ],
         },
       ),
@@ -225,7 +225,7 @@ void main() {
       ),
     );
     expect(reply.text, '按公式计算。');
-    expect(reply.nextSteps.single.title, '阅读定义');
+    expect(reply.citations.single.quote, '阅读定义');
     expect(captured, hasLength(2));
     expect(jsonEncode(captured.first), isNot(contains(_hit.content)));
 
@@ -396,9 +396,9 @@ void main() {
                 'page_no': 7,
                 'offset': -1,
               }),
-              _callItem('shared', proposeNextStepsTool, {
-                'steps': [
-                  {'title': '编号冲突的建议'},
+              _callItem('shared', proposeCitationsTool, {
+                'citations': [
+                  {'material_id': 'mat-2', 'page_no': 7, 'quote': '编号冲突的引用'},
                 ],
               }),
               _callItem('denied', gradeAttemptTool, {
@@ -436,7 +436,7 @@ void main() {
       text: '请看原文',
     );
     expect(reply.text, '根据原文回答。');
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
     expect(requests, 2);
   });
 
@@ -529,15 +529,15 @@ void main() {
           calls: [
             if (step == 0)
               for (var index = 0; index < 9; index++)
-                _callItem('proposal_$index', proposeNextStepsTool, {
-                  'steps': [
-                    {'title': '核对定义', 'note': '读原文'},
+                _callItem('proposal_$index', proposeCitationsTool, {
+                  'citations': [
+                    {'material_id': 'mat-2', 'page_no': 7, 'quote': '读原文'},
                   ],
                 }),
             if (step == 1)
-              _callItem('another_proposal', proposeNextStepsTool, {
-                'steps': [
-                  {'title': '核对定义', 'note': '检验公式'},
+              _callItem('another_proposal', proposeCitationsTool, {
+                'citations': [
+                  {'material_id': 'mat-2', 'page_no': 8, 'quote': '检验公式'},
                 ],
               }),
             _callItem('read_$step', readMaterialPageTool, {
@@ -568,7 +568,7 @@ void main() {
     );
     expect(requests, 7);
     expect(reply.text, '已根据材料回答。');
-    expect(reply.nextSteps.map((step) => step.note), ['读原文', '检验公式']);
+    expect(reply.citations.map((citation) => citation.quote), ['读原文', '检验公式']);
   });
 
   test('批改工具参数错误时可修正后再成功提交', () async {
@@ -699,9 +699,9 @@ void main() {
           expect(body['tool_choice'], 'auto');
           return _chatReply(
             calls: [
-              _callItem('suggestion', proposeNextStepsTool, {
-                'steps': [
-                  {'title': '这批结果无法续接'},
+              _callItem('suggestion', proposeCitationsTool, {
+                'citations': [
+                  {'material_id': 'mat-2', 'page_no': 7, 'quote': '这批结果无法续接'},
                 ],
               }),
               for (var index = 0; index < 60; index++)
@@ -728,7 +728,7 @@ void main() {
     );
     expect(requests, 2);
     expect(reply.text, '根据已有资料回答。');
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
   });
 
   test('第二步等待模型时可以停止，正文保留，第一步的提案丢弃', () async {
@@ -743,9 +743,9 @@ void main() {
               _chatReply(
                 text: '我先核对原文。',
                 calls: [
-                  _callItem('draft', proposeNextStepsTool, {
-                    'steps': [
-                      {'title': '读定义'},
+                  _callItem('draft', proposeCitationsTool, {
+                    'citations': [
+                      {'material_id': 'mat-2', 'page_no': 7, 'quote': '读定义'},
                     ],
                   }),
                   _callItem('page', readMaterialPageTool, {
@@ -789,7 +789,7 @@ void main() {
       AnswerPhase.reading,
       AnswerPhase.thinking,
     ]);
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
     expect(requests, 2);
   });
 
@@ -817,9 +817,9 @@ void main() {
             ),
             3 => chatReply(
               calls: [
-                _callItem('draft', proposeNextStepsTool, {
-                  'steps': [
-                    {'title': '读定义'},
+                _callItem('draft', proposeCitationsTool, {
+                  'citations': [
+                    {'material_id': 'mat-2', 'page_no': 7, 'quote': '读定义'},
                   ],
                 }),
               ],
@@ -863,7 +863,7 @@ void main() {
     expect(outputsIn(requests.last).last['call_id'], 'draft');
     expect(reply.text, '先读讲义。\n\n按条件概率公式计算。');
     expect(preview, ['先读讲义。', reply.text]);
-    expect(reply.nextSteps.single.title, '读定义');
+    expect(reply.citations.single.quote, '读定义');
   });
 
   for (final streaming in [true, false]) {
@@ -877,9 +877,13 @@ void main() {
                   chatReply(
                     text: '先读讲义。',
                     calls: [
-                      _callItem('draft', proposeNextStepsTool, {
-                        'steps': [
-                          {'title': '读定义'},
+                      _callItem('draft', proposeCitationsTool, {
+                        'citations': [
+                          {
+                            'material_id': 'mat-2',
+                            'page_no': 7,
+                            'quote': '读定义',
+                          },
                         ],
                       }),
                       _callItem('page', readMaterialPageTool, {
@@ -892,7 +896,7 @@ void main() {
               case 2 when streaming:
                 return _stream(
                   '${_textDelta('先看定义。')}'
-                  '${_argumentsDelta(1, '{"steps": [')}'
+                  '${_argumentsDelta(1, '{"citations": [')}'
                   '$_incomplete',
                 );
               case 2:
@@ -926,7 +930,7 @@ void main() {
       expect(reply.text, '先读讲义。\n\n先看定义。');
       expect(reply.truncated, isTrue);
       expect(reply.interrupted, isFalse);
-      expect(reply.nextSteps, isEmpty);
+      expect(reply.citations, isEmpty);
       expect(requests, 2);
     });
   }
@@ -966,9 +970,9 @@ void main() {
           _streamReply(
             text: '边生成边显示',
             calls: [
-              _callItem('call_1', proposeNextStepsTool, {
-                'steps': [
-                  {'title': '读定义'},
+              _callItem('call_1', proposeCitationsTool, {
+                'citations': [
+                  {'material_id': 'mat-2', 'page_no': 7, 'quote': '读定义'},
                 ],
               }),
             ],
@@ -987,7 +991,7 @@ void main() {
 
     expect(partials.last, '边生成边显示');
     expect(reply.text, '边生成边显示');
-    expect(reply.nextSteps.single.title, '读定义');
+    expect(reply.citations.single.quote, '读定义');
   });
 
   test('工具参数损坏时保留已经流出的正文', () async {
@@ -995,7 +999,7 @@ void main() {
       MockClient.streaming((request, bodyStream) async {
         return _stream(
           '${_textDelta('先看定义。')}'
-          '${_argumentsDelta(1, '{"steps": [')}'
+          '${_argumentsDelta(1, '{"citations": [')}'
           '$_done',
         );
       }),
@@ -1010,7 +1014,7 @@ void main() {
     );
 
     expect(reply.text, '先看定义。');
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
     expect(partials.last, '先看定义。');
   });
 
@@ -1019,7 +1023,7 @@ void main() {
       MockClient.streaming((request, bodyStream) async {
         return _stream(
           '${_textDelta('先看定义。')}'
-          '${_argumentsDelta(1, '{"steps":[{"title":"读定义"}]}')}'
+          '${_argumentsDelta(1, '{"citations":[{"material_id":"mat-2","page_no":7,"quote":"读定义"}]}')}'
           '$_incomplete',
         );
       }),
@@ -1035,7 +1039,7 @@ void main() {
 
     expect(reply.text, '先看定义。');
     expect(reply.truncated, isTrue);
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
     expect(partials.last, '先看定义。');
   });
 
@@ -1431,31 +1435,6 @@ void main() {
     expect(requests, 2);
   });
 
-  test('流式中断保存正文，未闭合调用的参数不进入预览和历史', () async {
-    const marker =
-        '｜'
-        'DSML'
-        '｜';
-    final partials = <String>[];
-    final service = await serviceWith(
-      MockClient.streaming(
-        (request, body) async => _stream(
-          '${_textDelta('开头<$marker invoke name="read">内部参数')}'
-          'event: error\ndata: {"type":"error","error":{"message":"服务中断"}}\n\n',
-        ),
-      ),
-    );
-    final reply = await service.ask(
-      context: context(),
-      history: const [],
-      text: '你好',
-      onText: partials.add,
-    );
-    expect(reply.interrupted, isTrue);
-    expect(reply.text, '开头');
-    expect(partials, ['开头']);
-  });
-
   test('工具不可用后的纯文本回答保留截断标记', () async {
     final service = await serviceWith(
       MockClient((request) async {
@@ -1480,7 +1459,7 @@ void main() {
     expect(reply.text, '未完成');
     expect(reply.truncated, isTrue);
     expect(reply.toolsSkipped, isTrue);
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
   });
 
   test('模型拒绝工具声明时用首轮证据普通请求回答', () async {

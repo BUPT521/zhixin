@@ -53,8 +53,7 @@ class _SettingsPageState extends State<SettingsPage> {
   ThemeMode _themeMode = ThemeMode.system;
   ZhixinAccent _themeAccent = kDefaultAccent;
 
-  bool _reportCrashes = true;
-  bool _reportUsage = true;
+  bool _reporting = false;
   String? _activeStyleLabel;
 
   /// 手动检查更新进行中：按钮禁用，副标题改成读取状态。
@@ -194,8 +193,8 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 读本机保存的诊断设置与开发者模式是否已经解锁。
   Future<void> _loadLocal(AppScopeState scope) async {
     try {
-      final reportCrashes = await scope.settings.edit.crashReporting();
-      final reportUsage = await scope.accountServices.activeReport.enabled();
+      // 匿名使用统计与崩溃与诊断上报共用一个开关，默认关闭（ADR-0154 决定 4）。
+      final reporting = await scope.accountServices.activeReport.enabled();
       final developerMode = await scope.accountServices.account.developerMode();
       final personas = scope.settings.personas;
       await personas.load();
@@ -206,8 +205,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _developerMode = developerMode;
-        _reportCrashes = reportCrashes;
-        _reportUsage = reportUsage;
+        _reporting = reporting;
         _activeStyleLabel = activeStyleLabel;
         _loading = false;
       });
@@ -496,48 +494,26 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // 一个开关同时控制匿名使用统计与崩溃与诊断上报：默认关闭，
+              // 内测包与公开包同一口径（ADR-0154 决定 4）。
               ZhixinSwitch(
-                label: const Text('发送崩溃报告'),
-                description: const Text(
-                  '错误类型、分类与代码位置；不含学习内容。关闭之后立即停止上报，'
-                  '本机诊断记录仍单独保存。',
-                ),
-                value: _reportCrashes,
-                onChange: (value) async {
-                  final previous = _reportCrashes;
-                  final settings = AppScope.of(context).settings.edit;
-                  setState(() => _reportCrashes = value);
-                  try {
-                    await settings.setCrashReporting(value);
-                  } catch (_) {
-                    if (!context.mounted) return;
-                    setState(() => _reportCrashes = previous);
-                    _report(
-                      SettingsArea.diagnostics,
-                      '设置没有保存，可以再试一次',
-                      failed: true,
-                    );
-                  }
-                },
-              ),
-              const CardDivider(),
-              ZhixinSwitch(
-                label: const Text('匿名使用统计'),
+                label: const Text('匿名使用统计与崩溃报告'),
                 description: const Text(
                   '每天最多向服务端上报一次活跃：一个$telemetryCollected；'
                   '$telemetryDeviceActive'
-                  '关闭之后不再记录或上报。',
+                  '崩溃报告只含错误类型、分类与代码位置，不含学习内容。'
+                  '关闭之后立即停止记录与上报，本机诊断记录仍单独保存。',
                 ),
-                value: _reportUsage,
+                value: _reporting,
                 onChange: (value) async {
-                  final previous = _reportUsage;
-                  setState(() => _reportUsage = value);
+                  final previous = _reporting;
+                  setState(() => _reporting = value);
                   try {
                     await AppScope.of(context).accountServices.activeReport
                         .setEnabled(value);
                   } catch (_) {
                     if (!context.mounted) return;
-                    setState(() => _reportUsage = previous);
+                    setState(() => _reporting = previous);
                     _report(
                       SettingsArea.diagnostics,
                       '设置没有保存，可以再试一次',

@@ -346,7 +346,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     ActiveReportService report,
     UpdateCheckService updates,
   ) async {
-    await showTelemetryNoticeIfNeeded(context, report);
+    await showReportingNoticeIfNeeded(context, report);
     if (!mounted) return;
     await showStartupUpdateCheck(context, updates);
   }

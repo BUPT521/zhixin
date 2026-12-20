@@ -4,7 +4,6 @@ import '../domain/models/buddy_protocol.dart';
 class BuddyCapabilities {
   const BuddyCapabilities._({
     required this.memories,
-    required this.nextSteps,
     required this.citations,
     required this.proposeQuestion,
     required this.gradeAttempt,
@@ -15,7 +14,6 @@ class BuddyCapabilities {
   factory BuddyCapabilities.of(BuddyMode mode) => switch (mode) {
     BuddyMode.chat => const BuddyCapabilities._(
       memories: true,
-      nextSteps: true,
       citations: true,
       proposeQuestion: true,
       gradeAttempt: false,
@@ -26,7 +24,6 @@ class BuddyCapabilities {
     BuddyMode.explain ||
     BuddyMode.check => const BuddyCapabilities._(
       memories: true,
-      nextSteps: false,
       citations: true,
       proposeQuestion: false,
       gradeAttempt: false,
@@ -35,7 +32,6 @@ class BuddyCapabilities {
     ),
     BuddyMode.grade => const BuddyCapabilities._(
       memories: true,
-      nextSteps: true,
       citations: true,
       proposeQuestion: false,
       gradeAttempt: true,
@@ -45,7 +41,6 @@ class BuddyCapabilities {
   };
 
   final bool memories;
-  final bool nextSteps;
   final bool citations;
   final bool proposeQuestion;
   final bool gradeAttempt;

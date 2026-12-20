@@ -60,7 +60,7 @@ lib/
 ├── main.dart / app.dart / app_scope.dart   ← 启动、主题、开库与依赖装配
 ├── app_composition.dart / app_maintenance.dart / app_space_coordinator.dart ← 应用根装配、首帧后的索引与同步维护、账号空间切换
 ├── app_services.dart                        ← 七组服务（对话、学习、材料、记忆、设置、数据、账号）
-├── ai/                                     ← 模型配置、HTTP 客户端、搭子提示词、8 项扁平工具与代理循环
+├── ai/                                     ← 模型配置、HTTP 客户端、搭子提示词、7 项扁平工具与代理循环
 ├── application/                            ← 用例：对话、学习、计划、学习时长、端侧 PDF 与 PPTX 解析、按页 PDF 精细解析、检索、记忆、人格清单、设置、账号、行级同步、云端备份、撤销、更新检查与反馈
 ├── data/
 │   ├── db/                                 ← drift 表结构与索引（docs/01 的唯一结构来源）、开库、访问协调、无损升级与写入事务
@@ -82,9 +82,9 @@ native/zvec_bridge/                          ← C++ 桥接层：按路径加载
 hook/build.dart                              ← 原生资产构建钩子：编译上面的桥接层，Dart 侧用 @Native 绑定加载
 ```
 
-`ai/llm_client.dart` 是模型客户端的入口，只做导出：失败、取消与请求预算在 `ai/llm_failure.dart`，HTTP 收发与 SSE 读取在 `ai/llm_transport.dart`，Responses 的请求组装、流式事件解析与整段响应读取在 `ai/llm_protocol.dart`。`ai/ai_chat_service.dart` 按回答模式装配提示、工具和模型配置，`ai/llm_reply_reader.dart` 将增量或普通响应组装成单步结果，`ai/agent_loop.dart` 按调用顺序执行工具，并将助手消息和配对结果一起追加到续接上下文。8 项业务工具的扁平 JSON Schema、参数校验与提案解析位于 `ai/buddy_tools.dart`，工具注册表与批量调度位于 `ai/agent_tools.dart`，各模式开放的工具集合位于 `ai/buddy_capabilities.dart`，读取预算位于 `ai/agent_read_budget.dart`，单步输出上限位于 `ai/llm_config.dart`，提问与作答的请求说明在 `ai/buddy_prompts.dart`。
+`ai/llm_client.dart` 是模型客户端的入口，只做导出：失败、取消与请求预算在 `ai/llm_failure.dart`，HTTP 收发与 SSE 读取在 `ai/llm_transport.dart`，Responses 的请求组装、流式事件解析与整段响应读取在 `ai/llm_protocol.dart`。`ai/ai_chat_service.dart` 按回答模式装配提示、工具和模型配置，`ai/llm_reply_reader.dart` 将增量或普通响应组装成单步结果，`ai/agent_loop.dart` 按调用顺序执行工具，并将助手消息和配对结果一起追加到续接上下文。7 项业务工具的扁平 JSON Schema、参数校验与提案解析位于 `ai/buddy_tools.dart`，工具注册表与批量调度位于 `ai/agent_tools.dart`，各模式开放的工具集合位于 `ai/buddy_capabilities.dart`，读取预算位于 `ai/agent_read_budget.dart`，单步输出上限位于 `ai/llm_config.dart`，提问与作答的请求说明在 `ai/buddy_prompts.dart`。
 
-提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，分成 `buddy_system.md`、`buddy_prompts.md` 与 `buddy_tools.md` 三份，每份按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符。工具说明与 8 项扁平工具一一对应，另有只用于设置页连接测试的 `submit_probe`，不计入业务工具。回答质量评测样例在 `test/evaluation/answer_quality_cases.dart`，模拟响应回放按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
+提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，分成 `buddy_system.md`、`buddy_prompts.md` 与 `buddy_tools.md` 三份，每份按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符。工具说明与 7 项扁平工具一一对应，另有只用于设置页连接测试的 `submit_probe`，不计入业务工具。回答质量评测样例在 `test/evaluation/answer_quality_cases.dart`，模拟响应回放按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
 
 `application/service_runtime.dart` 是服务共用的运行环境：时间口径、数据代次、附件目录与模型调用失败的本机记录。应用根只装配一次，保存每日截止小时、整库恢复与清空之后，服务读到的是新值，不必给每个服务各传一个闭包；测试从 `test/support/service_runtime.dart` 取同一份装配。
 
@@ -163,13 +163,13 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 
 流式响应按 SSE 规范读取：一个事件可以由多行 `data:` 组成，空行才分发，注释行标记传输层仍然存活而跳过负载，`event:`、`id:`、`retry:` 字段不影响负载，首行带 BOM 也能读。评估过 `sse`、`flutter_client_sse`、`simple_sse` 等现成包，都不能同时满足“POST 流、逐行超时与取消、无空行收尾时 flush”，因此保留自研解析器。收到响应头后传输层单独维护 `livenessTimeout`（默认 15 秒），收到注释心跳或合法非输出事件时只延长存活时限，首个有效输出期限、有效输出空闲期限与整轮预算保持不变（[ADR-0119](../docs/adr/0119-流式链路取消、写期限、心跳与首字思考暂存.md)）。增量按事件名分支：正文取 `response.output_text.delta` 的 `delta`，工具参数取 `response.function_call_arguments.delta` 并按 `output_index` 累积，`response.output_item.done` 用事件顶层的 `output_index` 归位，给出的完整参数覆盖先前的分片，正文条目只在这次流一条正文增量都没收到时才补发文字，避免把同一段正文收两遍，结束由 `response.completed` 判定，`response.incomplete` 的 `incomplete_details.reason` 为 `max_output_tokens` 时按截断保留已经生成的正文并提示，其余原因按服务端错误处理并带上原因，`response.refusal.delta` 与整段响应里的 `refusal` 按拒答处理、提示用户换一种问法，`response.failed` 与流内 `error` 事件按服务端错误处理，其余事件忽略。服务端省略 `event:` 时按负载里的 `type` 判断。非 2xx 的响应体会读出服务端自己的说明，便于定位额度、模型名与登录状态的问题；上游提供方拒绝服务端 key 时服务端只回统一的 `upstream_failed`，不转发提供方的错误正文。
 
-回答正文使用 Markdown，模型在一轮里用 8 项扁平业务工具取资料与交回附带数据：`search_sources` 检索本机来源，`read_material_page` 读取本轮命中的原文页，`get_attempts` 查某道题的历次作答，`propose_question` 提交题目提案，`grade_attempt` 提交正式批改，`propose_citations` 提交带材料、页码与原文的引用，`propose_next_steps` 提交下一步学习事项，`manage_memory` 检索、新增、修改与删除长期记忆。工具直接声明业务 JSON Schema，没有 `input[].text` 的知识包壳，每项工具的参数、限制与返回值由 `ai/buddy_tools.dart` 与 `assets/prompts/buddy_tools.md` 共同定义，各模式开放哪些工具由 `BuddyCapabilities` 决定。参数有误时该次调用返回说明，本轮提案在回答成功完成之后才写入或展示；`manage_memory` 修改与删除只接受本轮看过的记忆编号，新增前先返回没看过的相似候选供模型合并，模型不能指定记忆范围，非置顶条目沿用当前目标或材料归属，`is_pinned` 为真时强制全局。上游偶发把工具调用写成 DSML 标记放在正文里，`ai/dsml_tool_calls.dart` 把它读回结构化调用并从正文删掉标记，读不出调用时只删标记并保留正文（[Issue #21](https://github.com/BUPT521/zhixin/issues/21)）。每轮的停止条件、材料范围与保存边界见 [00 第 9 节](../docs/00-产品定义.md#9-回答与工具调用)。
+回答正文使用 Markdown，模型在一轮里用 7 项扁平业务工具取资料与交回附带数据：`search_sources` 检索本机来源，`read_material_page` 读取本轮命中的原文页，`get_attempts` 查某道题的历次作答，`propose_question` 提交题目提案，`grade_attempt` 提交正式批改，`propose_citations` 提交带材料、页码与原文的引用，`manage_memory` 检索、新增、修改与删除长期记忆。工具直接声明业务 JSON Schema，没有 `input[].text` 的知识包壳，每项工具的参数、限制与返回值由 `ai/buddy_tools.dart` 与 `assets/prompts/buddy_tools.md` 共同定义，各模式开放哪些工具由 `BuddyCapabilities` 决定。参数有误时该次调用返回说明，本轮提案在回答成功完成之后才写入或展示；`manage_memory` 修改与删除只接受本轮看过的记忆编号，新增前先返回没看过的相似候选供模型合并，模型不能指定记忆范围，非置顶条目沿用当前目标或材料归属，`is_pinned` 为真时强制全局。上游模型偶发的正文 DSML 工具标记在服务端上游适配层解析成标准 `function_call` 事件，客户端只按标准结构化工具调用与正文增量处理（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 5）。每轮的停止条件、材料范围与保存边界见 [00 第 9 节](../docs/00-产品定义.md#9-回答与工具调用)。
 
-回答与记忆分开保存：模型标为 `user` 的用户明确说出的记忆在回答落库后单独写入，写入在同一事务里登记 `sync_outbox` 与一条 `action_receipt`，回答下方给一张可撤销的卡片；写入失败只提示并保留待确认卡片，不回滚正文。模型推断的记忆先出确认卡片，点“记下”才写入，点“不记”收起；修改与删除同样先出卡片，修改显示改动前后，删除显示原文。每张已写入的卡片对应它自己的回执，回执在 24 小时内可以一键撤销。接受下一步建议后创建的学习事项同样写入一条回执。回答里的 Markdown 外链图片不自动加载，只显示可点击的提示，用户点击后才交给系统浏览器打开。
+回答与记忆分开保存：模型标为 `user` 的用户明确说出的记忆在回答落库后单独写入，写入在同一事务里登记 `sync_outbox` 与一条 `action_receipt`，回答下方给一张可撤销的卡片；写入失败只提示并保留待确认卡片，不回滚正文。模型推断的记忆先出确认卡片，点“记下”才写入，点“不记”收起；修改与删除同样先出卡片，修改显示改动前后，删除显示原文。每张已写入的卡片对应它自己的回执，回执在 24 小时内可以一键撤销。新建或修改学习事项同样写入一条回执。回答里的 Markdown 外链图片不自动加载，只显示可点击的提示，用户点击后才交给系统浏览器打开。
 
 开发者页面可以填写模型名、上下文上限与图片开关，应用据此估算输入容量并预留输出空间；连接测试用一次最小工具请求检查登录、模型名与工具调用能否返回可解析的参数（`submit_probe`），地址由当前知新服务地址拼出。
 
-没有配置、断网或调用失败时，讨论、题目、作答、事项与记忆仍可查看与记录；回答区不写本地规则回答，说明失败原因并给出重试入口，下一步建议由模型通过 `propose_next_steps` 提交，没有模型时不生成。
+没有配置、断网或调用失败时，讨论、题目、作答、事项与记忆仍可查看与记录；回答区不写本地规则回答，说明失败原因并给出重试入口，没有模型时不生成待办建议。
 
 ## 账号与云同步
 
@@ -218,11 +218,11 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 keystore 与口令由发版人保管，仓库与本机工程目录都不放：CI 把还原出来的 keystore 写到 runner 的临时目录，
 `key.properties` 里用绝对路径引用它，发版结束随 runner 一起销毁。发版任务在构建之后用 `apksigner` 核对证书
 与已发布的 0.5.0 安装包的证书 SHA-256 指纹一致，并核对 APK 里 arm64 目录下的 zvec C 库与桥接层动态依赖，随后对包体记录版本、提交与 SHA-256，再用 Ed25519 与 ML-DSA-65 私钥签发清单。发版任务还把仓库 Secret
-`SENTRY_DSN` 与 `crash_reporting_default` 选项通过 `--dart-define` 传给 `flutter build apk`（[release.yml](../.github/workflows/release.yml) 的“构建 release APK”步骤）；缺失 DSN 时这一步直接失败。自建实例是运行在 `https://zhixin.chensiyuan.work/errors/` 的 GlitchTip 7.0.1，兼容 `sentry_flutter` 的错误事件协议，项目 DSN 带 `/errors/1` 路径前缀；事件字段仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md) 脱敏。GlitchTip 不接收 Sentry sessions，所以初始化时 `enableAutoSessionTracking = false`；`tracesSampleRate = 0`、`sendDefaultPii = false`、原生崩溃处理关闭与 `beforeSend = prepareCrashReport` 保持不变（[ADR-0136](../docs/adr/0136-错误上报改用自建GlitchTip.md)）。内测包把 `CRASH_REPORTING_DEFAULT` 设为 `true`，新安装同意须知后默认上报；公开包在手动触发发版时选 `false`。用户在设置里关闭后，应用不初始化 Sentry，也不发出上报请求。发版任务先复用 [app-verify.yml](../.github/workflows/app-verify.yml) 的静态检查与单元测试，通过之后再构建。
+`SENTRY_DSN` 通过 `--dart-define` 传给 `flutter build apk`（[release.yml](../.github/workflows/release.yml) 的“构建 release APK”步骤）；缺失 DSN 时这一步直接失败。自建实例是运行在 `https://zhixin.chensiyuan.work/errors/` 的 GlitchTip 7.0.1，兼容 `sentry_flutter` 的错误事件协议，项目 DSN 带 `/errors/1` 路径前缀；事件字段仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md) 脱敏。GlitchTip 不接收 Sentry sessions，所以初始化时 `enableAutoSessionTracking = false`；`tracesSampleRate = 0`、`sendDefaultPii = false`、原生崩溃处理关闭与 `beforeSend = prepareCrashReport` 保持不变（[ADR-0136](../docs/adr/0136-错误上报改用自建GlitchTip.md)）。匿名使用统计与崩溃与诊断上报共用一个用户开关，首次同意对话框与设置页统一默认关闭，内测包与公开包同一口径（[ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 决定 4）。用户没有打开这个开关时，应用不初始化 Sentry，也不发出上报请求。发版任务先复用 [app-verify.yml](../.github/workflows/app-verify.yml) 的静态检查与单元测试，通过之后再构建。
 
 ### 发布清单签名
 
-新版客户端同时验证 Ed25519 和 ML-DSA-65 签名，服务端在分发之前还会用可信密钥文件验证整套清单。发版人需要在仓库外分别生成两把独立的密钥，原有 Ed25519 密钥继续使用，首次配置时才执行下面的 Ed25519 命令。发版人应在安全的密钥管理系统中保存两把私钥的备份。
+客户端 1.0.0 起只验证 Ed25519 记录签名，清单里的 ML-DSA-65 字段读到也忽略（[ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 决定 6）；服务端仍用 Ed25519 与 ML-DSA-65 双签，并在分发之前用可信密钥文件验证整套清单。发版人需要在仓库外分别生成两把独立的密钥，原有 Ed25519 密钥继续使用，首次配置时才执行下面的 Ed25519 命令。发版人应在安全的密钥管理系统中保存两把私钥的备份。
 
 ```bash
 openssl genpkey -algorithm Ed25519 -out release-signing.pem
@@ -251,11 +251,11 @@ Ed25519 公钥保存在 `lib/platform/release_signing_key.dart`，CI 核对公�
 }
 ```
 
-`not_before` 与 `not_after` 必填且 `not_before` 早于 `not_after`，`revoked_at` 可选，到达之后对应密钥撤销。同一份内容还要作为仓库变量 `RELEASE_TRUST_JSON` 配置，发版任务会把它通过 `--dart-define=RELEASE_TRUST_JSON` 随包带进客户端，并在构建前核对其中包含 `RELEASE_KEY_ID` 对应的密钥、公钥长度正确且 ML-DSA-65 公钥与 `RELEASE_MLDSA_PUBLIC_KEY` 一致。客户端按清单条目的 `key_id` 选择密钥，`key_id` 为空时逐把尝试当前有效密钥，拒绝未生效、已过期或已撤销的密钥；不包含当前密钥的构建会把新清单按签名不匹配处理，所以 `RELEASE_TRUST_JSON` 与服务器的可信密钥文件必须同步更新。客户端不验证 `manifest` 外层签名与 `valid_until`，这两项由服务端在分发之前核对，客户端仍逐条验证 Ed25519 与 ML-DSA-65 两项记录签名。
+`not_before` 与 `not_after` 必填且 `not_before` 早于 `not_after`，`revoked_at` 可选，到达之后对应密钥撤销。同一份内容还要作为仓库变量 `RELEASE_TRUST_JSON` 配置，发版任务会把它通过 `--dart-define=RELEASE_TRUST_JSON` 随包带进客户端，并在构建前核对其中包含 `RELEASE_KEY_ID` 对应的密钥、公钥长度正确且 ML-DSA-65 公钥与 `RELEASE_MLDSA_PUBLIC_KEY` 一致。客户端按清单条目的 `key_id` 选择密钥，`key_id` 为空时逐把尝试当前有效密钥，拒绝未生效、已过期或已撤销的密钥；不包含当前密钥的构建会把新清单按签名不匹配处理，所以 `RELEASE_TRUST_JSON` 与服务器的可信密钥文件必须同步更新。客户端不验证 `manifest` 外层签名与 `valid_until`，这两项由服务端在分发之前核对；客户端逐条验证 Ed25519 记录签名，`ml_dsa_public_key` 与 `ml_dsa_signature` 字段读到也忽略。
 
 发版人轮换密钥时先在可信密钥文件和 `RELEASE_TRUST_JSON` 里加入新一代公钥，再用当前密钥发布一个过渡版本，使已安装的旧版客户端仍能验签并升级到携带新密钥清单的版本；随后把 `RELEASE_KEY_ID` 切到新编号并签发使用新密钥的清单。旧密钥在过渡期保留，到期或撤销之后再从两处文件里删除；到达撤销时间之后，仍由旧密钥签名的清单会让服务拒绝启动，所以撤销之前先确认现网清单已经换到新密钥。
 
-发版人启动工作流时填写最终 HTTPS 地址、建议的最低版本与更新说明，工作流生成带 `manifest` 的 `releases.json` 并与哈希和签名文件一同上传。部署前应先升级服务端，使其能读取新增字段并配置好可信密钥文件与状态文件，再用构件中的 `releases.json` 原样替换清单并重启服务。修改清单中的任何一项都需要重新签名。服务端不向客户端下发缺少任一签名的记录，客户端拒绝缺少任一签名的记录。浏览器负责下载，系统安装器负责核对 APK 签名，客户端没有核对浏览器下载的文件字节。详见 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md)。
+发版人启动工作流时填写最终 HTTPS 地址、建议的最低版本与更新说明，工作流生成带 `manifest` 的 `releases.json` 并与哈希和签名文件一同上传。部署前应先升级服务端，使其能读取新增字段并配置好可信密钥文件与状态文件，再用构件中的 `releases.json` 原样替换清单并重启服务。修改清单中的任何一项都需要重新签名。服务端不向客户端下发缺少任一签名的记录，客户端按 Ed25519 记录签名判断，缺少该签名时拒绝更新。浏览器负责下载，系统安装器负责核对 APK 签名，客户端没有核对浏览器下载的文件字节。详见 [ADR-0127](../docs/adr/0127-发布清单双签名与密钥迁移.md) 与 [ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 决定 6。
 
 
 正式包在 Actions 里手动运行 [release.yml](../.github/workflows/release.yml)（“发版”），用仓库 Secrets 里的签名配置生成；本机不出正式包。版本号按 [03 第 3 节](../docs/03-团队分工与协作.md#3-交付节奏)递增，取值以本目录 `pubspec.yaml` 的 `version` 一行为准，只由发版人（见 [03 第 2 节](../docs/03-团队分工与协作.md#2-角色)）在发包前修改；开发包的版本名带 `-dev` 且按 `com.zhixin.app.dev` 另装一个应用，“我的”页的“关于”显示构建时写入的构建名与构建号，不另存版本常量；许可页同时列出知新自身的 MIT 许可与第三方组件许可，知新自身的许可从 `platform/app_license.dart` 读取，测试会核对它与仓库根目录的 `LICENSE` 同文。

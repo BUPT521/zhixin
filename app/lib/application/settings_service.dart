@@ -3,13 +3,11 @@ import '../ai/llm_config.dart';
 import '../ai/llm_config_store.dart';
 import '../data/backup/data_package_service.dart';
 import '../data/db/write_transactions.dart';
-import '../data/diagnostics/crash_log.dart';
 import '../data/repository/settings_repository.dart';
 import '../domain/models/result.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/day_key.dart';
 import '../domain/rules/time_policy.dart';
-import 'crash_reporting.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'time_policy_controller.dart';
@@ -22,7 +20,7 @@ class SettingsView {
   final bool useSystemCamera;
 }
 
-/// 设置页读写：模型配置、本地导出恢复、数据清空、崩溃开关与每日截止小时。
+/// 设置页读写：模型配置、本地导出恢复、数据清空与每日截止小时。
 class SettingsService {
   SettingsService({
     required this.settings,
@@ -32,8 +30,6 @@ class SettingsService {
     required this.runtime,
     required this.timePolicy,
     required this.packages,
-    required this.diagnostics,
-    this.crashReportingDefault = true,
     this.authorizeConfig,
     this.onResetAllData,
   });
@@ -51,9 +47,6 @@ class SettingsService {
 
   /// 清空当前本机学习数据的回调；由应用根装配传入，未注入时为空操作。
   final Future<void> Function()? onResetAllData;
-
-  final CrashReportingSwitch diagnostics;
-  final bool crashReportingDefault;
 
   /// 拍照方式的设置键；值为 `'1'` 表示使用系统相机。
   static const String systemCameraKey = 'capture_system_camera';
@@ -109,23 +102,6 @@ class SettingsService {
         );
         return txn.result();
       });
-
-  Future<bool> crashReporting() async {
-    final enabled = await diagnostics.read(fallback: crashReportingDefault);
-    CrashLog.reportEnabled = enabled;
-    return enabled;
-  }
-
-  Future<void> setCrashReporting(bool value) async {
-    final previous = CrashLog.reportEnabled;
-    CrashLog.reportEnabled = value;
-    try {
-      await diagnostics.write(value);
-    } catch (_) {
-      CrashLog.reportEnabled = previous;
-      rethrow;
-    }
-  }
 
   String exportFileName() {
     final current = runtime.policy;

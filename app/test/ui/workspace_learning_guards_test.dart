@@ -172,7 +172,11 @@ void main() {
       final graded = await scope!.chat.learning.loadQuestion(questionId);
       expect(graded.attempts.length, 1);
       final payload = graded.recentMessages.single.payload!;
-      expect(payload.nextSteps.single.title, '重新移项');
+      expect(
+        payload.nextSteps,
+        isEmpty,
+        reason: 'propose_next_steps 已随 1.0.0 精简移除，批改不再写入待办提案',
+      );
       expect(
         await scope!.testing.receipts.byId(payload.operations.single.receiptId),
         isNotNull,

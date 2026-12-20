@@ -44,7 +44,6 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
       text.format('system.rule.search_sources', {'tool': searchSourcesTool}),
     if (capabilities.getAttempts) text['system.rule.get_attempts'],
     if (capabilities.proposeQuestion) text['system.rule.propose_question'],
-    if (capabilities.nextSteps) text['system.rule.next_steps'],
     text['system.rule.no_goal'],
     if (capabilities.citations) text['system.rule.citations'],
     if (persona != null) text['system.rule.persona'],

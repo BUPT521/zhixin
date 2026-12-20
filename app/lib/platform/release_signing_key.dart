@@ -20,6 +20,7 @@ const String releasePublicKeyPem = String.fromEnvironment(
 /// 发布清单的可信密钥清单（JSON，与服务端 `ZHIXIN_RELEASE_TRUST_FILE` 同格式）。
 ///
 /// 构建时可通过 `--dart-define=RELEASE_TRUST_JSON=…` 注入，内容是一个 JSON
-/// 对象，字段 `keys` 为密钥数组。默认为空，这时按 [releasePublicKeyPem] 与
-/// `RELEASE_MLDSA_PUBLIC_KEY` 使用单把密钥，旧构建与现有测试不需要改动。
+/// 对象，字段 `keys` 为密钥数组。默认为空，这时按 [releasePublicKeyPem] 使用
+/// 单把 Ed25519 密钥；1.0.0 起客户端不再读取 `RELEASE_MLDSA_PUBLIC_KEY`，
+/// 服务端信任文件里的 `ml_dsa_public_key` 同样忽略（ADR-0154 决定 6）。
 const String releaseTrustJson = String.fromEnvironment('RELEASE_TRUST_JSON');

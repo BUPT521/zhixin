@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:zhixin/data/diagnostics/crash_log.dart';
-import 'package:zhixin/platform/diagnostics_store.dart';
 
 void main() {
   late bool previousReporting;
@@ -86,34 +85,6 @@ void main() {
     expect(json, isNot(contains('example.test')));
     expect(json, isNot(contains('answer.dart')));
     expect(hint.attachments, isEmpty);
-  });
-
-  test('崩溃报告开关损坏或无法读取时按兜底值处理', () async {
-    final dir = await Directory.systemTemp.createTemp('zhixin_diagnostics_');
-    addTearDown(() => dir.delete(recursive: true));
-    final store = DiagnosticsStore(dir.path);
-    expect(await store.read(fallback: false), isFalse);
-    expect(await store.read(), isTrue);
-    await store.write(true);
-    expect(await store.read(fallback: false), isTrue);
-    // 读不出来的文件按兜底值处理，与文件不存在时一致；显式给出兜底值时用它。
-    await File(store.path).writeAsBytes([255, 255]);
-    expect(await store.read(), isTrue);
-    expect(await store.read(fallback: false), isFalse);
-    // 读得出来但不是开关值时按关闭处理。
-    await File(store.path).writeAsString('invalid');
-    expect(await store.read(), isFalse);
-  });
-
-  test('开关连续两次写入同时进行时留下完整的一次', () async {
-    final dir = await Directory.systemTemp.createTemp('zhixin_diagnostics_');
-    addTearDown(() => dir.delete(recursive: true));
-    final store = DiagnosticsStore(dir.path);
-
-    await Future.wait([store.write(false), store.write(true)]);
-
-    expect(await store.read(fallback: false), isTrue);
-    expect(await File('${store.path}.partial').exists(), isFalse);
   });
 
   test('诊断记录清除 SQL 文本与绑定参数', () async {

@@ -34,7 +34,6 @@ void main() {
     const kept = [
       'cloud.json',
       'diagnostics.json',
-      'diagnostics_reporting',
       'telemetry.json',
       'active_space',
       'spaces/local/zhixin.db',

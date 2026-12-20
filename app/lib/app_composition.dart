@@ -74,7 +74,6 @@ import 'domain/rules/schema_version.dart';
 import 'domain/rules/time_policy.dart';
 import 'platform/app_info.dart';
 import 'platform/app_paths.dart';
-import 'platform/diagnostics_store.dart';
 import 'platform/release_signing_key.dart';
 import 'platform/secure_secret_store.dart';
 
@@ -475,8 +474,6 @@ class AppComposition {
     runtime: _runtime,
     timePolicy: _timePolicy,
     packages: _dataPackages,
-    diagnostics: DiagnosticsStore(devicePaths.filesDir),
-    crashReportingDefault: crashReportingEnabledByDefault,
     authorizeConfig: (config) => account.prepareModelConfig(config),
     onResetAllData: resetAllData,
   );
