@@ -383,7 +383,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       context: context,
       title: '精细解析第 ${page.pageNo} 页',
       content: Text(
-        '将上传原 PDF 并让云端识别这一页，按页消耗积分。'
+        '将上传原 PDF。持有相同文件的账号可在 7 天内复用本页识别结果，命中免费，新识别成功的页扣积分。'
         '未登录、未联网、积分不足或解析失败时，当前的轻量正文不会被改动。',
       ),
       confirmLabel: '开始精细解析',
@@ -1333,7 +1333,7 @@ class _RangeDialogState extends State<_RangeDialog> {
       final ok = await confirmZhixin(
         context: context,
         title: '改用新范围？',
-        content: const Text('原进度将被替换，重叠页重新解析会再次计费。'),
+        content: const Text('原进度将被替换，重叠页未命中缓存时会重新解析并计费。'),
         confirmLabel: '替换进度',
       );
       if (!ok || !mounted) return;
@@ -1351,7 +1351,9 @@ class _RangeDialogState extends State<_RangeDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('上传原 PDF，逐页识别并更新正文，按成功页扣积分。关闭窗口后继续，取消时会处理完已发出的这一页。'),
+          const Text(
+            '上传原 PDF，逐页更新正文。持有相同文件的账号可在 7 天内复用识别结果，命中免费，新识别成功的页扣积分。关闭窗口后继续，取消时会处理完已发出的这一页。',
+          ),
           const SizedBox(height: 12),
           if (!job.running) ...[
             Row(
@@ -1388,7 +1390,8 @@ class _RangeDialogState extends State<_RangeDialog> {
                     ? '正在解析第 ${job.current} 页'
                     : '正在准备',
               ),
-            if (!job.pending && !job.running) const Text('已完成，再次解析将重新计费'),
+            if (!job.pending && !job.running)
+              const Text('已完成，再次解析时仅对未命中且识别成功的页计费'),
           ],
           if (job.notice != null) Text(job.notice!),
         ],

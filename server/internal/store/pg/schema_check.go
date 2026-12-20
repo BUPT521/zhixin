@@ -201,6 +201,8 @@ func parseTableBody(tableName, body string) (*tableSpec, error) {
 
 func canonicalPGType(raw string) (string, bool) {
 	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "BYTEA":
+		return "bytea", true
 	case "TEXT":
 		return "text", true
 	case "INTEGER", "INT", "INT4":

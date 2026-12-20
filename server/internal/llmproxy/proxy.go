@@ -75,9 +75,11 @@ type Proxy struct {
 	scanLimit int64
 
 	// pdfBlobs 与 pdfParser 用于 /v1/materials/pdf/parse 云端 PDF 解析与计费。
-	pdfBlobs  PdfBlobReader
-	pdfImages PdfImageSink
-	pdfParser PdfParser
+	pdfBlobs   PdfBlobReader
+	pdfImages  PdfImageSink
+	pdfParser  PdfParser
+	pdfCache   PDFPageCache
+	pdfFlights sync.Map
 }
 
 // NewRoutedHandler 使用服务端从数据库读出的路由快照。quota 负责预留与结算，

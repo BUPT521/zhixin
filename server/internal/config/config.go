@@ -327,6 +327,8 @@ type LLMConfig struct {
 	// `/v1/materials/pdf/parse` 返回 503，不扣减积分（ADR-0132）。
 	PDFParserURL string
 	PDFParserKey string
+	// PDFParserProfile 标识引擎版本与识别参数，off 关闭复用。
+	PDFParserProfile string
 	// PDFParserPageMicroYuan 是每页精细解析的默认预留与结算单价（微元），
 	// 默认 2000 微元/页（即 1 积分/页）。
 	PDFParserPageMicroYuan int64
@@ -525,6 +527,7 @@ func Load(getenv func(string) string) (Config, error) {
 			ForegroundReserved:        int(nonnegNum("ZHIXIN_LLM_FOREGROUND_RESERVED", "2")),
 			BackgroundInstancePercent: int(nonnegNum("ZHIXIN_LLM_BACKGROUND_INSTANCE_PERCENT", "60")),
 			PDFParserURL:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_URL", "")),
+			PDFParserProfile:          strings.TrimSpace(get("ZHIXIN_PDF_PARSER_PROFILE", "v1")),
 			PDFParserKey:              strings.TrimSpace(get("ZHIXIN_PDF_PARSER_KEY", "")),
 			PDFParserPageMicroYuan:    nonnegNum("ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN", "2000"),
 			PDFParserTimeout:          dur("ZHIXIN_PDF_PARSER_TIMEOUT", "2m"),

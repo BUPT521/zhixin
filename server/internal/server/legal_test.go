@@ -17,8 +17,8 @@ func TestLegalPages(t *testing.T) {
 		sentence string
 		updated  string
 	}{
-		{"/legal/terms", "用户须知", "账号是可选的", "2026-12-18"},
-		{"/legal/privacy", "隐私政策", "知新本地优先", "2026-12-18"},
+		{"/legal/terms", "用户须知", "账号是可选的", "2026-12-19"},
+		{"/legal/privacy", "隐私政策", "知新本地优先", "2026-12-19"},
 	}
 	for _, page := range pages {
 		t.Run(page.title+"-markdown", func(t *testing.T) {

@@ -14,8 +14,8 @@ func TestParseSchemaReadsEveryTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseSchema: %v", err)
 	}
-	if len(spec.tables) != 35 {
-		t.Fatalf("应有 35 张表，实际 %d", len(spec.tables))
+	if len(spec.tables) != 36 {
+		t.Fatalf("应有 36 张表，实际 %d", len(spec.tables))
 	}
 	colNames := func(table string) []string {
 		tbl := spec.tables[table]

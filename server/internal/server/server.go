@@ -430,6 +430,13 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		go syncSvc.PruneLoop(ctx, log)
 		go feedbackSvc.PruneLoop(ctx, log)
 		go backupSvc.ReconcileLoop(ctx, log)
+		if cache, ok := st.Blobs.(llmproxy.PDFPageCache); ok {
+			go periodic.Run(ctx, time.Hour, func() {
+				if err := cache.PrunePDFPages(ctx); err != nil {
+					log.Error("prune expired PDF pages", "error", err)
+				}
+			})
+		}
 		// 附件索引行在、对象存储里没有字节的行按对象存在性核对并删行释放配额；
 		// 与对象对账共用同一个总开关（Z10）。
 		if cfg.ReconcileEnabled {
