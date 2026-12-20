@@ -44,7 +44,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	}
 	changes := json.RawMessage(`[{"table":"memory","row_key":"k1","op":"insert","after":{}}]`)
 
-	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0014 全链路增量迁移。
+	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0015 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
 		`ALTER TABLE attachment DROP COLUMN probe_at`,
@@ -121,8 +121,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 13 {
-		t.Fatalf("应应用 13 个新迁移（0002 至 0014），实际 %d", ran)
+	if ran != 14 {
+		t.Fatalf("应应用 14 个新迁移（0002 至 0015），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -172,7 +172,7 @@ func TestMigrate0011BackfillsDeviceActiveAndDropsProfileColumns(t *testing.T) {
 	if _, err := st.pool.Exec(ctx,
 		`INSERT INTO install_feature_active (install_hash, day, feature)
 		 VALUES ('old-login', '2026-12-01', 'search'),
-		        ('old-anon', '2026-12-01', 'records')`); err != nil {
+		        ('old-anon', '2026-12-01', 'library')`); err != nil {
 		t.Fatalf("seed install_feature_active: %v", err)
 	}
 

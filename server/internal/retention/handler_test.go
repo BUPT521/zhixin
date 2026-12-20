@@ -85,7 +85,7 @@ func TestTelemetrySuccessReturnsServerDayWindow(t *testing.T) {
 		resp := c.Do(http.MethodPost, path, "",
 			strings.NewReader(mustJSON(t, map[string]any{
 				"install_id": id,
-				"features":   []string{"records"},
+				"features":   []string{"library"},
 			})),
 			map[string]string{"Content-Type": "application/json"})
 		if resp.StatusCode != http.StatusNoContent {
@@ -109,7 +109,7 @@ func TestReportStoresProfileAndDeduplicatedFeatures(t *testing.T) {
 		"install_id":  "0f8fad5b-d9cb-469f-a165-70867728950e",
 		"app_version": "0.5.0-dev+7",
 		"platform":    "android",
-		"features":    []string{"records", "search", "records"},
+		"features":    []string{"library", "search", "library"},
 	}
 	for i := 0; i < 2; i++ {
 		if code, resp := report(t, c, body); code != http.StatusNoContent {

@@ -333,7 +333,7 @@ CREATE TABLE install_feature_active (
   install_hash  TEXT NOT NULL,
   day           DATE NOT NULL,
   feature       TEXT NOT NULL CHECK (feature IN
-    ('records', 'search', 'ai_chat', 'review_plan', 'materials', 'memory', 'sync_backup', 'import_export')),
+    ('library', 'search', 'ai_chat', 'todo', 'materials', 'memory', 'sync_backup', 'import_export')),
   PRIMARY KEY (install_hash, day, feature)
 );
 

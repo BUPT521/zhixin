@@ -4,10 +4,10 @@ const state = { retention: null };
 let retentionRequest;
 const DAY_MS = 86400000;
 const FEATURE_LABELS = Object.freeze({
-  records: '记录',
+  library: '学习库',
   search: '查找',
   ai_chat: 'AI 对话',
-  review_plan: '复习计划',
+  todo: '待办',
   materials: '材料',
   memory: '记忆',
   sync_backup: '同步备份',

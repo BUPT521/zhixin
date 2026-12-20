@@ -126,7 +126,7 @@ func TestReporterUsesServerDayBoundary(t *testing.T) {
 func TestReporterFeatureDenominatorUsesDeviceActiveOnly(t *testing.T) {
 	store := OpenTestStore(t, "u1", "user-1")
 	ctx := context.Background()
-	if err := store.RecordInstallActive(ctx, "anon-1", "2026-11-30", "1.0.0", "android", []string{"records"}); err != nil {
+	if err := store.RecordInstallActive(ctx, "anon-1", "2026-11-30", "1.0.0", "android", []string{"library"}); err != nil {
 		t.Fatalf("seed anonymous active: %v", err)
 	}
 	if err := store.RecordDeviceActive(ctx, "login-idle", "2026-11-30", "1.0.0", "ios", nil); err != nil {
@@ -148,8 +148,8 @@ func TestReporterFeatureDenominatorUsesDeviceActiveOnly(t *testing.T) {
 	for _, row := range report.Features {
 		usage[row.Feature] = row
 	}
-	if usage["records"].UsedInstalls != 1 || usage["records"].ActiveInstalls != 2 {
-		t.Fatalf("records 使用率应为 1 / 2（含未用功能的登录设备）：%+v", usage["records"])
+	if usage["library"].UsedInstalls != 1 || usage["library"].ActiveInstalls != 2 {
+		t.Fatalf("library 使用率应为 1 / 2（含未用功能的登录设备）：%+v", usage["library"])
 	}
 	if usage["search"].UsedInstalls != 1 || usage["search"].ActiveInstalls != 2 {
 		t.Fatalf("只有功能位的安装不应进入分母：%+v", usage["search"])

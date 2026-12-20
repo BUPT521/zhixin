@@ -667,7 +667,7 @@ type AdminFeatureUsage struct {
 	// ActiveInstalls 全设备日活的去重安装数（使用率分母）
 	ActiveInstalls int64 `json:"active_installs"`
 
-	// Feature records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+	// Feature library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
 	Feature string `json:"feature"`
 
 	// UsedInstalls 用过该功能的去重安装数

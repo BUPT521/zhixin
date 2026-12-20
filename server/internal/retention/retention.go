@@ -34,14 +34,15 @@ const (
 )
 
 // FeatureNames 是功能使用白名单，顺序同时用于报告输出。客户端与文档必须
-// 使用同一组编号（ADR-0138）。
+// 使用同一组编号（ADR-0138）；1.0.0 起按 ADR-0154 决定 4 把 records 改名为
+// library、review_plan 改名为 todo，旧编号由迁移脚本换成新值。
 var FeatureNames = []string{
-	"records", "search", "ai_chat", "review_plan",
+	"library", "search", "ai_chat", "todo",
 	"materials", "memory", "sync_backup", "import_export",
 }
 
 var (
-	featureSet       = map[string]bool{"records": true, "search": true, "ai_chat": true, "review_plan": true, "materials": true, "memory": true, "sync_backup": true, "import_export": true}
+	featureSet       = map[string]bool{"library": true, "search": true, "ai_chat": true, "todo": true, "materials": true, "memory": true, "sync_backup": true, "import_export": true}
 	platformSet      = map[string]bool{"android": true, "ios": true, "fuchsia": true, "linux": true, "macos": true, "windows": true, "web": true}
 	appVersionFormat = regexp.MustCompile(`^[0-9A-Za-z._+\-]{1,64}$`)
 )

@@ -1090,7 +1090,7 @@ func TestPostgresRetention(t *testing.T) {
 		if err := st.MarkUserActive(ctx, "u1", "2026-11-18"); err != nil {
 			t.Fatalf("mark user active %d: %v", i+1, err)
 		}
-		if err := st.RecordInstallActive(ctx, "hash-1", "2026-11-18", "1.0.0", "android", []string{"records"}); err != nil {
+		if err := st.RecordInstallActive(ctx, "hash-1", "2026-11-18", "1.0.0", "android", []string{"library"}); err != nil {
 			t.Fatalf("mark install active %d: %v", i+1, err)
 		}
 	}
