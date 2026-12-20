@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'ai/ai_chat_service.dart';
 import 'domain/models/buddy_protocol.dart';
 import 'ai/llm_config.dart';
-import 'ai/llm_config_store.dart';
 import 'app_maintenance.dart';
 import 'app_services.dart';
 import 'app_space_coordinator.dart';
@@ -29,11 +28,9 @@ import 'application/plan_service.dart';
 import 'application/search_index_service.dart';
 import 'application/search_service.dart';
 import 'application/service_runtime.dart';
-import 'application/settings_persona_store.dart';
 import 'application/settings_service.dart';
 import 'application/study_log_service.dart';
 import 'application/sync_service.dart';
-import 'application/time_policy_controller.dart';
 import 'application/trash_service.dart';
 import 'application/undo_service.dart';
 import 'application/update_check_service.dart';
@@ -1033,4 +1030,19 @@ class AppComposition {
   }
 
   void dispose() => unawaited(close());
+}
+
+/// 基于 `app_meta` 的人格配置存储：应用装配时把设置仓接入人格清单接口。
+final class SettingsPersonaStore implements PersonaStore {
+  const SettingsPersonaStore(this._settings, this._clock);
+
+  final SettingsRepository _settings;
+  final Clock _clock;
+
+  @override
+  Future<String?> read(String key) => _settings.metadata(key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      _settings.setMetadata(key, value, _clock());
 }

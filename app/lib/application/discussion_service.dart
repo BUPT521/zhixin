@@ -30,12 +30,10 @@ import 'answer_pipeline.dart';
 import 'answer_storage.dart';
 import 'buddy_actions.dart';
 import 'buddy_answer.dart';
-import 'context_request.dart';
 import 'context_service.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
-import 'used_pages.dart';
 import 'user_failure.dart';
 
 /// 一次讨论回答的结果：用户消息、搭子回答、状态、跳过记忆与提取产物。
@@ -176,6 +174,16 @@ class DiscussionService {
   );
 
   Future<ConversationRecord?> byId(String id) => conversations.byId(id);
+
+  /// 按消息标识找到它所属的讨论。
+  ///
+  /// 记忆的来源存的是消息标识（接受记忆卡片时写入），记忆查找面板用它写出来源
+  /// 讨论的标题；消息或它所在的讨论已经删除时返回空，面板退回只写来源类型。
+  Future<ConversationRecord?> conversationOfMessage(String messageId) async {
+    final message = await conversations.messageById(messageId);
+    if (message == null) return null;
+    return conversations.byId(message.conversationId);
+  }
 
   Stream<ConversationView> watchConversation(
     String id, {

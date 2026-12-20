@@ -14,7 +14,6 @@ import '../domain/rules/content_identity.dart';
 
 /// 单份 PDF 文件大小上限（32 MiB，与附件上限一致）。
 const int maxPdfBytes = 32 * 1024 * 1024;
-const String pdfMimeType = 'application/pdf';
 
 bool isPdfFile(String name) =>
     name.trim().toLowerCase().endsWith('.pdf') &&

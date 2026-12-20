@@ -54,7 +54,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   bool get _onlyPinned => _filter.value.onlyPinned;
   bool get _onlyDeleted => _filter.value.onlyDeleted;
 
-  /// 讨论来源的记忆要写出来源讨论的标题；按来源编号缓存这一次读到的名字。
+  /// 讨论来源的记忆要写出来源讨论的标题；来源编号是消息标识，按它缓存读到的名字。
   final Map<String, String> _sourceTitles = {};
 
   String? _notice;
@@ -121,7 +121,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     final discussion = AppScope.of(context).chat.discussion;
     for (final id in ids) {
       try {
-        final record = await discussion.byId(id);
+        final record = await discussion.conversationOfMessage(id);
         _sourceTitles[id] = record?.displayTitle ?? '';
       } catch (_) {
         _sourceTitles[id] = '';
@@ -405,11 +405,12 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     final day = date == null ? '' : ' ${monthDay(date)}';
     switch (memory.sourceKind) {
       case MemorySourceKind.conversation:
-        final title = memory.sourceId == null
-            ? null
-            : _sourceTitles[memory.sourceId];
+        final id = memory.sourceId;
+        final title = id == null ? null : _sourceTitles[id];
         final name = title?.trim() ?? '';
-        return '来自$day ${name.isEmpty ? '讨论' : '$name讨论'}';
+        if (name.isNotEmpty) return '来自$day $name讨论';
+        // 来源消息或它所在的讨论已经删除时保留一句降级说明，不写空标题。
+        return id == null ? '来自$day 讨论' : '来自$day 讨论（来源已删除）';
       case MemorySourceKind.question:
         return '来自$day 题目';
       case MemorySourceKind.attempt:

@@ -36,16 +36,6 @@ Object unwrapDatabaseError(Object error) {
   return current;
 }
 
-/// 原生 SQLite 报出的约束错误：外键、唯一键、非空与 CHECK 都属于这一类。
-///
-/// 应用层据此区分“这条数据落不下去”与“数据库本身出错”：前者可以换一条路径
-/// 处理，后者要按同步失败报给用户（Issue #24 的回放预检）。
-bool isSqliteConstraintError(Object error) {
-  final cause = unwrapDatabaseError(error);
-  return cause is sqlite.SqliteException &&
-      cause.resultCode == sqlite.SqlError.SQLITE_CONSTRAINT;
-}
-
 /// 唯一键或主键冲突：同一业务键在本机已经有另一条记录。
 ///
 /// 这类冲突说明两端对同一业务键各建了一行，需要人工核对；与列结构不符、

@@ -6,10 +6,16 @@ import '../domain/models/search.dart';
 import '../domain/rules/search_fusion.dart';
 import '../domain/rules/search_terms.dart';
 import 'paged_result.dart';
-import 'search_models.dart';
 
 /// 材料查找命中的原因；同一份材料同时命中时按这个次序取。
 enum MaterialMatchKind { title, source, pageLabel, pageContent }
+
+/// 记录类查找（题目、材料、讨论）从混合结果里拆出来的方式。
+///
+/// 检索仍走原来的 [SearchService] 口径：原样、关键词与语义三路融合后，再按来源
+/// 拆开。题目把同一道题的题目与作答命中并到一行；材料按材料页各占一行；讨论按
+/// 会话各占一行，只有消息命中才算讨论结果。
+enum RecordSearchKind { question, material, discussion }
 
 /// 一条材料命中：哪一份材料、因为什么命中，页码与摘要只在页内命中时有值。
 class MaterialMatch {

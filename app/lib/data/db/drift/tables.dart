@@ -29,9 +29,6 @@ const Set<String> localAuxiliaryTableNames = {
   'action_receipt',
 };
 
-/// 导出 `.zhixin.zip` 与整库校验时包含的表（Synced 12 表 + `app_meta`）。
-const List<String> backupIncludedTables = syncedTableNames;
-
 // 列取值集合（CHECK 字符串枚举），供表约束及 value_set_test 核对。
 const List<String> materialSourceKinds = [
   'pdf',

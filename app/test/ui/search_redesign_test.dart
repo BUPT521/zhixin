@@ -177,7 +177,7 @@ void main() {
         title: '泰勒',
         goalId: goalId,
       );
-      await scope!.testing.conversations.append(
+      final memorySourceMessage = await scope!.testing.conversations.append(
         memorySourceId,
         role: MessageRole.user,
         content: '记下一条学习感受',
@@ -196,7 +196,8 @@ void main() {
         'content': '泰勒展开到几阶容易拿不准，喜欢先看一个反例',
         'is_pinned': 0,
         'source_kind': 'conversation',
-        'source_id': memorySourceId,
+        // 记忆的来源存消息标识，面板按它找到消息与所在讨论再写标题。
+        'source_id': memorySourceMessage.id,
         'created_at': '2026-12-15 09:00:00',
         'updated_at': '2026-12-15 09:00:00',
       });

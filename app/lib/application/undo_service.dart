@@ -132,19 +132,7 @@ class UndoService {
         };
         await txn.updateValues(table, rowId, values);
       default:
-        // 兼容直接平铺的 material_page 更正旧载荷。
-        if (table == 'material_page' && payload.containsKey('content')) {
-          await txn.updateValues(table, rowId, {
-            'content': payload['content'],
-            'label': payload['label'],
-            if (payload.containsKey('image_hash'))
-              'image_hash': payload['image_hash'],
-            if (payload.containsKey('semantic_blocks_json'))
-              'semantic_blocks_json': payload['semantic_blocks_json'],
-          });
-        } else {
-          throw const UserFailure('不支持撤销这种操作');
-        }
+        throw const UserFailure('不支持撤销这种操作');
     }
   }
 }

@@ -464,14 +464,17 @@ class MaterialService {
         actionKind: 'correct_material_page',
         summary: '精细解析第 $pageNo 页',
         undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
           'table': 'material_page',
           'row_id': page.id,
-          'content': current.content,
-          'label': current.label,
-          'image_hash': current.imageHash,
-          'semantic_blocks_json': current.semanticBlocks == null
-              ? null
-              : encodeSemanticBlocks(current.semanticBlocks!),
+          'values': {
+            'content': current.content,
+            'label': current.label,
+            'image_hash': current.imageHash,
+            'semantic_blocks_json': current.semanticBlocks == null
+                ? null
+                : encodeSemanticBlocks(current.semanticBlocks!),
+          },
         }),
         transaction: txn,
       );
@@ -540,13 +543,16 @@ class MaterialService {
         actionKind: 'correct_material_page',
         summary: '更正材料第 ${current.pageNo} 页',
         undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
           'table': 'material_page',
           'row_id': current.id,
-          'content': current.content,
-          'label': current.label,
-          'semantic_blocks_json': current.semanticBlocks == null
-              ? null
-              : encodeSemanticBlocks(current.semanticBlocks!),
+          'values': {
+            'content': current.content,
+            'label': current.label,
+            'semantic_blocks_json': current.semanticBlocks == null
+                ? null
+                : encodeSemanticBlocks(current.semanticBlocks!),
+          },
         }),
         transaction: txn,
       );

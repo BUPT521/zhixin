@@ -9,7 +9,6 @@ import '../design/theme.dart';
 import '../../app_scope.dart';
 import '../../application/learning_service.dart';
 import '../../application/paged_result.dart';
-import '../../application/search_models.dart';
 import '../../application/search_service.dart';
 import '../../application/search_index_service.dart';
 import '../../domain/models/conversation.dart';

@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ai/llm_config_store.dart';
+import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';

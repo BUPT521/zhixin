@@ -6,25 +6,22 @@ part of 'zhixin_glass.dart';
 ///
 /// 照苹果对可交互玻璃的描述做：按下时玻璃“从内部亮起”，光从指尖下面开始，
 /// 铺满整块玻璃；拖动时光跟着手指走；松手后亮度褪去，扩散不倒放。亮度上升
-/// 很快（[_rise]），让按下的那一帧就有反馈；扩散慢一些（[_spread]），看得出光在
-/// 往外走；褪去最慢（[_fade]），不在抬手的一瞬间整块熄灭。
+/// 很快（[ZhixinGlassTokens.glowRise]），让按下的那一帧就有反馈；扩散慢一些
+/// （[ZhixinGlassTokens.glowSpread]），看得出光在往外走；褪去最慢
+/// （[ZhixinGlassTokens.glowFade]），不在抬手的一瞬间整块熄灭。
 ///
 /// 减少动态效果时不扩散、不渐变，按下直接亮到七成，松手直接熄灭。
 class ZhixinGlassGlowController {
   ZhixinGlassGlowController({required TickerProvider vsync})
     : _intensity = AnimationController(
         vsync: vsync,
-        duration: _rise,
-        reverseDuration: _fade,
+        duration: ZhixinGlassTokens.glowRise,
+        reverseDuration: ZhixinGlassTokens.glowFade,
       ),
-      _spreadController = AnimationController(vsync: vsync, duration: _spread);
-
-  static const Duration _rise = Duration(milliseconds: 90);
-  static const Duration _spread = Duration(milliseconds: 420);
-  static const Duration _fade = Duration(milliseconds: 380);
-
-  /// 减少动态效果时的亮度：不动的光比会扩散的光更显眼，压到七成。
-  static const double _reducedIntensity = 0.7;
+      _spreadController = AnimationController(
+        vsync: vsync,
+        duration: ZhixinGlassTokens.glowSpread,
+      );
 
   final AnimationController _intensity;
   final AnimationController _spreadController;
@@ -43,12 +40,15 @@ class ZhixinGlassGlowController {
 
   /// 当前亮度，0 到 1。
   double get intensity {
-    final value = Curves.easeOut.transform(_intensity.value);
-    return _reduced ? value * _reducedIntensity : value;
+    final value = ZhixinGlassTokens.glowIntensityCurve.transform(
+      _intensity.value,
+    );
+    return _reduced ? value * ZhixinGlassTokens.glowReducedIntensity : value;
   }
 
   /// 当前扩散进度，0 是指尖大小，1 是铺满整块玻璃。
-  double get spread => Curves.easeOutCubic.transform(_spreadController.value);
+  double get spread =>
+      ZhixinGlassTokens.glowSpreadCurve.transform(_spreadController.value);
 
   /// 是否有光可画。
   bool get visible => _origin.value != null && _intensity.value > 0.002;
@@ -101,13 +101,17 @@ class ZhixinGlassGlowPainter extends CustomPainter {
   final bool light;
 
   /// 光心的峰值强度。
-  static double peakFor({required bool light}) => light ? 0.22 : 0.18;
+  static double peakFor({required bool light}) =>
+      light ? ZhixinGlassTokens.glowPeakLight : ZhixinGlassTokens.glowPeakDark;
 
   /// 光斑半径：从短边的六成扩到短边与长边一半中较大的那个再大一成，小圆按钮
   /// 很快铺满，长条的底栏只铺到手指两侧各一栏多。
   static double radiusFor(Size size, double spread) {
-    final start = size.shortestSide * 0.6;
-    final end = math.max(size.shortestSide * 1.1, size.longestSide * 0.55);
+    final start = size.shortestSide * ZhixinGlassTokens.glowRadiusStart;
+    final end = math.max(
+      size.shortestSide * ZhixinGlassTokens.glowRadiusEndShort,
+      size.longestSide * ZhixinGlassTokens.glowRadiusEndLong,
+    );
     return start + (end - start) * spread;
   }
 
@@ -126,7 +130,7 @@ class ZhixinGlassGlowPainter extends CustomPainter {
         ..shader = RadialGradient(
           colors: [
             white.withValues(alpha: alpha),
-            white.withValues(alpha: alpha * 0.45),
+            white.withValues(alpha: alpha * ZhixinGlassTokens.glowSecondary),
             white.withValues(alpha: 0),
           ],
           stops: const [0.0, 0.45, 1.0],
