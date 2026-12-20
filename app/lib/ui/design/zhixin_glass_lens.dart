@@ -22,30 +22,29 @@ class ZhixinGlassLens {
 
   /// 底栏透镜相对槽位的放大量：宽高各多三成，越出底栏上下缘各 4 左右。
   /// 宽高取同一比例，透镜只是等比放大，不会越拉越扁。
-  static const ({double x, double y}) barGrow = (x: 0.30, y: 0.30);
+  static const ({double x, double y}) barGrow = ZhixinGlassTokens.barGrow;
 
   /// 分段控件透镜的放大量：宽高各多两成半，越出轨道上下缘各 1 到 2。
   /// 与底栏同样取同一比例，透镜只是等比放大。
-  static const ({double x, double y}) segmentGrow = (x: 0.25, y: 0.25);
-
-  /// 拖动速度带来的横向拉伸上限与纵向补偿比例。
-  static const double _stretchX = 0.06;
-  static const double _stretchYRatio = 0.45;
+  static const ({double x, double y}) segmentGrow =
+      ZhixinGlassTokens.segmentGrow;
 
   /// 透镜完全浮起时选中项的放大倍数。底栏的图标与文字小，放大一成二才看得出是
   /// 透过一块透镜在看；分段控件的页签字更大、轨道更窄，放大到 1.08 就够，再大
   /// 字会顶到透镜边上。两处的图标与文字都围绕各自的中心放大，位置不动。
-  static const double barMagnification = 1.12;
-  static const double segmentMagnification = 1.08;
+  static const double barMagnification = ZhixinGlassTokens.barMagnification;
+  static const double segmentMagnification =
+      ZhixinGlassTokens.segmentMagnification;
 
   /// 透镜内部的光：完全浮起时光心的加色强度。苹果的可交互玻璃按下时“从内部
   /// 亮起”，透镜是手指正下方那块玻璃。浅色下再亮就把透镜下面的主题色图标冲成
   /// 一片白，两种外观都收在 0.08。
-  static double lensGlowFor({required bool light}) => 0.08;
+  static double lensGlowFor({required bool light}) =>
+      ZhixinGlassTokens.lensGlow;
 
   /// 透镜切面在完全浮起时的强度：比玻璃底座的切面亮一档，透镜要比底座更像一块
   /// 独立的厚玻璃。
-  static const double lensChromeStrength = 1.3;
+  static const double lensChromeStrength = ZhixinGlassTokens.lensChromeStrength;
 
   /// 按浮起进度与拖动拉伸算出胶囊的横纵缩放。
   ///
@@ -56,10 +55,10 @@ class ZhixinGlassLens {
     required ({double x, double y}) grow,
   }) {
     final progress = lift.clamp(0.0, 1.0);
-    final stretchAmount = stretch.abs() * _stretchX * progress;
+    final stretchAmount = stretch.abs() * ZhixinGlassTokens.stretchX * progress;
     return (
       x: 1.0 + grow.x * lift + stretchAmount,
-      y: 1.0 + grow.y * lift - stretchAmount * _stretchYRatio,
+      y: 1.0 + grow.y * lift - stretchAmount * ZhixinGlassTokens.stretchYRatio,
     );
   }
 
@@ -99,8 +98,12 @@ class ZhixinGlassLens {
 
   /// 透镜面层的色纱：几乎透明，浅色下给一点白，深色下更少，透过去的图标与文字只
   /// 轻微变淡。
-  static Color lensTint({required bool light}) =>
-      const Color(0xFFFFFFFF).withValues(alpha: light ? 0.10 : 0.05);
+  static Color lensTint({required bool light}) => const Color(0xFFFFFFFF)
+      .withValues(
+        alpha: light
+            ? ZhixinGlassTokens.lensTintLight
+            : ZhixinGlassTokens.lensTintDark,
+      );
 }
 
 /// 把选中胶囊的一层（平底或透镜）放到滑块当前的位置与缩放上。
@@ -290,14 +293,16 @@ class ZhixinLensPainter extends CustomPainter {
               RadialGradient(
                 colors: [
                   white.withValues(alpha: glow),
-                  white.withValues(alpha: glow * 0.4),
+                  white.withValues(
+                    alpha: glow * ZhixinGlassTokens.lensGlowSecondary,
+                  ),
                   white.withValues(alpha: 0),
                 ],
                 stops: const [0.0, 0.5, 1.0],
               ).createShader(
                 Rect.fromCircle(
                   center: rect.center,
-                  radius: size.longestSide * 0.6,
+                  radius: size.longestSide * ZhixinGlassTokens.lensGlowRadius,
                 ),
               ),
       );
@@ -305,7 +310,11 @@ class ZhixinLensPainter extends CustomPainter {
     }
 
     // 切面：高光与暗色轮廓随浮起从无到有。
-    final step = (progress * ZhixinGlassLens.lensChromeStrength * 100).round();
+    final step =
+        (progress *
+                ZhixinGlassLens.lensChromeStrength *
+                ZhixinGlassTokens.lensChromeSteps)
+            .round();
     if (step != _step || _chrome == null) {
       _step = step;
       _chrome = ZhixinGlassChromePainter(

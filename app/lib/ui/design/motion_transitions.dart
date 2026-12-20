@@ -519,7 +519,7 @@ class PressFeedback extends StatefulWidget {
          key: key,
          child: child,
          enabled: enabled,
-         scale: 1.06,
+         scale: ZhixinGlassTokens.pressScale,
          glass: true,
        );
 

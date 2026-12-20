@@ -645,12 +645,15 @@ class ZhixinGlass {
     const motion = ZhixinMotion();
     return forui.FPopoverMotionDelta.delta(
       entranceDuration: motion.popoverPopDuration,
-      exitDuration: const Duration(milliseconds: 150),
+      exitDuration: ZhixinGlassTokens.popoverExit,
       expandCurve: motion.popoverPop,
-      collapseCurve: Curves.easeInCubic,
-      fadeInCurve: const Interval(0, 0.4, curve: Curves.easeOut),
-      fadeOutCurve: Curves.easeIn,
-      scaleTween: const forui.FImmutableTween(begin: 0.86, end: 1),
+      collapseCurve: ZhixinGlassTokens.popoverCollapseCurve,
+      fadeInCurve: ZhixinGlassTokens.popoverFadeInCurve,
+      fadeOutCurve: ZhixinGlassTokens.popoverFadeOutCurve,
+      scaleTween: const forui.FImmutableTween(
+        begin: ZhixinGlassTokens.popoverScaleBegin,
+        end: 1,
+      ),
     );
   }
 
