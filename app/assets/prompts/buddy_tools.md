@@ -40,7 +40,7 @@
 
 ## tool.propose_question.suggested_tags
 
-建议归类的知识点标签名（优先复用上下文里列出的既有标签）
+建议归类的标签名（优先复用上下文里列出的既有标签）
 
 ## tool.propose_question.material_id
 
@@ -80,7 +80,7 @@
 
 ## tool.grade_attempt.suggested_tags
 
-建议补充或修正的知识点标签名称
+建议补充或修正的标签名称
 
 ## tool.propose_citations
 
