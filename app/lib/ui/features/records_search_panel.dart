@@ -138,7 +138,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   List<LearningGoal> _goals = const [];
   List<Material> _materials = const [];
 
-  /// 题目行要带掌握度与下次复习日期，只读一次题目与目标，再按编号取用。
+  /// 题目行要带掌握度与下次复习日期，只读一次题目与课程，再按编号取用。
   List<Question> _questions = const [];
 
   /// 讨论行要带关联题数与最后消息摘要；按会话编号缓存这次读到的记录。
@@ -231,7 +231,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     super.dispose();
   }
 
-  /// 读筛选面板要列的目标、材料，以及题目行要用的题目与目标名称。
+  /// 读筛选面板要列的课程、材料，以及题目行要用的题目与课程名称。
   ///
   /// 预览里只读题目范围与讨论需要的部分，选项读不到时仍可查找，不阻塞本次查找。
   Future<void> _loadOptions() async {
@@ -240,8 +240,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       final full = widget.preview == null;
       final needsQuestions = full || widget.range == SearchRange.questions;
       final (goals, materials, questions) = await (
-        // 结果行与筛选范围要能认出已暂停或已结束目标的名称；不能把仍持有
-        // 题目的目标误写成“目标已删除”。
+        // 结果行与筛选范围要能认出已暂停或已结束课程的名称；不能把仍持有
+        // 题目的课程误写成“课程已删除”。
         scope.study.plan.goals(),
         full ? scope.library.material.list() : Future.value(const <Material>[]),
         needsQuestions
@@ -388,7 +388,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     );
   }
 
-  /// 题目行要的掌握度、下次复习日期与目标归属：缺哪道题就补读一次题目列表。
+  /// 题目行要的掌握度、下次复习日期与课程归属：缺哪道题就补读一次题目列表。
   Future<void> _ensureQuestionMeta(List<SearchEntry> entries) async {
     final known = {for (final question in _questions) question.id};
     final missing = <String>{};
@@ -607,7 +607,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     return null;
   }
 
-  /// 打开筛选面板：范围按全部记录、目标与材料三组列，选中一项就生效。
+  /// 打开筛选面板：范围按全部记录、课程与材料三组列，选中一项就生效。
   Future<void> _openFilterSheet() async {
     // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
     _searchFocus.unfocus();
@@ -1028,7 +1028,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     );
   }
 
-  /// 一条题目命中：题干、目标与下次复习日期，右侧掌握度四格与文字。
+  /// 一条题目命中：题干、课程与下次复习日期，右侧掌握度四格与文字。
   ///
   /// 点按进入题目页；长按与左右滑保留继续作答、复查、改归属与清空等现有动作。
   Widget _questionTile(BuildContext context, SearchEntry entry) {
@@ -1192,7 +1192,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       .whereType<String>()
       .firstOrNull;
 
-  /// 改归属：先读这条记录当前的归属，再复用记录页的目标选择器。
+  /// 改归属：先读这条记录当前的归属，再复用记录页的课程选择器。
   Future<void> _changeGoal(SearchEntry entry) async {
     final conversationId = _conversationIdOf(entry);
     if (conversationId == null) return;

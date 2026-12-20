@@ -66,7 +66,7 @@ class _ThreadTier {
   final bool includeUnassigned;
 }
 
-/// 跨次综合：沿当前讨论、同一道题、这份材料页与用户选定的目标找齐作答。
+/// 跨次综合：沿当前讨论、同一道题、这份材料页与用户选定的课程找齐作答。
 class CrossSessionService {
   CrossSessionService({required this.repository});
 
@@ -110,7 +110,7 @@ class CrossSessionService {
                 pageNo: scope.pageNo,
               ),
             if (scope.materialId == null && scope.goalId != null)
-              _ThreadTier(label: '当前目标', goalId: scope.goalId),
+              _ThreadTier(label: '当前课程', goalId: scope.goalId),
           ];
 
     final collected = <String, ThreadAttempt>{};

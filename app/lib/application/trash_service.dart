@@ -19,7 +19,7 @@ import 'user_failure.dart';
 
 /// 回收站里的对象类型；表名与显示名只在此处定义，列表、恢复与清理都按它分派。
 enum TrashKind {
-  goal('learning_goal', '目标'),
+  goal('learning_goal', '课程'),
   material('material', '材料'),
   question('question', '题目'),
   planItem('plan_item', '待办'),
@@ -127,7 +127,7 @@ class TrashService {
     await _transactions.run((txn) async {
       switch (entry.kind) {
         case TrashKind.goal:
-          await _require(_tasks, '目标').restoreGoal(entry.id, transaction: txn);
+          await _require(_tasks, '课程').restoreGoal(entry.id, transaction: txn);
         case TrashKind.planItem:
           await _require(_tasks, '待办').restoreItem(entry.id, transaction: txn);
         case TrashKind.memory:
@@ -297,7 +297,7 @@ class TrashService {
           kind: TrashKind.goal,
           id: row['id'] as String,
           title: row['title'] as String,
-          detail: '学习目标',
+          detail: '课程',
           deletedAt: requiredDateTime(row['deleted_at'] as String),
           missingAttachments: const [],
         ),

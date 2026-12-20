@@ -334,7 +334,7 @@ class ContextRequest {
 ///
 /// 这次回答中断、截断或停止之后，重试同一条问题或同一次求助时按这些位置重新
 /// 读取当前保存的原文（`docs/02` 第 3.8 节）。只记位置不记原文，所以材料被
-/// 更正、删除或换到别的目标之后，读取时自然跳过或取到当前版本。
+/// 更正、删除或换到别的课程之后，读取时自然跳过或取到当前版本。
 List<ChatUsedPage> usedPagesOf(
   BuddyContext facts,
   Iterable<CitationSource> provided, {

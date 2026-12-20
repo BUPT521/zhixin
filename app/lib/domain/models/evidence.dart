@@ -37,7 +37,7 @@ enum EvidenceOrigin {
 /// 用户选择的查找范围。
 enum EvidenceScopeKind {
   all('all', '本机全部记录'),
-  goal('goal', '一个目标'),
+  goal('goal', '一个课程'),
   material('material', '一份材料');
 
   const EvidenceScopeKind(this.value, this.label);
@@ -49,7 +49,7 @@ enum EvidenceScopeKind {
 /// 一次查找的适用范围与发起方。
 ///
 /// 用户查找按明确选择的范围执行，默认覆盖本机全部记录；回答前检索由调用方
-/// 传入当前目标、材料与讨论，只在对应范围内取候选，两条路径不共用默认范围。
+/// 传入当前课程、材料与讨论，只在对应范围内取候选，两条路径不共用默认范围。
 class EvidenceScope {
   const EvidenceScope({
     required this.origin,
@@ -71,7 +71,7 @@ class EvidenceScope {
       conversationId = null,
       broughtIdentities = const {};
 
-  /// 用户主动查找时选定一个目标。
+  /// 用户主动查找时选定一个课程。
   const EvidenceScope.userGoal(String id)
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.goal,
@@ -91,7 +91,7 @@ class EvidenceScope {
       conversationId = null,
       broughtIdentities = const {};
 
-  /// 回答前检索：按当前题目、材料与目标限制候选。
+  /// 回答前检索：按当前题目、材料与课程限制候选。
   ///
   /// [broughtIdentities] 是用户从查找结果里点“加入本次回答”带入的来源标识，
   /// 例如 `attempt:12`、`message:88`、`material_page:3:7`。它只对这一次回答
@@ -124,7 +124,7 @@ class EvidenceScope {
   bool get isAnswerContext => origin == EvidenceOrigin.answer;
   bool get limitsToAll => kind == EvidenceScopeKind.all && isUserSearch;
 
-  /// 没有目标归属的求助：只读当前讨论与本轮带入的来源。有目标时仍按“同目标
+  /// 没有课程归属的求助：只读当前讨论与本轮带入的来源。有课程时仍按“同课程
   /// 或无归属”取候选，另外放行本轮带入的来源。
   bool get restrictsToCurrentRecord => isAnswerContext && goalId == null;
 
@@ -133,7 +133,7 @@ class EvidenceScope {
     if (isAnswerContext) return '本次回答范围';
     return switch (kind) {
       EvidenceScopeKind.all => '本机全部记录',
-      EvidenceScopeKind.goal => '目标：$goalId',
+      EvidenceScopeKind.goal => '课程：$goalId',
       EvidenceScopeKind.material => '材料：$materialId',
     };
   }

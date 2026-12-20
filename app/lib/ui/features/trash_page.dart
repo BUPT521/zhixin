@@ -183,7 +183,7 @@ class _TrashPageState extends State<TrashPage> {
                       icon: FLucideIcons.trash2,
                       title: _filter == null ? '回收站是空的' : '没有这一类内容',
                       description: _filter == null
-                          ? '删除的目标、材料、题目、待办、记忆与讨论会在这里保留 14 天。'
+                          ? '删除的课程、材料、题目、待办、记忆与讨论会在这里保留 14 天。'
                           : '换一个类型看看，或返回继续学习。',
                     )
                   else

@@ -7,10 +7,10 @@ import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
 
-/// 学习目标与极简待办（01 `learning_goal` / `plan_item`，ADR-0154 决定 3）。
+/// 课程与极简待办（01 `learning_goal` / `plan_item`，ADR-0154 决定 3）。
 ///
-/// 目标只承载名称与可选截止日期；事项只保留题目关联、标题、待办与已完成两态
-/// 以及可选开始日期，不再承载目标、讨论、材料、页码、备注与完成时间。
+/// 课程只承载名称与可选截止日期；事项只保留题目关联、标题、待办与已完成两态
+/// 以及可选开始日期，不再承载课程、讨论、材料、页码、备注与完成时间。
 class TaskRepository {
   TaskRepository(this._db, {this._clock = systemClock});
 
@@ -44,7 +44,7 @@ class TaskRepository {
     deletedAt: optionalDateTime(row.deletedAt),
   );
 
-  // ---- 目标 ----
+  // ---- 课程 ----
 
   Future<List<LearningGoal>> activeGoals() async {
     final rows = await _db.selectGenerated((db) => db.activeGoals().get());
