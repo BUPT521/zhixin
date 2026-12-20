@@ -51,6 +51,7 @@ func TestStreamCompletionControlsUsageAndProbeRecovery(t *testing.T) {
 			env.proxy.SetUsageStore(usage)
 			m, _ := env.proxy.router.current().model("m")
 			h := env.proxy.router.health
+			h.random = &healthRandom{next: func() float64 { return 0 }}
 			now := time.Now()
 			h.now = func() time.Time { return now }
 			for range coolAfterFailures {

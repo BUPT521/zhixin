@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"math/rand"
 	"net/http"
 	"strconv"
 	"sync"
@@ -11,6 +12,8 @@ const (
 	coolAfterFailures = 3
 	coolBase          = 30 * time.Second
 	coolMax           = 5 * time.Minute
+	// coolJitterRatio 是冷却到期时刻向上抖动的最大比例，以基础冷却时长为基数。
+	coolJitterRatio = 0.2
 )
 
 type healthPhase uint8
@@ -63,10 +66,41 @@ type healthBook struct {
 	mu       sync.Mutex
 	m        map[healthKey]healthState
 	now      func() time.Time
+	random   *healthRandom
 }
 
 func newHealthBook(now func() time.Time) *healthBook {
-	return &healthBook{m: make(map[healthKey]healthState), now: now, probeTTL: 31 * time.Minute}
+	return newHealthBookWithRandom(now, rand.Float64)
+}
+
+// newHealthBookWithRandom 用给定的 [0,1) 随机源创建健康状态。生产默认使用可以
+// 并发调用的 math/rand 顶层函数，测试可以传入固定种子或固定返回值。
+func newHealthBookWithRandom(now func() time.Time, random func() float64) *healthBook {
+	if random == nil {
+		random = rand.Float64
+	}
+	return &healthBook{
+		m:        make(map[healthKey]healthState),
+		now:      now,
+		probeTTL: 31 * time.Minute,
+		random:   &healthRandom{next: random},
+	}
+}
+
+// healthRandom 为同一本健康状态的本地状态与共享事务快照提供随机数。包一层
+// 互斥锁，让快照并发结算时共用注入的随机源也安全。
+type healthRandom struct {
+	mu   sync.Mutex
+	next func() float64
+}
+
+func (r *healthRandom) float64() float64 {
+	if r == nil || r.next == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.next()
 }
 
 type healthView struct {
@@ -191,6 +225,12 @@ func (h *healthBook) completeScope(lease healthLease, success, failed bool, outc
 				retryAt = backoff
 			}
 		}
+		// 自算退避与上游 Retry-After 取较晚的一个作为基础到期时刻，再只在
+		// coolMax 以内的剩余空间里向上抖动：Retry-After 给出的下界不会被缩短，
+		// 总冷却也不会超过 coolMax。
+		if retryAt.After(now) {
+			retryAt = h.jitteredCoolingUntil(retryAt, now)
+		}
 		if retryAt.Before(s.coolingUntil) {
 			retryAt = s.coolingUntil
 		}
@@ -205,6 +245,41 @@ func (h *healthBook) completeScope(lease healthLease, success, failed bool, outc
 		return
 	}
 	h.m[lease.key] = s
+}
+
+// jitteredCoolingUntil 在基础冷却到期时刻上加入向上的有界随机抖动。抖动最多为
+// 基础冷却时长的 coolJitterRatio，同时不超过 now+coolMax 的剩余空间；基础到期
+// 时刻已经到达 coolMax 时没有空间，保持原值。抖动按微秒取整，与 PostgreSQL
+// timestamptz 的精度一致；共享事务的时钟本身是微秒精度，所以写入再读回不会得到
+// 不同的冷却时间。
+func (h *healthBook) jitteredCoolingUntil(until, now time.Time) time.Time {
+	base := until.Sub(now)
+	if base <= 0 {
+		return until
+	}
+	span := time.Duration(float64(base) * coolJitterRatio)
+	if room := now.Add(coolMax).Sub(until); span > room {
+		span = room
+	}
+	span = span.Truncate(time.Microsecond)
+	if span <= 0 {
+		return until
+	}
+	random := 0.0
+	if h.random != nil {
+		random = h.random.float64()
+	}
+	if random <= 0 {
+		return until
+	}
+	if random > 1 {
+		random = 1
+	}
+	jitter := time.Duration(random*float64(span/time.Microsecond)) * time.Microsecond
+	if jitter > span {
+		jitter = span
+	}
+	return until.Add(jitter)
 }
 
 func retryAfterTime(value string, now time.Time) time.Time {

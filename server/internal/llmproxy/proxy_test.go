@@ -858,7 +858,7 @@ func TestCandidatesOrder(t *testing.T) {
 		{Route: Route{Priority: 0, Weight: 1, Enabled: true}, Provider: broken},
 	}}
 	now := time.Now()
-	r := &Router{health: newHealthBook(func() time.Time { return now }), shuffle: func([]liveRoute) {}}
+	r := &Router{health: newHealthBookWithoutJitter(func() time.Time { return now }), shuffle: func([]liveRoute) {}}
 	ids := func(rs []liveRoute) string {
 		var s []string
 		for _, rt := range rs {

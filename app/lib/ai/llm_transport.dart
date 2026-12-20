@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
@@ -45,15 +46,18 @@ abstract class LlmClient {
 ///
 /// 结束由 `response.completed` 一类的结束事件确认；没有时按截断保留已经生成
 /// 的正文，半截回答不会被当成完整回答。地址与令牌只由账号服务在发请求前补进
-/// [config]。
+/// [config]。自动重试等待在基础时长上加入最多 20% 的随机抖动，随机源可以注入
+/// 以便测试固定种子。
 class HttpLlmClient implements LlmClient {
   HttpLlmClient({
     required this.config,
     http.Client? httpClient,
     this.budget,
     this.retryDelay = const Duration(milliseconds: 600),
+    math.Random? random,
   }) : _http = httpClient ?? http.Client(),
-       _ownsClient = httpClient == null;
+       _ownsClient = httpClient == null,
+       _random = random ?? math.Random();
 
   final LlmConfig config;
 
@@ -62,6 +66,10 @@ class HttpLlmClient implements LlmClient {
   final Duration retryDelay;
   final http.Client _http;
   final bool _ownsClient;
+  final math.Random _random;
+
+  /// 自动重试等待的抖动上限：在基础等待上最多再增加其长度的 20%。
+  static const double _retryJitterRatio = 0.2;
 
   /// 普通请求与流式请求各用一份判据：流式请求把首字与空闲超时算作可重试。
   static const _plainRetry = RetryPolicy();
@@ -90,6 +98,28 @@ class HttpLlmClient implements LlmClient {
       return LlmRequestBudget.request(cancelToken: cancelToken);
     }
     return template.restart(cancelToken: cancelToken ?? template.cancelToken);
+  }
+
+  /// 普通请求、流式请求与短时繁忙的自动重试都从这里等待：基础等待先加上有界
+  /// 随机抖动，再交给 [LlmRequestBudget.wait] 按整轮剩余预算截断。
+  ///
+  /// 基础等待为零时不取随机数，等待仍为零，保持测试里
+  /// `retryDelay: Duration.zero` 的语义。零以外的等待只向上抖动，不缩短上游
+  /// `Retry-After` 给出的等待下界。
+  Future<void> _waitForRetry(LlmRequestBudget lifecycle, Duration base) {
+    final wait = base <= Duration.zero
+        ? Duration.zero
+        : _jitteredWait(base, _random.nextDouble());
+    return lifecycle.wait(wait);
+  }
+
+  /// 把基础等待加长为不超过基础时长 1.2 倍的等待；小于一微秒的抖动舍去。
+  static Duration _jitteredWait(Duration base, double unitRandom) {
+    if (base <= Duration.zero) return Duration.zero;
+    final span = (base.inMicroseconds * _retryJitterRatio).floor();
+    if (span <= 0) return base;
+    final jitter = (span * unitRandom.clamp(0.0, 1.0)).floor();
+    return base + Duration(microseconds: jitter);
   }
 
   @override
@@ -135,7 +165,7 @@ class HttpLlmClient implements LlmClient {
               serverUnavailable: failure.failure == LlmFailure.server,
             ) ||
             _shortBusyRetry(failure, hasOutput: false, attempt: attempt)) {
-          await lifecycle.wait(failure.retryAfter ?? retryDelay);
+          await _waitForRetry(lifecycle, failure.retryAfter ?? retryDelay);
           continue;
         }
         throw failure;
@@ -145,7 +175,7 @@ class HttpLlmClient implements LlmClient {
         final failure = _failureOf(error);
         if (failure == null) rethrow;
         if (_plainRetry.shouldRetry(failure.failure, attempt: attempt)) {
-          await lifecycle.wait(retryDelay);
+          await _waitForRetry(lifecycle, retryDelay);
           continue;
         }
         throw failure;
@@ -226,7 +256,7 @@ class HttpLlmClient implements LlmClient {
       } finally {
         attempt.abort();
       }
-      await lifecycle.wait(waitFor);
+      await _waitForRetry(lifecycle, waitFor);
     }
   }
 

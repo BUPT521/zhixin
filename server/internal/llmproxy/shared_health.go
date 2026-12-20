@@ -105,6 +105,9 @@ func (h *healthBook) update(keys []healthKey, apply func(*healthBook)) bool {
 	err := h.shared.UpdateHealth(ctx, ids, func(now time.Time, rows map[string]HealthRecord) {
 		snapshot = newHealthBook(func() time.Time { return now })
 		snapshot.probeTTL = h.probeTTL
+		// 快照与本地状态共用同一个随机源，事务结算的抖动才能在固定种子下复现，
+		// 提交后写回本地快照的冷却到期时刻也与共享记录一致。
+		snapshot.random = h.random
 		for i, key := range keys {
 			snapshot.m[key] = rows[ids[i]].state()
 		}

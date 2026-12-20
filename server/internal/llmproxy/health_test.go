@@ -7,9 +7,15 @@ import (
 	"time"
 )
 
+// newHealthBookWithoutJitter 用于核对基础冷却时序的既有用例；抖动本身由
+// health_jitter_test.go 用固定随机源单独验证。
+func newHealthBookWithoutJitter(now func() time.Time) *healthBook {
+	return newHealthBookWithRandom(now, func() float64 { return 0 })
+}
+
 func TestRetryAfterLimitsRouteRecovery(t *testing.T) {
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	h := newHealthBook(func() time.Time { return now })
+	h := newHealthBookWithoutJitter(func() time.Time { return now })
 	m := &liveModel{ModelRecord: ModelRecord{Name: "m", Kind: KindChat}}
 	p := &liveProvider{ProviderRecord: ProviderRecord{ID: "p"}}
 	rt := liveRoute{Provider: p, Route: Route{UpstreamModel: "a"}}
@@ -38,7 +44,7 @@ func TestRetryAfterLimitsRouteRecovery(t *testing.T) {
 // 数天：冷却上限与自算退避一致。
 func TestRetryAfterIsCapped(t *testing.T) {
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	h := newHealthBook(func() time.Time { return now })
+	h := newHealthBookWithoutJitter(func() time.Time { return now })
 	m := &liveModel{ModelRecord: ModelRecord{Name: "m", Kind: KindChat}}
 	p := &liveProvider{ProviderRecord: ProviderRecord{ID: "p"}}
 	rt := liveRoute{Provider: p, Route: Route{UpstreamModel: "a"}}
@@ -64,7 +70,7 @@ func TestHealthLimitsProbesAndIgnoresStaleResults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now()
-			h := newHealthBook(func() time.Time { return now })
+			h := newHealthBookWithoutJitter(func() time.Time { return now })
 			m := &liveModel{ModelRecord: ModelRecord{Name: "m", Kind: KindChat}}
 			p := &liveProvider{ProviderRecord: ProviderRecord{ID: "p"}}
 			primary := liveRoute{Provider: p, Route: Route{UpstreamModel: "a"}}
