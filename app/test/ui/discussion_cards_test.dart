@@ -161,32 +161,17 @@ void main() {
     expect(undo.onPress, isNull);
   });
 
-  testWidgets('建议卡与记忆建议共用提案卡外观，三个操作各自回调', (tester) async {
-    var accepted = 0;
-    var started = 0;
-    var dismissed = 0;
-    await tester.pumpWidget(
-      wrap(
-        SuggestionCard(
-          suggestion: suggestion(),
-          onAccept: () => accepted++,
-          onStart: () => started++,
-          onDismiss: () => dismissed++,
-        ),
-      ),
-    );
+  testWidgets('旧版本的下一步建议只读展示，不再提供接受、开始或暂缓', (tester) async {
+    await tester.pumpWidget(wrap(SuggestionCard(suggestion: suggestion())));
 
     expect(find.byType(ProposalCard), findsOneWidget);
     expect(find.text('下一步建议'), findsOneWidget);
+    expect(find.text('旧版本记录'), findsOneWidget);
     expect(find.text('用抽球问题练习条件概率'), findsOneWidget);
-
-    await tester.tap(find.text('保存为学习事项'));
-    expect(accepted, 1);
-    await tester.tap(find.text('立即开始'));
-    expect(started, 1);
-    await tester.tap(find.text('暂缓'));
-    expect(dismissed, 1);
-    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('保存为学习事项'), findsNothing);
+    expect(find.text('立即开始'), findsNothing);
+    expect(find.text('暂缓'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('回执按条列出改动，一行灰字加主色撤销，撤销带出对应那一条', (tester) async {
@@ -393,7 +378,7 @@ void main() {
     await tester.tap(find.text('去作答'));
     expect(opened, 1);
 
-    // 更多菜单只留新建待办，不把低频操作堆成按钮。
+    // 更多菜单保留新建待办，不把低频操作都堆成按钮。
     await tester.tap(find.byIcon(FLucideIcons.ellipsis));
     await tester.pumpAndSettle();
     await tester.tap(find.text('新建待办'));

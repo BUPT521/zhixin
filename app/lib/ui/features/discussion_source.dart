@@ -26,8 +26,15 @@ Future<void> showDiscussionSourceSheet(
   if (materialId == null) return;
   final page0 = pageNo != null && pageNo > 0 ? pageNo : 1;
   try {
-    final page = await AppScope.of(context).library.material
-        .page(materialId, page0);
+    final library = AppScope.of(context).library.material;
+    // 来源材料后来被删除时退化说明，不再打开一个空白的原文弹窗。
+    final material = await library.byId(materialId);
+    if (material == null) {
+      if (!context.mounted) return;
+      showToast(context, '来源材料已删除，讨论记录不受影响');
+      return;
+    }
+    final page = await library.page(materialId, page0);
     if (!context.mounted) return;
     await showZhixinSheet<void>(
       context: context,

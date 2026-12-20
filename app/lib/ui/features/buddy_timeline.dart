@@ -236,13 +236,17 @@ abstract class BuddyTimelineAdapter {
   /// 打开引用对应的材料原文；学习页的摘要不显示引用。
   void openCitation(Citation citation) {}
 
+  /// 把一条消息转存成笔记；为空时消息下方不显示这个入口，学习页不实现。
+  ValueChanged<ChatMessage>? get onSaveAsNote => null;
+
+  /// 这条消息的转存笔记是否仍然有效；回执撤销之后按钮恢复成“转存为笔记”。
+  bool isNoteSaved(ChatMessage message) => false;
+
   void acceptMemory(MemoryItemView item);
   void dismissMemory(MemoryItemView item);
   void undoMemory(MemoryItemView item);
 
-  /// 下一步建议与回执只有讨论页会出现；学习页不需要实现。
-  void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) {}
-  void dismissSuggestion(PendingSuggestion suggestion) {}
+  /// 旧版本回答里的下一步建议只读展示，不再提供接受或暂缓。
   void acceptProposal(PendingQuestionProposal proposal) {}
   void deferProposal(PendingQuestionProposal proposal) {}
   void editProposalStem(PendingQuestionProposal proposal) {}
@@ -563,6 +567,8 @@ class BuddyTimelineEntryView extends StatelessWidget {
           justSettled: justSettled,
           progressive: progressive,
           onOpenCitation: adapter.openCitation,
+          onSaveAsNote: adapter.onSaveAsNote,
+          noteSaved: adapter.isNoteSaved(message),
         ),
       ),
       BuddyStreamingEntry(
@@ -596,9 +602,6 @@ class BuddyTimelineEntryView extends StatelessWidget {
       ),
       BuddySuggestionEntry(:final suggestion) => SuggestionCard(
         suggestion: suggestion,
-        onAccept: () => adapter.acceptSuggestion(suggestion),
-        onStart: () => adapter.acceptSuggestion(suggestion, start: true),
-        onDismiss: () => adapter.dismissSuggestion(suggestion),
       ),
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(
         proposals: [proposal],

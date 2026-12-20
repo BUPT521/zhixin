@@ -131,9 +131,6 @@ void main() {
                   stepId: 's1',
                   draft: NextStepDraft(title: '用抽球问题练习条件概率'),
                 ),
-                onAccept: () {},
-                onStart: () {},
-                onDismiss: () {},
               ),
               QuestionProposalCard(
                 proposals: const [
@@ -159,8 +156,10 @@ void main() {
       expect(find.text('下一步建议'), findsOneWidget);
       expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
       expect(find.text('记下'), findsOneWidget);
-      expect(find.text('保存为学习事项'), findsOneWidget);
       expect(find.text('收进题库'), findsOneWidget);
+      // 下一步建议只读展示，不再有接受、开始或暂缓。
+      expect(find.text('保存为学习事项'), findsNothing);
+      expect(find.text('旧版本记录'), findsOneWidget);
       // 三张提案卡同一套圆角、边线与内边距，不再各造一种 Card。
       expect(find.byType(forui.FCard), findsNothing);
       expect(tester.takeException(), isNull);

@@ -182,6 +182,48 @@ class _Harness {
 }
 
 void main() {
+  test('笔记标题取正文首个有文字的行，没有时用讨论标题加日期', () {
+    expect(
+      DiscussionService.noteTitle(
+        '## 小标题\n\n正文第一段。',
+        '条件概率',
+        DateTime(2026, 12, 21),
+      ),
+      '小标题',
+    );
+    expect(
+      DiscussionService.noteTitle('\n\n', '条件概率', DateTime(2026, 12, 21)),
+      '条件概率 2026-12-21',
+    );
+  });
+
+  test('笔记正文保留消息正文，并附来源讨论与被引用的材料页', () {
+    final content = DiscussionService.noteContent(
+      '已知 B 发生时，只在 B 的范围内看 A。',
+      '条件概率',
+      const [
+        Citation(
+          materialId: 'm1',
+          materialTitle: '概率论讲义',
+          pageNo: 7,
+          quote: '条件概率是已知一个事件发生时，另一个事件发生的概率。',
+          verified: true,
+        ),
+        Citation(
+          materialId: 'm1',
+          materialTitle: '概率论讲义',
+          pageNo: 7,
+          quote: '条件概率是已知一个事件发生时，另一个事件发生的概率。',
+          verified: true,
+        ),
+      ],
+    );
+    expect(content, startsWith('已知 B 发生时'));
+    expect(content, contains('- 讨论《条件概率》'));
+    expect(content, contains('- 《概率论讲义》第 7 页'));
+    expect('- 《概率论讲义》第 7 页'.allMatches(content), hasLength(1));
+  });
+
   test('复习确认按历史易度排期，撤销后重算，第四次独立答对退出队列', () async {
     final h = _Harness();
     await h.open();
@@ -277,16 +319,10 @@ void main() {
           imageHashes: [hash],
         ),
       ],
-      nextSteps: [NextStepDraft(title: '重做', questionId: prior)],
     );
     final result = await h.service.reply(text: '整理题目');
     final message = result.assistantMessage;
     final id = message.conversationId;
-    final pending = DiscussionService.pendingSuggestions(
-      await h.service.history(id),
-    ).single.draft;
-    expect(pending.questionId, prior);
-    expect(pending.title, '重做');
     Future<String> accept(String? key, {String? conversation}) =>
         h.service.acceptQuestionProposal(
           conversationId: conversation ?? id,
@@ -650,7 +686,6 @@ void main() {
     expect(result.fromModel, isTrue);
     expect(result.notices, [Notice.userStopped]);
     expect(partials, ['先看定义']);
-    expect(result.nextSteps, isEmpty);
     expect(await h.tasks.items(), isEmpty);
 
     final messages = await h.service.history(result.userMessage.conversationId);
@@ -709,7 +744,6 @@ void main() {
     expect(result.reply, '先看定义');
     expect(result.notices, [Notice.generationInterrupted]);
     expect(result.outcome.detail, '网络不可用');
-    expect(result.nextSteps, isEmpty);
     expect(partials, ['先看定义']);
 
     final messages = await h.service.history(result.userMessage.conversationId);
@@ -1111,7 +1145,7 @@ void main() {
     expect(messages.last.payload?.fromModel, isTrue);
   });
 
-  test('V1：普通求助保留既有目标和事项，未接受的建议不生成待办', () async {
+  test('V1：普通求助不写待办，旧版本回答的下一步建议也不再写入消息', () async {
     final h = _Harness(
       reply: const BuddyReply(
         text: '可以先把这一问做完',
@@ -1135,120 +1169,14 @@ void main() {
     expect(items.single.id, itemId);
     expect(items.single.status, PlanItemStatus.todo);
 
-    // 建议只存在消息里，没有被接受就不写事项。
+    // AI 工具删除之后不再写新的下一步建议：模型即使带回建议也不落库，
+    // 更不会生成待办；旧消息里的建议只由界面只读展示。
     final messages = await h.service.history(result.userMessage.conversationId);
     final pending = DiscussionService.pendingSuggestions(messages);
-    expect(pending, hasLength(1));
-    expect(pending.single.draft.title, '重做第 8 题');
+    expect(pending, isEmpty);
+    expect(messages.last.payload?.nextSteps, isEmpty);
     expect(await h.tasks.items(), hasLength(1));
     expect(await h.service.changesFromMessages(messages), isEmpty);
-  });
-
-  test('接受建议才创建事项，撤销后建议重新出现', () async {
-    final h = _Harness(
-      reply: const BuddyReply(
-        text: '先做这两步',
-        nextSteps: [
-          NextStepDraft(title: '重做第 8 题'),
-          NextStepDraft(title: '整理条件概率的定义'),
-        ],
-      ),
-    );
-    await h.open();
-    addTearDown(h.db.close);
-
-    final result = await h.service.reply(text: '接下来练什么');
-    final id = result.userMessage.conversationId;
-    final pending = DiscussionService.pendingSuggestions(
-      await h.service.history(id),
-    );
-    expect(pending, hasLength(2));
-
-    final accepted = await h.service.acceptNextStep(
-      conversationId: id,
-      messageId: pending.first.messageId,
-      draft: pending.first.draft,
-    );
-    expect(accepted.item.title, '重做第 8 题');
-    expect(await h.tasks.items(), hasLength(1));
-
-    final afterAccept = DiscussionService.pendingSuggestions(
-      await h.service.history(id),
-    );
-    expect(afterAccept, hasLength(1));
-
-    // 同一条建议再点一次由“已加入安排”的判断挡住：不会创建第二个事项。
-    await expectLater(
-      h.service.acceptNextStep(
-        conversationId: id,
-        messageId: pending.first.messageId,
-        draft: pending.first.draft,
-        goalId: null,
-      ),
-      throwsA(isA<UserFailure>()),
-    );
-    expect(await h.tasks.items(), hasLength(1));
-
-    final acceptedMessage = (await h.service.history(id))
-        .singleWhere((message) => message.id == pending.first.messageId);
-    final recoveredChanges = await h.service.changesFromMessages([
-      acceptedMessage,
-    ]);
-    expect(recoveredChanges, hasLength(1));
-    expect(recoveredChanges.single.receiptId, accepted.receiptId);
-
-    final receipt = await h.receipts.byId(accepted.receiptId);
-    expect(receipt, isNotNull);
-    expect(receipt!.actionKind, 'add_plan_item');
-
-    final second = await h.service.acceptNextStep(
-      conversationId: id,
-      messageId: pending.last.messageId,
-      draft: pending.last.draft,
-    );
-    expect(second.item.title, '整理条件概率的定义');
-    expect(await h.tasks.items(), hasLength(2));
-
-    // 撤销第二条，对应的待办与操作回执清除，第一条仍然是已接受状态。
-    await h.undo.undoReceipt(second.receiptId);
-    expect(await h.tasks.items(), hasLength(1));
-    final refreshed = (await h.service.history(id))
-        .singleWhere((message) => message.id == pending.first.messageId);
-    final changes = await h.service.changesFromMessages([refreshed]);
-    expect(
-      changes.map((change) => change.receiptId),
-      isNot(contains(second.receiptId)),
-    );
-    expect(changes.single.receiptId, accepted.receiptId);
-  });
-
-  test('暂不安排的建议在重读历史后仍保持隐藏', () async {
-    final h = _Harness(
-      reply: const BuddyReply(
-        text: '可以先订正',
-        nextSteps: [NextStepDraft(title: '订正第 8 题')],
-      ),
-    );
-    await h.open();
-    addTearDown(h.db.close);
-
-    final result = await h.service.reply(text: '下一步做什么');
-    final conversationId = result.userMessage.conversationId;
-    final suggestion = DiscussionService.pendingSuggestions(
-      await h.service.history(conversationId),
-    ).single;
-    await h.service.dismissNextStep(
-      conversationId: conversationId,
-      messageId: suggestion.messageId,
-      title: suggestion.draft.title,
-    );
-
-    expect(
-      DiscussionService.pendingSuggestions(
-        await h.service.history(conversationId),
-      ),
-      isEmpty,
-    );
   });
 
   test('引用只核对本轮带入的材料，不拿库里的其他页顶替', () async {
@@ -1345,49 +1273,6 @@ void main() {
     expect(result.citations, hasLength(1));
     expect(result.citations.single.pageNo, 2);
     expect(result.citations.single.verified, isTrue);
-  });
-
-  test('两条建议可以分别接受，不会一接受就都消失', () async {
-    final h = _Harness(
-      reply: const BuddyReply(
-        text: '接下来可以这样练。',
-        nextSteps: [
-          NextStepDraft(title: '做第一组练习'),
-          NextStepDraft(title: '做第二组练习'),
-        ],
-      ),
-    );
-    await h.open();
-    addTearDown(h.db.close);
-
-    final result = await h.service.reply(text: '下一步做什么');
-    final pending = DiscussionService.pendingSuggestions([
-      result.assistantMessage,
-    ]);
-    expect(pending, hasLength(2));
-    expect(pending.map((item) => item.stepId), ['s1', 's2']);
-
-    final accepted = await h.service.acceptNextStep(
-      conversationId: result.assistantMessage.conversationId,
-      messageId: result.assistantMessage.id,
-      draft: pending.first.draft,
-      stepId: pending.first.stepId,
-    );
-    expect(accepted.item.title, '做第一组练习');
-
-    final message = await h.conversations.messageById(
-      result.assistantMessage.id,
-    );
-    final left = DiscussionService.pendingSuggestions([message!]);
-    expect(left, hasLength(1));
-    expect(left.single.stepId, 's2');
-
-    await h.undo.undoReceipt(accepted.receiptId);
-    expect(await h.tasks.items(), isEmpty);
-    final restored = await h.conversations.messageById(
-      result.assistantMessage.id,
-    );
-    expect(await h.service.changesFromMessages([restored!]), isEmpty);
   });
 
   test('界面传入的图片文件名按内容哈希入库，换机恢复后仍能显示原图', () async {
@@ -1789,13 +1674,8 @@ void main() {
     );
   });
 
-  test('V2：讨论归属只来自用户明确选择，接受建议的事项不带归属', () async {
-    final h = _Harness(
-      reply: const BuddyReply(
-        text: '可以这样继续',
-        nextSteps: [NextStepDraft(title: '整理一页笔记')],
-      ),
-    );
+  test('V2：讨论归属只来自用户明确选择', () async {
+    final h = _Harness(reply: const BuddyReply(text: '可以这样继续'));
     await h.open();
     addTearDown(h.db.close);
 
@@ -1806,33 +1686,10 @@ void main() {
     await h.service.setGoal(withGoalId, goalA);
     expect((await h.service.byId(withGoalId))!.goalId, goalA);
 
-    final pendingA = DiscussionService.pendingSuggestions(
-      await h.service.history(withGoalId),
-    );
-    final acceptedA = await h.service.acceptNextStep(
-      conversationId: withGoalId,
-      messageId: pendingA.single.messageId,
-      draft: pendingA.single.draft,
-      goalId: goalA,
-    );
-    expect(acceptedA.item.title, '整理一页笔记');
-
     final noGoal = await h.service.reply(text: '随手问一个线性代数的问题');
     final noGoalId = noGoal.userMessage.conversationId;
     expect((await h.service.byId(noGoalId))!.goalId, isNull);
-    final pendingB = DiscussionService.pendingSuggestions(
-      await h.service.history(noGoalId),
-    );
-    final acceptedB = await h.service.acceptNextStep(
-      conversationId: noGoalId,
-      messageId: pendingB.single.messageId,
-      draft: pendingB.single.draft,
-    );
-    expect(acceptedB.item.title, '整理一页笔记');
-
-    final items = await h.tasks.items();
-    expect(items, hasLength(2));
-    expect(items.map((item) => item.title), everyElement('整理一页笔记'));
+    expect(await h.tasks.items(), isEmpty);
   });
 
   test('V3：按页码带入材料，引用逐字核对后才算已核实', () async {
