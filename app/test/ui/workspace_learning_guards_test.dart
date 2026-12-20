@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
@@ -271,17 +270,6 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!.openAttempt!;
     expect(open.usedHint, isTrue);
-
-    // 不再有复习轮次，菜单里没有跳过或移出本轮。
-    await tester.tap(
-      find.descendant(
-        of: find.byType(LearningPage),
-        matching: find.byIcon(FLucideIcons.ellipsis),
-      ),
-    );
-    await settle(tester);
-    expect(find.text('跳过，24 小时后再出现'), findsNothing);
-    expect(find.text('移出本轮'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -430,10 +430,6 @@ void main() {
     expect(find.textContaining('旧草稿还会显示'), findsNothing);
     expect(find.text('题目'), findsOneWidget);
 
-    // 自动进入独立重做后，不再把旧复习入口的跳过菜单带出来。
-    await openLearningMenu(tester);
-    expect(find.text('跳过，24 小时后再出现'), findsNothing);
-    expect(find.text('移出本轮'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

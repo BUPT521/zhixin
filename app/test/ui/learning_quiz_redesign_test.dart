@@ -161,22 +161,19 @@ void main() {
     await pushLearning(tester, LearningPage(questionId: first));
 
     expect(find.text('题目'), findsOneWidget);
-    expect(find.textContaining('复习 1 / 2'), findsNothing);
     expect(find.text('第一道复习题'), findsOneWidget);
     // 参考解法默认折叠；不防剧透，来源讨论照常显示。
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('参考：先换元再代入'), findsNothing);
     expect(find.textContaining('来自讨论：泰勒展开'), findsOneWidget);
     expect(find.textContaining('上次作答：'), findsNothing);
-    // 更多菜单只留编辑与删除，取消跳过、移出本轮与重做。
+    // 更多菜单只留编辑与删除，不再有查看完整讲解与重做。
     await openLearningMenu(tester);
     expect(menuItem('编辑题目'), findsOneWidget);
     expect(menuItem('删除题目'), findsOneWidget);
-    expect(menuItem('跳过，24 小时后再出现'), findsNothing);
     expect(menuItem('不改掌握度'), findsNothing);
     expect(menuItem('查看完整讲解'), findsNothing);
     expect(menuItem('重做这道题'), findsNothing);
-    expect(menuItem('移出本轮'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
