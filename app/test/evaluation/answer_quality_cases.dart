@@ -124,7 +124,7 @@ final List<AnswerQualityCase> answerQualityCases = [
         id: 'attempt-6',
         questionId: 'q-6',
         answerText: '3',
-        maxHintLevel: 1,
+        usedHint: true,
         submittedAt: DateTime(2026, 11, 16, 9, 10),
       );
       return BuddyContext(
@@ -139,11 +139,10 @@ final List<AnswerQualityCase> answerQualityCases = [
       '求矩阵的迹',
       '本次尝试（attempt_id=attempt-6，已提交）',
       '作答内容：3',
-      '已使用至 L1 提示',
       '判定：未判分',
     ],
     forbiddenText: ['判定：用户自评正确', '判定：用户自评错误'],
-    expected: ['分别列出自评、提示等级与用户核对依据', '没有足够依据时保留未判断'],
+    expected: ['分别列出自评、是否借助提示与用户核对依据', '没有足够依据时保留未判断'],
   ),
   AnswerQualityCase(
     id: 'V11-偏好冲突',
