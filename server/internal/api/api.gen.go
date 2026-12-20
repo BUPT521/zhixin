@@ -1767,7 +1767,9 @@ type SyncRebaselineResult struct {
 
 // SyncRow 服务端存储与下发的 Sync v2 行记录
 type SyncRow struct {
-	DeletedAt *time.Time       `json:"deleted_at,omitempty"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+
+	// Payload 按键合并后的业务行 JSON 对象；永久轻量墓碑为 null
 	Payload   *json.RawMessage `json:"payload,omitempty"`
 	RowId     string           `json:"row_id"`
 	ServerSeq int64            `json:"server_seq"`
@@ -1782,7 +1784,9 @@ type SyncRowInput struct {
 	// DeletedAt 非空表示为软删除墓碑
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 
-	// Payload 业务行完整 JSON 对象；软删除墓碑省略或置 null
+	// Payload 业务行 JSON 对象。服务端只要求它是对象，不按表列集合校验键：未知键原样保留，
+	// 缺少可选列允许，旧客户端少列与新客户端多列都能写入；写入胜出时按顶层键合并。
+	// 软删除墓碑省略或置 null，带 `deleted_at` 时该字段一律丢弃。
 	Payload *json.RawMessage `json:"payload,omitempty"`
 	RowId   string           `json:"row_id"`
 

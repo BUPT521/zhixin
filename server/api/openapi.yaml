@@ -540,8 +540,11 @@ paths:
         客户端携带本地持有的 `generation` 与拓扑排序后的脏行清单发起推送。服务端校验
         `generation` 必须等于云端 `sync_account.generation`（不一致返回 409 `conflict`，
         `extra.reason = "generation_mismatch"` 提示先拉取对齐），并在同一事务内比较时间戳
-        `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`；带
-        `deleted_at` 的行保留永久轻量墓碑并清空 `payload`。单批 1 至 200 行。
+        `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`。写入胜出且
+        非墓碑时，服务端把 `payload` 按顶层键合并（`jsonb ||`）到已有行：同键以来行为准，
+        来行未携带的旧键与未知键保留，因此旧客户端少列写入不会抹掉新客户端写入的新列；
+        带 `deleted_at` 的行整行写为永久轻量墓碑并清空 `payload`，不合并历史键。单批
+        1 至 200 行。
       parameters:
         - name: X-Device-Id
           in: header
@@ -2736,7 +2739,10 @@ components:
         updated_at: { type: string, format: date-time, description: UTC 毫秒 ISO-8601 }
         deleted_at: { type: string, format: date-time, nullable: true, description: 非空表示为软删除墓碑 }
         payload:
-          description: 业务行完整 JSON 对象；软删除墓碑省略或置 null
+          description: |
+            业务行 JSON 对象。服务端只要求它是对象，不按表列集合校验键：未知键原样保留，
+            缺少可选列允许，旧客户端少列与新客户端多列都能写入；写入胜出时按顶层键合并。
+            软删除墓碑省略或置 null，带 `deleted_at` 时该字段一律丢弃。
           nullable: true
           x-go-type: json.RawMessage
     SyncRow:
@@ -2750,6 +2756,7 @@ components:
         updated_at: { type: string, format: date-time }
         deleted_at: { type: string, format: date-time, nullable: true }
         payload:
+          description: 按键合并后的业务行 JSON 对象；永久轻量墓碑为 null
           nullable: true
           x-go-type: json.RawMessage
     SyncState:
