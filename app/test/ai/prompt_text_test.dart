@@ -46,9 +46,12 @@ void main() {
     for (final removed in const [
       'request.hint_level',
       'request.review_guard',
+      'request.check',
+      'mode.check',
       'system.rule.review_guard',
       'system.review_spoiler_hidden',
       'system.attempt_hint',
+      'system.plan_note',
     ]) {
       expect(
         text.keys,

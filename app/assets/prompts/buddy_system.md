@@ -222,10 +222,6 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 - id={{id}} {{title}}{{note}}{{due}}
 
-## system.plan_note
-
-；说明：{{note}}
-
 ## system.plan_due
 
 ；截止：{{date}}
@@ -269,10 +265,6 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 ## mode.explain
 
 完整分步讲解
-
-## mode.check
-
-过程检查（指出草稿的第一处疑点，不改写掌握度）
 
 ## mode.grade
 
