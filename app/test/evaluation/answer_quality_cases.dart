@@ -129,7 +129,7 @@ final List<AnswerQualityCase> answerQualityCases = [
       );
       return BuddyContext(
         now: _now,
-        mode: BuddyMode.check,
+        mode: BuddyMode.grade,
         question: const Question(id: 'q-6', stem: '求矩阵的迹'),
         attempt: attempt,
       );
