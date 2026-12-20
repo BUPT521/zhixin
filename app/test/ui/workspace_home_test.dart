@@ -6,7 +6,6 @@ import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
-import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
@@ -124,7 +123,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('立即开始建议会保存进行中的事项与对话回执', (tester) async {
+  testWidgets('旧的下一步建议不再写成待办，讨论里也没有立即开始', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(() async {
       final conversation = await scope!.testing.conversations.create(
@@ -157,15 +156,15 @@ void main() {
     );
     await settle(tester);
 
-    await tester.ensureVisible(find.text('立即开始'));
-    await tester.tap(find.text('立即开始').hitTestable());
-    await settle(tester);
-    await tester.tap(find.text('无归属').hitTestable());
-    await settle(tester);
+    // 下一步建议的写入入口已随批次 2 取消：旧记录只读展示，不再出现“立即开始”，
+    // 也不生成待办。
+    expect(find.text('下一步建议'), findsOneWidget);
+    expect(find.text('旧版本记录'), findsOneWidget);
+    expect(find.text('再独立做一遍第 8 题'), findsOneWidget);
+    expect(find.text('立即开始'), findsNothing);
+    expect(find.text('暂缓'), findsNothing);
     final stored = await tester.runAsync(() => scope!.testing.tasks.items());
-    expect(stored!.single.title, '再独立做一遍第 8 题');
-    expect(stored.single.status, PlanItemStatus.todo);
-    expect(find.text('已添加事项：再独立做一遍第 8 题'), findsOneWidget);
+    expect(stored, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

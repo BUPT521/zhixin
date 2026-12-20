@@ -245,8 +245,8 @@ void main() {
     expect(find.text('讨论 · 1'), findsOneWidget);
     expect(find.text('记忆 · 1'), findsOneWidget);
 
-    // 四组按 题目、材料、讨论、记忆 的顺序上下排开。
-    final order = ['题目 · 1', '材料 · 1', '讨论 · 1', '记忆 · 1'];
+    // 四组按 讨论、材料、题目、记忆 的顺序上下排开（02 第 3.12 节）。
+    final order = ['讨论 · 1', '材料 · 1', '题目 · 1', '记忆 · 1'];
     for (var index = 1; index < order.length; index++) {
       final above = tester.getTopLeft(find.text(order[index - 1])).dy;
       final below = tester.getTopLeft(find.text(order[index])).dy;

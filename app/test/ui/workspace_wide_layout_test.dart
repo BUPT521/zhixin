@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/design/zhixin_side_rail.dart';
+import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart' show EmptyCard;
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -26,6 +27,12 @@ void main() {
 
   Finder inPane(Finder finder) =>
       find.descendant(of: find.byType(LibraryDetailPane), matching: finder);
+
+  /// 学习库顶部的页签分段；正文里的同名文字不算。
+  Finder libraryTab(String label) => find.descendant(
+    of: find.byType(ZhixinSegmented<RecordsTab>),
+    matching: find.text(label),
+  );
 
   Future<void> resize(WidgetTester tester, Size size) async {
     tester.view.physicalSize = size;
@@ -259,11 +266,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('side-rail-1')));
     await settle(tester);
     for (final (tab, label) in [
-      ('题目', '贴一道题'),
-      ('材料', '导入材料'),
-      ('讨论', '去今天提问'),
+      (recordsTabDiscussions, '去对话提问'),
+      (recordsTabMaterials, '导入材料'),
+      (recordsTabQuestions, '贴一道题'),
     ]) {
-      await tester.tap(find.text(tab).first);
+      await tester.tap(libraryTab(tab));
       await settle(tester);
       final card = find.byType(EmptyCard);
       final action = find.descendant(of: card, matching: find.text(label));
@@ -298,6 +305,9 @@ void main() {
     expect(find.byType(RecordsPage), findsOneWidget);
     expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
 
+    // 学习库默认落在讨论页签，先切到题目页签再点题目。
+    await tester.tap(libraryTab(recordsTabQuestions));
+    await settle(tester);
     await tester.tap(find.text('求极限 lim(x→0) sin x / x').first);
     await pumpUntil(tester, inPane(find.byType(LearningPage)));
     await settle(tester);
@@ -324,6 +334,9 @@ void main() {
     );
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    // 学习库默认落在讨论页签，先切到题目页签再点题目。
+    await tester.tap(libraryTab(recordsTabQuestions));
     await settle(tester);
     await tester.tap(find.text('计算定积分 ∫0^1 x dx').first);
     await pumpUntil(tester, inPane(find.byType(LearningPage)));
@@ -401,6 +414,9 @@ void main() {
     });
     await settle(tester);
     await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    // 学习库默认落在讨论页签，题目列表与页内筛选都在题目页签里。
+    await tester.tap(libraryTab(recordsTabQuestions));
     await settle(tester);
 
     final list = find.byKey(const ValueKey('records-questions-list'));
