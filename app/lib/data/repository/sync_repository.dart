@@ -353,23 +353,29 @@ class SyncRepository {
       for (final row in page.rows) {
         if (row.serverSeq <= seq ||
             row.serverSeq > page.head ||
-            !syncedTableNames.contains(row.tableName) ||
             row.rowId.isEmpty ||
             DateTime.tryParse(row.updatedAt) == null) {
           throw const FormatException('无效的同步行');
+        }
+        // 本机不认识的表整行跳过但仍推进游标：1.0.0 之后真正做到“只加不改”，
+        // 旧客户端不会因为新表或已删表的远端行整页失败。
+        if (!syncedTableNames.contains(row.tableName)) {
+          seq = row.serverSeq;
+          continue;
         }
         final pending = await txn.executor.rawQuery(
           'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id = ?',
           [row.tableName, row.rowId],
         );
         if (pending.isNotEmpty) throw StateError('同步期间本机记录已变化，请重试');
+        final columns = schemas[row.tableName] ??= await txn.executor.rawQuery(
+          'PRAGMA table_info(${quoteSqlName(row.tableName)})',
+        );
         if (!row.isDeleted) {
-          final columns = schemas[row.tableName] ??= await txn.executor
-              .rawQuery('PRAGMA table_info(${quoteSqlName(row.tableName)})');
           _validatePayload(row, columns);
         }
         try {
-          await _apply(txn, row);
+          await _apply(txn, row, columns);
         } catch (error, stack) {
           if (isUniqueConstraintError(error)) {
             Error.throwWithStackTrace(
@@ -399,15 +405,22 @@ class SyncRepository {
     }),
   );
 
-  // 同步传输完整业务行，避免 SQLite 默认值或隐式类型转换掩盖版本差异。
+  // 必需列必须存在且类型正确；未知键与带默认值的缺列按宽容读取处理（ADR-0154）。
   void _validatePayload(SyncRowData row, List<Map<String, Object?>> columns) {
     final data = row.payload;
-    if (data == null || data.length != columns.length) {
-      throw const FormatException('同步行列数不符，请核对两端版本');
+    if (data == null) {
+      throw const FormatException('同步行缺少业务载荷');
     }
     for (final column in columns) {
       final name = column['name'] as String;
       final value = data[name];
+      final hasDefault = column['dflt_value'] != null;
+      if (!data.containsKey(name)) {
+        if (column['notnull'] == 1 && !hasDefault) {
+          throw FormatException('同步行缺少必需字段：${row.tableName}.$name');
+        }
+        continue;
+      }
       final valid = value == null
           ? column['notnull'] == 0
           : switch (column['type']) {
@@ -416,7 +429,7 @@ class SyncRepository {
               'REAL' => value is num && value.isFinite,
               _ => false,
             };
-      if (!data.containsKey(name) || !valid) {
+      if (!valid) {
         throw FormatException('同步字段与本机版本不符：${row.tableName}.$name');
       }
     }
@@ -426,7 +439,11 @@ class SyncRepository {
     }
   }
 
-  Future<void> _apply(WriteTransaction txn, SyncRowData row) async {
+  Future<void> _apply(
+    WriteTransaction txn,
+    SyncRowData row,
+    List<Map<String, Object?>> columns,
+  ) async {
     final table = quoteSqlName(row.tableName);
     if (row.isDeleted) {
       DateTime.parse(row.deletedAt!);
@@ -442,13 +459,19 @@ class SyncRepository {
           data['deleted_at'] != null) {
         throw const FormatException('同步行缺少主键或创建时间');
       }
-      final fields = {...data, 'updated_at': row.updatedAt, 'deleted_at': null};
-      final columns = fields.keys.map(quoteSqlName).toList();
-      final updates = columns
+      final known = {for (final column in columns) column['name'] as String};
+      final fields = {
+        for (final entry in data.entries)
+          if (known.contains(entry.key)) entry.key: entry.value,
+        'updated_at': row.updatedAt,
+        'deleted_at': null,
+      };
+      final columnNames = fields.keys.map(quoteSqlName).toList();
+      final updates = columnNames
           .where((c) => c != '"id"')
           .map((c) => '$c = excluded.$c');
       await txn.executor.execute(
-        'INSERT INTO $table (${columns.join(",")}) VALUES (${List.filled(columns.length, "?").join(",")}) ON CONFLICT(id) DO UPDATE SET ${updates.join(",")}',
+        'INSERT INTO $table (${columnNames.join(",")}) VALUES (${List.filled(columnNames.length, "?").join(",")}) ON CONFLICT(id) DO UPDATE SET ${updates.join(",")}',
         fields.values.toList(),
       );
     }

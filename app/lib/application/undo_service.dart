@@ -139,8 +139,6 @@ class UndoService {
             'label': payload['label'],
             if (payload.containsKey('image_hash'))
               'image_hash': payload['image_hash'],
-            if (payload.containsKey('semantic_blocks_json'))
-              'semantic_blocks_json': payload['semantic_blocks_json'],
           });
         } else {
           throw const UserFailure('不支持撤销这种操作');

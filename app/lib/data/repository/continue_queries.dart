@@ -87,7 +87,7 @@ LIMIT ?
     ];
   }
 
-  /// 整库是否还没有任何学习内容：题目、材料、讨论、事项、目标与学习记录都为空。
+  /// 整库是否还没有任何学习内容：题目、材料、讨论、事项与课程都为空。
   Future<bool> isLibraryEmpty() async {
     final rows = await _db.rawQuery('''
 SELECT
@@ -95,8 +95,7 @@ SELECT
   EXISTS(SELECT 1 FROM material WHERE deleted_at IS NULL) AS has_material,
   EXISTS(SELECT 1 FROM conversation WHERE deleted_at IS NULL) AS has_conversation,
   EXISTS(SELECT 1 FROM plan_item WHERE deleted_at IS NULL) AS has_plan,
-  EXISTS(SELECT 1 FROM learning_goal WHERE deleted_at IS NULL) AS has_goal,
-  EXISTS(SELECT 1 FROM study_log) AS has_log
+  EXISTS(SELECT 1 FROM learning_goal WHERE deleted_at IS NULL) AS has_goal
 ''');
     if (rows.isEmpty) return false;
     final row = rows.first;
@@ -104,8 +103,7 @@ SELECT
         !_flag(row['has_material']) &&
         !_flag(row['has_conversation']) &&
         !_flag(row['has_plan']) &&
-        !_flag(row['has_goal']) &&
-        !_flag(row['has_log']);
+        !_flag(row['has_goal']);
   }
 
   static String _text(Object? value) => value is String ? value : '';
