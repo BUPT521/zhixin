@@ -101,9 +101,14 @@ void main() {
           .toList();
       expect(hints, hasLength(2));
       // 同一条开放作答的提示与讲解共用一个线程，都记在这次作答名下。
-      expect(hints.map((message) => message.conversationId).toSet(), {threadId});
+      expect(hints.map((message) => message.conversationId).toSet(), {
+        threadId,
+      });
       // 上下文照常带上已记下的记忆，模型可以按编号读取。
-      expect(ai.contexts.last.memories.map((item) => item.id), contains(memory.id));
+      expect(
+        ai.contexts.last.memories.map((item) => item.id),
+        contains(memory.id),
+      );
       expect(await ai.contexts.last.memoryLookup!(memory.id), isNotNull);
       await scope!.data.undo.undoReceipt(receipt);
       expect(await scope!.testing.memories.list(), isEmpty);

@@ -97,11 +97,7 @@ void main() {
       ),
     );
     expect(
-      nowGreeting(
-        home_,
-        evening,
-        roundQuestionIds: const ['q-1', 'q-3'],
-      ),
+      nowGreeting(home_, evening, roundQuestionIds: const ['q-1', 'q-3']),
       '晚上好。这一轮的第 2 题还有一份草稿没交。',
     );
   });

@@ -221,5 +221,4 @@ void main() {
     await deliver(tester, tokens.last as String);
     expect(find.byType(DiscussionPage), findsNothing);
   });
-
 }

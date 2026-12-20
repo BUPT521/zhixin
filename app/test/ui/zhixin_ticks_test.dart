@@ -34,9 +34,7 @@ void main() {
 
   testWidgets('本轮十格显示已完成数量', (tester) async {
     await tester.pumpWidget(
-      pageHost(
-        const Scaffold(body: Center(child: ZhixinReviewTicks(done: 4))),
-      ),
+      pageHost(const Scaffold(body: Center(child: ZhixinReviewTicks(done: 4)))),
     );
     await tester.pumpAndSettle();
     final ticks = tester.widget<ZhixinTicks>(find.byType(ZhixinTicks));

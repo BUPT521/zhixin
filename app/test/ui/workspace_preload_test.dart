@@ -456,10 +456,7 @@ void main() {
       await openApp(tester, clock: () => now);
       final seeded = (await tester.runAsync(() async {
         // 首屏放一件待开始的事项：外观复核也要拍到首页的待办主角行。
-        await scope!.testing.tasks.createItem(
-          title: '做完第三章的课后题',
-          startAt: now,
-        );
+        await scope!.testing.tasks.createItem(title: '做完第三章的课后题', startAt: now);
         final questionId = await scope!.chat.learning.capture(stem: '外观复核的题目');
         final attempt = await scope!.chat.learning.openAttempt(questionId);
         await scope!.chat.learning.submit(

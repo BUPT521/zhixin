@@ -347,12 +347,7 @@ void main() {
         nextReviewAt: null,
         intervalDays: 15,
       );
-      return (
-        overdue: overdue,
-        today: today,
-        later: later,
-        mastered: mastered,
-      );
+      return (overdue: overdue, today: today, later: later, mastered: mastered);
     });
     await settle(tester);
     await openLibrary(tester);
@@ -373,9 +368,7 @@ void main() {
       find.byKey(const ValueKey('records-filter-tag-all')),
       findsOneWidget,
     );
-    await tester.tap(
-      find.byKey(const ValueKey('records-filter-tag-积分')),
-    );
+    await tester.tap(find.byKey(const ValueKey('records-filter-tag-积分')));
     await settle(tester);
     await pumpUntil(tester, find.text('今天到期的一道'));
     expect(find.text('今天到期的一道'), findsOneWidget);
@@ -522,12 +515,7 @@ void main() {
         role: MessageRole.user,
         content: '极限是微积分的基础吗？',
       );
-      return (
-        goal: goal,
-        first: first,
-        second: second,
-        material: material,
-      );
+      return (goal: goal, first: first, second: second, material: material);
     });
     await settle(tester);
     await openLibrary(tester);

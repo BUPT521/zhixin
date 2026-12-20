@@ -137,5 +137,4 @@ void main() {
     expect(tester.renderObject(secondLead), same(secondParagraph));
     expect(tester.takeException(), isNull);
   });
-
 }

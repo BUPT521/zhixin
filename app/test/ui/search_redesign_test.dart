@@ -172,10 +172,7 @@ void main() {
         goalId: goalId,
         conversationId: discussionId,
       );
-      await scope!.testing.conversations.create(
-        title: '泰勒',
-        goalId: goalId,
-      );
+      await scope!.testing.conversations.create(title: '泰勒', goalId: goalId);
       // 来源讨论已不存在的记忆：来源行只留降级说明。
       await insertRow(scope!.testing.db, 'memory', {
         'id': 'memory-taylor',

@@ -684,10 +684,7 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!;
     expect(savedDraft.openAttempt!.submitted, isFalse);
-    expect(
-      savedDraft.openAttempt!.answerText,
-      '先写出 P(A|B)=P(AB)/P(B)\n=P(A)',
-    );
+    expect(savedDraft.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
 
     // 点提交作答先进入订正视图：无模型时没有批改段，自评不预选。
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));

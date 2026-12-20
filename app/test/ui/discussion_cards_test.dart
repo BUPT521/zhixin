@@ -35,9 +35,7 @@ MemoryItemView memory({
   );
 }
 
-PendingSuggestion suggestion({
-  String title = '用抽球问题练习条件概率',
-}) {
+PendingSuggestion suggestion({String title = '用抽球问题练习条件概率'}) {
   return PendingSuggestion(
     messageId: 'msg-1',
     stepId: 's1',

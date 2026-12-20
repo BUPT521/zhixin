@@ -4,14 +4,18 @@ import 'package:zhixin/ui/features/learning_question_parts.dart';
 
 /// 历次作答的“当时掌握度”：有完整规则可复核时逐次推导，对不上当前状态时退回统一值。
 void main() {
-  Attempt attempt(String id, DateTime at, {bool? correct, bool usedHint = false}) =>
-      Attempt(
-        id: id,
-        questionId: 'question-1',
-        isCorrect: correct,
-        usedHint: usedHint,
-        submittedAt: at,
-      );
+  Attempt attempt(
+    String id,
+    DateTime at, {
+    bool? correct,
+    bool usedHint = false,
+  }) => Attempt(
+    id: id,
+    questionId: 'question-1',
+    isCorrect: correct,
+    usedHint: usedHint,
+    submittedAt: at,
+  );
 
   final firstDay = DateTime.utc(2026, 12, 1, 8);
   final wrong = attempt('a1', firstDay, correct: false);

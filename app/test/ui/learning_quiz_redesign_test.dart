@@ -96,10 +96,8 @@ void main() {
   );
 
   /// 更多菜单里的一个菜单项；页面上的同名按钮不算。
-  Finder menuItem(String label) => find.descendant(
-    of: find.byType(ZhixinMenu),
-    matching: find.text(label),
-  );
+  Finder menuItem(String label) =>
+      find.descendant(of: find.byType(ZhixinMenu), matching: find.text(label));
 
   Future<void> openLearningMenu(WidgetTester tester) async {
     await tester.tap(
@@ -365,7 +363,10 @@ void main() {
     );
     await settle(tester);
     expect(ai.contexts, hasLength(2));
-    expect(ai.contexts.map((context) => context.mode), everyElement(BuddyMode.hint));
+    expect(
+      ai.contexts.map((context) => context.mode),
+      everyElement(BuddyMode.hint),
+    );
     expect(find.text('再要提示'), findsOneWidget);
     expect(find.text('重试这次回答'), findsNothing);
     expect(tester.widget<EditableText>(draftText()).controller.text, '还在这里的草稿');
@@ -828,9 +829,7 @@ void main() {
   });
 
   testWidgets('复习看完整讲解直接请求，参考解法与历次作答仍留在收起视图里', (tester) async {
-    final ai = _QuizAi(
-      (context, call) => const BuddyReply(text: '完整讲解正文'),
-    );
+    final ai = _QuizAi((context, call) => const BuddyReply(text: '完整讲解正文'));
     await openApp(
       tester,
       ai: ai,
