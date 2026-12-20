@@ -1,12 +1,20 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
 
+// legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
+// 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
+const legalTextVersion = 8
+
+// legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
+const legalUpdatedAt = "2026-12-21"
+
 // TestEmbeddedDocuments 守住正文本身：两份文档都编进了可执行文件，标题与开头
-// 一级标题一致，更新日期是写死的日期而不是 Dart 里的变量。
+// 一级标题一致，更新日期与版本号是写死的值而不是 Dart 里的变量。
 func TestEmbeddedDocuments(t *testing.T) {
 	terms := Terms()
 	if terms.Title != "用户须知" {
@@ -18,7 +26,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if strings.Contains(terms.Markdown, "'''") || strings.Contains(terms.Markdown, "$legalUpdatedAt") {
 		t.Fatal("用户须知里残留 Dart 的字符串包裹或变量")
 	}
-	if !strings.Contains(terms.Markdown, "最后更新：2026-12-20") {
+	if !strings.Contains(terms.Markdown, "最后更新："+legalUpdatedAt) {
 		t.Fatal("用户须知里缺少写死的更新日期")
 	}
 	if !strings.Contains(terms.Markdown, "账号是可选的") {
@@ -26,6 +34,15 @@ func TestEmbeddedDocuments(t *testing.T) {
 	}
 	if !strings.Contains(terms.Markdown, "百度智能云") || !strings.Contains(terms.Markdown, "PaddleOCR 官方托管 API") {
 		t.Fatal("用户须知没有写明 PaddleOCR 托管 API 的第三方处理")
+	}
+	// 1.0.0 起移除口令加密的备份包，正文必须如实写明单一 .zhixin.zip 不加密。
+	if !strings.Contains(terms.Markdown, "单一的 .zhixin.zip 文件，不提供口令加密") {
+		t.Fatal("用户须知没有写明 .zhixin.zip 备份包不加密")
+	}
+	// 两扇门的扣费口径：应用门先免费后购买，开放门只用购买积分。
+	if !strings.Contains(terms.Markdown, "应用门的请求先用当天的免费额度") ||
+		!strings.Contains(terms.Markdown, "开放门只接受个人 API 密钥，只从你购买的积分中扣减，不占用每日免费额度") {
+		t.Fatal("用户须知没有写明应用门与开放门的扣费口径")
 	}
 
 	privacy := Privacy()
@@ -38,7 +55,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if strings.Contains(privacy.Markdown, "'''") || strings.Contains(privacy.Markdown, "$legalUpdatedAt") {
 		t.Fatal("隐私政策里残留 Dart 的字符串包裹或变量")
 	}
-	if !strings.Contains(privacy.Markdown, "最后更新：2026-12-20") {
+	if !strings.Contains(privacy.Markdown, "最后更新："+legalUpdatedAt) {
 		t.Fatal("隐私政策里缺少写死的更新日期")
 	}
 	// 管道表格是两份正文里唯一需要按列解析的结构。
@@ -49,6 +66,65 @@ func TestEmbeddedDocuments(t *testing.T) {
 		!strings.Contains(privacy.Markdown, "百度智能云（PaddleOCR 官方托管 API）") ||
 		!strings.Contains(privacy.Markdown, "PP-StructureV3") {
 		t.Fatal("隐私政策没有写明云端 PDF 精细解析与百度智能云的第三方处理")
+	}
+	// ADR-0156 决定 1：取消共享嵌入池后，服务端不再保存向量。
+	if !strings.Contains(privacy.Markdown, "不保存向量") {
+		t.Fatal("隐私政策没有写明服务端不保存向量")
+	}
+	// ADR-0154 决定 4：统计与崩溃诊断合并为一个默认关闭的开关。
+	if !strings.Contains(privacy.Markdown, "统计与崩溃诊断") ||
+		!strings.Contains(privacy.Markdown, "默认关闭") {
+		t.Fatal("隐私政策没有写明统计与崩溃诊断开关默认关闭")
+	}
+	// 功能位改名后与 install_feature_active 的枚举一致。
+	for _, want := range []string{"library", "todo", "search", "ai_chat", "materials", "memory", "sync_backup", "import_export"} {
+		if !strings.Contains(privacy.Markdown, want) {
+			t.Errorf("隐私政策的功能名称里缺少 %q", want)
+		}
+	}
+	// 回收站与撤销回执的保留期。
+	if !strings.Contains(privacy.Markdown, "回收站保留 14 天") ||
+		!strings.Contains(privacy.Markdown, "撤销回执保存 72 小时") {
+		t.Fatal("隐私政策没有写明回收站 14 天与撤销回执 72 小时")
+	}
+
+	// 两份正文的版本号一致，且与 legalTextVersion 同版。
+	wantVersion := fmt.Sprintf("第 %d 版", legalTextVersion)
+	if got := strings.Count(terms.Markdown, wantVersion); got < 2 {
+		t.Fatalf("用户须知里的“%s”出现 %d 次，协议正文与积分说明各要一次", wantVersion, got)
+	}
+	if !strings.Contains(privacy.Markdown, wantVersion) {
+		t.Fatalf("隐私政策里没有写明“%s”", wantVersion)
+	}
+}
+
+// TestLegalTextDropsRemovedConcepts 核对已移除概念的旧称与占位符都清干净了：
+// 正文里不再有方括号占位符、“提交历史”“安排”等旧概念、“向量缓存”等与现行
+// 行为不符的说法，以及内测包里默认开启的旧开关口径。
+func TestLegalTextDropsRemovedConcepts(t *testing.T) {
+	for _, doc := range []Document{Terms(), Privacy()} {
+		for _, banned := range []string{
+			"[", "]",
+			"提交历史",
+			"安排",
+			"向量缓存",
+			"按账号缓存",
+			"缓存在服务端",
+			"复习计划",
+			"records",
+			"内测包默认开启",
+			"匿名使用统计",
+			"发送崩溃报告",
+			"学习时长",
+			"专注计时",
+			"第 7 版",
+			"DeepSeek 等",
+			".zhixin.enc",
+		} {
+			if strings.Contains(doc.Markdown, banned) {
+				t.Errorf("%s 里仍残留旧说法或占位符 %q", doc.Title, banned)
+			}
+		}
 	}
 }
 
@@ -90,15 +166,13 @@ func TestRenderedHTMLKeepsContent(t *testing.T) {
 		"<ul>",
 		"<ol>",
 		"<li>购买条件：已登录且已确认邮箱的账号，在开通收款的实例上可以购买。</li>",
-		// [联系邮箱] 是待填占位符，不是链接。
-		"[联系邮箱]",
 	} {
 		if !strings.Contains(termsHTML, want) {
 			t.Errorf("用户须知的 HTML 里缺少 %q", want)
 		}
 	}
 	if strings.Contains(termsHTML, "<a ") {
-		t.Error("用户须知里不应有链接，方括号占位符不能变成 <a>")
+		t.Error("用户须知里不应有链接")
 	}
 
 	privacyHTML := Privacy().HTML()
@@ -118,7 +192,7 @@ func TestRenderedHTMLKeepsContent(t *testing.T) {
 		}
 	}
 	if strings.Contains(privacyHTML, "<a ") {
-		t.Error("隐私政策里不应有链接，方括号占位符不能变成 <a>")
+		t.Error("隐私政策里不应有链接")
 	}
 }
 
