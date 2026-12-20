@@ -1,10 +1,8 @@
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
 import '../domain/models/server_models.dart' show ServerProblem;
-import '../data/vector/embedding_codec.dart';
 import '../domain/rules/embedding.dart';
 
 /// 向量不可用：没有配置、请求超时、远端报错或维度不符都抛这个异常。
@@ -29,8 +27,8 @@ typedef EmbeddingEndpoint = ({String endpoint, String apiKey});
 
 /// 嵌入用途：查询向量与进入索引的材料、题目向量分开交给服务端。
 ///
-/// 服务端把 `query` 与 `document` 作为原生模型的输入角色，并按用途决定是否
-/// 查找或写入文档共享池；调用方不能从缓存开关推断用途（ADR-0133）。
+/// 服务端把 `query` 与 `document` 作为原生模型的输入角色直接交给来源；用途只由
+/// 请求体决定，服务端不保存向量（ADR-0133、ADR-0156 决定第 1 条）。
 enum EmbeddingPurpose {
   query('query'),
   document('document');
@@ -40,20 +38,14 @@ enum EmbeddingPurpose {
   final String value;
 }
 
-/// 嵌入接口的完整地址：前缀加 `/embeddings` 或 `/embeddings/lookup`。
+/// 嵌入接口的完整地址：前缀加 `/embeddings`。
 /// 前缀由账号服务的 `embeddingsEndpoint` 拼出，与对话地址
 /// `<服务地址>/v1/llm/responses` 是两条路。
 Uri endpointUri(EmbeddingEndpoint target, String path) =>
     Uri.parse('${target.endpoint}$path');
 
-/// 一次批量查找命中的向量：键是片段文本的 SHA-256，值已经归一化。
-typedef EmbeddingLookup = Map<String, List<double>>;
-
 /// 生成一段文本向量的来源；测试用固定向量，设备端没有配置时用本地哈希。
 abstract class EmbeddingClient {
-  /// 一次查找缓存的条数上限，与嵌入接口的单次输入上限一致。
-  static const int lookupMaxHashes = 256;
-
   EmbeddingModelSpec get spec;
 
   /// 是否需要联网发送正文或查询向量；本地特征哈希返回 false。
@@ -61,33 +53,21 @@ abstract class EmbeddingClient {
 
   /// 生成一段文本的向量。
   ///
-  /// [writeCache] 为真且 [purpose] 为文档时，知新服务会把这批向量写进共享池；
-  /// 只有自动同步开启时的索引刷新才这样请求，检索查询与同步关闭时不写。
-  Future<List<double>> embed(
-    String text, {
-    required EmbeddingPurpose purpose,
-    bool writeCache = false,
-  });
+  /// [purpose] 是这段文本的用途：检索查询用 `query`，材料与题目进入索引用
+  /// `document`；服务端据此选择原生模型的输入角色。
+  Future<List<double>> embed(String text, {required EmbeddingPurpose purpose});
 
   /// 一次生成多段文本的向量；默认逐条调用 [embed]，远程来源覆盖为一次请求。
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     final vectors = <List<double>>[];
     for (final text in texts) {
-      vectors.add(await embed(text, purpose: purpose, writeCache: writeCache));
+      vectors.add(await embed(text, purpose: purpose));
     }
     return vectors;
   }
-
-  /// 按文本哈希查询服务端已经算过的向量；默认返回空。
-  ///
-  /// 默认实现表示这个来源没有查找接口，本地哈希与测试来源都按全部未命中处理，
-  /// 调用方照常嵌入。只有知新服务的来源会真正发出请求；命中之外的文本由调用方
-  /// 补算，服务端不提供“某段文本有没有算过”的另一个入口。
-  Future<EmbeddingLookup> lookupVectors(List<String> hashes) async => const {};
 
   void dispose() {}
 }
@@ -111,7 +91,6 @@ class HashingEmbeddingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     final vector = List<double>.filled(dim, 0);
     final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -146,8 +125,8 @@ class HashingEmbeddingClient extends EmbeddingClient {
   }
 }
 
-/// 知新服务的嵌入：`/embeddings` 与 `/embeddings/lookup`，只有在用户明确配置
-/// 并选定了可发送范围时才会被调用。
+/// 知新服务的嵌入：`/embeddings`，只有在用户明确配置并选定了可发送范围时才会
+/// 被调用。
 ///
 /// 地址与令牌由 [credentials] 在每次请求前给出，令牌轮换之后不需要重建客户端。
 class RemoteEmbeddingClient extends EmbeddingClient {
@@ -171,16 +150,12 @@ class RemoteEmbeddingClient extends EmbeddingClient {
   final Duration batchTimeout;
   final http.Client _http;
 
-  /// 服务端没有查找接口（旧版 404）之后，本次会话不再尝试查找。
-  bool _lookupUnsupported = false;
-
   @override
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
-    final vectors = await _embed([text], timeout, purpose, writeCache);
+    final vectors = await _embed([text], timeout, purpose);
     return vectors.first;
   }
 
@@ -188,105 +163,15 @@ class RemoteEmbeddingClient extends EmbeddingClient {
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     if (texts.isEmpty) return const [];
-    return _embed(texts, batchTimeout, purpose, writeCache);
-  }
-
-  /// 按哈希批量查询服务端缓存，只返回命中的条目。
-  ///
-  /// 只有知新服务有这个接口。旧版服务端返回 404 之后本次会话不再尝试；网络失
-  /// 败、5xx 与响应格式不对都按全部未命中处理，由调用方整批补算，索引更新照常
-  /// 完成。401、403、429 说明整个来源暂时用不了，按 [EmbeddingSourceUnavailable]
-  /// 抛出，调用方据此停下本次剩余的请求。
-  @override
-  Future<EmbeddingLookup> lookupVectors(List<String> hashes) async {
-    if (hashes.isEmpty || _lookupUnsupported) return const {};
-    final target = await credentials();
-    final hits = <String, List<double>>{};
-    for (
-      var start = 0;
-      start < hashes.length;
-      start += EmbeddingClient.lookupMaxHashes
-    ) {
-      final end = math.min(
-        start + EmbeddingClient.lookupMaxHashes,
-        hashes.length,
-      );
-      final batch = hashes.sublist(start, end);
-      final found = await _lookupBatch(target, batch);
-      hits.addAll(found);
-    }
-    return hits;
-  }
-
-  Future<EmbeddingLookup> _lookupBatch(
-    EmbeddingEndpoint target,
-    List<String> hashes,
-  ) async {
-    final uri = endpointUri(target, '/embeddings/lookup');
-    final request = http.Request('POST', uri)
-      ..followRedirects = false
-      ..headers['Content-Type'] = 'application/json'
-      // 查找只出现在索引刷新与补算里，属于可以等的后台批次。
-      ..headers['X-Zhixin-Workload'] = 'batch'
-      ..body = jsonEncode({'model': spec.id, 'hashes': hashes});
-    if (target.apiKey.isNotEmpty) {
-      request.headers['Authorization'] = 'Bearer ${target.apiKey}';
-    }
-    final http.Response response;
-    try {
-      response = await _http
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(timeout);
-    } on Object {
-      // 网络失败退回整批嵌入；查询本身的失败不打断索引更新。
-      return const {};
-    }
-    if (response.statusCode == 404) {
-      _lookupUnsupported = true;
-      return const {};
-    }
-    if (response.statusCode != 200) {
-      final failure = _failure(response);
-      if (failure is EmbeddingSourceUnavailable) throw failure;
-      return const {};
-    }
-    return _decodeLookup(response);
-  }
-
-  /// 解析查找响应；条目格式不对时跳过这一条，由调用方补算这段文本。
-  EmbeddingLookup _decodeLookup(http.Response response) {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(utf8.decode(response.bodyBytes));
-    } on FormatException {
-      return const {};
-    }
-    if (decoded is! Map) return const {};
-    final raw = decoded['vectors'];
-    if (raw is! List) return const {};
-    final hits = <String, List<double>>{};
-    for (final item in raw) {
-      if (item is! Map) continue;
-      final hash = item['hash'];
-      final encoded = item['embedding'];
-      if (hash is! String || encoded is! String) continue;
-      // 维度以配置为准：与配置不符的向量按未命中处理，这段文本重新嵌入。
-      final vector = decodeEmbeddingVector(encoded, dim: spec.dim);
-      if (vector == null) continue;
-      hits[hash] = normalizeVector(vector);
-    }
-    return hits;
+    return _embed(texts, batchTimeout, purpose);
   }
 
   Future<List<List<double>>> _embed(
     List<String> texts,
     Duration wait,
     EmbeddingPurpose purpose,
-    bool writeCache,
   ) async {
     final source = credentials;
     final target = await source();
@@ -303,11 +188,6 @@ class RemoteEmbeddingClient extends EmbeddingClient {
       });
     if (target.apiKey.isNotEmpty) {
       request.headers['Authorization'] = 'Bearer ${target.apiKey}';
-    }
-    // 只有知新服务有共享池；这个头只在自动同步开启时的文档索引刷新里加上，
-    // 服务端也不会用这个头推断用途。
-    if (purpose == EmbeddingPurpose.document && writeCache) {
-      request.headers['X-Zhixin-Embedding-Cache'] = '1';
     }
     // 索引刷新与补算可以等，标成后台批次；检索查询是用户正在等的，按前台处理。
     // 服务端据此先压缩后台批次，前台请求不会被导入挤掉。

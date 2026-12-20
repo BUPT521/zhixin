@@ -496,7 +496,6 @@ class _TailAwareClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async => text == query || text.contains(tail)
       ? const [0.0, 0.0, 0.0, 1.0]
       : const [0.0, 1.0, 0.0, 0.0];

@@ -274,11 +274,6 @@ class AppComposition {
         epoch: () async => '${zhixinSchemaVersion}_$_operationEpoch',
         clock: clock,
         recordFailure: crashLog.record,
-        cacheWrites: () async {
-          if (!networkAllowed) return false;
-          final snapshot = await account.snapshot();
-          return snapshot.signedIn && snapshot.autoSync;
-        },
         shareSignature: _embeddingShareSignature,
         networkAllowed: networkAllowedSource,
       );

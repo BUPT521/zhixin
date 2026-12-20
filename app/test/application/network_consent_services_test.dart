@@ -755,13 +755,8 @@ void main() {
 
   test('未同意须知时 SearchIndexService 不发远端嵌入请求且保留已有向量，同意后补齐', () async {
     var allowed = true;
-    var lookupCalls = 0;
     var embedCalls = 0;
     final embedHttp = MockClient((request) async {
-      if (request.url.path.endsWith('/embeddings/lookup')) {
-        lookupCalls++;
-        return http.Response(jsonEncode({'vectors': []}), 200);
-      }
       embedCalls++;
       final decoded = jsonDecode(request.body) as Map;
       final inputs = decoded['input'] as List;
@@ -807,12 +802,10 @@ void main() {
     // 同意状态下先写入第一页向量。
     final first = await index.refresh();
     expect(first.embedded, 1);
-    expect(lookupCalls, 1);
     expect(embedCalls, 1);
 
     // 取消授权后新增第二页：不发任何嵌入/查找请求，第一页向量保留，全文检索可用。
     allowed = false;
-    lookupCalls = 0;
     embedCalls = 0;
     await materials.addPage(
       materialId: matId,
@@ -821,7 +814,6 @@ void main() {
     );
 
     final blocked = await index.refresh();
-    expect(lookupCalls, 0);
     expect(embedCalls, 0);
     expect(blocked.textWritten, 1);
     expect(blocked.failed, 1);
@@ -844,7 +836,6 @@ void main() {
     allowed = true;
     final resumed = await index.refresh();
     expect(resumed.embedded, 1);
-    expect(lookupCalls, 1);
     expect(embedCalls, 1);
   });
 

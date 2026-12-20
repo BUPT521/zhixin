@@ -614,7 +614,7 @@ class AccountService {
   static String responsesEndpoint(String base) => '$base/v1/llm/responses';
 
   /// 知新服务的嵌入接口地址：`<服务地址>/v1/llm`，嵌入客户端在它后面接
-  /// `/embeddings` 与 `/embeddings/lookup`。
+  /// `/embeddings`。
   static String embeddingsEndpoint(String base) => '$base/v1/llm';
 
   /// 给模型配置补上知新服务的对话地址与当前访问令牌；没有登录时返回 null。

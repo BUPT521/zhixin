@@ -21,7 +21,6 @@ class FixedEmbeddingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     final vector = _vectors[text.trim()];
     if (vector == null) {

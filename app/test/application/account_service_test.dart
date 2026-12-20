@@ -1189,10 +1189,6 @@ void main() {
       final target = await account.embeddingEndpoint();
       expect(target.endpoint, 'http://server.test/v1/llm');
       expect(endpointUri(target, '/embeddings').path, '/v1/llm/embeddings');
-      expect(
-        endpointUri(target, '/embeddings/lookup').path,
-        '/v1/llm/embeddings/lookup',
-      );
     });
   });
 

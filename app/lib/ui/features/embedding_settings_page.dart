@@ -343,7 +343,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       return '本次索引更新已经取消。';
     }
     final failed = result.failed > 0 ? '，失败 ${result.failed} 条' : '';
-    final cached = result.cached > 0 ? '，有 ${result.cached} 条片段直接取自缓存' : '';
     // 换模型只重建向量：正文没有变化的来源也会写进文本集合，但不重新嵌入。
     final text = result.textWritten > 0 && result.textWritten != result.embedded
         ? '，另更新正文 ${result.textWritten} 条来源'
@@ -356,14 +355,14 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     if (result.total == 0) {
       return '没有需要更新的来源；下一次记录或材料变化后会自动补上。';
     }
-    return '本次检查 ${result.total} 条来源：写入 ${result.embedded} 条$cached$text，'
+    return '本次检查 ${result.total} 条来源：写入 ${result.embedded} 条$text，'
         '跳过 ${result.skipped} 条$failed，清理 ${result.removed} 条旧向量。';
   }
 
   /// 耗时只放在折叠起来的详情里，不占摘要。
   String _describeRefreshDetail(IndexRefreshResult result) {
     final optimize = result.optimized ? '${result.optimizeMs} 毫秒' : '本轮未整理';
-    return '嵌入与查找耗时 ${result.embedMs} 毫秒，写索引 ${result.writeMs} 毫秒；'
+    return '嵌入耗时 ${result.embedMs} 毫秒，写索引 ${result.writeMs} 毫秒；'
         '收尾 ${result.cleanupMs} 毫秒（刷盘 ${result.flushMs} 毫秒，整理索引 $optimize）。';
   }
 
