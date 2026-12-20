@@ -239,7 +239,7 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 客户端的模型调用只有“知新服务”一条路径：对话的线格式固定为 Responses（`POST <服务地址>/v1/llm/responses`），地址前缀是 `<服务地址>/v1/llm`，用访问令牌代替 key，客户端已按 Responses 组装请求与读取 SSE 事件（[ADR-0052](../docs/adr/0052-客户端改用OpenAI现行请求格式.md)）；客户端不再提供自填 key 直连提供方，自 2026-11-22 起用户不能绕开服务端调用模型（[ADR-0050](../docs/adr/0050-客户端统一为知新服务.md)）。服务端按请求里的 `model` 查路由表，核对这个账号当天已用额度与在途预留是否仍在每日免费积分和可用积分之内，然后把 `model` 换成路由选中的来源侧模型名、换上这个来源的 key 转发，流式响应按事件边界逐块刷新，可转交的提供方错误由客户端读取。正文增量另按每秒约二百四十个字摊开到稳定节奏，来源一次读回多个增量时不再让它们同时出现；来源自己的间隔让节奏追上之后摊开额度重新可用，连续追赶期间额外等待不超过二百毫秒，事件内容、顺序与数量都不改（[ADR-0116](../docs/adr/0116-流式正文增量按稳定节奏下发.md)）。路由表只来自管理后台配置的来源与模型（`llm_provider`、`llm_model`、`llm_route` 三张表），没有环境变量来源（[ADR-0035](../docs/adr/0035-模型来源只保留后台配置.md)）；没有配置任何模型时聊天与嵌入接口返回 503。后台里的来源、模型与路由只由管理员维护，用户看不到也改不了，客户端的“知新服务”指的就是这个代理入口，与管理员配了几家上游无关，换上游或换模型都在后台完成，客户端不用发版。
 
-[迁移 0012](internal/store/pg/migrations/0012_llm_health.sql) 创建 `llm_health` 表，来源按来源标识记录状态，路由还区分对外模型、来源侧模型与用途。各实例在选择候选和发送请求前读取共享状态，试探时在同一事务内锁定来源与路由，结束时只更新状态有变化的记录。试探租约比整段回答时限多一分钟，默认 31 分钟。如果实例退出且未释放租约，其他实例可在租约到期后接替，原试探的迟到结果不能覆盖新试探。
+[迁移 0012](internal/store/pg/migrations/0012_llm_health.sql) 创建 `llm_health` 表，来源按来源标识记录状态，路由还区分对外模型、来源侧模型与用途。各实例在选择候选和发送请求前读取共享状态，试探时在同一事务内锁定来源与路由，结束时只更新状态有变化的记录。试探租约比整段回答时限多一分钟，默认 31 分钟。如果实例退出且未释放租约，其他实例可在租约到期后接替，原试探的迟到结果不能覆盖新试探。冷却到期时刻以自算退避与上游 `Retry-After` 中较晚的值为基础，再向上加入最多 20% 的随机抖动，且总冷却不超过 5 分钟；共享记录保存抖动后的时刻，各实例读回同一值。随机抖动不改变“每个故障范围同时只允许一次试探”的租约语义。
 
 当本机还没有对应范围的健康记录时，首次读取最多等待一秒，以便建立数据库连接，其余单次读写最多等待 250 毫秒。如果读写失败，服务端按本进程的状态继续调度，此时不同实例可能同时试探同一来源。共享存储恢复后，各实例重新读取共享状态，降级期间取得的本地试探结果不回写。此处的降级只涉及路由健康状态，账号验证与额度预留仍需访问数据库。
 
@@ -265,7 +265,7 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 用接入密钥调用时，`model` 与 `input` 必填，其余字段可省略，例如省略 `stream` 时返回非流式响应。服务端先处理兼容字段，当输出上限仍然缺失、为 `null` 或无法解析为整数时使用 32768，整数超出 16 到 32768 时取最近的边界，并在转发前删除无法识别的字段。嵌入接口对两种凭据均按严格口径校验，具体决定见 [ADR-0082](../docs/adr/0082-接入密钥的模型调用按放宽的校验口径.md)。
 
-每次尝试按请求里的文字与图片估算输入，口径与客户端 `estimateLlmTextTokens` 相同，图片每张按 2048 计；输出按 4096 与请求上限的较小值预留，然后按 `usage.total_tokens` 结算，缺少 `total_tokens` 时按 `input_tokens` 与 `output_tokens` 相加。流式响应从 `response.completed` 事件里的 `usage` 取用量，拿不到时按输入估算与已经转出的输出估算结算；流式请求收到 2xx 的整段响应时先读正文再决定，带 `usage` 就按 `usage` 结算，能解析成 Responses 响应对象就按正文估算输出，页面、错误体与没有读到正文的尝试仍记 0；来源明确拒绝、连接没有建立与首个有效输出之前的失败记 0，都不再沿用预留量（[ADR-0070](../docs/adr/0070-额度预留与失败结算口径.md)）。来源拒绝请求时，日志记一条 `模型来源拒绝了请求`，带请求编号、来源编号、上游模型、状态码与错误体的前 300 字节；这句只说明来源为什么拒绝，请求内容与响应正文仍然不记录，客户端收到的仍是 `upstream_failed`。嵌入按输入字节预留，结算只认来源报告的用量：连接没有建立、来源拒绝、响应读不出来，以及回了 2xx 却没有带回 `usage` 的批次都记 0，输入字节的估算只进路由统计的估算列，换路由时不按估算追补（[ADR-0084](../docs/adr/0084-聊天与嵌入共用积分.md)）。额度默认值只是占位，实际数字待内测用量出来之后再定。
+每次尝试按请求里的文字与图片估算输入，口径与客户端 `estimateLlmTextTokens` 相同，图片每张按 2048 计；输出按 4096 与请求上限的较小值预留，然后按 `usage.total_tokens` 结算，缺少 `total_tokens` 时按 `input_tokens` 与 `output_tokens` 相加。流式响应从 `response.completed` 事件里的 `usage` 取用量，拿不到时按输入估算与已经转出的输出估算结算；流式请求收到 2xx 的整段响应时先读正文再决定，带 `usage` 就按 `usage` 结算，能解析成 Responses 响应对象就按正文估算输出，页面、错误体与没有读到正文的尝试仍记 0；来源明确拒绝、连接没有建立与首个有效输出之前的失败记 0，都不再沿用预留量（[ADR-0070](../docs/adr/0070-额度预留与失败结算口径.md)）。来源拒绝请求时，日志记一条 `模型来源拒绝了请求`，带请求编号、来源编号、上游模型、状态码与错误体的前 300 字节；这句只说明来源为什么拒绝，请求内容与响应正文仍然不记录，客户端收到的仍是 `upstream_failed`。嵌入按估算的输入 Token 数预留，估算按字符类别加权：英文连续字母每 3 个记 1 个、ASCII 数字与标点每个记 1 个、普通空白每 4 个记 1 个、紧挨数字的空白每个记 1 个、其他 BMP 非 ASCII 字符每个记 1 个、辅助平面字符每个记 2 个；2026-12-20 用公开 Qwen3 tokenizer 与真实教材实测校准，普通中英文估算约为实测的 1.3 至 1.8 倍，无空格的高熵字母串与扩展区生僻字仍可能低估，依据与边界见 `internal/llmproxy/estimate.go` 的 `estimateEmbeddingTextTokens`。结算只认来源报告的用量：连接没有建立、来源拒绝、响应读不出来，以及回了 2xx 却没有带回 `usage` 的批次都记 0，估算的 Token 数只进路由统计的估算列，换路由时不按估算追补（[ADR-0084](../docs/adr/0084-聊天与嵌入共用积分.md)）。额度默认值只是占位，实际数字待内测用量出来之后再定。
 
 嵌入走 `POST /v1/llm/embeddings`，请求与响应沿用 OpenAI Embeddings 的形状，并增加必填的 `purpose`：`query` 表示检索查询，`document` 表示材料、题目等进入索引的文本。`input` 只接受字符串或字符串数组，单次最多 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条，`dimensions` 需为正整数并与模型配置一致，`encoding_format` 接受 `float` 或 `base64`。客户端在语义索引页选“知新服务”时，`RemoteEmbeddingClient` 每次请求前取 `<服务地址>/v1/llm` 与当前访问令牌，模型从列表里 `kind` 为 `embedding` 的项中选。路由的 `max_batch` 大于 0 时，服务端按条数拆批，普通请求同时最多发出四批，试探时逐批发出，最后按原顺序合并并从 0 连续编号。一批出现可重试故障时，下一条路由重新执行整次请求，因此每次请求的向量都来自同一条路由。配置了维度时逐条核对向量长度，返回维度不符按路由故障处理。`GET /v1/llm/models` 的每一项带 `kind`（`chat` 或 `embedding`），嵌入模型配置了维度时带 `dimensions`。
 
@@ -299,6 +299,8 @@ journalctl -u zhixin-api --since '1 hour ago' --no-pager -o cat | python3 ops/st
 `POST /v1/materials/pdf/parse` 是用访问令牌调用的按需精细解析入口（[ADR-0132](../docs/adr/0132-材料轻量解析改用端侧PDFium并保留云端PaddleOCR精细解析.md)）：PDF 首次导入由客户端用 PDFium 在端侧完成轻量文字提取，只有命中页需要 OCR、复杂公式或版面识别时，客户端才把已经通过 `PUT /v1/blobs/{sha256}` 上传的 PDF 交给这个接口，由上游 PaddleOCR 文档解析服务处理请求范围内的页面，并将实际成本计入统一的积分账本（[ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）。请求体必须带 `sha256`、`page_from` 与 `page_to`：`sha256` 是附件的 64 位小写十六进制哈希，`page_from` 与 `page_to` 是 1-based 闭区间端点，取值都是 1 到 5000，且 `page_from` 不大于 `page_to`；请求体不接受 `title`、`estimated_pages` 或其他字段。响应只有 `pages` 与 `cost_points`：`pages` 只包含请求范围内的页，按 `page_no` 去重并升序排列，每一项带 `page_no`、`content`、可选的 `label`（页标签或章节标题）与可选的 `image_hash`；`cost_points` 是这次实际成本按积分面值折算并四舍五入到一位小数的积分。
 
 解析后端随结果返回的页图字节先由服务端写入该账号附件存储，单张至多 8 MiB、合计至多 32 MiB、最多 500 张，每条字节核对 SHA-256 与哈希键一致，写入的页图计入账号附件配额；随后服务端只在 `image_hash` 里保留该账号附件中确实存在、客户端能按 `GET /v1/blobs/{sha256}` 下载并校验的哈希，其余页的 `image_hash` 清空，客户端因此不会因为一份缺失的页图让整次解析失败。解析后端通过 `POST` 接收 PDF 原始字节，请求头带 `X-Content-SHA256`、`X-Page-From`、`X-Page-To` 与 `Authorization: Bearer <key>`，上游只应处理请求范围内的页面；服务端只读取响应的 `pages`、`images`（哈希到 base64 字节的映射）与 `cost_micro_yuan`，忽略 `title`、`outline_json`、`page_count` 等其他字段；发往上游的字节与读取的响应各限制 64 MiB。请求字段不合法（`sha256` 不是 64 位小写十六进制、页码不在 1 到 5000 之间或 `page_from` 大于 `page_to`、带有其他字段）返回 400 `invalid_request`；`ZHIXIN_PDF_PARSER_URL` 为空时接口返回 503 `unavailable` 且不扣积分；解析后端超时由 `ZHIXIN_PDF_PARSER_TIMEOUT` 控制，超时与解析失败都返回 502 `upstream_failed` 并按失败结算 0；附件尚未上传或无法打开返回 404 `not_found`；扣减额度后打不开附件或解析失败的预留会立即退回。
+
+解析后端由 `ZHIXIN_PDF_PARSER_PROVIDER` 选择。`paddleocr` 模式直接调用 PaddleOCR 官方托管 API（[ADR-0151](../docs/adr/0151-云端PDF精细解析改由PaddleOCR官方托管API承接.md)）：用 `ZHIXIN_PADDLEOCR_ACCESS_TOKEN` 把 PDF 以 multipart 提交到 `https://paddleocr.aistudio-app.com/api/v2/ocr/jobs`，模型固定为 `PP-StructureV3`，请求打开表格与公式识别、关闭可视化与 Markdown 图片回传，随后轮询状态并下载 `resultUrl.jsonUrl` 指向的逐页 JSONL，只取其中 `markdown.text` 作为 `content`。每次任务最多请求 100 页，更大的页范围按顺序拆成多个任务；返回页数必须与请求范围一致，否则整次请求按上游失败结算 0。托管结果不返回 `label` 与页图，`images` 为空，客户端保留原 PDF 后本地渲染。官方 API 每天每个模型有 3,000 页免费额度，额度用完时上游返回 429，服务端按 502 `upstream_failed` 处理且不自动重试；官方错误、超时与响应格式不符同样结算 0。服务端本进程最多同时上传两份 PDF，上传最多等待 2 分钟，整次解析仍由 `ZHIXIN_PDF_PARSER_TIMEOUT` 限制。访问令牌只发给官方 API 的提交与状态请求，不发给结果文件的签名 URL，也不写进日志。
 
 云端 PDF 解析记 `llm_usage` 的 `pdf` 用途（代码常量 `KindPDF`），与聊天、嵌入共用同一份账号每日免费积分与同一个已购买积分余额；额度在请求开始时按请求页数（`page_to - page_from + 1`）乘以每页单价预留，结算时只按范围内正文非空的不同页码数乘以每页单价，退回其余预留，上游报告的成本不参与结算。实例当日总预算同样只累计免费额度内的部分，超出部分由积分承担。`GET /v1/llm/quota` 返回的 `used_points` 是聊天、嵌入与 PDF 三类已结算成本的合计，另有 `chat_used_points`、`embedding_used_points` 与 `pdf_used_points` 分项；额度不足返回 429 `quota_exceeded`，`extra.reason` 按聊天、嵌入的同一套口径说明，邮箱未验证返回 403 `contact_unverified`，并发名额不足返回 429。`ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN` 默认 2000 微元，按默认面值相当于每页 1 分；`ZHIXIN_PDF_PARSER_KEY` 只用于向上游鉴权，与模型来源的 key 分开保存。解析失败按 0 结算，不扣减账号额度与实例预算。
 
@@ -615,10 +617,12 @@ ORDER BY f.first_day;
 | `ZHIXIN_LLM_STREAM_DRAIN_TIMEOUT` | `15s` | 停机时等待长流自然结束的时长，须大于 0 且不超过 15 秒，以便在 20 秒内至少留出 5 秒写回和结算 |
 | `ZHIXIN_LLM_STREAM_WRITE_TIMEOUT` | `15s` | 流式向客户端写出单条事件或心跳并刷新的最长等待；超时按客户端取消处理并归还并发名额 |
 | `ZHIXIN_LLM_STREAM_HEARTBEAT_INTERVAL` | `10s` | 流式转发在完整事件之间没有字节可写时补发 `: keepalive\n\n` 注释心跳的间隔；设 `0` 关闭 |
-| `ZHIXIN_PDF_PARSER_URL` | 空 | 按页精细解析后端（PaddleOCR 服务）的地址，必须是合法的 http 或 https 地址，生产数据库模式下要求 https；为空时 `POST /v1/materials/pdf/parse` 返回 503 `unavailable` 且不扣积分 |
-| `ZHIXIN_PDF_PARSER_KEY` | 空 | 调用解析后端时使用的 `Authorization: Bearer` 密钥；为空时请求不带鉴权头 |
+| `ZHIXIN_PDF_PARSER_PROVIDER` | 空（自动推断） | `paddleocr` 使用 PaddleOCR 官方托管 API，`http` 使用 `ZHIXIN_PDF_PARSER_URL` 指向的自托管后端；为空时填了 URL 推断为 `http`，只填了 `ZHIXIN_PADDLEOCR_ACCESS_TOKEN` 推断为 `paddleocr`；两者同时填写会拒绝启动 |
+| `ZHIXIN_PADDLEOCR_ACCESS_TOKEN` | 空 | `paddleocr` 模式的星河社区访问令牌，从 AI Studio 的 Access Token 页面取得；只写入服务器 `api.env`，不写入仓库或日志。为空且没有配置 `http` 后端时 `POST /v1/materials/pdf/parse` 返回 503 `unavailable` 且不扣积分 |
+| `ZHIXIN_PDF_PARSER_URL` | 空 | `http` 模式的按页精细解析后端地址，必须是合法的 http 或 https 地址，生产数据库模式下要求 https；`paddleocr` 模式不能同时填写 |
+| `ZHIXIN_PDF_PARSER_KEY` | 空 | `http` 模式调用解析后端时使用的 `Authorization: Bearer` 密钥；为空时请求不带鉴权头；`paddleocr` 模式不使用 |
 | `ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN` | `2000` | 每页精细解析的预留与默认结算单价（微元），取值 0 到 1 亿；按默认面值 2000 折算为每页 1 分 |
-| `ZHIXIN_PDF_PARSER_TIMEOUT` | `2m` | 一次云端 PDF 解析的总超时，取值 1 秒到 1 小时；超时返回 502 `upstream_failed` 并按失败结算 0 |
+| `ZHIXIN_PDF_PARSER_TIMEOUT` | `2m` | 一次云端 PDF 解析的总超时，取值 1 秒到 1 小时；超时返回 502 `upstream_failed` 并按失败结算 0；托管 API 是异步任务，生产建议按实际单次范围调到 5 分钟以上 |
 
 ## 部署与凭据
 
@@ -658,7 +662,7 @@ curl -X POST localhost:8080/v1/telemetry/active \
   -d '{"install_id":"0f8fad5b-d9cb-469f-a165-70867728950e"}'
 ```
 
-备份与附件默认写到 `ZHIXIN_BLOB_DIR`。要连 MinIO 时设置 `ZHIXIN_S3_ENDPOINT`、`ZHIXIN_S3_BUCKET`、`ZHIXIN_S3_ACCESS_KEY` 与 `ZHIXIN_S3_SECRET_KEY`，bucket 要先建好，`/readyz` 会检查它是否存在。本地联调云端 PDF 解析时设置 `ZHIXIN_PDF_PARSER_URL` 指向按[云端 PDF 解析](#云端-pdf-解析)约定接收 PDF 原始字节、按 `X-Page-From` 与 `X-Page-To` 只处理请求页的后端，需要鉴权时同时设置 `ZHIXIN_PDF_PARSER_KEY`，不配置时只有解析接口返回 503、其余功能照常；注册邮箱域名可以在启动后通过 `PUT /admin/v1/settings` 热改，不需要重启。
+备份与附件默认写到 `ZHIXIN_BLOB_DIR`。要连 MinIO 时设置 `ZHIXIN_S3_ENDPOINT`、`ZHIXIN_S3_BUCKET`、`ZHIXIN_S3_ACCESS_KEY` 与 `ZHIXIN_S3_SECRET_KEY`，bucket 要先建好，`/readyz` 会检查它是否存在。本地联调云端 PDF 解析时设置 `ZHIXIN_PDF_PARSER_URL` 指向按[云端 PDF 解析](#云端-pdf-解析)约定接收 PDF 原始字节、按 `X-Page-From` 与 `X-Page-To` 只处理请求页的自托管后端，需要鉴权时同时设置 `ZHIXIN_PDF_PARSER_KEY`；使用 PaddleOCR 官方托管 API 时改设 `ZHIXIN_PDF_PARSER_PROVIDER=paddleocr` 与 `ZHIXIN_PADDLEOCR_ACCESS_TOKEN`，此时不设置 URL 与 KEY。两种后端都不配置时只有解析接口返回 503、其余功能照常；注册邮箱域名可以在启动后通过 `PUT /admin/v1/settings` 热改，不需要重启。
 
 2026 年 11 月 15 日用 PostgreSQL 17 与从 `RELEASE.2025-10-15T17-29-55Z` 构建的 MinIO 本地联调，服务端为 `9bf7474`。附件校验哈希，重复上传只保留一个对象，另一账号无法读取。约 18 MiB 的备份可上传并逐字节下载，保留两份时最旧对象会清理。删除备份和删除账号后直接列出 bucket，确认相应对象已清除。
 
