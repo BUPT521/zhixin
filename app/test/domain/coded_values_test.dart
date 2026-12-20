@@ -28,12 +28,7 @@ void expectRoundTrip<T extends CodedEnum>({
 }
 
 void main() {
-  test('目标、事项、题目掌握度与学习时长模式枚举未知值回落到未知', () {
-    expectRoundTrip(
-      values: LearningGoalStatus.values,
-      unknown: LearningGoalStatus.unknown,
-      fromValue: LearningGoalStatus.fromValue,
-    );
+  test('事项、题目掌握度与学习时长模式枚举未知值回落到未知', () {
     expectRoundTrip(
       values: PlanItemStatus.values,
       unknown: PlanItemStatus.unknown,

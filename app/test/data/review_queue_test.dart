@@ -15,8 +15,8 @@ void main() {
     final questions = QuestionRepository(db, tags: tags);
     final goal = await tasks.createGoal(title: '概率');
     final other = await tasks.createGoal(title: '线代');
-    final tagA = await tags.ensure('条件概率', goalId: goal);
-    final tagB = await tags.ensure('贝叶斯', goalId: goal);
+    final tagA = await tags.ensure('条件概率');
+    final tagB = await tags.ensure('贝叶斯');
     final now = DateTime.utc(2026, 12, 17, 9);
 
     final due = await questions.create(
@@ -25,10 +25,10 @@ void main() {
       nextReviewAt: now.subtract(const Duration(hours: 1)),
       lastAttemptedAt: now.subtract(const Duration(days: 4)),
     );
-    await questions.setTags(due, ['条件概率', '贝叶斯'], goalId: goal);
+    await questions.setTags(due, ['条件概率', '贝叶斯']);
 
     final never = await questions.create(goalId: goal, stem: '没练过');
-    await questions.setTags(never, ['条件概率', '贝叶斯'], goalId: goal);
+    await questions.setTags(never, ['条件概率', '贝叶斯']);
 
     final old = await questions.create(
       goalId: goal,
@@ -36,17 +36,17 @@ void main() {
       mastery: QuestionMastery.mastered,
       lastAttemptedAt: now.subtract(const Duration(days: 5)),
     );
-    await questions.setTags(old, ['条件概率', '贝叶斯'], goalId: goal);
+    await questions.setTags(old, ['条件概率', '贝叶斯']);
 
     final onlyA = await questions.create(goalId: goal, stem: '只有第一个标签');
-    await questions.setTags(onlyA, ['条件概率'], goalId: goal);
+    await questions.setTags(onlyA, ['条件概率']);
 
     final elsewhere = await questions.create(
       goalId: other,
       stem: '别的目标',
       nextReviewAt: now.subtract(const Duration(hours: 1)),
     );
-    await questions.setTags(elsewhere, ['条件概率', '贝叶斯'], goalId: other);
+    await questions.setTags(elsewhere, ['条件概率', '贝叶斯']);
 
     var queue = await questions.reviewQueue(
       goalId: goal,

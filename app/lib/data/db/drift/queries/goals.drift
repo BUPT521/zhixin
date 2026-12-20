@@ -1,10 +1,10 @@
--- 学习目标读写查询（Schema 37）。
+-- 学习目标读写查询（Schema 40）。
 
 import '../tables.dart';
 
 activeGoals:
 SELECT * FROM learning_goal
-WHERE deleted_at IS NULL AND status = :status
+WHERE deleted_at IS NULL
 ORDER BY target_date IS NULL, target_date, id DESC;
 
 goalById:
@@ -17,17 +17,11 @@ SELECT * FROM learning_goal WHERE id = :id LIMIT 1;
 
 insertLearningGoal:
 INSERT INTO learning_goal
-  (id, title, description, status, target_date, created_at, updated_at, deleted_at)
-VALUES (:id, :title, :description, :status, :targetDate, :stamp, :stamp, NULL);
-
-setLearningGoalStatus:
-UPDATE learning_goal SET status = :status,
-  updated_at = :stamp
-WHERE id = :goalId AND deleted_at IS NULL;
+  (id, title, target_date, created_at, updated_at, deleted_at)
+VALUES (:id, :title, :targetDate, :stamp, :stamp, NULL);
 
 updateLearningGoal:
 UPDATE learning_goal SET title = :title,
-  description = :description,
   target_date = :targetDate,
   updated_at = :stamp
 WHERE id = :goalId AND deleted_at IS NULL;
@@ -45,5 +39,4 @@ WHERE id = :goalId;
 goals:
 SELECT * FROM learning_goal
 WHERE deleted_at IS NULL
-ORDER BY CASE status WHEN :activeStatus THEN 0 WHEN :pausedStatus THEN 1
-  WHEN :doneStatus THEN 2 ELSE 3 END, id DESC;
+ORDER BY target_date IS NULL, target_date, id DESC;

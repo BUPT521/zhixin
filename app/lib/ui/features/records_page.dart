@@ -555,7 +555,119 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   Future<void> _openGoal(String goalId) async {
-    await openGoalPage(context, goalId);
+    LearningGoal? goal;
+    for (final item in _goals) {
+      if (item.id == goalId) {
+        goal = item;
+        break;
+      }
+    }
+    if (goal == null) return;
+    final choice = await showZhixinSheet<String>(
+      context: context,
+      title: goal.title,
+      subtitle: goal.targetDate == null ? null : '截止 ${goal.targetDate}',
+      detents: const [0.4, 0.7],
+      builder: (context) => ZhixinSheetList(
+        children: [
+          GroupCard(
+            children: [
+              ZhixinSheetOption(
+                title: '主动抽查',
+                subtitle: '按这个目标开始一轮复习',
+                onPress: () => Navigator.of(context).pop('review'),
+              ),
+              ZhixinSheetOption(
+                title: '修改目标',
+                subtitle: '修改名称与截止日期',
+                onPress: () => Navigator.of(context).pop('edit'),
+              ),
+              ZhixinSheetOption(
+                title: '删除目标',
+                subtitle: '已有讨论、事项、材料与题目都会保留',
+                onPress: () => Navigator.of(context).pop('delete'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'review':
+        final ids = await AppScope.of(context).chat.learning
+            .activeReviewIds(goalId: goal.id);
+        if (!mounted) return;
+        if (ids.isEmpty) {
+          showToast(context, '这个目标下还没有题目');
+          return;
+        }
+        await openReviewRound(context, ids, kind: LearningRoundKind.active);
+      case 'edit':
+        final draft = await showGoalDialog(context, initial: goal);
+        if (draft == null || !mounted) return;
+        try {
+          final result = await AppScope.of(context).study.plan.updateGoal(
+            id: goal.id,
+            title: draft.title,
+            targetDate: draft.dueDate == null
+                ? null
+                : formatDate(draft.dueDate!),
+          );
+          if (!mounted) return;
+          final receiptId = result.receiptId;
+          if (receiptId == null) return;
+          showActionToast(
+            context,
+            '已修改目标',
+            label: '撤销',
+            onPressed: () => undoCommitWithFeedback(context, receiptId),
+          );
+        } catch (error, stack) {
+          if (!mounted) return;
+          showFailureToast(
+            context,
+            error,
+            stack,
+            action: '修改目标',
+            kind: 'plan_goal_update',
+            kept: '目标的名称与截止日期保持原样',
+          );
+        }
+      case 'delete':
+        final confirmed = await confirmZhixin(
+          context: context,
+          title: '删除目标「${goal.title}」',
+          content: const Text('这个目标下的讨论、事项、材料与题目会保留，归属变为无归属。可以在提示条里撤销。'),
+          confirmLabel: '删除',
+          destructive: true,
+        );
+        if (!confirmed || !mounted) return;
+        try {
+          final result = await AppScope.of(context).study.plan
+              .deleteGoal(goal.id);
+          if (!mounted) return;
+          if (_goalId == goal.id) _selectGoal(null);
+          final receiptId = result.receiptId;
+          if (receiptId == null) return;
+          showActionToast(
+            context,
+            '已删除目标',
+            label: '撤销',
+            onPressed: () => undoCommitWithFeedback(context, receiptId),
+          );
+        } catch (error, stack) {
+          if (!mounted) return;
+          showFailureToast(
+            context,
+            error,
+            stack,
+            action: '删除目标',
+            kind: 'plan_goal_delete',
+            kept: '目标与关联内容都还在',
+          );
+        }
+    }
   }
 
   /// 打开统一查找页：默认范围随当前页签（题目 / 材料 / 讨论）。
@@ -621,7 +733,6 @@ class _RecordsPageState extends State<RecordsPage>
     try {
       await AppScope.of(context).study.plan.addGoal(
         title: draft.title,
-        description: draft.scope,
         targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
       );
       if (!mounted) return;
@@ -924,9 +1035,9 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 目标筛选条：全部、各进行中目标与新建；横向可滑。
+  /// 目标筛选条：全部、各目标与新建；横向可滑。
   ///
-  /// 点未选中的目标＝筛选三个页签；点已选中的目标或长按任一目标＝进入目标页。
+  /// 点未选中的目标＝筛选三个页签；点已选中的目标或长按任一目标＝打开目标操作面板。
   Widget _goalBar(ZhixinTheme theme) {
     final active = _activeGoals;
     final compact = _compactViewport;

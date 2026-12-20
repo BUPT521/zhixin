@@ -27,29 +27,6 @@ class $LearningGoalsTable extends LearningGoals
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _descriptionMeta = const VerificationMeta(
-    'description',
-  );
-  @override
-  late final GeneratedColumn<String> description = GeneratedColumn<String>(
-    'description',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(''),
-  );
-  static const VerificationMeta _statusMeta = const VerificationMeta('status');
-  @override
-  late final GeneratedColumn<String> status = GeneratedColumn<String>(
-    'status',
-    aliasedName,
-    false,
-    check: () => status.isIn(learningGoalStatuses),
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant('active'),
-  );
   static const VerificationMeta _targetDateMeta = const VerificationMeta(
     'targetDate',
   );
@@ -98,8 +75,6 @@ class $LearningGoalsTable extends LearningGoals
   List<GeneratedColumn> get $columns => [
     id,
     title,
-    description,
-    status,
     targetDate,
     createdAt,
     updatedAt,
@@ -129,21 +104,6 @@ class $LearningGoalsTable extends LearningGoals
       );
     } else if (isInserting) {
       context.missing(_titleMeta);
-    }
-    if (data.containsKey('description')) {
-      context.handle(
-        _descriptionMeta,
-        description.isAcceptableOrUnknown(
-          data['description']!,
-          _descriptionMeta,
-        ),
-      );
-    }
-    if (data.containsKey('status')) {
-      context.handle(
-        _statusMeta,
-        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
-      );
     }
     if (data.containsKey('target_date')) {
       context.handle(
@@ -190,14 +150,6 @@ class $LearningGoalsTable extends LearningGoals
         DriftSqlType.string,
         data['${effectivePrefix}title'],
       )!,
-      description: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}description'],
-      )!,
-      status: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}status'],
-      )!,
       targetDate: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}target_date'],
@@ -226,8 +178,6 @@ class $LearningGoalsTable extends LearningGoals
 class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   final String id;
   final String title;
-  final String description;
-  final String status;
   final String? targetDate;
   final String createdAt;
   final String updatedAt;
@@ -235,8 +185,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   const LearningGoalRow({
     required this.id,
     required this.title,
-    required this.description,
-    required this.status,
     this.targetDate,
     required this.createdAt,
     required this.updatedAt,
@@ -247,8 +195,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['title'] = Variable<String>(title);
-    map['description'] = Variable<String>(description);
-    map['status'] = Variable<String>(status);
     if (!nullToAbsent || targetDate != null) {
       map['target_date'] = Variable<String>(targetDate);
     }
@@ -264,8 +210,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     return LearningGoalsCompanion(
       id: Value(id),
       title: Value(title),
-      description: Value(description),
-      status: Value(status),
       targetDate: targetDate == null && nullToAbsent
           ? const Value.absent()
           : Value(targetDate),
@@ -285,8 +229,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     return LearningGoalRow(
       id: serializer.fromJson<String>(json['id']),
       title: serializer.fromJson<String>(json['title']),
-      description: serializer.fromJson<String>(json['description']),
-      status: serializer.fromJson<String>(json['status']),
       targetDate: serializer.fromJson<String?>(json['targetDate']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
@@ -299,8 +241,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'title': serializer.toJson<String>(title),
-      'description': serializer.toJson<String>(description),
-      'status': serializer.toJson<String>(status),
       'targetDate': serializer.toJson<String?>(targetDate),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
@@ -311,8 +251,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   LearningGoalRow copyWith({
     String? id,
     String? title,
-    String? description,
-    String? status,
     Value<String?> targetDate = const Value.absent(),
     String? createdAt,
     String? updatedAt,
@@ -320,8 +258,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   }) => LearningGoalRow(
     id: id ?? this.id,
     title: title ?? this.title,
-    description: description ?? this.description,
-    status: status ?? this.status,
     targetDate: targetDate.present ? targetDate.value : this.targetDate,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -331,10 +267,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     return LearningGoalRow(
       id: data.id.present ? data.id.value : this.id,
       title: data.title.present ? data.title.value : this.title,
-      description: data.description.present
-          ? data.description.value
-          : this.description,
-      status: data.status.present ? data.status.value : this.status,
       targetDate: data.targetDate.present
           ? data.targetDate.value
           : this.targetDate,
@@ -349,8 +281,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     return (StringBuffer('LearningGoalRow(')
           ..write('id: $id, ')
           ..write('title: $title, ')
-          ..write('description: $description, ')
-          ..write('status: $status, ')
           ..write('targetDate: $targetDate, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -360,24 +290,14 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
-    id,
-    title,
-    description,
-    status,
-    targetDate,
-    createdAt,
-    updatedAt,
-    deletedAt,
-  );
+  int get hashCode =>
+      Object.hash(id, title, targetDate, createdAt, updatedAt, deletedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is LearningGoalRow &&
           other.id == this.id &&
           other.title == this.title &&
-          other.description == this.description &&
-          other.status == this.status &&
           other.targetDate == this.targetDate &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
@@ -387,8 +307,6 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
 class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
   final Value<String> id;
   final Value<String> title;
-  final Value<String> description;
-  final Value<String> status;
   final Value<String?> targetDate;
   final Value<String> createdAt;
   final Value<String> updatedAt;
@@ -397,8 +315,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
   const LearningGoalsCompanion({
     this.id = const Value.absent(),
     this.title = const Value.absent(),
-    this.description = const Value.absent(),
-    this.status = const Value.absent(),
     this.targetDate = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -408,8 +324,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
   LearningGoalsCompanion.insert({
     required String id,
     required String title,
-    this.description = const Value.absent(),
-    this.status = const Value.absent(),
     this.targetDate = const Value.absent(),
     required String createdAt,
     required String updatedAt,
@@ -422,8 +336,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
   static Insertable<LearningGoalRow> custom({
     Expression<String>? id,
     Expression<String>? title,
-    Expression<String>? description,
-    Expression<String>? status,
     Expression<String>? targetDate,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
@@ -433,8 +345,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (title != null) 'title': title,
-      if (description != null) 'description': description,
-      if (status != null) 'status': status,
       if (targetDate != null) 'target_date': targetDate,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -446,8 +356,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
   LearningGoalsCompanion copyWith({
     Value<String>? id,
     Value<String>? title,
-    Value<String>? description,
-    Value<String>? status,
     Value<String?>? targetDate,
     Value<String>? createdAt,
     Value<String>? updatedAt,
@@ -457,8 +365,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
     return LearningGoalsCompanion(
       id: id ?? this.id,
       title: title ?? this.title,
-      description: description ?? this.description,
-      status: status ?? this.status,
       targetDate: targetDate ?? this.targetDate,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -475,12 +381,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
-    }
-    if (description.present) {
-      map['description'] = Variable<String>(description.value);
-    }
-    if (status.present) {
-      map['status'] = Variable<String>(status.value);
     }
     if (targetDate.present) {
       map['target_date'] = Variable<String>(targetDate.value);
@@ -505,8 +405,6 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
     return (StringBuffer('LearningGoalsCompanion(')
           ..write('id: $id, ')
           ..write('title: $title, ')
-          ..write('description: $description, ')
-          ..write('status: $status, ')
           ..write('targetDate: $targetDate, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -4283,18 +4181,6 @@ class $KnowledgeTagsTable extends KnowledgeTags
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _goalIdMeta = const VerificationMeta('goalId');
-  @override
-  late final GeneratedColumn<String> goalId = GeneratedColumn<String>(
-    'goal_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES learning_goal (id) ON DELETE SET NULL',
-    ),
-  );
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
   late final GeneratedColumn<String> name = GeneratedColumn<String>(
@@ -4351,7 +4237,6 @@ class $KnowledgeTagsTable extends KnowledgeTags
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    goalId,
     name,
     normalizedName,
     createdAt,
@@ -4374,12 +4259,6 @@ class $KnowledgeTagsTable extends KnowledgeTags
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
-    }
-    if (data.containsKey('goal_id')) {
-      context.handle(
-        _goalIdMeta,
-        goalId.isAcceptableOrUnknown(data['goal_id']!, _goalIdMeta),
-      );
     }
     if (data.containsKey('name')) {
       context.handle(
@@ -4435,10 +4314,6 @@ class $KnowledgeTagsTable extends KnowledgeTags
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      goalId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}goal_id'],
-      ),
       name: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}name'],
@@ -4470,7 +4345,6 @@ class $KnowledgeTagsTable extends KnowledgeTags
 
 class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   final String id;
-  final String? goalId;
   final String name;
   final String normalizedName;
   final String createdAt;
@@ -4478,7 +4352,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   final String? deletedAt;
   const KnowledgeTagRow({
     required this.id,
-    this.goalId,
     required this.name,
     required this.normalizedName,
     required this.createdAt,
@@ -4489,9 +4362,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    if (!nullToAbsent || goalId != null) {
-      map['goal_id'] = Variable<String>(goalId);
-    }
     map['name'] = Variable<String>(name);
     map['normalized_name'] = Variable<String>(normalizedName);
     map['created_at'] = Variable<String>(createdAt);
@@ -4505,9 +4375,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   KnowledgeTagsCompanion toCompanion(bool nullToAbsent) {
     return KnowledgeTagsCompanion(
       id: Value(id),
-      goalId: goalId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(goalId),
       name: Value(name),
       normalizedName: Value(normalizedName),
       createdAt: Value(createdAt),
@@ -4525,7 +4392,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return KnowledgeTagRow(
       id: serializer.fromJson<String>(json['id']),
-      goalId: serializer.fromJson<String?>(json['goalId']),
       name: serializer.fromJson<String>(json['name']),
       normalizedName: serializer.fromJson<String>(json['normalizedName']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
@@ -4538,7 +4404,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'goalId': serializer.toJson<String?>(goalId),
       'name': serializer.toJson<String>(name),
       'normalizedName': serializer.toJson<String>(normalizedName),
       'createdAt': serializer.toJson<String>(createdAt),
@@ -4549,7 +4414,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
 
   KnowledgeTagRow copyWith({
     String? id,
-    Value<String?> goalId = const Value.absent(),
     String? name,
     String? normalizedName,
     String? createdAt,
@@ -4557,7 +4421,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
     Value<String?> deletedAt = const Value.absent(),
   }) => KnowledgeTagRow(
     id: id ?? this.id,
-    goalId: goalId.present ? goalId.value : this.goalId,
     name: name ?? this.name,
     normalizedName: normalizedName ?? this.normalizedName,
     createdAt: createdAt ?? this.createdAt,
@@ -4567,7 +4430,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   KnowledgeTagRow copyWithCompanion(KnowledgeTagsCompanion data) {
     return KnowledgeTagRow(
       id: data.id.present ? data.id.value : this.id,
-      goalId: data.goalId.present ? data.goalId.value : this.goalId,
       name: data.name.present ? data.name.value : this.name,
       normalizedName: data.normalizedName.present
           ? data.normalizedName.value
@@ -4582,7 +4444,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   String toString() {
     return (StringBuffer('KnowledgeTagRow(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
           ..write('name: $name, ')
           ..write('normalizedName: $normalizedName, ')
           ..write('createdAt: $createdAt, ')
@@ -4593,21 +4454,13 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
-    id,
-    goalId,
-    name,
-    normalizedName,
-    createdAt,
-    updatedAt,
-    deletedAt,
-  );
+  int get hashCode =>
+      Object.hash(id, name, normalizedName, createdAt, updatedAt, deletedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is KnowledgeTagRow &&
           other.id == this.id &&
-          other.goalId == this.goalId &&
           other.name == this.name &&
           other.normalizedName == this.normalizedName &&
           other.createdAt == this.createdAt &&
@@ -4617,7 +4470,6 @@ class KnowledgeTagRow extends DataClass implements Insertable<KnowledgeTagRow> {
 
 class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
   final Value<String> id;
-  final Value<String?> goalId;
   final Value<String> name;
   final Value<String> normalizedName;
   final Value<String> createdAt;
@@ -4626,7 +4478,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
   final Value<int> rowid;
   const KnowledgeTagsCompanion({
     this.id = const Value.absent(),
-    this.goalId = const Value.absent(),
     this.name = const Value.absent(),
     this.normalizedName = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4636,7 +4487,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
   });
   KnowledgeTagsCompanion.insert({
     required String id,
-    this.goalId = const Value.absent(),
     required String name,
     required String normalizedName,
     required String createdAt,
@@ -4650,7 +4500,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
        updatedAt = Value(updatedAt);
   static Insertable<KnowledgeTagRow> custom({
     Expression<String>? id,
-    Expression<String>? goalId,
     Expression<String>? name,
     Expression<String>? normalizedName,
     Expression<String>? createdAt,
@@ -4660,7 +4509,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (goalId != null) 'goal_id': goalId,
       if (name != null) 'name': name,
       if (normalizedName != null) 'normalized_name': normalizedName,
       if (createdAt != null) 'created_at': createdAt,
@@ -4672,7 +4520,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
 
   KnowledgeTagsCompanion copyWith({
     Value<String>? id,
-    Value<String?>? goalId,
     Value<String>? name,
     Value<String>? normalizedName,
     Value<String>? createdAt,
@@ -4682,7 +4529,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
   }) {
     return KnowledgeTagsCompanion(
       id: id ?? this.id,
-      goalId: goalId ?? this.goalId,
       name: name ?? this.name,
       normalizedName: normalizedName ?? this.normalizedName,
       createdAt: createdAt ?? this.createdAt,
@@ -4697,9 +4543,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
-    }
-    if (goalId.present) {
-      map['goal_id'] = Variable<String>(goalId.value);
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
@@ -4726,7 +4569,6 @@ class KnowledgeTagsCompanion extends UpdateCompanion<KnowledgeTagRow> {
   String toString() {
     return (StringBuffer('KnowledgeTagsCompanion(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
           ..write('name: $name, ')
           ..write('normalizedName: $normalizedName, ')
           ..write('createdAt: $createdAt, ')
@@ -10219,10 +10061,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
   late final $ActionReceiptsTable actionReceipts = $ActionReceiptsTable(this);
   late final $MemoryUsagesTable memoryUsages = $MemoryUsagesTable(this);
-  late final Index idxLearningGoalStatus = Index(
-    'idx_learning_goal_status',
-    'CREATE INDEX idx_learning_goal_status ON learning_goal (status, deleted_at)',
-  );
   late final Index idxMaterialGoal = Index(
     'idx_material_goal',
     'CREATE INDEX idx_material_goal ON material (goal_id)',
@@ -10234,10 +10072,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index idxMaterialPageImageHash = Index(
     'idx_material_page_image_hash',
     'CREATE INDEX idx_material_page_image_hash ON material_page (image_hash)',
-  );
-  late final Index idxKnowledgeTagGoal = Index(
-    'idx_knowledge_tag_goal',
-    'CREATE INDEX idx_knowledge_tag_goal ON knowledge_tag (goal_id)',
   );
   late final Index idxKnowledgeTagNorm = Index(
     'idx_knowledge_tag_norm',
@@ -11886,10 +11720,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<KnowledgeTagRow> tagsList(String? goalId) {
+  Selectable<KnowledgeTagRow> tagsList() {
     return customSelect(
-      'SELECT * FROM knowledge_tag WHERE deleted_at IS NULL AND (?1 IS NULL OR goal_id = ?1 OR goal_id IS NULL) ORDER BY goal_id IS NOT NULL DESC, normalized_name, id',
-      variables: [Variable<String>(goalId)],
+      'SELECT * FROM knowledge_tag WHERE deleted_at IS NULL ORDER BY normalized_name, id',
+      variables: [],
       readsFrom: {this.knowledgeTags},
     ).asyncMap(this.knowledgeTags.mapFromRow);
   }
@@ -11904,16 +11738,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> upsertKnowledgeTag(
     String id,
-    String? goalId,
     String name,
     String normalizedName,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO knowledge_tag (id, goal_id, name, normalized_name, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL, updated_at = excluded.updated_at',
+      'INSERT INTO knowledge_tag (id, name, normalized_name, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?4, NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name, deleted_at = NULL, updated_at = excluded.updated_at',
       variables: [
         Variable<String>(id),
-        Variable<String>(goalId),
         Variable<String>(name),
         Variable<String>(normalizedName),
         Variable<String>(stamp),
@@ -11941,13 +11773,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<TagsForQuestionsResult> tagsForQuestions(String questionIds) {
     return customSelect(
-      'SELECT t.id, t.goal_id, t.name, t.normalized_name, t.created_at, t.updated_at, t.deleted_at, qt.question_id AS tagged_question_id FROM knowledge_tag AS t JOIN question_tag AS qt ON qt.tag_id = t.id WHERE qt.question_id IN (SELECT value FROM json_each(?1)) AND qt.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY qt.question_id, t.normalized_name, t.id',
+      'SELECT t.id, t.name, t.normalized_name, t.created_at, t.updated_at, t.deleted_at, qt.question_id AS tagged_question_id FROM knowledge_tag AS t JOIN question_tag AS qt ON qt.tag_id = t.id WHERE qt.question_id IN (SELECT value FROM json_each(?1)) AND qt.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY qt.question_id, t.normalized_name, t.id',
       variables: [Variable<String>(questionIds)],
       readsFrom: {this.knowledgeTags, this.questionTags},
     ).map(
       (QueryRow row) => TagsForQuestionsResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
         name: row.read<String>('name'),
         normalizedName: row.read<String>('normalized_name'),
         createdAt: row.read<String>('created_at'),
@@ -12005,10 +11836,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<LearningGoalRow> activeGoals(String status) {
+  Selectable<LearningGoalRow> activeGoals() {
     return customSelect(
-      'SELECT * FROM learning_goal WHERE deleted_at IS NULL AND status = ?1 ORDER BY target_date IS NULL, target_date, id DESC',
-      variables: [Variable<String>(status)],
+      'SELECT * FROM learning_goal WHERE deleted_at IS NULL ORDER BY target_date IS NULL, target_date, id DESC',
+      variables: [],
       readsFrom: {this.learningGoals},
     ).asyncMap(this.learningGoals.mapFromRow);
   }
@@ -12032,18 +11863,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   Future<int> insertLearningGoal(
     String id,
     String title,
-    String description,
-    String status,
     String? targetDate,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO learning_goal (id, title, description, status, target_date, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL)',
+      'INSERT INTO learning_goal (id, title, target_date, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?4, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(title),
-        Variable<String>(description),
-        Variable<String>(status),
         Variable<String>(targetDate),
         Variable<String>(stamp),
       ],
@@ -12051,35 +11878,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> setLearningGoalStatus(
-    String status,
-    String stamp,
-    String goalId,
-  ) {
-    return customUpdate(
-      'UPDATE learning_goal SET status = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(status),
-        Variable<String>(stamp),
-        Variable<String>(goalId),
-      ],
-      updates: {this.learningGoals},
-      updateKind: UpdateKind.update,
-    );
-  }
-
   Future<int> updateLearningGoal(
     String title,
-    String description,
     String? targetDate,
     String stamp,
     String goalId,
   ) {
     return customUpdate(
-      'UPDATE learning_goal SET title = ?1, description = ?2, target_date = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE learning_goal SET title = ?1, target_date = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
       variables: [
         Variable<String>(title),
-        Variable<String>(description),
         Variable<String>(targetDate),
         Variable<String>(stamp),
         Variable<String>(goalId),
@@ -12107,18 +11915,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<LearningGoalRow> goals(
-    String activeStatus,
-    String pausedStatus,
-    String doneStatus,
-  ) {
+  Selectable<LearningGoalRow> goals() {
     return customSelect(
-      'SELECT * FROM learning_goal WHERE deleted_at IS NULL ORDER BY CASE status WHEN ?1 THEN 0 WHEN ?2 THEN 1 WHEN ?3 THEN 2 ELSE 3 END, id DESC',
-      variables: [
-        Variable<String>(activeStatus),
-        Variable<String>(pausedStatus),
-        Variable<String>(doneStatus),
-      ],
+      'SELECT * FROM learning_goal WHERE deleted_at IS NULL ORDER BY target_date IS NULL, target_date, id DESC',
+      variables: [],
       readsFrom: {this.learningGoals},
     ).asyncMap(this.learningGoals.mapFromRow);
   }
@@ -12715,11 +12515,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     syncOutbox,
     actionReceipts,
     memoryUsages,
-    idxLearningGoalStatus,
     idxMaterialGoal,
     idxMaterialSourceFileHash,
     idxMaterialPageImageHash,
-    idxKnowledgeTagGoal,
     idxKnowledgeTagNorm,
     idxConversationUpdated,
     idxConversationGoal,
@@ -12827,13 +12625,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('material_page', kind: UpdateKind.delete)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'learning_goal',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('knowledge_tag', kind: UpdateKind.update)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -13313,7 +13104,6 @@ class EvidenceMaterialPageSourceByIdResult {
 
 class TagsForQuestionsResult {
   final String id;
-  final String? goalId;
   final String name;
   final String normalizedName;
   final String createdAt;
@@ -13322,7 +13112,6 @@ class TagsForQuestionsResult {
   final String taggedQuestionId;
   TagsForQuestionsResult({
     required this.id,
-    this.goalId,
     required this.name,
     required this.normalizedName,
     required this.createdAt,

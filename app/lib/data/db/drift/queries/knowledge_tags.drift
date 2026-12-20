@@ -1,20 +1,19 @@
--- 知识点标签与题目关联读写查询（Schema 37）。
+-- 知识点标签与题目关联读写查询（Schema 40）。
 
 import '../tables.dart';
 
-tagsList(REQUIRED :goalId AS TEXT OR NULL):
+tagsList:
 SELECT * FROM knowledge_tag
 WHERE deleted_at IS NULL
-  AND (:goalId IS NULL OR goal_id = :goalId OR goal_id IS NULL)
-ORDER BY goal_id IS NOT NULL DESC, normalized_name, id;
+ORDER BY normalized_name, id;
 
 tagById:
 SELECT * FROM knowledge_tag WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
 upsertKnowledgeTag:
 INSERT INTO knowledge_tag
-  (id, goal_id, name, normalized_name, created_at, updated_at, deleted_at)
-VALUES (:id, :goalId, :name, :normalizedName, :stamp, :stamp, NULL)
+  (id, name, normalized_name, created_at, updated_at, deleted_at)
+VALUES (:id, :name, :normalizedName, :stamp, :stamp, NULL)
 ON CONFLICT(id) DO UPDATE SET
   name = excluded.name,
   deleted_at = NULL,
@@ -36,7 +35,7 @@ ORDER BY t.normalized_name, t.id;
 -- 记录列表按页批量取每道题的标签：整页题目共用一条语句，结果带题目主键
 -- 供调用方按题分组（S2 第 5 节“记录列表与仓库”）。
 tagsForQuestions:
-SELECT t.id, t.goal_id, t.name, t.normalized_name, t.created_at, t.updated_at,
+SELECT t.id, t.name, t.normalized_name, t.created_at, t.updated_at,
   t.deleted_at, qt.question_id AS tagged_question_id
 FROM knowledge_tag t
 JOIN question_tag qt ON qt.tag_id = t.id

@@ -29,17 +29,17 @@ void main() {
     expect(requiredDateTime('2026-12-15T22:05:09.042Z'), utc);
   });
 
-  test('knowledge_tag 与 question_tag UUIDv5 主键按规范键确定性防重', () {
+  test('knowledge_tag 与 question_tag UUIDv5 主键按全局规范键确定性防重', () {
     final normA = normalizeKnowledgeTagName('  线性代数   特征值  ');
     final normB = normalizeKnowledgeTagName('线性代数 特征值');
     expect(normA, normB);
     expect(
-      knowledgeTagId(goalId: 'g1', normalizedName: normA),
-      knowledgeTagId(goalId: 'g1', normalizedName: normB),
+      knowledgeTagId(normalizedName: normA),
+      knowledgeTagId(normalizedName: normB),
     );
     expect(
-      knowledgeTagId(goalId: 'g1', normalizedName: normA),
-      isNot(knowledgeTagId(goalId: null, normalizedName: normA)),
+      knowledgeTagId(normalizedName: normA),
+      isNot(knowledgeTagId(normalizedName: '概率论 特征值')),
     );
   });
 

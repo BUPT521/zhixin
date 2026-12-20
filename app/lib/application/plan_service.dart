@@ -197,17 +197,12 @@ class PlanService {
     });
   }
 
-  Future<WriteResult> addGoal({
-    required String title,
-    String? description,
-    String? targetDate,
-  }) {
+  Future<WriteResult> addGoal({required String title, String? targetDate}) {
     return transactions.run((txn) async {
       final id = newUuidV7();
       await tasks.createGoal(
         id: id,
         title: title,
-        description: description ?? '',
         targetDate: targetDate,
         transaction: txn,
       );
@@ -221,27 +216,6 @@ class PlanService {
         }),
         transaction: txn,
       );
-      return txn.result();
-    });
-  }
-
-  Future<WriteResult> pauseGoal(String id) =>
-      _changeGoalStatus(id, LearningGoalStatus.paused);
-
-  Future<WriteResult> resumeGoal(String id) =>
-      _changeGoalStatus(id, LearningGoalStatus.active);
-
-  Future<WriteResult> closeGoal(String id) =>
-      _changeGoalStatus(id, LearningGoalStatus.done);
-
-  Future<WriteResult> _changeGoalStatus(String id, LearningGoalStatus status) {
-    return transactions.run((txn) async {
-      final goal = await tasks.goalById(id, transaction: txn);
-      if (goal == null) return const WriteResult.skipped('这个目标已不存在');
-      if (goal.status == status) {
-        return const WriteResult.skipped('目标已经是这个状态');
-      }
-      await tasks.setGoalStatus(id, status, transaction: txn);
       return txn.result();
     });
   }
@@ -332,7 +306,6 @@ class PlanService {
   Future<WriteResult> updateGoal({
     required String id,
     required String title,
-    String? description,
     String? targetDate,
   }) {
     return transactions.run((txn) async {
@@ -341,7 +314,6 @@ class PlanService {
       await tasks.updateGoal(
         id,
         title: title,
-        description: description ?? '',
         targetDate: targetDate,
         transaction: txn,
       );

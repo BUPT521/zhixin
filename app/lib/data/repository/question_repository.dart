@@ -267,14 +267,8 @@ class QuestionRepository {
   Future<void> setTags(
     String questionId,
     Iterable<String> names, {
-    String? goalId,
     WriteTransaction? transaction,
-  }) => tags.setForQuestion(
-    questionId,
-    names,
-    goalId: goalId,
-    transaction: transaction,
-  );
+  }) => tags.setForQuestion(questionId, names, transaction: transaction);
 
   Future<List<KnowledgeTag>> tagsFor(String questionId) =>
       tags.forQuestion(questionId);

@@ -92,12 +92,11 @@ Future<GoalChoice?> showGoalChoice(
               for (final goal in goals)
                 ZhixinSheetOption(
                   title: goal.title,
-                  subtitle:
-                      '${goal.status.label}${goal.targetDate == null ? '' : ' · 截止 ${goal.targetDate}'}',
+                  subtitle: goal.targetDate == null
+                      ? null
+                      : '截止 ${goal.targetDate}',
                   selected: initialGoalId == goal.id,
-                  onPress: goal.active
-                      ? () => Navigator.of(context).pop(GoalChoice(goal.id))
-                      : null,
+                  onPress: () => Navigator.of(context).pop(GoalChoice(goal.id)),
                 ),
             ],
           ),

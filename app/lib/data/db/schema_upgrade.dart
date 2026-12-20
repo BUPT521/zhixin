@@ -22,7 +22,7 @@ import 'raw_executor.dart';
 import 'sql.dart';
 import 'sqlite_settings.dart';
 
-/// 从这一版起的本地库提供无损数据转换升级至 schema 39。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 40。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
 class ClientSchemaDowngradeUnsupported implements Exception {
@@ -49,7 +49,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并从 v33–v38 无损转换升级至 schema 39（01 §7.3）。
+/// 打开本地库前检查并从 v33–v39 无损转换升级至 schema 40（01 §7.3）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -129,13 +129,14 @@ Future<void> _upgradeDatabase({
       fromVersion,
       assetsDir,
     );
-    final v37Data = fromVersion >= 37
+    final rawBundle = fromVersion >= 37
         ? _identityV37(snapshot)
         : _transformLegacyToV37(
             fromVersion: fromVersion,
             snapshot: snapshot,
             now: now,
           );
+    final v37Data = fromVersion < 40 ? _projectToV40(rawBundle) : rawBundle;
     final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
     for (final hash in requiredHashes) {
       if (!snapshot.assetLengths.containsKey(hash)) {
@@ -404,7 +405,7 @@ _V37UpgradeBundle _transformLegacyToV37({
   );
 }
 
-/// v37 到 v38 没有表、列或取值转换：业务行与 memory_usage 原样复制。
+/// v37 到 v39 没有表、列或取值转换：业务行与 memory_usage 原样复制。
 _V37UpgradeBundle _identityV37(_LegacySnapshot snapshot) => _V37UpgradeBundle(
   syncedRows: {
     for (final table in syncedTableNames)
@@ -422,6 +423,94 @@ _V37UpgradeBundle _identityV37(_LegacySnapshot snapshot) => _V37UpgradeBundle(
       Map<String, Object?>.from(row),
   ],
 );
+
+/// 升至 schema 40（ADR-0152）：
+/// 1. `learning_goal` 去掉 `description` 与 `status`，只保留名称与可选截止日期；
+/// 2. `knowledge_tag` 去掉 `goal_id`，按全局 `normalized_name` 重算 UUIDv5 并去重；
+/// 3. `question_tag` 重映射至新标签主键，重算关联主键并按 `(question_id, tag_id)` 去重。
+_V37UpgradeBundle _projectToV40(_V37UpgradeBundle bundle) {
+  bool preferRow(Map<String, Object?> candidate, Map<String, Object?> current) {
+    final candDeleted = candidate['deleted_at'] != null;
+    final currDeleted = current['deleted_at'] != null;
+    if (candDeleted != currDeleted) return !candDeleted;
+    final candUpdated = (candidate['updated_at'] as String?) ?? '';
+    final currUpdated = (current['updated_at'] as String?) ?? '';
+    if (candUpdated != currUpdated) {
+      return candUpdated.compareTo(currUpdated) > 0;
+    }
+    return ((candidate['id'] as String?) ?? '').compareTo(
+          (current['id'] as String?) ?? '',
+        ) >
+        0;
+  }
+
+  final nextGoals = <Map<String, Object?>>[];
+  for (final row in bundle.syncedRows['learning_goal'] ?? const []) {
+    final copy = Map<String, Object?>.from(row)
+      ..remove('description')
+      ..remove('status');
+    nextGoals.add(copy);
+  }
+
+  final oldToNewTagId = <String, String>{};
+  final tagsByNewId = <String, Map<String, Object?>>{};
+  for (final row in bundle.syncedRows['knowledge_tag'] ?? const []) {
+    final oldId = row['id'] as String?;
+    final rawName = (row['name'] as String?) ?? '';
+    final rawNorm = (row['normalized_name'] as String?) ?? '';
+    final normalized = rawNorm.trim().isNotEmpty
+        ? rawNorm.trim()
+        : normalizeKnowledgeTagName(rawName);
+    if (oldId == null || normalized.isEmpty) continue;
+    final newId = knowledgeTagId(normalizedName: normalized);
+    oldToNewTagId[oldId] = newId;
+    final candidate = <String, Object?>{
+      'id': newId,
+      'name': rawName.trim().isNotEmpty ? rawName.trim() : normalized,
+      'normalized_name': normalized,
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    };
+    final existing = tagsByNewId[newId];
+    if (existing == null || preferRow(candidate, existing)) {
+      tagsByNewId[newId] = candidate;
+    }
+  }
+
+  final linksByNewId = <String, Map<String, Object?>>{};
+  for (final row in bundle.syncedRows['question_tag'] ?? const []) {
+    final qid = row['question_id'] as String?;
+    final oldTagId = row['tag_id'] as String?;
+    if (qid == null || oldTagId == null) continue;
+    final newTagId = oldToNewTagId[oldTagId];
+    if (newTagId == null || !tagsByNewId.containsKey(newTagId)) continue;
+    final newId = questionTagId(questionId: qid, tagId: newTagId);
+    final candidate = <String, Object?>{
+      'id': newId,
+      'question_id': qid,
+      'tag_id': newTagId,
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    };
+    final existing = linksByNewId[newId];
+    if (existing == null || preferRow(candidate, existing)) {
+      linksByNewId[newId] = candidate;
+    }
+  }
+
+  final nextSynced = <String, List<Map<String, Object?>>>{
+    for (final entry in bundle.syncedRows.entries) entry.key: entry.value,
+    'learning_goal': nextGoals,
+    'knowledge_tag': tagsByNewId.values.toList(growable: false),
+    'question_tag': linksByNewId.values.toList(growable: false),
+  };
+  return _V37UpgradeBundle(
+    syncedRows: nextSynced,
+    memoryUsages: bundle.memoryUsages,
+  );
+}
 
 Map<String, Map<String, Map<String, Object?>>> _upgradeLegacyToV36Shape(
   Map<String, Map<String, Map<String, Object?>>> source,

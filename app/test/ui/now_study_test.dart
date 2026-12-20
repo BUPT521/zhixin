@@ -317,8 +317,8 @@ void main() {
         goalId: linear,
         stem: '求矩阵的秩',
       );
-      await scope!.testing.questions.setTags(limit, ['极限'], goalId: math);
-      await scope!.testing.questions.setTags(rank, ['矩阵'], goalId: linear);
+      await scope!.testing.questions.setTags(limit, ['极限']);
+      await scope!.testing.questions.setTags(rank, ['矩阵']);
       final tags = await scope!.testing.tags.list();
       return (
         math: math,
@@ -349,7 +349,7 @@ void main() {
       findsOneWidget,
     );
 
-    // 选高等数学：标签换成这个目标下可用的，矩阵不再出现。
+    // 选高等数学：知识点标签全局共享（ADR-0152），仍可见全部标签；选极限并确认后只抽高数下的极限题。
     await tester.tap(find.byKey(ValueKey('active-review-goal-${seeded.math}')));
     await settle(tester);
     expect(
@@ -358,7 +358,7 @@ void main() {
     );
     expect(
       find.byKey(ValueKey('active-review-tag-${seeded.rankTag}')),
-      findsNothing,
+      findsOneWidget,
     );
     await tester.tap(
       find.byKey(ValueKey('active-review-tag-${seeded.limitTag}')),

@@ -83,28 +83,6 @@ void main() {
     );
   });
 
-  test('目标状态没有变化时跳过写入', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final tasks = TaskRepository(rig.db);
-    final service = _service(
-      rig,
-      policy: TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 10)),
-    );
-    await service.addGoal(title: '一个目标');
-    final goalId = (await tasks.goals()).single.id;
-
-    expect((await service.pauseGoal(goalId)).changed, isTrue);
-    final pausedAgain = await service.pauseGoal(goalId);
-    expect(pausedAgain.changed, isFalse);
-    expect(pausedAgain.skippedReason, '目标已经是这个状态');
-
-    expect((await service.resumeGoal(goalId)).changed, isTrue);
-    expect((await service.resumeGoal(goalId)).changed, isFalse);
-    expect((await service.closeGoal(goalId)).changed, isTrue);
-    expect((await service.closeGoal(goalId)).changed, isFalse);
-  });
-
   test('事项可以改标题、归属、说明、截止与预计用时', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
@@ -287,27 +265,25 @@ void main() {
     expect({for (final item in overview.items) item.id}, {top, near, far});
   });
 
-  test('目标可以改名、改说明与目标日期，删除后事项保留并变为无归属，撤销后目标恢复', () async {
+  test('目标可以改名与目标日期，删除后事项保留并变为无归属，撤销后目标恢复', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db);
     final receipts = ActionReceiptRepository(rig.db);
     final policy = TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 10));
     final service = _service(rig, policy: policy, receipts: receipts);
-    await service.addGoal(title: '旧目标', description: '旧范围');
+    await service.addGoal(title: '旧目标');
     final goalId = (await tasks.goals()).single.id;
     final item = await tasks.createItem(title: '目标下的事项', goalId: goalId);
 
     final edited = await service.updateGoal(
       id: goalId,
       title: '新目标',
-      description: '教材第 8 章',
       targetDate: '2026-12-01',
     );
     expect(edited.changed, isTrue);
     final goal = (await tasks.goals()).single;
     expect(goal.title, '新目标');
-    expect(goal.description, '教材第 8 章');
     expect(goal.targetDate, '2026-12-01');
 
     final deleted = await service.deleteGoal(goalId);

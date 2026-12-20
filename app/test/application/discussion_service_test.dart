@@ -1208,7 +1208,7 @@ void main() {
     final result = await h.service.reply(text: '这里为什么要用期望？');
 
     final goal = await h.tasks.goalById(goalId);
-    expect(goal!.status, LearningGoalStatus.active);
+    expect(goal!.active, isTrue);
     final items = await h.tasks.items();
     expect(items, hasLength(1));
     expect(items.single.id, itemId);
@@ -1839,7 +1839,7 @@ void main() {
     );
   });
 
-  test('V2：创建目标不归档其他目标，暂停只改状态', () async {
+  test('V2：创建多个目标互不归档，关联记录与事项各自保留', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
@@ -1848,24 +1848,15 @@ void main() {
     final second = await h.tasks.createGoal(title: '线性代数作业');
     final goals = await h.tasks.goals();
     expect(goals, hasLength(2));
-    expect(
-      goals.every((goal) => goal.status == LearningGoalStatus.active),
-      isTrue,
-    );
+    expect(goals.every((goal) => goal.active), isTrue);
 
     final itemId = await h.tasks.createItem(title: '第三章作业', goalId: first);
     final doneId = await h.tasks.createItem(title: '第二节作业', goalId: second);
     await h.tasks.setItemStatus(doneId, PlanItemStatus.done);
 
-    // 暂停之前先把一条讨论归到这个目标下，暂停之后记录的归属不变。
     final conversations = ConversationRepository(h.db);
     final parked = await conversations.create(title: '第一节的讨论', goalId: first);
 
-    await h.tasks.setGoalStatus(first, LearningGoalStatus.paused);
-    expect((await h.tasks.goalById(first))!.status, LearningGoalStatus.paused);
-    expect((await h.tasks.goalById(second))!.status, LearningGoalStatus.active);
-
-    // 暂停目标保留相关事项与完成记录。
     final items = await h.tasks.items(includeDone: true);
     expect(
       items.firstWhere((item) => item.id == doneId).status,
@@ -1873,7 +1864,6 @@ void main() {
     );
     expect(items.any((item) => item.id == itemId), isTrue);
 
-    // 记录的归属也不随暂停改变，按目标查记录仍能找到它。
     expect((await conversations.byId(parked))!.goalId, first);
     expect(
       (await conversations.list(goalId: first)).map((row) => row.id),

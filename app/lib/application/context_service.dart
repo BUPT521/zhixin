@@ -79,7 +79,7 @@ class ContextService {
     final goal = goalId == null ? null : await tasks.goalById(goalId);
     final availableTags = tags == null
         ? const <KnowledgeTag>[]
-        : await tags!.list(goalId: goalId);
+        : await tags!.list();
 
     final withPlanContext = mode == BuddyMode.chat;
     final openItems = withPlanContext
@@ -383,13 +383,13 @@ class ContextService {
     );
   }
 
-  /// 主动抽查筛选面板要用的目标与知识点标签；标签按所选目标过滤。
+  /// 主动抽查筛选面板要用的目标与全局知识点标签。
   Future<ActiveReviewOptions> activeReviewOptions({String? goalId}) async {
     final goalsFuture = tasks.activeGoals();
     final tagRepository = tags;
     final tagsFuture = tagRepository == null
         ? Future<List<KnowledgeTag>>.value(const <KnowledgeTag>[])
-        : tagRepository.list(goalId: goalId);
+        : tagRepository.list();
     final (goals, availableTags) = await (goalsFuture, tagsFuture).wait;
     return (goals: goals, tags: availableTags);
   }

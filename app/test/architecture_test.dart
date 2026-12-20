@@ -116,14 +116,14 @@ void main() {
     }
   });
 
-  test('目标页、全部事项与事项详情各自独立，事项列表不依赖页面本身', () {
+  test('全部事项与事项详情各自独立，GoalPage 与旧目标页签不再保留', () {
     final lib = Directory('lib').absolute;
     final features = p.join(lib.path, 'ui', 'features');
     final allItems = File(p.join(features, 'all_items_page.dart'));
     final goal = File(p.join(features, 'goal_page.dart'));
     final detail = File(p.join(features, 'plan_page.dart'));
     expect(allItems.existsSync(), isTrue, reason: '全部事项应保留独立页面');
-    expect(goal.existsSync(), isTrue, reason: '目标应保留独立页面');
+    expect(goal.existsSync(), isFalse, reason: 'ADR-0152 已取消独立 GoalPage');
     expect(detail.existsSync(), isTrue, reason: '事项详情入口应保留独立页面');
     expect(
       File(p.join(features, 'plan_goals_tab.dart')).existsSync(),

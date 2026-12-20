@@ -4,7 +4,6 @@ import 'package:zhixin/data/db/drift/tables.dart'
     show
         attemptModelResults,
         checkValueSets,
-        learningGoalStatuses,
         materialParseStatuses,
         materialSourceKinds,
         memorySourceKinds,
@@ -63,10 +62,6 @@ void main() {
 
   test('有对应枚举的取值集合与枚举值相同', () {
     final enumSets = <String, List<String>>{
-      'learning_goal.status': _enumValues<LearningGoalStatus>(
-        LearningGoalStatus.values,
-        (value) => value.value,
-      ),
       'material.source_kind': _enumValues<MaterialSourceKind>(
         MaterialSourceKind.values,
         (value) => value.value,
@@ -111,7 +106,6 @@ void main() {
         reason: '${entry.key} 的常量与枚举取值不一致，改枚举时同步改 tables.dart',
       );
     }
-    expect(learningGoalStatuses, ['active', 'paused', 'done']);
     expect(materialSourceKinds, [
       'pdf',
       'docx',

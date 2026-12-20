@@ -106,7 +106,6 @@ void main() {
     await insertRow(db1, 'learning_goal', {
       'id': goalId,
       'title': '概率论期末',
-      'status': 'active',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:00:00',
     });
@@ -218,7 +217,7 @@ void main() {
     expect(imageMessage['image_hashes_json'], '["$imageHash"]');
 
     final tasks = TaskRepository(restored);
-    expect((await tasks.goalById(goalId))?.status, LearningGoalStatus.active);
+    expect((await tasks.goalById(goalId))?.active, isTrue);
     final items = await tasks.items();
     expect(items, hasLength(1));
     expect(items.single.conversationId, conversationId);

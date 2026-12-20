@@ -6,7 +6,6 @@ import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
-import 'package:zhixin/ui/features/goal_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
@@ -379,12 +378,12 @@ void main() {
     await openTab(tester, RecordsTab.questions);
     expect(tester.takeException(), isNull);
 
-    // 目标页在最窄屏与放大文字下不溢出。
+    // 目标操作面板在最窄屏与放大文字下不溢出。
     await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goalId')));
     await settle(tester);
-    expect(find.byType(GoalPage), findsOneWidget);
+    expect(find.text('主动抽查'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await tester.binding.handlePopRoute();
     await settle(tester);
 
     // 全部事项页同样不溢出。

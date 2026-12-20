@@ -4,9 +4,6 @@ import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/features/all_items_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
-import 'package:zhixin/ui/features/goal_page.dart';
-import 'package:zhixin/ui/shared/copy.dart';
-import 'package:zhixin/ui/shared/goal_picker.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/app_settle.dart';
@@ -152,49 +149,6 @@ void main() {
     await settle(tester);
     expect(find.text('导数描述函数在一点附近的变化率。'), findsOneWidget);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('从目标页新建事项默认归属当前目标', (tester) async {
-    await openApp(tester, clock: () => fixedNow);
-    final goal = await tester.runAsync(() async {
-      final id = await scope!.testing.tasks.createGoal(title: '高数复习');
-      await scope!.chat.learning.capture(stem: '一道题', goalId: id);
-      return id;
-    });
-    await settle(tester);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    await pumpUntil(tester, find.text('高数复习'));
-
-    await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goal')));
-    await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    await tester.tap(find.byKey(const ValueKey('goal-add-item')));
-    await settle(tester);
-    expect(find.text('新建学习事项'), findsOneWidget);
-
-    // 归属下拉框默认选中当前目标。
-    expect(
-      tester
-          .widget<EditableText>(selectField<GoalChoice>(goalSelectLabel))
-          .controller
-          .text,
-      '高数复习',
-    );
-    await tester.enterText(editableFields().first, '目标下的新事项');
-    await settle(tester);
-    await tester.tap(find.text('保存'));
-    await settle(tester);
-    await pumpUntil(tester, find.text('目标下的新事项'));
-    expect(find.text('目标下的新事项'), findsOneWidget);
-
-    final items = await tester.runAsync(
-      () => scope!.testing.tasks.items(includeDone: true),
-    );
-    final created = items!.singleWhere((item) => item.title == '目标下的新事项');
-    expect(created.goalId, goal);
-    expect(tester.takeException(), isNull);
-    await clearToasts(tester);
   });
 
   testWidgets('最近 7 天完成的事项全部直接列出，不出现旧分页入口', (tester) async {

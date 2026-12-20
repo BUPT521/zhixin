@@ -11,9 +11,8 @@ import '../../domain/rules/uuid_v5.dart';
 
 /// 知识点标签（01 `knowledge_tag` / `question_tag`）。
 ///
-/// 主键由归属目标与规范化名称生成的 UUIDv5 决定，因此两台设备离线给同一课程
-/// 添加同名标签时收敛到同一行；题目与标签的关联同样按两者组合生成主键
-/// （ADR-0125 决定第 1 条）。
+/// 主键由规范化名称生成的 UUIDv5 决定，因此多台设备离线添加同名标签时收敛到
+/// 同一行；题目与标签的关联同样按两者组合生成主键（ADR-0125、ADR-0152）。
 class KnowledgeTagRepository {
   KnowledgeTagRepository(this._db, {this._clock = systemClock});
 
@@ -29,7 +28,6 @@ class KnowledgeTagRepository {
 
   static KnowledgeTag fromRow(KnowledgeTagRow row) => KnowledgeTag(
     id: row.id,
-    goalId: row.goalId,
     name: row.name,
     normalizedName: row.normalizedName,
     createdAt: optionalDateTime(row.createdAt),
@@ -37,9 +35,9 @@ class KnowledgeTagRepository {
     deletedAt: optionalDateTime(row.deletedAt),
   );
 
-  /// 目标内与全局的全部有效标签；[goalId] 为空时只列全局标签。
-  Future<List<KnowledgeTag>> list({String? goalId}) async {
-    final rows = await _db.selectGenerated((db) => db.tagsList(goalId).get());
+  /// 全部有效标签（全局共享，不区分目标）。
+  Future<List<KnowledgeTag>> list() async {
+    final rows = await _db.selectGenerated((db) => db.tagsList().get());
     return rows.map(fromRow).toList(growable: false);
   }
 
@@ -75,7 +73,6 @@ class KnowledgeTagRepository {
     for (final row in rows) {
       final tag = KnowledgeTag(
         id: row.id,
-        goalId: row.goalId,
         name: row.name,
         normalizedName: row.normalizedName,
         createdAt: optionalDateTime(row.createdAt),
@@ -87,20 +84,15 @@ class KnowledgeTagRepository {
     return grouped;
   }
 
-  /// 写入或复活一个标签并返回主键；同一目标下的同名标签永远是同一行。
-  Future<String> ensure(
-    String name, {
-    String? goalId,
-    WriteTransaction? transaction,
-  }) async {
+  /// 写入或复活一个标签并返回主键；同名标签全局收敛为同一行。
+  Future<String> ensure(String name, {WriteTransaction? transaction}) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) throw ArgumentError('知识点标签不能为空');
     final normalized = normalizeKnowledgeTagName(trimmed);
-    final id = knowledgeTagId(goalId: goalId, normalizedName: normalized);
+    final id = knowledgeTagId(normalizedName: normalized);
     await _scope(transaction, (txn) async {
       await txn.executor.writeGenerated(
-        (db) =>
-            db.upsertKnowledgeTag(id, goalId, trimmed, normalized, txn.stamp),
+        (db) => db.upsertKnowledgeTag(id, trimmed, normalized, txn.stamp),
       );
       await txn.enqueueOutbox('knowledge_tag', id);
     });
@@ -143,7 +135,6 @@ class KnowledgeTagRepository {
   Future<void> setForQuestion(
     String questionId,
     Iterable<String> names, {
-    String? goalId,
     WriteTransaction? transaction,
   }) async {
     final wanted = <String>{};
@@ -159,19 +150,11 @@ class KnowledgeTagRepository {
       final currentIds = {for (final row in current) row.id};
       final wantedIds = <String>{};
       for (final name in wanted) {
-        final id = knowledgeTagId(
-          goalId: goalId,
-          normalizedName: normalizeKnowledgeTagName(name),
-        );
+        final normalized = normalizeKnowledgeTagName(name);
+        final id = knowledgeTagId(normalizedName: normalized);
         wantedIds.add(id);
         await txn.executor.writeGenerated(
-          (db) => db.upsertKnowledgeTag(
-            id,
-            goalId,
-            name,
-            normalizeKnowledgeTagName(name),
-            txn.stamp,
-          ),
+          (db) => db.upsertKnowledgeTag(id, name, normalized, txn.stamp),
         );
         await txn.enqueueOutbox('knowledge_tag', id);
         final linkId = questionTagId(questionId: questionId, tagId: id);

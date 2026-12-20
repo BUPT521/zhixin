@@ -72,7 +72,6 @@ class QuestionUndo {
         for (final name in tagNames)
           if (name.trim().isNotEmpty)
             knowledgeTagId(
-              goalId: goalId,
               normalizedName: normalizeKnowledgeTagName(name.trim()),
             ),
       };

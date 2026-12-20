@@ -148,11 +148,7 @@ Future<Map<String, Object?>> seedLargeLibrary({
         final list = <String>[];
         for (var k = 0; k < 3; k++) {
           list.add(
-            await tags.ensure(
-              '知识点 ${g + 1}-${k + 1}',
-              goalId: goalIds[g],
-              transaction: txn,
-            ),
+            await tags.ensure('知识点 ${g + 1}-${k + 1}', transaction: txn),
           );
         }
         tagsByGoal[goalIds[g]] = list;

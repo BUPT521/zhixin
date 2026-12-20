@@ -828,12 +828,7 @@ class DiscussionService {
         transaction: txn,
       );
       if (saved.suggestedTags.isNotEmpty) {
-        await qRepo.setTags(
-          questionId,
-          saved.suggestedTags,
-          goalId: record.goalId,
-          transaction: txn,
-        );
+        await qRepo.setTags(questionId, saved.suggestedTags, transaction: txn);
       }
       if (attempts != null) {
         final attempt = await attempts!.ensureOpen(
@@ -1076,7 +1071,6 @@ class DiscussionService {
       if (goalId != null) {
         final goal = await tasks.goalById(goalId, transaction: txn);
         if (goal == null) throw const UserFailure('未找到这个目标');
-        if (!goal.active) throw const UserFailure('这个目标已暂停，请先恢复后再添加事项');
       }
 
       final message = await conversations.messageById(

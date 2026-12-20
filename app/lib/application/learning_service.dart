@@ -328,7 +328,7 @@ class LearningService {
         tagId: filter.tagId,
         limit: limit,
       ),
-      tags.list(goalId: goalFilter),
+      tags.list(),
     ).wait;
 
     final filteredRecords = filter.unassignedOnly
@@ -454,12 +454,7 @@ class LearningService {
           transaction: txn,
         );
         if (tagNames.isNotEmpty) {
-          await questions.setTags(
-            questionId,
-            tagNames,
-            goalId: goalId,
-            transaction: txn,
-          );
+          await questions.setTags(questionId, tagNames, transaction: txn);
         }
         await attempts.ensureOpen(questionId, transaction: txn);
         return questionId;
@@ -885,12 +880,7 @@ class LearningService {
         transaction: txn,
       );
       if (tagNames != null) {
-        await questions.setTags(
-          question.id,
-          tagNames,
-          goalId: question.goalId,
-          transaction: txn,
-        );
+        await questions.setTags(question.id, tagNames, transaction: txn);
       }
       await receipts.create(
         actionKind: 'submit_attempt',
@@ -1021,12 +1011,7 @@ class LearningService {
             ? null
             : formatDateTime(latest.lastAttemptedAt!),
       });
-      await questions.setTags(
-        targetId,
-        names,
-        goalId: target.goalId,
-        transaction: txn,
-      );
+      await questions.setTags(targetId, names, transaction: txn);
       await questions.delete(sourceId, transaction: txn);
       await receipts.create(
         actionKind: 'merge_questions',
@@ -1081,7 +1066,7 @@ class LearningService {
   ) async {
     final question = await questions.byId(questionId);
     if (question == null) throw const UserFailure('未找到这道题');
-    await questions.setTags(questionId, names, goalId: question.goalId);
+    await questions.setTags(questionId, names);
   }
 
   /// 改写题干、参考解法与知识点标签；掌握度与复习调度保持不变。
@@ -1108,12 +1093,7 @@ class LearningService {
             : referenceSolution.trim(),
         transaction: txn,
       );
-      await questions.setTags(
-        questionId,
-        tagNames,
-        goalId: question.goalId,
-        transaction: txn,
-      );
+      await questions.setTags(questionId, tagNames, transaction: txn);
     });
   }
 

@@ -6,31 +6,13 @@ import 'dart:convert';
 import '../rules/coded_enum.dart';
 import '../rules/time_format.dart';
 
-enum LearningGoalStatus implements CodedEnum {
-  active('active', '进行中'),
-  paused('paused', '已暂停'),
-  done('done', '已结束'),
-  unknown('', '状态未知');
-
-  const LearningGoalStatus(this.value, this.label);
-
-  @override
-  final String value;
-
-  @override
-  final String label;
-
-  static LearningGoalStatus fromValue(String? value) =>
-      codedValueOr(LearningGoalStatus.values, value, unknown: unknown);
-}
-
-/// 近期目标（01 `learning_goal`）。
+/// 学习目标（01 `learning_goal`）。
+///
+/// 只承载名称与可选截止日期，用于学习库分组筛选、记忆作用域与时长统计。
 class LearningGoal {
   const LearningGoal({
     required this.id,
     required this.title,
-    this.description = '',
-    this.status = LearningGoalStatus.active,
     this.targetDate,
     this.createdAt,
     this.updatedAt,
@@ -39,22 +21,19 @@ class LearningGoal {
 
   final String id;
   final String title;
-  final String description;
-  final LearningGoalStatus status;
   final String? targetDate;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
 
-  bool get active => deletedAt == null && status == LearningGoalStatus.active;
+  bool get active => deletedAt == null;
   bool get deleted => deletedAt != null;
 }
 
-/// 知识点标签（01 `knowledge_tag`），采用确定性 UUIDv5 主键防重名碎片。
+/// 知识点标签（01 `knowledge_tag`），全局规范化并采用确定性 UUIDv5 主键防重名碎片。
 class KnowledgeTag {
   const KnowledgeTag({
     required this.id,
-    this.goalId,
     required this.name,
     required this.normalizedName,
     this.createdAt,
@@ -63,7 +42,6 @@ class KnowledgeTag {
   });
 
   final String id;
-  final String? goalId;
   final String name;
   final String normalizedName;
   final DateTime? createdAt;

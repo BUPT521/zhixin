@@ -9,7 +9,7 @@ import '../../domain/rules/uuid_v7.dart';
 
 /// 学习目标与轻量待办（01 `learning_goal` / `plan_item`）。
 ///
-/// 目标只承载标题、说明、状态与可选截止日期；事项可以关联目标、讨论、题目或
+/// 目标只承载名称与可选截止日期；事项可以关联目标、讨论、题目或
 /// 材料页，不再承载逐页切片序号与来源类型。
 class TaskRepository {
   TaskRepository(this._db, {this._clock = systemClock});
@@ -27,8 +27,6 @@ class TaskRepository {
   static LearningGoal goalFromRow(LearningGoalRow row) => LearningGoal(
     id: row.id,
     title: row.title,
-    description: row.description,
-    status: LearningGoalStatus.fromValue(row.status),
     targetDate: row.targetDate,
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
@@ -57,22 +55,12 @@ class TaskRepository {
   // ---- 目标 ----
 
   Future<List<LearningGoal>> activeGoals() async {
-    final rows = await _db.selectGenerated(
-      (db) => db.activeGoals(LearningGoalStatus.active.value).get(),
-    );
+    final rows = await _db.selectGenerated((db) => db.activeGoals().get());
     return rows.map(goalFromRow).toList(growable: false);
   }
 
   Future<List<LearningGoal>> goals() async {
-    final rows = await _db.selectGenerated(
-      (db) => db
-          .goals(
-            LearningGoalStatus.active.value,
-            LearningGoalStatus.paused.value,
-            LearningGoalStatus.done.value,
-          )
-          .get(),
-    );
+    final rows = await _db.selectGenerated((db) => db.goals().get());
     return rows.map(goalFromRow).toList(growable: false);
   }
 
@@ -90,21 +78,14 @@ class TaskRepository {
   Future<String> createGoal({
     String? id,
     required String title,
-    String description = '',
     String? targetDate,
     WriteTransaction? transaction,
   }) async {
     final goalId = id ?? newUuidV7();
     await _scope(transaction, (txn) async {
       await txn.executor.writeGenerated(
-        (db) => db.insertLearningGoal(
-          goalId,
-          title.trim(),
-          description.trim(),
-          LearningGoalStatus.active.value,
-          targetDate,
-          txn.stamp,
-        ),
+        (db) =>
+            db.insertLearningGoal(goalId, title.trim(), targetDate, txn.stamp),
       );
       await txn.enqueueOutbox('learning_goal', goalId);
     });
@@ -114,25 +95,14 @@ class TaskRepository {
   Future<void> updateGoal(
     String id, {
     required String title,
-    String description = '',
     String? targetDate,
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
     (txn) => txn.updateValues('learning_goal', id, {
       'title': title.trim(),
-      'description': description.trim(),
       'target_date': targetDate,
     }),
-  );
-
-  Future<void> setGoalStatus(
-    String id,
-    LearningGoalStatus status, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('learning_goal', id, {'status': status.value}),
   );
 
   Future<void> deleteGoal(String id, {WriteTransaction? transaction}) =>

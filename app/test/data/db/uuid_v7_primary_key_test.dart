@@ -149,7 +149,7 @@ void main() {
       pageNo: 1,
       content: '条件概率是已知一个事件发生时另一个事件发生的概率。',
     );
-    final tagId = await tags.ensure('条件概率', goalId: goalId);
+    final tagId = await tags.ensure('条件概率');
     final conversationId = await conversations.create(
       title: '条件概率',
       goalId: goalId,

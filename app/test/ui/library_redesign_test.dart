@@ -1,4 +1,3 @@
-import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -9,7 +8,6 @@ import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
 import 'package:zhixin/ui/features/all_items_page.dart';
-import 'package:zhixin/ui/features/goal_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -253,23 +251,22 @@ void main() {
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('矩阵的秩'), findsNothing);
 
-    // 再点一次已选中的目标：进入目标页。
+    // 再点一次已选中的目标：打开目标操作面板。
     await tester.tap(find.byKey(ValueKey('records-goal-chip-${seeded.goalA}')));
     await settle(tester);
-    expect(find.byType(GoalPage), findsOneWidget);
-    expect(find.text('高等数学'), findsOneWidget);
-    expect(find.textContaining('进行中 · 12月31日截止，还有 14 天'), findsOneWidget);
-    expect(find.text('抽查 1 道'), findsOneWidget);
+    expect(find.text('主动抽查'), findsOneWidget);
+    expect(find.text('修改目标'), findsOneWidget);
+    expect(find.text('删除目标'), findsOneWidget);
+    expect(find.textContaining('截止 2026-12-31'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await tester.binding.handlePopRoute();
     await settle(tester);
-    expect(find.byType(GoalPage), findsNothing);
     expect(find.byType(RecordsPage), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
 
-  testWidgets('长按目标胶囊也进入目标页，长按未选中的目标不改变筛选', (tester) async {
+  testWidgets('长按目标胶囊也打开操作面板，长按未选中的目标不改变筛选', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     final goal = await tester.runAsync(() async {
       final id = await createGoal('概率论');
@@ -282,9 +279,9 @@ void main() {
 
     await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goal')));
     await settle(tester);
-    expect(find.byType(GoalPage), findsOneWidget);
-    expect(find.text('概率论'), findsOneWidget);
-    expect(find.text('抽查 1 道'), findsOneWidget);
+    expect(find.text('主动抽查'), findsOneWidget);
+    expect(find.text('修改目标'), findsOneWidget);
+    expect(find.text('删除目标'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -606,7 +603,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('目标页展示分布、事项、材料与讨论；知识点筛选保留并用于抽查', (tester) async {
+  testWidgets('目标操作面板支持主动抽查并展示截止日期', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     final seeded = await tester.runAsync(() async {
       final goal = await createGoal('高等数学', targetDate: '2026-12-31');
@@ -653,7 +650,7 @@ void main() {
         role: MessageRole.user,
         content: '极限是微积分的基础吗？',
       );
-      final tags = await scope!.testing.tags.list(goalId: goal);
+      final tags = await scope!.testing.tags.list();
       return (
         goal: goal,
         first: first,
@@ -670,117 +667,15 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(ValueKey('records-goal-chip-${seeded.goal}')));
     await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    expect(find.byType(GoalPage), findsOneWidget);
-    expect(find.text('高等数学'), findsOneWidget);
-    expect(find.textContaining('进行中 · 12月31日截止，还有 14 天'), findsOneWidget);
-    // 掌握度分布：未掌握 0、模糊 1、基本掌握 0、已掌握 1。
-    expect(find.byType(ZhixinMasteryDistribution), findsOneWidget);
-    expect(find.text('模糊'), findsOneWidget);
-    expect(find.text('已掌握'), findsOneWidget);
-    // 事项、材料与最近讨论。
-    expect(find.text('事项'), findsOneWidget);
-    expect(find.text('复习第三章'), findsOneWidget);
-    expect(find.text('材料'), findsOneWidget);
-    expect(find.text('1 份'), findsOneWidget);
-    expect(find.text('第 3 / 10 页'), findsOneWidget);
-    expect(find.text('最近讨论'), findsOneWidget);
-    expect(find.text('极限为什么重要'), findsOneWidget);
-
-    // 知识点筛选：选“极限”后保留在页面上，抽查题数随之收窄。
-    await tester.tap(find.byKey(const ValueKey('goal-tag-filter')));
+    expect(find.text('主动抽查'), findsOneWidget);
+    expect(find.textContaining('截止 2026-12-31'), findsOneWidget);
+    await tester.tap(find.text('主动抽查'));
     await settle(tester);
-    await tester.tap(find.byKey(ValueKey('goal-tag-${seeded.tagId}')));
-    await settle(tester);
-    expect(find.text('当前知识点：极限'), findsOneWidget);
-    expect(find.text('知识点：极限'), findsOneWidget);
-    expect(find.text('抽查 1 道'), findsOneWidget);
-
-    // 抽查：进入主动复习题页。
-    await tester.tap(find.byKey(const ValueKey('goal-review-button')));
-    await settle(tester);
+    await pumpUntil(tester, find.byType(LearningPage));
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('极限题'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await settle(tester);
-    expect(find.byType(GoalPage), findsOneWidget);
-    expect(find.text('当前知识点：极限'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await clearToasts(tester);
-  });
-
-  testWidgets('目标页暂停、恢复与结束沿用 PlanActions；结束后回到学习库可用且目标未删除', (tester) async {
-    await openApp(tester, clock: () => fixedNow);
-    final goal = await tester.runAsync(() async {
-      final id = await createGoal('线代复习');
-      await createQuestion('线代题', goalId: id);
-      return id;
-    });
-    await settle(tester);
-    await openLibrary(tester);
-    await pumpUntil(tester, find.text('线代复习'));
-
-    await tester.tap(find.byKey(ValueKey('records-goal-chip-$goal')));
-    await settle(tester);
-    await tester.tap(find.byKey(ValueKey('records-goal-chip-$goal')));
-    await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    expect(find.text('抽查 1 道'), findsOneWidget);
-
-    // 暂停：成功后回到学习库，列表订阅把暂停的目标移出筛选条并回到全部。
-    await tester.tap(find.byKey(const ValueKey('goal-more-entry')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('goal-menu-pause')));
-    await settle(tester);
-    expect(find.byType(GoalPage), findsNothing);
     expect(find.byType(RecordsPage), findsOneWidget);
-    await pumpUntil(tester, find.text('线代题'));
-    expect(find.byKey(ValueKey('records-goal-chip-$goal')), findsNothing);
-    await clearToasts(tester);
-
-    // 再打开目标页：状态写在标题下，按钮与新建不可用，提示怎么恢复。
-    tester
-        .state<NavigatorState>(find.byType(Navigator).first)
-        .push(MaterialPageRoute<void>(builder: (_) => GoalPage(goalId: goal!)));
-    await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    await pumpUntil(tester, find.textContaining('已暂停 · '));
-    expect(find.textContaining('已暂停 · '), findsOneWidget);
-    expect(find.textContaining('目标已暂停，恢复后可以继续抽查与新建事项。'), findsOneWidget);
-    expect(
-      tester
-          .widget<forui.FButton>(
-            find.byKey(const ValueKey('goal-review-button')),
-          )
-          .onPress,
-      isNull,
-    );
-    expect(find.byKey(const ValueKey('goal-add-item')), findsNothing);
-
-    // 恢复：进行中，按钮回来。
-    await tester.tap(find.byKey(const ValueKey('goal-more-entry')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('goal-menu-resume')));
-    await settle(tester);
-    await pumpUntil(tester, find.textContaining('进行中 · '));
-    expect(find.textContaining('进行中 · '), findsOneWidget);
-    expect(find.byKey(const ValueKey('goal-add-item')), findsOneWidget);
-
-    // 结束：先确认；成功后回到学习库，目标保留但不再出现在筛选条。
-    await tester.tap(find.byKey(const ValueKey('goal-more-entry')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('goal-menu-close')));
-    await settle(tester);
-    expect(find.textContaining('结束「线代复习」'), findsOneWidget);
-    await tester.tap(find.text('结束').last);
-    await settle(tester);
-    expect(find.byType(GoalPage), findsNothing);
-    await pumpUntil(tester, find.text('线代题'));
-    expect(find.byKey(ValueKey('records-goal-chip-$goal')), findsNothing);
-    expect(find.text('线代题'), findsOneWidget);
-    final goals = await tester.runAsync(() => scope!.testing.tasks.goals());
-    expect(goals!.single.status, LearningGoalStatus.done);
-    expect(goals.single.deleted, isFalse);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -793,11 +688,9 @@ void main() {
     await pumpUntil(tester, find.text('空目标'));
     await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goal')));
     await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    expect(find.text('开始抽查'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('goal-review-button')));
+    await tester.tap(find.text('主动抽查'));
     await settle(tester);
-    await pumpUntil(tester, find.text('这个目标下还没有可抽查的题目。'));
+    await pumpUntil(tester, find.text('这个目标下还没有题目'));
     expect(find.byType(LearningPage), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);

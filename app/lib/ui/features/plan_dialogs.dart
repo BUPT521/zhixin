@@ -94,14 +94,10 @@ class _ItemDialogState extends State<ItemDialog> {
     super.dispose();
   }
 
-  /// 归属选项：进行中的目标只写名称；事项原来归属的目标已经暂停或结束时，
-  /// 在后面补一个状态，当前归属仍然看得见，也不会被误认为可以选的新目标。
+  /// 归属选项：保留无归属与全部未删除的目标。
   Map<GoalChoice, String> get _goalOptions => {
     GoalChoice.unassigned: goalUnassigned,
-    for (final goal in widget.goals)
-      GoalChoice(goal.id): goal.active
-          ? goal.title
-          : '${goal.title}（${goal.status.label}）',
+    for (final goal in widget.goals) GoalChoice(goal.id): goal.title,
   };
 
   /// 预计时长的输入问题；没有填写时为空。

@@ -2,7 +2,7 @@
 
 import 'package:drift/drift.dart';
 
-// Schema 37（知新 1.0.0）共 17 张表（12 张同步业务表 + 5 张本机非同步辅助表）与 33 个索引，
+// Schema 40（知新 1.0.0）共 17 张表（12 张同步业务表 + 5 张本机非同步辅助表）与 31 个索引，
 // 作为本地库建表、Sync v2 同步清单与 docs/01-ER数据模型.md 校验的唯一结构来源。
 
 /// 参与 Sync v2 跨端同步的 12 张业务表（按外键无环拓扑依赖顺序排列）。
@@ -34,7 +34,6 @@ const Set<String> localAuxiliaryTableNames = {
 const List<String> backupIncludedTables = [...syncedTableNames, 'memory_usage'];
 
 // 列取值集合（CHECK 字符串枚举），供表约束及 value_set_test 核对。
-const List<String> learningGoalStatuses = ['active', 'paused', 'done'];
 const List<String> materialSourceKinds = [
   'pdf',
   'docx',
@@ -71,7 +70,6 @@ const List<String> memorySourceKinds = [
 
 /// 所有带字符串 IN 枚举 CHECK 的列；键是“表名.列名”。
 const Map<String, List<String>> checkValueSets = {
-  'learning_goal.status': learningGoalStatuses,
   'material.source_kind': materialSourceKinds,
   'material.parse_status': materialParseStatuses,
   'question.mastery': questionMasteries,
@@ -93,17 +91,12 @@ const Map<String, AttachmentReferenceKind> attachmentReferenceColumns = {
   'message.image_hashes_json': AttachmentReferenceKind.hashArray,
 };
 
-@TableIndex(name: 'idx_learning_goal_status', columns: {#status, #deletedAt})
 @DataClassName('LearningGoalRow')
 class LearningGoals extends Table {
   @override
   String get tableName => 'learning_goal';
   TextColumn get id => text()();
   TextColumn get title => text()();
-  TextColumn get description => text().withDefault(const Constant(''))();
-  TextColumn get status => text()
-      .withDefault(const Constant('active'))
-      .check(status.isIn(learningGoalStatuses))();
   TextColumn get targetDate => text().nullable()();
   TextColumn get createdAt => text()();
   TextColumn get updatedAt => text()();
@@ -174,18 +167,12 @@ class MaterialPages extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@TableIndex(name: 'idx_knowledge_tag_goal', columns: {#goalId})
 @TableIndex(name: 'idx_knowledge_tag_norm', columns: {#normalizedName})
 @DataClassName('KnowledgeTagRow')
 class KnowledgeTags extends Table {
   @override
   String get tableName => 'knowledge_tag';
   TextColumn get id => text()();
-  TextColumn get goalId => text().nullable().references(
-    LearningGoals,
-    #id,
-    onDelete: KeyAction.setNull,
-  )();
   TextColumn get name => text()();
   TextColumn get normalizedName => text()();
   TextColumn get createdAt => text()();

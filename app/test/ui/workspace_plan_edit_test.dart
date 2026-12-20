@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/features/all_items_page.dart';
-import 'package:zhixin/ui/features/goal_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
-import 'package:zhixin/ui/shared/goal_picker.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/app_settle.dart';
@@ -214,44 +212,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('事项原来的目标已暂停时，编辑框保留这个归属并写明状态', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
-    final (goalId, itemId) = await tester.runAsync(() async {
-      await scope!.study.plan.addGoal(title: '暂停的目标');
-      final goal = (await scope!.testing.tasks.goals()).single.id;
-      final item = await scope!.testing.tasks.createItem(
-        title: '目标下的事项',
-        goalId: goal,
-      );
-      await scope!.study.plan.pauseGoal(goal);
-      return (goal, item);
-    }) as (String, String);
-    await settle(tester);
-    await pushAllItems(tester);
-
-    await tester.tap(find.text('目标下的事项'));
-    await settle(tester);
-    await tester.tap(find.text('编辑事项'));
-    await settle(tester);
-
-    // 下拉框里保留原来的目标，并在名称后标出它已经暂停。
-    expect(
-      tester
-          .widget<EditableText>(selectField<GoalChoice>(goalSelectLabel))
-          .controller
-          .text,
-      '暂停的目标（已暂停）',
-    );
-    await tester.tap(dialogButton('保存'));
-    await settle(tester);
-    final saved = await tester.runAsync(
-      () async => (await scope!.testing.tasks.byId(itemId))!.goalId,
-    );
-    expect(saved, goalId, reason: '保存之后归属仍然是原来那个已暂停的目标');
-    await clearToasts(tester);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('目标可以改名，删除后事项保留为无归属，目标从筛选条消失', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
@@ -264,13 +224,10 @@ void main() {
     await settle(tester);
     await pumpUntil(tester, find.text('原来的目标'));
 
-    // 长按目标胶囊进入目标页，右上角菜单改名。
+    // 长按目标胶囊打开操作面板并改名。
     await tester.longPress(find.text('原来的目标'));
     await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    await tester.tap(find.byKey(const ValueKey('goal-more-entry')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('goal-menu-edit')));
+    await tester.tap(find.text('修改目标'));
     await settle(tester);
     await tester.enterText(dialogFields().at(0), '改好的目标');
     await settle(tester);
@@ -281,15 +238,14 @@ void main() {
     expect(find.text('原来的目标'), findsNothing);
     await clearToasts(tester);
 
-    // 删除目标：先说明内容保留为无归属；确认后回到学习库。
-    await tester.tap(find.byKey(const ValueKey('goal-more-entry')));
+    // 删除目标：先说明内容保留为无归属；确认后从筛选条消失。
+    await tester.longPress(find.text('改好的目标'));
     await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('goal-menu-delete')));
+    await tester.tap(find.text('删除目标'));
     await settle(tester);
     expect(find.textContaining('归属变为无归属'), findsOneWidget);
     await tester.tap(dialogButton('删除'));
     await settle(tester);
-    expect(find.byType(GoalPage), findsNothing);
     await pumpUntil(
       tester,
       find.byKey(const ValueKey('records-goal-chip-add')),

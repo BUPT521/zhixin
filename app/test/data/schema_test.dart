@@ -23,13 +23,13 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('新库是 Schema 39：17 张表、33 个索引且无 triggers/FTS', () async {
+  test('新库是 Schema 40：17 张表、31 个索引且无 triggers/FTS', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
-    expect(zhixinSchemaVersion, 39);
+    expect(zhixinSchemaVersion, 40);
     expect(zhixinSyncProtocolVersion, 2);
 
     final tables = await db.rawQuery(
@@ -350,9 +350,9 @@ void main() {
     final stamp = '2026-12-18T00:00:00.000Z';
     await app.customStatement(
       'INSERT INTO learning_goal '
-      '(id, title, description, status, target_date, created_at, updated_at, deleted_at) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      ['g1', '旧版目标', '', 'active', null, stamp, stamp, null],
+      '(id, title, target_date, created_at, updated_at, deleted_at) '
+      'VALUES (?, ?, ?, ?, ?, ?)',
+      ['g1', '旧版目标', null, stamp, stamp, null],
     );
     await app.customStatement(
       'INSERT INTO material '

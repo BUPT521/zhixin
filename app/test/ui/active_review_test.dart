@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:zhixin/ui/shared/copy.dart';
-import 'package:zhixin/ui/features/goal_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
@@ -110,7 +109,7 @@ void main() {
     await tester.tap(find.text(recordsTabQuestions));
     await settle(tester);
 
-    // 点未选中的目标＝筛选；再点已选中的目标＝进入目标页。
+    // 点未选中的目标＝筛选；再点已选中的目标＝打开轻量目标操作面板。
     final chip = find.byKey(ValueKey('records-goal-chip-$goalId'));
     await pumpUntil(tester, chip);
     await tester.ensureVisible(chip);
@@ -119,14 +118,8 @@ void main() {
     await settle(tester);
     await tester.tap(chip);
     await settle(tester);
-    await pumpUntil(tester, find.byType(GoalPage));
-    await settle(tester);
-    expect(find.byType(GoalPage), findsOneWidget);
-
-    final review = find.byKey(const ValueKey('goal-review-button'));
+    final review = find.text('主动抽查');
     await pumpUntil(tester, review);
-    await tester.ensureVisible(review);
-    await tester.pumpAndSettle();
     await tester.tap(review);
     await settle(tester);
     await pumpUntil(tester, find.byType(LearningPage));

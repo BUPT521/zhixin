@@ -24,7 +24,6 @@ import 'developer_page.dart';
 import 'discussion_page.dart';
 import 'embedding_settings_page.dart';
 import 'feedback_page.dart';
-import 'goal_page.dart';
 import 'learning_page.dart';
 import 'legal_document.dart';
 import 'materials_page.dart';
@@ -157,10 +156,6 @@ Future<void> replaceReviewQuestion(
     ),
   ),
 );
-
-/// 打开一个学习目标：掌握度分布、本目标事项、材料与讨论都在这一页。
-Future<void> openGoalPage(BuildContext context, String goalId) =>
-    _push<void>(context, (_) => GoalPage(goalId: goalId));
 
 /// 打开全部学习事项：从今天的“快到期的事项”进入，按截止日期分组。
 Future<void> openAllItemsPage(BuildContext context) =>

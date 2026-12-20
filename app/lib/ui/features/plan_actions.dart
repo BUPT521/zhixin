@@ -223,7 +223,6 @@ class PlanActions {
     try {
       await AppScope.of(context).study.plan.addGoal(
         title: draft.title,
-        description: draft.scope,
         targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
       );
     } catch (error, stack) {
@@ -315,7 +314,7 @@ class PlanActions {
     }
   }
 
-  /// 修改目标；暂停、恢复与结束仍走各自的菜单项。
+  /// 修改目标名称与可选截止日期。
   Future<void> editGoal(LearningGoal goal) async {
     final draft = await showGoalDialog(context, initial: goal);
     if (draft == null || !context.mounted) return;
@@ -323,7 +322,6 @@ class PlanActions {
       final result = await AppScope.of(context).study.plan.updateGoal(
         id: goal.id,
         title: draft.title,
-        description: draft.scope,
         targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
       );
       if (!context.mounted) return;
@@ -343,7 +341,7 @@ class PlanActions {
         stack,
         action: '修改目标',
         kind: 'plan_goal_update',
-        kept: '目标的名称、范围与截止日期保持原样',
+        kept: '目标的名称与截止日期保持原样',
       );
     }
   }
@@ -379,95 +377,6 @@ class PlanActions {
         action: '删除目标',
         kind: 'plan_goal_delete',
         kept: '目标、讨论与事项都还在',
-      );
-      return false;
-    }
-  }
-
-  /// 暂停目标并提供撤销。
-  Future<bool> pauseGoal(LearningGoal goal) async {
-    try {
-      final result = await AppScope.of(context).study.plan.pauseGoal(goal.id);
-      if (!context.mounted) return false;
-      final receiptId = result.receiptId;
-      if (receiptId != null) {
-        showActionToast(
-          context,
-          '已暂停目标',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, receiptId),
-        );
-      }
-      return true;
-    } catch (error, stack) {
-      if (!context.mounted) return false;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '暂停目标',
-        kind: 'plan_goal_pause',
-      );
-      return false;
-    }
-  }
-
-  /// 恢复暂停的目标；恢复后可继续使用该目标，提示条可以撤销。
-  Future<void> resumeGoal(LearningGoal goal) async {
-    try {
-      final result = await AppScope.of(context).study.plan.resumeGoal(goal.id);
-      if (!context.mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId == null) return;
-      showActionToast(
-        context,
-        '已恢复目标',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '恢复目标',
-        kind: 'plan_goal_resume',
-        kept: '目标状态没有改动',
-      );
-    }
-  }
-
-  /// 结束目标之前先说明影响；已有讨论、事项与学习结果都保留，提示条可以撤销。
-  Future<bool> closeGoal(LearningGoal goal) async {
-    final confirmed = await confirmZhixin(
-      context: context,
-      title: '结束「${goal.title}」',
-      content: const Text('结束目标后，已有讨论、事项和学习结果会继续保留。'),
-      confirmLabel: '结束',
-    );
-    if (!confirmed || !context.mounted) return false;
-    try {
-      final result = await AppScope.of(context).study.plan.closeGoal(goal.id);
-      if (!context.mounted) return false;
-      final receiptId = result.receiptId;
-      if (receiptId == null) return true;
-      showActionToast(
-        context,
-        '已结束目标',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-      return true;
-    } catch (error, stack) {
-      if (!context.mounted) return false;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '结束目标',
-        kind: 'plan_goal_close',
-        kept: '目标与记录保持原样',
       );
       return false;
     }
