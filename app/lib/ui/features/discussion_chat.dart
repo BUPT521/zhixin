@@ -365,8 +365,13 @@ class _DiscussionChatState extends State<DiscussionChat> {
   }
 
   void _onStreamingTextChanged() {
+    // 倒序列表在偏移 0 时自动贴底。新分片无需再注册帧尾回调，
+    // 已在执行的贴底动画也不应随每次追加重新计时。
     if (!mounted ||
         !_controller.reply.streaming ||
+        !_scroll.hasClients ||
+        _scroll.position.pixels <= 0.5 ||
+        _scroll.position.isScrollingNotifier.value ||
         !_isNearBottom ||
         _followScheduled ||
         _userDragging) {
@@ -383,7 +388,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
         return;
       }
       final position = _scroll.position;
-      if (position.pixels <= 0.5) return;
+      if (position.pixels <= 0.5 || position.isScrollingNotifier.value) return;
       final motion = context.zhixin.motion;
       final duration = context.motionOf(motion.fast);
       if (duration == Duration.zero) {
@@ -889,13 +894,13 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
         !_c.reply.streaming &&
         !_c.reply.sending) {
       final record = _c.record;
-      final lastUser = _c.messages
+      final lastUser = _c.messages.reversed
           .where(
             (message) =>
                 message.role == MessageRole.user &&
                 message.content.trim().isNotEmpty,
           )
-          .lastOrNull;
+          .firstOrNull;
       if (record != null && lastUser != null) {
         final savedStem = record.lastUserMessage?.trim() ?? '';
         final stem = savedStem.isNotEmpty ? savedStem : lastUser.content.trim();

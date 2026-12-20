@@ -1,0 +1,2680 @@
+{
+  "schema": "zhixin.streaming_markdown_frame_probe/v1",
+  "probe_version": 2,
+  "generated_at_utc": "2026-12-20T09:42:34.435817Z",
+  "build_mode": "profile",
+  "measurement_valid": true,
+  "device": {
+    "logical_width": 363.42857142857144,
+    "logical_height": 792.0,
+    "device_pixel_ratio": 3.5,
+    "orientation": "portrait",
+    "text_scale_16": 1.0,
+    "disable_animations": false,
+    "bold_text": false,
+    "accessible_navigation": false,
+    "platform": "android",
+    "platform_version": "PLK110_17.0.1.201(CN01)",
+    "display_refresh_hz": 90.0,
+    "target_refresh_hz": 120
+  },
+  "settings": {
+    "scenarios": [
+      "mixed_burst",
+      "mixed_tail"
+    ],
+    "repeat": 5,
+    "warmup": 1,
+    "settle_ms": 800,
+    "timing_quiet_ms": 350,
+    "timing_timeout_ms": 5000,
+    "budget_hz": 120,
+    "budget_us": 8330,
+    "reference_budget_hz": 60,
+    "reference_budget_us": 16670
+  },
+  "render_path": {
+    "widget": "StreamingMarkdownBody",
+    "host": "MaterialApp + Scaffold + SingleChildScrollView",
+    "style": "zhixinTheme.textTheme.bodyLarge",
+    "html": false,
+    "use_dollar_signs_for_latex": true,
+    "fade_duration_ms": 220,
+    "burst_injection": "StreamingReplyBuffer.showPartial(fullText) 一次调用",
+    "excluded": "聊天页面其余部件、底部三点提示、网络与模型调用"
+  },
+  "scenarios": [
+    {
+      "name": "mixed_burst",
+      "kind": "cold_burst",
+      "description": "同一份混合长回答从空正文一次到达：长段中文、宽表格、块级 $$ 公式与行内 LaTeX 一次更新完成。",
+      "payload": {
+        "name": "mixed_burst",
+        "kind": "cold_burst",
+        "description": "同一份混合长回答从空正文一次到达：长段中文、宽表格、块级 $$ 公式与行内 LaTeX 一次更新完成。",
+        "payload_version": 1,
+        "prefix": {
+          "chars_utf16": 0,
+          "utf8_bytes": 0,
+          "chinese_chars": 0,
+          "table_columns": 0,
+          "table_rows": 0,
+          "block_formulas": 0,
+          "inline_formulas": 0,
+          "fingerprint_fnv1a32": "811c9dc5"
+        },
+        "burst": {
+          "chars_utf16": 4686,
+          "utf8_bytes": 10546,
+          "chinese_chars": 2747,
+          "table_columns": 8,
+          "table_rows": 13,
+          "block_formulas": 4,
+          "inline_formulas": 47,
+          "fingerprint_fnv1a32": "b716d610"
+        },
+        "full_text": {
+          "chars_utf16": 4686,
+          "utf8_bytes": 10546,
+          "chinese_chars": 2747,
+          "table_columns": 8,
+          "table_rows": 13,
+          "block_formulas": 4,
+          "inline_formulas": 47,
+          "fingerprint_fnv1a32": "b716d610"
+        }
+      },
+      "warmup_runs": 1,
+      "repeat_count": 5,
+      "runs": [
+        {
+          "run": 1,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 8193,
+              "raster_us": 909,
+              "total_us": 9442
+            },
+            {
+              "build_us": 6059,
+              "raster_us": 6418,
+              "total_us": 14404
+            },
+            {
+              "build_us": 1768,
+              "raster_us": 1795,
+              "total_us": 4456
+            },
+            {
+              "build_us": 841,
+              "raster_us": 1759,
+              "total_us": 3469
+            },
+            {
+              "build_us": 2343,
+              "raster_us": 1761,
+              "total_us": 4993
+            },
+            {
+              "build_us": 8635,
+              "raster_us": 1637,
+              "total_us": 11263
+            },
+            {
+              "build_us": 3206,
+              "raster_us": 1785,
+              "total_us": 5974
+            },
+            {
+              "build_us": 1669,
+              "raster_us": 5470,
+              "total_us": 7823
+            },
+            {
+              "build_us": 9232,
+              "raster_us": 1935,
+              "total_us": 12329
+            },
+            {
+              "build_us": 438,
+              "raster_us": 2010,
+              "total_us": 3483
+            },
+            {
+              "build_us": 339,
+              "raster_us": 2054,
+              "total_us": 3462
+            },
+            {
+              "build_us": 736,
+              "raster_us": 5251,
+              "total_us": 7040
+            },
+            {
+              "build_us": 970,
+              "raster_us": 2226,
+              "total_us": 4132
+            },
+            {
+              "build_us": 543,
+              "raster_us": 2199,
+              "total_us": 3614
+            },
+            {
+              "build_us": 785,
+              "raster_us": 2206,
+              "total_us": 3944
+            },
+            {
+              "build_us": 618,
+              "raster_us": 2196,
+              "total_us": 3714
+            },
+            {
+              "build_us": 425,
+              "raster_us": 2114,
+              "total_us": 3351
+            },
+            {
+              "build_us": 580,
+              "raster_us": 2098,
+              "total_us": 3431
+            },
+            {
+              "build_us": 714,
+              "raster_us": 2097,
+              "total_us": 3541
+            },
+            {
+              "build_us": 2085,
+              "raster_us": 2147,
+              "total_us": 5256
+            },
+            {
+              "build_us": 375,
+              "raster_us": 1960,
+              "total_us": 3301
+            },
+            {
+              "build_us": 312,
+              "raster_us": 2072,
+              "total_us": 3377
+            },
+            {
+              "build_us": 259,
+              "raster_us": 2036,
+              "total_us": 3099
+            },
+            {
+              "build_us": 246,
+              "raster_us": 2079,
+              "total_us": 3120
+            },
+            {
+              "build_us": 269,
+              "raster_us": 1534,
+              "total_us": 2728
+            },
+            {
+              "build_us": 357,
+              "raster_us": 1388,
+              "total_us": 2801
+            },
+            {
+              "build_us": 296,
+              "raster_us": 1440,
+              "total_us": 2776
+            },
+            {
+              "build_us": 269,
+              "raster_us": 1455,
+              "total_us": 2599
+            },
+            {
+              "build_us": 306,
+              "raster_us": 1486,
+              "total_us": 2842
+            },
+            {
+              "build_us": 251,
+              "raster_us": 1591,
+              "total_us": 2702
+            },
+            {
+              "build_us": 242,
+              "raster_us": 1449,
+              "total_us": 2489
+            },
+            {
+              "build_us": 205,
+              "raster_us": 1466,
+              "total_us": 2513
+            },
+            {
+              "build_us": 198,
+              "raster_us": 1467,
+              "total_us": 2535
+            },
+            {
+              "build_us": 386,
+              "raster_us": 1406,
+              "total_us": 2756
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 198,
+              "mean_us": 1592.647,
+              "p50_us": 438,
+              "p90_us": 6059,
+              "p95_us": 8635,
+              "p99_us": 9232,
+              "max_us": 9232,
+              "over_8_33": 2,
+              "over_16_67": 0
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 909,
+              "mean_us": 2144.0,
+              "p50_us": 1935,
+              "p90_us": 2226,
+              "p95_us": 5470,
+              "p99_us": 6418,
+              "max_us": 6418,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2489,
+              "mean_us": 4669.382,
+              "p50_us": 3462,
+              "p90_us": 9442,
+              "p95_us": 12329,
+              "p99_us": 14404,
+              "max_us": 14404,
+              "over_8_33": 4,
+              "over_16_67": 0
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 2,
+                "raster": 0,
+                "total": 4,
+                "any_metric": 4
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 0,
+                "raster": 0,
+                "total": 0,
+                "any_metric": 0
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 26,
+            "renders": 26,
+            "counts_computed": 26,
+            "segments_prepared": 26,
+            "segments_reused": 0,
+            "frame_notifications": 321,
+            "notified_segments": 21,
+            "notifications_by_segment_total": 321
+          }
+        },
+        {
+          "run": 2,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4316,
+              "raster_us": 991,
+              "total_us": 5745
+            },
+            {
+              "build_us": 6065,
+              "raster_us": 6111,
+              "total_us": 14545
+            },
+            {
+              "build_us": 1396,
+              "raster_us": 1797,
+              "total_us": 4357
+            },
+            {
+              "build_us": 1360,
+              "raster_us": 1855,
+              "total_us": 4453
+            },
+            {
+              "build_us": 2717,
+              "raster_us": 1836,
+              "total_us": 5593
+            },
+            {
+              "build_us": 14004,
+              "raster_us": 1236,
+              "total_us": 16664
+            },
+            {
+              "build_us": 5453,
+              "raster_us": 1733,
+              "total_us": 7606
+            },
+            {
+              "build_us": 2269,
+              "raster_us": 5895,
+              "total_us": 9291
+            },
+            {
+              "build_us": 5803,
+              "raster_us": 1947,
+              "total_us": 8950
+            },
+            {
+              "build_us": 308,
+              "raster_us": 2331,
+              "total_us": 3476
+            },
+            {
+              "build_us": 280,
+              "raster_us": 2176,
+              "total_us": 3603
+            },
+            {
+              "build_us": 578,
+              "raster_us": 5223,
+              "total_us": 7796
+            },
+            {
+              "build_us": 577,
+              "raster_us": 2285,
+              "total_us": 4086
+            },
+            {
+              "build_us": 483,
+              "raster_us": 2224,
+              "total_us": 3561
+            },
+            {
+              "build_us": 967,
+              "raster_us": 5547,
+              "total_us": 7618
+            },
+            {
+              "build_us": 955,
+              "raster_us": 2207,
+              "total_us": 4215
+            },
+            {
+              "build_us": 523,
+              "raster_us": 2140,
+              "total_us": 3529
+            },
+            {
+              "build_us": 883,
+              "raster_us": 2298,
+              "total_us": 4255
+            },
+            {
+              "build_us": 933,
+              "raster_us": 2179,
+              "total_us": 4113
+            },
+            {
+              "build_us": 2462,
+              "raster_us": 2191,
+              "total_us": 5590
+            },
+            {
+              "build_us": 282,
+              "raster_us": 2100,
+              "total_us": 3433
+            },
+            {
+              "build_us": 215,
+              "raster_us": 2070,
+              "total_us": 3355
+            },
+            {
+              "build_us": 212,
+              "raster_us": 2139,
+              "total_us": 3446
+            },
+            {
+              "build_us": 205,
+              "raster_us": 2103,
+              "total_us": 3082
+            },
+            {
+              "build_us": 266,
+              "raster_us": 1490,
+              "total_us": 2623
+            },
+            {
+              "build_us": 228,
+              "raster_us": 1461,
+              "total_us": 2546
+            },
+            {
+              "build_us": 238,
+              "raster_us": 1554,
+              "total_us": 2487
+            },
+            {
+              "build_us": 362,
+              "raster_us": 1448,
+              "total_us": 3139
+            },
+            {
+              "build_us": 380,
+              "raster_us": 1514,
+              "total_us": 3141
+            },
+            {
+              "build_us": 302,
+              "raster_us": 1471,
+              "total_us": 2828
+            },
+            {
+              "build_us": 276,
+              "raster_us": 1429,
+              "total_us": 2837
+            },
+            {
+              "build_us": 420,
+              "raster_us": 1466,
+              "total_us": 2899
+            },
+            {
+              "build_us": 252,
+              "raster_us": 1484,
+              "total_us": 2516
+            },
+            {
+              "build_us": 359,
+              "raster_us": 1395,
+              "total_us": 2790
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 205,
+              "mean_us": 1656.735,
+              "p50_us": 483,
+              "p90_us": 5453,
+              "p95_us": 6065,
+              "p99_us": 14004,
+              "max_us": 14004,
+              "over_8_33": 1,
+              "over_16_67": 0
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 991,
+              "mean_us": 2274.294,
+              "p50_us": 1947,
+              "p90_us": 5223,
+              "p95_us": 5895,
+              "p99_us": 6111,
+              "max_us": 6111,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2487,
+              "mean_us": 5004.941,
+              "p50_us": 3561,
+              "p90_us": 8950,
+              "p95_us": 14545,
+              "p99_us": 16664,
+              "max_us": 16664,
+              "over_8_33": 4,
+              "over_16_67": 0
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 4,
+                "any_metric": 4
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 0,
+                "raster": 0,
+                "total": 0,
+                "any_metric": 0
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 26,
+            "renders": 26,
+            "counts_computed": 26,
+            "segments_prepared": 26,
+            "segments_reused": 0,
+            "frame_notifications": 321,
+            "notified_segments": 21,
+            "notifications_by_segment_total": 321
+          }
+        },
+        {
+          "run": 3,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 1383,
+              "raster_us": 692,
+              "total_us": 2221
+            },
+            {
+              "build_us": 1431,
+              "raster_us": 4697,
+              "total_us": 6988
+            },
+            {
+              "build_us": 1295,
+              "raster_us": 1669,
+              "total_us": 4098
+            },
+            {
+              "build_us": 1101,
+              "raster_us": 1746,
+              "total_us": 3916
+            },
+            {
+              "build_us": 2287,
+              "raster_us": 1791,
+              "total_us": 5114
+            },
+            {
+              "build_us": 14485,
+              "raster_us": 1625,
+              "total_us": 17424
+            },
+            {
+              "build_us": 3943,
+              "raster_us": 1681,
+              "total_us": 5882
+            },
+            {
+              "build_us": 2745,
+              "raster_us": 4711,
+              "total_us": 8394
+            },
+            {
+              "build_us": 9652,
+              "raster_us": 1821,
+              "total_us": 12685
+            },
+            {
+              "build_us": 424,
+              "raster_us": 1879,
+              "total_us": 3316
+            },
+            {
+              "build_us": 426,
+              "raster_us": 1817,
+              "total_us": 3316
+            },
+            {
+              "build_us": 1149,
+              "raster_us": 4471,
+              "total_us": 6691
+            },
+            {
+              "build_us": 1269,
+              "raster_us": 2230,
+              "total_us": 4947
+            },
+            {
+              "build_us": 710,
+              "raster_us": 2207,
+              "total_us": 4127
+            },
+            {
+              "build_us": 650,
+              "raster_us": 2112,
+              "total_us": 3776
+            },
+            {
+              "build_us": 688,
+              "raster_us": 2083,
+              "total_us": 3570
+            },
+            {
+              "build_us": 388,
+              "raster_us": 2091,
+              "total_us": 3285
+            },
+            {
+              "build_us": 556,
+              "raster_us": 2128,
+              "total_us": 3491
+            },
+            {
+              "build_us": 1232,
+              "raster_us": 2211,
+              "total_us": 4449
+            },
+            {
+              "build_us": 1730,
+              "raster_us": 2144,
+              "total_us": 4945
+            },
+            {
+              "build_us": 326,
+              "raster_us": 2093,
+              "total_us": 3485
+            },
+            {
+              "build_us": 257,
+              "raster_us": 2096,
+              "total_us": 3373
+            },
+            {
+              "build_us": 222,
+              "raster_us": 2129,
+              "total_us": 3204
+            },
+            {
+              "build_us": 233,
+              "raster_us": 2078,
+              "total_us": 3044
+            },
+            {
+              "build_us": 232,
+              "raster_us": 1488,
+              "total_us": 2712
+            },
+            {
+              "build_us": 255,
+              "raster_us": 1440,
+              "total_us": 2631
+            },
+            {
+              "build_us": 269,
+              "raster_us": 1444,
+              "total_us": 2562
+            },
+            {
+              "build_us": 274,
+              "raster_us": 1409,
+              "total_us": 2688
+            },
+            {
+              "build_us": 203,
+              "raster_us": 1554,
+              "total_us": 2611
+            },
+            {
+              "build_us": 258,
+              "raster_us": 1519,
+              "total_us": 2572
+            },
+            {
+              "build_us": 209,
+              "raster_us": 1439,
+              "total_us": 2422
+            },
+            {
+              "build_us": 380,
+              "raster_us": 1457,
+              "total_us": 3297
+            },
+            {
+              "build_us": 355,
+              "raster_us": 1445,
+              "total_us": 2899
+            },
+            {
+              "build_us": 340,
+              "raster_us": 1409,
+              "total_us": 2814
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 203,
+              "mean_us": 1510.5,
+              "p50_us": 426,
+              "p90_us": 2745,
+              "p95_us": 9652,
+              "p99_us": 14485,
+              "max_us": 14485,
+              "over_8_33": 2,
+              "over_16_67": 0
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 692,
+              "mean_us": 2023.706,
+              "p50_us": 1817,
+              "p90_us": 2230,
+              "p95_us": 4697,
+              "p99_us": 4711,
+              "max_us": 4711,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2221,
+              "mean_us": 4498.5,
+              "p50_us": 3373,
+              "p90_us": 6988,
+              "p95_us": 12685,
+              "p99_us": 17424,
+              "max_us": 17424,
+              "over_8_33": 3,
+              "over_16_67": 1
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 2,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 0,
+                "raster": 0,
+                "total": 1,
+                "any_metric": 1
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 26,
+            "renders": 26,
+            "counts_computed": 26,
+            "segments_prepared": 26,
+            "segments_reused": 0,
+            "frame_notifications": 321,
+            "notified_segments": 21,
+            "notifications_by_segment_total": 321
+          }
+        },
+        {
+          "run": 4,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4708,
+              "raster_us": 967,
+              "total_us": 6018
+            },
+            {
+              "build_us": 3701,
+              "raster_us": 4729,
+              "total_us": 10593
+            },
+            {
+              "build_us": 2079,
+              "raster_us": 1926,
+              "total_us": 4996
+            },
+            {
+              "build_us": 712,
+              "raster_us": 1726,
+              "total_us": 3116
+            },
+            {
+              "build_us": 2689,
+              "raster_us": 1652,
+              "total_us": 5138
+            },
+            {
+              "build_us": 15268,
+              "raster_us": 1688,
+              "total_us": 17812
+            },
+            {
+              "build_us": 2988,
+              "raster_us": 1667,
+              "total_us": 4897
+            },
+            {
+              "build_us": 2800,
+              "raster_us": 4244,
+              "total_us": 8285
+            },
+            {
+              "build_us": 5757,
+              "raster_us": 1949,
+              "total_us": 8522
+            },
+            {
+              "build_us": 281,
+              "raster_us": 1959,
+              "total_us": 3165
+            },
+            {
+              "build_us": 265,
+              "raster_us": 1956,
+              "total_us": 3040
+            },
+            {
+              "build_us": 544,
+              "raster_us": 4951,
+              "total_us": 6330
+            },
+            {
+              "build_us": 504,
+              "raster_us": 2231,
+              "total_us": 3453
+            },
+            {
+              "build_us": 526,
+              "raster_us": 2215,
+              "total_us": 3525
+            },
+            {
+              "build_us": 860,
+              "raster_us": 2061,
+              "total_us": 3726
+            },
+            {
+              "build_us": 632,
+              "raster_us": 2212,
+              "total_us": 3882
+            },
+            {
+              "build_us": 387,
+              "raster_us": 2237,
+              "total_us": 3815
+            },
+            {
+              "build_us": 527,
+              "raster_us": 2215,
+              "total_us": 3607
+            },
+            {
+              "build_us": 842,
+              "raster_us": 2211,
+              "total_us": 3990
+            },
+            {
+              "build_us": 1109,
+              "raster_us": 2096,
+              "total_us": 3912
+            },
+            {
+              "build_us": 400,
+              "raster_us": 2090,
+              "total_us": 3561
+            },
+            {
+              "build_us": 400,
+              "raster_us": 2032,
+              "total_us": 3410
+            },
+            {
+              "build_us": 354,
+              "raster_us": 2035,
+              "total_us": 3488
+            },
+            {
+              "build_us": 307,
+              "raster_us": 2238,
+              "total_us": 3419
+            },
+            {
+              "build_us": 407,
+              "raster_us": 1502,
+              "total_us": 2746
+            },
+            {
+              "build_us": 251,
+              "raster_us": 1410,
+              "total_us": 2453
+            },
+            {
+              "build_us": 281,
+              "raster_us": 1442,
+              "total_us": 2593
+            },
+            {
+              "build_us": 455,
+              "raster_us": 1378,
+              "total_us": 2884
+            },
+            {
+              "build_us": 545,
+              "raster_us": 1437,
+              "total_us": 3163
+            },
+            {
+              "build_us": 308,
+              "raster_us": 1441,
+              "total_us": 2693
+            },
+            {
+              "build_us": 274,
+              "raster_us": 1495,
+              "total_us": 2643
+            },
+            {
+              "build_us": 256,
+              "raster_us": 1457,
+              "total_us": 2727
+            },
+            {
+              "build_us": 211,
+              "raster_us": 1426,
+              "total_us": 2436
+            },
+            {
+              "build_us": 246,
+              "raster_us": 1352,
+              "total_us": 2418
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 211,
+              "mean_us": 1525.706,
+              "p50_us": 504,
+              "p90_us": 3701,
+              "p95_us": 5757,
+              "p99_us": 15268,
+              "max_us": 15268,
+              "over_8_33": 1,
+              "over_16_67": 0
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 967,
+              "mean_us": 2047.853,
+              "p50_us": 1949,
+              "p90_us": 2238,
+              "p95_us": 4729,
+              "p99_us": 4951,
+              "max_us": 4951,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2418,
+              "mean_us": 4484.0,
+              "p50_us": 3488,
+              "p90_us": 8285,
+              "p95_us": 10593,
+              "p99_us": 17812,
+              "max_us": 17812,
+              "over_8_33": 3,
+              "over_16_67": 1
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 0,
+                "raster": 0,
+                "total": 1,
+                "any_metric": 1
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 26,
+            "renders": 26,
+            "counts_computed": 26,
+            "segments_prepared": 26,
+            "segments_reused": 0,
+            "frame_notifications": 321,
+            "notified_segments": 21,
+            "notifications_by_segment_total": 321
+          }
+        },
+        {
+          "run": 5,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4317,
+              "raster_us": 744,
+              "total_us": 5391
+            },
+            {
+              "build_us": 3635,
+              "raster_us": 4748,
+              "total_us": 10226
+            },
+            {
+              "build_us": 1315,
+              "raster_us": 1704,
+              "total_us": 4128
+            },
+            {
+              "build_us": 863,
+              "raster_us": 1795,
+              "total_us": 3314
+            },
+            {
+              "build_us": 1530,
+              "raster_us": 1638,
+              "total_us": 4119
+            },
+            {
+              "build_us": 10616,
+              "raster_us": 1656,
+              "total_us": 13378
+            },
+            {
+              "build_us": 4655,
+              "raster_us": 1663,
+              "total_us": 7096
+            },
+            {
+              "build_us": 1554,
+              "raster_us": 5047,
+              "total_us": 7460
+            },
+            {
+              "build_us": 8752,
+              "raster_us": 1961,
+              "total_us": 11567
+            },
+            {
+              "build_us": 513,
+              "raster_us": 1953,
+              "total_us": 3344
+            },
+            {
+              "build_us": 270,
+              "raster_us": 1969,
+              "total_us": 3124
+            },
+            {
+              "build_us": 545,
+              "raster_us": 4691,
+              "total_us": 6013
+            },
+            {
+              "build_us": 694,
+              "raster_us": 2236,
+              "total_us": 3806
+            },
+            {
+              "build_us": 545,
+              "raster_us": 2157,
+              "total_us": 3522
+            },
+            {
+              "build_us": 595,
+              "raster_us": 2068,
+              "total_us": 3466
+            },
+            {
+              "build_us": 692,
+              "raster_us": 2134,
+              "total_us": 3779
+            },
+            {
+              "build_us": 462,
+              "raster_us": 2139,
+              "total_us": 3476
+            },
+            {
+              "build_us": 616,
+              "raster_us": 2238,
+              "total_us": 3666
+            },
+            {
+              "build_us": 1071,
+              "raster_us": 2194,
+              "total_us": 4238
+            },
+            {
+              "build_us": 1312,
+              "raster_us": 2097,
+              "total_us": 4545
+            },
+            {
+              "build_us": 378,
+              "raster_us": 2100,
+              "total_us": 3441
+            },
+            {
+              "build_us": 322,
+              "raster_us": 2084,
+              "total_us": 3373
+            },
+            {
+              "build_us": 236,
+              "raster_us": 1980,
+              "total_us": 3081
+            },
+            {
+              "build_us": 222,
+              "raster_us": 2030,
+              "total_us": 3000
+            },
+            {
+              "build_us": 193,
+              "raster_us": 1437,
+              "total_us": 2317
+            },
+            {
+              "build_us": 227,
+              "raster_us": 1395,
+              "total_us": 2416
+            },
+            {
+              "build_us": 212,
+              "raster_us": 1405,
+              "total_us": 2315
+            },
+            {
+              "build_us": 284,
+              "raster_us": 1501,
+              "total_us": 2422
+            },
+            {
+              "build_us": 350,
+              "raster_us": 1549,
+              "total_us": 2963
+            },
+            {
+              "build_us": 255,
+              "raster_us": 1448,
+              "total_us": 2670
+            },
+            {
+              "build_us": 226,
+              "raster_us": 1483,
+              "total_us": 2598
+            },
+            {
+              "build_us": 231,
+              "raster_us": 1423,
+              "total_us": 2370
+            },
+            {
+              "build_us": 170,
+              "raster_us": 1409,
+              "total_us": 2298
+            },
+            {
+              "build_us": 237,
+              "raster_us": 1342,
+              "total_us": 2323
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 170,
+              "mean_us": 1414.559,
+              "p50_us": 513,
+              "p90_us": 4317,
+              "p95_us": 8752,
+              "p99_us": 10616,
+              "max_us": 10616,
+              "over_8_33": 2,
+              "over_16_67": 0
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 744,
+              "mean_us": 2041.706,
+              "p50_us": 1953,
+              "p90_us": 2238,
+              "p95_us": 4748,
+              "p99_us": 5047,
+              "max_us": 5047,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2298,
+              "mean_us": 4330.735,
+              "p50_us": 3441,
+              "p90_us": 7460,
+              "p95_us": 11567,
+              "p99_us": 13378,
+              "max_us": 13378,
+              "over_8_33": 3,
+              "over_16_67": 0
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 2,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 0,
+                "raster": 0,
+                "total": 0,
+                "any_metric": 0
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 26,
+            "renders": 26,
+            "counts_computed": 26,
+            "segments_prepared": 26,
+            "segments_reused": 0,
+            "frame_notifications": 322,
+            "notified_segments": 21,
+            "notifications_by_segment_total": 322
+          }
+        }
+      ],
+      "summary": {
+        "frame_count": 170,
+        "build": {
+          "count": 170,
+          "min_us": 170,
+          "mean_us": 1540.029,
+          "p50_us": 513,
+          "p90_us": 4316,
+          "p95_us": 8193,
+          "p99_us": 14485,
+          "max_us": 15268,
+          "over_8_33": 8,
+          "over_16_67": 0
+        },
+        "raster": {
+          "count": 170,
+          "min_us": 692,
+          "mean_us": 2106.312,
+          "p50_us": 1947,
+          "p90_us": 2298,
+          "p95_us": 4951,
+          "p99_us": 6111,
+          "max_us": 6418,
+          "over_8_33": 0,
+          "over_16_67": 0
+        },
+        "total": {
+          "count": 170,
+          "min_us": 2221,
+          "mean_us": 4597.512,
+          "p50_us": 3476,
+          "p90_us": 8285,
+          "p95_us": 11567,
+          "p99_us": 17424,
+          "max_us": 17812,
+          "over_8_33": 17,
+          "over_16_67": 2
+        },
+        "over_budget_frames": {
+          "8_33": {
+            "threshold_us": 8330,
+            "build": 8,
+            "raster": 0,
+            "total": 17,
+            "any_metric": 17
+          },
+          "16_67": {
+            "threshold_us": 16670,
+            "build": 0,
+            "raster": 0,
+            "total": 2,
+            "any_metric": 2
+          }
+        }
+      },
+      "exceeds_8_33_budget": true,
+      "exceeds_16_67_budget": true
+    },
+    {
+      "name": "mixed_tail",
+      "kind": "tail_burst",
+      "description": "先渲染并等混合长回答的前半部分落定，再把含长段中文、宽表格与公式的后半部分作为一次尾部突发注入。",
+      "payload": {
+        "name": "mixed_tail",
+        "kind": "tail_burst",
+        "description": "先渲染并等混合长回答的前半部分落定，再把含长段中文、宽表格与公式的后半部分作为一次尾部突发注入。",
+        "payload_version": 1,
+        "prefix": {
+          "chars_utf16": 1176,
+          "utf8_bytes": 2974,
+          "chinese_chars": 836,
+          "table_columns": 0,
+          "table_rows": 0,
+          "block_formulas": 0,
+          "inline_formulas": 11,
+          "fingerprint_fnv1a32": "ef32fe0c"
+        },
+        "burst": {
+          "chars_utf16": 3510,
+          "utf8_bytes": 7572,
+          "chinese_chars": 1911,
+          "table_columns": 8,
+          "table_rows": 13,
+          "block_formulas": 4,
+          "inline_formulas": 36,
+          "fingerprint_fnv1a32": "0390b8d1"
+        },
+        "full_text": {
+          "chars_utf16": 4686,
+          "utf8_bytes": 10546,
+          "chinese_chars": 2747,
+          "table_columns": 8,
+          "table_rows": 13,
+          "block_formulas": 4,
+          "inline_formulas": 47,
+          "fingerprint_fnv1a32": "b716d610"
+        }
+      },
+      "warmup_runs": 1,
+      "repeat_count": 5,
+      "runs": [
+        {
+          "run": 1,
+          "frame_count": 33,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4529,
+              "raster_us": 1932,
+              "total_us": 6848
+            },
+            {
+              "build_us": 4632,
+              "raster_us": 1445,
+              "total_us": 8143
+            },
+            {
+              "build_us": 1445,
+              "raster_us": 1475,
+              "total_us": 4133
+            },
+            {
+              "build_us": 34240,
+              "raster_us": 1389,
+              "total_us": 36399
+            },
+            {
+              "build_us": 6563,
+              "raster_us": 1422,
+              "total_us": 27869
+            },
+            {
+              "build_us": 3198,
+              "raster_us": 1416,
+              "total_us": 5467
+            },
+            {
+              "build_us": 2292,
+              "raster_us": 1431,
+              "total_us": 4931
+            },
+            {
+              "build_us": 5794,
+              "raster_us": 1440,
+              "total_us": 8583
+            },
+            {
+              "build_us": 361,
+              "raster_us": 1416,
+              "total_us": 2749
+            },
+            {
+              "build_us": 341,
+              "raster_us": 1450,
+              "total_us": 2719
+            },
+            {
+              "build_us": 393,
+              "raster_us": 1463,
+              "total_us": 2716
+            },
+            {
+              "build_us": 613,
+              "raster_us": 1520,
+              "total_us": 3003
+            },
+            {
+              "build_us": 744,
+              "raster_us": 1485,
+              "total_us": 3363
+            },
+            {
+              "build_us": 702,
+              "raster_us": 1427,
+              "total_us": 3235
+            },
+            {
+              "build_us": 554,
+              "raster_us": 1484,
+              "total_us": 2910
+            },
+            {
+              "build_us": 295,
+              "raster_us": 1429,
+              "total_us": 2555
+            },
+            {
+              "build_us": 710,
+              "raster_us": 1511,
+              "total_us": 2992
+            },
+            {
+              "build_us": 739,
+              "raster_us": 1466,
+              "total_us": 3083
+            },
+            {
+              "build_us": 664,
+              "raster_us": 1453,
+              "total_us": 2994
+            },
+            {
+              "build_us": 452,
+              "raster_us": 1461,
+              "total_us": 2845
+            },
+            {
+              "build_us": 429,
+              "raster_us": 1465,
+              "total_us": 3285
+            },
+            {
+              "build_us": 343,
+              "raster_us": 1499,
+              "total_us": 3082
+            },
+            {
+              "build_us": 296,
+              "raster_us": 1445,
+              "total_us": 2683
+            },
+            {
+              "build_us": 235,
+              "raster_us": 1472,
+              "total_us": 2506
+            },
+            {
+              "build_us": 257,
+              "raster_us": 1612,
+              "total_us": 2816
+            },
+            {
+              "build_us": 176,
+              "raster_us": 1504,
+              "total_us": 2641
+            },
+            {
+              "build_us": 207,
+              "raster_us": 1439,
+              "total_us": 2447
+            },
+            {
+              "build_us": 748,
+              "raster_us": 1450,
+              "total_us": 3337
+            },
+            {
+              "build_us": 421,
+              "raster_us": 1422,
+              "total_us": 2806
+            },
+            {
+              "build_us": 307,
+              "raster_us": 1414,
+              "total_us": 2815
+            },
+            {
+              "build_us": 269,
+              "raster_us": 1456,
+              "total_us": 2960
+            },
+            {
+              "build_us": 223,
+              "raster_us": 1675,
+              "total_us": 2859
+            },
+            {
+              "build_us": 471,
+              "raster_us": 1439,
+              "total_us": 2556
+            }
+          ],
+          "summary": {
+            "frame_count": 33,
+            "build": {
+              "count": 33,
+              "min_us": 176,
+              "mean_us": 2231.606,
+              "p50_us": 471,
+              "p90_us": 4632,
+              "p95_us": 6563,
+              "p99_us": 34240,
+              "max_us": 34240,
+              "over_8_33": 1,
+              "over_16_67": 1
+            },
+            "raster": {
+              "count": 33,
+              "min_us": 1389,
+              "mean_us": 1479.0,
+              "p50_us": 1453,
+              "p90_us": 1520,
+              "p95_us": 1675,
+              "p99_us": 1932,
+              "max_us": 1932,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 33,
+              "min_us": 2447,
+              "mean_us": 5282.727,
+              "p50_us": 2992,
+              "p90_us": 8143,
+              "p95_us": 27869,
+              "p99_us": 36399,
+              "max_us": 36399,
+              "over_8_33": 3,
+              "over_16_67": 2
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 1,
+                "raster": 0,
+                "total": 2,
+                "any_metric": 2
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 19,
+            "renders": 19,
+            "counts_computed": 19,
+            "segments_prepared": 19,
+            "segments_reused": 7,
+            "frame_notifications": 219,
+            "notified_segments": 14,
+            "notifications_by_segment_total": 219
+          }
+        },
+        {
+          "run": 2,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 3999,
+              "raster_us": 1868,
+              "total_us": 6212
+            },
+            {
+              "build_us": 5895,
+              "raster_us": 1607,
+              "total_us": 9739
+            },
+            {
+              "build_us": 1421,
+              "raster_us": 1454,
+              "total_us": 4150
+            },
+            {
+              "build_us": 24644,
+              "raster_us": 1371,
+              "total_us": 26833
+            },
+            {
+              "build_us": 5217,
+              "raster_us": 1377,
+              "total_us": 16698
+            },
+            {
+              "build_us": 2727,
+              "raster_us": 1418,
+              "total_us": 5090
+            },
+            {
+              "build_us": 2172,
+              "raster_us": 1526,
+              "total_us": 4735
+            },
+            {
+              "build_us": 1336,
+              "raster_us": 1462,
+              "total_us": 3538
+            },
+            {
+              "build_us": 1799,
+              "raster_us": 1437,
+              "total_us": 4229
+            },
+            {
+              "build_us": 282,
+              "raster_us": 1424,
+              "total_us": 2586
+            },
+            {
+              "build_us": 281,
+              "raster_us": 1534,
+              "total_us": 2762
+            },
+            {
+              "build_us": 256,
+              "raster_us": 1449,
+              "total_us": 2517
+            },
+            {
+              "build_us": 614,
+              "raster_us": 1486,
+              "total_us": 3505
+            },
+            {
+              "build_us": 1117,
+              "raster_us": 1395,
+              "total_us": 3728
+            },
+            {
+              "build_us": 568,
+              "raster_us": 1492,
+              "total_us": 3028
+            },
+            {
+              "build_us": 743,
+              "raster_us": 1480,
+              "total_us": 3105
+            },
+            {
+              "build_us": 1331,
+              "raster_us": 1429,
+              "total_us": 3804
+            },
+            {
+              "build_us": 741,
+              "raster_us": 1468,
+              "total_us": 3541
+            },
+            {
+              "build_us": 782,
+              "raster_us": 1443,
+              "total_us": 2894
+            },
+            {
+              "build_us": 547,
+              "raster_us": 1441,
+              "total_us": 2955
+            },
+            {
+              "build_us": 325,
+              "raster_us": 1428,
+              "total_us": 3172
+            },
+            {
+              "build_us": 282,
+              "raster_us": 1445,
+              "total_us": 2753
+            },
+            {
+              "build_us": 285,
+              "raster_us": 1463,
+              "total_us": 2602
+            },
+            {
+              "build_us": 223,
+              "raster_us": 1501,
+              "total_us": 2515
+            },
+            {
+              "build_us": 243,
+              "raster_us": 1442,
+              "total_us": 2674
+            },
+            {
+              "build_us": 190,
+              "raster_us": 1519,
+              "total_us": 2871
+            },
+            {
+              "build_us": 197,
+              "raster_us": 1430,
+              "total_us": 2366
+            },
+            {
+              "build_us": 233,
+              "raster_us": 1461,
+              "total_us": 2538
+            },
+            {
+              "build_us": 241,
+              "raster_us": 1452,
+              "total_us": 2689
+            },
+            {
+              "build_us": 257,
+              "raster_us": 1480,
+              "total_us": 2701
+            },
+            {
+              "build_us": 202,
+              "raster_us": 1488,
+              "total_us": 2546
+            },
+            {
+              "build_us": 185,
+              "raster_us": 1449,
+              "total_us": 2580
+            },
+            {
+              "build_us": 303,
+              "raster_us": 1432,
+              "total_us": 2673
+            },
+            {
+              "build_us": 344,
+              "raster_us": 1394,
+              "total_us": 2697
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 185,
+              "mean_us": 1764.176,
+              "p50_us": 344,
+              "p90_us": 3999,
+              "p95_us": 5895,
+              "p99_us": 24644,
+              "max_us": 24644,
+              "over_8_33": 1,
+              "over_16_67": 1
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 1371,
+              "mean_us": 1468.971,
+              "p50_us": 1449,
+              "p90_us": 1526,
+              "p95_us": 1607,
+              "p99_us": 1868,
+              "max_us": 1868,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2366,
+              "mean_us": 4500.765,
+              "p50_us": 2894,
+              "p90_us": 6212,
+              "p95_us": 16698,
+              "p99_us": 26833,
+              "max_us": 26833,
+              "over_8_33": 3,
+              "over_16_67": 2
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 1,
+                "raster": 0,
+                "total": 2,
+                "any_metric": 2
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 19,
+            "renders": 19,
+            "counts_computed": 19,
+            "segments_prepared": 19,
+            "segments_reused": 7,
+            "frame_notifications": 222,
+            "notified_segments": 14,
+            "notifications_by_segment_total": 222
+          }
+        },
+        {
+          "run": 3,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4127,
+              "raster_us": 1886,
+              "total_us": 6374
+            },
+            {
+              "build_us": 4823,
+              "raster_us": 1435,
+              "total_us": 8630
+            },
+            {
+              "build_us": 1410,
+              "raster_us": 1470,
+              "total_us": 4104
+            },
+            {
+              "build_us": 24344,
+              "raster_us": 1437,
+              "total_us": 26430
+            },
+            {
+              "build_us": 6101,
+              "raster_us": 1378,
+              "total_us": 17160
+            },
+            {
+              "build_us": 2815,
+              "raster_us": 1369,
+              "total_us": 4918
+            },
+            {
+              "build_us": 2146,
+              "raster_us": 1720,
+              "total_us": 4763
+            },
+            {
+              "build_us": 1674,
+              "raster_us": 1574,
+              "total_us": 4136
+            },
+            {
+              "build_us": 3298,
+              "raster_us": 1435,
+              "total_us": 5440
+            },
+            {
+              "build_us": 252,
+              "raster_us": 1796,
+              "total_us": 2939
+            },
+            {
+              "build_us": 242,
+              "raster_us": 1816,
+              "total_us": 2820
+            },
+            {
+              "build_us": 262,
+              "raster_us": 1854,
+              "total_us": 2929
+            },
+            {
+              "build_us": 413,
+              "raster_us": 1631,
+              "total_us": 3030
+            },
+            {
+              "build_us": 1058,
+              "raster_us": 1457,
+              "total_us": 3634
+            },
+            {
+              "build_us": 638,
+              "raster_us": 1403,
+              "total_us": 3091
+            },
+            {
+              "build_us": 2285,
+              "raster_us": 1410,
+              "total_us": 4849
+            },
+            {
+              "build_us": 1107,
+              "raster_us": 1543,
+              "total_us": 3535
+            },
+            {
+              "build_us": 836,
+              "raster_us": 1461,
+              "total_us": 3614
+            },
+            {
+              "build_us": 795,
+              "raster_us": 1559,
+              "total_us": 3082
+            },
+            {
+              "build_us": 500,
+              "raster_us": 1446,
+              "total_us": 3043
+            },
+            {
+              "build_us": 288,
+              "raster_us": 1484,
+              "total_us": 2945
+            },
+            {
+              "build_us": 266,
+              "raster_us": 1485,
+              "total_us": 2633
+            },
+            {
+              "build_us": 265,
+              "raster_us": 1539,
+              "total_us": 2710
+            },
+            {
+              "build_us": 226,
+              "raster_us": 1510,
+              "total_us": 2529
+            },
+            {
+              "build_us": 261,
+              "raster_us": 1514,
+              "total_us": 2610
+            },
+            {
+              "build_us": 196,
+              "raster_us": 1411,
+              "total_us": 2317
+            },
+            {
+              "build_us": 365,
+              "raster_us": 1556,
+              "total_us": 2819
+            },
+            {
+              "build_us": 307,
+              "raster_us": 1423,
+              "total_us": 2615
+            },
+            {
+              "build_us": 262,
+              "raster_us": 1452,
+              "total_us": 2615
+            },
+            {
+              "build_us": 398,
+              "raster_us": 1527,
+              "total_us": 3040
+            },
+            {
+              "build_us": 228,
+              "raster_us": 1529,
+              "total_us": 2581
+            },
+            {
+              "build_us": 298,
+              "raster_us": 1458,
+              "total_us": 2574
+            },
+            {
+              "build_us": 417,
+              "raster_us": 1451,
+              "total_us": 3176
+            },
+            {
+              "build_us": 323,
+              "raster_us": 1382,
+              "total_us": 3042
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 196,
+              "mean_us": 1859.588,
+              "p50_us": 413,
+              "p90_us": 4127,
+              "p95_us": 6101,
+              "p99_us": 24344,
+              "max_us": 24344,
+              "over_8_33": 1,
+              "over_16_67": 1
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 1369,
+              "mean_us": 1523.559,
+              "p50_us": 1470,
+              "p90_us": 1796,
+              "p95_us": 1854,
+              "p99_us": 1886,
+              "max_us": 1886,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2317,
+              "mean_us": 4609.618,
+              "p50_us": 3042,
+              "p90_us": 6374,
+              "p95_us": 17160,
+              "p99_us": 26430,
+              "max_us": 26430,
+              "over_8_33": 3,
+              "over_16_67": 2
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 1,
+                "raster": 0,
+                "total": 2,
+                "any_metric": 2
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 19,
+            "renders": 19,
+            "counts_computed": 19,
+            "segments_prepared": 19,
+            "segments_reused": 7,
+            "frame_notifications": 222,
+            "notified_segments": 14,
+            "notifications_by_segment_total": 222
+          }
+        },
+        {
+          "run": 4,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4508,
+              "raster_us": 1804,
+              "total_us": 6755
+            },
+            {
+              "build_us": 4820,
+              "raster_us": 1556,
+              "total_us": 8418
+            },
+            {
+              "build_us": 1039,
+              "raster_us": 1535,
+              "total_us": 4062
+            },
+            {
+              "build_us": 24574,
+              "raster_us": 1407,
+              "total_us": 26784
+            },
+            {
+              "build_us": 5332,
+              "raster_us": 1399,
+              "total_us": 16436
+            },
+            {
+              "build_us": 2299,
+              "raster_us": 1377,
+              "total_us": 4741
+            },
+            {
+              "build_us": 1834,
+              "raster_us": 1382,
+              "total_us": 3998
+            },
+            {
+              "build_us": 1404,
+              "raster_us": 1509,
+              "total_us": 3982
+            },
+            {
+              "build_us": 1533,
+              "raster_us": 1476,
+              "total_us": 3723
+            },
+            {
+              "build_us": 268,
+              "raster_us": 1471,
+              "total_us": 2632
+            },
+            {
+              "build_us": 241,
+              "raster_us": 1478,
+              "total_us": 2529
+            },
+            {
+              "build_us": 237,
+              "raster_us": 1431,
+              "total_us": 2420
+            },
+            {
+              "build_us": 456,
+              "raster_us": 1447,
+              "total_us": 2777
+            },
+            {
+              "build_us": 757,
+              "raster_us": 1516,
+              "total_us": 3029
+            },
+            {
+              "build_us": 380,
+              "raster_us": 1384,
+              "total_us": 2556
+            },
+            {
+              "build_us": 564,
+              "raster_us": 1558,
+              "total_us": 3036
+            },
+            {
+              "build_us": 688,
+              "raster_us": 1502,
+              "total_us": 2957
+            },
+            {
+              "build_us": 622,
+              "raster_us": 1475,
+              "total_us": 2956
+            },
+            {
+              "build_us": 678,
+              "raster_us": 1455,
+              "total_us": 2777
+            },
+            {
+              "build_us": 564,
+              "raster_us": 1495,
+              "total_us": 3046
+            },
+            {
+              "build_us": 361,
+              "raster_us": 1403,
+              "total_us": 2727
+            },
+            {
+              "build_us": 296,
+              "raster_us": 1435,
+              "total_us": 2577
+            },
+            {
+              "build_us": 226,
+              "raster_us": 1418,
+              "total_us": 2491
+            },
+            {
+              "build_us": 355,
+              "raster_us": 1466,
+              "total_us": 2614
+            },
+            {
+              "build_us": 197,
+              "raster_us": 1543,
+              "total_us": 2764
+            },
+            {
+              "build_us": 250,
+              "raster_us": 1450,
+              "total_us": 2811
+            },
+            {
+              "build_us": 215,
+              "raster_us": 1462,
+              "total_us": 2501
+            },
+            {
+              "build_us": 233,
+              "raster_us": 1427,
+              "total_us": 2407
+            },
+            {
+              "build_us": 191,
+              "raster_us": 1446,
+              "total_us": 2395
+            },
+            {
+              "build_us": 210,
+              "raster_us": 1545,
+              "total_us": 2594
+            },
+            {
+              "build_us": 303,
+              "raster_us": 1607,
+              "total_us": 2641
+            },
+            {
+              "build_us": 145,
+              "raster_us": 1515,
+              "total_us": 2485
+            },
+            {
+              "build_us": 164,
+              "raster_us": 1515,
+              "total_us": 2584
+            },
+            {
+              "build_us": 242,
+              "raster_us": 1401,
+              "total_us": 2491
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 145,
+              "mean_us": 1652.529,
+              "p50_us": 361,
+              "p90_us": 4508,
+              "p95_us": 5332,
+              "p99_us": 24574,
+              "max_us": 24574,
+              "over_8_33": 1,
+              "over_16_67": 1
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 1377,
+              "mean_us": 1479.118,
+              "p50_us": 1466,
+              "p90_us": 1556,
+              "p95_us": 1607,
+              "p99_us": 1804,
+              "max_us": 1804,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2395,
+              "mean_us": 4285.176,
+              "p50_us": 2764,
+              "p90_us": 6755,
+              "p95_us": 16436,
+              "p99_us": 26784,
+              "max_us": 26784,
+              "over_8_33": 3,
+              "over_16_67": 1
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 1,
+                "raster": 0,
+                "total": 1,
+                "any_metric": 1
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 19,
+            "renders": 19,
+            "counts_computed": 19,
+            "segments_prepared": 19,
+            "segments_reused": 7,
+            "frame_notifications": 222,
+            "notified_segments": 14,
+            "notifications_by_segment_total": 222
+          }
+        },
+        {
+          "run": 5,
+          "frame_count": 34,
+          "timing_selection": "wall_clock",
+          "frames": [
+            {
+              "build_us": 4044,
+              "raster_us": 1860,
+              "total_us": 6302
+            },
+            {
+              "build_us": 4670,
+              "raster_us": 1530,
+              "total_us": 7984
+            },
+            {
+              "build_us": 1148,
+              "raster_us": 1472,
+              "total_us": 4174
+            },
+            {
+              "build_us": 27776,
+              "raster_us": 1509,
+              "total_us": 30087
+            },
+            {
+              "build_us": 5621,
+              "raster_us": 1066,
+              "total_us": 23815
+            },
+            {
+              "build_us": 2479,
+              "raster_us": 1474,
+              "total_us": 8794
+            },
+            {
+              "build_us": 2965,
+              "raster_us": 1464,
+              "total_us": 5538
+            },
+            {
+              "build_us": 1497,
+              "raster_us": 1609,
+              "total_us": 4335
+            },
+            {
+              "build_us": 3256,
+              "raster_us": 1452,
+              "total_us": 5607
+            },
+            {
+              "build_us": 298,
+              "raster_us": 1759,
+              "total_us": 3082
+            },
+            {
+              "build_us": 244,
+              "raster_us": 1538,
+              "total_us": 2677
+            },
+            {
+              "build_us": 230,
+              "raster_us": 1484,
+              "total_us": 2372
+            },
+            {
+              "build_us": 585,
+              "raster_us": 1411,
+              "total_us": 2962
+            },
+            {
+              "build_us": 1073,
+              "raster_us": 1390,
+              "total_us": 3370
+            },
+            {
+              "build_us": 731,
+              "raster_us": 1483,
+              "total_us": 3727
+            },
+            {
+              "build_us": 982,
+              "raster_us": 1445,
+              "total_us": 3714
+            },
+            {
+              "build_us": 857,
+              "raster_us": 1438,
+              "total_us": 3222
+            },
+            {
+              "build_us": 799,
+              "raster_us": 1396,
+              "total_us": 3200
+            },
+            {
+              "build_us": 772,
+              "raster_us": 1408,
+              "total_us": 3272
+            },
+            {
+              "build_us": 301,
+              "raster_us": 1399,
+              "total_us": 2527
+            },
+            {
+              "build_us": 282,
+              "raster_us": 1397,
+              "total_us": 2631
+            },
+            {
+              "build_us": 207,
+              "raster_us": 1405,
+              "total_us": 2484
+            },
+            {
+              "build_us": 188,
+              "raster_us": 1468,
+              "total_us": 2600
+            },
+            {
+              "build_us": 233,
+              "raster_us": 1480,
+              "total_us": 2745
+            },
+            {
+              "build_us": 216,
+              "raster_us": 1466,
+              "total_us": 2538
+            },
+            {
+              "build_us": 387,
+              "raster_us": 1448,
+              "total_us": 2964
+            },
+            {
+              "build_us": 365,
+              "raster_us": 1437,
+              "total_us": 2744
+            },
+            {
+              "build_us": 325,
+              "raster_us": 1424,
+              "total_us": 2681
+            },
+            {
+              "build_us": 243,
+              "raster_us": 1385,
+              "total_us": 2497
+            },
+            {
+              "build_us": 207,
+              "raster_us": 1393,
+              "total_us": 2384
+            },
+            {
+              "build_us": 220,
+              "raster_us": 1412,
+              "total_us": 2373
+            },
+            {
+              "build_us": 193,
+              "raster_us": 1399,
+              "total_us": 2296
+            },
+            {
+              "build_us": 167,
+              "raster_us": 1429,
+              "total_us": 2317
+            },
+            {
+              "build_us": 307,
+              "raster_us": 1404,
+              "total_us": 2527
+            }
+          ],
+          "summary": {
+            "frame_count": 34,
+            "build": {
+              "count": 34,
+              "min_us": 167,
+              "mean_us": 1878.471,
+              "p50_us": 365,
+              "p90_us": 4044,
+              "p95_us": 5621,
+              "p99_us": 27776,
+              "max_us": 27776,
+              "over_8_33": 1,
+              "over_16_67": 1
+            },
+            "raster": {
+              "count": 34,
+              "min_us": 1066,
+              "mean_us": 1456.882,
+              "p50_us": 1438,
+              "p90_us": 1538,
+              "p95_us": 1759,
+              "p99_us": 1860,
+              "max_us": 1860,
+              "over_8_33": 0,
+              "over_16_67": 0
+            },
+            "total": {
+              "count": 34,
+              "min_us": 2296,
+              "mean_us": 4898.294,
+              "p50_us": 2962,
+              "p90_us": 7984,
+              "p95_us": 23815,
+              "p99_us": 30087,
+              "max_us": 30087,
+              "over_8_33": 3,
+              "over_16_67": 2
+            },
+            "over_budget_frames": {
+              "8_33": {
+                "threshold_us": 8330,
+                "build": 1,
+                "raster": 0,
+                "total": 3,
+                "any_metric": 3
+              },
+              "16_67": {
+                "threshold_us": 16670,
+                "build": 1,
+                "raster": 0,
+                "total": 2,
+                "any_metric": 2
+              }
+            }
+          },
+          "diagnostics": {
+            "parses": 19,
+            "renders": 19,
+            "counts_computed": 19,
+            "segments_prepared": 19,
+            "segments_reused": 7,
+            "frame_notifications": 222,
+            "notified_segments": 14,
+            "notifications_by_segment_total": 222
+          }
+        }
+      ],
+      "summary": {
+        "frame_count": 169,
+        "build": {
+          "count": 169,
+          "min_us": 145,
+          "mean_us": 1875.178,
+          "p50_us": 421,
+          "p90_us": 4529,
+          "p95_us": 5794,
+          "p99_us": 27776,
+          "max_us": 34240,
+          "over_8_33": 5,
+          "over_16_67": 5
+        },
+        "raster": {
+          "count": 169,
+          "min_us": 1066,
+          "mean_us": 1481.521,
+          "p50_us": 1456,
+          "p90_us": 1574,
+          "p95_us": 1759,
+          "p99_us": 1886,
+          "max_us": 1932,
+          "over_8_33": 0,
+          "over_16_67": 0
+        },
+        "total": {
+          "count": 169,
+          "min_us": 2296,
+          "mean_us": 4711.959,
+          "p50_us": 2957,
+          "p90_us": 7984,
+          "p95_us": 16698,
+          "p99_us": 30087,
+          "max_us": 36399,
+          "over_8_33": 15,
+          "over_16_67": 9
+        },
+        "over_budget_frames": {
+          "8_33": {
+            "threshold_us": 8330,
+            "build": 5,
+            "raster": 0,
+            "total": 15,
+            "any_metric": 15
+          },
+          "16_67": {
+            "threshold_us": 16670,
+            "build": 5,
+            "raster": 0,
+            "total": 9,
+            "any_metric": 9
+          }
+        }
+      },
+      "exceeds_8_33_budget": true,
+      "exceeds_16_67_budget": true
+    }
+  ],
+  "decision": {
+    "criterion": "任一帧的 build_us、raster_us 或 total_us 严格大于阈值即视为超预算",
+    "evaluated_scenarios": [
+      "mixed_burst",
+      "mixed_tail"
+    ],
+    "gate_scenarios_complete": true,
+    "any_frame_exceeds_8_33": true,
+    "any_frame_exceeds_16_67": true,
+    "hint": "exceeds_8_33_budget_consider_per_frame_budget_or_chunked_parse"
+  },
+  "output_files": [],
+  "latest_output_files": []
+}

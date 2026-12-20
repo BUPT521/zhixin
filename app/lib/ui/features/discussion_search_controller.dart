@@ -48,6 +48,8 @@ class DiscussionSearch {
 
   /// 每次查询换一个编号，晚到的旧结果直接丢弃。
   final RequestGate _requests = RequestGate();
+  String _lastText = '';
+  (String, Future<List<ChatMessage>>)? _pendingRead;
 
   bool open = false;
   bool loading = false;
@@ -74,10 +76,10 @@ class DiscussionSearch {
     if (open) return;
     savedOlder = older;
     savedOffset = offset;
+    input.clear();
     open = true;
     _clearHits();
     onChanged();
-    input.clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (isMounted() && open) focus.requestFocus();
     });
@@ -98,6 +100,8 @@ class DiscussionSearch {
   }
 
   void _clearHits() {
+    _lastText = '';
+    _pendingRead = null;
     loading = false;
     ready = false;
     failure = null;
@@ -107,7 +111,9 @@ class DiscussionSearch {
   }
 
   void _onTextChanged() {
-    if (!open) return;
+    // 编辑器移动光标、调整选区也会通知，保留用户当前选中的命中。
+    if (!open || input.text == _lastText) return;
+    _lastText = input.text;
     run(input.text);
   }
 
@@ -144,7 +150,19 @@ class DiscussionSearch {
     failure = null;
     onChanged();
     try {
-      final messages = await loadMessages(id);
+      // 查找读取的是整条讨论，连续输入时共享尚未完成的读取。
+      // 请求编号仍逐次更新，只有最后一次查询可以回填与滚动。
+      final pending = _pendingRead;
+      final read = pending != null && pending.$1 == id
+          ? pending.$2
+          : loadMessages(id);
+      _pendingRead = (id, read);
+      final List<ChatMessage> messages;
+      try {
+        messages = await read;
+      } finally {
+        if (identical(_pendingRead?.$2, read)) _pendingRead = null;
+      }
       if (!isMounted() || !_requests.isCurrent(request)) return;
       ready = true;
       allMessages = messages;
@@ -180,6 +198,8 @@ class DiscussionSearch {
   }
 
   void dispose() {
+    _requests.start();
+    _pendingRead = null;
     input.removeListener(_onTextChanged);
     input.dispose();
     focus.dispose();

@@ -37,6 +37,7 @@ Widget app(
                   large: large,
                   phase: phase,
                   settling: settling,
+                  fadeBudget: fadeBudget,
                 ),
               )
             : MarkdownText(
@@ -193,6 +194,77 @@ void main() {
 
   setUp(streamingMarkdownDiagnostics.reset);
 
+  final burst = List.generate(20, (i) => '第 $i 段${'连续正文' * 25}').join('\n\n');
+
+  testWidgets('大分片按完整段落分帧，连续追加复用前缀并在截止帧显示全部内容', (tester) async {
+    await tester.pumpWidget(app('已有正文', streaming: true, scrollable: true));
+    streamingMarkdownDiagnostics.reset();
+    final next = '已有正文\n\n$burst';
+    await tester.pumpWidget(app(next, streaming: true, scrollable: true));
+    expect(
+      streamingMarkdownDiagnostics.segmentsPrepared,
+      inInclusiveRange(1, 3),
+    );
+    final first = _bodyRichTexts(tester).first;
+    expect(_bodyRichTexts(tester).length, lessThan(21));
+    await tester.pumpWidget(
+      app('$next\n\n新尾段', streaming: true, scrollable: true),
+    );
+    await tester.pump(const Duration(milliseconds: 121));
+    expect(_bodyRichTexts(tester).first, same(first));
+    expect(_bodyRichTexts(tester).last.text.toPlainText(), '新尾段');
+    expect(streamingMarkdownDiagnostics.parses, 21);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(
+      _bodyRichTexts(tester).map((paragraph) => paragraph.text.toPlainText()),
+      ['已有正文', ...burst.split('\n\n'), '新尾段'],
+    );
+  });
+
+  testWidgets('分帧期间收尾立即交付全部段落，替换和卸载不回填旧回答', (tester) async {
+    Widget draw(String text, {bool settle = false}) => app(
+      text,
+      streaming: true,
+      settling: settle,
+      scrollable: true,
+      fadeBudget: (_) => Duration.zero,
+    );
+    await tester.pumpWidget(draw('开始'));
+    await tester.pumpWidget(draw('开始\n\n$burst'));
+    expect(_bodyRichTexts(tester).length, lessThan(21));
+    await tester.pumpWidget(draw('开始\n\n$burst', settle: true));
+    expect(_bodyRichTexts(tester), hasLength(21));
+    await tester.pumpWidget(draw('新回答'));
+    await tester.pumpWidget(draw('新回答\n\n$burst'));
+    await tester.pumpWidget(draw('独立回答'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(_bodyRichTexts(tester).single.text.toPlainText(), '独立回答');
+    await tester.pumpWidget(draw('独立回答\n\n$burst'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流式追加复用已落定段的监听组件，跨分片代理对仍能补全', (tester) async {
+    const prefix = '这段保持不变。\n\n';
+    await tester.pumpWidget(app('$prefix末尾', streaming: true));
+    final first = find
+        .descendant(
+          of: find.byType(StreamingMarkdownBody),
+          matching: find.byType(ValueListenableBuilder<int>),
+        )
+        .first;
+    final stable = tester.widget(first);
+    await tester.pumpWidget(app('$prefix末尾\uD83D', streaming: true));
+    expect(tester.widget(first), same(stable));
+    expect(_bodyRichTexts(tester).last.text.toPlainText(), '末尾');
+    await tester.pumpWidget(app('$prefix末尾😀', streaming: true));
+    expect(tester.widget(first), same(stable));
+    expect(_bodyRichTexts(tester).last.text.toPlainText(), '末尾😀');
+    await tester.pumpWidget(app('$prefix末尾😀\uDC00续写', streaming: true));
+    expect(_bodyRichTexts(tester).last.text.toPlainText(), '末尾😀\uFFFD续写');
+  });
+
   testWidgets('回答里的外链图片不构建网络图片，只留可点击的提示', (tester) async {
     await tester.pumpWidget(app('看图 ![截图](https://example.com/a.png) 和这段文字'));
 
@@ -296,6 +368,36 @@ void main() {
     expect(answerText, contains('11'));
     expect(answerText, contains('验收船长'));
     expect(pieces.every((piece) => piece.$2 > 0.99), isTrue);
+  });
+
+  testWidgets('块入场无需逐字重绘，最后一帧恢复正文读屏并保留代码组件', (tester) async {
+    await tester.pumpWidget(app('开头', streaming: true));
+    await tester.pumpWidget(
+      app('开头\n\n```dart\nfinal x = 1;\n```\n\n最后一段。', streaming: true),
+    );
+    final code = find.textContaining('final x = 1;', findRichText: true);
+    final original = tester.element(code);
+    bool excluded() => tester
+        .widget<ExcludeSemantics>(
+          find
+              .descendant(
+                of: find.byType(StreamingMarkdownBody),
+                matching: find.byType(ExcludeSemantics),
+              )
+              .first,
+        )
+        .excluding;
+    expect(excluded(), isTrue);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(excluded(), isFalse);
+    expect(streamingMarkdownDiagnostics.notificationsBySegment[1], isNull);
+    expect(
+      streamingMarkdownDiagnostics.notificationsBySegment[2],
+      greaterThan(0),
+    );
+    expect(tester.element(code), same(original));
   });
 
   testWidgets('未闭合行内公式与代码围栏头先暂存，闭合后再渲染', (tester) async {

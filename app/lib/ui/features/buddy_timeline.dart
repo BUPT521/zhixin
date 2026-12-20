@@ -364,6 +364,17 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
       for (var index = 0; index < entries.length; index++)
         entries[index].identity: entries.length - 1 - index,
     };
+    // 输入条换行、附件展开时只有底部留白变化。复用同一个 delegate，
+    // 让 SliverList 保留视口里已经构建好的消息和选择区。
+    final delegate = SliverChildBuilderDelegate(
+      (context, index) {
+        if (index == entries.length) return _olderFooter(context);
+        return _entryView(entries[entries.length - 1 - index], fresh);
+      },
+      childCount: entries.length + (adapter.hasOlder ? 1 : 0),
+      findChildIndexCallback: (key) =>
+          key is ValueKey<Object> ? indices[key.value] : null,
+    );
     Widget buildWithClearance(double bottom) {
       if (entries.isEmpty) {
         final empty = adapter.emptyState ?? const SizedBox.shrink();
@@ -375,21 +386,14 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
             : empty;
       }
       final space = context.zhixin.space;
-      return ListView.builder(
+      return ListView.custom(
         controller: adapter.controller,
         // 倒序列表把最新一条放在偏移 0，打开长讨论时直接落在底部。
         reverse: true,
         // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.fromLTRB(0, space.md, 0, space.md + bottom),
-        itemCount: entries.length + (adapter.hasOlder ? 1 : 0),
-        findChildIndexCallback: (key) =>
-            key is ValueKey<Object> ? indices[key.value] : null,
-        itemBuilder: (context, index) {
-          if (index == entries.length) return _olderFooter(context);
-          // 倒序列表的逻辑顺序与新到旧相反，按条目倒着取。
-          return _entryView(entries[entries.length - 1 - index], fresh);
-        },
+        childrenDelegate: delegate,
       );
     }
 
