@@ -4,7 +4,7 @@
 
 ## tool.search_sources
 
-首轮摘要不足时，在当前允许的目录/范围及用户带入的来源内检索材料页、题目与学习记录，每次最多返回五条候选。
+首轮摘要不足时，在当前允许的目录/范围及用户带入的来源内检索材料页、题目与学习记录，每次最多返回五条候选。结果中的 excerpt 围绕命中位置截取，offset 与 end_offset 是按 Unicode 字符计数的原文位置；材料页另带 material_id 与 page_no，可传给 read_material_page 从该位置继续向前或向后读。
 
 ## tool.search_sources.query
 

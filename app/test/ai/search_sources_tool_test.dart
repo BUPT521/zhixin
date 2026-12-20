@@ -38,25 +38,33 @@ BuddyContext _context(
   );
 }
 
+Future<AgentToolResult> _invoke(
+  BuddyTurnTools tools,
+  String name,
+  Map<String, Object?> arguments, {
+  String id = 'call_1',
+  int extraResultTokens = 0,
+}) async {
+  final budget = LlmRequestBudget(timeout: const Duration(seconds: 5));
+  final calls = tools.registry.prepare([
+    LlmToolCall(id: id, name: name, arguments: jsonEncode(arguments)),
+  ], budget);
+  final batch = await tools.registry.execute(
+    calls,
+    budget,
+    extraResultTokens: extraResultTokens,
+  );
+  return batch.outcomes.single.result;
+}
+
 Future<List<Map<String, Object?>>> _run(
   BuddyTurnTools tools,
   String query, {
   String id = 'call_1',
 }) async {
-  final budget = LlmRequestBudget(timeout: const Duration(seconds: 5));
-  final calls = tools.registry.prepare([
-    LlmToolCall(
-      id: id,
-      name: searchSourcesTool,
-      arguments: jsonEncode({'query': query}),
-    ),
-  ], budget);
-  final batch = await tools.registry.execute(
-    calls,
-    budget,
-    extraResultTokens: 0,
-  );
-  final result = batch.outcomes.single.result.content;
+  final result = (await _invoke(tools, searchSourcesTool, {
+    'query': query,
+  }, id: id)).content;
   if (result is! Map) return const [];
   return [
     for (final item in (result['results'] as List? ?? const []))
@@ -164,6 +172,68 @@ void main() {
       extraResultTokens: 0,
     );
     expect(blockedBatch.outcomes.single.result.errorCode, 'read_limit');
+  });
+
+  test('长页补搜围绕命中位置截取摘录，偏移可以直接继续读取原文', () async {
+    const definition = '条件概率的定义：在事件 B 发生的条件下，事件 A 发生的概率记作 P(A|B)。';
+    final content = '${'无关的前文内容。' * 225}$definition${'后续内容。' * 120}';
+    final tools = BuddyTurnTools(
+      _context((query, limit) async => [_page(1, content)]),
+    );
+
+    final result = await _invoke(tools, searchSourcesTool, {
+      'query': '条件概率 定义',
+    });
+    expect(result.madeProgress, isTrue);
+    final item = ((result.content as Map)['results'] as List).single as Map;
+    expect(item['excerpt'], contains('条件概率的定义'));
+    expect(item['offset'], greaterThan(0));
+    expect(
+      item['end_offset'],
+      (item['offset'] as int) + 200,
+      reason: '偏移按 Unicode 字符计数，与摘录正文范围一致',
+    );
+    expect(item['material_id'], 'mat-1');
+    expect(item['page_no'], 1);
+
+    final read = await _invoke(
+      tools,
+      readMaterialPageTool,
+      {
+        'material_id': item['material_id']! as String,
+        'page_no': item['page_no']! as int,
+        'offset': item['offset']! as int,
+      },
+      id: 'call_2',
+      extraResultTokens: 500,
+    );
+    expect(read.errorCode, isNull);
+    expect((read.content as Map)['content'], contains('条件概率的定义'));
+  });
+
+  test('重复补搜同一段降级为 unchanged，换词命中同页另一段才继续推进', () async {
+    final content =
+        '${'无关前文。' * 300}条件概率的定义在第一段。${'过渡内容。' * 120}'
+        '贝叶斯公式给出后验概率。${'结尾。' * 80}';
+    final tools = BuddyTurnTools(
+      _context((query, limit) async => [_page(1, content)]),
+    );
+
+    final first = await _invoke(tools, searchSourcesTool, {'query': '条件概率'});
+    expect(first.madeProgress, isTrue);
+    final repeated = await _invoke(tools, searchSourcesTool, {
+      'query': '条件概率',
+    }, id: 'call_2');
+    expect(repeated.madeProgress, isFalse);
+    expect(repeated.errorCode, isNull);
+    expect(repeated.content, contains('已经返回过'));
+
+    final another = await _invoke(tools, searchSourcesTool, {
+      'query': '贝叶斯公式 后验概率',
+    }, id: 'call_3');
+    expect(another.madeProgress, isTrue);
+    final item = ((another.content as Map)['results'] as List).single as Map;
+    expect(item['excerpt'], contains('贝叶斯公式'));
   });
 
   test('补搜到的材料页直接用来源标题，不从展示文案反解', () async {

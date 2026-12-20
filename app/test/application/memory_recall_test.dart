@@ -51,7 +51,7 @@ void main() {
     );
 
     final recall = MemoryRecallService(MemoryRepository(db));
-    final result = await recall.recall(now: now);
+    final result = await recall.recall(now: now, query: '放缩方向');
     expect(result.resident.map((memory) => memory.content).toList(), [
       '讲解时先给一个例子',
       '这周晚上只有半小时',
@@ -82,7 +82,8 @@ void main() {
       'm-long',
       'm-global',
     }, reason: '仓库先按常驻在前读出候选');
-    final result = await MemoryRecallService(repo).recall(now: now);
+    final result = await MemoryRecallService(repo)
+        .recall(now: now, query: '进展');
     expect(result.resident.map((memory) => memory.id).toSet(), {
       'm-global',
       'm-long',
@@ -113,7 +114,28 @@ void main() {
 
     final result = await MemoryRecallService(repo)
         .recall(now: DateTime(2026, 11, 12, 10), query: '条件概率 独立性');
-    expect(result.related.first.content, contains('条件概率与独立性'));
+    expect(result.related, hasLength(1), reason: '无关条目即使预算有余也不进入相关层');
+    expect(result.related.single.content, contains('条件概率与独立性'));
+    expect(result.resident, isEmpty);
+  });
+
+  test('置顶条目照常进入上下文，非置顶条目必须达到最低相关性门槛', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = MemoryRepository(db);
+    await _create(repo, id: 'pinned', isPinned: true, content: '每周只有两晚能学习');
+    await _create(repo, id: 'unrelated', content: '今天状态一般，先做简单题。');
+    await _create(repo, id: 'related', content: '条件概率与独立性可以一起判断。');
+
+    final result = await MemoryRecallService(repo)
+        .recall(now: DateTime(2026, 11, 12, 10), query: '条件概率 独立性');
+    expect(result.resident.map((memory) => memory.id), ['pinned']);
+    expect(result.related.map((memory) => memory.id), ['related']);
+
+    final withoutQuery = await MemoryRecallService(repo)
+        .recall(now: DateTime(2026, 11, 12, 10));
+    expect(withoutQuery.resident.map((memory) => memory.id), ['pinned']);
+    expect(withoutQuery.related, isEmpty);
   });
 
   test('过期与已删除的记忆不进入召回', () async {
@@ -153,7 +175,8 @@ void main() {
       sourceId: 'attempt-7',
     );
 
-    final result = await MemoryRecallService(repo).recall(now: now);
+    final result = await MemoryRecallService(repo)
+        .recall(now: now, query: '进展');
     expect(result.related, hasLength(2));
     expect(result.related.first.id, 'm-attempt');
     expect(result.related.first.sourceKind, MemorySourceKind.attempt);
@@ -195,7 +218,7 @@ void main() {
       MemoryRepository(db, clock: _clockAt(first)),
       id: 'resident-old',
       isPinned: true,
-      content: '甲' * 1500,
+      content: '复习${'甲' * 1498}',
     );
     await _create(
       MemoryRepository(db, clock: _clockAt(second)),
@@ -210,7 +233,7 @@ void main() {
     );
 
     final result = await MemoryRecallService(MemoryRepository(db))
-        .recall(now: DateTime(2026, 11, 12, 10));
+        .recall(now: DateTime(2026, 11, 12, 10), query: '复习');
     expect(result.resident.map((memory) => memory.id), ['resident-new']);
     expect(result.related.map((memory) => memory.id), ['resident-old']);
     expect(
@@ -229,12 +252,12 @@ void main() {
       db,
       clock: _clockAt(DateTime(2026, 11, 12, hour)),
     ).create(id: id, content: content).then((_) {});
-    await write('long-new', '甲' * 1500, 9);
-    await write('long-old', '乙' * 2000, 8);
-    await write('too-long', '丁' * 600, 7);
-    await write('short', '丙' * 300, 6);
+    await write('long-new', '复习${'甲' * 1498}', 9);
+    await write('long-old', '复习${'乙' * 1998}', 8);
+    await write('too-long', '复习${'丁' * 598}', 7);
+    await write('short', '复习${'丙' * 298}', 6);
     final result = await MemoryRecallService(MemoryRepository(db))
-        .recall(now: DateTime(2026, 11, 12, 10));
+        .recall(now: DateTime(2026, 11, 12, 10), query: '复习');
     expect(result.related.map((memory) => memory.id), [
       'long-new',
       'long-old',

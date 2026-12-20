@@ -589,4 +589,27 @@ void main() {
     );
     expect(again.errorCode, 'read_limit');
   });
+
+  test('主动搜索再次返回本轮已读记忆时降级为 unchanged', () async {
+    final memory = const Memory(id: 'memory-1', content: '先看例子再看定义');
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        memorySearch: (query, limit) async => [memory],
+      ),
+    );
+    final first = await _exec(
+      tools,
+      call(manageMemoryTool, {'action': 'search', 'query': '例子'}),
+    );
+    expect(first.madeProgress, isTrue);
+
+    final repeated = await _exec(
+      tools,
+      call(manageMemoryTool, {'action': 'search', 'query': '例子'}),
+    );
+    expect(repeated.madeProgress, isFalse);
+    expect(repeated.errorCode, isNull);
+    expect(repeated.content, contains('已经读过'));
+  });
 }

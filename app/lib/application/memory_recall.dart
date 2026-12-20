@@ -2,10 +2,11 @@ import '../data/repository/memory_repository.dart';
 import '../domain/models/memory.dart';
 import '../domain/rules/search_terms.dart';
 
-/// 按常驻与相关两层取本次回答要带的扁平自由文本记忆（ADR-0153）。
+/// 按常驻与相关两层取本次回答要带的扁平自由文本记忆（ADR-0153、ADR-0155）。
 ///
 /// 去掉作用域与 `memory_usage` 热度统计后，排序只看 `is_pinned` 优先、关键词与
-/// 二元组重合度以及 `updated_at` 倒序，行为对用户可预期。
+/// 二元组重合度以及 `updated_at` 倒序，行为对用户可预期。置顶条目照常常驻；
+/// 其余条目还必须达到最低相关性门槛，不会因为预算有剩余就被带入上下文。
 class MemoryRecallService {
   MemoryRecallService(this.repository);
 
@@ -34,24 +35,10 @@ class MemoryRecallService {
     if (text.isEmpty || limit <= 0) return const [];
     final candidates = await _loadCandidates(now);
     if (candidates.isEmpty) return const [];
-    final wanted = bigrams(text).toSet();
-    final lowerQuery = text.toLowerCase();
-    final minBigrams = wanted.length <= 2 ? 1 : 2;
+    final relevance = _MemoryRelevance(text);
     final scored = <(int, Memory)>[];
     for (final memory in candidates) {
-      var score = 0;
-      if (memory.content.toLowerCase().contains(lowerQuery)) {
-        score += 100;
-      }
-      if (wanted.isNotEmpty) {
-        final hits = bigrams(memory.content)
-            .toSet()
-            .intersection(wanted)
-            .length;
-        if (hits >= minBigrams) {
-          score += hits * 10;
-        }
-      }
+      final score = relevance.score(memory.content);
       if (score > 0) scored.add((score, memory));
     }
     scored.sort((left, right) {
@@ -107,15 +94,22 @@ class MemoryRecallService {
         if (!residentIds.contains(memory.id)) memory,
     ];
 
-    final ranks = _relevanceRanks(relatedCandidates, query);
-    final related = [...relatedCandidates]
-      ..sort((left, right) {
-        final byRelevance = (ranks[left.id] ?? 0) - (ranks[right.id] ?? 0);
-        if (byRelevance != 0) return byRelevance;
-        final byTime = _byUpdatedDesc(left, right);
-        if (byTime != 0) return byTime;
-        return right.id.compareTo(left.id);
-      });
+    final relevance = _MemoryRelevance(query);
+    final scores = {
+      for (final memory in relatedCandidates)
+        memory.id: relevance.score(memory.content),
+    };
+    final related =
+        [
+          for (final memory in relatedCandidates)
+            if (scores[memory.id]! > 0) memory,
+        ]..sort((left, right) {
+          final byRelevance = scores[right.id]!.compareTo(scores[left.id]!);
+          if (byRelevance != 0) return byRelevance;
+          final byTime = _byUpdatedDesc(left, right);
+          if (byTime != 0) return byTime;
+          return right.id.compareTo(left.id);
+        });
 
     final room = limit - resident.length;
     final relatedBudget = memoryPromptBudgetChars - residentChars;
@@ -134,36 +128,42 @@ class MemoryRecallService {
     );
   }
 
-  static Map<String, int> _relevanceRanks(List<Memory> memories, String query) {
-    final trimmed = query.trim();
-    if (memories.length < 2 || trimmed.isEmpty) return const {};
-    final wanted = bigrams(trimmed).toSet();
-    final lowerQuery = trimmed.toLowerCase();
-    final scores = <String, int>{};
-    for (final memory in memories) {
-      var score = 0;
-      if (memory.content.toLowerCase().contains(lowerQuery)) {
-        score += 100;
-      }
-      if (wanted.isNotEmpty) {
-        score += bigrams(memory.content).toSet().intersection(wanted).length;
-      }
-      scores[memory.id] = score;
-    }
-    final distinct = scores.values.toSet().toList()
-      ..sort((left, right) => right.compareTo(left));
-    final rankOfScore = {
-      for (final (rank, score) in distinct.indexed) score: rank,
-    };
-    return {
-      for (final entry in scores.entries) entry.key: rankOfScore[entry.value]!,
-    };
-  }
-
   static int _byUpdatedDesc(Memory left, Memory right) {
     final leftTime = left.updatedAt?.millisecondsSinceEpoch ?? 0;
     final rightTime = right.updatedAt?.millisecondsSinceEpoch ?? 0;
     return rightTime.compareTo(leftTime);
+  }
+}
+
+/// 一条记忆相对本次查询的词汇相关性分数；零分表示没有达到最低门槛。
+///
+/// 相关层召回与主动搜索共用这套规则：整句出现在正文里直接计分，否则至少要
+/// 命中最低数量的二元组才计入。短查询只有一个或两个二元组时允许一个命中，
+/// 长查询至少命中两个，避免零星字面重合把无关条目带入上下文。
+class _MemoryRelevance {
+  _MemoryRelevance(String query)
+    : this._(
+        query.trim(),
+        bigrams(query.trim()).toSet(),
+        query.trim().toLowerCase(),
+      );
+
+  _MemoryRelevance._(this._query, this._wanted, this._lowerQuery);
+
+  final String _query;
+  final Set<String> _wanted;
+  final String _lowerQuery;
+
+  int score(String content) {
+    if (_query.isEmpty) return 0;
+    var score = 0;
+    if (content.toLowerCase().contains(_lowerQuery)) score += 100;
+    if (_wanted.isNotEmpty) {
+      final hits = bigrams(content).toSet().intersection(_wanted).length;
+      final minimum = _wanted.length <= 2 ? 1 : 2;
+      if (hits >= minimum) score += hits * 10;
+    }
+    return score;
   }
 }
 

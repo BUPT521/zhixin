@@ -233,6 +233,13 @@ class BuddyTurnTools {
       if (memory == null || !memory.isValidAt(_context.now)) {
         return const AgentToolResult.error('memory_not_found', '没有找到这条记忆');
       }
+      if (_seenMemories.containsKey(memory.id)) {
+        return AgentToolResult.unchanged({
+          'results': [_memoryResult(memory)],
+          'budget_left': _memoryReadBudget.remaining,
+          'note': '这条记忆本轮已经读过，请直接使用之前的结果',
+        }, continuesTurn: true);
+      }
       if (!_memoryReadBudget.take(memory.content.runes.length)) {
         return _readLimit;
       }
@@ -261,7 +268,12 @@ class BuddyTurnTools {
     }
     final results = <Map<String, Object?>>[];
     var cut = false;
+    var repeated = 0;
     for (final memory in found) {
+      if (_seenMemories.containsKey(memory.id)) {
+        repeated++;
+        continue;
+      }
       final text = memory.content;
       if (!_memoryReadBudget.take(text.runes.length)) {
         cut = true;
@@ -271,7 +283,16 @@ class BuddyTurnTools {
       _context.onMemoryRead?.call(memory);
       results.add(_memoryResult(memory));
     }
-    if (results.isEmpty) return _readLimit;
+    if (results.isEmpty) {
+      if (cut) return _readLimit;
+      if (repeated > 0) {
+        return const AgentToolResult.unchanged(
+          '这组记忆本轮已经读过，请直接使用之前的结果；需要新内容请换用其他查询',
+          continuesTurn: true,
+        );
+      }
+      return _readLimit;
+    }
     return AgentToolResult({
       'results': results,
       'budget_left': _memoryReadBudget.remaining,
