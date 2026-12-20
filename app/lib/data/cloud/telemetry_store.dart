@@ -4,12 +4,13 @@ import 'package:path/path.dart' as p;
 
 import '../atomic_file.dart';
 
-/// 功能统计的白名单与客户端编号（ADR-0138）；服务端和文档使用同一组字符串。
+/// 功能统计的白名单与客户端编号（ADR-0138、ADR-0139）；服务端和文档使用同一组
+/// 字符串，功能位名称按 ADR-0154 与服务端同步为 `library` 与 `todo`。
 const List<String> telemetryFeatureIds = [
-  'records',
+  'library',
   'search',
   'ai_chat',
-  'review_plan',
+  'todo',
   'materials',
   'memory',
   'sync_backup',

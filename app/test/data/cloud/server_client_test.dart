@@ -943,7 +943,7 @@ void main() {
       installId: '0f8fad5b-d9cb-469f-a165-70867728950e',
       appVersion: '0.5.0-dev+7',
       platform: 'android',
-      features: const ['ai_chat', 'records'],
+      features: const ['ai_chat', 'library'],
     );
 
     expect(server.actives, isEmpty);
@@ -953,7 +953,7 @@ void main() {
     );
     expect(server.deviceActives.single['app_version'], '0.5.0-dev+7');
     expect(server.deviceActives.single['platform'], 'android');
-    expect(server.deviceActives.single['features'], ['ai_chat', 'records']);
+    expect(server.deviceActives.single['features'], ['ai_chat', 'library']);
 
     await client.reportFeatures(
       installId: '0f8fad5b-d9cb-469f-a165-70867728950e',

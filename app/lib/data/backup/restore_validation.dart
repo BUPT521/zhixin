@@ -138,15 +138,6 @@ class StagedDatabaseValidator {
   }
 }
 
-/// 资源校验：数据库引用的附件必须都能读出且哈希一致，返回缺失说明。
-///
-/// 导出、版本库备份与预检共用这一份判断，空表示全部可读。
-String? assetProblem(List<String> missing) {
-  if (missing.isEmpty) return null;
-  return '数据库引用的 ${missing.length} 个附件缺失或校验失败'
-      '（${missing.take(3).join('、')}${missing.length > 3 ? ' 等' : ''}）';
-}
-
 String _joinObjects(List<String> names) =>
     '${names.take(5).join('、')}${names.length > 5 ? ' 等' : ''}';
 

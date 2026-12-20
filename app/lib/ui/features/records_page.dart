@@ -266,7 +266,7 @@ class _RecordsPageState extends State<RecordsPage>
     if (shouldReadTab) _ensurePreloaded(notify: false);
     if (isTabActive && !_recordedActiveTab) {
       _recordedActiveTab = true;
-      AppScope.of(context).recordTelemetryFeature('records');
+      AppScope.of(context).recordTelemetryFeature('library');
     } else if (!isTabActive) {
       _recordedActiveTab = false;
     }
@@ -451,7 +451,7 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   void onTabBecameActive() {
     _recordedActiveTab = true;
-    AppScope.of(context).recordTelemetryFeature('records');
+    AppScope.of(context).recordTelemetryFeature('library');
     _ensurePreloaded();
     // 期间可能改过截止小时，切回来按当前口径重排一次日期分组。
     setState(() {});

@@ -13,7 +13,7 @@ import 'question_capture_button.dart';
 
 /// 从待办事项直接进入关联的题目、讨论或材料位置（ADR-0121：废除 `study_plan` 入口）。
 Future<void> openPlanItem(BuildContext context, PlanItem item) async {
-  AppScope.maybeOf(context)?.recordTelemetryFeature('review_plan');
+  AppScope.maybeOf(context)?.recordTelemetryFeature('todo');
   if (item.questionId case final questionId?) {
     await openLearning(context, questionId, reviewMode: true);
     return;
@@ -34,7 +34,7 @@ Future<void> openPlanItem(BuildContext context, PlanItem item) async {
 /// 按编号读取一条事项并直接打开它的操作面板，不再先推入薄壳详情页（ADR-0153）。
 Future<void> openPlanDetail(BuildContext context, String itemId) async {
   final scope = AppScope.of(context);
-  scope.recordTelemetryFeature('review_plan');
+  scope.recordTelemetryFeature('todo');
   final plan = scope.study.plan;
   final PlanOverview overview;
   final PlanItem? item;

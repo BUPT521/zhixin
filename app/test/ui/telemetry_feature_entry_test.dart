@@ -116,7 +116,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('进入学习库页签每次记一次 records', (tester) async {
+  testWidgets('进入学习库页签每次记一次 library', (tester) async {
     final entries = <String>[];
     await openWithRecorder(tester, entries);
     expect(entries, isEmpty, reason: '今天页不是学习库入口');
@@ -124,14 +124,14 @@ void main() {
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    expect(entries, ['records']);
+    expect(entries, ['library']);
 
     await tester.tap(find.text(tabNow).last);
     await settle(tester);
     entries.clear();
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    expect(entries, ['records'], reason: '离开再进入学习库是一次新的入口');
+    expect(entries, ['library'], reason: '离开再进入学习库是一次新的入口');
     expect(tester.takeException(), isNull);
   });
 
@@ -197,7 +197,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从今天页打开事项详情记 review_plan', (tester) async {
+  testWidgets('从今天页打开事项详情记 todo', (tester) async {
     final entries = <String>[];
     final now = DateTime(2026, 12, 17, 9);
     await openWithRecorder(tester, entries, clock: () => now);
@@ -215,11 +215,11 @@ void main() {
     await settle(tester);
 
     expect(find.text('完成事项'), findsOneWidget);
-    expect(entries, ['review_plan']);
+    expect(entries, ['todo']);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从计划事项入口打开复习也记 review_plan', (tester) async {
+  testWidgets('从计划事项入口打开复习也记 todo', (tester) async {
     final entries = <String>[];
     await openWithRecorder(tester, entries);
     final context = tester.element(find.byType(NowPage));
@@ -232,7 +232,7 @@ void main() {
     );
     await settle(tester);
 
-    expect(entries, ['review_plan']);
+    expect(entries, ['todo']);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
