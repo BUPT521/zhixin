@@ -257,136 +257,138 @@ class _StudyStatsPageState extends State<StudyStatsPage> {
     );
     return DetailScaffold(
       header: const ZhixinHeader(title: Text('学习统计'), showBack: true),
-      child: ListView(
-        padding: theme.space.scrollInsets(context, top: theme.space.lg),
-        children: [
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: PageLoading(),
-            ),
-          if (!_loading && _error != null) ...[
-            SectionHeading(title: '学习统计', subtitle: _error!, first: true),
-            GroupCard(
-              children: [
-                GroupRow(title: '重新读取', onPress: () => unawaited(_retry())),
-              ],
-            ),
-          ],
-          if (!_loading && _error == null) ...[
-            const SectionHeading(title: '累计时长', first: true),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _Stat(
-                    key: const ValueKey('stats-today-total'),
-                    label: '今日累计',
-                    value: _duration(_todaySeconds),
-                  ),
-                ),
-                SizedBox(width: theme.space.md),
-                Expanded(
-                  child: _Stat(
-                    key: const ValueKey('stats-week-total'),
-                    label: '本周累计',
-                    value: _duration(_weekSeconds),
-                  ),
-                ),
-              ],
-            ),
-            const SectionHeading(
-              title: '本周七天',
-              subtitle: '从周一到周日按每日截止小时归属；补录画在当日末端，未来几天留空。',
-            ),
-            _WeekStrip(days: _days),
-            const SectionHeading(title: '今日分模式'),
-            _MetricGroup(
-              rows: [
-                _MetricRow(
-                  key: const ValueKey('stats-mode-focus'),
-                  label: '专注计时',
-                  value: _duration(_focusSeconds),
-                ),
-                _MetricRow(
-                  key: const ValueKey('stats-mode-active'),
-                  label: '活跃学习',
-                  value: _duration(_activeSeconds),
-                ),
-                _MetricRow(
-                  key: const ValueKey('stats-mode-manual'),
-                  label: '手动补录',
-                  value: _duration(_manualSeconds),
-                ),
-              ],
-            ),
-            const SectionHeading(title: '今日做题'),
-            _MetricGroup(
-              rows: [
-                _MetricRow(
-                  key: const ValueKey('stats-answered'),
-                  label: '已提交',
-                  value: _answeredToday == 0 ? '还没有提交' : '$_answeredToday 道',
-                ),
-                _MetricRow(
-                  key: const ValueKey('stats-accuracy'),
-                  label: '正确率',
-                  value: _answeredToday == 0
-                      ? '还没有提交'
-                      : '${(_correctToday * 100 / _answeredToday).round()}%',
-                ),
-              ],
-            ),
-            SectionHeading(
-              title: '题目掌握度',
-              subtitle: masteryTotal == 0
-                  ? '还没有题目，整理进题库后会在这里按四档分布。'
-                  : '共 $masteryTotal 道题，按四档掌握程度分布。',
-            ),
-            ZhixinMasteryDistribution(
-              key: const ValueKey('stats-mastery'),
-              counts: _mastery,
-            ),
-            const SectionHeading(
-              title: '手动补录',
-              subtitle: '离线纸质学习结束后记一笔，时长按每日截止小时计入归属日。',
-            ),
-            forui.FCard(
-              child: Padding(
-                padding: EdgeInsets.all(theme.space.lg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    forui.FTextField(
-                      key: const ValueKey('stats-manual-input'),
-                      control: .managed(controller: _minutes),
-                      enabled: !_saving,
-                      keyboardType: TextInputType.number,
-                      label: const Text('时长（分钟）'),
-                      description: const Text('每次 1 至 720 的整数分钟；补录会生成可撤销回执。'),
+      child: Builder(
+        builder: (context) => ListView(
+          padding: theme.space.scrollInsets(context, top: theme.space.lg),
+          children: [
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 48),
+                child: PageLoading(),
+              ),
+            if (!_loading && _error != null) ...[
+              SectionHeading(title: '学习统计', subtitle: _error!, first: true),
+              GroupCard(
+                children: [
+                  GroupRow(title: '重新读取', onPress: () => unawaited(_retry())),
+                ],
+              ),
+            ],
+            if (!_loading && _error == null) ...[
+              const SectionHeading(title: '累计时长', first: true),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _Stat(
+                      key: const ValueKey('stats-today-total'),
+                      label: '今日累计',
+                      value: _duration(_todaySeconds),
                     ),
-                    SizedBox(height: theme.space.sm),
-                    forui.FButton(
-                      key: const ValueKey('stats-manual-submit'),
-                      onPress: _saving ? null : () => unawaited(_submit()),
-                      child: Text(_saving ? '正在补录…' : '补录'),
+                  ),
+                  SizedBox(width: theme.space.md),
+                  Expanded(
+                    child: _Stat(
+                      key: const ValueKey('stats-week-total'),
+                      label: '本周累计',
+                      value: _duration(_weekSeconds),
                     ),
-                    if (_undoReceiptId != null) ...[
-                      SizedBox(height: theme.space.md),
-                      forui.FButton(
-                        key: const ValueKey('stats-manual-undo'),
-                        variant: forui.FButtonVariant.outline,
-                        onPress: () => unawaited(_undo()),
-                        child: const Text('撤销这笔补录'),
+                  ),
+                ],
+              ),
+              const SectionHeading(
+                title: '本周七天',
+                subtitle: '从周一到周日按每日截止小时归属；补录画在当日末端，未来几天留空。',
+              ),
+              _WeekStrip(days: _days),
+              const SectionHeading(title: '今日分模式'),
+              _MetricGroup(
+                rows: [
+                  _MetricRow(
+                    key: const ValueKey('stats-mode-focus'),
+                    label: '专注计时',
+                    value: _duration(_focusSeconds),
+                  ),
+                  _MetricRow(
+                    key: const ValueKey('stats-mode-active'),
+                    label: '活跃学习',
+                    value: _duration(_activeSeconds),
+                  ),
+                  _MetricRow(
+                    key: const ValueKey('stats-mode-manual'),
+                    label: '手动补录',
+                    value: _duration(_manualSeconds),
+                  ),
+                ],
+              ),
+              const SectionHeading(title: '今日做题'),
+              _MetricGroup(
+                rows: [
+                  _MetricRow(
+                    key: const ValueKey('stats-answered'),
+                    label: '已提交',
+                    value: _answeredToday == 0 ? '还没有提交' : '$_answeredToday 道',
+                  ),
+                  _MetricRow(
+                    key: const ValueKey('stats-accuracy'),
+                    label: '正确率',
+                    value: _answeredToday == 0
+                        ? '还没有提交'
+                        : '${(_correctToday * 100 / _answeredToday).round()}%',
+                  ),
+                ],
+              ),
+              SectionHeading(
+                title: '题目掌握度',
+                subtitle: masteryTotal == 0
+                    ? '还没有题目，整理进题库后会在这里按四档分布。'
+                    : '共 $masteryTotal 道题，按四档掌握程度分布。',
+              ),
+              ZhixinMasteryDistribution(
+                key: const ValueKey('stats-mastery'),
+                counts: _mastery,
+              ),
+              const SectionHeading(
+                title: '手动补录',
+                subtitle: '离线纸质学习结束后记一笔，时长按每日截止小时计入归属日。',
+              ),
+              forui.FCard(
+                child: Padding(
+                  padding: EdgeInsets.all(theme.space.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      forui.FTextField(
+                        key: const ValueKey('stats-manual-input'),
+                        control: .managed(controller: _minutes),
+                        enabled: !_saving,
+                        keyboardType: TextInputType.number,
+                        label: const Text('时长（分钟）'),
+                        description: const Text('每次 1 至 720 的整数分钟；补录会生成可撤销回执。'),
                       ),
+                      SizedBox(height: theme.space.sm),
+                      forui.FButton(
+                        key: const ValueKey('stats-manual-submit'),
+                        onPress: _saving ? null : () => unawaited(_submit()),
+                        child: Text(_saving ? '正在补录…' : '补录'),
+                      ),
+                      if (_undoReceiptId != null) ...[
+                        SizedBox(height: theme.space.md),
+                        forui.FButton(
+                          key: const ValueKey('stats-manual-undo'),
+                          variant: forui.FButtonVariant.outline,
+                          onPress: () => unawaited(_undo()),
+                          child: const Text('撤销这笔补录'),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            SizedBox(height: theme.space.xl),
+              SizedBox(height: theme.space.xl),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

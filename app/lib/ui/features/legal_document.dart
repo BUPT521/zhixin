@@ -212,15 +212,17 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: ZhixinHeader(title: Text(widget.kind.title), showBack: true),
-      child: _loading
-          ? ListView(
-              controller: _scroll,
-              padding: theme.space.scrollInsets(context, bottom: 48),
-              children: const [ListSkeleton(rows: 4)],
-            )
-          : _text == null
-          ? _unavailable(context)
-          : _document(context),
+      child: Builder(
+        builder: (context) => _loading
+            ? ListView(
+                controller: _scroll,
+                padding: theme.space.scrollInsets(context, bottom: 48),
+                children: const [ListSkeleton(rows: 4)],
+              )
+            : _text == null
+            ? _unavailable(context)
+            : _document(context),
+      ),
     );
   }
 

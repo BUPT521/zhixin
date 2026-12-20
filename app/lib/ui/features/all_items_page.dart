@@ -211,19 +211,23 @@ class _AllItemsPageState extends State<AllItemsPage>
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     theme.space.page,
-                    theme.space.xs,
+                    theme.space.xs + MediaQuery.paddingOf(context).top,
                     theme.space.page,
                     theme.space.xs,
                   ),
                   child: InlineNotice(message: message, onRetry: _reload),
                 ),
               Expanded(
-                child: PlanItemsTab(
-                  overview: overview,
-                  doneItems: data.doneItems,
-                  actions: actions,
-                  now: now,
-                  controller: _scroll,
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: _error != null,
+                  child: PlanItemsTab(
+                    overview: overview,
+                    doneItems: data.doneItems,
+                    actions: actions,
+                    now: now,
+                    controller: _scroll,
+                  ),
                 ),
               ),
             ],

@@ -1,3 +1,4 @@
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
@@ -126,6 +127,23 @@ void main() {
       () => scope!.chat.learning.capture(stem: '求导数'),
     ))!;
     await pushLearning(tester, LearningPage(questionId: id));
+    await waitFor(tester, find.byKey(const ValueKey('learning-scroll')));
+    final learningList = find.byKey(const ValueKey('learning-scroll'));
+    final learningHeader = find
+        .descendant(
+          of: find.byType(LearningPage),
+          matching: find.byType(ZhixinHeader),
+        )
+        .first;
+    final inset = tester
+        .widget<ListView>(learningList)
+        .padding!
+        .resolve(TextDirection.ltr)
+        .top;
+    expect(
+      tester.getTopLeft(learningList).dy + inset,
+      greaterThanOrEqualTo(tester.getBottomLeft(learningHeader).dy),
+    );
     final matches = (await tester.runAsync(
       () => scope!.chat.learning.duplicateCandidates('求导数', []),
     ))!;

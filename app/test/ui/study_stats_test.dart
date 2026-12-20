@@ -1,3 +1,4 @@
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -125,6 +126,27 @@ void main() {
     await settle(tester);
 
     await openStats(tester);
+    final statsList = find
+        .descendant(
+          of: find.byType(StudyStatsPage),
+          matching: find.byType(ListView),
+        )
+        .first;
+    final statsHeader = find
+        .descendant(
+          of: find.byType(StudyStatsPage),
+          matching: find.byType(ZhixinHeader),
+        )
+        .first;
+    final topPadding = tester
+        .widget<ListView>(statsList)
+        .padding!
+        .resolve(TextDirection.ltr)
+        .top;
+    expect(
+      tester.getTopLeft(statsList).dy + topPadding,
+      greaterThanOrEqualTo(tester.getBottomLeft(statsHeader).dy),
+    );
 
     expect(find.byType(StudyStatsPage), findsOneWidget);
     expect(find.text('今日累计'), findsOneWidget);

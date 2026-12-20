@@ -157,40 +157,42 @@ class _TrashPageState extends State<TrashPage> {
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: ZhixinHeader(title: const Text('回收站'), showBack: true),
-      child: entries == null
-          ? ListView(
-              padding: theme.space.scrollInsets(context),
-              children: [
-                if (_notice != null)
-                  InlineNotice(message: _notice!, onRetry: _load),
-                const ListSkeleton(rows: 3),
-              ],
-            )
-          : ListView(
-              controller: _scroll,
-              padding: theme.space.scrollInsets(context),
-              children: [
-                if (_notice != null)
-                  InlineNotice(message: _notice!, onRetry: _load),
-                _intro(theme),
-                SizedBox(height: theme.space.sm),
-                _filters(theme),
-                SizedBox(height: theme.space.sm),
-                if (visible.isEmpty)
-                  EmptyCard(
-                    icon: FLucideIcons.trash2,
-                    title: _filter == null ? '回收站是空的' : '没有这一类内容',
-                    description: _filter == null
-                        ? '删除的目标、材料、题目、待办、记忆与讨论会在这里保留 30 天。'
-                        : '换一个类型看看，或返回继续学习。',
-                  )
-                else
-                  for (final entry in visible) ...[
-                    _entryCard(theme, entry),
-                    SizedBox(height: theme.space.sm),
-                  ],
-              ],
-            ),
+      child: Builder(
+        builder: (context) => entries == null
+            ? ListView(
+                padding: theme.space.scrollInsets(context),
+                children: [
+                  if (_notice != null)
+                    InlineNotice(message: _notice!, onRetry: _load),
+                  const ListSkeleton(rows: 3),
+                ],
+              )
+            : ListView(
+                controller: _scroll,
+                padding: theme.space.scrollInsets(context),
+                children: [
+                  if (_notice != null)
+                    InlineNotice(message: _notice!, onRetry: _load),
+                  _intro(theme),
+                  SizedBox(height: theme.space.sm),
+                  _filters(theme),
+                  SizedBox(height: theme.space.sm),
+                  if (visible.isEmpty)
+                    EmptyCard(
+                      icon: FLucideIcons.trash2,
+                      title: _filter == null ? '回收站是空的' : '没有这一类内容',
+                      description: _filter == null
+                          ? '删除的目标、材料、题目、待办、记忆与讨论会在这里保留 30 天。'
+                          : '换一个类型看看，或返回继续学习。',
+                    )
+                  else
+                    for (final entry in visible) ...[
+                      _entryCard(theme, entry),
+                      SizedBox(height: theme.space.sm),
+                    ],
+                ],
+              ),
+      ),
     );
   }
 

@@ -1,3 +1,4 @@
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -174,5 +175,35 @@ void main() {
 
     final body = tester.widget<MarkdownText>(find.byType(MarkdownText)).text;
     expect(body, startsWith('# 隐私政策（2027 版）'), reason: '文字不同就不是同一个标题');
+  });
+  testWidgets('法律正文初始不被页头遮挡且可滚动', (tester) async {
+    final source = _FakeSource([
+      '# 用户须知\n\n${List.filled(40, '测试正文').join('\n\n')}',
+    ]);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
+    );
+    await tester.pumpAndSettle();
+    final header = find.byType(ZhixinHeader);
+    final body = find.byType(MarkdownText);
+    expect(
+      tester.getTopLeft(body).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(header).dy),
+    );
+    final initialY = tester.getTopLeft(body).dy;
+    await tester.drag(find.byType(ListView).first, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(body).dy, lessThan(initialY));
+  });
+  testWidgets('法律页面加载失败卡片不被页头遮挡', (tester) async {
+    final source = _FakeSource([const LegalDocumentUnavailable('请求超时')]);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.terms(source: source, allowAgree: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byType(forui.FCard)).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(find.byType(ZhixinHeader)).dy),
+    );
   });
 }

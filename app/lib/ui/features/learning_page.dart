@@ -1825,9 +1825,11 @@ class _LearningPageState extends State<LearningPage>
                     moreMenu(itemsBuilder: () => _menuItems(view)),
                 ],
               ),
-              child: view == null
-                  ? _readPlaceholder(context)
-                  : _questionBody(context, view),
+              child: Builder(
+                builder: (context) => view == null
+                    ? _readPlaceholder(context)
+                    : _questionBody(context, view),
+              ),
             ),
           ),
         );

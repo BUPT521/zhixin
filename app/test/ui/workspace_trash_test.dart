@@ -1,3 +1,5 @@
+import 'package:zhixin/ui/design/zhixin_header.dart';
+import 'package:zhixin/ui/features/trash_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +41,24 @@ void main() {
     });
 
     await openMineEntry(tester, '回收站');
+    final trashList = find
+        .descendant(of: find.byType(TrashPage), matching: find.byType(ListView))
+        .first;
+    final trashHeader = find
+        .descendant(
+          of: find.byType(TrashPage),
+          matching: find.byType(ZhixinHeader),
+        )
+        .first;
+    final inset = tester
+        .widget<ListView>(trashList)
+        .padding!
+        .resolve(TextDirection.ltr)
+        .top;
+    expect(
+      tester.getTopLeft(trashList).dy + inset,
+      greaterThanOrEqualTo(tester.getBottomLeft(trashHeader).dy),
+    );
     expect(find.text('回收站'), findsOneWidget);
     expect(find.text('期末复习'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);

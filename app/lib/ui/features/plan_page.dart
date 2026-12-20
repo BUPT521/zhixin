@@ -250,16 +250,20 @@ class _PlanPageState extends State<PlanPage> with FailureReporting<PlanPage> {
     );
   }
 
-  Widget _loading(ZhixinTheme theme) => ListView(
-    padding: theme.space.scrollInsets(context, top: theme.space.xs),
-    children: const [ListSkeleton(rows: 3)],
+  Widget _loading(ZhixinTheme theme) => Builder(
+    builder: (context) => ListView(
+      padding: theme.space.scrollInsets(context, top: theme.space.xs),
+      children: const [ListSkeleton(rows: 3)],
+    ),
   );
 
-  Widget _errorNotice(ZhixinTheme theme) => ListView(
-    padding: theme.space.scrollInsets(context, top: theme.space.xs),
-    children: [
-      InlineNotice(message: _error ?? '事项读取失败，请刷新本机数据后重试。', onRetry: _reload),
-    ],
+  Widget _errorNotice(ZhixinTheme theme) => Builder(
+    builder: (context) => ListView(
+      padding: theme.space.scrollInsets(context, top: theme.space.xs),
+      children: [
+        InlineNotice(message: _error ?? '事项读取失败，请刷新本机数据后重试。', onRetry: _reload),
+      ],
+    ),
   );
 
   Widget _loaded(
