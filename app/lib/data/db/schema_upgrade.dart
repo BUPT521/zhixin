@@ -1334,6 +1334,7 @@ Future<void> _populateUpgradedDatabaseV37(
         key.startsWith('plugin.enabled.') ||
         key == 'sync_last_seq' ||
         key == 'sync_generation' ||
+        key == 'sync_last_synced_at' ||
         key == 'sync_baseline_push_started') {
       continue;
     }
