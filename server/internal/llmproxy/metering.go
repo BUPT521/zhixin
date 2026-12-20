@@ -94,55 +94,79 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 					slog.Int64("cost_micro_yuan", actual),
 					slog.String("error", err.Error()))
 			}
-			if p.usage == nil || result.notSent {
+			if result.notSent {
 				return
 			}
 			canceled := result.clientCanceled || r.Context().Err() != nil
-			p.recordRouteUsage(r.Context(), RouteUsage{
-				Day: day,
-				RouteUsageKey: RouteUsageKey{
-					Kind: model.Kind, Model: model.Name, ProviderID: route.ProviderID, UpstreamModel: route.UpstreamModel,
-				},
-				UsageCounts: routeAttemptUsage(model.Kind, result, actual, first, canceled),
+			p.logRouteUsage(r.Context(), routeUsageEvent{
+				day: day, kind: model.Kind, model: model.Name,
+				providerID: route.ProviderID, upstreamModel: route.UpstreamModel,
+				first: first, canceled: canceled, costMicroYuan: actual, result: result,
 			})
 		}, nil
 	}
 }
 
-// routeAttemptUsage records raw upstream tokens separately from quota settlement.
-func routeAttemptUsage(kind Kind, result attemptResult, costMicroYuan int64, first, canceled bool) UsageCounts {
-	counts := UsageCounts{
-		Attempts: 1, InputTokens: result.usage.Input, CachedTokens: result.usage.Cached,
-		CostMicroYuan: costMicroYuan,
+// routeUsageEvent 是一次路由尝试的用量与结果，只写成一条结构化日志，不落库
+// （ADR-0156 决定 2）。字段与原来的 llm_route_usage 列一一对应：来源、模型、
+// 用途、token 量、成本与这次尝试的结果。
+type routeUsageEvent struct {
+	day           string
+	kind          Kind
+	model         string
+	providerID    string
+	upstreamModel string
+	first         bool
+	canceled      bool
+	costMicroYuan int64
+	result        attemptResult
+}
+
+// logRouteUsage 把一次尝试写成一条结构化日志。token 量与成本按原来的口径取值：
+// 有来源用量时记上游报告的合计，没有时记估算；估算量单独一列，按 0 结算的尝试
+// 也留得下原本的量。
+func (p *Proxy) logRouteUsage(ctx context.Context, ev routeUsageEvent) {
+	tokens, estimated := routeAttemptTokens(ev.result)
+	outcome := "success"
+	switch {
+	case !ev.result.success && ev.result.outputLimited:
+		outcome = "truncated"
+	case !ev.result.success && ev.canceled:
+		outcome = "canceled"
+	case !ev.result.success:
+		outcome = "failed"
 	}
-	// 估算列每次都记同一份数字：没有来源用量的尝试由 billedTokens 填好，按 0
-	// 结算的尝试因此也留得下原本的量。
-	counts.EstimatedTokens = result.estimated
+	p.log.Info("llm route usage",
+		slog.String("request_id", httpx.RequestIDFrom(ctx)),
+		slog.String("day", ev.day),
+		slog.String("kind", string(ev.kind)),
+		slog.String("model", ev.model),
+		slog.String("provider_id", ev.providerID),
+		slog.String("upstream_model", ev.upstreamModel),
+		slog.Bool("first_attempt", ev.first),
+		slog.String("outcome", outcome),
+		slog.Bool("unbilled", ev.result.unbilled),
+		slog.Int64("tokens", tokens),
+		slog.Int64("estimated_tokens", estimated),
+		slog.Int64("input_tokens", ev.result.usage.Input),
+		slog.Int64("cached_tokens", ev.result.usage.Cached),
+		slog.Bool("cached_reported", ev.result.usage.CachedReported),
+		slog.Int64("cost_micro_yuan", ev.costMicroYuan))
+}
+
+// routeAttemptTokens 返回这次尝试要记的 token 合计与估算量。来源报告了用量时
+// 两者各按报告值与估算值；上游拒绝或没有带回用量时合计记 0，估算量照样记下；
+// 没有来源用量但按估算结算时两者是同一个数。
+func routeAttemptTokens(result attemptResult) (tokens, estimated int64) {
+	estimated = result.estimated
 	switch {
 	case result.unbilled:
-		// 上游拒绝请求或没有带回用量时按 0 结算，保留尝试次数；估算的输入只记
-		// 进估算列，后台看得见这类尝试原本的量。
+		return 0, estimated
 	case result.usage.Total() > 0:
-		counts.Tokens = result.usage.Total()
+		return result.usage.Total(), estimated
 	default:
-		// 没有来源用量、按估算结算：Token 合计与估算列是同一个数。
-		counts.Tokens = result.estimated
+		return estimated, estimated
 	}
-	if first {
-		counts.FirstAttempts = 1
-	} else {
-		counts.FailoverAttempts = 1
-	}
-	counts.recordCache(kind, first, result.usage)
-	switch {
-	case result.success:
-		counts.Successes = 1
-	case result.outputLimited:
-		counts.TruncatedAttempts = 1
-	case canceled:
-		counts.CanceledAttempts = 1
-	}
-	return counts
 }
 
 // settledUsage 返回一次尝试应当结算的原始用量，并把估算列要记的原始 token
@@ -177,14 +201,6 @@ func estimatedTokens(estimate Usage, result attemptResult) int64 {
 		return 0
 	}
 	return estimate.Input + result.outputEstimate
-}
-
-func (p *Proxy) recordRouteUsage(ctx context.Context, row RouteUsage) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := p.usage.AddRouteUsage(ctx, row); err != nil {
-		p.log.Error("record llm route usage", slog.String("request_id", httpx.RequestIDFrom(ctx)), slog.String("error", err.Error()))
-	}
 }
 
 // settle 即使客户端断开也结算本次预留。reserved 与 actual 都以微元计，

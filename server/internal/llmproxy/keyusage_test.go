@@ -87,8 +87,6 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	env := newTestServer(t, baseConfig(), nil)
 	env.quota.seedAccount(t, "account")
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	r := httptest.NewRequest(http.MethodPost, "/v1/llm/responses", nil)
@@ -108,9 +106,8 @@ func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unsent attempt should not appear in account usage: %+v, %v", rows, err)
 	}
-	routes, err := usage.RouteUsage(t.Context(), day, day)
-	if err != nil || len(routes) != 0 {
-		t.Fatalf("unsent attempt should not appear in route usage: %+v, %v", routes, err)
+	if records := env.log.routeUsage(t); len(records) != 0 {
+		t.Fatalf("unsent attempt should not appear in route usage: %+v", records)
 	}
 	if cost, err := env.quota.InstanceUsed(t.Context(), day); err != nil || cost != 0 {
 		t.Fatalf("instance reservation was not released: %d, %v", cost, err)

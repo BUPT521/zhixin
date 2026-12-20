@@ -104,9 +104,7 @@ func TestReporterUsesServerDayBoundary(t *testing.T) {
 		t.Skipf("缺少时区数据: %v", err)
 	}
 	store := OpenTestStore(t, "u1", "user-1")
-	if err := store.MarkInstallActive(context.Background(), "install-a", "2026-12-01"); err != nil {
-		t.Fatalf("mark install: %v", err)
-	}
+	store.markInstallActive(t, "install-a", "2026-12-01")
 	reporter := newTestReporter(store, loc, time.Date(2026, 11, 30, 16, 30, 0, 0, time.UTC))
 	report, err := reporter.Report(context.Background(), 1)
 	if err != nil {

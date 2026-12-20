@@ -72,9 +72,9 @@ type KeyUsageStore interface {
 	KeyUsage(ctx context.Context, from, to, userID string) ([]KeyUsage, error)
 }
 
-// KeyUsage 汇总区间内按密钥分开记的用量。参数与 /admin/v1/usage 相同：days 含
-// 今天，按服务端时区计算。响应里的 micro_yuan_per_point 与核销同一配置，后台据此把
-// 聊天和嵌入的成本微元合计折成参考积分，各用途的用量仍单独列出。
+// KeyUsage 汇总区间内按密钥分开记的用量。days 含今天，按服务端时区计算。
+// 响应里的 micro_yuan_per_point 与核销同一配置，后台据此把聊天和嵌入的成本微元
+// 合计折成参考积分，各用途的用量仍单独列出。
 func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1KeyUsageParams) {
 	days := httpx.Deref(params.Days, 7)
 	if days < 1 || days > 30 {

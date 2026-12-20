@@ -8,19 +8,6 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
 
-// MarkInstallActive 保存一次匿名活跃；同一安装标识同一天重复上报由主键冲突
-// 忽略，客户端重试是幂等的。
-func (s *Store) MarkInstallActive(ctx context.Context, hash, day string) error {
-	date, err := pgDate(day)
-	if err != nil {
-		return err
-	}
-	return s.q.MarkInstallActive(ctx, db.MarkInstallActiveParams{
-		InstallHash: hash,
-		Day:         date,
-	})
-}
-
 // RecordInstallActive 在同一事务里写入匿名活跃、全设备日活（含可选的版本与
 // 平台）与功能位；同一个安装同一天重复上报只更新缺失的版本平台，功能位由主键
 // 忽略冲突。

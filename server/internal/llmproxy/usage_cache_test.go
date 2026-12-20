@@ -125,8 +125,6 @@ func TestRouteUsageRecordsCachedTokens(t *testing.T) {
 		putModel(t, c, ModelRecord{Name: "plain", Kind: KindChat, Routes: []Route{{ProviderID: "plain", UpstreamModel: "a"}}})
 		putModel(t, c, ModelRecord{Name: "stream", Kind: KindChat, Routes: []Route{{ProviderID: "stream", UpstreamModel: "b"}}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "cache@b.cn")
 
 	nonStreamBody := []byte(`{"model":"plain","input":[{"type":"message","role":"user","content":"hi"}]}`)
@@ -145,24 +143,28 @@ func TestRouteUsageRecordsCachedTokens(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("应有两条路由的用量，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 2 {
+		t.Fatalf("应有两条路由用量的日志，得到 %+v", records)
 	}
-	type want struct{ input, cached, reports int64 }
-	expected := map[string]want{"plain": {120, 90, 1}, "stream": {200, 150, 1}}
-	for _, row := range rows {
-		w, ok := expected[row.ProviderID]
+	type want struct {
+		input, cached int64
+		reported      bool
+	}
+	expected := map[string]want{
+		"plain":  {120, 90, true},
+		"stream": {200, 150, true},
+	}
+	for _, record := range records {
+		w, ok := expected[usageString(t, record, "provider_id")]
 		if !ok {
-			t.Fatalf("意外的来源 %q", row.ProviderID)
+			t.Fatalf("意外的来源 %q", usageString(t, record, "provider_id"))
 		}
-		if row.InputTokens != w.input || row.CachedTokens != w.cached ||
-			row.FirstInputTokens != w.input || row.FirstCachedTokens != w.cached ||
-			row.FirstInputReports != w.reports || row.FirstCachedReports != w.reports {
-			t.Fatalf("%s 的输入与命中量不对：%+v", row.ProviderID, row.UsageCounts)
-		}
-		if row.FailoverInputReports != 0 || row.FailoverCachedReports != 0 {
-			t.Fatalf("%s 没有换路，换路栏应为空：%+v", row.ProviderID, row.UsageCounts)
+		if usageInt(t, record, "input_tokens") != w.input ||
+			usageInt(t, record, "cached_tokens") != w.cached ||
+			usageBool(t, record, "cached_reported") != w.reported ||
+			!usageBool(t, record, "first_attempt") {
+			t.Fatalf("%s 的输入与命中量不对：%+v", usageString(t, record, "provider_id"), record)
 		}
 	}
 }
@@ -180,8 +182,6 @@ func TestRouteUsageSeparatesUnreportedCache(t *testing.T) {
 		putProvider(t, c, box, "quiet", quiet.URL, "k3")
 		putModel(t, c, ModelRecord{Name: "quiet", Kind: KindChat, Routes: []Route{{ProviderID: "quiet", UpstreamModel: "c"}}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "quiet@b.cn")
 
 	body := []byte(`{"model":"quiet","input":[{"type":"message","role":"user","content":"hi"}]}`)
@@ -191,16 +191,16 @@ func TestRouteUsageSeparatesUnreportedCache(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 1 {
+		t.Fatalf("应有一条路由用量的日志，得到 %+v", records)
 	}
-	row := rows[0].UsageCounts
-	if row.FirstInputReports != 1 || row.FirstCachedReports != 0 {
-		t.Fatalf("缺报应只记输入上报：%+v", row)
+	record := records[0]
+	if usageBool(t, record, "cached_reported") {
+		t.Fatalf("来源没有给 cached_tokens 时不应记为已报告：%+v", record)
 	}
-	if row.InputTokens != 300 || row.CachedTokens != 0 || row.FirstInputTokens != 300 {
-		t.Fatalf("输入量与命中量不对：%+v", row)
+	if usageInt(t, record, "input_tokens") != 300 || usageInt(t, record, "cached_tokens") != 0 {
+		t.Fatalf("输入量与命中量不对：%+v", record)
 	}
 }
 
@@ -228,8 +228,6 @@ func TestRouteUsageSplitsCacheByAttemptOrder(t *testing.T) {
 			{ProviderID: "up", UpstreamModel: "b", Priority: 1},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "failover-cache@b.cn")
 
 	body := []byte(`{"model":"chat","input":[{"type":"message","role":"user","content":"hi"}]}`)
@@ -239,39 +237,24 @@ func TestRouteUsageSplitsCacheByAttemptOrder(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil {
-		t.Fatalf("读路由用量：%v", err)
+	records := env.log.routeUsage(t)
+	if len(records) != 2 {
+		t.Fatalf("应有首次与换路两条用量日志，得到 %+v", records)
 	}
-	var total UsageCounts
-	for _, row := range rows {
-		total.add(row.UsageCounts)
+	byFirst := map[bool]map[string]any{}
+	for _, record := range records {
+		byFirst[usageBool(t, record, "first_attempt")] = record
 	}
-	if total.FirstInputReports != 0 || total.FirstCachedReports != 0 {
-		t.Fatalf("被挡回来的首次尝试没有用量，不应进入缓存统计：%+v", total)
+	first, failover := byFirst[true], byFirst[false]
+	if first == nil || failover == nil {
+		t.Fatalf("应有一条首次尝试与一条换路尝试，得到 %+v", records)
 	}
-	if total.FailoverInputReports != 1 || total.FailoverCachedReports != 1 ||
-		total.FailoverInputTokens != 500 || total.FailoverCachedTokens != 400 {
-		t.Fatalf("换路栏不对：%+v", total)
+	if usageBool(t, first, "cached_reported") || usageInt(t, first, "input_tokens") != 0 {
+		t.Fatalf("被挡回来的首次尝试没有用量，不应进入缓存统计：%+v", first)
 	}
-	if total.InputTokens != 500 || total.CachedTokens != 400 {
-		t.Fatalf("合计应等于换路栏：%+v", total)
-	}
-}
-
-// TestUsageCountsViewMapsCacheFields 核对缓存分项原样交到后台接口：八列各自落到
-// 对应的字段，折算与展示拿到的就是记录下来的数字。
-func TestUsageCountsViewMapsCacheFields(t *testing.T) {
-	counts := UsageCounts{
-		FirstInputTokens: 11, FirstCachedTokens: 12, FailoverInputTokens: 13, FailoverCachedTokens: 14,
-		FirstInputReports: 15, FirstCachedReports: 16, FailoverInputReports: 17, FailoverCachedReports: 18,
-	}
-	view := counts.view()
-	got := [8]int64{
-		view.FirstInputTokens, view.FirstCachedTokens, view.FailoverInputTokens, view.FailoverCachedTokens,
-		view.FirstInputReports, view.FirstCachedReports, view.FailoverInputReports, view.FailoverCachedReports,
-	}
-	if want := [8]int64{11, 12, 13, 14, 15, 16, 17, 18}; got != want {
-		t.Fatalf("缓存分项映射不对：%v, 期望 %v", got, want)
+	if !usageBool(t, failover, "cached_reported") ||
+		usageInt(t, failover, "input_tokens") != 500 ||
+		usageInt(t, failover, "cached_tokens") != 400 {
+		t.Fatalf("换路尝试的输入与命中量不对：%+v", failover)
 	}
 }

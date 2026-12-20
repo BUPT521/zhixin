@@ -169,3 +169,18 @@ DO UPDATE SET generation = embedding_cache_generation.generation + 1;
 SELECT text_hash
 FROM embedding_vector
 WHERE model = sqlc.arg(model) AND text_hash = ANY(sqlc.arg(hashes)::text[]);
+
+-- name: AddEmbeddingCacheUsage :exec
+-- 嵌入池的查找命中与写入按自然日与模型累加（ADR-0030 实施方案第 5 节第 8 条）。
+-- 路由用量改走结构化日志之后，这里是唯一还落库的用量计数。
+INSERT INTO embedding_cache_usage (day, model, hits, writes)
+VALUES (sqlc.arg(day), sqlc.arg(model), sqlc.arg(hits), sqlc.arg(writes))
+ON CONFLICT (day, model) DO UPDATE SET
+  hits = embedding_cache_usage.hits + EXCLUDED.hits,
+  writes = embedding_cache_usage.writes + EXCLUDED.writes;
+
+-- name: ListEmbeddingCacheUsage :many
+SELECT day, model, hits, writes
+FROM embedding_cache_usage
+WHERE day BETWEEN sqlc.arg(from_day) AND sqlc.arg(to_day)
+ORDER BY day, model;

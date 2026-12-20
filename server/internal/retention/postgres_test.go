@@ -33,3 +33,14 @@ func (s *TestStore) hasDay(t *testing.T, kind, id, day string) bool {
 	}
 	return s.count(t, "SELECT count(*) FROM install_active WHERE install_hash=$1 AND day=$2", id, day) > 0
 }
+
+// markInstallActive 直接写一行匿名活跃，用于准备读数；RecordInstallActive 会
+// 连带写全设备日活，有些用例只需要 install_active 这一行。
+func (s *TestStore) markInstallActive(t *testing.T, hash, day string) {
+	t.Helper()
+	if _, err := s.SQL.Exec(t.Context(),
+		"INSERT INTO install_active (install_hash, day) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+		hash, day); err != nil {
+		t.Fatal(err)
+	}
+}

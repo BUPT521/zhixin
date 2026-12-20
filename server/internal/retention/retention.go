@@ -52,9 +52,6 @@ var ErrInvalid = errors.New("retention: invalid ping")
 
 // Store 保存活跃数据。记录写入 PostgreSQL。
 type Store interface {
-	// MarkInstallActive 保存一次匿名活跃。同一个安装标识在同一天重复上报只留
-	// 一行，交给存储的幂等写入处理。
-	MarkInstallActive(ctx context.Context, hash, day string) error
 	// RecordInstallActive 保存一次未登录活跃、全设备日活及其版本、平台与当天
 	// 功能位；三张表在同一个事务里幂等写入。
 	RecordInstallActive(ctx context.Context, hash, day, appVersion, platform string, features []string) error

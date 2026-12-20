@@ -1112,115 +1112,6 @@ type AdminSettingsInput struct {
 	RegisterEmailDomains []string `json:"register_email_domains"`
 }
 
-// AdminUsageCache defines model for AdminUsageCache.
-type AdminUsageCache struct {
-	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
-	Daily map[string]AdminUsageCacheCounts `json:"daily"`
-
-	// Hits 查找命中的条数合计
-	Hits int64 `json:"hits"`
-
-	// Model 对外模型名
-	Model string `json:"model"`
-
-	// Writes 写入池的条数合计
-	Writes int64 `json:"writes"`
-}
-
-// AdminUsageCacheCounts defines model for AdminUsageCacheCounts.
-type AdminUsageCacheCounts struct {
-	// Hits 查找命中的条数
-	Hits int64 `json:"hits"`
-
-	// Writes 写入池的条数
-	Writes int64 `json:"writes"`
-}
-
-// AdminUsageCounts defines model for AdminUsageCounts.
-type AdminUsageCounts struct {
-	// Attempts 尝试路由的次数，嵌入拆批仍计一次
-	Attempts int64 `json:"attempts"`
-
-	// CachedTokens input_tokens 中命中上游缓存的部分，用于计算缓存命中占比
-	CachedTokens int64 `json:"cached_tokens"`
-
-	// CanceledAttempts 客户端取消或断开时未完成的尝试
-	CanceledAttempts int64 `json:"canceled_attempts"`
-
-	// CostMicroYuan 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0
-	CostMicroYuan int64 `json:"cost_micro_yuan"`
-
-	// EstimatedTokens 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减
-	EstimatedTokens int64 `json:"estimated_tokens"`
-
-	// FailoverAttempts 同一请求内首次尝试失败后实际执行的路由尝试
-	FailoverAttempts int64 `json:"failover_attempts"`
-
-	// FailoverCachedReports 故障切换后的尝试中也给出 cached_tokens 的条数
-	FailoverCachedReports int64 `json:"failover_cached_reports"`
-
-	// FailoverCachedTokens 故障切换后的输入量中命中缓存的部分
-	FailoverCachedTokens int64 `json:"failover_cached_tokens"`
-
-	// FailoverInputReports 故障切换后的尝试中来源给出输入量的条数
-	FailoverInputReports int64 `json:"failover_input_reports"`
-
-	// FailoverInputTokens 故障切换后执行的尝试报告的输入量之和
-	FailoverInputTokens int64 `json:"failover_input_tokens"`
-
-	// FirstAttempts 每次请求首次执行的路由尝试
-	FirstAttempts int64 `json:"first_attempts"`
-
-	// FirstCachedReports 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数
-	FirstCachedReports int64 `json:"first_cached_reports"`
-
-	// FirstCachedTokens 首次尝试的输入量中命中缓存的部分
-	FirstCachedTokens int64 `json:"first_cached_tokens"`
-
-	// FirstInputReports 首次尝试中来源给出输入量的条数
-	FirstInputReports int64 `json:"first_input_reports"`
-
-	// FirstInputTokens 首次尝试报告的输入量之和
-	FirstInputTokens int64 `json:"first_input_tokens"`
-
-	// InputTokens 上游报告的输入量之和；没有报告时为 0
-	InputTokens int64 `json:"input_tokens"`
-	Successes   int64 `json:"successes"`
-
-	// Tokens 原始 token 合计；按 0 结算的尝试不计入，嵌入没有用量时的估算量只记在 estimated_tokens
-	Tokens int64 `json:"tokens"`
-
-	// TruncatedAttempts 达到输出上限的尝试
-	TruncatedAttempts int64 `json:"truncated_attempts"`
-}
-
-// AdminUsageDay defines model for AdminUsageDay.
-type AdminUsageDay struct {
-	Chat      AdminUsageCounts   `json:"chat"`
-	Day       openapi_types.Date `json:"day"`
-	Embedding AdminUsageCounts   `json:"embedding"`
-}
-
-// AdminUsageReport defines model for AdminUsageReport.
-type AdminUsageReport struct {
-	// Cache 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
-	Cache    []AdminUsageCache `json:"cache"`
-	Daily    []AdminUsageDay   `json:"daily"`
-	Routes   []AdminUsageRoute `json:"routes"`
-	Timezone string            `json:"timezone"`
-}
-
-// AdminUsageRoute defines model for AdminUsageRoute.
-type AdminUsageRoute struct {
-	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
-	Daily         map[string]AdminUsageCounts `json:"daily"`
-	Kind          ModelKind                   `json:"kind"`
-	Model         string                      `json:"model"`
-	ProviderId    string                      `json:"provider_id"`
-	UpstreamModel string                      `json:"upstream_model"`
-	Usage         AdminUsageCounts            `json:"usage"`
-}
-
 // ApiKey defines model for ApiKey.
 type ApiKey struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -1912,12 +1803,6 @@ type GetAdminV1RetentionParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
 }
 
-// GetAdminV1UsageParams defines parameters for GetAdminV1Usage.
-type GetAdminV1UsageParams struct {
-	// Days 包含今天，按服务端时区计算
-	Days *int `form:"days,omitempty" json:"days,omitempty"`
-}
-
 // PostV1AuthLoginVerificationJSONBody defines body for PostV1AuthLoginVerification for application/json ContentType.
 type PostV1AuthLoginVerificationJSONBody struct {
 	Identifier string `json:"identifier"`
@@ -2526,9 +2411,6 @@ type ServerInterface interface {
 	// PutAdminV1Settings 更新可动态调整的实例运行配置
 	// (PUT /admin/v1/settings)
 	PutAdminV1Settings(w http.ResponseWriter, r *http.Request)
-	// GetAdminV1Usage 托管模型的每日用量与路由汇总
-	// (GET /admin/v1/usage)
-	GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params GetAdminV1UsageParams)
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -3501,39 +3383,6 @@ func (siw *ServerInterfaceWrapper) PutAdminV1Settings(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAdminV1Settings(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetAdminV1Usage operation middleware
-func (siw *ServerInterfaceWrapper) GetAdminV1Usage(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetAdminV1UsageParams
-
-	// ------------- Optional query parameter "days" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "days"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAdminV1Usage(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4865,7 +4714,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.DeleteAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.PutAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/providers/{id}/test", wrapper.PostAdminV1ProvidersIdTest)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/usage", wrapper.GetAdminV1Usage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/key-usage", wrapper.GetAdminV1KeyUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/retention", wrapper.GetAdminV1Retention)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues", wrapper.GetAdminV1ErrorsIssues)

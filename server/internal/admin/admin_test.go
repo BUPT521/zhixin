@@ -85,7 +85,6 @@ func TestRegisterUIServesAllAssets(t *testing.T) {
 		"/admin/icons.js":     "text/javascript; charset=utf-8",
 		"/admin/shared.js":    "text/javascript; charset=utf-8",
 		"/admin/catalog.js":   "text/javascript; charset=utf-8",
-		"/admin/usage.js":     "text/javascript; charset=utf-8",
 		"/admin/key-usage.js": "text/javascript; charset=utf-8",
 		"/admin/accounts.js":  "text/javascript; charset=utf-8",
 		"/admin/retention.js": "text/javascript; charset=utf-8",

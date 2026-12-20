@@ -50,6 +50,7 @@ type testEnv struct {
 	catalog Catalog
 	box     *config.Box
 	proxy   *Proxy
+	log     *usageLog
 }
 
 func baseConfig() config.LLMConfig {
@@ -71,7 +72,8 @@ func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *conf
 	t.Helper()
 	quota := OpenTestStore(t)
 	authSvc := auth.NewService(quota, time.Hour, 24*time.Hour)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logs := &usageLog{}
+	log := slog.New(slog.NewJSONHandler(logs, nil))
 	catalog := quota
 	box := config.Random()
 	if setup != nil {
@@ -88,7 +90,7 @@ func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *conf
 		testAPI{p: proxy},
 		auth.Middleware(authSvc, log),
 	))
-	return &testEnv{c: c, authSvc: authSvc, quota: quota, catalog: catalog, box: box, proxy: proxy}
+	return &testEnv{c: c, authSvc: authSvc, quota: quota, catalog: catalog, box: box, proxy: proxy, log: logs}
 }
 
 // signIn 注册一个测试账号并返回访问令牌。
@@ -1182,13 +1184,14 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 	if q.Used != 0 || q.EmbUsed != 0 {
 		t.Fatalf("没有来源用量不应扣额度：%+v", q)
 	}
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 1 {
+		t.Fatalf("应有一条路由用量的日志，得到 %+v", records)
 	}
-	row := rows[0].UsageCounts
-	if row.Tokens != 0 || row.EstimatedTokens != 9 || row.Successes != 1 {
-		t.Fatalf("估算量应只进统计列：%+v", row)
+	row := records[0]
+	if usageInt(t, row, "tokens") != 0 || usageInt(t, row, "estimated_tokens") != 9 ||
+		usageString(t, row, "outcome") != "success" {
+		t.Fatalf("估算量应只进估算字段：%+v", row)
 	}
 }
 
@@ -1243,13 +1246,14 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 			if q.Used != 0 || q.EmbUsed != 0 {
 				t.Fatalf("失败不应扣额度：%+v", q)
 			}
-			rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-			if err != nil || len(rows) != 1 {
-				t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
+			records := env.log.routeUsage(t)
+			if len(records) != 1 {
+				t.Fatalf("应有一条路由用量的日志，得到 %+v", records)
 			}
-			row := rows[0].UsageCounts
-			if row.Tokens != 0 || row.EstimatedTokens != 16 || row.Attempts != 1 {
-				t.Fatalf("估算量应只进统计列：%+v", row)
+			row := records[0]
+			if usageInt(t, row, "tokens") != 0 || usageInt(t, row, "estimated_tokens") != 16 ||
+				usageString(t, row, "outcome") != "failed" {
+				t.Fatalf("估算量应只进估算字段：%+v", row)
 			}
 		})
 	}

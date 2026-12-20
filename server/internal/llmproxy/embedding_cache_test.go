@@ -17,7 +17,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
@@ -203,45 +202,6 @@ func TestEmbeddingCacheSharedAcrossAccounts(t *testing.T) {
 	rows, err := usage.EmbeddingCacheUsage(context.Background(), env.proxy.day(), env.proxy.day())
 	if err != nil || len(rows) != 1 || rows[0].Model != "zhixin-embed" || rows[0].Hits != 1 || rows[0].Writes != 1 {
 		t.Fatalf("嵌入池计数：%+v %v", rows, err)
-	}
-}
-
-// TestAdminUsageReportIncludesEmbeddingCache 守住 ADR-0030 实施方案第 5 节第 8
-// 条：查找命中与写入按模型汇总进后台的路由统计，不含文本与哈希。
-func TestAdminUsageReportIncludesEmbeddingCache(t *testing.T) {
-	env, _, tokens := newCacheTestServer(t)
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
-	texts := inputs(2)
-	if code := postEmbeddings(t, env, tokens.AccessToken, texts, true); code != http.StatusOK {
-		t.Fatalf("embeddings: %d", code)
-	}
-	hashes := []string{textHash(texts[0]), textHash(texts[1])}
-	var out lookupPayload
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings/lookup", tokens.AccessToken,
-		map[string]any{"model": "zhixin-embed", "hashes": hashes}, &out); code != http.StatusOK {
-		t.Fatalf("lookup: %d", code)
-	}
-
-	admin := NewAdmin(env.proxy, env.catalog, env.box, 1<<20)
-	rec := httptest.NewRecorder()
-	admin.Usage(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/usage?days=1", nil), api.GetAdminV1UsageParams{})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("admin usage: %d %s", rec.Code, rec.Body.String())
-	}
-	var report api.AdminUsageReport
-	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
-		t.Fatalf("decode report: %v", err)
-	}
-	if len(report.Cache) != 1 {
-		t.Fatalf("按模型应有一条缓存计数：%+v", report.Cache)
-	}
-	row := report.Cache[0]
-	if row.Model != "zhixin-embed" || row.Hits != 2 || row.Writes != 2 {
-		t.Fatalf("缓存计数不对：%+v", row)
-	}
-	if len(row.Daily) != 1 {
-		t.Fatalf("应按日给出一条：%+v", row.Daily)
 	}
 }
 

@@ -1386,26 +1386,6 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProbe" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
-  /admin/v1/usage:
-    get:
-      tags: [admin]
-      security: [{ admin: [] }]
-      summary: 托管模型的每日用量与路由汇总
-      description: 只读视图。按日给出对话与嵌入的用量，按路由给出区间总量与逐日用量；另按模型给出嵌入池的查找命中与写入条数，不含账号、文本与哈希。
-      parameters:
-        - name: days
-          in: query
-          description: 包含今天，按服务端时区计算
-          schema: { type: integer, minimum: 1, maximum: 30, default: 7 }
-      responses:
-        "200":
-          description: 按日及按路由汇总的托管调用
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AdminUsageReport" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
   /admin/v1/key-usage:
     get:
       tags: [admin]
@@ -2124,81 +2104,6 @@ components:
         `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
         向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
         来源时为 `openai`。
-    AdminUsageCounts:
-      type: object
-      required: [attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens, input_tokens, cached_tokens, first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens, first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports, cost_micro_yuan]
-      properties:
-        attempts: { type: integer, format: int64, description: 尝试路由的次数，嵌入拆批仍计一次 }
-        first_attempts: { type: integer, format: int64, description: 每次请求首次执行的路由尝试 }
-        failover_attempts: { type: integer, format: int64, description: 同一请求内首次尝试失败后实际执行的路由尝试 }
-        successes: { type: integer, format: int64 }
-        truncated_attempts: { type: integer, format: int64, description: 达到输出上限的尝试 }
-        canceled_attempts: { type: integer, format: int64, description: 客户端取消或断开时未完成的尝试 }
-        tokens: { type: integer, format: int64, description: 原始 token 合计；按 0 结算的尝试不计入，嵌入没有用量时的估算量只记在 estimated_tokens }
-        estimated_tokens: { type: integer, format: int64, description: 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减 }
-        input_tokens: { type: integer, format: int64, description: 上游报告的输入量之和；没有报告时为 0 }
-        cached_tokens: { type: integer, format: int64, description: input_tokens 中命中上游缓存的部分，用于计算缓存命中占比 }
-        first_input_tokens: { type: integer, format: int64, description: 首次尝试报告的输入量之和 }
-        first_cached_tokens: { type: integer, format: int64, description: 首次尝试的输入量中命中缓存的部分 }
-        failover_input_tokens: { type: integer, format: int64, description: 故障切换后执行的尝试报告的输入量之和 }
-        failover_cached_tokens: { type: integer, format: int64, description: 故障切换后的输入量中命中缓存的部分 }
-        first_input_reports: { type: integer, format: int64, description: 首次尝试中来源给出输入量的条数 }
-        first_cached_reports: { type: integer, format: int64, description: 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数 }
-        failover_input_reports: { type: integer, format: int64, description: 故障切换后的尝试中来源给出输入量的条数 }
-        failover_cached_reports: { type: integer, format: int64, description: 故障切换后的尝试中也给出 cached_tokens 的条数 }
-        cost_micro_yuan: { type: integer, format: int64, description: 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0 }
-    AdminUsageDay:
-      type: object
-      required: [day, chat, embedding]
-      properties:
-        day: { type: string, format: date }
-        chat: { $ref: "#/components/schemas/AdminUsageCounts" }
-        embedding: { $ref: "#/components/schemas/AdminUsageCounts" }
-    AdminUsageRoute:
-      type: object
-      required: [model, kind, provider_id, upstream_model, usage, daily]
-      properties:
-        model: { type: string }
-        kind: { $ref: "#/components/schemas/ModelKind" }
-        provider_id: { type: string }
-        upstream_model: { type: string }
-        usage: { $ref: "#/components/schemas/AdminUsageCounts" }
-        daily:
-          type: object
-          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
-          additionalProperties: { $ref: "#/components/schemas/AdminUsageCounts" }
-    AdminUsageCacheCounts:
-      type: object
-      required: [hits, writes]
-      properties:
-        hits: { type: integer, format: int64, description: 查找命中的条数 }
-        writes: { type: integer, format: int64, description: 写入池的条数 }
-    AdminUsageCache:
-      type: object
-      required: [model, hits, writes, daily]
-      properties:
-        model: { type: string, description: 对外模型名 }
-        hits: { type: integer, format: int64, description: 查找命中的条数合计 }
-        writes: { type: integer, format: int64, description: 写入池的条数合计 }
-        daily:
-          type: object
-          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
-          additionalProperties: { $ref: "#/components/schemas/AdminUsageCacheCounts" }
-    AdminUsageReport:
-      type: object
-      required: [timezone, daily, routes, cache]
-      properties:
-        timezone: { type: string }
-        daily:
-          type: array
-          items: { $ref: "#/components/schemas/AdminUsageDay" }
-        routes:
-          type: array
-          items: { $ref: "#/components/schemas/AdminUsageRoute" }
-        cache:
-          type: array
-          description: 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
-          items: { $ref: "#/components/schemas/AdminUsageCache" }
     AdminKeyUsageCounts:
       type: object
       required: [cost_micro_yuan, reserved_micro_yuan, input_tokens, cached_tokens, attempts, failures]

@@ -27,7 +27,7 @@ import (
 
 // dropSchemaTables 是重建测试库之前要删掉的表，与 schema.sql 的表一一对应。
 // 漏一张会让残留的旧表挡住下一次建表，testSchemaTables 在无数据库时也会核对。
-const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_route_usage, llm_health, llm_route, llm_model, llm_provider, pdf_page_cache, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
+const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_health, llm_route, llm_model, llm_provider, pdf_page_cache, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
 
 // newTestStore 连一个真实的 PostgreSQL 并整份建表。
 //
@@ -62,7 +62,7 @@ func newTestStoreWith(t *testing.T, objects objectstore.Store) *Store {
 	return st
 }
 
-// TestDropListCoversSchema 核对删表清单与 schema.sql 的表一一对应（32 张）。清单
+// TestDropListCoversSchema 核对删表清单与 schema.sql 的表一一对应（36 张）。清单
 // 多一张是无害的，少一张会让重建后的库里留下旧表，下一次建表在 CI 上失败；这条
 // 用例不需要数据库，改动 schema.sql 时立刻能发现两边漂移。
 func TestDropListCoversSchema(t *testing.T) {
@@ -84,8 +84,8 @@ func TestDropListCoversSchema(t *testing.T) {
 	for _, name := range strings.Split(listed, ",") {
 		got = append(got, strings.TrimSpace(name))
 	}
-	if len(want) != 37 {
-		t.Fatalf("schema.sql 应有 37 张表，实际 %d: %v", len(want), want)
+	if len(want) != 36 {
+		t.Fatalf("schema.sql 应有 36 张表，实际 %d: %v", len(want), want)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("删表清单 %d 张，schema.sql %d 张: %v", len(got), len(want), got)

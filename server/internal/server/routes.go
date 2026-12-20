@@ -236,10 +236,6 @@ func (rt routes) GetAdminV1ErrorsIssuesIdEventsEventId(w http.ResponseWriter, r 
 	rt.errorsAdmin.GetEvent(w, r, id, eventID)
 }
 
-func (rt routes) GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1UsageParams) {
-	rt.llmAdmin.Usage(w, r, params)
-}
-
 func (rt routes) GetAdminV1Accounts(w http.ResponseWriter, r *http.Request, params api.GetAdminV1AccountsParams) {
 	rt.accounts.List(w, r, params)
 }

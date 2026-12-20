@@ -330,9 +330,6 @@ func newTestServerWithHandler(t *testing.T, store Store) (*testutil.Client, *Han
 // failingStore 模拟数据库写入失败，用来核对处理器把存储故障报成 500。
 type failingStore struct{}
 
-func (failingStore) MarkInstallActive(context.Context, string, string) error {
-	return errors.New("db down")
-}
 func (failingStore) RecordInstallActive(context.Context, string, string, string, string, []string) error {
 	return errors.New("db down")
 }

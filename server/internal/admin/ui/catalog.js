@@ -2,7 +2,6 @@ import {
   $, state, api, el, svgIcon, toast, copyChip, kindName, moment, clock, routeShare,
   formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave,
 } from './shared.js';
-import { openRouteUsage } from './usage.js';
 
 async function loadCatalog() {
   const token = state.token;
@@ -519,11 +518,6 @@ function routeRow(m, r, firstShare, configuredShare) {
         'aria-label': `探测 ${m.name} 的 ${r.provider_id} / ${r.upstream_model} 路由`,
         onclick: () => testModel(m, r),
       }, '探测'),
-      el('button', {
-        type: 'button', class: 'link',
-        'aria-label': `查看 ${m.name} 的 ${r.provider_id} / ${r.upstream_model} 路由用量`,
-        onclick: () => openRouteUsage(m, r),
-      }, '用量'),
       el('button', {
         type: 'button', class: 'link',
         'aria-label': `${r.enabled ? '停用' : '启用'} ${m.name} 的 ${r.provider_id} / ${r.upstream_model} 路由`,

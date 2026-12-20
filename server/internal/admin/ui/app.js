@@ -3,7 +3,6 @@ import {
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
 import { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention } from './catalog.js';
-import { loadUsage, resetUsage } from './usage.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
 import { loadRetention, resetRetention } from './retention.js';
@@ -206,7 +205,6 @@ function logout(msg) {
   const wasSignedIn = !$('#app').hidden;
   state.token = '';
   sessionStorage.removeItem('zhixin-admin-token');
-  resetUsage();
   resetKeyUsage();
   resetRetention();
   resetAccounts();
@@ -296,7 +294,6 @@ document.addEventListener('admin:catalog-updated', updateGlobalHealth);
 // ---- 标签页与 Hash 路由（桌面侧栏 + 移动端胶囊底栏 + Sheet） ----
 const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
 const loaders = {
-  usage: loadUsage,
   'key-usage': (userID) => (userID ? openKeyUsage(userID) : loadKeyUsage()),
   accounts: (userID) => (userID ? openAccountSearch(userID) : loadAccounts()),
   retention: loadRetention,
@@ -311,7 +308,7 @@ const mobilePill = mobileBar.querySelector('.bottom-bar-pill');
 const mobileMoreBtn = $('#mobile-more-btn');
 const mobileSheet = $('#mobile-nav-sheet');
 const mobileSheetList = $('#mobile-sheet-list');
-const mobileDirectTabs = new Set(['models', 'usage', 'accounts']);
+const mobileDirectTabs = new Set(['models', 'accounts']);
 
 const SHEET_GROUPS = [
   {
@@ -319,7 +316,6 @@ const SHEET_GROUPS = [
     items: [
       { id: 'models', label: '模型调度', icon: 'routes' },
       { id: 'providers', label: '上游来源', icon: 'sources' },
-      { id: 'usage', label: '路由统计', icon: 'usage' },
     ],
   },
   {
