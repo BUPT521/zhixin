@@ -1153,7 +1153,8 @@ func TestEmbeddingsInputValidation(t *testing.T) {
 
 // TestEmbeddingsWithoutUsageBillsNothing 核对来源回了 2xx 却没有 usage 时结算记
 // 0：估算的输入只进路由统计的估算列，既不扣账号额度，也不写进返回给客户端的
-// usage（ADR-0084）。两条输入共 13 字节，估算列记 13，Token 列仍是 0。
+// usage（ADR-0084）。两条输入（text-1 与 text-22）估算共 9 个 Token，估算列记 9，
+// Token 列仍是 0。
 func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
 	src.noUsage = true
@@ -1186,13 +1187,13 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 		t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
 	}
 	row := rows[0].UsageCounts
-	if row.Tokens != 0 || row.EstimatedTokens != 13 || row.Successes != 1 {
+	if row.Tokens != 0 || row.EstimatedTokens != 9 || row.Successes != 1 {
 		t.Fatalf("估算量应只进统计列：%+v", row)
 	}
 }
 
 // TestEmbeddingsDoNotBillFailures 核对连接失败、来源拒绝与响应读不出来都不按
-// 输入字节扣额度：三条路径的批次都记 0，估算的 24 字节只进统计的估算列。
+// 输入估算扣额度：三条路径的批次都记 0，估算的 16 个 Token 只进统计的估算列。
 func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	closedURL := closed.URL
@@ -1247,7 +1248,7 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 				t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
 			}
 			row := rows[0].UsageCounts
-			if row.Tokens != 0 || row.EstimatedTokens != 24 || row.Attempts != 1 {
+			if row.Tokens != 0 || row.EstimatedTokens != 16 || row.Attempts != 1 {
 				t.Fatalf("估算量应只进统计列：%+v", row)
 			}
 		})

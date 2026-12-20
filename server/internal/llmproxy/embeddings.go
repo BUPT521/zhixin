@@ -193,7 +193,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 }
 
 // parseInputs 接受字符串或字符串数组；token 数组之类的形式不转发，因为服务端
-// 要按条拆批，也要在没有拿到用量时按输入字节记录估算量。
+// 要按条拆批，也要在没有拿到用量时按输入文本记录估算的 Token 数。
 func parseInputs(raw json.RawMessage) ([]string, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("input is required")
@@ -318,20 +318,20 @@ func (res embedResult) failure() string {
 type chunkOut struct {
 	resp rawResponse
 	err  error
-	// tokens 是来源报告的用量；没有拿到用量的批次记 0，不拿输入字节数顶替。
+	// tokens 是来源报告的用量；没有拿到用量的批次记 0，不拿输入估算顶替。
 	tokens int64
-	// estimated 是没有拿到用量的批次按输入字节估算的量，只进路由统计。
+	// estimated 是没有拿到用量的批次按输入文本估算的 Token 数，只进路由统计。
 	estimated int64
 }
 
-// embeddingEstimate 返回一批输入的总字节数，用于预留与失败尝试的统计估算；
-// 它不是 token 数，不能直接当用量结算。
+// embeddingEstimate 返回一批输入按 estimateEmbeddingTextTokens 估算的总 Token
+// 数，用于预留与失败尝试的统计估算；它是估算值，结算只认来源报告的 usage。
 func embeddingEstimate(inputs []string) int64 {
-	var size int64
+	var tokens int64
 	for _, s := range inputs {
-		size += int64(len(s))
+		tokens += estimateEmbeddingTextTokens(s)
 	}
-	return size
+	return tokens
 }
 
 // embedBytes 是一次嵌入请求在实例预算里占用的字节数：各批正文合计不超过一个
