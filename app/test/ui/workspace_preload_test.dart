@@ -63,22 +63,22 @@ void main() {
     }))!;
     await settle(tester);
 
-    // 切栏的第一帧就是内容：学习库默认的题目页签与“我的”都不再在滑入时摆一段骨架。
+    // 切栏的第一帧就是内容：学习库默认的讨论页签与“我的”都不再在滑入时摆一段骨架。
     await tester.tap(_bottomTab(tabLearning));
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
     expect(
-      find.byKey(ValueKey('question-row-${seeded.questionId}')),
+      find.byKey(ValueKey('record-row-${seeded.conversationId}')),
       findsOneWidget,
     );
     await settle(tester);
 
-    // 讨论页签也一起预读了，切过去的第一帧直接是记录。
-    await tester.tap(_libraryTab(recordsTabDiscussions));
+    // 题目页签也一起预读了，切过去的第一帧直接是记录。
+    await tester.tap(_libraryTab(recordsTabQuestions));
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
     expect(
-      find.byKey(ValueKey('record-row-${seeded.conversationId}')),
+      find.byKey(ValueKey('question-row-${seeded.questionId}')),
       findsOneWidget,
     );
     await settle(tester);
@@ -167,7 +167,7 @@ void main() {
     });
     await settle(tester);
 
-    // 底栏只有今天、学习库与我的；安排不再单独占一栏，目标与题目都收在学习库里。
+    // 底栏只有对话、学习库与我的；安排不再单独占一栏，课程与题目都收在学习库里。
     final bar = tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
     expect(bar.items.map((item) => item.label).toList(), [
       tabDialogue,
@@ -193,7 +193,7 @@ void main() {
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
     expect(
-      find.byKey(const ValueKey('records-questions-list')),
+      find.byKey(const ValueKey('records-discussions-list')),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('records-goal-chip-all')), findsOneWidget);
@@ -278,6 +278,9 @@ void main() {
     await settle(tester);
 
     await tester.tap(_bottomTab(tabLearning));
+    await settle(tester);
+    // 学习库默认落在讨论页签，题目筛选在题目页签里。
+    await tester.tap(_libraryTab(recordsTabQuestions));
     await settle(tester);
     final keptRow = find.byKey(ValueKey('question-row-${seeded.kept}'));
     final filteredRow = find.byKey(ValueKey('question-row-${seeded.filtered}'));
@@ -524,8 +527,10 @@ void main() {
         closeTo(greeting.right, 0.5),
       );
 
-      // 学习库默认题目页签，点题目行进入题目页。
+      // 学习库默认讨论页签，切到题目页签再点题目行进入题目页。
       await tester.tap(_bottomTab(tabLearning));
+      await settle(tester);
+      await tester.tap(_libraryTab(recordsTabQuestions));
       await settle(tester);
       await preview(tester, '$name-library');
       final questionRow = find.byKey(
