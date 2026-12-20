@@ -33,19 +33,12 @@ class StudySurface(private val activity: MainActivity) {
     }
 
     fun attach(messenger: BinaryMessenger) {
-        runCatching { StudyWidget.shortcuts(activity) }
+        runCatching { ActionWidget.shortcuts(activity) }
         clear()
         channel = MethodChannel(messenger, "com.zhixin.app/study").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "take" -> result.success(pending.also { pending = null })
-                    "widget" -> {
-                        val due = call.argument<Number>("due")?.toInt() ?: 0
-                        activity.getSharedPreferences(StudyWidget.PREFS, android.content.Context.MODE_PRIVATE)
-                            .edit().putInt(StudyWidget.KEY_DUE, due).apply()
-                        StudyWidget.refresh(activity)
-                        result.success(null)
-                    }
                     "clear" -> {
                         clear()
                         result.success(null)
@@ -129,11 +122,11 @@ class StudySurface(private val activity: MainActivity) {
 
     fun accept(intent: Intent?, fromNewIntent: Boolean) {
         val action = intent?.action ?: return
-        if (!action.startsWith(StudyWidget.PREFIX) ||
+        if (!action.startsWith(ActionWidget.PREFIX) ||
             (!fromNewIntent && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
         ) return
-        val key = action.removePrefix(StudyWidget.PREFIX)
-        if (key !in setOf("resume", "new", "recent", "next", "camera", "review", "focus") &&
+        val key = action.removePrefix(ActionWidget.PREFIX)
+        if (key !in setOf("resume", "new", "recent", "next", "camera") &&
             !key.matches(Regex("live-[0-9a-f]{32}"))
         ) return
         pending = key
@@ -195,7 +188,7 @@ class StudySurface(private val activity: MainActivity) {
                         setProgress(0, 0, true)
                     }
                 }
-                .setContentIntent(StudyWidget.pending(activity, token))
+                .setContentIntent(ActionWidget.pending(activity, token))
                 .setOngoing(ongoing)
                 .setAutoCancel(!ongoing)
                 .setShowWhen(ongoing)
