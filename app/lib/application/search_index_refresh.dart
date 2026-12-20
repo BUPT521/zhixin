@@ -461,76 +461,15 @@ extension _SearchIndexRefresh on SearchIndexService {
               if (!vectors.containsKey(hash))
                 (hash: hash, text: byHash[hash]!.first.text),
           ];
-          final batches = _embedBatches(missing, (job) => job.text);
-          var nextBatch = 0;
-          Future<void> worker() async {
-            while (sourceDown == null) {
-              final index = nextBatch++;
-              if (index >= batches.length) return;
-              _requireCurrent(generation);
-              final batch = batches[index];
-              final texts = [for (final job in batch) job.text];
-              var got = const <List<double>>[];
-              var ok = false;
-              for (
-                var attempt = 0;
-                attempt < SearchIndexService._embedBatchAttempts;
-                attempt++
-              ) {
-                try {
-                  got = await embedder.embedBatch(
-                    texts,
-                    purpose: EmbeddingPurpose.document,
-                    writeCache: writeCache,
-                  );
-                  ok = got.length == texts.length;
-                } on EmbeddingSourceUnavailable catch (error) {
-                  if (_closed || generation != _generation) rethrow;
-                  sourceDown ??= error;
-                  return;
-                } catch (_) {
-                  if (_closed || generation != _generation) rethrow;
-                  ok = false;
-                }
-                if (ok) break;
-              }
-              if (ok) {
-                for (var i = 0; i < batch.length; i++) {
-                  vectors[batch[i].hash] = got[i];
-                }
-                continue;
-              }
-              for (final job in batch) {
-                _requireCurrent(generation);
-                try {
-                  vectors[job.hash] = await embedder.embed(
-                    job.text,
-                    purpose: EmbeddingPurpose.document,
-                    writeCache: writeCache,
-                  );
-                } on EmbeddingSourceUnavailable catch (error) {
-                  if (_closed || generation != _generation) rethrow;
-                  sourceDown ??= error;
-                  return;
-                } catch (_) {
-                  if (_closed || generation != _generation) rethrow;
-                }
-              }
-            }
-          }
-
-          await Future.wait([
-            for (
-              var index = 0;
-              index <
-                  math.min(
-                    SearchIndexService._embedConcurrency,
-                    batches.length,
-                  );
-              index++
-            )
-              worker(),
-          ]);
+          final embeddedBatch = await runEmbeddingBatches(
+            embedder: embedder,
+            missing: missing,
+            writeCache: writeCache,
+            ensureCurrent: () => _requireCurrent(generation),
+            sourceDown: sourceDown,
+          );
+          sourceDown = embeddedBatch.sourceDown;
+          vectors.addAll(embeddedBatch.vectors);
           embedMs += embedStarted.elapsedMilliseconds;
 
           for (final entry in byHash.entries) {
@@ -1048,76 +987,15 @@ extension _SearchIndexRefresh on SearchIndexService {
               if (!vectors.containsKey(hash))
                 (hash: hash, text: byHash[hash]!.first.text),
           ];
-          final batches = _embedBatches(missingHashes, (job) => job.text);
-          var nextBatch = 0;
-          Future<void> worker() async {
-            while (sourceDown == null) {
-              final index = nextBatch++;
-              if (index >= batches.length) return;
-              _requireCurrent(generation);
-              final batch = batches[index];
-              final texts = [for (final job in batch) job.text];
-              var got = const <List<double>>[];
-              var ok = false;
-              for (
-                var attempt = 0;
-                attempt < SearchIndexService._embedBatchAttempts;
-                attempt++
-              ) {
-                try {
-                  got = await embedder.embedBatch(
-                    texts,
-                    purpose: EmbeddingPurpose.document,
-                    writeCache: writeCache,
-                  );
-                  ok = got.length == texts.length;
-                } on EmbeddingSourceUnavailable catch (error) {
-                  if (_closed || generation != _generation) rethrow;
-                  sourceDown ??= error;
-                  return;
-                } catch (_) {
-                  if (_closed || generation != _generation) rethrow;
-                  ok = false;
-                }
-                if (ok) break;
-              }
-              if (ok) {
-                for (var i = 0; i < batch.length; i++) {
-                  vectors[batch[i].hash] = got[i];
-                }
-                continue;
-              }
-              for (final job in batch) {
-                _requireCurrent(generation);
-                try {
-                  vectors[job.hash] = await embedder.embed(
-                    job.text,
-                    purpose: EmbeddingPurpose.document,
-                    writeCache: writeCache,
-                  );
-                } on EmbeddingSourceUnavailable catch (error) {
-                  if (_closed || generation != _generation) rethrow;
-                  sourceDown ??= error;
-                  return;
-                } catch (_) {
-                  if (_closed || generation != _generation) rethrow;
-                }
-              }
-            }
-          }
-
-          await Future.wait([
-            for (
-              var index = 0;
-              index <
-                  math.min(
-                    SearchIndexService._embedConcurrency,
-                    batches.length,
-                  );
-              index++
-            )
-              worker(),
-          ]);
+          final embeddedBatch = await runEmbeddingBatches(
+            embedder: embedder,
+            missing: missingHashes,
+            writeCache: writeCache,
+            ensureCurrent: () => _requireCurrent(generation),
+            sourceDown: sourceDown,
+          );
+          sourceDown = embeddedBatch.sourceDown;
+          vectors.addAll(embeddedBatch.vectors);
           embedMs += embedStarted.elapsedMilliseconds;
 
           for (final entry in byHash.entries) {
@@ -1332,26 +1210,6 @@ extension _SearchIndexRefresh on SearchIndexService {
     } on Object {
       return false;
     }
-  }
-
-  List<List<T>> _embedBatches<T>(List<T> jobs, String Function(T) textOf) {
-    final batches = <List<T>>[];
-    var current = <T>[];
-    var chars = 0;
-    for (final job in jobs) {
-      final length = textOf(job).length;
-      if (current.isNotEmpty &&
-          (current.length >= SearchIndexService._embedBatchMaxItems ||
-              chars + length > SearchIndexService._embedBatchMaxChars)) {
-        batches.add(current);
-        current = <T>[];
-        chars = 0;
-      }
-      current.add(job);
-      chars += length;
-    }
-    if (current.isNotEmpty) batches.add(current);
-    return batches;
   }
 }
 

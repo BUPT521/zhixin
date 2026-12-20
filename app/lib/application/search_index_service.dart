@@ -16,6 +16,7 @@ import '../domain/rules/embedding.dart';
 import '../domain/rules/search_terms.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
+import 'embedding_batch.dart';
 import 'embedding_client.dart';
 import 'search_index_fusion.dart';
 import 'service_runtime.dart';
@@ -158,10 +159,6 @@ class SearchIndexService {
   static const int _refreshWindowSources = 32;
   static const int _refreshWindowBytes = 1024 * 1024;
   static const int _refreshWindowVectorBytes = 4 * 1024 * 1024;
-  static const int _embedBatchMaxItems = 10;
-  static const int _embedBatchMaxChars = 4000;
-  static const int _embedConcurrency = 4;
-  static const int _embedBatchAttempts = 2;
 
   final EvidenceRepository repository;
 
