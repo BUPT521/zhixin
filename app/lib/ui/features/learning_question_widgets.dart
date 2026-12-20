@@ -134,14 +134,12 @@ class _QuizFoldState extends State<QuizFold> {
 
 /// 题卡：题干、题图缩略图、知识点、掌握度四格与文字。
 ///
-/// 防剧透时 [hidden] 为真，卡底只留一行锁形说明；参考解法、来源讨论与上次作答
-/// 都不出现，菜单里也没有绕过的入口。订正视图通过 [showReference] 等开关复用
-/// 同一张题卡，参考解法统一放在订正内容里折叠。
+/// 订正视图通过 [showReference] 等开关复用同一张题卡，参考解法统一放在订正
+/// 内容里折叠。
 class QuizQuestionCard extends StatelessWidget {
   const QuizQuestionCard({
     super.key,
     required this.question,
-    required this.hidden,
     this.imagePaths = const [],
     this.originConversationId,
     this.originTitle,
@@ -150,11 +148,9 @@ class QuizQuestionCard extends StatelessWidget {
     this.showOrigin = true,
     this.showLastAttempt = true,
     this.onOpenDiscussion,
-    this.onEditTags,
   });
 
   final Question question;
-  final bool hidden;
   final List<String> imagePaths;
   final String? originConversationId;
   final String? originTitle;
@@ -163,7 +159,6 @@ class QuizQuestionCard extends StatelessWidget {
   final bool showOrigin;
   final bool showLastAttempt;
   final VoidCallback? onOpenDiscussion;
-  final VoidCallback? onEditTags;
 
   @override
   Widget build(BuildContext context) {
@@ -239,12 +234,9 @@ class QuizQuestionCard extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             children: [
-              for (final tag in question.tags)
-                _TagChip(label: tag.name, onTap: onEditTags),
-              if (question.tags.isEmpty && onEditTags == null)
+              for (final tag in question.tags) _TagChip(label: tag),
+              if (question.tags.isEmpty)
                 Text('未加知识点', style: _noteStyle(theme)),
-              if (onEditTags != null)
-                _TagChip(label: '+ 标签', onTap: onEditTags),
             ],
           ),
           const SizedBox(height: 4),
@@ -264,10 +256,7 @@ class QuizQuestionCard extends StatelessWidget {
                 Text('${monthDay(due)}复习', style: _noteStyle(theme)),
             ],
           ),
-          if (!hidden &&
-              showLastAttempt &&
-              attempt != null &&
-              attempt.submitted) ...[
+          if (showLastAttempt && attempt != null && attempt.submitted) ...[
             const SizedBox(height: 8),
             Text(
               '上次作答：${attemptSummary(attempt)}'
@@ -275,7 +264,7 @@ class QuizQuestionCard extends StatelessWidget {
               style: _noteStyle(theme),
             ),
           ],
-          if (!hidden && showOrigin && origin != null) ...[
+          if (showOrigin && origin != null) ...[
             const SizedBox(height: 4),
             Semantics(
               button: true,
@@ -308,34 +297,7 @@ class QuizQuestionCard extends StatelessWidget {
               ),
             ),
           ],
-          if (hidden)
-            Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.only(top: 10),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(color: theme.colors.outlineVariant),
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    FLucideIcons.lock,
-                    size: 15,
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '参考解法、历次作答和来源讨论已隐藏，提交后显示',
-                      style: _noteStyle(theme),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else if (showReference && reference.isNotEmpty) ...[
+          if (showReference && reference.isNotEmpty) ...[
             const SizedBox(height: 8),
             QuizFold(
               title: '参考解法',
@@ -354,15 +316,14 @@ class QuizQuestionCard extends StatelessWidget {
 }
 
 class _TagChip extends StatelessWidget {
-  const _TagChip({required this.label, this.onTap});
+  const _TagChip({required this.label});
 
   final String label;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final chip = Container(
+    return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: theme.colors.surface,
@@ -372,19 +333,6 @@ class _TagChip extends StatelessWidget {
       child: Text(
         label,
         style: theme.text.labelMedium.copyWith(color: theme.colors.onSurface),
-      ),
-    );
-    if (onTap == null) return chip;
-    return Semantics(
-      button: true,
-      label: '编辑知识点 $label',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Center(widthFactor: 1, heightFactor: 1, child: chip),
-        ),
       ),
     );
   }
@@ -578,39 +526,17 @@ class QuizSymbolBar extends StatelessWidget {
   }
 }
 
-/// 提示阶梯：五格对应 L1–L5，已交付的格子填满，旁边始终有文字。
-class QuizHintLadder extends StatelessWidget {
-  const QuizHintLadder({super.key, required this.level});
-
-  final int level;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final label = level <= 0 ? '还没用提示' : '已用到 L$level';
-    return Row(
-      children: [
-        Text('提示', style: _sectionTitleStyle(theme)),
-        const SizedBox(width: 10),
-        ZhixinHintTicks(level: level),
-        const SizedBox(width: 10),
-        Flexible(child: Text(label, style: _noteStyle(theme))),
-      ],
-    );
-  }
-}
-
-/// 一张提示卡：左侧提醒色竖线、L 编号与正文。
+/// 一张提示或讲解卡：左侧提醒色竖线、类型标签与正文。
 class QuizHintCard extends StatelessWidget {
   const QuizHintCard({
     super.key,
-    required this.level,
+    this.label = '提示',
     this.text,
     this.child,
     this.status,
   });
 
-  final int level;
+  final String label;
   final String? text;
   final Widget? child;
   final String? status;
@@ -626,7 +552,6 @@ class QuizHintCard extends StatelessWidget {
             : QuizReplyBody(text: settled));
     if (content == null) return const SizedBox.shrink();
     return Container(
-      key: ValueKey('learning-hint-card-$level'),
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
       decoration: BoxDecoration(
@@ -640,7 +565,7 @@ class QuizHintCard extends StatelessWidget {
           Row(
             children: [
               Text(
-                'L$level',
+                label,
                 style: theme.text.labelLarge.copyWith(
                   color: theme.colors.attention,
                   fontWeight: FontWeight.w700,
@@ -654,54 +579,6 @@ class QuizHintCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           content,
-        ],
-      ),
-    );
-  }
-}
-
-/// 检查这一步的结果卡：标题写明“检查第 N 行”，正文流式或最终展示。
-class QuizCheckCard extends StatelessWidget {
-  const QuizCheckCard({
-    super.key,
-    required this.title,
-    this.status,
-    this.child,
-  });
-
-  final String title;
-  final String? status;
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return Container(
-      key: const ValueKey('learning-check-card'),
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                FLucideIcons.search,
-                size: 16,
-                color: theme.colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Expanded(child: Text(title, style: _sectionTitleStyle(theme))),
-              if (status != null) Text(status!, style: _noteStyle(theme)),
-            ],
-          ),
-          if (child != null) ...[const SizedBox(height: 8), child!],
         ],
       ),
     );
@@ -1350,67 +1227,16 @@ class _HistoryAttemptRow extends StatelessWidget {
   }
 }
 
-/// 编辑知识点标签的对话框。
-///
-/// 输入控制器由对话框自己持有：`showZhixinDialog` 返回时退场动画还没有走完，
-/// 调用方在那时 dispose 会让退场中的输入框继续使用已释放的控制器。
-class TagEditorDialog extends StatefulWidget {
-  const TagEditorDialog({super.key, required this.initialText});
-
-  final String initialText;
-
-  @override
-  State<TagEditorDialog> createState() => _TagEditorDialogState();
-}
-
-class _TagEditorDialogState extends State<TagEditorDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialText);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ZhixinDialogLayout(
-      title: const Text('编辑知识点标签'),
-      content: forui.FTextField(
-        control: .managed(controller: _controller),
-        label: const Text('标签名（逗号或空格分隔）'),
-        hint: '例如：极限、洛必达法则',
-      ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(
-          context,
-          label: '保存',
-          onPress: () => Navigator.of(context).pop(_controller.text),
-        ),
-      ],
-    );
-  }
-}
-
-/// 编辑题目：题干、参考解法与知识点。
+/// 编辑题目：题干与参考解法。
 class QuestionEditorDialog extends StatefulWidget {
   const QuestionEditorDialog({
     super.key,
     required this.initialStem,
     required this.initialSolution,
-    required this.initialTags,
   });
 
   final String initialStem;
   final String initialSolution;
-  final String initialTags;
 
   @override
   State<QuestionEditorDialog> createState() => _QuestionEditorDialogState();
@@ -1419,21 +1245,18 @@ class QuestionEditorDialog extends StatefulWidget {
 class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
   late final TextEditingController _stem;
   late final TextEditingController _solution;
-  late final TextEditingController _tags;
 
   @override
   void initState() {
     super.initState();
     _stem = TextEditingController(text: widget.initialStem);
     _solution = TextEditingController(text: widget.initialSolution);
-    _tags = TextEditingController(text: widget.initialTags);
   }
 
   @override
   void dispose() {
     _stem.dispose();
     _solution.dispose();
-    _tags.dispose();
     super.dispose();
   }
 
@@ -1460,13 +1283,6 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
             label: const Text('参考解法（可选）'),
             hint: '提交后在订正视图的折叠里显示',
           ),
-          const SizedBox(height: 12),
-          forui.FTextField(
-            key: const ValueKey('question-edit-tags'),
-            control: .managed(controller: _tags),
-            label: const Text('知识点（逗号或空格分隔）'),
-            hint: '例如：分部积分、定积分',
-          ),
         ],
       ),
       actions: [
@@ -1474,20 +1290,12 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
         confirmZhixinButton(
           context,
           label: '保存',
-          onPress: () {
-            final tags = _tags.text
-                .split(RegExp(r'[,，、\s]+'))
-                .map((e) => e.trim())
-                .where((e) => e.isNotEmpty)
-                .toList(growable: false);
-            Navigator.of(context).pop(
-              QuestionEditResult(
-                stem: _stem.text,
-                referenceSolution: _solution.text.trim(),
-                tagNames: tags,
-              ),
-            );
-          },
+          onPress: () => Navigator.of(context).pop(
+            QuestionEditResult(
+              stem: _stem.text,
+              referenceSolution: _solution.text.trim(),
+            ),
+          ),
         ),
       ],
     );
