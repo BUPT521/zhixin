@@ -12,7 +12,7 @@ import '../design/zhixin_dialog.dart';
 import '../design/zhixin_select.dart';
 import '../design/zhixin_toast.dart';
 
-/// 导入材料前读取可选目标列表；失败时就地提示并返回空，避免材料页与分享导入各写一遍。
+/// 导入材料前读取可选课程列表；失败时就地提示并返回空，避免材料页与分享导入各写一遍。
 Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(
   BuildContext context, {
   String kept = '材料没有改动',
@@ -29,7 +29,7 @@ Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(
       context,
       error,
       stack,
-      action: '读取目标列表',
+      action: '读取课程列表',
       kind: 'materials_goals',
       kept: kept,
       next: retryNext,
@@ -59,7 +59,7 @@ String describeDocxImportFailure(
   );
 }
 
-/// 导入 .docx 前的确认：名称、归属目标与片段预览。
+/// 导入 .docx 前的确认：名称、归属课程与片段预览。
 ///
 /// 整框与 [ZhixinDialogLayout] 共用标题、正文与按钮排法，名称与归属用 Forui
 /// 控件，归属选择与材料、事项用的是同一个 [goalChoiceOptionsFrom]。
