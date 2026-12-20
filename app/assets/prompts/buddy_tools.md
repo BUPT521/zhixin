@@ -90,30 +90,6 @@
 
 材料页中的逐字连续摘录
 
-## tool.propose_next_steps
-
-提出 1 到 3 条轻量后续待办建议；用户没有询问下一步时不要调用。
-
-## tool.propose_next_steps.title
-
-行动标题
-
-## tool.propose_next_steps.note
-
-具体做法或完成条件说明
-
-## tool.propose_next_steps.question_id
-
-可选，关联的题目编号
-
-## tool.propose_next_steps.material_id
-
-可选，关联的材料编号
-
-## tool.propose_next_steps.page_no
-
-可选，关联的材料页码（从 1 开始）
-
 ## tool.manage_memory
 
 统一管理长期记忆：action 为 search（按关键词或编号查找不在提示词里的记忆）、add（新增扁平记忆）、update（按本轮编号修改）、delete（按本轮编号删除）。用户明确交代的事项或偏好用 source="user"，你的归纳建议用 source="inferred"。记录称呼、语气等风格偏好时忠实转述用户要求，不添加用户没有说过的“优先于其他称呼或人格”等效力。

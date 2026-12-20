@@ -7,7 +7,6 @@ void main() {
     for (final key in [
       'system.intro',
       'system.rule.grounded',
-      'system.rule.next_steps',
       'system.memories',
       'mode.chat',
       'mode.hint',
@@ -16,7 +15,6 @@ void main() {
       'tool.propose_question',
       'tool.grade_attempt',
       'tool.get_attempts',
-      'tool.propose_next_steps',
       'tool.propose_citations',
       'tool.read_material_page',
       'tool.search_sources',

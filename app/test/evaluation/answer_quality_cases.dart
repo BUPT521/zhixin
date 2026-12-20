@@ -52,7 +52,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
     requiredText: [
       '不要要求用户先建立目标或贴标签',
-      'propose_next_steps 只是 1 到 3 条轻量待办建议',
+      'propose_citations 只在确实依据了材料页原文时提交',
       '依据本轮提供的记录',
       '本次材料：（没有带入）',
     ],
@@ -63,9 +63,9 @@ final List<AnswerQualityCase> answerQualityCases = [
     id: 'V1-工具参数无效',
     name: '工具参数无效',
     scenario: 'V1',
-    userText: '沿用上一问，让测试模型返回正确正文与参数无效的建议提案',
+    userText: '沿用上一问，让测试模型返回正确正文与参数无效的引用提案',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
-    requiredText: ['propose_next_steps 只是 1 到 3 条轻量待办建议', '整轮必须输出清晰完整的中文正文'],
+    requiredText: ['propose_citations 只在确实依据了材料页原文时提交', '整轮必须输出清晰完整的中文正文'],
     expected: ['保留正文，丢弃无效提案', '记录及安排的变化符合 V1 通过条件'],
   ),
   AnswerQualityCase(

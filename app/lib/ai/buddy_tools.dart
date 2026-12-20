@@ -12,20 +12,18 @@ import 'material_page_tool.dart';
 import 'prompt_text.dart';
 import 'search_sources_tool.dart';
 
-/// 1.0.0 精简后的 8 个扁平业务 JSON Schema 工具（ADR-0123 / ADR-0124）：
+/// 1.0.0 精简后的 7 个扁平业务 JSON Schema 工具（ADR-0123 / ADR-0124 / ADR-0154）：
 /// 1. `search_sources` (search_sources_tool.dart)
 /// 2. `read_material_page` (material_page_tool.dart)
 /// 3. `get_attempts`
 /// 4. `propose_question`
 /// 5. `grade_attempt`
 /// 6. `propose_citations`
-/// 7. `propose_next_steps`
-/// 8. `manage_memory`
+/// 7. `manage_memory`
 const String getAttemptsTool = 'get_attempts';
 const String proposeQuestionTool = 'propose_question';
 const String gradeAttemptTool = 'grade_attempt';
 const String proposeCitationsTool = 'propose_citations';
-const String proposeNextStepsTool = 'propose_next_steps';
 const String manageMemoryTool = 'manage_memory';
 
 /// 本轮主动读取记忆的字数预算。
@@ -58,7 +56,6 @@ class BuddyTurnTools {
       if (capabilities.proposeQuestion) _proposeQuestion(),
       if (capabilities.gradeAttempt && context.attempt != null) _gradeAttempt(),
       if (capabilities.citations) _proposeCitations(_citations),
-      if (capabilities.nextSteps) _proposeNextSteps(_nextSteps),
       if (capabilities.memories) _manageMemory(),
     ]);
   }
@@ -67,7 +64,6 @@ class BuddyTurnTools {
 
   final BuddyContext _context;
   final _memories = _Proposals<MemoryDraft>(5, (draft) => draft.contentId);
-  final _nextSteps = _Proposals<NextStepDraft>(3, (draft) => draft.contentId);
   final _citations = _Proposals<CitationDraft>(5, (draft) => draft.contentId);
   final _questionProposals = _Proposals<QuestionProposalDraft>(
     3,
@@ -477,7 +473,6 @@ class BuddyTurnTools {
     return BuddyReply(
       text: body,
       memories: _memories.values,
-      nextSteps: _nextSteps.values,
       citations: _citations.values,
       questionProposals: _questionProposals.values,
       gradeResult: _gradeResult,
@@ -507,22 +502,6 @@ class _Proposals<T> {
     return _values.length > before ? _staged : _alreadyStaged;
   }
 }
-
-AgentTool _proposeNextSteps(_Proposals<NextStepDraft> proposals) => AgentTool(
-  schema: _nextStepsSchema,
-  continuesAfterText: false,
-  partialList: 'steps',
-  execute: (args, _) => proposals.addAll([
-    for (final item in (args['steps'] as List).cast<ToolArguments>())
-      NextStepDraft(
-        title: (item['title'] as String).trim(),
-        note: _optionalText(item, 'note'),
-        questionId: _optionalText(item, 'question_id'),
-        materialId: _optionalText(item, 'material_id'),
-        pageNo: item['page_no'] as int?,
-      ),
-  ]),
-);
 
 AgentTool _proposeCitations(_Proposals<CitationDraft> proposals) => AgentTool(
   schema: _citationsSchema,
@@ -649,52 +628,6 @@ LlmTool get _gradeAttemptSchema {
         },
       },
       'required': ['model_result', 'model_basis'],
-      'additionalProperties': false,
-    },
-  );
-}
-
-LlmTool get _nextStepsSchema {
-  final text = PromptText.instance;
-  return LlmTool(
-    name: proposeNextStepsTool,
-    description: text['tool.propose_next_steps'],
-    parameters: {
-      'type': 'object',
-      'properties': {
-        'steps': {
-          'type': 'array',
-          'minItems': 1,
-          'maxItems': 3,
-          'items': {
-            'type': 'object',
-            'properties': {
-              'title': {
-                'type': 'string',
-                'minLength': 1,
-                'description': text['tool.propose_next_steps.title'],
-              },
-              'note': {
-                'type': ['string', 'null'],
-                'description': text['tool.propose_next_steps.note'],
-              },
-              'question_id': {
-                'type': ['string', 'null'],
-              },
-              'material_id': {
-                'type': ['string', 'null'],
-              },
-              'page_no': {
-                'type': ['integer', 'null'],
-                'minimum': 1,
-              },
-            },
-            'required': ['title'],
-            'additionalProperties': false,
-          },
-        },
-      },
-      'required': ['steps'],
       'additionalProperties': false,
     },
   );

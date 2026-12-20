@@ -620,9 +620,9 @@ class LearningService {
       final citations = effectiveDelivery && capabilities.citations
           ? await verifiedAnswerCitations(context.materials, facts, run.answer!)
           : null;
-      final steps = effectiveDelivery && capabilities.nextSteps
-          ? answerSteps(run.answer!.nextSteps)
-          : const <ChatNextStep>[];
+      // AI 工具由 8 项减为 7 项时删除了 propose_next_steps（ADR-0154 决定 3），
+      // 模型不再提交待办提案，题目页的帮助与批改不再写入待办。
+      final steps = const <ChatNextStep>[];
       final message = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
         final current = await questions.byId(questionId, transaction: txn);
