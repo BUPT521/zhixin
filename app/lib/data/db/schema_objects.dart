@@ -9,8 +9,6 @@ Set<String> allowedDatabaseTableNames() => {...schemaTableNames()};
 
 Set<String> allowedDatabaseIndexNames() => {...schemaIndexNames()};
 
-Set<String> allowedDatabaseTriggerNames() => const {};
-
 /// 列出不在允许清单里的数据库对象；空表示结构与当前程序一致。
 Future<List<String>> unexpectedDatabaseObjects(RawExecutor db) async {
   final rows = await db.rawQuery(

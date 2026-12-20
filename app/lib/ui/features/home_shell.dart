@@ -49,9 +49,6 @@ class HomeShell extends StatefulWidget {
 /// 首页首读完成之前最多等这么久；读取失败或变慢时由这个时限放行其余三栏。
 const Duration preloadDelay = Duration(milliseconds: 600);
 
-/// 切到某一栏之后等这么久再预读它的二级界面：先让切栏动画走完，再读下一层。
-const Duration secondaryPrefetchDelay = Duration(milliseconds: 320);
-
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 当前栏与跳转请求都走 notifier：切栏只换常驻栈的下标，各栏的构造参数
   /// 不变，切栏那一帧因此不必把各栏一起重建。
