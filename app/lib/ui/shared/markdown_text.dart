@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -114,7 +115,7 @@ class MarkdownText extends StatelessWidget {
     final markdown = SelectionArea(
       child: StreamingMarkdownBody(
         fadeBudget: streaming && settling ? fadeBudget : null,
-        text: text,
+        text: liftTopLevelTaskItems(text),
         useDollarSignsForLatex: true,
         streaming: streaming,
         animate: !context.reduceMotion,
@@ -133,6 +134,7 @@ class MarkdownText extends StatelessWidget {
           inlineSourceTagBuilder: (details) => _sourceTag(context, details),
           blockQuoteBuilder: _blockQuote,
           alertBuilder: _alert,
+          checkboxBuilder: _taskCheckbox,
           imageBuilder: _blockedImage,
           onLinkTap: (url, _) => _openLink(context, url),
         ),
@@ -180,15 +182,76 @@ class MarkdownText extends StatelessWidget {
         ),
       );
 
-  static Widget _blockFormula(BlockLatexBuildDetails details) =>
-      GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: details.onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-          child: details.defaultWidget(),
+  /// 块级公式居中，点按区域只在公式本身上，两侧空白不弹公式面板。
+  static Widget _blockFormula(BlockLatexBuildDetails details) => Align(
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: details.onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+        child: details.defaultWidget(),
+      ),
+    ),
+  );
+
+  /// 任务清单的勾选框：按正文字号画一个小方框，不用 Material 复选框的
+  /// 48 像素触摸区，清单行距与普通段落一致。勾选状态来自原文，只作展示。
+  static Widget _taskCheckbox(
+    BuildContext context,
+    bool checked,
+    Widget content,
+    CheckboxStyle style,
+  ) {
+    final theme = context.zhixin;
+    final size = style.size ?? 16;
+    final radius = BorderRadius.all(style.borderRadius ?? Radius.circular(4));
+    final box = Semantics(
+      checked: checked,
+      label: checked ? '已完成' : '未完成',
+      child: SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: checked ? style.checkedColor ?? theme.colors.primary : null,
+            borderRadius: radius,
+            border: checked
+                ? null
+                : Border.all(
+                    color: style.uncheckedColor ?? theme.colors.outline,
+                    width: 1.5,
+                  ),
+          ),
+          child: checked
+              ? Icon(
+                  FLucideIcons.check,
+                  size: size * 0.78,
+                  color: style.checkColor ?? theme.colors.onPrimary,
+                )
+              : null,
         ),
-      );
+      ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text.rich(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: 2,
+                end: style.gapAfterBox ?? 8,
+              ),
+              child: box,
+            ),
+          ),
+        ),
+        Flexible(child: content),
+      ],
+    );
+  }
 
   /// 引用块裁切到圆角内，避免左侧竖条两端伸出底色圆角之外；同时显式提供
   /// [_alert]，避免定制引用块时连带关闭 `[!NOTE]` 等提示块渲染。
@@ -220,6 +283,8 @@ class MarkdownText extends StatelessWidget {
     if (radius != null && radius != Radius.zero) {
       child = ClipRRect(borderRadius: BorderRadius.all(radius), child: child);
     }
+    // 撑满正文宽度，与提示块、容器块对齐，不随引文长短忽宽忽窄。
+    child = Row(children: [Expanded(child: child)]);
     if (style.margin case final margin?) {
       child = Padding(padding: margin, child: child);
     }
@@ -383,6 +448,7 @@ class MarkdownText extends StatelessWidget {
                       _sourceTag(context, details),
                   blockQuoteBuilder: _blockQuote,
                   alertBuilder: _alert,
+                  checkboxBuilder: _taskCheckbox,
                   imageBuilder: _blockedImage,
                   onLinkTap: (url, _) => _openLink(context, url),
                 ),
