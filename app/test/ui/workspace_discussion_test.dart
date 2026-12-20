@@ -334,6 +334,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('新讨论发消息前可以先选目标，随第一条消息写进记录', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() => scope!.study.plan.addGoal(title: '期末复习'));
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const DiscussionPage(startNew: true),
+      ),
+    );
+    await settle(tester);
+    // 还没有记录时上下文条已经在：目标与材料可先选，不再要等第一条消息发出。
+    expect(find.text('选择目标'), findsOneWidget);
+    expect(find.text('选择材料'), findsOneWidget);
+    expect(find.text('查找'), findsNothing, reason: '查找只在更多菜单里');
+
+    await tester.tap(find.text('选择目标'));
+    await settle(tester);
+    await tester.tap(find.text('期末复习').last);
+    await settle(tester);
+    expect(find.text('期末复习'), findsOneWidget, reason: '胶囊换成所选目标');
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(DiscussionPage),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is EditableText && !widget.readOnly,
+        ),
+      ),
+      '极限的定义',
+    );
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await settle(tester);
+    final records = await tester.runAsync(
+      () => scope!.chat.discussion.records(),
+    );
+    expect(records, hasLength(1));
+    final goals = await tester.runAsync(() => scope!.study.plan.goals());
+    final goal = goals!.singleWhere((item) => item.title == '期末复习');
+    expect(records!.single.goalId, goal.id);
+    expect(find.text('期末复习'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('问题发出后输入框立即清空', (tester) async {
     final ai = DelayedHelpAi();
     await openApp(tester, ai: ai);
@@ -695,7 +741,9 @@ void main() {
     expect(find.text('旧题干二'), findsOneWidget);
 
     // 改第一题的题干：对话框预填旧题干，保存之后卡片、载荷都换成新题干。
-    await tester.tap(find.text('改题干').first);
+    await tester.tap(proposalQuestionMenu().first);
+    await settle(tester);
+    await tester.tap(find.text('改题干').last);
     await waitFor(find.text('修改题干'));
     await settle(tester);
     final stemField = find.descendant(
@@ -714,14 +762,9 @@ void main() {
     expect(renamed!.payload!.questionProposals.first.stem, '改好的题干一');
 
     // 暂缓第二题：卡片里只剩第一题，载荷记下暂缓，已暂缓的题不再展示。
-    await tester.tap(
-      find
-          .descendant(
-            of: find.byType(QuestionProposalCard),
-            matching: find.text('暂缓'),
-          )
-          .last,
-    );
+    await tester.tap(proposalQuestionMenu().last);
+    await settle(tester);
+    await tester.tap(find.text('暂缓').last);
     await settle(tester);
     expect(find.text('旧题干二'), findsNothing);
     expect(find.byType(QuestionProposalCard), findsOneWidget);

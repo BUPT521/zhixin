@@ -48,6 +48,11 @@ Finder discussionMoreMenu() => find.byWidgetPredicate(
   (widget) => widget is ZhixinIconButton && widget.tooltip == '更多讨论操作',
 );
 
+/// 提案卡里每道题行尾的更多菜单（改题干、追加到已有题目、暂缓）。
+Finder proposalQuestionMenu() => find.byWidgetPredicate(
+  (widget) => widget is ZhixinIconButton && widget.tooltip == '这道题的更多操作',
+);
+
 /// 设置页自身的滚动区域。下拉框和输入框内部也有 Scrollable，
 /// 直接取 Scrollable 会拿到输入框里面那个横向的。
 Finder settingsScrollable() => find

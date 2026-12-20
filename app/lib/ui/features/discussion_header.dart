@@ -13,7 +13,9 @@ import '../design/zhixin_menu.dart';
 /// 讨论页精简顶栏：标题居中，右侧只留更多操作菜单。
 ///
 /// 开始作答不再占顶栏：消息流里的题目卡负责进入题目页，顶栏留出位置给标题
-/// 与上下文胶囊。返回、更多菜单（查看原文、系统学习、查找、结束讨论）保留。
+/// 与上下文胶囊。更多菜单只放低频操作：查看原文、查找讨论、结束讨论。原先的
+/// “系统学习”只是打开材料页，与查看原文里的“打开完整材料”是同一个去处，
+/// 名字却像要生成学习计划，已去掉；[onStartStudyPlan] 为兼容旧调用处保留。
 class DiscussionHeader extends StatelessWidget {
   const DiscussionHeader({
     super.key,
@@ -26,11 +28,16 @@ class DiscussionHeader extends StatelessWidget {
     this.answering = false,
     this.onStartAnswering,
     required this.onShowSource,
-    required this.onStartStudyPlan,
+    this.onStartStudyPlan,
     required this.onEnd,
     this.onOpenSearch,
     this.searchOpen = false,
+    this.inlineContext,
   });
+
+  /// 手机横屏时并进标题行的上下文胶囊（[DiscussionContextBar] 的单行形态）；
+  /// 为空时胶囊照旧在标题栏下方单独一行。
+  final Widget? inlineContext;
 
   final bool startNew;
   final String? heroConversationId;
@@ -45,7 +52,7 @@ class DiscussionHeader extends StatelessWidget {
   final VoidCallback? onStartAnswering;
 
   final VoidCallback onShowSource;
-  final VoidCallback onStartStudyPlan;
+  final VoidCallback? onStartStudyPlan;
   final VoidCallback onEnd;
   final VoidCallback? onOpenSearch;
   final bool searchOpen;
@@ -59,11 +66,22 @@ class DiscussionHeader extends StatelessWidget {
     final title = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
     final heroId = heroConversationId;
     final menuItems = _menuItems();
+    final heroTitle = heroId == null
+        ? title
+        : ZhixinHero(tag: ZhixinHeroTags.continueEntry(heroId), child: title);
+    final inline = inlineContext;
 
     return ZhixinHeader(
-      title: heroId == null
-          ? title
-          : ZhixinHero(tag: ZhixinHeroTags.continueEntry(heroId), child: title),
+      title: inline == null
+          ? heroTitle
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(flex: 2, child: heroTitle),
+                const SizedBox(width: 12),
+                Flexible(flex: 3, child: inline),
+              ],
+            ),
       showBack: true,
       actions: [
         if (onTrack != null)
@@ -79,12 +97,6 @@ class DiscussionHeader extends StatelessWidget {
     return [
       if (current.hasMaterial)
         ZhixinMenuItem(label: '查看原文', onSelected: onShowSource),
-      if (current.hasMaterial)
-        ZhixinMenuItem(
-          label: '系统学习',
-          enabled: !sending,
-          onSelected: onStartStudyPlan,
-        ),
       if (onOpenSearch != null && hasMessages)
         ZhixinMenuItem(
           label: '查找讨论',
@@ -97,48 +109,62 @@ class DiscussionHeader extends StatelessWidget {
   }
 }
 
-/// 讨论页顶部的单行轻量上下文胶囊条：目标、材料、讨论内查找与结束状态。
+/// 讨论页顶部的单行轻量上下文胶囊条：专注计时、目标、材料与结束状态。
 ///
 /// 采用单行横向轻滑胶囊代替原先的多行换行状态栏，显著降低顶部视觉占位，
 /// 窄屏上不会折成三行挤压聊天区。
+///
+/// 新讨论在发出第一条消息之前也显示这一行：目标与材料先记在页面上，随第一条
+/// 消息一起写进新记录，回答从第一句起就按所选材料取上下文。讨论内查找只在
+/// 更多菜单里给一处入口，这一行不再重复。
 class DiscussionContextBar extends StatelessWidget {
   const DiscussionContextBar({
     super.key,
-    required this.record,
+    required this.goalId,
     required this.goals,
-    required this.hasMessages,
+    required this.materialLabel,
+    required this.closed,
     required this.sending,
-    required this.searchOpen,
     required this.onChooseGoal,
     required this.onChooseMaterial,
-    required this.onOpenSearch,
+    this.inline = false,
   });
 
-  final ConversationRecord record;
+  /// 并进标题行时的形态：不铺满整行、不带页边距，内容放不下时仍可横向轻滑。
+  final bool inline;
+
+  /// 当前归属的目标；新讨论是发送前选好的目标。
+  final String? goalId;
   final List<LearningGoal> goals;
-  final bool hasMessages;
+
+  /// 关联材料的名称；为空表示还没有材料。
+  final String? materialLabel;
+
+  /// 讨论已结束：行尾写“已结束”。
+  final bool closed;
   final bool sending;
-  final bool searchOpen;
   final VoidCallback onChooseGoal;
   final VoidCallback onChooseMaterial;
-  final VoidCallback onOpenSearch;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final goal = record.goalId == null
+    final goal = goalId == null
         ? null
-        : goals.where((item) => item.id == record.goalId).firstOrNull;
-    final hasMaterial = record.hasMaterial;
+        : goals.where((item) => item.id == goalId).firstOrNull;
+    final material = materialLabel?.trim();
+    final hasMaterial = material != null && material.isNotEmpty;
 
     return SizedBox(
-      width: double.infinity,
+      width: inline ? null : double.infinity,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(
-          horizontal: theme.space.page,
-          vertical: theme.space.xs + 2,
-        ),
+        padding: inline
+            ? EdgeInsets.zero
+            : EdgeInsets.symmetric(
+                horizontal: theme.space.page,
+                vertical: theme.space.xs + 2,
+              ),
         child: Row(
           children: [
             // 专注胶囊放在最前：单行横向滚动时它始终在屏幕内，运行中的读数不会被
@@ -154,21 +180,11 @@ class DiscussionContextBar extends StatelessWidget {
             SizedBox(width: theme.space.xs),
             _ContextPill(
               icon: FLucideIcons.bookOpen,
-              label: hasMaterial ? record.materialLabel : '选择材料',
+              label: hasMaterial ? material : '选择材料',
               active: hasMaterial,
               onTap: sending ? null : onChooseMaterial,
             ),
-            if (hasMessages) ...[
-              SizedBox(width: theme.space.xs),
-              _ContextPill(
-                key: const ValueKey('discussion-search-open'),
-                icon: FLucideIcons.search,
-                label: '查找',
-                active: searchOpen,
-                onTap: searchOpen ? null : onOpenSearch,
-              ),
-            ],
-            if (!record.open) ...[
+            if (closed) ...[
               SizedBox(width: theme.space.xs),
               const StatusTag(
                 '已结束',
@@ -185,7 +201,6 @@ class DiscussionContextBar extends StatelessWidget {
 
 class _ContextPill extends StatelessWidget {
   const _ContextPill({
-    super.key,
     required this.icon,
     required this.label,
     required this.active,

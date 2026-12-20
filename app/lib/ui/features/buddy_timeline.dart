@@ -9,7 +9,7 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/material.dart' show Citation;
-import '../../domain/models/question.dart' show Question, QuestionMastery;
+import '../../domain/models/question.dart' show Question;
 import '../shared/copy.dart';
 import 'discussion_cards.dart';
 import 'discussion_message.dart';
@@ -510,7 +510,8 @@ class BuddyTimelineEntryView extends StatelessWidget {
       ),
       BuddyPromptQuestionEntry(:final stem, :final imageHashes) => QuestionCard(
         stem: stem,
-        mastery: QuestionMastery.unmastered,
+        mastery: null,
+        stemMaxLines: 2,
         imagePaths: [for (final hash in imageHashes) adapter.imagePath(hash)],
         onAnswer: () => adapter.answerPrompt(stem),
       ),

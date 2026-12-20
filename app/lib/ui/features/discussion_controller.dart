@@ -147,15 +147,44 @@ class DiscussionController extends ChangeNotifier {
   ConversationView? get view => _view;
   ConversationRecord? get record => _view?.record;
 
-  /// 输入条上方的材料上下文：“关于《材料名》第 N 页”；不知道页码时只写材料名。
+  /// 输入条上方的材料上下文：“关于《材料名》第 N 页”。
+  ///
+  /// 只在问题限定到某一页时显示：只有材料名时顶部材料胶囊已经写着同一个名字，
+  /// 输入条上方再写一遍只是多占一行。
   String? get composerContextLabel {
     final title = _materialTitle?.trim();
-    if (title == null || title.isEmpty) return null;
     final pageNo = _pageNo;
-    return pageNo == null ? '关于《$title》' : '关于《$title》第 $pageNo 页';
+    if (title == null || title.isEmpty || pageNo == null) return null;
+    return '关于《$title》第 $pageNo 页';
   }
 
-  List<LearningGoal> get goals => _view?.goals ?? const [];
+  /// 顶部材料胶囊上的名称：已有记录按记录，新讨论按发送前选好的材料。
+  String? get materialLabel {
+    final current = record;
+    if (current != null) {
+      return current.hasMaterial ? current.materialLabel : null;
+    }
+    if (_materialId == null) return null;
+    final title = _materialTitle?.trim() ?? '';
+    return title.isEmpty ? '已带入材料' : title;
+  }
+
+  /// 新讨论发出第一条消息之前选好的目标，随第一条消息写进新记录。
+  String? _pendingGoalId;
+
+  /// 新讨论还没有记录可订阅，目标列表在第一次点目标胶囊时单独读一次。
+  List<LearningGoal> _loadedGoals = const [];
+
+  /// 顶部目标胶囊上的目标：已有记录按记录，新讨论按发送前的选择。
+  String? get goalId {
+    final current = record;
+    return current != null ? current.goalId : _pendingGoalId;
+  }
+
+  /// 上下文条是否显示：已有记录读完之后，或者这是一条还没发消息的新讨论。
+  bool get showsContextBar => record != null || _conversationId == null;
+
+  List<LearningGoal> get goals => _view?.goals ?? _loadedGoals;
   List<PendingSuggestion> get pending => _view?.pending ?? const [];
   List<PendingQuestionProposal> get proposals => _view?.proposals ?? const [];
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
@@ -599,6 +628,7 @@ class DiscussionController extends ChangeNotifier {
         imagePaths: paths,
         materialId: _materialId,
         pageNo: _pageNo,
+        goalId: _conversationId == null ? _pendingGoalId : null,
         broughtIdentities: brought,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
@@ -683,7 +713,10 @@ class DiscussionController extends ChangeNotifier {
 
   Future<void> chooseGoal(BuildContext context) async {
     final current = record;
-    if (current == null) return;
+    if (current == null) {
+      if (_conversationId == null) await _choosePendingGoal(context);
+      return;
+    }
     final choice = await showGoalChoice(
       context,
       goals: goals,
@@ -711,9 +744,56 @@ class DiscussionController extends ChangeNotifier {
     }
   }
 
+  /// 新讨论还没有记录：目标先记在页面上，第一条消息发出时随新记录一起写入。
+  Future<void> _choosePendingGoal(BuildContext context) async {
+    final List<LearningGoal> loaded;
+    try {
+      loaded = await AppScope.of(context).study.plan.activeGoals();
+    } catch (error, stack) {
+      if (_disposed || !context.mounted) return;
+      showFailure(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '读取目标列表',
+          kind: 'discussion_goal_list',
+          kept: '这条讨论还没有归属，可以直接提问',
+          next: retryNext,
+        ),
+      );
+      return;
+    }
+    if (_disposed || !context.mounted) return;
+    _loadedGoals = loaded;
+    final choice = await showGoalChoice(
+      context,
+      goals: loaded,
+      initialGoalId: _pendingGoalId,
+      title: '选择目标',
+      note: '目标为可选项；发出第一条消息时一起保存。',
+    );
+    if (choice == null || _disposed || !context.mounted) return;
+    _pendingGoalId = choice.goalId;
+    _notify();
+  }
+
   Future<void> chooseMaterial(BuildContext context) async {
     final current = record;
-    if (current == null) return;
+    if (current == null) {
+      if (_conversationId != null) return;
+      // 新讨论：材料与页码先记在页面上，第一条消息按它取上下文并写进新记录。
+      final selection = await showMaterialPicker(
+        context,
+        initialMaterialId: _materialId,
+      );
+      if (selection == null || _disposed || !context.mounted) return;
+      _materialId = selection.materialId;
+      _materialTitle = selection.materialTitle;
+      _pageNo = selection.pageNo;
+      _notify();
+      return;
+    }
     final selection = await showMaterialPicker(
       context,
       initialMaterialId: current.materialId,
@@ -757,19 +837,24 @@ class DiscussionController extends ChangeNotifier {
   }) async {
     final id = _conversationId;
     if (id == null) return;
-    final choice = await showGoalChoice(
-      context,
-      goals: goals,
-      initialGoalId: record?.goalId,
-      title: '选择目标',
-      note: '可选择目标，也可保存为独立事项。',
-    );
-    if (choice == null || _disposed || !context.mounted) return;
+    // 讨论已经归到某个目标时直接沿用，不再每条建议都弹一次目标选择；
+    // 事项建好之后仍可在事项面板里改归属。没有归属的讨论才问一次。
+    var goalId = record?.goalId;
+    if (goalId == null) {
+      final choice = await showGoalChoice(
+        context,
+        goals: goals,
+        title: '选择目标',
+        note: '可选择目标，也可保存为独立事项。',
+      );
+      if (choice == null || _disposed || !context.mounted) return;
+      goalId = choice.goalId;
+    }
     await cards.acceptSuggestion(
       context,
       conversationId: id,
       suggestion: suggestion,
-      goalId: choice.goalId,
+      goalId: goalId,
       start: start,
     );
   }

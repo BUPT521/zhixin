@@ -11,30 +11,35 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 
-/// 讨论页“查看原文”的来源弹窗：读出关联材料的第一页原文。
+/// 讨论页“查看原文”的来源弹窗：读出讨论当前所在的那一页原文。
 ///
+/// 讨论限定到某一页（从材料页提问、或点过引用跟到某页）时读那一页，否则读
+/// 第一页；原先一律读第一页，从第 41 页提问的讨论点“查看原文”看到的是封面。
 /// 读取与弹窗都由视图负责；空页仍留在弹窗里，只给“打开完整材料”的出口，
-/// 读取失败把说明写进短提示，讨论记录本身不改动。控制器只保存讨论状态，
-/// 不再替页面决定弹窗内容。
+/// 读取失败把说明写进短提示，讨论记录本身不改动。
 Future<void> showDiscussionSourceSheet(
   BuildContext context,
-  ConversationRecord current,
-) async {
+  ConversationRecord current, {
+  int? pageNo,
+}) async {
   final materialId = current.materialId;
   if (materialId == null) return;
+  final page0 = pageNo != null && pageNo > 0 ? pageNo : 1;
   try {
     final page = await AppScope.of(context).library.material
-        .page(materialId, 1);
+        .page(materialId, page0);
     if (!context.mounted) return;
     await showZhixinSheet<void>(
       context: context,
-      title: current.materialLabel,
+      title: pageNo == null
+          ? current.materialLabel
+          : '${current.materialLabel} · 第 $page0 页',
       builder: (sheetContext) {
         final theme = sheetContext.zhixin;
         final content = page?.content ?? '';
         void openFull() {
           Navigator.of(sheetContext).pop();
-          openMaterial(context, materialId);
+          openMaterial(context, materialId, pageNo: pageNo);
         }
 
         return SizedBox(

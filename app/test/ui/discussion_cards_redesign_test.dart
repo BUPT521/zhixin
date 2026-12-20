@@ -198,31 +198,24 @@ void main() {
         ),
       );
 
-      expect(find.text('改题干'), findsNWidgets(2));
-      expect(find.text('追加到已有题目'), findsNWidgets(2));
-      await tester.tap(find.text('追加到已有题目').first);
-      await tester.pumpAndSettle();
+      // 逐题操作收在每道题行尾的更多菜单里，卡片上只剩一枚主按钮。
+      expect(find.text('改题干'), findsNothing);
+      expect(find.text('追加到已有题目'), findsNothing);
+      expect(proposalQuestionMenu(), findsNWidgets(2));
+
+      Future<void> pick(int row, String label) async {
+        await tester.tap(proposalQuestionMenu().at(row));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      await pick(0, '追加到已有题目');
       expect(appended, ['q1']);
-      expect(
-        find.descendant(
-          of: find.byType(QuestionProposalCard),
-          matching: find.text('暂缓'),
-        ),
-        findsNWidgets(2),
-      );
-      await tester.tap(find.text('改题干').first);
-      await tester.tap(find.text('改题干').last);
-      await tester.pumpAndSettle();
+      await pick(0, '改题干');
+      await pick(1, '改题干');
       expect(edited, ['q1', 'q2']);
-      await tester.tap(
-        find
-            .descendant(
-              of: find.byType(QuestionProposalCard),
-              matching: find.text('暂缓'),
-            )
-            .last,
-      );
-      await tester.pumpAndSettle();
+      await pick(1, '暂缓');
       expect(deferred, ['q2']);
       expect(accepted, isEmpty);
       await tester.pumpAndSettle();
@@ -453,6 +446,16 @@ void main() {
       expect(find.byType(QuestionCard), findsOneWidget);
       expect(find.text('第 8 题求条件概率'), findsWidgets);
       expect(find.text('去作答'), findsOneWidget);
+      // 占位卡还没收进题库：写“未收入题库”，不画掌握度四格，也不写“未掌握”。
+      expect(find.text('未收入题库'), findsOneWidget);
+      expect(find.text('未掌握'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(QuestionCard),
+          matching: find.byType(ZhixinMasteryTicks),
+        ),
+        findsNothing,
+      );
 
       await tester.ensureVisible(find.text('去作答'));
       await tester.tap(find.text('去作答'));

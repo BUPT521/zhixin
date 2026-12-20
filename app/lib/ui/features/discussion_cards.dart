@@ -143,10 +143,18 @@ class QuestionCard extends StatelessWidget {
     this.imagePaths = const [],
     this.answerLabel = '去作答',
     this.margin,
+    this.stemMaxLines = 4,
   });
 
   final String stem;
-  final QuestionMastery mastery;
+
+  /// 题目的掌握度；为空表示这还只是一段提问、没有收进题库（占位卡），右上角
+  /// 写“未收入题库”，不画掌握度四格——还没收的题谈不上“未掌握”。
+  final QuestionMastery? mastery;
+
+  /// 题干最多显示几行。占位卡的题干就是正上方用户自己发的那条消息，只留两行
+  /// 让人认出是哪一段，不再把同一段话整段重复一遍。
+  final int stemMaxLines;
   final VoidCallback onAnswer;
 
   /// 关联到已有学习事项；没有题目编号的占位卡不提供。
@@ -165,7 +173,10 @@ class QuestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final label = mastery == QuestionMastery.unknown
+    final mastery = this.mastery;
+    final label = mastery == null
+        ? '未收入题库'
+        : mastery == QuestionMastery.unknown
         ? QuestionMastery.unmastered.label
         : mastery.label;
     final hasMenu = onLink != null || onCreateItem != null;
@@ -186,14 +197,16 @@ class QuestionCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              ZhixinMasteryTicks(
-                mastery: mastery,
-                compact: true,
-                width: 8,
-                height: 6,
-                gap: 3,
-              ),
-              SizedBox(width: theme.space.tight),
+              if (mastery != null) ...[
+                ZhixinMasteryTicks(
+                  mastery: mastery,
+                  compact: true,
+                  width: 8,
+                  height: 6,
+                  gap: 3,
+                ),
+                SizedBox(width: theme.space.tight),
+              ],
               Text(
                 label,
                 style: theme.text.bodySmall.copyWith(
@@ -209,7 +222,7 @@ class QuestionCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   stem,
-                  maxLines: 4,
+                  maxLines: stemMaxLines,
                   overflow: TextOverflow.ellipsis,
                   style: theme.text.bodyMedium.copyWith(
                     fontSize: 16,
@@ -684,6 +697,7 @@ class _ProposalQuestionRow extends StatelessWidget {
       if (draft.imageHashes.isNotEmpty) '含 ${draft.imageHashes.length} 张题图',
     ].join(' · ');
     final stem = draft.stem.trim().isEmpty ? '未命名题目' : draft.stem.trim();
+    final hasMenu = onEditStem != null || onDefer != null || onAppend != null;
     return Padding(
       padding: EdgeInsets.symmetric(vertical: theme.space.sm),
       child: Row(
@@ -734,46 +748,41 @@ class _ProposalQuestionRow extends StatelessWidget {
                       style: muted,
                     ),
                   ],
-                  if (onEditStem != null ||
-                      onDefer != null ||
-                      onAppend != null) ...[
-                    SizedBox(height: theme.space.tight),
-                    Wrap(
-                      spacing: theme.space.xs,
-                      runSpacing: theme.space.xs,
-                      children: [
-                        if (onEditStem != null)
-                          forui.FButton(
-                            variant: forui.FButtonVariant.ghost,
-                            size: forui.FButtonSizeVariant.sm,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: enabled ? onEditStem : null,
-                            child: const Text('改题干'),
-                          ),
-                        if (onAppend != null)
-                          forui.FButton(
-                            key: const ValueKey('proposal-append-existing'),
-                            variant: forui.FButtonVariant.ghost,
-                            size: forui.FButtonSizeVariant.sm,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: enabled ? onAppend : null,
-                            child: const Text('追加到已有题目'),
-                          ),
-                        if (onDefer != null)
-                          forui.FButton(
-                            variant: forui.FButtonVariant.ghost,
-                            size: forui.FButtonSizeVariant.sm,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: enabled ? onDefer : null,
-                            child: const Text('暂缓'),
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),
           ),
+          // 改题干、追加到已有题目与暂缓都是逐题的低频操作，收进行尾一个更多
+          // 菜单：原先每道题下面一排三枚按钮，识别出三道题就是九枚，盖过了
+          // 卡片底部唯一的主按钮“收进题库”。
+          if (hasMenu)
+            Padding(
+              key: const ValueKey('proposal-question-menu'),
+              padding: const EdgeInsets.only(left: 2),
+              child: moreMenu(
+                label: '这道题的更多操作',
+                items: [
+                  if (onEditStem != null)
+                    ZhixinMenuItem(
+                      label: '改题干',
+                      enabled: enabled,
+                      onSelected: onEditStem,
+                    ),
+                  if (onAppend != null)
+                    ZhixinMenuItem(
+                      label: '追加到已有题目',
+                      enabled: enabled,
+                      onSelected: onAppend,
+                    ),
+                  if (onDefer != null)
+                    ZhixinMenuItem(
+                      label: '暂缓',
+                      enabled: enabled,
+                      onSelected: onDefer,
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );

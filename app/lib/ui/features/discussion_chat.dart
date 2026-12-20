@@ -48,7 +48,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.emptyHint = '提出问题或添加题目图片即可开始；目标为可选项。',
+    this.emptyHint = '提出问题或添加题目图片即可开始。上方可以先选目标和材料，不选也行。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -513,6 +513,24 @@ class _DiscussionChatState extends State<DiscussionChat> {
               _controller.onConversationError(context, error, stack),
           builder: (context, data, loading) {
             final theme = context.zhixin;
+            // 手机横屏只有三百来点高：目标、材料与查找胶囊并进标题行，
+            // 不再单独占一行，消息区多出一行高度。
+            final inlineContext =
+                TabScaffold.hasShortBody(context) &&
+                MediaQuery.orientationOf(context) == Orientation.landscape;
+            Widget? contextBar({required bool inline}) {
+              if (!_controller.showsContextBar) return null;
+              return DiscussionContextBar(
+                inline: inline,
+                goalId: _controller.goalId,
+                goals: _controller.goals,
+                materialLabel: _controller.materialLabel,
+                closed: _controller.record?.open == false,
+                sending: _controller.reply.sending,
+                onChooseGoal: () => _controller.chooseGoal(context),
+                onChooseMaterial: () => _controller.chooseMaterial(context),
+              );
+            }
 
             return DetailScaffold(
               safeBottom: false,
@@ -520,8 +538,16 @@ class _DiscussionChatState extends State<DiscussionChat> {
                 offset: const Offset(0, -8),
                 fade: false,
                 child: ListenableBuilder(
-                  listenable: _controller.headerListenable,
+                  listenable: inlineContext
+                      ? Listenable.merge([
+                          _controller.headerListenable,
+                          _controller.contextBarListenable,
+                        ])
+                      : _controller.headerListenable,
                   builder: (context, _) => DiscussionHeader(
+                    inlineContext: inlineContext
+                        ? contextBar(inline: true)
+                        : null,
                     startNew: widget.startNew,
                     heroConversationId: widget.conversationId,
                     record: _controller.record,
@@ -531,10 +557,13 @@ class _DiscussionChatState extends State<DiscussionChat> {
                     onShowSource: () {
                       final record = _controller.record;
                       if (record != null) {
-                        showDiscussionSourceSheet(context, record);
+                        showDiscussionSourceSheet(
+                          context,
+                          record,
+                          pageNo: _controller.sourcePage,
+                        );
                       }
                     },
-                    onStartStudyPlan: () => _controller.startStudyPlan(context),
                     onEnd: () => _controller.end(context),
                     onOpenSearch: _controller.openSearch,
                     searchOpen: _controller.search.open,
@@ -553,8 +582,10 @@ class _DiscussionChatState extends State<DiscussionChat> {
                             ListenableBuilder(
                               listenable: _controller.contextBarListenable,
                               builder: (context, _) {
-                                final record = _controller.record;
-                                if (record == null) {
+                                final bar = inlineContext
+                                    ? null
+                                    : contextBar(inline: false);
+                                if (bar == null) {
                                   return const SizedBox.shrink();
                                 }
                                 // 目标、材料、查找与结束状态这一行随记录读完才出现，按
@@ -562,19 +593,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                 return ExpandReveal(
                                   visible: true,
                                   animateOnInit: true,
-                                  child: DiscussionContextBar(
-                                    record: record,
-                                    goals: _controller.goals,
-                                    hasMessages:
-                                        _controller.messages.isNotEmpty,
-                                    sending: _controller.reply.sending,
-                                    searchOpen: _controller.search.open,
-                                    onChooseGoal: () =>
-                                        _controller.chooseGoal(context),
-                                    onChooseMaterial: () =>
-                                        _controller.chooseMaterial(context),
-                                    onOpenSearch: _controller.openSearch,
-                                  ),
+                                  child: bar,
                                 );
                               },
                             ),

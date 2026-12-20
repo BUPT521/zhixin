@@ -95,7 +95,10 @@ void main() {
   }
 
   Future<void> openSearch(WidgetTester tester) async {
-    await tester.tap(find.byKey(const ValueKey('discussion-search-open')));
+    // 查找只在更多菜单里有入口，上下文条不再重复一枚“查找”胶囊。
+    await tester.tap(discussionMoreMenu());
+    await settle(tester);
+    await tester.tap(find.text('查找讨论'));
     await tester.pump();
     expect(
       find.byKey(const ValueKey('discussion-search-field')),
