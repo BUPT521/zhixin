@@ -375,6 +375,52 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
+  /// 编辑一条笔记的正文：写 `material_page` 并生成撤销回执。
+  ///
+  /// 笔记只有正文需要改，页码、类型与归属都不动；写入之后由订阅重读。
+  Future<void> _editNote(Material material, MaterialPage page) async {
+    final scope = AppScope.of(context);
+    final edited = await showZhixinDialog<String>(
+      context: context,
+      builder: (_) => _EditNoteDialog(material: material, page: page),
+    );
+    if (edited == null || !mounted) return;
+    try {
+      final result = await scope.library.material.correctPage(
+        page: page,
+        corrected: edited,
+      );
+      if (!mounted) return;
+      if (!result.changed) {
+        showToast(context, result.skippedReason ?? '笔记正文没有变化');
+        return;
+      }
+      final receiptId = result.receiptId;
+      if (receiptId != null) {
+        showActionToast(
+          context,
+          '已保存笔记',
+          label: '撤销',
+          onPressed: () => _undoCorrection(receiptId),
+        );
+      } else {
+        showToast(context, '已保存笔记');
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '保存笔记正文',
+        kind: 'material_note_edit',
+        kept: '笔记正文仍是修改前的内容',
+        next: retryNext,
+      );
+      showToast(context, message);
+    }
+  }
+
   /// 把当前页交给云端精细解析。轻量正文先留在本机，确认后才上传原 PDF。
   Future<void> _refinePage(Material material, MaterialPage page) async {
     if (_refiningPage) return;
@@ -621,9 +667,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  /// 顶栏更多菜单：页内查找、更正这一页、更正记录、归属与删除都收在这里。
+  /// 顶栏更多菜单：页内查找、编辑笔记或更正这一页、更正记录、归属与删除都收在这里。
   List<ZhixinMenuItem> _menuItems(Material material) {
     final page = _currentPage;
+    final isNote = material.sourceKind == MaterialSourceKind.manual;
     return [
       ZhixinMenuItem(
         label: '本页题目',
@@ -651,13 +698,22 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           enabled: !_refiningPage,
           onSelected: () => _showRange(material),
         ),
-      ZhixinMenuItem(
-        label: '更正这一页',
-        enabled: page != null,
-        onSelected: () {
-          if (page != null) _correct(material, page);
-        },
-      ),
+      if (isNote)
+        ZhixinMenuItem(
+          label: '编辑笔记',
+          enabled: page != null,
+          onSelected: () {
+            if (page != null) _editNote(material, page);
+          },
+        )
+      else
+        ZhixinMenuItem(
+          label: '更正这一页',
+          enabled: page != null,
+          onSelected: () {
+            if (page != null) _correct(material, page);
+          },
+        ),
       ZhixinMenuItem(
         label: '更正记录',
         enabled: page != null,
@@ -933,7 +989,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           pageNo: pageNo,
           totalPages: total,
           citationVerified: widget.citationVerified,
-          caption: widget.stepTitle,
+          // 笔记也是材料的一种来源：页首写明类型，正文仍按页码定位与引用。
+          caption:
+              widget.stepTitle ??
+              (material.sourceKind == MaterialSourceKind.manual ? '笔记' : null),
           unit: unit,
         ),
         if (page != null && page.label.trim().isNotEmpty)
@@ -1219,7 +1278,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
 /// 材料的总页数：材料记录里的页数与已写入页码取较大值，至少一页。
 ///
-/// 导入的 PDF 可以先有总页数、后补正文；手动整理的材料则每加一页推进
+/// 导入的 PDF 可以先有总页数、后补正文；笔记与手动补页的材料则每加一页推进
 /// `total_pages`，两处都要算进来，滑条与页首才能显示同一份总数。
 int _totalPages(List<MaterialPage> pages, Material? material) {
   var total = material?.effectiveTotalPages ?? 0;
@@ -1322,6 +1381,80 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
       actions: [
         cancelZhixinButton(context),
         confirmZhixinButton(context, label: '保存更正', onPress: _save),
+      ],
+    );
+  }
+}
+
+/// 编辑笔记正文：预填当前正文，保存按钮常驻，正文为空时在字段下方说明。
+///
+/// 与“更正这一页”分开，是因为笔记只有正文一段、没有页码与标题字段；保存之后
+/// 仍写同一张 `material_page` 并生成 72 小时撤销回执。
+class _EditNoteDialog extends StatefulWidget {
+  const _EditNoteDialog({required this.material, required this.page});
+
+  final Material material;
+  final MaterialPage page;
+
+  @override
+  State<_EditNoteDialog> createState() => _EditNoteDialogState();
+}
+
+class _EditNoteDialogState extends State<_EditNoteDialog> {
+  final TextEditingController _content = TextEditingController();
+  String? _contentError;
+
+  @override
+  void initState() {
+    super.initState();
+    _content.text = widget.page.content;
+  }
+
+  @override
+  void dispose() {
+    _content.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final content = _content.text.trim();
+    if (content.isEmpty) {
+      setState(() => _contentError = '写一点正文再保存。');
+      return;
+    }
+    Navigator.of(context).pop(content);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ZhixinDialogLayout(
+      title: const Text('编辑笔记'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('《${widget.material.title}》'),
+          SizedBox(height: theme.space.gap),
+          forui.FTextField(
+            key: const ValueKey('note-edit-content'),
+            control: .managed(
+              controller: _content,
+              onChange: (_) {
+                if (_contentError != null) {
+                  setState(() => _contentError = null);
+                }
+              },
+            ),
+            minLines: 8,
+            maxLines: 16,
+            error: _contentError == null ? null : Text(_contentError!),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }
