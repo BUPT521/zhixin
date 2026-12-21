@@ -77,7 +77,8 @@ func (s *Service) SchemaRange() SchemaRange {
 }
 
 // CheckSchemaVersion 校验请求上报的客户端库结构版本。区间之外的请求在读写
-// 云端数据之前就被拒绝，避免旧客户端把新列覆盖成默认值（ADR-0159）。
+// 云端数据之前就被拒绝，避免版本不匹配的客户端在结构语义变化后继续读写云端
+// 数据（ADR-0159）。
 func (s *Service) CheckSchemaVersion(version int) error {
 	if version <= 0 || !s.SchemaRange().Accepts(version) {
 		return ErrSchemaVersionOutOfRange
@@ -161,6 +162,11 @@ func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, posi
 	}
 	if schemaVersion < 0 {
 		schemaVersion = 0
+	}
+	// 名册里的版本用于判断能否提高最低版本，超过服务端上限的值说明调用方没有
+	// 先做区间校验，按无效参数拒绝，避免 int32 溢出或写入没有意义的值。
+	if schemaVersion > s.clientSchemaVersion {
+		return ErrInvalid
 	}
 	return s.store.TouchDevice(ctx, userID, deviceID, position, schemaVersion)
 }

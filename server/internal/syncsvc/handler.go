@@ -60,8 +60,9 @@ func (h *Handler) clientSchemaVersion(v *int) int {
 }
 
 // writeSchemaRange 在版本越界时返回当前区间，客户端据此提示升级应用或等待
-// 服务端更新。
-func (h *Handler) writeSchemaRange(w http.ResponseWriter, r *http.Request) {
+// 服务端更新。越界请求同样计入同步指标，便于观察升级窗口里的版本分布。
+func (h *Handler) writeSchemaRange(w http.ResponseWriter, r *http.Request, operation string) {
+	h.metrics.IncSyncOperation(operation, "invalid")
 	rg := h.svc.SchemaRange()
 	httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
 		fmt.Sprintf("client schema version must be between %d and %d", rg.Min, rg.Max),
@@ -77,7 +78,7 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 	p := auth.MustPrincipal(r.Context())
 	version := h.clientSchemaVersion(params.XSchemaVersion)
 	if err := h.svc.CheckSchemaVersion(version); err != nil {
-		h.writeSchemaRange(w, r)
+		h.writeSchemaRange(w, r, "state")
 		return
 	}
 	state, err := h.svc.State(r.Context(), p.UserID)
@@ -105,7 +106,7 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2SyncPushParams) {
 	p := auth.MustPrincipal(r.Context())
 	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r)
+		h.writeSchemaRange(w, r, "push")
 		return
 	}
 	var in api.PostV2SyncPushJSONRequestBody
@@ -154,7 +155,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 	p := auth.MustPrincipal(r.Context())
 	version := h.clientSchemaVersion(params.XSchemaVersion)
 	if err := h.svc.CheckSchemaVersion(version); err != nil {
-		h.writeSchemaRange(w, r)
+		h.writeSchemaRange(w, r, "pull")
 		return
 	}
 	pos := httpx.Deref(params.AfterSeq, 0)
@@ -213,7 +214,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {
 	p := auth.MustPrincipal(r.Context())
 	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r)
+		h.writeSchemaRange(w, r, "rebaseline")
 		return
 	}
 	var in api.PostV2SyncRebaselineJSONRequestBody
@@ -244,7 +245,14 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 func (h *Handler) Devices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	p := auth.MustPrincipal(r.Context())
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1, 0)
+		// 只打开账号页、还没有同步的设备也会走到这里，把客户端上报的版本记进
+		// 名册；没有上报时保持原值。这里不做区间校验：名册是只读视图，拒绝会让
+		// 账号页打不开。
+		version := 0
+		if params.XSchemaVersion != nil && *params.XSchemaVersion > 0 {
+			version = *params.XSchemaVersion
+		}
+		h.recordDevice(r.Context(), p.UserID, deviceID, -1, version)
 	}
 	devices, err := h.svc.Devices(r.Context(), p.UserID)
 	if err != nil {

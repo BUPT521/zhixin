@@ -4,7 +4,8 @@
 -- internal/store/migrations/ 下的编号迁移脚本升级（ADR-0102、Z12）。
 -- 服务端不解析学习内容：同步行 payload 按客户端提交原样保存。Sync v2 一侧的表是
 -- sync_account（每账号一行：head 与 generation）、sync_row（行级 LWW 结果与永久
--- 轻量墓碑）与 sync_device（设备名册，只登记别名与同步位置）；未引用附件的回收
+-- 轻量墓碑）与 sync_device（设备名册，登记别名、同步位置与设备上报的库结构版本）；
+-- 未引用附件的回收
 -- 按合并后载荷生成的 sync_row_asset 判断。
 
 -- 服务端迁移记录（Z12、ADR-0102）：按编号记录已经执行过的 SQL 迁移文件。
