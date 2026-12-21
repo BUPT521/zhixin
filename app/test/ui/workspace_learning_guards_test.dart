@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
@@ -14,14 +16,15 @@ import 'workspace_support.dart';
 
 /// 按顺序返回预设回答的模型替身；记下每次收到的上下文。
 class _ScriptedAi implements BuddyAi {
-  _ScriptedAi();
+  _ScriptedAi({this.modelConfig = const LlmConfig()});
 
+  final LlmConfig modelConfig;
   List<BuddyReply> replies = const [];
   final contexts = <BuddyContext>[];
   int _index = 0;
 
   @override
-  Future<Result<LlmConfig?>> config() async => const Success(LlmConfig());
+  Future<Result<LlmConfig?>> config() async => Success(modelConfig);
 
   @override
   Future<BuddyReply> ask({
@@ -247,6 +250,121 @@ void main() {
     expect(checked.$4, isFalse);
     expect(checked.$5, isEmpty);
     expect(checked.$6, QuestionMastery.unmastered);
+  });
+
+  testWidgets('纯图题在题图未发送时不计提示，也不写批改结论', (tester) async {
+    final ai = _ScriptedAi(modelConfig: const LlmConfig(allowImages: false))
+      ..replies = const [BuddyReply(text: '模型不该被调用')];
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final checked = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await scope!.testing.questions.create(
+        stem: '',
+        imageHashes: const ['missing-image'],
+      );
+      await learning.openAttempt(id);
+      final hinted = await learning.help(questionId: id, mode: BuddyMode.hint);
+      final graded = await learning.help(questionId: id, mode: BuddyMode.grade);
+      final view = await learning.loadQuestion(id);
+      return (
+        hinted.usedHint,
+        graded.gradeResult,
+        view.attempts.single.modelResult,
+        view.recentMessages,
+        ai.contexts,
+      );
+    }))!;
+
+    // 题图一张都发不出去：两次求助都没有调用模型，也没有写入任何学习事实。
+    expect(checked.$5, isEmpty);
+    expect(checked.$1, isFalse);
+    expect(checked.$2, isNull);
+    expect(checked.$3, isNull);
+    expect(checked.$4, isEmpty);
+  });
+
+  testWidgets('部分题图没有发送时提示不计入，批改也不接受结论', (tester) async {
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final checked = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final file = File('${directory.path}/question.jpg')
+        ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+      final seeded = await learning.capture(stem: '', imagePaths: [file.path]);
+      final seed = (await scope!.testing.questions.byId(seeded))!;
+      final id = await scope!.testing.questions.create(
+        stem: '',
+        imageHashes: [seed.imageHashes.single, 'missing-image'],
+      );
+      final attempt = await learning.openAttempt(id);
+      ai.replies = [
+        const BuddyReply(text: '只看到一张题图的提示'),
+        BuddyReply(
+          text: '只看到一张题图的批改',
+          gradeResult: GradeAttemptDraft(
+            attemptId: attempt.id,
+            modelResult: AttemptModelResult.wrong,
+            modelBasis: '只核对了其中一张题图',
+          ),
+        ),
+      ];
+      final hinted = await learning.help(questionId: id, mode: BuddyMode.hint);
+      final graded = await learning.help(questionId: id, mode: BuddyMode.grade);
+      final view = await learning.loadQuestion(id);
+      return (
+        hinted.usedHint,
+        graded.gradeResult,
+        view.attempts.single.modelResult,
+        [
+          for (final message in view.recentMessages)
+            ...?message.payload?.operations,
+        ],
+        ai.contexts.length,
+      );
+    }))!;
+
+    expect(checked.$5, greaterThanOrEqualTo(2), reason: '还有一张题图可发送，模型照常调用');
+    expect(checked.$1, isFalse);
+    expect(checked.$2, isNull);
+    expect(checked.$3, isNull);
+    expect(checked.$4, isEmpty);
+  });
+
+  testWidgets('批改点名其他作答时不写当前草稿，也不留批改回执', (tester) async {
+    final ai = _ScriptedAi()
+      ..replies = [
+        BuddyReply(
+          text: '按另一条作答给出的批改',
+          gradeResult: GradeAttemptDraft(
+            attemptId: 'attempt-elsewhere',
+            modelResult: AttemptModelResult.wrong,
+            modelBasis: '移项之后符号应当相反',
+          ),
+        ),
+      ];
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final checked = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '批改编号核对');
+      await learning.openAttempt(id);
+      final result = await learning.help(questionId: id, mode: BuddyMode.grade);
+      final view = await learning.loadQuestion(id);
+      return (
+        result.gradeResult,
+        view.attempts.single.modelResult,
+        view.attempts.single.modelBasis,
+        view.recentMessages.single.payload!.operations,
+      );
+    }))!;
+
+    // 结论、依据与回执都只认本轮作答：编号不符时按未取得结构化判定收尾。
+    expect(checked.$1, isNull);
+    expect(checked.$2, isNull);
+    expect(checked.$3, isNull);
+    expect(checked.$4, isEmpty);
   });
 
   testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {

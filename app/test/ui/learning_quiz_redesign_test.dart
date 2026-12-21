@@ -1370,4 +1370,70 @@ void main() {
     expect(await deletedAt(), isNull);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('批改失败后确认提交不再提供重新批改，撤销仍可用', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = _QuizAi((context, call) {
+      if (context.mode == BuddyMode.grade) {
+        // 批改没有交付 grade_attempt 结论：只有正文，按未取得结构化判定处理。
+        return const BuddyReply(text: '这次只给了正文，没有给出批改结论。');
+      }
+      return const BuddyReply(text: '提示');
+    });
+    await openApp(
+      tester,
+      ai: ai,
+      size: const Size(390, 1400),
+      clock: () => now,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final (questionId, attemptId) = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '批改失败后确认');
+      final attempt = await learning.openAttempt(id);
+      return (id, attempt.id);
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await tester.enterText(draftField(), '移项得到 x = 2');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    // 批改跑完但没有结构化结论：出现说明与“重试这次批改”。
+    await waitForFinder(tester, find.textContaining('模型这次没有给出批改结论'));
+    await settle(tester);
+    expect(find.text('重试这次批改'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+
+    // 确认之后不再提供重新批改：新结论没有进入这次提交，不能让界面判定与回执
+    // 对不上。
+    expect(find.text('重试这次批改'), findsNothing);
+    final confirmed = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attemptId),
+    ))!;
+    expect(confirmed.submitted, isTrue);
+    expect(confirmed.isCorrect, isTrue);
+    expect(confirmed.modelResult, isNull);
+
+    // 回执仍可撤销：提交回到确认前，判定、掌握度与重试批改的入口一起恢复。
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+    final undone = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attemptId),
+    ))!;
+    expect(undone.submitted, isFalse);
+    expect(find.text('重试这次批改'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

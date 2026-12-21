@@ -35,6 +35,7 @@
 | P0（S2 已改为扁平工具与强制工具调用，需复验） | [循环](../app/lib/ai/agent_loop.dart)在执行工具前判断能否随正文结束，[新增记忆](../app/lib/ai/buddy_tools.dart)可能只返回相似候选 | 同一步给出正文和新增请求，工具返回已有相似条目，本次尚未新增。应继续核对或展示待确认状态，只有实际写入后才显示“已记下” |
 | P0（S2 已修复，改为独立题目实体） | [模型判断](../app/lib/application/learning_service.dart)按讨论读取题目，[题目查询](../app/lib/data/db/drift/queries/conversations.drift)取最近一次尝试的原题 | 在同一讨论先后作答甲、乙两题，再检查甲。题干、图片与解法均来自甲对应的尝试，题目缺失时提示补充 |
 | P0（2026-12-21 已修复） | [无工具重试](../app/lib/ai/ai_chat_service.dart)只在普通讲解、提示与讨论里保留，批改模式按 `BuddyCapabilities.requiresToolResult` 直接按工具失败收尾；[模型判断](../app/lib/application/learning_service.dart)只在拿到 `grade_attempt` 结论时写模型结论与回执（学习顺序随 `study_plan_service.dart` 删除，不再有第二种要求结构化结果的模式） | 模拟工具不可用。普通讲解保留正文并说明缺项，正式批改不再请求无法交付的纯正文，也不生成成功记录；用例见 `app/test/ai/ai_chat_service_test.dart` 与 `app/test/ui/workspace_learning_guards_test.dart` |
+| P0（2026-12-21 已修复） | [回答准备](../app/lib/application/buddy_answer.dart)只在正文为空时拦截“没有可发送的内容”，而[求助](../app/lib/application/learning_service.dart)以模式说明作为正文发出，纯图题在题图没有发送时仍会调用模型并计入提示与批改 | 关闭图片上传或题图缺失后对纯图题请求提示、讲解与批改：题图一张都发不出去时不调用模型，部分题图没有发送时提示不计入 `used_hint`、批改不写模型结论与回执；题干非空的题目不受影响 |
 
 ### 2.2 上下文与检索
 

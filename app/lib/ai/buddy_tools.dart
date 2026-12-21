@@ -138,14 +138,18 @@ class BuddyTurnTools {
           for (final item in raw)
             if (item is String && item.trim().isNotEmpty) item.trim(),
       ];
+      // 材料与页码必须成对：只给其中一个时退回本轮材料页，避免拼出“另一份
+      // 材料的第 N 页”。
+      final materialId = _optionalText(args, 'material_id');
+      final pageNo = args['page_no'] as int?;
+      final paired = materialId != null && pageNo != null;
       return _questionProposals.addAll([
         QuestionProposalDraft(
           stem: stem,
           referenceSolution: _optionalText(args, 'reference_solution') ?? '',
           suggestedTags: tags,
-          materialId:
-              _optionalText(args, 'material_id') ?? _context.material?.id,
-          pageNo: args['page_no'] as int? ?? _context.materialPage?.pageNo,
+          materialId: paired ? materialId : _context.material?.id,
+          pageNo: paired ? pageNo : _context.materialPage?.pageNo,
         ),
       ]);
     },
@@ -161,6 +165,11 @@ class BuddyTurnTools {
           _optionalText(args, 'attempt_id') ?? currentAttempt?.id ?? '';
       if (attemptId.isEmpty) {
         return const AgentToolResult.invalid('缺少可批改的作答编号');
+      }
+      // 批改对象必须就是本轮上下文里的作答：应用层只会把结论写到当前作答，
+      // 模型点名历史作答时不能按另一个编号生成结论、落到当前这一行。
+      if (currentAttempt != null && attemptId != currentAttempt.id) {
+        return const AgentToolResult.invalid('attempt_id 必须是本轮上下文中的作答编号');
       }
       final result = AttemptModelResult.fromValue(
         args['model_result'] as String?,

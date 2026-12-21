@@ -6,6 +6,7 @@ import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
 import '../data/asset_store.dart';
 import '../data/db/question_undo.dart';
+import '../data/db/sql.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
@@ -852,13 +853,22 @@ class DiscussionService {
         goalId: record.goalId,
         tagNames: saved.suggestedTags,
       );
+      // 模型给出的来源必须成对且能读到当前页：读不到就退回讨论自身的材料，
+      // 不把不存在的页码写进题目。
+      var materialId = saved.materialId ?? record.materialId;
+      var pageNo = saved.pageNo;
+      if (materialId != null &&
+          !await _proposalSourceExists(txn, materialId, pageNo)) {
+        materialId = record.materialId;
+        pageNo = null;
+      }
       await qRepo.create(
         id: questionId,
         goalId: record.goalId,
         conversationId: conversationId,
         originMessageId: messageId,
-        materialId: saved.materialId ?? record.materialId,
-        pageNo: saved.pageNo,
+        materialId: materialId,
+        pageNo: pageNo,
         stem: saved.stem,
         imageHashes: saved.imageHashes,
         referenceSolution: saved.referenceSolution,
@@ -1365,4 +1375,32 @@ class DiscussionService {
     for (final path in paths)
       if (path.trim().isNotEmpty) path.trim(),
   }.toList(growable: false);
+}
+
+/// 题目提案的来源页是否仍可读：材料存在，给了页码时页也要存在。
+///
+/// 材料与页码必须成对校验，避免模型只给其中一个时把另一份材料的页码写进题目；
+/// 读不到时由 [DiscussionService.acceptQuestionProposal] 退回讨论自身的材料。
+Future<bool> _proposalSourceExists(
+  WriteTransaction txn,
+  String materialId,
+  int? pageNo,
+) async {
+  final material = await selectRows(
+    txn.executor,
+    'material',
+    columns: ['id'],
+    where: 'id = ? AND deleted_at IS NULL',
+    whereArgs: [materialId],
+  );
+  if (material.isEmpty) return false;
+  if (pageNo == null) return true;
+  final pages = await selectRows(
+    txn.executor,
+    'material_page',
+    columns: ['id'],
+    where: 'material_id = ? AND page_no = ? AND deleted_at IS NULL',
+    whereArgs: [materialId, pageNo],
+  );
+  return pages.isNotEmpty;
 }

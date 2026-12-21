@@ -4,10 +4,12 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/answer_pipeline.dart';
+import 'package:zhixin/application/attachment_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 
@@ -246,6 +248,39 @@ void main() {
     expect(result.outcome.notices, contains(Notice.modelCallFailed));
     expect(result.outcome.usable, isFalse);
     expect(result.usedPages, isEmpty);
+  });
+
+  test('纯图题要求图片而一张都发不出去时不调用模型', () async {
+    final ai = _FakeAi(const BuddyReply(text: '不该出现的回答'));
+    final result = await runAnswer(
+      ai: ai,
+      filesDir: () => 'unused',
+      runtime: testRuntime(dataEpoch: () => 0),
+      requestEpoch: 0,
+      request: AnswerRequest(
+        context: BuddyContext(
+          now: DateTime(2026, 11, 21),
+          question: const Question(id: 'q-1', imageHashes: ['hash-1']),
+          attempt: const Attempt(id: 'a-1', questionId: 'q-1'),
+          mode: BuddyMode.hint,
+        ),
+        prompt: '给我一个简要提示',
+        text: '给我一个简要提示',
+        imagePaths: const ['hash-1'],
+        requiresImages: true,
+        config: const LlmConfig(apiKey: 'test', allowImages: false),
+      ),
+    );
+
+    expect(ai.calls, isEmpty, reason: '一张题图都发不出去时不应调用模型');
+    expect(result.answer, isNull);
+    expect(result.run.notSent, isTrue);
+    expect(result.outcome.failure, isNull);
+    expect(result.outcome.usable, isFalse);
+    expect(result.outcome.notices, contains(Notice.noSendableContent));
+    expect(result.outcome.omittedImages, [
+      AttachmentOmissionReason.uploadDisabled,
+    ]);
   });
 
   test('等待模型期间数据代次变化时按可预期失败结束', () async {

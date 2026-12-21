@@ -44,6 +44,7 @@ class AnswerRequest {
     required this.prompt,
     required this.text,
     this.imagePaths = const [],
+    this.requiresImages = false,
     this.inputMessageId,
     this.config,
     this.onPartial,
@@ -64,6 +65,10 @@ class AnswerRequest {
 
   /// 本轮随问题一起发送的图片：讨论是用户所选或上一轮的图片，作答是题目原图。
   final List<String> imagePaths;
+
+  /// 本轮必须有图片才能回答：题目只有图片且题干为空时，一张题图都没有发出去
+  /// 就没有可核对的内容，这次求助按“没有可发送的内容”收尾。
+  final bool requiresImages;
 
   /// 本轮用户消息的标识；作答路径没有这一项。
   final String? inputMessageId;
@@ -102,6 +107,7 @@ Future<AnswerRun> runAnswer({
     prompt: request.prompt,
     text: request.text,
     imagePaths: request.imagePaths,
+    requiresImages: request.requiresImages,
     inputMessageId: request.inputMessageId,
     config: request.config,
     onPartial: request.onPartial,

@@ -739,7 +739,9 @@ class _LearningPageState extends State<LearningPage>
 
   /// 对开放中的尝试发起模型批改；结论只是建议，用户确认后才随 submit 落库。
   Future<void> _grade(CorrectionForm form) async {
-    if (!_submittedView || _form != form) return;
+    // 确认之后不再重试批改：新结论没有进入这次提交，却会改写模型列、让提交回执
+    // 失效，界面还会把未落库的判定显示成已选中。
+    if (_confirmed || !_submittedView || _form != form) return;
     final app = AppScope.of(context);
     final token = ++_gradeToken;
     final progress = AnswerProgress();
@@ -846,7 +848,11 @@ class _LearningPageState extends State<LearningPage>
   }
 
   Widget? _gradeActions(CorrectionForm form) {
-    if (_busy || !form.gradeAttempted || form.graded || form.grading) {
+    if (_confirmed ||
+        _busy ||
+        !form.gradeAttempted ||
+        form.graded ||
+        form.grading) {
       return null;
     }
     final status = form.gradeStatus;

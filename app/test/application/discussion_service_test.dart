@@ -304,6 +304,13 @@ void main() {
     await h.open();
     addTearDown(h.db.close);
     final material = await h.materials.create(title: '习题', totalPages: 2);
+    for (var pageNo = 1; pageNo <= 2; pageNo++) {
+      await h.materials.addPage(
+        materialId: material,
+        pageNo: pageNo,
+        content: '第 $pageNo 页',
+      );
+    }
     final hash = 'a' * 64;
     final prior = await h.questions.create(stem: '已有题');
     await h.questions.setTags(prior, ['共用']);
@@ -357,6 +364,41 @@ void main() {
     final restored = (await h.conversations.messageById(message.id))!.payload!;
     expect(restored.operations, isEmpty);
     expect(restored.questionProposals.last.acceptedQuestionId, isNull);
+  });
+
+  test('收编题目时来源材料页读不到就退回讨论材料', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final material = await h.materials.create(title: '习题');
+    await h.materials.addPage(materialId: material, pageNo: 1, content: '第一页');
+    h.ai.reply = BuddyReply(
+      text: '识别出两道题',
+      questionProposals: [
+        QuestionProposalDraft(
+          stem: '材料不存在',
+          materialId: 'missing-material',
+          pageNo: 7,
+        ),
+        QuestionProposalDraft(stem: '页码不存在', materialId: material, pageNo: 99),
+      ],
+    );
+    final result = await h.service.reply(text: '整理题目');
+    final message = result.assistantMessage;
+    Future<(String?, int?)> accept(String proposalId) async {
+      final id = await h.service.acceptQuestionProposal(
+        conversationId: message.conversationId,
+        messageId: message.id,
+        proposal: const QuestionProposalDraft(stem: ''),
+        proposalId: proposalId,
+      );
+      final question = (await h.questions.byId(id))!;
+      return (question.materialId, question.pageNo);
+    }
+
+    // 讨论自身没有材料：模型给的来源读不到时整组退回，不落一个不存在的页码。
+    expect(await accept('q1'), (null, null));
+    expect(await accept('q2'), (null, null));
   });
 
   test('题目提案可暂缓、可改题干，收入时按改好的题干保存，重读仍保持结论', () async {
