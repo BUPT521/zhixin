@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../ai/buddy_capabilities.dart';
 import '../data/repository/attempt_repository.dart';
 import '../data/repository/conversation_repository.dart';
 import '../data/repository/material_repository.dart';
@@ -13,6 +14,7 @@ import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
+import '../domain/rules/plan_intent.dart';
 import 'evidence_service.dart';
 import 'memory_recall.dart';
 import 'service_runtime.dart';
@@ -22,6 +24,12 @@ import 'todo_merge.dart';
 const int maxContextMaterialHits = 5;
 const int maxContextRelatedRecords = 5;
 const int maxContextEvidenceHits = 5;
+
+/// 一次回答最多列出的未完成事项；多出来的部分仍留在界面，不占提示词预算。
+const int maxContextPlanItems = 8;
+
+/// 同一道题最多带上的已提交作答；更早的记录留给 `get_attempts` 按需读取。
+const int maxContextRecentAttempts = 5;
 
 /// 组装一次回答需要的最小上下文，并统一执行记忆召回与检索计数（ADR-0155）。
 class ContextService {
@@ -65,18 +73,40 @@ class ContextService {
     final goal = goalId == null ? null : await tasks.goalById(goalId);
     final availableTags = await _availableTags();
 
-    final withPlanContext = mode == BuddyMode.chat;
-    final openItems = withPlanContext
-        ? await tasks.items(includeDone: false)
-        : const <PlanItem>[];
+    // 待办只服务“先做什么、什么时候做”这类问题：普通提问不读，避免每轮多
+    // 一次查询，也避免整份待办占掉提示词预算。没读时 `openItems` 为 null，
+    // 提示词据此不写这一段。
+    final planRequested =
+        BuddyCapabilities.of(mode).planContext && wantsPlanContext(query);
+    final openItems = planRequested
+        ? (await tasks.items(includeDone: false))
+              .take(maxContextPlanItems)
+              .toList(growable: false)
+        : null;
 
     final recentAttempts = <AttemptWithQuestion>[];
     if (question != null && includeEarlier) {
-      final past = await attempts.submittedForQuestion(question.id, limit: 5);
+      final past = await attempts.submittedForQuestion(
+        question.id,
+        limit: maxContextRecentAttempts,
+      );
+      final earlierIds = [
+        for (final item in past)
+          if (item.id != attempt?.id) item.id,
+      ];
+      // 帮助消息一次取齐：判断“后来有没有独立做对”要看当时收到的是提示、
+      // 讲解还是批改，不能只看这次的对错。
+      final helpKinds = earlierIds.isEmpty
+          ? null
+          : await conversations.helpKindsForAttempts(earlierIds);
       for (final item in past) {
         if (item.id == attempt?.id) continue;
         recentAttempts.add(
-          AttemptWithQuestion(attempt: item, question: question),
+          AttemptWithQuestion(
+            attempt: item,
+            question: question,
+            helpKinds: helpKinds?[item.id] ?? const [],
+          ),
         );
       }
     }

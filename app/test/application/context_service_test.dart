@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
@@ -8,8 +9,9 @@ import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
-import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -381,5 +383,199 @@ void main() {
     final activity = await service.loadActivity();
 
     expect(activity.todoItems.single.title, '整理笔记');
+  });
+
+  test('普通提问不读取待办，提示词里也不列出事项', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final now = DateTime(2026, 11, 7, 20);
+    final policy = TimePolicy(clock: () => now);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: AttemptRepository(db),
+      memories: MemoryRepository(db),
+      conversations: ConversationRepository(db),
+      materials: MaterialRepository(db),
+      runtime: testRuntime(policy: () => policy),
+    );
+    await tasks.createItem(title: '整理笔记');
+    await tasks.createItem(title: '重做第 8 题', startAt: DateTime(2026, 11, 8, 9));
+
+    final context = await service.load(
+      ContextRequest(mode: BuddyMode.chat, query: '什么是条件概率'),
+    );
+
+    // 问定义用不到待办：这次不查事项，提示词也不写成“没有待办”。
+    expect(context.openItems, isNull);
+    final prompt = buildBuddySystemPrompt(context);
+    expect(prompt, isNot(contains('当前未完成的待办事项')));
+    expect(prompt, isNot(contains('整理笔记')));
+  });
+
+  test('安排类问题读取未完成事项，期限与标题一起进入提示词', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final now = DateTime(2026, 11, 7, 20);
+    final policy = TimePolicy(clock: () => now);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: AttemptRepository(db),
+      memories: MemoryRepository(db),
+      conversations: ConversationRepository(db),
+      materials: MaterialRepository(db),
+      runtime: testRuntime(policy: () => policy),
+    );
+    await tasks.createItem(title: '整理笔记');
+    await tasks.createItem(title: '重做第 8 题', startAt: DateTime(2026, 11, 8, 9));
+    await tasks.createItem(title: '写总结', startAt: DateTime(2026, 11, 7, 23));
+    await tasks.createItem(title: '上周的旧任务', status: PlanItemStatus.done);
+
+    final context = await service.load(
+      ContextRequest(mode: BuddyMode.chat, query: '今晚只有二十分钟，先复习什么'),
+    );
+
+    expect(context.openItems!.map((item) => item.title), [
+      '写总结',
+      '重做第 8 题',
+      '整理笔记',
+    ], reason: '按开始时间排序，没有日期的排在后面，已完成的不进入');
+    final prompt = buildBuddySystemPrompt(context);
+    expect(prompt, contains('当前未完成的待办事项'));
+    expect(prompt, contains('重做第 8 题'));
+    expect(prompt, contains('截止：${formatDateTime(DateTime(2026, 11, 8, 9))}'));
+    expect(prompt, isNot(contains('上周的旧任务')));
+  });
+
+  test('同一道题作答很多次时只带回最近五条', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final clock = MutableTestClock(DateTime(2026, 11, 7, 20));
+    final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db);
+    final attempts = AttemptRepository(db, clock: clock.call);
+    final conversations = ConversationRepository(db, clock: clock.call);
+    final policy = TimePolicy(clock: clock.call);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: attempts,
+      questions: questions,
+      memories: MemoryRepository(db),
+      conversations: conversations,
+      materials: MaterialRepository(db),
+      runtime: testRuntime(policy: () => policy),
+    );
+    final convId = await conversations.create(title: '同一道题');
+    final questionId = await questions.create(
+      conversationId: convId,
+      stem: '求条件概率',
+    );
+    for (var index = 1; index <= 8; index++) {
+      final attempt = await attempts.ensureOpen(questionId);
+      await attempts.submit(
+        attempt.id,
+        answerText: '第 $index 次',
+        isCorrect: index.isEven,
+      );
+      clock.advance(const Duration(minutes: 1));
+    }
+    final question = (await questions.byId(questionId))!;
+
+    final context = await service.load(
+      ContextRequest(
+        mode: BuddyMode.chat,
+        question: question,
+        query: '这道题后来怎么样',
+      ),
+    );
+
+    expect(context.recentAttempts, hasLength(maxContextRecentAttempts));
+    expect(context.recentAttempts.map((entry) => entry.attempt.answerText), [
+      '第 8 次',
+      '第 7 次',
+      '第 6 次',
+      '第 5 次',
+      '第 4 次',
+    ], reason: '更早的作答不再整段读进提示词，需要时由 get_attempts 按需取');
+  });
+
+  test('往次作答带回求助消息档位，帮助条件与判定一起进入提示词', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final clock = MutableTestClock(DateTime(2026, 11, 7, 20));
+    final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db);
+    final attempts = AttemptRepository(db, clock: clock.call);
+    final conversations = ConversationRepository(db, clock: clock.call);
+    final policy = TimePolicy(clock: clock.call);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: attempts,
+      questions: questions,
+      memories: MemoryRepository(db),
+      conversations: conversations,
+      materials: MaterialRepository(db),
+      runtime: testRuntime(policy: () => policy),
+    );
+    final questionId = await questions.create(stem: '求条件概率');
+
+    // 第一次作答先要了提示与分步讲解，仍然答错。
+    final first = await attempts.ensureOpen(questionId);
+    final thread = await conversations.create(
+      title: '求条件概率',
+      attemptId: first.id,
+    );
+    await conversations.append(
+      thread,
+      role: MessageRole.user,
+      content: '先给一点提示',
+    );
+    await conversations.append(
+      thread,
+      role: MessageRole.assistant,
+      helpKind: MessageHelpKind.hint,
+      content: '先想条件概率的定义',
+    );
+    await conversations.append(
+      thread,
+      role: MessageRole.assistant,
+      helpKind: MessageHelpKind.explain,
+      content: '分步讲解：先求交集，再除以条件事件',
+    );
+    await attempts.markUsedHint(first.id);
+    await attempts.submit(first.id, answerText: '第一次答错', isCorrect: false);
+    clock.advance(const Duration(days: 1));
+
+    // 第二次没有求助，自己答对。
+    final second = await attempts.ensureOpen(questionId);
+    await attempts.submit(second.id, answerText: '第二次独立做对', isCorrect: true);
+    final question = (await questions.byId(questionId))!;
+
+    final context = await service.load(
+      ContextRequest(
+        mode: BuddyMode.chat,
+        question: question,
+        query: '后来有没有独立做对',
+      ),
+    );
+
+    final entries = {
+      for (final entry in context.recentAttempts)
+        entry.attempt.answerText: entry,
+    };
+    expect(entries['第一次答错']!.attempt.usedHint, isTrue);
+    expect(entries['第一次答错']!.helpKinds, [
+      MessageHelpKind.hint,
+      MessageHelpKind.explain,
+    ]);
+    expect(entries['第二次独立做对']!.attempt.usedHint, isFalse);
+    expect(entries['第二次独立做对']!.helpKinds, isEmpty);
+
+    final prompt = buildBuddySystemPrompt(context);
+    expect(prompt, contains('同题近期提交记录（只读）'));
+    expect(prompt, contains('独立做对'));
+    expect(prompt, contains('未借助提示'));
+    expect(prompt, contains('借助过提示 1 次、分步讲解 1 次'));
   });
 }

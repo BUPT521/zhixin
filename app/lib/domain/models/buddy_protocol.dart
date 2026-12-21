@@ -76,7 +76,10 @@ class BuddyContext {
   final LearningGoal? goal;
   final List<LearningGoal> goals;
   final List<String> availableTags;
-  final List<PlanItem> openItems;
+
+  /// 未完成的待办；为 null 表示这一轮没有读取，与“读取后没有待办”的
+  /// 空列表区分开，提示词不会在没读的时候写成“没有”。
+  final List<PlanItem>? openItems;
   final List<AttemptWithQuestion> recentAttempts;
   final List<Memory> memories;
 

@@ -1,4 +1,6 @@
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/chat_message.dart';
+import '../domain/models/question.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
@@ -217,12 +219,14 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
     text.format('system.mode', {'label': text['mode.${context.mode.value}']}),
   );
 
-  if (capabilities.planContext) {
+  // 没读待办的轮次（`openItems` 为 null）不写这一段，避免把“没读”说成“没有”。
+  if (capabilities.planContext && context.openItems != null) {
     lines.add(text['system.plan_items']);
-    if (context.openItems.isEmpty) {
+    final openItems = context.openItems!;
+    if (openItems.isEmpty) {
       lines.add(text['system.plan_none']);
     } else {
-      for (final item in uniqueById(context.openItems, (item) => item.id)) {
+      for (final item in uniqueById(openItems, (item) => item.id)) {
         lines.add(
           text.format('system.plan_line', {
             'id': item.id,
@@ -246,10 +250,15 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
     lines.add(text['system.recent_attempts']);
     for (final entry in recent) {
       final attempt = entry.attempt;
+      final submittedAt = attempt.submittedAt;
       lines.add(
         text.format('system.recent_line', {
+          'when': submittedAt == null
+              ? ''
+              : '${shortTime(submittedAt, now: context.now)} ',
           'stem': entry.question.displayStem,
           'judgment': attempt.judgmentLabel,
+          'help': _helpCondition(entry),
           'feedback': attempt.feedback.trim().isEmpty
               ? ''
               : text.format('system.recent_feedback', {
@@ -293,6 +302,29 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
 
 String buildBuddySystemPrompt(BuddyContext context) =>
     buildBuddyPrompt(context).text;
+
+/// 这次作答的帮助条件：收到过哪几档帮助、各几次，或者明确没有借助提示。
+///
+/// “后来有没有独立做对”要把判定与这一句一起读：同一道题可能先答错、经提示
+/// 后答对，只看对错分不清是不是独立完成的。
+String _helpCondition(AttemptWithQuestion entry) {
+  final text = PromptText.instance;
+  final kinds = entry.helpKinds;
+  if (kinds.isEmpty) {
+    return entry.attempt.usedHint
+        ? text['system.recent_help_unrecorded']
+        : text['system.recent_help_none'];
+  }
+  final counts = <MessageHelpKind, int>{};
+  for (final kind in kinds) {
+    counts[kind] = (counts[kind] ?? 0) + 1;
+  }
+  final parts = [
+    for (final kind in MessageHelpKind.values)
+      if (counts[kind] case final count?) '${kind.label} $count 次',
+  ];
+  return text.format('system.recent_help_used', {'kinds': parts.join('、')});
+}
 
 class BuddyPrompt {
   const BuddyPrompt({required this.instructions, required this.turn});
