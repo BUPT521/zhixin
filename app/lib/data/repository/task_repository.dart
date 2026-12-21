@@ -31,6 +31,7 @@ class TaskRepository {
     id: row.id,
     title: row.name,
     targetDate: row.targetDate,
+    isPinned: row.isPinned,
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
     deletedAt: optionalDateTime(row.deletedAt),
@@ -42,7 +43,7 @@ class TaskRepository {
         questionId: questionId,
         title: row.title,
         status: PlanItemStatus.fromValue(row.status),
-        startAt: optionalDateTime(row.startAt),
+        startAt: _planStartAt(row.startAt),
         createdAt: optionalDateTime(row.createdAt),
         updatedAt: optionalDateTime(row.updatedAt),
         deletedAt: optionalDateTime(row.deletedAt),
@@ -87,6 +88,59 @@ class TaskRepository {
     return rows.map(goalFromRow).toList(growable: false);
   }
 
+  /// 全部活跃标签，常用在前、名称升序；多选标签选择器与“未使用标签”使用。
+  Future<List<LearningGoal>> allTags() async {
+    final rows = await _db.rawQuery(
+      'SELECT * FROM tag WHERE deleted_at IS NULL '
+      'ORDER BY is_pinned DESC, name COLLATE NOCASE, id',
+    );
+    return [
+      for (final row in rows)
+        LearningGoal(
+          id: row['id'] as String,
+          title: row['name'] as String,
+          targetDate: row['target_date'] as String?,
+          isPinned: row['is_pinned'] == 1,
+          createdAt: optionalDateTime(row['created_at'] as String?),
+          updatedAt: optionalDateTime(row['updated_at'] as String?),
+        ),
+    ];
+  }
+
+  /// 没有任何活跃关联的标签主键；选择器把它们排在末尾并允许删除。
+  Future<Set<String>> unusedTagIds() async {
+    final rows = await _db.rawQuery(
+      '''SELECT t.id FROM tag t WHERE t.deleted_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM link l WHERE l.kind = 'tag' AND l.target_table = 'tag'
+        AND l.target_id = t.id AND l.deleted_at IS NULL
+      )''',
+    );
+    return {for (final row in rows) row['id'] as String};
+  }
+
+  /// 最近使用的标签，按更新时间倒序，最多 [limit] 个。
+  ///
+  /// 模型上下文的 `system.tags_header` 只列这一批，几百个细标签不整份送进去。
+  Future<List<LearningGoal>> recentTags({int limit = 20}) async {
+    if (limit <= 0) return const [];
+    final rows = await _db.rawQuery(
+      'SELECT * FROM tag WHERE deleted_at IS NULL '
+      'ORDER BY updated_at DESC, id DESC LIMIT ?',
+      [limit],
+    );
+    return [
+      for (final row in rows)
+        LearningGoal(
+          id: row['id'] as String,
+          title: row['name'] as String,
+          targetDate: row['target_date'] as String?,
+          isPinned: row['is_pinned'] == 1,
+          createdAt: optionalDateTime(row['created_at'] as String?),
+          updatedAt: optionalDateTime(row['updated_at'] as String?),
+        ),
+    ];
+  }
+
   Future<LearningGoal?> goalById(
     String id, {
     WriteTransaction? transaction,
@@ -102,18 +156,40 @@ class TaskRepository {
     String? id,
     required String title,
     String? targetDate,
+    bool pinned = true,
     WriteTransaction? transaction,
   }) async {
-    final goalId = id ?? newUuidV7();
-    await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
-        (db) =>
-            db.insertLearningGoal(goalId, title.trim(), targetDate, txn.stamp),
-      );
-      await txn.enqueueOutbox('tag', goalId);
-    });
-    return goalId;
+    if (id != null) {
+      await _scope(transaction, (txn) async {
+        await txn.executor.writeGenerated(
+          (db) =>
+              db.insertLearningGoal(id, title.trim(), targetDate, txn.stamp),
+        );
+        await txn.enqueueOutbox('tag', id);
+        if (!pinned) {
+          await txn.updateValues('tag', id, {'is_pinned': 0});
+        }
+      });
+      return id;
+    }
+    // 不带主键时按规范化名称复用活跃标签（清单 B5）：同名新建得到同一行，
+    // 该名称的 UUIDv5 已被改名或删除的标签占用时由 ensureTag 改用 UUIDv7。
+    return _scope(
+      transaction,
+      (txn) =>
+          links.ensureTag(txn, title, pinned: pinned, targetDate: targetDate),
+    );
   }
+
+  /// 设为常用或取消常用；常用标签显示在学习库筛选条上（清单 B5）。
+  Future<void> setPinned(
+    String id,
+    bool pinned, {
+    WriteTransaction? transaction,
+  }) => _scope(
+    transaction,
+    (txn) => txn.updateValues('tag', id, {'is_pinned': pinned ? 1 : 0}),
+  );
 
   Future<void> updateGoal(
     String id, {
@@ -159,10 +235,14 @@ class TaskRepository {
           .items(status?.value, includeDone ? 1 : 0, startFrom, startTo)
           .get(),
     );
-    return _withRelations(
+    final items = await _withRelations(
       rows.map((row) => itemFromRow(row)).toList(growable: false),
       transaction: transaction,
     );
+    // 只选日期的开始时间在库里是 `YYYY-MM-DD`，排在时刻写法之前时文本比较
+    // 不一定等于真实先后（例如本地零点落在前一个 UTC 日期），这里按读回的
+    // 时间重排一遍，日期按当天开始处理（清单 B10）。
+    return items..sort(_byItemOrder);
   }
 
   Future<PlanItem?> byId(String id, {WriteTransaction? transaction}) async {
@@ -192,7 +272,7 @@ class TaskRepository {
           itemId,
           title.trim(),
           status.value,
-          startAt == null ? null : formatDateTime(startAt),
+          _planStartText(startAt),
           txn.stamp,
         ),
       );
@@ -215,7 +295,7 @@ class TaskRepository {
   }) => _scope(transaction, (txn) async {
     await txn.updateValues('plan_item', id, {
       'title': title.trim(),
-      'start_at': startAt == null ? null : formatDateTime(startAt),
+      'start_at': _planStartText(startAt),
     });
     await links.replaceLinks(txn, 'plan_item', id, 'about', {
       if (questionId != null) ('question', questionId),
@@ -270,4 +350,61 @@ class TaskRepository {
       materials: item?.materials.length ?? 0,
     );
   }
+
+  /// 未完成与已完成混排时的固定顺序：待办在前、没有开始时间的在后、开始时间
+  /// 升序，同一时刻按更新时间倒序、编号倒序；与 drift 查询里的 ORDER BY 一致。
+  static int _byItemOrder(PlanItem left, PlanItem right) {
+    final byStatus = _statusRank(left).compareTo(_statusRank(right));
+    if (byStatus != 0) return byStatus;
+    final leftAt = left.startAt;
+    final rightAt = right.startAt;
+    if (leftAt == null && rightAt != null) return 1;
+    if (leftAt != null && rightAt == null) return -1;
+    if (leftAt != null && rightAt != null) {
+      final byStart = leftAt.compareTo(rightAt);
+      if (byStart != 0) return byStart;
+    }
+    final leftUpdated =
+        left.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final rightUpdated =
+        right.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final byUpdated = rightUpdated.compareTo(leftUpdated);
+    if (byUpdated != 0) return byUpdated;
+    return right.id.compareTo(left.id);
+  }
+
+  static int _statusRank(PlanItem item) =>
+      item.status == PlanItemStatus.todo ? 0 : 1;
+}
+
+/// 待办开始时间的读取（清单 B10）：只选日期时是 `YYYY-MM-DD`，读成设备本地
+/// 当天零点；选了时刻时是 UTC 毫秒时刻，按时刻读回。42 的旧数据都是时刻写法，
+/// 长度不是 10 时照旧按时刻处理。
+DateTime? _planStartAt(String? value) {
+  final text = value?.trim();
+  if (text == null || text.isEmpty) return null;
+  if (text.length == 10) {
+    final date = DateTime.tryParse(text);
+    if (date == null) throw FormatException('无效的开始日期：$text');
+    return date;
+  }
+  return requiredDateTime(text);
+}
+
+/// 待办开始时间的存储写法（清单 B10）：只选日期时存 `YYYY-MM-DD`，选了时刻时
+/// 存 UTC 毫秒时刻。
+///
+/// 界面上“只选日期”用设备本地当天零点表示，选了时刻则给出带时分的时刻（UTC
+/// 或本地写法都算时刻）；同步回写的时刻保留原有语义。
+String? _planStartText(DateTime? startAt) {
+  if (startAt == null) return null;
+  final local = startAt.toLocal();
+  final timed =
+      startAt.isUtc ||
+      local.hour != 0 ||
+      local.minute != 0 ||
+      local.second != 0 ||
+      local.millisecond != 0 ||
+      local.microsecond != 0;
+  return timed ? formatDateTime(startAt) : formatDate(startAt);
 }

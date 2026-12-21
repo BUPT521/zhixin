@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -918,6 +921,50 @@ void main() {
     expect(saved!.single.answerText, '还没提交的答案草稿');
     expect(saved.single.approach, '还没提交的思路草稿');
     expect(saved.single.submitted, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('思路文案统一为“思路”，草稿里的作答图片重开页面仍显示', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final (questionId, attemptId) = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final photo = File('${directory.path}/draft-answer.jpg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+      final id = await learning.capture(stem: '重开页面看草稿');
+      final attempt = await learning.openAttempt(id);
+      final hashes = await learning.storeAnswerImages([photo.path]);
+      await learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '草稿正文',
+        approach: '草稿思路',
+        imageHashes: hashes,
+      );
+      return (id, attempt.id);
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    expect(find.text('已自动保存'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('learning-draft-image-0')),
+      findsOneWidget,
+    );
+    expect(find.text('思路（可选）'), findsOneWidget);
+    expect(find.textContaining('思路笔记'), findsNothing);
+    expect(find.textContaining('思路与笔记'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('learning-notes-toggle')));
+    await settle(tester);
+    expect(find.text('收起思路'), findsOneWidget);
+    final solution = find.descendant(
+      of: find.byKey(const ValueKey('learning-solution-draft')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(solution).controller.text, '草稿思路');
+    final saved = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attemptId),
+    ))!;
+    expect(saved.imageHashes, hasLength(1));
+    expect(saved.approach, '草稿思路');
     expect(tester.takeException(), isNull);
   });
 }

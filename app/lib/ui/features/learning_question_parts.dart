@@ -8,28 +8,52 @@ import '../../application/answer_outcome.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 
-/// 草稿的两项内容：答案步骤与思路笔记。
+/// 草稿的三项内容：答案步骤、思路与作答图片。
 class AnswerDraft {
-  const AnswerDraft({this.answer = '', this.solution = ''});
+  const AnswerDraft({
+    this.answer = '',
+    this.solution = '',
+    this.images = const [],
+  });
 
   factory AnswerDraft.from(Attempt? attempt) {
     if (attempt == null) return const AnswerDraft();
-    return AnswerDraft(answer: attempt.answerText, solution: attempt.approach);
+    return AnswerDraft(
+      answer: attempt.answerText,
+      solution: attempt.approach,
+      images: attempt.imageHashes,
+    );
   }
 
   final String answer;
   final String solution;
 
-  bool get hasContent => answer.trim().isNotEmpty || solution.trim().isNotEmpty;
+  /// 作答图片的内容哈希，按添加顺序排列（01 `attempt.image_hashes_json`）。
+  final List<String> images;
+
+  bool get hasContent =>
+      answer.trim().isNotEmpty ||
+      solution.trim().isNotEmpty ||
+      images.isNotEmpty;
 
   @override
   bool operator ==(Object other) =>
       other is AnswerDraft &&
       other.answer.trim() == answer.trim() &&
-      other.solution.trim() == solution.trim();
+      other.solution.trim() == solution.trim() &&
+      _sameImages(other.images, images);
 
   @override
-  int get hashCode => Object.hash(answer.trim(), solution.trim());
+  int get hashCode =>
+      Object.hash(answer.trim(), solution.trim(), Object.hashAll(images));
+
+  static bool _sameImages(List<String> left, List<String> right) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (left[index] != right[index]) return false;
+    }
+    return true;
+  }
 }
 
 /// 草稿自动保存的状态：没有草稿时为 idle，输入后先 saving，落库后 saved。
@@ -80,6 +104,7 @@ class CorrectionForm {
     required this.attemptId,
     required this.answer,
     required this.approach,
+    this.images = const [],
     required this.usedHint,
     required this.masteryBefore,
     required this.intervalBefore,
@@ -91,6 +116,9 @@ class CorrectionForm {
   final String attemptId;
   final String answer;
   final String approach;
+
+  /// 本次作答的图片，确认时与答案、思路一起写进 `attempt.image_hashes_json`。
+  final List<String> images;
 
   /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
   final bool usedHint;

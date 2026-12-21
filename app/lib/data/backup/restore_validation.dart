@@ -25,6 +25,8 @@ Future<Map<String, int>> versionedRowCounts(RawExecutor db) async {
 ///
 /// 只读检查必须在按当前结构打开之前做：打开会重建采集触发器与索引，包带来的
 /// 额外对象会被清理掉，预检就发现不了。打开之后只再核对表、列与版本记录。
+/// 外键与 `link` 两端的悬空引用不算校验失败：拉取追平时外键检查是关着的，
+/// 本机本来就可能带着悬空引用，这类问题只写进恢复报告（清单 B23）。
 /// 这里只负责判断并返回问题，具体抛哪种异常由调用方决定：数据包恢复抛
 /// [BackupException]，版本库备份的发布与预检分别抛 [StateError] 与
 /// [FormatException]。
@@ -76,11 +78,6 @@ class StagedDatabaseValidator {
         return (category: '完整性', detail: '数据库检查返回 $result');
       }
 
-      final foreignKey = await db.rawQuery('PRAGMA foreign_key_check');
-      if (foreignKey.isNotEmpty) {
-        final first = foreignKey.first;
-        return (category: '外键', detail: '${first['table']} 的引用在数据库里找不到对应记录');
-      }
       return null;
     } finally {
       await db.close();
@@ -144,7 +141,8 @@ String _joinObjects(List<String> names) =>
 /// 在暂存处校验数据包里的库：先只读核对，再按当前结构打开核对。
 ///
 /// 恢复入口只接受当前 schema 的包：manifest 与库的 `user_version` 必须一致且
-/// 等于当前版本；这里再核对物理完整性、对象白名单、表与字段和外键。
+/// 等于当前版本；这里再核对物理完整性、对象白名单、表与字段。外键与关联的
+/// 引用问题不参与校验结果，由调用方跑 [checkReferences] 后写进恢复报告（B23）。
 class StagedRestoreValidator {
   StagedRestoreValidator({required this.schemaVersion});
 

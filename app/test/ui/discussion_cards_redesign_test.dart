@@ -107,7 +107,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('记忆建议、下一步建议与题目提取共用提案卡外观', (tester) async {
+    testWidgets('记忆建议、题目提取与未知提案共用提案卡外观', (tester) async {
       await tester.pumpWidget(
         wrap(
           Column(
@@ -125,11 +125,12 @@ void main() {
                 onDismiss: () {},
                 onUndo: () {},
               ),
-              SuggestionCard(
-                suggestion: const PendingSuggestion(
-                  messageId: 'msg-1',
-                  stepId: 's1',
-                  draft: NextStepDraft(title: '用抽球问题练习条件概率'),
+              const UnsupportedProposalCard(
+                proposal: ChatProposal(
+                  id: 'future-1',
+                  kind: 'course_link',
+                  status: 'pending',
+                  input: {'title': '关联到课程'},
                 ),
               ),
               QuestionProposalCard(
@@ -153,13 +154,13 @@ void main() {
 
       expect(find.byType(ProposalCard), findsNWidgets(3));
       expect(find.text('建议记住'), findsOneWidget);
-      expect(find.text('下一步建议'), findsOneWidget);
+      expect(find.text('需要新版本处理'), findsOneWidget);
       expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
       expect(find.text('记下'), findsOneWidget);
       expect(find.text('收进题库'), findsOneWidget);
-      // 下一步建议只读展示，不再有接受、开始或暂缓。
+      // 未知提案只读展示，不再有接受、开始或暂缓。
+      expect(find.text('下一步建议'), findsNothing);
       expect(find.text('保存为学习事项'), findsNothing);
-      expect(find.text('旧版本记录'), findsOneWidget);
       // 三张提案卡同一套圆角、边线与内边距，不再各造一种 Card。
       expect(find.byType(forui.FCard), findsNothing);
       expect(tester.takeException(), isNull);

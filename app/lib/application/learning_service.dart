@@ -46,6 +46,7 @@ class QuestionView {
     this.openAttempt,
     this.recentMessages = const [],
     this.memoryItems = const [],
+    this.tagProposals = const [],
     this.originConversationId,
     this.originDeleted = false,
     this.helpThreadId,
@@ -59,6 +60,10 @@ class QuestionView {
   /// 本题各次作答的求助线程消息；自由讨论里提到本题的消息不再汇入（ADR-0155）。
   final List<ChatMessage> recentMessages;
   final List<MemoryItemView> memoryItems;
+
+  /// 批改消息里的建议标签（清单 B21）：已忽略的不出现，采用后又撤销的回到
+  /// 待处理。
+  final List<SuggestedTagProposal> tagProposals;
 
   /// 这道题真正的来源讨论；求助线程不占用来源，来源为空时这里也为空。
   final String? originConversationId;
@@ -74,6 +79,90 @@ class QuestionView {
 
   /// 是否至少已有一次已提交的作答。
   bool get hasSubmittedAttempt => attempts.any((attempt) => attempt.submitted);
+}
+
+/// 批改消息里的一条建议标签（清单 B21）。
+///
+/// `grading_json.suggested_tags` 只决定建议内容，是否加到题目由这条提案表达：
+/// 采用时把标签写成 `link` 并把提案标为 `accepted`，忽略时标为 `dismissed`。
+/// 采用回执被撤销之后，提案按待处理重新显示，用户可以再决定一次。
+class SuggestedTagProposal {
+  const SuggestedTagProposal({
+    required this.messageId,
+    required this.proposalId,
+    required this.tags,
+    required this.status,
+    this.receiptId,
+    this.receiptReverted = false,
+  });
+
+  /// 这条提案所在的批改消息与提案编号；提案编号取作答编号，重批同一作答只
+  /// 替换同一条提案。
+  final String messageId;
+  final String proposalId;
+  final List<String> tags;
+
+  /// `pending`、`accepted` 或 `dismissed`。
+  final String status;
+  final String? receiptId;
+
+  /// 采用回执是否已被撤销；撤销之后回到待处理。
+  final bool receiptReverted;
+
+  /// 还在等用户决定：新提案，或者采用回执刚被撤销。
+  bool get pending =>
+      status == 'pending' || (status == 'accepted' && receiptReverted);
+
+  /// 已经采用且回执仍有效；这一条只读显示，不再提供按钮。
+  bool get accepted => status == 'accepted' && !receiptReverted;
+
+  bool get dismissed => status == 'dismissed';
+}
+
+/// 从批改消息里取出建议标签提案；已忽略的不再显示。
+///
+/// [revertedReceipts] 是已经撤销的回执编号：采用之后又撤销的那一条重新按待
+/// 处理返回，回执过期或被清理过的不在此列，仍按已采用显示。
+///
+/// 同一条作答重新批改会再写一条同编号的提案；按消息先后只保留最后一条，
+/// 旧的批改卡片不会和新的并排出现。
+List<SuggestedTagProposal> suggestedTagProposals(
+  Iterable<ChatMessage> messages, {
+  Set<String> revertedReceipts = const {},
+}) {
+  final latest = <String, SuggestedTagProposal>{};
+  for (final message in messages) {
+    final payload = message.payload;
+    if (payload == null) continue;
+    for (final proposal in payload.tagProposals) {
+      final tags = _proposalTags(proposal.input);
+      if (tags.isEmpty) continue;
+      final receiptId = proposal.receiptId;
+      latest[proposal.id] = SuggestedTagProposal(
+        messageId: message.id,
+        proposalId: proposal.id,
+        tags: tags,
+        status: proposal.status,
+        receiptId: receiptId,
+        receiptReverted:
+            receiptId != null && revertedReceipts.contains(receiptId),
+      );
+    }
+  }
+  return [
+    for (final proposal in latest.values)
+      if (!proposal.dismissed) proposal,
+  ];
+}
+
+List<String> _proposalTags(Object? input) {
+  if (input is! Map) return const [];
+  final raw = input['tags'];
+  if (raw is! List) return const [];
+  return [
+    for (final tag in raw)
+      if (tag is String && tag.trim().isNotEmpty) tag.trim(),
+  ];
 }
 
 class HelpResult {
@@ -215,11 +304,28 @@ class LearningService {
       openAttempt: open,
       recentMessages: threadMessages,
       memoryItems: memoryItems,
+      tagProposals: await _tagProposalsOf(threadMessages),
       originConversationId: origin.conversationId,
       originDeleted: origin.deleted,
       helpThreadId: await _helpThreadOf(recordAttempts),
       similar: await _similarOf(loaded),
     );
+  }
+
+  /// 批改消息里的建议标签与它们的回执状态；撤销过的采用回退成待处理。
+  Future<List<SuggestedTagProposal>> _tagProposalsOf(
+    List<ChatMessage> messages,
+  ) async {
+    final reverted = <String>{};
+    for (final message in messages) {
+      for (final proposal in message.payload?.tagProposals ?? const []) {
+        final receiptId = proposal.receiptId;
+        if (receiptId == null || reverted.contains(receiptId)) continue;
+        final receipt = await receipts.byId(receiptId);
+        if (receipt?.revertedAt != null) reverted.add(receiptId);
+      }
+    }
+    return suggestedTagProposals(messages, revertedReceipts: reverted);
   }
 
   /// 来源讨论只看链接指向的会话里是否真有用户发言；求助线程不算来源。
@@ -346,7 +452,7 @@ class LearningService {
         ),
     ];
     final tags = <String>{
-      for (final question in hydratedQuestions) ...question.tags,
+      for (final question in hydratedQuestions) ...question.tagNames,
     }.toList(growable: false)..sort();
 
     return RecordsView(
@@ -470,6 +576,7 @@ class LearningService {
     required String attemptId,
     required String draftText,
     String approach = '',
+    List<String> imageHashes = const [],
   }) async {
     final requestEpoch = runtime.dataEpoch;
     await transactions.run((txn) async {
@@ -482,6 +589,7 @@ class LearningService {
       await attempts.saveDraft(
         attemptId,
         draftText: draftText,
+        imageHashes: imageHashes,
         approach: approach,
         transaction: txn,
       );
@@ -542,6 +650,11 @@ class LearningService {
     // 收尾，不调用模型，也不把这一轮的结果计入学习事实。
     final imageOnly =
         loaded.stem.trim().isEmpty && loaded.imageHashes.isNotEmpty;
+    // 题图在前、作答图片在后：批改与讲解要同时看到题目和这次写的答案（B6）。
+    final answerImages = [
+      for (final hash in storedAttempt.imageHashes)
+        if (!loaded.imageHashes.contains(hash)) hash,
+    ];
     final run = await runAnswer(
       ai: ai,
       filesDir: () => runtime.filesDir,
@@ -551,7 +664,7 @@ class LearningService {
         context: facts,
         prompt: prompt,
         text: prompt,
-        imagePaths: loaded.imageHashes,
+        imagePaths: [...loaded.imageHashes, ...answerImages],
         requiresImages: imageOnly,
         onPartial: onText,
         cancelToken: cancelToken,
@@ -593,9 +706,6 @@ class LearningService {
       final citations = effectiveDelivery && capabilities.citations
           ? await verifiedAnswerCitations(context.materials, facts, run.answer!)
           : null;
-      // AI 工具由 8 项减为 7 项时删除了 propose_next_steps（ADR-0154 决定 3），
-      // 模型不再提交待办提案，题目页的帮助与批改不再写入待办。
-      final steps = const <ChatNextStep>[];
       final message = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
         final current = await questions.byId(questionId, transaction: txn);
@@ -658,6 +768,33 @@ class LearningService {
             transaction: txn,
           );
         }
+        var payload = ChatMessagePayload(
+          fromModel: outcome.fromModel,
+          stopped: outcome.stopped,
+          interrupted: outcome.interrupted,
+          modelFailed: outcome.modelFailed,
+          failureName: outcome.modelFailed ? outcome.failure?.name : null,
+          quotaReason: outcome.modelFailed ? outcome.quotaReason?.name : null,
+          notices: outcome.notices,
+          memoryItems: cards.cards,
+          citations: citations ?? const [],
+          operations: [
+            if (gradeReceipt != null)
+              ChatOperationReceipt(receiptId: gradeReceipt, text: '写入模型批改意见'),
+          ],
+          usedPages: run.usedPages,
+        );
+        // 清单 B21：模型建议的标签写成一条待确认的提案，用户确认之后才加到
+        // 题目上；`grading_json` 里已有的建议原样保留，不改写。
+        final suggestedTags = mode == BuddyMode.grade && grade != null
+            ? grade.suggestedTags
+            : const <String>[];
+        if (suggestedTags.isNotEmpty) {
+          payload = payload.addTagProposal(
+            id: grade!.attemptId,
+            tags: suggestedTags,
+          );
+        }
         return conversations.append(
           convId,
           role: MessageRole.assistant,
@@ -670,24 +807,7 @@ class LearningService {
             BuddyMode.chat => null,
           },
           content: outcome.text,
-          payload: ChatMessagePayload(
-            helpKind: mode.value,
-            fromModel: outcome.fromModel,
-            stopped: outcome.stopped,
-            interrupted: outcome.interrupted,
-            modelFailed: outcome.modelFailed,
-            failureName: outcome.modelFailed ? outcome.failure?.name : null,
-            quotaReason: outcome.modelFailed ? outcome.quotaReason?.name : null,
-            notices: outcome.notices,
-            memoryItems: cards.cards,
-            citations: citations ?? const [],
-            nextSteps: steps,
-            operations: [
-              if (gradeReceipt != null)
-                ChatOperationReceipt(receiptId: gradeReceipt, text: '写入模型批改意见'),
-            ],
-            usedPages: run.usedPages,
-          ),
+          payload: payload,
           transaction: txn,
         );
       });
@@ -738,6 +858,7 @@ class LearningService {
     required String attemptId,
     required String answerText,
     String approach = '',
+    List<String> imageHashes = const [],
     required bool? isCorrect,
     List<String>? tagNames,
     QuestionMastery? masteryOverride,
@@ -811,6 +932,7 @@ class LearningService {
       await attempts.submit(
         attemptId,
         answerText: answerText,
+        imageHashes: imageHashes,
         approach: approach,
         isCorrect: effectiveCorrect,
         transaction: txn,
@@ -919,17 +1041,39 @@ class LearningService {
   }
 
   /// 改写题干、参考解法与标签；掌握度与复习调度保持不变。
-  Future<void> updateQuestionContent(
+  ///
+  /// 只改题干与参考解法时不动标签：标签有单独的多选入口（清单 B5），编辑题目
+  /// 顺带清空标签会让一道题的归属悄悄消失。写入写前后像回执，提示条可撤销
+  /// （清单 B14）。
+  Future<WriteResult> updateQuestionContent(
     String questionId, {
     required String stem,
     String? referenceSolution,
-    Iterable<String> tagNames = const [],
-  }) async {
+    Iterable<String>? tagNames,
+  }) {
     final text = stem.trim();
     if (text.isEmpty) throw const UserFailure('题干不能为空');
-    final question = await questions.byId(questionId);
-    if (question == null) throw const UserFailure('未找到这道题');
-    await transactions.run((txn) async {
+    final requestEpoch = runtime.dataEpoch;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, requestEpoch);
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      final solution = referenceSolution == null
+          ? question.referenceSolution
+          : referenceSolution.trim();
+      final tagsChanged =
+          tagNames != null && !_sameTagNames(tagNames, question.tagNames);
+      if (text == question.stem.trim() &&
+          solution == question.referenceSolution.trim() &&
+          !tagsChanged) {
+        return const WriteResult.skipped('题目内容没有变化');
+      }
+      final undo = UndoChanges(txn);
+      await undo.capture(
+        'question',
+        questionId,
+        only: {'stem', 'reference_solution', 'updated_at'},
+      );
       await questions.updateContent(
         questionId,
         stem: text,
@@ -937,13 +1081,26 @@ class LearningService {
         materialId: question.materialId,
         pageNo: question.pageNo,
         imageHashes: question.imageHashes,
-        referenceSolution: referenceSolution == null
-            ? question.referenceSolution
-            : referenceSolution.trim(),
+        referenceSolution: solution,
         transaction: txn,
       );
-      await questions.setTags(questionId, tagNames, transaction: txn);
+      if (tagNames != null) {
+        await questions.setTags(questionId, tagNames, transaction: txn);
+      }
+      final receiptId = await receipts.create(
+        actionKind: 'update_question',
+        summary: '编辑题目',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
     });
+  }
+
+  static bool _sameTagNames(Iterable<String> left, Iterable<String> right) {
+    final names = {for (final name in left) name.trim()};
+    final current = {for (final name in right) name.trim()};
+    return names.length == current.length && names.containsAll(current);
   }
 
   /// 把题目移到另一个标签或移出标签；只改归属，不动题干与调度。
@@ -970,6 +1127,173 @@ class LearningService {
       return txn.result();
     });
   }
+
+  /// 整体替换题目标签列表（清单 B5）；常用与非常用标签一起写，回执可撤销。
+  Future<WriteResult> setQuestionTagList(String questionId, List<Tag> tags) {
+    return transactions.run((txn) async {
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      final undo = UndoChanges(txn);
+      await undo.capture('question', questionId, only: {'updated_at'});
+      await questions.setTagList(questionId, tags, transaction: txn);
+      final receiptId = await receipts.create(
+        actionKind: 'set_question_tags',
+        summary: _tagSummary(tags),
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 给题目补一个标签。
+  Future<WriteResult> addQuestionTag(String questionId, Tag tag) {
+    return transactions.run((txn) async {
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      final undo = UndoChanges(txn);
+      await undo.capture('question', questionId, only: {'updated_at'});
+      await questions.addTag(questionId, tag, transaction: txn);
+      final receiptId = await receipts.create(
+        actionKind: 'add_question_tag',
+        summary: '给题目加标签：${tag.title}',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 从题目上移除一个标签；标签本身与其它标签保持不变。
+  Future<WriteResult> removeQuestionTag(String questionId, String tagId) {
+    return transactions.run((txn) async {
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      final undo = UndoChanges(txn);
+      await undo.capture('question', questionId, only: {'updated_at'});
+      await questions.removeTag(questionId, tagId, transaction: txn);
+      final receiptId = await receipts.create(
+        actionKind: 'remove_question_tag',
+        summary: '移除题目标签',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 把作答区选来的照片写进附件缓存，返回可以写进 `attempt.image_hashes_json`
+  /// 的内容哈希（清单 B6）。
+  ///
+  /// 取图、框选与压缩由界面完成；这里只去重并按内容哈希存文件。写不进缓存的
+  /// 图片直接跳过，返回的列表可能比传入的短。
+  Future<List<String>> storeAnswerImages(List<String> paths) async {
+    if (paths.isEmpty) return const [];
+    final ingested = await _cache.ingest(paths);
+    try {
+      return [
+        for (final ref in ingested.refs)
+          if (AssetStore.isHash(ref)) ref,
+      ];
+    } finally {
+      ingested.markSettled();
+    }
+  }
+
+  /// 采用批改建议的标签（清单 B21）：把标签加到题目、写一条可撤销回执，并把
+  /// 批改消息里的提案标为已采用。
+  ///
+  /// 回执只记题目关联与题目行：撤销之后标签回到采用前；提案的状态不随回执
+  /// 回退，界面按回执是否被撤销把它重新显示为待处理。
+  Future<WriteResult> acceptSuggestedTags({
+    required String questionId,
+    required String messageId,
+    required String proposalId,
+    required List<String> tags,
+  }) {
+    final requestEpoch = runtime.dataEpoch;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, requestEpoch);
+      final question = await questions.byId(questionId, transaction: txn);
+      if (question == null) throw const UserFailure('未找到这道题');
+      final message = await conversations.messageById(
+        messageId,
+        transaction: txn,
+      );
+      final payload = message?.payload;
+      if (message == null || payload == null) {
+        throw const UserFailure('这条批改消息已经不在了');
+      }
+      final names = [
+        for (final tag in tags)
+          if (tag.trim().isNotEmpty) tag.trim(),
+      ];
+      if (names.isEmpty) throw const UserFailure('这条建议里没有可采用的标签');
+      final undo = UndoChanges(txn);
+      await undo.capture('question', questionId, only: {'updated_at'});
+      for (final name in names) {
+        await questions.addTag(
+          questionId,
+          Tag(id: '', title: name),
+          transaction: txn,
+        );
+      }
+      final receiptId = await receipts.create(
+        actionKind: 'accept_suggested_tags',
+        summary: _suggestedTagSummary(names),
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      final resolved = payload.resolveTagProposal(
+        proposalId,
+        accepted: true,
+        receiptId: receiptId,
+      );
+      if (resolved == null) throw const UserFailure('这条建议标签已经处理过');
+      await conversations.updatePayload(
+        messageId,
+        (_) => resolved,
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 忽略批改建议的标签（清单 B21）：只把提案标为已忽略，不动题目。
+  Future<void> dismissSuggestedTags({
+    required String messageId,
+    required String proposalId,
+  }) {
+    return transactions.run((txn) async {
+      final message = await conversations.messageById(
+        messageId,
+        transaction: txn,
+      );
+      final payload = message?.payload;
+      if (message == null || payload == null) {
+        throw const UserFailure('这条批改消息已经不在了');
+      }
+      final resolved = payload.resolveTagProposal(proposalId, accepted: false);
+      if (resolved == null) throw const UserFailure('这条建议标签已经处理过');
+      await conversations.updatePayload(
+        messageId,
+        (_) => resolved,
+        transaction: txn,
+      );
+    });
+  }
+
+  static String _suggestedTagSummary(List<String> tags) {
+    final head = tags.take(2).join('、');
+    return tags.length > 2
+        ? '采用建议标签（$head 等 ${tags.length} 个）'
+        : '采用建议标签（$head）';
+  }
+
+  static String _tagSummary(List<Tag> tags) => tags.isEmpty
+      ? '清空题目标签'
+      : '更新题目标签（${tags.take(2).map((tag) => tag.title).join('、')}'
+            '${tags.length > 2 ? ' 等 ${tags.length} 个' : ''}）';
 
   Future<List<MemoryItemView>> _memoryItemsFromMessages(
     List<ChatMessage> messages,

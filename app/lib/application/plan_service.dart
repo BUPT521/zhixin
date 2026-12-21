@@ -5,6 +5,7 @@ import '../data/repository/link_repository.dart' as links;
 import '../data/repository/task_repository.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/uuid_v5.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
@@ -27,6 +28,12 @@ class PlanService {
 
   Future<List<LearningGoal>> goals() => tasks.goals();
   Future<List<LearningGoal>> activeGoals() => tasks.activeGoals();
+
+  /// 全部活跃标签；多选标签选择器用它列出常用、非常用与未使用标签。
+  Future<List<LearningGoal>> allTags() => tasks.allTags();
+
+  /// 没有任何活跃关联的标签主键；选择器把它们排在末尾并可删除。
+  Future<Set<String>> unusedTagIds() => tasks.unusedTagIds();
 
   /// 对话首屏待办区块订阅：未完成的待办与到期题由 [ContinueService] 一起读出，
   /// 这里只负责人工待办这一侧的固定顺序。
@@ -70,7 +77,11 @@ class PlanService {
     });
   }
 
-  Future<WriteResult> addGoal({required String title, String? targetDate}) {
+  Future<WriteResult> addGoal({
+    required String title,
+    String? targetDate,
+    bool pinned = true,
+  }) {
     return transactions.run((txn) async {
       final id = newUuidV7();
       final undo = UndoChanges(txn);
@@ -79,6 +90,7 @@ class PlanService {
         id: id,
         title: title,
         targetDate: targetDate,
+        pinned: pinned,
         transaction: txn,
       );
       await receipts?.create(
@@ -88,6 +100,45 @@ class PlanService {
         transaction: txn,
       );
       return txn.result();
+    });
+  }
+
+  /// 新建一个标签并直接返回主键；多选标签选择器里“新建标签”使用。
+  ///
+  /// [pinned] 默认 false：从选择器随手建的细标签不挤进学习库筛选条，需要时再
+  /// 在筛选条的面板里设为常用。
+  Future<({String id, WriteResult result})> createTag({
+    required String title,
+    String? targetDate,
+    bool pinned = false,
+  }) {
+    return transactions.run((txn) async {
+      final normalized = normalizeKnowledgeTagName(title);
+      for (final tag in await tasks.allTags()) {
+        if (normalizeKnowledgeTagName(tag.title) == normalized) {
+          return (id: tag.id, result: const WriteResult.skipped('已有同名标签'));
+        }
+      }
+      final undo = UndoChanges(txn);
+      final id = await tasks.createGoal(
+        title: title,
+        targetDate: targetDate,
+        pinned: pinned,
+        transaction: txn,
+      );
+      undo.created('tag', id);
+      final receiptId = await receipts?.create(
+        actionKind: 'add_goal',
+        summary: '新建标签：${title.trim()}',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return (
+        id: id,
+        result: receiptId == null
+            ? await txn.result()
+            : WriteResult.applied(receiptId: receiptId),
+      );
     });
   }
 
@@ -153,10 +204,39 @@ class PlanService {
     return transactions.run((txn) async {
       final goal = await tasks.goalById(id, transaction: txn);
       if (goal == null) throw const UserFailure('未找到这个标签');
+      final undo = UndoChanges(txn);
+      await undo.capture('tag', id, only: {'name', 'target_date'});
       await tasks.updateGoal(
         id,
         title: title,
         targetDate: targetDate,
+        transaction: txn,
+      );
+      await receipts?.create(
+        actionKind: 'update_goal',
+        summary: '修改标签：${title.trim()}',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return txn.result();
+    });
+  }
+
+  /// 设为常用或取消常用；只改标签行的 `is_pinned`，关联与截止日期不动。
+  Future<WriteResult> setGoalPinned(String id, bool pinned) {
+    return transactions.run((txn) async {
+      final goal = await tasks.goalById(id, transaction: txn);
+      if (goal == null) return const WriteResult.skipped('这个标签已不存在');
+      if (goal.isPinned == pinned) {
+        return const WriteResult.skipped('标签的常用状态没有变化');
+      }
+      final undo = UndoChanges(txn);
+      await undo.capture('tag', id, only: {'is_pinned'});
+      await tasks.setPinned(id, pinned, transaction: txn);
+      await receipts?.create(
+        actionKind: 'set_goal_pinned',
+        summary: pinned ? '设为常用标签：${goal.title}' : '取消常用标签：${goal.title}',
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();

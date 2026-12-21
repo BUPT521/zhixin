@@ -255,7 +255,7 @@ void main() {
     await settle(tester);
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('矩阵的秩'), findsNothing);
-    expect(find.text('草稿未提交 · 极限 · 高等数学 · 尚未安排复习'), findsWidgets);
+    expect(find.text('草稿未提交 · 标签：高等数学、极限 · 尚未安排复习'), findsWidgets);
     expect(find.byType(ZhixinMasteryTicks), findsWidgets);
 
     // 切到材料再切回来，滚动位置仍在。
@@ -430,9 +430,9 @@ void main() {
     expect(find.text('今天到期的一道'), findsOneWidget);
     expect(find.text('以后才复习的一道'), findsOneWidget);
     expect(find.text('已经掌握的一道'), findsOneWidget);
-    // 标签按 show 的字符串数组直接写进辅助行与筛选面板。
-    expect(find.text('草稿未提交 · 极限 · 已到期'), findsOneWidget);
-    expect(find.text('草稿未提交 · 积分 · 今天到期'), findsOneWidget);
+    // 标签按对象上的标签列表写进辅助行与筛选面板，常用标签排在前面。
+    expect(find.text('草稿未提交 · 标签：极限 · 已到期'), findsOneWidget);
+    expect(find.text('草稿未提交 · 标签：积分 · 今天到期'), findsOneWidget);
     expect(find.text('已掌握'), findsOneWidget);
 
     // 标签：只留“积分”的那一道；筛选入口与面板都写“标签”。

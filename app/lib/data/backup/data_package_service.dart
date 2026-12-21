@@ -20,6 +20,8 @@ import '../db/raw_executor.dart';
 import '../db/sqlite_settings.dart';
 import '../../domain/rules/time_policy.dart';
 import 'backup_manifest.dart';
+import 'reference_check.dart';
+import '../../domain/models/reference_report.dart';
 import '../../domain/models/restore_inspection.dart';
 import 'restore_journal.dart';
 import 'restore_validation.dart';
@@ -120,6 +122,7 @@ class DataPackageService {
         }
         final assets = <({String name, File file, int size})>[];
         final digests = <String, String>{};
+        late final ReferenceReport referenceReport;
         final read = openReadOnlyDatabase(copy);
         try {
           // 回收站保留期内的图片仍要带上；过了保留期的原件可能已经被回收，
@@ -145,6 +148,9 @@ class DataPackageService {
             assets.add((name: name, file: file, size: size));
             digests[name] = hash;
           }
+          // 导出前先跑一次 B11 同款检查，结果写进清单（清单 B23）。检查的是
+          // 清空同步状态之后要打包的这份副本，报告说明的才是包里的真实数据。
+          referenceReport = await checkReferences(read);
         } finally {
           await read.close();
         }
@@ -154,6 +160,7 @@ class DataPackageService {
           exportedAt: stamp,
           assetCount: digests.length,
           assets: digests,
+          referenceReport: referenceReport,
         );
         final manifestBytes = utf8.encode(jsonEncode(manifest.toJson()));
         if (await partial.exists()) await partial.delete();
@@ -362,6 +369,7 @@ class DataPackageService {
         manifestSchemaVersion: manifest.schemaVersion,
       );
       final checked = openReadOnlyDatabase(stagedDbPath);
+      late final ReferenceReport referenceReport;
       try {
         final hashes = await AssetStore.currentHashes(
           checked,
@@ -373,6 +381,9 @@ class DataPackageService {
             !hashes.containsAll(manifestHashes)) {
           throw const BackupException('附件清单与数据库引用不一致');
         }
+        // 包里的库可能带着导出前或跨设备合并后的悬空引用：只记进恢复报告，
+        // 不因此拒绝整包（清单 B23）。
+        referenceReport = await checkReferences(checked);
       } finally {
         await checked.close();
       }
@@ -410,6 +421,8 @@ class DataPackageService {
         databaseSha256: databaseSha256,
         assets: stagedAssets,
         expectedRows: counts,
+        referenceReport: referenceReport,
+        manifestReferenceReport: manifest.referenceReport,
       );
     } on BackupException {
       rethrow;

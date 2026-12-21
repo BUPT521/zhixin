@@ -2,6 +2,7 @@
 // 拦截、提前清理与到期清理的同步确认。用可控时钟跨过 14 天保留期，核对数据库
 // 行、待推队列与轻量墓碑的实际状态。
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -271,8 +272,27 @@ void main() {
     await receipts.create(
       actionKind: 'delete_plan_item',
       summary: '删除待办',
-      undoPayloadJson:
-          '{"op":"soft_delete","table":"plan_item","row_id":"$itemId"}',
+      // 回执统一成 B14 的前后像：删除只记受影响列与更新时间，前像为删除前的行。
+      undoPayloadJson: jsonEncode({
+        'version': 2,
+        'changes': [
+          {
+            'table': 'plan_item',
+            'id': itemId,
+            'before': {
+              'id': itemId,
+              'updated_at': '2026-12-01T09:00:00.000Z',
+              'deleted_at': null,
+            },
+            'after': {
+              'id': itemId,
+              'updated_at': '2026-12-01T09:00:00.000Z',
+              'deleted_at': '2026-12-01T09:00:00.000Z',
+            },
+            'references': <String>[],
+          },
+        ],
+      }),
     );
     await _confirmDelete(rig, 'plan_item', itemId);
     final deletedAt = (await _row(rig, 'plan_item', itemId))!['deleted_at'];

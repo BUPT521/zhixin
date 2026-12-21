@@ -13,6 +13,21 @@ import 'package:zhixin/domain/models/restore_inspection.dart';
 import '../support/test_db.dart';
 
 void main() {
+  /// 43 起回执只写“前后像”（清单 B14），目标行记在 `changes` 里。
+  String undoPayload(String table, String id, {Map<String, Object?>? after}) =>
+      jsonEncode({
+        'version': 2,
+        'changes': [
+          {
+            'table': table,
+            'id': id,
+            'before': null,
+            'after': after ?? {'id': id},
+            'references': <String>[],
+          },
+        ],
+      });
+
   test('DataServices 按对象查询回执只返回载荷确实指向该对象的有效记录', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
@@ -22,46 +37,46 @@ void main() {
     final matching = await receipts.create(
       actionKind: 'correct_material_page',
       summary: '更正材料第 1 页',
-      undoPayloadJson: jsonEncode({
-        'table': 'material_page',
-        'row_id': pageId,
-        'content': '旧内容',
-      }),
+      undoPayloadJson: undoPayload(
+        'material_page',
+        pageId,
+        after: {'id': pageId, 'content': '旧内容'},
+      ),
     );
     final otherKind = await receipts.create(
       actionKind: 'other_action',
       summary: '同一对象的其他操作',
-      undoPayloadJson: jsonEncode({'table': 'material_page', 'row_id': pageId}),
+      undoPayloadJson: undoPayload('material_page', pageId),
     );
     await receipts.create(
       actionKind: 'correct_material_page',
       summary: '另一页的更正记录',
-      undoPayloadJson: jsonEncode({
-        'table': 'material_page',
-        'row_id': 'page-a-2',
-        'content': pageId,
-      }),
+      undoPayloadJson: undoPayload(
+        'material_page',
+        'page-a-2',
+        after: {'id': 'page-a-2', 'content': pageId},
+      ),
     );
     await receipts.create(
       actionKind: 'correct_material_page',
       summary: '别的表上的记录',
-      undoPayloadJson: jsonEncode({'table': 'material', 'row_id': pageId}),
+      undoPayloadJson: undoPayload('material', pageId),
     );
     await receipts.create(
       actionKind: 'correct_material_page',
       summary: '已经过期的记录',
-      undoPayloadJson: jsonEncode({'table': 'material_page', 'row_id': pageId}),
+      undoPayloadJson: undoPayload('material_page', pageId),
       expiresAt: now.subtract(const Duration(hours: 1)),
     );
     await receipts.create(
       actionKind: 'correct_material_page',
       summary: '损坏的载荷',
-      undoPayloadJson: '{"table":"material_page","row_id":"$pageId"',
+      undoPayloadJson: '{"version":2,"changes":[',
     );
     final reverted = await receipts.create(
       actionKind: 'correct_material_page',
       summary: '已经撤销的记录',
-      undoPayloadJson: jsonEncode({'table': 'material_page', 'row_id': pageId}),
+      undoPayloadJson: undoPayload('material_page', pageId),
     );
     await receipts.markReverted(reverted);
     final data = _dataServices(rig: rig, receipts: receipts);

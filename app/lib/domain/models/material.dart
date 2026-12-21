@@ -6,6 +6,7 @@ import '../rules/embedding.dart';
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
 import 'json_extras.dart';
+import 'study.dart' show Tag, orderedTags;
 
 typedef MaterialPageDraft = ({
   int pageNo,
@@ -34,8 +35,14 @@ enum MaterialSourceKind implements CodedEnum {
   @override
   final String label;
 
-  static MaterialSourceKind fromValue(String? value) =>
-      codedValueOr(MaterialSourceKind.values, value, unknown: unknown);
+  /// 读取来源类型；42 写下的 `manual` 按 `note` 处理（清单 B17）。
+  ///
+  /// 写端只用 [value]（`note`），枚举名与取值都保持不变；旧值只在读取端兜底，
+  /// 升级时由 42→43 投影一并改写。
+  static MaterialSourceKind fromValue(String? value) {
+    if (value == 'manual') return manual;
+    return codedValueOr(MaterialSourceKind.values, value, unknown: unknown);
+  }
 }
 
 /// 材料解析状态（01 `material.parse_status`）。
@@ -71,6 +78,7 @@ class Material {
     required this.id,
     this.goalId,
     required this.title,
+    this.tags = const [],
     this.sourceKind = MaterialSourceKind.text,
     this.sourceFileName,
     this.sourceFileHash,
@@ -85,8 +93,13 @@ class Material {
   });
 
   final String id;
+
+  /// 材料的常用标签主键；标签列表见 [tags]。
   final String? goalId;
   final String title;
+
+  /// 材料上的全部标签（01 `link.kind = tag`，清单 B5）。
+  final List<Tag> tags;
   final MaterialSourceKind sourceKind;
   final String? sourceFileName;
   final String? sourceFileHash;
@@ -104,7 +117,28 @@ class Material {
   String get label => title;
   int get effectiveTotalPages => totalPages > 0 ? totalPages : pageCount;
 
+  /// 全部标签的显示名，按关联建立时间从新到旧。
+  List<String> get tagNames => [for (final tag in orderedTags(tags)) tag.title];
+
   String position(int? from, {int? to}) => materialPosition(from, to: to);
+
+  Material copyWith({List<Tag>? tags, String? goalId}) => Material(
+    id: id,
+    goalId: goalId ?? this.goalId,
+    title: title,
+    tags: tags ?? this.tags,
+    sourceKind: sourceKind,
+    sourceFileName: sourceFileName,
+    sourceFileHash: sourceFileHash,
+    lastReadPage: lastReadPage,
+    totalPages: totalPages,
+    outlineJson: outlineJson,
+    parseStatus: parseStatus,
+    pageCount: pageCount,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    deletedAt: deletedAt,
+  );
 }
 
 /// 添加一页时页码已被占用；已有原文不覆盖，改动走更正入口。

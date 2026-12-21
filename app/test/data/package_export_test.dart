@@ -81,6 +81,50 @@ void main() {
     }
   });
 
+  test('清单的引用报告缺省为空，写坏时也只当没有报告', () {
+    final full = BackupManifest(
+      schemaVersion: 43,
+      appVersion: 'test',
+      exportedAt: '2026-12-21T00:00:00Z',
+      assetCount: 0,
+      assets: const {},
+    ).toJson();
+    expect((full['reference_report'] as Map)['issues'], isEmpty);
+    expect((full['reference_report'] as Map)['total'], 0);
+
+    final legacy = {...full}..remove('reference_report');
+    expect(BackupManifest.fromJson(legacy).referenceReport.isEmpty, isTrue);
+    for (final invalid in ['oops', 3, true, <Object?>[]]) {
+      expect(
+        BackupManifest.fromJson({...full, 'reference_report': invalid})
+            .referenceReport
+            .isEmpty,
+        isTrue,
+      );
+    }
+
+    final noted = BackupManifest.fromJson({
+      ...full,
+      'reference_report': {
+        'issues': [
+          {
+            'kind': 'foreign_key',
+            'table': 'message',
+            'id': 'msg-1',
+            'detail': '外键引用的记录不存在',
+          },
+        ],
+        'total': 1,
+        'truncated': false,
+      },
+    });
+    expect(noted.referenceReport.count, 1);
+    expect(
+      noted.referenceReport.issues.single.describe,
+      contains('外键：message/msg-1'),
+    );
+  });
+
   test('新版容器即使没有整库字段也提示更新应用', () {
     expect(
       () => BackupManifest.fromJson({'format_version': 2}),

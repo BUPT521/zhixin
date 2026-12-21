@@ -118,8 +118,7 @@ class DiscussionHeader extends StatelessWidget {
 class DiscussionContextBar extends StatelessWidget {
   const DiscussionContextBar({
     super.key,
-    required this.goalId,
-    required this.goals,
+    required this.tags,
     required this.materialLabel,
     required this.sending,
     required this.onChooseGoal,
@@ -135,9 +134,8 @@ class DiscussionContextBar extends StatelessWidget {
   /// 并进标题行时的形态：不铺满整行、不带页边距，内容放不下时仍可横向轻滑。
   final bool inline;
 
-  /// 当前归属的标签；新讨论是发送前选好的标签。
-  final String? goalId;
-  final List<LearningGoal> goals;
+  /// 当前标签；新讨论是发送前选好的标签。第一枚胶囊写前两个名称。
+  final List<Tag> tags;
 
   /// 关联材料的名称；为空表示还没有材料。
   final String? materialLabel;
@@ -160,9 +158,9 @@ class DiscussionContextBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final goal = goalId == null
+    final tagLabel = tags.isEmpty
         ? null
-        : goals.where((item) => item.id == goalId).firstOrNull;
+        : tags.take(2).map((tag) => tag.title).join('、');
     final material = materialLabel?.trim();
     final hasMaterial = material != null && material.isNotEmpty;
     final stem = helpStem?.trim() ?? '';
@@ -209,8 +207,10 @@ class DiscussionContextBar extends StatelessWidget {
             ],
             _ContextPill(
               icon: FLucideIcons.flag,
-              label: goal?.title ?? '选择标签',
-              active: goal != null,
+              label: tagLabel == null
+                  ? '选择标签'
+                  : '标签：$tagLabel${tags.length > 2 ? ' 等 ${tags.length} 个' : ''}',
+              active: tagLabel != null,
               onTap: sending ? null : onChooseGoal,
             ),
             SizedBox(width: theme.space.xs),

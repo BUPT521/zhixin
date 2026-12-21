@@ -15,6 +15,9 @@ class GoalDraft {
 }
 
 /// 新建标签或按 [initial] 预填编辑名称与可选截止日期。
+///
+/// 放在共用层：多选标签选择器与学习库都要打开它，设计层与共用层不能反向
+/// 依赖功能层。
 Future<GoalDraft?> showGoalDialog(
   BuildContext context, {
   LearningGoal? initial,

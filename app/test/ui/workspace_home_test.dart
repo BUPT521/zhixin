@@ -140,7 +140,8 @@ void main() {
         role: MessageRole.assistant,
         content: '先收下这条安排，再自己独立做一遍。',
       );
-      // 旧记录里还有 next_steps；43 起不再写入，这里直接落一份旧 JSON 供只读展示。
+      // 旧记录里还有 next_steps；43 起不再写入也不再展示，这里落一份旧 JSON
+      // 验证界面不出旧卡片。
       await updateRow(
         scope!.testing.db,
         'message',
@@ -166,11 +167,11 @@ void main() {
     );
     await settle(tester);
 
-    // 下一步建议的写入入口已随批次 2 取消：旧记录只读展示，不再出现“立即开始”，
+    // 下一步建议已随 43 停写停显示：旧记录不再出现卡片、标题或“立即开始”，
     // 也不生成待办。
-    expect(find.text('下一步建议'), findsOneWidget);
-    expect(find.text('旧版本记录'), findsOneWidget);
-    expect(find.text('再独立做一遍第 8 题'), findsOneWidget);
+    expect(find.text('下一步建议'), findsNothing);
+    expect(find.text('旧版本记录'), findsNothing);
+    expect(find.text('再独立做一遍第 8 题'), findsNothing);
     expect(find.text('立即开始'), findsNothing);
     expect(find.text('暂缓'), findsNothing);
     final stored = await tester.runAsync(() => scope!.testing.tasks.items());

@@ -9,6 +9,7 @@ import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
@@ -32,14 +33,6 @@ MemoryItemView memory({
       status: status,
       receiptId: receiptId,
     ),
-  );
-}
-
-PendingSuggestion suggestion({String title = '用抽球问题练习条件概率'}) {
-  return PendingSuggestion(
-    messageId: 'msg-1',
-    stepId: 's1',
-    draft: NextStepDraft(title: title),
   );
 }
 
@@ -161,16 +154,49 @@ void main() {
     expect(undo.onPress, isNull);
   });
 
-  testWidgets('旧版本的下一步建议只读展示，不再提供接受、开始或暂缓', (tester) async {
-    await tester.pumpWidget(wrap(SuggestionCard(suggestion: suggestion())));
+  testWidgets('未知种类的提案显示为需要新版本处理的只读灰卡，不提供操作按钮', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        const UnsupportedProposalCard(
+          proposal: ChatProposal(
+            id: 'p-1',
+            kind: 'course_link',
+            status: 'pending',
+            input: {'title': '关联到课程'},
+          ),
+        ),
+      ),
+    );
 
     expect(find.byType(ProposalCard), findsOneWidget);
-    expect(find.text('下一步建议'), findsOneWidget);
-    expect(find.text('旧版本记录'), findsOneWidget);
-    expect(find.text('用抽球问题练习条件概率'), findsOneWidget);
-    expect(find.text('保存为学习事项'), findsNothing);
-    expect(find.text('立即开始'), findsNothing);
-    expect(find.text('暂缓'), findsNothing);
+    expect(find.text('需要新版本处理'), findsOneWidget);
+    expect(find.text('只读'), findsOneWidget);
+    expect(find.text('关联到课程'), findsOneWidget);
+    expect(find.text('这条提案需要新版本处理，当前版本只读展示。'), findsOneWidget);
+    expect(find.byType(forui.FButton), findsNothing);
+    expect(find.text('撤销'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未知状态的提案按已处理只读展示，不提供操作按钮', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        const UnsupportedProposalCard(
+          proposal: ChatProposal(
+            id: 'p-2',
+            kind: 'memory',
+            status: 'archived',
+            input: {'content': '旧版本写下的一条记忆'},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('记忆建议'), findsOneWidget);
+    expect(find.text('已处理'), findsOneWidget);
+    expect(find.text('旧版本写下的一条记忆'), findsOneWidget);
+    expect(find.text('这条提案的状态无法识别，按已处理只读展示。'), findsOneWidget);
+    expect(find.byType(forui.FButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

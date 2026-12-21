@@ -4,6 +4,7 @@ import 'dart:async' show Timer, unawaited;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:image_picker/image_picker.dart' show ImageSource, XFile;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
@@ -16,6 +17,7 @@ import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/question.dart';
+import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/notices.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_dialog.dart';
@@ -28,11 +30,19 @@ import '../shared/failure_feedback.dart';
 import '../shared/live_view.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/undo_feedback.dart';
+import '../shared/goal_picker.dart';
 import '../shared/workspace_widgets.dart';
+import 'capture_entry.dart'
+    show
+        captureErrorText,
+        deleteTemporaryCapture,
+        kAnswerImageLimit,
+        pickCaptureWithinLimit;
 import 'discussion_cards.dart' show MemoryCard;
 import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'navigation.dart';
+import 'note_actions.dart';
 
 /// 题目页按左右两栏排的宽度门槛（界面重设计方案第 6 节），按页面自己拿到的
 /// 宽度判断：宽屏学习库右栏较窄时仍是一列。
@@ -53,6 +63,7 @@ class LearningPage extends StatefulWidget {
     this.startFreshAttempt = false,
     this.planItemId,
     this.fromDiscussion = false,
+    this.answerImagePicker,
   });
 
   final String questionId;
@@ -63,6 +74,13 @@ class LearningPage extends StatefulWidget {
 
   /// 从讨论页的题目卡整页进入；返回与“来自讨论”都直接退回原讨论，不另开一页。
   final bool fromDiscussion;
+
+  /// 产出作答图片的取图动作；为空时走应用内相机与框选（`capture_entry.dart`）。
+  ///
+  /// 组件用例用它替换真实取图，其余流程（框选之后的入库、草稿保存与缩略图）
+  /// 仍走页面上的同一条路径。
+  final Future<XFile?> Function(BuildContext context, ImageSource source)?
+  answerImagePicker;
 
   @override
   State<LearningPage> createState() => _LearningPageState();
@@ -120,6 +138,9 @@ class _LearningPageState extends State<LearningPage>
   bool _showNotes = false;
   Timer? _autoSaveTimer;
   String? _draftAttemptId;
+
+  /// 草稿里的作答图片（内容哈希）；随草稿一起保存与清空（清单 B6）。
+  List<String> _draftImageHashes = const [];
 
   /// 最近一次本轮求助的交付结果（流式结束后展示卡片与恢复入口）。
   AnswerOutcome? _lastHelpOutcome;
@@ -271,6 +292,7 @@ class _LearningPageState extends State<LearningPage>
     try {
       _answerDraft.text = draft.answer;
       _solutionDraft.text = draft.solution;
+      _draftImageHashes = [...draft.images];
       _lastSavedDraft = draft;
       _draftSaveState = draft.hasContent
           ? DraftSaveStatus.saved
@@ -343,8 +365,16 @@ class _LearningPageState extends State<LearningPage>
 
   // ───────────────────────── 草稿与自动保存 ─────────────────────────
 
-  AnswerDraft get _draft =>
-      AnswerDraft(answer: _answerDraft.text, solution: _solutionDraft.text);
+  AnswerDraft get _draft => AnswerDraft(
+    answer: _answerDraft.text,
+    solution: _solutionDraft.text,
+    images: _draftImageHashes,
+  );
+
+  List<String> get _draftImagePaths {
+    final paths = AppScope.of(context).paths;
+    return [for (final hash in _draftImageHashes) paths.resolveImage(hash)];
+  }
 
   bool get _hasPendingDraft => _draft != _lastSavedDraft;
 
@@ -409,6 +439,7 @@ class _LearningPageState extends State<LearningPage>
         attemptId: attempt.id,
         draftText: _answerDraft.text,
         approach: _solutionDraft.text,
+        imageHashes: _draftImageHashes,
       );
       if (!mounted) return true;
       setState(() {
@@ -472,6 +503,66 @@ class _LearningPageState extends State<LearningPage>
       selection: TextSelection.collapsed(offset: start + symbol.length),
     );
     if (!_draftFocus.hasFocus) _draftFocus.requestFocus();
+  }
+
+  /// 拍一张或从相册选一张作答图片：框选、压缩与入库沿用录题入口，图片随草稿
+  /// 保存（清单 B6）。
+  Future<void> _addDraftImage(ImageSource source) async {
+    if (_busy || _submittedView) return;
+    if (_draftImageHashes.length >= kAnswerImageLimit) {
+      showToast(context, '一次作答最多添加 $kAnswerImageLimit 张图片，请先移除一张');
+      return;
+    }
+    final scope = AppScope.of(context);
+    final picker = widget.answerImagePicker;
+    final XFile? photo;
+    try {
+      photo = picker != null
+          ? await picker(context, source)
+          : await pickCaptureWithinLimit(
+              context,
+              source,
+              current: _draftImageHashes.length,
+              limit: kAnswerImageLimit,
+            );
+    } catch (error) {
+      if (mounted) showToast(context, captureErrorText(error));
+      return;
+    }
+    if (photo == null || !mounted) return;
+    try {
+      final hashes = await scope.chat.learning.storeAnswerImages([photo.path]);
+      if (!mounted) return;
+      final added = [
+        for (final hash in hashes)
+          if (!_draftImageHashes.contains(hash)) hash,
+      ];
+      if (added.isEmpty) {
+        showToast(context, '这张作答图片没有读进来，可以换一张再试。');
+        return;
+      }
+      setState(() {
+        _draftImageHashes = [..._draftImageHashes, ...added];
+        _draftSaveState = DraftSaveStatus.saving;
+      });
+      _autoSaveTimer?.cancel();
+      await _saveDraft(notify: false);
+    } finally {
+      await deleteTemporaryCapture(photo.path);
+    }
+  }
+
+  /// 移除草稿里的一张作答图片；图片文件按内容哈希共用，这里只改草稿。
+  void _removeDraftImage(int index) {
+    if (_submittedView || _busy) return;
+    if (index < 0 || index >= _draftImageHashes.length) return;
+    setState(() {
+      _draftImageHashes = [
+        for (var i = 0; i < _draftImageHashes.length; i++)
+          if (i != index) _draftImageHashes[i],
+      ];
+    });
+    _onDraftChanged();
   }
 
   // ───────────────────────── 提示、讲解与失败恢复 ─────────────────────────
@@ -636,13 +727,13 @@ class _LearningPageState extends State<LearningPage>
   Future<void> _beginCorrection() async {
     if (_busy || _submittedView) return;
     final answer = _answerDraft.text.trim();
-    if (answer.isEmpty) {
+    if (answer.isEmpty && _draftImageHashes.isEmpty) {
       setState(() {
         _failure = null;
         _failureIsHelp = false;
         _failureRetry = null;
         _failureRetryLabel = null;
-        _hint = '先写下答案或关键步骤，草稿会留在记录里。';
+        _hint = '先写下答案或关键步骤，也可以拍一张作答照片，草稿会留在记录里。';
       });
       return;
     }
@@ -673,6 +764,7 @@ class _LearningPageState extends State<LearningPage>
         attemptId: attempt.id,
         answer: answer,
         approach: _solutionDraft.text,
+        images: [..._draftImageHashes],
         usedHint: attempt.usedHint,
         masteryBefore: revealed.question.mastery,
         intervalBefore: revealed.question.intervalDays,
@@ -911,6 +1003,7 @@ class _LearningPageState extends State<LearningPage>
         attemptId: form.attemptId,
         answerText: form.answer,
         approach: form.approach,
+        imageHashes: form.images,
         isCorrect: _verdict,
         masteryOverride: _manualMastery,
       );
@@ -1068,6 +1161,7 @@ class _LearningPageState extends State<LearningPage>
       try {
         _answerDraft.clear();
         _solutionDraft.clear();
+        _draftImageHashes = const [];
       } finally {
         _applyingDraft = false;
       }
@@ -1139,12 +1233,24 @@ class _LearningPageState extends State<LearningPage>
     }
     setState(() => _busy = true);
     try {
-      await learning.updateQuestionContent(
+      // 编辑题目写入前后像回执，提示条上可以撤销（清单 B14）。
+      final update = await learning.updateQuestionContent(
         question.id,
         stem: result.stem,
         referenceSolution: result.referenceSolution,
       );
-      if (mounted) showToast(context, '题目已更新');
+      if (!mounted) return;
+      final receiptId = update.receiptId;
+      if (receiptId == null) {
+        showToast(context, update.skippedReason ?? '题目已更新');
+        return;
+      }
+      showActionToast(
+        context,
+        '题目已更新',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1156,6 +1262,177 @@ class _LearningPageState extends State<LearningPage>
           action: '保存题目',
           kind: 'learning_question_edit',
           kept: '题目内容保持原样',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 改这道题的标签：多选写入，成功之后留一条可撤销提示。
+  Future<void> _editTags(Question question) async {
+    if (_busy) return;
+    final picked = await showTagPickerFor(
+      context,
+      selected: question.tags,
+      title: '这道题的标签',
+    );
+    if (picked == null || !mounted) return;
+    final before = {for (final tag in question.tags) tag.id};
+    final after = {for (final tag in picked) tag.id};
+    if (before.length == after.length && before.containsAll(after)) return;
+    setState(() => _busy = true);
+    try {
+      final result = await AppScope.of(context).chat.learning
+          .setQuestionTagList(question.id, picked);
+      if (!mounted) return;
+      final receiptId = result.receiptId;
+      if (receiptId == null) {
+        showToast(context, '已更新题目标签');
+        return;
+      }
+      showActionToast(
+        context,
+        '已更新题目标签',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '修改题目标签',
+          kind: 'learning_question_tags',
+          kept: '题目的标签保持原样',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 从题卡上移除一个标签；其它标签与题目内容不动。
+  Future<void> _removeTag(Question question, Tag tag) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await AppScope.of(context).chat.learning
+          .removeQuestionTag(question.id, tag.id);
+      if (!mounted) return;
+      final receiptId = result.receiptId;
+      if (receiptId == null) return;
+      showActionToast(
+        context,
+        '已移除标签「${tag.title}」',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '移除题目标签',
+          kind: 'learning_question_tag_remove',
+          kept: '题目的标签保持原样',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 批改给出的建议标签卡（清单 B21）；已忽略的不显示。
+  List<Widget> _tagProposalCards(BuildContext context, QuestionView view) => [
+    for (final proposal in view.tagProposals)
+      if (proposal.pending || proposal.accepted)
+        QuizTagProposalCard(
+          proposal: proposal,
+          enabled: !_busy,
+          onAccept: proposal.pending
+              ? () => unawaited(_acceptSuggestedTags(proposal))
+              : null,
+          onDismiss: proposal.pending
+              ? () => unawaited(_dismissSuggestedTags(proposal))
+              : null,
+        ),
+  ];
+
+  /// 采用建议标签：加标签、写回执，并把提案标为已采用。
+  Future<void> _acceptSuggestedTags(SuggestedTagProposal proposal) async {
+    if (_busy) return;
+    final service = AppScope.of(context).chat.learning;
+    setState(() => _busy = true);
+    try {
+      final result = await service.acceptSuggestedTags(
+        questionId: widget.questionId,
+        messageId: proposal.messageId,
+        proposalId: proposal.proposalId,
+        tags: proposal.tags,
+      );
+      if (!mounted) return;
+      final receiptId = result.receiptId;
+      if (receiptId == null) {
+        showToast(context, '已采用建议标签');
+        return;
+      }
+      showActionToast(
+        context,
+        '已采用建议标签',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '采用建议标签',
+          kind: 'learning_tag_proposal_accept',
+          kept: '题目的标签保持原样',
+          next: retryNext,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 忽略建议标签：只改提案状态，不动题目。
+  Future<void> _dismissSuggestedTags(SuggestedTagProposal proposal) async {
+    if (_busy) return;
+    final service = AppScope.of(context).chat.learning;
+    setState(() => _busy = true);
+    try {
+      await service.dismissSuggestedTags(
+        messageId: proposal.messageId,
+        proposalId: proposal.proposalId,
+      );
+      if (mounted) showToast(context, '已忽略这条建议标签');
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '忽略建议标签',
+          kind: 'learning_tag_proposal_dismiss',
+          kept: '题目的标签保持原样',
           next: retryNext,
         ),
       );
@@ -1371,13 +1648,19 @@ class _LearningPageState extends State<LearningPage>
   }
 
   List<ZhixinMenuItem> _menuItems() {
-    // 更多菜单只留编辑与删除：跳过、移出本轮、查看完整讲解与重做都不再需要，
-    // 提示、完整讲解与提交在底栏三键里（02 §3.2）。
+    // 更多菜单只留编辑、存为笔记与删除：跳过、移出本轮、查看完整讲解与重做都
+    // 不再需要，提示、完整讲解与提交在底栏三键里（02 §3.2）。
     return [
       ZhixinMenuItem(
         label: '编辑题目',
         enabled: !_busy,
         onSelected: () => unawaited(_editQuestion()),
+      ),
+      ZhixinMenuItem(
+        label: '存为笔记',
+        enabled: !_busy,
+        onSelected: () =>
+            unawaited(openSaveQuestionAsNote(context, widget.questionId)),
       ),
       ZhixinMenuItem(
         label: '删除题目',
@@ -1417,6 +1700,8 @@ class _LearningPageState extends State<LearningPage>
           showReference: true,
           similar: view.similar,
           onOpenDiscussion: () => unawaited(_openDiscussion()),
+          onEditTags: () => unawaited(_editTags(view.question)),
+          onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
         ),
       );
       if (AppScope.of(context).broughtSources.length > 0) {
@@ -1432,6 +1717,10 @@ class _LearningPageState extends State<LearningPage>
           showNotes: _showNotes,
           onToggleNotes: () => setState(() => _showNotes = !_showNotes),
           solutionController: _solutionDraft,
+          images: _draftImagePaths,
+          onRemoveImage: _removeDraftImage,
+          onCamera: () => unawaited(_addDraftImage(ImageSource.camera)),
+          onGallery: () => unawaited(_addDraftImage(ImageSource.gallery)),
         ),
       );
       if (_hint != null) {
@@ -1454,6 +1743,7 @@ class _LearningPageState extends State<LearningPage>
           ),
         );
       }
+      work.addAll(_tagProposalCards(context, view));
       study.addAll(_helpCards(context, view));
       final memoryItems = view.memoryItems;
       if (memoryItems.isNotEmpty) {
@@ -1487,9 +1777,12 @@ class _LearningPageState extends State<LearningPage>
           showLastAttempt: false,
           similar: view.similar,
           onOpenDiscussion: () => unawaited(_openDiscussion()),
+          onEditTags: () => unawaited(_editTags(view.question)),
+          onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
         ),
       );
       work.add(_correctionBody(context, view));
+      work.addAll(_tagProposalCards(context, view));
       work.add(const SizedBox(height: 24));
     }
     final bottom = _bottomArea(context, view);

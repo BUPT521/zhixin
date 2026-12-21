@@ -1,11 +1,13 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 
 import '../support/app_settle.dart';
@@ -29,29 +31,85 @@ void main() {
     await settle(tester);
   }
 
-  /// 点“转存为笔记”之后等写入与提示都到达。
-  Future<void> tapSaveNote(WidgetTester tester, String label) async {
-    final action = find.text(label);
+  /// 点“转存为笔记”，再选新建或追加到已有笔记；[noteTitle] 是追加时选中的笔记。
+  ///
+  /// [messageId] 指定消息行上的按钮：同一条讨论有多条可以转存的消息时，只按
+  /// 文字找会同时命中好几个按钮。[pickTarget] 为假表示这次点按直接给出
+  /// “已经转存”的提示，不弹去向面板。
+  Future<void> tapSaveNote(
+    WidgetTester tester,
+    String label, {
+    String? messageId,
+    String target = '新建笔记',
+    String? noteId,
+    int index = 0,
+    bool pickTarget = true,
+  }) async {
+    final within = messageId == null
+        ? null
+        : find.byWidgetPredicate(
+            (widget) =>
+                widget is DiscussionMessage && widget.message.id == messageId,
+          );
+    final action =
+        (within == null
+                ? find.text(label)
+                : find.descendant(of: within, matching: find.text(label)))
+            .at(index);
     await tester.ensureVisible(action);
     await tester.tap(action);
-    await settleFrames(tester, scope, rounds: 6);
-    await tester.pump(const Duration(milliseconds: 200));
+    await settleFrames(tester, scope, rounds: 4);
+    await tester.pump(const Duration(milliseconds: 300));
+    if (!pickTarget) return;
+    await tester.tap(find.text(target));
+    await settleFrames(tester, scope, rounds: 4);
+    await tester.pump(const Duration(milliseconds: 300));
+    if (noteId != null) {
+      await tester.tap(find.byKey(ValueKey('note-pick-$noteId')));
+      await settleFrames(tester, scope, rounds: 6);
+      await tester.pump(const Duration(milliseconds: 200));
+    }
   }
 
-  testWidgets('助手回答转存为笔记写入材料第 1 页，提示可去材料查看并支持撤销', (tester) async {
+  /// 这份笔记当前的 `origin` 来源：目标表与目标主键，按建立时间从早到晚。
+  Future<List<(String, String)>> originsOf(
+    WidgetTester tester,
+    String materialId,
+  ) async {
+    final rows = await tester.runAsync(
+      () => selectRows(
+        scope!.testing.db,
+        'link',
+        columns: ['target_table', 'target_id'],
+        where:
+            "kind = 'origin' AND source_table = 'material' AND source_id = ? "
+            'AND deleted_at IS NULL',
+        whereArgs: [materialId],
+        orderBy: 'created_at ASC, id',
+      ),
+    );
+    return [
+      for (final row in rows!)
+        (row['target_table'] as String, row['target_id'] as String),
+    ];
+  }
+
+  testWidgets('助手回答转存为笔记写入第 1 页、来源与回执，撤销后笔记进回收站', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     late String conversationId;
+    late String messageId;
     await tester.runAsync(() async {
       conversationId = await scope!.chat.discussion.createConversation(
         title: '条件概率',
       );
-      await scope!.testing.conversations.append(
+      final message = await scope!.testing.conversations.append(
         conversationId,
         role: MessageRole.assistant,
         content:
             '### 先缩小范围\n\n'
             '已知 B 发生时，只在 B 的范围内看 A。'
             '分子计算两件事同时发生的概率，分母将 B 的概率重新归一化。',
+        imageHashes: const ['hash-message-1'],
         payload: const ChatMessagePayload(
           fromModel: true,
           citations: [
@@ -65,6 +123,7 @@ void main() {
           ],
         ),
       );
+      messageId = message.id;
     });
     await openConversation(tester, conversationId);
 
@@ -72,7 +131,8 @@ void main() {
     expect(find.textContaining('已转存为笔记'), findsOneWidget);
     expect(find.textContaining('学习库'), findsOneWidget);
 
-    // 材料与第 1 页正文落库：manual 材料、标题取正文首行、正文附来源标注。
+    // 材料与第 1 页正文落库：笔记材料、标题取正文首行、正文附来源标注，
+    // 这条消息的图片并入第 1 页的图片数组。
     final stored = await tester.runAsync(() async {
       final materials = await scope!.testing.materials.list();
       final material = materials.singleWhere(
@@ -88,6 +148,11 @@ void main() {
     expect(stored.page!.content, contains('来源：'));
     expect(stored.page!.content, contains('讨论《条件概率》'));
     expect(stored.page!.content, contains('《概率论讲义》第 7 页'));
+    expect(stored.page!.imageHashes, ['hash-message-1']);
+
+    // 新建笔记写一条 origin 指向这条消息（清单 B4）。
+    final origins = await originsOf(tester, stored.material.id);
+    expect(origins, [('message', messageId)]);
 
     // 消息载荷记下这份笔记，重开讨论仍认得出已转存。
     final history = await tester.runAsync(
@@ -96,7 +161,7 @@ void main() {
     expect(history!.single.payload?.noteMaterialId, stored.material.id);
     expect(history.single.payload?.noteReceiptId, isNotNull);
 
-    // 提示条上的撤销走回执：材料软删除，列表里不再可见。
+    // 提示条上的撤销走回执：材料软删除，列表里不再可见；来源一起软删。
     final undo = find.descendant(
       of: find.byType(forui.FToast),
       matching: find.text('撤销'),
@@ -109,6 +174,7 @@ void main() {
       () => scope!.testing.materials.byId(stored.material.id),
     );
     expect(after, isNull);
+    expect(await originsOf(tester, stored.material.id), isEmpty);
     // 撤销之后状态回到未转存，可以再存一次。
     expect(find.text('转存为笔记'), findsOneWidget);
     // 撤销等同一次删除：笔记进回收站，材料页清单完整，可以再恢复。
@@ -157,7 +223,7 @@ void main() {
     // 已经不存在的提示条不点第二次：按钮改成“已转存”，再点给明确说明。
     await clearToasts(tester);
     expect(find.text('转存为笔记'), findsNothing);
-    await tapSaveNote(tester, '已转存');
+    await tapSaveNote(tester, '已转存', pickTarget: false);
 
     expect(find.text('这条消息已经转存为笔记'), findsOneWidget);
     final materials = await tester.runAsync(
@@ -165,6 +231,100 @@ void main() {
     );
     expect(materials, hasLength(1));
     expect(materials!.single.sourceKind, MaterialSourceKind.manual);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('追加到已有笔记：正文用分隔线接在第 1 页末尾，图片并入，来源另记一条', (tester) async {
+    await openApp(tester, size: const Size(390, 1600));
+    late String conversationId;
+    late String firstMessageId;
+    late String secondMessageId;
+    await tester.runAsync(() async {
+      conversationId = await scope!.chat.discussion.createConversation(
+        title: '整理笔记',
+      );
+      final first = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '第一段：先看定义。',
+        imageHashes: const ['hash-first'],
+      );
+      firstMessageId = first.id;
+      final second = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '第二段：再回到这一步。',
+        imageHashes: const ['hash-second'],
+      );
+      secondMessageId = second.id;
+    });
+    await openConversation(tester, conversationId);
+
+    // 第一条消息新建笔记。
+    await tapSaveNote(tester, '转存为笔记', messageId: firstMessageId);
+    await clearToasts(tester);
+    final note = await tester.runAsync(() async {
+      final materials = await scope!.testing.materials.list();
+      return materials.single;
+    });
+    expect(note!.sourceKind, MaterialSourceKind.manual);
+    expect(await originsOf(tester, note.id), [('message', firstMessageId)]);
+
+    // 第二条消息追加到这份笔记：先选“追加到已有笔记”，再选这份笔记。
+    await tapSaveNote(
+      tester,
+      '转存为笔记',
+      messageId: secondMessageId,
+      target: '追加到已有笔记',
+      noteId: note.id,
+    );
+    expect(find.textContaining('已追加到笔记'), findsOneWidget);
+
+    final appended = await tester.runAsync(
+      () => scope!.library.material.page(note.id, 1),
+    );
+    expect(appended, isNotNull);
+    expect(appended!.content, contains('第一段：先看定义。'));
+    expect(appended.content, contains('第二段：再回到这一步。'));
+    expect(appended.content, contains('---'));
+    expect(
+      appended.content.indexOf('第二段：再回到这一步。'),
+      greaterThan(appended.content.indexOf('第一段：先看定义。')),
+    );
+    // 消息图片并入同一页，两段各有一条 origin。
+    expect(
+      appended.imageHashes,
+      containsAll(<String>['hash-first', 'hash-second']),
+    );
+    expect(await originsOf(tester, note.id), [
+      ('message', firstMessageId),
+      ('message', secondMessageId),
+    ]);
+    final secondPayload = await tester.runAsync(
+      () => scope!.chat.discussion.history(conversationId),
+    );
+    final second = secondPayload!.singleWhere(
+      (message) => message.id == secondMessageId,
+    );
+    expect(second.payload?.noteMaterialId, note.id);
+    expect(second.payload?.noteReceiptId, isNotNull);
+
+    // 撤销追加：正文回到第一段，图片只留第一张，第二条来源撤销。
+    final undo = find.descendant(
+      of: find.byType(forui.FToast),
+      matching: find.text('撤销'),
+    );
+    expect(undo, findsOneWidget);
+    await tester.tap(undo);
+    await settleFrames(tester, scope, rounds: 4);
+    await tester.pump(const Duration(milliseconds: 200));
+    final reverted = await tester.runAsync(
+      () => scope!.library.material.page(note.id, 1),
+    );
+    expect(reverted!.content, contains('第一段：先看定义。'));
+    expect(reverted.content, isNot(contains('第二段：再回到这一步。')));
+    expect(reverted.imageHashes, ['hash-first']);
+    expect(await originsOf(tester, note.id), [('message', firstMessageId)]);
     expect(tester.takeException(), isNull);
   });
 

@@ -16,7 +16,10 @@ class ItemDraft {
 
   final String title;
 
-  /// 开始时间：只选日期时是当天零点，选了时刻时带上时分。
+  /// 开始时间：只选日期时是设备本地当天零点，选了时刻时是带时分的时刻。
+  ///
+  /// 仓库据此区分两种写法：本地零点存 `YYYY-MM-DD`，带时分的时刻存 UTC
+  /// 毫秒时刻（清单 B10）。
   final DateTime? startAt;
 }
 
@@ -45,10 +48,12 @@ class _ItemDialogState extends State<ItemDialog> {
     super.initState();
     final initial = widget.initial;
     _title.text = initial?.title ?? widget.suggestedTitle ?? '';
-    final startAt = initial?.startAt?.toLocal();
-    if (startAt != null) {
+    final stored = initial?.startAt;
+    if (stored != null) {
+      final startAt = stored.toLocal();
       _date = DateUtils.dateOnly(startAt);
-      if (startAt.hour != 0 || startAt.minute != 0) {
+      // 只选日期的待办读成设备本地零点；UTC 时刻即使落在本地零点也算选了时刻。
+      if (stored.isUtc || startAt.hour != 0 || startAt.minute != 0) {
         _time = TimeOfDay(hour: startAt.hour, minute: startAt.minute);
       }
     }
@@ -91,15 +96,18 @@ class _ItemDialogState extends State<ItemDialog> {
     });
     if (_titleError != null) return;
     final date = _date;
+    final time = _time;
     final startAt = date == null
         ? null
+        : time == null
+        ? DateTime(date.year, date.month, date.day)
         : DateTime(
             date.year,
             date.month,
             date.day,
-            _time?.hour ?? 0,
-            _time?.minute ?? 0,
-          );
+            time.hour,
+            time.minute,
+          ).toUtc();
     Navigator.of(context).pop(ItemDraft(title: title, startAt: startAt));
   }
 

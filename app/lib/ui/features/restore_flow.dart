@@ -20,11 +20,15 @@ class RestorePrompt {
     required this.sourceLines,
     required this.impactLines,
     required this.rollbackLine,
+    this.reportLines = const [],
   });
 
   final String title;
   final List<String> sourceLines;
   final List<String> impactLines;
+
+  /// 引用检查报告：导出时的结果与包内重查的结果（清单 B23）。
+  final List<String> reportLines;
   final String rollbackLine;
 }
 
@@ -50,6 +54,11 @@ Future<bool> showRestoreConfirmDialog(
           Padding(
             padding: EdgeInsets.only(bottom: theme.space.xs),
             child: Text(line),
+          ),
+        for (final line in prompt.reportLines)
+          Padding(
+            padding: EdgeInsets.only(bottom: theme.space.xs),
+            child: Text(line, style: theme.text.bodySmall),
           ),
         SizedBox(height: theme.space.gap),
         Text(prompt.rollbackLine, style: theme.text.bodySmall),
@@ -139,6 +148,7 @@ Future<String?> runPackageRestore(
       }
 
       if (!context.mounted) return null;
+      final reportLines = _referenceReportLines(inspection);
       final confirmed = await showRestoreConfirmDialog(
         context,
         prompt: RestorePrompt(
@@ -152,6 +162,7 @@ Future<String?> runPackageRestore(
             '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
             '恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。',
           ],
+          reportLines: reportLines,
           rollbackLine: '若已登录账号，恢复后同步保持暂停并标记为仅本机已恢复；重建云端基线需要你另行确认。',
         ),
       );
@@ -160,7 +171,8 @@ Future<String?> runPackageRestore(
       onStatus?.call('正在恢复到本机…');
       try {
         await scope.data.restorePackage(inspection);
-        return '已恢复：${inspection.rowCount} 条记录，${inspection.assets.length} 个附件';
+        return '已恢复：${inspection.rowCount} 条记录，${inspection.assets.length} 个附件'
+            '${_referenceReportTail(inspection)}';
       } catch (error, stack) {
         if (!context.mounted) return null;
         return describeFailure(
@@ -184,6 +196,35 @@ Future<String?> runPackageRestore(
       }
     }
   }
+}
+
+/// 恢复确认框里的引用检查报告：导出时的结果与包内重查的结果分别写一行。
+///
+/// 两部分都干净时说明一句；有问题时列出最近一份报告的前两处明细（清单 B23）。
+List<String> _referenceReportLines(RestoreInspection inspection) {
+  final manifest = inspection.manifestReferenceReport;
+  final staged = inspection.referenceReport;
+  if (manifest.isEmpty && staged.isEmpty) {
+    return const ['引用检查：外键与关联两端都没有发现问题。'];
+  }
+  return [
+    if (!manifest.isEmpty) '导出时引用检查：${manifest.summary}',
+    if (!staged.isEmpty) '包内引用检查：${staged.summary}',
+    for (final line in staged.briefLines(limit: 2)) '· $line',
+  ];
+}
+
+/// 恢复结果里的一句话：引用问题只说明，不影响恢复本身。
+String _referenceReportTail(RestoreInspection inspection) {
+  final staged = inspection.referenceReport;
+  final manifest = inspection.manifestReferenceReport;
+  if (!staged.isEmpty) {
+    return '；引用检查发现 ${staged.count} 处问题，恢复后的数据保持原样';
+  }
+  if (!manifest.isEmpty) {
+    return '；导出时引用检查发现 ${manifest.count} 处问题，数据保持原样';
+  }
+  return '；引用检查未发现问题';
 }
 
 /// 把没有本地路径的选择结果按块写到临时包，超过接收上限就停止并删除半成品。

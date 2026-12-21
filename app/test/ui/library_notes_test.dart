@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import '../support/app_settle.dart';
@@ -68,7 +71,7 @@ void main() {
     expect(find.text('笔记'), findsWidgets);
     expect(find.textContaining('1 / 1 页'), findsOneWidget);
 
-    // 落库方式是 material(source_kind=manual) 与 material_page 第 1 页。
+    // 落库方式是 material(source_kind=note) 与 material_page 第 1 页。
     final stored = await tester.runAsync(() async {
       final all = await scope!.library.material.list();
       final note = all.singleWhere((item) => item.title == '极值的判别步骤');
@@ -143,6 +146,91 @@ void main() {
       return page?.content;
     });
     expect(restored, '导数定义为一个极限。');
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('笔记详情列出全部来源，点按跳回题目与讨论', (tester) async {
+    await openApp(tester);
+    late String noteId;
+    late String questionId;
+    late String conversationId;
+    await tester.runAsync(() async {
+      questionId = await scope!.testing.questions.create(stem: '来源题目：求函数的极限');
+      conversationId = await scope!.chat.discussion.createConversation(
+        title: '极限讨论',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '极限先看左右极限是否相等。',
+      );
+      final note = await scope!.library.material.writeNote(
+        title: '极限笔记',
+        content: '第一段：先看定义。',
+        originTable: 'question',
+        originId: questionId,
+      );
+      noteId = note.materialId;
+      await scope!.library.material.appendToNote(
+        materialId: noteId,
+        content: '第二段：再看左右极限。',
+        originTable: 'message',
+        originId: message.id,
+      );
+    });
+    await settle(tester);
+    await openMaterialsTab(tester);
+    await pumpUntil(tester, find.text('极限笔记'));
+    await tester.tap(find.text('极限笔记'));
+    await pumpUntil(tester, find.textContaining('第一段：先看定义。'));
+
+    // 笔记详情列出全部来源：题目与讨论各一行，按建立时间从早到晚。
+    expect(find.text('来源'), findsOneWidget);
+    expect(find.textContaining('来源题目：求函数的极限'), findsOneWidget);
+    expect(find.textContaining('讨论《极限讨论》'), findsOneWidget);
+
+    // 点按题目来源进入题目页。
+    await tester.tap(find.byKey(ValueKey('note-origin-question-$questionId')));
+    await settle(tester);
+    expect(find.byType(LearningPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await pumpUntil(tester, find.text('来源'));
+
+    // 点按消息来源回到它所在的讨论。
+    await tester.tap(find.textContaining('讨论《极限讨论》'));
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('来源被删除时笔记详情显示来源已删除且不再跳转', (tester) async {
+    await openApp(tester);
+    late String noteTitle;
+    await tester.runAsync(() async {
+      final questionId = await scope!.testing.questions.create(
+        stem: '要删掉的来源题目',
+      );
+      final note = await scope!.library.material.writeNote(
+        title: '只剩删除来源的笔记',
+        content: '正文还在，来源已经删掉。',
+        originTable: 'question',
+        originId: questionId,
+      );
+      noteTitle = note.title;
+      await scope!.chat.learning.deleteQuestion(questionId);
+    });
+    await settle(tester);
+    await openMaterialsTab(tester);
+    await pumpUntil(tester, find.text(noteTitle));
+    await tester.tap(find.text(noteTitle));
+    await pumpUntil(tester, find.textContaining('正文还在，来源已经删掉。'));
+
+    expect(find.text('来源已删除'), findsOneWidget);
+    expect(find.textContaining('要删掉的来源题目'), findsNothing);
+    expect(find.byType(LearningPage), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

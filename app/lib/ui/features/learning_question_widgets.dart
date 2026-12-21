@@ -8,8 +8,11 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../../app_scope.dart';
+import '../../application/learning_service.dart' show SuggestedTagProposal;
 import '../../application/similar_questions.dart';
 import '../../domain/models/question.dart';
+import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/time_format.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
@@ -151,6 +154,8 @@ class QuizQuestionCard extends StatelessWidget {
     this.showLastAttempt = true,
     this.similar = const [],
     this.onOpenDiscussion,
+    this.onEditTags,
+    this.onRemoveTag,
   });
 
   final Question question;
@@ -170,6 +175,12 @@ class QuizQuestionCard extends StatelessWidget {
   final bool showLastAttempt;
   final List<SimilarQuestion> similar;
   final VoidCallback? onOpenDiscussion;
+
+  /// 题卡标签区的“+ 标签”入口；为空时不显示。
+  final VoidCallback? onEditTags;
+
+  /// 移除单个标签；为空时标签只显示不可移除。
+  final ValueChanged<Tag>? onRemoveTag;
 
   @override
   Widget build(BuildContext context) {
@@ -234,8 +245,42 @@ class QuizQuestionCard extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             children: [
-              for (final tag in question.tags) _TagChip(label: tag),
+              for (final tag in question.tags)
+                _TagChip(
+                  label: tag.title,
+                  onRemove: onRemoveTag == null
+                      ? null
+                      : () => onRemoveTag!(tag),
+                ),
               if (question.tags.isEmpty) Text('未加标签', style: _noteStyle(theme)),
+              if (onEditTags != null)
+                GestureDetector(
+                  key: const ValueKey('learning-add-tag'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onEditTags,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          FLucideIcons.plus,
+                          size: 14,
+                          color: theme.colors.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '标签',
+                          style: theme.text.labelMedium.copyWith(
+                            color: theme.colors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 4),
@@ -409,9 +454,10 @@ class _SimilarQuestionRow extends StatelessWidget {
 }
 
 class _TagChip extends StatelessWidget {
-  const _TagChip({required this.label});
+  const _TagChip({required this.label, this.onRemove});
 
   final String label;
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -423,9 +469,35 @@ class _TagChip extends StatelessWidget {
         borderRadius: theme.radius.inline,
         border: Border.all(color: theme.colors.outlineVariant),
       ),
-      child: Text(
-        label,
-        style: theme.text.labelMedium.copyWith(color: theme.colors.onSurface),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.labelMedium.copyWith(
+                color: theme.colors.onSurface,
+              ),
+            ),
+          ),
+          if (onRemove != null) ...[
+            const SizedBox(width: 2),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onRemove,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(
+                  FLucideIcons.x,
+                  size: 13,
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -471,7 +543,162 @@ class _QuestionImage extends StatelessWidget {
   }
 }
 
-/// 我的草稿：自动保存状态、多行编辑区与可选的思路笔记。
+/// 草稿里的作答图片：点缩略图预览，右上角叉号单独移除一张。
+class QuizDraftImages extends StatelessWidget {
+  const QuizDraftImages({
+    super.key,
+    required this.paths,
+    this.onRemove,
+    this.size = 64,
+  });
+
+  final List<String> paths;
+  final ValueChanged<int>? onRemove;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        for (var index = 0; index < paths.length; index++)
+          _AnswerImageTile(
+            key: ValueKey('learning-draft-image-$index'),
+            path: paths[index],
+            size: size,
+            label: '查看作答图片',
+            onRemove: onRemove == null ? null : () => onRemove!(index),
+            removeKey: ValueKey('learning-draft-image-remove-$index'),
+          ),
+      ],
+    );
+  }
+}
+
+/// 只读的作答图片：按内容哈希取本机缓存文件，点缩略图预览。
+class QuizAttemptImages extends StatelessWidget {
+  const QuizAttemptImages({super.key, required this.hashes, this.size = 60});
+
+  final List<String> hashes;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    if (hashes.isEmpty) return const SizedBox.shrink();
+    final paths = [
+      for (final hash in hashes) AppScope.of(context).paths.resolveImage(hash),
+    ];
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        for (var index = 0; index < paths.length; index++)
+          _AnswerImageTile(
+            key: ValueKey('learning-answer-image-$index'),
+            path: paths[index],
+            size: size,
+            label: '查看作答图片',
+          ),
+      ],
+    );
+  }
+}
+
+/// 一张作答图片：缩略图、可选的移除按钮；点按打开大图预览。
+class _AnswerImageTile extends StatelessWidget {
+  const _AnswerImageTile({
+    super.key,
+    required this.path,
+    required this.size,
+    required this.label,
+    this.onRemove,
+    this.removeKey,
+  });
+
+  final String path;
+  final double size;
+  final String label;
+  final VoidCallback? onRemove;
+  final Key? removeKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final remove = onRemove;
+    return SizedBox(
+      width: size + (remove == null ? 0 : 14),
+      height: size + (remove == null ? 0 : 14),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: Semantics(
+              button: true,
+              image: true,
+              label: label,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => showImagePreview(context, path),
+                child: ClipRSuperellipse(
+                  borderRadius: theme.radius.tag,
+                  child: ImageThumbnail(
+                    path: path,
+                    width: size,
+                    height: size,
+                    errorLabel: '本机没有这张图',
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (remove != null)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: Semantics(
+                button: true,
+                label: '移除作答图片',
+                child: GestureDetector(
+                  key: removeKey,
+                  behavior: HitTestBehavior.opaque,
+                  onTap: remove,
+                  // 可点区域按 44 见方给，叉号本身只画 26，缩略图不大也点得中。
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: Center(
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: theme.colors.card,
+                          border: Border.all(
+                            color: theme.colors.outlineVariant,
+                          ),
+                        ),
+                        child: Icon(
+                          FLucideIcons.x,
+                          size: 16,
+                          color: theme.colors.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 我的草稿：自动保存状态、多行编辑区、作答图片与可选的思路。
 class QuizDraftEditor extends StatelessWidget {
   const QuizDraftEditor({
     super.key,
@@ -482,6 +709,10 @@ class QuizDraftEditor extends StatelessWidget {
     required this.showNotes,
     required this.onToggleNotes,
     required this.solutionController,
+    this.images = const [],
+    this.onRemoveImage,
+    this.onCamera,
+    this.onGallery,
   });
 
   final TextEditingController controller;
@@ -491,6 +722,14 @@ class QuizDraftEditor extends StatelessWidget {
   final bool showNotes;
   final VoidCallback onToggleNotes;
   final TextEditingController solutionController;
+
+  /// 作答图片的本机路径；为空时不画缩略图。
+  final List<String> images;
+  final ValueChanged<int>? onRemoveImage;
+
+  /// 拍照与相册入口；为空时不显示（例如提交之后只读的草稿）。
+  final VoidCallback? onCamera;
+  final VoidCallback? onGallery;
 
   @override
   Widget build(BuildContext context) {
@@ -516,7 +755,40 @@ class QuizDraftEditor extends StatelessWidget {
           textInputAction: TextInputAction.newline,
           hint: '在这里写步骤，可以随时离开，草稿会留着',
         ),
+        if (images.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          QuizDraftImages(
+            paths: images,
+            onRemove: enabled ? onRemoveImage : null,
+          ),
+        ],
         const SizedBox(height: 4),
+        if (onCamera != null || onGallery != null)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              forui.FButton(
+                key: const ValueKey('learning-draft-camera'),
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: enabled ? onCamera : null,
+                prefix: const Icon(FLucideIcons.camera, size: 16),
+                child: const Text('拍照'),
+              ),
+              forui.FButton(
+                key: const ValueKey('learning-draft-gallery'),
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: enabled ? onGallery : null,
+                prefix: const Icon(FLucideIcons.images, size: 16),
+                child: const Text('相册'),
+              ),
+            ],
+          ),
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: forui.FButton(
@@ -525,7 +797,7 @@ class QuizDraftEditor extends StatelessWidget {
             size: forui.FButtonSizeVariant.sm,
             mainAxisSize: MainAxisSize.min,
             onPress: enabled ? onToggleNotes : null,
-            child: Text(showNotes ? '收起思路与笔记' : '思路与笔记（可选）'),
+            child: Text(showNotes ? '收起思路' : '思路（可选）'),
           ),
         ),
         if (showNotes) ...[
@@ -812,6 +1084,93 @@ class QuizReceiptBar extends StatelessWidget {
   }
 }
 
+/// 批改给出的建议标签（清单 B21）：采用后加到题目，忽略后不再提示。
+class QuizTagProposalCard extends StatelessWidget {
+  const QuizTagProposalCard({
+    super.key,
+    required this.proposal,
+    required this.enabled,
+    this.onAccept,
+    this.onDismiss,
+  });
+
+  final SuggestedTagProposal proposal;
+  final bool enabled;
+  final VoidCallback? onAccept;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final accepted = proposal.accepted;
+    return Container(
+      key: const ValueKey('learning-tag-proposal'),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: ShapeDecoration(
+        color: theme.colors.card,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.subCard),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(FLucideIcons.tag, size: 16, color: theme.colors.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '建议标签',
+                  style: theme.text.labelLarge.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (accepted) Text('已采用', style: _noteStyle(theme)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            accepted ? '这些标签已经加到题目上。' : '批改建议给这道题加上这些标签。',
+            style: _noteStyle(theme),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [for (final tag in proposal.tags) _TagChip(label: tag)],
+          ),
+          if (!accepted && (onAccept != null || onDismiss != null)) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                forui.FButton(
+                  key: const ValueKey('learning-tag-proposal-accept'),
+                  variant: forui.FButtonVariant.primary,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: enabled ? onAccept : null,
+                  child: const Text('采用'),
+                ),
+                forui.FButton(
+                  key: const ValueKey('learning-tag-proposal-dismiss'),
+                  variant: forui.FButtonVariant.ghost,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: enabled ? onDismiss : null,
+                  child: const Text('忽略'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// 批改视图：模型判定与依据、我的作答、错在哪、参考解法、历次作答、可直接改判
 /// 的对错、掌握度建议与手动改档、下次复习日期。
 class QuizCorrectionView extends StatelessWidget {
@@ -925,6 +1284,10 @@ class QuizCorrectionView extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         _AnswerLines(lines: lines, errorIndex: errorIndex),
+        if (form.images.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          QuizAttemptImages(hashes: form.images),
+        ],
         if (hasVerdict) ...[
           const SizedBox(height: 14),
           if (correctVerdict)
@@ -1319,6 +1682,11 @@ class _HistoryAttemptRow extends StatelessWidget {
               ],
             ),
           ),
+          if (attempt.imageHashes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 76, top: 6),
+              child: QuizAttemptImages(hashes: attempt.imageHashes, size: 44),
+            ),
         ],
       ),
     );

@@ -90,7 +90,7 @@ void main() {
       expect(first.question.conversationId, isNull);
       expect(message.content, '原题讲解');
       expect(message.payload!.citations.single.verified, isTrue);
-      expect(message.payload!.nextSteps, isEmpty);
+      expect(message.payload!.encode(), isNot(contains('next_steps')));
       final receipt = first.memoryItems.single.receiptId!;
       expect(await scope!.testing.receipts.byId(receipt), isNotNull);
       final memory = (await scope!.testing.memories.list()).single;
@@ -176,8 +176,8 @@ void main() {
       expect(graded.attempts.length, 1);
       final payload = graded.recentMessages.single.payload!;
       expect(
-        payload.nextSteps,
-        isEmpty,
+        payload.encode(),
+        isNot(contains('next_steps')),
         reason: 'propose_next_steps 已随 1.0.0 精简移除，批改不再写入待办提案',
       );
       expect(

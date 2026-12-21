@@ -7,7 +7,7 @@ import 'package:zhixin/domain/models/memory_draft.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 import 'package:zhixin/domain/rules/uuid_v5.dart';
 
-/// 一条带齐各类字段的回答：来源、提示、记忆卡片、建议、引用与回执。
+/// 一条带齐各类字段的回答：来源、记忆卡片、引用与回执。
 ChatMessagePayload sample() => ChatMessagePayload(
   fromModel: true,
   notices: const [Notice.answerTruncated],
@@ -22,13 +22,6 @@ ChatMessagePayload sample() => ChatMessagePayload(
       receiptId: 'receipt-12',
     ),
   ],
-  nextSteps: const [
-    ChatNextStep(
-      id: 's1',
-      title: '用抽球问题练习条件概率',
-      note: '分别写出已知条件与要求的事件，能独立写对两题。',
-    ),
-  ],
   citations: const [
     Citation(
       materialId: 'mat-1',
@@ -38,8 +31,6 @@ ChatMessagePayload sample() => ChatMessagePayload(
       materialTitle: '概率论讲义',
     ),
   ],
-  acceptedTitles: const {'用抽球问题练习条件概率'},
-  acceptedStepIds: const {'s1'},
   operations: const [
     ChatOperationReceipt(receiptId: 'receipt-12', text: '已添加安排：用抽球问题练习条件概率'),
   ],
@@ -152,9 +143,8 @@ void main() {
     expect(payload.quotaReason, 'points');
     expect(ChatMessagePayload.decode(payload.encode())?.quotaReason, 'points');
 
-    // 建议状态复制整条补充，额度原因不能在这一步丢掉。
-    expect(payload.acceptedStep('复习错题', stepId: 's1').quotaReason, 'points');
-    expect(payload.dismissedStep('复习错题').quotaReason, 'points');
+    // 复制整条补充时，额度原因不能在这一步丢掉。
+    expect(payload.copyWith(notices: const []).quotaReason, 'points');
 
     // 旧消息没有这一项；空值也不写进 JSON。
     final noReason = ChatMessagePayload.decode(
@@ -180,29 +170,154 @@ void main() {
     expect(payload.usedPages.single.pageNo, 2);
   });
 
-  test('旧消息只有标题与编号时按原有口径判断建议是否已处理', () {
+  test('旧消息里的 next_steps、help_kind 与 review_help 读取时容忍，改写后不再输出', () {
     final payload = ChatMessagePayload.decode(
       jsonEncode({
         'model': false,
+        'help_kind': 'hint',
+        'review_help': true,
         'next_steps': [
           {'id': 's2', 'title': '复习错题', 'minutes': 5},
         ],
         'accepted': ['复习错题'],
+        'accepted_ids': ['s2'],
+        'dismissed': ['另一件事'],
+        'dismissed_ids': ['s3'],
+        'future': {'items': <Object?>[]},
       }),
     )!;
+    // 旧键只做容忍：不进 extras、不解析成模型，读出旧消息也不崩。
     expect(payload.fromModel, isFalse);
-    expect(payload.nextSteps.single.id, 's2');
-    expect(payload.isStepHandled('s2', '复习错题'), isTrue);
+    expect(payload.extras['future'], {'items': <Object?>[]});
+    expect(payload.extras.keys, isNot(contains('next_steps')));
 
-    final byId = ChatMessagePayload.decode(
+    // 改动一次再写回：死键全部停写，未知键仍然保留。
+    final result =
+        jsonDecode(payload.copyWith(notices: const []).encode()!) as Map;
+    for (final dead in [
+      'help_kind',
+      'review_help',
+      'next_steps',
+      'accepted',
+      'accepted_ids',
+      'dismissed',
+      'dismissed_ids',
+    ]) {
+      expect(result, isNot(contains(dead)), reason: '$dead 已停写');
+    }
+    expect(result['future'], {'items': <Object?>[]});
+  });
+
+  test('未知 kind 的提案原样保留，并按只读卡片的数据读出', () {
+    final payload = ChatMessagePayload.decode(
       jsonEncode({
-        'next_steps': [
-          {'id': 's2', 'title': '复习错题'},
+        'proposals': [
+          {
+            'id': 'tag-1',
+            'kind': 'course_link',
+            'status': 'pending',
+            'input': {'title': '关联到课程'},
+            'result': {'table': 'question', 'id': 'q-1'},
+            'receipt_id': 'r-1',
+            'future': {'depth': 2},
+          },
         ],
-        'dismissed_ids': ['s2'],
       }),
     )!;
-    expect(byId.isStepHandled('s2', '复习错题'), isTrue);
+
+    final proposal = payload.unsupportedProposals.single;
+    expect(proposal.id, 'tag-1');
+    expect(proposal.kind, 'course_link');
+    expect(proposal.kindKnown, isFalse);
+    expect(proposal.statusKnown, isTrue);
+    expect(proposal.summary, '关联到课程');
+    expect(proposal.result, {'table': 'question', 'id': 'q-1'});
+    expect(proposal.receiptId, 'r-1');
+
+    // 读→改→写：未知 kind、input 与未知键都原样保留，不会被拆掉。
+    final result =
+        jsonDecode(payload.focusedOn(attemptId: 'a').encode()!) as Map;
+    final saved = (result['proposals'] as List).single as Map;
+    expect(saved['kind'], 'course_link');
+    expect(saved['status'], 'pending');
+    expect(saved['input'], {'title': '关联到课程'});
+    expect(saved['result'], {'table': 'question', 'id': 'q-1'});
+    expect(saved['receipt_id'], 'r-1');
+    expect(saved['future'], {'depth': 2});
+  });
+
+  test('未知 status 的提案只读保留，不拆成认识的卡片', () {
+    final payload = ChatMessagePayload.decode(
+      jsonEncode({
+        'proposals': [
+          {
+            'id': 'm-9',
+            'kind': 'memory',
+            'status': 'archived',
+            'input': {'content': '旧版本写下的一条记忆'},
+          },
+        ],
+      }),
+    )!;
+
+    expect(payload.memoryItems, isEmpty, reason: '未知状态不拆成记忆卡片');
+    final proposal = payload.unsupportedProposals.single;
+    expect(proposal.status, 'archived');
+    expect(proposal.statusKnown, isFalse);
+    expect(proposal.kindKnown, isTrue);
+    expect(proposal.summary, '旧版本写下的一条记忆');
+
+    final result =
+        jsonDecode(payload.focusedOn(attemptId: 'a').encode()!) as Map;
+    final saved = (result['proposals'] as List).single as Map;
+    expect(saved['status'], 'archived');
+    expect(saved['input'], {'content': '旧版本写下的一条记忆'});
+  });
+
+  test('建议标签提案按 kind=tag、status 写入与处理', () {
+    const payload = ChatMessagePayload(fromModel: true);
+    final added = payload.addTagProposal(
+      id: 'tag-1',
+      tags: [' 代数 ', '', '恒等变形'],
+    );
+    final pending = added.tagProposals.single;
+    expect(pending.kind, 'tag');
+    expect(pending.status, 'pending');
+    expect(pending.input, {
+      'tags': ['代数', '恒等变形'],
+    });
+    expect(added.unsupportedProposals, isEmpty, reason: 'tag 是本版本认识的种类');
+
+    // 同编号再加一次按整条更新，不重复出现。
+    final replaced = added.addTagProposal(id: 'tag-1', tags: ['概率']);
+    expect(replaced.tagProposals.single.input, {
+      'tags': ['概率'],
+    });
+    expect(replaced.tagProposals, hasLength(1));
+
+    final accepted = replaced.resolveTagProposal(
+      'tag-1',
+      accepted: true,
+      receiptId: 'r-9',
+    )!;
+    final acceptedProposal = accepted.tagProposals.single;
+    expect(acceptedProposal.status, 'accepted');
+    expect(acceptedProposal.receiptId, 'r-9');
+
+    final dismissed = accepted.resolveTagProposal('tag-1', accepted: false)!;
+    final dismissedProposal = dismissed.tagProposals.single;
+    expect(dismissedProposal.status, 'dismissed');
+    expect(dismissedProposal.receiptId, isNull);
+    expect(dismissedProposal.result, isNull);
+
+    // 找不到提案时不改消息。
+    expect(accepted.resolveTagProposal('missing', accepted: true), isNull);
+    // 写回后仍是 proposals 列表里的同一条，未知键不丢。
+    final result = jsonDecode(accepted.encode()!) as Map;
+    final saved = (result['proposals'] as List).single as Map;
+    expect(saved['kind'], 'tag');
+    expect(saved['status'], 'accepted');
+    expect(saved['receipt_id'], 'r-9');
   });
 
   test('记忆卡片更新只动命中的一条，没有命中时不改消息', () {

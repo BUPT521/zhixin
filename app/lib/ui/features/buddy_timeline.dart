@@ -10,6 +10,7 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
+import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
 import '../../domain/models/question.dart' show Question;
 import '../shared/copy.dart';
@@ -98,15 +99,21 @@ class BuddyMemoryEntry extends BuddyTimelineEntry {
   Object get identity => 'memory:${item.itemId}';
 }
 
-/// 一条还没有接受的下一步建议；只有讨论里会出现。
-class BuddySuggestionEntry extends BuddyTimelineEntry {
-  const BuddySuggestionEntry(this.suggestion);
+/// 一条本版本不认识种类或状态的提案：只读展示，不提供操作按钮。
+class BuddyUnsupportedProposalEntry extends BuddyTimelineEntry {
+  const BuddyUnsupportedProposalEntry({
+    required this.messageId,
+    required this.index,
+    required this.proposal,
+  });
 
-  final PendingSuggestion suggestion;
+  final String messageId;
+  final int index;
+  final ChatProposal proposal;
 
   @override
   Object get identity =>
-      'suggestion:${suggestion.messageId}:${suggestion.stepId}';
+      'unsupported-proposal:$messageId:$index:${proposal.id}';
 }
 
 /// 一条还没有收入题库的题目提案；只有讨论里会出现。
@@ -600,8 +607,8 @@ class BuddyTimelineEntryView extends StatelessWidget {
           onUndo: () => adapter.undoMemory(item),
         ),
       ),
-      BuddySuggestionEntry(:final suggestion) => SuggestionCard(
-        suggestion: suggestion,
+      BuddyUnsupportedProposalEntry(:final proposal) => UnsupportedProposalCard(
+        proposal: proposal,
       ),
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(
         proposals: [proposal],

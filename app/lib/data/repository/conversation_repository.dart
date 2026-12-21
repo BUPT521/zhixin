@@ -5,6 +5,7 @@ import 'dart:convert';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart';
 import '../../domain/models/conversation.dart';
+import '../../domain/models/study.dart' show Tag;
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
@@ -99,7 +100,7 @@ class ConversationRepository {
       (db) => db.conversationById(id).getSingleOrNull(),
     );
     if (row == null) return null;
-    return ConversationRecord(
+    final record = ConversationRecord(
       id: row.id,
       goalId: row.goalId,
       materialId: row.materialId,
@@ -113,6 +114,26 @@ class ConversationRepository {
       questionCount: row.questionCount,
       preview: row.firstUserMessage,
     );
+    final hydrated = await _withTags([record], transaction: transaction);
+    return hydrated.single;
+  }
+
+  /// 给一批讨论补上全部标签（清单 B5）。
+  Future<List<ConversationRecord>> _withTags(
+    List<ConversationRecord> items, {
+    WriteTransaction? transaction,
+  }) async {
+    if (items.isEmpty) return items;
+    final executor = writeExecutor(transaction, _db);
+    final related = await links.relations(
+      executor,
+      'conversation',
+      items.map((item) => item.id),
+    );
+    return [
+      for (final item in items)
+        item.copyWith(tags: related[item.id]?.tagItems ?? const []),
+    ];
   }
 
   /// 某次作答的专属求助线程；还没有时为 `null`。
@@ -149,7 +170,7 @@ class ConversationRepository {
           )
           .get(),
     );
-    return [
+    final items = [
       for (final row in rows)
         ConversationRecord(
           id: row.id,
@@ -168,6 +189,7 @@ class ConversationRepository {
           lastMessageAt: optionalDateTime(row.lastMessageAt),
         ),
     ];
+    return _withTags(items);
   }
 
   /// “继续上次”的候选记录：按最近活跃取前 [limit] 条。
@@ -176,7 +198,7 @@ class ConversationRepository {
     final rows = await _db.selectGenerated(
       (db) => db.recentlyActiveRecords(limit).get(),
     );
-    return [
+    final items = [
       for (final row in rows)
         ConversationRecord(
           id: row.id,
@@ -195,12 +217,14 @@ class ConversationRepository {
           lastMessageAt: optionalDateTime(row.lastMessageAt),
         ),
     ];
+    return _withTags(items);
   }
 
   /// 新建一条讨论；标题可由调用方给出，为空时由界面按首条消息派生。
   Future<String> create({
     String? title,
     String? goalId,
+    List<Tag> tags = const [],
     String? materialId,
     String? attemptId,
     WriteTransaction? transaction,
@@ -216,6 +240,9 @@ class ConversationRepository {
         ),
       );
       await links.setPinned(txn, 'conversation', id, goalId);
+      if (tags.isNotEmpty) {
+        await links.replaceTagLinks(txn, 'conversation', id, tags);
+      }
       await links.setMaterial(txn, 'conversation', id, materialId, null);
       await txn.enqueueOutbox('conversation', id);
     });
@@ -243,6 +270,33 @@ class ConversationRepository {
       (db) => db.setConversationGoal(txn.stamp, id),
     );
     await txn.enqueueOutbox('conversation', id);
+  });
+
+  /// 整体替换讨论的标签列表（清单 B5）。
+  Future<void> setTagList(
+    String id,
+    List<Tag> tags, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await links.replaceTagLinks(txn, 'conversation', id, tags);
+    await txn.updateValues('conversation', id, {'updated_at': txn.stamp});
+  });
+
+  /// 给讨论补一个标签。
+  Future<void> addTag(String id, Tag tag, {WriteTransaction? transaction}) =>
+      _scope(transaction, (txn) async {
+        await links.addTagLink(txn, 'conversation', id, tag);
+        await txn.updateValues('conversation', id, {'updated_at': txn.stamp});
+      });
+
+  /// 解除讨论与一个标签的关联；标签本身不删除。
+  Future<void> removeTag(
+    String id,
+    String tagId, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await links.removeTagLink(txn, 'conversation', id, tagId);
+    await txn.updateValues('conversation', id, {'updated_at': txn.stamp});
   });
 
   Future<void> setMaterial(

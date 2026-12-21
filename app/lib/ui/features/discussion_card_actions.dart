@@ -6,10 +6,12 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../application/learning_service.dart';
 import '../../domain/models/chat_message.dart';
+import '../../domain/models/material.dart' show MaterialSourceKind;
 import '../shared/buddy_flows.dart';
 import 'discussion_cards.dart';
 import 'discussion_stream.dart';
 import '../shared/failure_feedback.dart';
+import 'material_picker.dart';
 import 'navigation.dart';
 import 'question_picker.dart';
 import '../shared/undo_feedback.dart';
@@ -104,10 +106,12 @@ class DiscussionCardActions {
     }
   }
 
-  /// 把一条消息转存成笔记：写入一份手动整理的材料与第 1 页正文，并记下回执。
+  /// 把一条消息转存成笔记：先问新建一份还是追加到已有笔记，再写入并记下回执。
   ///
-  /// 转存成功后提示笔记落在学习库的材料里，提示条上的“撤销”走同一条回执路径；
-  /// 同一消息再点一次时只提示已经转存，并把原来那份笔记打开。
+  /// 新建写入一份笔记与第 1 页正文；追加写进那份笔记第 1 页正文的末尾，用
+  /// 分隔线隔开，消息图片并入这一页。两种方式都写 `origin` 指向这条消息。
+  /// 转存成功后提示条上的“撤销”走同一条回执路径；同一消息再点一次时只提示
+  /// 已经转存，并把原来那份笔记打开（清单 B12、B4）。
   Future<void> saveAsNote(
     BuildContext context, {
     required String conversationId,
@@ -115,23 +119,59 @@ class DiscussionCardActions {
   }) async {
     if (!_savingNotes.add(message.id)) return;
     try {
-      final note = await AppScope.of(context).chat.discussion
-          .saveAsNote(conversationId: conversationId, messageId: message.id);
+      final scope = AppScope.of(context);
+      // 已经转存且回执仍可撤销时只提示并打开原笔记，不再问一次去向。
+      final saved = await scope.chat.discussion.savedNoteFor(message.id);
       if (!context.mounted) return;
-      if (!note.created) {
+      if (saved != null) {
         showActionToast(
           context,
           '这条消息已经转存为笔记',
           label: '去查看',
-          onPressed: () => openMaterial(context, note.materialId),
+          onPressed: () => openMaterial(context, saved.materialId),
+        );
+        return;
+      }
+      final hasNotes = await _hasNotes(scope);
+      if (!context.mounted) return;
+      final target = await showNoteSaveTarget(context, hasNotes: hasNotes);
+      if (target == null || !context.mounted) return;
+      String? noteId;
+      if (target == NoteSaveTarget.append) {
+        final note = await showNotePicker(context);
+        if (note == null || !context.mounted) return;
+        noteId = note.id;
+      }
+      final note = await scope.chat.discussion.saveAsNote(
+        conversationId: conversationId,
+        messageId: message.id,
+        targetNoteId: noteId,
+      );
+      if (!context.mounted) return;
+      if (note.created) {
+        showActionToast(
+          context,
+          '已转存为笔记，可在学习库 → 材料查看',
+          label: '撤销',
+          onPressed: () => undoCommitWithFeedback(context, note.receiptId),
+        );
+        return;
+      }
+      if (note.appended) {
+        final title = note.title.trim();
+        showActionToast(
+          context,
+          title.isEmpty ? '已追加到笔记' : '已追加到笔记《$title》',
+          label: '撤销',
+          onPressed: () => undoCommitWithFeedback(context, note.receiptId),
         );
         return;
       }
       showActionToast(
         context,
-        '已转存为笔记，可在学习库 → 材料查看',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, note.receiptId),
+        '这条消息已经转存为笔记',
+        label: '去查看',
+        onPressed: () => openMaterial(context, note.materialId),
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -148,6 +188,17 @@ class DiscussionCardActions {
       );
     } finally {
       _savingNotes.remove(message.id);
+    }
+  }
+
+  /// 已有笔记可追加时，转存面板上的“追加”才可点。
+  Future<bool> _hasNotes(AppScopeState scope) async {
+    try {
+      final all = await scope.library.material.list();
+      return all.any((item) => item.sourceKind == MaterialSourceKind.manual);
+    } catch (_) {
+      // 读不到列表时仍可新建；追加在选择器里给出同一句读取失败说明。
+      return false;
     }
   }
 

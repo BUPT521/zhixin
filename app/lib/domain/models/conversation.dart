@@ -3,12 +3,14 @@ library;
 
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
+import 'study.dart' show Tag, orderedTags;
 
 /// 一次连续讨论工作区（01 `conversation`）。
 class ConversationRecord {
   const ConversationRecord({
     required this.id,
     this.goalId,
+    this.tags = const [],
     this.materialId,
     this.attemptId,
     this.title = '',
@@ -24,7 +26,12 @@ class ConversationRecord {
   });
 
   final String id;
+
+  /// 常用标签主键；标签列表见 [tags]。
   final String? goalId;
+
+  /// 讨论上的全部标签（01 `link.kind = tag`，清单 B5）。
+  final List<Tag> tags;
   final String? materialId;
 
   /// 非空时表示该次作答的专属求助线程，为空时表示自由讨论（ADR-0155）。
@@ -47,6 +54,9 @@ class ConversationRecord {
   bool get deleted => deletedAt != null;
   bool get hasMaterial => materialId != null;
 
+  /// 全部标签的显示名，按关联建立时间从新到旧。
+  List<String> get tagNames => [for (final tag in orderedTags(tags)) tag.title];
+
   /// 材料标签：优先显示材料标题，未命名时显示“已带入材料”。
   String get materialLabel => materialTitle?.trim().isNotEmpty == true
       ? materialTitle!.trim()
@@ -62,6 +72,24 @@ class ConversationRecord {
     if (msg.isNotEmpty) return truncateCodePoints(msg, 40);
     return '未命名学习';
   }
+
+  ConversationRecord copyWith({List<Tag>? tags}) => ConversationRecord(
+    id: id,
+    goalId: goalId,
+    tags: tags ?? this.tags,
+    materialId: materialId,
+    attemptId: attemptId,
+    title: title,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    deletedAt: deletedAt,
+    materialTitle: materialTitle,
+    messageCount: messageCount,
+    questionCount: questionCount,
+    preview: preview,
+    lastUserMessage: lastUserMessage,
+    lastMessageAt: lastMessageAt,
+  );
 }
 
 /// 检索到的一条较早讨论或记录片段；只用于带入上下文，不改变原记录。

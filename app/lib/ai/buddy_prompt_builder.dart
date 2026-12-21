@@ -171,9 +171,10 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
         'mastery': question.mastery.label,
       }),
     );
-    if (question.tags.isNotEmpty) {
+    final questionTags = question.tagNames;
+    if (questionTags.isNotEmpty) {
       lines.add(
-        text.format('system.question_tags', {'tags': question.tags.join('、')}),
+        text.format('system.question_tags', {'tags': questionTags.join('、')}),
       );
     }
     if (question.referenceSolution.trim().isNotEmpty) {

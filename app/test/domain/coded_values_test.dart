@@ -68,6 +68,16 @@ void main() {
     );
   });
 
+  test('材料来源读旧值 manual 按笔记处理，写端仍只写 note', () {
+    // 清单 B17：42 的 manual 不再写入，读取端遇到它按 note 处理。
+    expect(MaterialSourceKind.manual.value, 'note');
+    expect(MaterialSourceKind.manual.label, '笔记');
+    expect(MaterialSourceKind.fromValue('note'), MaterialSourceKind.manual);
+    expect(MaterialSourceKind.fromValue('manual'), MaterialSourceKind.manual);
+    expect(MaterialSourceKind.fromValue(null), MaterialSourceKind.unknown);
+    expect(MaterialSourceKind.fromValue('pdf'), MaterialSourceKind.pdf);
+  });
+
   test('提示状态按值往返，认不出的值返回空', () {
     for (final notice in Notice.values) {
       expect(noticeFromValue(notice.value), notice);

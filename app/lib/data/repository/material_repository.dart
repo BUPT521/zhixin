@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Variable;
 
 import '../../domain/models/material.dart';
+import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/embedding.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
@@ -204,7 +205,9 @@ class MaterialRepository {
 
   Future<Material?> byId(String id) async {
     final rows = await _db.selectGenerated((db) => db.materialById(id).get());
-    return rows.isEmpty ? null : _materialOf(rows.first);
+    if (rows.isEmpty) return null;
+    final items = await _withTags([_materialOf(rows.first)]);
+    return items.single;
   }
 
   Future<List<Material>> list({String? goalId}) async {
@@ -212,7 +215,25 @@ class MaterialRepository {
     final rows = await _db.selectGenerated(
       (db) => db.materialList(goalId).get(),
     );
-    return rows.map(_materialOfList).toList(growable: false);
+    return _withTags(rows.map(_materialOfList).toList(growable: false));
+  }
+
+  /// 给一批材料补上全部标签；列表只多一次关联查询。
+  Future<List<Material>> _withTags(
+    List<Material> items, {
+    WriteTransaction? transaction,
+  }) async {
+    if (items.isEmpty) return items;
+    final executor = writeExecutor(transaction, _db);
+    final related = await links.relations(
+      executor,
+      'material',
+      items.map((item) => item.id),
+    );
+    return [
+      for (final item in items)
+        item.copyWith(tags: related[item.id]?.tagItems ?? const []),
+    ];
   }
 
   /// 材料查找的一页：标题、来源、页标签或页内正文任一命中，符合查询的材料各
@@ -274,7 +295,7 @@ LIMIT ? OFFSET ?
           )
           .get(),
     );
-    return [
+    final items = [
       for (final row in rows)
         (
           material: _material((
@@ -297,6 +318,16 @@ LIMIT ? OFFSET ?
           pageContent: row.readNullable<String>('hit_content'),
         ),
     ];
+    final hydrated = await _withTags([for (final item in items) item.material]);
+    return [
+      for (final (index, item) in items.indexed)
+        (
+          material: hydrated[index],
+          pageNo: item.pageNo,
+          pageLabel: item.pageLabel,
+          pageContent: item.pageContent,
+        ),
+    ];
   }
 
   Future<void> setGoal(
@@ -313,6 +344,33 @@ LIMIT ? OFFSET ?
       await txn.enqueueOutbox('material', id);
     });
   }
+
+  /// 整体替换材料的标签列表（清单 B5）。
+  Future<void> setTagList(
+    String id,
+    List<Tag> tags, {
+    WriteTransaction? transaction,
+  }) => _write(transaction, (txn) async {
+    await links.replaceTagLinks(txn, 'material', id, tags);
+    await txn.updateValues('material', id, {'updated_at': txn.stamp});
+  });
+
+  /// 给材料补一个标签。
+  Future<void> addTag(String id, Tag tag, {WriteTransaction? transaction}) =>
+      _write(transaction, (txn) async {
+        await links.addTagLink(txn, 'material', id, tag);
+        await txn.updateValues('material', id, {'updated_at': txn.stamp});
+      });
+
+  /// 解除材料与一个标签的关联；标签本身不删除。
+  Future<void> removeTag(
+    String id,
+    String tagId, {
+    WriteTransaction? transaction,
+  }) => _write(transaction, (txn) async {
+    await links.removeTagLink(txn, 'material', id, tagId);
+    await txn.updateValues('material', id, {'updated_at': txn.stamp});
+  });
 
   /// 记下这份材料最近读到的页码。
   ///

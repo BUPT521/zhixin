@@ -109,6 +109,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   /// 最近一次读到的页面，供菜单里的“更正这一页”与滑条读取。
   List<MaterialPage> _pages = const [];
 
+  /// 笔记来源：`origin` 关联解析出的讨论、消息、题目与材料页。
+  ///
+  /// 只有笔记需要来源，读到笔记与页码之后各读一次；来源查询走一次独立读取，
+  /// 不在页面订阅的共享读取里再开写事务。
+  List<NoteOrigin> _origins = const [];
+  String? _originsNotice;
+  bool _originsLoading = false;
+
   bool _findOpen = false;
   bool _askOpen = false;
   bool _refiningPage = false;
@@ -199,8 +207,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     setState(() {
       _materialNotice = null;
       _pagesNotice = null;
+      _originsNotice = null;
       _subscribe();
     });
+    _loadOrigins();
   }
 
   void _clearMaterialNotice() =>
@@ -229,6 +239,37 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     show: (message) => _pagesNotice = message,
   );
 
+  void _reportOriginsFailure(Object error, StackTrace stack) => reportFailure(
+    error,
+    stack,
+    action: '读取这份笔记的来源',
+    kind: 'material_note_origins_read',
+    kept: '笔记与来源没有改动',
+    next: retryInline,
+    show: (message) => _originsNotice = message,
+  );
+
+  /// 读这份笔记的全部来源；已经有一次读取在跑时不重复发起。
+  void _loadOrigins() {
+    if (_originsLoading) return;
+    _originsLoading = true;
+    final service = AppScope.of(context).library.material;
+    unawaited(() async {
+      try {
+        final origins = await service.noteOrigins(widget.materialId);
+        if (!mounted) return;
+        setState(() {
+          _origins = origins;
+          _originsNotice = null;
+        });
+      } catch (error, stack) {
+        _reportOriginsFailure(error, stack);
+      } finally {
+        _originsLoading = false;
+      }
+    }());
+  }
+
   /// 订阅读到页面之后确定当前页并写一次阅读进度。
   void _onPages(List<MaterialPage> pages, Material? material) {
     _pages = pages;
@@ -236,6 +277,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.updatePages(pages);
     _clearPagesNotice();
     _ensurePage(pages, material);
+    if (material?.sourceKind == MaterialSourceKind.manual) _loadOrigins();
   }
 
   /// 首次打开按显式定位、上次读到的页、第一页的顺序选页；之后保持当前页。
@@ -1060,8 +1102,112 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             ),
           ],
         ],
+        if (material.sourceKind == MaterialSourceKind.manual && pageNo == 1)
+          _noteOrigins(theme),
       ],
     );
+  }
+
+  /// 笔记详情列出全部来源：讨论里的回答、题目、材料页或讨论本身。
+  ///
+  /// 点按跳回原处；来源已被删除时只写“来源已删除”且不提供跳转，与题目页的
+  /// 来源入口保持一致（清单 B4、B12）。
+  Widget _noteOrigins(ZhixinTheme theme) {
+    final items = _origins;
+    if (items.isEmpty) {
+      return _originsNotice == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(top: 28),
+              child: InlineNotice(message: _originsNotice!, onRetry: _reload),
+            );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_originsNotice != null)
+            Padding(
+              padding: EdgeInsets.only(bottom: theme.space.sm),
+              child: InlineNotice(message: _originsNotice!, onRetry: _reload),
+            ),
+          Padding(
+            padding: EdgeInsets.only(bottom: theme.space.sm),
+            child: Text(
+              '来源',
+              style: theme.text.labelMedium.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          GroupCard(
+            children: [
+              for (final origin in items)
+                GroupRow(
+                  key: ValueKey('note-origin-${origin.table}-${origin.id}'),
+                  icon: _originIcon(origin),
+                  title: _originTitle(origin),
+                  subtitle: origin.deleted
+                      ? '这条来源已经删除'
+                      : _originSubtitle(origin),
+                  onPress: origin.deleted
+                      ? null
+                      : () => _openOrigin(context, origin),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  static IconData _originIcon(NoteOrigin origin) => switch (origin.table) {
+    'message' => FLucideIcons.messageSquare,
+    'question' => FLucideIcons.circleDot,
+    'material_page' => FLucideIcons.bookOpen,
+    'conversation' => FLucideIcons.messageCircle,
+    _ => FLucideIcons.link2,
+  };
+
+  static String _originTitle(NoteOrigin origin) {
+    if (origin.deleted) return '来源已删除';
+    return switch (origin.table) {
+      'message' => '讨论《${origin.title}》里的一条回答',
+      'conversation' => '讨论《${origin.title}》',
+      'material_page' =>
+        '《${origin.title}》${origin.pageNo == null ? '' : '第 ${origin.pageNo} 页'}',
+      _ => origin.title,
+    };
+  }
+
+  static String _originSubtitle(NoteOrigin origin) => switch (origin.table) {
+    'message' => '这条回答转存进这份笔记',
+    'conversation' => '这份笔记来自这条讨论',
+    'material_page' => '这段内容取自这一页',
+    _ => '这道题转存进这份笔记',
+  };
+
+  /// 点按来源跳回原处：消息进它所在的讨论，题目进题目页，材料页进材料详情。
+  void _openOrigin(BuildContext context, NoteOrigin origin) {
+    switch (origin.table) {
+      case 'message':
+        final conversationId = origin.conversationId;
+        if (conversationId == null) return;
+        unawaited(openDiscussion(context, conversationId));
+        return;
+      case 'question':
+        unawaited(openLearning(context, origin.id));
+        return;
+      case 'material_page':
+        final materialId = origin.materialId;
+        if (materialId == null) return;
+        unawaited(openMaterial(context, materialId, pageNo: origin.pageNo));
+        return;
+      case 'conversation':
+        unawaited(openDiscussion(context, origin.id));
+        return;
+    }
   }
 
   /// 一页的正文：没有查找与引用高亮时按原样显示，有高亮时按区间切成若干段。

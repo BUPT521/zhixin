@@ -3,28 +3,72 @@ library;
 
 import '../rules/coded_enum.dart';
 
-/// 标签（01 `tag`）。
+/// 标签（01 `tag`，清单 B5）。
 ///
-/// 只承载名称与可选截止日期，用于学习库分组筛选与按标签统计。
-class LearningGoal {
-  const LearningGoal({
+/// 材料、讨论与题目都可以带多个标签；[title] 是显示名，[isPinned] 表示常用，
+/// 常用的标签出现在学习库筛选条上，并决定取证范围与模型上下文里的“当前标签”。
+class Tag {
+  const Tag({
     required this.id,
     required this.title,
     this.targetDate,
+    this.isPinned = false,
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
   });
 
   final String id;
+
+  /// 标签显示名；新建时已经按规范化名称去空白与转小写。
   final String title;
+
+  /// 可选的截止日期（`YYYY-MM-DD`），进入模型上下文。
   final String? targetDate;
+
+  /// 是否常用；学习库筛选条只列常用标签（清单 B5）。
+  final bool isPinned;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
 
+  /// 字段名统一为 `name` 的读取入口；存储列与旧字段名仍是 `title`。
+  String get name => title;
+
   bool get active => deletedAt == null;
   bool get deleted => deletedAt != null;
+
+  Tag copyWith({
+    String? title,
+    String? targetDate,
+    bool clearTargetDate = false,
+    bool? isPinned,
+  }) => Tag(
+    id: id,
+    title: title ?? this.title,
+    targetDate: clearTargetDate ? null : (targetDate ?? this.targetDate),
+    isPinned: isPinned ?? this.isPinned,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    deletedAt: deletedAt,
+  );
+}
+
+/// 旧的领域名保留为别名，调用方逐步改用 [Tag]。
+typedef LearningGoal = Tag;
+
+/// 稳定的标签展示顺序：常用在前，同一组内按名称升序。
+///
+/// 关联表的行序取决于建立时间与主键，同一批关联在同一时刻写入时顺序不稳定；
+/// 界面与提示词都按这一份顺序读出。
+List<Tag> orderedTags(Iterable<Tag> tags) {
+  final list = [...tags];
+  list.sort((left, right) {
+    if (left.isPinned != right.isPinned) return left.isPinned ? -1 : 1;
+    final byName = left.title.compareTo(right.title);
+    return byName != 0 ? byName : left.id.compareTo(right.id);
+  });
+  return list;
 }
 
 enum PlanItemStatus implements CodedEnum {

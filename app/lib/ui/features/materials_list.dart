@@ -9,13 +9,13 @@ import '../../application/pdf_import.dart';
 import '../../application/pptx_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/models/material.dart';
-import '../../domain/models/study.dart';
 import '../../domain/rules/text.dart';
 import '../shared/copy.dart';
 import 'docx_review_dialog.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../shared/live_view.dart';
+import '../shared/undo_feedback.dart';
 import 'navigation.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
@@ -83,51 +83,39 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
   }
 }
 
-/// 改一份材料的归属：读标签、选一门、写入并回执；列表行与详情页共用这一条。
+/// 改一份材料的标签：多选、写入并留回执；列表行与详情页共用这一条。
 ///
 /// 两处原先各写一遍同样的读取、选择与写入，诊断分类和保留说明已经分叉；现在只
-/// 留一处，改归属失败时两处给同一句说明，归属保持修改前的标签。
+/// 留一处，失败时两处给同一句说明，标签保持修改前的选择。
 Future<void> changeMaterialGoal(BuildContext context, Material material) async {
   final scope = AppScope.of(context);
-  final List<LearningGoal> goals;
-  try {
-    goals = await scope.study.plan.goals();
-  } catch (error, stack) {
-    if (!context.mounted) return;
-    showToast(
-      context,
-      describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取标签列表',
-        kind: 'materials_goals',
-        kept: '材料的归属没有改动',
-        next: retryNext,
-      ),
-    );
-    return;
-  }
-  if (!context.mounted) return;
-  final choice = await showGoalChoice(
+  final picked = await showTagPickerFor(
     context,
-    goals: goals,
-    initialGoalId: material.goalId,
-    title: '这份材料属于哪个标签',
-    note: '可选择标签，也可将材料用于独立讨论。',
+    selected: material.tags,
+    title: '这份材料的标签',
   );
-  if (choice == null || !context.mounted) return;
+  if (picked == null || !context.mounted) return;
+  final before = {for (final tag in material.tags) tag.id};
+  final after = {for (final tag in picked) tag.id};
+  if (before.length == after.length && before.containsAll(after)) return;
   try {
-    final result = await scope.library.material.setGoal(
-      material.id,
-      choice.goalId,
-    );
+    final result = await scope.library.material.setTags(material.id, picked);
     if (!context.mounted) return;
     if (!result.changed) {
-      showToast(context, result.skippedReason ?? '归属没有变化');
+      showToast(context, result.skippedReason ?? '标签没有变化');
       return;
     }
-    showToast(context, '已改为「${goalNameOf(goals, choice.goalId)}」');
+    final receiptId = result.receiptId;
+    if (receiptId == null) {
+      showToast(context, '已更新材料标签');
+      return;
+    }
+    showActionToast(
+      context,
+      '已更新材料标签',
+      label: '撤销',
+      onPressed: () => undoCommitWithFeedback(context, receiptId),
+    );
   } catch (error, stack) {
     if (!context.mounted) return;
     showToast(
@@ -136,9 +124,9 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
         context,
         error,
         stack,
-        action: '调整这份材料的归属',
-        kind: 'material_set_goal',
-        kept: '材料的归属仍是修改前的标签',
+        action: '调整这份材料的标签',
+        kind: 'material_set_tags',
+        kept: '材料的标签仍是修改前的选择',
         next: retryNext,
       ),
     );
@@ -512,7 +500,7 @@ class MaterialListState extends State<MaterialList>
         onTriggered: () => openMaterial(context, material.id),
       ),
       trailingSwipe: ZhixinSwipeAction(
-        label: '改归属',
+        label: '改标签',
         icon: FLucideIcons.folderInput,
         backgroundColor: context.zhixin.colors.onSurfaceVariant,
         onTriggered: () => changeMaterialGoal(context, material),
@@ -524,7 +512,7 @@ class MaterialListState extends State<MaterialList>
           onSelected: () => openMaterial(context, material.id),
         ),
         ZhixinContextAction(
-          label: '改归属',
+          label: '改标签',
           icon: FLucideIcons.folderInput,
           onSelected: () => changeMaterialGoal(context, material),
         ),
@@ -552,6 +540,10 @@ class MaterialListState extends State<MaterialList>
             if (material.sourceFileName case final source?)
               StatusTag(source, icon: FLucideIcons.bookmark, animated: false),
             StatusTag('${material.pageCount} $unit'),
+            for (final tag in material.tags.take(2))
+              StatusTag(tag.title, icon: FLucideIcons.tag, animated: false),
+            if (material.tags.length > 2)
+              StatusTag('等 ${material.tags.length} 个', animated: false),
           ],
         ),
         suffix: isDocx

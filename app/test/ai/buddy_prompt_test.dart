@@ -250,7 +250,7 @@ void main() {
     expect(prompt, contains('放缩方向不确定'));
     expect(prompt, contains('概率论期末'));
     expect(prompt, contains('线性代数作业'));
-    expect(prompt, contains('本次学习归属：没有归属（正常回答）'));
+    expect(prompt, contains('本次标签：没有标签（正常回答）'));
     expect(prompt, contains('工具'));
   });
 
@@ -281,9 +281,9 @@ void main() {
       goals: const [LearningGoal(id: 'goal-1', title: '概率论期末')],
     );
     final prompt = buildBuddySystemPrompt(context);
-    expect(prompt, contains('本次学习归属：概率论期末'));
+    expect(prompt, contains('本次标签：概率论期末'));
     expect('概率论期末'.allMatches(prompt), hasLength(1));
-    expect(prompt, isNot(contains('本次学习归属：没有归属')));
+    expect(prompt, isNot(contains('本次标签：没有标签')));
   });
 
   test('材料页带编号，模型引用时不用猜材料 id', () async {

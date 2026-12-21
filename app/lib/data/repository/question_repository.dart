@@ -6,6 +6,7 @@ import '../db/write_transactions.dart';
 
 import 'link_repository.dart' as links;
 import '../../domain/models/question.dart';
+import '../../domain/models/study.dart' show Tag;
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/attachments.dart';
 import '../../domain/rules/time_format.dart';
@@ -66,7 +67,7 @@ class QuestionRepository {
     final material = related.materials.firstOrNull;
     return question.copyWith(
       goalId: related.pinned.firstOrNull,
-      tags: related.tags,
+      tags: related.tagItems,
       materialId: material?.$1,
       pageNo: material?.$2,
       originLink: related.origin,
@@ -262,8 +263,41 @@ class QuestionRepository {
 
   Future<List<String>> tagsFor(String questionId) async {
     final question = await byId(questionId);
-    return question?.tags ?? const [];
+    return question?.tagNames ?? const [];
   }
+
+  /// 整体替换题目的标签列表（清单 B5）；常用与非常用标签一起写。
+  Future<void> setTagList(
+    String questionId,
+    List<Tag> tags, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await links.replaceTagLinks(txn, 'question', questionId, tags);
+    await txn.updateValues('question', questionId, {'updated_at': txn.stamp});
+    await txn.enqueueOutbox('question', questionId);
+  });
+
+  /// 给题目补一个标签；已有同一标签时不重复写入。
+  Future<void> addTag(
+    String questionId,
+    Tag tag, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await links.addTagLink(txn, 'question', questionId, tag);
+    await txn.updateValues('question', questionId, {'updated_at': txn.stamp});
+    await txn.enqueueOutbox('question', questionId);
+  });
+
+  /// 解除题目与一个标签的关联；标签本身与其它标签保持不变。
+  Future<void> removeTag(
+    String questionId,
+    String tagId, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await links.removeTagLink(txn, 'question', questionId, tagId);
+    await txn.updateValues('question', questionId, {'updated_at': txn.stamp});
+    await txn.enqueueOutbox('question', questionId);
+  });
 
   /// 把题目移到另一个常用标签（原“标签”）或移出；只改关联，不动题干与调度。
   Future<void> setGoal(

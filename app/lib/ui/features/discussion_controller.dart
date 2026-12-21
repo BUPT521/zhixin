@@ -170,22 +170,17 @@ class DiscussionController extends ChangeNotifier {
   }
 
   /// 新讨论发出第一条消息之前选好的标签，随第一条消息写进新记录。
-  String? _pendingGoalId;
-
-  /// 新讨论还没有记录可订阅，标签列表在第一次点标签胶囊时单独读一次。
-  List<LearningGoal> _loadedGoals = const [];
+  List<Tag> _pendingTags = const [];
 
   /// 顶部标签胶囊上的标签：已有记录按记录，新讨论按发送前的选择。
-  String? get goalId {
+  List<Tag> get tags {
     final current = record;
-    return current != null ? current.goalId : _pendingGoalId;
+    return current != null ? current.tags : _pendingTags;
   }
 
   /// 上下文条是否显示：已有记录读完之后，或者这是一条还没发消息的新讨论。
   bool get showsContextBar => record != null || _conversationId == null;
 
-  List<LearningGoal> get goals => _view?.goals ?? _loadedGoals;
-  List<PendingSuggestion> get pending => _view?.pending ?? const [];
   List<PendingQuestionProposal> get proposals => _view?.proposals ?? const [];
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
   List<Question> get questions => _view?.questions ?? const [];
@@ -654,7 +649,7 @@ class DiscussionController extends ChangeNotifier {
         imagePaths: paths,
         materialId: _materialId,
         pageNo: _pageNo,
-        goalId: _conversationId == null ? _pendingGoalId : null,
+        tags: _conversationId == null ? _pendingTags : const [],
         broughtIdentities: brought,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
@@ -743,17 +738,15 @@ class DiscussionController extends ChangeNotifier {
       if (_conversationId == null) await _choosePendingGoal(context);
       return;
     }
-    final choice = await showGoalChoice(
+    final picked = await showTagPickerFor(
       context,
-      goals: goals,
-      initialGoalId: current.goalId,
+      selected: current.tags,
       title: '选择标签',
-      note: '标签为可选项；更改归属会保留已有记录。',
     );
-    if (choice == null || _disposed || !context.mounted) return;
+    if (picked == null || _disposed || !context.mounted) return;
     final service = AppScope.of(context).chat.discussion;
     try {
-      await service.setGoal(current.id, choice.goalId);
+      await service.setTags(current.id, picked);
     } catch (error, stack) {
       if (_disposed || !context.mounted) return;
       showFailure(
@@ -763,7 +756,7 @@ class DiscussionController extends ChangeNotifier {
           stack,
           action: '修改这条讨论的标签',
           kind: 'discussion_goal',
-          kept: '原来的归属没有改动',
+          kept: '原来的标签没有改动',
           next: retryReselect,
         ),
       );
@@ -772,35 +765,13 @@ class DiscussionController extends ChangeNotifier {
 
   /// 新讨论还没有记录：标签先记在页面上，第一条消息发出时随新记录一起写入。
   Future<void> _choosePendingGoal(BuildContext context) async {
-    final List<LearningGoal> loaded;
-    try {
-      loaded = await AppScope.of(context).study.plan.activeGoals();
-    } catch (error, stack) {
-      if (_disposed || !context.mounted) return;
-      showFailure(
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '读取标签列表',
-          kind: 'discussion_goal_list',
-          kept: '这条讨论还没有归属，可以直接提问',
-          next: retryNext,
-        ),
-      );
-      return;
-    }
-    if (_disposed || !context.mounted) return;
-    _loadedGoals = loaded;
-    final choice = await showGoalChoice(
+    final picked = await showTagPickerFor(
       context,
-      goals: loaded,
-      initialGoalId: _pendingGoalId,
+      selected: _pendingTags,
       title: '选择标签',
-      note: '标签为可选项；发出第一条消息时一起保存。',
     );
-    if (choice == null || _disposed || !context.mounted) return;
-    _pendingGoalId = choice.goalId;
+    if (picked == null || _disposed || !context.mounted) return;
+    _pendingTags = picked;
     _notify();
   }
 

@@ -58,17 +58,20 @@ List<SimilarQuestion> rankSimilarQuestions({
 }) {
   if (limit <= 0) return const [];
   final sourceStem = normalizedQuestionStem(source.stem);
+  // 常用标签（原课程）是所有同门题共有的，按它打分会让同一门课的题全部相似；
+  // 相似题只比较非常用标签（清单 B5）。
   final sourceTags = <String>{
-    for (final tag in source.tags)
-      if (tag.trim().isNotEmpty) tag.trim().toLowerCase(),
+    for (final tag in source.looseTags)
+      if (tag.title.trim().isNotEmpty) tag.title.trim().toLowerCase(),
   };
   final ranked = <SimilarQuestion>[];
   for (final candidate in candidates) {
     if (candidate.id == source.id || candidate.deletedAt != null) continue;
     final stem = normalizedQuestionStem(candidate.stem);
     final shared = <String>[
-      for (final tag in candidate.tags)
-        if (sourceTags.contains(tag.trim().toLowerCase())) tag.trim(),
+      for (final tag in candidate.looseTags)
+        if (sourceTags.contains(tag.title.trim().toLowerCase()))
+          tag.title.trim(),
     ];
     final similarity = sourceStem.isEmpty || stem.isEmpty
         ? 0.0

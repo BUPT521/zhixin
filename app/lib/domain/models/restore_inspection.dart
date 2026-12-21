@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
+import 'reference_report.dart';
+
 /// 预检产物所在隔离暂存目录的系统临时目录前缀。
 const String restoreStagingPrefix = 'zhixin_package_check_';
 
@@ -46,6 +48,8 @@ class RestoreInspection {
     required this.databaseSha256,
     required this.expectedRows,
     this.assets = const {},
+    this.referenceReport = ReferenceReport.empty,
+    this.manifestReferenceReport = ReferenceReport.empty,
   });
 
   final int schemaVersion;
@@ -64,6 +68,14 @@ class RestoreInspection {
   /// 包内条目路径 → 已通过清单、数据库引用与内容哈希核对的附件路径。
   final Map<String, RestoreAsset> assets;
   final Map<String, int> expectedRows;
+
+  /// 预检阶段对包内暂存库重跑引用检查的结果（清单 B23）。
+  ///
+  /// 外键缺失与 `link` 悬空只记在这里，恢复照常进行，不拒绝整包。
+  final ReferenceReport referenceReport;
+
+  /// 导出时写进 `manifest.json` 的引用检查结果；旧包没有这个字段时为空。
+  final ReferenceReport manifestReferenceReport;
 
   int get rowCount => expectedRows.values.fold(0, (sum, value) => sum + value);
 

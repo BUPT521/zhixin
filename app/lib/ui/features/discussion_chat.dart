@@ -14,6 +14,7 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
+import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
 import '../../domain/models/question.dart' show Question;
 import '../shared/answer_notice.dart';
@@ -547,8 +548,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
               if (!_controller.showsContextBar) return null;
               return DiscussionContextBar(
                 inline: inline,
-                goalId: _controller.goalId,
-                goals: _controller.goals,
+                tags: _controller.tags,
                 materialLabel: _controller.materialLabel,
                 sending: _controller.reply.sending,
                 onChooseGoal: () => _controller.chooseGoal(context),
@@ -944,9 +944,22 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       proposalGroups.putIfAbsent(proposal.messageId, () => []).add(proposal);
     }
     return [
-      for (final message in _c.messages)
+      for (final message in _c.messages) ...[
         if (!hiddenAssistantIds.contains(message.id) && !_blankAnswer(message))
           BuddyMessageEntry(message: message),
+        // 本版本不认识种类或状态的提案按只读灰卡挂在原消息下方（清单 A2）。
+        if (message.role == MessageRole.assistant &&
+            !hiddenAssistantIds.contains(message.id))
+          for (final (index, proposal)
+              in (message.payload?.unsupportedProposals ??
+                      const <ChatProposal>[])
+                  .indexed)
+            BuddyUnsupportedProposalEntry(
+              messageId: message.id,
+              index: index,
+              proposal: proposal,
+            ),
+      ],
       if (streaming)
         BuddyStreamingEntry(
           _c.reply.text,
@@ -957,9 +970,6 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       for (final item in _c.memoryItems)
         if (!hiddenAssistantIds.contains(item.messageId))
           BuddyMemoryEntry(item),
-      for (final suggestion in _c.pending)
-        if (!hiddenAssistantIds.contains(suggestion.messageId))
-          BuddySuggestionEntry(suggestion),
       for (final group in proposalGroups.values) BuddyProposalGroupEntry(group),
       ...questionEntries,
       if (_c.changes.isNotEmpty && hiddenAssistantIds.isEmpty)

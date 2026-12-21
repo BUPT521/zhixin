@@ -578,4 +578,33 @@ void main() {
     expect(prompt, contains('未借助提示'));
     expect(prompt, contains('借助过提示 1 次、分步讲解 1 次'));
   });
+
+  test('模型上下文的标签只取最近使用的二十个，按更新时间倒序', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final now = DateTime(2026, 11, 7, 20);
+    final policy = TimePolicy(clock: () => now);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: AttemptRepository(db),
+      memories: MemoryRepository(db),
+      conversations: ConversationRepository(db),
+      materials: MaterialRepository(db),
+      runtime: testRuntime(policy: () => policy),
+    );
+    for (var index = 0; index < 25; index++) {
+      await tasks.createGoal(title: '细标签 $index', pinned: false);
+    }
+
+    final context = await service.load(const ContextRequest(query: ''));
+
+    expect(context.availableTags, hasLength(maxContextTagNames));
+    expect(context.availableTags, contains('细标签 24'));
+    expect(context.availableTags, isNot(contains('细标签 0')));
+    final prompt = buildBuddySystemPrompt(context);
+    expect(prompt, contains('最近用过的标签'));
+    expect(prompt, contains('细标签 24'));
+    expect(prompt, isNot(contains('细标签 0\n')));
+  });
 }

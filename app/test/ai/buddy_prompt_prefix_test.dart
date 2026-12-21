@@ -24,7 +24,7 @@ void main() {
     expect(first, isNot(equals(second)));
     expect(prefixOf(first), prefixOf(second));
     expect(prefixOf(first), contains('规则：'));
-    expect(prefixOf(first), contains('本次学习归属：'));
+    expect(prefixOf(first), contains('本次标签：'));
   });
 
   test('时间、记忆与其余随请求变化的内容排在前缀之后', () {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
@@ -9,6 +11,7 @@ import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
 import '../data/repository/conversation_repository.dart';
+import '../data/repository/link_repository.dart' show putLink;
 import '../data/repository/material_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
@@ -24,6 +27,7 @@ import '../domain/models/zhixin_link.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
+import '../domain/rules/uuid_v5.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
@@ -31,6 +35,7 @@ import 'answer_storage.dart';
 import 'buddy_actions.dart';
 import 'buddy_answer.dart';
 import 'context_service.dart';
+import 'material_service.dart' show MaterialService;
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
@@ -62,32 +67,27 @@ class ChatResult {
   List<Notice> get notices => outcome.notices;
 }
 
-class PendingSuggestion {
-  const PendingSuggestion({
-    required this.messageId,
-    required this.stepId,
-    required this.draft,
-  });
-
-  final String messageId;
-  final String stepId;
-  final NextStepDraft draft;
-}
-
 /// 把一条讨论消息转存成笔记（材料）的结果。
 ///
-/// [created] 为假表示这条消息此前已经转存过，[materialId] 是原来那份笔记；
-/// 界面据此提示“已经转存”，不再写入第二份。
+/// [created] 为真表示这次新建了一份笔记；为假且 [appended] 也为假，表示这条
+/// 消息此前已经转存过，[materialId] 是原来那份笔记，界面据此提示“已经转存”并
+/// 打开原笔记，不再写入第二份；[appended] 为真表示这次把正文追加进了 [materialId]。
 class SavedNote {
   const SavedNote({
     required this.materialId,
     required this.receiptId,
     required this.created,
+    this.appended = false,
+    this.title = '',
   });
 
   final String materialId;
   final String receiptId;
   final bool created;
+  final bool appended;
+
+  /// 笔记标题；新建时是这次写定的标题，追加时是那份笔记原来的标题。
+  final String title;
 }
 
 /// 一条还没有收入题库的题目提案。
@@ -106,7 +106,7 @@ class PendingQuestionProposal {
   final QuestionProposalDraft draft;
 }
 
-/// 单流对话工作区的一屏（ADR-0121）：讨论、关联题目、消息、建议、记忆卡与回执。
+/// 单流对话工作区的一屏（ADR-0121）：讨论、关联题目、消息、提案、记忆卡与回执。
 class ConversationView {
   const ConversationView({
     required this.record,
@@ -114,7 +114,6 @@ class ConversationView {
     required this.messages,
     required this.hasOlder,
     this.questions = const [],
-    this.pending = const [],
     this.proposals = const [],
     this.memoryItems = const [],
     this.changes = const [],
@@ -128,7 +127,6 @@ class ConversationView {
   final List<ChatMessage> messages;
   final bool hasOlder;
   final List<Question> questions;
-  final List<PendingSuggestion> pending;
   final List<PendingQuestionProposal> proposals;
   final List<MemoryItemView> memoryItems;
   final List<AppliedChange> changes;
@@ -266,7 +264,6 @@ class DiscussionService {
       messages: messages,
       hasOlder: page.hasOlder,
       questions: linkedQuestions,
-      pending: pendingSuggestions(messages),
       proposals: pendingQuestionProposals(messages),
       memoryItems: memoryItems,
       changes: changes,
@@ -372,10 +369,12 @@ class DiscussionService {
   Future<String> createConversation({
     String? title,
     String? goalId,
+    List<Tag> tags = const [],
     String? materialId,
   }) => conversations.create(
     title: title,
     goalId: goalId,
+    tags: tags,
     materialId: materialId,
   );
 
@@ -387,6 +386,7 @@ class DiscussionService {
     String? materialId,
     int? pageNo,
     String? goalId,
+    List<Tag> tags = const [],
     String? questionId,
     String? attemptId,
     Set<String> broughtIdentities = const {},
@@ -402,6 +402,7 @@ class DiscussionService {
         materialId: materialId,
         pageNo: pageNo,
         goalId: goalId,
+        tags: tags,
         questionId: questionId,
         attemptId: attemptId,
         broughtIdentities: broughtIdentities,
@@ -438,6 +439,7 @@ class DiscussionService {
     required String? materialId,
     required int? pageNo,
     required String? goalId,
+    required List<Tag> tags,
     required String? questionId,
     required String? attemptId,
     required Set<String> broughtIdentities,
@@ -452,6 +454,7 @@ class DiscussionService {
     }
     final id = await conversations.create(
       goalId: goalId,
+      tags: tags,
       materialId: materialId,
     );
     return _continueConversation(
@@ -770,6 +773,59 @@ class DiscussionService {
     });
   }
 
+  /// 整体替换讨论的标签列表（清单 B5），常用与非常用标签一起写。
+  Future<WriteResult> setTags(String conversationId, List<Tag> tags) {
+    return transactions.run((txn) async {
+      final record = await conversations.byId(conversationId, transaction: txn);
+      if (record == null) throw const UserFailure('未找到这条讨论');
+      final undo = UndoChanges(txn);
+      await undo.capture('conversation', conversationId, only: {'updated_at'});
+      await conversations.setTagList(conversationId, tags, transaction: txn);
+      final receiptId = await receipts.create(
+        actionKind: 'set_conversation_tags',
+        summary: tags.isEmpty
+            ? '清空讨论标签'
+            : '更新讨论标签（${tags.take(2).map((tag) => tag.title).join('、')}'
+                  '${tags.length > 2 ? ' 等 ${tags.length} 个' : ''}）',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 给讨论补一个标签。
+  Future<WriteResult> addTag(String conversationId, Tag tag) {
+    return transactions.run((txn) async {
+      final undo = UndoChanges(txn);
+      await undo.capture('conversation', conversationId, only: {'updated_at'});
+      await conversations.addTag(conversationId, tag, transaction: txn);
+      final receiptId = await receipts.create(
+        actionKind: 'add_conversation_tag',
+        summary: '给讨论加标签：${tag.title}',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 从讨论上移除一个标签；标签本身不删除。
+  Future<WriteResult> removeTag(String conversationId, String tagId) {
+    return transactions.run((txn) async {
+      final undo = UndoChanges(txn);
+      await undo.capture('conversation', conversationId, only: {'updated_at'});
+      await conversations.removeTag(conversationId, tagId, transaction: txn);
+      final receiptId = await receipts.create(
+        actionKind: 'remove_conversation_tag',
+        summary: '移除讨论标签',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
   Future<WriteResult> setMaterial(
     String conversationId, {
     required String? materialId,
@@ -998,8 +1054,8 @@ class DiscussionService {
 
   /// 暂缓一条题目提案：在消息载荷里记下暂缓，卡片随之收起，消息与提案保留。
   ///
-  /// 暂缓不删除任何题目或作答，也不写回执；与下一步建议的“暂缓”一样，只改
-  /// 这条消息里的处理结论。已经暂缓的提案直接返回，重复点按不会多写一次。
+  /// 暂缓不删除任何题目或作答，也不写回执，只改这条消息里的处理结论。已经
+  /// 暂缓的提案直接返回，重复点按不会多写一次。
   Future<void> deferQuestionProposal({
     required String conversationId,
     required String messageId,
@@ -1079,16 +1135,23 @@ class DiscussionService {
         .singleOrNull;
   }
 
-  /// 把一条讨论消息转存成笔记（材料）。
+  /// 把一条讨论消息转存成笔记（材料）；[targetNoteId] 非空时追加到那份笔记。
   ///
-  /// 写入一份 `source_kind=manual` 的材料与第 1 页正文：正文取消息内容，末尾
-  /// 附来源讨论与这条回答引用的材料页；标题取正文首个有文字的行，没有可用
-  /// 首行时用讨论标题加当天日期。回执按材料行的创建撤销，撤销之后这份笔记
-  /// 进入回收站；同一消息已经转存且回执仍可撤销时返回原来那份，撤销或超过
-  /// 保留期之后可以重新转存。
+  /// 新建写入一份 `source_kind=note` 的材料与第 1 页正文：正文取消息内容，
+  /// 末尾附来源讨论与这条回答引用的材料页；标题取正文首个有文字的行，没有可用
+  /// 首行时用讨论标题加当天日期。消息图片并入第 1 页的图片数组，并写一条
+  /// `origin` 关联指向这条消息（清单 B4、B12）。
+  ///
+  /// 追加时把同一段正文接在那份笔记第 1 页正文的末尾，用分隔线隔开，消息图片
+  /// 并入这一页的图片数组，另写一条 `origin` 指向这条消息；正文按整行 LWW
+  /// 合并，两台设备离线同时追加同一份笔记时保留后写入的那一份。
+  ///
+  /// 两种方式都写一条 72 小时内可撤销的回执；同一消息已经转存且回执仍可撤销
+  /// 时返回原来那份，撤销或超过保留期之后可以重新转存。
   Future<SavedNote> saveAsNote({
     required String conversationId,
     required String messageId,
+    String? targetNoteId,
   }) async {
     final clock = runtime.policy.clock;
     return transactions.run((txn) async {
@@ -1101,41 +1164,42 @@ class DiscussionService {
       if (message == null || message.conversationId != conversationId) {
         throw const UserFailure('未找到这条消息');
       }
-      final payload = message.payload ?? const ChatMessagePayload();
-      final existingReceiptId = payload.noteReceiptId;
-      final existingMaterialId = payload.noteMaterialId;
-      if (existingReceiptId != null && existingMaterialId != null) {
-        final existing = await receipts.byId(
-          existingReceiptId,
-          transaction: txn,
-        );
-        // 回执仍有效，或者笔记虽然撤销过但已经从回收站恢复，都不再写第二份。
-        final stillThere =
-            existing != null &&
-            !existing.reverted &&
-            !existing.isExpiredAt(clock());
-        final restored =
-            !stillThere &&
-            await txn.executor.selectGenerated(
-                  (db) => db.materialById(existingMaterialId).getSingleOrNull(),
-                ) !=
-                null;
-        if (stillThere || restored) {
-          return SavedNote(
-            materialId: existingMaterialId,
-            receiptId: existingReceiptId,
-            created: false,
-          );
-        }
+      final existing = await _existingNote(
+        message: message,
+        transaction: txn,
+        clock: clock,
+      );
+      if (existing != null) {
+        return existing;
       }
       final body = message.content.trim();
       if (body.isEmpty) throw const UserFailure('这条消息没有可以保存的正文');
-      final title = noteTitle(body, record.displayTitle, clock());
       final content = noteContent(
         body,
         record.displayTitle,
         DiscussionService.citationsOf(message),
       );
+      final images = message.imageHashes;
+      if (targetNoteId != null) {
+        final appended = await _appendMessageToNote(
+          txn,
+          targetNoteId: targetNoteId,
+          content: content,
+          images: images,
+          messageId: messageId,
+        );
+        await conversations.updatePayload(
+          messageId,
+          (current) => current.noteSaved(
+            materialId: appended.materialId,
+            receiptId: appended.receiptId,
+            title: appended.title,
+          ),
+          transaction: txn,
+        );
+        return appended;
+      }
+      final title = noteTitle(body, record.displayTitle, clock());
       final undo = UndoChanges(txn);
       final materialId = await materials.createWithPages(
         title: title,
@@ -1153,6 +1217,15 @@ class DiscussionService {
         transaction: txn,
       );
       await undo.createdTree('material', materialId);
+      await _writeNoteImages(txn, materialId, images);
+      await putLink(
+        txn,
+        'origin',
+        'material',
+        materialId,
+        'message',
+        messageId,
+      );
       final receiptId = await receipts.create(
         actionKind: 'save_note',
         summary: '转存为笔记：$title',
@@ -1172,7 +1245,143 @@ class DiscussionService {
         materialId: materialId,
         receiptId: receiptId,
         created: true,
+        title: title,
       );
+    });
+  }
+
+  /// 这条消息此前已经转存出的笔记；没有或可以重新转存时为空。
+  ///
+  /// 界面在弹出“新建还是追加”之前先问一次：已经转存且回执仍可撤销（或笔记
+  /// 已从回收站恢复）时只提示“已转存”并打开原笔记，不再问一次去向。
+  Future<SavedNote?> savedNoteFor(String messageId) async {
+    final message = await conversations.messageById(messageId);
+    if (message == null) return null;
+    return _existingNote(message: message, clock: runtime.policy.clock);
+  }
+
+  /// 回执仍有效，或者笔记虽然撤销过但已经从回收站恢复，都不再写第二份。
+  ///
+  /// [transaction] 为空时走普通读取；写事务里那些行用同一事务读，避免检查与
+  /// 写入之间被别的写入插进来。
+  Future<SavedNote?> _existingNote({
+    required ChatMessage message,
+    required DateTime Function() clock,
+    WriteTransaction? transaction,
+  }) async {
+    final payload = message.payload ?? const ChatMessagePayload();
+    final receiptId = payload.noteReceiptId;
+    final materialId = payload.noteMaterialId;
+    if (receiptId == null || materialId == null) return null;
+    final existing = await receipts.byId(receiptId, transaction: transaction);
+    final stillThere =
+        existing != null &&
+        !existing.reverted &&
+        !existing.isExpiredAt(clock());
+    if (transaction == null) {
+      final material = await materials.byId(materialId);
+      if (!stillThere && material == null) return null;
+      return SavedNote(
+        materialId: materialId,
+        receiptId: receiptId,
+        created: false,
+        title: material?.title ?? '',
+      );
+    }
+    final row = await transaction.executor.selectGenerated(
+      (db) => db.materialById(materialId).getSingleOrNull(),
+    );
+    if (!stillThere && row == null) return null;
+    return SavedNote(
+      materialId: materialId,
+      receiptId: receiptId,
+      created: false,
+      title: row?.title ?? '',
+    );
+  }
+
+  /// 把一段转存正文追加到已有笔记：第 1 页末尾接分隔线，图片并入该页，另写
+  /// 一条 `origin` 指向这条消息；撤销记下页面的写前正文、图片与新增来源。
+  Future<SavedNote> _appendMessageToNote(
+    WriteTransaction txn, {
+    required String targetNoteId,
+    required String content,
+    required List<String> images,
+    required String messageId,
+  }) async {
+    final record = await txn.executor.selectGenerated(
+      (db) => db.materialById(targetNoteId).getSingleOrNull(),
+    );
+    if (record == null || record.deletedAt != null) {
+      throw const UserFailure('要追加的笔记已经不在，可以改为新建一份笔记');
+    }
+    if (record.sourceKind != MaterialSourceKind.manual.value) {
+      throw const UserFailure('只能追加到笔记，材料请单独导入');
+    }
+    final pageId = uuidV5('material_page|$targetNoteId|1');
+    final page = await materials.pageById(pageId, transaction: txn);
+    if (page == null || page.deletedAt != null) {
+      throw const UserFailure('这份笔记还没有第 1 页');
+    }
+    final merged = <String>[
+      ...page.imageHashes,
+      for (final hash in images)
+        if (hash.trim().isNotEmpty && !page.imageHashes.contains(hash.trim()))
+          hash.trim(),
+    ];
+    final undo = UndoChanges(txn);
+    await undo.capture(
+      'material_page',
+      pageId,
+      only: {'content', 'image_hashes_json'},
+    );
+    await undo.capture('material', targetNoteId, only: {'updated_at'});
+    await materials.correctPage(
+      pageId: pageId,
+      content: MaterialService.appendNoteContent(page.content, content),
+      label: page.label,
+      transaction: txn,
+    );
+    if (merged.length != page.imageHashes.length) {
+      await _writeNoteImages(txn, targetNoteId, merged);
+    }
+    await putLink(
+      txn,
+      'origin',
+      'material',
+      targetNoteId,
+      'message',
+      messageId,
+    );
+    final receiptId = await receipts.create(
+      actionKind: 'append_note',
+      summary: '追加到笔记：${record.title}',
+      undoPayloadJson: await undo.encode(),
+      transaction: txn,
+    );
+    return SavedNote(
+      materialId: targetNoteId,
+      receiptId: receiptId,
+      created: false,
+      appended: true,
+      title: record.title,
+    );
+  }
+
+  /// 把消息图片写进笔记第 1 页的 `image_hashes_json`；同一批哈希只写一次。
+  Future<void> _writeNoteImages(
+    WriteTransaction txn,
+    String materialId,
+    List<String> images,
+  ) async {
+    final hashes = <String>[
+      for (final hash in images)
+        if (hash.trim().isNotEmpty) hash.trim(),
+    ];
+    if (hashes.isEmpty) return;
+    final pageId = uuidV5('material_page|$materialId|1');
+    await txn.updateValues('material_page', pageId, {
+      'image_hashes_json': jsonEncode(hashes),
     });
   }
 
@@ -1212,32 +1421,6 @@ class DiscussionService {
       buffer.write('\n- $label第 ${citation.pageNo} 页');
     }
     return buffer.toString();
-  }
-
-  /// 旧版本回答里保存的下一步建议：只读展示，不再接受、暂缓或写入待办。
-  static List<PendingSuggestion> pendingSuggestions(
-    List<ChatMessage> messages,
-  ) {
-    final result = <PendingSuggestion>[];
-    for (final message in messages) {
-      if (message.role != MessageRole.assistant) continue;
-      final payload = message.payload;
-      if (payload == null) continue;
-      for (final step in payload.nextSteps) {
-        if (payload.isStepHandled(step.id, step.title)) continue;
-        result.add(
-          PendingSuggestion(
-            messageId: message.id,
-            stepId: step.id,
-            draft: NextStepDraft(
-              title: step.title,
-              questionId: step.questionId,
-            ),
-          ),
-        );
-      }
-    }
-    return result;
   }
 
   Future<List<MemoryItemView>> memoryItemsFromMessages(

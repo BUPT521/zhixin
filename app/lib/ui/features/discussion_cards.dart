@@ -11,6 +11,7 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
+import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show QuestionMastery;
 import '../shared/image_preview.dart';
@@ -52,7 +53,7 @@ class _CardSurface extends StatelessWidget {
   }
 }
 
-/// 提案卡的共用外壳：记忆建议、下一步建议与题目提取共用这一种外观。
+/// 提案卡的共用外壳：记忆建议、题目提取与不认识种类的提案共用这一种外观。
 ///
 /// 标题在左、补充说明在右；内容在中间；操作收在底部右侧，放不下时换行，
 /// 窄屏与大字号下不会把按钮挤出卡片。卡片只负责展示与转发操作，写入、忽略、
@@ -434,26 +435,42 @@ class MemoryCard extends StatelessWidget {
   }
 }
 
-/// 旧版本回答里保存的下一步建议，只读展示；与记忆建议、题目提取共用提案卡外观。
+/// 本版本不认识种类或状态的提案：只读灰卡，不提供操作按钮（清单 A2/B13）。
 ///
-/// AI 工具 `propose_next_steps` 删除后不再写新建议，这条路径也不再接受、暂缓
-/// 或创建待办；留着卡片只为旧数据仍能看出当时模型给过什么。
-class SuggestionCard extends StatelessWidget {
-  const SuggestionCard({super.key, required this.suggestion});
+/// 未知 `kind` 按“需要新版本处理”显示，已知种类的未知 `status` 按只读已处理
+/// 显示；卡片只读，既不写库也不提供接受、暂缓或撤销入口。
+class UnsupportedProposalCard extends StatelessWidget {
+  const UnsupportedProposalCard({super.key, required this.proposal});
 
-  final PendingSuggestion suggestion;
+  final ChatProposal proposal;
+
+  static const Map<String, String> _kindLabels = {
+    'question': '题目提取',
+    'memory': '记忆建议',
+    'note': '转存记录',
+    'operation': '已执行写入',
+  };
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final draft = suggestion.draft;
+    final knownKind = proposal.kindKnown;
+    final knownStatus = proposal.statusKnown;
+    final summary = proposal.summary;
     return ProposalCard(
-      title: '下一步建议',
-      hint: '旧版本记录',
+      title: knownKind ? (_kindLabels[proposal.kind] ?? '提案') : '需要新版本处理',
+      hint: knownStatus ? '只读' : '已处理',
       children: [
+        if (summary.isNotEmpty) ...[
+          Text(summary, style: theme.text.bodyMedium),
+          SizedBox(height: theme.space.xs),
+        ],
         Text(
-          draft.title,
-          style: theme.text.bodyMedium.copyWith(fontWeight: FontWeight.w600),
+          knownKind ? '这条提案的状态无法识别，按已处理只读展示。' : '这条提案需要新版本处理，当前版本只读展示。',
+          key: const ValueKey('unsupported-proposal-note'),
+          style: theme.text.bodySmall.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
         ),
       ],
     );

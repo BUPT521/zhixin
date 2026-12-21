@@ -36,7 +36,7 @@ import 'record_actions.dart';
 import 'question_capture_button.dart';
 import 'records_filter_sheet.dart';
 import 'docx_review_dialog.dart';
-import 'goal_dialog.dart';
+import '../shared/goal_dialog.dart';
 import 'library_detail_pane.dart';
 import '../shared/tab_aware_state.dart';
 import '../shared/undo_feedback.dart';
@@ -212,17 +212,17 @@ class _RecordsPageState extends State<RecordsPage>
 
   List<LearningGoal> get _goals => _view?.goals ?? const <LearningGoal>[];
 
-  /// 筛选条只列进行中的标签；已暂停与已结束的标签留在标签面板里。
+  /// 筛选条只列进行中且标为常用的标签（清单 B5）；细标签留在选择器里。
   List<LearningGoal> get _activeGoals => [
     for (final goal in _goals)
-      if (goal.active) goal,
+      if (goal.active && goal.isPinned) goal,
   ];
 
   /// 标签筛选项：取当前已读题目的标签并集（schema 42 起标签是字符串数组）。
   List<String> get _tags {
     final names = <String>{};
     for (final question in _view?.questions ?? const <Question>[]) {
-      names.addAll(question.tags);
+      names.addAll(question.tagNames);
     }
     final list = names.toList()..sort();
     return list;
@@ -236,7 +236,7 @@ class _RecordsPageState extends State<RecordsPage>
     if (due == null && tag == null) return all;
     return [
       for (final question in all)
-        if ((tag == null || question.tags.contains(tag)) &&
+        if ((tag == null || question.tagNames.contains(tag)) &&
             (due == null || _matchesDue(question, due)))
           question,
     ];
@@ -612,15 +612,23 @@ class _RecordsPageState extends State<RecordsPage>
       }
     }
     if (goal == null) return;
+    final current = goal;
     final choice = await showZhixinSheet<String>(
       context: context,
-      title: goal.title,
-      subtitle: goal.targetDate == null ? null : '截止 ${goal.targetDate}',
+      title: current.title,
+      subtitle: current.targetDate == null ? null : '截止 ${current.targetDate}',
       detents: const [0.35, 0.6],
       builder: (context) => ZhixinSheetList(
         children: [
           GroupCard(
             children: [
+              ZhixinSheetOption(
+                title: current.isPinned ? '取消常用' : '设为常用',
+                subtitle: current.isPinned
+                    ? '取消后不再出现在学习库筛选条上'
+                    : '设为常用后出现在学习库筛选条上',
+                onPress: () => Navigator.of(context).pop('pin'),
+              ),
               ZhixinSheetOption(
                 title: '修改标签',
                 subtitle: '修改名称与截止日期',
@@ -667,6 +675,34 @@ class _RecordsPageState extends State<RecordsPage>
             action: '修改标签',
             kind: 'plan_goal_update',
             kept: '标签的名称与截止日期保持原样',
+          );
+        }
+      case 'pin':
+        try {
+          final result = await AppScope.of(context).study.plan
+              .setGoalPinned(current.id, !current.isPinned);
+          if (!mounted) return;
+          if (!result.changed) {
+            showToast(context, result.skippedReason ?? '常用状态没有变化');
+            return;
+          }
+          final receiptId = result.receiptId;
+          if (receiptId == null) return;
+          showActionToast(
+            context,
+            current.isPinned ? '已取消常用' : '已设为常用',
+            label: '撤销',
+            onPressed: () => undoCommitWithFeedback(context, receiptId),
+          );
+        } catch (error, stack) {
+          if (!mounted) return;
+          showFailureToast(
+            context,
+            error,
+            stack,
+            action: current.isPinned ? '取消常用标签' : '设为常用标签',
+            kind: 'plan_goal_pin',
+            kept: '标签的常用状态保持原样',
           );
         }
       case 'delete':
@@ -838,8 +874,6 @@ class _RecordsPageState extends State<RecordsPage>
         return next == null;
     }
   }
-
-  String _goalLabel(String? goalId) => goalNameOf(_goals, goalId);
 
   /// 下次复习日期与状态按自然日口径写成一句，放在题目行的辅助行里。
   String _reviewLabel(Question question) {
@@ -1262,10 +1296,13 @@ class _RecordsPageState extends State<RecordsPage>
     final attempt = question.lastAttempt;
     final hasDraft = question.openDraft != null;
     final canRedo = !hasDraft && attempt?.submitted == true;
+    // 列表行最多写两个标签，其余用数量收住；完整标签在题目页的题卡上。
+    final tagNames = question.tagNames;
     final meta = [
       if (hasDraft) '草稿未提交',
-      ...question.tags.take(2),
-      if (question.goalId != null) _goalLabel(question.goalId),
+      if (tagNames.isNotEmpty)
+        '标签：${tagNames.take(2).join('、')}'
+            '${tagNames.length > 2 ? ' 等 ${tagNames.length} 个' : ''}',
       _reviewLabel(question),
     ].join(' · ');
     return _paneSelected(
@@ -1373,41 +1410,41 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 把一道题移到另一门标签：题干、作答、标签与复习安排保留，只改归属。
+  /// 改一道题的标签：题干、作答与复习安排保留，多选写入并留撤销回执。
   Future<void> _moveQuestionGoal(Question question) async {
-    final choice = await showGoalChoice(
+    final picked = await showTagPickerFor(
       context,
-      goals: _goals,
-      initialGoalId: question.goalId,
-      title: '把题目移到哪个标签',
-      note: '题干、作答、标签与复习安排都保留，只改标签归属。',
+      selected: question.tags,
+      title: '这道题的标签',
     );
-    if (choice == null || !mounted) return;
-    if (choice.goalId == question.goalId) return;
+    if (picked == null || !mounted) return;
+    final before = {for (final tag in question.tags) tag.id};
+    final after = {for (final tag in picked) tag.id};
+    if (before.length == after.length && before.containsAll(after)) return;
     try {
       final result = await AppScope.of(context).chat.learning
-          .setQuestionGoal(question.id, choice.goalId);
+          .setQuestionTagList(question.id, picked);
       if (!mounted) return;
       final receiptId = result.receiptId;
-      if (receiptId != null) {
-        showActionToast(
-          context,
-          '已移到「${goalNameOf(_goals, choice.goalId)}」',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, receiptId),
-        );
-      } else {
-        showToast(context, result.skippedReason ?? '标签没有变化');
+      if (receiptId == null) {
+        showToast(context, result.skippedReason ?? '已更新题目标签');
+        return;
       }
+      showActionToast(
+        context,
+        '已更新题目标签',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
     } catch (error, stack) {
       if (!mounted) return;
       showFailureToast(
         context,
         error,
         stack,
-        action: '移动这道题的标签',
+        action: '修改这道题的标签',
         kind: 'question_move_goal',
-        kept: '题目仍在原来的标签里',
+        kept: '题目仍在原来的标签组合里',
       );
     }
   }
@@ -2055,7 +2092,9 @@ class _RecordsPageState extends State<RecordsPage>
     final generating = DiscussionActivity.isGenerating(record.id);
     final meta = [
       if (generating) '正在生成回答',
-      if (record.goalId != null) _goalLabel(record.goalId),
+      if (record.tagNames.isNotEmpty)
+        '标签：${record.tagNames.take(2).join('、')}'
+            '${record.tagNames.length > 2 ? ' 等 ${record.tagNames.length} 个' : ''}',
     ].join(' · ');
     return _paneSelected(
       theme,
@@ -2083,7 +2122,7 @@ class _RecordsPageState extends State<RecordsPage>
             onSelected: () => _openDiscussion(record.id),
           ),
           ZhixinContextAction(
-            label: '改归属',
+            label: '改标签',
             icon: FLucideIcons.folderInput,
             onSelected: () => _changeGoal(record),
           ),

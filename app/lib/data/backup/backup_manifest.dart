@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../domain/models/backup_error.dart';
+import '../../domain/models/reference_report.dart';
 
 export '../../domain/models/backup_error.dart';
 
@@ -16,6 +17,7 @@ class BackupManifest {
     required this.exportedAt,
     required this.assetCount,
     required this.assets,
+    this.referenceReport = ReferenceReport.empty,
   });
 
   final int schemaVersion;
@@ -27,6 +29,11 @@ class BackupManifest {
   /// 相对 `filesDir` 的附件路径 → sha256。
   final Map<String, String> assets;
 
+  /// 导出前跑一次 B11 同款引用检查的结果（清单 B23）；旧清单没有这个字段。
+  ///
+  /// 报告只作说明：恢复入口不会因为导出时存在悬空引用就拒绝整包。
+  final ReferenceReport referenceReport;
+
   Map<String, Object?> toJson() => {
     if (schemaVersion >= 43) 'format_version': currentFormatVersion,
     'schema_version': schemaVersion,
@@ -34,6 +41,7 @@ class BackupManifest {
     'exported_at': exportedAt,
     'asset_count': assetCount,
     'assets': assets,
+    'reference_report': referenceReport.toJson(),
   };
 
   factory BackupManifest.fromJson(Map<String, Object?> json) {
@@ -86,6 +94,7 @@ class BackupManifest {
       exportedAt: exportedAt,
       assetCount: assetCount,
       assets: assets,
+      referenceReport: ReferenceReport.fromJson(json['reference_report']),
     );
   }
 

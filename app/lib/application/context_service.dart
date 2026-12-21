@@ -28,6 +28,9 @@ const int maxContextEvidenceHits = 5;
 /// 一次回答最多列出的未完成事项；多出来的部分仍留在界面，不占提示词预算。
 const int maxContextPlanItems = 8;
 
+/// 模型上下文里最多列出最近使用的多少个标签（清单 B5）。
+const int maxContextTagNames = 20;
+
 /// 同一道题最多带上的已提交作答；更早的记录留给 `get_attempts` 按需读取。
 const int maxContextRecentAttempts = 5;
 
@@ -283,13 +286,15 @@ class ContextService {
     );
   }
 
-  /// 题库里出现过的标签名称，供模型在提案与批改时沿用已有写法。
+  /// 最近使用的标签名称，供模型在提案与批改时沿用已有写法。
+  ///
+  /// 只取最近约 20 个（清单 B5），不把题库里的全部细标签送进提示词。
   Future<List<String>> _availableTags() async {
-    final repository = questions;
-    if (repository == null) return const [];
-    final items = await repository.list();
-    final names = <String>{for (final question in items) ...question.tags};
-    return names.toList(growable: false)..sort();
+    final tags = await tasks.recentTags(limit: maxContextTagNames);
+    return [
+      for (final tag in tags)
+        if (tag.title.trim().isNotEmpty) tag.title.trim(),
+    ];
   }
 
   /// 给对话首屏提供未完成的待办与到期复习题目。

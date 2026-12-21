@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../domain/models/study.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/uuid_v5.dart';
 import '../../domain/rules/uuid_v7.dart';
@@ -72,6 +73,70 @@ Future<void> replaceLinks(
   for (final (targetTable, targetId) in pending) {
     await putLink(txn, kind, table, id, targetTable, targetId);
   }
+}
+
+/// 用 [tags] 整体替换主体的标签关联（清单 B5）。
+///
+/// 已有的标签按主键复用，只有名称的新标签按规范化名称新建；常用与非常用标签
+/// 一起替换，不再分两组写入。标签本身不软删，撤销时只回退本次关联。
+Future<void> replaceTagLinks(
+  WriteTransaction txn,
+  String table,
+  String id,
+  Iterable<Tag> tags,
+) async {
+  final targets = <Target>{};
+  for (final tag in tags) {
+    targets.add(('tag', await _resolveTag(txn, tag)));
+  }
+  await replaceLinks(txn, table, id, 'tag', targets);
+}
+
+/// 给主体补一个标签；已有同一标签时直接返回，不重复写关联。
+Future<String> addTagLink(
+  WriteTransaction txn,
+  String table,
+  String id,
+  Tag tag,
+) async {
+  final tagId = await _resolveTag(txn, tag);
+  await putLink(txn, 'tag', table, id, 'tag', tagId);
+  return tagId;
+}
+
+/// 解除主体与一个标签的关联；标签行保持不动。
+Future<void> removeTagLink(
+  WriteTransaction txn,
+  String table,
+  String id,
+  String tagId,
+) async {
+  final linkId = uuidV5('link|tag|$table|$id|tag|$tagId');
+  final row = (await txn.executor.rawQuery(
+    'SELECT deleted_at FROM link WHERE id = ?',
+    [linkId],
+  )).firstOrNull;
+  if (row == null || row['deleted_at'] != null) return;
+  await txn.softDeleteValues('link', linkId);
+  await txn.enqueueOutbox('link', linkId);
+}
+
+/// 标签主键：已有主键直接沿用，否则按规范化名称复用或新建。
+Future<String> _resolveTag(WriteTransaction txn, Tag tag) async {
+  final id = tag.id;
+  if (id.isNotEmpty) {
+    final rows = await txn.executor.rawQuery(
+      'SELECT 1 FROM tag WHERE id = ? AND deleted_at IS NULL',
+      [id],
+    );
+    if (rows.isNotEmpty) return id;
+  }
+  return ensureTag(
+    txn,
+    tag.title,
+    pinned: tag.isPinned,
+    targetDate: tag.targetDate,
+  );
 }
 
 /// 把来源对象上的（非常用）标签复制到结果对象；只复制，不联动。
@@ -215,11 +280,20 @@ Future<void> setMaterial(
 
 /// 一个主体的关联汇总，供题目、讨论、材料、待办与记忆共用。
 class Relations {
-  /// 常用标签主键（原课程），按关联建立时间倒序。
-  final pinned = <String>[];
+  /// 对象上的全部标签，按关联建立时间倒序；常用与非常用混在同一份列表里。
+  final tagItems = <Tag>[];
 
-  /// 细标签名称，按关联建立时间倒序。
-  final tags = <String>[];
+  /// 常用标签主键，按关联建立时间倒序。
+  List<String> get pinned => [
+    for (final tag in tagItems)
+      if (tag.isPinned) tag.id,
+  ];
+
+  /// 非常用标签名称，按关联建立时间倒序。
+  List<String> get tags => [
+    for (final tag in tagItems)
+      if (!tag.isPinned) tag.title,
+  ];
 
   /// `about` 指向的题目主键。
   final questions = <String>[];
@@ -231,8 +305,7 @@ class Relations {
   ZhixinLink? origin;
 
   bool get isEmpty =>
-      pinned.isEmpty &&
-      tags.isEmpty &&
+      tagItems.isEmpty &&
       questions.isEmpty &&
       materials.isEmpty &&
       origin == null;
@@ -250,6 +323,7 @@ Future<Map<String, Relations>> relations(
   final rows = await db.rawQuery(
     '''SELECT l.source_id, l.kind, l.target_id, l.target_table,
       t.name AS tag_name, t.is_pinned AS tag_pinned,
+      t.target_date AS tag_target_date, t.created_at AS tag_created_at,
       p.page_no AS page_no, p.material_id AS page_material_id,
       m.id AS material_id,
       msg.conversation_id AS message_conversation_id,
@@ -273,11 +347,17 @@ Future<Map<String, Relations>> relations(
       case 'tag':
         final name = row['tag_name'];
         if (name == null) continue;
-        if (row['tag_pinned'] == 1) {
-          item.pinned.add(target);
-        } else {
-          item.tags.add(name as String);
-        }
+        item.tagItems.add(
+          Tag(
+            id: target,
+            title: name as String,
+            targetDate: row['tag_target_date'] as String?,
+            isPinned: row['tag_pinned'] == 1,
+            createdAt: DateTime.tryParse(
+              row['tag_created_at'] as String? ?? '',
+            ),
+          ),
+        );
       case 'about':
         if (row['question_id'] != null) {
           item.questions.add(target);
@@ -297,9 +377,6 @@ Future<Map<String, Relations>> relations(
             ? ZhixinLink(kind: kind, id: target)
             : ZhixinLink.conversation(conversation, messageId: target);
     }
-  }
-  for (final item in result.values) {
-    item.tags.sort();
   }
   return result;
 }

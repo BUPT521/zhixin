@@ -92,11 +92,11 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.goal
 
-本次学习归属：{{title}}{{due}}
+本次标签：{{title}}{{due}}
 
 ## system.goal_none
 
-没有归属（正常回答）
+没有标签（正常回答）
 
 ## system.goal_due
 
@@ -104,11 +104,11 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.goals_none
 
-其他同时有效的标签：（没有）
+其他同时可用的标签：（没有）
 
 ## system.goals_header
 
-其他同时有效的标签：
+其他同时可用的标签：
 
 ## system.goal_line
 
@@ -116,7 +116,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.tags_header
 
-当前可选的既有标签（归纳标签时优先复用这些名称）：
+最近用过的标签（归纳标签时优先复用这些名称）：
 
 ## system.tag_line
 

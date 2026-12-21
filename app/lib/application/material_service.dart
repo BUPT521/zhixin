@@ -10,11 +10,14 @@ import '../data/asset_store.dart';
 import '../data/db/write_transactions.dart';
 import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
+import '../data/repository/link_repository.dart' show putLink;
 import '../data/repository/material_repository.dart';
 import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
+import '../domain/models/study.dart' show Tag;
 import '../domain/models/write_result.dart';
 import '../domain/rules/read_visibility.dart';
+import '../domain/rules/uuid_v5.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
 import 'pdf_import.dart';
@@ -37,6 +40,60 @@ typedef PdfRefineOutcome = ({
   double? reusedPoints,
   String? receiptId,
 });
+
+/// 一次笔记写入的结果：新建与追加共用这一份。
+///
+/// [created] 为真表示这次新建了一份笔记，为假表示把一段正文追加进了已有笔记；
+/// [receiptId] 是 72 小时内可撤销的 `action_receipt` 主键，没有接回执仓库时为空。
+class NoteWriteResult {
+  const NoteWriteResult({
+    required this.materialId,
+    required this.title,
+    required this.created,
+    this.receiptId,
+  });
+
+  final String materialId;
+  final String title;
+  final bool created;
+  final String? receiptId;
+}
+
+/// 笔记详情里的一条来源：`link.kind = origin` 指向的对象解析后的展示数据。
+///
+/// 笔记的每段转存各写一条 `origin`，因此一份笔记可以有多个来源；两端都未删除
+/// 才算有效，来源被删除时 [deleted] 为真，界面显示“来源已删除”且不再提供跳转
+/// （01“归属与关联”，清单 B4、B12）。
+class NoteOrigin {
+  const NoteOrigin({
+    required this.table,
+    required this.id,
+    this.title = '',
+    this.detail = '',
+    this.pageNo,
+    this.materialId,
+    this.conversationId,
+    this.deleted = false,
+  });
+
+  /// 目标表名；1.0 的笔记来源是 `message`、`question`、`material_page` 与
+  /// `conversation`，其他表名按未知来源显示。
+  final String table;
+  final String id;
+  final String title;
+  final String detail;
+
+  /// `material_page` 来源的页码。
+  final int? pageNo;
+
+  /// `material_page` 来源所属的材料主键。
+  final String? materialId;
+
+  /// `message` 来源所在的讨论主键。
+  final String? conversationId;
+
+  final bool deleted;
+}
 
 /// 材料页的读写：本地导入、按页精细解析缓存、添加一页与更正页内文字。
 class MaterialService {
@@ -174,7 +231,7 @@ class MaterialService {
     );
   }
 
-  /// 新建一条笔记：写一份 `source_kind=manual` 材料与正文所在的第 1 页。
+  /// 新建一条笔记：写一份 `source_kind=note` 材料与正文所在的第 1 页。
   ///
   /// 笔记与导入材料同属知识沉淀载体，1.0.0 不另建笔记表，材料页签、检索与
   /// 引用都按普通材料处理（ADR-0154）。讨论页的“转存为笔记”与本页的
@@ -207,6 +264,282 @@ class MaterialService {
         transaction: txn,
       ),
     );
+  }
+
+  /// 两段转存正文之间的分隔线；追加不拆新页，避免两台设备同时追加时撞页码。
+  static const String noteBlockSeparator = '\n\n---\n\n';
+
+  /// 追加到已有笔记的正文：上一段末尾接一条分隔线，再写这一段。
+  static String appendNoteContent(String current, String block) {
+    final head = current.trimRight();
+    final tail = block.trim();
+    if (tail.isEmpty) return head;
+    return head.isEmpty ? tail : '$head$noteBlockSeparator$tail';
+  }
+
+  /// 写入一份新笔记：`source_kind=note` 材料、正文所在的第 1 页、消息图片、
+  /// `origin` 来源与 72 小时内可撤销的回执整批落在同一个事务里。
+  ///
+  /// 讨论页转存与题目页存为笔记共用这一条写入；[originTable] 与 [originId]
+  /// 声明这份笔记从哪来（`message/<id>` 或 `question/<id>`），没有来源时为空。
+  Future<NoteWriteResult> writeNote({
+    required String title,
+    required String content,
+    List<String> imageHashes = const [],
+    String? goalId,
+    String? originTable,
+    String? originId,
+    String? summary,
+  }) {
+    final noteTitle = title.trim();
+    final noteContent = content.trim();
+    if (noteTitle.isEmpty) throw const UserFailure('笔记标题不能为空');
+    if (noteContent.isEmpty) throw const UserFailure('笔记正文不能为空');
+    return transactions.run((txn) async {
+      final undo = UndoChanges(txn);
+      final materialId = await materials.createWithPages(
+        title: noteTitle,
+        kind: MaterialSourceKind.manual,
+        goalId: goalId,
+        totalPages: 1,
+        pages: [
+          (
+            pageNo: 1,
+            content: noteContent,
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+        transaction: txn,
+      );
+      await undo.createdTree('material', materialId);
+      await _writeNoteImages(txn, materialId, 1, imageHashes);
+      if (originTable != null && originId != null) {
+        await putLink(
+          txn,
+          'origin',
+          'material',
+          materialId,
+          originTable,
+          originId,
+        );
+      }
+      final receiptId = await receipts?.create(
+        actionKind: 'save_note',
+        summary: summary ?? '存为笔记：$noteTitle',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return NoteWriteResult(
+        materialId: materialId,
+        title: noteTitle,
+        created: true,
+        receiptId: receiptId,
+      );
+    });
+  }
+
+  /// 把一段正文追加到已有笔记第 1 页的末尾（清单 B12）。
+  ///
+  /// 正文用 [noteBlockSeparator] 隔开，消息图片并入这一页的图片数组，另写一条
+  /// `origin` 指向这段正文的来源；撤销回执记下页面的写前正文、图片与新增的
+  /// 来源，撤销之后这一段与那条来源一起消失。正文按整行 LWW 合并：两台设备
+  /// 离线同时追加同一份笔记时，同步后保留后写入的那一份。
+  Future<NoteWriteResult> appendToNote({
+    required String materialId,
+    required String content,
+    List<String> imageHashes = const [],
+    String? originTable,
+    String? originId,
+    String? summary,
+  }) async {
+    final block = content.trim();
+    if (block.isEmpty) throw const UserFailure('这段正文没有可以保存的内容');
+    return transactions.run((txn) async {
+      final material = await txn.executor.selectGenerated(
+        (db) => db.materialById(materialId).getSingleOrNull(),
+      );
+      if (material == null || material.deletedAt != null) {
+        throw const UserFailure('这份笔记已经不在');
+      }
+      if (material.sourceKind != MaterialSourceKind.manual.value) {
+        throw const UserFailure('只能追加到笔记，材料请单独导入');
+      }
+      final pageId = uuidV5('material_page|$materialId|1');
+      final page = await materials.pageById(pageId, transaction: txn);
+      if (page == null || page.deletedAt != null) {
+        throw const UserFailure('这份笔记还没有第 1 页');
+      }
+      final nextContent = appendNoteContent(page.content, block);
+      final images = <String>[
+        ...page.imageHashes,
+        for (final hash in imageHashes)
+          if (hash.trim().isNotEmpty && !page.imageHashes.contains(hash.trim()))
+            hash.trim(),
+      ];
+      final undo = UndoChanges(txn);
+      await undo.capture(
+        'material_page',
+        pageId,
+        only: {'content', 'image_hashes_json'},
+      );
+      await undo.capture('material', materialId, only: {'updated_at'});
+      await materials.correctPage(
+        pageId: pageId,
+        content: nextContent,
+        label: page.label,
+        transaction: txn,
+      );
+      if (images.length != page.imageHashes.length) {
+        await _writeNoteImages(txn, materialId, 1, images);
+      }
+      if (originTable != null && originId != null) {
+        await putLink(
+          txn,
+          'origin',
+          'material',
+          materialId,
+          originTable,
+          originId,
+        );
+      }
+      final receiptId = await receipts?.create(
+        actionKind: 'append_note',
+        summary: summary ?? '追加到笔记：${material.title}',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return NoteWriteResult(
+        materialId: materialId,
+        title: material.title,
+        created: false,
+        receiptId: receiptId,
+      );
+    });
+  }
+
+  /// 这份笔记的全部来源，按建立时间从早到晚；已删除的来源标成“来源已删除”。
+  ///
+  /// 读取只按 `link`、消息、题目、材料页与讨论这几张表取展示需要的字段，不
+  /// 打开正文，也不改动任何行。
+  Future<List<NoteOrigin>> noteOrigins(String materialId) async {
+    final rows = await transactions.run(
+      (txn) => txn.executor.rawQuery(
+        '''SELECT l.target_table, l.target_id,
+          msg.conversation_id AS message_conversation_id,
+          msg.deleted_at AS message_deleted_at,
+          c.title AS message_conversation_title,
+          c.deleted_at AS message_conversation_deleted_at,
+          q.stem AS question_stem,
+          q.deleted_at AS question_deleted_at,
+          p.page_no AS page_no,
+          p.deleted_at AS page_deleted_at,
+          p.material_id AS page_material_id,
+          pm.title AS page_material_title,
+          pm.deleted_at AS page_material_deleted_at,
+          cv.title AS conversation_title,
+          cv.deleted_at AS conversation_deleted_at
+        FROM link l
+        LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id
+        LEFT JOIN conversation c ON c.id = msg.conversation_id
+        LEFT JOIN question q ON l.target_table = 'question' AND q.id = l.target_id
+        LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id
+        LEFT JOIN material pm ON pm.id = p.material_id
+        LEFT JOIN conversation cv ON l.target_table = 'conversation' AND cv.id = l.target_id
+        WHERE l.source_table = 'material' AND l.source_id = ?
+          AND l.kind = 'origin' AND l.deleted_at IS NULL
+        ORDER BY l.created_at ASC, l.id''',
+        [materialId],
+      ),
+    );
+    return [for (final row in rows) _noteOriginOf(row)];
+  }
+
+  /// 把一条来源查询结果转成展示用的来源；目标行不存在时按“来源已删除”处理。
+  static NoteOrigin _noteOriginOf(Map<String, Object?> row) {
+    final table = row['target_table'] as String? ?? '';
+    final id = row['target_id'] as String? ?? '';
+    switch (table) {
+      case 'message':
+        final conversationId = row['message_conversation_id'] as String?;
+        final title = (row['message_conversation_title'] as String? ?? '')
+            .trim();
+        final deleted =
+            row['message_deleted_at'] != null ||
+            conversationId == null ||
+            row['message_conversation_deleted_at'] != null;
+        return NoteOrigin(
+          table: table,
+          id: id,
+          title: title,
+          detail: '讨论里的一条回答',
+          conversationId: conversationId,
+          deleted: deleted,
+        );
+      case 'question':
+        final stem = (row['question_stem'] as String? ?? '').trim();
+        return NoteOrigin(
+          table: table,
+          id: id,
+          title: trimOriginTitle(stem),
+          detail: '题目',
+          deleted: stem.isEmpty || row['question_deleted_at'] != null,
+        );
+      case 'material_page':
+        final materialId = row['page_material_id'] as String?;
+        final pageNo = row['page_no'] as int?;
+        final title = (row['page_material_title'] as String? ?? '').trim();
+        return NoteOrigin(
+          table: table,
+          id: id,
+          title: title,
+          detail: pageNo == null ? '材料页' : '第 $pageNo 页',
+          pageNo: pageNo,
+          materialId: materialId,
+          deleted:
+              materialId == null ||
+              pageNo == null ||
+              row['page_deleted_at'] != null ||
+              row['page_material_deleted_at'] != null,
+        );
+      case 'conversation':
+        final title = (row['conversation_title'] as String? ?? '').trim();
+        return NoteOrigin(
+          table: table,
+          id: id,
+          title: title,
+          detail: '讨论',
+          conversationId: id,
+          deleted: title.isEmpty || row['conversation_deleted_at'] != null,
+        );
+      default:
+        return NoteOrigin(table: table, id: id, deleted: true);
+    }
+  }
+
+  /// 来源标题：题干按一行显示，过长的部分截断；换行折成空格。
+  static String trimOriginTitle(String text) {
+    final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (line.codeUnits.length <= 40) return line;
+    return '${String.fromCharCodes(line.codeUnits.take(39))}…';
+  }
+
+  /// 把图片内容哈希写进这一页的 `image_hashes_json`；空列表写成空数组。
+  Future<void> _writeNoteImages(
+    WriteTransaction txn,
+    String materialId,
+    int pageNo,
+    List<String> imageHashes,
+  ) async {
+    final hashes = <String>[
+      for (final hash in imageHashes)
+        if (hash.trim().isNotEmpty) hash.trim(),
+    ];
+    final pageId = uuidV5('material_page|$materialId|$pageNo');
+    await txn.updateValues('material_page', pageId, {
+      'image_hashes_json': jsonEncode(hashes),
+    });
   }
 
   Future<String> importMaterial({
@@ -558,6 +891,65 @@ class MaterialService {
         await materials.setGoal(materialId, goalId, transaction: txn);
         return txn.result();
       });
+
+  /// 整体替换材料的标签列表（清单 B5），常用与非常用标签一起写。
+  Future<WriteResult> setTags(String materialId, List<Tag> tags) {
+    return transactions.run((txn) async {
+      final material = await materials.byId(materialId);
+      if (material == null) throw const UserFailure('这份材料已经不在');
+      final undo = UndoChanges(txn);
+      await undo.capture('material', materialId, only: {'updated_at'});
+      await materials.setTagList(materialId, tags, transaction: txn);
+      final receiptId = await receipts?.create(
+        actionKind: 'set_material_tags',
+        summary: tags.isEmpty
+            ? '清空材料标签'
+            : '更新材料标签（${tags.take(2).map((tag) => tag.title).join('、')}'
+                  '${tags.length > 2 ? ' 等 ${tags.length} 个' : ''}）',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return receiptId == null
+          ? txn.result()
+          : WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 给材料补一个标签。
+  Future<WriteResult> addTag(String materialId, Tag tag) {
+    return transactions.run((txn) async {
+      final undo = UndoChanges(txn);
+      await undo.capture('material', materialId, only: {'updated_at'});
+      await materials.addTag(materialId, tag, transaction: txn);
+      final receiptId = await receipts?.create(
+        actionKind: 'add_material_tag',
+        summary: '给材料加标签：${tag.title}',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return receiptId == null
+          ? txn.result()
+          : WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
+  /// 从材料上移除一个标签；标签本身不删除。
+  Future<WriteResult> removeTag(String materialId, String tagId) {
+    return transactions.run((txn) async {
+      final undo = UndoChanges(txn);
+      await undo.capture('material', materialId, only: {'updated_at'});
+      await materials.removeTag(materialId, tagId, transaction: txn);
+      final receiptId = await receipts?.create(
+        actionKind: 'remove_material_tag',
+        summary: '移除材料标签',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return receiptId == null
+          ? txn.result()
+          : WriteResult.applied(receiptId: receiptId);
+    });
+  }
 
   /// 记下这份材料最近读到的页码；只推进阅读位置，不写学习时长或回执。
   Future<void> markRead(String materialId, int pageNo) {

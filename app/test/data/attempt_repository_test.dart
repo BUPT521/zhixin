@@ -164,14 +164,43 @@ void main() {
     expect(open[drafting]!.answerText, '乙还没交');
     expect(open.containsKey(untouched), isFalse);
 
-    expect((await questions.byId(retried))!.tags, [
+    expect((await questions.byId(retried))!.tagNames, [
       '数列',
       '极限',
     ], reason: '标签随题目行读写，写入时去空白、去重并按字典序存放');
-    expect((await questions.byId(drafting))!.tags, ['导数']);
+    expect((await questions.byId(drafting))!.tagNames, ['导数']);
     expect(await questions.tagsFor(untouched), isEmpty);
 
     expect(await attempts.latestSubmittedByQuestion(const []), isEmpty);
     expect(await attempts.openByQuestion(const []), isEmpty);
+  });
+
+  test('草稿与提交都保存作答图片，读回按内容哈希去重并保持顺序', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final questions = QuestionRepository(db);
+    final attempts = AttemptRepository(db);
+    final questionId = await _createQuestion(questions, attempts, stem: '拍照作答');
+    final attempt = await attempts.ensureOpen(questionId);
+
+    final first = 'a' * 64;
+    final second = 'b' * 64;
+    await attempts.saveDraft(
+      attempt.id,
+      draftText: '先写两步',
+      imageHashes: [first, second, first],
+    );
+    var stored = (await attempts.byId(attempt.id))!;
+    expect(stored.imageHashes, [first, second]);
+
+    await attempts.submit(
+      attempt.id,
+      answerText: '最终答案',
+      imageHashes: [second],
+      isCorrect: true,
+    );
+    stored = (await attempts.byId(attempt.id))!;
+    expect(stored.submitted, isTrue);
+    expect(stored.imageHashes, [second]);
   });
 }

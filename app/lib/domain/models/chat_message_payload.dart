@@ -10,8 +10,6 @@ import 'memory_draft.dart';
 class ChatMessagePayload {
   const ChatMessagePayload({
     this.extras = const {},
-    this.helpKind,
-    this.reviewHelp = false,
     this.questionId,
     this.attemptId,
     this.fromModel,
@@ -22,13 +20,8 @@ class ChatMessagePayload {
     this.quotaReason,
     this.notices = const [],
     this.memoryItems = const [],
-    this.nextSteps = const [],
     this.citations = const [],
     this.questionProposals = const [],
-    this.acceptedTitles = const <String>{},
-    this.acceptedStepIds = const <String>{},
-    this.dismissedTitles = const <String>{},
-    this.dismissedStepIds = const <String>{},
     this.operations = const [],
     this.usedPages = const [],
     this.noteMaterialId,
@@ -36,8 +29,6 @@ class ChatMessagePayload {
   });
 
   final Map<String, Object?> extras;
-  final String? helpKind;
-  final bool reviewHelp;
 
   /// 消息聚焦的题目主键；schema 42 起聚焦信息只存在 `structured_json` 里。
   final String? questionId;
@@ -52,13 +43,8 @@ class ChatMessagePayload {
   final String? quotaReason;
   final List<Notice> notices;
   final List<MemoryDraft> memoryItems;
-  final List<ChatNextStep> nextSteps;
   final List<Citation> citations;
   final List<ChatQuestionProposal> questionProposals;
-  final Set<String> acceptedTitles;
-  final Set<String> acceptedStepIds;
-  final Set<String> dismissedTitles;
-  final Set<String> dismissedStepIds;
   final List<ChatOperationReceipt> operations;
   final List<ChatUsedPage> usedPages;
 
@@ -73,8 +59,6 @@ class ChatMessagePayload {
 
   bool get isEmpty =>
       extras.isEmpty &&
-      !reviewHelp &&
-      helpKind == null &&
       questionId == null &&
       attemptId == null &&
       fromModel == null &&
@@ -87,20 +71,10 @@ class ChatMessagePayload {
       noteReceiptId == null &&
       notices.isEmpty &&
       memoryItems.isEmpty &&
-      nextSteps.isEmpty &&
       citations.isEmpty &&
       questionProposals.isEmpty &&
-      acceptedTitles.isEmpty &&
-      acceptedStepIds.isEmpty &&
-      dismissedTitles.isEmpty &&
-      dismissedStepIds.isEmpty &&
       operations.isEmpty &&
       usedPages.isEmpty;
-
-  bool isStepHandled(String stepId, String title) =>
-      acceptedStepIds.isNotEmpty || dismissedStepIds.isNotEmpty
-      ? acceptedStepIds.contains(stepId) || dismissedStepIds.contains(stepId)
-      : acceptedTitles.contains(title) || dismissedTitles.contains(title);
 
   MemoryDraft? memoryItem(String itemId) {
     for (final item in memoryItems) {
@@ -116,8 +90,6 @@ class ChatMessagePayload {
   ChatMessagePayload focusedOn({String? questionId, String? attemptId}) =>
       ChatMessagePayload(
         extras: extras,
-        helpKind: helpKind,
-        reviewHelp: reviewHelp,
         questionId: questionId,
         attemptId: attemptId,
         fromModel: fromModel,
@@ -128,13 +100,8 @@ class ChatMessagePayload {
         quotaReason: quotaReason,
         notices: notices,
         memoryItems: memoryItems,
-        nextSteps: nextSteps,
         citations: citations,
         questionProposals: questionProposals,
-        acceptedTitles: acceptedTitles,
-        acceptedStepIds: acceptedStepIds,
-        dismissedTitles: dismissedTitles,
-        dismissedStepIds: dismissedStepIds,
         operations: operations,
         usedPages: usedPages,
         noteMaterialId: noteMaterialId,
@@ -154,34 +121,6 @@ class ChatMessagePayload {
         if (receipt.receiptId != receiptId) receipt,
       ChatOperationReceipt(receiptId: receiptId, text: '转存为笔记：$title'),
     ],
-  );
-
-  ChatMessagePayload acceptedStep(
-    String title, {
-    String? stepId,
-    String? receiptId,
-  }) {
-    final receipts = receiptId == null
-        ? operations
-        : [
-            for (final receipt in operations)
-              if (receipt.receiptId != receiptId) receipt,
-            ChatOperationReceipt(receiptId: receiptId, text: '已添加事项：$title'),
-          ];
-    return copyWith(
-      operations: receipts,
-      acceptedTitles: {...acceptedTitles, title},
-      acceptedStepIds: stepId == null
-          ? acceptedStepIds
-          : {...acceptedStepIds, stepId},
-    );
-  }
-
-  ChatMessagePayload dismissedStep(String title, {String? stepId}) => copyWith(
-    dismissedTitles: {...dismissedTitles, title},
-    dismissedStepIds: stepId == null
-        ? dismissedStepIds
-        : {...dismissedStepIds, stepId},
   );
 
   /// 暂缓一条题目提案：只在消息载荷里记下暂缓，消息与提案本身保留。
@@ -256,43 +195,100 @@ class ChatMessagePayload {
     return copyWith(memoryItems: items);
   }
 
+  /// 加一条建议标签提案（B21）：`kind = tag`、`status = pending`。
+  ///
+  /// 同编号的提案已经存在时整条替换；其余提案（含本版本不认识的种类与状态）
+  /// 原样保留，写回时不会丢字段。
+  ChatMessagePayload addTagProposal({
+    required String id,
+    required List<String> tags,
+  }) {
+    final normalized = [
+      for (final tag in tags)
+        if (tag.trim().isNotEmpty) tag.trim(),
+    ];
+    return copyWith(
+      proposals: [
+        for (final entry in otherProposals)
+          if (entry['id'] != id) entry,
+        {
+          'id': id,
+          'kind': 'tag',
+          'status': 'pending',
+          'input': {'tags': normalized},
+        },
+      ],
+    );
+  }
+
+  /// 处理一条建议标签提案：接受写 `accepted`，忽略写 `dismissed`。
+  ///
+  /// 接受时由调用方在标签写库后传入回执编号，记进 `receipt_id`；忽略时清掉
+  /// 旧的结果与回执。找不到这条提案时返回空，由调用方给出说明。
+  ChatMessagePayload? resolveTagProposal(
+    String id, {
+    required bool accepted,
+    String? receiptId,
+  }) {
+    final entries = [for (final entry in otherProposals) entry];
+    var found = false;
+    for (var index = 0; index < entries.length; index++) {
+      final entry = entries[index];
+      if (entry['id'] != id || entry['kind'] != 'tag') continue;
+      found = true;
+      final next = <String, Object?>{
+        ...entry,
+        'status': accepted ? 'accepted' : 'dismissed',
+      };
+      if (accepted) {
+        if (receiptId != null) next['receipt_id'] = receiptId;
+      } else {
+        next.remove('result');
+        next.remove('receipt_id');
+      }
+      entries[index] = next;
+    }
+    if (!found) return null;
+    return copyWith(proposals: entries);
+  }
+
   ChatMessagePayload copyWith({
     List<Notice>? notices,
     List<MemoryDraft>? memoryItems,
     List<ChatQuestionProposal>? questionProposals,
     List<ChatOperationReceipt>? operations,
-    Set<String>? acceptedTitles,
-    Set<String>? acceptedStepIds,
-    Set<String>? dismissedTitles,
-    Set<String>? dismissedStepIds,
+    List<Map<String, Object?>>? proposals,
     String? noteMaterialId,
     String? noteReceiptId,
-  }) => ChatMessagePayload(
-    extras: extras,
-    helpKind: helpKind,
-    reviewHelp: reviewHelp,
-    questionId: questionId,
-    attemptId: attemptId,
-    fromModel: fromModel,
-    stopped: stopped,
-    interrupted: interrupted,
-    modelFailed: modelFailed,
-    failureName: failureName,
-    quotaReason: quotaReason,
-    notices: notices ?? this.notices,
-    memoryItems: memoryItems ?? this.memoryItems,
-    nextSteps: nextSteps,
-    citations: citations,
-    questionProposals: questionProposals ?? this.questionProposals,
-    acceptedTitles: acceptedTitles ?? this.acceptedTitles,
-    acceptedStepIds: acceptedStepIds ?? this.acceptedStepIds,
-    dismissedTitles: dismissedTitles ?? this.dismissedTitles,
-    dismissedStepIds: dismissedStepIds ?? this.dismissedStepIds,
-    operations: operations ?? this.operations,
-    usedPages: usedPages,
-    noteMaterialId: noteMaterialId ?? this.noteMaterialId,
-    noteReceiptId: noteReceiptId ?? this.noteReceiptId,
-  );
+  }) {
+    var nextExtras = extras;
+    if (proposals != null) {
+      nextExtras = {
+        for (final entry in extras.entries)
+          if (entry.key != 'proposals') entry.key: entry.value,
+        if (proposals.isNotEmpty) 'proposals': proposals,
+      };
+    }
+    return ChatMessagePayload(
+      extras: nextExtras,
+      questionId: questionId,
+      attemptId: attemptId,
+      fromModel: fromModel,
+      stopped: stopped,
+      interrupted: interrupted,
+      modelFailed: modelFailed,
+      failureName: failureName,
+      quotaReason: quotaReason,
+      notices: notices ?? this.notices,
+      memoryItems: memoryItems ?? this.memoryItems,
+      citations: citations,
+      questionProposals: questionProposals ?? this.questionProposals,
+      operations: operations ?? this.operations,
+      usedPages: usedPages,
+      noteMaterialId: noteMaterialId ?? this.noteMaterialId,
+      noteReceiptId: noteReceiptId ?? this.noteReceiptId,
+    );
+  }
 
   static String _pageRef(String id, int number) =>
       'material_page/${uuidV5("material_page|$id|$number")}';
@@ -312,8 +308,39 @@ class ChatMessagePayload {
         _ => const [],
       };
 
+  /// 消息里保存的全部提案，按 `kind`、`status` 原样读回。
+  ///
+  /// 本版本认识的种类由 [questionProposals]、[memoryItems] 与 [operations]
+  /// 渲染；认不出的种类与状态只用来做只读展示，写回时仍按原始 JSON 保留。
+  List<ChatProposal> get proposals => [
+    for (final entry in otherProposals) ?ChatProposal.fromJson(entry),
+  ];
+
+  /// 本版本没有专属卡片可以渲染的提案：未知 `kind` 或未知 `status`。
+  ///
+  /// 界面按 A2 把未知 `kind` 显示为“需要新版本处理”的只读灰卡，未知
+  /// `status` 按只读已处理展示，两者都不提供操作按钮。
+  List<ChatProposal> get unsupportedProposals => [
+    for (final proposal in proposals)
+      if (!proposal.kindKnown || !proposal.statusKnown) proposal,
+  ];
+
+  /// 消息里的建议标签提案（B21），由题目页的批改卡片读取与处理。
+  List<ChatProposal> get tagProposals => [
+    for (final proposal in proposals)
+      if (proposal.kind == 'tag') proposal,
+  ];
+
   List<Map<String, Object?>> _proposals() {
-    final saved = {for (final entry in otherProposals) entry['id']: entry};
+    final saved = [
+      for (final entry in otherProposals) Map<String, Object?>.of(entry),
+    ];
+    Map<String, Object?>? take(Object? id) {
+      if (id == null) return null;
+      final index = saved.indexWhere((entry) => entry['id'] == id);
+      return index < 0 ? null : saved.removeAt(index);
+    }
+
     final result = <Map<String, Object?>>[];
     void add(
       Object? id,
@@ -324,7 +351,7 @@ class ChatMessagePayload {
       String? target,
       String? receipt,
     }) {
-      final original = saved.remove(id);
+      final original = take(id);
       final proposal = <String, Object?>{
         ...?original,
         'id': id,
@@ -404,7 +431,7 @@ class ChatMessagePayload {
         receipt: noteReceiptId,
       );
     }
-    return [...result, ...saved.values];
+    return [...result, ...saved];
   }
 
   Map<String, Object?> toJson() {
@@ -412,8 +439,6 @@ class ChatMessagePayload {
     return {
       ...extras,
       if (proposals.isNotEmpty) 'proposals': proposals,
-      if (helpKind != null) 'help_kind': helpKind,
-      if (reviewHelp) 'review_help': true,
       if (fromModel != null) 'model': fromModel,
       if (stopped) 'stopped': true,
       if (interrupted) 'interrupted': true,
@@ -526,7 +551,6 @@ class ChatMessagePayload {
     }
     final rawNotices = map['notices'];
     final rawCitations = map['citations'];
-    final rawSteps = map['next_steps'];
     final rawQuestions = map['question_proposals'];
     return ChatMessagePayload(
       extras: jsonExtras(map, const {
@@ -554,8 +578,6 @@ class ChatMessagePayload {
         'note_material_id',
         'note_receipt_id',
       }),
-      reviewHelp: map['review_help'] == true,
-      helpKind: map['help_kind'] is String ? map['help_kind'] as String : null,
       questionId: map['question_id'] is String
           ? map['question_id'] as String
           : null,
@@ -578,11 +600,6 @@ class ChatMessagePayload {
           for (final value in rawNotices) ?noticeFromValue(value?.toString()),
       ],
       memoryItems: MemoryDraft.decodeList(map['memory_items']),
-      nextSteps: [
-        if (rawSteps is List)
-          for (final (index, value) in rawSteps.indexed)
-            ?ChatNextStep.fromJson(value, index: index),
-      ],
       citations: [
         if (rawCitations is List)
           for (final value in rawCitations) Citation.fromJson(value),
@@ -592,10 +609,6 @@ class ChatMessagePayload {
           for (final value in rawQuestions)
             ?ChatQuestionProposal.fromJson(value),
       ],
-      acceptedTitles: _stringSet(map['accepted']),
-      acceptedStepIds: _stringSet(map['accepted_ids']),
-      dismissedTitles: _stringSet(map['dismissed']),
-      dismissedStepIds: _stringSet(map['dismissed_ids']),
       operations: [
         if (map['operations'] case final List raw)
           for (final value in raw)
@@ -620,12 +633,92 @@ class ChatMessagePayload {
           : null,
     );
   }
+}
 
-  static Set<String> _stringSet(Object? raw) => {
-    if (raw is List)
-      for (final item in raw)
-        if (item is String && item.trim().isNotEmpty) item.trim(),
+/// 一条结构化的 AI 提案（清单 B13）。
+///
+/// 写进 `structured_json.proposals[]` 的每一项都长这样：`id`、`kind`、
+/// `status`、`input`、`result` 与 `receipt_id`。本版本认识的种类与状态由
+/// [ChatMessagePayload.questionProposals]、[ChatMessagePayload.memoryItems] 与
+/// [ChatMessagePayload.operations] 渲染；认不出的种类与状态用这里读回的原始值
+/// 做只读展示，写回时仍按原始 JSON 保留，不因本版本不认识而丢弃。
+class ChatProposal {
+  const ChatProposal({
+    required this.id,
+    required this.kind,
+    required this.status,
+    this.input,
+    this.result,
+    this.receiptId,
+  });
+
+  /// 本版本认识的提案种类；`tag` 由题目页的批改卡片处理，不在讨论页画灰卡。
+  static const Set<String> knownKinds = {
+    'question',
+    'memory',
+    'note',
+    'operation',
+    'tag',
   };
+
+  /// 本版本认识的提案状态。
+  static const Set<String> knownStatuses = {
+    'pending',
+    'deferred',
+    'accepted',
+    'dismissed',
+  };
+
+  final String id;
+  final String kind;
+  final String status;
+
+  /// 模型给出的内容，原样保留；界面只在它是对象或字符串时读一句摘要。
+  final Object? input;
+
+  /// 接受后写入的结果对象，例如 `{"table": "question", "id": "…"}`。
+  final Map<String, Object?>? result;
+  final String? receiptId;
+
+  bool get kindKnown => knownKinds.contains(kind);
+  bool get statusKnown => knownStatuses.contains(status);
+
+  /// 卡片上能读的一行摘要：取 `input` 里常见的文字键，没有就不写。
+  String get summary {
+    final value = input;
+    if (value is String) return value.trim();
+    if (value is Map) {
+      for (final key in const ['text', 'title', 'stem', 'content', 'summary']) {
+        final text = value[key];
+        if (text is String && text.trim().isNotEmpty) return text.trim();
+      }
+    }
+    return '';
+  }
+
+  static ChatProposal? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final id = value['id'];
+    final kind = value['kind'];
+    final status = value['status'];
+    if (id is! String || kind is! String || status is! String) return null;
+    final result = value['result'];
+    return ChatProposal(
+      id: id,
+      kind: kind,
+      status: status,
+      input: value['input'],
+      result: result is Map
+          ? {
+              for (final entry in result.entries)
+                if (entry.key is String) entry.key as String: entry.value,
+            }
+          : null,
+      receiptId: value['receipt_id'] is String
+          ? value['receipt_id'] as String
+          : null,
+    );
+  }
 }
 
 class ChatQuestionProposal {
@@ -722,64 +815,6 @@ class ChatQuestionProposal {
       deferred: value['deferred'] == true,
     );
   }
-}
-
-class ChatNextStep {
-  const ChatNextStep({
-    this.extras = const {},
-    required this.id,
-    this.pageNo,
-    this.materialId,
-    this.questionId,
-    required this.title,
-    this.note,
-  });
-
-  final Map<String, Object?> extras;
-  final String id;
-  final int? pageNo;
-  final String? materialId;
-  final String? questionId;
-  final String title;
-  final String? note;
-
-  static ChatNextStep? fromJson(Object? value, {required int index}) {
-    if (value is! Map) return null;
-    final title = value['title'];
-    if (title is! String || title.trim().isEmpty) return null;
-    final id = value['id'];
-    final note = value['note'];
-    return ChatNextStep(
-      extras: jsonExtras(value, const {
-        'id',
-        'page_no',
-        'material_id',
-        'question_id',
-        'title',
-        'note',
-      }),
-      pageNo: value['page_no'] is int ? value['page_no'] as int? : null,
-      materialId: value['material_id'] is String
-          ? value['material_id'] as String?
-          : null,
-      questionId: value['question_id'] is String
-          ? value['question_id'] as String?
-          : null,
-      id: id is String && id.isNotEmpty ? id : 's${index + 1}',
-      title: title.trim(),
-      note: note is String ? note.trim() : null,
-    );
-  }
-
-  Map<String, Object?> toJson() => {
-    ...extras,
-    'id': id,
-    if (pageNo != null) 'page_no': pageNo,
-    if (materialId != null) 'material_id': materialId,
-    if (questionId != null) 'question_id': questionId,
-    'title': title,
-    if (note != null) 'note': note,
-  };
 }
 
 class ChatOperationReceipt {

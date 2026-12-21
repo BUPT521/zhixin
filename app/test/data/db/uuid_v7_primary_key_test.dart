@@ -186,6 +186,8 @@ void main() {
     for (final entry in ids.entries) {
       if (entry.key == 'material_page') {
         expect(entry.value[14], '5', reason: '材料页主键由材料编号与页码推出');
+      } else if (entry.key == 'tag') {
+        expect(entry.value[14], '5', reason: '标签主键由规范化名称推出 UUIDv5（清单 B5）');
       } else {
         _expectUuidV7(entry.value);
       }

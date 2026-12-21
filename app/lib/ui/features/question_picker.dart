@@ -118,7 +118,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
     return [
       for (final question in widget.questions)
         if (_normalize(question.stem).contains(query) ||
-            question.tags.any((tag) => _normalize(tag).contains(query)))
+            question.tags.any((tag) => _normalize(tag.title).contains(query)))
           question,
     ];
   }
@@ -176,7 +176,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
   }
 
   Widget _row(ZhixinTheme theme, Question question) {
-    final tags = question.tags.join('、');
+    final tags = question.tagNames.join('、');
     final path = question.imageHashes.isEmpty
         ? null
         : AppScope.of(context).paths.resolveImage(question.imageHashes.first);

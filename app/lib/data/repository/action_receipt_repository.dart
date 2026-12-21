@@ -160,20 +160,19 @@ class ActionReceiptRepository {
   });
 
   /// 撤销载荷是否指向 [table] 里编号为 [rowId] 的一行；损坏的载荷不算命中。
+  ///
+  /// 回执只认“前后像”（清单 B14）：目标行写在 `changes` 里，旧格式在 43 升级
+  /// 时已经清空，读取端不再兼容。
   static bool _targetsRow(String payload, String table, String rowId) {
     try {
       final decoded = jsonDecode(payload);
       if (decoded is! Map) return false;
-      // 43 起回执统一为“前后像”（B14），目标行写在 changes 里。
-      if (decoded['version'] == 2) {
-        final rows = decoded['changes'];
-        return rows is List &&
-            rows.any(
-              (row) =>
-                  row is Map && row['table'] == table && row['id'] == rowId,
-            );
-      }
-      return decoded['table'] == table && decoded['row_id'] == rowId;
+      if (decoded['version'] != 2) return false;
+      final rows = decoded['changes'];
+      return rows is List &&
+          rows.any(
+            (row) => row is Map && row['table'] == table && row['id'] == rowId,
+          );
     } on FormatException {
       return false;
     }

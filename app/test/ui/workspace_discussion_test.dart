@@ -234,7 +234,8 @@ void main() {
           ],
         ),
       );
-      // 旧版本回答还带着 next_steps；43 起不再写入，这里补一份旧 JSON 供只读展示。
+      // 旧版本回答还带着 next_steps；43 起不再写入也不再展示，这里补一份旧
+      // JSON 验证读取端容忍旧键且界面不出现旧卡片。
       final legacy = {
         ...jsonDecode(assistant.payload!.encode()!) as Map<String, Object?>,
         'next_steps': [
@@ -260,7 +261,7 @@ void main() {
     );
     await settle(tester);
 
-    // 引用收成一条带核对文字的引用条；记忆与下一步建议共用提案卡外观。
+    // 引用收成一条带核对文字的引用条；记忆用提案卡外观。
     expect(find.byType(CitationStrip), findsOneWidget);
     expect(find.text('原文已核对'), findsOneWidget);
     expect(find.text('概率论讲义'), findsOneWidget);
@@ -268,7 +269,9 @@ void main() {
     expect(find.text('参考依据'), findsNothing);
     expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
-    expect(find.text('下一步建议'), findsOneWidget);
+    // 旧版本留下的 next_steps 不再渲染成卡片。
+    expect(find.text('下一步建议'), findsNothing);
+    expect(find.text('用抽球问题练习条件概率'), findsNothing);
     await preview(tester, 'model-cards');
 
     // 点“记下”之后记忆按语义标签写进库，提案卡换成一行回执并给出撤销。
@@ -279,13 +282,81 @@ void main() {
     expect(find.text('待确认'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
 
-    // 旧版本回答里的下一步建议只读展示：仍能看到当时模型给过什么，但不再
-    // 提供保存为事项或暂缓的入口，也不写新的建议。再次改写消息后按 43 的
+    // 旧版本回答里的下一步建议既不展示也不写入：消息改写后按 43 的
     // proposals 格式重存，旧的 next_steps 不再保留。
     expect(find.text('保存为学习事项'), findsNothing);
     expect(find.text('暂缓'), findsNothing);
     expect(find.text('下一步建议'), findsNothing);
     expect(await tester.runAsync(() => scope!.testing.tasks.items()), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未知种类与未知状态的提案显示为只读灰卡，不提供操作按钮', (tester) async {
+    await openApp(tester, size: const Size(390, 900));
+    final id = await tester.runAsync(() async {
+      final conversation = await scope!.testing.conversations.create(
+        title: '未来提案',
+      );
+      await scope!.testing.conversations.append(
+        conversation,
+        role: MessageRole.assistant,
+        content: '这条回答带着更新版本写入的提案。',
+        payload: const ChatMessagePayload(
+          extras: {
+            'proposals': [
+              {
+                'id': 'future-1',
+                'kind': 'course_link',
+                'status': 'pending',
+                'input': {'title': '关联到课程'},
+              },
+            ],
+          },
+        ),
+      );
+      await scope!.testing.conversations.append(
+        conversation,
+        role: MessageRole.assistant,
+        content: '这条回答带一条状态无法识别的记忆提案。',
+        payload: const ChatMessagePayload(
+          extras: {
+            'proposals': [
+              {
+                'id': 'memory-9',
+                'kind': 'memory',
+                'status': 'archived',
+                'input': {'content': '旧版本写下的一条记忆'},
+              },
+            ],
+          },
+        ),
+      );
+      return conversation;
+    });
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => DiscussionPage(conversationId: id),
+      ),
+    );
+    await settle(tester);
+
+    // 未知 kind：需要新版本处理的只读灰卡。
+    expect(find.text('需要新版本处理'), findsOneWidget);
+    expect(find.text('关联到课程'), findsOneWidget);
+    expect(find.text('这条提案需要新版本处理，当前版本只读展示。'), findsOneWidget);
+    // 未知 status：已知种类按已处理只读展示。
+    expect(find.text('记忆建议'), findsOneWidget);
+    expect(find.text('已处理'), findsOneWidget);
+    expect(find.text('旧版本写下的一条记忆'), findsOneWidget);
+    expect(find.text('这条提案的状态无法识别，按已处理只读展示。'), findsOneWidget);
+    // 只读卡片没有任何操作入口。
+    expect(find.text('收进题库'), findsNothing);
+    expect(find.text('记下'), findsNothing);
+    expect(find.text('暂缓'), findsNothing);
+    expect(find.text('撤销'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -359,9 +430,13 @@ void main() {
 
     await tester.tap(find.text('选择标签'));
     await settle(tester);
-    await tester.tap(find.text('期末复习').last);
+    await tester.tap(find.text('期末复习'));
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('tag-picker-save')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settle(tester);
-    expect(find.text('期末复习'), findsOneWidget, reason: '胶囊换成所选目标');
+    expect(find.text('标签：期末复习'), findsOneWidget, reason: '胶囊换成所选标签');
 
     await tester.enterText(
       find.descendant(
@@ -382,7 +457,7 @@ void main() {
     final goals = await tester.runAsync(() => scope!.study.plan.goals());
     final goal = goals!.singleWhere((item) => item.title == '期末复习');
     expect(records!.single.goalId, goal.id);
-    expect(find.text('期末复习'), findsOneWidget);
+    expect(find.text('标签：期末复习'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

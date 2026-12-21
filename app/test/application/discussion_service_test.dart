@@ -360,7 +360,7 @@ void main() {
     await h.undo.undoReceipt(stored.operations.single.receiptId);
     expect(await h.questions.byId(qid), isNull);
     expect(await h.attempts.openFor(qid), isNull);
-    expect((await h.questions.byId(prior))!.tags, ['共用']);
+    expect((await h.questions.byId(prior))!.tagNames, ['共用']);
     final restored = (await h.conversations.messageById(message.id))!.payload!;
     expect(restored.operations, isEmpty);
     expect(restored.questionProposals.last.acceptedQuestionId, isNull);
@@ -1196,7 +1196,7 @@ void main() {
     expect(messages.last.payload?.fromModel, isTrue);
   });
 
-  test('V1：普通求助不写待办，旧版本回答的下一步建议也不再写入消息', () async {
+  test('V1：普通求助不写待办，模型带回的下一步建议也不再写入消息', () async {
     final h = _Harness(
       reply: const BuddyReply(
         text: '可以先把这一问做完',
@@ -1221,11 +1221,9 @@ void main() {
     expect(items.single.status, PlanItemStatus.todo);
 
     // AI 工具删除之后不再写新的下一步建议：模型即使带回建议也不落库，
-    // 更不会生成待办；旧消息里的建议只由界面只读展示。
+    // 更不会生成待办，消息载荷里连 next_steps 键都不再出现。
     final messages = await h.service.history(result.userMessage.conversationId);
-    final pending = DiscussionService.pendingSuggestions(messages);
-    expect(pending, isEmpty);
-    expect(messages.last.payload?.nextSteps, isEmpty);
+    expect(messages.last.payload?.encode(), isNot(contains('next_steps')));
     expect(await h.tasks.items(), hasLength(1));
     expect(await h.service.changesFromMessages(messages), isEmpty);
   });

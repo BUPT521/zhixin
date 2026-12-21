@@ -6,6 +6,7 @@ import 'dart:convert' show jsonDecode;
 import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
 import 'chat_message.dart';
+import 'study.dart' show Tag, orderedTags;
 import 'zhixin_link.dart';
 
 export '../rules/mastery_rules.dart'
@@ -188,8 +189,8 @@ class Question {
   final List<String> imageHashes;
   final String referenceSolution;
 
-  /// 规范化后的标签名称数组（01 `question.tags`）。
-  final List<String> tags;
+  /// 题目带上的标签（01 `link.kind = tag`，清单 B5）；常用标签也在其中。
+  final List<Tag> tags;
   final QuestionMastery mastery;
   final int intervalDays;
   final DateTime? nextReviewAt;
@@ -210,6 +211,21 @@ class Question {
   bool get hasImages => imageHashes.isNotEmpty;
   bool get deleted => deletedAt != null;
   bool get hasOpenDraft => openDraft != null;
+
+  /// 题目上全部标签的显示名，按关联建立时间从新到旧。
+  List<String> get tagNames => [for (final tag in orderedTags(tags)) tag.title];
+
+  /// 常用标签；取证范围与模型上下文只按这一组判断。
+  List<Tag> get pinnedTags => [
+    for (final tag in tags)
+      if (tag.isPinned) tag,
+  ];
+
+  /// 非常用标签；筛选、展示与相似题打分使用。
+  List<Tag> get looseTags => [
+    for (final tag in tags)
+      if (!tag.isPinned) tag,
+  ];
 
   /// 题干摘要；纯图题在题库与复习队列中展示“图片题目”或已补充的模型提炼题干。
   String get displayStem {
@@ -238,7 +254,7 @@ class Question {
     DateTime? nextReviewAt,
     bool clearNextReview = false,
     DateTime? updatedAt,
-    List<String>? tags,
+    List<Tag>? tags,
     Attempt? lastAttempt,
     Attempt? openDraft,
   }) => Question(

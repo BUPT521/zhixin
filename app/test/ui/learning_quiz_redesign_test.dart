@@ -1,14 +1,22 @@
+import 'dart:io';
+
+import 'package:forui/forui.dart' as forui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
-import 'package:material_ui/material_ui.dart' show MaterialPageRoute;
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart' show XFile;
+import 'package:material_ui/material_ui.dart'
+    show InteractiveViewer, MaterialPageRoute;
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/models/study.dart';
@@ -20,6 +28,7 @@ import 'package:zhixin/ui/features/learning_question_parts.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import '../support/fake_server.dart';
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 typedef _QuizReply = BuddyReply Function(BuddyContext context, int call);
@@ -30,6 +39,7 @@ class _QuizAi implements BuddyAi {
 
   final _QuizReply reply;
   final contexts = <BuddyContext>[];
+  final sentImages = <List<LlmImage>>[];
 
   @override
   Future<Result<LlmConfig?>> config() async => const Success(LlmConfig());
@@ -46,6 +56,7 @@ class _QuizAi implements BuddyAi {
     LlmConfigSnapshot? configSnapshot,
   }) async {
     contexts.add(context);
+    sentImages.add(images);
     return reply(context, contexts.length - 1);
   }
 }
@@ -96,6 +107,14 @@ void main() {
     matching: find.byType(EditableText),
   );
 
+  /// 直接读题目行；用例只关心写入之后的结果，避免逐处处理可空类型。
+  Future<Question> readQuestion(WidgetTester tester, String questionId) async {
+    final loaded = await tester.runAsync(
+      () => scope!.testing.questions.byId(questionId),
+    );
+    return loaded!;
+  }
+
   /// 更多菜单里的一个菜单项；页面上的同名按钮不算。
   Finder menuItem(String label) =>
       find.descendant(of: find.byType(ZhixinMenu), matching: find.text(label));
@@ -133,7 +152,7 @@ void main() {
     }
   }
 
-  testWidgets('题目页标题固定，更多菜单只留编辑与删除，参考解法默认折叠', (tester) async {
+  testWidgets('题目页标题固定，更多菜单只留编辑、存为笔记与删除，参考解法默认折叠', (tester) async {
     final ai = _QuizAi((context, call) => const BuddyReply(text: '提示正文'));
     await openApp(
       tester,
@@ -167,9 +186,10 @@ void main() {
     expect(find.textContaining('参考：先换元再代入'), findsNothing);
     expect(find.textContaining('来自讨论：泰勒展开'), findsOneWidget);
     expect(find.textContaining('上次作答：'), findsNothing);
-    // 更多菜单只留编辑与删除，不再有查看完整讲解与重做。
+    // 更多菜单只留编辑、存为笔记与删除，不再有查看完整讲解与重做。
     await openLearningMenu(tester);
     expect(menuItem('编辑题目'), findsOneWidget);
+    expect(menuItem('存为笔记'), findsOneWidget);
     expect(menuItem('删除题目'), findsOneWidget);
     expect(menuItem('不改掌握度'), findsNothing);
     expect(menuItem('查看完整讲解'), findsNothing);
@@ -1430,6 +1450,479 @@ void main() {
     ))!;
     expect(undone.submitted, isFalse);
     expect(find.text('重试这次批改'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  /// 提示条上的“撤销”：提示条只留几秒，用例要赶在它收起之前点掉。
+  Future<void> tapToastUndo(WidgetTester tester) async {
+    final toast = find.byType(forui.FToast);
+    final undo = find.descendant(of: toast, matching: find.text('撤销'));
+    expect(undo, findsOneWidget);
+    // 提示条从下方入场；展示时间很短，等它落到屏内再点尾部的“撤销”。
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+    for (var round = 0; round < 40; round++) {
+      if (tester.getRect(toast).bottom <= screen.height) break;
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final rect = tester.getRect(toast);
+    await tester.tapAt(
+      Offset(
+        (rect.right - 30).clamp(12.0, screen.width - 12),
+        (rect.top + rect.height / 2).clamp(12.0, screen.height - 12),
+      ),
+    );
+    await settleFrames(tester, scope, rounds: 4);
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  testWidgets('草稿拍照加入作答图片，缩略图随草稿保存、可移除，提交后写进作答', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final first = File('${directory.path}/answer-1.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+    final second = File('${directory.path}/answer-2.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 9, height: 9)));
+    var picks = 0;
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '拍照写答案'),
+    ))!;
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: questionId,
+        answerImagePicker: (context, source) async {
+          final file = picks++ == 0 ? first : second;
+          return XFile(file.path);
+        },
+      ),
+    );
+
+    expect(find.text('拍照'), findsOneWidget);
+    expect(find.text('相册'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
+    await waitForFinder(tester, find.text('已自动保存'));
+    await settle(tester);
+
+    var attempt = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!.openAttempt!;
+    expect(attempt.imageHashes, hasLength(1), reason: '图片随草稿一起保存');
+    expect(
+      find.byKey(const ValueKey('learning-draft-image-0')),
+      findsOneWidget,
+    );
+    expect(find.text('已自动保存'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    await settle(tester);
+    attempt = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!.openAttempt!;
+    expect(attempt.imageHashes, hasLength(2));
+    expect(
+      find.byKey(const ValueKey('learning-draft-image-1')),
+      findsOneWidget,
+    );
+
+    // 草稿里可以单独移除一张，剩余图片随草稿保存。
+    await tester.tap(
+      find.byKey(const ValueKey('learning-draft-image-remove-0')),
+    );
+    await settle(tester);
+    attempt = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!.openAttempt!;
+    expect(attempt.imageHashes, hasLength(1));
+    expect(find.byKey(const ValueKey('learning-draft-image-1')), findsNothing);
+
+    // 提交时把图片写进作答；撤销回到提交前，草稿里的图片还在。
+    await tester.enterText(draftField(), '画在纸上再拍下来');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+
+    final submitted = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attempt.id),
+    ))!;
+    expect(submitted.submitted, isTrue);
+    expect(submitted.imageHashes, attempt.imageHashes);
+
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+    final undone = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attempt.id),
+    ))!;
+    expect(undone.submitted, isFalse);
+    expect(undone.imageHashes, attempt.imageHashes, reason: '撤销只回退提交，草稿图片保留');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('历次作答显示作答图片缩略图，点按打开预览', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final photo = File('${directory.path}/history.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+    final questionId = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '上一次作答也有图');
+      final hashes = await learning.storeAnswerImages([photo.path]);
+      final attempt = await learning.openAttempt(id);
+      await learning.submit(
+        attemptId: attempt.id,
+        answerText: '上一次的答案',
+        imageHashes: hashes,
+        isCorrect: false,
+      );
+      await learning.openAttempt(id);
+      return id;
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await tester.enterText(draftField(), '这一次的答案');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+
+    await tapVisible(tester, find.text('历次作答'));
+    final thumbnail = find.byKey(const ValueKey('learning-answer-image-0'));
+    expect(thumbnail, findsOneWidget);
+    await tester.tap(thumbnail);
+    await settle(tester);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await settle(tester);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('提示与批改把题图和作答图片一起送给模型', (tester) async {
+    final ai = _QuizAi((context, call) {
+      if (context.mode == BuddyMode.grade) {
+        return BuddyReply(
+          text: '看到了题图和作答图片。',
+          gradeResult: GradeAttemptDraft(
+            attemptId: context.attempt!.id,
+            modelResult: AttemptModelResult.correct,
+          ),
+        );
+      }
+      return const BuddyReply(text: '提示正文');
+    });
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final questionPhoto = File('${directory.path}/question.jpg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+      final answerPhoto = File('${directory.path}/answer.jpg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 10, height: 10)));
+      final id = await learning.capture(
+        stem: '带图作答的题',
+        imagePaths: [questionPhoto.path],
+      );
+      final attempt = await learning.openAttempt(id);
+      final hashes = await learning.storeAnswerImages([answerPhoto.path]);
+      await learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '这一步写在纸上',
+        imageHashes: hashes,
+      );
+      return id;
+    }))!;
+
+    final checked = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final hint = await learning.help(
+        questionId: questionId,
+        mode: BuddyMode.hint,
+      );
+      final grade = await learning.help(
+        questionId: questionId,
+        mode: BuddyMode.grade,
+      );
+      return (hint: hint, grade: grade);
+    }))!;
+
+    expect(checked.hint.usedHint, isTrue);
+    expect(checked.grade.gradeResult, isNotNull);
+    expect(ai.sentImages, hasLength(2));
+    expect(ai.sentImages[0], hasLength(2), reason: '题图与作答图片一起发送');
+    expect(ai.sentImages[1], hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('题卡“+ 标签”多选写入并撤销，单个标签可移除', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '给题目标签'),
+    ))!;
+    final (firstTag, secondTag) = (await tester.runAsync(() async {
+      final first = await scope!.study.plan.createTag(title: '概率');
+      final second = await scope!.study.plan.createTag(title: '条件概率');
+      return (first.id, second.id);
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await tester.tap(find.byKey(const ValueKey('learning-add-tag')));
+    await waitForFinder(
+      tester,
+      find.byKey(ValueKey('tag-picker-option-$firstTag')),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(ValueKey('tag-picker-option-$firstTag')));
+    await tester.pump();
+    await tester.tap(find.byKey(ValueKey('tag-picker-option-$secondTag')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    await settleFrames(tester, scope, rounds: 6);
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('已更新题目标签'), findsOneWidget);
+    var question = await readQuestion(tester, questionId);
+    expect(question.tagNames, containsAll(['概率', '条件概率']));
+
+    // 撤销整组写入：标签回到修改前。
+    await tapToastUndo(tester);
+    question = await readQuestion(tester, questionId);
+    expect(question.tagNames, isEmpty);
+
+    // 再加一个标签，然后从题卡上单独移除，撤销后回来。
+    await tester.tap(find.byKey(const ValueKey('learning-add-tag')));
+    await waitForFinder(
+      tester,
+      find.byKey(ValueKey('tag-picker-option-$firstTag')),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(ValueKey('tag-picker-option-$firstTag')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    await settle(tester);
+    question = await readQuestion(tester, questionId);
+    expect(question.tagNames, ['概率']);
+
+    final removeChip = find.descendant(
+      of: find.byKey(const ValueKey('learning-question-card')),
+      matching: find.byIcon(FLucideIcons.x),
+    );
+    expect(removeChip, findsOneWidget);
+    await tester.tap(removeChip);
+    await settleFrames(tester, scope, rounds: 6);
+    await tester.pump(const Duration(milliseconds: 200));
+    question = await readQuestion(tester, questionId);
+    expect(question.tagNames, isEmpty);
+    expect(find.text('已移除标签「概率」'), findsOneWidget);
+    await tapToastUndo(tester);
+    question = await readQuestion(tester, questionId);
+    expect(question.tagNames, ['概率']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('更多菜单的“存为笔记”写入来源指向题目的笔记并可撤销', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '把这道题存成笔记'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await openLearningMenu(tester);
+    await tester.tap(menuItem('存为笔记'));
+    await settleFrames(tester, scope, rounds: 8);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('已存为笔记'), findsOneWidget);
+
+    final stored = (await tester.runAsync(() async {
+      final materials = await scope!.testing.materials.list();
+      final note = materials.singleWhere(
+        (item) => item.sourceKind == MaterialSourceKind.manual,
+      );
+      final page = await scope!.testing.materials.page(note.id, 1);
+      return (note: note, page: page);
+    }))!;
+    expect(stored.note.title, '把这道题存成笔记');
+    expect(stored.page!.content, contains('题干'));
+    final origins = await tester.runAsync(
+      () => selectRows(
+        scope!.testing.db,
+        'link',
+        where:
+            "kind = 'origin' AND source_table = 'material' AND source_id = ? "
+            'AND deleted_at IS NULL',
+        whereArgs: [stored.note.id],
+      ),
+    );
+    expect(origins, hasLength(1));
+    expect(origins!.single['target_table'], 'question');
+    expect(origins.single['target_id'], questionId);
+
+    await tapToastUndo(tester);
+    final after = await tester.runAsync(
+      () => scope!.testing.materials.byId(stored.note.id),
+    );
+    expect(after, isNull, reason: '撤销之后笔记进入回收站');
+    final recycleRows = await tester.runAsync(
+      () => selectRows(
+        scope!.testing.db,
+        'material',
+        where: 'id = ?',
+        whereArgs: [stored.note.id],
+      ),
+    );
+    expect(recycleRows!.single['deleted_at'], isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('批改建议标签生成提案，采用可撤销、忽略后不再提示', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = _QuizAi((context, call) {
+      if (context.mode == BuddyMode.grade) {
+        return BuddyReply(
+          text: '做对了，建议补上这两个标签。',
+          gradeResult: GradeAttemptDraft(
+            attemptId: context.attempt!.id,
+            modelResult: AttemptModelResult.correct,
+            suggestedTags: const ['概率', '条件概率'],
+          ),
+        );
+      }
+      return const BuddyReply(text: '提示');
+    });
+    await openApp(
+      tester,
+      ai: ai,
+      size: const Size(390, 1800),
+      clock: () => now,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final (questionId, attemptId) = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '建议标签的题');
+      final attempt = await scope!.chat.learning.openAttempt(id);
+      return (id, attempt.id);
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await tester.enterText(draftField(), '1 + 1 = 2');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-tag-proposal')),
+    );
+    await settle(tester);
+
+    // 提案落库：kind=tag、status=pending，grading_json 里的建议原样保留。
+    final stored = (await tester.runAsync(() async {
+      final attempt = await scope!.testing.attempts.byId(attemptId);
+      final view = await scope!.chat.learning.loadQuestion(questionId);
+      return (attempt: attempt, view: view);
+    }))!;
+    expect(stored.attempt!.grading!.suggestedTags, ['概率', '条件概率']);
+    expect(stored.view.tagProposals, hasLength(1));
+    expect(stored.view.tagProposals.single.pending, isTrue);
+    expect(stored.view.tagProposals.single.tags, ['概率', '条件概率']);
+    final proposalJson = stored.view.recentMessages.last.payload!.encode()!;
+    expect(proposalJson, contains('"kind":"tag"'));
+    expect(proposalJson, contains('"status":"pending"'));
+    expect(find.text('建议标签'), findsOneWidget);
+
+    // 采用：标签写到题目上，提案标为已采用。
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-tag-proposal-accept')),
+    );
+    await settleFrames(tester, scope, rounds: 6);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('已采用建议标签'), findsOneWidget);
+    var question = await readQuestion(tester, questionId);
+    expect(question.tagNames, containsAll(['概率', '条件概率']));
+    var view = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!;
+    expect(view.tagProposals.single.accepted, isTrue);
+    expect(view.tagProposals.single.receiptId, isNotNull);
+
+    // 撤销采用：标签回到采用前，提案按待处理重新出现。
+    await tapToastUndo(tester);
+    question = await readQuestion(tester, questionId);
+    expect(question.tagNames, isNot(contains('概率')));
+    view = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!;
+    expect(view.tagProposals.single.pending, isTrue);
+    expect(
+      find.byKey(const ValueKey('learning-tag-proposal-accept')),
+      findsOneWidget,
+    );
+
+    // 忽略：只改提案状态，卡片不再显示。
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-tag-proposal-dismiss')),
+    );
+    await settle(tester);
+    view = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!;
+    expect(view.tagProposals, isEmpty);
+    expect(find.byKey(const ValueKey('learning-tag-proposal')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('编辑题目写前后像回执并可撤销，题目标签不受影响', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(
+        stem: '修改前的题干',
+        referenceSolution: '修改前的解法',
+      );
+      final tag = await scope!.study.plan.createTag(title: '几何');
+      await learning.setQuestionTagList(id, [Tag(id: tag.id, title: '几何')]);
+      return id;
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await openLearningMenu(tester);
+    await tester.tap(find.text('编辑题目'));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('question-edit-solution')),
+    );
+    await settle(tester);
+    final stemField = find.descendant(
+      of: find.byKey(const ValueKey('question-edit-stem')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(stemField, '修改后的题干');
+    await tester.tap(find.text('保存'));
+    await waitForFinder(tester, find.text('题目已更新'));
+    await settleFrames(tester, scope, rounds: 6);
+    await tester.pump(const Duration(milliseconds: 200));
+
+    var question = await readQuestion(tester, questionId);
+    expect(question.stem, '修改后的题干');
+    expect(question.tagNames, ['几何'], reason: '编辑题干不顺带清空标签');
+
+    // 撤销：题干回到修改前，标签仍在。
+    await tapToastUndo(tester);
+    question = await readQuestion(tester, questionId);
+    expect(question.stem, '修改前的题干');
+    expect(question.referenceSolution, '修改前的解法');
+    expect(question.tagNames, ['几何']);
     expect(tester.takeException(), isNull);
   });
 }

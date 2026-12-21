@@ -37,6 +37,111 @@ class MaterialSelection {
   String get label => '《$materialTitle》$position';
 }
 
+/// 转存笔记的去向：新建一份，或追加到已有笔记（清单 B12）。
+enum NoteSaveTarget { create, append }
+
+/// 问一句这次转存是新建笔记还是追加到已有笔记。
+///
+/// 面板只回答去向；选完“追加”之后再由 [showNotePicker] 选哪一份。没有笔记
+/// 时“追加”一行写清原因且不可点，用户仍可从“新建笔记”开始。
+Future<NoteSaveTarget?> showNoteSaveTarget(
+  BuildContext context, {
+  bool hasNotes = true,
+}) => showZhixinSheet<NoteSaveTarget>(
+  context: context,
+  title: '转存为笔记',
+  subtitle: '新建一份笔记，或把这段内容接在已有笔记第 1 页的末尾。',
+  builder: (context) => ZhixinSheetList(
+    children: [
+      GroupCard(
+        children: [
+          ZhixinSheetOption(
+            key: const ValueKey('note-target-create'),
+            icon: FLucideIcons.filePlus,
+            title: '新建笔记',
+            subtitle: '写入一份新笔记与第 1 页正文，来源记在这份笔记上',
+            onPress: () => Navigator.of(context).pop(NoteSaveTarget.create),
+          ),
+          ZhixinSheetOption(
+            key: const ValueKey('note-target-append'),
+            icon: FLucideIcons.notebookPen,
+            title: '追加到已有笔记',
+            subtitle: hasNotes ? '写进那份笔记第 1 页正文末尾，用分隔线隔开' : '还没有笔记，可以先选“新建笔记”',
+            onPress: hasNotes
+                ? () => Navigator.of(context).pop(NoteSaveTarget.append)
+                : null,
+          ),
+        ],
+      ),
+    ],
+  ),
+);
+
+/// 选一份笔记追加：只列 `source_kind=note` 的材料，按最近改动从新到旧。
+///
+/// 没有笔记时给一句可行动的说明并返回空；读取失败同样返回空，说明交给提示。
+Future<Material?> showNotePicker(
+  BuildContext context, {
+  String? initialMaterialId,
+}) async {
+  final List<Material> notes;
+  try {
+    final all = await AppScope.of(context).library.material.list();
+    notes =
+        all
+            .where((item) => item.sourceKind == MaterialSourceKind.manual)
+            .toList()
+          ..sort((a, b) {
+            final left = a.updatedAt?.millisecondsSinceEpoch ?? 0;
+            final right = b.updatedAt?.millisecondsSinceEpoch ?? 0;
+            return right.compareTo(left);
+          });
+  } catch (error, stack) {
+    if (!context.mounted) return null;
+    showToast(
+      context,
+      describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取笔记列表',
+        kind: 'note_picker_read',
+        kept: '笔记没有改动',
+        next: retryReopen,
+      ),
+    );
+    return null;
+  }
+  if (!context.mounted) return null;
+  if (notes.isEmpty) {
+    showToast(context, '还没有可以追加的笔记，可以先选“新建笔记”');
+    return null;
+  }
+  final picked = await showZhixinSheet<Material>(
+    context: context,
+    title: '追加到哪份笔记',
+    subtitle: '只会写进这份笔记第 1 页的末尾，不新建页面。',
+    detents: const [0.55, 0.9],
+    builder: (context) => ZhixinSheetList(
+      children: [
+        GroupCard(
+          children: [
+            for (final note in notes)
+              ZhixinSheetOption(
+                key: ValueKey('note-pick-${note.id}'),
+                title: note.title,
+                subtitle: '笔记 · ${note.effectiveTotalPages} 页',
+                selected: note.id == initialMaterialId,
+                onPress: () => Navigator.of(context).pop(note),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+  return picked;
+}
+
 /// 选择材料与页码；没有材料时提示先去记录里导入。
 ///
 /// 第一步按标题、来源和页标签过滤候选材料，第二步选页码。过滤只在本机进行

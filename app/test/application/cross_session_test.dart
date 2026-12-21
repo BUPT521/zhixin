@@ -87,7 +87,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
     role: MessageRole.assistant,
     content: '先想 P(AB)',
     attemptId: helped.id,
-    payload: const ChatMessagePayload(helpKind: 'hint'),
+    payload: const ChatMessagePayload(fromModel: true),
   );
   await updateRow(
     db,
@@ -405,7 +405,7 @@ void main() {
           role: MessageRole.assistant,
           content: '先想 P(AB) 与 P(B) 的关系。',
           attemptId: attempt.id,
-          payload: const ChatMessagePayload(helpKind: 'hint'),
+          payload: const ChatMessagePayload(fromModel: true),
         );
       }
       await updateRow(

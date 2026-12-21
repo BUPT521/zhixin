@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/study.dart';
+import '../../domain/models/write_result.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
+import '../shared/undo_feedback.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
 
@@ -29,7 +31,7 @@ class RecordActions {
   /// 写入成功之后的回调；记录页由订阅带回重读，查找页据此按当前条件重查。
   final VoidCallback? onChanged;
 
-  /// 改归属：先读这条记录当前的归属，再让用户选择，保存之后通知调用方。
+  /// 改标签：先读这条记录当前的标签，再让用户多选，保存之后通知调用方。
   ///
   /// 读取与保存的失败都只给一句可行动的说明，异常本身写进本机诊断记录。
   Future<void> changeGoal(String conversationId) async {
@@ -54,16 +56,18 @@ class RecordActions {
       return;
     }
     if (!context.mounted || record == null) return;
-    final choice = await showGoalChoice(
+    final picked = await showTagPickerFor(
       context,
-      goals: goals,
-      initialGoalId: record.goalId,
-      title: '这条讨论属于哪个标签',
-      note: '标签用于筛选与整理，已有讨论保持原样。',
+      selected: record.tags,
+      title: '这条讨论的标签',
     );
-    if (choice == null || !context.mounted) return;
+    if (picked == null || !context.mounted) return;
+    final before = {for (final tag in record.tags) tag.id};
+    final after = {for (final tag in picked) tag.id};
+    if (before.length == after.length && before.containsAll(after)) return;
+    final WriteResult result;
     try {
-      await scope.chat.discussion.setGoal(conversationId, choice.goalId);
+      result = await scope.chat.discussion.setTags(conversationId, picked);
     } catch (error, stack) {
       if (!context.mounted) return;
       showToast(
@@ -74,13 +78,30 @@ class RecordActions {
           stack,
           action: '更改讨论的标签',
           kind: 'records_goal',
-          kept: '原来的归属没有改动',
+          kept: '原来的标签没有改动',
           next: retryReselect,
         ),
       );
       return;
     }
     if (!context.mounted) return;
+    if (!result.changed) {
+      showToast(context, result.skippedReason ?? '标签没有变化');
+      onChanged?.call();
+      return;
+    }
+    // 改标签也写一条回执：提示条上的“撤销”把标签恢复成修改前的选择。
+    final receiptId = result.receiptId;
+    if (receiptId == null) {
+      showToast(context, '已更新讨论标签');
+    } else {
+      showActionToast(
+        context,
+        '已更新讨论标签',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
+    }
     onChanged?.call();
   }
 
@@ -102,8 +123,9 @@ class RecordActions {
       destructive: true,
     );
     if (!confirmed || !context.mounted) return false;
+    final WriteResult result;
     try {
-      await AppScope.of(context).chat.discussion.clear(conversationId);
+      result = await AppScope.of(context).chat.discussion.clear(conversationId);
     } catch (error, stack) {
       if (!context.mounted) return false;
       showToast(
@@ -121,7 +143,18 @@ class RecordActions {
       return false;
     }
     if (!context.mounted) return false;
-    showToast(context, '已清空这条记录');
+    // 清空写的是可撤销回执：提示条上的“撤销”把这条记录连同消息从回收站恢复。
+    final receiptId = result.receiptId;
+    if (receiptId == null) {
+      showToast(context, '已清空这条记录');
+    } else {
+      showActionToast(
+        context,
+        '已清空这条记录',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, receiptId),
+      );
+    }
     onChanged?.call();
     return true;
   }
