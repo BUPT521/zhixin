@@ -2,7 +2,7 @@
 
 ## 状态
 
-已取代，见 [ADR-0006](0006-诊断报告的采集范围.md)；自建上报服务由 [ADR-0130](0130-错误上报改用自建Bugsink并让内测包默认开启.md) 改为 Bugsink，采集范围仍按 ADR-0006。
+已取代，采集范围按 [ADR-0006](0006-诊断报告的采集范围.md) 执行；自建上报服务由 [ADR-0130](0130-错误上报改用自建Bugsink并让内测包默认开启.md) 改为 Bugsink。
 
 ## 日期
 
@@ -20,7 +20,7 @@ Sentry 可以自建，事件与堆栈留在自己的服务器上，适合学习�
 
 删除本机的崩溃 JSON 文件与 `CrashLog`，所有 `record` 调用改走一个 `Diagnostics` 门面：它把异常交给 Sentry，测试里换成空实现。启动计数与崩溃率用 Sentry 的 session 统计，不再本地记。
 
-初始化放在 `runApp` 之前，关闭个人信息（`sendDefaultPii: false`）、截图与视图层级，`beforeSend` 去掉消息正文、`extra` 里的学习内容、SQL、绑定参数与本机路径，`beforeBreadcrumb` 去掉文本输入类面包屑；先只收错误与 session，`tracesSampleRate` 取 0，稳定后再开少量性能采样。
+初始化放在 `runApp` 之前，关闭个人信息（`sendDefaultPii: false`）、截图与视图层级，`beforeSend` 去掉消息正文、`extra` 里的学习内容、SQL、绑定参数与本机路径，`beforeBreadcrumb` 去掉文本输入类面包屑；先只收错误与 session，`tracesSampleRate` 取 0。
 
 设置页增加“发送崩溃报告”开关。开发包默认开，正式包默认关、由用户主动打开；开关状态写在应用私有目录的小文件里，启动时先读取，关闭时不初始化 Sentry，也不产生网络请求。
 

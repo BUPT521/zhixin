@@ -12,7 +12,7 @@
 
 [ADR-0050](0050-客户端统一为知新服务.md) 删掉自填 Key 直连之后，客户端只连接知新服务的模型代理，协议层不再需要在几种线格式之间切换：请求体与增量解析都只有一种。协议文件于是留下三类只在某种线格式下成立的写法。第一类是 `LlmWire`、`ChatWire`、`LlmDecoder`、`ChatDecoder` 四个抽象，各只有一个实现，读代码要先跳过一层才知道请求长什么样。第二类是 Responses 遗留的 `reasoningItems`：字段沿到消息、回复与增量三层，每层都要算进上下文预算、去重与续接判断，但当前没有任何线格式会填充它。第三类是只为兼容其他提供方写的分支，例如 `max_tokens` 与 `max_completion_tokens` 二选一、两种 `input_tokens` 用量字段名（见 [ADR-0029](0029-模型来源路由与嵌入代理.md)）。
 
-服务端代理在这一阶段固定转发一种格式，客户端跟着定的格式写完之后，上面三类写法都不再有读者。同时，OpenAI 现行的对话接口是 Responses，工具调用以 `function_call` 与 `function_call_output` 两种条目进出，与 Chat Completions 的 `tool_calls` 与 `tool` 角色消息并列，理解一套再不懂另一套反而增加联调成本。嵌入接口本身没有换名字，现行的通用形状仍是 `POST /embeddings`，`input` 为字符串或数组，响应为 `data[]` 按 `index` 排序。
+服务端代理在这一阶段固定转发一种格式，客户端跟着定的格式写完之后，上面三类写法都不再有读者。同时，OpenAI 现行的对话接口是 Responses，工具调用以 `function_call` 与 `function_call_output` 两种条目进出，与 Chat Completions 的 `tool_calls` 与 `tool` 角色消息并列，两套格式并存会增加联调成本。嵌入接口本身没有换名字，现行的通用形状仍是 `POST /embeddings`，`input` 为字符串或数组，响应为 `data[]` 按 `index` 排序。
 
 ## 决定
 

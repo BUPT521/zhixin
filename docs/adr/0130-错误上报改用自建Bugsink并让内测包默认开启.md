@@ -10,9 +10,9 @@
 
 ## 背景
 
-[ADR-0005](0005-崩溃与诊断上报改用自建sentry.md)与[ADR-0006](0006-诊断报告的采集范围.md)定下自建 Sentry 与脱敏后的采集范围，客户端已经接入 `sentry_flutter`，但仓库里一直没有实例地址、部署脚本与 `SENTRY_DSN`，发版任务拿不到 DSN 就静默跳过初始化。真机走查发现的错误只写在本机 `diagnostics.json`，用户不提交反馈时，维护者拿不到远端事件。
+[ADR-0005](0005-崩溃与诊断上报改用自建sentry.md)与[ADR-0006](0006-诊断报告的采集范围.md)定下自建 Sentry 与脱敏后的采集范围，客户端已经接入 `sentry_flutter`，但仓库里一直没有实例地址、部署脚本与 `SENTRY_DSN`，发版任务无法取得 DSN 时静默跳过初始化。真机走查发现的错误只写在本机 `diagnostics.json`，用户不提交反馈时，维护者无法取得远端事件。
 
-第一套服务器是 2 vCPU、1682 MB 内存、2 GB swap、40 GB 磁盘的阿里云 ECS，Docker 已停用，Docker Hub 不可达。官方 Sentry 自建文档要求 4 核、16 GB 内存、16 GB swap 与 20 GB 可用磁盘，这台机器放不下。Bugsink 2.7.3 是单个 Django 应用，使用 SQLite 与 Snappea 后台进程，兼容 Sentry SDK 的错误上报协议，内存占用在一百兆量级，支持按新问题、回归与解除静默发送邮件。团队需要的是客户端错误归类与告警，不需要性能追踪、会话回放或指标，Bugsink 的能力边界与这个需求一致。
+第一套服务器是 2 vCPU、1682 MB 内存、2 GB swap、40 GB 磁盘的阿里云 ECS，Docker 已停用，Docker Hub 不可达。官方 Sentry 自建文档要求 4 核、16 GB 内存、16 GB swap 与 20 GB 可用磁盘，这台机器的配置低于这一要求。Bugsink 2.7.3 是单个 Django 应用，使用 SQLite 与 Snappea 后台进程，兼容 Sentry SDK 的错误上报协议，内存占用在一百兆量级，支持按新问题、回归与解除静默发送邮件。团队需要的是客户端错误归类与告警，不需要性能追踪、会话回放或指标，Bugsink 的能力边界与这个需求一致。
 
 ## 决定
 
@@ -35,7 +35,7 @@
 ## 替代方案
 
 - 官方 Sentry：能力完整，但最低资源要求是这台机器的十倍左右，Docker Hub 又不通，没有采纳。
-- GlitchTip：同样兼容 Sentry SDK，文档建议 512 MB，但需要 Web、Worker、PostgreSQL 与 Redis 多个进程；这台机器已经在跑 API、PostgreSQL、OpenList 与 AstrBot，余量不足以再加一套多进程栈，没有采纳。
+- GlitchTip：同样兼容 Sentry SDK，文档建议 512 MB，但需要 Web、Worker、PostgreSQL 与 Redis 多个进程；这台机器已经在运行 API、PostgreSQL、OpenList 与 AstrBot，余量不足以再加一套多进程栈，没有采纳。
 - 在现有 Go 服务里增加错误接收接口：不需要新进程，但要自己实现 Sentry 信封协议、问题归并、告警与查看页面，维护量大于部署 Bugsink，没有采纳。
 
 ## 影响
