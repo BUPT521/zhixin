@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/attachment_store.dart';
 import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:drift/drift.dart' show DatabaseConnectionUser;
 
 import '../support/test_db.dart';
 
@@ -261,4 +263,73 @@ void main() {
       contains(hash),
     );
   });
+
+  test('扫描之后新提交的引用在删除前复核并保留缓存', () async {
+    await insertRow(db, 'material', {
+      'id': 'mat-late',
+      'title': '讲义',
+      'source_kind': 'text',
+      'created_at': '2026-12-16 09:00:00',
+      'updated_at': '2026-12-16 09:00:00',
+    });
+    final images = Directory('${root.path}/question_images');
+    await images.create(recursive: true);
+    final late = File('${images.path}/late.jpg');
+    await late.writeAsBytes([3]);
+
+    // 第一次扫描完成之后、删除之前插入一条材料页引用，模拟另一处提交。
+    final executor = _LateReferenceExecutor(
+      db,
+      afterFirstScan: () => insertRow(db, 'material_page', {
+        'id': 'page-late',
+        'material_id': 'mat-late',
+        'page_no': 1,
+        'content': '新页',
+        'image_hash': 'late.jpg',
+        'created_at': '2026-12-16 10:00:00',
+        'updated_at': '2026-12-16 10:00:00',
+      }),
+    );
+
+    await AttachmentStore(filesDir: root.path).cleanupUnreferenced(executor);
+
+    expect(await late.exists(), isTrue, reason: '删除前重读引用，保留刚提交的图片');
+  });
+}
+
+/// 每轮引用扫描都要读一次材料页；在第二轮的材料页查询之前插入一条新引用，
+/// 用来核对清理删除前的复核。按最近一次扫描的表名触发，不依赖查询总次数。
+class _LateReferenceExecutor implements RawExecutor {
+  _LateReferenceExecutor(this._inner, {required this.afterFirstScan});
+
+  final RawExecutor _inner;
+  final Future<void> Function() afterFirstScan;
+  int _pageReads = 0;
+
+  @override
+  DatabaseConnectionUser? get driftConnection => _inner.driftConnection;
+
+  @override
+  Future<int> execute(String sql, [List<Object?>? arguments]) =>
+      _inner.execute(sql, arguments);
+
+  @override
+  Future<List<Map<String, Object?>>> rawQuery(
+    String sql, [
+    List<Object?>? arguments,
+  ]) async {
+    if (sql.contains('material_page')) {
+      _pageReads++;
+      if (_pageReads == 2) await afterFirstScan();
+    }
+    return _inner.rawQuery(sql, arguments);
+  }
+
+  @override
+  Future<T> selectGenerated<T>(Future<T> Function(AppDatabase db) query) =>
+      _inner.selectGenerated(query);
+
+  @override
+  Future<T> writeGenerated<T>(Future<T> Function(AppDatabase db) query) =>
+      _inner.writeGenerated(query);
 }
