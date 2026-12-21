@@ -60,9 +60,11 @@ Future<bool> showRestoreConfirmDialog(
   );
 }
 
-/// 从 `.zhixin.zip` 数据包或云端整库备份恢复：预检、确认、覆盖当前空间与重基线。
+/// 从 `.zhixin.zip` 数据包或云端整库备份恢复：预检、确认、覆盖当前空间。
 ///
-/// 备份包不加密，导出与恢复界面在同一处说明；恢复只接受这一种包格式。
+/// 备份包不加密，导出与恢复界面在同一处说明；恢复只接受这一种包格式。恢复后
+/// 同步停在与云端不一致的状态，重建云端基线由用户在同步提示里另行确认，本入口
+/// 不发起重基线。
 Future<String?> runPackageRestore(
   BuildContext context, {
   String? presetPath,
@@ -150,7 +152,7 @@ Future<String?> runPackageRestore(
             '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
             '恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。',
           ],
-          rollbackLine: '若已登录账号，恢复完成后将自动重建云端基线。',
+          rollbackLine: '若已登录账号，恢复后同步保持暂停并标记为仅本机已恢复；重建云端基线需要你另行确认。',
         ),
       );
       if (!confirmed) return null;
