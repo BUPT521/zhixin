@@ -409,7 +409,14 @@ class AccountService {
     if (epoch != _epoch) return;
     _advanceEpoch();
     await _serializeIdentityWrite(store.clear);
-    await onSignedOut?.call(deleteSpace);
+    final signedOut = onSignedOut;
+    if (signedOut != null) {
+      await signedOut(deleteSpace);
+    } else {
+      // 没有空间切换入口时不换库，但同步状态与待执行的重试仍要一起清掉，
+      // 否则退登之后后台还会按旧账号的位置继续推送。
+      await _clearSyncState();
+    }
   }
 
   /// 删除账号及其云端数据，并通知应用删除对应的本机空间。
