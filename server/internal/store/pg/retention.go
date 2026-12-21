@@ -6,6 +6,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/retention"
 	"github.com/BUPT521/zhixin/server/internal/store/db"
+	"github.com/jackc/pgx/v5"
 )
 
 // RecordInstallActive 在同一事务里写入匿名活跃、全设备日活（含可选的版本与
@@ -133,6 +134,15 @@ func (s *Store) PruneUsersBefore(ctx context.Context, before string) error {
 		return err
 	}
 	return s.q.PruneUserActiveBefore(ctx, date)
+}
+
+// BeginRetentionRead 让同一份报告的日活、功能使用和留存共享只读快照。
+func (s *Store) BeginRetentionRead(ctx context.Context) (retention.Reader, func(), error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &Store{q: s.q.WithTx(tx)}, func() { _ = tx.Rollback(context.Background()) }, nil
 }
 
 // DailyInstallActive 按自然日汇总匿名安装数。区间只影响读取，判断自然日的时区
@@ -263,14 +273,6 @@ func (s *Store) DistinctUserActiveSince(ctx context.Context, since string) (int6
 	return s.q.DistinctUserActiveSince(ctx, date)
 }
 
-func (s *Store) FeatureActiveInstallsSince(ctx context.Context, since string) (int64, error) {
-	date, err := pgDate(since)
-	if err != nil {
-		return 0, err
-	}
-	return s.q.FeatureActiveInstallsSince(ctx, date)
-}
-
 func (s *Store) FeatureUsedInstallsSince(ctx context.Context, since string) ([]retention.FeatureCount, error) {
 	date, err := pgDate(since)
 	if err != nil {
@@ -283,22 +285,6 @@ func (s *Store) FeatureUsedInstallsSince(ctx context.Context, since string) ([]r
 	out := make([]retention.FeatureCount, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, retention.FeatureCount{Feature: row.Feature, Installs: row.Installs})
-	}
-	return out, nil
-}
-
-func (s *Store) FeatureActiveDailySince(ctx context.Context, since string) ([]retention.DayCount, error) {
-	date, err := pgDate(since)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.q.FeatureActiveDailySince(ctx, date)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]retention.DayCount, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, retention.DayCount{Day: row.Day.Time, Count: row.Installs})
 	}
 	return out, nil
 }

@@ -134,28 +134,29 @@ type Reader interface {
 	DistinctDeviceActiveSince(ctx context.Context, since string) (int64, error)
 	DistinctInstallActiveSince(ctx context.Context, since string) (int64, error)
 	DistinctUserActiveSince(ctx context.Context, since string) (int64, error)
-	// FeatureActiveInstallsSince 是功能使用率分母（全设备日活的去重安装数）。
-	FeatureActiveInstallsSince(ctx context.Context, since string) (int64, error)
 	// FeatureUsedInstallsSince 返回区间内各功能使用安装数。
 	FeatureUsedInstallsSince(ctx context.Context, since string) ([]FeatureCount, error)
-	// FeatureActiveDailySince / FeatureUsedDailySince 返回逐日分母和逐日功能数。
-	FeatureActiveDailySince(ctx context.Context, since string) ([]DayCount, error)
 	FeatureUsedDailySince(ctx context.Context, since string) ([]DayFeatureCount, error)
+}
+
+// SnapshotSource 保证一次报告中的各项计数来自同一份数据，调用方读完后释放快照。
+type SnapshotSource interface {
+	BeginRetentionRead(ctx context.Context) (Reader, func(), error)
 }
 
 // Reporter 把读取层的行整理成固定天数的报告，缺的日期补零。时区取自
 // ZHIXIN_TIMEZONE，与写入时决定自然日的时区一致，否则跨零点的上报会落到另一天。
 type Reporter struct {
-	reader Reader
+	source SnapshotSource
 	loc    *time.Location
 	now    func() time.Time
 }
 
-func NewReporter(reader Reader, loc *time.Location) *Reporter {
+func NewReporter(source SnapshotSource, loc *time.Location) *Reporter {
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &Reporter{reader: reader, loc: loc, now: time.Now}
+	return &Reporter{source: source, loc: loc, now: time.Now}
 }
 
 // Report 读取包含今天在内、往前 days 天的活跃与留存。区间下界按自然日算，
@@ -164,73 +165,86 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	if days < 1 || days > ReportMaxDays {
 		return Report{}, fmt.Errorf("%w: days must be 1 to %d", ErrInvalidRange, ReportMaxDays)
 	}
+	reader, release, err := r.source.BeginRetentionRead(ctx)
+	if err != nil {
+		return Report{}, fmt.Errorf("begin retention report: %w", err)
+	}
+	defer release()
 	today := r.now().In(r.loc)
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, r.loc)
 	first := today.AddDate(0, 0, 1-days)
 	since := first.Format(DayLayout)
 
-	installs, err := r.reader.DailyInstallActive(ctx, since)
+	installs, err := reader.DailyInstallActive(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read daily anonymous activity: %w", err)
 	}
-	users, err := r.reader.DailyUserActive(ctx, since)
+	users, err := reader.DailyUserActive(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read daily account activity: %w", err)
 	}
-	devices, err := r.reader.DailyDeviceActive(ctx, since)
+	devices, err := reader.DailyDeviceActive(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read daily device activity: %w", err)
 	}
-	cohorts, err := r.reader.InstallRetentionCohorts(ctx, since)
+	cohorts, err := reader.InstallRetentionCohorts(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read install retention: %w", err)
 	}
-	versions, err := r.reader.DeviceVersionSharesSince(ctx, since)
+	versions, err := reader.DeviceVersionSharesSince(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read install versions: %w", err)
 	}
-	platforms, err := r.reader.DevicePlatformSharesSince(ctx, since)
+	platforms, err := reader.DevicePlatformSharesSince(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read install platforms: %w", err)
 	}
 	window7 := today.AddDate(0, 0, -6).Format(DayLayout)
 	window28 := today.AddDate(0, 0, -27).Format(DayLayout)
 	windows := ActiveWindows{}
-	if windows.Devices7d, err = r.reader.DistinctDeviceActiveSince(ctx, window7); err != nil {
+	if windows.Devices7d, err = reader.DistinctDeviceActiveSince(ctx, window7); err != nil {
 		return Report{}, fmt.Errorf("read 7 day active devices: %w", err)
 	}
-	if windows.Devices28d, err = r.reader.DistinctDeviceActiveSince(ctx, window28); err != nil {
+	if windows.Devices28d, err = reader.DistinctDeviceActiveSince(ctx, window28); err != nil {
 		return Report{}, fmt.Errorf("read 28 day active devices: %w", err)
 	}
-	if windows.Installs7d, err = r.reader.DistinctInstallActiveSince(ctx, window7); err != nil {
+	if windows.Installs7d, err = reader.DistinctInstallActiveSince(ctx, window7); err != nil {
 		return Report{}, fmt.Errorf("read 7 day active installs: %w", err)
 	}
-	if windows.Installs28d, err = r.reader.DistinctInstallActiveSince(ctx, window28); err != nil {
+	if windows.Installs28d, err = reader.DistinctInstallActiveSince(ctx, window28); err != nil {
 		return Report{}, fmt.Errorf("read 28 day active installs: %w", err)
 	}
-	if windows.Users7d, err = r.reader.DistinctUserActiveSince(ctx, window7); err != nil {
+	if windows.Users7d, err = reader.DistinctUserActiveSince(ctx, window7); err != nil {
 		return Report{}, fmt.Errorf("read 7 day active users: %w", err)
 	}
-	if windows.Users28d, err = r.reader.DistinctUserActiveSince(ctx, window28); err != nil {
+	if windows.Users28d, err = reader.DistinctUserActiveSince(ctx, window28); err != nil {
 		return Report{}, fmt.Errorf("read 28 day active users: %w", err)
 	}
-	features, err := r.featureUsage(ctx, since)
-	if err != nil {
-		return Report{}, fmt.Errorf("read feature usage: %w", err)
-	}
-	features7, err := r.featureUsage(ctx, window7)
+	features7, err := featureUsage(ctx, reader, window7, windows.Devices7d)
 	if err != nil {
 		return Report{}, fmt.Errorf("read 7 day feature usage: %w", err)
 	}
-	features28, err := r.featureUsage(ctx, window28)
+	features28, err := featureUsage(ctx, reader, window28, windows.Devices28d)
 	if err != nil {
 		return Report{}, fmt.Errorf("read 28 day feature usage: %w", err)
 	}
-	activeDaily, err := r.reader.FeatureActiveDailySince(ctx, since)
-	if err != nil {
-		return Report{}, fmt.Errorf("read daily feature denominator: %w", err)
+	var features []FeatureUsage
+	switch days {
+	case 7:
+		features = features7
+	case 28:
+		features = features28
+	default:
+		active, err := reader.DistinctDeviceActiveSince(ctx, since)
+		if err != nil {
+			return Report{}, fmt.Errorf("read active devices: %w", err)
+		}
+		features, err = featureUsage(ctx, reader, since, active)
+		if err != nil {
+			return Report{}, fmt.Errorf("read feature usage: %w", err)
+		}
 	}
-	usedDaily, err := r.reader.FeatureUsedDailySince(ctx, since)
+	usedDaily, err := reader.FeatureUsedDailySince(ctx, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("read daily feature usage: %w", err)
 	}
@@ -282,10 +296,6 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	sort.Slice(out.Cohorts, func(i, j int) bool {
 		return out.Cohorts[i].FirstDay.Before(out.Cohorts[j].FirstDay)
 	})
-	activeByDay := make(map[string]int64, len(activeDaily))
-	for _, row := range activeDaily {
-		activeByDay[row.Day.Format(DayLayout)] = row.Count
-	}
 	usedByDay := make(map[string]map[string]int64, len(usedDaily))
 	for _, row := range usedDaily {
 		day := row.Day.Format(DayLayout)
@@ -297,7 +307,7 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	for i := range days {
 		day := first.AddDate(0, 0, i)
 		key := day.Format(DayLayout)
-		item := FeatureDay{Day: day, ActiveInstalls: activeByDay[key], Features: make([]FeatureCount, 0, len(FeatureNames))}
+		item := FeatureDay{Day: day, ActiveInstalls: byDay[key].Devices, Features: make([]FeatureCount, 0, len(FeatureNames))}
 		for _, feature := range FeatureNames {
 			item.Features = append(item.Features, FeatureCount{Feature: feature, Installs: usedByDay[key][feature]})
 		}
@@ -306,12 +316,8 @@ func (r *Reporter) Report(ctx context.Context, days int) (Report, error) {
 	return out, nil
 }
 
-func (r *Reporter) featureUsage(ctx context.Context, since string) ([]FeatureUsage, error) {
-	active, err := r.reader.FeatureActiveInstallsSince(ctx, since)
-	if err != nil {
-		return nil, err
-	}
-	used, err := r.reader.FeatureUsedInstallsSince(ctx, since)
+func featureUsage(ctx context.Context, reader Reader, since string, active int64) ([]FeatureUsage, error) {
+	used, err := reader.FeatureUsedInstallsSince(ctx, since)
 	if err != nil {
 		return nil, err
 	}

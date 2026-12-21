@@ -50,6 +50,14 @@ func TestOffsetTakesTheDefaultAndRejectsOutOfRange(t *testing.T) {
 	}
 }
 
+func TestQueryRejectsInvalidText(t *testing.T) {
+	for _, value := range []string{"a\x00b", "\xff"} {
+		if err := Query(value); err == nil {
+			t.Errorf("accepted query %q", value)
+		}
+	}
+}
+
 func TestQueryCountsRunesNotBytes(t *testing.T) {
 	if err := Query(strings.Repeat("知", MaxQuery)); err != nil {
 		t.Fatalf("%d 个汉字应当合法: %v", MaxQuery, err)

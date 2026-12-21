@@ -62,7 +62,7 @@ function renderRetention() {
 function renderRetentionKpis(daily, stats) {
   const latest = daily.at(-1);
   $('#retention-kpis').replaceChildren(
-    kpiCard({ label: '区间新增安装', value: number.format(stats.installs), subs: [`${stats.cohortCount} 个首次出现日批次`] }),
+    kpiCard({ label: '首次上报的匿名安装', value: number.format(stats.installs), subs: [`${stats.cohortCount} 个首次出现日批次`] }),
     kpiCard({
       label: '7 日加权留存',
       value: stats.weekInstalls ? retentionRate(stats.weekReturned, stats.weekInstalls) : '—',
@@ -121,8 +121,8 @@ function renderRetentionCohorts(cohorts, today) {
   for (const cohort of cohorts) {
     installs += cohort.installs;
     const age = retentionDays(cohort.first_day, today);
-    const weekClosed = age >= 7;
-    const monthClosed = age >= 28;
+    const weekClosed = age > 7;
+    const monthClosed = age > 28;
     if (weekClosed) {
       weekInstalls += cohort.installs;
       weekReturned += cohort.returned_7d;
@@ -147,7 +147,7 @@ function renderRetentionCohorts(cohorts, today) {
   }
 
   const parts = [];
-  if (cohorts.length) parts.push(`${number.format(installs)} 台新安装`);
+  if (cohorts.length) parts.push(`${number.format(installs)} 台首次上报的匿名安装`);
   if (weekInstalls) parts.push(`7 日留存 ${retentionRate(weekReturned, weekInstalls)}`);
   if (monthInstalls) parts.push(`28 日留存 ${retentionRate(monthReturned, monthInstalls)}`);
   $('#retention-summary').textContent = parts.length
@@ -223,15 +223,19 @@ function featureLabel(feature) {
   return FEATURE_LABELS[feature] || feature;
 }
 
+function featureRate(used, active) {
+  return used > active ? '上报不完整' : retentionRate(used, active);
+}
+
 function featureUsageCell(row) {
   const used = Number(row?.used_installs) || 0;
   const active = Number(row?.active_installs) || 0;
-  const width = active > 0 ? Math.min(100, (used / active) * 100) : 0;
+  const width = active > 0 && used <= active ? (used / active) * 100 : 0;
   const bar = el('span');
   bar.style.width = `${width.toFixed(1)}%`;
   return el('div', { class: 'retention-cell' },
     el('span', { class: 'retention-meter', 'aria-hidden': 'true' }, bar),
-    el('span', {}, `${retentionRate(used, active)} · ${number.format(used)} / ${number.format(active)}`),
+    el('span', {}, `${featureRate(used, active)} · ${number.format(used)} / ${number.format(active)}`),
   );
 }
 
@@ -267,7 +271,7 @@ function renderRetentionFeatures(report) {
       el('td', { class: 'mono nowrap' }, day.day),
       el('td', { class: 'numeric' }, number.format(day.active_installs)),
       ...featureIds.map((feature) => el('td', { class: 'numeric' },
-        retentionRate(counts.get(feature) || 0, day.active_installs))),
+        featureRate(counts.get(feature) || 0, day.active_installs))),
     ));
   }
 }
@@ -275,6 +279,7 @@ function renderRetentionFeatures(report) {
 function resetRetention() {
   retentionRequest?.abort();
   state.retention = null;
+  $('#retention-report').hidden = true;
 }
 
 export { loadRetention, resetRetention };

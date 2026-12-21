@@ -267,6 +267,18 @@ function renderEventDetail(detail) {
       extra ? el('div', { class: 'sub stack-frame-extra' }, extra) : null,
     ));
   });
+  const appFrames = frames.querySelectorAll('.is-app').length;
+  if (appFrames && appFrames < ordered.length) {
+    const filter = el('button', { type: 'button', class: 'ghost sm', 'aria-pressed': 'false',
+      onclick: () => {
+        const onlyApp = filter.getAttribute('aria-pressed') !== 'true';
+        filter.setAttribute('aria-pressed', String(onlyApp));
+        for (const frame of frames.querySelectorAll('.stack-frame:not(.is-app)')) frame.hidden = onlyApp;
+        filter.textContent = onlyApp ? '显示全部堆栈帧' : '只看应用帧（' + appFrames + '）';
+      },
+    }, '只看应用帧（' + appFrames + '）');
+    box.append(filter);
+  }
   box.append(frames);
 }
 
@@ -292,27 +304,39 @@ $('#refresh-errors').addEventListener('click', () => loadErrors(false));
 $('#errors-more').addEventListener('click', () => loadErrors(true));
 $('#error-events-more').addEventListener('click', () => loadEvents(true));
 
-function resetErrors() {
-  state.request?.abort();
+function clearIssue() {
   state.detailRequest?.abort();
   state.eventsRequest?.abort();
   state.eventRequest?.abort();
-  state.issues = [];
-  state.nextCursor = '';
-  state.total = 0;
+  state.detailRequest = state.eventsRequest = state.eventRequest = null;
   state.issue = null;
   state.events = [];
   state.eventsNextCursor = '';
   state.eventsTotal = 0;
   state.selectedEventId = '';
+  $('#error-event-list').replaceChildren();
+  $('#error-event-detail').replaceChildren();
+  $('#error-issue-title').textContent = '';
+  $('#error-issue-type').textContent = '';
+}
+
+$('#error-detail-dialog').addEventListener('close', () => {
+  if (!$('#error-detail-dialog').open) clearIssue();
+});
+
+function resetErrors() {
+  state.request?.abort();
+  state.request = null;
+  state.issues = [];
+  state.nextCursor = '';
+  state.total = 0;
+  clearIssue();
   $('#errors-rows').replaceChildren();
   $('#errors-summary').textContent = '';
   $('#errors-report').hidden = true;
   $('#errors-unconfigured').hidden = true;
   clearBanner('errors-status-banner');
   clearBanner('error-detail-banner');
-  $('#error-event-list').replaceChildren();
-  $('#error-event-detail').replaceChildren();
   $('#error-detail-dialog').close();
 }
 

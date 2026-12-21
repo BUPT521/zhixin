@@ -7,10 +7,45 @@ import (
 	"time"
 )
 
-func newTestReporter(store Reader, loc *time.Location, now time.Time) *Reporter {
+func newTestReporter(store SnapshotSource, loc *time.Location, now time.Time) *Reporter {
 	reporter := NewReporter(store, loc)
 	reporter.now = func() time.Time { return now }
 	return reporter
+}
+
+func TestRetentionReadKeepsConcurrentPingOutOfCurrentReport(t *testing.T) {
+	store := OpenTestStore(t)
+	ctx := t.Context()
+	reader, release, err := store.BeginRetentionRead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	const day = "2026-11-30"
+	if n, err := reader.DistinctDeviceActiveSince(ctx, day); err != nil || n != 0 {
+		t.Fatalf("initial devices = %d, err = %v", n, err)
+	}
+	if err := store.RecordDeviceActive(ctx, "device", day, "", "", []string{"search"}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := reader.FeatureUsedDailySince(ctx, day); err != nil || len(rows) != 0 {
+		t.Fatalf("snapshot changed: %v, err = %v", rows, err)
+	}
+	reporter := newTestReporter(store, time.UTC, time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	for _, days := range []int{7, 28, 30} {
+		report, err := reporter.Report(ctx, days)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.FeatureDaily[days-1].ActiveInstalls != 1 || report.Daily[days-1].Devices != 1 {
+			t.Fatalf("new report missing device for %d days", days)
+		}
+		for _, f := range report.Features {
+			if f.Feature == "search" && (f.UsedInstalls != 1 || f.ActiveInstalls != 1) {
+				t.Fatalf("usage = %+v", f)
+			}
+		}
+	}
 }
 
 // TestReporterFillsDaysAndGroupsCohorts 核对后台报告的三个口径：区间内没有活跃
