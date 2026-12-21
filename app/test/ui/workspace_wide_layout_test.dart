@@ -15,6 +15,7 @@ import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import '../support/app_settle.dart';
+import '../support/counting_animation.dart';
 import 'workspace_support.dart';
 
 /// 平板与横屏（界面重设计方案第 6 节）：左侧竖排导航、学习库左右分栏、题目页
@@ -530,5 +531,33 @@ void main() {
     await expectRowsClearBar('材料', 'records-materials-list');
     await expectRowsClearBar('讨论', 'records-discussions-list');
     expect(tester.takeException(), isNull);
+  });
+
+  test('右栏过渡曲线经 CurveTween 现推，反复构建不向路由动画登记监听', () {
+    final parent = CountingAnimation();
+    for (var i = 0; i < 300; i++) {
+      paneFadeAnimation(parent);
+    }
+    expect(parent.statusListenerAdds, 0, reason: '派生动画不向父动画挂状态监听');
+    expect(parent.listenerAdds, 0, reason: '派生动画不向父动画挂值监听');
+    // 计数替身本身有效：挂一个监听就该记一次，上面的零才不是空断言。
+    parent.addStatusListener((_) {});
+    expect(parent.statusListenerAdds, 1, reason: '计数替身本身生效');
+  });
+
+  test('右栏过渡的淡入值与 Curves.easeOut 逐点一致，进退两个方向相同', () {
+    final parent = CountingAnimation();
+    final fade = paneFadeAnimation(parent);
+    for (final status in [AnimationStatus.forward, AnimationStatus.reverse]) {
+      parent.status = status;
+      for (final t in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]) {
+        parent.value = t;
+        expect(
+          fade.value,
+          Curves.easeOut.transform(t),
+          reason: '$status 行程 $t 处的淡入值应与 easeOut 一致',
+        );
+      }
+    }
   });
 }

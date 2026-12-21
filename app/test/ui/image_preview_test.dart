@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import 'package:zhixin/ui/shared/image_preview.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
+import '../support/counting_animation.dart';
+
 Widget _host(Widget child, {bool toast = false}) => forui.FTheme(
   data: zhixinForuiTheme,
   child: MaterialApp(
@@ -100,5 +102,41 @@ void main() {
 
     expect(find.text('这张原图在本机已经找不到'), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsNothing);
+  });
+
+  test('双击放大的动画经 CurveTween 现推，反复双击不向控制器登记监听', () {
+    final parent = CountingAnimation();
+    final begin = Matrix4.identity();
+    final end = Matrix4.diagonal3Values(2.5, 2.5, 1);
+    for (var i = 0; i < 100; i++) {
+      zoomAnimation(parent, begin: begin, end: end);
+    }
+    expect(parent.statusListenerAdds, 0, reason: '派生动画不向控制器挂状态监听');
+    expect(parent.listenerAdds, 0, reason: '派生动画不向控制器挂值监听');
+    // 计数替身本身有效：挂一个监听就该记一次，上面的零才不是空断言。
+    parent.addStatusListener((_) {});
+    expect(parent.statusListenerAdds, 1, reason: '计数替身本身生效');
+  });
+
+  test('双击放大的矩阵按 springSnappy 逐点推得，落定在 2.5 倍', () {
+    final parent = CountingAnimation();
+    final begin = Matrix4.identity();
+    final end = Matrix4.diagonal3Values(2.5, 2.5, 1);
+    final animation = zoomAnimation(parent, begin: begin, end: end);
+    final tween = Matrix4Tween(begin: begin, end: end);
+    final curve = const ZhixinMotion().springSnappy;
+    for (final t in [0.0, 0.2, 0.5, 0.8, 1.0]) {
+      parent.value = t;
+      expect(
+        animation.value.storage,
+        tween.transform(curve.transform(t)).storage,
+        reason: '行程 $t 处的缩放矩阵应与弹簧曲线一致',
+      );
+    }
+    expect(
+      animation.value.getMaxScaleOnAxis(),
+      closeTo(2.5, 1e-9),
+      reason: '双击放大停在 2.5 倍，与改动前的终点一致',
+    );
   });
 }
