@@ -1,10 +1,8 @@
-/// 人格对象：名称、说明、作者与设定文本，按 JSON 存在 `app_meta` 里。
+/// 人格对象：名称、说明、作者与设定文本，按 JSON 存在同步表 `setting` 里。
 ///
 /// 人格是纯文本配置，不含代码；同一时间只启用一个。设定文本按 Unicode 码位
 /// 计数，上限 [personaTextLimit]，超过时拒绝并说明超出多少字，不静默截断。
 library;
-
-import 'dart:convert';
 
 import '../rules/text.dart';
 
@@ -38,6 +36,8 @@ final class Persona {
   };
 
   /// 从 JSON 读取一份人格；字段缺失或类型不对时返回空，由调用方决定跳过。
+  ///
+  /// 本版本不认识的成员不参与构造，写回时由调用方保留在设置行里（A3）。
   static Persona? tryFromJson(Object? value) {
     if (value is! Map) return null;
     final id = value['id'];
@@ -107,25 +107,6 @@ final class PersonaNotFound implements Exception {
 
   @override
   String toString() => '没有这个人格：$id';
-}
-
-/// 把人格列表编码成 `persona.items` 的 JSON；只写展示与提示词需要的字段。
-String encodePersonaItems(List<Persona> items) =>
-    jsonEncode([for (final item in items) item.toJson()]);
-
-/// 读取 `persona.items`；整体不是 JSON 数组时返回空值，条目不合格的跳过。
-///
-/// 返回空值表示这一项内容坏了，与“清单是空列表”分开：调用方据此保留上一次
-/// 读到的人格并给出说明，而不是静默换回内置人格。
-List<Persona>? decodePersonaItems(String raw) {
-  Object? value;
-  try {
-    value = jsonDecode(raw);
-  } on FormatException {
-    return null;
-  }
-  if (value is! List) return null;
-  return [for (final entry in value) ?Persona.tryFromJson(entry)];
 }
 
 /// 从纯文本分享内容解析出的待确认人格字段；各字段均可空或空白，交由界面补充或校验。

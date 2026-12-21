@@ -62,7 +62,7 @@ const outlineReviewerPersona = Persona(
       '有不确定的地方如实说明边界，不替用户补造结论。',
 );
 
-/// 内置人格清单；第一次运行时写进 `persona.items`。
+/// 内置人格清单；不写入 `setting`，运行时与自定义人格合并展示。
 const builtinPersonas = [
   calmTeacherPersona,
   briefCoachPersona,
@@ -72,7 +72,7 @@ const builtinPersonas = [
 
 /// 首次初始化默认启用的人格（ADR-0154 决定 2）。
 ///
-/// 只在第一次写入内置人格清单时写进 `persona.active`；已有配置的设备不替用户
+/// 读不到 `persona.active` 时作为只读默认值；已有配置的设备不替用户
 /// 改动当前选择，用户之后仍可以在“对话与学习风格”里换用其他内置人格或停用。
 const String defaultPersonaId = 'calm-teacher';
 

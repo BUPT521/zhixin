@@ -607,8 +607,10 @@ class AppComposition {
       if (closing) return;
       await _open();
       if (closing) return;
-      _personas = PersonaCatalog(store: SettingsPersonaStore(_settings, clock));
-      await _personas.ensureInitialized();
+      _personas = PersonaCatalog(
+        store: SettingsPersonaStore(_settings, _transactions),
+      );
+      await _personas.load();
       if (closing) return;
       _cloudBackups = CloudBackupService(
         account: account,
@@ -857,7 +859,7 @@ class AppComposition {
         _searchIndexService?.invalidatePending();
       }),
     );
-    await _personas.ensureInitialized();
+    await _personas.load();
     await _invalidatePendingWork();
   }
 
@@ -1005,17 +1007,37 @@ class AppComposition {
   void dispose() => unawaited(close());
 }
 
-/// 基于 `app_meta` 的人格配置存储：应用装配时把设置仓接入人格清单接口。
+/// 以同步表 `setting` 为后端的人格配置存储：应用装配时把设置仓接入人格清单接口。
+///
+/// 一个自定义人格一行（`persona.item.<标识>`），`persona.active` 一行，写入走
+/// 应用统一的写事务并登记 `sync_outbox`，换设备之后照常同步（清单 B15）。
 final class SettingsPersonaStore implements PersonaStore {
-  const SettingsPersonaStore(this._settings, this._clock);
+  const SettingsPersonaStore(this._settings, this._transactions);
 
   final SettingsRepository _settings;
-  final Clock _clock;
+  final WriteTransactions _transactions;
 
   @override
-  Future<String?> read(String key) => _settings.metadata(key);
+  Future<Map<String, Object?>?> read(String key) => _settings.settingValue(key);
 
   @override
-  Future<void> write(String key, String value) =>
-      _settings.setMetadata(key, value, _clock());
+  Future<Map<String, Map<String, Object?>?>> readAll(String prefix) =>
+      _settings.settingValues(prefix);
+
+  @override
+  Future<void> merge(String key, Map<String, Object?> value) async {
+    await _transactions.run((txn) async {
+      final existing = await _settings.settingValue(key, transaction: txn);
+      await _settings.setSetting(key, {...?existing, ...value}, txn);
+      return txn.result();
+    });
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    await _transactions.run((txn) async {
+      await _settings.deleteSetting(key, txn);
+      return txn.result();
+    });
+  }
 }

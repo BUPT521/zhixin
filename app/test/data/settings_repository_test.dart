@@ -45,8 +45,10 @@ void main() {
     expect(await settings.metadata('use_system_camera'), '1');
     expect(committed.last, contains('app_meta'));
 
-    await settings.setMetadata('persona.active', 'p1', now);
-    expect(await settings.metadata('persona.active'), 'p1');
+    // 账号级设置（人格等）走同步表 `setting`，不再写 `app_meta`；这里只关心
+    // 本机空间级的元数据仍能写入并广播。
+    await settings.setMetadata('last_opened_tab', 'library', now);
+    expect(await settings.metadata('last_opened_tab'), 'library');
     await pumpEventQueue();
     expect(committed, hasLength(3));
     expect(committed.last, contains('app_meta'));

@@ -21,7 +21,7 @@ import '../design/zhixin_toast.dart';
 Future<void> showPersonaStyleSheet(BuildContext context) async {
   final catalog = AppScope.of(context).settings.personas;
   try {
-    await catalog.ensureInitialized();
+    await catalog.load();
   } catch (error, stack) {
     if (!context.mounted) return;
     showToast(

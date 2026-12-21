@@ -244,7 +244,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _activeStyleLabel = _styleLabel(personas));
   }
 
-  /// 人格清单损坏时在入口上先给出异常状态，打开面板可以重置或重新导入。
+  /// 有人格设置行读不出来时在入口上先给出异常状态，打开面板可以重置或重新导入。
   static String? _styleLabel(PersonaCatalog personas) =>
       personas.problem != null ? '人格清单异常' : personas.active?.name;
 

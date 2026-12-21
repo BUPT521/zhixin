@@ -1,42 +1,66 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
+import 'package:zhixin/domain/rules/uuid_v5.dart';
 import 'package:zhixin/platform/system_share_channel.dart';
 
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
-/// 人格清单损坏时的提示与恢复入口：保留上一次读到的人格，但必须告诉用户
-/// 可以重置为内置人格或重新导入，不能只显示“读不出来”。
+/// 人格设置存在同步表 `setting` 里：读不出来的自定义人格行只跳过这一行并
+/// 说明原因，界面提供重置入口；内置人格与默认值不预写。
 void main() {
   registerWorkspaceTests();
 
-  Future<void> corruptPersonaItems(WidgetTester tester) async {
+  /// 按升级投影的口径写入一行坏掉的自定义人格设置。
+  Future<void> corruptPersonaSetting(WidgetTester tester) async {
     await tester.runAsync(() async {
       await scope!.testing.db.execute(
-        "INSERT OR REPLACE INTO app_meta(key, value, updated_at) "
-        "VALUES('persona.items', '不是 JSON', '2026-12-01T00:00:00.000Z')",
+        'INSERT OR REPLACE INTO setting '
+        '(id, "key", value_json, created_at, updated_at, deleted_at) '
+        'VALUES (?, ?, ?, ?, ?, NULL)',
+        [
+          uuidV5('setting|persona.item.broken'),
+          'persona.item.broken',
+          '不是 JSON',
+          '2026-12-01T00:00:00.000Z',
+          '2026-12-01T00:00:00.000Z',
+        ],
       );
     });
   }
 
-  testWidgets('人格清单损坏时说明原因并可重置为内置人格', (tester) async {
+  Future<List<Map<String, Object?>>> settingRows(WidgetTester tester) async {
+    late List<Map<String, Object?>> rows;
+    await tester.runAsync(() async {
+      rows = await scope!.testing.db.rawQuery(
+        'SELECT * FROM setting ORDER BY "key"',
+      );
+    });
+    return rows;
+  }
+
+  testWidgets('人格设置读不出来时说明原因并可重置为内置人格', (tester) async {
     await openApp(tester);
-    await corruptPersonaItems(tester);
+    // 启动本身不写人格设置：内置人格与默认值只在代码里。
+    expect(await settingRows(tester), isEmpty, reason: '启动不预写任何人格设置行');
 
+    await corruptPersonaSetting(tester);
     await openMineEntry(tester, '对话与学习风格');
-    await waitFor(tester, find.textContaining('人格清单读不出来'));
+    await waitFor(tester, find.textContaining('条自定义人格设置读不出来'));
 
-    expect(find.textContaining('已保留上一次读到的人格'), findsOneWidget);
-    expect(find.textContaining('可以重置为内置人格，或重新导入'), findsOneWidget);
+    expect(find.textContaining('内置人格不受影响'), findsOneWidget);
+    expect(find.textContaining('可以重新导入'), findsOneWidget);
     expect(find.text('重置为内置人格'), findsOneWidget);
 
     await tester.tap(find.text('重置为内置人格'));
     await settle(tester);
 
-    expect(find.textContaining('人格清单读不出来'), findsNothing);
+    expect(find.textContaining('条自定义人格设置读不出来'), findsNothing);
     expect(find.text('重置为内置人格'), findsNothing);
     expect(scope!.settings.personas.problem, isNull);
     expect(
@@ -44,17 +68,70 @@ void main() {
       builtinPersonas.map((persona) => persona.id),
     );
     expect(scope!.settings.personas.active, isNull);
+    final rows = await settingRows(tester);
+    for (final row in rows.where(
+      (row) => (row['key']! as String).startsWith('persona.item.'),
+    )) {
+      expect(row['deleted_at'], isNotNull, reason: '自定义人格行全部软删');
+    }
+    final active = rows.singleWhere((row) => row['key'] == 'persona.active');
+    expect(active['value_json'], '{"id":null}');
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('人格清单损坏时设置入口标出异常', (tester) async {
+  testWidgets('人格设置读不出来时设置入口标出异常', (tester) async {
     await openApp(tester);
-    await corruptPersonaItems(tester);
+    await corruptPersonaSetting(tester);
 
     await openMineEntry(tester, '设置');
     await waitFor(tester, find.text('人格清单异常'));
 
     expect(find.text('人格清单异常'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('升级投影写进 setting 的自定义人格能在风格列表读到', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      await scope!.testing.db.execute(
+        'INSERT OR REPLACE INTO setting '
+        '(id, "key", value_json, created_at, updated_at, deleted_at) '
+        'VALUES (?, ?, ?, ?, ?, NULL)',
+        [
+          uuidV5('setting|persona.item.accept-captain'),
+          'persona.item.accept-captain',
+          jsonEncode({
+            'id': 'accept-captain',
+            'name': '验收船长',
+            'description': '语气沉稳，结尾带固定称呼',
+            'author': '验收样例',
+            'text': '称呼用户为船员，每次回答最后单独一行写验收船长。',
+          }),
+          '2026-12-01T00:00:00.000Z',
+          '2026-12-01T00:00:00.000Z',
+        ],
+      );
+      await scope!.testing.db.execute(
+        'INSERT OR REPLACE INTO setting '
+        '(id, "key", value_json, created_at, updated_at, deleted_at) '
+        'VALUES (?, ?, ?, ?, ?, NULL)',
+        [
+          uuidV5('setting|persona.active'),
+          'persona.active',
+          '{"id":"accept-captain"}',
+          '2026-12-01T00:00:00.000Z',
+          '2026-12-01T00:00:00.000Z',
+        ],
+      );
+    });
+
+    await openMineEntry(tester, '对话与学习风格');
+    await waitFor(tester, find.text('验收船长'));
+
+    expect(find.text('验收船长'), findsOneWidget);
+    expect(scope!.settings.personas.problem, isNull);
+    expect(scope!.settings.personas.activeId, 'accept-captain');
+    expect(scope!.settings.personas.active!.name, '验收船长');
     expect(tester.takeException(), isNull);
   });
 
@@ -71,6 +148,27 @@ void main() {
       await scope!.settings.personas.save(persona);
       await scope!.settings.personas.setActive(persona.id);
     });
+    // 自定义人格与启用项各写一行同步表；旧的 app_meta 人格项不再出现。
+    final rows = await settingRows(tester);
+    expect(rows.map((row) => row['key']), [
+      'persona.active',
+      'persona.item.accept-captain',
+    ]);
+    expect(
+      rows.singleWhere((row) => row['key'] == 'persona.active')['value_json'],
+      '{"id":"accept-captain"}',
+    );
+    late int legacyRows;
+    await tester.runAsync(() async {
+      legacyRows =
+          (await scope!.testing.db.rawQuery(
+                "SELECT COUNT(*) AS n FROM app_meta "
+                "WHERE \"key\" IN ('persona.items', 'persona.active')",
+              )).single['n']!
+              as int;
+    });
+    expect(legacyRows, 0, reason: '人格不再写 app_meta');
+
     final calls = <MethodCall>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

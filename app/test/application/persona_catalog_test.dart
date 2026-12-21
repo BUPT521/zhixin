@@ -1,25 +1,53 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/application/persona_catalog.dart';
-import 'package:zhixin/data/repository/settings_repository.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
 
-import '../support/test_db.dart';
-
+/// 测试用的内存人格存储：按下发与读出都是 JSON 文本保存，能模拟读不出来的行。
 class _MemoryPersonaStore implements PersonaStore {
-  final Map<String, String> values = {};
+  final Map<String, String> rows = {};
 
   @override
-  Future<String?> read(String key) async => values[key];
+  Future<Map<String, Object?>?> read(String key) async => _decode(rows[key]);
 
   @override
-  Future<void> write(String key, String value) async {
-    values[key] = value;
+  Future<Map<String, Map<String, Object?>?>> readAll(String prefix) async => {
+    for (final entry in rows.entries)
+      if (entry.key.startsWith(prefix)) entry.key: _decode(entry.value),
+  };
+
+  @override
+  Future<void> merge(String key, Map<String, Object?> value) async {
+    rows[key] = jsonEncode({...?_decode(rows[key]), ...value});
+  }
+
+  @override
+  Future<void> delete(String key) async => rows.remove(key);
+}
+
+Map<String, Object?>? _decode(String? raw) {
+  if (raw == null) return null;
+  try {
+    final value = jsonDecode(raw);
+    if (value is! Map) return null;
+    return {for (final entry in value.entries) '${entry.key}': entry.value};
+  } on FormatException {
+    return null;
   }
 }
+
+Map<String, Object?> _decodeRow(String raw) =>
+    (jsonDecode(raw) as Map).cast<String, Object?>();
+
+const _customPersona = Persona(
+  id: 'custom',
+  name: '自定义',
+  description: '说明',
+  author: '作者',
+  text: '按这个语气说话。',
+);
 
 void main() {
   test('人格文本按码位计数，超过 800 字时说明超出的字数', () {
@@ -32,22 +60,19 @@ void main() {
     expect(validatePersonaText('😀' * 801), contains('超出上限 1 字'));
   });
 
-  test('人格 JSON 往返，损坏的条目跳过，整体读不出来时返回空值', () {
-    const persona = Persona(
-      id: 'custom',
-      name: '自定义',
-      description: '说明',
-      author: '作者',
-      text: '设定文本',
+  test('人格按 JSON 对象往返，字段缺失或类型不对时读不出来', () {
+    final restored = Persona.tryFromJson(_customPersona.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.id, 'custom');
+    expect(restored.name, '自定义');
+    expect(restored.text, '按这个语气说话。');
+    expect(Persona.tryFromJson('不是 JSON'), isNull);
+    expect(Persona.tryFromJson({'id': 1}), isNull);
+    expect(
+      Persona.tryFromJson({..._customPersona.toJson()}..remove('text')),
+      isNull,
+      reason: '缺字段的配置读不出来',
     );
-    final decoded = decodePersonaItems(encodePersonaItems([persona]));
-    expect(decoded, hasLength(1));
-    expect(decoded!.single.name, '自定义');
-    expect(decoded.single.text, '设定文本');
-    expect(decodePersonaItems('不是 JSON'), isNull);
-    expect(decodePersonaItems('{"id": 1}'), isNull);
-    expect(decodePersonaItems('[{"id":"a"}]'), isEmpty, reason: '缺字段的条目跳过');
-    expect(decodePersonaItems('[]'), isEmpty, reason: '空清单不是读失败');
   });
 
   test('四个内置人格不超过上限，也不含改变判分、引用与写入的指令', () {
@@ -66,33 +91,34 @@ void main() {
     }
   });
 
-  test('人格清单写入 app_meta，切换启用项之后重新读取仍然生效', () async {
+  test('没有设置行时读取只读，默认启用内置“温和讲题”', () async {
     final store = _MemoryPersonaStore();
     final catalog = PersonaCatalog(store: store);
-    // 读取只读：第一次运行也不在读取路径写库。
+
+    // 读取只读：设置表为空时不在读取路径写任何行。
     await catalog.load();
+    expect(store.rows, isEmpty, reason: 'load 只读，不预写内置人格与默认值');
     expect(catalog.items.map((persona) => persona.id), [
       'calm-teacher',
       'brief-coach',
       'socratic-guide',
       'outline-reviewer',
     ]);
-    expect(store.values[personaItemsKey], isNull, reason: 'load 只读');
-    expect(catalog.activeId, isNull);
-
-    // 初次写入放在显式初始化入口。
-    await catalog.ensureInitialized();
-    expect(store.values[personaItemsKey], isNotNull, reason: '初始化时写入内置人格');
-    expect(
-      store.values[personaActiveKey],
-      defaultPersonaId,
-      reason: '首次初始化默认启用内置“温和讲题”',
-    );
-    expect(catalog.activeId, 'calm-teacher');
+    expect(catalog.problem, isNull);
+    expect(catalog.activeId, defaultPersonaId);
     expect(catalog.active!.name, '温和讲题');
+    expect(await catalog.loadActiveText(), isNotNull);
+    expect(store.rows, isEmpty, reason: '提示词入口重读也不写库');
+  });
+
+  test('切换与停用各写 persona.active 一行，重新读取仍然生效', () async {
+    final store = _MemoryPersonaStore();
+    final catalog = PersonaCatalog(store: store);
+    await catalog.load();
 
     await catalog.setActive('brief-coach');
-    expect(store.values[personaActiveKey], 'brief-coach');
+    expect(store.rows.keys, [personaActiveKey]);
+    expect(_decodeRow(store.rows[personaActiveKey]!), {'id': 'brief-coach'});
 
     final reloaded = PersonaCatalog(store: store);
     await reloaded.load();
@@ -103,71 +129,59 @@ void main() {
       reloaded.setActive('unknown'),
       throwsA(isA<PersonaNotFound>()),
     );
+    expect(reloaded.activeId, 'brief-coach', reason: '未知标识不改变当前启用项');
+
+    // 主动停用写入明确的 {"id": null}，与“没有这一行”区分开。
     await reloaded.setActive(null);
+    expect(_decodeRow(store.rows[personaActiveKey]!), {'id': null});
     expect(reloaded.active, isNull);
-    expect(store.values[personaActiveKey], isEmpty);
+    final disabled = PersonaCatalog(store: store);
+    await disabled.load();
+    expect(disabled.active, isNull, reason: '{"id": null} 表示用户主动停用');
+    expect(disabled.activeId, isNull);
   });
 
-  test('人格清单读不出来时保留上一次读到的人格并说明原因', () async {
-    final store = _MemoryPersonaStore();
-    final catalog = PersonaCatalog(store: store);
-    await catalog.ensureInitialized();
-    expect(catalog.problem, isNull);
-
-    store.values[personaItemsKey] = '不是 JSON';
-    store.values[personaActiveKey] = 'calm-teacher';
-    await catalog.load();
-
-    expect(catalog.problem, contains(personaItemsKey));
-    expect(catalog.items.map((persona) => persona.id), [
-      'calm-teacher',
-      'brief-coach',
-      'socratic-guide',
-      'outline-reviewer',
-    ], reason: '读不出来时保留上一次读到的人格，不换成内置人格');
-    expect(catalog.active, isNull, reason: '读不出来时不继续启用人格');
-    expect(store.values[personaItemsKey], '不是 JSON', reason: '读取路径不写库');
-  });
-
-  test('保存超长人格被拒绝，合法的保存可以往返', () async {
+  test('保存自定义人格只写这一行，未知成员与其它行都不受影响', () async {
     final store = _MemoryPersonaStore();
     final catalog = PersonaCatalog(store: store);
     await catalog.load();
+    await catalog.setActive('brief-coach');
 
-    await expectLater(
-      catalog.save(
-        Persona(
-          id: 'long',
-          name: '长',
-          description: '说明',
-          author: '作者',
-          text: '字' * 812,
-        ),
-      ),
-      throwsA(
-        isA<PersonaValidationException>().having(
-          (error) => error.message,
-          'message',
-          allOf(contains('812 字'), contains('超出上限 12 字')),
-        ),
+    await catalog.save(_customPersona);
+    expect(store.rows.keys.toSet(), {
+      personaActiveKey,
+      personaItemKey('custom'),
+    }, reason: '一个自定义人格一行，不整份清单写入');
+    final saved = _decodeRow(store.rows[personaItemKey('custom')]!);
+    expect(saved['id'], 'custom');
+    expect(saved['name'], '自定义');
+    expect(saved['text'], '按这个语气说话。');
+
+    // 别的版本写进来的未知成员，再次保存这条人格时原样保留（A3）。
+    store.rows[personaItemKey('custom')] = jsonEncode({
+      ...saved,
+      'future_field': 7,
+    });
+    await catalog.save(
+      const Persona(
+        id: 'custom',
+        name: '自定义改名',
+        description: '说明',
+        author: '作者',
+        text: '按这个语气说话。',
       ),
     );
-    expect(catalog.items.map((persona) => persona.id), isNot(contains('long')));
+    final resaved = _decodeRow(store.rows[personaItemKey('custom')]!);
+    expect(resaved['name'], '自定义改名');
+    expect(resaved['future_field'], 7);
 
-    const custom = Persona(
-      id: 'custom',
-      name: '自定义',
-      description: '说明',
-      author: '作者',
-      text: '按这个语气说话。',
-    );
-    await catalog.save(custom);
     final reloaded = PersonaCatalog(store: store);
     await reloaded.load();
     expect(reloaded.items.map((persona) => persona.id), contains('custom'));
-    expect(reloaded.items.last.name, '自定义');
+    expect(reloaded.items.last.name, '自定义改名');
+    expect(reloaded.activeId, 'brief-coach', reason: '保存人格不改当前启用项');
 
-    // 不允许覆盖或删除内置人格，自定义人格删除时会一并停用。
+    // 不允许覆盖或删除内置人格。
     await expectLater(
       reloaded.save(
         const Persona(
@@ -184,14 +198,128 @@ void main() {
       reloaded.delete('calm-teacher'),
       throwsA(isA<PersonaValidationException>()),
     );
-    await reloaded.setActive('custom');
-    await reloaded.delete('custom');
     expect(
-      reloaded.items.map((persona) => persona.id),
+      store.rows.containsKey(personaItemKey('calm-teacher')),
+      isFalse,
+      reason: '内置人格不写进设置',
+    );
+  });
+
+  test('删除自定义人格软删这一行，正在启用时一并停用', () async {
+    final store = _MemoryPersonaStore();
+    final catalog = PersonaCatalog(store: store);
+    await catalog.load();
+    await catalog.save(_customPersona);
+    await catalog.setActive('custom');
+
+    await catalog.delete('custom');
+    expect(store.rows.containsKey(personaItemKey('custom')), isFalse);
+    expect(
+      catalog.items.map((persona) => persona.id),
       isNot(contains('custom')),
     );
-    expect(reloaded.active, isNull);
-    expect(store.values[personaActiveKey], isEmpty);
+    expect(catalog.active, isNull);
+    expect(_decodeRow(store.rows[personaActiveKey]!), {'id': null});
+
+    await expectLater(
+      catalog.delete('custom'),
+      throwsA(isA<PersonaNotFound>()),
+    );
+  });
+
+  test('读不出来的行跳过并说明原因，内置与其它自定义人格照常可用', () async {
+    final store = _MemoryPersonaStore();
+    final catalog = PersonaCatalog(store: store);
+    await catalog.load();
+    await catalog.save(_customPersona);
+    await catalog.setActive('custom');
+
+    store.rows[personaItemKey('broken')] = '不是 JSON';
+    store.rows[personaItemKey('wrong-id')] = jsonEncode({
+      ..._customPersona.toJson(),
+      'id': 'other',
+    });
+    await catalog.load();
+
+    expect(catalog.problem, contains('2 条自定义人格设置读不出来'));
+    expect(catalog.problem, contains('重置为内置人格'));
+    expect(catalog.items.map((persona) => persona.id), [
+      'calm-teacher',
+      'brief-coach',
+      'socratic-guide',
+      'outline-reviewer',
+      'custom',
+    ], reason: '坏行只影响自己，内置人格与其它行保留');
+    expect(catalog.activeId, 'custom', reason: '正在启用的人格不受坏行影响');
+    expect(store.rows[personaItemKey('broken')], '不是 JSON', reason: '读取路径不写库');
+
+    // 坏行被同标识保存覆盖之后不再算坏行。
+    await catalog.save(
+      const Persona(
+        id: 'broken',
+        name: '补回',
+        description: '说明',
+        author: '作者',
+        text: '补回的设定文本。',
+      ),
+    );
+    expect(catalog.problem, contains('1 条自定义人格设置读不出来'));
+    expect(catalog.items.map((persona) => persona.id), contains('broken'));
+    await catalog.save(
+      const Persona(
+        id: 'wrong-id',
+        name: '补齐',
+        description: '说明',
+        author: '作者',
+        text: '补齐的设定文本。',
+      ),
+    );
+    expect(catalog.problem, isNull, reason: '两行都已修正');
+  });
+
+  test('启用项读不出来或指向已删人格时按停用处理，值不是对象时回落默认', () async {
+    final store = _MemoryPersonaStore();
+    final catalog = PersonaCatalog(store: store);
+    await catalog.save(_customPersona);
+    await catalog.setActive('custom');
+
+    // 启用项指向已经不存在的人格：视为停用，不悄悄换成默认人格。
+    store.rows[personaActiveKey] = jsonEncode({'id': 'gone'});
+    await catalog.load();
+    expect(catalog.activeId, isNull);
+
+    // 值不是 JSON 对象时按没有写入处理，回落到只读默认值。
+    store.rows[personaActiveKey] = jsonEncode('custom');
+    await catalog.load();
+    expect(catalog.activeId, defaultPersonaId);
+    expect(catalog.active!.name, '温和讲题');
+
+    // 缺少 id 成员同样按没有写入处理。
+    store.rows[personaActiveKey] = jsonEncode({'other': 1});
+    await catalog.load();
+    expect(catalog.activeId, defaultPersonaId);
+  });
+
+  test('重置为内置人格删掉所有自定义行（含坏行）并写入明确停用值', () async {
+    final store = _MemoryPersonaStore();
+    final catalog = PersonaCatalog(store: store);
+    await catalog.load();
+    await catalog.save(_customPersona);
+    await catalog.setActive('custom');
+    store.rows[personaItemKey('broken')] = '不是 JSON';
+
+    await catalog.resetToBuiltins();
+
+    expect(store.rows.keys, [personaActiveKey], reason: '自定义行全部删除');
+    expect(_decodeRow(store.rows[personaActiveKey]!), {'id': null});
+    expect(catalog.problem, isNull);
+    expect(catalog.items.map((persona) => persona.id), [
+      'calm-teacher',
+      'brief-coach',
+      'socratic-guide',
+      'outline-reviewer',
+    ]);
+    expect(catalog.active, isNull);
   });
 
   test('人格纯文本编码与解析往返一致，并能自动分配不冲突的标识', () {
@@ -238,115 +366,5 @@ void main() {
       ),
       'custom-2',
     );
-  });
-
-  test('app_meta 往返：恢复或清空之后重读，目录的当前风格立即变化', () async {
-    final raw = await openTestDb();
-    addTearDown(raw.close);
-    final settings = SettingsRepository(raw);
-    final clock = DateTime(2026, 11, 16, 10);
-    final catalog = PersonaCatalog(
-      store: SettingsPersonaStore(settings, () => clock),
-    );
-
-    await catalog.ensureInitialized();
-    expect(await settings.metadata(personaItemsKey), isNotNull);
-    expect(await settings.metadata(personaActiveKey), defaultPersonaId);
-    expect(catalog.active!.name, '温和讲题');
-
-    await catalog.setActive('calm-teacher');
-    expect(await settings.metadata(personaActiveKey), 'calm-teacher');
-    expect(catalog.active!.name, '温和讲题');
-
-    // 模拟整库恢复：app_meta 换成另一份内容，再按恢复后的流程重读。
-    await settings.setMetadata(
-      personaItemsKey,
-      jsonEncode([
-        {
-          'id': 'restored',
-          'name': '恢复后的人格',
-          'description': '说明',
-          'author': '作者',
-          'text': '恢复之后用这个语气。',
-        },
-      ]),
-      DateTime(2026, 11, 16, 11),
-    );
-    await settings.setMetadata(
-      personaActiveKey,
-      'restored',
-      DateTime(2026, 11, 16, 11),
-    );
-
-    await catalog.load();
-    expect(catalog.active, isNotNull);
-    expect(catalog.active!.name, '恢复后的人格');
-    expect(catalog.active!.text, '恢复之后用这个语气。');
-
-    // 提示词入口每轮重读设置：不经过页面或重启，恢复后下一轮回答就用新风格。
-    await settings.setMetadata(
-      personaItemsKey,
-      jsonEncode([
-        {
-          'id': 'restored',
-          'name': '恢复后的人格',
-          'description': '说明',
-          'author': '作者',
-          'text': '恢复之后用这个语气。',
-        },
-        {
-          'id': 'calm-teacher',
-          'name': '温和讲题',
-          'description': '说明',
-          'author': '知新内置',
-          'text': '语气平和。',
-        },
-      ]),
-      DateTime(2026, 11, 16, 12),
-    );
-    await settings.setMetadata(
-      personaActiveKey,
-      'calm-teacher',
-      DateTime(2026, 11, 16, 12),
-    );
-    final activeText = await catalog.loadActiveText();
-    expect(activeText, '语气平和。');
-    expect(catalog.active!.name, '温和讲题');
-
-    // 清空之后 app_meta 没有这两项，重新读取退回内置人格且没有启用项。
-    await settings.setMetadata(personaItemsKey, '', DateTime(2026, 11, 16, 12));
-    await settings.setMetadata(
-      personaActiveKey,
-      '',
-      DateTime(2026, 11, 16, 12),
-    );
-    // 回答前的读取只读：清空之后下一轮回答退回内置人格，但不补写 app_meta。
-    expect(await catalog.loadActiveText(), isNull);
-    expect(await settings.metadata(personaItemsKey), '');
-    await catalog.ensureInitialized();
-    expect(catalog.items.map((persona) => persona.id), [
-      'calm-teacher',
-      'brief-coach',
-      'socratic-guide',
-      'outline-reviewer',
-    ]);
-    expect(catalog.activeId, defaultPersonaId, reason: '清空后重新初始化回到默认人格');
-    expect(
-      await settings.metadata(personaItemsKey),
-      isNotNull,
-      reason: '显式初始化把内置人格写回 app_meta',
-    );
-  });
-
-  test('已有清单但没有启用项时不替用户自动启用人格', () async {
-    final store = _MemoryPersonaStore();
-    store.values[personaItemsKey] = encodePersonaItems(builtinPersonas);
-    final catalog = PersonaCatalog(store: store);
-
-    await catalog.ensureInitialized();
-
-    expect(catalog.items, hasLength(4));
-    expect(catalog.active, isNull, reason: '已有配置的设备保持用户原来的停用状态');
-    expect(store.values[personaActiveKey], isNull);
   });
 }
