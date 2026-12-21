@@ -64,7 +64,7 @@ void main() {
   testWidgets('已有窗口重新查询最近记录，旧进度提示无法指定讨论编号', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(
-      () => scope!.study.continueLast.conversations.create(title: '测试讨论'),
+      () => scope!.testing.conversations.create(title: '测试讨论'),
     );
     await deliver(tester, 'live-$id');
     expect(find.byType(DiscussionPage), findsNothing);
@@ -78,7 +78,7 @@ void main() {
   testWidgets('最近学习在应用内选择后打开对应讨论', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(
-      () => scope!.study.continueLast.conversations.create(title: '积分换元'),
+      () => scope!.testing.conversations.create(title: '积分换元'),
     );
     await deliver(tester, 'recent');
     await tester.tap(find.text('积分换元').last);
@@ -122,7 +122,7 @@ void main() {
   testWidgets('后台回答中断时更新同一条提示，点击返回原讨论', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(
-      () => scope!.study.continueLast.conversations.create(title: '原讨论'),
+      () => scope!.testing.conversations.create(title: '原讨论'),
     );
     final request = LlmCancelToken();
     await StudySurface.track(
