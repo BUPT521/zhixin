@@ -141,13 +141,22 @@ ThemeData _materialTheme(_Tokens tokens) {
         hrLinePadding: const EdgeInsets.symmetric(vertical: 4),
         // 聊天里的 h1 不画文档式分隔线。
         autoAddDividerLineAfterH1: false,
+        // 一到三级标题按 21/18/16 拉开层级，四级起与正文同号，只靠字重区分。
         h1: text.titleLarge.copyWith(
-          fontSize: 20,
+          fontSize: 21,
+          fontWeight: FontWeight.w700,
+          height: 1.35,
+        ),
+        h2: text.titleMedium.copyWith(
+          fontSize: 18,
           fontWeight: FontWeight.w600,
           height: 1.35,
         ),
-        h2: text.titleMedium.copyWith(fontSize: 17, height: 1.35),
-        h3: text.titleMedium.copyWith(fontSize: 16, height: 1.35),
+        h3: text.titleMedium.copyWith(
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+          height: 1.35,
+        ),
         h4: text.bodyLarge.copyWith(
           fontSize: 15,
           fontWeight: FontWeight.w600,
@@ -176,8 +185,9 @@ ThemeData _materialTheme(_Tokens tokens) {
         ),
         styleSheet: GptMarkdownStyleSheet(
           blockSpacing: 12,
+          // 标题上方多留一点，与上一节分开；下方贴近所领的正文。
           heading: const HeadingStyle(
-            padding: EdgeInsets.only(top: 6, bottom: 1),
+            padding: EdgeInsets.only(top: 8, bottom: 0),
           ),
           link: LinkStyle(
             color: palette.brand,
@@ -197,12 +207,14 @@ ThemeData _materialTheme(_Tokens tokens) {
             indent: 6,
             gapAfterMarker: 8,
           ),
+          // 任务清单的勾选框按正文行高画，不占 Material 的 48 像素触摸区。
           checkbox: CheckboxStyle(
+            size: 16,
             checkedColor: palette.brand,
             uncheckedColor: palette.inputBorder,
             checkColor: palette.onAccent,
             borderRadius: const Radius.circular(4),
-            gapAfterBox: 6,
+            gapAfterBox: 8,
           ),
           hr: HrStyle(
             thickness: 0.75,
@@ -258,11 +270,15 @@ ThemeData _materialTheme(_Tokens tokens) {
             // 围栏没闭合前不逐片高亮，闭合后再上色。
             highlightWhileStreaming: false,
           ),
+          // 引用用正文墨色的淡底，不用卡片白：放在页面底色和卡片上都看得出，
+          // 也不会被误认成可点的卡片。竖条用主色但压低，让位给提示块。
           blockQuote: BlockQuoteStyle(
-            barWidth: 3.5,
-            barColor: palette.brand,
-            barRadius: const Radius.circular(8),
-            backgroundColor: palette.card,
+            barWidth: 3,
+            barColor: palette.brand.withValues(alpha: 0.6),
+            barRadius: const Radius.circular(6),
+            backgroundColor: palette.ink.withValues(
+              alpha: light ? 0.035 : 0.06,
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             margin: const EdgeInsets.symmetric(vertical: 2),
             textStyle: TextStyle(color: palette.muted),

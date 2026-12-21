@@ -127,8 +127,10 @@ void main() {
     );
 
     expect(markdown.linkColor, zhixinTheme.colorScheme.primary);
-    expect(markdown.h1!.fontSize, lessThanOrEqualTo(20));
+    expect(markdown.h1!.fontSize, 21);
+    expect(markdown.h1!.fontWeight, FontWeight.w700);
     expect(markdown.h2!.fontSize!, lessThan(markdown.h1!.fontSize!));
+    expect(markdown.h2!.fontSize, 18);
     expect(markdown.h3!.fontSize!, greaterThan(markdown.h4!.fontSize!));
     expect(markdown.h3!.fontWeight, FontWeight.w600);
     expect(markdown.h4!.fontWeight, FontWeight.w600);
@@ -156,6 +158,8 @@ void main() {
       isNot(zhixinTheme.scaffoldBackgroundColor),
     );
     expect(markdown.styleSheet.blockQuote?.barRadius, isNotNull);
+    expect(markdown.styleSheet.checkbox?.size, 16);
+    expect(markdown.styleSheet.checkbox?.gapAfterBox, 8);
     expect(
       markdown.styleSheet.list?.markerTextStyle?.fontWeight,
       FontWeight.w600,
@@ -1176,13 +1180,16 @@ void main() {
       expect(foruiLight.colors.primary, lightPrimary);
       expect(materialLight.colorScheme.primary, lightPrimary);
       final markdown = materialLight.extension<GptMarkdownThemeData>()!;
-      // 链接、表头底与引用条都随主题色走，与页面读到的颜色同值。
+      // 链接、表头底与引用条都随主题色走；引用条压低透明度，让位给提示块。
       expect(markdown.linkColor, lightPrimary);
       expect(
         markdown.styleSheet.table?.headerBackground,
         materialLight.colorScheme.primaryFixed,
       );
-      expect(markdown.styleSheet.blockQuote?.barColor, lightPrimary);
+      expect(
+        markdown.styleSheet.blockQuote?.barColor,
+        lightPrimary.withValues(alpha: 0.6),
+      );
       // 同一主题色再取一次拿到同一个实例，换回来时不必重新生成。
       expect(foruiThemesFor(accent)[Brightness.light], same(foruiLight));
       expect(materialThemesFor(accent)[Brightness.light], same(materialLight));

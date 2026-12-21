@@ -520,47 +520,49 @@ Widget _buildContainerBlock(
   final light = Theme.of(context).brightness == Brightness.light;
   final background =
       visual.background ?? visual.accent.withValues(alpha: light ? 0.07 : 0.13);
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
-    child: ClipRRect(
-      borderRadius: const BorderRadius.all(Radius.circular(10)),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: background,
-          border: BorderDirectional(
-            start: BorderSide(color: visual.accent, width: 3.5),
-          ),
+  final card = ClipRRect(
+    borderRadius: const BorderRadius.all(Radius.circular(10)),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        border: BorderDirectional(
+          start: BorderSide(color: visual.accent, width: 3.5),
         ),
-        child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 14, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(visual.icon, size: 15, color: visual.accent),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: _buildContainerTitle(
-                      context,
-                      displayTitle,
-                      titleStyle,
-                      config,
-                    ),
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 14, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(visual.icon, size: 15, color: visual.accent),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: _buildContainerTitle(
+                    context,
+                    displayTitle,
+                    titleStyle,
+                    config,
                   ),
-                ],
-              ),
-              if (node.body.trim().isNotEmpty) ...[
-                const SizedBox(height: 6),
-                bodyWidget,
+                ),
               ],
+            ),
+            if (node.body.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              bodyWidget,
             ],
-          ),
+          ],
         ),
       ),
     ),
+  );
+  // Row + Expanded 让容器撑满正文宽度，与提示块、引用块左右对齐。
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(children: [Expanded(child: card)]),
   );
 }
 

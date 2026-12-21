@@ -189,6 +189,96 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('任务清单预处理只改写顶格项，跳过嵌套项与代码围栏', () {
+    const source =
+        '- [ ] 待办\n'
+        '* [x] 已完成\n'
+        '+ [X] 也是已完成\n'
+        '  - [x] 嵌套项\n'
+        '> - [x] 引用项\n'
+        '- [x]紧贴文字\n'
+        '```\n'
+        '- [x] 代码里的清单\n'
+        '```\n'
+        '````markdown\n'
+        '```\n'
+        '- [ ] 长围栏里的清单\n'
+        '```\n'
+        '````\n'
+        '~~~\n'
+        '- [x] 波浪围栏里的清单\n'
+        '~~~\n'
+        '```a`b```\n'
+        '- [x] 行内代码后的清单\n'
+        '[x] 直接勾选';
+    const expected =
+        '[ ] 待办\n'
+        '[x] 已完成\n'
+        '[X] 也是已完成\n'
+        '  - [x] 嵌套项\n'
+        '> - [x] 引用项\n'
+        '- [x]紧贴文字\n'
+        '```\n'
+        '- [x] 代码里的清单\n'
+        '```\n'
+        '````markdown\n'
+        '```\n'
+        '- [ ] 长围栏里的清单\n'
+        '```\n'
+        '````\n'
+        '~~~\n'
+        '- [x] 波浪围栏里的清单\n'
+        '~~~\n'
+        '```a`b```\n'
+        '[x] 行内代码后的清单\n'
+        '[x] 直接勾选';
+    expect(liftTopLevelTaskItems(source), expected);
+    expect(liftTopLevelTaskItems(expected), expected);
+    expect(liftTopLevelTaskItems('没有任务项的正文'), '没有任务项的正文');
+  });
+
+  testWidgets('顶格任务清单去掉多余圆点，嵌套项保留列表缩进', (tester) async {
+    await tester.pumpWidget(
+      app('- [x] 已完成\n- [ ] 待完成\n\n- 普通项\n  - [x] 嵌套已完成'),
+    );
+    await tester.pumpAndSettle();
+
+    final checked = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == '已完成',
+    );
+    final unchecked = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == '未完成',
+    );
+    expect(checked, findsNWidgets(2));
+    expect(unchecked, findsOneWidget);
+    final topLevelLeft = tester.getTopLeft(checked.first).dx;
+    final nestedLeft = tester.getTopLeft(checked.last).dx;
+    expect(topLevelLeft, lessThan(8));
+    expect(nestedLeft, greaterThan(topLevelLeft + 8));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('自定义容器块撑满正文宽度，与引用块左右对齐', (tester) async {
+    await tester.pumpWidget(app(':::tip\n容器正文\n:::\n\n> 引用正文'));
+    await tester.pumpAndSettle();
+
+    final containerCard = find
+        .ancestor(
+          of: find.textContaining('容器正文', findRichText: true),
+          matching: find.byType(ClipRRect),
+        )
+        .last;
+    final quoteCard = find
+        .ancestor(
+          of: find.textContaining('引用正文', findRichText: true),
+          matching: find.byType(ClipRRect),
+        )
+        .first;
+    expect(tester.getSize(containerCard).width, 800);
+    expect(tester.getSize(quoteCard).width, 800);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('固定高度的正文从流式到完成态都能竖向滚动到底部', (tester) async {
     await tester.binding.setSurfaceSize(const Size(240, 160));
     addTearDown(() => tester.binding.setSurfaceSize(null));

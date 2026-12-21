@@ -66,6 +66,62 @@ class _MarkdownScrollBehavior extends MaterialScrollBehavior {
   }
 }
 
+final RegExp _topLevelTaskItem = RegExp(
+  r'^[-*+] (?=\[[ xX]\] )',
+  multiLine: true,
+);
+
+/// 把顶格的任务清单项 `- [ ] 事项` 改写成 `[ ] 事项`。
+///
+/// 渲染库把任务项当作“列表项里放一个勾选框”，前面会多出一个圆点；顶格的
+/// `[ ]` 行则直接渲染为勾选框。只改顶格的行，嵌套在其他列表里的任务项保持
+/// 原样；围栏代码块里的内容不动。改写只发生在行首，已经到达的前文不会因为
+/// 后续分片而变化，流式追加仍然是前缀延续。
+@visibleForTesting
+String liftTopLevelTaskItems(String text) {
+  if (!text.contains('] ') || !_topLevelTaskItem.hasMatch(text)) return text;
+  final lines = text.split('\n');
+  int? fenceChar;
+  var fenceLength = 0;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final trimmed = line.trimLeft();
+    if (fenceChar != null) {
+      if (trimmed.isNotEmpty && trimmed.codeUnitAt(0) == fenceChar) {
+        var run = 0;
+        while (run < trimmed.length && trimmed.codeUnitAt(run) == fenceChar) {
+          run++;
+        }
+        if (run >= fenceLength && trimmed.substring(run).trim().isEmpty) {
+          fenceChar = null;
+          fenceLength = 0;
+        }
+      }
+      continue;
+    }
+    if (trimmed.isNotEmpty) {
+      final marker = trimmed.codeUnitAt(0);
+      if (marker == 0x60 || marker == 0x7E) {
+        var run = 0;
+        while (run < trimmed.length && trimmed.codeUnitAt(run) == marker) {
+          run++;
+        }
+        final info = trimmed.substring(run);
+        // 反引号围栏的说明文字不能带反引号，否则这一行是行内代码，不是围栏。
+        if (run >= 3 && !(marker == 0x60 && info.contains('`'))) {
+          fenceChar = marker;
+          fenceLength = run;
+          continue;
+        }
+      }
+    }
+    if (_topLevelTaskItem.matchAsPrefix(line) != null) {
+      lines[i] = line.substring(2);
+    }
+  }
+  return lines.join('\n');
+}
+
 /// 回答正文的 Markdown 渲染，流式与完成态共用同一个 [StreamingMarkdownBody]。
 ///
 /// 生成中与完成态都套选择区（原因见 [build] 里的说明）；HTML 仅启用不含
