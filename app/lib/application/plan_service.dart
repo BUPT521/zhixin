@@ -1,6 +1,5 @@
-import 'dart:convert';
-
 import '../data/db/write_transactions.dart';
+import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/link_repository.dart' as links;
 import '../data/repository/task_repository.dart';
@@ -52,6 +51,8 @@ class PlanService {
   }) {
     return transactions.run((txn) async {
       final id = newUuidV7();
+      final undo = UndoChanges(txn);
+      undo.created('plan_item', id);
       await tasks.createItem(
         id: id,
         questionId: questionId,
@@ -62,11 +63,7 @@ class PlanService {
       await receipts?.create(
         actionKind: 'add_plan_item',
         summary: '添加待办：${title.trim()}',
-        undoPayloadJson: jsonEncode({
-          'op': 'undo_create',
-          'table': 'plan_item',
-          'row_id': id,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -76,6 +73,8 @@ class PlanService {
   Future<WriteResult> addGoal({required String title, String? targetDate}) {
     return transactions.run((txn) async {
       final id = newUuidV7();
+      final undo = UndoChanges(txn);
+      undo.created('tag', id);
       await tasks.createGoal(
         id: id,
         title: title,
@@ -85,11 +84,7 @@ class PlanService {
       await receipts?.create(
         actionKind: 'add_goal',
         summary: '新建课程：${title.trim()}',
-        undoPayloadJson: jsonEncode({
-          'op': 'undo_create',
-          'table': 'tag',
-          'row_id': id,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -103,16 +98,13 @@ class PlanService {
         if (current.status == status) {
           return const WriteResult.skipped('事项已经是这个状态');
         }
+        final undo = UndoChanges(txn);
+        await undo.capture('plan_item', id, only: {'status'});
         await tasks.setItemStatus(id, status, transaction: txn);
         await receipts?.create(
           actionKind: 'plan_item_status',
           summary: '${status.label}：${current.title}',
-          undoPayloadJson: jsonEncode({
-            'op': 'restore_values',
-            'table': 'plan_item',
-            'row_id': id,
-            'values': {'status': current.status.value},
-          }),
+          undoPayloadJson: await undo.encode(),
           transaction: txn,
         );
         return txn.result();
@@ -141,15 +133,13 @@ class PlanService {
   Future<WriteResult> deleteItem(String id) => transactions.run((txn) async {
     final current = await tasks.byId(id, transaction: txn);
     if (current == null) return const WriteResult.skipped('这项事项已不存在');
+    final undo = UndoChanges(txn);
+    await undo.capture('plan_item', id, only: {'deleted_at'});
     await tasks.deleteItem(id, transaction: txn);
     await receipts?.create(
       actionKind: 'delete_plan_item',
       summary: '删除待办：${current.title}',
-      undoPayloadJson: jsonEncode({
-        'op': 'soft_delete',
-        'table': 'plan_item',
-        'row_id': id,
-      }),
+      undoPayloadJson: await undo.encode(),
       transaction: txn,
     );
     return txn.result();
@@ -176,15 +166,13 @@ class PlanService {
   Future<WriteResult> deleteGoal(String id) => transactions.run((txn) async {
     final goal = await tasks.goalById(id, transaction: txn);
     if (goal == null) return const WriteResult.skipped('这个课程已不存在');
+    final undo = UndoChanges(txn);
+    await undo.capture('tag', id, only: {'deleted_at'});
     await tasks.deleteGoal(id, transaction: txn);
     await receipts?.create(
       actionKind: 'delete_goal',
       summary: '删除课程：${goal.title}',
-      undoPayloadJson: jsonEncode({
-        'op': 'soft_delete',
-        'table': 'tag',
-        'row_id': id,
-      }),
+      undoPayloadJson: await undo.encode(),
       transaction: txn,
     );
     return txn.result();
@@ -198,6 +186,8 @@ class PlanService {
         if (nextQuestion == current.questionId) {
           return const WriteResult.skipped('已经关联过这一条内容');
         }
+        final undo = UndoChanges(txn);
+        await undo.capture('plan_item', itemId, only: {'updated_at'});
         await links.replaceLinks(txn, 'plan_item', itemId, 'about', {
           if (nextQuestion != null) ('question', nextQuestion),
         });
@@ -205,12 +195,7 @@ class PlanService {
         final receiptId = await receipts?.create(
           actionKind: 'link_plan_target',
           summary: '关联学习事项：${current.title}',
-          undoPayloadJson: jsonEncode({
-            'op': 'set_plan_question',
-            'table': 'plan_item',
-            'row_id': itemId,
-            'question_id': current.questionId,
-          }),
+          undoPayloadJson: await undo.encode(),
           transaction: txn,
         );
         return receiptId == null

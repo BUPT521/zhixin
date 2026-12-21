@@ -1,11 +1,9 @@
-import 'dart:convert';
-
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_capabilities.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
 import '../data/asset_store.dart';
-import '../data/db/question_undo.dart';
+import '../data/db/undo_changes.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
@@ -21,7 +19,6 @@ import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/read_visibility.dart';
-import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'answer_storage.dart';
@@ -638,6 +635,12 @@ class LearningService {
         }
         final grade = gradeResult;
         if (mode == BuddyMode.grade && grade != null) {
+          final undo = UndoChanges(txn);
+          await undo.capture(
+            'attempt',
+            target.id,
+            only: {'grading_json', 'feedback'},
+          );
           await attempts.setModelAssessment(
             target.id,
             result: grade.modelResult,
@@ -651,17 +654,7 @@ class LearningService {
           gradeReceipt = await receipts.create(
             actionKind: 'grade_attempt',
             summary: '写入模型批改意见',
-            undoPayloadJson: jsonEncode({
-              'op': 'restore_values',
-              'table': 'attempt',
-              'row_id': target.id,
-              'values': {
-                'grading_json': target.grading == null
-                    ? null
-                    : jsonEncode(target.grading!.toJson()),
-                'feedback': target.feedback,
-              },
-            }),
+            undoPayloadJson: await undo.encode(),
             transaction: txn,
           );
         }
@@ -793,12 +786,28 @@ class LearningService {
             );
 
       final todoIds = await _linkedTodoIds(question.id, transaction: txn);
-      final undo = QuestionUndo(txn);
+      final undo = UndoChanges(txn);
       await undo.capture(
-        questionId: question.id,
-        attemptId: attemptId,
-        planItemIds: todoIds,
+        'question',
+        question.id,
+        only: {'mastery', 'interval_days', 'next_review_at'},
       );
+      await undo.capture(
+        'attempt',
+        attemptId,
+        only: {
+          'answer_text',
+          'approach',
+          'image_hashes_json',
+          'is_correct',
+          'submitted_at',
+          'grading_json',
+          'feedback',
+        },
+      );
+      for (final todoId in todoIds) {
+        await undo.capture('plan_item', todoId, only: {'status'});
+      }
       await attempts.submit(
         attemptId,
         answerText: answerText,
@@ -861,22 +870,17 @@ class LearningService {
         currentReviewCount: 0,
         now: now,
       );
+      final undo = UndoChanges(txn);
+      await undo.capture(
+        'question',
+        questionId,
+        only: {'mastery', 'interval_days', 'next_review_at'},
+      );
       await questions.applySchedule(questionId, transition, transaction: txn);
       await receipts.create(
         actionKind: 'set_question_mastery',
         summary: '掌握度改为 ${transition.mastery.label}',
-        undoPayloadJson: jsonEncode({
-          'op': 'restore_values',
-          'table': 'question',
-          'row_id': questionId,
-          'values': {
-            'mastery': question.mastery.value,
-            'interval_days': question.intervalDays,
-            'next_review_at': question.nextReviewAt == null
-                ? null
-                : formatDateTime(question.nextReviewAt!),
-          },
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -892,15 +896,13 @@ class LearningService {
       final label = stem.isEmpty
           ? '图片题'
           : (stem.length > 20 ? '${stem.substring(0, 20)}…' : stem);
+      final undo = UndoChanges(txn);
+      await undo.captureTree('question', questionId, only: {'deleted_at'});
       await questions.delete(questionId, transaction: txn);
       await receipts.create(
         actionKind: 'delete_question',
         summary: '删除题目：$label',
-        undoPayloadJson: jsonEncode({
-          'op': 'soft_delete',
-          'table': 'question',
-          'row_id': questionId,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -956,16 +958,13 @@ class LearningService {
         final goal = await tasks.goalById(goalId, transaction: txn);
         if (goal == null) throw const UserFailure('未找到这个课程');
       }
+      final undo = UndoChanges(txn);
+      await undo.capture('question', questionId, only: {'updated_at'});
       await questions.setGoal(questionId, goalId, transaction: txn);
       await receipts.create(
         actionKind: 'set_question_goal',
         summary: goalId == null ? '移出课程' : '移动题目到课程',
-        undoPayloadJson: jsonEncode({
-          'op': 'set_pinned_tag',
-          'table': 'question',
-          'row_id': questionId,
-          'tag_id': question.goalId,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();

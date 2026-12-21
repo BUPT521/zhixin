@@ -1,11 +1,9 @@
-import 'dart:convert';
-
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
 import '../data/asset_store.dart';
-import '../data/db/question_undo.dart';
+import '../data/db/undo_changes.dart';
 import '../data/db/sql.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
@@ -795,6 +793,12 @@ class DiscussionService {
     var paths = const <String>[];
     final result = await transactions.run((txn) async {
       final deletionId = txn.stamp;
+      final undo = UndoChanges(txn);
+      await undo.captureTree(
+        'conversation',
+        conversationId,
+        only: {'deleted_at'},
+      );
       paths = await conversations.delete(
         conversationId,
         deletionId: deletionId,
@@ -803,12 +807,7 @@ class DiscussionService {
       await receipts.create(
         actionKind: 'delete_conversation',
         summary: '删除讨论记录',
-        undoPayloadJson: jsonEncode({
-          'op': 'soft_delete',
-          'table': 'conversation',
-          'deletion_id': deletionId,
-          'row_id': conversationId,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -852,8 +851,9 @@ class DiscussionService {
       if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
       if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
       final questionId = newUuidV7();
-      final undo = QuestionUndo(txn);
-      await undo.capture(questionId: questionId, messageId: messageId);
+      final undo = UndoChanges(txn);
+      await undo.capture('question', questionId);
+      await undo.capture('message', messageId, only: {'structured_json'});
       // 模型给出的来源必须成对且能读到当前页：读不到就退回讨论自身的材料，
       // 不把不存在的页码写进题目。
       var materialId = saved.materialId ?? record.materialId;
@@ -883,7 +883,7 @@ class DiscussionService {
           questionId,
           transaction: txn,
         );
-        undo.createdAttempt(attempt.id);
+        undo.created('attempt', attempt.id);
       }
       final receiptId = newUuidV7();
       final summary = '收入题目：${saved.stem}';
@@ -955,16 +955,16 @@ class DiscussionService {
       if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
       final target = await qRepo.byId(questionId, transaction: txn);
       if (target == null) throw const UserFailure('未找到要追加的题目');
-      final undo = QuestionUndo(txn);
+      final undo = UndoChanges(txn);
       final existing = await aRepo.openFor(questionId, transaction: txn);
-      await undo.capture(
-        questionId: questionId,
-        attemptId: existing?.id,
-        messageId: messageId,
-      );
+      await undo.capture('question', questionId, only: {'updated_at'});
+      if (existing != null) {
+        await undo.capture('attempt', existing.id);
+      }
+      await undo.capture('message', messageId, only: {'structured_json'});
       if (existing == null) {
         final attempt = await aRepo.ensureOpen(questionId, transaction: txn);
-        undo.createdAttempt(attempt.id);
+        undo.created('attempt', attempt.id);
       }
       final receiptId = newUuidV7();
       final summary = '追加到已有题目：${target.stem}';
@@ -1136,6 +1136,7 @@ class DiscussionService {
         record.displayTitle,
         DiscussionService.citationsOf(message),
       );
+      final undo = UndoChanges(txn);
       final materialId = await materials.createWithPages(
         title: title,
         kind: MaterialSourceKind.manual,
@@ -1151,14 +1152,11 @@ class DiscussionService {
         ],
         transaction: txn,
       );
+      await undo.createdTree('material', materialId);
       final receiptId = await receipts.create(
         actionKind: 'save_note',
         summary: '转存为笔记：$title',
-        undoPayloadJson: jsonEncode({
-          'op': 'undo_create',
-          'table': 'material',
-          'row_id': materialId,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       await conversations.updatePayload(

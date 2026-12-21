@@ -163,9 +163,17 @@ class ActionReceiptRepository {
   static bool _targetsRow(String payload, String table, String rowId) {
     try {
       final decoded = jsonDecode(payload);
-      return decoded is Map &&
-          decoded['table'] == table &&
-          decoded['row_id'] == rowId;
+      if (decoded is! Map) return false;
+      // 43 起回执统一为“前后像”（B14），目标行写在 changes 里。
+      if (decoded['version'] == 2) {
+        final rows = decoded['changes'];
+        return rows is List &&
+            rows.any(
+              (row) =>
+                  row is Map && row['table'] == table && row['id'] == rowId,
+            );
+      }
+      return decoded['table'] == table && decoded['row_id'] == rowId;
     } on FormatException {
       return false;
     }

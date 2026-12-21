@@ -1,6 +1,5 @@
-import 'dart:convert';
-
 import '../data/db/write_transactions.dart';
+import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../domain/models/memory.dart';
@@ -119,6 +118,12 @@ class MemoryService {
           _sameValidUntil(current.validUntil, validUntil)) {
         return const WriteResult.skipped('这条记忆没有变化');
       }
+      final undo = UndoChanges(txn);
+      await undo.capture(
+        'memory',
+        memory.id,
+        only: {'content', 'is_pinned', 'valid_until'},
+      );
       await repository.updateContent(
         memory.id,
         content: text,
@@ -129,18 +134,7 @@ class MemoryService {
       await receipts?.create(
         actionKind: 'edit_memory',
         summary: '编辑记忆：$text',
-        undoPayloadJson: jsonEncode({
-          'op': 'restore_values',
-          'table': 'memory',
-          'row_id': current.id,
-          'values': {
-            'content': current.content,
-            'is_pinned': current.isPinned ? 1 : 0,
-            'valid_until': current.validUntil == null
-                ? null
-                : formatDateTime(current.validUntil!),
-          },
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -156,6 +150,8 @@ class MemoryService {
     if (text.isEmpty) throw const UserFailure('记忆内容不能为空');
     return transactions.run((txn) async {
       final memoryId = newUuidV7();
+      final undo = UndoChanges(txn);
+      undo.created('memory', memoryId);
       await repository.create(
         id: memoryId,
         content: text,
@@ -167,11 +163,7 @@ class MemoryService {
       await receipts?.create(
         actionKind: 'add_memory',
         summary: '记下记忆：$text',
-        undoPayloadJson: jsonEncode({
-          'op': 'undo_create',
-          'table': 'memory',
-          'row_id': memoryId,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -184,15 +176,13 @@ class MemoryService {
       if (current == null || current.deleted) {
         return const WriteResult.skipped('这条记忆已不存在');
       }
+      final undo = UndoChanges(txn);
+      await undo.capture('memory', id, only: {'deleted_at'});
       await repository.delete(id, transaction: txn);
       await receipts?.create(
         actionKind: 'delete_memory',
         summary: '删除记忆：${current.content}',
-        undoPayloadJson: jsonEncode({
-          'op': 'soft_delete',
-          'table': 'memory',
-          'row_id': id,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();

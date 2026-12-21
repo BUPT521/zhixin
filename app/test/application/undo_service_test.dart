@@ -42,14 +42,40 @@ void main() {
       'created_at': '2026-12-16 09:00:00',
       'updated_at': '2026-12-16 09:00:00',
     });
+    final before = (await selectRows(
+      rig.raw,
+      'tag',
+      where: 'id = ?',
+      whereArgs: ['goal-1'],
+    )).single;
+    await updateRow(
+      rig.raw,
+      'tag',
+      {'name': '改名之后', 'updated_at': '2026-12-16 09:30:00'},
+      where: 'id = ?',
+      whereArgs: ['goal-1'],
+    );
+    final after = (await selectRows(
+      rig.raw,
+      'tag',
+      where: 'id = ?',
+      whereArgs: ['goal-1'],
+    )).single;
     await insertRow(rig.raw, 'action_receipt', {
       'id': 'receipt-1',
-      'action_kind': 'create_goal',
-      'summary': '新建课程',
+      'action_kind': 'rename_goal',
+      'summary': '改名课程',
       'undo_payload_json': jsonEncode({
-        'op': 'undo_create',
-        'table': 'tag',
-        'row_id': 'goal-1',
+        'version': 2,
+        'changes': [
+          {
+            'table': 'tag',
+            'id': 'goal-1',
+            'before': before,
+            'after': after,
+            'references': <String>[],
+          },
+        ],
       }),
       'created_at': '2026-12-16 09:00:00',
       'expires_at': '2026-12-17 09:00:00',
@@ -67,7 +93,7 @@ void main() {
     ]);
 
     expect(results.map((result) => result.message).toSet(), {
-      '已撤销：新建课程',
+      '已撤销：改名课程',
       '这次操作已经撤销过了',
     });
     final goal = (await selectRows(
@@ -76,7 +102,7 @@ void main() {
       where: 'id = ?',
       whereArgs: ['goal-1'],
     )).single;
-    expect(goal['deleted_at'], isNotNull);
+    expect(goal['name'], '撤销课程');
     final receipt = (await selectRows(
       rig.raw,
       'action_receipt',

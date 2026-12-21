@@ -1,13 +1,11 @@
-import 'dart:convert';
-
 import '../data/db/write_transactions.dart';
+import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/memory_draft.dart';
 import '../domain/models/zhixin_link.dart';
 import '../domain/rules/content_identity.dart';
-import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'memory_view.dart';
@@ -131,6 +129,8 @@ Future<ApplyResult> applyMemoryDrafts({
           if (!keys.add(content)) continue;
 
           final memoryId = newUuidV7();
+          final undo = UndoChanges(txn);
+          undo.created('memory', memoryId);
           await memories.create(
             id: memoryId,
             content: content,
@@ -143,11 +143,7 @@ Future<ApplyResult> applyMemoryDrafts({
           final receiptId = await receipts.create(
             actionKind: 'add_memory',
             summary: summary,
-            undoPayloadJson: jsonEncode({
-              'op': 'undo_create',
-              'table': 'memory',
-              'row_id': memoryId,
-            }),
+            undoPayloadJson: await undo.encode(),
             transaction: txn,
           );
           changes.add(
@@ -191,6 +187,12 @@ Future<ApplyResult> applyMemoryDrafts({
             );
             continue;
           }
+          final undo = UndoChanges(txn);
+          await undo.capture(
+            'memory',
+            target.id,
+            only: {'content', 'is_pinned', 'valid_until'},
+          );
           await memories.updateContent(
             target.id,
             content: content,
@@ -203,18 +205,7 @@ Future<ApplyResult> applyMemoryDrafts({
           final receiptId = await receipts.create(
             actionKind: 'edit_memory',
             summary: summary,
-            undoPayloadJson: jsonEncode({
-              'op': 'restore_values',
-              'table': 'memory',
-              'row_id': target.id,
-              'values': {
-                'content': target.content,
-                'is_pinned': target.isPinned ? 1 : 0,
-                'valid_until': target.validUntil == null
-                    ? null
-                    : formatDateTime(target.validUntil!),
-              },
-            }),
+            undoPayloadJson: await undo.encode(),
             transaction: txn,
           );
           changes.add(
@@ -245,16 +236,14 @@ Future<ApplyResult> applyMemoryDrafts({
             );
             continue;
           }
+          final undo = UndoChanges(txn);
+          await undo.capture('memory', target.id, only: {'deleted_at'});
           await memories.delete(target.id, transaction: txn);
           final summary = '已删除记忆：${target.content}';
           final receiptId = await receipts.create(
             actionKind: 'delete_memory',
             summary: summary,
-            undoPayloadJson: jsonEncode({
-              'op': 'soft_delete',
-              'table': 'memory',
-              'row_id': target.id,
-            }),
+            undoPayloadJson: await undo.encode(),
             transaction: txn,
           );
           changes.add(

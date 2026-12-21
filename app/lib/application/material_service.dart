@@ -8,6 +8,7 @@ import 'package:path/path.dart' as path;
 
 import '../data/asset_store.dart';
 import '../data/db/write_transactions.dart';
+import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/material_repository.dart';
 import '../domain/models/material.dart';
@@ -129,6 +130,8 @@ class MaterialService {
     if (current == null) return const WriteResult.skipped('这份材料已经不在');
     return transactions.run((txn) async {
       final deletionId = txn.stamp;
+      final undo = UndoChanges(txn);
+      await undo.captureTree('material', materialId, only: {'deleted_at'});
       final applied = await materials.delete(
         materialId,
         deletionId: deletionId,
@@ -138,12 +141,7 @@ class MaterialService {
       await receipts?.create(
         actionKind: 'delete_material',
         summary: '删除材料：${current.title}',
-        undoPayloadJson: jsonEncode({
-          'op': 'soft_delete',
-          'table': 'material',
-          'row_id': materialId,
-          'deletion_id': deletionId,
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
@@ -504,6 +502,12 @@ class MaterialService {
       if (imageBytes != null && assets != null) {
         await assets!.putBytes(txn.executor, imageHash, imageBytes);
       }
+      final undo = UndoChanges(txn);
+      await undo.capture(
+        'material_page',
+        page.id,
+        only: {'content', 'label', 'image_hashes_json'},
+      );
       await materials.replacePageContent(
         pageId: page.id,
         content: nextContent,
@@ -515,16 +519,7 @@ class MaterialService {
       final receiptId = await receipts?.create(
         actionKind: 'correct_material_page',
         summary: '精细解析第 $pageNo 页',
-        undoPayloadJson: jsonEncode({
-          'op': 'restore_values',
-          'table': 'material_page',
-          'row_id': page.id,
-          'values': {
-            'content': current.content,
-            'label': current.label,
-            'image_hashes_json': jsonEncode(current.imageHashes),
-          },
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       final updated = await materials.pageById(page.id, transaction: txn);
@@ -584,6 +579,8 @@ class MaterialService {
       if (current.content == text && current.label == page.label) {
         return const WriteResult.skipped('这一页的内容没有变化');
       }
+      final undo = UndoChanges(txn);
+      await undo.capture('material_page', page.id, only: {'content', 'label'});
       await materials.correctPage(
         pageId: page.id,
         content: text,
@@ -593,12 +590,7 @@ class MaterialService {
       await receipts?.create(
         actionKind: 'correct_material_page',
         summary: '更正材料第 ${current.pageNo} 页',
-        undoPayloadJson: jsonEncode({
-          'op': 'restore_values',
-          'table': 'material_page',
-          'row_id': current.id,
-          'values': {'content': current.content, 'label': current.label},
-        }),
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();
