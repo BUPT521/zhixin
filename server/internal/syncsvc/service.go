@@ -73,7 +73,7 @@ func (s *Service) Push(ctx context.Context, userID string, clientGen int64, rawR
 	if clientGen < 0 || len(rawRows) == 0 || len(rawRows) > MaxPushRows {
 		return PushResult{}, ErrInvalid
 	}
-	rows, err := validateBatch(rawRows, MaxPushBytes)
+	rows, err := validateBatch(rawRows, MaxPushBytes, s.now())
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -103,18 +103,18 @@ func (s *Service) Rebaseline(ctx context.Context, userID string, expected State,
 	if expected.Generation < 1 || expected.Head < 0 || rawRows == nil || len(rawRows) > MaxRebaselineRows {
 		return RebaselineResult{}, ErrInvalid
 	}
-	rows, err := validateBatch(rawRows, MaxRebaselineBytes)
+	rows, err := validateBatch(rawRows, MaxRebaselineBytes, s.now())
 	if err != nil {
 		return RebaselineResult{}, err
 	}
 	return s.store.Rebaseline(ctx, userID, expected, rows, deviceID)
 }
 
-func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64) ([]RowInput, error) {
+func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64, now time.Time) ([]RowInput, error) {
 	rows := make([]RowInput, len(rawRows))
 	var total int64
 	for i, raw := range rawRows {
-		parsed, err := ValidateRowInput(raw)
+		parsed, err := validateRowInputAt(raw, now)
 		if err != nil {
 			return nil, err
 		}

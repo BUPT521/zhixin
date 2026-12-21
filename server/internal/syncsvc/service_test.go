@@ -11,6 +11,35 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/api"
 )
 
+func TestServiceFutureClockLimit(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	limit := now.Add(24 * time.Hour)
+	future := limit.Add(time.Nanosecond)
+	svc := NewService(OpenTestStore(t, "u1"), 2, 42).SetClock(func() time.Time { return now })
+	ctx := t.Context()
+	live := api.SyncRowInput{TableName: api.Memory, RowId: "m1", UpdatedAt: limit, Payload: rawPayload("{}")}
+	deleted := api.SyncRowInput{TableName: api.Memory, RowId: "m2", UpdatedAt: now, DeletedAt: &limit}
+	if _, err := svc.Push(ctx, "u1", 1, []api.SyncRowInput{live, deleted}, "dev"); err != nil {
+		t.Fatalf("exactly 24 hours ahead: %v", err)
+	}
+	expected, err := svc.State(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.RowId = "m3"
+	deleted.DeletedAt = &future
+	if _, err := svc.Push(ctx, "u1", 1, []api.SyncRowInput{live, deleted}, "dev"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("future deleted_at: %v", err)
+	}
+	live.UpdatedAt = future
+	if _, err := svc.Rebaseline(ctx, "u1", expected, []api.SyncRowInput{live}, "dev"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("future updated_at: %v", err)
+	}
+	if got, err := svc.State(ctx, "u1"); err != nil || got != expected {
+		t.Fatalf("rejected batches changed state: %+v, %v", got, err)
+	}
+}
+
 func TestServicePushLWWAndPullCursor(t *testing.T) {
 	store := OpenTestStore(t, "u1")
 	svc := NewService(store, 2, 37)

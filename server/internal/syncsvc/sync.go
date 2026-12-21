@@ -35,6 +35,7 @@ const (
 	MaxPull           = 1000
 
 	DefaultAttachmentGrace = 24 * time.Hour
+	maxFutureSkew          = 24 * time.Hour
 
 	deviceListLimit  = 50
 	maxDeviceIDBytes = 64
@@ -153,7 +154,16 @@ func EffectiveTimestamp(updatedAt time.Time, deletedAt *time.Time) time.Time {
 // 只带部分列的旧客户端也能写入；列级的“必需列存在”宽容读取由客户端负责
 // （ADR-0154 决定 5）。墓碑语义优先：删除标记非空时载荷一律丢弃，既不校验也不合并。
 func ValidateRowInput(in api.SyncRowInput) (RowInput, error) {
+	return validateRowInputAt(in, time.Now())
+}
+
+func validateRowInputAt(in api.SyncRowInput, now time.Time) (RowInput, error) {
 	if !in.TableName.Valid() {
+		return RowInput{}, ErrInvalid
+	}
+	// 在截断到微秒之前检查原始时间，避免错误的设备时钟长期阻止其他设备更新这一行。
+	latest := now.Add(maxFutureSkew)
+	if in.UpdatedAt.After(latest) || (in.DeletedAt != nil && in.DeletedAt.After(latest)) {
 		return RowInput{}, ErrInvalid
 	}
 	rowID := strings.TrimSpace(in.RowId)
