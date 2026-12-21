@@ -5,18 +5,12 @@
 library;
 
 import 'time_policy.dart';
-import 'time_format.dart';
 
 class TimeCondition {
-  const TimeCondition({
-    required this.from,
-    required this.to,
-    required this.label,
-  });
+  const TimeCondition({required this.from, required this.to});
 
   final DateTime from;
   final DateTime to;
-  final String label;
 
   bool contains(DateTime moment) =>
       !moment.isBefore(from) && moment.isBefore(to);
@@ -34,11 +28,7 @@ class TimeCondition {
         int.parse(full.group(3)!),
       );
       if (start == null) return null;
-      return TimeCondition(
-        from: start,
-        to: start.add(const Duration(days: 1)),
-        label: formatDate(start),
-      );
+      return TimeCondition(from: start, to: start.add(const Duration(days: 1)));
     }
     final monthDay = RegExp(r'(\d{1,2})\s*月\s*(\d{1,2})\s*日?').firstMatch(text);
     if (monthDay != null) {
@@ -48,20 +38,12 @@ class TimeCondition {
         int.parse(monthDay.group(2)!),
       );
       if (start == null) return null;
-      return TimeCondition(
-        from: start,
-        to: start.add(const Duration(days: 1)),
-        label: '${start.month} 月 ${start.day} 日',
-      );
+      return TimeCondition(from: start, to: start.add(const Duration(days: 1)));
     }
     for (final entry in const [('今天', 0), ('昨天', 1), ('前天', 2)]) {
       if (!text.contains(entry.$1)) continue;
       final start = day.subtract(Duration(days: entry.$2));
-      return TimeCondition(
-        from: start,
-        to: start.add(const Duration(days: 1)),
-        label: entry.$1,
-      );
+      return TimeCondition(from: start, to: start.add(const Duration(days: 1)));
     }
     return null;
   }

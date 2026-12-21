@@ -225,7 +225,12 @@ void main() {
       now: DateTime(2026, 10, 12, 20),
     );
     expect(summary.attempts, hasLength(2));
-    expect(summary.threadLabel, '当前讨论');
+    expect(summary.evidence, hasLength(2));
+    expect(
+      summary.evidence.map((hit) => hit.location.conversationId),
+      everyElement(corpus.conversationA),
+      reason: '每条作答各出一条证据，且都来自当前讨论',
+    );
     expect(
       summary.attempts.every(
         (entry) => entry.conversationId == corpus.conversationA,
@@ -273,7 +278,11 @@ void main() {
       now: DateTime(2026, 10, 12, 20),
       stem: '例 3-2 求条件概率',
     );
-    expect(summary.threadLabel, '当前讨论');
+    expect(
+      summary.evidence,
+      hasLength(summary.attempts.length),
+      reason: '扩到同一道题之后，每条作答仍然各出一条证据',
+    );
     expect(
       summary.attempts.any(
         (entry) => entry.conversationId == corpus.conversationA,
@@ -305,7 +314,11 @@ void main() {
       ),
       now: DateTime(2026, 10, 12, 20),
     );
-    expect(summary.timeLabel, '10 月 1 日');
+    expect(
+      summary.evidence.single.title,
+      contains('10 月 1 日'),
+      reason: '证据标题带出这次作答的提交时间，据此核对只取了当天',
+    );
     expect(summary.attempts, hasLength(1));
     expect(summary.attempts.single.attempt.id, corpus.attemptHelped);
   });
