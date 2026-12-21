@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -297,6 +298,17 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 		httpx.WriteInternal(w, r, a.proxy.log, err)
 		return
 	}
+	action := "llm.provider.update"
+	if created {
+		action = "llm.provider.create"
+	}
+	a.proxy.log.Info("admin audit",
+		slog.String("action", action),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("provider_id", rec.ID),
+		slog.String("protocol", string(rec.Protocol)),
+		slog.Bool("enabled", rec.Enabled),
+		slog.Bool("key_updated", in.ApiKey != nil))
 	snap, ok := a.fresh(w, r)
 	if !ok {
 		return
@@ -332,6 +344,10 @@ func (a *Admin) DeleteProvider(w http.ResponseWriter, r *http.Request, id string
 		httpx.WriteInternal(w, r, a.proxy.log, err)
 		return
 	}
+	a.proxy.log.Info("admin audit",
+		slog.String("action", "llm.provider.delete"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("provider_id", id))
 	if _, ok := a.fresh(w, r); !ok {
 		return
 	}
@@ -576,6 +592,17 @@ func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, s
 		httpx.WriteInternal(w, r, a.proxy.log, err)
 		return
 	}
+	action := "llm.model.update"
+	if created {
+		action = "llm.model.create"
+	}
+	a.proxy.log.Info("admin audit",
+		slog.String("action", action),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("model", rec.Name),
+		slog.String("kind", string(rec.Kind)),
+		slog.Bool("enabled", rec.Enabled),
+		slog.Int("routes", len(rec.Routes)))
 	snap, ok := a.fresh(w, r)
 	if !ok {
 		return
@@ -724,6 +751,10 @@ func (a *Admin) DeleteModel(w http.ResponseWriter, r *http.Request, name string)
 		httpx.WriteInternal(w, r, a.proxy.log, err)
 		return
 	}
+	a.proxy.log.Info("admin audit",
+		slog.String("action", "llm.model.delete"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("model", name))
 	if _, ok := a.fresh(w, r); !ok {
 		return
 	}

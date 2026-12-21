@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
@@ -34,6 +35,7 @@ type Service struct {
 	// hasInstallMarker 检查建库标记是否存在，防止把空白未建标记库连向生产对象存储时误删（Z10）。
 	hasInstallMarker func(context.Context) (bool, error)
 	log              *slog.Logger
+	metrics          *metrics.Registry
 }
 
 // NewService 组装备份服务。objects 是后台对账列出 backups/ 下对象的那份存储；

@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -303,5 +305,20 @@ func TestCommandsRequireDatabase(t *testing.T) {
 	}
 	if err := run(slog.Default(), []string{"unknown"}); err == nil || !strings.Contains(err.Error(), "usage:") {
 		t.Fatalf("未知子命令应报用法：%v", err)
+	}
+}
+
+func TestWaitShutdownWaitsForAuxGoroutines(t *testing.T) {
+	var finished atomic.Bool
+	var auxWG sync.WaitGroup
+	auxWG.Add(1)
+	go func() {
+		defer auxWG.Done()
+		time.Sleep(30 * time.Millisecond)
+		finished.Store(true)
+	}()
+	waitShutdown(nil, &auxWG, time.Second, slog.Default())
+	if !finished.Load() {
+		t.Fatal("waitShutdown returned before auxiliary goroutine exited")
 	}
 }

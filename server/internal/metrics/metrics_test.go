@@ -121,3 +121,50 @@ func TestNewInternalMux(t *testing.T) {
 		t.Fatalf("GET /debug/pprof/ when disabled: code=%d, want 404", rec.Code)
 	}
 }
+
+func TestBusinessMetricsExport(t *testing.T) {
+	reg := New(BuildInfo{GoVersion: "go1.27.5"})
+	reg.SetNowPayQueueStats(func() NowPayQueueStats {
+		return NowPayQueueStats{ChargeDepth: 3, ChargeCap: 256, RefreshDepth: 1, RefreshCap: 64, InFlight: 2}
+	})
+	reg.ObserveLLMFirstOutput("chat-main", "prov-a", 350*time.Millisecond)
+	reg.IncLLMAttempt("chat", "failed", true)
+	reg.IncLLMAttempt("chat", "success", false)
+	reg.AddLLMCostMicroYuan("chat", 1500)
+	reg.AddPDFCachePages(4, 2)
+	reg.IncSyncOperation("push", "ok")
+	reg.AddSyncRows("push_applied", 7)
+	reg.RecordReconcile("backup", "ok", 5, time.Unix(1700000000, 0))
+	reg.IncNowPayQueueDropped("charge")
+	reg.AddNowPayPointsCharged(12)
+
+	var buf bytes.Buffer
+	if err := reg.WritePrometheus(&buf); err != nil {
+		t.Fatalf("WritePrometheus: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		`zhixin_llm_first_output_seconds_bucket{model="chat-main",provider_id="prov-a",le="0.5"} 1`,
+		`zhixin_llm_first_output_seconds_count{model="chat-main",provider_id="prov-a"} 1`,
+		`zhixin_llm_attempts_total{first_attempt="true",kind="chat",outcome="failed"} 1`,
+		`zhixin_llm_attempts_total{first_attempt="false",kind="chat",outcome="success"} 1`,
+		`zhixin_llm_cost_micro_yuan_total{kind="chat"} 1500`,
+		`zhixin_pdf_cache_pages_total{result="hit"} 4`,
+		`zhixin_pdf_cache_pages_total{result="miss"} 2`,
+		`zhixin_sync_operations_total{op="push",outcome="ok"} 1`,
+		`zhixin_sync_rows_total{op="push_applied"} 7`,
+		`zhixin_reconcile_runs_total{outcome="ok",scope="backup"} 1`,
+		`zhixin_reconcile_handled_objects_total{scope="backup"} 5`,
+		`zhixin_reconcile_last_success_timestamp_seconds{scope="backup"} 1700000000`,
+		`zhixin_nowpay_charge_queue_depth 3`,
+		`zhixin_nowpay_charge_queue_capacity 256`,
+		`zhixin_nowpay_refresh_queue_depth 1`,
+		`zhixin_nowpay_charge_in_flight 2`,
+		`zhixin_nowpay_queue_dropped_total{queue="charge"} 1`,
+		`zhixin_nowpay_points_charged_total 12`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in business metrics output:\n%s", want, out)
+		}
+	}
+}

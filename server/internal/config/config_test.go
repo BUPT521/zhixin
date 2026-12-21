@@ -987,3 +987,41 @@ func TestLoadMetricsAndPprofAddr(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDatabasePoolOptions(t *testing.T) {
+	cfg, err := Load(env(nil))
+	if err != nil {
+		t.Fatalf("default Load: %v", err)
+	}
+	if cfg.DBMaxConns != 16 || cfg.DBMinConns != 2 ||
+		cfg.DBMaxConnLifetime != 30*time.Minute ||
+		cfg.DBMaxConnIdleTime != 5*time.Minute ||
+		cfg.DBHealthCheckPeriod != 30*time.Second ||
+		cfg.DBStatementTimeout != 30*time.Second ||
+		cfg.DBLockTimeout != 10*time.Second ||
+		cfg.DBIdleInTxSessionTimeout != 60*time.Second {
+		t.Fatalf("unexpected DB defaults: %+v", cfg)
+	}
+
+	cfg, err = Load(env(map[string]string{
+		"ZHIXIN_DB_MAX_CONNS":         "24",
+		"ZHIXIN_DB_MIN_CONNS":         "4",
+		"ZHIXIN_DB_STATEMENT_TIMEOUT": "0",
+		"ZHIXIN_DB_LOCK_TIMEOUT":      "5s",
+		"ZHIXIN_DB_IDLE_TX_TIMEOUT":   "45s",
+	}))
+	if err != nil {
+		t.Fatalf("custom Load: %v", err)
+	}
+	if cfg.DBMaxConns != 24 || cfg.DBMinConns != 4 || cfg.DBStatementTimeout != 0 ||
+		cfg.DBLockTimeout != 5*time.Second || cfg.DBIdleInTxSessionTimeout != 45*time.Second {
+		t.Fatalf("unexpected custom DB config: %+v", cfg)
+	}
+
+	if _, err := Load(env(map[string]string{
+		"ZHIXIN_DB_MAX_CONNS": "4",
+		"ZHIXIN_DB_MIN_CONNS": "5",
+	})); err == nil {
+		t.Fatal("expected error when ZHIXIN_DB_MIN_CONNS > ZHIXIN_DB_MAX_CONNS")
+	}
+}

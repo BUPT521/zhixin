@@ -292,7 +292,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 同步写接口的请求体上限用按语义命名的常量，不再用 16*MaxJSONBytes 另写一个
 	// 表达式：后者默认恰好等于 16 MiB，调整 MaxJSONBytes 之后请求体上限与推送上限
 	// 会给出不同结论（S27）。
-	syncHandler := syncsvc.NewHandler(syncSvc, log, syncsvc.MaxRequestBytes)
+	syncHandler := syncsvc.NewHandler(syncSvc, log, syncsvc.MaxRequestBytes).SetMetrics(st.Metrics)
 
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
 	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
@@ -301,6 +301,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	backupSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
 	backupSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
 	backupSvc.SetLogger(log)
+	backupSvc.SetMetrics(st.Metrics)
 	if checker, ok := st.Auth.(interface {
 		HasAnyUser(context.Context) (bool, error)
 	}); ok {
@@ -323,6 +324,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	blobSvc.SetObjectStore(st.Objects)
 	blobSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
 	blobSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
+	blobSvc.SetMetrics(st.Metrics)
 	if checker, ok := st.Auth.(interface {
 		HasAnyUser(context.Context) (bool, error)
 	}); ok {
@@ -343,6 +345,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	llmProxy.SetPDFParser(st.Blobs, blobSvc, nil)
 	llmProxy.SetConcurrencyLimit(cfg.LLM.ConcurrentPerUser)
 	llmProxy.SetOpenLimiter(openLimits)
+	llmProxy.SetMetrics(st.Metrics)
 	if cfg.LLM.RequireVerifiedContact {
 		llmProxy.SetContactVerifier(func(ctx context.Context, _ string) (bool, error) {
 			return auth.MustPrincipal(ctx).ContactVerified, nil
@@ -458,7 +461,9 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		if cache, ok := st.Blobs.(llmproxy.PDFPageCache); ok {
 			startBG(func() {
 				periodic.Run(ctx, time.Hour, func() {
-					if err := cache.PrunePDFPages(ctx); err != nil {
+					runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					defer cancel()
+					if err := cache.PrunePDFPages(runCtx); err != nil {
 						log.Error("prune expired PDF pages", "error", err)
 					}
 				})
@@ -469,7 +474,9 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		if cfg.ReconcileEnabled {
 			startBG(func() {
 				periodic.Run(ctx, attachmentRowPruneInterval, func() {
-					if _, err := blobSvc.PruneMissingRows(ctx, log); err != nil {
+					runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+					defer cancel()
+					if _, err := blobSvc.PruneMissingRows(runCtx, log); err != nil {
 						log.Error("prune attachment rows without bytes", slog.String("error", err.Error()))
 					}
 				})

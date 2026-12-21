@@ -17,6 +17,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
@@ -25,6 +26,10 @@ const (
 	maxPDFPageImages      = 500
 	maxPDFPageImageBytes  = 8 << 20
 	maxPDFPageImagesBytes = 32 << 20
+	// maxConcurrentPDFParses 约束同时把最高 64 MiB PDF 读入内存的解析并发数。
+	maxConcurrentPDFParses = 2
+	// pdfCacheWriteTimeout 在客户端提前断开时仍给予已计费页结果落盘缓存的时间。
+	pdfCacheWriteTimeout = 10 * time.Second
 )
 
 // PdfBlobReader 提供只读附件查询与打开能力，由 blobs.Store 满足。
@@ -123,12 +128,22 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	_, err := p.pdfBlobs.Stat(ctx, pr.UserID, sha)
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "不存在") || strings.Contains(strings.ToLower(err.Error()), "not found") {
+		if errors.Is(err, blobs.ErrNotFound) {
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment is not uploaded for this account")
 			return
 		}
 		httpx.WriteInternal(w, r, p.log, err)
 		return
+	}
+
+	if p.pdfSlots != nil {
+		select {
+		case p.pdfSlots <- struct{}{}:
+			defer func() { <-p.pdfSlots }()
+		default:
+			httpx.TooMany(w, r, 5)
+			return
+		}
 	}
 
 	reuse := p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
@@ -169,6 +184,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 				pages[page.Number] = page
 			}
 		}
+		p.metrics.AddPDFCachePages(len(pages), (in.PageTo-in.PageFrom+1)-len(pages))
 	}
 	missing := missingPDFRanges(in.PageFrom, in.PageTo, pages)
 	if len(missing) > 32 {
@@ -226,9 +242,12 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if reuse && len(fresh) > 0 {
-		if err := p.pdfCache.SavePDFPages(ctx, pr.UserID, sha, profile, fresh); err != nil {
+		// 上游已完成解析且即将按 actualCost 结算，客户端此刻断开也应尽量写回缓存。
+		cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), pdfCacheWriteTimeout)
+		if err := p.pdfCache.SavePDFPages(cacheCtx, pr.UserID, sha, profile, fresh); err != nil {
 			p.log.Warn("PDF cache write failed", "error", err)
 		}
+		cacheCancel()
 	}
 	actualCost := int64(len(fresh)) * perPage
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
@@ -305,6 +324,12 @@ func (p *Proxy) filterDownloadablePDFImages(ctx context.Context, userID string, 
 }
 
 func (p *Proxy) settlePDF(userID, day, keyID string, reserved, actual int64, failed bool) {
+	outcome := "success"
+	if failed {
+		outcome = "failed"
+	}
+	p.metrics.IncLLMAttempt(string(KindPDF), outcome, true)
+	p.metrics.AddLLMCostMicroYuan(string(KindPDF), actual)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := p.quota.Settle(ctx, userID, day, KindPDF, keyID, reserved, actual, Usage{}, attemptOf(failed)); err != nil {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -73,8 +74,18 @@ var (
 type Options struct {
 	// Objects 存放整库备份的字节；S3、本地目录与内存三种实现在 objectstore 里。
 	Objects objectstore.Store
-	// MaxConns 为空时用 pgxpool 的默认值。
+	// MaxConns 为 0 时用 pgxpool 的默认值；MinConns 为 0 时按需建连。
 	MaxConns int32
+	MinConns int32
+	// MaxConnLifetime、MaxConnIdleTime 与 HealthCheckPeriod 为 0 时沿用 pgxpool 默认值。
+	MaxConnLifetime   time.Duration
+	MaxConnIdleTime   time.Duration
+	HealthCheckPeriod time.Duration
+	// StatementTimeout、LockTimeout 与 IdleInTxSessionTimeout 通过连接运行期参数
+	// 限制单个语句、等锁与事务内空闲时长，避免异常查询占满连接池；0 表示不覆盖。
+	StatementTimeout       time.Duration
+	LockTimeout            time.Duration
+	IdleInTxSessionTimeout time.Duration
 	// Log 接收存储层自己发现的问题，主要是结算之后折算积分时的读失败；为空时用
 	// 标准 logger。
 	Log *slog.Logger
@@ -89,9 +100,7 @@ func Open(ctx context.Context, dsn string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pg: 解析连接串失败: %w", err)
 	}
-	if opts.MaxConns > 0 {
-		cfg.MaxConns = opts.MaxConns
-	}
+	applyPoolOptions(cfg, opts)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("pg: 建立连接池失败: %w", err)
@@ -103,6 +112,44 @@ func Open(ctx context.Context, dsn string, opts Options) (*Store, error) {
 	return &Store{
 		pool: pool, q: db.New(pool), objects: opts.Objects, log: logger,
 	}, nil
+}
+
+func applyPoolOptions(cfg *pgxpool.Config, opts Options) {
+	if opts.MaxConns > 0 {
+		cfg.MaxConns = opts.MaxConns
+	}
+	if opts.MinConns > 0 {
+		minConns := opts.MinConns
+		if cfg.MaxConns > 0 && minConns > cfg.MaxConns {
+			minConns = cfg.MaxConns
+		}
+		cfg.MinConns = minConns
+	}
+	if opts.MaxConnLifetime > 0 {
+		cfg.MaxConnLifetime = opts.MaxConnLifetime
+	}
+	if opts.MaxConnIdleTime > 0 {
+		cfg.MaxConnIdleTime = opts.MaxConnIdleTime
+	}
+	if opts.HealthCheckPeriod > 0 {
+		cfg.HealthCheckPeriod = opts.HealthCheckPeriod
+	}
+	if cfg.ConnConfig.RuntimeParams == nil {
+		cfg.ConnConfig.RuntimeParams = make(map[string]string)
+	}
+	setTimeoutParam := func(key string, d time.Duration) {
+		if d <= 0 {
+			return
+		}
+		ms := d.Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		cfg.ConnConfig.RuntimeParams[key] = strconv.FormatInt(ms, 10)
+	}
+	setTimeoutParam("statement_timeout", opts.StatementTimeout)
+	setTimeoutParam("lock_timeout", opts.LockTimeout)
+	setTimeoutParam("idle_in_transaction_session_timeout", opts.IdleInTxSessionTimeout)
 }
 
 // SetNowPay 注入即刻收的核销执行器。它只影响结算之后的积分核销，装配前已经在跑的

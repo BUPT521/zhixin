@@ -40,6 +40,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 )
 
 type Proxy struct {
@@ -84,6 +85,9 @@ type Proxy struct {
 	hostedPDFParser *paddleOCRHostedParser
 	pdfCache        PDFPageCache
 	pdfFlights      sync.Map
+	// pdfSlots 限制同时将整份 PDF 读入内存的解析请求数，避免多个并发大文件撑爆内存。
+	pdfSlots chan struct{}
+	metrics  *metrics.Registry
 }
 
 // NewRoutedHandler 使用服务端从数据库读出的路由快照。quota 负责预留与结算，
@@ -120,7 +124,8 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 		// 再发一次，key 会以明文出现在网络上。来源的地址应当直接写对。
 		client: &http.Client{Transport: transport, CheckRedirect: noRedirect}, publicClient: publicClient,
 		loc: loc, now: time.Now, log: log, inflight: map[string]int{}, background: map[string]int{},
-		mem: newByteBudget(cfg.MaxInstanceBytes).withBackgroundShare(cfg.BackgroundInstancePercent),
+		mem:      newByteBudget(cfg.MaxInstanceBytes).withBackgroundShare(cfg.BackgroundInstancePercent),
+		pdfSlots: make(chan struct{}, maxConcurrentPDFParses),
 	}
 	if cfg.PDFParserProvider == "paddleocr" {
 		apiClient := p.client
@@ -155,6 +160,9 @@ func (p *Proxy) SetConcurrencyLimit(n int) {
 // SetOpenLimiter 设置开放门按模型代理密钥的令牌桶，由 server.New 按
 // ZHIXIN_LLM_OPEN_RATE 与 ZHIXIN_LLM_OPEN_BURST 注入；传 nil 表示不限制。
 func (p *Proxy) SetOpenLimiter(l *httpx.Limiter) { p.openLimits = l }
+
+// SetMetrics 注入业务指标注册表；传 nil 时不导出指标。
+func (p *Proxy) SetMetrics(m *metrics.Registry) { p.metrics = m }
 
 // acquireConcurrency 给账号占一个并发名额；达到上限时返回 false。名额在请求
 // 结束时由 defer 归还，上游失败、超时与客户端断开都不例外。background 表示材料
@@ -1120,6 +1128,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				continue
 			}
 			reply.stream = &prefixed{head: bytes.NewReader(gate.buf), body: resp.Body}
+			p.metrics.ObserveLLMFirstOutput(plan.model.Name, rt.Provider.ID, p.now().Sub(attemptStarted))
 			return reply, nil
 		}
 		// 非流式响应要整段读进内存再写回客户端：先按上限从实例预算里预留，

@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 )
 
 // 核销流水的状态。pending 表示已经写进本地、还没有向即刻收发起核销；processing
@@ -124,6 +126,8 @@ type Meter struct {
 	// 都可能把同一笔流水排多次，同一时刻只留一份；进程重启之后集合是空的，补查会
 	// 重新排一次，那一份由数据库上的认领拦住第二个发送者（ADR-0088）。
 	inFlight map[string]bool
+	wg       sync.WaitGroup
+	metrics  *metrics.Registry
 }
 
 type job struct {
@@ -166,11 +170,32 @@ func NewMeter(client *Client, ledger Ledger, perPoint int64, log *slog.Logger) (
 	}, nil
 }
 
-// Start 启动两个协程：核销与补查一条，余额刷新一条，ctx 结束时一起退出。队列外的
-// 调用方都不等待它们。
+// Start 启动两个协程：核销与补查一条，余额刷新一条，ctx 结束时一起退出。调用方
+// 可在取消 ctx 后调用 Wait，确保在途任务不再访问已关闭的数据库连接池。
 func (m *Meter) Start(ctx context.Context) {
-	go m.loop(ctx, m.queue)
-	go m.loop(ctx, m.refreshQueue)
+	m.wg.Add(2)
+	go func() {
+		defer m.wg.Done()
+		m.loop(ctx, m.queue)
+	}()
+	go func() {
+		defer m.wg.Done()
+		m.loop(ctx, m.refreshQueue)
+	}()
+}
+
+// Wait 阻塞至 Start 启动的两个协程退出。
+func (m *Meter) Wait() { m.wg.Wait() }
+
+// SetMetrics 注入业务指标注册表；传 nil 时不导出指标。
+func (m *Meter) SetMetrics(reg *metrics.Registry) { m.metrics = reg }
+
+// QueueStats 返回核销与余额刷新队列的当前深度、容量及去重集合中的在途数量。
+func (m *Meter) QueueStats() (chargeDepth, chargeCap, refreshDepth, refreshCap, inFlight int) {
+	m.mu.Lock()
+	inFlight = len(m.inFlight)
+	m.mu.Unlock()
+	return len(m.queue), cap(m.queue), len(m.refreshQueue), cap(m.refreshQueue), inFlight
 }
 
 func (m *Meter) loop(ctx context.Context, queue <-chan job) {
@@ -204,6 +229,7 @@ func (m *Meter) Record(ctx context.Context, userID, day string, chargeableMicroY
 	if !ok {
 		return
 	}
+	m.metrics.AddNowPayPointsCharged(reserved.Points)
 	m.enqueue(job{charge: reserved, verify: true})
 }
 
@@ -292,6 +318,7 @@ func (m *Meter) enqueue(next job) bool {
 		return true
 	default:
 		m.forgetInFlight(next.charge.ID)
+		m.metrics.IncNowPayQueueDropped("charge")
 		m.log.Warn("nowpay queue is full; leaving the charge for the next request",
 			"charge_id", next.charge.ID)
 		return false
@@ -305,6 +332,7 @@ func (m *Meter) enqueueRefresh(next job) bool {
 	case m.refreshQueue <- next:
 		return true
 	default:
+		m.metrics.IncNowPayQueueDropped("refresh")
 		m.log.Warn("balance refresh queue is full; dropping it and merging into the next request",
 			"user_id", next.userID)
 		return false
