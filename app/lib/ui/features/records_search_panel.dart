@@ -1070,7 +1070,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               Text(
                 mastery == QuestionMastery.unknown ? '未掌握' : mastery.label,
                 style: theme.text.bodySmall.copyWith(
-                  fontSize: 12,
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),

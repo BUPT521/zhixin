@@ -10,10 +10,8 @@ import '../../domain/models/material.dart';
 import '../design/theme.dart';
 
 /// 列表行里的辅助文字：13 sp，次要文字色。
-TextStyle planMetaStyle(ZhixinTheme theme) => theme.text.bodySmall.copyWith(
-  fontSize: 13,
-  color: theme.colors.onSurfaceVariant,
-);
+TextStyle planMetaStyle(ZhixinTheme theme) =>
+    theme.text.caption.copyWith(color: theme.colors.onSurfaceVariant);
 
 /// 一条材料：标题、类型与页数、细进度线，右侧写当前页码。
 ///
@@ -107,8 +105,7 @@ class MaterialProgressRow extends StatelessWidget {
           const SizedBox(width: 12),
           Text(
             end,
-            style: theme.text.bodySmall.copyWith(
-              fontSize: 13,
+            style: theme.text.caption.copyWith(
               color: failed
                   ? theme.colors.error
                   : theme.colors.onSurfaceVariant,

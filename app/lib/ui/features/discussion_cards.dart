@@ -13,13 +13,12 @@ import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show QuestionMastery;
-import 'discussion_message.dart' show discussionCardRadius;
 import '../shared/image_preview.dart';
 import '../shared/workspace_widgets.dart';
 
 /// 讨论里各类卡片共用的外边距：与消息列同宽，左右对齐页面边距。
 ///
-/// 卡片彼此靠留白分开，不再各自造一套外框：所有卡片用 [discussionCardRadius]
+/// 卡片彼此靠留白分开，不再各自造一套外框：所有卡片用 [ZhixinRadius.card]
 /// 的圆角、一像素边线、同样的内边距与底部右侧对齐的按钮。
 EdgeInsets discussionCardMargin(ZhixinTheme theme) =>
     EdgeInsets.fromLTRB(theme.space.page, 12, theme.space.page, 0);
@@ -40,7 +39,7 @@ class _CardSurface extends StatelessWidget {
         decoration: ShapeDecoration(
           color: theme.colors.card,
           shape: RoundedSuperellipseBorder(
-            borderRadius: discussionCardRadius,
+            borderRadius: theme.radius.card,
             side: BorderSide(color: theme.colors.outlineVariant, width: 1),
           ),
         ),
@@ -78,8 +77,7 @@ class ProposalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final headerStyle = theme.text.bodySmall.copyWith(
-      fontSize: 13,
+    final headerStyle = theme.text.caption.copyWith(
       color: colors.onSurfaceVariant,
     );
     return _CardSurface(
@@ -186,8 +184,7 @@ class QuestionCard extends StatelessWidget {
             children: [
               Text(
                 '题目',
-                style: theme.text.bodySmall.copyWith(
-                  fontSize: 13,
+                style: theme.text.caption.copyWith(
                   fontWeight: FontWeight.w500,
                   color: colors.onSurfaceVariant,
                 ),
@@ -220,9 +217,7 @@ class QuestionCard extends StatelessWidget {
                   stem,
                   maxLines: stemMaxLines,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.text.bodyMedium.copyWith(
-                    fontSize: 16,
-                    height: 1.55,
+                  style: theme.text.bodyLarge.copyWith(
                     fontWeight: FontWeight.w500,
                     color: colors.onSurface,
                   ),
@@ -284,7 +279,7 @@ class _QuestionCardFigure extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () => showImagePreview(context, path),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: theme.radius.block,
           child: SizedBox(
             width: 72,
             height: 56,
@@ -299,7 +294,7 @@ class _QuestionCardFigure extends StatelessWidget {
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: theme.colors.onSurface.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: theme.radius.tag,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -818,8 +813,7 @@ class ReceiptStrip extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: theme.text.bodySmall.copyWith(
-                fontSize: 13,
+              style: theme.text.caption.copyWith(
                 color: colors.onSurfaceVariant,
               ),
             ),

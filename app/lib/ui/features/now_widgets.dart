@@ -61,8 +61,7 @@ class DialogueHeader extends StatelessWidget {
                       key: const ValueKey('dialogue-title'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.text.titleLarge.copyWith(
-                        fontSize: kRootHeaderTitleSize,
+                      style: theme.text.pageTitle.copyWith(
                         color: theme.colors.onSurface,
                       ),
                     ),
@@ -202,8 +201,8 @@ class NowSectionHeader extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: theme.text.titleSmall.copyWith(
-              fontSize: 15,
+            style: theme.text.rowTitle.copyWith(
+              height: 1.43,
               fontWeight: FontWeight.w600,
               color: theme.colors.onSurface,
             ),
@@ -214,8 +213,8 @@ class NowSectionHeader extends StatelessWidget {
         else if (meta != null)
           Text(
             meta!,
-            style: theme.text.labelMedium.copyWith(
-              fontSize: 13,
+            style: theme.text.caption.copyWith(
+              height: 1.33,
               color: theme.colors.onSurfaceVariant,
             ),
           ),
@@ -254,8 +253,8 @@ class NowTextLink extends StatelessWidget {
                 heightFactor: 1,
                 child: Text(
                   label,
-                  style: theme.text.labelLarge.copyWith(
-                    fontSize: 13,
+                  style: theme.text.caption.copyWith(
+                    height: 1.43,
                     fontWeight: FontWeight.w500,
                     color: onPressed == null
                         ? theme.colors.onSurfaceVariant
@@ -312,8 +311,7 @@ class NowDialogueGuide extends StatelessWidget {
                 Expanded(
                   child: Text(
                     '提问、拍一道题或导入一份材料',
-                    style: theme.text.bodyLarge.copyWith(
-                      fontSize: 15,
+                    style: theme.text.rowTitle.copyWith(
                       fontWeight: FontWeight.w600,
                       color: colors.onSurface,
                     ),
@@ -326,8 +324,7 @@ class NowDialogueGuide extends StatelessWidget {
               padding: const EdgeInsets.only(left: 30),
               child: Text(
                 '都在这里开始一次新讨论',
-                style: theme.text.bodySmall.copyWith(
-                  fontSize: 13,
+                style: theme.text.caption.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
               ),
@@ -396,8 +393,8 @@ class _GuideAction extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   label,
-                  style: theme.text.labelLarge.copyWith(
-                    fontSize: 13,
+                  style: theme.text.caption.copyWith(
+                    height: 1.43,
                     fontWeight: FontWeight.w500,
                     color: enabled
                         ? theme.colors.primary
@@ -449,8 +446,7 @@ class NowTodoRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final metaStyle = theme.text.bodySmall.copyWith(
-      fontSize: 13,
+    final metaStyle = theme.text.caption.copyWith(
       color: colors.onSurfaceVariant,
     );
     final leading = onComplete == null
@@ -506,8 +502,7 @@ class NowTodoRow extends StatelessWidget {
                         title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodyLarge.copyWith(
-                          fontSize: 15,
+                        style: theme.text.rowTitle.copyWith(
                           height: 1.4,
                           fontWeight: trailingStrong
                               ? FontWeight.w600
@@ -539,8 +534,7 @@ class NowTodoRow extends StatelessWidget {
               child: Text(
                 trailing,
                 maxLines: 1,
-                style: theme.text.bodySmall.copyWith(
-                  fontSize: 13,
+                style: theme.text.caption.copyWith(
                   fontWeight: trailingStrong
                       ? FontWeight.w600
                       : FontWeight.w400,
@@ -575,8 +569,7 @@ class NowDiscussionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final metaStyle = theme.text.bodySmall.copyWith(
-      fontSize: 13,
+    final metaStyle = theme.text.caption.copyWith(
       color: colors.onSurfaceVariant,
     );
     return Material(
@@ -611,8 +604,7 @@ class NowDiscussionRow extends StatelessWidget {
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodyLarge.copyWith(
-                            fontSize: 15,
+                          style: theme.text.rowTitle.copyWith(
                             height: 1.4,
                             color: colors.onSurface,
                           ),
@@ -640,8 +632,7 @@ class NowDiscussionRow extends StatelessWidget {
                     child: Text(
                       tabDialogue,
                       maxLines: 1,
-                      style: theme.text.bodySmall.copyWith(
-                        fontSize: 13,
+                      style: theme.text.caption.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
                     ),
@@ -706,8 +697,7 @@ class NowStarterTile extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: theme.text.bodyLarge.copyWith(
-                        fontSize: 15,
+                      style: theme.text.rowTitle.copyWith(
                         fontWeight: FontWeight.w600,
                         color: colors.onSurface,
                       ),
@@ -715,8 +705,7 @@ class NowStarterTile extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       subtitle,
-                      style: theme.text.bodySmall.copyWith(
-                        fontSize: 13,
+                      style: theme.text.caption.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
                     ),
