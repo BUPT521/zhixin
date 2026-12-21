@@ -274,6 +274,32 @@ FROM generate_series(1, 50000) g`, "u-limit", session.SessionID, base); err != n
 	if staged != 50000 {
 		t.Fatalf("超限的块不应写入，暂存行应为 50000，得到 %d", staged)
 	}
+
+	// 累计字节超过 32 MiB 时同样回滚本块。
+	session, err = st.RebaselineStart(ctx, "u-limit", syncsvc.State{Generation: 1, Head: 0}, now.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("start large session: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `
+INSERT INTO sync_rebaseline_staging (
+  user_id, session_id, position, table_name, row_id, updated_at, payload
+)
+SELECT $1, $2, g, 'material_page', 'big' || g, $3,
+       jsonb_build_object('content', repeat('x', 17 * 1024 * 1024))
+FROM generate_series(1, 2) g`, "u-limit", session.SessionID, base); err != nil {
+		t.Fatalf("seed large staging: %v", err)
+	}
+	if _, err := st.RebaselineChunk(ctx, "u-limit", session.SessionID, []syncsvc.RowInput{{
+		TableName: api.Memory, RowID: "over-bytes", UpdatedAt: base, Payload: rawJSON(`{}`),
+	}}, now); !errors.Is(err, syncsvc.ErrRebaselineTooLarge) {
+		t.Fatalf("累计超过 32 MiB 应返回总量超限，得到 %v", err)
+	}
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM sync_rebaseline_staging WHERE user_id = $1 AND session_id = $2`, "u-limit", session.SessionID).Scan(&staged); err != nil {
+		t.Fatalf("count staging after byte overflow: %v", err)
+	}
+	if staged != 2 {
+		t.Fatalf("字节超限的块不应写入，暂存行应为 2，得到 %d", staged)
+	}
 }
 
 func TestRebaselineCommitDetectsBaselineChange(t *testing.T) {
