@@ -150,7 +150,7 @@ void main() {
       for (var source = 0; source < sources; source++) {
         final locator = SemanticLocator(
           kind: 'material_page',
-          sourceKey: 'material_page:bench-$source:1',
+          sourceKey: 'material_page/bench-$source-1',
         );
         final chunks = List<String>.generate(
           chunksPerSource,

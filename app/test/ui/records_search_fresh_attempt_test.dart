@@ -29,7 +29,7 @@ void main() {
   ) {
     return EvidenceHit(
       kind: kind,
-      identity: '${kind.name}:$questionId',
+      identity: '${kind.name}/$questionId',
       title: title,
       snippet: snippet,
       matchedText: snippet,
@@ -44,7 +44,7 @@ void main() {
 
   SearchEntry entry(String conversationId, String questionId) {
     return SearchEntry(
-      key: 'question:$questionId',
+      key: 'question/$questionId',
       hits: [
         hit(
           EvidenceKind.question,

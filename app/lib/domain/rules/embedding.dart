@@ -5,7 +5,11 @@ import 'dart:typed_data';
 import '../models/evidence_id.dart';
 
 /// 文本处理版本：切块方式、规范化方式或索引字段改变时递增，旧索引据此失效。
-const String semanticTextVersion = 'zhixin-text-v4';
+///
+/// v5 与来源标识改成 `<表名>/<id>` 同一次发布：`source_key` 从材料的坐标写法
+/// 换成页主键，索引里也不再有 `locator_json` 字段；索引键因此变化，旧
+/// collection 不再打开，下次启动按新键整份重建（ADR-0133）。
+const String semanticTextVersion = 'zhixin-text-v5';
 
 /// 一次嵌入使用的模型；模型标识、维度与文本处理版本共同决定索引是否可复用。
 class EmbeddingModelSpec {
@@ -309,10 +313,11 @@ double cosineDistance(List<double> left, List<double> right) {
 
 /// 由来源键还原检索命中的定位。
 ///
-/// 标识自带种类、主记录编号与页码，材料与讨论编号在核对命中时按当前业务记录
-/// 重新填，所以索引不必再为每条片段存一份定位 JSON：读取时少一次解串，写入时
-/// 也少一份体积。记忆索引与检索索引共用文本 collection 的读取路径，它的来源键
-/// 不是证据标识，单独按前缀还原；认不出的标识返回空，用到定位的一路自己跳过。
+/// 标识自带表名与记录主键；材料页只带页主键，所属材料与页码在核对命中时按当前
+/// 业务记录重新填，所以索引不必再为每条片段存一份定位 JSON：读取时少一次解串，
+/// 写入时也少一份体积。记忆索引与检索索引共用文本 collection 的读取路径，它的
+/// 来源键不是证据标识，单独按前缀还原；认不出的标识返回空，用到定位的一路自己
+/// 跳过。
 SemanticLocator? locatorForSourceKey(String sourceKey) {
   if (sourceKey.startsWith('memory:')) {
     return SemanticLocator(kind: 'memory', sourceKey: sourceKey);
@@ -325,8 +330,6 @@ SemanticLocator? locatorForSourceKey(String sourceKey) {
     'material_page' => SemanticLocator(
       kind: 'material_page',
       sourceKey: sourceKey,
-      materialId: primary,
-      pageNo: id.pageNo,
     ),
     'message' => SemanticLocator(
       kind: 'message',
@@ -368,6 +371,10 @@ class SemanticLocator {
   final String? materialId;
   final int? pageNo;
   final String? attemptId;
+
+  /// 材料页的页主键：由来源键解析，其他来源为空。
+  String? get pageId =>
+      kind == 'material_page' ? EvidenceId.tryParse(sourceKey)?.pageId : null;
 
   Map<String, Object?> toJson() => {
     'kind': kind,

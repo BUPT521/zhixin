@@ -116,6 +116,22 @@ class BuddyUnsupportedProposalEntry extends BuddyTimelineEntry {
       'unsupported-proposal:$messageId:$index:${proposal.id}';
 }
 
+/// 一条批改给出的建议标签提案：讨论页只读展示，确认入口在题目页。
+class BuddyTagProposalEntry extends BuddyTimelineEntry {
+  const BuddyTagProposalEntry({
+    required this.messageId,
+    required this.index,
+    required this.proposal,
+  });
+
+  final String messageId;
+  final int index;
+  final ChatProposal proposal;
+
+  @override
+  Object get identity => 'tag-proposal:$messageId:$index:${proposal.id}';
+}
+
 /// 一条还没有收入题库的题目提案；只有讨论里会出现。
 class BuddyProposalEntry extends BuddyTimelineEntry {
   const BuddyProposalEntry(this.proposal);
@@ -608,6 +624,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
         ),
       ),
       BuddyUnsupportedProposalEntry(:final proposal) => UnsupportedProposalCard(
+        proposal: proposal,
+      ),
+      BuddyTagProposalEntry(:final proposal) => TagProposalCard(
         proposal: proposal,
       ),
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(

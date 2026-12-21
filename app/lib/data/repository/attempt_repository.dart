@@ -271,18 +271,6 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 用户自己改对错判断；与模型批改结论 `model_result` 分开保存。
-  Future<void> setUserJudgment(
-    String attemptId, {
-    bool? isCorrect,
-    WriteTransaction? transaction,
-  }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
-      (db) => db.setAttemptUserJudgment(isCorrect, txn.stamp, attemptId),
-    );
-    await txn.enqueueOutbox('attempt', attemptId);
-  });
-
   /// 提交这次作答：写最终答案、思路、图片、用户改判的对错与提交时刻，保留模型批改反馈。
   Future<void> submit(
     String attemptId, {

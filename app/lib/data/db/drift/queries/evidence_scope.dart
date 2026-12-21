@@ -90,14 +90,10 @@ class EvidenceScopeRule {
       case EvidenceOrigin.answer:
         final clauses = <Expression<bool>>[];
         for (final identity in scope.broughtIdentities) {
-          final parsed = EvidenceId.tryParse(identity);
-          if (parsed?.kind != 'material_page') continue;
-          final materialId = parsed!.primaryId;
-          final pageNo = parsed.pageNo;
-          if (materialId == null || pageNo == null) continue;
-          clauses.add(
-            mp.materialId.equals(materialId) & mp.pageNo.equals(pageNo),
-          );
+          // 43 起带入的材料页标识是 `material_page/<页主键>`，直接按页主键比较。
+          final pageId = EvidenceId.tryParse(identity)?.pageId;
+          if (pageId == null) continue;
+          clauses.add(mp.id.equals(pageId));
         }
         if (scope.goalId != null) {
           clauses.add(
@@ -331,9 +327,7 @@ Future<Set<String>> hitsInScope(
   List<EvidenceHit> hits,
   EvidenceScope scope,
 ) async {
-  final materialIds = <String>{};
-  final pageNos = <int>{};
-  final pageKeys = <String>{};
+  final pageIds = <String>{};
   final messageIds = <String>{};
   final questionIds = <String>{};
   final attemptIds = <String>{};
@@ -343,11 +337,7 @@ Future<Set<String>> hitsInScope(
     if (parsed == null || primary == null) continue;
     switch (parsed.kind) {
       case 'material_page':
-        final pageNo = parsed.pageNo;
-        if (pageNo == null) continue;
-        materialIds.add(primary);
-        pageNos.add(pageNo);
-        pageKeys.add(hit.identity);
+        pageIds.add(primary);
       case 'message':
         messageIds.add(primary);
       case 'question':
@@ -362,23 +352,18 @@ Future<Set<String>> hitsInScope(
     scope,
     helpThreadQuestionId: await helpThreadQuestionIdFor(db, scope),
   );
-  if (pageKeys.isNotEmpty) {
+  if (pageIds.isNotEmpty) {
     final material = db.materials;
     final page = db.materialPages;
     final query = db.selectOnly(page)
       ..join([innerJoin(material, material.id.equalsExp(page.materialId))])
-      ..addColumns([page.materialId, page.pageNo])
+      ..addColumns([page.id])
       ..where(
-        page.materialId.isIn(materialIds) &
-            page.pageNo.isIn(pageNos) &
+        page.id.isIn(pageIds) &
             (rule.material(material, page) ?? const Constant(true)),
       );
     for (final row in await query.get()) {
-      final key = EvidenceId.materialPage(
-        row.read(page.materialId)!,
-        row.read(page.pageNo)!,
-      ).value;
-      if (pageKeys.contains(key)) allowed.add(key);
+      allowed.add(EvidenceId.page(row.read(page.id)!).value);
     }
   }
   if (messageIds.isNotEmpty) {
@@ -441,17 +426,16 @@ Future<bool> hitInScope(
   );
   switch (hit.kind) {
     case EvidenceKind.materialPage:
-      final materialId = hit.location.materialId;
-      final pageNo = hit.location.pageNo;
-      if (materialId == null || pageNo == null) return false;
+      // 单条核对按命中标识里的页主键查，展示用的材料编号与页码不参与判断。
+      final pageId = EvidenceId.tryParse(hit.identity)?.pageId;
+      if (pageId == null) return false;
       final material = db.materials;
       final page = db.materialPages;
       final query = db.selectOnly(page)
         ..join([innerJoin(material, material.id.equalsExp(page.materialId))])
-        ..addColumns([page.materialId])
+        ..addColumns([page.id])
         ..where(
-          page.materialId.equals(materialId) &
-              page.pageNo.equals(pageNo) &
+          page.id.equals(pageId) &
               (rule.material(material, page) ?? const Constant(true)),
         )
         ..limit(1);

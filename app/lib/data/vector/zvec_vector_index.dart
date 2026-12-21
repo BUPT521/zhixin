@@ -74,7 +74,10 @@ class ZvecVectorIndex implements VectorIndex {
   static const String _ftsFilters = 'lowercase,ascii_folding';
 
   /// 来源键允许的字符；来源键会直接拼进过滤表达式。
-  static final RegExp _safeKey = RegExp(r'^[A-Za-z0-9:_-]+$');
+  ///
+  /// 43 起来源标识是 `<表名>/<id>`，材料页是 `material_page/<页主键>`，记忆
+  /// 仍是 `memory:<id>`，所以斜杠与冒号都允许；引号、空格与反斜杠不进来源键。
+  static final RegExp _safeKey = RegExp(r'^[A-Za-z0-9:/_-]+$');
 
   /// 索引管理的 collection 目录名与隔离目录名；其他文件与目录一律不碰。
   static final RegExp _collectionDirName = RegExp(r'^[0-9a-f]{16}$');
@@ -267,10 +270,6 @@ class ZvecVectorIndex implements VectorIndex {
       ],
       const ZvecFieldSpec(
         name: 'source_version',
-        type: ZvecBridgeFieldType.string,
-      ),
-      const ZvecFieldSpec(
-        name: 'locator_json',
         type: ZvecBridgeFieldType.string,
       ),
       const ZvecFieldSpec(name: 'created_at', type: ZvecBridgeFieldType.string),
@@ -771,9 +770,6 @@ class ZvecVectorIndex implements VectorIndex {
         ZvecFieldValue.string('material_id', locator.materialId!),
       ZvecFieldValue.string(_contentField, content),
       ZvecFieldValue.string('source_version', sourceVersion),
-      // 命中读取已改由 source_key 还原定位；locator_json 是非空旧字段，保留
-      // 写入让既有 collection 不必重建，等下一次 schema 变化再移除。
-      ZvecFieldValue.string('locator_json', VectorIndex.jsonOf(locator)),
       ZvecFieldValue.string('created_at', createdAt),
       ZvecFieldValue.int64('chunk', chunk),
       ZvecFieldValue.int64('chunk_count', chunkCount),

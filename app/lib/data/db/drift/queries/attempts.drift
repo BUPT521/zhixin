@@ -110,12 +110,6 @@ UPDATE attempt SET
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL;
 
-setAttemptUserJudgment:
-UPDATE attempt SET
-  is_correct = :isCorrect,
-  updated_at = :stamp
-WHERE id = :attemptId AND deleted_at IS NULL;
-
 submitAttempt:
 UPDATE attempt SET
   answer_text = :answerText,

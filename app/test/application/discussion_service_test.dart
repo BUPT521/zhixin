@@ -35,6 +35,7 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
+import '../support/discussion_helpers.dart';
 
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/data/db/sql.dart';
@@ -1197,12 +1198,7 @@ void main() {
   });
 
   test('V1：普通求助不写待办，模型带回的下一步建议也不再写入消息', () async {
-    final h = _Harness(
-      reply: const BuddyReply(
-        text: '可以先把这一问做完',
-        nextSteps: [NextStepDraft(title: '重做第 8 题')],
-      ),
-    );
+    final h = _Harness(reply: const BuddyReply(text: '可以先把这一问做完'));
     await h.open();
     addTearDown(h.db.close);
 

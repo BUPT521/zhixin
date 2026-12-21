@@ -10,6 +10,7 @@ import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
@@ -293,8 +294,8 @@ void main() {
         query: '矩阵的秩怎么求',
         conversationId: current,
         broughtIdentities: {
-          'message:$otherMessage',
-          'material_page:$material:1',
+          EvidenceId.message(otherMessage).value,
+          EvidenceId.materialPage(material, 1).value,
         },
       ),
     );

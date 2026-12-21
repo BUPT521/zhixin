@@ -11,9 +11,9 @@ const int vectorFusionRankConstant = 60;
 
 /// 索引里的一条命中：来源、片段正文与写入时的版本。
 ///
-/// [locator] 在读取命中时由来源键还原（[locatorForSourceKey]），热路径不再解
-/// `locator_json`。当前 schema 仍保留并写入这个非空字段，是为了不抬升文本处理
-/// 版本强制旧 collection 重建；等下一次结构变化时再一起移除。
+/// [locator] 在读取命中时由来源键还原（[locatorForSourceKey]），collection 里
+/// 不存定位 JSON：来源标识本身带表名与记录主键，材料页只带页主键，所属材料与
+/// 页码在核对命中时按当前业务记录重新填。
 class StoredVector {
   const StoredVector({
     required this.sourceKey,
@@ -275,5 +275,6 @@ abstract interface class VectorIndex {
     }
   }
 
+  /// 跨线程传递来源定位的线上写法；collection 内不再保存这个字段。
   static String jsonOf(SemanticLocator locator) => jsonEncode(locator.toJson());
 }

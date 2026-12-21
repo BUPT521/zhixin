@@ -41,7 +41,7 @@ ChatMessagePayload sample() => ChatMessagePayload(
 );
 
 String pageRefFor(String materialId, int pageNo) =>
-    'material_page/${uuidV5('material_page|$materialId|$pageNo')}';
+    'material_page/${materialPageId(materialId, pageNo)}';
 
 void main() {
   test('仅含新版字段的消息仍可原样保存', () {
@@ -129,6 +129,33 @@ void main() {
     ]);
     // 再编码一次与第一次相同，复制路径不会改变无关字段。
     expect(jsonDecode(restored.encode()!), jsonDecode(payload.encode()!));
+  });
+
+  test('引用与使用页的 ref 是页主键，读回时按页主键补材料编号', () {
+    final payload = sample();
+    final json = jsonDecode(payload.encode()!) as Map<String, Object?>;
+    // 01 §1 的对象引用：`material_page/<页主键>`，不再带材料编号与页码坐标。
+    expect(
+      (json['citations']! as List).single,
+      containsPair('ref', 'material_page/${materialPageId('mat-1', 7)}'),
+    );
+    expect(
+      (json['used_pages']! as List).first,
+      containsPair('ref', 'material_page/${materialPageId('mat-1', 7)}'),
+    );
+    // 读回时按页主键换回材料编号与页码，引用卡片才能跳转。
+    final restored = ChatMessagePayload.decode(
+      payload.encode(),
+      pages: {
+        for (final page in payload.usedPages)
+          pageRefFor(page.materialId, page.pageNo): (
+            page.materialId,
+            page.pageNo,
+          ),
+      },
+    )!;
+    expect(restored.citations.single.materialId, 'mat-1');
+    expect(restored.citations.single.pageNo, 7);
   });
 
   test('额度用完的原因随回答保存，复制路径与旧消息都能读回', () {

@@ -710,8 +710,8 @@ void main() {
     final indexed = r.index.indexedSources(r.index.sourceKeys.toList());
     for (final entry in indexed.entries) {
       expect(
-        entry.key.startsWith('material_page:') ||
-            entry.key.startsWith('question:'),
+        entry.key.startsWith('material_page/') ||
+            entry.key.startsWith('question/'),
         entry.value.hasVector,
         reason: '只有材料页与题干、参考解法保存向量：${entry.key}',
       );
@@ -1144,7 +1144,7 @@ void main() {
     expect(open.approach, '草稿里的思路');
     expect(open.submittedAt, isNull);
 
-    final draftKey = 'attempt:${draft.id}';
+    final draftKey = EvidenceId.attempt(draft.id).value;
     final draftRefresh = await r.service.refresh();
     expect(draftRefresh.failed, 0);
     expect(draftRefresh.scanned, 9, reason: '新增题目一条，草稿作答不进入来源');

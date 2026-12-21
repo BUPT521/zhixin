@@ -17,6 +17,7 @@ import '../support/memory_vector_index.dart';
 import '../support/direct_vector_store.dart';
 
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
@@ -89,9 +90,10 @@ class CorpusIds {
   final String attemptWrong;
 
   String page(String materialId, int pageNo) =>
-      'material_page:$materialId:$pageNo';
-  String question(String conversationId) => 'question:$conversationId';
-  String answer(String attemptId) => 'attempt:$attemptId';
+      EvidenceId.materialPage(materialId, pageNo).value;
+  String question(String conversationId) =>
+      EvidenceId.question(conversationId).value;
+  String answer(String attemptId) => EvidenceId.attempt(attemptId).value;
 }
 
 Future<CorpusIds> _seed(RawDatabase db) async {
@@ -534,7 +536,7 @@ class _Harness {
         evidence: budgeted,
       ),
     );
-    final present = RegExp(r'(material_page|message|question|attempt):[^）\s]+')
+    final present = RegExp(r'(material_page|message|question|attempt)/[^）\s]+')
         .allMatches(prompt)
         .map((match) => match.group(0)!)
         .toSet();

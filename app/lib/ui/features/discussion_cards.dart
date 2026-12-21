@@ -449,6 +449,7 @@ class UnsupportedProposalCard extends StatelessWidget {
     'memory': '记忆建议',
     'note': '转存记录',
     'operation': '已执行写入',
+    'tag': '建议标签',
   };
 
   @override
@@ -468,6 +469,69 @@ class UnsupportedProposalCard extends StatelessWidget {
         Text(
           knownKind ? '这条提案的状态无法识别，按已处理只读展示。' : '这条提案需要新版本处理，当前版本只读展示。',
           key: const ValueKey('unsupported-proposal-note'),
+          style: theme.text.bodySmall.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 建议标签提案里的标签名；空名、非字符串与重复项按原顺序去掉。
+List<String> tagProposalNames(ChatProposal proposal) {
+  final input = proposal.input;
+  if (input is! Map) return const [];
+  final raw = input['tags'];
+  if (raw is! List) return const [];
+  final names = <String>[];
+  for (final tag in raw) {
+    if (tag is! String) continue;
+    final name = tag.trim();
+    if (name.isNotEmpty && !names.contains(name)) names.add(name);
+  }
+  return names;
+}
+
+/// 讨论页里的建议标签提案：只读兜底，采用与忽略只在题目页的批改卡片里做。
+///
+/// 批改给出的建议标签由题目页处理；从讨论页打开含批改消息的求助线程时，这里
+/// 只显示建议内容与处理入口说明，不提供采用、忽略按钮，也不写库。
+class TagProposalCard extends StatelessWidget {
+  const TagProposalCard({super.key, required this.proposal});
+
+  final ChatProposal proposal;
+
+  static const Map<String, String> _hints = {
+    'pending': '待处理',
+    'accepted': '已采用',
+    'dismissed': '已忽略',
+  };
+
+  static const Map<String, String> _notes = {
+    'pending': '在题目页确认',
+    'accepted': '已在题目页采用',
+    'dismissed': '已在题目页忽略',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final names = tagProposalNames(proposal);
+    final known = proposal.statusKnown;
+    return ProposalCard(
+      title: '建议标签',
+      hint: known ? _hints[proposal.status] : '只读',
+      children: [
+        Text(
+          '建议标签：${names.join('、')}',
+          key: const ValueKey('tag-proposal-names'),
+          style: theme.text.bodyMedium,
+        ),
+        SizedBox(height: theme.space.xs),
+        Text(
+          known ? _notes[proposal.status]! : '这条建议标签的状态无法识别，按只读展示。',
+          key: const ValueKey('tag-proposal-note'),
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),

@@ -61,7 +61,7 @@ void main() {
     expect((await attempts.latestSubmitted(questionId))!.isCorrect, isFalse);
   });
 
-  test('模型批改与用户自评分别写入各自字段', () async {
+  test('模型批改与用户提交的对错分别写入各自字段', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final questions = QuestionRepository(db);
@@ -81,7 +81,7 @@ void main() {
     expect(current.feedback, '链式求导漏项');
     expect(current.isCorrect, isNull, reason: '模型批改不覆盖用户判断');
 
-    await attempts.setUserJudgment(attempt.id, isCorrect: false);
+    await attempts.submit(attempt.id, answerText: '我的推导', isCorrect: false);
     current = (await attempts.byId(attempt.id))!;
     expect(current.isCorrect, isFalse);
     expect(current.modelResult, AttemptModelResult.partial);

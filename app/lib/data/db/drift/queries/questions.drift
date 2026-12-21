@@ -76,21 +76,8 @@ UPDATE question SET
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
-updateQuestionOrigin:
-UPDATE question SET
-  updated_at = :stamp
-WHERE id = :id AND deleted_at IS NULL;
-
 updateQuestionTags:
 UPDATE question SET
-  updated_at = :stamp
-WHERE id = :id AND deleted_at IS NULL;
-
-updateQuestionSchedule:
-UPDATE question SET
-  mastery = :mastery,
-  interval_days = :intervalDays,
-  next_review_at = :nextReviewAt,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 

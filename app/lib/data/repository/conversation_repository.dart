@@ -151,6 +151,9 @@ class ConversationRepository {
 
   /// 记录列表，按最近更新时间倒序，带出消息条数、最后一条消息摘要与末尾用户消息。
   ///
+  /// 只列自由讨论：`attempt_id` 非空的求助线程由作答与题目页按编号读取，不进入
+  /// 学习库的讨论页签与首屏最近讨论。
+  ///
   /// [after] 是上一页最后一条记录的 `(updatedAt, id)`，按游标继续读，写入与翻页
   /// 并发时不会跳行。
   Future<List<ConversationRecord>> list({
@@ -249,17 +252,6 @@ class ConversationRepository {
     return id;
   }
 
-  Future<void> setTitle(
-    String id,
-    String title, {
-    WriteTransaction? transaction,
-  }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
-      (db) => db.updateConversationTitle(title.trim(), txn.stamp, id),
-    );
-    await txn.enqueueOutbox('conversation', id);
-  });
-
   Future<void> setGoal(
     String id,
     String? goalId, {
@@ -307,18 +299,6 @@ class ConversationRepository {
     await links.setMaterial(txn, 'conversation', id, materialId, null);
     await txn.executor.writeGenerated(
       (db) => db.setConversationMaterial(txn.stamp, id),
-    );
-    await txn.enqueueOutbox('conversation', id);
-  });
-
-  /// 把讨论标记为某次作答的专属求助线程，或清空关联恢复自由讨论。
-  Future<void> setAttempt(
-    String id, {
-    required String? attemptId,
-    WriteTransaction? transaction,
-  }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
-      (db) => db.setConversationAttempt(attemptId, txn.stamp, id),
     );
     await txn.enqueueOutbox('conversation', id);
   });

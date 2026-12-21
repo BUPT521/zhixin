@@ -103,6 +103,19 @@ void main() {
     expect(rows, isEmpty);
   });
 
+  test('读不到的状态按待办列出，但不带完成含义（A2）', () {
+    final rows = mergeTodoRows(
+      items: [
+        item('item-unknown', title: '新版状态的待办', status: PlanItemStatus.unknown),
+        PlanItem(id: 'item-done', title: '已完成', status: PlanItemStatus.done),
+      ],
+      dueQuestions: const [],
+    );
+
+    expect(rows.map((row) => row.title), ['新版状态的待办']);
+    expect(rows.single.item!.open, isFalse, reason: '读不到的状态不能勾选完成');
+  });
+
   test('limit 截断按合并后的顺序取前几行', () {
     final rows = mergeTodoRows(
       items: [item('item-1', title: '人工待办')],

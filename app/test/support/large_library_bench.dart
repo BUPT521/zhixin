@@ -293,7 +293,7 @@ Future<Map<String, Object?>> seedLargeLibrary({
         db,
         'attempt',
         'answer_text',
-        'solution_note',
+        'approach',
         where: 'submitted_at IS NOT NULL',
       ),
       'attachment_count': attachmentCount,

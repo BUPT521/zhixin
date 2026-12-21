@@ -52,6 +52,7 @@ SELECT c.*,
    ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at
 FROM conversation c
 WHERE c.deleted_at IS NULL
+  AND c.attempt_id IS NULL
   AND (:goalId IS NULL OR EXISTS (SELECT 1 FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 AND t.id=:goalId))
   AND (:materialId IS NULL OR EXISTS (SELECT 1 FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) AND COALESCE(p.material_id,l.target_id)=:materialId))
   AND (:beforeUpdatedAt IS NULL
@@ -84,6 +85,7 @@ SELECT c.*,
    ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at
 FROM conversation c
 WHERE c.deleted_at IS NULL
+  AND c.attempt_id IS NULL
 ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
 LIMIT COALESCE(:limit, -1);
 
@@ -99,11 +101,6 @@ INSERT INTO conversation
   (id, attempt_id, title, created_at, updated_at, deleted_at)
 VALUES (:id, :attemptId, :title, :stamp, :stamp, NULL);
 
-updateConversationTitle:
-UPDATE conversation SET title = :title,
-  updated_at = :stamp
-WHERE id = :conversationId AND deleted_at IS NULL;
-
 recordLastMessageTime:
 UPDATE conversation SET updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
@@ -114,11 +111,6 @@ WHERE id = :conversationId AND deleted_at IS NULL;
 
 setConversationMaterial:
 UPDATE conversation SET updated_at = :stamp
-WHERE id = :conversationId AND deleted_at IS NULL;
-
-setConversationAttempt:
-UPDATE conversation SET attempt_id = :attemptId,
-  updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
 
 softDeleteConversation:

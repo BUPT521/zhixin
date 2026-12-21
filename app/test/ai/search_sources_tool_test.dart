@@ -6,13 +6,14 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/search_sources_tool.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/score.dart';
 
 EvidenceHit _page(int pageNo, String content) {
   return EvidenceHit(
     kind: EvidenceKind.materialPage,
-    identity: 'material_page:mat-1:$pageNo',
+    identity: EvidenceId.materialPage('mat-1', pageNo).value,
     title: '《概率论讲义》第 $pageNo 页',
     snippet: content,
     matchedText: content,
@@ -95,7 +96,7 @@ void main() {
     for (final item in first) {
       final excerpt = item['excerpt']! as String;
       expect(excerpt.runes.length, lessThanOrEqualTo(201));
-      expect(item['source'], startsWith('material_page:mat-1:'));
+      expect(item['source'], startsWith('material_page/'));
     }
 
     final reply = tools.finish('依据补搜到的条件概率定义回答。');
@@ -240,7 +241,7 @@ void main() {
     const content = '条件概率的切片。';
     final hit = EvidenceHit(
       kind: EvidenceKind.materialPage,
-      identity: 'material_page:mat-1:1',
+      identity: EvidenceId.materialPage('mat-1', 1).value,
       title: '《概率论讲义》片段',
       snippet: content,
       matchedText: content,

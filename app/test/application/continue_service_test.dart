@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/continue_service.dart';
+import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
@@ -133,6 +135,42 @@ void main() {
     expect(record.title, '按编号读取的讨论');
     expect(await service.conversation('missing'), isNull);
     expect(service.dataEpoch, 7);
+  });
+
+  test('求助线程不进入首屏最近讨论，按编号仍能读取', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var now = DateTime.utc(2026, 11, 10, 9);
+    DateTime clock() => now;
+    final conversations = ConversationRepository(db, clock: clock);
+    final service = ContinueService(
+      conversations: conversations,
+      activity: _noActivity,
+      runtime: testRuntime(policy: () => TimePolicy(clock: clock)),
+    );
+    final questionId = await QuestionRepository(
+      db,
+      clock: clock,
+    ).create(stem: '求助线程对应的题目');
+    final attempt = await AttemptRepository(
+      db,
+      clock: clock,
+    ).ensureOpen(questionId);
+
+    final free = await conversations.create(title: '自由讨论');
+    await conversations.append(free, role: MessageRole.user, content: '一个问题');
+    // 求助线程的最后消息更晚，不过滤会挤到首屏最前。
+    now = DateTime.utc(2026, 11, 10, 10);
+    final help = await conversations.create(
+      title: '这次作答的求助',
+      attemptId: attempt.id,
+    );
+    await conversations.append(help, role: MessageRole.user, content: '帮我看看');
+
+    final home = await service.loadHome();
+
+    expect(home.recentDiscussions.map((record) => record.id), [free]);
+    expect((await service.conversation(help))!.attemptId, attempt.id);
   });
 }
 

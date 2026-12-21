@@ -291,7 +291,7 @@ class ChatMessagePayload {
   }
 
   static String _pageRef(String id, int number) =>
-      'material_page/${uuidV5("material_page|$id|$number")}';
+      'material_page/${materialPageId(id, number)}';
 
   Map<String, Object?> _page(Map<String, Object?> raw) {
     final id = raw.remove('material_id');

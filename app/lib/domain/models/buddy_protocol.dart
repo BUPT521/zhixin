@@ -169,16 +169,6 @@ class GradeAttemptDraft {
   final List<String> suggestedTags;
 }
 
-class NextStepDraft {
-  const NextStepDraft({required this.title, this.questionId});
-
-  final String title;
-  final String? questionId;
-
-  String get contentId =>
-      identity.contentId('next-step', [title.trim(), questionId ?? '']);
-}
-
 class CitationDraft {
   const CitationDraft({
     required this.materialId,
@@ -199,7 +189,6 @@ class BuddyReply {
   const BuddyReply({
     required this.text,
     this.memories = const [],
-    this.nextSteps = const [],
     this.citations = const [],
     this.questionProposals = const [],
     this.gradeResult,
@@ -218,7 +207,6 @@ class BuddyReply {
   final bool truncated;
   final bool toolsSkipped;
   final List<MemoryDraft> memories;
-  final List<NextStepDraft> nextSteps;
   final List<CitationDraft> citations;
   final List<QuestionProposalDraft> questionProposals;
   final GradeAttemptDraft? gradeResult;

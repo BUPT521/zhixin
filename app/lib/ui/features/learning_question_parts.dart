@@ -189,7 +189,6 @@ class CorrectionForm {
         transition: manualMasteryOverride(
           targetMastery: manualOverride,
           currentIntervalDays: intervalBefore,
-          currentReviewCount: 0,
           now: now,
         ),
       );
@@ -199,7 +198,6 @@ class CorrectionForm {
       transition: nextMasteryTransition(
         currentMastery: masteryBefore,
         currentIntervalDays: intervalBefore,
-        currentReviewCount: 0,
         isCorrect: verdict,
         memory: reviewMemory(history),
         usedHint: usedHint,
@@ -247,14 +245,12 @@ List<QuestionMastery> deriveHistoryMasteries({
   final byAttempt = <String, QuestionMastery>{};
   var mastery = QuestionMastery.unmastered;
   var intervalDays = 0;
-  var reviewCount = 0;
   var memory = const Sm2State();
   for (final attempt in ordered) {
     final transition = nextMasteryTransition(
       currentMastery: mastery,
       memory: memory,
       currentIntervalDays: intervalDays,
-      currentReviewCount: reviewCount,
       isCorrect: attempt.isCorrect,
       usedHint: attempt.usedHint,
       now:
@@ -265,7 +261,6 @@ List<QuestionMastery> deriveHistoryMasteries({
     memory = memory.record(attempt.isCorrect, attempt.usedHint);
     mastery = transition.mastery;
     intervalDays = transition.intervalDays;
-    reviewCount = transition.reviewCount;
     byAttempt[attempt.id] = mastery;
   }
   if (mastery != masteryBefore || intervalDays != intervalBefore) {

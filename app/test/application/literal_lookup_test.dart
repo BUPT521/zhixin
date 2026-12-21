@@ -12,6 +12,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/search.dart';
 import 'package:zhixin/domain/rules/query_shape.dart';
 
@@ -411,7 +412,9 @@ void main() {
     final brought = await rig.evidence.forAnswer(
       query: 'a_b',
       scope: EvidenceScope.answer(
-        broughtIdentities: {'material_page:${rig.corpus.materialLinear}:1'},
+        broughtIdentities: {
+          EvidenceId.materialPage(rig.corpus.materialLinear, 1).value,
+        },
       ),
       now: DateTime(2026, 11, 8),
     );
@@ -439,7 +442,7 @@ void main() {
     expect(results.isEmpty, isFalse);
     expect(
       results.items.map((entry) => entry.key),
-      contains('conversation:${rig.corpus.question}'),
+      contains('conversation/${rig.corpus.question}'),
     );
   });
 

@@ -71,10 +71,14 @@ List<Tag> orderedTags(Iterable<Tag> tags) {
   return list;
 }
 
+/// 待办的两态状态。
+///
+/// 新版写入本版本不认识的状态时按 [unknown] 读回，界面显示为“待办”，但
+/// [open] 只认 [todo]，读不到的状态不能被勾选完成（清单 A2）。
 enum PlanItemStatus implements CodedEnum {
   todo('todo', '待办'),
   done('done', '已完成'),
-  unknown('', '状态未知');
+  unknown('', '待办');
 
   const PlanItemStatus(this.value, this.label);
 

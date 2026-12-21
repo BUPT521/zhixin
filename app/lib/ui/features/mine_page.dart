@@ -207,6 +207,42 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     if (mounted) await _load(keepNotice: true);
   }
 
+  /// 升级前已有云端数据的账号：账号卡直接给出“重建云端”入口，复用云同步
+  /// 提示里的确认流程。确认之前不重建，取消或失败都不改动本机与云端记录。
+  Future<void> _rebuildLegacyCloud() async {
+    if (_syncing) return;
+    AppScope.of(context).recordTelemetryFeature('sync_backup');
+    final services = AppScope.of(context).accountServices;
+    setState(() {
+      _syncing = true;
+      _notice = null;
+    });
+    try {
+      final result = await runLegacyRebaseline(context, services.sync);
+      if (!mounted) return;
+      if (result != null) {
+        ZhixinHaptics.medium();
+        showToast(context, syncResultNotice(result));
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      setState(() {
+        _notice = describeFailure(
+          context,
+          error,
+          stack,
+          action: '重建云端',
+          kind: 'mine_sync_rebuild',
+          kept: '本机记录没有改动，云端旧记录还在',
+          next: retryNetwork,
+        );
+      });
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+    if (mounted) await _load(keepNotice: true);
+  }
+
   /// 打开冲突面板；处理之后重读账号卡，条数与同步位置都以库里的结果为准。
   Future<void> _openSyncConflicts() async {
     final services = AppScope.of(context).accountServices;
@@ -382,6 +418,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                         onSignIn: () => _push(openAccount),
                         onManage: () => _push(openAccount),
                         onSync: _syncNow,
+                        onRebuildCloud: _rebuildLegacyCloud,
                         onConflicts: _openSyncConflicts,
                       ),
               ),
@@ -479,7 +516,8 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
 
 /// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后按账号、
 /// 同步状态、今日积分三行排，积分里免费额度剩余与购买余额分开写，给
-/// “立即同步”和“账号管理”。
+/// “立即同步”和“账号管理”。账号在升级前已有云端数据时，同步状态标改为
+/// “待重建云端”，同步按钮旁多一个“重建云端”。
 class _AccountCard extends StatelessWidget {
   const _AccountCard({
     required this.account,
@@ -490,6 +528,7 @@ class _AccountCard extends StatelessWidget {
     required this.onSignIn,
     required this.onManage,
     required this.onSync,
+    required this.onRebuildCloud,
     required this.onConflicts,
   });
 
@@ -501,6 +540,7 @@ class _AccountCard extends StatelessWidget {
   final VoidCallback onSignIn;
   final VoidCallback onManage;
   final VoidCallback onSync;
+  final VoidCallback onRebuildCloud;
   final VoidCallback onConflicts;
 
   @override
@@ -643,6 +683,15 @@ class _AccountCard extends StatelessWidget {
                     prefix: const Icon(FLucideIcons.refreshCw),
                     child: AnimatedLabel(syncing ? '正在同步' : '立即同步'),
                   ),
+                  if (sync?.legacyBaseline == true)
+                    forui.FButton(
+                      key: const ValueKey('mine-rebuild-cloud'),
+                      mainAxisSize: MainAxisSize.min,
+                      variant: forui.FButtonVariant.outline,
+                      onPress: syncing ? null : onRebuildCloud,
+                      prefix: const Icon(FLucideIcons.cloudUpload),
+                      child: const Text('重建云端'),
+                    ),
                   forui.FButton(
                     mainAxisSize: MainAxisSize.min,
                     variant: forui.FButtonVariant.outline,
@@ -660,6 +709,9 @@ class _AccountCard extends StatelessWidget {
 
   Widget _syncTag() {
     final sync = this.sync;
+    if (sync?.legacyBaseline == true) {
+      return const StatusTag('待重建云端', tone: TagTone.attention);
+    }
     if (syncing) return const StatusTag('同步中', tone: TagTone.accent);
     if (sync == null) return const StatusTag('状态未知', tone: TagTone.muted);
     if (sync.lastError != null) {

@@ -43,7 +43,6 @@ typedef MaterialColumns = ({
   int lastReadPage,
   int totalPages,
   String? outlineJson,
-  String parseStatus,
   String? sourceFileName,
   String? goalId,
   int pageCount,
@@ -78,7 +77,6 @@ class MaterialRepository {
     String? goalId,
     String? outlineJson,
     int totalPages = 0,
-    MaterialParseStatus parseStatus = MaterialParseStatus.ready,
     WriteTransaction? transaction,
   }) {
     return _write(
@@ -90,7 +88,6 @@ class MaterialRepository {
         goalId: goalId,
         outlineJson: outlineJson,
         totalPages: totalPages,
-        parseStatus: parseStatus,
         txn: txn,
       ),
     );
@@ -106,7 +103,6 @@ class MaterialRepository {
     String? sourceFileHash,
     String? outlineJson,
     int totalPages = 0,
-    MaterialParseStatus parseStatus = MaterialParseStatus.ready,
   }) async {
     final text = title.trim();
     if (text.isEmpty) throw ArgumentError('材料标题不能为空');
@@ -163,7 +159,6 @@ class MaterialRepository {
     lastReadPage: row.lastReadPage,
     totalPages: row.totalPages,
     outlineJson: row.outlineJson,
-    parseStatus: MaterialParseStatus.fromValue(row.parseStatus),
     sourceFileName: row.sourceFileName,
     goalId: row.goalId,
     pageCount: row.pageCount,
@@ -179,7 +174,6 @@ class MaterialRepository {
     lastReadPage: r.lastReadPage,
     totalPages: r.totalPages ?? 0,
     outlineJson: r.outlineJson,
-    parseStatus: 'ready',
     sourceFileName: r.sourceFileName,
     goalId: r.goalId,
     pageCount: r.pageCount,
@@ -195,7 +189,6 @@ class MaterialRepository {
     lastReadPage: r.lastReadPage,
     totalPages: r.totalPages ?? 0,
     outlineJson: r.outlineJson,
-    parseStatus: 'ready',
     sourceFileName: r.sourceFileName,
     goalId: r.goalId,
     pageCount: r.pageCount,
@@ -306,7 +299,6 @@ LIMIT ? OFFSET ?
             lastReadPage: row.read<int>('last_read_page'),
             totalPages: row.read<int>('page_count'),
             outlineJson: row.readNullable<String>('outline_json'),
-            parseStatus: 'ready',
             sourceFileName: row.readNullable<String>('source_file_name'),
             goalId: row.readNullable<String>('goal_id'),
             pageCount: row.read<int>('page_count'),
@@ -518,7 +510,7 @@ LIMIT ? OFFSET ?
     );
     if (existing != null) throw PageNumberTaken(pageNo);
     final now = txn.stamp;
-    final id = uuidV5('material_page|$materialId|$pageNo');
+    final id = materialPageId(materialId, pageNo);
     final values = {
       'material_id': materialId,
       'page_no': pageNo,
@@ -619,7 +611,6 @@ LIMIT ? OFFSET ?
     String? goalId,
     String? outlineJson,
     int? totalPages,
-    MaterialParseStatus parseStatus = MaterialParseStatus.ready,
     ({String name, String hash, Uint8List bytes})? sourceFile,
     WriteTransaction? transaction,
   }) async {
@@ -635,7 +626,6 @@ LIMIT ? OFFSET ?
         goalId: goalId,
         outlineJson: outlineJson,
         totalPages: totalPages ?? pages.length,
-        parseStatus: parseStatus,
         txn: txn,
         sourceFileName: sourceFile?.name,
         sourceFileHash: sourceFile?.hash,

@@ -21,6 +21,7 @@ import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
 import 'buddy_timeline.dart';
 import '../design/companion_badge.dart';
+import 'discussion_cards.dart' show tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'source_panes.dart';
@@ -959,6 +960,19 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
               index: index,
               proposal: proposal,
             ),
+        // 批改消息里的建议标签提案在题目页采用或忽略；讨论页只给只读卡片，
+        // 从讨论页打开求助线程时也能看到这条建议（清单 B21）。
+        if (message.role == MessageRole.assistant &&
+            !hiddenAssistantIds.contains(message.id))
+          for (final (index, proposal)
+              in (message.payload?.tagProposals ?? const <ChatProposal>[])
+                  .indexed)
+            if (proposal.statusKnown && tagProposalNames(proposal).isNotEmpty)
+              BuddyTagProposalEntry(
+                messageId: message.id,
+                index: index,
+                proposal: proposal,
+              ),
       ],
       if (streaming)
         BuddyStreamingEntry(

@@ -34,7 +34,7 @@ List<EvidenceHit> _hits(PagedResult<SearchEntry> results) => [
 EvidenceHit _singleHit(PagedResult<SearchEntry> results, EvidenceKind kind) =>
     _hits(results).singleWhere((hit) => hit.kind == kind);
 
-String _conversationKey(String id) => 'conversation:$id';
+String _conversationKey(String id) => 'conversation/$id';
 
 Iterable<int?> _materialPages(PagedResult<SearchEntry> results) =>
     _hits(results)
@@ -492,7 +492,7 @@ void main() {
       for (var index = 0; index < semanticIds.length; index++)
         EvidenceHit(
           kind: EvidenceKind.message,
-          identity: 'message:msg-${1000 + index}',
+          identity: 'message/msg-${1000 + index}',
           title: '语义记录 $index',
           snippet: '线性无关 $index',
           matchedText: '线性无关 $index',
@@ -544,7 +544,7 @@ void main() {
   test('接上下一页时按来源标识去重，已经显示过的记录不再出现', () {
     EvidenceHit hit(String id) => EvidenceHit(
       kind: EvidenceKind.message,
-      identity: 'message:$id',
+      identity: 'message/$id',
       title: '矩阵讨论',
       snippet: '矩阵记录 $id',
       matchedText: '矩阵记录 $id',
@@ -570,9 +570,9 @@ void main() {
     // 去重由页面查找状态的 key 交给 append，已经显示过的记录不再重复追加。
     final merged = first.append(next, key: (entry) => entry.key);
     expect(merged.items.map((entry) => entry.key), [
-      'conversation:conv-1',
-      'conversation:conv-2',
-      'conversation:conv-3',
+      'conversation/conv-1',
+      'conversation/conv-2',
+      'conversation/conv-3',
     ]);
     expect(merged.hasMore, isFalse);
     expect(merged.nextOffset, 3);

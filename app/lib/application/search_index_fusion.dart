@@ -56,7 +56,10 @@ EvidenceHit hitForCandidate(
     kind: kind,
     identity: locator.sourceKey,
     title: switch (kind) {
-      EvidenceKind.materialPage => '第 ${locator.pageNo} 页',
+      // 索引里的材料页只带页主键，页码由核对命中时的业务记录补；候选阶段的
+      // 标题因此可能没有页码。
+      EvidenceKind.materialPage =>
+        locator.pageNo == null ? '材料页' : '第 ${locator.pageNo} 页',
       EvidenceKind.question => '题目',
       EvidenceKind.answer => '一次已提交作答',
       EvidenceKind.message => '一次讨论',

@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
@@ -179,7 +181,7 @@ void main() {
     expect(recent.map((record) => record.id), [ids.first, ids.last]);
   });
 
-  test('继续入口按最后消息时间取候选，改名或结束讨论不会把旧消息顶到前面', () async {
+  test('继续入口按最后消息时间取候选，只更新时间的旧讨论不会顶到前面', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     var now = DateTime(2026, 11, 10, 9);
@@ -190,12 +192,53 @@ void main() {
     final newer = await conversations.create(title: '新讨论');
     await conversations.append(newer, role: MessageRole.user, content: '新消息');
 
-    // 只改名、没有新消息的旧讨论，updated_at 更晚但不应挤掉最后消息更新的讨论。
+    // 只改更新时间、没有新消息的旧讨论，不应挤掉最后消息更新的讨论。
     now = DateTime(2026, 11, 10, 11);
-    await conversations.setTitle(older, '刚改过名的旧讨论');
+    await conversations.touch(older);
 
     final recent = await conversations.recentlyActive(limit: 1);
     expect(recent.single.id, newer);
+  });
+
+  test('求助线程不进入讨论列表与继续入口候选', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var now = DateTime(2026, 11, 10, 9);
+    final conversations = ConversationRepository(db, clock: () => now);
+    final questionId = await QuestionRepository(
+      db,
+      clock: () => now,
+    ).create(stem: '求助线程对应的题目');
+    final attempt = await AttemptRepository(
+      db,
+      clock: () => now,
+    ).ensureOpen(questionId);
+    final free = await conversations.create(title: '自由讨论');
+    await conversations.append(
+      free,
+      role: MessageRole.user,
+      content: '自由讨论的问题',
+    );
+    // 求助线程的最后消息更晚，不过滤时会挤到列表与首屏前面。
+    now = DateTime(2026, 11, 10, 10);
+    final help = await conversations.create(
+      title: '这次作答的求助',
+      attemptId: attempt.id,
+    );
+    await conversations.append(
+      help,
+      role: MessageRole.user,
+      content: '帮我看一下这道题',
+    );
+
+    expect((await conversations.list()).map((record) => record.id), [free]);
+    expect(
+      (await conversations.recentlyActive(limit: 5)).map((record) => record.id),
+      [free],
+      reason: '首屏最近讨论只列自由讨论',
+    );
+    // 按编号读取不受影响：题目页仍能打开这次作答的求助线程。
+    expect((await conversations.byId(help))!.attemptId, attempt.id);
   });
 }
 

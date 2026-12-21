@@ -86,14 +86,12 @@ void main() {
     required QuestionMastery mastery,
     DateTime? nextReviewAt,
     int intervalDays = 1,
-    int reviewCount = 1,
   }) async {
     await scope!.chat.learning.questions.applySchedule(
       questionId,
       MasteryTransition(
         mastery: mastery,
         intervalDays: intervalDays,
-        reviewCount: reviewCount,
         nextReviewAt: nextReviewAt,
       ),
     );
@@ -492,7 +490,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('材料页签显示进度、解析中与失败原因，新建入口含笔记与导入', (tester) async {
+  testWidgets('材料页签显示进度与还没有原文的材料，新建入口含笔记与导入', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     await tester.runAsync(() async {
       final ready = await scope!.testing.materials.create(
@@ -514,14 +512,12 @@ void main() {
       );
       await scope!.library.material.markRead(ready, 41);
       await scope!.testing.materials.create(
-        title: '正在解析的讲义',
+        title: '待整理讲义',
         kind: MaterialSourceKind.pdf,
-        parseStatus: MaterialParseStatus.pending,
       );
       await scope!.testing.materials.create(
-        title: '解析失败的讲义',
+        title: '空白讲义',
         kind: MaterialSourceKind.pdf,
-        parseStatus: MaterialParseStatus.failed,
       );
     });
     await settle(tester);
@@ -531,9 +527,9 @@ void main() {
 
     expect(find.text('概率论第 12 讲'), findsOneWidget);
     expect(find.text('第 41 / 120 页'), findsOneWidget);
-    expect(find.text('正在解析的讲义'), findsOneWidget);
-    expect(find.text('解析失败的讲义'), findsOneWidget);
-    // 43 起解析进度只存在于本机缓存，同步行只表示“还没有原文”。
+    expect(find.text('待整理讲义'), findsOneWidget);
+    expect(find.text('空白讲义'), findsOneWidget);
+    // 43 起解析状态不再落列，没有页的材料只写“还没有原文”。
     expect(find.textContaining('还没有原文'), findsNWidgets(2));
 
     // 标题栏加号打开“材料与笔记”菜单：新建笔记与导入入口都在。

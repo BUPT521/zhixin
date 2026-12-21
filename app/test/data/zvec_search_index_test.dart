@@ -148,7 +148,7 @@ void main() {
     expect(
       keyword.hits
           .map((hit) => hit.identity)
-          .where((identity) => identity.startsWith('message:')),
+          .where((identity) => identity.startsWith('message/')),
       isNotEmpty,
       reason: '消息正文也进单一混合集合',
     );
@@ -329,7 +329,7 @@ void main() {
     expect(
       msgHits.hits
           .map((hit) => hit.identity)
-          .where((id) => id.startsWith('message:')),
+          .where((id) => id.startsWith('message/')),
       isNotEmpty,
     );
 

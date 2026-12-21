@@ -16,8 +16,8 @@ TextStyle planMetaStyle(ZhixinTheme theme) =>
 /// 一条材料：标题、类型与页数、细进度线，右侧写当前页码。
 ///
 /// 进度线只表示 [Material.lastReadPage] 占 [Material.effectiveTotalPages] 的
-/// 比例；解析中与解析失败时改用状态文案，并写明失败原因。标题带共享元素标签，
-/// 打开材料详情时与页首标题衔接。
+/// 比例；还没有任何一页时只写“还没有原文”。标题带共享元素标签，打开材料详情
+/// 时与页首标题衔接。
 class MaterialProgressRow extends StatelessWidget {
   const MaterialProgressRow({
     super.key,

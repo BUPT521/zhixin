@@ -53,7 +53,6 @@ void main() {
         MasteryTransition(
           mastery: QuestionMastery.vague,
           intervalDays: 1,
-          reviewCount: 1,
           nextReviewAt: dueAt,
         ),
       );
@@ -233,6 +232,58 @@ void main() {
     expect(find.byType(NowDiscussionRow), findsNWidgets(3));
     expect(find.text('高数讲义'), findsNothing);
     expect(find.text('第 3 / 10 页'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首屏最近讨论只列自由讨论，求助线程不出现', (tester) async {
+    await openApp(tester, clock: () => fixedNow, size: const Size(390, 1400));
+    await tester.runAsync(() async {
+      final free = await scope!.chat.discussion.createConversation(
+        title: '自由讨论',
+      );
+      await scope!.testing.conversations.append(
+        free,
+        role: MessageRole.user,
+        content: '自由讨论的问题',
+      );
+      // 求助线程是每次提示或讲解新建的，最后消息更晚，不过滤会挤到最前。
+      final questionId = await scope!.chat.learning.capture(stem: '求助线程的题目');
+      final attempt = await scope!.chat.learning.openAttempt(questionId);
+      final help = await scope!.testing.conversations.create(
+        title: '这次作答的求助',
+        attemptId: attempt.id,
+      );
+      await scope!.testing.conversations.append(
+        help,
+        role: MessageRole.user,
+        content: '帮我看一下这道题',
+      );
+    });
+    await settle(tester);
+    await pumpUntil(tester, find.byKey(const ValueKey('now-recent-section')));
+
+    expect(find.byType(NowDiscussionRow), findsOneWidget);
+    expect(find.text('自由讨论'), findsOneWidget);
+    expect(find.textContaining('这次作答的求助'), findsNothing);
+    expect(find.textContaining('帮我看一下这道题'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('读不到的待办状态按待办显示，不能勾选完成（A2）', (tester) async {
+    await openApp(tester, clock: () => fixedNow, size: const Size(390, 1400));
+    final itemId = (await tester.runAsync(() async {
+      final id = await scope!.testing.tasks.createItem(title: '新版状态的待办');
+      // 模拟新版客户端写入本版本不认识的取值。
+      await scope!.testing.db.execute(
+        "UPDATE plan_item SET status = 'future' WHERE id = '$id'",
+      );
+      return id;
+    }))!;
+    await settle(tester);
+    await pumpUntil(tester, find.byKey(ValueKey('now-todo-$itemId')));
+
+    expect(find.text('新版状态的待办'), findsOneWidget);
+    expect(find.byKey(ValueKey('now-todo-complete-$itemId')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

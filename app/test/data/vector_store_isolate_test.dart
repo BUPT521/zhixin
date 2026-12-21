@@ -12,7 +12,7 @@ const _spec = EmbeddingModelSpec(id: 'isolate-embed', dim: 4, provider: 'test');
 
 const _locator = SemanticLocator(
   kind: 'message',
-  sourceKey: 'message:msg-1',
+  sourceKey: 'message/msg-1',
   conversationId: 'conv-1',
   messageId: 'msg-1',
 );
@@ -139,7 +139,7 @@ void main() {
     expect(matches, hasLength(1));
     expect(matches.single.sourceKey, _locator.sourceKey);
     // 单一混合集合在写入向量时同时写入原文与全文索引，向量与关键词均可召回。
-    expect(matches.single.locator?.sourceKey, 'message:msg-1');
+    expect(matches.single.locator?.sourceKey, 'message/msg-1');
     expect(matches.single.distance, lessThan(0.1));
     expect((await store.searchText('熵', k: 3)).hits, hasLength(1));
 
@@ -152,13 +152,13 @@ void main() {
     addTearDown(store.close);
     const pageA = SemanticLocator(
       kind: 'material_page',
-      sourceKey: 'material_page:mat-a:1',
+      sourceKey: 'material_page/page-a-1',
       materialId: 'mat-a',
       pageNo: 1,
     );
     const pageB = SemanticLocator(
       kind: 'material_page',
-      sourceKey: 'material_page:mat-b:1',
+      sourceKey: 'material_page/page-b-1',
       materialId: 'mat-b',
       pageNo: 1,
     );
@@ -191,29 +191,29 @@ void main() {
     // pageB 只有向量第 2。
     final hits = await store.searchHybrid('矩阵', const [1, 0, 0, 0], k: 3);
     expect(hits.map((hit) => '${hit.sourceKey}#${hit.chunk}').toList(), [
-      'material_page:mat-a:1#0',
-      'message:msg-1#0',
-      'material_page:mat-b:1#0',
+      'material_page/page-a-1#0',
+      'message/msg-1#0',
+      'material_page/page-b-1#0',
     ]);
     expect(hits[0].score, closeTo(1 / 62 + 1 / 61, 1e-6));
     expect(hits[1].score, closeTo(1 / 61 + 1 / 63, 1e-6));
     expect(hits[2].score, closeTo(1 / 62, 1e-6));
     expect(hits.every((hit) => hit.content.isEmpty), isTrue);
     expect(hits.every((hit) => hit.distance == 0), isTrue);
-    expect(hits[0].locator?.sourceKey, 'material_page:mat-a:1');
+    expect(hits[0].locator?.sourceKey, 'material_page/page-a-1');
 
     // 空向量只走全文一路；空文本只走向量一路。
     final textOnly = await store.searchHybrid('矩阵', const [], k: 3);
     expect(textOnly.map((hit) => hit.sourceKey).toList(), [
-      'message:msg-1',
-      'material_page:mat-a:1',
+      'message/msg-1',
+      'material_page/page-a-1',
     ]);
     expect(textOnly.first.score, closeTo(1 / 61, 1e-6));
     final vectorOnly = await store.searchHybrid('', const [1, 0, 0, 0], k: 3);
     expect(vectorOnly.map((hit) => hit.sourceKey).toList(), [
-      'material_page:mat-a:1',
-      'material_page:mat-b:1',
-      'message:msg-1',
+      'material_page/page-a-1',
+      'material_page/page-b-1',
+      'message/msg-1',
     ]);
     expect(vectorOnly.first.score, closeTo(1 / 61, 1e-6));
 
@@ -223,13 +223,13 @@ void main() {
       const [1, 0, 0, 0],
       k: 3,
       prefilter: SourceKeysVectorPrefilter([
-        'message:msg-1',
-        'material_page:mat-b:1',
+        'message/msg-1',
+        'material_page/page-b-1',
       ]),
     );
     expect(filtered.map((hit) => hit.sourceKey).toList(), [
-      'message:msg-1',
-      'material_page:mat-b:1',
+      'message/msg-1',
+      'material_page/page-b-1',
     ]);
     expect(filtered.first.score, closeTo(1 / 61 + 1 / 62, 1e-6));
     expect(filtered.last.score, closeTo(1 / 61, 1e-6));
@@ -256,7 +256,7 @@ void main() {
     expect(await first.entryCount(), 2);
     expect(await first.sourceCount(), 1);
     expect(await first.meta('built_at'), _builtAt);
-    await first.setMeta('source_stamps', '{"message:msg-1":"stamp-1"}');
+    await first.setMeta('source_stamps', '{"message/msg-1":"stamp-1"}');
     await first.close();
 
     final reopened = await IsolateVectorStore.open(
@@ -267,7 +267,7 @@ void main() {
     expect(await reopened.entryCount(), 2);
     expect(await reopened.sourceCount(), 1);
     expect(await reopened.meta('built_at'), _builtAt);
-    expect(await reopened.meta('source_stamps'), '{"message:msg-1":"stamp-1"}');
+    expect(await reopened.meta('source_stamps'), '{"message/msg-1":"stamp-1"}');
     expect(
       (await reopened.indexedSources([
         _locator.sourceKey,

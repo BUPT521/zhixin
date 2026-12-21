@@ -37,10 +37,6 @@ void main() {
         firstErrorPoint: '漏看左极限。',
         suggestedMastery: QuestionMastery.vague,
       );
-      await scope!.testing.attempts.setUserJudgment(
-        attempt.id,
-        isCorrect: false,
-      );
     });
 
     final context = tester.element(find.byType(ZhixinBottomBar));

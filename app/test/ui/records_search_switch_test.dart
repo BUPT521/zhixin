@@ -22,11 +22,11 @@ void main() {
 
   SearchEntry entry(String id, String title) {
     return SearchEntry(
-      key: 'question:$id',
+      key: 'question/$id',
       hits: [
         EvidenceHit(
           kind: EvidenceKind.question,
-          identity: 'question:$id',
+          identity: 'question/$id',
           title: title,
           snippet: '$title 的摘要',
           matchedText: title,

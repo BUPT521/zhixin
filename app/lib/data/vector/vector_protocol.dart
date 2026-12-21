@@ -175,6 +175,8 @@ final class ReplaceSourceRequest extends VectorRequest {
     this.previousChunks,
   });
 
+  /// 来源定位的线上写法：背景线程按它写 `source_key`、`kind` 与 `material_id`
+  /// 三个标量字段，不把这份 JSON 存进 collection。
   final String locatorJson;
   final String sourceVersion;
   final List<String> chunks;

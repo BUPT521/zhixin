@@ -32,6 +32,7 @@ import 'package:zhixin/data/repository/evidence_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
@@ -813,11 +814,10 @@ void main() {
     expect(embedCalls, 0);
     expect(blocked.textWritten, 1);
     expect(blocked.failed, 1);
-    final indexed = store.indexedSources([
-      'material_page:$matId:1',
-      'material_page:$matId:2',
-    ]);
-    expect(indexed['material_page:$matId:1']?.hasVector, isTrue);
+    final firstPageKey = EvidenceId.materialPage(matId, 1).value;
+    final secondPageKey = EvidenceId.materialPage(matId, 2).value;
+    final indexed = store.indexedSources([firstPageKey, secondPageKey]);
+    expect(indexed[firstPageKey]?.hasVector, isTrue);
 
     final searchResult = await index.search(
       '特征值',

@@ -135,6 +135,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('讨论页签只列自由讨论，求助线程不出现', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(() async {
+      final free = await scope!.chat.discussion.createConversation(
+        title: '条件概率的讨论',
+      );
+      await scope!.testing.conversations.append(
+        free,
+        role: MessageRole.user,
+        content: '为什么除以条件事件发生的概率',
+      );
+      // 求助线程是提示或讲解时新建的，最后消息更晚，不过滤会排到列表最前。
+      final questionId = await scope!.chat.learning.capture(stem: '求助线程的题目');
+      final attempt = await scope!.chat.learning.openAttempt(questionId);
+      final help = await scope!.testing.conversations.create(
+        title: '这道题的求助',
+        attemptId: attempt.id,
+      );
+      await scope!.testing.conversations.append(
+        help,
+        role: MessageRole.user,
+        content: '这一步怎么算',
+      );
+    });
+    await openLibrary(tester);
+    await openDiscussions(tester);
+    await pumpUntil(tester, find.text('条件概率的讨论'));
+
+    expect(find.text('这道题的求助'), findsNothing);
+    expect(find.text('这一步怎么算'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('翻过页之后清空学习库之外的一条讨论，已经读出的旧页跟着重读', (tester) async {
     await openApp(tester);
     // 先写 32 条：第一页 30 条，第二页 2 条。后写的排在前面。

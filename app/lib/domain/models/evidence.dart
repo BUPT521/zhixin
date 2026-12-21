@@ -94,8 +94,8 @@ class EvidenceScope {
   /// 回答前检索：按当前题目、材料与标签限制候选。
   ///
   /// [broughtIdentities] 是用户从查找结果里点“加入本次回答”带入的来源标识，
-  /// 例如 `attempt:12`、`message:88`、`material_page:3:7`。它只对这一次回答
-  /// 有效，由调用方逐轮传入，不写进讨论或记录。
+  /// 例如 `attempt/<主键>`、`message/<主键>`、`material_page/<页主键>`。它只对
+  /// 这一次回答有效，由调用方逐轮传入，不写进讨论或记录。
   const EvidenceScope.answer({
     this.goalId,
     this.materialId,
@@ -116,7 +116,7 @@ class EvidenceScope {
   /// 当前讨论；回答前检索用它排除本条记录本身的相关消息。
   final String? conversationId;
 
-  /// 本轮由用户从查找结果带入的来源标识，例如 `attempt:12`；没有带入时为空。
+  /// 本轮由用户从查找结果带入的来源标识，例如 `attempt/<主键>`；没有带入时为空。
   /// 它只对这一次回答有效，由调用方逐轮传入，不写进讨论或记录。
   final Set<String> broughtIdentities;
 

@@ -137,7 +137,7 @@ void main() {
     }) => SemanticSource(
       locator: SemanticLocator(
         kind: kind,
-        sourceKey: '$kind:$id',
+        sourceKey: '$kind/$id',
         materialId: materialId,
       ),
       content: '',

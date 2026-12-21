@@ -18,7 +18,7 @@ class SearchEntry {
     this.semanticRank,
   });
 
-  /// `conversation:12` 或 `material_page:3:7`；同一条学习记录只占一个键。
+  /// `conversation/<主键>` 或 `material_page/<页主键>`；同一条学习记录只占一个键。
   final String key;
   final List<EvidenceHit> hits;
   final int? localRank;

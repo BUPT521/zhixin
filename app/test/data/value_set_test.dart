@@ -2,9 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/tables.dart'
     show
-        attemptModelResults,
         checkValueSets,
-        materialParseStatuses,
         materialSourceKinds,
         messageHelpKinds,
         messageRoles,
@@ -86,9 +84,7 @@ void main() {
       'image',
       'note',
     ]);
-    expect(materialParseStatuses, ['pending', 'ready', 'failed']);
     expect(questionMasteries, ['unmastered', 'vague', 'basic', 'mastered']);
-    expect(attemptModelResults, ['correct', 'partial', 'wrong', 'uncertain']);
     expect(messageRoles, ['user', 'assistant']);
     expect(messageHelpKinds, ['hint', 'explain', 'grade']);
     expect(planItemStatuses, ['todo', 'done']);

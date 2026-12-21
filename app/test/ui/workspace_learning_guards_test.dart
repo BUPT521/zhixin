@@ -77,7 +77,6 @@ void main() {
               isPinned: true,
             ),
           ],
-          nextSteps: const [NextStepDraft(title: '不应保存')],
         ),
         const BuddyReply(text: '复习提示'),
       ];
@@ -154,7 +153,6 @@ void main() {
     ai.replies = [
       BuddyReply(
         text: '这步符号写反了',
-        nextSteps: const [NextStepDraft(title: '重新移项')],
         gradeResult: GradeAttemptDraft(
           attemptId: attemptId,
           modelResult: AttemptModelResult.wrong,

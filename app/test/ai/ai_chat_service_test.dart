@@ -12,6 +12,7 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/score.dart';
@@ -1491,7 +1492,7 @@ void main() {
         evidence: [
           EvidenceHit(
             kind: EvidenceKind.materialPage,
-            identity: 'material_page:mat-1:3',
+            identity: EvidenceId.materialPage('mat-1', 3).value,
             title: '《概率论讲义》第 3 页',
             snippet: '条件概率 P(A|B)=P(AB)/P(B)。',
             matchedText: '条件概率',

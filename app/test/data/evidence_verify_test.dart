@@ -11,7 +11,9 @@ import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/rules/uuid_v5.dart';
 
 import '../support/test_db.dart';
 
@@ -201,11 +203,11 @@ void main() {
       EvidenceScope.answer(goalId: corpus.goalA),
       EvidenceScope.answer(conversationId: corpus.conversationA),
       EvidenceScope.answer(
-        broughtIdentities: {'material_page:${corpus.materialA}:3'},
+        broughtIdentities: {EvidenceId.materialPage(corpus.materialA, 3).value},
       ),
       EvidenceScope.answer(
         goalId: corpus.goalB,
-        broughtIdentities: {'message:unknown'},
+        broughtIdentities: {'message/unknown'},
       ),
     ];
     for (final scope in scopes) {
@@ -239,7 +241,7 @@ void main() {
     final repository = EvidenceRepository(db);
     final candidates = await _candidates(repository);
     // 这两条候选改动之后应当被核对排除：一页正文换过版本，一条消息已经删除。
-    final corrected = 'material_page:${corpus.materialA}:1';
+    final corrected = EvidenceId.materialPage(corpus.materialA, 1).value;
     final removed = candidates
         .firstWhere(
           (hit) => hit.kind == EvidenceKind.message && hit.text == '熵增与时间箭头 0',
@@ -328,5 +330,52 @@ void main() {
       }
     }
     expect(counting.queries, 20);
+  });
+
+  test('材料页按页主键取证：写入主键与纯函数一致，核对读回材料编号与页码', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final corpus = await _seed(db);
+    final repository = EvidenceRepository(db);
+
+    // 写入的材料页主键与纯函数推出的一致：页面、投影与索引共用同一种算法。
+    final pageId = materialPageId(corpus.materialA, 3);
+    final rows = await db.rawQuery(
+      'SELECT id, material_id, page_no FROM material_page WHERE id = ?',
+      [pageId],
+    );
+    expect(rows, hasLength(1));
+    expect(rows.single['material_id'], corpus.materialA);
+    expect(rows.single['page_no'], 3);
+
+    // 字面命中按页主键标识，读回的定位仍是展示用的材料编号与页码。
+    final hits = await repository.literal(
+      '熵',
+      scope: const EvidenceScope.userAll(),
+      limitPerKind: 100,
+    );
+    final hit = hits.firstWhere(
+      (hit) =>
+          hit.kind == EvidenceKind.materialPage &&
+          hit.identity == EvidenceId.page(pageId).value,
+    );
+    expect(hit.location.materialId, corpus.materialA);
+    expect(hit.location.pageNo, 3);
+    final current = await repository.current(hit);
+    expect(current?.identity, hit.identity);
+    expect(current?.location.pageNo, 3);
+
+    // 本轮带入的来源只放行这一页：范围判定同样按页主键比较。
+    final verified = await repository.verify(
+      [hit],
+      scope: EvidenceScope.answer(broughtIdentities: {hit.identity}),
+      limit: 5,
+    );
+    expect(verified.hits.map((item) => item.identity), [hit.identity]);
+
+    // 页被删除之后，按标识核对与按标识单读都返回空。
+    await deleteRows(db, 'material_page', where: 'id = ?', whereArgs: [pageId]);
+    expect(await repository.current(hit), isNull);
+    expect(await repository.currentByIdentity(hit.identity), isNull);
   });
 }

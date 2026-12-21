@@ -888,7 +888,6 @@ class LearningService {
           ? nextMasteryTransition(
               currentMastery: question.mastery,
               currentIntervalDays: question.intervalDays,
-              currentReviewCount: 0,
               isCorrect: effectiveCorrect,
               memory: reviewMemory(
                 await attempts.submittedForQuestion(
@@ -902,7 +901,6 @@ class LearningService {
           : manualMasteryOverride(
               targetMastery: override,
               currentIntervalDays: question.intervalDays,
-              currentReviewCount: 0,
               now: now,
             );
 
@@ -971,6 +969,8 @@ class LearningService {
     );
     final result = <String>[];
     for (final item in items) {
+      // 读不到的状态按“待办”展示，但不能被自动勾选完成（清单 A2）。
+      if (!item.open) continue;
       if (item.questionId != questionId) continue;
       final linked = await tasks.linksOf(item.id, transaction: transaction);
       // 关联多道题的待办只完成本次这一道题时不能整条勾掉（B22）。
@@ -989,7 +989,6 @@ class LearningService {
       final transition = manualMasteryOverride(
         targetMastery: mastery,
         currentIntervalDays: question.intervalDays,
-        currentReviewCount: 0,
         now: now,
       );
       final undo = UndoChanges(txn);

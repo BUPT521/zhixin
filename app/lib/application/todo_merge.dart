@@ -83,11 +83,12 @@ List<TodoRow> mergeTodoRows({
   return rows;
 }
 
-/// 未完成待办的固定顺序与首屏一致：开始日期升序，没有开始日期的排在后面。
+/// 待办区块列出的行与首屏一致：本版本读不到的状态按“待办”展示（清单 A2），
+/// 但不带完成勾；顺序按开始日期升序，没有开始日期的排在后面。
 List<PlanItem> orderedTodoItems(List<PlanItem> items) {
   final open = [
     for (final item in items)
-      if (item.open) item,
+      if (item.open || item.status == PlanItemStatus.unknown) item,
   ];
   open.sort(_byStart);
   return open;

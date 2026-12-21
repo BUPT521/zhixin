@@ -47,11 +47,6 @@ void main() {
       fromValue: MaterialSourceKind.fromValue,
     );
     expectRoundTrip(
-      values: MaterialParseStatus.values,
-      unknown: MaterialParseStatus.unknown,
-      fromValue: MaterialParseStatus.fromValue,
-    );
-    expectRoundTrip(
       values: MessageRole.values,
       unknown: MessageRole.unknown,
       fromValue: MessageRole.fromValue,
@@ -76,6 +71,14 @@ void main() {
     expect(MaterialSourceKind.fromValue('manual'), MaterialSourceKind.manual);
     expect(MaterialSourceKind.fromValue(null), MaterialSourceKind.unknown);
     expect(MaterialSourceKind.fromValue('pdf'), MaterialSourceKind.pdf);
+  });
+
+  test('材料来源与待办状态的未知取值按普通文档与待办兜底（A2）', () {
+    expect(MaterialSourceKind.fromValue('future'), MaterialSourceKind.unknown);
+    expect(MaterialSourceKind.unknown.label, '普通文档');
+    expect(PlanItemStatus.fromValue('future'), PlanItemStatus.unknown);
+    expect(PlanItemStatus.unknown.label, '待办');
+    expect(PlanItemStatus.unknown.open, isFalse, reason: '读不到的状态按待办显示，但不能勾选完成');
   });
 
   test('提示状态按值往返，认不出的值返回空', () {

@@ -46,28 +46,28 @@ const _builtAt = '2026-11-16 10:05:00';
 
 const _pageA = SemanticLocator(
   kind: 'material_page',
-  sourceKey: 'material_page:mat-a:1',
+  sourceKey: 'material_page/page-a-1',
   materialId: 'mat-a',
   pageNo: 1,
 );
 
 const _pageB = SemanticLocator(
   kind: 'material_page',
-  sourceKey: 'material_page:mat-b:1',
+  sourceKey: 'material_page/page-b-1',
   materialId: 'mat-b',
   pageNo: 1,
 );
 
 const _message = SemanticLocator(
   kind: 'message',
-  sourceKey: 'message:msg-1',
+  sourceKey: 'message/msg-1',
   conversationId: 'conv-1',
   messageId: 'msg-1',
 );
 
 const _attempt = SemanticLocator(
   kind: 'answer',
-  sourceKey: 'attempt:att-1',
+  sourceKey: 'attempt/att-1',
   conversationId: 'conv-2',
   attemptId: 'att-1',
 );
@@ -211,7 +211,7 @@ void runVectorIndexContract(
 
       final indexed = index.indexedSources([
         _pageA.sourceKey,
-        'material_page:missing:1',
+        'material_page/missing-page',
       ]);
       expect(indexed.keys, [_pageA.sourceKey]);
       expect(indexed[_pageA.sourceKey]!.sourceVersion, 'v1');
@@ -407,7 +407,7 @@ void runVectorIndexContract(
         _pageA.sourceKey,
         _pageB.sourceKey,
         for (var number = 0; number < 998; number++)
-          'material_page:missing-$number:1',
+          'material_page/missing-$number',
       ];
       final indexed = index.indexedSources(keys);
       expect(indexed, hasLength(2));
@@ -1259,7 +1259,6 @@ void _runZvecOnlyTests(String? skip) {
             name: 'source_version',
             type: ZvecBridgeFieldType.string,
           ),
-          ZvecFieldSpec(name: 'locator_json', type: ZvecBridgeFieldType.string),
           ZvecFieldSpec(name: 'created_at', type: ZvecBridgeFieldType.string),
           ZvecFieldSpec(name: 'chunk', type: ZvecBridgeFieldType.int64),
           ZvecFieldSpec(name: 'chunk_count', type: ZvecBridgeFieldType.int64),

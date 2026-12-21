@@ -7075,14 +7075,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<String>('meta_value'));
   }
 
-  Selectable<AppMetaRow> allAppMeta() {
-    return customSelect(
-      'SELECT * FROM app_meta ORDER BY "key"',
-      variables: [],
-      readsFrom: {this.appMeta},
-    ).asyncMap(this.appMeta.mapFromRow);
-  }
-
   Future<int> saveAppMetadata(String metaKey, String metaValue, String stamp) {
     return customInsert(
       'INSERT INTO app_meta ("key", value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT ("key") DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
@@ -7092,15 +7084,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(stamp),
       ],
       updates: {this.appMeta},
-    );
-  }
-
-  Future<int> deleteAppMetadata(String metaKey) {
-    return customUpdate(
-      'DELETE FROM app_meta WHERE "key" = ?1',
-      variables: [Variable<String>(metaKey)],
-      updates: {this.appMeta},
-      updateKind: UpdateKind.delete,
     );
   }
 
@@ -7319,40 +7302,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> updateQuestionOrigin(String stamp, String id) {
-    return customUpdate(
-      'UPDATE question SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(id)],
-      updates: {this.questions},
-      updateKind: UpdateKind.update,
-    );
-  }
-
   Future<int> updateQuestionTags(String stamp, String id) {
     return customUpdate(
       'UPDATE question SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
       variables: [Variable<String>(stamp), Variable<String>(id)],
-      updates: {this.questions},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> updateQuestionSchedule(
-    String mastery,
-    int intervalDays,
-    String? nextReviewAt,
-    String stamp,
-    String id,
-  ) {
-    return customUpdate(
-      'UPDATE question SET mastery = ?1, interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(mastery),
-        Variable<int>(intervalDays),
-        Variable<String>(nextReviewAt),
-        Variable<String>(stamp),
-        Variable<String>(id),
-      ],
       updates: {this.questions},
       updateKind: UpdateKind.update,
     );
@@ -8179,15 +8132,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Selectable<EvidenceMaterialPagesCurrentResult> evidenceMaterialPagesCurrent(
-    String materialIds,
-    String pageKeys,
+    String pageIds,
   ) {
     return customSelect(
-      'SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at, m.title, m.source_file_name FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND mp.material_id IN (SELECT value FROM json_each(?1)) AND (\'material_page:\' || mp.material_id || \':\' || mp.page_no) IN (SELECT value FROM json_each(?2))',
-      variables: [Variable<String>(materialIds), Variable<String>(pageKeys)],
+      'SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at, m.title, m.source_file_name FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND mp.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(pageIds)],
       readsFrom: {this.materialPages, this.materials},
     ).map(
       (QueryRow row) => EvidenceMaterialPagesCurrentResult(
+        id: row.read<String>('id'),
         materialId: row.read<String>('material_id'),
         pageNo: row.read<int>('page_no'),
         content: row.read<String>('content'),
@@ -8216,15 +8169,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Selectable<EvidenceMaterialPageSourceResult> evidenceMaterialPageSource(
-    String materialId,
-    int pageNo,
+    String pageId,
   ) {
     return customSelect(
-      'SELECT content, updated_at FROM material_page WHERE material_id = ?1 AND page_no = ?2 AND deleted_at IS NULL LIMIT 1',
-      variables: [Variable<String>(materialId), Variable<int>(pageNo)],
+      'SELECT id, material_id, page_no, content, updated_at FROM material_page WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
+      variables: [Variable<String>(pageId)],
       readsFrom: {this.materialPages},
     ).map(
       (QueryRow row) => EvidenceMaterialPageSourceResult(
+        id: row.read<String>('id'),
+        materialId: row.read<String>('material_id'),
+        pageNo: row.read<int>('page_no'),
         content: row.read<String>('content'),
         updatedAt: row.read<String>('updated_at'),
       ),
@@ -8374,7 +8329,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int? rowLimit,
   ) {
     return customSelect(
-      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1)) AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?2)) AND (?3 IS NULL OR c.updated_at < ?3 OR (c.updated_at = ?3 AND c.id < ?4)) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?5, -1)',
+      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL AND c.attempt_id IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1)) AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?2)) AND (?3 IS NULL OR c.updated_at < ?3 OR (c.updated_at = ?3 AND c.id < ?4)) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?5, -1)',
       variables: [
         Variable<String>(goalId),
         Variable<String>(materialId),
@@ -8414,7 +8369,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<RecentlyActiveRecordsResult> recentlyActiveRecords(int? limit) {
     return customSelect(
-      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC LIMIT COALESCE(?1, -1)',
+      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL AND c.attempt_id IS NULL ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC LIMIT COALESCE(?1, -1)',
       variables: [Variable<int>(limit)],
       readsFrom: {
         this.tags,
@@ -8472,23 +8427,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> updateConversationTitle(
-    String title,
-    String stamp,
-    String conversationId,
-  ) {
-    return customUpdate(
-      'UPDATE conversation SET title = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(title),
-        Variable<String>(stamp),
-        Variable<String>(conversationId),
-      ],
-      updates: {this.conversations},
-      updateKind: UpdateKind.update,
-    );
-  }
-
   Future<int> recordLastMessageTime(String stamp, String conversationId) {
     return customUpdate(
       'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
@@ -8511,23 +8449,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     return customUpdate(
       'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
       variables: [Variable<String>(stamp), Variable<String>(conversationId)],
-      updates: {this.conversations},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> setConversationAttempt(
-    String? attemptId,
-    String stamp,
-    String conversationId,
-  ) {
-    return customUpdate(
-      'UPDATE conversation SET attempt_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(attemptId),
-        Variable<String>(stamp),
-        Variable<String>(conversationId),
-      ],
       updates: {this.conversations},
       updateKind: UpdateKind.update,
     );
@@ -8683,23 +8604,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [
         Variable<String>(gradingJson),
         Variable<String>(feedback),
-        Variable<String>(stamp),
-        Variable<String>(attemptId),
-      ],
-      updates: {this.attempts},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> setAttemptUserJudgment(
-    bool? isCorrect,
-    String stamp,
-    String attemptId,
-  ) {
-    return customUpdate(
-      'UPDATE attempt SET is_correct = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<bool>(isCorrect),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -9217,6 +9121,7 @@ class MaterialPageBoundsResult {
 }
 
 class EvidenceMaterialPagesCurrentResult {
+  final String id;
   final String materialId;
   final int pageNo;
   final String content;
@@ -9225,6 +9130,7 @@ class EvidenceMaterialPagesCurrentResult {
   final String title;
   final String? sourceFileName;
   EvidenceMaterialPagesCurrentResult({
+    required this.id,
     required this.materialId,
     required this.pageNo,
     required this.content,
@@ -9251,9 +9157,15 @@ class EvidenceMaterialPageSourcesResult {
 }
 
 class EvidenceMaterialPageSourceResult {
+  final String id;
+  final String materialId;
+  final int pageNo;
   final String content;
   final String updatedAt;
   EvidenceMaterialPageSourceResult({
+    required this.id,
+    required this.materialId,
+    required this.pageNo,
     required this.content,
     required this.updatedAt,
   });

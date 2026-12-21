@@ -11,6 +11,7 @@ import '../../application/pdf_import.dart';
 import '../../application/pptx_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
+import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
 import '../../domain/rules/text.dart';
 import '../shared/failure_feedback.dart';
@@ -148,7 +149,8 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
       );
     }
     if (!context.mounted) return id;
-    scope.broughtSources.add('material_page:$id:1');
+    // 导入的材料第一页已经写入，按页主键带入本次回答的来源。
+    scope.broughtSources.add(EvidenceId.materialPage(id, 1).value);
     showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，发送后会读到它');
     return id;
   } catch (error, stack) {

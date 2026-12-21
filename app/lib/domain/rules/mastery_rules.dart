@@ -58,18 +58,17 @@ class Sm2State {
 /// 一次复习或提交结算后的掌握度与下次复习时间。
 ///
 /// 只要 [mastery] 达到 [QuestionMastery.mastered]，[nextReviewAt] 强制为空，
-/// 使题目立即退出首页“今日待复习”每日队列（ADR-0154）。
+/// 使题目立即退出首页“今日待复习”每日队列（ADR-0154）。复习次数不再落列也
+/// 不再传递（清单 B7），调度只看掌握度、间隔与 SM-2 易度。
 class MasteryTransition {
   const MasteryTransition({
     required this.mastery,
     required this.intervalDays,
-    required this.reviewCount,
     required this.nextReviewAt,
   });
 
   final QuestionMastery mastery;
   final int intervalDays;
-  final int reviewCount;
   final DateTime? nextReviewAt;
 }
 
@@ -77,14 +76,12 @@ class MasteryTransition {
 MasteryTransition nextMasteryTransition({
   required QuestionMastery currentMastery,
   required int currentIntervalDays,
-  required int currentReviewCount,
   required bool? isCorrect,
   Sm2State memory = const Sm2State(),
   required bool usedHint,
   required DateTime now,
 }) {
   final utcNow = now.toUtc();
-  final nextCount = currentReviewCount + 1;
 
   if (isCorrect == false) {
     final downgraded = currentMastery == QuestionMastery.mastered
@@ -93,7 +90,6 @@ MasteryTransition nextMasteryTransition({
     return MasteryTransition(
       mastery: downgraded,
       intervalDays: 1,
-      reviewCount: nextCount,
       nextReviewAt: utcNow.add(const Duration(days: 1)),
     );
   }
@@ -104,7 +100,6 @@ MasteryTransition nextMasteryTransition({
       return MasteryTransition(
         mastery: QuestionMastery.mastered,
         intervalDays: currentIntervalDays,
-        reviewCount: nextCount,
         nextReviewAt: null,
       );
     }
@@ -114,7 +109,6 @@ MasteryTransition nextMasteryTransition({
           ? QuestionMastery.unmastered
           : currentMastery,
       intervalDays: keepDays,
-      reviewCount: nextCount,
       nextReviewAt: utcNow.add(Duration(days: keepDays)),
     );
   }
@@ -125,7 +119,6 @@ MasteryTransition nextMasteryTransition({
     return MasteryTransition(
       mastery: QuestionMastery.vague,
       intervalDays: nextDays,
-      reviewCount: nextCount,
       nextReviewAt: utcNow.add(Duration(days: nextDays)),
     );
   }
@@ -139,7 +132,6 @@ MasteryTransition nextMasteryTransition({
     return MasteryTransition(
       mastery: QuestionMastery.mastered,
       intervalDays: nextDays,
-      reviewCount: nextCount,
       nextReviewAt: null,
     );
   }
@@ -147,7 +139,6 @@ MasteryTransition nextMasteryTransition({
   return MasteryTransition(
     mastery: QuestionMastery.basic,
     intervalDays: nextDays,
-    reviewCount: nextCount,
     nextReviewAt: utcNow.add(Duration(days: nextDays)),
   );
 }
@@ -156,7 +147,6 @@ MasteryTransition nextMasteryTransition({
 MasteryTransition manualMasteryOverride({
   required QuestionMastery targetMastery,
   required int currentIntervalDays,
-  required int currentReviewCount,
   required DateTime now,
 }) {
   final utcNow = now.toUtc();
@@ -164,7 +154,6 @@ MasteryTransition manualMasteryOverride({
     return MasteryTransition(
       mastery: QuestionMastery.mastered,
       intervalDays: currentIntervalDays,
-      reviewCount: currentReviewCount,
       nextReviewAt: null,
     );
   }
@@ -180,11 +169,6 @@ MasteryTransition manualMasteryOverride({
         ? QuestionMastery.unmastered
         : targetMastery,
     intervalDays: interval,
-    reviewCount: currentReviewCount,
     nextReviewAt: utcNow.add(Duration(days: interval)),
   );
 }
-
-/// 队列内手动跳过复习：顺延到次日，掌握度与原间隔天数保持不变（01 §3.1）。
-DateTime skippedNextReviewAt(DateTime now) =>
-    now.toUtc().add(const Duration(days: 1));

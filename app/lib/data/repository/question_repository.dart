@@ -206,19 +206,6 @@ class QuestionRepository {
     await txn.enqueueOutbox('question', id);
   });
 
-  /// 改写来源；传空表示清空来源。
-  Future<void> setOriginLink(
-    String id,
-    ZhixinLink? link, {
-    WriteTransaction? transaction,
-  }) => _scope(transaction, (txn) async {
-    await links.setOrigin(txn, 'question', id, link);
-    await txn.executor.writeGenerated(
-      (db) => db.updateQuestionOrigin(txn.stamp, id),
-    );
-    await txn.enqueueOutbox('question', id);
-  });
-
   /// 一次提交结算之后的掌握度、间隔与到期时间；[MasteryTransition] 已保证
   /// 已掌握时到期时间为空。次数只在本机按作答回放，不再落列（B7）。
   Future<void> applySchedule(
@@ -233,18 +220,6 @@ class QuestionRepository {
       'next_review_at': transition.nextReviewAt == null
           ? null
           : formatDateTime(transition.nextReviewAt!),
-    }),
-  );
-
-  /// 复习队列里手动跳过：到期时间顺延到次日，掌握度与间隔保持不变。
-  Future<void> skipReview(
-    String id,
-    DateTime now, {
-    WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('question', id, {
-      'next_review_at': formatDateTime(skippedNextReviewAt(now)),
     }),
   );
 
@@ -306,9 +281,7 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.setPinned(txn, 'question', id, tagId);
-    await txn.executor.writeGenerated(
-      (db) => db.updateQuestionOrigin(txn.stamp, id),
-    );
+    await txn.updateValues('question', id, {'updated_at': txn.stamp});
     await txn.enqueueOutbox('question', id);
   });
 

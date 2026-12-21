@@ -366,7 +366,7 @@ class MaterialService {
       if (material.sourceKind != MaterialSourceKind.manual.value) {
         throw const UserFailure('只能追加到笔记，材料请单独导入');
       }
-      final pageId = uuidV5('material_page|$materialId|1');
+      final pageId = materialPageId(materialId, 1);
       final page = await materials.pageById(pageId, transaction: txn);
       if (page == null || page.deletedAt != null) {
         throw const UserFailure('这份笔记还没有第 1 页');
@@ -536,7 +536,7 @@ class MaterialService {
       for (final hash in imageHashes)
         if (hash.trim().isNotEmpty) hash.trim(),
     ];
-    final pageId = uuidV5('material_page|$materialId|$pageNo');
+    final pageId = materialPageId(materialId, pageNo);
     await txn.updateValues('material_page', pageId, {
       'image_hashes_json': jsonEncode(hashes),
     });
@@ -655,7 +655,6 @@ class MaterialService {
           goalId: goalId,
           outlineJson: parsed.outlineJson,
           totalPages: parsed.pages.length,
-          parseStatus: MaterialParseStatus.ready,
           pages: parsed.pages,
           sourceFile: (name: fileName, hash: parsed.hash, bytes: bytes),
           transaction: txn,

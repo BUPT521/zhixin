@@ -30,6 +30,8 @@ import '../support/app_scope_teardown.dart';
 import '../support/app_settle.dart';
 import '../support/telemetry.dart';
 
+export '../support/discussion_helpers.dart';
+
 Finder editableFields() => find.byWidgetPredicate(
   (widget) => widget is EditableText && !widget.readOnly,
 );

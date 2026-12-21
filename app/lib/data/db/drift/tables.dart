@@ -24,7 +24,10 @@ const Set<String> localAuxiliaryTableNames = {
   'action_receipt',
 };
 
-// 已知取值仅用于读写，不限制后续版本新增取值。
+// 已知取值只在写入端由枚举校验，读端对未知取值兜底（清单 A2）；不限制后续版本
+// 新增取值。`material.parse_status` 与 `attempt.model_result` 已没有对应列，
+// 不再保留取值表：前者随 B7 删列，后者改由 `grading_json` 的
+// `AttemptModelResult` 承担写入。
 const List<String> materialSourceKinds = [
   'pdf',
   'docx',
@@ -34,18 +37,11 @@ const List<String> materialSourceKinds = [
   'image',
   'note',
 ];
-const List<String> materialParseStatuses = ['pending', 'ready', 'failed'];
 const List<String> questionMasteries = [
   'unmastered',
   'vague',
   'basic',
   'mastered',
-];
-const List<String> attemptModelResults = [
-  'correct',
-  'partial',
-  'wrong',
-  'uncertain',
 ];
 const List<String> messageRoles = ['user', 'assistant'];
 const List<String> messageHelpKinds = ['hint', 'explain', 'grade'];

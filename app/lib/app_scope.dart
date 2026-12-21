@@ -372,13 +372,14 @@ final class AppScopeTesting {
 
 /// 用户从查找结果带入本次回答的来源；只对下一次回答有效。
 ///
-/// 来源按业务标识记录，形如 `attempt:<uuid>`、`message:<uuid>`、
-/// `material_page:<uuid>:7`（主键是 UUIDv7 文本，材料页另带整数页码，
-/// ADR-0018）。讨论页发送时读取这份标识并随本轮请求交给检索，回答结束后
-/// 清空，因此带入不会写进讨论、记录或下一轮上下文。
+/// 来源按 01 §1“对象引用”的写法记录，形如 `attempt/<uuid>`、`message/<uuid>`、
+/// `material_page/<页主键>`（材料页标识用由材料编号与页码推出的页主键，其余
+/// 记录用 UUIDv7 文本主键，ADR-0018）。讨论页发送时读取这份标识并随本轮请求
+/// 交给检索，回答结束后清空，因此带入不会写进讨论、记录或下一轮上下文。
 class BroughtSources {
   static final _identity = RegExp(
-    r'^(material_page:[0-9a-z-]+:\d+|message:[0-9a-z-]+|question:[0-9a-z-]+|attempt:[0-9a-z-]+)$',
+    r'^(material_page/[0-9a-z-]+|message/[0-9a-z-]+|question/[0-9a-z-]+'
+    r'|attempt/[0-9a-z-]+)$',
   );
 
   final _identities = <String>{};

@@ -20,6 +20,7 @@ import '../../domain/rules/embedding.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/score_weights.dart';
+import '../../domain/rules/uuid_v5.dart';
 
 /// 站内链接里的会话主键；没有链接或指向其他目标时为空。
 String? conversationIdOfLink(Object? raw) =>
@@ -412,8 +413,7 @@ class EvidenceRepository {
   /// 行在这里只按命中标识存放，变成 [EvidenceHit] 并计算版本摘要发生在取用的
   /// 时候，因此没有核对到的候选不用算摘要。记录已删除时读不回来，取用时得到空。
   Future<_CurrentRows> _currentRows(List<EvidenceHit> candidates) async {
-    final pageKeys = <String>[];
-    final materialIds = <String>{};
+    final pageIds = <String>{};
     final messageIds = <String>{};
     final questionIds = <String>{};
     final attemptIds = <String>{};
@@ -423,9 +423,7 @@ class EvidenceRepository {
       if (parsed == null || primary == null) continue;
       switch (parsed.kind) {
         case 'material_page':
-          if (parsed.pageNo == null) continue;
-          pageKeys.add(candidate.identity);
-          materialIds.add(primary);
+          pageIds.add(primary);
         case 'message':
           messageIds.add(primary);
         case 'question':
@@ -435,17 +433,13 @@ class EvidenceRepository {
       }
     }
     final pages = <String, EvidenceMaterialPagesCurrentResult>{};
-    if (pageKeys.isNotEmpty) {
+    if (pageIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
-        (db) => db
-            .evidenceMaterialPagesCurrent(
-              jsonEncode(materialIds.toList()),
-              jsonEncode(pageKeys),
-            )
-            .get(),
+        (db) =>
+            db.evidenceMaterialPagesCurrent(jsonEncode(pageIds.toList())).get(),
       );
       for (final row in rows) {
-        pages[EvidenceId.materialPage(row.materialId, row.pageNo).value] = row;
+        pages[EvidenceId.page(row.id).value] = row;
       }
     }
     final messages = <String, EvidenceMessagesCurrentResult>{};
@@ -639,11 +633,9 @@ class EvidenceRepository {
       'attempt' => EvidenceKind.answer,
       _ => null,
     };
+    // 材料页按页主键读回，材料编号与页码由读到的行填；其余种类按记录主键读。
     final location = switch (kind) {
-      EvidenceKind.materialPage => EvidenceLocation(
-        materialId: primary,
-        pageNo: parsed.pageNo,
-      ),
+      EvidenceKind.materialPage => const EvidenceLocation(),
       EvidenceKind.message => EvidenceLocation(messageId: primary),
       EvidenceKind.question => EvidenceLocation(questionId: primary),
       EvidenceKind.answer => EvidenceLocation(attemptId: primary),
@@ -749,10 +741,7 @@ class EvidenceRepository {
         SemanticSource(
           locator: SemanticLocator(
             kind: EvidenceKind.materialPage.value,
-            sourceKey: EvidenceId.materialPage(
-              row.materialId,
-              row.pageNo,
-            ).value,
+            sourceKey: EvidenceId.page(row.id).value,
             materialId: row.materialId,
             pageNo: row.pageNo,
           ),
@@ -844,7 +833,7 @@ class EvidenceRepository {
   Future<List<SemanticSourceStamp>> semanticSourceStamps() async {
     final result = <SemanticSourceStamp>[];
     final pages = await _db.rawQuery(
-      'SELECT mp.material_id, mp.page_no, mp.updated_at, '
+      'SELECT mp.id, mp.material_id, mp.page_no, mp.updated_at, '
       'length(mp.content) AS content_length, '
       'length(CAST(mp.content AS BLOB)) AS content_bytes '
       'FROM material_page mp JOIN material m ON m.id = mp.material_id '
@@ -853,6 +842,7 @@ class EvidenceRepository {
       'ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
     );
     for (final row in pages) {
+      final id = row['id'] as String;
       final materialId = row['material_id'] as String;
       final pageNo = row['page_no'] as int;
       final updatedAt = row['updated_at'] as String?;
@@ -860,7 +850,7 @@ class EvidenceRepository {
         SemanticSourceStamp(
           locator: SemanticLocator(
             kind: EvidenceKind.materialPage.value,
-            sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
+            sourceKey: EvidenceId.page(id).value,
             materialId: materialId,
             pageNo: pageNo,
           ),
@@ -998,19 +988,16 @@ class EvidenceRepository {
   ) async {
     final result = <String, SemanticSource>{};
     if (locators.isEmpty) return result;
-    final materialIds = <String>{};
-    final pageKeys = <String>[];
+    final pageIds = <String>{};
     final questionIds = <String>{};
     final messageIds = <String>{};
     final attemptIds = <String>{};
     for (final locator in locators) {
       switch (locator.kind) {
         case 'material_page':
-          final materialId = locator.materialId;
-          final pageNo = locator.pageNo;
-          if (materialId == null || pageNo == null) continue;
-          materialIds.add(materialId);
-          pageKeys.add(locator.sourceKey);
+          final pageId = locator.pageId;
+          if (pageId == null) continue;
+          pageIds.add(pageId);
         case 'question':
           final questionId = locator.questionId;
           if (questionId == null) continue;
@@ -1025,20 +1012,16 @@ class EvidenceRepository {
           attemptIds.add(attemptId);
       }
     }
-    if (pageKeys.isNotEmpty) {
+    if (pageIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
-        (db) => db
-            .evidenceMaterialPagesCurrent(
-              jsonEncode(materialIds.toList()),
-              jsonEncode(pageKeys),
-            )
-            .get(),
+        (db) =>
+            db.evidenceMaterialPagesCurrent(jsonEncode(pageIds.toList())).get(),
       );
       for (final row in rows) {
         final content = row.content;
         final locator = SemanticLocator(
           kind: EvidenceKind.materialPage.value,
-          sourceKey: EvidenceId.materialPage(row.materialId, row.pageNo).value,
+          sourceKey: EvidenceId.page(row.id).value,
           materialId: row.materialId,
           pageNo: row.pageNo,
         );
@@ -1135,19 +1118,16 @@ class EvidenceRepository {
   ) async {
     final versions = <String, String>{};
     if (locators.isEmpty) return versions;
-    final materialIds = <String>{};
-    final pageKeys = <String>[];
+    final pageIds = <String>{};
     final questionIds = <String>{};
     final messageIds = <String>{};
     final attemptIds = <String>{};
     for (final locator in locators) {
       switch (locator.kind) {
         case 'material_page':
-          final materialId = locator.materialId;
-          final pageNo = locator.pageNo;
-          if (materialId == null || pageNo == null) continue;
-          materialIds.add(materialId);
-          pageKeys.add(locator.sourceKey);
+          final pageId = locator.pageId;
+          if (pageId == null) continue;
+          pageIds.add(pageId);
         case 'question':
           final questionId = locator.questionId;
           if (questionId == null) continue;
@@ -1162,18 +1142,16 @@ class EvidenceRepository {
           attemptIds.add(attemptId);
       }
     }
-    if (pageKeys.isNotEmpty) {
+    if (pageIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
-        (db) => db
-            .evidenceMaterialPagesCurrent(
-              jsonEncode(materialIds.toList()),
-              jsonEncode(pageKeys),
-            )
-            .get(),
+        (db) =>
+            db.evidenceMaterialPagesCurrent(jsonEncode(pageIds.toList())).get(),
       );
       for (final row in rows) {
-        versions[EvidenceId.materialPage(row.materialId, row.pageNo).value] =
-            evidenceSourceVersion(row.content, row.updatedAt);
+        versions[EvidenceId.page(row.id).value] = evidenceSourceVersion(
+          row.content,
+          row.updatedAt,
+        );
       }
     }
     if (questionIds.isNotEmpty) {
@@ -1224,13 +1202,10 @@ class EvidenceRepository {
   Future<SemanticSource?> semanticSource(SemanticLocator locator) async {
     switch (locator.kind) {
       case 'material_page':
-        final materialId = locator.materialId;
-        final pageNo = locator.pageNo;
-        if (materialId == null || pageNo == null) return null;
+        final pageId = locator.pageId;
+        if (pageId == null) return null;
         final row = await _db.selectGenerated(
-          (db) => db
-              .evidenceMaterialPageSource(materialId, pageNo)
-              .getSingleOrNull(),
+          (db) => db.evidenceMaterialPageSource(pageId).getSingleOrNull(),
         );
         if (row == null) return null;
         return SemanticSource(
@@ -1301,10 +1276,7 @@ class EvidenceRepository {
         return SemanticSource(
           locator: SemanticLocator(
             kind: EvidenceKind.materialPage.value,
-            sourceKey: EvidenceId.materialPage(
-              row.materialId,
-              row.pageNo,
-            ).value,
+            sourceKey: EvidenceId.page(rowKey).value,
             materialId: row.materialId,
             pageNo: row.pageNo,
           ),
@@ -1409,14 +1381,12 @@ class EvidenceRepository {
           for (final row in found) {
             final id = row['id'] as String;
             foundIds.add(id);
-            final materialId = row['material_id'] as String;
-            final pageNo = row['page_no'] as int;
             add(
               SemanticLocator(
                 kind: EvidenceKind.materialPage.value,
-                sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
-                materialId: materialId,
-                pageNo: pageNo,
+                sourceKey: EvidenceId.page(id).value,
+                materialId: row['material_id'] as String,
+                pageNo: row['page_no'] as int,
               ),
             );
           }
@@ -1521,19 +1491,18 @@ class EvidenceRepository {
           );
           markMissing(ids, {for (final row in found) row['id'] as String});
           final pages = await _db.rawQuery(
-            'SELECT material_id, page_no FROM material_page '
+            'SELECT id, material_id, page_no FROM material_page '
             'WHERE material_id IN (SELECT value FROM json_each(?))',
             [requested],
           );
           for (final row in pages) {
-            final materialId = row['material_id'] as String;
-            final pageNo = row['page_no'] as int;
+            final id = row['id'] as String;
             add(
               SemanticLocator(
                 kind: EvidenceKind.materialPage.value,
-                sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
-                materialId: materialId,
-                pageNo: pageNo,
+                sourceKey: EvidenceId.page(id).value,
+                materialId: row['material_id'] as String,
+                pageNo: row['page_no'] as int,
               ),
             );
           }
@@ -1581,16 +1550,21 @@ class EvidenceRepository {
   ) {
     switch (table) {
       case 'material_page':
+        // 删除前的整行带页主键；缺主键时按材料编号与页码重算，两者都没有就放弃。
+        final removedId = row['id'];
         final materialId = row['material_id'];
         final pageNo = row['page_no'];
-        if (materialId is! String || materialId.isEmpty || pageNo is! int) {
-          return null;
-        }
+        final pageId = removedId is String && removedId.isNotEmpty
+            ? removedId
+            : materialId is String && materialId.isNotEmpty && pageNo is int
+            ? materialPageId(materialId, pageNo)
+            : null;
+        if (pageId == null) return null;
         return SemanticLocator(
           kind: EvidenceKind.materialPage.value,
-          sourceKey: EvidenceId.materialPage(materialId, pageNo).value,
-          materialId: materialId,
-          pageNo: pageNo,
+          sourceKey: EvidenceId.page(pageId).value,
+          materialId: materialId is String ? materialId : null,
+          pageNo: pageNo is int ? pageNo : null,
         );
       case 'question':
         final id = row['id'];
@@ -1686,7 +1660,7 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT mp.material_id, mp.page_no, mp.label, mp.content, '
+            'SELECT mp.id, mp.material_id, mp.page_no, mp.label, mp.content, '
             'mp.updated_at, m.title AS material_title, m.source_file_name '
             'FROM material_page mp JOIN material m ON m.id = mp.material_id '
             'WHERE ${where.join(' AND ')} '
@@ -1706,6 +1680,7 @@ class EvidenceRepository {
       final label = row.readNullable<String>('label');
       final pageNo = row.read<int>('page_no');
       final materialId = row.read<String>('material_id');
+      final pageId = row.read<String>('id');
       final materialTitle = row.read<String>('material_title');
       final updatedAt = row.readNullable<String>('updated_at');
       final offset = _literalOffset(content, label, text);
@@ -1713,7 +1688,7 @@ class EvidenceRepository {
       hits.add(
         EvidenceHit(
           kind: EvidenceKind.materialPage,
-          identity: EvidenceId.materialPage(materialId, pageNo).value,
+          identity: EvidenceId.page(pageId).value,
           title: '《$materialTitle》${materialPosition(pageNo)}',
           snippet: searchSnippet(content, [text]),
           text: content,

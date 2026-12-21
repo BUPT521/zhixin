@@ -30,11 +30,16 @@ import 'package:zhixin/data/vector/vector_store.dart';
 import '../support/direct_vector_store.dart';
 
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
 import '../support/test_db.dart';
 
 import 'package:zhixin/data/db/sql.dart';
+
+/// 材料页的来源标识：页主键由材料编号与页码推出。
+String _pageKey(String materialId, int pageNo) =>
+    EvidenceId.materialPage(materialId, pageNo).value;
 
 const _spec = EmbeddingModelSpec(id: 'test-embed', dim: 4, provider: 'test');
 
@@ -271,7 +276,7 @@ void main() {
     addTearDown(index.close);
     final locator = const SemanticLocator(
       kind: 'material_page',
-      sourceKey: 'material_page:mat-1:1',
+      sourceKey: 'material_page/mat-1',
       materialId: 'mat-1',
       pageNo: 1,
     );
@@ -287,7 +292,7 @@ void main() {
     );
     final matches = index.search([0.99, 0.05, 0, 0], k: 3);
     expect(matches, hasLength(1));
-    expect(matches.single.sourceKey, 'material_page:mat-1:1');
+    expect(matches.single.sourceKey, 'material_page/mat-1');
     expect(matches.single.distance, lessThan(0.1));
     expect(index.entryCount, 1);
     expect(index.spec.indexKey, contains('test-embed'));
@@ -314,7 +319,7 @@ void main() {
     expect(result.hits, isNotEmpty);
     expect(
       result.hits.first.identity,
-      'material_page:${rig.corpus.materialProbability}:1',
+      _pageKey(rig.corpus.materialProbability, 1),
     );
     expect(result.hits.first.snippet, contains('熵'));
 
@@ -325,15 +330,14 @@ void main() {
     );
     expect(
       scoped.hits.any(
-        (hit) =>
-            hit.identity == 'material_page:${rig.corpus.materialProbability}:1',
+        (hit) => hit.identity == _pageKey(rig.corpus.materialProbability, 1),
       ),
       isFalse,
       reason: '其他目标的材料页不进入本次回答范围',
     );
     expect(
       scoped.hits.any(
-        (hit) => hit.identity == 'material_page:${rig.corpus.materialLinear}:1',
+        (hit) => hit.identity == _pageKey(rig.corpus.materialLinear, 1),
       ),
       isTrue,
     );
@@ -727,7 +731,7 @@ void main() {
 
     final result = await service.refresh();
     expect(result.lateSkipped, greaterThanOrEqualTo(1));
-    final lateKey = 'material_page:${corpus.materialProbability}:2';
+    final lateKey = _pageKey(corpus.materialProbability, 2);
     expect(index.entryCount, 8, reason: '旧版本在全文阶段已经写入，不能在嵌入期间回滚');
     final stale = index.indexedSources([lateKey])[lateKey];
     expect(stale, isNotNull);
@@ -768,8 +772,7 @@ void main() {
     );
     expect(
       result.hits.any(
-        (hit) =>
-            hit.identity == 'material_page:${rig.corpus.materialProbability}:1',
+        (hit) => hit.identity == _pageKey(rig.corpus.materialProbability, 1),
       ),
       isFalse,
     );
@@ -921,8 +924,7 @@ void main() {
     expect(bundle.timings, isNotNull);
     expect(
       bundle.hits.any(
-        (hit) =>
-            hit.identity == 'material_page:${rig.corpus.materialProbability}:1',
+        (hit) => hit.identity == _pageKey(rig.corpus.materialProbability, 1),
       ),
       isTrue,
     );
@@ -1264,15 +1266,14 @@ void main() {
     expect(result.usable, isTrue);
     expect(
       result.hits.any(
-        (hit) =>
-            hit.identity == 'material_page:${rig.corpus.materialProbability}:1',
+        (hit) => hit.identity == _pageKey(rig.corpus.materialProbability, 1),
       ),
       isFalse,
       reason: '概率材料的页不属于线性材料范围',
     );
     expect(
       result.hits.any(
-        (hit) => hit.identity == 'material_page:${rig.corpus.materialLinear}:1',
+        (hit) => hit.identity == _pageKey(rig.corpus.materialLinear, 1),
       ),
       isTrue,
     );
@@ -1875,8 +1876,8 @@ _twoRouteRig() async {
   expect(refresh.embedded, 2);
   return (
     service: service,
-    textHit: 'material_page:$textMaterial:1',
-    vectorHit: 'material_page:$vectorMaterial:1',
+    textHit: _pageKey(textMaterial, 1),
+    vectorHit: _pageKey(vectorMaterial, 1),
   );
 }
 

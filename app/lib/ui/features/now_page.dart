@@ -497,17 +497,17 @@ class _NowPageState extends State<NowPage>
     final startLabel = todoStartLabel(row.startAt, now);
     final dueLabel = dueAt == null ? '' : dueReviewLabel(dueAt, now);
     final trailing = startLabel.isNotEmpty ? startLabel : dueLabel;
+    // 读不到的状态按“待办”列出，但不能勾选完成（清单 A2）。
+    final checkable = item != null && item.open;
     return NowTodoRow(
       key: ValueKey('now-todo-${item?.id ?? 'due-${row.question?.id}'}'),
-      completeKey: item == null
-          ? null
-          : ValueKey('now-todo-complete-${item.id}'),
-      completeLabel: item == null ? null : '完成「${item.title}」',
+      completeKey: !checkable ? null : ValueKey('now-todo-complete-${item.id}'),
+      completeLabel: checkable ? '完成「${item.title}」' : null,
       title: row.title,
       meta: dueAt == null ? const [] : const ['到期复习'],
       trailing: trailing,
       trailingStrong: row.temporaryDue,
-      onComplete: item == null ? null : () => unawaited(_completeTodo(item)),
+      onComplete: checkable ? () => unawaited(_completeTodo(item)) : null,
       onLongPress: item == null ? null : () => unawaited(_openTodoSheet(item)),
       onPressed: () => unawaited(_openTodoRow(row)),
     );

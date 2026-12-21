@@ -71,7 +71,7 @@ void main() {
 
     // 来源消息、材料页与标题标签都转成 `link`；页主键按材料与页码重算。
     final material = sampleId(35, 'material/main');
-    final page = uuidV5('material_page|$material|1');
+    final page = materialPageId(material, 1);
     final links = {
       for (final row in db.select(
         'SELECT kind, source_table, source_id, target_table, target_id FROM link',
@@ -161,7 +161,7 @@ void main() {
     final material = sampleId(42, 'material/main');
     final question = sampleId(42, 'question/1');
     final attempt = sampleId(42, 'attempt/1');
-    final page = uuidV5('material_page|$material|1');
+    final page = materialPageId(material, 1);
     final messageStem = sampleId(42, 'message/1');
     final messageHint = sampleId(42, 'message/2');
 

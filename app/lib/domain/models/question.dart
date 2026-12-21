@@ -15,7 +15,6 @@ export '../rules/mastery_rules.dart'
         QuestionMastery,
         manualMasteryOverride,
         nextMasteryTransition,
-        skippedNextReviewAt,
         Sm2State;
 
 /// 模型批改或检查的结论取值（01 `attempt.model_result`）。

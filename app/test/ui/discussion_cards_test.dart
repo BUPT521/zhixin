@@ -200,6 +200,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('建议标签提案在讨论页显示为只读卡片，说明在题目页确认', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        const TagProposalCard(
+          proposal: ChatProposal(
+            id: 'tag-1',
+            kind: 'tag',
+            status: 'pending',
+            input: {
+              'tags': ['概率', '条件概率'],
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(ProposalCard), findsOneWidget);
+    expect(find.text('建议标签'), findsOneWidget);
+    expect(find.text('待处理'), findsOneWidget);
+    expect(find.text('建议标签：概率、条件概率'), findsOneWidget);
+    expect(find.text('在题目页确认'), findsOneWidget);
+    // 采用与忽略只在题目页的批改卡片里提供，讨论页这张卡片没有操作按钮。
+    expect(find.byType(forui.FButton), findsNothing);
+    expect(find.text('采用'), findsNothing);
+    expect(find.text('忽略'), findsNothing);
+    expect(find.text('撤销'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('回执按条列出改动，一行灰字加主色撤销，撤销带出对应那一条', (tester) async {
     final undone = <AppliedChange>[];
     const changes = [

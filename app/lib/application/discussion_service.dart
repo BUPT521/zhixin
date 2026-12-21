@@ -366,18 +366,6 @@ class DiscussionService {
   Future<List<ChatMessage>> messagesForSearch(String conversationId) =>
       conversations.messages(conversationId);
 
-  Future<String> createConversation({
-    String? title,
-    String? goalId,
-    List<Tag> tags = const [],
-    String? materialId,
-  }) => conversations.create(
-    title: title,
-    goalId: goalId,
-    tags: tags,
-    materialId: materialId,
-  );
-
   Future<ChatResult> reply({
     String? conversationId,
     String text = '',
@@ -1318,7 +1306,7 @@ class DiscussionService {
     if (record.sourceKind != MaterialSourceKind.manual.value) {
       throw const UserFailure('只能追加到笔记，材料请单独导入');
     }
-    final pageId = uuidV5('material_page|$targetNoteId|1');
+    final pageId = materialPageId(targetNoteId, 1);
     final page = await materials.pageById(pageId, transaction: txn);
     if (page == null || page.deletedAt != null) {
       throw const UserFailure('这份笔记还没有第 1 页');
@@ -1379,7 +1367,7 @@ class DiscussionService {
         if (hash.trim().isNotEmpty) hash.trim(),
     ];
     if (hashes.isEmpty) return;
-    final pageId = uuidV5('material_page|$materialId|1');
+    final pageId = materialPageId(materialId, 1);
     await txn.updateValues('material_page', pageId, {
       'image_hashes_json': jsonEncode(hashes),
     });

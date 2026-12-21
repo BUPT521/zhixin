@@ -207,7 +207,7 @@ void main() {
       }
 
       for (var source = 0; source < _sources; source++) {
-        final sourceKey = 'material_page:bench-$source:1';
+        final sourceKey = 'material_page/bench-$source-1';
         for (var chunk = 0; chunk < _chunksPerSource; chunk++) {
           batch.add(
             ZvecDocument(
@@ -251,7 +251,7 @@ void main() {
       ];
       final filterKeys = [
         for (var i = 0; i < _filterKeysPerChunk; i++)
-          "'material_page:bench-${i * 137 % _sources}:1'",
+          "'material_page/bench-${i * 137 % _sources}-1'",
       ].join(', ');
       final filters = <String, String>{
         'none': '',

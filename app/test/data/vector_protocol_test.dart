@@ -10,7 +10,7 @@ void main() {
     final requests = <VectorRequest>[
       const EntryCountRequest(1),
       const SourceCountRequest(2),
-      const IndexedSourcesRequest(3, ['message:m1', 'message:m2']),
+      const IndexedSourcesRequest(3, ['message/m1', 'message/m2']),
       const MetaRequest(4, 'built_at'),
       const SetMetaRequest(5, 'built_at', '2026-11-27 10:00:00'),
       const FinishRefreshRequest(6, '2026-11-27 10:00:00', 2, 5),
@@ -25,7 +25,7 @@ void main() {
         ],
         '2026-11-27 10:00:00',
       ),
-      const PruneSourcesRequest(8, ['message:m1']),
+      const PruneSourcesRequest(8, ['message/m1']),
       SearchRequest(9, Float32List.fromList([1.0, 0.0]), 3, null),
       const SearchTextRequest(10, '熵', 3, null),
       const ClearRequest(11),
@@ -56,7 +56,7 @@ void main() {
       VectorSourceWrite(
         locator: const SemanticLocator(
           kind: 'message',
-          sourceKey: 'message:m1',
+          sourceKey: 'message/m1',
           messageId: 'm1',
         ),
         sourceVersion: 'v1',
@@ -73,7 +73,7 @@ void main() {
     final decoded =
         VectorRequest.decode(request.encode()) as WriteSourcesRequest;
     final write = decoded.writes.single;
-    expect(write.locator.sourceKey, 'message:m1');
+    expect(write.locator.sourceKey, 'message/m1');
     expect(write.sourceVersion, 'v1');
     expect(write.previousChunks, 3);
     expect(write.hashes, ['hash-0', 'hash-1']);
@@ -100,7 +100,7 @@ void main() {
       '熵',
       Float32List.fromList([1.0, 0.0]),
       3,
-      SourceKeysVectorPrefilter(['message:m1']),
+      SourceKeysVectorPrefilter(['message/m1']),
     );
     final decoded =
         VectorRequest.decode(request.encode()) as SearchHybridRequest;
@@ -189,9 +189,9 @@ void main() {
       const MaterialVectorPrefilter('material-1'),
       ConversationVectorPrefilter(
         conversationId: 'conv-1',
-        sourceKeys: {'message:m1'},
+        sourceKeys: {'message/m1'},
       ),
-      SourceKeysVectorPrefilter({'message:m1', 'message:m2'}),
+      SourceKeysVectorPrefilter({'message/m1', 'message/m2'}),
     ]) {
       final decoded = decodePrefilter(encodePrefilter(prefilter));
       expect(decoded.toString(), prefilter.toString());

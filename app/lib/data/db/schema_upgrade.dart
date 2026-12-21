@@ -1367,7 +1367,10 @@ _V37UpgradeBundle _projectToV43(
   final pageIds = <String, String>{}, pages = <String, String>{};
   for (final page in rows['material_page']!) {
     final pair = "${page['material_id']}|${page['page_no']}";
-    final id = uuidV5('material_page|$pair');
+    final id = materialPageId(
+      page['material_id']! as String,
+      page['page_no']! as int,
+    );
     pageIds[page['id']! as String] = id;
     pages[pair] = id;
     page['id'] = id;

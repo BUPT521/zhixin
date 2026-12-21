@@ -43,7 +43,6 @@ void main() {
     final step1 = nextMasteryTransition(
       currentMastery: QuestionMastery.unmastered,
       currentIntervalDays: 0,
-      currentReviewCount: 0,
       isCorrect: true,
       usedHint: false,
       now: now,
@@ -56,7 +55,6 @@ void main() {
     final stepMastered = nextMasteryTransition(
       currentMastery: QuestionMastery.basic,
       currentIntervalDays: 17,
-      currentReviewCount: 3,
       memory: const Sm2State(successes: 3, ease: 280),
       isCorrect: true,
       usedHint: false,
@@ -69,7 +67,6 @@ void main() {
     final hinted = nextMasteryTransition(
       currentMastery: QuestionMastery.unmastered,
       currentIntervalDays: 0,
-      currentReviewCount: 0,
       isCorrect: true,
       usedHint: true,
       now: now,
@@ -82,7 +79,6 @@ void main() {
     final wrongFromMastered = nextMasteryTransition(
       currentMastery: QuestionMastery.mastered,
       currentIntervalDays: 15,
-      currentReviewCount: 5,
       isCorrect: false,
       usedHint: false,
       now: now,
@@ -94,7 +90,6 @@ void main() {
     final undecided = nextMasteryTransition(
       currentMastery: QuestionMastery.basic,
       currentIntervalDays: 6,
-      currentReviewCount: 2,
       isCorrect: null,
       usedHint: false,
       now: now,
@@ -109,23 +104,18 @@ void main() {
     final mastered = manualMasteryOverride(
       targetMastery: QuestionMastery.mastered,
       currentIntervalDays: 6,
-      currentReviewCount: 2,
       now: now,
     );
     expect(mastered.mastery, QuestionMastery.mastered);
     expect(mastered.nextReviewAt, isNull);
-    expect(mastered.reviewCount, 2);
 
     final vague = manualMasteryOverride(
       targetMastery: QuestionMastery.vague,
       currentIntervalDays: 6,
-      currentReviewCount: 2,
       now: now,
     );
     expect(vague.mastery, QuestionMastery.vague);
     expect(vague.intervalDays, 1);
     expect(vague.nextReviewAt, now.add(const Duration(days: 1)));
-
-    expect(skippedNextReviewAt(now), now.add(const Duration(days: 1)));
   });
 }

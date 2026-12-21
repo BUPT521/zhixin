@@ -17,6 +17,9 @@ typedef MaterialPageDraft = ({
 });
 
 /// 材料来源类型（01 `material.source_kind`）。
+///
+/// 新版写入本版本不认识的来源类型时按 [unknown] 读回，界面显示为“普通文档”，
+/// 不提供任何格式专属操作（清单 A2）。
 enum MaterialSourceKind implements CodedEnum {
   pdf('pdf', 'PDF 文档'),
   docx('docx', 'Word 文档'),
@@ -25,7 +28,7 @@ enum MaterialSourceKind implements CodedEnum {
   text('text', '纯文本'),
   image('image', '图片'),
   manual('note', '笔记'),
-  unknown('', '种类未知');
+  unknown('', '普通文档');
 
   const MaterialSourceKind(this.value, this.label);
 
@@ -43,25 +46,6 @@ enum MaterialSourceKind implements CodedEnum {
     if (value == 'manual') return manual;
     return codedValueOr(MaterialSourceKind.values, value, unknown: unknown);
   }
-}
-
-/// 材料解析状态（01 `material.parse_status`）。
-enum MaterialParseStatus implements CodedEnum {
-  pending('pending', '解析中'),
-  ready('ready', '已就绪'),
-  failed('failed', '解析失败'),
-  unknown('', '状态未知');
-
-  const MaterialParseStatus(this.value, this.label);
-
-  @override
-  final String value;
-
-  @override
-  final String label;
-
-  static MaterialParseStatus fromValue(String? value) =>
-      codedValueOr(MaterialParseStatus.values, value, unknown: unknown);
 }
 
 /// 统一位置展示名称：全部按“第 N 页 / 第 M–N 页”表达（ADR-0121 决定第 4 条）。
@@ -85,7 +69,6 @@ class Material {
     this.lastReadPage = 1,
     this.totalPages = 0,
     this.outlineJson,
-    this.parseStatus = MaterialParseStatus.ready,
     this.pageCount = 0,
     this.createdAt,
     this.updatedAt,
@@ -106,7 +89,6 @@ class Material {
   final int lastReadPage;
   final int totalPages;
   final String? outlineJson;
-  final MaterialParseStatus parseStatus;
   final int pageCount;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -133,7 +115,6 @@ class Material {
     lastReadPage: lastReadPage,
     totalPages: totalPages,
     outlineJson: outlineJson,
-    parseStatus: parseStatus,
     pageCount: pageCount,
     createdAt: createdAt,
     updatedAt: updatedAt,

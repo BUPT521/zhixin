@@ -46,14 +46,12 @@ WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL
 LIMIT 1;
 
 evidenceMaterialPagesCurrent:
-SELECT mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at,
+SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.label, mp.updated_at,
   m.title, m.source_file_name
 FROM material_page mp
 JOIN material m ON m.id = mp.material_id
 WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL
-  AND mp.material_id IN (SELECT value FROM json_each(:materialIds))
-  AND ('material_page:' || mp.material_id || ':' || mp.page_no)
-    IN (SELECT value FROM json_each(:pageKeys));
+  AND mp.id IN (SELECT value FROM json_each(:pageIds));
 
 evidenceMaterialPageSources:
 SELECT mp.id, mp.material_id, mp.page_no, mp.content, mp.updated_at
@@ -64,9 +62,9 @@ WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL
 ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no;
 
 evidenceMaterialPageSource:
-SELECT content, updated_at
+SELECT id, material_id, page_no, content, updated_at
 FROM material_page
-WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL
+WHERE id = :pageId AND deleted_at IS NULL
 LIMIT 1;
 
 evidenceMaterialPageSourceById:

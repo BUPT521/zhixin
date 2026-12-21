@@ -395,7 +395,7 @@ void main() {
       prefilter!.allows(
         const SemanticLocator(
           kind: 'material_page',
-          sourceKey: 'material_page:material-1:2',
+          sourceKey: 'material_page/page-1-2',
           materialId: 'material-1',
           pageNo: 2,
         ),
@@ -406,7 +406,7 @@ void main() {
       prefilter.allows(
         const SemanticLocator(
           kind: 'material_page',
-          sourceKey: 'material_page:material-2:1',
+          sourceKey: 'material_page/page-2-1',
           materialId: 'material-2',
           pageNo: 1,
         ),
@@ -417,7 +417,7 @@ void main() {
       prefilter.allows(
         const SemanticLocator(
           kind: 'message',
-          sourceKey: 'message:m-1',
+          sourceKey: 'message/m-1',
           conversationId: 'c-1',
           messageId: 'm-1',
         ),
