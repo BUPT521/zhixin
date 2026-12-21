@@ -24,6 +24,7 @@ import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'answer_storage.dart';
+import 'attachment_service.dart';
 import 'buddy_actions.dart';
 import 'context_service.dart';
 import 'memory_view.dart';
@@ -31,6 +32,13 @@ import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'similar_questions.dart';
 import 'user_failure.dart';
+
+/// 题图没有实际发送的原因；出现其中任何一种时，纯图题没有可核对的内容。
+const _questionImageOmissions = {
+  AttachmentOmissionReason.uploadDisabled,
+  AttachmentOmissionReason.missing,
+  AttachmentOmissionReason.unreadable,
+};
 
 /// 一道题的当前视图：原题、历史尝试、当前草稿与帮助线程消息。
 class QuestionView {
@@ -530,6 +538,10 @@ class LearningService {
     );
 
     final prompt = modePrompt(mode);
+    // 题干为空、只有题图的题目，一张图都发不出去就没有可核对的内容：按“未发送”
+    // 收尾，不调用模型，也不把这一轮的结果计入学习事实。
+    final imageOnly =
+        loaded.stem.trim().isEmpty && loaded.imageHashes.isNotEmpty;
     final run = await runAnswer(
       ai: ai,
       filesDir: () => runtime.filesDir,
@@ -540,6 +552,7 @@ class LearningService {
         prompt: prompt,
         text: prompt,
         imagePaths: loaded.imageHashes,
+        requiresImages: imageOnly,
         onPartial: onText,
         cancelToken: cancelToken,
       ),
@@ -550,11 +563,20 @@ class LearningService {
       outcome = outcome.copyWith(text: '');
     }
 
+    // 模型已经调用、但题图因关闭上传、文件缺失或不可读没有全部发出时，这一轮
+    // 只看得到“图片题目”，不接受提示、批改结论、记忆提案与回执。
+    final imagesBlocked =
+        imageOnly &&
+        outcome.omittedImages.any(_questionImageOmissions.contains);
     var usedHint = false;
-    final gradeResult = run.usable ? run.answer?.gradeResult : null;
+    final gradeResult = run.usable && !imagesBlocked
+        ? run.answer?.gradeResult
+        : null;
     final skipped = <MemorySkip>[];
     final cards = memoryCards(
-      run.usable ? run.answer!.memories : const <MemoryDraft>[],
+      run.usable && !imagesBlocked
+          ? run.answer!.memories
+          : const <MemoryDraft>[],
     );
     skipped.addAll(cards.skipped);
 
@@ -563,7 +585,8 @@ class LearningService {
     // 算有效提示交付，停止、中断与截断的局部正文不标记使用提示。
     final delivered =
         !outcome.modelFailed && outcome.fromModel && deliveredText.isNotEmpty;
-    final effectiveDelivery = outcome.usable && deliveredText.isNotEmpty;
+    final effectiveDelivery =
+        !imagesBlocked && outcome.usable && deliveredText.isNotEmpty;
 
     if (delivered || outcome.modelFailed) {
       final capabilities = BuddyCapabilities.of(mode);
