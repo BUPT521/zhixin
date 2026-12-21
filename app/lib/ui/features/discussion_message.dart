@@ -17,9 +17,6 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_toast.dart';
 import '../design/zhixin_icon_button.dart';
 
-/// 讨论卡片统一使用的圆角：题卡、提案卡、回执与输入面板同取 20 dp。
-const BorderRadius discussionCardRadius = BorderRadius.all(Radius.circular(20));
-
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；
 /// - 助手回答：无外框直排正文，直接铺在画布上，配折叠引用区与快捷复制动作；
@@ -348,7 +345,7 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
             onTap: _copy,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: theme.radius.inline,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
@@ -409,7 +406,7 @@ class _SaveNoteButton extends StatelessWidget {
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
             onTap: onTap,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: theme.radius.inline,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
@@ -530,8 +527,7 @@ class _CitationStripState extends State<CitationStrip> {
                                 title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.text.bodySmall.copyWith(
-                                  fontSize: 13,
+                                style: theme.text.caption.copyWith(
                                   fontWeight: FontWeight.w500,
                                   color: colors.onSurface,
                                 ),
@@ -543,8 +539,7 @@ class _CitationStripState extends State<CitationStrip> {
                                 '第 ${citation.pageNo} 页',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: theme.text.bodySmall.copyWith(
-                                  fontSize: 13,
+                                style: theme.text.caption.copyWith(
                                   color: colors.onSurfaceVariant,
                                 ),
                               ),
@@ -838,7 +833,7 @@ class DiscussionCard extends StatelessWidget {
         decoration: ShapeDecoration(
           color: theme.colors.card,
           shape: RoundedSuperellipseBorder(
-            borderRadius: discussionCardRadius,
+            borderRadius: theme.radius.card,
             side: BorderSide(color: theme.colors.outlineVariant, width: 1),
           ),
         ),

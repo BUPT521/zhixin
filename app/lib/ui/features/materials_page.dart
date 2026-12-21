@@ -997,8 +997,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             padding: const EdgeInsets.only(top: 18),
             child: Text(
               page.label.trim(),
-              style: theme.text.titleMedium.copyWith(
-                fontSize: 17,
+              style: theme.text.materialBody.copyWith(
                 height: 1.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -1074,9 +1073,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     String content, {
     List<InlineSpan>? spans,
   }) {
-    final style = theme.text.bodyLarge.copyWith(
-      fontSize: 17,
-      height: 1.75,
+    final style = theme.text.materialBody.copyWith(
       color: theme.colors.onSurface,
     );
     if (spans == null) {

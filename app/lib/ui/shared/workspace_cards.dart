@@ -110,8 +110,8 @@ class SectionLink extends StatelessWidget {
                   ],
                   Text(
                     label,
-                    style: theme.text.labelLarge.copyWith(
-                      fontSize: 12.5,
+                    style: theme.text.labelCompact.copyWith(
+                      fontWeight: FontWeight.w600,
                       color: color,
                     ),
                   ),

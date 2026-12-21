@@ -123,9 +123,7 @@ class SearchGroupHeading extends StatelessWidget {
               header: true,
               child: Text(
                 title,
-                style: theme.text.labelLarge.copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
+                style: theme.text.labelCompact.copyWith(
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),

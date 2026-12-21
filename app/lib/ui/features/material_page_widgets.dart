@@ -39,11 +39,7 @@ class MaterialPageHeading extends StatelessWidget {
     final colors = theme.colors;
     final caption = this.caption?.trim();
     final verified = citationVerified;
-    final numberStyle = theme.text.figures.copyWith(
-      fontSize: 44,
-      height: 1.0,
-      letterSpacing: -1,
-      fontWeight: FontWeight.w300,
+    final numberStyle = theme.text.displayFigure.copyWith(
       color: colors.onSurface,
     );
     return Column(
@@ -180,18 +176,14 @@ class MaterialPageScrubber extends StatelessWidget {
     final pageLabel = Text(
       '第 $current $unit',
       key: const ValueKey('material-page-label'),
-      style: theme.text.figures.copyWith(
-        fontSize: 13,
-        fontWeight: FontWeight.w400,
-        color: colors.onSurfaceVariant,
-      ),
+      style: theme.text.figureSmall.copyWith(color: colors.onSurfaceVariant),
     );
     final verifiedLabel = verified == null
         ? null
         : Text(
             verified ? '引文已核对' : '引文待核实',
-            style: theme.text.labelMedium.copyWith(
-              fontSize: 13,
+            style: theme.text.caption.copyWith(
+              height: 1.33,
               fontWeight: FontWeight.w500,
               color: verified ? colors.primary : colors.attention,
             ),
@@ -209,7 +201,7 @@ class MaterialPageScrubber extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: ZhixinLiquidGlass(
-        borderRadius: const BorderRadius.all(Radius.circular(24)),
+        borderRadius: theme.radius.feature,
         child: LayoutBuilder(
           builder: (context, constraints) {
             // 横屏与平板上够宽：页码、滑条、核对状态与提问排成一行，玻璃条

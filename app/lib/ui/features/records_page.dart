@@ -909,7 +909,7 @@ class _RecordsPageState extends State<RecordsPage>
               decoration: ShapeDecoration(
                 color: theme.colors.primary.withValues(alpha: 0.08),
                 shape: RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: theme.radius.control,
                 ),
               ),
             ),
@@ -1305,11 +1305,7 @@ class _RecordsPageState extends State<RecordsPage>
                           question.displayStem,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodyLarge.copyWith(
-                            fontSize: 18,
-                            height: 1.45,
-                            fontWeight: FontWeight.w500,
-                          ),
+                          style: theme.text.questionStem.copyWith(height: 1.45),
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -2245,7 +2241,7 @@ class _GoalChip extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 10),
             decoration: BoxDecoration(
               color: selected ? theme.colors.primarySoft : theme.colors.surface,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: kCapsuleRadius,
               border: selected
                   ? null
                   : Border.all(color: theme.colors.outlineVariant),
@@ -2306,8 +2302,8 @@ class _FilterTrigger extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: theme.text.labelLarge.copyWith(
-                  fontSize: 13,
+                style: theme.text.caption.copyWith(
+                  height: 1.43,
                   color: color,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                 ),
@@ -2350,8 +2346,9 @@ class _TextAction extends StatelessWidget {
           child: Center(
             child: Text(
               label,
-              style: theme.text.labelLarge.copyWith(
-                fontSize: 13,
+              style: theme.text.caption.copyWith(
+                height: 1.43,
+                fontWeight: FontWeight.w600,
                 color: theme.colors.primary,
               ),
             ),

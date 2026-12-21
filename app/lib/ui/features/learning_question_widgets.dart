@@ -55,13 +55,11 @@ forui.FButton quizButton({
       : Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
 );
 
-TextStyle _noteStyle(ZhixinTheme theme) => theme.text.bodySmall.copyWith(
-  fontSize: 13,
-  color: theme.colors.onSurfaceVariant,
-);
+TextStyle _noteStyle(ZhixinTheme theme) =>
+    theme.text.caption.copyWith(color: theme.colors.onSurfaceVariant);
 
 TextStyle _sectionTitleStyle(ZhixinTheme theme) =>
-    theme.text.titleSmall.copyWith(fontSize: 16, fontWeight: FontWeight.w600);
+    theme.text.titleMedium.copyWith(height: 1.43);
 
 /// 可展开的一段：标题一行，点按展开或收起内容。
 class QuizFold extends StatefulWidget {
@@ -184,9 +182,7 @@ class QuizQuestionCard extends StatelessWidget {
       key: const ValueKey('learning-question-card'),
       decoration: ShapeDecoration(
         color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.card),
       ),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(
@@ -195,16 +191,7 @@ class QuizQuestionCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  stem,
-                  style: theme.text.bodyLarge.copyWith(
-                    fontSize: 18,
-                    height: 1.55,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
+              Expanded(child: Text(stem, style: theme.text.questionStem)),
               if (imagePaths.isNotEmpty) ...[
                 const SizedBox(width: 12),
                 _QuestionImage(path: imagePaths.first, width: 76, height: 76),
@@ -393,9 +380,7 @@ class _SimilarQuestionRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: ShapeDecoration(
         color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.tile),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -435,7 +420,7 @@ class _TagChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: theme.colors.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: theme.radius.inline,
         border: Border.all(color: theme.colors.outlineVariant),
       ),
       child: Text(
@@ -468,7 +453,7 @@ class _QuestionImage extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: () => showImagePreview(context, path),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: theme.radius.control,
           child: Container(
             width: width,
             height: height,
@@ -615,7 +600,7 @@ class QuizSymbolBar extends StatelessWidget {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: theme.colors.card,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: theme.radius.control,
                   border: Border.all(color: theme.colors.outlineVariant),
                 ),
                 child: Text(
@@ -806,9 +791,7 @@ class QuizReceiptBar extends StatelessWidget {
       padding: const EdgeInsets.only(left: 14, right: 4),
       decoration: ShapeDecoration(
         color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.subCard),
       ),
       child: Row(
         children: [
@@ -1150,9 +1133,7 @@ class _AnswerLines extends StatelessWidget {
     return Container(
       decoration: ShapeDecoration(
         color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.subCard),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Column(
@@ -1166,7 +1147,7 @@ class _AnswerLines extends StatelessWidget {
               decoration: error == i
                   ? BoxDecoration(
                       color: theme.colors.attentionContainer,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: theme.radius.inline,
                     )
                   : null,
               child: Row(
@@ -1176,8 +1157,8 @@ class _AnswerLines extends StatelessWidget {
                     width: 22,
                     child: Text(
                       '${i + 1}',
-                      style: theme.text.figures.copyWith(
-                        fontSize: 13,
+                      style: theme.text.figureSmall.copyWith(
+                        fontWeight: FontWeight.w600,
                         color: error == i
                             ? theme.colors.onAttentionContainer
                             : theme.colors.onSurfaceVariant,
@@ -1265,7 +1246,7 @@ class _VerdictPill extends StatelessWidget {
           decoration: ShapeDecoration(
             color: selected ? theme.colors.primarySoft : theme.colors.card,
             shape: RoundedSuperellipseBorder(
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: theme.radius.pill,
               side: BorderSide(
                 color: selected
                     ? theme.colors.primary
