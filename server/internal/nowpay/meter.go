@@ -144,8 +144,13 @@ type job struct {
 const (
 	chargeQueueSize  = 256
 	refreshQueueSize = 64
-	chargeTimeout    = 20 * time.Second
-	refreshTimeout   = 8 * time.Second
+	// 并发消费避免单笔 20 秒超时核销或 8 秒超时刷新阻塞其余账号的任务；同一笔流水
+	// 由 inFlight 与 ClaimCharge 租约保证互斥（ADR-0088），同一账号的刷新由
+	// refreshAt 合并窗口互斥（ADR-0073）。
+	chargeWorkers  = 4
+	refreshWorkers = 2
+	chargeTimeout  = 20 * time.Second
+	refreshTimeout = 8 * time.Second
 	// claimLease 是一笔流水的认领租约：发送之前认领，租约之内别的路径不会再发同一笔。
 	// 它长于一次核销调用的超时、短于全局补查的十分钟一轮，进程在认领之后退出时最多
 	// 等这么久就能重发（ADR-0088）。
@@ -170,21 +175,26 @@ func NewMeter(client *Client, ledger Ledger, perPoint int64, log *slog.Logger) (
 	}, nil
 }
 
-// Start 启动两个协程：核销与补查一条，余额刷新一条，ctx 结束时一起退出。调用方
-// 可在取消 ctx 后调用 Wait，确保在途任务不再访问已关闭的数据库连接池。
+// Start 启动核销与余额刷新两组协程，ctx 结束时一起退出。调用方可在取消 ctx 后
+// 调用 Wait，确保在途任务不再访问已关闭的数据库连接池。
 func (m *Meter) Start(ctx context.Context) {
-	m.wg.Add(2)
-	go func() {
-		defer m.wg.Done()
-		m.loop(ctx, m.queue)
-	}()
-	go func() {
-		defer m.wg.Done()
-		m.loop(ctx, m.refreshQueue)
-	}()
+	for range chargeWorkers {
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.loop(ctx, m.queue)
+		}()
+	}
+	for range refreshWorkers {
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			m.loop(ctx, m.refreshQueue)
+		}()
+	}
 }
 
-// Wait 阻塞至 Start 启动的两个协程退出。
+// Wait 阻塞至 Start 启动的全部协程退出。
 func (m *Meter) Wait() { m.wg.Wait() }
 
 // SetMetrics 注入业务指标注册表；传 nil 时不导出指标。
