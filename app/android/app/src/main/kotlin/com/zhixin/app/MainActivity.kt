@@ -36,6 +36,7 @@ class MainActivity : FlutterFragmentActivity() {
     private sealed class IncomingKind {
         data object Image : IncomingKind()
         data object Docx : IncomingKind()
+        data object Pdf : IncomingKind()
         data class TextDoc(val preferredExtension: String) : IncomingKind()
         data object Unsupported : IncomingKind()
     }
@@ -67,11 +68,13 @@ class MainActivity : FlutterFragmentActivity() {
 
         private const val DOCX_MIME =
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        private const val PDF_MIME = "application/pdf"
         private val TEXT_MIMES = setOf("text/plain", "text/markdown", "text/x-markdown")
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
 
         private const val MAX_SHARE_IMAGES = 2
         private const val MAX_DOCX_BYTES = 16L * 1024L * 1024L
+        private const val MAX_PDF_BYTES = 32L * 1024L * 1024L
         private const val MAX_TEXT_BYTES = 4L * 1024L * 1024L
         private const val MAX_IMAGE_BYTES = 32L * 1024L * 1024L
         private const val STALE_CACHE_MILLIS = 24L * 60L * 60L * 1000L
@@ -388,7 +391,7 @@ class MainActivity : FlutterFragmentActivity() {
         val uris = collectSharedUris(intent, action)
         if (text == null && uris.isEmpty()) {
             val mime = intent.type?.lowercase().orEmpty()
-            if (mime.startsWith("image/") || mime == DOCX_MIME) {
+            if (mime.startsWith("image/") || mime == DOCX_MIME || mime == PDF_MIME) {
                 deliverSharePayload(
                     errorPayload("share", "read_failed", "没有收到可读取的文件内容"),
                     fromNewIntent,
@@ -473,11 +476,16 @@ class MainActivity : FlutterFragmentActivity() {
             return errorPayload(
                 source,
                 "unsupported_format",
-                "暂不支持这种文件格式，目前支持 .docx、.txt、.md 文档和常见图片",
+                "暂不支持这种文件格式，目前支持 .pdf、.docx、.txt、.md 文档和常见图片",
             )
         }
 
-        val hasDocument = entries.any { it.third.first is IncomingKind.Docx || it.third.first is IncomingKind.TextDoc }
+        val hasDocument =
+            entries.any {
+                it.third.first is IncomingKind.Docx ||
+                    it.third.first is IncomingKind.Pdf ||
+                    it.third.first is IncomingKind.TextDoc
+            }
         if (hasDocument) {
             if (entries.size > 1) {
                 return errorPayload(
@@ -492,29 +500,48 @@ class MainActivity : FlutterFragmentActivity() {
             val kind = kindAndSize.first
             val sizeBytes = kindAndSize.second
             val isDocx = kind is IncomingKind.Docx
-            val maxBytes = if (isDocx) MAX_DOCX_BYTES else MAX_TEXT_BYTES
+            val maxBytes =
+                when (kind) {
+                    is IncomingKind.Docx -> MAX_DOCX_BYTES
+                    is IncomingKind.Pdf -> MAX_PDF_BYTES
+                    else -> MAX_TEXT_BYTES
+                }
+            val tooLargeMessage =
+                when (kind) {
+                    is IncomingKind.Docx -> "Word 文件超过 16 MB 上限"
+                    is IncomingKind.Pdf -> "PDF 文件超过 32 MB 上限"
+                    else -> "文本文件超过 4 MB 上限"
+                }
             val preferredExt =
                 when (kind) {
                     is IncomingKind.Docx -> ".docx"
+                    is IncomingKind.Pdf -> ".pdf"
                     is IncomingKind.TextDoc -> kind.preferredExtension
                     else -> ""
                 }
             val fileName = ensureExtension(rawName, preferredExt, isDocx = isDocx)
             if (sizeBytes != null && sizeBytes > maxBytes) {
-                return errorPayload(
-                    source,
-                    "file_too_large",
-                    if (isDocx) "Word 文件超过 16 MB 上限" else "文本文件超过 4 MB 上限",
-                )
+                return errorPayload(source, "file_too_large", tooLargeMessage)
             }
             val targetExt =
                 when {
                     fileName.lowercase().endsWith(".docx") -> ".docx"
+                    fileName.lowercase().endsWith(".pdf") -> ".pdf"
                     fileName.lowercase().endsWith(".md") -> ".md"
                     fileName.lowercase().endsWith(".markdown") -> ".md"
                     else -> ".txt"
                 }
-            return when (val copied = copyUriToCache(resolver, cacheRoot, uri, targetExt, maxBytes, isDocx = isDocx)) {
+            return when (
+                val copied =
+                    copyUriToCache(
+                        resolver,
+                        cacheRoot,
+                        uri,
+                        targetExt,
+                        maxBytes,
+                        tooLargeMessage,
+                    )
+            ) {
                 is CopyResult.Success ->
                     mapOf(
                         "deliveryId" to UUID.randomUUID().toString(),
@@ -542,7 +569,17 @@ class MainActivity : FlutterFragmentActivity() {
                 continue
             }
             val ext = imageExtensionFor(nameAndMime.first, nameAndMime.second)
-            when (val copied = copyUriToCache(resolver, cacheRoot, uri, ext, MAX_IMAGE_BYTES, isDocx = false)) {
+            when (
+                val copied =
+                    copyUriToCache(
+                        resolver,
+                        cacheRoot,
+                        uri,
+                        ext,
+                        MAX_IMAGE_BYTES,
+                        "图片超过 32 MB 上限",
+                    )
+            ) {
                 is CopyResult.Success -> copiedImages.add(copied.path)
                 is CopyResult.Failure -> firstError = firstError ?: copied
             }
@@ -636,6 +673,9 @@ class MainActivity : FlutterFragmentActivity() {
         if (ext == "docx" || mime == DOCX_MIME) {
             return IncomingKind.Docx
         }
+        if (ext == "pdf" || mime == PDF_MIME) {
+            return IncomingKind.Pdf
+        }
         if (ext == "md" || ext == "markdown" || mime == "text/markdown" || mime == "text/x-markdown") {
             return IncomingKind.TextDoc(".md")
         }
@@ -655,7 +695,11 @@ class MainActivity : FlutterFragmentActivity() {
             if (lower.endsWith(".docx")) return trimmed
             return if (trimmed.isEmpty()) "分享的文档.docx" else "$trimmed.docx"
         }
-        if (lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".markdown")) {
+        if (lower.endsWith(".txt") ||
+            lower.endsWith(".md") ||
+            lower.endsWith(".markdown") ||
+            lower.endsWith(".pdf")
+        ) {
             return if (lower.endsWith(".markdown")) "${trimmed.dropLast(9)}.md" else trimmed
         }
         return if (trimmed.isEmpty()) "分享的文档$preferredExtension" else "$trimmed$preferredExtension"
@@ -677,7 +721,7 @@ class MainActivity : FlutterFragmentActivity() {
         uri: Uri,
         ext: String,
         maxBytes: Long,
-        isDocx: Boolean,
+        tooLargeMessage: String,
     ): CopyResult {
         val target = File(cacheRoot, "share-${UUID.randomUUID()}$ext")
         return try {
@@ -704,13 +748,7 @@ class MainActivity : FlutterFragmentActivity() {
             CopyResult.Failure("read_denied", "没有读取该文件的权限，可以改用分享或复制正文")
         } catch (_: FileSizeExceededException) {
             target.delete()
-            val message =
-                when {
-                    isDocx -> "Word 文件超过 16 MB 上限"
-                    ext == ".txt" || ext == ".md" -> "文本文件超过 4 MB 上限"
-                    else -> "图片超过 32 MB 上限"
-                }
-            CopyResult.Failure("file_too_large", message)
+            CopyResult.Failure("file_too_large", tooLargeMessage)
         } catch (_: Exception) {
             target.delete()
             CopyResult.Failure("read_failed", "无法读取分享的文件，请确认文件完整后重试")

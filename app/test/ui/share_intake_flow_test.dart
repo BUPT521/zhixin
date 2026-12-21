@@ -7,6 +7,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/material.dart';
@@ -27,6 +28,13 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
   Map<String, Object?>? initialShare;
+
+  setUpAll(() async {
+    // 分享确认后由 PdfImport 在端侧调用 PDFium 逐页读取文字层；普通启动入口的
+    // pdfrxFlutterInitialize 不在本文件搭建的 HomeShell 范围内，这里按应用层
+    // PDF 用例的做法先初始化 Dart 侧绑定。
+    await pdfrxInitialize();
+  });
 
   setUp(() async {
     initialShare = null;
@@ -542,5 +550,118 @@ void main() {
       findsOneWidget,
       reason: '详情页仍保留在面板下方，不需要先退出',
     );
+  });
+
+  File copyPdfFixture(String fileName) {
+    final file = File('${directory.path}${Platform.pathSeparator}$fileName');
+    file.writeAsBytesSync(
+      File('test/fixtures/light_parse_sample.pdf').readAsBytesSync(),
+    );
+    return file;
+  }
+
+  testWidgets('单份 PDF 分享确认后按页导入材料并清理分享缓存', (tester) async {
+    final pdfFile = copyPdfFixture('shared-lecture.pdf');
+    initialShare = {
+      'deliveryId': 'pdf-share-1',
+      'source': 'share',
+      'file': {
+        'path': pdfFile.path,
+        'name': '概率讲义.pdf',
+        'mimeType': 'application/pdf',
+      },
+    };
+    await pumpShell(tester);
+    await waitFor(tester, find.text('导入 PDF 材料'));
+
+    expect(find.text('概率讲义.pdf'), findsOneWidget);
+    expect(find.textContaining('大小 '), findsOneWidget);
+    expect(find.textContaining('导入后将在这台设备上解析'), findsOneWidget);
+    // 读取字节并进入确认面板之后，分享缓存里的临时副本即被清理。
+    expect(pdfFile.existsSync(), isFalse);
+
+    await tester.ensureVisible(find.text('导入为材料'));
+    await tester.tap(find.text('导入为材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage), rounds: 200);
+
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials, hasLength(1));
+    expect(materials!.single.sourceKind, MaterialSourceKind.pdf);
+    expect(materials.single.pageCount, greaterThan(0));
+    expect(materials.single.title, '概率讲义');
+  });
+
+  testWidgets('取消 PDF 导入不写材料并清理分享缓存', (tester) async {
+    final pdfFile = copyPdfFixture('dropped-cancel.pdf');
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'pdf-drop-cancel',
+        'source': 'drag',
+        'file': {
+          'path': pdfFile.path,
+          'name': '取消导入.pdf',
+          'mimeType': 'application/pdf',
+        },
+      }),
+    );
+    await waitFor(tester, find.text('导入 PDF 材料'));
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+
+    expect(pdfFile.existsSync(), isFalse);
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials, isEmpty);
+  });
+
+  testWidgets('重复投递同一份 PDF 只导入一次', (tester) async {
+    final pdfFile = copyPdfFixture('dropped-duplicate.pdf');
+    // 第二次广播换用另一个缓存副本：原生每次投递都会复制到新路径，投递编号相同
+    // 时仍应被通道按编号丢弃；如果去重失效，第二个确认面板会带着这份副本出现。
+    final duplicateFile = copyPdfFixture('dropped-duplicate-2.pdf');
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+
+    Map<String, Object?> payload(String path) => {
+      'deliveryId': 'pdf-duplicate-1',
+      'source': 'drag',
+      'file': {'path': path, 'name': '重复导入.pdf', 'mimeType': 'application/pdf'},
+    };
+    await tester.runAsync(
+      () => emitChannelCall('onShare', payload(pdfFile.path)),
+    );
+    await waitFor(tester, find.text('导入 PDF 材料'));
+    await tester.runAsync(
+      () => emitChannelCall('onShare', payload(duplicateFile.path)),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('导入 PDF 材料'), findsOneWidget, reason: '相同投递编号不得再开第二个面板');
+
+    await tester.ensureVisible(find.text('导入为材料'));
+    await tester.tap(find.text('导入为材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage), rounds: 200);
+    // 第一份导入完成之后，同一个投递编号的副本不得再次弹出确认面板。
+    for (var round = 0; round < 10; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+    }
+    expect(find.text('导入 PDF 材料'), findsNothing, reason: '重复投递不得再次确认');
+
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials, hasLength(1));
+    expect(materials!.single.sourceKind, MaterialSourceKind.pdf);
+    expect(duplicateFile.existsSync(), isTrue, reason: '重复投递的副本没有被读取');
   });
 }

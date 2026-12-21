@@ -10,9 +10,11 @@ import 'package:path/path.dart' as p;
 
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
+import '../../application/pdf_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/models/material.dart' show MaterialSourceKind;
+import '../../domain/rules/byte_size.dart';
 import '../../domain/rules/text.dart';
 import '../../platform/share_intake_channel.dart';
 import 'capture_entry.dart' show kCaptureLimit;
@@ -22,6 +24,7 @@ import '../shared/goal_picker.dart';
 import '../shared/image_preview.dart';
 import 'navigation.dart';
 import '../design/theme.dart';
+import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_select.dart';
 import '../design/zhixin_sheet.dart';
@@ -58,9 +61,9 @@ Future<void> _deleteTempFile(String path) async {
 
 /// 接收一次系统分享或分屏拖拽内容并在主界面展示确认面板。
 ///
-/// Word 文档复用材料页的解析、片段预览与确认后经 `MaterialService.importDocx` 写入；
-/// TXT 与 Markdown 先按纯文本预览并区分文件流与分享正文。返回值为是否真正发起了
-/// 讨论带入或材料导入，供调用方防止重复投递。
+/// Word 与 PDF 文档复用材料页的解析、预览与确认后经 `MaterialService.importDocx`
+/// 或 `MaterialService.importPdf` 写入；TXT 与 Markdown 先按纯文本预览并区分文件流
+/// 与分享正文。返回值为是否真正发起了讨论带入或材料导入，供调用方防止重复投递。
 Future<bool> handleIncomingShare(
   BuildContext context,
   SharePayload payload,
@@ -80,12 +83,15 @@ Future<bool> handleIncomingShare(
     if (isDocxFile(doc.name)) {
       return _handleDocxShare(context, scope, doc);
     }
+    if (_isPdfDocument(doc)) {
+      return _handlePdfShare(context, scope, doc);
+    }
     if (isTextFile(doc.name)) {
       return _handleTextFileShare(context, scope, payload, doc);
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
-      showToast(context, '暂不支持这种文件格式，目前支持 .docx、.txt、.md 文档和常见图片');
+      showToast(context, '暂不支持这种文件格式，目前支持 .pdf、.docx、.txt、.md 文档和常见图片');
     }
     return false;
   }
@@ -248,6 +254,109 @@ Future<bool> _handleTextFileShare(
       showToast(context, '已保存为材料');
       unawaited(openMaterial(context, materialId));
       return true;
+  }
+}
+
+/// PDF 可能只带 MIME 而没有扩展名：原生接收已补齐扩展名，这里按同一口径兜底。
+bool _isPdfDocument(ShareDocument doc) =>
+    isPdfFile(doc.name) || doc.mimeType?.toLowerCase() == 'application/pdf';
+
+String _pdfImportName(ShareDocument doc) {
+  final name = doc.name.trim();
+  return isPdfFile(name) ? name : '$name.pdf';
+}
+
+/// PDF 分享的确认面板与端侧导入。
+///
+/// 与 Word 相同，读完分享缓存后先清理临时副本再让用户确认；确认之后才用
+/// [PdfImportTask] 驱动 PDFium 逐页读取文字层，解析取消或失败时不写材料。
+Future<bool> _handlePdfShare(
+  BuildContext context,
+  AppScopeState scope,
+  ShareDocument doc,
+) async {
+  final materialService = scope.library.material;
+  final expectedEpoch = materialService.dataEpoch;
+  final importName = _pdfImportName(doc);
+  final Uint8List bytes;
+  final int sizeBytes;
+  try {
+    final file = File(doc.path);
+    if (!await file.exists()) {
+      throw const FormatException('无法读取分享的文件，原文件可能已被移走');
+    }
+    sizeBytes = await file.length();
+    if (sizeBytes > maxPdfBytes) {
+      throw const FormatException('PDF 文件超过 32 MB 上限');
+    }
+    bytes = await file.readAsBytes();
+  } catch (error, stack) {
+    await _deleteTempFile(doc.path);
+    if (!context.mounted) return false;
+    final message = error is FormatException
+        ? error.message
+        : describeFailure(
+            context,
+            error,
+            stack,
+            action: '读取分享的 PDF',
+            kind: 'share_pdf_read',
+            kept: '原有草稿与已有材料均未受影响',
+            next: '可以重新分享或拖入文件再试',
+          );
+    showToast(context, message);
+    return false;
+  }
+  await _deleteTempFile(doc.path);
+  if (!context.mounted) return false;
+  final goals = await loadMaterialGoalChoices(context);
+  if (goals == null || !context.mounted) return false;
+  final selection = await showZhixinDialog<({String title, String? goalId})>(
+    context: context,
+    builder: (context) => _PdfReviewDialog(
+      fileName: doc.name,
+      sizeBytes: sizeBytes,
+      goals: goals,
+    ),
+  );
+  if (selection == null || !context.mounted) return false;
+  final task = PdfImportTask();
+  showActionToast(context, '正在本机解析 PDF…', label: '取消', onPressed: task.cancel);
+  try {
+    final imported = await materialService.importPdf(
+      fileName: importName,
+      bytes: bytes,
+      title: selection.title,
+      goalId: selection.goalId,
+      expectedEpoch: expectedEpoch,
+      task: task,
+    );
+    if (!context.mounted) return true;
+    showToast(context, '已导入 ${imported.pageCount} 页 PDF');
+    // 与 Word 相同：打开材料页后立即结束本次接收，不等用户从新页面返回。
+    unawaited(openMaterial(context, imported.materialId));
+    return true;
+  } on PdfImportCancelled {
+    if (!context.mounted) return false;
+    showToast(context, '已取消 PDF 导入');
+    return false;
+  } catch (error, stack) {
+    if (!context.mounted) return false;
+    final message = switch (error) {
+      UserFailure() => error.message,
+      FormatException() => error.message,
+      _ => describeFailure(
+        context,
+        error,
+        stack,
+        action: '导入 PDF 材料',
+        kind: 'share_pdf_import',
+        kept: '没有写入半份材料，已有材料未受影响',
+        next: '可以重新分享或拖入文件再试',
+      ),
+    };
+    showToast(context, message);
+    return false;
   }
 }
 
@@ -551,6 +660,100 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
             child: AnimatedLabel(_saving ? '正在保存材料' : '导入为材料'),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// 导入 PDF 前的确认：文件名、大小、名称、可选课程与端侧解析说明。
+///
+/// 只展示元数据，不预先解析：解析在用户点“导入为材料”之后进行，取消或失败
+/// 都不写入材料，也不产生云端请求与积分。
+class _PdfReviewDialog extends StatefulWidget {
+  const _PdfReviewDialog({
+    required this.fileName,
+    required this.sizeBytes,
+    required this.goals,
+  });
+
+  final String fileName;
+  final int sizeBytes;
+  final List<({String id, String title, bool active})> goals;
+
+  @override
+  State<_PdfReviewDialog> createState() => _PdfReviewDialogState();
+}
+
+class _PdfReviewDialogState extends State<_PdfReviewDialog> {
+  late final TextEditingController _title = TextEditingController(
+    text: _suggestFileTitle(widget.fileName),
+  );
+  GoalChoice _goal = GoalChoice.unassigned;
+  String? _titleError;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    final title = _title.text.trim();
+    setState(() {
+      _titleError = title.isEmpty ? '先写一个材料名称再导入。' : null;
+    });
+    if (_titleError != null) return;
+    Navigator.of(context).pop((title: title, goalId: _goal.goalId));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ZhixinDialogLayout(
+      title: const Text('导入 PDF 材料'),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.fileName, style: theme.text.labelLarge),
+          SizedBox(height: theme.space.xs),
+          Text(
+            '大小 ${formatBytes(widget.sizeBytes)}',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+          SizedBox(height: theme.space.gap),
+          forui.FTextField(
+            control: .managed(
+              controller: _title,
+              onChange: (_) => setState(() => _titleError = null),
+            ),
+            label: const Text('材料名称'),
+            error: _titleError == null ? null : Text(_titleError!),
+          ),
+          if (widget.goals.isNotEmpty) ...[
+            SizedBox(height: theme.space.gap),
+            ZhixinSelect<GoalChoice>(
+              value: _goal,
+              label: goalSelectLabel,
+              options: goalChoiceOptionsFrom(widget.goals),
+              onChange: (value) =>
+                  setState(() => _goal = value ?? GoalChoice.unassigned),
+            ),
+          ],
+          SizedBox(height: theme.space.gap),
+          Text(
+            '导入后将在这台设备上解析，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(context, label: '导入为材料', onPress: _confirm),
       ],
     );
   }
