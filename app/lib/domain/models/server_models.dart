@@ -41,6 +41,12 @@ class ServerProblem implements Exception {
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
 
+  /// 升级前已有云端数据的账号（服务端迁移 0023 给 `sync_account` 打的
+  /// `legacy_baseline` 标记）：推送、拉取与重建都会返回 409，直到用户在一台
+  /// 已经投影到当前结构的设备上确认用本机整库重建云端基线。
+  bool get isLegacyBaseline =>
+      isConflict && extra['reason'] == 'legacy_baseline';
+
   /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
   bool get isGenerationMismatch =>
       isConflict &&

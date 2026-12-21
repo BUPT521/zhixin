@@ -525,10 +525,14 @@ extension _AccountSections on _AccountPageState {
         title: '同步',
         subtitle: '服务端保存同一条记录序列的另一份；两台设备同时修改同一字段时后到达的覆盖先到达的。',
         action: StatusTag(
-          sync?.syncing == true
-              ? '同步中'
-              : (sync?.lastError == null ? '空闲' : '上次失败'),
-          tone: sync?.lastError == null ? TagTone.muted : TagTone.attention,
+          sync?.legacyBaseline == true
+              ? '待重建云端'
+              : (sync?.syncing == true
+                    ? '同步中'
+                    : (sync?.lastError == null ? '空闲' : '上次失败')),
+          tone: sync?.legacyBaseline == true || sync?.lastError != null
+              ? TagTone.attention
+              : TagTone.muted,
         ),
       ),
       forui.FCard(
@@ -557,7 +561,18 @@ extension _AccountSections on _AccountPageState {
                   ),
                 ),
               ],
-              if (sync?.lastError != null) ...[
+              if (sync?.legacyBaseline == true) ...[
+                SizedBox(height: theme.space.xs),
+                Text(
+                  '这个账号在升级前已有云端数据，服务端先拦住了推送与拉取。'
+                  '需要在这台设备确认用本机记录重建云端，其他设备之后接收新基线；'
+                  '本机记录不会删除，取消则保持现状。',
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (sync?.lastError != null && sync?.legacyBaseline != true) ...[
                 SizedBox(height: theme.space.sm),
                 InlineNotice(
                   message: sync!.lastError!,
@@ -586,6 +601,18 @@ extension _AccountSections on _AccountPageState {
                         : () => openCloudBackup(context),
                     child: const Text('云端备份'),
                   ),
+                  if (sync?.legacyBaseline == true)
+                    forui.FButton(
+                      mainAxisSize: MainAxisSize.min,
+                      onPress:
+                          _state.busy ||
+                              !networkAllowed ||
+                              sync?.syncing == true
+                          ? null
+                          : _rebuildLegacyCloud,
+                      prefix: const Icon(FLucideIcons.cloudUpload),
+                      child: const Text('重建云端'),
+                    ),
                 ],
               ),
             ],
@@ -808,15 +835,29 @@ extension _AccountSections on _AccountPageState {
   String _deviceSeen(DateTime? lastSeen) =>
       lastSeen == null ? '最近出现时间未知' : '最近出现 ${shortTime(lastSeen)}';
 
+  /// 账号区块的“重建云端”入口：复用云同步提示里的确认流程，成功后清掉
+  /// legacy_baseline 状态并刷新页面。
+  Future<void> _rebuildLegacyCloud() => _run(AccountAction.sync, () async {
+    final result = await runLegacyRebaseline(
+      context,
+      AppScope.of(context).accountServices.sync,
+    );
+    if (!mounted || result == null) return null;
+    ZhixinHaptics.medium();
+    return AccountActionResult.ok(syncResultNotice(result), reload: true);
+  });
+
   String _syncSummary(SyncStatus? sync) {
     if (sync == null) return '同步状态暂时无法读取。';
     if (!sync.signedIn) return '还没有登录。';
     final last = sync.lastSyncedAt;
     final lastText = last == null ? '还没有同步过' : '上次同步 ${shortTime(last)}';
     final serverHead = sync.serverHead;
-    final pending = sync.restoreNeedsConfirmation
-        ? '恢复后待对齐'
-        : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条记录');
+    final pending = sync.legacyBaseline
+        ? '等待确认重建云端'
+        : (sync.restoreNeedsConfirmation
+              ? '恢复后待对齐'
+              : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条记录'));
     return '$lastText · 本机游标 ${sync.localHead}'
         '${serverHead == null ? '' : ' · 服务端位置 $serverHead'}'
         ' · 待同步 $pending';

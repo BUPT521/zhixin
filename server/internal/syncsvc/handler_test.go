@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,31 +54,31 @@ func (a syncAPI) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 	a.sync.RenameDevice(w, r)
 }
 
-func newTestSyncServer(t *testing.T) (*testutil.Client, *auth.Service, Store) {
+func newTestSyncServer(t *testing.T) (*testutil.Client, *auth.Service, *TestStore) {
 	t.Helper()
 	return newTestSyncServerWithRange(t, 37, 37)
 }
 
 // newTestSyncServerWithRange 用给定的结构版本区间装配测试服务；客户端与线上
 // 客户端一样上报 X-Schema-Version，缺失时补成区间上限（ADR-0159）。
-func newTestSyncServerWithRange(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service, Store) {
+func newTestSyncServerWithRange(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service, *TestStore) {
 	t.Helper()
 	return newTestSyncServerWithOptions(t, minSchema, maxSchema, true)
 }
 
 // newTestSyncServerRaw 不补 X-Schema-Version，用于核对旧客户端与越界请求。
-func newTestSyncServerRaw(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service, Store) {
+func newTestSyncServerRaw(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service, *TestStore) {
 	t.Helper()
 	return newTestSyncServerWithOptions(t, minSchema, maxSchema, false)
 }
 
-func newTestSyncServerWithOptions(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, Store) {
+func newTestSyncServerWithOptions(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, *TestStore) {
 	t.Helper()
 	client, authSvc, syncStore, _ := newTestSyncServerWithService(t, minSchema, maxSchema, injectVersion)
 	return client, authSvc, syncStore
 }
 
-func newTestSyncServerWithService(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, Store, *Service) {
+func newTestSyncServerWithService(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, *TestStore, *Service) {
 	t.Helper()
 	syncStore := OpenTestStore(t)
 	authStore := syncStore.Auth
@@ -445,5 +446,111 @@ func TestHandlerSyncPushPayloadCompatibility(t *testing.T) {
 	if code := jsonWithHeaders(t, c, http.MethodGet, "/v2/sync/pull?after_seq=2&generation=1", tok, nil, &tombPage, nil); code != http.StatusOK ||
 		len(tombPage.Rows) != 1 || tombPage.Rows[0].DeletedAt == nil || tombPage.Rows[0].Payload != nil {
 		t.Fatalf("墓碑应清空载荷：%d %+v", code, tombPage)
+	}
+}
+
+// TestSyncProblemLegacyBaselineMapping 固化迁移 0023 的 409 响应形状：升级前已有
+// 云端数据的账号在推送与拉取上都会收到它，客户端按 extra.reason 识别并提示用户
+// 确认重建云端，不把它当成普通的云端数据变化。
+func TestSyncProblemLegacyBaselineMapping(t *testing.T) {
+	h := &Handler{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v2/sync/push", nil)
+	if !h.writeSyncProblem(rec, req, ErrLegacyBaseline, "", nil) {
+		t.Fatal("ErrLegacyBaseline 应映射成 problem 响应")
+	}
+	problem := testutil.ReadProblem(t, rec.Result())
+	if rec.Code != http.StatusConflict || problem.Code != string(httpx.CodeConflict) ||
+		problem.Extra["reason"] != "legacy_baseline" || problem.Extra["resource"] != "sync" {
+		t.Fatalf("409 legacy_baseline 响应形状：%d %+v", rec.Code, problem)
+	}
+}
+
+// TestHandlerLegacyBaselineConflictUntilRebaseline 覆盖迁移 0023 的账号状态：
+// 升级前已有云端行的账号在推送与拉取上都返回 409 legacy_baseline，状态查询仍然
+// 可用；用户在一台已投影到 43 的设备上确认重建云端之后标记清除，同一账号恢复
+// 推送与拉取。用例需要真实 PostgreSQL，未设置 ZHIXIN_TEST_DATABASE_URL 时跳过。
+func TestHandlerLegacyBaselineConflictUntilRebaseline(t *testing.T) {
+	c, authSvc, store := newTestSyncServer(t)
+	tok := authtest.SignUp(t, authSvc, "legacy-baseline@b.cn")
+	token := tok.AccessToken
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	at := func(minute int) string {
+		return now.Add(time.Duration(minute) * time.Minute).Format(time.RFC3339Nano)
+	}
+
+	// 建立一条升级前已有的云端行。
+	var pushed api.SyncPushResult
+	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", token, map[string]any{
+		"generation": 1,
+		"rows": []map[string]any{{
+			"table_name": "tag",
+			"row_id":     "legacy-1",
+			"updated_at": at(0),
+			"payload":    map[string]any{"id": "legacy-1", "name": "升级前的标签"},
+		}},
+	}, &pushed, nil); code != http.StatusOK || pushed.Head != 1 {
+		t.Fatalf("建立升级前的云端行：%d %+v", code, pushed)
+	}
+
+	// 迁移 0023 给 head > 0 的账号打上标记。
+	store.SetLegacyBaseline(t, tok.UserID, true)
+
+	// 推送被拒绝：409 conflict + extra.reason=legacy_baseline，且不写入新行。
+	resp := c.Do(http.MethodPost, "/v2/sync/push", token, strings.NewReader(
+		`{"generation":1,"rows":[{"table_name":"tag","row_id":"blocked","updated_at":"`+at(1)+`","payload":{"id":"blocked","name":"不该写入"}}]}`),
+		map[string]string{"Content-Type": "application/json"})
+	problem := testutil.ReadProblem(t, resp)
+	if resp.StatusCode != http.StatusConflict || problem.Code != string(httpx.CodeConflict) ||
+		problem.Extra["reason"] != "legacy_baseline" {
+		t.Fatalf("推送应返回 409 legacy_baseline：%d %+v", resp.StatusCode, problem)
+	}
+
+	// 拉取同样被拒绝，旧行不交给客户端。
+	resp = c.Do(http.MethodGet, "/v2/sync/pull?after_seq=0&generation=1", token, nil, nil)
+	problem = testutil.ReadProblem(t, resp)
+	if resp.StatusCode != http.StatusConflict || problem.Extra["reason"] != "legacy_baseline" {
+		t.Fatalf("拉取应返回 409 legacy_baseline：%d %+v", resp.StatusCode, problem)
+	}
+
+	// 状态查询仍然可用：客户端据此核对确认前的世代与 head。
+	var state api.SyncState
+	if code := c.JSON(http.MethodGet, "/v2/sync/state", token, nil, &state); code != http.StatusOK ||
+		state.Head != 1 || state.Generation != 1 {
+		t.Fatalf("拦住的账号仍应能读状态：%d %+v", code, state)
+	}
+
+	// 一台已经投影到 43 的设备确认重建云端：服务端在同一事务内清空标记。
+	var rebased api.SyncRebaselineResult
+	if code := c.JSON(http.MethodPost, "/v2/sync/rebaseline", token, map[string]any{
+		"expected_generation": 1,
+		"expected_head":       1,
+		"rows": []map[string]any{{
+			"table_name": "tag",
+			"row_id":     "rebuilt-1",
+			"updated_at": at(2),
+			"payload":    map[string]any{"id": "rebuilt-1", "name": "重建后的标签"},
+		}},
+	}, &rebased); code != http.StatusOK || rebased.Generation != 2 || rebased.Head != 1 {
+		t.Fatalf("确认重建云端：%d %+v", code, rebased)
+	}
+
+	// 标记已清除：同一账号按新世代恢复推送与拉取。
+	var after api.SyncPushResult
+	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", token, map[string]any{
+		"generation": 2,
+		"rows": []map[string]any{{
+			"table_name": "tag",
+			"row_id":     "after-rebuild",
+			"updated_at": at(3),
+			"payload":    map[string]any{"id": "after-rebuild", "name": "重建之后的标签"},
+		}},
+	}, &after, nil); code != http.StatusOK || after.Head != 2 {
+		t.Fatalf("重建之后应恢复推送：%d %+v", code, after)
+	}
+	var page api.SyncPullPage
+	if code := jsonWithHeaders(t, c, http.MethodGet, "/v2/sync/pull?after_seq=0&generation=2", token, nil, &page, nil); code != http.StatusOK ||
+		len(page.Rows) != 2 {
+		t.Fatalf("重建之后应恢复拉取：%d %+v", code, page)
 	}
 }
