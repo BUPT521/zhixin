@@ -1,11 +1,15 @@
 import 'dart:convert';
 
+import '../../domain/models/backup_error.dart';
+
 export '../../domain/models/backup_error.dart';
 
 /// 数据包里的 `manifest.json`；结构与格式规则见 01 第 7 章。
 ///
 /// 导出与恢复都只处理当前 schema，其他版本的包在恢复入口拒绝。
 class BackupManifest {
+  static const currentFormatVersion = 1;
+
   const BackupManifest({
     required this.schemaVersion,
     required this.appVersion,
@@ -24,6 +28,7 @@ class BackupManifest {
   final Map<String, String> assets;
 
   Map<String, Object?> toJson() => {
+    if (schemaVersion >= 43) 'format_version': currentFormatVersion,
     'schema_version': schemaVersion,
     'app_version': appVersion,
     'exported_at': exportedAt,
@@ -32,6 +37,16 @@ class BackupManifest {
   };
 
   factory BackupManifest.fromJson(Map<String, Object?> json) {
+    // 新容器可能没有整库或附件清单，先判断格式再读取完整包的字段。
+    final format = json.containsKey('format_version')
+        ? json['format_version']
+        : 1;
+    if (format is! int || format < 1) {
+      throw const FormatException('manifest 的 format_version 必须是正整数');
+    }
+    if (format > currentFormatVersion) {
+      throw BackupException('数据包格式 v$format 超出当前支持范围，请先更新应用再恢复。');
+    }
     final schemaVersion = json['schema_version'];
     if (schemaVersion is! int) {
       throw FormatException('manifest 缺少 schema_version');

@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/backup/backup_manifest.dart' show BackupManifest;
 import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
@@ -57,6 +59,65 @@ void main() {
     await AssetStore(filesDir: dir.path).putBytes(db, hash, bytes);
     return hash;
   }
+
+  test('schema 43 起标明完整包格式，旧清单缺省为 1，未知字段不影响读取', () {
+    Map<String, Object?> manifest(int schema) => BackupManifest(
+      schemaVersion: schema,
+      appVersion: 'test',
+      exportedAt: '2026-12-21T00:00:00Z',
+      assetCount: 0,
+      assets: const {},
+    ).toJson();
+    expect(manifest(42), isNot(contains('format_version')));
+    expect(manifest(43)['format_version'], 1);
+    final legacy = manifest(43)..remove('format_version');
+    legacy['extra'] = true;
+    expect(BackupManifest.fromJson(legacy).toJson(), manifest(43));
+    for (final invalid in [null, 0, -1, '1', 1.0, true]) {
+      expect(
+        () => BackupManifest.fromJson({...legacy, 'format_version': invalid}),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('新版容器即使没有整库字段也提示更新应用', () {
+    expect(
+      () => BackupManifest.fromJson({'format_version': 2}),
+      throwsA(
+        isA<BackupException>().having(
+          (e) => e.message,
+          'message',
+          contains('更新应用'),
+        ),
+      ),
+    );
+  });
+
+  test('只从导出副本清除同步状态和写入时间，保留普通设置', () async {
+    for (final key in ['sync_conflicts', 'hlc_future', 'syncing', 'hlcX']) {
+      await db.execute(
+        "INSERT INTO app_meta (key,value,updated_at) VALUES (?,'1','2026-12-21T00:00:00.000Z')",
+        [key],
+      );
+    }
+    const query = 'SELECT key, value FROM app_meta ORDER BY key';
+    final original = await db.rawQuery(query);
+    // 恢复预检会初始化本机协议版本，直接检查压缩包里的原始副本。
+    final archive = ZipDecoder().decodeBytes(await service().exportPackage());
+    final copy = File(p.join(dir.path, 'snapshot.db'));
+    await copy.writeAsBytes(archive.findFile(dbEntryName)!.content);
+    final snapshot = openReadOnlyDatabase(copy.path);
+    addTearDown(snapshot.close);
+    expect(
+      await snapshot.rawQuery(query),
+      original.where((row) {
+        final key = row['key'] as String;
+        return !key.startsWith('sync_') && !key.startsWith('hlc_');
+      }).toList(),
+    );
+    expect(await db.rawQuery(query), original);
+  });
 
   test('按路径导出只留下最终包，预检读回同一份附件与整库', () async {
     final hash = await seedAsset(Uint8List.fromList([1, 2, 3, 4, 5]));

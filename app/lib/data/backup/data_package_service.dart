@@ -112,7 +112,7 @@ class DataPackageService {
           snapshot.execute('DELETE FROM sync_outbox');
           snapshot.execute('DELETE FROM action_receipt');
           snapshot.execute(
-            "DELETE FROM app_meta WHERE key IN ('sync_generation','sync_last_seq','sync_restore_pending')",
+            "DELETE FROM app_meta WHERE key GLOB 'sync_*' OR key GLOB 'hlc_*'",
           );
           snapshot.execute('VACUUM');
         } finally {

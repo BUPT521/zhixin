@@ -223,57 +223,66 @@ void main() {
       expect(server.backups[fixture.userId]!.single.meta['id'], uploaded.id);
     });
 
-    test('结构版本不符时下载之后预检拒绝恢复，当前库与服务端备份都不变', () async {
-      await fixture.addMemory('m1', '喜欢先看例子');
-      await fixture.backups.upload();
-      await fixture.addMemory('m2', '备份之后才有的记忆');
-      final record = server.backups[fixture.userId]!.single;
+    for (final (key, version, hint) in [
+      (
+        'schema_version',
+        zhixinSchemaVersion + 1,
+        'schema v${zhixinSchemaVersion + 1}',
+      ),
+      ('format_version', 2, '请先更新应用'),
+    ]) {
+      test('$key 过高时下载之后预检拒绝恢复，当前库与服务端备份都不变', () async {
+        await fixture.addMemory('m1', '喜欢先看例子');
+        await fixture.backups.upload();
+        await fixture.addMemory('m2', '备份之后才有的记忆');
+        final record = server.backups[fixture.userId]!.single;
 
-      // 用当前版本应用签发的备份，把清单里的结构版本改成更新的一版：字节的
-      // 哈希仍然自洽，所以下载能通过校验，恢复必须在预检这一步拒绝。
-      final tampered = await _rewriteManifestSchema(
-        original: record.bytes,
-        schemaVersion: zhixinSchemaVersion + 1,
-        outputPath: p.join(fixture.home.path, 'schema_mismatch.zip'),
-      );
-      final tamperedRecord = FakeBackup(
-        meta: {
-          ...record.meta,
-          'sha256': sha256.convert(tampered).toString(),
-          'size': tampered.length,
-        },
-        bytes: tampered,
-      );
-      server.backups[fixture.userId] = [tamperedRecord];
+        // 用当前版本应用签发的备份，把清单里的版本改成更新的一版：字节的
+        // 哈希仍然自洽，所以下载能通过校验，恢复必须在预检这一步拒绝。
+        final tampered = await _rewriteManifestVersion(
+          original: record.bytes,
+          key: key,
+          version: version,
+          outputPath: p.join(fixture.home.path, 'schema_mismatch.zip'),
+        );
+        final tamperedRecord = FakeBackup(
+          meta: {
+            ...record.meta,
+            'sha256': sha256.convert(tampered).toString(),
+            'size': tampered.length,
+          },
+          bytes: tampered,
+        );
+        server.backups[fixture.userId] = [tamperedRecord];
 
-      final package = await fixture.backups.download(
-        tamperedRecord.meta['id']! as String,
-      );
-      final bytes = await package.readAsBytes();
-      await package.delete();
+        final package = await fixture.backups.download(
+          tamperedRecord.meta['id']! as String,
+        );
+        final bytes = await package.readAsBytes();
+        await package.delete();
 
-      await expectLater(
-        fixture.packages.inspectPackage(bytes),
-        throwsA(
-          isA<BackupException>().having(
-            (error) => error.message,
-            'message',
-            contains('schema v${zhixinSchemaVersion + 1}'),
+        await expectLater(
+          fixture.packages.inspectPackage(bytes),
+          throwsA(
+            isA<BackupException>().having(
+              (error) => error.message,
+              'message',
+              contains(hint),
+            ),
           ),
-        ),
-        reason: '结构版本不符的备份不能通过预检',
-      );
+          reason: '版本不符的备份不能通过预检',
+        );
 
-      // 预检拒绝之后恢复没有被调用：库不变，服务端备份保留。
-      expect(await fixture.memoryIds(), ['m1', 'm2']);
-      expect(server.backups[fixture.userId], hasLength(1));
-      expect(
-        server.backups[fixture.userId]!.single.meta['id'],
-        tamperedRecord.meta['id'],
-      );
-      await _expectNoTemporaryFiles(fixture.filesDir);
-    });
-
+        // 预检拒绝之后恢复没有被调用：库不变，服务端备份保留。
+        expect(await fixture.memoryIds(), ['m1', 'm2']);
+        expect(server.backups[fixture.userId], hasLength(1));
+        expect(
+          server.backups[fixture.userId]!.single.meta['id'],
+          tamperedRecord.meta['id'],
+        );
+        await _expectNoTemporaryFiles(fixture.filesDir);
+      });
+    }
     test('下载校验通过后可以恢复，恢复后标为等待重建且服务端备份不被误删', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
       final uploaded = await fixture.backups.upload();
@@ -389,17 +398,18 @@ Future<void> _expectNoTemporaryFiles(String filesDir) async {
   expect(left, isEmpty, reason: '失败路径与成功路径都应当删掉临时包，实际留下 $left');
 }
 
-/// 把版本库备份的清单改成另一个结构版本，其余条目原样写回；返回新的 zip 字节。
-Future<Uint8List> _rewriteManifestSchema({
+/// 修改备份清单中的指定版本号，其余条目原样写回；返回新的 zip 字节。
+Future<Uint8List> _rewriteManifestVersion({
   required Uint8List original,
-  required int schemaVersion,
+  required String key,
+  required int version,
   required String outputPath,
 }) async {
   final archive = ZipDecoder().decodeBytes(original);
   final manifest = jsonDecode(
     utf8.decode(archive.findFile('manifest.json')!.content as List<int>),
   ) as Map<String, Object?>;
-  manifest['schema_version'] = schemaVersion;
+  manifest[key] = version;
   final encoder = ZipFileEncoder()..create(outputPath);
   for (final file in archive.files) {
     if (file.isDirectory) continue;
