@@ -6,192 +6,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:zhixin/data/db/schema_upgrade.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
-/// schema 41 旧库的建表语句：12 张同步表 + 4 张本机辅助表（asset_object 在 42 删除）。
-const String _v41Schema = '''
-CREATE TABLE "learning_goal" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "title" TEXT NOT NULL,
-  "target_date" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "material" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "goal_id" TEXT NULL REFERENCES learning_goal (id) ON DELETE SET NULL,
-  "title" TEXT NOT NULL,
-  "source_kind" TEXT NOT NULL,
-  "source_file_name" TEXT NULL,
-  "source_file_hash" TEXT NULL,
-  "last_read_page" INTEGER NOT NULL DEFAULT 1,
-  "total_pages" INTEGER NOT NULL DEFAULT 0,
-  "outline_json" TEXT NULL,
-  "parse_status" TEXT NOT NULL DEFAULT 'ready',
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "material_page" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "material_id" TEXT NOT NULL REFERENCES material (id) ON DELETE CASCADE,
-  "page_no" INTEGER NOT NULL,
-  "label" TEXT NOT NULL DEFAULT '',
-  "content" TEXT NOT NULL DEFAULT '',
-  "semantic_blocks_json" TEXT NULL,
-  "image_hash" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL,
-  UNIQUE ("material_id", "page_no")
-);
-CREATE TABLE "knowledge_tag" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "name" TEXT NOT NULL,
-  "normalized_name" TEXT NOT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "conversation" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "goal_id" TEXT NULL REFERENCES learning_goal (id) ON DELETE SET NULL,
-  "material_id" TEXT NULL REFERENCES material (id) ON DELETE SET NULL,
-  "title" TEXT NOT NULL DEFAULT '',
-  "ended_at" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "question" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "goal_id" TEXT NULL REFERENCES learning_goal (id) ON DELETE SET NULL,
-  "conversation_id" TEXT NULL REFERENCES conversation (id) ON DELETE SET NULL,
-  "origin_message_id" TEXT NULL,
-  "material_id" TEXT NULL REFERENCES material (id) ON DELETE SET NULL,
-  "page_no" INTEGER NULL,
-  "stem" TEXT NOT NULL DEFAULT '',
-  "image_hashes_json" TEXT NOT NULL DEFAULT '[]',
-  "reference_solution" TEXT NOT NULL DEFAULT '',
-  "mastery" TEXT NOT NULL DEFAULT 'unmastered',
-  "hint_level" INTEGER NOT NULL DEFAULT 0,
-  "interval_days" INTEGER NOT NULL DEFAULT 0,
-  "review_count" INTEGER NOT NULL DEFAULT 0,
-  "next_review_at" TEXT NULL,
-  "last_attempted_at" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "question_tag" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "question_id" TEXT NOT NULL REFERENCES question (id) ON DELETE CASCADE,
-  "tag_id" TEXT NOT NULL REFERENCES knowledge_tag (id) ON DELETE CASCADE,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL,
-  UNIQUE ("question_id", "tag_id")
-);
-CREATE TABLE "attempt" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "question_id" TEXT NOT NULL REFERENCES question (id) ON DELETE CASCADE,
-  "source_message_id" TEXT NULL,
-  "answer_text" TEXT NOT NULL DEFAULT '',
-  "solution_note" TEXT NOT NULL DEFAULT '',
-  "is_correct" INTEGER NULL,
-  "max_hint_level" INTEGER NOT NULL DEFAULT 0,
-  "feedback" TEXT NOT NULL DEFAULT '',
-  "model_result" TEXT NULL,
-  "model_basis" TEXT NULL,
-  "redo_of_attempt_id" TEXT NULL,
-  "submitted_at" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "message" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "conversation_id" TEXT NOT NULL REFERENCES conversation (id) ON DELETE CASCADE,
-  "question_id" TEXT NULL REFERENCES question (id) ON DELETE SET NULL,
-  "attempt_id" TEXT NULL REFERENCES attempt (id) ON DELETE SET NULL,
-  "role" TEXT NOT NULL,
-  "help_kind" TEXT NULL,
-  "content" TEXT NOT NULL DEFAULT '',
-  "image_hashes_json" TEXT NOT NULL DEFAULT '[]',
-  "structured_json" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "plan_item" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "goal_id" TEXT NULL REFERENCES learning_goal (id) ON DELETE SET NULL,
-  "conversation_id" TEXT NULL REFERENCES conversation (id) ON DELETE SET NULL,
-  "question_id" TEXT NULL REFERENCES question (id) ON DELETE SET NULL,
-  "material_id" TEXT NULL REFERENCES material (id) ON DELETE SET NULL,
-  "page_no" INTEGER NULL,
-  "title" TEXT NOT NULL,
-  "note" TEXT NOT NULL DEFAULT '',
-  "status" TEXT NOT NULL DEFAULT 'todo',
-  "due_at" TEXT NULL,
-  "completed_at" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "study_log" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "goal_id" TEXT NULL REFERENCES learning_goal (id) ON DELETE SET NULL,
-  "material_id" TEXT NULL REFERENCES material (id) ON DELETE SET NULL,
-  "conversation_id" TEXT NULL REFERENCES conversation (id) ON DELETE SET NULL,
-  "question_id" TEXT NULL REFERENCES question (id) ON DELETE SET NULL,
-  "mode" TEXT NOT NULL,
-  "started_at" TEXT NOT NULL,
-  "ended_at" TEXT NOT NULL,
-  "duration_seconds" INTEGER NOT NULL,
-  "note" TEXT NOT NULL DEFAULT '',
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "memory" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "content" TEXT NOT NULL,
-  "is_pinned" INTEGER NOT NULL DEFAULT 0,
-  "valid_until" TEXT NULL,
-  "source_kind" TEXT NOT NULL DEFAULT 'user',
-  "source_id" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL,
-  "deleted_at" TEXT NULL
-);
-CREATE TABLE "app_meta" (
-  "key" TEXT NOT NULL PRIMARY KEY,
-  "value" TEXT NOT NULL,
-  "updated_at" TEXT NOT NULL
-);
-CREATE TABLE "asset_object" (
-  "hash" TEXT NOT NULL PRIMARY KEY,
-  "byte_length" INTEGER NOT NULL,
-  "mime_type" TEXT NOT NULL DEFAULT 'application/octet-stream',
-  "created_at" TEXT NOT NULL
-);
-CREATE TABLE "sync_outbox" (
-  "table_name" TEXT NOT NULL,
-  "row_id" TEXT NOT NULL,
-  "queued_at" TEXT NOT NULL,
-  PRIMARY KEY ("table_name", "row_id")
-);
-CREATE TABLE "action_receipt" (
-  "id" TEXT NOT NULL PRIMARY KEY,
-  "action_kind" TEXT NOT NULL,
-  "summary" TEXT NOT NULL,
-  "undo_payload_json" TEXT NOT NULL,
-  "conversation_id" TEXT NULL,
-  "reverted_at" TEXT NULL,
-  "created_at" TEXT NOT NULL,
-  "expires_at" TEXT NOT NULL
-);
-''';
+import '../../support/legacy_schema.dart';
 
 /// schema 33–36 的旧业务表；只建投影会读到的列，空表也算存在。
 const String _v33Schema = '''
@@ -212,7 +27,7 @@ CREATE TABLE "action_receipt" (id TEXT PRIMARY KEY, action_kind TEXT NOT NULL, s
 ''';
 
 void main() {
-  test('schema 41 无损升级至 42：标签、来源链接、求助线程与出处逐项搬运', () async {
+  test('schema 41 无损升级至 43：标签、关联、求助线程与出处逐项搬运', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_v42_upgrade_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -223,7 +38,7 @@ void main() {
     final legacy = sqlite.sqlite3.open(dbPath);
     try {
       legacy.execute('PRAGMA foreign_keys = ON;');
-      legacy.execute('$_v41Schema PRAGMA user_version = 41;');
+      legacy.execute('$legacyV41Schema PRAGMA user_version = 41;');
       legacy.execute(
         "INSERT INTO learning_goal VALUES ('g1', '高数', NULL, '$t1', '$t1', NULL)",
       );
@@ -338,7 +153,7 @@ void main() {
         upgraded.select('PRAGMA user_version').single.values.single,
         zhixinSchemaVersion,
       );
-      expect(zhixinSchemaVersion, 42);
+      expect(zhixinSchemaVersion, 43);
 
       final tables = {
         for (final row in upgraded.select(
@@ -355,21 +170,39 @@ void main() {
       ]) {
         expect(tables, isNot(contains(dropped)), reason: '$dropped 应已删除');
       }
-      expect(tables, hasLength(12));
+      expect(tables, hasLength(14));
+      expect(tables, containsAll(['tag', 'link', 'setting']));
+
+      Iterable<sqlite.Row> links(String kind, String sourceId) =>
+          upgraded.select(
+            'SELECT * FROM link WHERE kind = ? AND source_id = ?',
+            [kind, sourceId],
+          );
+      String? originTarget(String sourceId) {
+        final rows = links('origin', sourceId).toList();
+        if (rows.isEmpty) return null;
+        return '${rows.single['target_table']}/${rows.single['target_id']}';
+      }
 
       final q1 = upgraded
           .select("SELECT * FROM question WHERE id = 'q1'")
           .single;
-      expect(q1['origin_link'], 'zhixin://conversation/c1#msg1');
-      expect(q1['tags'], '["极限","导数"]');
-      expect(q1.containsKey('conversation_id'), isFalse);
-      expect(q1.containsKey('hint_level'), isFalse);
-      expect(q1.containsKey('last_attempted_at'), isFalse);
-      final q2 = upgraded
-          .select("SELECT * FROM question WHERE id = 'q2'")
-          .single;
-      expect(q2['origin_link'], isNull, reason: '求助线程不是来源讨论');
-      expect(q2['tags'], '[]');
+      expect(q1.containsKey('origin_link'), isFalse);
+      expect(q1.containsKey('tags'), isFalse);
+      expect(originTarget('q1'), 'message/msg1');
+      expect(
+        upgraded
+            .select(
+              "SELECT t.name FROM link l JOIN tag t ON t.id = l.target_id "
+              "WHERE l.source_table = 'question' AND l.source_id = 'q1' "
+              "AND l.kind = 'tag' AND l.deleted_at IS NULL ORDER BY t.name",
+            )
+            .map((row) => row['name'] as String)
+            .toList(),
+        ['导数', '极限', '高数'],
+        reason: '同名标签按规范化名称去重，细标签与常用标签都是 tag 关联',
+      );
+      expect(originTarget('q2'), isNull, reason: '求助线程不是来源讨论');
 
       final conversation2 = upgraded
           .select("SELECT * FROM conversation WHERE id = 'c2'")
@@ -380,6 +213,7 @@ void main() {
           .select("SELECT * FROM conversation WHERE id = 'c1'")
           .single;
       expect(conversation1['attempt_id'], isNull);
+      expect(links('about', 'c1').single['target_id'], 'm1');
 
       final a1 = upgraded
           .select("SELECT * FROM attempt WHERE id = 'a1'")
@@ -391,6 +225,8 @@ void main() {
           .select("SELECT * FROM attempt WHERE id = 'a2'")
           .single;
       expect(a2['used_hint'], 0);
+      expect(a2['approach'], '');
+      expect(a2['grading_json'], isNotNull);
 
       final m3 = upgraded
           .select("SELECT * FROM message WHERE id = 'msg3'")
@@ -414,7 +250,8 @@ void main() {
           .single;
       expect(pi1['start_at'], t3);
       expect(pi1['status'], 'todo');
-      expect(pi1['question_id'], 'q1');
+      expect(pi1.containsKey('question_id'), isFalse);
+      expect(links('about', 'pi1').single['target_id'], 'q1');
       expect(pi1.containsKey('due_at'), isFalse);
       expect(pi1.containsKey('note'), isFalse);
       final pi2 = upgraded
@@ -423,33 +260,35 @@ void main() {
       expect(pi2['status'], 'done');
       expect(pi2['start_at'], isNull);
 
-      final memories = {
-        for (final row in upgraded.select('SELECT * FROM memory'))
-          row['id'] as String: row['link'] as String?,
-      };
-      expect(memories['mem1'], 'zhixin://conversation/c2#msg2');
-      expect(memories['mem2'], 'zhixin://conversation/c1');
-      expect(memories['mem3'], 'zhixin://question/q1');
-      expect(memories['mem4'], isNull);
+      expect(
+        upgraded
+            .select('PRAGMA table_info("memory")')
+            .map((row) => row['name']),
+        isNot(contains('link')),
+      );
+      expect(originTarget('mem1'), 'message/msg2');
+      expect(originTarget('mem2'), 'conversation/c1');
+      expect(originTarget('mem3'), 'question/q1');
+      expect(originTarget('mem4'), isNull);
 
       final meta = {
         for (final row in upgraded.select('SELECT key, value FROM app_meta'))
           row['key'] as String: row['value'] as String,
       };
-      expect(meta['schema_version'], '42');
+      expect(meta['schema_version'], '43');
       expect(meta['sync_protocol_version'], '2');
       expect(meta['sync_restore_pending'], '1');
       expect(meta.containsKey('sync_last_seq'), isFalse);
       expect(meta.containsKey('sync_generation'), isFalse);
       expect(meta.containsKey('sync_baseline_push_started'), isFalse);
       expect(meta.containsKey('day_cutoff_hour'), isFalse);
-      expect(meta.containsKey('conversation_delete:c9'), isTrue);
+      expect(meta.containsKey('conversation_delete:c9'), isFalse);
     } finally {
       upgraded.close();
     }
   });
 
-  test('schema 33 旧库经投影链端到端升级至 42', () async {
+  test('schema 33 旧库经投影链端到端升级至 43', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_v33_upgrade_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -493,15 +332,29 @@ void main() {
         zhixinSchemaVersion,
       );
       final question = upgraded.select('SELECT * FROM question').single;
-      expect(question['origin_link'], 'zhixin://conversation/c1#msg1');
-      expect(question['tags'], '[]');
       expect(question['mastery'], 'basic');
+      expect(
+        upgraded.select(
+          "SELECT target_table || '/' || target_id AS target FROM link "
+          "WHERE source_table = 'question' AND source_id = ? AND kind = 'origin'",
+          [question['id']],
+        ).single['target'],
+        'message/msg1',
+      );
       final attempt = upgraded.select('SELECT * FROM attempt').single;
       expect(attempt['question_id'], question['id']);
       expect(attempt['answer_text'], '2');
       expect(attempt['used_hint'], 0);
-      final memory = upgraded.select('SELECT * FROM memory').single;
-      expect(memory['link'], 'zhixin://conversation/c1#msg1');
+      expect(attempt['approach'], '解法');
+      expect(
+        upgraded
+            .select(
+              "SELECT target_table || '/' || target_id AS target FROM link "
+              "WHERE source_table = 'memory' AND kind = 'origin'",
+            )
+            .single['target'],
+        'message/msg1',
+      );
       expect(
         (upgraded.select('SELECT value FROM app_meta WHERE key = ?', [
           'sync_protocol_version',

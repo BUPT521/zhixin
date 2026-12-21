@@ -8,7 +8,6 @@ class ActionReceipt {
     required this.actionKind,
     required this.summary,
     required this.undoPayloadJson,
-    this.conversationId,
     this.revertedAt,
     required this.createdAt,
     required this.expiresAt,
@@ -18,7 +17,6 @@ class ActionReceipt {
   final String actionKind;
   final String summary;
   final String undoPayloadJson;
-  final String? conversationId;
   final DateTime? revertedAt;
   final DateTime createdAt;
   final DateTime expiresAt;

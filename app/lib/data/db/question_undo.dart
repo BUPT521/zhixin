@@ -15,7 +15,13 @@ class QuestionUndo {
   final WriteTransaction _txn;
   final _before = <_Key, _Row?>{};
 
-  static const _tables = {'question', 'attempt', 'message', 'plan_item'};
+  static const _tables = {
+    'question',
+    'attempt',
+    'message',
+    'plan_item',
+    'link',
+  };
 
   // SQLite 业务行只包含标量，空值与缺列必须区分。
   static bool _sameColumns(_Row a, _Row b) =>
@@ -54,8 +60,6 @@ class QuestionUndo {
     required String questionId,
     String? attemptId,
     String? messageId,
-    String? goalId,
-    List<String>? tagNames,
     Iterable<String> planItemIds = const [],
   }) async {
     final keys = <_Key>{
@@ -69,6 +73,18 @@ class QuestionUndo {
     for (final key in keys) {
       _before[key] = await _read(key);
     }
+    // 写前已有的关联也要入快照：改标签、换来源、关联材料页都只改 link 行，
+    // 不留快照就无从撤销。写后新增的关联在 encode 里补成 before=null。
+    for (final key in keys) {
+      for (final row in await selectRows(
+        _txn.executor,
+        'link',
+        where: 'source_table = ? AND source_id = ?',
+        whereArgs: [key.$1, key.$2],
+      )) {
+        _before[('link', row['id'] as String)] = row;
+      }
+    }
   }
 
   /// 仅用于新题随附的第一份草稿，主键由作答仓库分配。
@@ -77,10 +93,7 @@ class QuestionUndo {
   // 记录当时已有的引用，避免将此前的求助消息误判为后续写入。
   Future<Set<String>> _references(_Key key) async {
     final sources = switch (key.$1) {
-      'question' => const [
-        ('attempt', 'question_id'),
-        ('plan_item', 'question_id'),
-      ],
+      'question' => const [('attempt', 'question_id')],
       _ => const <(String, String)>[],
     };
     final refs = <String>{};
@@ -96,10 +109,35 @@ class QuestionUndo {
         refs.add('$table/${row['id']}');
       }
     }
+    if (key.$1 != 'link') {
+      final links = await selectRows(
+        _txn.executor,
+        'link',
+        columns: ['id'],
+        where: 'source_table = ? AND source_id = ? AND deleted_at IS NULL',
+        whereArgs: [key.$1, key.$2],
+      );
+      for (final row in links) {
+        refs.add('link/${row['id']}');
+      }
+    }
     return refs;
   }
 
   Future<String> encode() async {
+    // 写后新增的关联行：以 before=null 记入，撤销时软删。
+    for (final key in _before.keys.toList()) {
+      if (key.$1 == 'link') continue;
+      final links = await selectRows(
+        _txn.executor,
+        'link',
+        where: 'source_table = ? AND source_id = ?',
+        whereArgs: [key.$1, key.$2],
+      );
+      for (final row in links) {
+        _before.putIfAbsent(('link', row['id'] as String), () => null);
+      }
+    }
     final changes = <_Row>[];
     for (final entry in _before.entries) {
       final key = entry.key;

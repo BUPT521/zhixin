@@ -104,6 +104,13 @@ void main() {
         pageNo: 1,
         content: '第一页原文',
       );
+      for (var pageNo = 2; pageNo <= 5; pageNo++) {
+        await scope!.testing.materials.addPage(
+          materialId: id,
+          pageNo: pageNo,
+          content: '第 $pageNo 页',
+        );
+      }
       await scope!.library.material.markRead(id, 1);
       return id;
     }))!;

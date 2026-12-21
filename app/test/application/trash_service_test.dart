@@ -180,7 +180,7 @@ void main() {
     }
 
     for (final (table, id) in [
-      ('learning_goal', goalId),
+      ('tag', goalId),
       ('plan_item', itemId),
       ('memory', memoryId),
       ('question', questionId),
@@ -233,31 +233,27 @@ void main() {
     final goalId = await tasks.createGoal(title: '要清理的目标');
     await tasks.deleteGoal(goalId);
     final entry = (await _service(rig, clock).entries()).single;
-    final deletedAt = (await _row(rig, 'learning_goal', goalId))!['deleted_at'];
-    expect(
-      await _outbox(rig, 'learning_goal', goalId),
-      isNotEmpty,
-      reason: '软删除本身会登记待推',
-    );
+    final deletedAt = (await _row(rig, 'tag', goalId))!['deleted_at'];
+    expect(await _outbox(rig, 'tag', goalId), isNotEmpty, reason: '软删除本身会登记待推');
 
     expect(await _service(rig, clock).purge(entry), TrashPurgeResult.deferred);
     expect(
-      (await _row(rig, 'learning_goal', goalId))!['deleted_at'],
+      (await _row(rig, 'tag', goalId))!['deleted_at'],
       deletedAt,
       reason: '删除事实还没推送确认时正文先保留',
     );
 
     // 这一行的删除事实推送并确认之后，清理不再推迟。
-    await _confirmDelete(rig, 'learning_goal', goalId);
-    expect(await _outbox(rig, 'learning_goal', goalId), isEmpty);
+    await _confirmDelete(rig, 'tag', goalId);
+    expect(await _outbox(rig, 'tag', goalId), isEmpty);
     clock.advance(const Duration(days: 14, seconds: 1));
     expect(await _service(rig, clock).purge(entry), TrashPurgeResult.purged);
-    final tombstone = (await _row(rig, 'learning_goal', goalId))!;
+    final tombstone = (await _row(rig, 'tag', goalId))!;
     expect(tombstone['id'], goalId);
     expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
-    expect(tombstone['title'], '');
+    expect(tombstone['name'], '');
     expect(
-      await _outbox(rig, 'learning_goal', goalId),
+      await _outbox(rig, 'tag', goalId),
       isNotEmpty,
       reason: '墓碑按软删除的写法重新登记待推',
     );
@@ -313,7 +309,7 @@ void main() {
     final purgedId = await tasks.createGoal(title: '已经清理的目标');
     await tasks.deleteGoal(keptId);
     await tasks.deleteGoal(purgedId);
-    await _confirmDelete(rig, 'learning_goal', purgedId);
+    await _confirmDelete(rig, 'tag', purgedId);
     final trash = _service(rig, clock);
     final entry = (await trash.entries()).singleWhere(
       (item) => item.id == purgedId,
@@ -459,7 +455,6 @@ void main() {
     expect(tombstone['title'], '');
     expect(tombstone['source_file_hash'], isNull);
     expect(tombstone['source_file_name'], isNull);
-    expect(tombstone['total_pages'], 0);
     expect(
       await selectRows(
         rig.db,
@@ -613,15 +608,15 @@ void main() {
     final itemBefore = (await _row(rig, 'question', itemId))!;
     await tasks.deleteGoal(goalId);
     await memories.delete(memoryId);
-    await _confirmDelete(rig, 'learning_goal', goalId);
+    await _confirmDelete(rig, 'tag', goalId);
     await _confirmDelete(rig, 'memory', memoryId);
 
     clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 2);
 
-    final goal = (await _row(rig, 'learning_goal', goalId))!;
-    expect(goal['title'], '');
+    final goal = (await _row(rig, 'tag', goalId))!;
+    expect(goal['name'], '');
     expect(goal['deleted_at'], isNotNull);
     final memory = (await _row(rig, 'memory', memoryId))!;
     expect(memory['content'], '');
@@ -629,14 +624,22 @@ void main() {
 
     // 父行保留之后外键级联不会触发，子行的归属与审计时间保持原样。
     final itemAfter = (await _row(rig, 'question', itemId))!;
-    expect(itemAfter['goal_id'], goalId);
+    final goalLink = await selectRows(
+      rig.db,
+      'link',
+      where:
+          "source_table = 'question' AND source_id = ? AND kind = 'tag' "
+          'AND deleted_at IS NULL',
+      whereArgs: [itemId],
+    );
+    expect(goalLink, isEmpty, reason: '标签清理时指向它的关联一起软删，题目的归属栏按空处理');
     expect(itemAfter['updated_at'], itemBefore['updated_at']);
     expect(await trash.entries(), isEmpty);
-    expect(await _outbox(rig, 'learning_goal', goalId), isNotEmpty);
+    expect(await _outbox(rig, 'tag', goalId), isNotEmpty);
     expect(await _outbox(rig, 'memory', memoryId), isNotEmpty);
   });
 
-  test('题目清理确认作答墓碑后显式清空求助线程，不依赖外键静默置空', () async {
+  test('题目清理确认作答墓碑后一并删除求助线程，不留下孤立的自由讨论', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
@@ -654,12 +657,6 @@ void main() {
     await _confirmDelete(rig, 'conversation', conversationId);
     await questions.delete(questionId);
     await _confirmDelete(rig, 'question', questionId);
-    final conversationBefore = (await _row(
-      rig,
-      'conversation',
-      conversationId,
-    ))!;
-
     clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 0, reason: '先补作答墓碑，确认之后才物理删除');
@@ -670,27 +667,38 @@ void main() {
     );
     expect(await _orphanOutbox(rig), isEmpty);
 
-    // 作答墓碑确认之后才物理删除；线程归属显式置空并重新进队列。
+    // 作答墓碑确认之后才物理删除；随题目一起软删的求助线程与消息一并删除。
     await _confirmDelete(rig, 'attempt', attempt.id);
+    await _confirmDelete(rig, 'conversation', conversationId);
+    await _confirmChildDeletes(rig, 'message', 'conversation_id = ?', [
+      conversationId,
+    ]);
     expect(await trash.purgeExpired(), 1);
     expect(await _row(rig, 'attempt', attempt.id), isNull);
-    final conversationAfter = (await _row(
-      rig,
-      'conversation',
-      conversationId,
-    ))!;
-    expect(conversationAfter['attempt_id'], isNull);
     expect(
-      conversationAfter['updated_at'],
-      isNot(conversationBefore['updated_at']),
-      reason: '显式置空要推进 updated_at',
+      await selectRows(
+        rig.db,
+        'conversation',
+        where: 'id = ?',
+        whereArgs: [conversationId],
+      ),
+      isEmpty,
+      reason: '求助线程随题目一起物理删除',
     );
-    expect(await _outbox(rig, 'conversation', conversationId), isNotEmpty);
+    expect(
+      await selectRows(
+        rig.db,
+        'message',
+        where: 'conversation_id = ?',
+        whereArgs: [conversationId],
+      ),
+      isEmpty,
+    );
+    expect(await _outbox(rig, 'conversation', conversationId), isEmpty);
     expect(await _outbox(rig, 'attempt', attempt.id), isEmpty);
     expect(await _orphanOutbox(rig), isEmpty);
 
     // 队列里的删除事实确认之后归零：拉取不会再命中指向不存在行的待推记录。
-    await _confirmDelete(rig, 'conversation', conversationId);
     await _confirmDelete(rig, 'question', questionId);
     expect(await SyncRepository(rig.db, clock: clock.call).pendingCount(), 0);
   });

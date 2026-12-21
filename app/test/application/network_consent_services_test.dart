@@ -188,15 +188,14 @@ void main() {
       await sync.repo.markRestored();
       await WriteTransactions(db).run((txn) async {
         for (final key in ['a', 'b']) {
-          await txn.insertValues('learning_goal', {'id': key, 'title': key});
+          await txn.insertValues('tag', {'id': key, 'name': key});
         }
       });
       recording.loseReceipt = true;
       server.pullPageSize = 1;
       if (changed) {
         server.onPull = () async {
-          (server.v2Rows[id]!['learning_goal|b']!['payload'] as Map)['title'] =
-              'other';
+          (server.v2Rows[id]!['tag|b']!['payload'] as Map)['name'] = 'other';
         };
       }
       final run = sync.confirmRestore(await sync.prepareRebaseline());
@@ -247,9 +246,8 @@ void main() {
     );
     addTearDown(sync.close);
 
-    await WriteTransactions(db).run(
-      (txn) => txn.insertValues('learning_goal', {'id': 'old', 'title': '存量'}),
-    );
+    await WriteTransactions(db)
+        .run((txn) => txn.insertValues('tag', {'id': 'old', 'name': '存量'}));
     await db.execute('DELETE FROM sync_outbox');
     expect((await sync.status()).baselineNeedsConfirmation, isTrue);
     await expectLater(sync.syncNow(), throwsStateError);
@@ -261,7 +259,7 @@ void main() {
     expect(recording.paths.where((p) => p.endsWith('/push')), isEmpty);
     server.v2Heads[id] = 0;
     await sync.syncNow(confirmBaseline: true);
-    expect(server.v2Rows[id]!.keys, contains('learning_goal|old'));
+    expect(server.v2Rows[id]!.keys, contains('tag|old'));
     expect(await sync.repo.pendingCount(), 0);
   });
 
@@ -297,7 +295,7 @@ void main() {
 
     await WriteTransactions(db).run((txn) async {
       for (final key in ['a', 'b']) {
-        await txn.insertValues('learning_goal', {'id': key, 'title': key});
+        await txn.insertValues('tag', {'id': key, 'name': key});
       }
     });
     recording.losePush = true;
@@ -314,8 +312,8 @@ void main() {
     final cursor = await restarted.repo.cursor();
     expect(cursor.generation, 1);
     expect(await restarted.repo.pendingCount(), 0);
-    expect(await restarted.repo.rowPayload('learning_goal', 'a'), isNotNull);
-    expect(await restarted.repo.rowPayload('learning_goal', 'b'), isNotNull);
+    expect(await restarted.repo.rowPayload('tag', 'a'), isNotNull);
+    expect(await restarted.repo.rowPayload('tag', 'b'), isNotNull);
     expect(recording.paths.where((p) => p.endsWith('/rebaseline')), isEmpty);
     expect((await restarted.status()).firstPushInterrupted, isFalse);
   });
@@ -614,15 +612,12 @@ void main() {
         'server_seq': 1,
         'payload': {
           'id': 'doc',
-          'goal_id': null,
           'title': '教材',
           'source_kind': 'pdf',
           'source_file_name': 'test.pdf',
           'source_file_hash': hash,
           'last_read_page': 1,
-          'total_pages': 1,
           'outline_json': null,
-          'parse_status': 'ready',
           'created_at': stamp,
           'updated_at': stamp,
           'deleted_at': null,
@@ -694,9 +689,9 @@ void main() {
       // 1. 离线写入并调度自动同步：定时到期也不应发任何同步请求。
       final tx = WriteTransactions(rawDb);
       await tx.run(
-        (t) => t.insertValues('learning_goal', {
+        (t) => t.insertValues('tag', {
           'id': 'goal-offline-1',
-          'title': '未同意条款前写入的目标',
+          'name': '未同意条款前写入的目标',
         }),
       );
       await sync.schedule(delay: const Duration(milliseconds: 20));

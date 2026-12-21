@@ -472,7 +472,7 @@ class LearningService {
   Future<void> saveDraft({
     required String attemptId,
     required String draftText,
-    String solutionNote = '',
+    String approach = '',
   }) async {
     final requestEpoch = runtime.dataEpoch;
     await transactions.run((txn) async {
@@ -485,7 +485,7 @@ class LearningService {
       await attempts.saveDraft(
         attemptId,
         draftText: draftText,
-        solutionNote: solutionNote,
+        approach: approach,
         transaction: txn,
       );
     });
@@ -642,6 +642,8 @@ class LearningService {
             target.id,
             result: grade.modelResult,
             modelBasis: grade.modelBasis,
+            firstErrorPoint: grade.firstErrorPoint,
+            suggestedMastery: grade.suggestedMastery,
             feedback: grade.feedback,
             transaction: txn,
           );
@@ -653,12 +655,12 @@ class LearningService {
               'table': 'attempt',
               'row_id': target.id,
               'values': {
-                'model_result': target.modelResult?.value,
-                'model_basis': target.modelBasis,
+                'grading_json': target.grading == null
+                    ? null
+                    : jsonEncode(target.grading!.toJson()),
                 'feedback': target.feedback,
               },
             }),
-            conversationId: convId,
             transaction: txn,
           );
         }
@@ -741,7 +743,7 @@ class LearningService {
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
-    String solutionNote = '',
+    String approach = '',
     required bool? isCorrect,
     List<String>? tagNames,
     QuestionMastery? masteryOverride,
@@ -771,7 +773,7 @@ class LearningService {
           ? nextMasteryTransition(
               currentMastery: question.mastery,
               currentIntervalDays: question.intervalDays,
-              currentReviewCount: question.reviewCount,
+              currentReviewCount: 0,
               isCorrect: effectiveCorrect,
               memory: reviewMemory(
                 await attempts.submittedForQuestion(
@@ -785,7 +787,7 @@ class LearningService {
           : manualMasteryOverride(
               targetMastery: override,
               currentIntervalDays: question.intervalDays,
-              currentReviewCount: question.reviewCount,
+              currentReviewCount: 0,
               now: now,
             );
 
@@ -794,14 +796,12 @@ class LearningService {
       await undo.capture(
         questionId: question.id,
         attemptId: attemptId,
-        goalId: question.goalId,
-        tagNames: tagNames,
         planItemIds: todoIds,
       );
       await attempts.submit(
         attemptId,
         answerText: answerText,
-        solutionNote: solutionNote,
+        approach: approach,
         isCorrect: effectiveCorrect,
         transaction: txn,
       );
@@ -822,7 +822,6 @@ class LearningService {
         actionKind: 'submit_attempt',
         summary: '提交作答（${transition.mastery.label}）',
         undoPayloadJson: await undo.encode(),
-        conversationId: question.conversationId,
         transaction: txn,
       );
       return txn.result();
@@ -853,7 +852,7 @@ class LearningService {
       final transition = manualMasteryOverride(
         targetMastery: mastery,
         currentIntervalDays: question.intervalDays,
-        currentReviewCount: question.reviewCount,
+        currentReviewCount: 0,
         now: now,
       );
       await questions.applySchedule(questionId, transition, transaction: txn);
@@ -867,13 +866,11 @@ class LearningService {
           'values': {
             'mastery': question.mastery.value,
             'interval_days': question.intervalDays,
-            'review_count': question.reviewCount,
             'next_review_at': question.nextReviewAt == null
                 ? null
                 : formatDateTime(question.nextReviewAt!),
           },
         }),
-        conversationId: question.conversationId,
         transaction: txn,
       );
       return txn.result();
@@ -898,7 +895,6 @@ class LearningService {
           'table': 'question',
           'row_id': questionId,
         }),
-        conversationId: question.conversationId,
         transaction: txn,
       );
       return txn.result();
@@ -954,17 +950,16 @@ class LearningService {
         final goal = await tasks.goalById(goalId, transaction: txn);
         if (goal == null) throw const UserFailure('未找到这个课程');
       }
-      await txn.updateValues('question', questionId, {'goal_id': goalId});
+      await questions.setGoal(questionId, goalId, transaction: txn);
       await receipts.create(
         actionKind: 'set_question_goal',
         summary: goalId == null ? '移出课程' : '移动题目到课程',
         undoPayloadJson: jsonEncode({
-          'op': 'restore_values',
+          'op': 'set_pinned_tag',
           'table': 'question',
           'row_id': questionId,
-          'values': {'goal_id': question.goalId},
+          'tag_id': question.goalId,
         }),
-        conversationId: question.conversationId,
         transaction: txn,
       );
       return txn.result();

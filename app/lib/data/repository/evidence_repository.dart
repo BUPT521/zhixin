@@ -29,6 +29,42 @@ String? conversationIdOfLink(Object? raw) =>
 String? messageIdOfLink(Object? raw) =>
     raw is String ? ZhixinLink.tryParse(raw)?.messageId : null;
 
+/// 题目来源讨论的链接文本，供手写 SQL 与调试验证共用。
+const String _questionOriginSql =
+    "(SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || "
+    "msg.id, l.target_id) FROM link l LEFT JOIN message msg ON "
+    "l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL "
+    "WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL "
+    "AND l.kind = 'origin' AND (l.target_table = 'conversation' OR msg.id IS NOT NULL) "
+    'ORDER BY l.created_at DESC, l.id LIMIT 1)';
+
+/// 题目关联材料的编号；关联到某一页时取该页所属材料。
+const String _questionMaterialSql =
+    '(SELECT COALESCE(p.material_id, l.target_id) FROM link l '
+    "LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id "
+    "AND p.deleted_at IS NULL WHERE l.source_table = 'question' AND l.source_id = q.id "
+    "AND l.deleted_at IS NULL AND l.kind = 'about' "
+    "AND (l.target_table = 'material' OR p.id IS NOT NULL) "
+    'ORDER BY l.created_at DESC, l.id LIMIT 1)';
+
+/// 题目关联材料页的页码；关联整份材料时为空。
+const String _questionPageSql =
+    '(SELECT p.page_no FROM link l '
+    "LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id "
+    "AND p.deleted_at IS NULL WHERE l.source_table = 'question' AND l.source_id = q.id "
+    "AND l.deleted_at IS NULL AND l.kind = 'about' "
+    "AND (l.target_table = 'material' OR p.id IS NOT NULL) "
+    'ORDER BY l.created_at DESC, l.id LIMIT 1)';
+
+/// 讨论关联材料的编号；关联到某一页时取该页所属材料。
+const String _conversationMaterialSql =
+    '(SELECT COALESCE(p.material_id, l.target_id) FROM link l '
+    "LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id "
+    "AND p.deleted_at IS NULL WHERE l.source_table = 'conversation' AND l.source_id = c.id "
+    "AND l.deleted_at IS NULL AND l.kind = 'about' "
+    "AND (l.target_table = 'material' OR p.id IS NOT NULL) "
+    'ORDER BY l.created_at DESC, l.id LIMIT 1)';
+
 /// 一条跨次作答：作答本身、所属题目、可选讨论与出处。
 class ThreadAttempt {
   const ThreadAttempt({
@@ -422,7 +458,7 @@ class EvidenceRepository {
         messages[EvidenceId.message(row.id).value] = row;
       }
     }
-    final questions = <String, QuestionRow>{};
+    final questions = <String, EvidenceQuestionsCurrentResult>{};
     if (questionIds.isNotEmpty) {
       final rows = await _db.selectGenerated(
         (db) =>
@@ -530,7 +566,10 @@ class EvidenceRepository {
   }
 
   /// 一道题目的当前题干、参考解法与出处。
-  static EvidenceHit _questionHit(EvidenceHit hit, QuestionRow row) {
+  static EvidenceHit _questionHit(
+    EvidenceHit hit,
+    EvidenceQuestionsCurrentResult row,
+  ) {
     final content = questionText(row.stem, row.referenceSolution);
     return EvidenceHit(
       kind: EvidenceKind.question,
@@ -560,7 +599,7 @@ class EvidenceRepository {
     EvidenceHit hit,
     EvidenceAnswersCurrentResult row,
   ) {
-    final text = answerText(row.answerText, row.solutionNote, row.feedback);
+    final text = answerText(row.answerText, row.approach, row.feedback);
     return EvidenceHit(
       kind: EvidenceKind.answer,
       identity: hit.identity,
@@ -673,14 +712,13 @@ class EvidenceRepository {
           attempt: attemptFromFields(
             id: row.id,
             questionId: row.questionId,
-            sourceMessageId: row.sourceMessageId,
             answerText: row.answerText,
-            solutionNote: row.solutionNote,
+            imageHashesJson: row.imageHashesJson,
+            approach: row.approach,
             isCorrect: row.isCorrect,
             usedHint: row.usedHint,
             feedback: row.feedback,
-            modelResult: row.modelResult,
-            modelBasis: row.modelBasis,
+            gradingJson: row.gradingJson,
             submittedAt: row.submittedAt,
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
@@ -771,11 +809,7 @@ class EvidenceRepository {
       (db) => db.evidenceAnswerSources().get(),
     );
     for (final row in answers) {
-      final content = answerText(
-        row.answerText,
-        row.solutionNote,
-        row.feedback,
-      );
+      final content = answerText(row.answerText, row.approach, row.feedback);
       if (content.trim().isEmpty) continue;
       result.add(
         SemanticSource(
@@ -839,7 +873,9 @@ class EvidenceRepository {
       );
     }
     final questions = await _db.rawQuery(
-      "SELECT q.id, q.origin_link, q.material_id, q.page_no, q.updated_at, "
+      'SELECT q.id, $_questionOriginSql AS origin_link, '
+      '$_questionMaterialSql AS material_id, $_questionPageSql AS page_no, '
+      'q.updated_at, '
       'length(q.stem) AS stem_length, '
       'length(q.reference_solution) AS solution_length, '
       'length(CAST(q.stem AS BLOB)) AS stem_bytes, '
@@ -876,7 +912,7 @@ class EvidenceRepository {
       );
     }
     final messages = await _db.rawQuery(
-      'SELECT m.id, m.conversation_id, c.material_id, '
+      'SELECT m.id, m.conversation_id, $_conversationMaterialSql AS material_id, '
       'm.created_at, m.updated_at, length(m.content) AS content_length, '
       'length(CAST(m.content AS BLOB)) AS content_bytes '
       'FROM message m JOIN conversation c ON c.id = m.conversation_id '
@@ -903,19 +939,20 @@ class EvidenceRepository {
       );
     }
     final answers = await _db.rawQuery(
-      'SELECT a.id, a.question_id, q.origin_link, q.material_id, '
+      'SELECT a.id, a.question_id, $_questionOriginSql AS origin_link, '
+      '$_questionMaterialSql AS material_id, '
       'a.submitted_at, a.updated_at, '
       'length(a.answer_text) AS answer_length, '
-      'length(a.solution_note) AS solution_length, '
+      'length(a.approach) AS solution_length, '
       'length(a.feedback) AS feedback_length, '
       'length(CAST(a.answer_text AS BLOB)) AS answer_bytes, '
-      'length(CAST(a.solution_note AS BLOB)) AS solution_bytes, '
+      'length(CAST(a.approach AS BLOB)) AS solution_bytes, '
       'length(CAST(a.feedback AS BLOB)) AS feedback_bytes '
       'FROM attempt a JOIN question q ON q.id = a.question_id '
       'WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL '
       'AND a.submitted_at IS NOT NULL '
       "AND (trim(coalesce(a.answer_text, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
-      "OR trim(coalesce(a.solution_note, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
+      "OR trim(coalesce(a.approach, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
       "OR trim(coalesce(a.feedback, ''), char(9, 10, 11, 12, 13, 32)) <> '') "
       'ORDER BY a.submitted_at DESC, a.id DESC',
     );
@@ -1067,11 +1104,7 @@ class EvidenceRepository {
             db.evidenceAnswersCurrent(jsonEncode(attemptIds.toList())).get(),
       );
       for (final row in rows) {
-        final content = answerText(
-          row.answerText,
-          row.solutionNote,
-          row.feedback,
-        );
+        final content = answerText(row.answerText, row.approach, row.feedback);
         if (content.trim().isEmpty) continue;
         final locator = SemanticLocator(
           kind: EvidenceKind.answer.value,
@@ -1174,11 +1207,7 @@ class EvidenceRepository {
             db.evidenceAnswersCurrent(jsonEncode(attemptIds.toList())).get(),
       );
       for (final row in rows) {
-        final content = answerText(
-          row.answerText,
-          row.solutionNote,
-          row.feedback,
-        );
+        final content = answerText(row.answerText, row.approach, row.feedback);
         versions[EvidenceId.attempt(row.id).value] = evidenceSourceVersion(
           content,
           row.submittedAt,
@@ -1246,11 +1275,7 @@ class EvidenceRepository {
           (db) => db.evidenceAnswerSource(attemptId).getSingleOrNull(),
         );
         if (row == null) return null;
-        final content = answerText(
-          row.answerText,
-          row.solutionNote,
-          row.feedback,
-        );
+        final content = answerText(row.answerText, row.approach, row.feedback);
         return SemanticSource(
           locator: locator,
           content: content,
@@ -1332,11 +1357,7 @@ class EvidenceRepository {
           (db) => db.evidenceAttemptSourceById(rowKey).getSingleOrNull(),
         );
         if (row == null) return null;
-        final content = answerText(
-          row.answerText,
-          row.solutionNote,
-          row.feedback,
-        );
+        final content = answerText(row.answerText, row.approach, row.feedback);
         if (content.trim().isEmpty) return null;
         return SemanticSource(
           locator: SemanticLocator(
@@ -1402,8 +1423,9 @@ class EvidenceRepository {
           markMissing(ids, foundIds);
         case 'question':
           final found = await _db.rawQuery(
-            'SELECT id, origin_link, material_id, page_no FROM question '
-            'WHERE id IN (SELECT value FROM json_each(?))',
+            'SELECT q.id, $_questionOriginSql AS origin_link, '
+            '$_questionMaterialSql AS material_id, $_questionPageSql AS page_no '
+            'FROM question q WHERE q.id IN (SELECT value FROM json_each(?))',
             [requested],
           );
           final foundIds = <String>{};
@@ -1424,7 +1446,8 @@ class EvidenceRepository {
           markMissing(ids, foundIds);
           // 题目被删或恢复会改变其作答是否仍是索引来源，所以一并带上作答。
           final attempts = await _db.rawQuery(
-            'SELECT a.id, a.question_id, q.origin_link, q.material_id '
+            'SELECT a.id, a.question_id, $_questionOriginSql AS origin_link, '
+            '$_questionMaterialSql AS material_id '
             'FROM attempt a JOIN question q ON q.id = a.question_id '
             'WHERE a.question_id IN (SELECT value FROM json_each(?))',
             [requested],
@@ -1444,7 +1467,8 @@ class EvidenceRepository {
           }
         case 'message':
           final found = await _db.rawQuery(
-            'SELECT m.id, m.conversation_id, c.material_id '
+            'SELECT m.id, m.conversation_id, '
+            '$_conversationMaterialSql AS material_id '
             'FROM message m LEFT JOIN conversation c '
             'ON c.id = m.conversation_id '
             'WHERE m.id IN (SELECT value FROM json_each(?))',
@@ -1467,7 +1491,8 @@ class EvidenceRepository {
           markMissing(ids, foundIds);
         case 'attempt':
           final found = await _db.rawQuery(
-            'SELECT a.id, a.question_id, q.origin_link, q.material_id '
+            'SELECT a.id, a.question_id, $_questionOriginSql AS origin_link, '
+            '$_questionMaterialSql AS material_id '
             'FROM attempt a LEFT JOIN question q ON q.id = a.question_id '
             'WHERE a.id IN (SELECT value FROM json_each(?))',
             [requested],
@@ -1520,7 +1545,8 @@ class EvidenceRepository {
           );
           markMissing(ids, {for (final row in found) row['id'] as String});
           final messages = await _db.rawQuery(
-            'SELECT m.id, m.conversation_id, c.material_id '
+            'SELECT m.id, m.conversation_id, '
+            '$_conversationMaterialSql AS material_id '
             'FROM message m LEFT JOIN conversation c '
             'ON c.id = m.conversation_id '
             'WHERE m.conversation_id IN (SELECT value FROM json_each(?))',
@@ -1641,7 +1667,7 @@ class EvidenceRepository {
       final pages = db.alias(db.materialPages, 'mp');
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope).material(materials, pages),
+        EvidenceScopeRule(db, scope).material(materials, pages),
       );
       final where = [
         ...before,
@@ -1735,7 +1761,7 @@ class EvidenceRepository {
       final messages = db.alias(db.messages, 'm');
       final scopeSql = renderInSql(
         db,
-        EvidenceScopeRule(scope).message(conversations, messages),
+        EvidenceScopeRule(db, scope).message(conversations, messages),
       );
       final where = [
         ...before,
@@ -1812,6 +1838,7 @@ class EvidenceRepository {
       final scopeSql = renderInSql(
         db,
         EvidenceScopeRule(
+          db,
           scope,
           helpThreadQuestionId: helpThreadQuestionId,
         ).question(questions),
@@ -1828,8 +1855,9 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT q.id, q.origin_link, q.material_id, '
-            'q.page_no, q.stem, q.image_hashes_json, q.reference_solution, '
+            'SELECT q.id, $_questionOriginSql AS origin_link, '
+            '$_questionMaterialSql AS material_id, $_questionPageSql AS page_no, '
+            'q.stem, q.image_hashes_json, q.reference_solution, '
             'q.created_at, q.updated_at '
             'FROM question q '
             'WHERE ${where.join(' AND ')} '
@@ -1896,8 +1924,15 @@ class EvidenceRepository {
     final before = <String>['a.submitted_at IS NOT NULL'];
     final beforeArgs = <Object>[];
     if (excludeConversationId != null) {
-      before.add('(q.origin_link IS NULL OR q.origin_link NOT LIKE ?)');
-      beforeArgs.add('zhixin://conversation/$excludeConversationId%');
+      before.add(
+        'NOT EXISTS (SELECT 1 FROM link l LEFT JOIN message msg ON '
+        "l.target_table = 'message' AND msg.id = l.target_id "
+        "WHERE l.source_table = 'question' AND l.source_id = q.id "
+        "AND l.kind = 'origin' AND l.deleted_at IS NULL AND "
+        "((l.target_table = 'conversation' AND l.target_id = ?) "
+        'OR msg.conversation_id = ?))',
+      );
+      beforeArgs.addAll([excludeConversationId, excludeConversationId]);
     }
     final submittedAfter = _answerAfter(after?.answer);
     if (submittedAfter.sql.isNotEmpty) {
@@ -1906,7 +1941,7 @@ class EvidenceRepository {
     }
     final match = literalMatchAny([
       'a.answer_text',
-      'a.solution_note',
+      'a.approach',
       'a.feedback',
     ], text);
     final rows = await _db.selectGenerated((db) async {
@@ -1916,6 +1951,7 @@ class EvidenceRepository {
       final scopeSql = renderInSql(
         db,
         EvidenceScopeRule(
+          db,
           scope,
           helpThreadQuestionId: helpThreadQuestionId,
         ).answer(questions, attempts),
@@ -1932,8 +1968,9 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT a.id, a.question_id, a.answer_text, a.solution_note, '
-            'a.feedback, a.submitted_at, q.origin_link, q.material_id, q.page_no '
+            'SELECT a.id, a.question_id, a.answer_text, a.approach, '
+            'a.feedback, a.submitted_at, $_questionOriginSql AS origin_link, '
+            '$_questionMaterialSql AS material_id, $_questionPageSql AS page_no '
             'FROM attempt a JOIN question q ON q.id = a.question_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_answerOrder LIMIT ?',
@@ -1949,7 +1986,7 @@ class EvidenceRepository {
     for (final row in rows) {
       final content = answerText(
         row.read<String>('answer_text'),
-        row.read<String>('solution_note'),
+        row.read<String>('approach'),
         row.read<String>('feedback'),
       );
       final offset = _literalOffset(content, null, text);
@@ -2069,6 +2106,6 @@ class _CurrentRows {
 
   final Map<String, EvidenceMaterialPagesCurrentResult> pages;
   final Map<String, EvidenceMessagesCurrentResult> messages;
-  final Map<String, QuestionRow> questions;
+  final Map<String, EvidenceQuestionsCurrentResult> questions;
   final Map<String, EvidenceAnswersCurrentResult> answers;
 }

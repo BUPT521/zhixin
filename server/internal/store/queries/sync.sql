@@ -6,7 +6,7 @@
 -- ---- 账号同步状态与行级 LWW 读写 ----
 
 -- name: SyncAccount :one
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, legacy_baseline
 FROM sync_account
 WHERE user_id = sqlc.arg(user_id);
 
@@ -16,7 +16,7 @@ VALUES (sqlc.arg(user_id))
 ON CONFLICT (user_id) DO NOTHING;
 
 -- name: LockSyncAccount :one
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, legacy_baseline
 FROM sync_account
 WHERE user_id = sqlc.arg(user_id)
 FOR UPDATE;
@@ -58,7 +58,7 @@ WHERE user_id = sqlc.arg(user_id);
 
 -- name: RebaselineSyncAccount :one
 UPDATE sync_account
-SET head = sqlc.arg(head), generation = sync_account.generation + 1, updated_at = now()
+SET head = sqlc.arg(head), legacy_baseline = false, generation = sync_account.generation + 1, updated_at = now()
 WHERE user_id = sqlc.arg(user_id)
 RETURNING head, generation, updated_at;
 

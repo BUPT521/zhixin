@@ -23,7 +23,7 @@ func TestSyncStoreContract(t *testing.T) {
 
 	res, err := st.Push(ctx, "u-contract", 1, []syncsvc.RowInput{
 		{
-			TableName: api.LearningGoal,
+			TableName: api.Tag,
 			RowID:     "g1",
 			UpdatedAt: base,
 			Payload:   json.RawMessage(`{"id":"g1","title":"高数"}`),
@@ -36,7 +36,7 @@ func TestSyncStoreContract(t *testing.T) {
 	// 同时间戳重放应幂等不覆写、不递增 head。
 	replay, err := st.Push(ctx, "u-contract", 1, []syncsvc.RowInput{
 		{
-			TableName: api.LearningGoal,
+			TableName: api.Tag,
 			RowID:     "g1",
 			UpdatedAt: base,
 			Payload:   json.RawMessage(`{"id":"g1","title":"高数"}`),
@@ -50,7 +50,7 @@ func TestSyncStoreContract(t *testing.T) {
 	delTime := base.Add(time.Second)
 	delRes, err := st.Push(ctx, "u-contract", 1, []syncsvc.RowInput{
 		{
-			TableName: api.LearningGoal,
+			TableName: api.Tag,
 			RowID:     "g1",
 			UpdatedAt: delTime,
 			DeletedAt: &delTime,
@@ -77,9 +77,9 @@ func TestDedupeRebaselineRows(t *testing.T) {
 	t2 := t1.Add(time.Second)
 	del := t2
 	rows := []syncsvc.RowInput{
-		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t2, Payload: json.RawMessage(`{"v":2}`)},
-		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t1, Payload: json.RawMessage(`{"v":1}`)},
-		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t2, DeletedAt: &del},
+		{TableName: api.Tag, RowID: "g1", UpdatedAt: t2, Payload: json.RawMessage(`{"v":2}`)},
+		{TableName: api.Tag, RowID: "g1", UpdatedAt: t1, Payload: json.RawMessage(`{"v":1}`)},
+		{TableName: api.Tag, RowID: "g1", UpdatedAt: t2, DeletedAt: &del},
 		{TableName: api.Memory, RowID: "m1", UpdatedAt: t1, Payload: json.RawMessage(`{"m":1}`)},
 	}
 	got := dedupeRebaselineRows(rows)

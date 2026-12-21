@@ -1,4 +1,4 @@
--- 轻量待办事项查询（Schema 42）。
+-- 轻量待办事项查询（Schema 43）。
 
 import '../tables.dart';
 
@@ -24,15 +24,14 @@ ORDER BY
 
 insertPlanItem:
 INSERT INTO plan_item
-  (id, question_id, title, status, start_at,
+  (id, title, status, start_at,
    created_at, updated_at, deleted_at)
 VALUES
-  (:id, :questionId, :title, :status, :startAt,
+  (:id, :title, :status, :startAt,
    :stamp, :stamp, NULL);
 
 updatePlanItem:
 UPDATE plan_item SET
-  question_id = :questionId,
   title = :title,
   start_at = :startAt,
   updated_at = :stamp

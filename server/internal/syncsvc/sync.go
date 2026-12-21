@@ -52,6 +52,7 @@ const (
 
 var (
 	ErrInvalid            = errors.New("sync: invalid request")
+	ErrLegacyBaseline     = errors.New("sync: legacy baseline requires confirmed replacement")
 	ErrBaselineChanged    = errors.New("sync: baseline changed")
 	ErrGenerationMismatch = errors.New("sync: cloud generation mismatch")
 	ErrPushTooLarge       = errors.New("sync: push exceeds size limit")

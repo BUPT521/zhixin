@@ -31,7 +31,7 @@ WHERE a.deleted_at IS NULL
   AND q.deleted_at IS NULL
   AND (
     TRIM(a.answer_text) <> ''
-    OR TRIM(a.solution_note) <> ''
+    OR TRIM(a.approach) <> ''
     OR TRIM(a.feedback) <> ''
     OR a.is_correct IS NOT NULL
   )
@@ -60,13 +60,10 @@ LIMIT ?
     final rows = await _db.rawQuery(
       '''
 SELECT m.id, m.title, m.last_read_page, m.updated_at,
-  CASE
-    WHEN m.total_pages > 0 THEN m.total_pages
-    ELSE (
-      SELECT COUNT(*) FROM material_page p
-      WHERE p.material_id = m.id AND p.deleted_at IS NULL
-    )
-  END AS total_pages
+  (
+    SELECT MAX(page_no) FROM material_page p
+    WHERE p.material_id = m.id AND p.deleted_at IS NULL
+  ) AS total_pages
 FROM material m
 WHERE m.deleted_at IS NULL
   AND (m.last_read_page > 1 OR m.updated_at <> m.created_at)
@@ -95,7 +92,7 @@ SELECT
   EXISTS(SELECT 1 FROM material WHERE deleted_at IS NULL) AS has_material,
   EXISTS(SELECT 1 FROM conversation WHERE deleted_at IS NULL) AS has_conversation,
   EXISTS(SELECT 1 FROM plan_item WHERE deleted_at IS NULL) AS has_plan,
-  EXISTS(SELECT 1 FROM learning_goal WHERE deleted_at IS NULL) AS has_goal
+  EXISTS(SELECT 1 FROM tag WHERE deleted_at IS NULL AND is_pinned = 1) AS has_goal
 ''');
     if (rows.isEmpty) return false;
     final row = rows.first;

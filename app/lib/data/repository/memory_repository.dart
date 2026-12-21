@@ -2,6 +2,7 @@ import '../../domain/models/memory_draft.dart' show memoryContentLimit;
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
+import 'link_repository.dart' as links;
 import '../../domain/models/memory.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/time_format.dart';
@@ -30,7 +31,6 @@ class MemoryRepository {
     required String content,
     required bool isPinned,
     required String? validUntil,
-    required String? link,
     required String createdAt,
     required String updatedAt,
     required String? deletedAt,
@@ -39,29 +39,48 @@ class MemoryRepository {
     content: content,
     isPinned: isPinned,
     validUntil: optionalDateTime(validUntil),
-    link: ZhixinLink.tryParse(link),
     createdAt: optionalDateTime(createdAt),
     updatedAt: optionalDateTime(updatedAt),
     deletedAt: optionalDateTime(deletedAt),
   );
 
+  /// 给一批记忆补上 `origin` 指向的出处；出处变化不改记忆行本身。
+  Future<List<Memory>> _withLinks(
+    List<Memory> items, {
+    WriteTransaction? transaction,
+  }) async {
+    if (items.isEmpty) return items;
+    final executor = writeExecutor(transaction, _db);
+    final related = await links.relations(
+      executor,
+      'memory',
+      items.map((memory) => memory.id),
+    );
+    return [
+      for (final memory in items)
+        if (related[memory.id]?.origin case final origin?)
+          memory.copyWith(link: origin)
+        else
+          memory,
+    ];
+  }
+
   Future<List<Memory>> list({bool includeDeleted = false}) async {
     final rows = await _db.selectGenerated(
       (db) => db.listMemories(includeDeleted ? 1 : 0).get(),
     );
-    return [
+    return _withLinks([
       for (final row in rows)
         _fromParts(
           id: row.id,
           content: row.content,
           isPinned: row.isPinned,
           validUntil: row.validUntil,
-          link: row.link,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
           deletedAt: row.deletedAt,
         ),
-    ];
+    ]);
   }
 
   Future<Memory?> byId(String id, {WriteTransaction? transaction}) async {
@@ -70,16 +89,18 @@ class MemoryRepository {
       (db) => db.memoryById(id).getSingleOrNull(),
     );
     if (row == null) return null;
-    return _fromParts(
-      id: row.id,
-      content: row.content,
-      isPinned: row.isPinned,
-      validUntil: row.validUntil,
-      link: row.link,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      deletedAt: row.deletedAt,
-    );
+    final items = await _withLinks([
+      _fromParts(
+        id: row.id,
+        content: row.content,
+        isPinned: row.isPinned,
+        validUntil: row.validUntil,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        deletedAt: row.deletedAt,
+      ),
+    ], transaction: transaction);
+    return items.first;
   }
 
   /// 组装上下文时取用的有效记忆：未过期，置顶常驻条目与最近更新排在前面。
@@ -90,19 +111,18 @@ class MemoryRepository {
     final rows = await _db.selectGenerated(
       (db) => db.memoriesForContext(formatDateTime(now), limit).get(),
     );
-    return [
+    return _withLinks([
       for (final row in rows)
         _fromParts(
           id: row.id,
           content: row.content,
           isPinned: row.isPinned,
           validUntil: row.validUntil,
-          link: row.link,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
           deletedAt: row.deletedAt,
         ),
-    ];
+    ]);
   }
 
   Future<String> create({
@@ -126,10 +146,10 @@ class MemoryRepository {
           text,
           isPinned,
           validUntil == null ? null : formatDateTime(validUntil),
-          link?.uri,
           txn.stamp,
         ),
       );
+      await links.setOrigin(txn, 'memory', memoryId, link);
       await txn.enqueueOutbox('memory', memoryId);
     });
     return memoryId;
@@ -154,9 +174,14 @@ class MemoryRepository {
         'content': text,
         'is_pinned': isPinned,
         'valid_until': validUntil == null ? null : formatDateTime(validUntil),
-        'link': link?.uri,
       }),
     );
+    if (link != null) {
+      await _scope(
+        transaction,
+        (txn) => links.setOrigin(txn, 'memory', id, link),
+      );
+    }
   }
 
   Future<void> delete(String id, {WriteTransaction? transaction}) =>

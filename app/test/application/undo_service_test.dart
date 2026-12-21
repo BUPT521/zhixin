@@ -17,10 +17,7 @@ void main() {
     final id = await receipts.create(
       actionKind: 'create_goal',
       summary: '新建课程',
-      undoPayloadJson: jsonEncode({
-        'table': 'learning_goal',
-        'row_id': 'goal-1',
-      }),
+      undoPayloadJson: jsonEncode({'table': 'tag', 'row_id': 'goal-1'}),
     );
 
     final row = (await selectRows(
@@ -39,9 +36,9 @@ void main() {
   test('同一条回执被同时撤销时只应用一次，第二次返回已撤销说明', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
-    await insertRow(rig.raw, 'learning_goal', {
+    await insertRow(rig.raw, 'tag', {
       'id': 'goal-1',
-      'title': '撤销课程',
+      'name': '撤销课程',
       'created_at': '2026-12-16 09:00:00',
       'updated_at': '2026-12-16 09:00:00',
     });
@@ -51,7 +48,7 @@ void main() {
       'summary': '新建课程',
       'undo_payload_json': jsonEncode({
         'op': 'undo_create',
-        'table': 'learning_goal',
+        'table': 'tag',
         'row_id': 'goal-1',
       }),
       'created_at': '2026-12-16 09:00:00',
@@ -75,7 +72,7 @@ void main() {
     });
     final goal = (await selectRows(
       rig.raw,
-      'learning_goal',
+      'tag',
       where: 'id = ?',
       whereArgs: ['goal-1'],
     )).single;
@@ -99,7 +96,6 @@ void main() {
       'stem': '若 f(x)=x^2+1，求 f(2) 的值。',
       'mastery': 'vague',
       'interval_days': 1,
-      'review_count': 1,
       'next_review_at': '2026-12-19T17:18:01.060Z',
       'created_at': '2026-12-18T17:07:55.969Z',
       'updated_at': '2026-12-18T18:54:25.820Z',
@@ -109,7 +105,7 @@ void main() {
       'question_id': questionId,
       'answer_text': '2+1=3',
       'is_correct': 0,
-      'model_result': 'wrong',
+      'grading_json': '{"result":"wrong"}',
       'created_at': '2026-12-18T18:50:43.338Z',
       'updated_at': '2026-12-18T18:56:18.064Z',
     });
@@ -132,7 +128,6 @@ void main() {
       'question',
       {
         'mastery': 'unmastered',
-        'review_count': 2,
         'next_review_at': '2026-12-19T19:01:35.398Z',
         'updated_at': '2026-12-18T19:01:35.411Z',
       },
@@ -216,7 +211,6 @@ void main() {
       whereArgs: [questionId],
     )).single;
     expect(question['mastery'], 'vague');
-    expect(question['review_count'], 1);
     expect(question['next_review_at'], '2026-12-19T17:18:01.060Z');
     final attempt = (await selectRows(
       rig.raw,

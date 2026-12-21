@@ -13,6 +13,10 @@ import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v5.dart';
+import '../../domain/rules/uuid_v7.dart';
+import '../../domain/rules/builtin_personas.dart';
+import '../../domain/models/chat_message_payload.dart';
+import 'schema_increment.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../asset_store.dart';
 import '../attachment_store.dart' show AttachmentColumns;
@@ -24,7 +28,7 @@ import 'raw_executor.dart';
 import 'sql.dart';
 import 'sqlite_settings.dart';
 
-/// 从这一版起的本地库提供无损数据转换升级至 schema 42。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 43。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
 class ClientSchemaDowngradeUnsupported implements Exception {
@@ -51,7 +55,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并从 v33–v41 无损转换升级至 schema 42（01 §7.4）。
+/// 打开本地库前检查并从 v33–v42 无损转换升级至 schema 43（01 §7.4）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -120,6 +124,10 @@ Future<void> _upgradeDatabase({
   }
 
   await _deleteUpgradeArtifacts(path);
+  if (fromVersion >= 43) {
+    upgradeFrozenSchema(path, targetVersion: zhixinSchemaVersion, now: now);
+    return;
+  }
   final snapshotPath = '$path$_upgradeSnapshotSuffix';
   final tempDbPath = '$path$_upgradeTempSuffix';
   try {
@@ -140,9 +148,17 @@ Future<void> _upgradeDatabase({
           );
     final v40Data = fromVersion < 40 ? _projectToV40(rawBundle) : rawBundle;
     final v41Data = fromVersion < 41 ? _projectToV41(v40Data) : v40Data;
-    final v42Data = _projectToV42(v41Data);
-    final requiredHashes = _collectProjectedAssets(v42Data.syncedRows);
+    final v42Data = fromVersion < 42 ? _projectToV42(v41Data) : v41Data;
+    final v43Data = _projectToV43(v42Data, snapshot.metaRows, now);
+    final requiredHashes = _collectProjectedAssets(v43Data.syncedRows);
     for (final hash in requiredHashes) {
+      if (fromVersion == 42) {
+        final file = AssetStore.fileInRoot(assetsDir, hash);
+        if (await file.exists() &&
+            AssetStore.hashBytes(await file.readAsBytes()) == hash) {
+          continue;
+        }
+      }
       if (!snapshot.assetLengths.containsKey(hash)) {
         throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
       }
@@ -160,7 +176,7 @@ Future<void> _upgradeDatabase({
         await _populateUpgradedDatabaseV37(
           txn,
           snapshot: snapshot,
-          v37Data: v42Data,
+          v37Data: v43Data,
           now: now,
         );
       });
@@ -168,7 +184,7 @@ Future<void> _upgradeDatabase({
       await _verifyUpgradedDatabaseV37(
         tempRaw,
         assets: assets,
-        expectedRows: v42Data.syncedRows,
+        expectedRows: v43Data.syncedRows,
         requiredAssets: requiredHashes,
       );
       await tempRaw.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -320,7 +336,19 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'assessment')
         : const <Map<String, Object?>>[];
 
-    final sourceTables = fromVersion >= 37
+    final sourceTables = fromVersion == 42
+        ? const [
+            'learning_goal',
+            'material',
+            'material_page',
+            'question',
+            'attempt',
+            'conversation',
+            'message',
+            'plan_item',
+            'memory',
+          ]
+        : fromVersion >= 37
         ? _legacySyncedTableNames
         : _legacyBusinessTables;
     final legacyTables = <String, Map<String, Map<String, Object?>>>{};
@@ -385,7 +413,7 @@ Future<_LegacySnapshot> _readLegacySnapshot(
     return _LegacySnapshot(
       legacyTables: legacyTables,
       assessments: assessmentRows,
-      metaRows: metaRows,
+      metaRows: [...metaRows],
       assetLengths: assetLengths,
     );
   } finally {
@@ -1322,6 +1350,250 @@ _V37UpgradeBundle _projectV36ToV37(
   return _V37UpgradeBundle(syncedRows: out);
 }
 
+typedef _Row = Map<String, Object?>;
+
+_V37UpgradeBundle _projectToV43(
+  _V37UpgradeBundle bundle,
+  List<_Row> meta,
+  DateTime now,
+) {
+  final old = bundle.syncedRows;
+  final rows = {
+    for (final table in syncedTableNames)
+      table: <_Row>[
+        for (final row in old[table] ?? const <_Row>[]) {...row},
+      ],
+  };
+  final pageIds = <String, String>{}, pages = <String, String>{};
+  for (final page in rows['material_page']!) {
+    final pair = "${page['material_id']}|${page['page_no']}";
+    final id = uuidV5('material_page|$pair');
+    pageIds[page['id']! as String] = id;
+    pages[pair] = id;
+    page['id'] = id;
+    final image = page.remove('image_hash');
+    page['image_hashes_json'] = jsonEncode([
+      if (image is String && image.isNotEmpty) image,
+    ]);
+  }
+  final linkIds = <String>{};
+  void link(
+    _Row row,
+    String kind,
+    String source,
+    String target,
+    Object? id, {
+    String? sourceId,
+  }) {
+    if (id is! String || id.isEmpty) return;
+    final from = sourceId ?? row['id']! as String;
+    final key = uuidV5('link|$kind|$source|$from|$target|$id');
+    if (!linkIds.add(key)) return;
+    rows['link']!.add({
+      'id': key,
+      'kind': kind,
+      'source_table': source,
+      'source_id': from,
+      'target_table': target,
+      'target_id': id,
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+    });
+  }
+
+  final tags = <String, String>{}, ids = <String>{};
+  for (final goal in old['learning_goal'] ?? const <_Row>[]) {
+    final tag = {...goal, 'is_pinned': 1};
+    tag['name'] = tag.remove('title');
+    rows['tag']!.add(tag);
+    final id = tag['id']! as String;
+    ids.add(id);
+    if (tag['deleted_at'] == null) {
+      tags.putIfAbsent(
+        normalizeKnowledgeTagName(tag['name']! as String),
+        () => id,
+      );
+    }
+  }
+  int invalid = 0;
+  Object? decode(Object? text) {
+    if (text is! String || text.isEmpty) return null;
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      invalid++;
+      return null;
+    }
+  }
+
+  for (final table in ['material', 'conversation', 'question']) {
+    for (final row in rows[table]!) {
+      link(row, 'tag', table, 'tag', row.remove('goal_id'));
+      if (table == 'material') {
+        if (row['source_kind'] == 'manual') row['source_kind'] = 'note';
+        row.remove('total_pages');
+        row.remove('parse_status');
+        continue;
+      }
+      final material = row.remove('material_id');
+      final no = row.remove('page_no');
+      final page = pages['$material|$no'];
+      link(
+        row,
+        'about',
+        table,
+        page == null ? 'material' : 'material_page',
+        page ?? material,
+      );
+      if (table != 'question') continue;
+      row.remove('review_count');
+      final names = decode(row.remove('tags'));
+      if (names is List) {
+        for (final name in names.whereType<String>()) {
+          final normal = normalizeKnowledgeTagName(name);
+          if (normal.isEmpty) continue;
+          final id = tags.putIfAbsent(normal, () {
+            var id = uuidV5('tag|$normal');
+            if (ids.contains(id)) id = newUuidV7();
+            ids.add(id);
+            rows['tag']!.add({
+              'id': id,
+              'name': name.trim(),
+              'is_pinned': 0,
+              'created_at': row['created_at'],
+              'updated_at': row['updated_at'],
+            });
+            return id;
+          });
+          link(row, 'tag', table, 'tag', id);
+        }
+      }
+    }
+  }
+  for (final table in ['question', 'memory']) {
+    for (final row in rows[table]!) {
+      final raw =
+          row.remove(table == 'question' ? 'origin_link' : 'link') as String?;
+      if (raw == null || raw.isEmpty) continue;
+      final target =
+          ZhixinLink.tryParse(
+            raw.replaceFirst('zhixin://learning_goal/', 'zhixin://tag/'),
+          ) ??
+          ZhixinLink.tryParse(raw);
+      if (target == null) {
+        invalid++;
+        continue;
+      }
+      final kind = target.kind.value;
+      link(
+        row,
+        'origin',
+        table,
+        target.messageId != null
+            ? 'message'
+            : kind == 'learning_goal'
+            ? 'tag'
+            : kind,
+        target.messageId ??
+            (kind == 'material_page' ? pageIds[target.id] : null) ??
+            target.id,
+      );
+    }
+  }
+  for (final item in rows['plan_item']!) {
+    link(item, 'about', 'plan_item', 'question', item.remove('question_id'));
+  }
+  for (final row in rows['attempt']!) {
+    row.remove('source_message_id');
+    row['approach'] = row.remove('solution_note') ?? '';
+    row['image_hashes_json'] = '[]';
+    final result = row.remove('model_result'),
+        basis = row.remove('model_basis');
+    if ([result, basis].any((x) => x is String && x.isNotEmpty)) {
+      row['grading_json'] = jsonEncode({'result': result, 'basis': basis});
+    }
+  }
+  for (final row in rows['message']!) {
+    final raw = row['structured_json'] as String?;
+    final data = decode(raw);
+    if (data is! Map) continue;
+    if (data['note_material_id'] case final String note) {
+      link(row, 'origin', 'material', 'message', row['id'], sourceId: note);
+    }
+    final payload = ChatMessagePayload.decode(raw)?.toJson();
+    if (payload != null) {
+      for (final key in [
+        'question_id',
+        'attempt_id',
+        'note_material_id',
+        'note_receipt_id',
+        'next_steps',
+      ]) {
+        payload.remove(key);
+      }
+      row['structured_json'] = payload.isEmpty ? null : jsonEncode(payload);
+    }
+  }
+  void cascade(String parent, String child, String column) {
+    final deleted = {
+      for (final row in rows[parent]!)
+        if (row['deleted_at'] != null) row['id']: row['deleted_at'],
+    };
+    for (final row in rows[child]!) {
+      final when = deleted[row[column]];
+      if (when != null && row['deleted_at'] == null) {
+        row['deleted_at'] = when;
+        row['updated_at'] = when;
+      }
+    }
+  }
+
+  cascade('question', 'attempt', 'question_id');
+  cascade('attempt', 'conversation', 'attempt_id');
+  cascade('conversation', 'message', 'conversation_id');
+  cascade('material', 'material_page', 'material_id');
+  for (final row in meta) {
+    final value = row['value'];
+    void setting(String key, Map data) {
+      final stamp = row['updated_at'] ?? formatDateTime(now);
+      rows['setting']!.add({
+        'id': uuidV5('setting|$key'),
+        'key': key,
+        'value_json': jsonEncode(data),
+        'created_at': stamp,
+        'updated_at': stamp,
+      });
+    }
+
+    if (row['key'] == 'persona.items') {
+      final items = decode(value);
+      if (items is List) {
+        for (final item in items.whereType<Map>()) {
+          final id = item['id'];
+          if (id is String &&
+              !isBuiltinPersonaId(id) &&
+              RegExp(r'^[a-z0-9_-]{1,115}$').hasMatch(id)) {
+            setting('persona.item.$id', item);
+          }
+        }
+      }
+    }
+    if (row['key'] == 'persona.active' &&
+        value is String &&
+        value != defaultPersonaId) {
+      setting('persona.active', {'id': value.isEmpty ? null : value});
+    }
+  }
+  if (invalid > 0) {
+    meta.add({
+      'key': 'schema43_projection_invalid',
+      'value': '$invalid',
+      'updated_at': formatDateTime(now),
+    });
+  }
+  return _V37UpgradeBundle(syncedRows: rows);
+}
+
 Future<void> _populateUpgradedDatabaseV37(
   RawExecutor txn, {
   required _LegacySnapshot snapshot,
@@ -1333,6 +1605,9 @@ Future<void> _populateUpgradedDatabaseV37(
     final key = row['key']! as String;
     if (key == syncProtocolVersionMetaKey ||
         key == 'schema_version' ||
+        key == 'persona.items' ||
+        key == 'persona.active' ||
+        key.contains('_delete:') ||
         key == 'revision_auto_retention_from' ||
         key == 'auto_retention_from' ||
         key == 'memory_usage_started_at' ||
@@ -1371,7 +1646,7 @@ Future<void> _populateUpgradedDatabaseV37(
       }, replace: true);
     }
   }
-  // schema 42 是 1.0.0 冻结前最后一次破坏性结构变更：旧云端可能残留已删表
+  // schema 43 是 1.0.0 冻结前最后一次破坏性结构变更：旧云端可能残留已删表
   // 的行，升级后强制用户确认按当前世代重建云端（ADR-0154 的代价与边界）。
   await insertRow(txn, 'app_meta', {
     'key': 'sync_restore_pending',
@@ -1411,11 +1686,11 @@ Future<void> _verifyUpgradedDatabaseV37(
   }
   final leftovers = await db.rawQuery(
     "SELECT name FROM sqlite_master WHERE type = 'table' "
-    "AND name IN ('knowledge_tag', 'question_tag', 'study_log', 'asset_object')",
+    "AND name IN ('learning_goal','knowledge_tag', 'question_tag', 'study_log', 'asset_object')",
   );
   if (leftovers.isNotEmpty) {
     throw ClientSchemaUpgradeFailed(
-      '升级后仍存在 schema 42 已删除的表：${leftovers.first['name']}',
+      '升级后仍存在 schema 43 已删除的表：${leftovers.first['name']}',
     );
   }
   for (final table in syncedTableNames) {

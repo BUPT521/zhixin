@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,7 +7,6 @@ import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
@@ -134,15 +135,24 @@ void main() {
         role: MessageRole.user,
         content: '第 8 题又做错了，怎么办',
       );
-      await scope!.testing.conversations.append(
+      final assistant = await scope!.testing.conversations.append(
         conversation,
         role: MessageRole.assistant,
         content: '先收下这条安排，再自己独立做一遍。',
-        payload: const ChatMessagePayload(
-          nextSteps: [
-            ChatNextStep(id: 's1', title: '再独立做一遍第 8 题', note: '合上笔记重新做一遍。'),
-          ],
-        ),
+      );
+      // 旧记录里还有 next_steps；43 起不再写入，这里直接落一份旧 JSON 供只读展示。
+      await updateRow(
+        scope!.testing.db,
+        'message',
+        {
+          'structured_json': jsonEncode({
+            'next_steps': [
+              {'id': 's1', 'title': '再独立做一遍第 8 题', 'note': '合上笔记重新做一遍。'},
+            ],
+          }),
+        },
+        where: 'id = ?',
+        whereArgs: [assistant.id],
       );
       return conversation;
     });

@@ -1,6 +1,8 @@
 /// 独立题目与作答尝试模型（01 `question`、`attempt`、ADR-0154、ADR-0155）。
 library;
 
+import 'dart:convert' show jsonDecode;
+
 import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
 import 'chat_message.dart';
@@ -35,6 +37,109 @@ enum AttemptModelResult implements CodedEnum {
       codedValueOr(AttemptModelResult.values, value, unknown: unknown);
 }
 
+/// 一次作答的批改结论（01 `attempt.grading_json`，清单 B8）。
+///
+/// 除固定的六项之外，模型以后给出的新键按 A3 原样保留在 [extra] 中，写回时
+/// 一并写进 `grading_json`，不因本版没有认识的键而丢弃。
+class AttemptGrading {
+  const AttemptGrading({
+    this.result,
+    this.basis,
+    this.firstErrorPoint,
+    this.suggestedMastery,
+    this.model,
+    this.gradedAt,
+    this.extra = const {},
+  });
+
+  final AttemptModelResult? result;
+  final String? basis;
+  final String? firstErrorPoint;
+  final QuestionMastery? suggestedMastery;
+  final String? model;
+  final DateTime? gradedAt;
+  final Map<String, Object?> extra;
+
+  static const Set<String> _knownKeys = {
+    'result',
+    'basis',
+    'first_error_point',
+    'suggested_mastery',
+    'model',
+    'graded_at',
+  };
+
+  /// 解析 `grading_json` 或已经解析好的对象；不是对象时返回 `null`。
+  static AttemptGrading? decode(Object? raw) {
+    var value = raw;
+    if (value is String) {
+      if (value.trim().isEmpty) return null;
+      try {
+        value = jsonDecode(value);
+      } on FormatException {
+        return null;
+      }
+    }
+    if (value is! Map) return null;
+    final data = <String, Object?>{
+      for (final entry in value.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    };
+    return AttemptGrading(
+      result: data['result'] is String
+          ? AttemptModelResult.fromValue(data['result'] as String)
+          : null,
+      basis: data['basis'] is String ? data['basis'] as String : null,
+      firstErrorPoint: data['first_error_point'] is String
+          ? data['first_error_point'] as String
+          : null,
+      suggestedMastery: data['suggested_mastery'] is String
+          ? QuestionMastery.fromValue(data['suggested_mastery'] as String)
+          : null,
+      model: data['model'] is String ? data['model'] as String : null,
+      gradedAt: data['graded_at'] is String
+          ? DateTime.tryParse(data['graded_at'] as String)
+          : null,
+      extra: {
+        for (final entry in data.entries)
+          if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
+      },
+    );
+  }
+
+  /// 写回 `grading_json` 的对象；空值不写入。
+  Map<String, Object?> toJson() => {
+    ...extra,
+    if (result != null && result != AttemptModelResult.unknown)
+      'result': result!.value,
+    if (basis != null) 'basis': basis,
+    if (firstErrorPoint != null) 'first_error_point': firstErrorPoint,
+    if (suggestedMastery != null) 'suggested_mastery': suggestedMastery!.value,
+    if (model != null) 'model': model,
+    if (gradedAt != null) 'graded_at': gradedAt!.toUtc().toIso8601String(),
+  };
+
+  bool get isEmpty =>
+      result == null &&
+      basis == null &&
+      firstErrorPoint == null &&
+      suggestedMastery == null &&
+      model == null &&
+      gradedAt == null &&
+      extra.isEmpty;
+
+  /// 与 [change] 合并，保留本版不认识的键。
+  AttemptGrading merge(AttemptGrading change) => AttemptGrading(
+    result: change.result ?? result,
+    basis: change.basis ?? basis,
+    firstErrorPoint: change.firstErrorPoint ?? firstErrorPoint,
+    suggestedMastery: change.suggestedMastery ?? suggestedMastery,
+    model: change.model ?? model,
+    gradedAt: change.gradedAt ?? gradedAt,
+    extra: {...extra, ...change.extra},
+  );
+}
+
 /// 独立题目与错题实体（01 `question`）。
 class Question {
   const Question({
@@ -48,7 +153,6 @@ class Question {
     this.referenceSolution = '',
     this.mastery = QuestionMastery.unmastered,
     this.intervalDays = 0,
-    this.reviewCount = 0,
     this.nextReviewAt,
     this.createdAt,
     this.updatedAt,
@@ -73,7 +177,6 @@ class Question {
   final List<String> tags;
   final QuestionMastery mastery;
   final int intervalDays;
-  final int reviewCount;
   final DateTime? nextReviewAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -117,7 +220,6 @@ class Question {
     String? referenceSolution,
     QuestionMastery? mastery,
     int? intervalDays,
-    int? reviewCount,
     DateTime? nextReviewAt,
     bool clearNextReview = false,
     DateTime? updatedAt,
@@ -135,7 +237,6 @@ class Question {
     referenceSolution: referenceSolution ?? this.referenceSolution,
     mastery: mastery ?? this.mastery,
     intervalDays: intervalDays ?? this.intervalDays,
-    reviewCount: reviewCount ?? this.reviewCount,
     nextReviewAt: clearNextReview ? null : (nextReviewAt ?? this.nextReviewAt),
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -151,14 +252,13 @@ class Attempt {
   const Attempt({
     required this.id,
     required this.questionId,
-    this.sourceMessageId,
     this.answerText = '',
-    this.solutionNote = '',
+    this.imageHashes = const [],
+    this.approach = '',
     this.isCorrect,
     this.usedHint = false,
     this.feedback = '',
-    this.modelResult,
-    this.modelBasis,
+    this.grading,
     this.submittedAt,
     this.createdAt,
     this.updatedAt,
@@ -167,20 +267,30 @@ class Attempt {
 
   final String id;
   final String questionId;
-  final String? sourceMessageId;
   final String answerText;
-  final String solutionNote;
+
+  /// 作答图片的内容哈希（01 `attempt.image_hashes_json`，清单 B6）。
+  final List<String> imageHashes;
+
+  /// 作答思路（01 `attempt.approach`，清单 B18）。
+  final String approach;
   final bool? isCorrect;
 
   /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
   final bool usedHint;
   final String feedback;
-  final AttemptModelResult? modelResult;
-  final String? modelBasis;
+
+  /// 模型批改结论（01 `attempt.grading_json`）；用户改判的 [isCorrect] 与它分开。
+  final AttemptGrading? grading;
   final DateTime? submittedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
+
+  AttemptModelResult? get modelResult => grading?.result;
+  String? get modelBasis => grading?.basis;
+  String? get firstErrorPoint => grading?.firstErrorPoint;
+  QuestionMastery? get suggestedMastery => grading?.suggestedMastery;
 
   bool get submitted => submittedAt != null;
   bool get isOpen => submittedAt == null;
@@ -195,25 +305,24 @@ class Attempt {
 
   Attempt copyWith({
     String? answerText,
-    String? solutionNote,
+    List<String>? imageHashes,
+    String? approach,
     bool? isCorrect,
     bool? usedHint,
     String? feedback,
-    AttemptModelResult? modelResult,
-    String? modelBasis,
+    AttemptGrading? grading,
     DateTime? submittedAt,
     DateTime? updatedAt,
   }) => Attempt(
     id: id,
     questionId: questionId,
-    sourceMessageId: sourceMessageId,
     answerText: answerText ?? this.answerText,
-    solutionNote: solutionNote ?? this.solutionNote,
+    imageHashes: imageHashes ?? this.imageHashes,
+    approach: approach ?? this.approach,
     isCorrect: isCorrect ?? this.isCorrect,
     usedHint: usedHint ?? this.usedHint,
     feedback: feedback ?? this.feedback,
-    modelResult: modelResult ?? this.modelResult,
-    modelBasis: modelBasis ?? this.modelBasis,
+    grading: grading ?? this.grading,
     submittedAt: submittedAt ?? this.submittedAt,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,

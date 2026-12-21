@@ -10,14 +10,14 @@ void main() {
     final batches = <Set<String>>[];
     rig.db.onCommitted = batches.add;
 
-    await insertRow(rig.db, 'learning_goal', {
+    await insertRow(rig.db, 'tag', {
       'id': 'goal-committed',
-      'title': '复习线代',
+      'name': '复习线代',
       'created_at': '2026-11-10T09:00:00',
       'updated_at': '2026-11-10T09:00:00',
     });
     expect(batches, hasLength(1));
-    expect(batches.single, contains('learning_goal'));
+    expect(batches.single, contains('tag'));
 
     // 没有净变化的命令不形成提交，也不回调。
     await rig.db.runWrite((txn, _) async {});

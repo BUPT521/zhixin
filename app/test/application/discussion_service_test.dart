@@ -483,7 +483,7 @@ void main() {
     );
     final question = (await h.questions.byId(qid))!;
     expect(question.stem, '改写后的题干');
-    expect(question.pageNo, 1);
+    expect(question.pageNo, isNull, reason: '没有可指认的材料页时不落页码');
     await expectLater(
       h.service.renameQuestionProposalStem(
         conversationId: id,
@@ -551,8 +551,7 @@ void main() {
     expect(appended, original);
     final question = (await h.questions.byId(original))!;
     expect((question.stem, question.referenceSolution), ('原题', '原解法'));
-    final open = (await h.attempts.openFor(original))!;
-    expect(open.sourceMessageId, message.id);
+    expect(await h.attempts.openFor(original), isNotNull, reason: '追加会建立一条草稿');
     expect(await pending(), ['q2']);
     await expectLater(
       h.service.acceptQuestionProposal(
@@ -597,12 +596,12 @@ void main() {
       final draft = await h.attempts.ensureOpen(
         qid,
         draftText: '草稿',
-        solutionNote: '草稿思路',
+        approach: '草稿思路',
       );
       final result = await learning.submit(
         attemptId: draft.id,
         answerText: '答案',
-        solutionNote: '提交思路',
+        approach: '提交思路',
         isCorrect: false,
         tagNames: ['新标签'],
       );
@@ -621,7 +620,7 @@ void main() {
         // 不再只还原题目字段而留下已提交的作答（01 §6.1）。
         expect(restored.id, draft.id);
         expect(restored.answerText, '草稿');
-        expect(restored.solutionNote, '草稿思路');
+        expect(restored.approach, '草稿思路');
         expect(restored.isCorrect, isNull);
         expect(restored.submittedAt, isNull);
         expect((await h.questions.byId(qid))!.nextReviewAt, isNull);
@@ -1873,7 +1872,6 @@ void main() {
     await insertRow(h.db, 'memory', {
       'id': 'memory-1',
       'content': '以为条件概率和独立性等价',
-      'link': null,
       'valid_until': '2026-11-01T00:00:00',
       'created_at': '2026-11-01 09:00:00',
       'updated_at': '2026-11-01 09:00:00',
@@ -1926,7 +1924,6 @@ void main() {
     await insertRow(h.db, 'memory', {
       'id': 'memory-deleted',
       'content': '以为条件概率和独立性等价',
-      'link': null,
       'deleted_at': '2026-11-02T00:00:00',
       'created_at': '2026-11-01 09:00:00',
       'updated_at': '2026-11-01 09:00:00',
@@ -1934,7 +1931,6 @@ void main() {
     await insertRow(h.db, 'memory', {
       'id': 'memory-expired',
       'content': '本周晚上只有一小时',
-      'link': null,
       'valid_until': '2026-11-05T00:00:00',
       'created_at': '2026-11-01 09:00:00',
       'updated_at': '2026-11-01 09:00:00',

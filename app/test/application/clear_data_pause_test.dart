@@ -162,8 +162,8 @@ void main() {
     expect(await sync.repo.cursor(), (generation: 2, lastSeq: 1));
     expect(await sync.repo.pendingCount(), 0);
     expect(await sync.repo.needsRebaseline(), isFalse);
-    expect(await sync.repo.rowPayload('learning_goal', original), isNotNull);
-    expect(await sync.repo.rowPayload('learning_goal', local), isNull);
+    expect(await sync.repo.rowPayload('tag', original), isNotNull);
+    expect(await sync.repo.rowPayload('tag', local), isNull);
     expect(client.paths.where((p) => p.endsWith('/push')), hasLength(1));
   });
 

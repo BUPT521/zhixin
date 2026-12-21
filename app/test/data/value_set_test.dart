@@ -37,24 +37,14 @@ void main() {
     }
   });
 
-  test('每张表的 CHECK 值集合与 tables.dart 逐列相同', () {
-    final found = <String>{};
+  test('同步表不写字符串 CHECK，未知取值由读写端兜底', () {
     for (final table in actual.entries) {
-      for (final column in table.value.entries) {
-        final key = '${table.key}.${column.key}';
-        expect(
-          checkValueSets[key],
-          column.value,
-          reason: '$key 的 CHECK 取值与 checkValueSets 不一致',
-        );
-        found.add(key);
-      }
+      expect(
+        table.value,
+        isEmpty,
+        reason: '${table.key} 不应再限制字符串取值，新增取值不构成结构变化',
+      );
     }
-    expect(
-      found,
-      checkValueSets.keys.toSet(),
-      reason: '有字符串值集合没有登记到 checkValueSets',
-    );
   });
 
   test('有对应枚举的取值集合与枚举值相同', () {
@@ -63,16 +53,8 @@ void main() {
         MaterialSourceKind.values,
         (value) => value.value,
       ),
-      'material.parse_status': _enumValues<MaterialParseStatus>(
-        MaterialParseStatus.values,
-        (value) => value.value,
-      ),
       'question.mastery': _enumValues<QuestionMastery>(
         QuestionMastery.values,
-        (value) => value.value,
-      ),
-      'attempt.model_result': _enumValues<AttemptModelResult>(
-        AttemptModelResult.values,
         (value) => value.value,
       ),
       'message.role': _enumValues<MessageRole>(
@@ -102,7 +84,7 @@ void main() {
       'markdown',
       'text',
       'image',
-      'manual',
+      'note',
     ]);
     expect(materialParseStatuses, ['pending', 'ready', 'failed']);
     expect(questionMasteries, ['unmastered', 'vague', 'basic', 'mastered']);

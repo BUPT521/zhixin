@@ -14,7 +14,6 @@ import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/read_visibility.dart';
-import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
 import 'pdf_import.dart';
@@ -129,7 +128,7 @@ class MaterialService {
     final current = await materials.byId(materialId);
     if (current == null) return const WriteResult.skipped('这份材料已经不在');
     return transactions.run((txn) async {
-      final deletionId = newUuidV7();
+      final deletionId = txn.stamp;
       final applied = await materials.delete(
         materialId,
         deletionId: deletionId,
@@ -523,7 +522,7 @@ class MaterialService {
           'values': {
             'content': current.content,
             'label': current.label,
-            'image_hash': current.imageHash,
+            'image_hashes_json': jsonEncode(current.imageHashes),
           },
         }),
         transaction: txn,

@@ -6,17 +6,13 @@ void main() {
     // 同步回执与游标只写队列和 app_meta：再调度一轮就是空同步。
     expect(AppMaintenance.shouldScheduleSync({'app_meta'}), isFalse);
     expect(AppMaintenance.shouldScheduleSync({'sync_outbox'}), isFalse);
-    expect(AppMaintenance.shouldScheduleSync({'learning_goal'}), isFalse);
+    expect(AppMaintenance.shouldScheduleSync({'tag'}), isFalse);
     expect(
       AppMaintenance.shouldScheduleSync({'app_meta', 'sync_outbox'}),
       isFalse,
     );
     expect(
-      AppMaintenance.shouldScheduleSync({
-        'app_meta',
-        'sync_outbox',
-        'learning_goal',
-      }),
+      AppMaintenance.shouldScheduleSync({'app_meta', 'sync_outbox', 'tag'}),
       isTrue,
     );
   });

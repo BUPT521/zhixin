@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../rules/notices.dart';
+import '../rules/uuid_v5.dart';
 import 'json_extras.dart';
 import 'material.dart';
 import 'memory_draft.dart';
@@ -293,57 +294,236 @@ class ChatMessagePayload {
     noteReceiptId: noteReceiptId ?? this.noteReceiptId,
   );
 
-  Map<String, Object?> toJson() => {
-    ...extras,
-    if (helpKind != null) 'help_kind': helpKind,
-    if (reviewHelp) 'review_help': true,
-    if (questionId != null) 'question_id': questionId,
-    if (attemptId != null) 'attempt_id': attemptId,
-    if (fromModel != null) 'model': fromModel,
-    if (stopped) 'stopped': true,
-    if (interrupted) 'interrupted': true,
-    if (modelFailed) 'model_failed': true,
-    if (modelFailed && failureName != null) 'model_failure': failureName,
-    if (modelFailed && quotaReason != null) 'model_quota_reason': quotaReason,
-    if (notices.isNotEmpty)
-      'notices': [for (final notice in notices) notice.value],
-    if (memoryItems.isNotEmpty)
-      'memory_items': [for (final item in memoryItems) item.toJson()],
-    if (nextSteps.isNotEmpty)
-      'next_steps': [for (final step in nextSteps) step.toJson()],
-    if (citations.isNotEmpty)
-      'citations': [for (final citation in citations) citation.toJson()],
-    if (questionProposals.isNotEmpty)
-      'question_proposals': [for (final q in questionProposals) q.toJson()],
-    if (acceptedTitles.isNotEmpty) 'accepted': acceptedTitles.toList(),
-    if (acceptedStepIds.isNotEmpty) 'accepted_ids': acceptedStepIds.toList(),
-    if (dismissedTitles.isNotEmpty) 'dismissed': dismissedTitles.toList(),
-    if (dismissedStepIds.isNotEmpty) 'dismissed_ids': dismissedStepIds.toList(),
-    if (operations.isNotEmpty)
-      'operations': [for (final receipt in operations) receipt.toJson()],
-    if (usedPages.isNotEmpty)
-      'used_pages': [for (final page in usedPages) page.toJson()],
-    if (noteMaterialId != null) 'note_material_id': noteMaterialId,
-    if (noteReceiptId != null) 'note_receipt_id': noteReceiptId,
-  };
+  static String _pageRef(String id, int number) =>
+      'material_page/${uuidV5("material_page|$id|$number")}';
+
+  Map<String, Object?> _page(Map<String, Object?> raw) {
+    final id = raw.remove('material_id');
+    if (id is String && id.isNotEmpty && raw['page_no'] is int) {
+      raw['ref'] = _pageRef(id, raw['page_no'] as int);
+    }
+    return raw;
+  }
+
+  List<Map<String, Object?>> get otherProposals =>
+      switch (extras['proposals']) {
+        final List entries =>
+          entries.whereType<Map<String, Object?>>().toList(),
+        _ => const [],
+      };
+
+  List<Map<String, Object?>> _proposals() {
+    final saved = {for (final entry in otherProposals) entry['id']: entry};
+    final result = <Map<String, Object?>>[];
+    void add(
+      Object? id,
+      String kind,
+      Object? status,
+      Map<String, Object?> input, {
+      String? table,
+      String? target,
+      String? receipt,
+    }) {
+      final original = saved.remove(id);
+      final proposal = <String, Object?>{
+        ...?original,
+        'id': id,
+        'kind': kind,
+        'status': status,
+        'input': input,
+      };
+      if (target != null) proposal['result'] = {'table': table, 'id': target};
+      if (receipt != null) proposal['receipt_id'] = receipt;
+      if (status != 'accepted') {
+        proposal.remove('receipt_id');
+        proposal.remove('result');
+      }
+      result.add(proposal);
+    }
+
+    for (final q in questionProposals) {
+      final input = q.toJson()
+        ..remove('id')
+        ..remove('accepted_question_id')
+        ..remove('deferred')
+        ..remove('material_id')
+        ..remove('page_no');
+      input['about'] ??= [
+        if (q.materialId case final id?)
+          q.pageNo == null ? 'material/$id' : _pageRef(id, q.pageNo!),
+      ];
+      add(
+        q.id,
+        'question',
+        q.acceptedQuestionId != null
+            ? 'accepted'
+            : q.deferred
+            ? 'deferred'
+            : 'pending',
+        input,
+        table: 'question',
+        target: q.acceptedQuestionId,
+      );
+    }
+    for (final m in memoryItems) {
+      final input = m.toJson()
+        ..remove('id')
+        ..remove('status')
+        ..remove('receipt_id');
+      add(
+        m.id,
+        'memory',
+        m.status.value,
+        input,
+        table: 'memory',
+        target: m.status == MemoryCardStatus.accepted ? m.targetId : null,
+        receipt: m.receiptId,
+      );
+    }
+    for (final op in operations) {
+      final note = op.receiptId == noteReceiptId;
+      add(
+        op.receiptId,
+        note ? 'note' : 'operation',
+        'accepted',
+        op.toJson()..remove('receipt_id'),
+        table: 'material',
+        target: note ? noteMaterialId : null,
+        receipt: op.receiptId,
+      );
+    }
+    if (noteMaterialId != null &&
+        !operations.any((op) => op.receiptId == noteReceiptId)) {
+      add(
+        noteReceiptId ?? noteMaterialId,
+        'note',
+        'accepted',
+        {'text': '转存为笔记'},
+        table: 'material',
+        target: noteMaterialId,
+        receipt: noteReceiptId,
+      );
+    }
+    return [...result, ...saved.values];
+  }
+
+  Map<String, Object?> toJson() {
+    final proposals = _proposals();
+    return {
+      ...extras,
+      if (proposals.isNotEmpty) 'proposals': proposals,
+      if (helpKind != null) 'help_kind': helpKind,
+      if (reviewHelp) 'review_help': true,
+      if (fromModel != null) 'model': fromModel,
+      if (stopped) 'stopped': true,
+      if (interrupted) 'interrupted': true,
+      if (modelFailed) 'model_failed': true,
+      if (modelFailed && failureName != null) 'model_failure': failureName,
+      if (modelFailed && quotaReason != null) 'model_quota_reason': quotaReason,
+      if (notices.isNotEmpty)
+        'notices': [for (final notice in notices) notice.value],
+      if (citations.isNotEmpty)
+        'citations': [
+          for (final citation in citations) _page(citation.toJson()),
+        ],
+      if (usedPages.isNotEmpty)
+        'used_pages': [for (final page in usedPages) _page(page.toJson())],
+    };
+  }
 
   String? encode() => isEmpty ? null : jsonEncode(toJson());
 
-  static ChatMessagePayload? decode(String? raw) {
+  static ChatMessagePayload? decode(
+    String? raw, {
+    Map<String, (String, int)> pages = const {},
+  }) {
     if (raw == null || raw.trim().isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
-      return _fromMap({
+      return fromJson({
         for (final entry in decoded.entries)
           if (entry.key is String) entry.key as String: entry.value,
-      });
+      }, pages: pages);
     } on FormatException {
       return null;
     }
   }
 
-  static ChatMessagePayload _fromMap(Map<String, Object?> map) {
+  static ChatMessagePayload fromJson(
+    Map<String, Object?> source, {
+    Map<String, (String, int)> pages = const {},
+  }) {
+    final map = {...source};
+    for (final key in ['citations', 'used_pages']) {
+      if (map[key] case final List values) {
+        map[key] = [
+          for (final item in values)
+            if (item is Map)
+              {
+                ...item,
+                if (pages[item['ref']] case final location?)
+                  'material_id': location.$1,
+              },
+        ];
+      }
+    }
+    if (map['proposals'] case final List values) {
+      for (final proposal in values.whereType<Map>()) {
+        final input = proposal['input'];
+        if (input is! Map) continue;
+        final result = proposal['result'];
+        final target = result is Map ? result['id'] : null;
+        final status = proposal['status'];
+        if (!const [
+          'pending',
+          'deferred',
+          'accepted',
+          'dismissed',
+        ].contains(status)) {
+          continue;
+        }
+        void push(String key, Map data) {
+          map[key] = [if (map[key] case final List previous) ...previous, data];
+        }
+
+        switch (proposal['kind']) {
+          case 'question':
+            if (status == 'dismissed') continue;
+            final refs = input['about'];
+            final ref = refs is List ? refs.firstOrNull : null;
+            push('question_proposals', {
+              ...input,
+              'id': proposal['id'],
+              'deferred': status == 'deferred',
+              'accepted_question_id': target,
+              if (pages[ref] case final page?) ...{
+                'material_id': page.$1,
+                'page_no': page.$2,
+              },
+              if (ref is String && ref.startsWith('material/'))
+                'material_id': ref.substring(9),
+            });
+          case 'memory':
+            push('memory_items', {
+              ...input,
+              'id': proposal['id'],
+              'status': status,
+              'receipt_id': proposal['receipt_id'],
+            });
+          case 'note':
+          case 'operation':
+            if (proposal['kind'] == 'note') {
+              map['note_material_id'] = target;
+              map['note_receipt_id'] = proposal['receipt_id'];
+            }
+            push('operations', {
+              ...input,
+              'receipt_id': proposal['receipt_id'],
+            });
+        }
+      }
+    }
     final rawNotices = map['notices'];
     final rawCitations = map['citations'];
     final rawSteps = map['next_steps'];
@@ -643,12 +823,13 @@ class ChatUsedPage {
     if (value is! Map) return null;
     final materialId = value['material_id'];
     final pageNo = value['page_no'];
-    if (materialId is! String || materialId.isEmpty || pageNo is! int) {
+    final hasMaterial = materialId is String && materialId.isNotEmpty;
+    if ((!hasMaterial && value['ref'] is! String) || pageNo is! int) {
       return null;
     }
     return ChatUsedPage(
       extras: jsonExtras(value, const {'material_id', 'page_no'}),
-      materialId: materialId,
+      materialId: materialId is String ? materialId : '',
       pageNo: pageNo,
     );
   }

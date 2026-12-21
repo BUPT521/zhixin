@@ -2859,9 +2859,10 @@ components:
         user_id: { type: string }
     SyncTable:
       type: string
-      description: 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
+      description: 参与 Sync v2 双向同步的 11 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
       enum:
-        - learning_goal
+        - setting
+        - tag
         - material
         - material_page
         - question
@@ -2870,6 +2871,7 @@ components:
         - message
         - plan_item
         - memory
+        - link
     SyncRowInput:
       type: object
       description: 客户端推送或重基线提交的一条业务行或永久轻量墓碑
@@ -3227,10 +3229,10 @@ components:
       required: [status, schema_version, min_client_schema_version, sync_protocol_version]
       properties:
         status: { type: string, const: ready }
-        schema_version: { type: integer, examples: [42], description: 服务端认识的最新客户端库结构版本（ADR-0159） }
-        min_client_schema_version: { type: integer, examples: [42], description: 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159） }
+        schema_version: { type: integer, examples: [43], description: 服务端认识的最新客户端库结构版本（ADR-0159） }
+        min_client_schema_version: { type: integer, examples: [43], description: 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159） }
         sync_protocol_version: { type: integer, examples: [2], description: 同步协议版本，只在线上协议语义变化时加一（ADR-0125、ADR-0159） }
-        backup_schema_version: { type: integer, examples: [42], description: 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159） }
+        backup_schema_version: { type: integer, examples: [43], description: 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159） }
     Release:
       type: object
       required: [platform, version, build, url, sha256, signature, ml_dsa_signature]

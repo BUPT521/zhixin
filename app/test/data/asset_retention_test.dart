@@ -199,7 +199,7 @@ void main() {
       'material_id': 'mat-old',
       'page_no': 1,
       'content': '',
-      'image_hash': pageOld,
+      'image_hashes_json': jsonEncode([pageOld]),
       'created_at': formatDateTime(now.subtract(const Duration(days: 60))),
       'updated_at': formatDateTime(now.subtract(const Duration(days: 60))),
       'deleted_at': formatDateTime(now.subtract(const Duration(days: 40))),

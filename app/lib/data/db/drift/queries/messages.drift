@@ -1,4 +1,4 @@
--- 单流对话消息读写查询（Schema 42）。
+-- 单流对话消息读写查询（Schema 43）。
 
 import '../tables.dart';
 
@@ -96,7 +96,7 @@ WHERE conversation_id = :conversationId AND deleted_at IS NULL;
 
 evidenceMessageSources:
 SELECT m.id, m.conversation_id, m.content, m.created_at,
-  c.goal_id, c.material_id
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
 WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL
@@ -111,7 +111,7 @@ LIMIT 1;
 
 evidenceMessageSourceById:
 SELECT m.id, m.conversation_id, m.content, m.created_at, m.updated_at,
-  c.goal_id, c.material_id
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
 WHERE m.id = :messageId AND m.deleted_at IS NULL AND c.deleted_at IS NULL
@@ -119,7 +119,7 @@ LIMIT 1;
 
 evidenceMessagesCurrent:
 SELECT m.id, m.content, m.created_at, c.id AS conversation_id,
-  c.goal_id, c.material_id
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
 WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL

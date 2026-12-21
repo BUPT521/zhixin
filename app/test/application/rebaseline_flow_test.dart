@@ -56,7 +56,7 @@ class _Rig {
     WriteTransactions? transactions,
   }) async {
     await (transactions ?? WriteTransactions(db)).run(
-      (txn) => txn.insertValues('learning_goal', {'id': id, 'title': title}),
+      (txn) => txn.insertValues('tag', {'id': id, 'name': title}),
     );
   }
 }
@@ -184,9 +184,9 @@ void main() {
     await rig.sync.repo.markRestored();
     await WriteTransactions(rig.db).run((txn) async {
       for (var index = 0; index <= 50000; index++) {
-        await txn.insertValues('learning_goal', {
+        await txn.insertValues('tag', {
           'id': 'row-$index',
-          'title': '目标 $index',
+          'name': '目标 $index',
         });
       }
     });
@@ -202,12 +202,12 @@ void main() {
 
     // 确认之后、提交之前，另一端已经写入一行。
     rig.server.v2Rows[rig.userId] = {
-      'learning_goal|other': {
-        'table_name': 'learning_goal',
+      'tag|other': {
+        'table_name': 'tag',
         'row_id': 'other',
         'server_seq': 1,
         'updated_at': '2026-12-16T00:00:00.000Z',
-        'payload': {'id': 'other', 'title': '另一端'},
+        'payload': {'id': 'other', 'name': '另一端'},
       },
     };
     rig.server.v2Heads[rig.userId] = 1;
@@ -225,17 +225,14 @@ void main() {
     );
 
     expect(rig.server.v2GenOf(rig.userId), generation, reason: '被拒绝时不能换代');
-    expect(
-      rig.server.v2Rows[rig.userId]!.keys,
-      contains('learning_goal|other'),
-    );
+    expect(rig.server.v2Rows[rig.userId]!.keys, contains('tag|other'));
     expect(
       rig.recording.requests.where((path) => path.endsWith('/rebaseline')),
       isEmpty,
     );
     expect(await rig.sync.repo.needsRebaseline(), isTrue);
     expect((await rig.sync.repo.cursor()).generation, 0);
-    expect(await rig.sync.repo.rowPayload('learning_goal', 'local'), isNotNull);
+    expect(await rig.sync.repo.rowPayload('tag', 'local'), isNotNull);
   });
 
   test('核对之后另一端写入时服务端拒绝重建并要求重新确认', () async {
@@ -270,6 +267,6 @@ void main() {
     );
     expect(await rig.sync.repo.needsRebaseline(), isTrue);
     expect((await rig.sync.repo.cursor()).generation, 0);
-    expect(await rig.sync.repo.rowPayload('learning_goal', 'local'), isNotNull);
+    expect(await rig.sync.repo.rowPayload('tag', 'local'), isNotNull);
   });
 }

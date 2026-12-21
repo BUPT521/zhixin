@@ -23,13 +23,13 @@ void main() {
   DateTime clock() => DateTime.parse(time);
 
   SyncRowData goal(int seq, {required String id}) => SyncRowData(
-    tableName: 'learning_goal',
+    tableName: 'tag',
     rowId: id,
     updatedAt: time,
     serverSeq: seq,
     payload: {
       'id': id,
-      'title': 'remote',
+      'name': 'remote',
       'created_at': time,
       'updated_at': time,
       'target_date': null,
@@ -49,7 +49,7 @@ void main() {
           'page_no': pageNo,
           'label': '第 $pageNo 页',
           'content': '',
-          'image_hash': null,
+          'image_hashes_json': '[]',
           'created_at': time,
           'updated_at': time,
           'deleted_at': null,
@@ -78,28 +78,29 @@ void main() {
         checkIdentity: () {},
       );
 
-  test('唯一键冲突跳过该行，游标推进并记录冲突', () async {
+  test('取值不符合 CHECK 的行被跳过，游标推进并记录冲突', () async {
     final rig = await openTestRig(clock: clock);
     addTearDown(rig.close);
     final repo = SyncRepository(rig.db, clock: clock);
     await seedMaterial(rig);
 
     expect(await apply(repo, 0, [pageRow(1, id: 'p1')]), 1);
-    expect(await apply(repo, 1, [pageRow(2, id: 'p2'), goal(3, id: 'g2')]), 3);
+    final badPinned = goal(2, id: 'g2')..payload!['is_pinned'] = 2;
+    expect(await apply(repo, 1, [badPinned, goal(3, id: 'g3')]), 3);
 
     expect(await repo.cursor(), (lastSeq: 3, generation: 1));
-    expect(await repo.rowPayload('material_page', 'p2'), isNull);
+    expect(await repo.rowPayload('tag', 'g2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
-    expect((await repo.rowPayload('learning_goal', 'g2'))!['title'], 'remote');
+    expect((await repo.rowPayload('tag', 'g3'))!['name'], 'remote');
 
     final summary = await repo.conflicts();
     expect(summary.count, 1);
     expect(summary.truncated, isFalse);
     final conflict = summary.items.single;
-    expect(conflict.tableName, 'material_page');
-    expect(conflict.rowId, 'p2');
+    expect(conflict.tableName, 'tag');
+    expect(conflict.rowId, 'g2');
     expect(conflict.serverSeq, 2);
-    expect(conflict.reason, contains('唯一键'));
+    expect(conflict.reason, contains('检查约束'));
     expect(conflict.recordedAt, '2026-12-21T04:00:00.001Z');
     expect(summary.latest?.reason, conflict.reason);
   });
@@ -122,10 +123,10 @@ void main() {
     expect((await repo.conflicts()).items.single.reason, contains('检查约束'));
 
     final invalid = goal(4, id: 'g3');
-    invalid.payload!.remove('title');
+    invalid.payload!.remove('name');
     await expectLater(apply(repo, 3, [invalid]), throwsFormatException);
     expect(await repo.cursor(), (lastSeq: 3, generation: 1));
-    expect(await repo.rowPayload('learning_goal', 'g3'), isNull);
+    expect(await repo.rowPayload('tag', 'g3'), isNull);
     expect((await repo.conflicts()).count, 1, reason: '回滚的页不保留新记录');
   });
 
@@ -159,7 +160,7 @@ void main() {
     expect(await apply(repo, 0, [pageRow(1, id: 'p1')]), 1);
     expect(
       await apply(repo, 1, [
-        pageRow(2, id: 'p2'),
+        pageRow(2, id: 'p2', pageNo: 0),
         goal(3, id: 'g3'),
         goal(4, id: 'g4'),
       ]),
@@ -167,8 +168,7 @@ void main() {
     );
     expect(await apply(repo, 4, [goal(5, id: 'g5')]), 5);
     await rig.transactions.run(
-      (txn) =>
-          txn.insertValues('learning_goal', {'id': 'local', 'title': 'local'}),
+      (txn) => txn.insertValues('tag', {'id': 'local', 'name': 'local'}),
     );
 
     expect(await repo.retryConflicts(), isTrue);
@@ -176,7 +176,7 @@ void main() {
     expect((await repo.conflicts()).count, 0);
     expect(await repo.pendingCount(), 1, reason: '待推行不受游标回退影响');
     expect(
-      (await repo.rowPayload('learning_goal', 'g5'))!['title'],
+      (await repo.rowPayload('tag', 'g5'))!['name'],
       'remote',
       reason: '重试只回退游标，不改写已经拉取到的业务行',
     );

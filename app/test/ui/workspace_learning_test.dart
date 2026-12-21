@@ -351,7 +351,7 @@ void main() {
     expect(open.answerText, isEmpty);
     expect(open.isCorrect, isNull);
     expect(open.usedHint, isFalse);
-    expect(open.solutionNote, isEmpty);
+    expect(open.approach, isEmpty);
     expect(open.feedback, isEmpty);
     expect(open.modelBasis, isNull);
 
@@ -382,7 +382,6 @@ void main() {
     ))!;
     expect(question.mastery, QuestionMastery.basic);
     expect(question.intervalDays, 6);
-    expect(question.reviewCount, 2);
     expect(question.nextReviewAt, now.add(const Duration(days: 6)));
     expect(find.text('完成'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -645,7 +644,7 @@ void main() {
       await scope!.chat.learning.saveDraft(
         attemptId: attempt.id,
         draftText: '',
-        solutionNote: '旧思路',
+        approach: '旧思路',
       );
       return id;
     }))!;
@@ -664,7 +663,7 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!.openAttempt!;
     expect(draft.answerText, '先写出 P(A|B)=P(AB)/P(B)');
-    expect(draft.solutionNote, '旧思路');
+    expect(draft.approach, '旧思路');
     expect(draft.submitted, isFalse);
 
     // 草稿里的换行原样保存。
@@ -707,7 +706,7 @@ void main() {
     expect(submitted.isCorrect, isFalse);
     expect(submitted.feedback, '模型批改反馈');
     expect(submitted.modelResult, AttemptModelResult.wrong);
-    expect(submitted.solutionNote, '旧思路');
+    expect(submitted.approach, '旧思路');
     expect(
       (await tester.runAsync(
         () => scope!.chat.learning.loadQuestion(questionId),
@@ -917,7 +916,7 @@ void main() {
       () => scope!.testing.attempts.forQuestion(id),
     );
     expect(saved!.single.answerText, '还没提交的答案草稿');
-    expect(saved.single.solutionNote, '还没提交的思路草稿');
+    expect(saved.single.approach, '还没提交的思路草稿');
     expect(saved.single.submitted, isFalse);
     expect(tester.takeException(), isNull);
   });

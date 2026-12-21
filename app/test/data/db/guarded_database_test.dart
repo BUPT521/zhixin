@@ -318,7 +318,7 @@ void main() {
     final liveValues = <int>[];
     final liveSub = rig.db
         .watch<int>(
-          tables: const {'learning_goal'},
+          tables: const {'tag'},
           read: () async {
             liveSawExclusive = gate.holdsExclusive;
             liveSawShared = gate.holdsShared;
@@ -327,9 +327,7 @@ void main() {
             } catch (error) {
               liveUpgradeError = error;
             }
-            final rows = await rig.db.rawQuery(
-              'SELECT COUNT(*) AS c FROM learning_goal',
-            );
+            final rows = await rig.db.rawQuery('SELECT COUNT(*) AS c FROM tag');
             return (rows.single['c']! as num).toInt();
           },
         )
@@ -342,9 +340,9 @@ void main() {
     rig.db.onCommitted = committed.add;
     await expectLater(
       rig.db.runWrite((txn, _) async {
-        await insertRow(txn, 'learning_goal', {
+        await insertRow(txn, 'tag', {
           'id': 'goal-rollback',
-          'title': '会被回滚',
+          'name': '会被回滚',
           'created_at': '2026-12-01T10:00:00',
           'updated_at': '2026-12-01T10:00:00',
         });
@@ -370,9 +368,9 @@ void main() {
     rig.db.onCommitError = (error, _) => recordedErrors.add(error);
 
     await gate.exclusive(() async {
-      await insertRow(rig.db, 'learning_goal', {
+      await insertRow(rig.db, 'tag', {
         'id': 'goal-outer-1',
-        'title': '外层写锁内写入',
+        'name': '外层写锁内写入',
         'created_at': '2026-12-01T10:00:00',
         'updated_at': '2026-12-01T10:00:00',
       });
@@ -408,7 +406,7 @@ void main() {
     addTearDown(subscription.cancel);
 
     await gate.exclusive(() async {
-      rig.db.notifyTables(['learning_goal']);
+      rig.db.notifyTables(['tag']);
       rig.db.connectionReplaced();
     });
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -430,16 +428,16 @@ void main() {
       errors.add(error);
       throw StateError('诊断记录也失败');
     };
-    await insertRow(rig.db, 'learning_goal', {
+    await insertRow(rig.db, 'tag', {
       'id': 'goal-after-notify',
-      'title': '已提交的写入',
+      'name': '已提交的写入',
       'created_at': '2026-12-01T10:00:00',
       'updated_at': '2026-12-01T10:00:00',
     });
     expect(callbacks, 1);
     expect(errors, hasLength(1));
     final rows = await rig.db.rawQuery(
-      'SELECT COUNT(*) AS c FROM learning_goal WHERE id = ?',
+      'SELECT COUNT(*) AS c FROM tag WHERE id = ?',
       ['goal-after-notify'],
     );
     expect((rows.single['c']! as num).toInt(), 1);

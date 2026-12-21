@@ -28,7 +28,6 @@ Future<String> _seedMemory(
     'id': id,
     'content': content,
     'is_pinned': isPinned ? 1 : 0,
-    'link': null,
     'valid_until': validUntil,
     'created_at': '2026-11-10T09:00:00',
     'updated_at': updatedAt,
@@ -358,7 +357,6 @@ void main() {
         memories: memories,
         receipts: receipts,
         draft: draft,
-        conversationId: 'conv-1',
         clock: () => DateTime(2026, 11, 30),
         recordStatus: (status, receiptId) async {
           statuses.add((status, receiptId));

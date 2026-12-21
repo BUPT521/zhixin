@@ -509,7 +509,6 @@ void main() {
                 source: MemorySource.inferred,
               ),
             ],
-            nextSteps: [ChatNextStep(id: 's1', title: '用抽球问题练习条件概率')],
           ),
         );
       });
@@ -518,16 +517,15 @@ void main() {
       expect(find.byType(CitationStrip), findsOneWidget);
       expect(find.text('原文已核对'), findsOneWidget);
       expect(find.text('参考依据'), findsNothing);
-      expect(find.byType(ProposalCard), findsNWidgets(2));
+      expect(find.byType(ProposalCard), findsOneWidget);
       expect(find.text('建议记住'), findsOneWidget);
-      expect(find.text('下一步建议'), findsOneWidget);
       expect(find.byType(ReceiptStrip), findsNothing);
 
       // 点“记下”之后，记忆提案换成一行回执，用主色撤销。
       await tester.ensureVisible(find.text('记下'));
       await tester.tap(find.text('记下'));
       await settle(tester);
-      expect(find.byType(ProposalCard), findsOneWidget);
+      expect(find.byType(ProposalCard), findsNothing);
       expect(find.byType(ReceiptStrip), findsOneWidget);
       expect(find.textContaining('已记下：'), findsOneWidget);
       expect(tester.takeException(), isNull);

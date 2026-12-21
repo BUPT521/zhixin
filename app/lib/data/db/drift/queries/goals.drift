@@ -1,42 +1,42 @@
--- 学习目标读写查询（Schema 40）。
+-- 学习目标读写查询（Schema 43）。
 
 import '../tables.dart';
 
 activeGoals:
-SELECT * FROM learning_goal
-WHERE deleted_at IS NULL
+SELECT * FROM tag
+WHERE deleted_at IS NULL AND is_pinned = 1
 ORDER BY target_date IS NULL, target_date, id DESC;
 
 goalById:
-SELECT * FROM learning_goal
+SELECT * FROM tag
 WHERE id = :id AND deleted_at IS NULL
 LIMIT 1;
 
 goalByIdAny:
-SELECT * FROM learning_goal WHERE id = :id LIMIT 1;
+SELECT * FROM tag WHERE id = :id LIMIT 1;
 
 insertLearningGoal:
-INSERT INTO learning_goal
-  (id, title, target_date, created_at, updated_at, deleted_at)
-VALUES (:id, :title, :targetDate, :stamp, :stamp, NULL);
+INSERT INTO tag
+  (id, name, target_date, is_pinned, created_at, updated_at, deleted_at)
+VALUES (:id, :title, :targetDate, 1, :stamp, :stamp, NULL);
 
 updateLearningGoal:
-UPDATE learning_goal SET title = :title,
+UPDATE tag SET name = :title,
   target_date = :targetDate,
   updated_at = :stamp
 WHERE id = :goalId AND deleted_at IS NULL;
 
 softDeleteLearningGoal:
-UPDATE learning_goal SET deleted_at = :stamp,
+UPDATE tag SET deleted_at = :stamp,
   updated_at = :stamp
 WHERE id = :goalId AND deleted_at IS NULL;
 
 restoreLearningGoal:
-UPDATE learning_goal SET deleted_at = NULL,
+UPDATE tag SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :goalId;
 
 goals:
-SELECT * FROM learning_goal
-WHERE deleted_at IS NULL
+SELECT * FROM tag
+WHERE deleted_at IS NULL AND is_pinned = 1
 ORDER BY target_date IS NULL, target_date, id DESC;

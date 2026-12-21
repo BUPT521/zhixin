@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
+import '../data/repository/link_repository.dart' as links;
 import '../data/repository/task_repository.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
@@ -86,7 +87,7 @@ class PlanService {
         summary: '新建课程：${title.trim()}',
         undoPayloadJson: jsonEncode({
           'op': 'undo_create',
-          'table': 'learning_goal',
+          'table': 'tag',
           'row_id': id,
         }),
         transaction: txn,
@@ -181,7 +182,7 @@ class PlanService {
       summary: '删除课程：${goal.title}',
       undoPayloadJson: jsonEncode({
         'op': 'soft_delete',
-        'table': 'learning_goal',
+        'table': 'tag',
         'row_id': id,
       }),
       transaction: txn,
@@ -197,17 +198,18 @@ class PlanService {
         if (nextQuestion == current.questionId) {
           return const WriteResult.skipped('已经关联过这一条内容');
         }
-        await txn.updateValues('plan_item', itemId, {
-          'question_id': nextQuestion,
+        await links.replaceLinks(txn, 'plan_item', itemId, 'about', {
+          if (nextQuestion != null) ('question', nextQuestion),
         });
+        await txn.updateValues('plan_item', itemId, {'updated_at': txn.stamp});
         final receiptId = await receipts?.create(
           actionKind: 'link_plan_target',
           summary: '关联学习事项：${current.title}',
           undoPayloadJson: jsonEncode({
-            'op': 'restore_values',
+            'op': 'set_plan_question',
             'table': 'plan_item',
             'row_id': itemId,
-            'values': {'question_id': current.questionId},
+            'question_id': current.questionId,
           }),
           transaction: txn,
         );

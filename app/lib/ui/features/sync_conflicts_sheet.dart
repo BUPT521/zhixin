@@ -29,7 +29,8 @@ class _SyncConflictsBody extends StatelessWidget {
   final SyncConflictSummary summary;
 
   static const Map<String, String> _tableLabels = {
-    'learning_goal': '课程',
+    'tag': '标签',
+    'setting': '设置',
     'material': '材料',
     'material_page': '材料页',
     'question': '题目',
@@ -38,6 +39,7 @@ class _SyncConflictsBody extends StatelessWidget {
     'message': '消息',
     'plan_item': '待办',
     'memory': '记忆',
+    'link': '关联',
   };
 
   String _tableLabel(String table) => _tableLabels[table] ?? table;

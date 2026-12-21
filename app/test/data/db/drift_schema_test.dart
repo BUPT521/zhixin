@@ -66,7 +66,7 @@ void main() {
     final attempt = conversationFks.firstWhere(
       (row) => row.read<String>('table') == 'attempt',
     );
-    expect(attempt.read<String>('on_delete'), 'SET NULL');
+    expect(attempt.read<String>('on_delete'), 'CASCADE');
 
     final autoVacuum = await db.customSelect('PRAGMA auto_vacuum').getSingle();
     expect(autoVacuum.read<int>('auto_vacuum'), 2);

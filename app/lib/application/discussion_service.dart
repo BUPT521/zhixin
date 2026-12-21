@@ -553,6 +553,13 @@ class DiscussionService {
     if (userMessage == null) {
       throw const UserFailure('这条讨论还没有可以重新回答的问题');
     }
+    // 43 起聚焦信息以讨论的 attempt_id 为准（B20），消息 JSON 不再写入；
+    // 旧消息里还带着编号时继续兼容。
+    final attemptId = record.attemptId ?? userMessage.attemptId;
+    final questionId =
+        (attemptId == null ? null : await attempts?.byId(attemptId))
+            ?.questionId ??
+        userMessage.questionId;
     return _answer(
       conversationId: conversationId,
       record: record,
@@ -560,8 +567,8 @@ class DiscussionService {
       imageRefs: userMessage.imageHashes,
       hasImages: userMessage.hasImages,
       pageNo: pageNo,
-      questionId: userMessage.questionId,
-      attemptId: userMessage.attemptId,
+      questionId: questionId,
+      attemptId: attemptId,
       reusedPageKeys: await _usedPagesOfLatestAnswer(conversationId),
       history: await _promptHistory(
         conversationId,
@@ -787,7 +794,7 @@ class DiscussionService {
   Future<WriteResult> clear(String conversationId) async {
     var paths = const <String>[];
     final result = await transactions.run((txn) async {
-      final deletionId = newUuidV7();
+      final deletionId = txn.stamp;
       paths = await conversations.delete(
         conversationId,
         deletionId: deletionId,
@@ -802,7 +809,6 @@ class DiscussionService {
           'deletion_id': deletionId,
           'row_id': conversationId,
         }),
-        conversationId: conversationId,
         transaction: txn,
       );
       return txn.result();
@@ -847,12 +853,7 @@ class DiscussionService {
       if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
       final questionId = newUuidV7();
       final undo = QuestionUndo(txn);
-      await undo.capture(
-        questionId: questionId,
-        messageId: messageId,
-        goalId: record.goalId,
-        tagNames: saved.suggestedTags,
-      );
+      await undo.capture(questionId: questionId, messageId: messageId);
       // 模型给出的来源必须成对且能读到当前页：读不到就退回讨论自身的材料，
       // 不把不存在的页码写进题目。
       var materialId = saved.materialId ?? record.materialId;
@@ -880,7 +881,6 @@ class DiscussionService {
       if (attempts != null) {
         final attempt = await attempts!.ensureOpen(
           questionId,
-          sourceMessageId: messageId,
           transaction: txn,
         );
         undo.createdAttempt(attempt.id);
@@ -909,7 +909,6 @@ class DiscussionService {
         actionKind: 'add_question',
         summary: summary,
         undoPayloadJson: await undo.encode(),
-        conversationId: conversationId,
         transaction: txn,
       );
       return questionId;
@@ -964,11 +963,7 @@ class DiscussionService {
         messageId: messageId,
       );
       if (existing == null) {
-        final attempt = await aRepo.ensureOpen(
-          questionId,
-          sourceMessageId: messageId,
-          transaction: txn,
-        );
+        final attempt = await aRepo.ensureOpen(questionId, transaction: txn);
         undo.createdAttempt(attempt.id);
       }
       final receiptId = newUuidV7();
@@ -995,7 +990,6 @@ class DiscussionService {
         actionKind: 'append_question',
         summary: summary,
         undoPayloadJson: await undo.encode(),
-        conversationId: conversationId,
         transaction: txn,
       );
       return questionId;
@@ -1165,7 +1159,6 @@ class DiscussionService {
           'table': 'material',
           'row_id': materialId,
         }),
-        conversationId: conversationId,
         transaction: txn,
       );
       await conversations.updatePayload(
@@ -1289,7 +1282,6 @@ class DiscussionService {
         receipts: receipts,
         draft: item,
         link: ZhixinLink.conversation(conversationId, messageId: messageId),
-        conversationId: conversationId,
         clock: runtime.policy.clock,
         recordStatus: (status, receiptId) => _setMemoryCardStatus(
           messageId,

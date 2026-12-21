@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
@@ -204,7 +207,7 @@ void main() {
         role: MessageRole.user,
         content: '为什么条件概率要除以条件事件的概率？',
       );
-      await scope!.testing.conversations.append(
+      final assistant = await scope!.testing.conversations.append(
         conversation,
         role: MessageRole.assistant,
         content:
@@ -229,14 +232,21 @@ void main() {
               source: MemorySource.inferred,
             ),
           ],
-          nextSteps: [
-            ChatNextStep(
-              id: 's1',
-              title: '用抽球问题练习条件概率',
-              note: '分别写出已知条件与要求的事件。',
-            ),
-          ],
         ),
+      );
+      // 旧版本回答还带着 next_steps；43 起不再写入，这里补一份旧 JSON 供只读展示。
+      final legacy = {
+        ...jsonDecode(assistant.payload!.encode()!) as Map<String, Object?>,
+        'next_steps': [
+          {'id': 's1', 'title': '用抽球问题练习条件概率', 'note': '分别写出已知条件与要求的事件。'},
+        ],
+      };
+      await updateRow(
+        scope!.testing.db,
+        'message',
+        {'structured_json': jsonEncode(legacy)},
+        where: 'id = ?',
+        whereArgs: [assistant.id],
       );
       return conversation;
     });
@@ -270,14 +280,11 @@ void main() {
     expect(find.text('撤销'), findsOneWidget);
 
     // 旧版本回答里的下一步建议只读展示：仍能看到当时模型给过什么，但不再
-    // 提供保存为事项或暂缓的入口，也不写新的建议。
-    final history = await tester.runAsync(
-      () => scope!.chat.discussion.history(id!),
-    );
-    expect(history!.last.payload!.nextSteps.single.title, '用抽球问题练习条件概率');
+    // 提供保存为事项或暂缓的入口，也不写新的建议。再次改写消息后按 43 的
+    // proposals 格式重存，旧的 next_steps 不再保留。
     expect(find.text('保存为学习事项'), findsNothing);
     expect(find.text('暂缓'), findsNothing);
-    expect(find.text('下一步建议'), findsOneWidget);
+    expect(find.text('下一步建议'), findsNothing);
     expect(await tester.runAsync(() => scope!.testing.tasks.items()), isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -790,7 +797,7 @@ void main() {
     );
     expect(saved, hasLength(1));
     expect(saved!.single.stem, '改好的题干一');
-    expect(saved.single.pageNo, 1);
+    expect(saved.single.pageNo, isNull, reason: '没有可指认的材料页时不落页码');
     expect(saved.single.referenceSolution, '原参考解法');
 
     // 重开讨论：已收入与已暂缓的都不再停在提案卡，题目卡仍在。

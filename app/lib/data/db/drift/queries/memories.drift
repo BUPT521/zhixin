@@ -1,4 +1,4 @@
--- 扁平长期记忆读写查询（Schema 42、01 §3.3、§6 典型查询 2）。
+-- 扁平长期记忆读写查询（Schema 43、01 §3.3、§6 典型查询 2）。
 
 import '../tables.dart';
 
@@ -33,16 +33,15 @@ LIMIT COALESCE(:rowLimit, -1);
 
 insertMemory:
 INSERT INTO memory
-  (id, content, is_pinned, valid_until, link, created_at, updated_at, deleted_at)
+  (id, content, is_pinned, valid_until, created_at, updated_at, deleted_at)
 VALUES
-  (:id, :content, :isPinned, :validUntil, :link, :stamp, :stamp, NULL);
+  (:id, :content, :isPinned, :validUntil, :stamp, :stamp, NULL);
 
 updateMemoryContent:
 UPDATE memory SET
   content = :content,
   is_pinned = :isPinned,
   valid_until = :validUntil,
-  link = :link,
   updated_at = :stamp
 WHERE id = :memoryId AND deleted_at IS NULL;
 

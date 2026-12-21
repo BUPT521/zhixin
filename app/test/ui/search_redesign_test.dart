@@ -178,7 +178,16 @@ void main() {
         'id': 'memory-taylor',
         'content': '泰勒展开到几阶容易拿不准，喜欢先看一个反例',
         'is_pinned': 0,
-        'link': 'zhixin://conversation/conv-taylor',
+        'created_at': '2026-12-15 09:00:00',
+        'updated_at': '2026-12-15 09:00:00',
+      });
+      await insertRow(scope!.testing.db, 'link', {
+        'id': 'link-memory-taylor',
+        'kind': 'origin',
+        'source_table': 'memory',
+        'source_id': 'memory-taylor',
+        'target_table': 'conversation',
+        'target_id': 'conv-taylor',
         'created_at': '2026-12-15 09:00:00',
         'updated_at': '2026-12-15 09:00:00',
       });

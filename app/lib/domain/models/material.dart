@@ -23,7 +23,7 @@ enum MaterialSourceKind implements CodedEnum {
   markdown('markdown', 'Markdown'),
   text('text', '纯文本'),
   image('image', '图片'),
-  manual('manual', '笔记'),
+  manual('note', '笔记'),
   unknown('', '种类未知');
 
   const MaterialSourceKind(this.value, this.label);
@@ -126,6 +126,7 @@ class MaterialPage {
     required this.content,
     this.label = '',
     this.imageHash,
+    this.imageHashes = const [],
     this.semanticBlocks,
     this.createdAt,
     this.updatedAt,
@@ -138,6 +139,7 @@ class MaterialPage {
   final String label;
   final String content;
   final String? imageHash;
+  final List<String> imageHashes;
 
   /// 解析器保留的页内语义块；普通文本、手工更正与精细解析的页为空。
   final List<SemanticBlock>? semanticBlocks;

@@ -30,7 +30,7 @@ void main() {
   late WriteTransactions writes;
   late DriftRawDatabase raw;
   const time = '2026-12-15T00:00:00.000Z';
-  const table = 'learning_goal';
+  const table = 'tag';
   void check() {}
   setUp(() {
     raw = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
@@ -49,7 +49,7 @@ void main() {
             ? null
             : <String, Object?>{
                 'id': id,
-                'title': 'remote',
+                'name': 'remote',
                 'created_at': time,
                 'updated_at': time,
                 'target_date': null,
@@ -73,7 +73,7 @@ void main() {
       'page_no': pageNo,
       'label': '第 $pageNo 页',
       'content': '',
-      'image_hash': imageHash,
+      'image_hashes_json': imageHash == null ? '[]' : '["$imageHash"]',
       'created_at': time,
       'updated_at': time,
       'deleted_at': null,
@@ -86,15 +86,12 @@ void main() {
     serverSeq: seq,
     payload: {
       'id': id,
-      'goal_id': null,
       'title': 'doc',
       'source_kind': 'text',
       'source_file_name': null,
       'source_file_hash': null,
       'last_read_page': 1,
-      'total_pages': 1,
       'outline_json': null,
-      'parse_status': 'ready',
       'created_at': time,
       'updated_at': time,
       'deleted_at': null,
@@ -113,7 +110,7 @@ void main() {
     checkIdentity: check,
   );
   Future<void> insert() => writes.run(
-    (txn) => txn.insertValues(table, {'id': 'a', 'title': 'first'}),
+    (txn) => txn.insertValues(table, {'id': 'a', 'name': 'first'}),
   );
   test('同毫秒连续写入和时钟回拨时，只有提交才推进水位', () async {
     Future<String> stamp(WriteTransactions tx) =>
@@ -158,7 +155,7 @@ void main() {
     writes = WriteTransactions(reopened, clock: clock);
     await insert();
     final result = await reopened.rawQuery(
-      "SELECT updated_at FROM learning_goal WHERE id='a'",
+      "SELECT updated_at FROM tag WHERE id='a'",
     );
     expect(result.single['updated_at'], '2026-12-15T00:00:03.126Z');
   });
@@ -170,7 +167,7 @@ void main() {
     final db = await openZhixinDatabase(path: path);
     try {
       await db.execute(
-        'INSERT INTO learning_goal (id,title,created_at,updated_at,deleted_at) VALUES (?,?,?,?,?)',
+        'INSERT INTO tag (id,name,created_at,updated_at,deleted_at) VALUES (?,?,?,?,?)',
         ['a', 'old', time, time, '2026-12-15T08:00:02.999+08:00'],
       );
       await db.execute("DELETE FROM app_meta WHERE key='hlc_last_ms'");
@@ -264,10 +261,10 @@ void main() {
     await insert();
     expect(await repo.pendingCount(), 1);
     await writes.run(
-      (txn) => txn.insertValues(table, {'id': 'b', 'title': 'second'}),
+      (txn) => txn.insertValues(table, {'id': 'b', 'name': 'second'}),
     );
     await writes.run(
-      (txn) => txn.insertValues(table, {'id': 'c', 'title': 'third'}),
+      (txn) => txn.insertValues(table, {'id': 'c', 'name': 'third'}),
     );
     expect(await repo.pendingCount(), 3);
     expect(await repo.pending(), hasLength(3));
@@ -284,11 +281,11 @@ void main() {
     tolerant.payload!['unknown'] = 'x';
     tolerant.payload!.remove('target_date');
     expect(await apply(0, [tolerant]), 1);
-    expect((await repo.rowPayload(table, 'a'))!['title'], 'remote');
+    expect((await repo.rowPayload(table, 'a'))!['name'], 'remote');
 
     for (final mutate in <void Function(Map<String, Object?>)>[
-      (data) => data.remove('title'),
-      (data) => data['title'] = 123,
+      (data) => data.remove('name'),
+      (data) => data['name'] = 123,
       (data) => data['created_at'] = 'not-a-time',
     ]) {
       final invalid = row(2, id: 'b');
@@ -370,26 +367,29 @@ void main() {
     );
   });
 
-  test('唯一键冲突按行隔离：游标推进、冲突被记录、其余行照常应用', () async {
+  test('CHECK 约束错误按行隔离：游标推进、冲突被记录、其余行照常应用', () async {
     await raw.execute(
       'INSERT INTO material (id, title, source_kind, created_at, updated_at) '
       'VALUES (?, ?, ?, ?, ?)',
       ['m', 'doc', 'pdf', time, time],
     );
     await apply(0, [pageRow(1, id: 'p1')]);
-    expect(await apply(1, [pageRow(2, id: 'p2'), row(3, id: 'g2')]), 3);
+    expect(
+      await apply(1, [pageRow(2, id: 'p2', pageNo: 0), row(3, id: 'g2')]),
+      3,
+    );
     expect((await repo.cursor()).lastSeq, 3);
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
-    expect((await repo.rowPayload(table, 'g2'))!['title'], 'remote');
+    expect((await repo.rowPayload(table, 'g2'))!['name'], 'remote');
     final conflicts = await repo.conflicts();
     expect(conflicts.count, 1);
     expect(conflicts.truncated, isFalse);
     expect(conflicts.items.single.tableName, 'material_page');
     expect(conflicts.items.single.rowId, 'p2');
     expect(conflicts.items.single.serverSeq, 2);
-    expect(conflicts.items.single.reason, contains('唯一键'));
-    expect(conflicts.latest?.reason, contains('唯一键'));
+    expect(conflicts.items.single.reason, contains('检查约束'));
+    expect(conflicts.latest?.reason, contains('检查约束'));
     expect(await repo.pendingCount(), 0, reason: '冲突行没有进入待推队列');
     expect(
       (await raw.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
@@ -412,11 +412,11 @@ void main() {
     expect((await repo.cursor()).lastSeq, 3);
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
-    expect((await repo.rowPayload(table, 'g2'))!['title'], 'remote');
+    expect((await repo.rowPayload(table, 'g2'))!['name'], 'remote');
     expect((await repo.conflicts()).items.single.reason, contains('检查约束'));
 
     final invalid = row(4, id: 'g3');
-    invalid.payload!.remove('title');
+    invalid.payload!.remove('name');
     await expectLater(
       apply(3, [invalid]),
       throwsA(isA<FormatException>()),
@@ -521,12 +521,9 @@ void main() {
       baseUrl: 'https://example.org',
       httpClient: MockClient((req) async {
         expect(req.url.path, '/v2/sync/push');
-        expect(
-          jsonDecode(req.body)['rows'].single['payload']['title'],
-          'first',
-        );
+        expect(jsonDecode(req.body)['rows'].single['payload']['name'], 'first');
         await writes.run(
-          (txn) => txn.updateValues(table, 'a', {'title': 'next'}),
+          (txn) => txn.updateValues(table, 'a', {'name': 'next'}),
         );
         return http.Response(
           jsonEncode({
@@ -550,7 +547,7 @@ void main() {
     await repo.acknowledge(sent, ack, generation: 1, checkIdentity: check);
     expect(await repo.pendingCount(), 1);
     await expectLater(apply(0, [row(1)]), throwsStateError);
-    expect((await repo.rowPayload(table, 'a'))!['title'], 'next');
+    expect((await repo.rowPayload(table, 'a'))!['name'], 'next');
   });
   test('回执缺失保留待推送记录', () async {
     await insert();
@@ -615,7 +612,7 @@ void main() {
     });
     final repository = SyncRepository(guarded);
     await WriteTransactions(guarded)
-        .run((txn) => txn.insertValues(table, {'id': 'a', 'title': 'first'}));
+        .run((txn) => txn.insertValues(table, {'id': 'a', 'name': 'first'}));
 
     // 恢复或清空把连接换成另一份库，并推进换库代次；守卫按新代次作废旧一轮。
     var epoch = 0;
@@ -636,7 +633,7 @@ void main() {
             updatedAt: time,
             payload: {
               'id': 'a',
-              'title': 'first',
+              'name': 'first',
               'created_at': time,
               'updated_at': time,
             },
@@ -683,7 +680,7 @@ void main() {
       reason: '换库之后不得把旧一轮的游标写进新库',
     );
     expect(
-      await second.rawQuery('SELECT 1 FROM learning_goal'),
+      await second.rawQuery('SELECT 1 FROM tag'),
       isEmpty,
       reason: '换库之后不得把旧一轮拉到的行写进新库',
     );

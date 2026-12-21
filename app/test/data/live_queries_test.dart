@@ -86,7 +86,7 @@ void main() {
     final values = <int>[];
     final subscription = rig.db
         .watch(
-          tables: const {'learning_goal'},
+          tables: const {'tag'},
           read: () async => (await tasks.goals()).length,
         )
         .listen(values.add);

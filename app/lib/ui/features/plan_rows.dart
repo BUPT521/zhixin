@@ -40,25 +40,13 @@ class MaterialProgressRow extends StatelessWidget {
     final unit = isDocx ? '个片段' : '页';
     final total = material.effectiveTotalPages;
     final read = material.lastReadPage;
-    final pending = material.parseStatus == MaterialParseStatus.pending;
-    final failed = material.parseStatus == MaterialParseStatus.failed;
     // 还没有任何一页时不写“第 1 / 0 页”，也不画进度线，只说明还没有原文。
-    final empty = !pending && !failed && total <= 0;
+    final empty = total <= 0;
     final ratio = total <= 0 ? 0.0 : (read / total).clamp(0.0, 1.0);
-    final meta = failed
-        ? '${material.kindLabel} · 解析失败：导入没有完成，可重新导入'
-        : pending
-        ? '${material.kindLabel} · 解析中（读取本地文件）'
-        : empty
+    final meta = empty
         ? '${material.kindLabel} · 还没有原文'
         : '${material.kindLabel} · $total $unit';
-    final end = failed
-        ? '解析失败'
-        : pending
-        ? '解析中'
-        : empty
-        ? ''
-        : '第 ${read.clamp(1, total)} / $total $unit';
+    final end = empty ? '' : '第 ${read.clamp(1, total)} / $total $unit';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -88,11 +76,9 @@ class MaterialProgressRow extends StatelessWidget {
                     meta,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: failed
-                        ? muted.copyWith(color: theme.colors.error)
-                        : muted,
+                    style: muted,
                   ),
-                  if (!pending && !failed && !empty) ...[
+                  if (!empty) ...[
                     const SizedBox(height: 8),
                     _ProgressLine(value: ratio),
                   ],
@@ -106,9 +92,7 @@ class MaterialProgressRow extends StatelessWidget {
           Text(
             end,
             style: theme.text.caption.copyWith(
-              color: failed
-                  ? theme.colors.error
-                  : theme.colors.onSurfaceVariant,
+              color: theme.colors.onSurfaceVariant,
               fontFeatures: theme.text.figures.fontFeatures,
             ),
           ),

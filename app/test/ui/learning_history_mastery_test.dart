@@ -39,7 +39,6 @@ void main() {
         history: newestFirst,
         masteryBefore: QuestionMastery.basic,
         intervalBefore: 1,
-        reviewCountBefore: 3,
       ),
       [
         QuestionMastery.basic,
@@ -55,7 +54,6 @@ void main() {
         history: [wrong],
         masteryBefore: QuestionMastery.unmastered,
         intervalBefore: 1,
-        reviewCountBefore: 1,
       ),
       [QuestionMastery.unmastered],
     );
@@ -67,7 +65,6 @@ void main() {
         history: newestFirst,
         masteryBefore: QuestionMastery.mastered,
         intervalBefore: 7,
-        reviewCountBefore: 3,
       ),
       [
         QuestionMastery.mastered,
@@ -75,13 +72,12 @@ void main() {
         QuestionMastery.mastered,
       ],
     );
-    // 复习次数、间隔对不上同样不逐行显示推导值。
+    // 间隔对不上同样不逐行显示推导值。
     expect(
       deriveHistoryMasteries(
         history: newestFirst,
         masteryBefore: QuestionMastery.basic,
         intervalBefore: 15,
-        reviewCountBefore: 3,
       ),
       [QuestionMastery.basic, QuestionMastery.basic, QuestionMastery.basic],
     );
@@ -98,7 +94,6 @@ void main() {
         history: [kept, wrong],
         masteryBefore: QuestionMastery.unmastered,
         intervalBefore: 1,
-        reviewCountBefore: 2,
       ),
       [QuestionMastery.unmastered, QuestionMastery.unmastered],
     );
@@ -114,7 +109,6 @@ void main() {
         history: [hinted, wrong],
         masteryBefore: QuestionMastery.vague,
         intervalBefore: 1,
-        reviewCountBefore: 2,
       ),
       [QuestionMastery.vague, QuestionMastery.unmastered],
     );
@@ -126,7 +120,6 @@ void main() {
         history: const [],
         masteryBefore: QuestionMastery.basic,
         intervalBefore: 7,
-        reviewCountBefore: 3,
       ),
       isEmpty,
     );

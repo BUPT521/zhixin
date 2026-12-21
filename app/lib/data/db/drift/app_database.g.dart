@@ -584,17 +584,6 @@ class $ActionReceiptsTable extends ActionReceipts
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
-    'conversationId',
-  );
-  @override
-  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
-    'conversation_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _revertedAtMeta = const VerificationMeta(
     'revertedAt',
   );
@@ -634,7 +623,6 @@ class $ActionReceiptsTable extends ActionReceipts
     actionKind,
     summary,
     undoPayloadJson,
-    conversationId,
     revertedAt,
     createdAt,
     expiresAt,
@@ -683,15 +671,6 @@ class $ActionReceiptsTable extends ActionReceipts
     } else if (isInserting) {
       context.missing(_undoPayloadJsonMeta);
     }
-    if (data.containsKey('conversation_id')) {
-      context.handle(
-        _conversationIdMeta,
-        conversationId.isAcceptableOrUnknown(
-          data['conversation_id']!,
-          _conversationIdMeta,
-        ),
-      );
-    }
     if (data.containsKey('reverted_at')) {
       context.handle(
         _revertedAtMeta,
@@ -739,10 +718,6 @@ class $ActionReceiptsTable extends ActionReceipts
         DriftSqlType.string,
         data['${effectivePrefix}undo_payload_json'],
       )!,
-      conversationId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}conversation_id'],
-      ),
       revertedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}reverted_at'],
@@ -770,7 +745,6 @@ class ActionReceiptRow extends DataClass
   final String actionKind;
   final String summary;
   final String undoPayloadJson;
-  final String? conversationId;
   final String? revertedAt;
   final String createdAt;
   final String expiresAt;
@@ -779,7 +753,6 @@ class ActionReceiptRow extends DataClass
     required this.actionKind,
     required this.summary,
     required this.undoPayloadJson,
-    this.conversationId,
     this.revertedAt,
     required this.createdAt,
     required this.expiresAt,
@@ -791,9 +764,6 @@ class ActionReceiptRow extends DataClass
     map['action_kind'] = Variable<String>(actionKind);
     map['summary'] = Variable<String>(summary);
     map['undo_payload_json'] = Variable<String>(undoPayloadJson);
-    if (!nullToAbsent || conversationId != null) {
-      map['conversation_id'] = Variable<String>(conversationId);
-    }
     if (!nullToAbsent || revertedAt != null) {
       map['reverted_at'] = Variable<String>(revertedAt);
     }
@@ -808,9 +778,6 @@ class ActionReceiptRow extends DataClass
       actionKind: Value(actionKind),
       summary: Value(summary),
       undoPayloadJson: Value(undoPayloadJson),
-      conversationId: conversationId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(conversationId),
       revertedAt: revertedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(revertedAt),
@@ -829,7 +796,6 @@ class ActionReceiptRow extends DataClass
       actionKind: serializer.fromJson<String>(json['actionKind']),
       summary: serializer.fromJson<String>(json['summary']),
       undoPayloadJson: serializer.fromJson<String>(json['undoPayloadJson']),
-      conversationId: serializer.fromJson<String?>(json['conversationId']),
       revertedAt: serializer.fromJson<String?>(json['revertedAt']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       expiresAt: serializer.fromJson<String>(json['expiresAt']),
@@ -843,7 +809,6 @@ class ActionReceiptRow extends DataClass
       'actionKind': serializer.toJson<String>(actionKind),
       'summary': serializer.toJson<String>(summary),
       'undoPayloadJson': serializer.toJson<String>(undoPayloadJson),
-      'conversationId': serializer.toJson<String?>(conversationId),
       'revertedAt': serializer.toJson<String?>(revertedAt),
       'createdAt': serializer.toJson<String>(createdAt),
       'expiresAt': serializer.toJson<String>(expiresAt),
@@ -855,7 +820,6 @@ class ActionReceiptRow extends DataClass
     String? actionKind,
     String? summary,
     String? undoPayloadJson,
-    Value<String?> conversationId = const Value.absent(),
     Value<String?> revertedAt = const Value.absent(),
     String? createdAt,
     String? expiresAt,
@@ -864,9 +828,6 @@ class ActionReceiptRow extends DataClass
     actionKind: actionKind ?? this.actionKind,
     summary: summary ?? this.summary,
     undoPayloadJson: undoPayloadJson ?? this.undoPayloadJson,
-    conversationId: conversationId.present
-        ? conversationId.value
-        : this.conversationId,
     revertedAt: revertedAt.present ? revertedAt.value : this.revertedAt,
     createdAt: createdAt ?? this.createdAt,
     expiresAt: expiresAt ?? this.expiresAt,
@@ -881,9 +842,6 @@ class ActionReceiptRow extends DataClass
       undoPayloadJson: data.undoPayloadJson.present
           ? data.undoPayloadJson.value
           : this.undoPayloadJson,
-      conversationId: data.conversationId.present
-          ? data.conversationId.value
-          : this.conversationId,
       revertedAt: data.revertedAt.present
           ? data.revertedAt.value
           : this.revertedAt,
@@ -899,7 +857,6 @@ class ActionReceiptRow extends DataClass
           ..write('actionKind: $actionKind, ')
           ..write('summary: $summary, ')
           ..write('undoPayloadJson: $undoPayloadJson, ')
-          ..write('conversationId: $conversationId, ')
           ..write('revertedAt: $revertedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('expiresAt: $expiresAt')
@@ -913,7 +870,6 @@ class ActionReceiptRow extends DataClass
     actionKind,
     summary,
     undoPayloadJson,
-    conversationId,
     revertedAt,
     createdAt,
     expiresAt,
@@ -926,7 +882,6 @@ class ActionReceiptRow extends DataClass
           other.actionKind == this.actionKind &&
           other.summary == this.summary &&
           other.undoPayloadJson == this.undoPayloadJson &&
-          other.conversationId == this.conversationId &&
           other.revertedAt == this.revertedAt &&
           other.createdAt == this.createdAt &&
           other.expiresAt == this.expiresAt);
@@ -937,7 +892,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
   final Value<String> actionKind;
   final Value<String> summary;
   final Value<String> undoPayloadJson;
-  final Value<String?> conversationId;
   final Value<String?> revertedAt;
   final Value<String> createdAt;
   final Value<String> expiresAt;
@@ -947,7 +901,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
     this.actionKind = const Value.absent(),
     this.summary = const Value.absent(),
     this.undoPayloadJson = const Value.absent(),
-    this.conversationId = const Value.absent(),
     this.revertedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.expiresAt = const Value.absent(),
@@ -958,7 +911,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
     required String actionKind,
     required String summary,
     required String undoPayloadJson,
-    this.conversationId = const Value.absent(),
     this.revertedAt = const Value.absent(),
     required String createdAt,
     required String expiresAt,
@@ -974,7 +926,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
     Expression<String>? actionKind,
     Expression<String>? summary,
     Expression<String>? undoPayloadJson,
-    Expression<String>? conversationId,
     Expression<String>? revertedAt,
     Expression<String>? createdAt,
     Expression<String>? expiresAt,
@@ -985,7 +936,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
       if (actionKind != null) 'action_kind': actionKind,
       if (summary != null) 'summary': summary,
       if (undoPayloadJson != null) 'undo_payload_json': undoPayloadJson,
-      if (conversationId != null) 'conversation_id': conversationId,
       if (revertedAt != null) 'reverted_at': revertedAt,
       if (createdAt != null) 'created_at': createdAt,
       if (expiresAt != null) 'expires_at': expiresAt,
@@ -998,7 +948,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
     Value<String>? actionKind,
     Value<String>? summary,
     Value<String>? undoPayloadJson,
-    Value<String?>? conversationId,
     Value<String?>? revertedAt,
     Value<String>? createdAt,
     Value<String>? expiresAt,
@@ -1009,7 +958,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
       actionKind: actionKind ?? this.actionKind,
       summary: summary ?? this.summary,
       undoPayloadJson: undoPayloadJson ?? this.undoPayloadJson,
-      conversationId: conversationId ?? this.conversationId,
       revertedAt: revertedAt ?? this.revertedAt,
       createdAt: createdAt ?? this.createdAt,
       expiresAt: expiresAt ?? this.expiresAt,
@@ -1031,9 +979,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
     }
     if (undoPayloadJson.present) {
       map['undo_payload_json'] = Variable<String>(undoPayloadJson.value);
-    }
-    if (conversationId.present) {
-      map['conversation_id'] = Variable<String>(conversationId.value);
     }
     if (revertedAt.present) {
       map['reverted_at'] = Variable<String>(revertedAt.value);
@@ -1057,7 +1002,6 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
           ..write('actionKind: $actionKind, ')
           ..write('summary: $summary, ')
           ..write('undoPayloadJson: $undoPayloadJson, ')
-          ..write('conversationId: $conversationId, ')
           ..write('revertedAt: $revertedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('expiresAt: $expiresAt, ')
@@ -1067,12 +1011,12 @@ class ActionReceiptsCompanion extends UpdateCompanion<ActionReceiptRow> {
   }
 }
 
-class $LearningGoalsTable extends LearningGoals
-    with TableInfo<$LearningGoalsTable, LearningGoalRow> {
+class $SettingsTable extends Settings
+    with TableInfo<$SettingsTable, SettingRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
-  $LearningGoalsTable(this.attachedDatabase, [this._alias]);
+  $SettingsTable(this.attachedDatabase, [this._alias]);
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<String> id = GeneratedColumn<String>(
@@ -1082,25 +1026,25 @@ class $LearningGoalsTable extends LearningGoals
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  static const VerificationMeta _keyMeta = const VerificationMeta('key');
   @override
-  late final GeneratedColumn<String> title = GeneratedColumn<String>(
-    'title',
+  late final GeneratedColumn<String> key = GeneratedColumn<String>(
+    'key',
     aliasedName,
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _targetDateMeta = const VerificationMeta(
-    'targetDate',
+  static const VerificationMeta _valueJsonMeta = const VerificationMeta(
+    'valueJson',
   );
   @override
-  late final GeneratedColumn<String> targetDate = GeneratedColumn<String>(
-    'target_date',
+  late final GeneratedColumn<String> valueJson = GeneratedColumn<String>(
+    'value_json',
     aliasedName,
-    true,
+    false,
     type: DriftSqlType.string,
-    requiredDuringInsert: false,
+    requiredDuringInsert: true,
   );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
@@ -1138,8 +1082,8 @@ class $LearningGoalsTable extends LearningGoals
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    title,
-    targetDate,
+    key,
+    valueJson,
     createdAt,
     updatedAt,
     deletedAt,
@@ -1148,10 +1092,10 @@ class $LearningGoalsTable extends LearningGoals
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
-  static const String $name = 'learning_goal';
+  static const String $name = 'setting';
   @override
   VerificationContext validateIntegrity(
-    Insertable<LearningGoalRow> instance, {
+    Insertable<SettingRow> instance, {
     bool isInserting = false,
   }) {
     final context = VerificationContext();
@@ -1161,18 +1105,448 @@ class $LearningGoalsTable extends LearningGoals
     } else if (isInserting) {
       context.missing(_idMeta);
     }
-    if (data.containsKey('title')) {
+    if (data.containsKey('key')) {
       context.handle(
-        _titleMeta,
-        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+        _keyMeta,
+        key.isAcceptableOrUnknown(data['key']!, _keyMeta),
       );
     } else if (isInserting) {
-      context.missing(_titleMeta);
+      context.missing(_keyMeta);
+    }
+    if (data.containsKey('value_json')) {
+      context.handle(
+        _valueJsonMeta,
+        valueJson.isAcceptableOrUnknown(data['value_json']!, _valueJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_valueJsonMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SettingRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SettingRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      key: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}key'],
+      )!,
+      valueJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}value_json'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}deleted_at'],
+      ),
+    );
+  }
+
+  @override
+  $SettingsTable createAlias(String alias) {
+    return $SettingsTable(attachedDatabase, alias);
+  }
+}
+
+class SettingRow extends DataClass implements Insertable<SettingRow> {
+  final String id;
+  final String key;
+  final String valueJson;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  const SettingRow({
+    required this.id,
+    required this.key,
+    required this.valueJson,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['key'] = Variable<String>(key);
+    map['value_json'] = Variable<String>(valueJson);
+    map['created_at'] = Variable<String>(createdAt);
+    map['updated_at'] = Variable<String>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<String>(deletedAt);
+    }
+    return map;
+  }
+
+  SettingsCompanion toCompanion(bool nullToAbsent) {
+    return SettingsCompanion(
+      id: Value(id),
+      key: Value(key),
+      valueJson: Value(valueJson),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+    );
+  }
+
+  factory SettingRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SettingRow(
+      id: serializer.fromJson<String>(json['id']),
+      key: serializer.fromJson<String>(json['key']),
+      valueJson: serializer.fromJson<String>(json['valueJson']),
+      createdAt: serializer.fromJson<String>(json['createdAt']),
+      updatedAt: serializer.fromJson<String>(json['updatedAt']),
+      deletedAt: serializer.fromJson<String?>(json['deletedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'key': serializer.toJson<String>(key),
+      'valueJson': serializer.toJson<String>(valueJson),
+      'createdAt': serializer.toJson<String>(createdAt),
+      'updatedAt': serializer.toJson<String>(updatedAt),
+      'deletedAt': serializer.toJson<String?>(deletedAt),
+    };
+  }
+
+  SettingRow copyWith({
+    String? id,
+    String? key,
+    String? valueJson,
+    String? createdAt,
+    String? updatedAt,
+    Value<String?> deletedAt = const Value.absent(),
+  }) => SettingRow(
+    id: id ?? this.id,
+    key: key ?? this.key,
+    valueJson: valueJson ?? this.valueJson,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+  );
+  SettingRow copyWithCompanion(SettingsCompanion data) {
+    return SettingRow(
+      id: data.id.present ? data.id.value : this.id,
+      key: data.key.present ? data.key.value : this.key,
+      valueJson: data.valueJson.present ? data.valueJson.value : this.valueJson,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SettingRow(')
+          ..write('id: $id, ')
+          ..write('key: $key, ')
+          ..write('valueJson: $valueJson, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, key, valueJson, createdAt, updatedAt, deletedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SettingRow &&
+          other.id == this.id &&
+          other.key == this.key &&
+          other.valueJson == this.valueJson &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt);
+}
+
+class SettingsCompanion extends UpdateCompanion<SettingRow> {
+  final Value<String> id;
+  final Value<String> key;
+  final Value<String> valueJson;
+  final Value<String> createdAt;
+  final Value<String> updatedAt;
+  final Value<String?> deletedAt;
+  final Value<int> rowid;
+  const SettingsCompanion({
+    this.id = const Value.absent(),
+    this.key = const Value.absent(),
+    this.valueJson = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SettingsCompanion.insert({
+    required String id,
+    required String key,
+    required String valueJson,
+    required String createdAt,
+    required String updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       key = Value(key),
+       valueJson = Value(valueJson),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<SettingRow> custom({
+    Expression<String>? id,
+    Expression<String>? key,
+    Expression<String>? valueJson,
+    Expression<String>? createdAt,
+    Expression<String>? updatedAt,
+    Expression<String>? deletedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (key != null) 'key': key,
+      if (valueJson != null) 'value_json': valueJson,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SettingsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? key,
+    Value<String>? valueJson,
+    Value<String>? createdAt,
+    Value<String>? updatedAt,
+    Value<String?>? deletedAt,
+    Value<int>? rowid,
+  }) {
+    return SettingsCompanion(
+      id: id ?? this.id,
+      key: key ?? this.key,
+      valueJson: valueJson ?? this.valueJson,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (key.present) {
+      map['key'] = Variable<String>(key.value);
+    }
+    if (valueJson.present) {
+      map['value_json'] = Variable<String>(valueJson.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<String>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<String>(deletedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SettingsCompanion(')
+          ..write('id: $id, ')
+          ..write('key: $key, ')
+          ..write('valueJson: $valueJson, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TagsTable extends Tags with TableInfo<$TagsTable, TagRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TagsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetDateMeta = const VerificationMeta(
+    'targetDate',
+  );
+  @override
+  late final GeneratedColumn<String> targetDate = GeneratedColumn<String>(
+    'target_date',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isPinnedMeta = const VerificationMeta(
+    'isPinned',
+  );
+  @override
+  late final GeneratedColumn<bool> isPinned = GeneratedColumn<bool>(
+    'is_pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_pinned" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> updatedAt = GeneratedColumn<String>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<String> deletedAt = GeneratedColumn<String>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    targetDate,
+    isPinned,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'tag';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TagRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
     }
     if (data.containsKey('target_date')) {
       context.handle(
         _targetDateMeta,
         targetDate.isAcceptableOrUnknown(data['target_date']!, _targetDateMeta),
+      );
+    }
+    if (data.containsKey('is_pinned')) {
+      context.handle(
+        _isPinnedMeta,
+        isPinned.isAcceptableOrUnknown(data['is_pinned']!, _isPinnedMeta),
       );
     }
     if (data.containsKey('created_at')) {
@@ -1203,21 +1577,25 @@ class $LearningGoalsTable extends LearningGoals
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
-  LearningGoalRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+  TagRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return LearningGoalRow(
+    return TagRow(
       id: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      title: attachedDatabase.typeMapping.read(
+      name: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
-        data['${effectivePrefix}title'],
+        data['${effectivePrefix}name'],
       )!,
       targetDate: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}target_date'],
       ),
+      isPinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_pinned'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}created_at'],
@@ -1234,22 +1612,24 @@ class $LearningGoalsTable extends LearningGoals
   }
 
   @override
-  $LearningGoalsTable createAlias(String alias) {
-    return $LearningGoalsTable(attachedDatabase, alias);
+  $TagsTable createAlias(String alias) {
+    return $TagsTable(attachedDatabase, alias);
   }
 }
 
-class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
+class TagRow extends DataClass implements Insertable<TagRow> {
   final String id;
-  final String title;
+  final String name;
   final String? targetDate;
+  final bool isPinned;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
-  const LearningGoalRow({
+  const TagRow({
     required this.id,
-    required this.title,
+    required this.name,
     this.targetDate,
+    required this.isPinned,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -1258,10 +1638,11 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    map['title'] = Variable<String>(title);
+    map['name'] = Variable<String>(name);
     if (!nullToAbsent || targetDate != null) {
       map['target_date'] = Variable<String>(targetDate);
     }
+    map['is_pinned'] = Variable<bool>(isPinned);
     map['created_at'] = Variable<String>(createdAt);
     map['updated_at'] = Variable<String>(updatedAt);
     if (!nullToAbsent || deletedAt != null) {
@@ -1270,13 +1651,14 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     return map;
   }
 
-  LearningGoalsCompanion toCompanion(bool nullToAbsent) {
-    return LearningGoalsCompanion(
+  TagsCompanion toCompanion(bool nullToAbsent) {
+    return TagsCompanion(
       id: Value(id),
-      title: Value(title),
+      name: Value(name),
       targetDate: targetDate == null && nullToAbsent
           ? const Value.absent()
           : Value(targetDate),
+      isPinned: Value(isPinned),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       deletedAt: deletedAt == null && nullToAbsent
@@ -1285,15 +1667,16 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     );
   }
 
-  factory LearningGoalRow.fromJson(
+  factory TagRow.fromJson(
     Map<String, dynamic> json, {
     ValueSerializer? serializer,
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
-    return LearningGoalRow(
+    return TagRow(
       id: serializer.fromJson<String>(json['id']),
-      title: serializer.fromJson<String>(json['title']),
+      name: serializer.fromJson<String>(json['name']),
       targetDate: serializer.fromJson<String?>(json['targetDate']),
+      isPinned: serializer.fromJson<bool>(json['isPinned']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
       deletedAt: serializer.fromJson<String?>(json['deletedAt']),
@@ -1304,36 +1687,40 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'title': serializer.toJson<String>(title),
+      'name': serializer.toJson<String>(name),
       'targetDate': serializer.toJson<String?>(targetDate),
+      'isPinned': serializer.toJson<bool>(isPinned),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
       'deletedAt': serializer.toJson<String?>(deletedAt),
     };
   }
 
-  LearningGoalRow copyWith({
+  TagRow copyWith({
     String? id,
-    String? title,
+    String? name,
     Value<String?> targetDate = const Value.absent(),
+    bool? isPinned,
     String? createdAt,
     String? updatedAt,
     Value<String?> deletedAt = const Value.absent(),
-  }) => LearningGoalRow(
+  }) => TagRow(
     id: id ?? this.id,
-    title: title ?? this.title,
+    name: name ?? this.name,
     targetDate: targetDate.present ? targetDate.value : this.targetDate,
+    isPinned: isPinned ?? this.isPinned,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
   );
-  LearningGoalRow copyWithCompanion(LearningGoalsCompanion data) {
-    return LearningGoalRow(
+  TagRow copyWithCompanion(TagsCompanion data) {
+    return TagRow(
       id: data.id.present ? data.id.value : this.id,
-      title: data.title.present ? data.title.value : this.title,
+      name: data.name.present ? data.name.value : this.name,
       targetDate: data.targetDate.present
           ? data.targetDate.value
           : this.targetDate,
+      isPinned: data.isPinned.present ? data.isPinned.value : this.isPinned,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -1342,10 +1729,11 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
 
   @override
   String toString() {
-    return (StringBuffer('LearningGoalRow(')
+    return (StringBuffer('TagRow(')
           ..write('id: $id, ')
-          ..write('title: $title, ')
+          ..write('name: $name, ')
           ..write('targetDate: $targetDate, ')
+          ..write('isPinned: $isPinned, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt')
@@ -1354,53 +1742,65 @@ class LearningGoalRow extends DataClass implements Insertable<LearningGoalRow> {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, title, targetDate, createdAt, updatedAt, deletedAt);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    targetDate,
+    isPinned,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      (other is LearningGoalRow &&
+      (other is TagRow &&
           other.id == this.id &&
-          other.title == this.title &&
+          other.name == this.name &&
           other.targetDate == this.targetDate &&
+          other.isPinned == this.isPinned &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.deletedAt == this.deletedAt);
 }
 
-class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
+class TagsCompanion extends UpdateCompanion<TagRow> {
   final Value<String> id;
-  final Value<String> title;
+  final Value<String> name;
   final Value<String?> targetDate;
+  final Value<bool> isPinned;
   final Value<String> createdAt;
   final Value<String> updatedAt;
   final Value<String?> deletedAt;
   final Value<int> rowid;
-  const LearningGoalsCompanion({
+  const TagsCompanion({
     this.id = const Value.absent(),
-    this.title = const Value.absent(),
+    this.name = const Value.absent(),
     this.targetDate = const Value.absent(),
+    this.isPinned = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
-  LearningGoalsCompanion.insert({
+  TagsCompanion.insert({
     required String id,
-    required String title,
+    required String name,
     this.targetDate = const Value.absent(),
+    this.isPinned = const Value.absent(),
     required String createdAt,
     required String updatedAt,
     this.deletedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
-       title = Value(title),
+       name = Value(name),
        createdAt = Value(createdAt),
        updatedAt = Value(updatedAt);
-  static Insertable<LearningGoalRow> custom({
+  static Insertable<TagRow> custom({
     Expression<String>? id,
-    Expression<String>? title,
+    Expression<String>? name,
     Expression<String>? targetDate,
+    Expression<bool>? isPinned,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
     Expression<String>? deletedAt,
@@ -1408,8 +1808,9 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (title != null) 'title': title,
+      if (name != null) 'name': name,
       if (targetDate != null) 'target_date': targetDate,
+      if (isPinned != null) 'is_pinned': isPinned,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -1417,19 +1818,21 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
     });
   }
 
-  LearningGoalsCompanion copyWith({
+  TagsCompanion copyWith({
     Value<String>? id,
-    Value<String>? title,
+    Value<String>? name,
     Value<String?>? targetDate,
+    Value<bool>? isPinned,
     Value<String>? createdAt,
     Value<String>? updatedAt,
     Value<String?>? deletedAt,
     Value<int>? rowid,
   }) {
-    return LearningGoalsCompanion(
+    return TagsCompanion(
       id: id ?? this.id,
-      title: title ?? this.title,
+      name: name ?? this.name,
       targetDate: targetDate ?? this.targetDate,
+      isPinned: isPinned ?? this.isPinned,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -1443,11 +1846,14 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
     if (id.present) {
       map['id'] = Variable<String>(id.value);
     }
-    if (title.present) {
-      map['title'] = Variable<String>(title.value);
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
     }
     if (targetDate.present) {
       map['target_date'] = Variable<String>(targetDate.value);
+    }
+    if (isPinned.present) {
+      map['is_pinned'] = Variable<bool>(isPinned.value);
     }
     if (createdAt.present) {
       map['created_at'] = Variable<String>(createdAt.value);
@@ -1466,10 +1872,11 @@ class LearningGoalsCompanion extends UpdateCompanion<LearningGoalRow> {
 
   @override
   String toString() {
-    return (StringBuffer('LearningGoalsCompanion(')
+    return (StringBuffer('TagsCompanion(')
           ..write('id: $id, ')
-          ..write('title: $title, ')
+          ..write('name: $name, ')
           ..write('targetDate: $targetDate, ')
+          ..write('isPinned: $isPinned, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -1494,18 +1901,6 @@ class $MaterialsTable extends Materials
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _goalIdMeta = const VerificationMeta('goalId');
-  @override
-  late final GeneratedColumn<String> goalId = GeneratedColumn<String>(
-    'goal_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES learning_goal (id) ON DELETE SET NULL',
-    ),
-  );
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
   late final GeneratedColumn<String> title = GeneratedColumn<String>(
@@ -1523,7 +1918,6 @@ class $MaterialsTable extends Materials
     'source_kind',
     aliasedName,
     false,
-    check: () => sourceKind.isIn(materialSourceKinds),
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
@@ -1562,19 +1956,6 @@ class $MaterialsTable extends Materials
     requiredDuringInsert: false,
     defaultValue: const Constant(1),
   );
-  static const VerificationMeta _totalPagesMeta = const VerificationMeta(
-    'totalPages',
-  );
-  @override
-  late final GeneratedColumn<int> totalPages = GeneratedColumn<int>(
-    'total_pages',
-    aliasedName,
-    false,
-    check: () => ComparableExpr(totalPages).isBiggerOrEqualValue(0),
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
   static const VerificationMeta _outlineJsonMeta = const VerificationMeta(
     'outlineJson',
   );
@@ -1585,19 +1966,6 @@ class $MaterialsTable extends Materials
     true,
     type: DriftSqlType.string,
     requiredDuringInsert: false,
-  );
-  static const VerificationMeta _parseStatusMeta = const VerificationMeta(
-    'parseStatus',
-  );
-  @override
-  late final GeneratedColumn<String> parseStatus = GeneratedColumn<String>(
-    'parse_status',
-    aliasedName,
-    false,
-    check: () => parseStatus.isIn(materialParseStatuses),
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant('ready'),
   );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
@@ -1635,15 +2003,12 @@ class $MaterialsTable extends Materials
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    goalId,
     title,
     sourceKind,
     sourceFileName,
     sourceFileHash,
     lastReadPage,
-    totalPages,
     outlineJson,
-    parseStatus,
     createdAt,
     updatedAt,
     deletedAt,
@@ -1664,12 +2029,6 @@ class $MaterialsTable extends Materials
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
-    }
-    if (data.containsKey('goal_id')) {
-      context.handle(
-        _goalIdMeta,
-        goalId.isAcceptableOrUnknown(data['goal_id']!, _goalIdMeta),
-      );
     }
     if (data.containsKey('title')) {
       context.handle(
@@ -1714,27 +2073,12 @@ class $MaterialsTable extends Materials
         ),
       );
     }
-    if (data.containsKey('total_pages')) {
-      context.handle(
-        _totalPagesMeta,
-        totalPages.isAcceptableOrUnknown(data['total_pages']!, _totalPagesMeta),
-      );
-    }
     if (data.containsKey('outline_json')) {
       context.handle(
         _outlineJsonMeta,
         outlineJson.isAcceptableOrUnknown(
           data['outline_json']!,
           _outlineJsonMeta,
-        ),
-      );
-    }
-    if (data.containsKey('parse_status')) {
-      context.handle(
-        _parseStatusMeta,
-        parseStatus.isAcceptableOrUnknown(
-          data['parse_status']!,
-          _parseStatusMeta,
         ),
       );
     }
@@ -1773,10 +2117,6 @@ class $MaterialsTable extends Materials
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      goalId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}goal_id'],
-      ),
       title: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}title'],
@@ -1797,18 +2137,10 @@ class $MaterialsTable extends Materials
         DriftSqlType.int,
         data['${effectivePrefix}last_read_page'],
       )!,
-      totalPages: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}total_pages'],
-      )!,
       outlineJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}outline_json'],
       ),
-      parseStatus: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}parse_status'],
-      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}created_at'],
@@ -1832,29 +2164,23 @@ class $MaterialsTable extends Materials
 
 class MaterialRow extends DataClass implements Insertable<MaterialRow> {
   final String id;
-  final String? goalId;
   final String title;
   final String sourceKind;
   final String? sourceFileName;
   final String? sourceFileHash;
   final int lastReadPage;
-  final int totalPages;
   final String? outlineJson;
-  final String parseStatus;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
   const MaterialRow({
     required this.id,
-    this.goalId,
     required this.title,
     required this.sourceKind,
     this.sourceFileName,
     this.sourceFileHash,
     required this.lastReadPage,
-    required this.totalPages,
     this.outlineJson,
-    required this.parseStatus,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -1863,9 +2189,6 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    if (!nullToAbsent || goalId != null) {
-      map['goal_id'] = Variable<String>(goalId);
-    }
     map['title'] = Variable<String>(title);
     map['source_kind'] = Variable<String>(sourceKind);
     if (!nullToAbsent || sourceFileName != null) {
@@ -1875,11 +2198,9 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
       map['source_file_hash'] = Variable<String>(sourceFileHash);
     }
     map['last_read_page'] = Variable<int>(lastReadPage);
-    map['total_pages'] = Variable<int>(totalPages);
     if (!nullToAbsent || outlineJson != null) {
       map['outline_json'] = Variable<String>(outlineJson);
     }
-    map['parse_status'] = Variable<String>(parseStatus);
     map['created_at'] = Variable<String>(createdAt);
     map['updated_at'] = Variable<String>(updatedAt);
     if (!nullToAbsent || deletedAt != null) {
@@ -1891,9 +2212,6 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
   MaterialsCompanion toCompanion(bool nullToAbsent) {
     return MaterialsCompanion(
       id: Value(id),
-      goalId: goalId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(goalId),
       title: Value(title),
       sourceKind: Value(sourceKind),
       sourceFileName: sourceFileName == null && nullToAbsent
@@ -1903,11 +2221,9 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
           ? const Value.absent()
           : Value(sourceFileHash),
       lastReadPage: Value(lastReadPage),
-      totalPages: Value(totalPages),
       outlineJson: outlineJson == null && nullToAbsent
           ? const Value.absent()
           : Value(outlineJson),
-      parseStatus: Value(parseStatus),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       deletedAt: deletedAt == null && nullToAbsent
@@ -1923,15 +2239,12 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MaterialRow(
       id: serializer.fromJson<String>(json['id']),
-      goalId: serializer.fromJson<String?>(json['goalId']),
       title: serializer.fromJson<String>(json['title']),
       sourceKind: serializer.fromJson<String>(json['sourceKind']),
       sourceFileName: serializer.fromJson<String?>(json['sourceFileName']),
       sourceFileHash: serializer.fromJson<String?>(json['sourceFileHash']),
       lastReadPage: serializer.fromJson<int>(json['lastReadPage']),
-      totalPages: serializer.fromJson<int>(json['totalPages']),
       outlineJson: serializer.fromJson<String?>(json['outlineJson']),
-      parseStatus: serializer.fromJson<String>(json['parseStatus']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
       deletedAt: serializer.fromJson<String?>(json['deletedAt']),
@@ -1942,15 +2255,12 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'goalId': serializer.toJson<String?>(goalId),
       'title': serializer.toJson<String>(title),
       'sourceKind': serializer.toJson<String>(sourceKind),
       'sourceFileName': serializer.toJson<String?>(sourceFileName),
       'sourceFileHash': serializer.toJson<String?>(sourceFileHash),
       'lastReadPage': serializer.toJson<int>(lastReadPage),
-      'totalPages': serializer.toJson<int>(totalPages),
       'outlineJson': serializer.toJson<String?>(outlineJson),
-      'parseStatus': serializer.toJson<String>(parseStatus),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
       'deletedAt': serializer.toJson<String?>(deletedAt),
@@ -1959,21 +2269,17 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
 
   MaterialRow copyWith({
     String? id,
-    Value<String?> goalId = const Value.absent(),
     String? title,
     String? sourceKind,
     Value<String?> sourceFileName = const Value.absent(),
     Value<String?> sourceFileHash = const Value.absent(),
     int? lastReadPage,
-    int? totalPages,
     Value<String?> outlineJson = const Value.absent(),
-    String? parseStatus,
     String? createdAt,
     String? updatedAt,
     Value<String?> deletedAt = const Value.absent(),
   }) => MaterialRow(
     id: id ?? this.id,
-    goalId: goalId.present ? goalId.value : this.goalId,
     title: title ?? this.title,
     sourceKind: sourceKind ?? this.sourceKind,
     sourceFileName: sourceFileName.present
@@ -1983,9 +2289,7 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
         ? sourceFileHash.value
         : this.sourceFileHash,
     lastReadPage: lastReadPage ?? this.lastReadPage,
-    totalPages: totalPages ?? this.totalPages,
     outlineJson: outlineJson.present ? outlineJson.value : this.outlineJson,
-    parseStatus: parseStatus ?? this.parseStatus,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -1993,7 +2297,6 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
   MaterialRow copyWithCompanion(MaterialsCompanion data) {
     return MaterialRow(
       id: data.id.present ? data.id.value : this.id,
-      goalId: data.goalId.present ? data.goalId.value : this.goalId,
       title: data.title.present ? data.title.value : this.title,
       sourceKind: data.sourceKind.present
           ? data.sourceKind.value
@@ -2007,15 +2310,9 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
       lastReadPage: data.lastReadPage.present
           ? data.lastReadPage.value
           : this.lastReadPage,
-      totalPages: data.totalPages.present
-          ? data.totalPages.value
-          : this.totalPages,
       outlineJson: data.outlineJson.present
           ? data.outlineJson.value
           : this.outlineJson,
-      parseStatus: data.parseStatus.present
-          ? data.parseStatus.value
-          : this.parseStatus,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -2026,15 +2323,12 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
   String toString() {
     return (StringBuffer('MaterialRow(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
           ..write('title: $title, ')
           ..write('sourceKind: $sourceKind, ')
           ..write('sourceFileName: $sourceFileName, ')
           ..write('sourceFileHash: $sourceFileHash, ')
           ..write('lastReadPage: $lastReadPage, ')
-          ..write('totalPages: $totalPages, ')
           ..write('outlineJson: $outlineJson, ')
-          ..write('parseStatus: $parseStatus, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt')
@@ -2045,15 +2339,12 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
   @override
   int get hashCode => Object.hash(
     id,
-    goalId,
     title,
     sourceKind,
     sourceFileName,
     sourceFileHash,
     lastReadPage,
-    totalPages,
     outlineJson,
-    parseStatus,
     createdAt,
     updatedAt,
     deletedAt,
@@ -2063,15 +2354,12 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
       identical(this, other) ||
       (other is MaterialRow &&
           other.id == this.id &&
-          other.goalId == this.goalId &&
           other.title == this.title &&
           other.sourceKind == this.sourceKind &&
           other.sourceFileName == this.sourceFileName &&
           other.sourceFileHash == this.sourceFileHash &&
           other.lastReadPage == this.lastReadPage &&
-          other.totalPages == this.totalPages &&
           other.outlineJson == this.outlineJson &&
-          other.parseStatus == this.parseStatus &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.deletedAt == this.deletedAt);
@@ -2079,30 +2367,24 @@ class MaterialRow extends DataClass implements Insertable<MaterialRow> {
 
 class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
   final Value<String> id;
-  final Value<String?> goalId;
   final Value<String> title;
   final Value<String> sourceKind;
   final Value<String?> sourceFileName;
   final Value<String?> sourceFileHash;
   final Value<int> lastReadPage;
-  final Value<int> totalPages;
   final Value<String?> outlineJson;
-  final Value<String> parseStatus;
   final Value<String> createdAt;
   final Value<String> updatedAt;
   final Value<String?> deletedAt;
   final Value<int> rowid;
   const MaterialsCompanion({
     this.id = const Value.absent(),
-    this.goalId = const Value.absent(),
     this.title = const Value.absent(),
     this.sourceKind = const Value.absent(),
     this.sourceFileName = const Value.absent(),
     this.sourceFileHash = const Value.absent(),
     this.lastReadPage = const Value.absent(),
-    this.totalPages = const Value.absent(),
     this.outlineJson = const Value.absent(),
-    this.parseStatus = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -2110,15 +2392,12 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
   });
   MaterialsCompanion.insert({
     required String id,
-    this.goalId = const Value.absent(),
     required String title,
     required String sourceKind,
     this.sourceFileName = const Value.absent(),
     this.sourceFileHash = const Value.absent(),
     this.lastReadPage = const Value.absent(),
-    this.totalPages = const Value.absent(),
     this.outlineJson = const Value.absent(),
-    this.parseStatus = const Value.absent(),
     required String createdAt,
     required String updatedAt,
     this.deletedAt = const Value.absent(),
@@ -2130,15 +2409,12 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
        updatedAt = Value(updatedAt);
   static Insertable<MaterialRow> custom({
     Expression<String>? id,
-    Expression<String>? goalId,
     Expression<String>? title,
     Expression<String>? sourceKind,
     Expression<String>? sourceFileName,
     Expression<String>? sourceFileHash,
     Expression<int>? lastReadPage,
-    Expression<int>? totalPages,
     Expression<String>? outlineJson,
-    Expression<String>? parseStatus,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
     Expression<String>? deletedAt,
@@ -2146,15 +2422,12 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (goalId != null) 'goal_id': goalId,
       if (title != null) 'title': title,
       if (sourceKind != null) 'source_kind': sourceKind,
       if (sourceFileName != null) 'source_file_name': sourceFileName,
       if (sourceFileHash != null) 'source_file_hash': sourceFileHash,
       if (lastReadPage != null) 'last_read_page': lastReadPage,
-      if (totalPages != null) 'total_pages': totalPages,
       if (outlineJson != null) 'outline_json': outlineJson,
-      if (parseStatus != null) 'parse_status': parseStatus,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -2164,15 +2437,12 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
 
   MaterialsCompanion copyWith({
     Value<String>? id,
-    Value<String?>? goalId,
     Value<String>? title,
     Value<String>? sourceKind,
     Value<String?>? sourceFileName,
     Value<String?>? sourceFileHash,
     Value<int>? lastReadPage,
-    Value<int>? totalPages,
     Value<String?>? outlineJson,
-    Value<String>? parseStatus,
     Value<String>? createdAt,
     Value<String>? updatedAt,
     Value<String?>? deletedAt,
@@ -2180,15 +2450,12 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
   }) {
     return MaterialsCompanion(
       id: id ?? this.id,
-      goalId: goalId ?? this.goalId,
       title: title ?? this.title,
       sourceKind: sourceKind ?? this.sourceKind,
       sourceFileName: sourceFileName ?? this.sourceFileName,
       sourceFileHash: sourceFileHash ?? this.sourceFileHash,
       lastReadPage: lastReadPage ?? this.lastReadPage,
-      totalPages: totalPages ?? this.totalPages,
       outlineJson: outlineJson ?? this.outlineJson,
-      parseStatus: parseStatus ?? this.parseStatus,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -2201,9 +2468,6 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
-    }
-    if (goalId.present) {
-      map['goal_id'] = Variable<String>(goalId.value);
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
@@ -2220,14 +2484,8 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
     if (lastReadPage.present) {
       map['last_read_page'] = Variable<int>(lastReadPage.value);
     }
-    if (totalPages.present) {
-      map['total_pages'] = Variable<int>(totalPages.value);
-    }
     if (outlineJson.present) {
       map['outline_json'] = Variable<String>(outlineJson.value);
-    }
-    if (parseStatus.present) {
-      map['parse_status'] = Variable<String>(parseStatus.value);
     }
     if (createdAt.present) {
       map['created_at'] = Variable<String>(createdAt.value);
@@ -2248,15 +2506,12 @@ class MaterialsCompanion extends UpdateCompanion<MaterialRow> {
   String toString() {
     return (StringBuffer('MaterialsCompanion(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
           ..write('title: $title, ')
           ..write('sourceKind: $sourceKind, ')
           ..write('sourceFileName: $sourceFileName, ')
           ..write('sourceFileHash: $sourceFileHash, ')
           ..write('lastReadPage: $lastReadPage, ')
-          ..write('totalPages: $totalPages, ')
           ..write('outlineJson: $outlineJson, ')
-          ..write('parseStatus: $parseStatus, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -2327,16 +2582,17 @@ class $MaterialPagesTable extends MaterialPages
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _imageHashMeta = const VerificationMeta(
-    'imageHash',
+  static const VerificationMeta _imageHashesJsonMeta = const VerificationMeta(
+    'imageHashesJson',
   );
   @override
-  late final GeneratedColumn<String> imageHash = GeneratedColumn<String>(
-    'image_hash',
+  late final GeneratedColumn<String> imageHashesJson = GeneratedColumn<String>(
+    'image_hashes_json',
     aliasedName,
-    true,
+    false,
     type: DriftSqlType.string,
     requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
   );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
@@ -2378,7 +2634,7 @@ class $MaterialPagesTable extends MaterialPages
     pageNo,
     label,
     content,
-    imageHash,
+    imageHashesJson,
     createdAt,
     updatedAt,
     deletedAt,
@@ -2428,10 +2684,13 @@ class $MaterialPagesTable extends MaterialPages
         content.isAcceptableOrUnknown(data['content']!, _contentMeta),
       );
     }
-    if (data.containsKey('image_hash')) {
+    if (data.containsKey('image_hashes_json')) {
       context.handle(
-        _imageHashMeta,
-        imageHash.isAcceptableOrUnknown(data['image_hash']!, _imageHashMeta),
+        _imageHashesJsonMeta,
+        imageHashesJson.isAcceptableOrUnknown(
+          data['image_hashes_json']!,
+          _imageHashesJsonMeta,
+        ),
       );
     }
     if (data.containsKey('created_at')) {
@@ -2462,10 +2721,6 @@ class $MaterialPagesTable extends MaterialPages
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
-  List<Set<GeneratedColumn>> get uniqueKeys => [
-    {materialId, pageNo},
-  ];
-  @override
   MaterialPageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return MaterialPageRow(
@@ -2489,10 +2744,10 @@ class $MaterialPagesTable extends MaterialPages
         DriftSqlType.string,
         data['${effectivePrefix}content'],
       )!,
-      imageHash: attachedDatabase.typeMapping.read(
+      imageHashesJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
-        data['${effectivePrefix}image_hash'],
-      ),
+        data['${effectivePrefix}image_hashes_json'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}created_at'],
@@ -2520,7 +2775,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
   final int pageNo;
   final String label;
   final String content;
-  final String? imageHash;
+  final String imageHashesJson;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
@@ -2530,7 +2785,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     required this.pageNo,
     required this.label,
     required this.content,
-    this.imageHash,
+    required this.imageHashesJson,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -2543,9 +2798,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     map['page_no'] = Variable<int>(pageNo);
     map['label'] = Variable<String>(label);
     map['content'] = Variable<String>(content);
-    if (!nullToAbsent || imageHash != null) {
-      map['image_hash'] = Variable<String>(imageHash);
-    }
+    map['image_hashes_json'] = Variable<String>(imageHashesJson);
     map['created_at'] = Variable<String>(createdAt);
     map['updated_at'] = Variable<String>(updatedAt);
     if (!nullToAbsent || deletedAt != null) {
@@ -2561,9 +2814,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       pageNo: Value(pageNo),
       label: Value(label),
       content: Value(content),
-      imageHash: imageHash == null && nullToAbsent
-          ? const Value.absent()
-          : Value(imageHash),
+      imageHashesJson: Value(imageHashesJson),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       deletedAt: deletedAt == null && nullToAbsent
@@ -2583,7 +2834,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       pageNo: serializer.fromJson<int>(json['pageNo']),
       label: serializer.fromJson<String>(json['label']),
       content: serializer.fromJson<String>(json['content']),
-      imageHash: serializer.fromJson<String?>(json['imageHash']),
+      imageHashesJson: serializer.fromJson<String>(json['imageHashesJson']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
       deletedAt: serializer.fromJson<String?>(json['deletedAt']),
@@ -2598,7 +2849,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       'pageNo': serializer.toJson<int>(pageNo),
       'label': serializer.toJson<String>(label),
       'content': serializer.toJson<String>(content),
-      'imageHash': serializer.toJson<String?>(imageHash),
+      'imageHashesJson': serializer.toJson<String>(imageHashesJson),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
       'deletedAt': serializer.toJson<String?>(deletedAt),
@@ -2611,7 +2862,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     int? pageNo,
     String? label,
     String? content,
-    Value<String?> imageHash = const Value.absent(),
+    String? imageHashesJson,
     String? createdAt,
     String? updatedAt,
     Value<String?> deletedAt = const Value.absent(),
@@ -2621,7 +2872,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     pageNo: pageNo ?? this.pageNo,
     label: label ?? this.label,
     content: content ?? this.content,
-    imageHash: imageHash.present ? imageHash.value : this.imageHash,
+    imageHashesJson: imageHashesJson ?? this.imageHashesJson,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -2635,7 +2886,9 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
       pageNo: data.pageNo.present ? data.pageNo.value : this.pageNo,
       label: data.label.present ? data.label.value : this.label,
       content: data.content.present ? data.content.value : this.content,
-      imageHash: data.imageHash.present ? data.imageHash.value : this.imageHash,
+      imageHashesJson: data.imageHashesJson.present
+          ? data.imageHashesJson.value
+          : this.imageHashesJson,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -2650,7 +2903,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
           ..write('pageNo: $pageNo, ')
           ..write('label: $label, ')
           ..write('content: $content, ')
-          ..write('imageHash: $imageHash, ')
+          ..write('imageHashesJson: $imageHashesJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt')
@@ -2665,7 +2918,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
     pageNo,
     label,
     content,
-    imageHash,
+    imageHashesJson,
     createdAt,
     updatedAt,
     deletedAt,
@@ -2679,7 +2932,7 @@ class MaterialPageRow extends DataClass implements Insertable<MaterialPageRow> {
           other.pageNo == this.pageNo &&
           other.label == this.label &&
           other.content == this.content &&
-          other.imageHash == this.imageHash &&
+          other.imageHashesJson == this.imageHashesJson &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.deletedAt == this.deletedAt);
@@ -2691,7 +2944,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
   final Value<int> pageNo;
   final Value<String> label;
   final Value<String> content;
-  final Value<String?> imageHash;
+  final Value<String> imageHashesJson;
   final Value<String> createdAt;
   final Value<String> updatedAt;
   final Value<String?> deletedAt;
@@ -2702,7 +2955,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     this.pageNo = const Value.absent(),
     this.label = const Value.absent(),
     this.content = const Value.absent(),
-    this.imageHash = const Value.absent(),
+    this.imageHashesJson = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -2714,7 +2967,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     required int pageNo,
     this.label = const Value.absent(),
     this.content = const Value.absent(),
-    this.imageHash = const Value.absent(),
+    this.imageHashesJson = const Value.absent(),
     required String createdAt,
     required String updatedAt,
     this.deletedAt = const Value.absent(),
@@ -2730,7 +2983,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     Expression<int>? pageNo,
     Expression<String>? label,
     Expression<String>? content,
-    Expression<String>? imageHash,
+    Expression<String>? imageHashesJson,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
     Expression<String>? deletedAt,
@@ -2742,7 +2995,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
       if (pageNo != null) 'page_no': pageNo,
       if (label != null) 'label': label,
       if (content != null) 'content': content,
-      if (imageHash != null) 'image_hash': imageHash,
+      if (imageHashesJson != null) 'image_hashes_json': imageHashesJson,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -2756,7 +3009,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     Value<int>? pageNo,
     Value<String>? label,
     Value<String>? content,
-    Value<String?>? imageHash,
+    Value<String>? imageHashesJson,
     Value<String>? createdAt,
     Value<String>? updatedAt,
     Value<String?>? deletedAt,
@@ -2768,7 +3021,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
       pageNo: pageNo ?? this.pageNo,
       label: label ?? this.label,
       content: content ?? this.content,
-      imageHash: imageHash ?? this.imageHash,
+      imageHashesJson: imageHashesJson ?? this.imageHashesJson,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -2794,8 +3047,8 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
     if (content.present) {
       map['content'] = Variable<String>(content.value);
     }
-    if (imageHash.present) {
-      map['image_hash'] = Variable<String>(imageHash.value);
+    if (imageHashesJson.present) {
+      map['image_hashes_json'] = Variable<String>(imageHashesJson.value);
     }
     if (createdAt.present) {
       map['created_at'] = Variable<String>(createdAt.value);
@@ -2820,7 +3073,7 @@ class MaterialPagesCompanion extends UpdateCompanion<MaterialPageRow> {
           ..write('pageNo: $pageNo, ')
           ..write('label: $label, ')
           ..write('content: $content, ')
-          ..write('imageHash: $imageHash, ')
+          ..write('imageHashesJson: $imageHashesJson, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -2844,54 +3097,6 @@ class $QuestionsTable extends Questions
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-  );
-  static const VerificationMeta _goalIdMeta = const VerificationMeta('goalId');
-  @override
-  late final GeneratedColumn<String> goalId = GeneratedColumn<String>(
-    'goal_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES learning_goal (id) ON DELETE SET NULL',
-    ),
-  );
-  static const VerificationMeta _materialIdMeta = const VerificationMeta(
-    'materialId',
-  );
-  @override
-  late final GeneratedColumn<String> materialId = GeneratedColumn<String>(
-    'material_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES material (id) ON DELETE SET NULL',
-    ),
-  );
-  static const VerificationMeta _pageNoMeta = const VerificationMeta('pageNo');
-  @override
-  late final GeneratedColumn<int> pageNo = GeneratedColumn<int>(
-    'page_no',
-    aliasedName,
-    true,
-    check: () =>
-        pageNo.isNull() | ComparableExpr(pageNo).isBiggerOrEqualValue(1),
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _originLinkMeta = const VerificationMeta(
-    'originLink',
-  );
-  @override
-  late final GeneratedColumn<String> originLink = GeneratedColumn<String>(
-    'origin_link',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
   );
   static const VerificationMeta _stemMeta = const VerificationMeta('stem');
   @override
@@ -2928,16 +3133,6 @@ class $QuestionsTable extends Questions
         requiredDuringInsert: false,
         defaultValue: const Constant(''),
       );
-  static const VerificationMeta _tagsMeta = const VerificationMeta('tags');
-  @override
-  late final GeneratedColumn<String> tags = GeneratedColumn<String>(
-    'tags',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant('[]'),
-  );
   static const VerificationMeta _masteryMeta = const VerificationMeta(
     'mastery',
   );
@@ -2946,7 +3141,6 @@ class $QuestionsTable extends Questions
     'mastery',
     aliasedName,
     false,
-    check: () => mastery.isIn(questionMasteries),
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultValue: const Constant('unmastered'),
@@ -2960,19 +3154,6 @@ class $QuestionsTable extends Questions
     aliasedName,
     false,
     check: () => ComparableExpr(intervalDays).isBiggerOrEqualValue(0),
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _reviewCountMeta = const VerificationMeta(
-    'reviewCount',
-  );
-  @override
-  late final GeneratedColumn<int> reviewCount = GeneratedColumn<int>(
-    'review_count',
-    aliasedName,
-    false,
-    check: () => ComparableExpr(reviewCount).isBiggerOrEqualValue(0),
     type: DriftSqlType.int,
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
@@ -3024,17 +3205,11 @@ class $QuestionsTable extends Questions
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    goalId,
-    materialId,
-    pageNo,
-    originLink,
     stem,
     imageHashesJson,
     referenceSolution,
-    tags,
     mastery,
     intervalDays,
-    reviewCount,
     nextReviewAt,
     createdAt,
     updatedAt,
@@ -3056,30 +3231,6 @@ class $QuestionsTable extends Questions
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
-    }
-    if (data.containsKey('goal_id')) {
-      context.handle(
-        _goalIdMeta,
-        goalId.isAcceptableOrUnknown(data['goal_id']!, _goalIdMeta),
-      );
-    }
-    if (data.containsKey('material_id')) {
-      context.handle(
-        _materialIdMeta,
-        materialId.isAcceptableOrUnknown(data['material_id']!, _materialIdMeta),
-      );
-    }
-    if (data.containsKey('page_no')) {
-      context.handle(
-        _pageNoMeta,
-        pageNo.isAcceptableOrUnknown(data['page_no']!, _pageNoMeta),
-      );
-    }
-    if (data.containsKey('origin_link')) {
-      context.handle(
-        _originLinkMeta,
-        originLink.isAcceptableOrUnknown(data['origin_link']!, _originLinkMeta),
-      );
     }
     if (data.containsKey('stem')) {
       context.handle(
@@ -3105,12 +3256,6 @@ class $QuestionsTable extends Questions
         ),
       );
     }
-    if (data.containsKey('tags')) {
-      context.handle(
-        _tagsMeta,
-        tags.isAcceptableOrUnknown(data['tags']!, _tagsMeta),
-      );
-    }
     if (data.containsKey('mastery')) {
       context.handle(
         _masteryMeta,
@@ -3123,15 +3268,6 @@ class $QuestionsTable extends Questions
         intervalDays.isAcceptableOrUnknown(
           data['interval_days']!,
           _intervalDaysMeta,
-        ),
-      );
-    }
-    if (data.containsKey('review_count')) {
-      context.handle(
-        _reviewCountMeta,
-        reviewCount.isAcceptableOrUnknown(
-          data['review_count']!,
-          _reviewCountMeta,
         ),
       );
     }
@@ -3179,22 +3315,6 @@ class $QuestionsTable extends Questions
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      goalId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}goal_id'],
-      ),
-      materialId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}material_id'],
-      ),
-      pageNo: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}page_no'],
-      ),
-      originLink: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}origin_link'],
-      ),
       stem: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}stem'],
@@ -3207,10 +3327,6 @@ class $QuestionsTable extends Questions
         DriftSqlType.string,
         data['${effectivePrefix}reference_solution'],
       )!,
-      tags: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}tags'],
-      )!,
       mastery: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}mastery'],
@@ -3218,10 +3334,6 @@ class $QuestionsTable extends Questions
       intervalDays: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}interval_days'],
-      )!,
-      reviewCount: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}review_count'],
       )!,
       nextReviewAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -3250,34 +3362,22 @@ class $QuestionsTable extends Questions
 
 class QuestionRow extends DataClass implements Insertable<QuestionRow> {
   final String id;
-  final String? goalId;
-  final String? materialId;
-  final int? pageNo;
-  final String? originLink;
   final String stem;
   final String imageHashesJson;
   final String referenceSolution;
-  final String tags;
   final String mastery;
   final int intervalDays;
-  final int reviewCount;
   final String? nextReviewAt;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
   const QuestionRow({
     required this.id,
-    this.goalId,
-    this.materialId,
-    this.pageNo,
-    this.originLink,
     required this.stem,
     required this.imageHashesJson,
     required this.referenceSolution,
-    required this.tags,
     required this.mastery,
     required this.intervalDays,
-    required this.reviewCount,
     this.nextReviewAt,
     required this.createdAt,
     required this.updatedAt,
@@ -3287,25 +3387,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    if (!nullToAbsent || goalId != null) {
-      map['goal_id'] = Variable<String>(goalId);
-    }
-    if (!nullToAbsent || materialId != null) {
-      map['material_id'] = Variable<String>(materialId);
-    }
-    if (!nullToAbsent || pageNo != null) {
-      map['page_no'] = Variable<int>(pageNo);
-    }
-    if (!nullToAbsent || originLink != null) {
-      map['origin_link'] = Variable<String>(originLink);
-    }
     map['stem'] = Variable<String>(stem);
     map['image_hashes_json'] = Variable<String>(imageHashesJson);
     map['reference_solution'] = Variable<String>(referenceSolution);
-    map['tags'] = Variable<String>(tags);
     map['mastery'] = Variable<String>(mastery);
     map['interval_days'] = Variable<int>(intervalDays);
-    map['review_count'] = Variable<int>(reviewCount);
     if (!nullToAbsent || nextReviewAt != null) {
       map['next_review_at'] = Variable<String>(nextReviewAt);
     }
@@ -3320,25 +3406,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
   QuestionsCompanion toCompanion(bool nullToAbsent) {
     return QuestionsCompanion(
       id: Value(id),
-      goalId: goalId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(goalId),
-      materialId: materialId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(materialId),
-      pageNo: pageNo == null && nullToAbsent
-          ? const Value.absent()
-          : Value(pageNo),
-      originLink: originLink == null && nullToAbsent
-          ? const Value.absent()
-          : Value(originLink),
       stem: Value(stem),
       imageHashesJson: Value(imageHashesJson),
       referenceSolution: Value(referenceSolution),
-      tags: Value(tags),
       mastery: Value(mastery),
       intervalDays: Value(intervalDays),
-      reviewCount: Value(reviewCount),
       nextReviewAt: nextReviewAt == null && nullToAbsent
           ? const Value.absent()
           : Value(nextReviewAt),
@@ -3357,17 +3429,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return QuestionRow(
       id: serializer.fromJson<String>(json['id']),
-      goalId: serializer.fromJson<String?>(json['goalId']),
-      materialId: serializer.fromJson<String?>(json['materialId']),
-      pageNo: serializer.fromJson<int?>(json['pageNo']),
-      originLink: serializer.fromJson<String?>(json['originLink']),
       stem: serializer.fromJson<String>(json['stem']),
       imageHashesJson: serializer.fromJson<String>(json['imageHashesJson']),
       referenceSolution: serializer.fromJson<String>(json['referenceSolution']),
-      tags: serializer.fromJson<String>(json['tags']),
       mastery: serializer.fromJson<String>(json['mastery']),
       intervalDays: serializer.fromJson<int>(json['intervalDays']),
-      reviewCount: serializer.fromJson<int>(json['reviewCount']),
       nextReviewAt: serializer.fromJson<String?>(json['nextReviewAt']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
@@ -3379,17 +3445,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'goalId': serializer.toJson<String?>(goalId),
-      'materialId': serializer.toJson<String?>(materialId),
-      'pageNo': serializer.toJson<int?>(pageNo),
-      'originLink': serializer.toJson<String?>(originLink),
       'stem': serializer.toJson<String>(stem),
       'imageHashesJson': serializer.toJson<String>(imageHashesJson),
       'referenceSolution': serializer.toJson<String>(referenceSolution),
-      'tags': serializer.toJson<String>(tags),
       'mastery': serializer.toJson<String>(mastery),
       'intervalDays': serializer.toJson<int>(intervalDays),
-      'reviewCount': serializer.toJson<int>(reviewCount),
       'nextReviewAt': serializer.toJson<String?>(nextReviewAt),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
@@ -3399,34 +3459,22 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
 
   QuestionRow copyWith({
     String? id,
-    Value<String?> goalId = const Value.absent(),
-    Value<String?> materialId = const Value.absent(),
-    Value<int?> pageNo = const Value.absent(),
-    Value<String?> originLink = const Value.absent(),
     String? stem,
     String? imageHashesJson,
     String? referenceSolution,
-    String? tags,
     String? mastery,
     int? intervalDays,
-    int? reviewCount,
     Value<String?> nextReviewAt = const Value.absent(),
     String? createdAt,
     String? updatedAt,
     Value<String?> deletedAt = const Value.absent(),
   }) => QuestionRow(
     id: id ?? this.id,
-    goalId: goalId.present ? goalId.value : this.goalId,
-    materialId: materialId.present ? materialId.value : this.materialId,
-    pageNo: pageNo.present ? pageNo.value : this.pageNo,
-    originLink: originLink.present ? originLink.value : this.originLink,
     stem: stem ?? this.stem,
     imageHashesJson: imageHashesJson ?? this.imageHashesJson,
     referenceSolution: referenceSolution ?? this.referenceSolution,
-    tags: tags ?? this.tags,
     mastery: mastery ?? this.mastery,
     intervalDays: intervalDays ?? this.intervalDays,
-    reviewCount: reviewCount ?? this.reviewCount,
     nextReviewAt: nextReviewAt.present ? nextReviewAt.value : this.nextReviewAt,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -3435,14 +3483,6 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
   QuestionRow copyWithCompanion(QuestionsCompanion data) {
     return QuestionRow(
       id: data.id.present ? data.id.value : this.id,
-      goalId: data.goalId.present ? data.goalId.value : this.goalId,
-      materialId: data.materialId.present
-          ? data.materialId.value
-          : this.materialId,
-      pageNo: data.pageNo.present ? data.pageNo.value : this.pageNo,
-      originLink: data.originLink.present
-          ? data.originLink.value
-          : this.originLink,
       stem: data.stem.present ? data.stem.value : this.stem,
       imageHashesJson: data.imageHashesJson.present
           ? data.imageHashesJson.value
@@ -3450,14 +3490,10 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
       referenceSolution: data.referenceSolution.present
           ? data.referenceSolution.value
           : this.referenceSolution,
-      tags: data.tags.present ? data.tags.value : this.tags,
       mastery: data.mastery.present ? data.mastery.value : this.mastery,
       intervalDays: data.intervalDays.present
           ? data.intervalDays.value
           : this.intervalDays,
-      reviewCount: data.reviewCount.present
-          ? data.reviewCount.value
-          : this.reviewCount,
       nextReviewAt: data.nextReviewAt.present
           ? data.nextReviewAt.value
           : this.nextReviewAt,
@@ -3471,17 +3507,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
   String toString() {
     return (StringBuffer('QuestionRow(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
-          ..write('materialId: $materialId, ')
-          ..write('pageNo: $pageNo, ')
-          ..write('originLink: $originLink, ')
           ..write('stem: $stem, ')
           ..write('imageHashesJson: $imageHashesJson, ')
           ..write('referenceSolution: $referenceSolution, ')
-          ..write('tags: $tags, ')
           ..write('mastery: $mastery, ')
           ..write('intervalDays: $intervalDays, ')
-          ..write('reviewCount: $reviewCount, ')
           ..write('nextReviewAt: $nextReviewAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -3493,17 +3523,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
   @override
   int get hashCode => Object.hash(
     id,
-    goalId,
-    materialId,
-    pageNo,
-    originLink,
     stem,
     imageHashesJson,
     referenceSolution,
-    tags,
     mastery,
     intervalDays,
-    reviewCount,
     nextReviewAt,
     createdAt,
     updatedAt,
@@ -3514,17 +3538,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
       identical(this, other) ||
       (other is QuestionRow &&
           other.id == this.id &&
-          other.goalId == this.goalId &&
-          other.materialId == this.materialId &&
-          other.pageNo == this.pageNo &&
-          other.originLink == this.originLink &&
           other.stem == this.stem &&
           other.imageHashesJson == this.imageHashesJson &&
           other.referenceSolution == this.referenceSolution &&
-          other.tags == this.tags &&
           other.mastery == this.mastery &&
           other.intervalDays == this.intervalDays &&
-          other.reviewCount == this.reviewCount &&
           other.nextReviewAt == this.nextReviewAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
@@ -3533,17 +3551,11 @@ class QuestionRow extends DataClass implements Insertable<QuestionRow> {
 
 class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
   final Value<String> id;
-  final Value<String?> goalId;
-  final Value<String?> materialId;
-  final Value<int?> pageNo;
-  final Value<String?> originLink;
   final Value<String> stem;
   final Value<String> imageHashesJson;
   final Value<String> referenceSolution;
-  final Value<String> tags;
   final Value<String> mastery;
   final Value<int> intervalDays;
-  final Value<int> reviewCount;
   final Value<String?> nextReviewAt;
   final Value<String> createdAt;
   final Value<String> updatedAt;
@@ -3551,17 +3563,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
   final Value<int> rowid;
   const QuestionsCompanion({
     this.id = const Value.absent(),
-    this.goalId = const Value.absent(),
-    this.materialId = const Value.absent(),
-    this.pageNo = const Value.absent(),
-    this.originLink = const Value.absent(),
     this.stem = const Value.absent(),
     this.imageHashesJson = const Value.absent(),
     this.referenceSolution = const Value.absent(),
-    this.tags = const Value.absent(),
     this.mastery = const Value.absent(),
     this.intervalDays = const Value.absent(),
-    this.reviewCount = const Value.absent(),
     this.nextReviewAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -3570,17 +3576,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
   });
   QuestionsCompanion.insert({
     required String id,
-    this.goalId = const Value.absent(),
-    this.materialId = const Value.absent(),
-    this.pageNo = const Value.absent(),
-    this.originLink = const Value.absent(),
     this.stem = const Value.absent(),
     this.imageHashesJson = const Value.absent(),
     this.referenceSolution = const Value.absent(),
-    this.tags = const Value.absent(),
     this.mastery = const Value.absent(),
     this.intervalDays = const Value.absent(),
-    this.reviewCount = const Value.absent(),
     this.nextReviewAt = const Value.absent(),
     required String createdAt,
     required String updatedAt,
@@ -3591,17 +3591,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
        updatedAt = Value(updatedAt);
   static Insertable<QuestionRow> custom({
     Expression<String>? id,
-    Expression<String>? goalId,
-    Expression<String>? materialId,
-    Expression<int>? pageNo,
-    Expression<String>? originLink,
     Expression<String>? stem,
     Expression<String>? imageHashesJson,
     Expression<String>? referenceSolution,
-    Expression<String>? tags,
     Expression<String>? mastery,
     Expression<int>? intervalDays,
-    Expression<int>? reviewCount,
     Expression<String>? nextReviewAt,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
@@ -3610,17 +3604,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (goalId != null) 'goal_id': goalId,
-      if (materialId != null) 'material_id': materialId,
-      if (pageNo != null) 'page_no': pageNo,
-      if (originLink != null) 'origin_link': originLink,
       if (stem != null) 'stem': stem,
       if (imageHashesJson != null) 'image_hashes_json': imageHashesJson,
       if (referenceSolution != null) 'reference_solution': referenceSolution,
-      if (tags != null) 'tags': tags,
       if (mastery != null) 'mastery': mastery,
       if (intervalDays != null) 'interval_days': intervalDays,
-      if (reviewCount != null) 'review_count': reviewCount,
       if (nextReviewAt != null) 'next_review_at': nextReviewAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -3631,17 +3619,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
 
   QuestionsCompanion copyWith({
     Value<String>? id,
-    Value<String?>? goalId,
-    Value<String?>? materialId,
-    Value<int?>? pageNo,
-    Value<String?>? originLink,
     Value<String>? stem,
     Value<String>? imageHashesJson,
     Value<String>? referenceSolution,
-    Value<String>? tags,
     Value<String>? mastery,
     Value<int>? intervalDays,
-    Value<int>? reviewCount,
     Value<String?>? nextReviewAt,
     Value<String>? createdAt,
     Value<String>? updatedAt,
@@ -3650,17 +3632,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
   }) {
     return QuestionsCompanion(
       id: id ?? this.id,
-      goalId: goalId ?? this.goalId,
-      materialId: materialId ?? this.materialId,
-      pageNo: pageNo ?? this.pageNo,
-      originLink: originLink ?? this.originLink,
       stem: stem ?? this.stem,
       imageHashesJson: imageHashesJson ?? this.imageHashesJson,
       referenceSolution: referenceSolution ?? this.referenceSolution,
-      tags: tags ?? this.tags,
       mastery: mastery ?? this.mastery,
       intervalDays: intervalDays ?? this.intervalDays,
-      reviewCount: reviewCount ?? this.reviewCount,
       nextReviewAt: nextReviewAt ?? this.nextReviewAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -3675,18 +3651,6 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
     if (id.present) {
       map['id'] = Variable<String>(id.value);
     }
-    if (goalId.present) {
-      map['goal_id'] = Variable<String>(goalId.value);
-    }
-    if (materialId.present) {
-      map['material_id'] = Variable<String>(materialId.value);
-    }
-    if (pageNo.present) {
-      map['page_no'] = Variable<int>(pageNo.value);
-    }
-    if (originLink.present) {
-      map['origin_link'] = Variable<String>(originLink.value);
-    }
     if (stem.present) {
       map['stem'] = Variable<String>(stem.value);
     }
@@ -3696,17 +3660,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
     if (referenceSolution.present) {
       map['reference_solution'] = Variable<String>(referenceSolution.value);
     }
-    if (tags.present) {
-      map['tags'] = Variable<String>(tags.value);
-    }
     if (mastery.present) {
       map['mastery'] = Variable<String>(mastery.value);
     }
     if (intervalDays.present) {
       map['interval_days'] = Variable<int>(intervalDays.value);
-    }
-    if (reviewCount.present) {
-      map['review_count'] = Variable<int>(reviewCount.value);
     }
     if (nextReviewAt.present) {
       map['next_review_at'] = Variable<String>(nextReviewAt.value);
@@ -3730,17 +3688,11 @@ class QuestionsCompanion extends UpdateCompanion<QuestionRow> {
   String toString() {
     return (StringBuffer('QuestionsCompanion(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
-          ..write('materialId: $materialId, ')
-          ..write('pageNo: $pageNo, ')
-          ..write('originLink: $originLink, ')
           ..write('stem: $stem, ')
           ..write('imageHashesJson: $imageHashesJson, ')
           ..write('referenceSolution: $referenceSolution, ')
-          ..write('tags: $tags, ')
           ..write('mastery: $mastery, ')
           ..write('intervalDays: $intervalDays, ')
-          ..write('reviewCount: $reviewCount, ')
           ..write('nextReviewAt: $nextReviewAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -3780,17 +3732,6 @@ class $AttemptsTable extends Attempts
       'REFERENCES question (id) ON DELETE CASCADE',
     ),
   );
-  static const VerificationMeta _sourceMessageIdMeta = const VerificationMeta(
-    'sourceMessageId',
-  );
-  @override
-  late final GeneratedColumn<String> sourceMessageId = GeneratedColumn<String>(
-    'source_message_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _answerTextMeta = const VerificationMeta(
     'answerText',
   );
@@ -3803,12 +3744,35 @@ class $AttemptsTable extends Attempts
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _solutionNoteMeta = const VerificationMeta(
-    'solutionNote',
+  static const VerificationMeta _imageHashesJsonMeta = const VerificationMeta(
+    'imageHashesJson',
   );
   @override
-  late final GeneratedColumn<String> solutionNote = GeneratedColumn<String>(
-    'solution_note',
+  late final GeneratedColumn<String> imageHashesJson = GeneratedColumn<String>(
+    'image_hashes_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _gradingJsonMeta = const VerificationMeta(
+    'gradingJson',
+  );
+  @override
+  late final GeneratedColumn<String> gradingJson = GeneratedColumn<String>(
+    'grading_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _approachMeta = const VerificationMeta(
+    'approach',
+  );
+  @override
+  late final GeneratedColumn<String> approach = GeneratedColumn<String>(
+    'approach',
     aliasedName,
     false,
     type: DriftSqlType.string,
@@ -3855,29 +3819,6 @@ class $AttemptsTable extends Attempts
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
-  );
-  static const VerificationMeta _modelResultMeta = const VerificationMeta(
-    'modelResult',
-  );
-  @override
-  late final GeneratedColumn<String> modelResult = GeneratedColumn<String>(
-    'model_result',
-    aliasedName,
-    true,
-    check: () => modelResult.isIn(attemptModelResults),
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _modelBasisMeta = const VerificationMeta(
-    'modelBasis',
-  );
-  @override
-  late final GeneratedColumn<String> modelBasis = GeneratedColumn<String>(
-    'model_basis',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
   );
   static const VerificationMeta _submittedAtMeta = const VerificationMeta(
     'submittedAt',
@@ -3927,14 +3868,13 @@ class $AttemptsTable extends Attempts
   List<GeneratedColumn> get $columns => [
     id,
     questionId,
-    sourceMessageId,
     answerText,
-    solutionNote,
+    imageHashesJson,
+    gradingJson,
+    approach,
     isCorrect,
     usedHint,
     feedback,
-    modelResult,
-    modelBasis,
     submittedAt,
     createdAt,
     updatedAt,
@@ -3965,28 +3905,34 @@ class $AttemptsTable extends Attempts
     } else if (isInserting) {
       context.missing(_questionIdMeta);
     }
-    if (data.containsKey('source_message_id')) {
-      context.handle(
-        _sourceMessageIdMeta,
-        sourceMessageId.isAcceptableOrUnknown(
-          data['source_message_id']!,
-          _sourceMessageIdMeta,
-        ),
-      );
-    }
     if (data.containsKey('answer_text')) {
       context.handle(
         _answerTextMeta,
         answerText.isAcceptableOrUnknown(data['answer_text']!, _answerTextMeta),
       );
     }
-    if (data.containsKey('solution_note')) {
+    if (data.containsKey('image_hashes_json')) {
       context.handle(
-        _solutionNoteMeta,
-        solutionNote.isAcceptableOrUnknown(
-          data['solution_note']!,
-          _solutionNoteMeta,
+        _imageHashesJsonMeta,
+        imageHashesJson.isAcceptableOrUnknown(
+          data['image_hashes_json']!,
+          _imageHashesJsonMeta,
         ),
+      );
+    }
+    if (data.containsKey('grading_json')) {
+      context.handle(
+        _gradingJsonMeta,
+        gradingJson.isAcceptableOrUnknown(
+          data['grading_json']!,
+          _gradingJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('approach')) {
+      context.handle(
+        _approachMeta,
+        approach.isAcceptableOrUnknown(data['approach']!, _approachMeta),
       );
     }
     if (data.containsKey('is_correct')) {
@@ -4005,21 +3951,6 @@ class $AttemptsTable extends Attempts
       context.handle(
         _feedbackMeta,
         feedback.isAcceptableOrUnknown(data['feedback']!, _feedbackMeta),
-      );
-    }
-    if (data.containsKey('model_result')) {
-      context.handle(
-        _modelResultMeta,
-        modelResult.isAcceptableOrUnknown(
-          data['model_result']!,
-          _modelResultMeta,
-        ),
-      );
-    }
-    if (data.containsKey('model_basis')) {
-      context.handle(
-        _modelBasisMeta,
-        modelBasis.isAcceptableOrUnknown(data['model_basis']!, _modelBasisMeta),
       );
     }
     if (data.containsKey('submitted_at')) {
@@ -4070,17 +4001,21 @@ class $AttemptsTable extends Attempts
         DriftSqlType.string,
         data['${effectivePrefix}question_id'],
       )!,
-      sourceMessageId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}source_message_id'],
-      ),
       answerText: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}answer_text'],
       )!,
-      solutionNote: attachedDatabase.typeMapping.read(
+      imageHashesJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
-        data['${effectivePrefix}solution_note'],
+        data['${effectivePrefix}image_hashes_json'],
+      )!,
+      gradingJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}grading_json'],
+      ),
+      approach: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}approach'],
       )!,
       isCorrect: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
@@ -4094,14 +4029,6 @@ class $AttemptsTable extends Attempts
         DriftSqlType.string,
         data['${effectivePrefix}feedback'],
       )!,
-      modelResult: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}model_result'],
-      ),
-      modelBasis: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}model_basis'],
-      ),
       submittedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}submitted_at'],
@@ -4130,14 +4057,13 @@ class $AttemptsTable extends Attempts
 class AttemptRow extends DataClass implements Insertable<AttemptRow> {
   final String id;
   final String questionId;
-  final String? sourceMessageId;
   final String answerText;
-  final String solutionNote;
+  final String imageHashesJson;
+  final String? gradingJson;
+  final String approach;
   final bool? isCorrect;
   final bool usedHint;
   final String feedback;
-  final String? modelResult;
-  final String? modelBasis;
   final String? submittedAt;
   final String createdAt;
   final String updatedAt;
@@ -4145,14 +4071,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
   const AttemptRow({
     required this.id,
     required this.questionId,
-    this.sourceMessageId,
     required this.answerText,
-    required this.solutionNote,
+    required this.imageHashesJson,
+    this.gradingJson,
+    required this.approach,
     this.isCorrect,
     required this.usedHint,
     required this.feedback,
-    this.modelResult,
-    this.modelBasis,
     this.submittedAt,
     required this.createdAt,
     required this.updatedAt,
@@ -4163,22 +4088,17 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['question_id'] = Variable<String>(questionId);
-    if (!nullToAbsent || sourceMessageId != null) {
-      map['source_message_id'] = Variable<String>(sourceMessageId);
-    }
     map['answer_text'] = Variable<String>(answerText);
-    map['solution_note'] = Variable<String>(solutionNote);
+    map['image_hashes_json'] = Variable<String>(imageHashesJson);
+    if (!nullToAbsent || gradingJson != null) {
+      map['grading_json'] = Variable<String>(gradingJson);
+    }
+    map['approach'] = Variable<String>(approach);
     if (!nullToAbsent || isCorrect != null) {
       map['is_correct'] = Variable<bool>(isCorrect);
     }
     map['used_hint'] = Variable<bool>(usedHint);
     map['feedback'] = Variable<String>(feedback);
-    if (!nullToAbsent || modelResult != null) {
-      map['model_result'] = Variable<String>(modelResult);
-    }
-    if (!nullToAbsent || modelBasis != null) {
-      map['model_basis'] = Variable<String>(modelBasis);
-    }
     if (!nullToAbsent || submittedAt != null) {
       map['submitted_at'] = Variable<String>(submittedAt);
     }
@@ -4194,22 +4114,17 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     return AttemptsCompanion(
       id: Value(id),
       questionId: Value(questionId),
-      sourceMessageId: sourceMessageId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(sourceMessageId),
       answerText: Value(answerText),
-      solutionNote: Value(solutionNote),
+      imageHashesJson: Value(imageHashesJson),
+      gradingJson: gradingJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gradingJson),
+      approach: Value(approach),
       isCorrect: isCorrect == null && nullToAbsent
           ? const Value.absent()
           : Value(isCorrect),
       usedHint: Value(usedHint),
       feedback: Value(feedback),
-      modelResult: modelResult == null && nullToAbsent
-          ? const Value.absent()
-          : Value(modelResult),
-      modelBasis: modelBasis == null && nullToAbsent
-          ? const Value.absent()
-          : Value(modelBasis),
       submittedAt: submittedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(submittedAt),
@@ -4229,14 +4144,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     return AttemptRow(
       id: serializer.fromJson<String>(json['id']),
       questionId: serializer.fromJson<String>(json['questionId']),
-      sourceMessageId: serializer.fromJson<String?>(json['sourceMessageId']),
       answerText: serializer.fromJson<String>(json['answerText']),
-      solutionNote: serializer.fromJson<String>(json['solutionNote']),
+      imageHashesJson: serializer.fromJson<String>(json['imageHashesJson']),
+      gradingJson: serializer.fromJson<String?>(json['gradingJson']),
+      approach: serializer.fromJson<String>(json['approach']),
       isCorrect: serializer.fromJson<bool?>(json['isCorrect']),
       usedHint: serializer.fromJson<bool>(json['usedHint']),
       feedback: serializer.fromJson<String>(json['feedback']),
-      modelResult: serializer.fromJson<String?>(json['modelResult']),
-      modelBasis: serializer.fromJson<String?>(json['modelBasis']),
       submittedAt: serializer.fromJson<String?>(json['submittedAt']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
@@ -4249,14 +4163,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'questionId': serializer.toJson<String>(questionId),
-      'sourceMessageId': serializer.toJson<String?>(sourceMessageId),
       'answerText': serializer.toJson<String>(answerText),
-      'solutionNote': serializer.toJson<String>(solutionNote),
+      'imageHashesJson': serializer.toJson<String>(imageHashesJson),
+      'gradingJson': serializer.toJson<String?>(gradingJson),
+      'approach': serializer.toJson<String>(approach),
       'isCorrect': serializer.toJson<bool?>(isCorrect),
       'usedHint': serializer.toJson<bool>(usedHint),
       'feedback': serializer.toJson<String>(feedback),
-      'modelResult': serializer.toJson<String?>(modelResult),
-      'modelBasis': serializer.toJson<String?>(modelBasis),
       'submittedAt': serializer.toJson<String?>(submittedAt),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
@@ -4267,14 +4180,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
   AttemptRow copyWith({
     String? id,
     String? questionId,
-    Value<String?> sourceMessageId = const Value.absent(),
     String? answerText,
-    String? solutionNote,
+    String? imageHashesJson,
+    Value<String?> gradingJson = const Value.absent(),
+    String? approach,
     Value<bool?> isCorrect = const Value.absent(),
     bool? usedHint,
     String? feedback,
-    Value<String?> modelResult = const Value.absent(),
-    Value<String?> modelBasis = const Value.absent(),
     Value<String?> submittedAt = const Value.absent(),
     String? createdAt,
     String? updatedAt,
@@ -4282,16 +4194,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
   }) => AttemptRow(
     id: id ?? this.id,
     questionId: questionId ?? this.questionId,
-    sourceMessageId: sourceMessageId.present
-        ? sourceMessageId.value
-        : this.sourceMessageId,
     answerText: answerText ?? this.answerText,
-    solutionNote: solutionNote ?? this.solutionNote,
+    imageHashesJson: imageHashesJson ?? this.imageHashesJson,
+    gradingJson: gradingJson.present ? gradingJson.value : this.gradingJson,
+    approach: approach ?? this.approach,
     isCorrect: isCorrect.present ? isCorrect.value : this.isCorrect,
     usedHint: usedHint ?? this.usedHint,
     feedback: feedback ?? this.feedback,
-    modelResult: modelResult.present ? modelResult.value : this.modelResult,
-    modelBasis: modelBasis.present ? modelBasis.value : this.modelBasis,
     submittedAt: submittedAt.present ? submittedAt.value : this.submittedAt,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -4303,24 +4212,19 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       questionId: data.questionId.present
           ? data.questionId.value
           : this.questionId,
-      sourceMessageId: data.sourceMessageId.present
-          ? data.sourceMessageId.value
-          : this.sourceMessageId,
       answerText: data.answerText.present
           ? data.answerText.value
           : this.answerText,
-      solutionNote: data.solutionNote.present
-          ? data.solutionNote.value
-          : this.solutionNote,
+      imageHashesJson: data.imageHashesJson.present
+          ? data.imageHashesJson.value
+          : this.imageHashesJson,
+      gradingJson: data.gradingJson.present
+          ? data.gradingJson.value
+          : this.gradingJson,
+      approach: data.approach.present ? data.approach.value : this.approach,
       isCorrect: data.isCorrect.present ? data.isCorrect.value : this.isCorrect,
       usedHint: data.usedHint.present ? data.usedHint.value : this.usedHint,
       feedback: data.feedback.present ? data.feedback.value : this.feedback,
-      modelResult: data.modelResult.present
-          ? data.modelResult.value
-          : this.modelResult,
-      modelBasis: data.modelBasis.present
-          ? data.modelBasis.value
-          : this.modelBasis,
       submittedAt: data.submittedAt.present
           ? data.submittedAt.value
           : this.submittedAt,
@@ -4335,14 +4239,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
     return (StringBuffer('AttemptRow(')
           ..write('id: $id, ')
           ..write('questionId: $questionId, ')
-          ..write('sourceMessageId: $sourceMessageId, ')
           ..write('answerText: $answerText, ')
-          ..write('solutionNote: $solutionNote, ')
+          ..write('imageHashesJson: $imageHashesJson, ')
+          ..write('gradingJson: $gradingJson, ')
+          ..write('approach: $approach, ')
           ..write('isCorrect: $isCorrect, ')
           ..write('usedHint: $usedHint, ')
           ..write('feedback: $feedback, ')
-          ..write('modelResult: $modelResult, ')
-          ..write('modelBasis: $modelBasis, ')
           ..write('submittedAt: $submittedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -4355,14 +4258,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
   int get hashCode => Object.hash(
     id,
     questionId,
-    sourceMessageId,
     answerText,
-    solutionNote,
+    imageHashesJson,
+    gradingJson,
+    approach,
     isCorrect,
     usedHint,
     feedback,
-    modelResult,
-    modelBasis,
     submittedAt,
     createdAt,
     updatedAt,
@@ -4374,14 +4276,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
       (other is AttemptRow &&
           other.id == this.id &&
           other.questionId == this.questionId &&
-          other.sourceMessageId == this.sourceMessageId &&
           other.answerText == this.answerText &&
-          other.solutionNote == this.solutionNote &&
+          other.imageHashesJson == this.imageHashesJson &&
+          other.gradingJson == this.gradingJson &&
+          other.approach == this.approach &&
           other.isCorrect == this.isCorrect &&
           other.usedHint == this.usedHint &&
           other.feedback == this.feedback &&
-          other.modelResult == this.modelResult &&
-          other.modelBasis == this.modelBasis &&
           other.submittedAt == this.submittedAt &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
@@ -4391,14 +4292,13 @@ class AttemptRow extends DataClass implements Insertable<AttemptRow> {
 class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
   final Value<String> id;
   final Value<String> questionId;
-  final Value<String?> sourceMessageId;
   final Value<String> answerText;
-  final Value<String> solutionNote;
+  final Value<String> imageHashesJson;
+  final Value<String?> gradingJson;
+  final Value<String> approach;
   final Value<bool?> isCorrect;
   final Value<bool> usedHint;
   final Value<String> feedback;
-  final Value<String?> modelResult;
-  final Value<String?> modelBasis;
   final Value<String?> submittedAt;
   final Value<String> createdAt;
   final Value<String> updatedAt;
@@ -4407,14 +4307,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
   const AttemptsCompanion({
     this.id = const Value.absent(),
     this.questionId = const Value.absent(),
-    this.sourceMessageId = const Value.absent(),
     this.answerText = const Value.absent(),
-    this.solutionNote = const Value.absent(),
+    this.imageHashesJson = const Value.absent(),
+    this.gradingJson = const Value.absent(),
+    this.approach = const Value.absent(),
     this.isCorrect = const Value.absent(),
     this.usedHint = const Value.absent(),
     this.feedback = const Value.absent(),
-    this.modelResult = const Value.absent(),
-    this.modelBasis = const Value.absent(),
     this.submittedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
@@ -4424,14 +4323,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
   AttemptsCompanion.insert({
     required String id,
     required String questionId,
-    this.sourceMessageId = const Value.absent(),
     this.answerText = const Value.absent(),
-    this.solutionNote = const Value.absent(),
+    this.imageHashesJson = const Value.absent(),
+    this.gradingJson = const Value.absent(),
+    this.approach = const Value.absent(),
     this.isCorrect = const Value.absent(),
     this.usedHint = const Value.absent(),
     this.feedback = const Value.absent(),
-    this.modelResult = const Value.absent(),
-    this.modelBasis = const Value.absent(),
     this.submittedAt = const Value.absent(),
     required String createdAt,
     required String updatedAt,
@@ -4444,14 +4342,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
   static Insertable<AttemptRow> custom({
     Expression<String>? id,
     Expression<String>? questionId,
-    Expression<String>? sourceMessageId,
     Expression<String>? answerText,
-    Expression<String>? solutionNote,
+    Expression<String>? imageHashesJson,
+    Expression<String>? gradingJson,
+    Expression<String>? approach,
     Expression<bool>? isCorrect,
     Expression<bool>? usedHint,
     Expression<String>? feedback,
-    Expression<String>? modelResult,
-    Expression<String>? modelBasis,
     Expression<String>? submittedAt,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
@@ -4461,14 +4358,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (questionId != null) 'question_id': questionId,
-      if (sourceMessageId != null) 'source_message_id': sourceMessageId,
       if (answerText != null) 'answer_text': answerText,
-      if (solutionNote != null) 'solution_note': solutionNote,
+      if (imageHashesJson != null) 'image_hashes_json': imageHashesJson,
+      if (gradingJson != null) 'grading_json': gradingJson,
+      if (approach != null) 'approach': approach,
       if (isCorrect != null) 'is_correct': isCorrect,
       if (usedHint != null) 'used_hint': usedHint,
       if (feedback != null) 'feedback': feedback,
-      if (modelResult != null) 'model_result': modelResult,
-      if (modelBasis != null) 'model_basis': modelBasis,
       if (submittedAt != null) 'submitted_at': submittedAt,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
@@ -4480,14 +4376,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
   AttemptsCompanion copyWith({
     Value<String>? id,
     Value<String>? questionId,
-    Value<String?>? sourceMessageId,
     Value<String>? answerText,
-    Value<String>? solutionNote,
+    Value<String>? imageHashesJson,
+    Value<String?>? gradingJson,
+    Value<String>? approach,
     Value<bool?>? isCorrect,
     Value<bool>? usedHint,
     Value<String>? feedback,
-    Value<String?>? modelResult,
-    Value<String?>? modelBasis,
     Value<String?>? submittedAt,
     Value<String>? createdAt,
     Value<String>? updatedAt,
@@ -4497,14 +4392,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     return AttemptsCompanion(
       id: id ?? this.id,
       questionId: questionId ?? this.questionId,
-      sourceMessageId: sourceMessageId ?? this.sourceMessageId,
       answerText: answerText ?? this.answerText,
-      solutionNote: solutionNote ?? this.solutionNote,
+      imageHashesJson: imageHashesJson ?? this.imageHashesJson,
+      gradingJson: gradingJson ?? this.gradingJson,
+      approach: approach ?? this.approach,
       isCorrect: isCorrect ?? this.isCorrect,
       usedHint: usedHint ?? this.usedHint,
       feedback: feedback ?? this.feedback,
-      modelResult: modelResult ?? this.modelResult,
-      modelBasis: modelBasis ?? this.modelBasis,
       submittedAt: submittedAt ?? this.submittedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -4522,14 +4416,17 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     if (questionId.present) {
       map['question_id'] = Variable<String>(questionId.value);
     }
-    if (sourceMessageId.present) {
-      map['source_message_id'] = Variable<String>(sourceMessageId.value);
-    }
     if (answerText.present) {
       map['answer_text'] = Variable<String>(answerText.value);
     }
-    if (solutionNote.present) {
-      map['solution_note'] = Variable<String>(solutionNote.value);
+    if (imageHashesJson.present) {
+      map['image_hashes_json'] = Variable<String>(imageHashesJson.value);
+    }
+    if (gradingJson.present) {
+      map['grading_json'] = Variable<String>(gradingJson.value);
+    }
+    if (approach.present) {
+      map['approach'] = Variable<String>(approach.value);
     }
     if (isCorrect.present) {
       map['is_correct'] = Variable<bool>(isCorrect.value);
@@ -4539,12 +4436,6 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     }
     if (feedback.present) {
       map['feedback'] = Variable<String>(feedback.value);
-    }
-    if (modelResult.present) {
-      map['model_result'] = Variable<String>(modelResult.value);
-    }
-    if (modelBasis.present) {
-      map['model_basis'] = Variable<String>(modelBasis.value);
     }
     if (submittedAt.present) {
       map['submitted_at'] = Variable<String>(submittedAt.value);
@@ -4569,14 +4460,13 @@ class AttemptsCompanion extends UpdateCompanion<AttemptRow> {
     return (StringBuffer('AttemptsCompanion(')
           ..write('id: $id, ')
           ..write('questionId: $questionId, ')
-          ..write('sourceMessageId: $sourceMessageId, ')
           ..write('answerText: $answerText, ')
-          ..write('solutionNote: $solutionNote, ')
+          ..write('imageHashesJson: $imageHashesJson, ')
+          ..write('gradingJson: $gradingJson, ')
+          ..write('approach: $approach, ')
           ..write('isCorrect: $isCorrect, ')
           ..write('usedHint: $usedHint, ')
           ..write('feedback: $feedback, ')
-          ..write('modelResult: $modelResult, ')
-          ..write('modelBasis: $modelBasis, ')
           ..write('submittedAt: $submittedAt, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
@@ -4602,32 +4492,6 @@ class $ConversationsTable extends Conversations
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _goalIdMeta = const VerificationMeta('goalId');
-  @override
-  late final GeneratedColumn<String> goalId = GeneratedColumn<String>(
-    'goal_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES learning_goal (id) ON DELETE SET NULL',
-    ),
-  );
-  static const VerificationMeta _materialIdMeta = const VerificationMeta(
-    'materialId',
-  );
-  @override
-  late final GeneratedColumn<String> materialId = GeneratedColumn<String>(
-    'material_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES material (id) ON DELETE SET NULL',
-    ),
-  );
   static const VerificationMeta _attemptIdMeta = const VerificationMeta(
     'attemptId',
   );
@@ -4639,7 +4503,7 @@ class $ConversationsTable extends Conversations
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES attempt (id) ON DELETE SET NULL',
+      'REFERENCES attempt (id) ON DELETE CASCADE',
     ),
   );
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
@@ -4688,8 +4552,6 @@ class $ConversationsTable extends Conversations
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    goalId,
-    materialId,
     attemptId,
     title,
     createdAt,
@@ -4712,18 +4574,6 @@ class $ConversationsTable extends Conversations
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
-    }
-    if (data.containsKey('goal_id')) {
-      context.handle(
-        _goalIdMeta,
-        goalId.isAcceptableOrUnknown(data['goal_id']!, _goalIdMeta),
-      );
-    }
-    if (data.containsKey('material_id')) {
-      context.handle(
-        _materialIdMeta,
-        materialId.isAcceptableOrUnknown(data['material_id']!, _materialIdMeta),
-      );
     }
     if (data.containsKey('attempt_id')) {
       context.handle(
@@ -4772,14 +4622,6 @@ class $ConversationsTable extends Conversations
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      goalId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}goal_id'],
-      ),
-      materialId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}material_id'],
-      ),
       attemptId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}attempt_id'],
@@ -4811,8 +4653,6 @@ class $ConversationsTable extends Conversations
 
 class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final String id;
-  final String? goalId;
-  final String? materialId;
   final String? attemptId;
   final String title;
   final String createdAt;
@@ -4820,8 +4660,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   final String? deletedAt;
   const ConversationRow({
     required this.id,
-    this.goalId,
-    this.materialId,
     this.attemptId,
     required this.title,
     required this.createdAt,
@@ -4832,12 +4670,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    if (!nullToAbsent || goalId != null) {
-      map['goal_id'] = Variable<String>(goalId);
-    }
-    if (!nullToAbsent || materialId != null) {
-      map['material_id'] = Variable<String>(materialId);
-    }
     if (!nullToAbsent || attemptId != null) {
       map['attempt_id'] = Variable<String>(attemptId);
     }
@@ -4853,12 +4685,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   ConversationsCompanion toCompanion(bool nullToAbsent) {
     return ConversationsCompanion(
       id: Value(id),
-      goalId: goalId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(goalId),
-      materialId: materialId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(materialId),
       attemptId: attemptId == null && nullToAbsent
           ? const Value.absent()
           : Value(attemptId),
@@ -4878,8 +4704,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return ConversationRow(
       id: serializer.fromJson<String>(json['id']),
-      goalId: serializer.fromJson<String?>(json['goalId']),
-      materialId: serializer.fromJson<String?>(json['materialId']),
       attemptId: serializer.fromJson<String?>(json['attemptId']),
       title: serializer.fromJson<String>(json['title']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
@@ -4892,8 +4716,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'goalId': serializer.toJson<String?>(goalId),
-      'materialId': serializer.toJson<String?>(materialId),
       'attemptId': serializer.toJson<String?>(attemptId),
       'title': serializer.toJson<String>(title),
       'createdAt': serializer.toJson<String>(createdAt),
@@ -4904,8 +4726,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
 
   ConversationRow copyWith({
     String? id,
-    Value<String?> goalId = const Value.absent(),
-    Value<String?> materialId = const Value.absent(),
     Value<String?> attemptId = const Value.absent(),
     String? title,
     String? createdAt,
@@ -4913,8 +4733,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
     Value<String?> deletedAt = const Value.absent(),
   }) => ConversationRow(
     id: id ?? this.id,
-    goalId: goalId.present ? goalId.value : this.goalId,
-    materialId: materialId.present ? materialId.value : this.materialId,
     attemptId: attemptId.present ? attemptId.value : this.attemptId,
     title: title ?? this.title,
     createdAt: createdAt ?? this.createdAt,
@@ -4924,10 +4742,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   ConversationRow copyWithCompanion(ConversationsCompanion data) {
     return ConversationRow(
       id: data.id.present ? data.id.value : this.id,
-      goalId: data.goalId.present ? data.goalId.value : this.goalId,
-      materialId: data.materialId.present
-          ? data.materialId.value
-          : this.materialId,
       attemptId: data.attemptId.present ? data.attemptId.value : this.attemptId,
       title: data.title.present ? data.title.value : this.title,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -4940,8 +4754,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   String toString() {
     return (StringBuffer('ConversationRow(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
-          ..write('materialId: $materialId, ')
           ..write('attemptId: $attemptId, ')
           ..write('title: $title, ')
           ..write('createdAt: $createdAt, ')
@@ -4952,23 +4764,13 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
-    id,
-    goalId,
-    materialId,
-    attemptId,
-    title,
-    createdAt,
-    updatedAt,
-    deletedAt,
-  );
+  int get hashCode =>
+      Object.hash(id, attemptId, title, createdAt, updatedAt, deletedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is ConversationRow &&
           other.id == this.id &&
-          other.goalId == this.goalId &&
-          other.materialId == this.materialId &&
           other.attemptId == this.attemptId &&
           other.title == this.title &&
           other.createdAt == this.createdAt &&
@@ -4978,8 +4780,6 @@ class ConversationRow extends DataClass implements Insertable<ConversationRow> {
 
 class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<String> id;
-  final Value<String?> goalId;
-  final Value<String?> materialId;
   final Value<String?> attemptId;
   final Value<String> title;
   final Value<String> createdAt;
@@ -4988,8 +4788,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   final Value<int> rowid;
   const ConversationsCompanion({
     this.id = const Value.absent(),
-    this.goalId = const Value.absent(),
-    this.materialId = const Value.absent(),
     this.attemptId = const Value.absent(),
     this.title = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -4999,8 +4797,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   });
   ConversationsCompanion.insert({
     required String id,
-    this.goalId = const Value.absent(),
-    this.materialId = const Value.absent(),
     this.attemptId = const Value.absent(),
     this.title = const Value.absent(),
     required String createdAt,
@@ -5012,8 +4808,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
        updatedAt = Value(updatedAt);
   static Insertable<ConversationRow> custom({
     Expression<String>? id,
-    Expression<String>? goalId,
-    Expression<String>? materialId,
     Expression<String>? attemptId,
     Expression<String>? title,
     Expression<String>? createdAt,
@@ -5023,8 +4817,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (goalId != null) 'goal_id': goalId,
-      if (materialId != null) 'material_id': materialId,
       if (attemptId != null) 'attempt_id': attemptId,
       if (title != null) 'title': title,
       if (createdAt != null) 'created_at': createdAt,
@@ -5036,8 +4828,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
 
   ConversationsCompanion copyWith({
     Value<String>? id,
-    Value<String?>? goalId,
-    Value<String?>? materialId,
     Value<String?>? attemptId,
     Value<String>? title,
     Value<String>? createdAt,
@@ -5047,8 +4837,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   }) {
     return ConversationsCompanion(
       id: id ?? this.id,
-      goalId: goalId ?? this.goalId,
-      materialId: materialId ?? this.materialId,
       attemptId: attemptId ?? this.attemptId,
       title: title ?? this.title,
       createdAt: createdAt ?? this.createdAt,
@@ -5063,12 +4851,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
-    }
-    if (goalId.present) {
-      map['goal_id'] = Variable<String>(goalId.value);
-    }
-    if (materialId.present) {
-      map['material_id'] = Variable<String>(materialId.value);
     }
     if (attemptId.present) {
       map['attempt_id'] = Variable<String>(attemptId.value);
@@ -5095,8 +4877,6 @@ class ConversationsCompanion extends UpdateCompanion<ConversationRow> {
   String toString() {
     return (StringBuffer('ConversationsCompanion(')
           ..write('id: $id, ')
-          ..write('goalId: $goalId, ')
-          ..write('materialId: $materialId, ')
           ..write('attemptId: $attemptId, ')
           ..write('title: $title, ')
           ..write('createdAt: $createdAt, ')
@@ -5143,7 +4923,6 @@ class $MessagesTable extends Messages
     'role',
     aliasedName,
     false,
-    check: () => role.isIn(messageRoles),
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
@@ -5155,7 +4934,6 @@ class $MessagesTable extends Messages
     'help_kind',
     aliasedName,
     true,
-    check: () => helpKind.isIn(messageHelpKinds),
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
@@ -5750,20 +5528,6 @@ class $PlanItemsTable extends PlanItems
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _questionIdMeta = const VerificationMeta(
-    'questionId',
-  );
-  @override
-  late final GeneratedColumn<String> questionId = GeneratedColumn<String>(
-    'question_id',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES question (id) ON DELETE SET NULL',
-    ),
-  );
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
   late final GeneratedColumn<String> title = GeneratedColumn<String>(
@@ -5779,7 +5543,6 @@ class $PlanItemsTable extends PlanItems
     'status',
     aliasedName,
     false,
-    check: () => status.isIn(planItemStatuses),
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultValue: const Constant('todo'),
@@ -5831,7 +5594,6 @@ class $PlanItemsTable extends PlanItems
   @override
   List<GeneratedColumn> get $columns => [
     id,
-    questionId,
     title,
     status,
     startAt,
@@ -5855,12 +5617,6 @@ class $PlanItemsTable extends PlanItems
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
-    }
-    if (data.containsKey('question_id')) {
-      context.handle(
-        _questionIdMeta,
-        questionId.isAcceptableOrUnknown(data['question_id']!, _questionIdMeta),
-      );
     }
     if (data.containsKey('title')) {
       context.handle(
@@ -5917,10 +5673,6 @@ class $PlanItemsTable extends PlanItems
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
-      questionId: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}question_id'],
-      ),
       title: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}title'],
@@ -5956,7 +5708,6 @@ class $PlanItemsTable extends PlanItems
 
 class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   final String id;
-  final String? questionId;
   final String title;
   final String status;
   final String? startAt;
@@ -5965,7 +5716,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   final String? deletedAt;
   const PlanItemRow({
     required this.id,
-    this.questionId,
     required this.title,
     required this.status,
     this.startAt,
@@ -5977,9 +5727,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
-    if (!nullToAbsent || questionId != null) {
-      map['question_id'] = Variable<String>(questionId);
-    }
     map['title'] = Variable<String>(title);
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || startAt != null) {
@@ -5996,9 +5743,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   PlanItemsCompanion toCompanion(bool nullToAbsent) {
     return PlanItemsCompanion(
       id: Value(id),
-      questionId: questionId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(questionId),
       title: Value(title),
       status: Value(status),
       startAt: startAt == null && nullToAbsent
@@ -6019,7 +5763,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return PlanItemRow(
       id: serializer.fromJson<String>(json['id']),
-      questionId: serializer.fromJson<String?>(json['questionId']),
       title: serializer.fromJson<String>(json['title']),
       status: serializer.fromJson<String>(json['status']),
       startAt: serializer.fromJson<String?>(json['startAt']),
@@ -6033,7 +5776,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
-      'questionId': serializer.toJson<String?>(questionId),
       'title': serializer.toJson<String>(title),
       'status': serializer.toJson<String>(status),
       'startAt': serializer.toJson<String?>(startAt),
@@ -6045,7 +5787,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
 
   PlanItemRow copyWith({
     String? id,
-    Value<String?> questionId = const Value.absent(),
     String? title,
     String? status,
     Value<String?> startAt = const Value.absent(),
@@ -6054,7 +5795,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
     Value<String?> deletedAt = const Value.absent(),
   }) => PlanItemRow(
     id: id ?? this.id,
-    questionId: questionId.present ? questionId.value : this.questionId,
     title: title ?? this.title,
     status: status ?? this.status,
     startAt: startAt.present ? startAt.value : this.startAt,
@@ -6065,9 +5805,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   PlanItemRow copyWithCompanion(PlanItemsCompanion data) {
     return PlanItemRow(
       id: data.id.present ? data.id.value : this.id,
-      questionId: data.questionId.present
-          ? data.questionId.value
-          : this.questionId,
       title: data.title.present ? data.title.value : this.title,
       status: data.status.present ? data.status.value : this.status,
       startAt: data.startAt.present ? data.startAt.value : this.startAt,
@@ -6081,7 +5818,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   String toString() {
     return (StringBuffer('PlanItemRow(')
           ..write('id: $id, ')
-          ..write('questionId: $questionId, ')
           ..write('title: $title, ')
           ..write('status: $status, ')
           ..write('startAt: $startAt, ')
@@ -6093,22 +5829,13 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
-    id,
-    questionId,
-    title,
-    status,
-    startAt,
-    createdAt,
-    updatedAt,
-    deletedAt,
-  );
+  int get hashCode =>
+      Object.hash(id, title, status, startAt, createdAt, updatedAt, deletedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is PlanItemRow &&
           other.id == this.id &&
-          other.questionId == this.questionId &&
           other.title == this.title &&
           other.status == this.status &&
           other.startAt == this.startAt &&
@@ -6119,7 +5846,6 @@ class PlanItemRow extends DataClass implements Insertable<PlanItemRow> {
 
 class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   final Value<String> id;
-  final Value<String?> questionId;
   final Value<String> title;
   final Value<String> status;
   final Value<String?> startAt;
@@ -6129,7 +5855,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   final Value<int> rowid;
   const PlanItemsCompanion({
     this.id = const Value.absent(),
-    this.questionId = const Value.absent(),
     this.title = const Value.absent(),
     this.status = const Value.absent(),
     this.startAt = const Value.absent(),
@@ -6140,7 +5865,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   });
   PlanItemsCompanion.insert({
     required String id,
-    this.questionId = const Value.absent(),
     required String title,
     this.status = const Value.absent(),
     this.startAt = const Value.absent(),
@@ -6154,7 +5878,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
        updatedAt = Value(updatedAt);
   static Insertable<PlanItemRow> custom({
     Expression<String>? id,
-    Expression<String>? questionId,
     Expression<String>? title,
     Expression<String>? status,
     Expression<String>? startAt,
@@ -6165,7 +5888,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (questionId != null) 'question_id': questionId,
       if (title != null) 'title': title,
       if (status != null) 'status': status,
       if (startAt != null) 'start_at': startAt,
@@ -6178,7 +5900,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
 
   PlanItemsCompanion copyWith({
     Value<String>? id,
-    Value<String?>? questionId,
     Value<String>? title,
     Value<String>? status,
     Value<String?>? startAt,
@@ -6189,7 +5910,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   }) {
     return PlanItemsCompanion(
       id: id ?? this.id,
-      questionId: questionId ?? this.questionId,
       title: title ?? this.title,
       status: status ?? this.status,
       startAt: startAt ?? this.startAt,
@@ -6205,9 +5925,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
-    }
-    if (questionId.present) {
-      map['question_id'] = Variable<String>(questionId.value);
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
@@ -6237,7 +5954,6 @@ class PlanItemsCompanion extends UpdateCompanion<PlanItemRow> {
   String toString() {
     return (StringBuffer('PlanItemsCompanion(')
           ..write('id: $id, ')
-          ..write('questionId: $questionId, ')
           ..write('title: $title, ')
           ..write('status: $status, ')
           ..write('startAt: $startAt, ')
@@ -6302,15 +6018,6 @@ class $MemoriesTable extends Memories
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _linkMeta = const VerificationMeta('link');
-  @override
-  late final GeneratedColumn<String> link = GeneratedColumn<String>(
-    'link',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -6350,7 +6057,6 @@ class $MemoriesTable extends Memories
     content,
     isPinned,
     validUntil,
-    link,
     createdAt,
     updatedAt,
     deletedAt,
@@ -6390,12 +6096,6 @@ class $MemoriesTable extends Memories
       context.handle(
         _validUntilMeta,
         validUntil.isAcceptableOrUnknown(data['valid_until']!, _validUntilMeta),
-      );
-    }
-    if (data.containsKey('link')) {
-      context.handle(
-        _linkMeta,
-        link.isAcceptableOrUnknown(data['link']!, _linkMeta),
       );
     }
     if (data.containsKey('created_at')) {
@@ -6445,10 +6145,6 @@ class $MemoriesTable extends Memories
         DriftSqlType.string,
         data['${effectivePrefix}valid_until'],
       ),
-      link: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}link'],
-      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}created_at'],
@@ -6475,7 +6171,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
   final String content;
   final bool isPinned;
   final String? validUntil;
-  final String? link;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
@@ -6484,7 +6179,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     required this.content,
     required this.isPinned,
     this.validUntil,
-    this.link,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
@@ -6497,9 +6191,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     map['is_pinned'] = Variable<bool>(isPinned);
     if (!nullToAbsent || validUntil != null) {
       map['valid_until'] = Variable<String>(validUntil);
-    }
-    if (!nullToAbsent || link != null) {
-      map['link'] = Variable<String>(link);
     }
     map['created_at'] = Variable<String>(createdAt);
     map['updated_at'] = Variable<String>(updatedAt);
@@ -6517,7 +6208,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
       validUntil: validUntil == null && nullToAbsent
           ? const Value.absent()
           : Value(validUntil),
-      link: link == null && nullToAbsent ? const Value.absent() : Value(link),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
       deletedAt: deletedAt == null && nullToAbsent
@@ -6536,7 +6226,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
       content: serializer.fromJson<String>(json['content']),
       isPinned: serializer.fromJson<bool>(json['isPinned']),
       validUntil: serializer.fromJson<String?>(json['validUntil']),
-      link: serializer.fromJson<String?>(json['link']),
       createdAt: serializer.fromJson<String>(json['createdAt']),
       updatedAt: serializer.fromJson<String>(json['updatedAt']),
       deletedAt: serializer.fromJson<String?>(json['deletedAt']),
@@ -6550,7 +6239,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
       'content': serializer.toJson<String>(content),
       'isPinned': serializer.toJson<bool>(isPinned),
       'validUntil': serializer.toJson<String?>(validUntil),
-      'link': serializer.toJson<String?>(link),
       'createdAt': serializer.toJson<String>(createdAt),
       'updatedAt': serializer.toJson<String>(updatedAt),
       'deletedAt': serializer.toJson<String?>(deletedAt),
@@ -6562,7 +6250,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     String? content,
     bool? isPinned,
     Value<String?> validUntil = const Value.absent(),
-    Value<String?> link = const Value.absent(),
     String? createdAt,
     String? updatedAt,
     Value<String?> deletedAt = const Value.absent(),
@@ -6571,7 +6258,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     content: content ?? this.content,
     isPinned: isPinned ?? this.isPinned,
     validUntil: validUntil.present ? validUntil.value : this.validUntil,
-    link: link.present ? link.value : this.link,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -6584,7 +6270,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
       validUntil: data.validUntil.present
           ? data.validUntil.value
           : this.validUntil,
-      link: data.link.present ? data.link.value : this.link,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -6598,7 +6283,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
           ..write('content: $content, ')
           ..write('isPinned: $isPinned, ')
           ..write('validUntil: $validUntil, ')
-          ..write('link: $link, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt')
@@ -6612,7 +6296,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
     content,
     isPinned,
     validUntil,
-    link,
     createdAt,
     updatedAt,
     deletedAt,
@@ -6625,7 +6308,6 @@ class MemoryRow extends DataClass implements Insertable<MemoryRow> {
           other.content == this.content &&
           other.isPinned == this.isPinned &&
           other.validUntil == this.validUntil &&
-          other.link == this.link &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
           other.deletedAt == this.deletedAt);
@@ -6636,7 +6318,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
   final Value<String> content;
   final Value<bool> isPinned;
   final Value<String?> validUntil;
-  final Value<String?> link;
   final Value<String> createdAt;
   final Value<String> updatedAt;
   final Value<String?> deletedAt;
@@ -6646,7 +6327,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
     this.content = const Value.absent(),
     this.isPinned = const Value.absent(),
     this.validUntil = const Value.absent(),
-    this.link = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -6657,7 +6337,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
     required String content,
     this.isPinned = const Value.absent(),
     this.validUntil = const Value.absent(),
-    this.link = const Value.absent(),
     required String createdAt,
     required String updatedAt,
     this.deletedAt = const Value.absent(),
@@ -6671,7 +6350,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
     Expression<String>? content,
     Expression<bool>? isPinned,
     Expression<String>? validUntil,
-    Expression<String>? link,
     Expression<String>? createdAt,
     Expression<String>? updatedAt,
     Expression<String>? deletedAt,
@@ -6682,7 +6360,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
       if (content != null) 'content': content,
       if (isPinned != null) 'is_pinned': isPinned,
       if (validUntil != null) 'valid_until': validUntil,
-      if (link != null) 'link': link,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -6695,7 +6372,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
     Value<String>? content,
     Value<bool>? isPinned,
     Value<String?>? validUntil,
-    Value<String?>? link,
     Value<String>? createdAt,
     Value<String>? updatedAt,
     Value<String?>? deletedAt,
@@ -6706,7 +6382,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
       content: content ?? this.content,
       isPinned: isPinned ?? this.isPinned,
       validUntil: validUntil ?? this.validUntil,
-      link: link ?? this.link,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -6728,9 +6403,6 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
     }
     if (validUntil.present) {
       map['valid_until'] = Variable<String>(validUntil.value);
-    }
-    if (link.present) {
-      map['link'] = Variable<String>(link.value);
     }
     if (createdAt.present) {
       map['created_at'] = Variable<String>(createdAt.value);
@@ -6754,7 +6426,574 @@ class MemoriesCompanion extends UpdateCompanion<MemoryRow> {
           ..write('content: $content, ')
           ..write('isPinned: $isPinned, ')
           ..write('validUntil: $validUntil, ')
-          ..write('link: $link, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LinksTable extends Links with TableInfo<$LinksTable, LinkRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LinksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceTableMeta = const VerificationMeta(
+    'sourceTable',
+  );
+  @override
+  late final GeneratedColumn<String> sourceTable = GeneratedColumn<String>(
+    'source_table',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceIdMeta = const VerificationMeta(
+    'sourceId',
+  );
+  @override
+  late final GeneratedColumn<String> sourceId = GeneratedColumn<String>(
+    'source_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetTableMeta = const VerificationMeta(
+    'targetTable',
+  );
+  @override
+  late final GeneratedColumn<String> targetTable = GeneratedColumn<String>(
+    'target_table',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetIdMeta = const VerificationMeta(
+    'targetId',
+  );
+  @override
+  late final GeneratedColumn<String> targetId = GeneratedColumn<String>(
+    'target_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> updatedAt = GeneratedColumn<String>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
+    'deletedAt',
+  );
+  @override
+  late final GeneratedColumn<String> deletedAt = GeneratedColumn<String>(
+    'deleted_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    kind,
+    sourceTable,
+    sourceId,
+    targetTable,
+    targetId,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'link';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LinkRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('source_table')) {
+      context.handle(
+        _sourceTableMeta,
+        sourceTable.isAcceptableOrUnknown(
+          data['source_table']!,
+          _sourceTableMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceTableMeta);
+    }
+    if (data.containsKey('source_id')) {
+      context.handle(
+        _sourceIdMeta,
+        sourceId.isAcceptableOrUnknown(data['source_id']!, _sourceIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceIdMeta);
+    }
+    if (data.containsKey('target_table')) {
+      context.handle(
+        _targetTableMeta,
+        targetTable.isAcceptableOrUnknown(
+          data['target_table']!,
+          _targetTableMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_targetTableMeta);
+    }
+    if (data.containsKey('target_id')) {
+      context.handle(
+        _targetIdMeta,
+        targetId.isAcceptableOrUnknown(data['target_id']!, _targetIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetIdMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(
+        _deletedAtMeta,
+        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LinkRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LinkRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      sourceTable: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_table'],
+      )!,
+      sourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_id'],
+      )!,
+      targetTable: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_table'],
+      )!,
+      targetId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_id'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      deletedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}deleted_at'],
+      ),
+    );
+  }
+
+  @override
+  $LinksTable createAlias(String alias) {
+    return $LinksTable(attachedDatabase, alias);
+  }
+}
+
+class LinkRow extends DataClass implements Insertable<LinkRow> {
+  final String id;
+  final String kind;
+  final String sourceTable;
+  final String sourceId;
+  final String targetTable;
+  final String targetId;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  const LinkRow({
+    required this.id,
+    required this.kind,
+    required this.sourceTable,
+    required this.sourceId,
+    required this.targetTable,
+    required this.targetId,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['kind'] = Variable<String>(kind);
+    map['source_table'] = Variable<String>(sourceTable);
+    map['source_id'] = Variable<String>(sourceId);
+    map['target_table'] = Variable<String>(targetTable);
+    map['target_id'] = Variable<String>(targetId);
+    map['created_at'] = Variable<String>(createdAt);
+    map['updated_at'] = Variable<String>(updatedAt);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<String>(deletedAt);
+    }
+    return map;
+  }
+
+  LinksCompanion toCompanion(bool nullToAbsent) {
+    return LinksCompanion(
+      id: Value(id),
+      kind: Value(kind),
+      sourceTable: Value(sourceTable),
+      sourceId: Value(sourceId),
+      targetTable: Value(targetTable),
+      targetId: Value(targetId),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
+    );
+  }
+
+  factory LinkRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LinkRow(
+      id: serializer.fromJson<String>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      sourceTable: serializer.fromJson<String>(json['sourceTable']),
+      sourceId: serializer.fromJson<String>(json['sourceId']),
+      targetTable: serializer.fromJson<String>(json['targetTable']),
+      targetId: serializer.fromJson<String>(json['targetId']),
+      createdAt: serializer.fromJson<String>(json['createdAt']),
+      updatedAt: serializer.fromJson<String>(json['updatedAt']),
+      deletedAt: serializer.fromJson<String?>(json['deletedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'kind': serializer.toJson<String>(kind),
+      'sourceTable': serializer.toJson<String>(sourceTable),
+      'sourceId': serializer.toJson<String>(sourceId),
+      'targetTable': serializer.toJson<String>(targetTable),
+      'targetId': serializer.toJson<String>(targetId),
+      'createdAt': serializer.toJson<String>(createdAt),
+      'updatedAt': serializer.toJson<String>(updatedAt),
+      'deletedAt': serializer.toJson<String?>(deletedAt),
+    };
+  }
+
+  LinkRow copyWith({
+    String? id,
+    String? kind,
+    String? sourceTable,
+    String? sourceId,
+    String? targetTable,
+    String? targetId,
+    String? createdAt,
+    String? updatedAt,
+    Value<String?> deletedAt = const Value.absent(),
+  }) => LinkRow(
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    sourceTable: sourceTable ?? this.sourceTable,
+    sourceId: sourceId ?? this.sourceId,
+    targetTable: targetTable ?? this.targetTable,
+    targetId: targetId ?? this.targetId,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
+  );
+  LinkRow copyWithCompanion(LinksCompanion data) {
+    return LinkRow(
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      sourceTable: data.sourceTable.present
+          ? data.sourceTable.value
+          : this.sourceTable,
+      sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
+      targetTable: data.targetTable.present
+          ? data.targetTable.value
+          : this.targetTable,
+      targetId: data.targetId.present ? data.targetId.value : this.targetId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LinkRow(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('sourceTable: $sourceTable, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('targetTable: $targetTable, ')
+          ..write('targetId: $targetId, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('deletedAt: $deletedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    sourceTable,
+    sourceId,
+    targetTable,
+    targetId,
+    createdAt,
+    updatedAt,
+    deletedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LinkRow &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.sourceTable == this.sourceTable &&
+          other.sourceId == this.sourceId &&
+          other.targetTable == this.targetTable &&
+          other.targetId == this.targetId &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.deletedAt == this.deletedAt);
+}
+
+class LinksCompanion extends UpdateCompanion<LinkRow> {
+  final Value<String> id;
+  final Value<String> kind;
+  final Value<String> sourceTable;
+  final Value<String> sourceId;
+  final Value<String> targetTable;
+  final Value<String> targetId;
+  final Value<String> createdAt;
+  final Value<String> updatedAt;
+  final Value<String?> deletedAt;
+  final Value<int> rowid;
+  const LinksCompanion({
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.sourceTable = const Value.absent(),
+    this.sourceId = const Value.absent(),
+    this.targetTable = const Value.absent(),
+    this.targetId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LinksCompanion.insert({
+    required String id,
+    required String kind,
+    required String sourceTable,
+    required String sourceId,
+    required String targetTable,
+    required String targetId,
+    required String createdAt,
+    required String updatedAt,
+    this.deletedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       kind = Value(kind),
+       sourceTable = Value(sourceTable),
+       sourceId = Value(sourceId),
+       targetTable = Value(targetTable),
+       targetId = Value(targetId),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<LinkRow> custom({
+    Expression<String>? id,
+    Expression<String>? kind,
+    Expression<String>? sourceTable,
+    Expression<String>? sourceId,
+    Expression<String>? targetTable,
+    Expression<String>? targetId,
+    Expression<String>? createdAt,
+    Expression<String>? updatedAt,
+    Expression<String>? deletedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (sourceTable != null) 'source_table': sourceTable,
+      if (sourceId != null) 'source_id': sourceId,
+      if (targetTable != null) 'target_table': targetTable,
+      if (targetId != null) 'target_id': targetId,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (deletedAt != null) 'deleted_at': deletedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LinksCompanion copyWith({
+    Value<String>? id,
+    Value<String>? kind,
+    Value<String>? sourceTable,
+    Value<String>? sourceId,
+    Value<String>? targetTable,
+    Value<String>? targetId,
+    Value<String>? createdAt,
+    Value<String>? updatedAt,
+    Value<String?>? deletedAt,
+    Value<int>? rowid,
+  }) {
+    return LinksCompanion(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      sourceTable: sourceTable ?? this.sourceTable,
+      sourceId: sourceId ?? this.sourceId,
+      targetTable: targetTable ?? this.targetTable,
+      targetId: targetId ?? this.targetId,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      deletedAt: deletedAt ?? this.deletedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (sourceTable.present) {
+      map['source_table'] = Variable<String>(sourceTable.value);
+    }
+    if (sourceId.present) {
+      map['source_id'] = Variable<String>(sourceId.value);
+    }
+    if (targetTable.present) {
+      map['target_table'] = Variable<String>(targetTable.value);
+    }
+    if (targetId.present) {
+      map['target_id'] = Variable<String>(targetId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<String>(updatedAt.value);
+    }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<String>(deletedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LinksCompanion(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('sourceTable: $sourceTable, ')
+          ..write('sourceId: $sourceId, ')
+          ..write('targetTable: $targetTable, ')
+          ..write('targetId: $targetId, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('deletedAt: $deletedAt, ')
@@ -6769,7 +7008,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $AppMetaTable appMeta = $AppMetaTable(this);
   late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
   late final $ActionReceiptsTable actionReceipts = $ActionReceiptsTable(this);
-  late final $LearningGoalsTable learningGoals = $LearningGoalsTable(this);
+  late final $SettingsTable settings = $SettingsTable(this);
+  late final $TagsTable tags = $TagsTable(this);
   late final $MaterialsTable materials = $MaterialsTable(this);
   late final $MaterialPagesTable materialPages = $MaterialPagesTable(this);
   late final $QuestionsTable questions = $QuestionsTable(this);
@@ -6778,41 +7018,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $MessagesTable messages = $MessagesTable(this);
   late final $PlanItemsTable planItems = $PlanItemsTable(this);
   late final $MemoriesTable memories = $MemoriesTable(this);
-  late final Index idxMaterialGoal = Index(
-    'idx_material_goal',
-    'CREATE INDEX idx_material_goal ON material (goal_id)',
-  );
+  late final $LinksTable links = $LinksTable(this);
   late final Index idxMaterialSourceFileHash = Index(
     'idx_material_source_file_hash',
     'CREATE INDEX idx_material_source_file_hash ON material (source_file_hash)',
   );
-  late final Index idxMaterialPageImageHash = Index(
-    'idx_material_page_image_hash',
-    'CREATE INDEX idx_material_page_image_hash ON material_page (image_hash)',
+  late final Index idxMaterialPageMaterial = Index(
+    'idx_material_page_material',
+    'CREATE INDEX idx_material_page_material ON material_page (material_id, page_no)',
   );
   late final Index idxConversationUpdated = Index(
     'idx_conversation_updated',
     'CREATE INDEX idx_conversation_updated ON conversation (updated_at)',
   );
-  late final Index idxConversationGoal = Index(
-    'idx_conversation_goal',
-    'CREATE INDEX idx_conversation_goal ON conversation (goal_id)',
-  );
-  late final Index idxConversationMaterial = Index(
-    'idx_conversation_material',
-    'CREATE INDEX idx_conversation_material ON conversation (material_id)',
-  );
   late final Index idxConversationAttempt = Index(
     'idx_conversation_attempt',
-    'CREATE UNIQUE INDEX idx_conversation_attempt ON conversation (attempt_id)',
-  );
-  late final Index idxQuestionGoal = Index(
-    'idx_question_goal',
-    'CREATE INDEX idx_question_goal ON question (goal_id)',
-  );
-  late final Index idxQuestionMaterial = Index(
-    'idx_question_material',
-    'CREATE INDEX idx_question_material ON question (material_id)',
+    'CREATE INDEX idx_conversation_attempt ON conversation (attempt_id)',
   );
   late final Index idxQuestionReview = Index(
     'idx_question_review',
@@ -6830,13 +7051,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_plan_item_status_start',
     'CREATE INDEX idx_plan_item_status_start ON plan_item (status, start_at)',
   );
-  late final Index idxPlanItemQuestion = Index(
-    'idx_plan_item_question',
-    'CREATE INDEX idx_plan_item_question ON plan_item (question_id)',
-  );
   late final Index idxMemoryActive = Index(
     'idx_memory_active',
     'CREATE INDEX idx_memory_active ON memory (deleted_at, is_pinned, valid_until)',
+  );
+  late final Index idxLinkSource = Index(
+    'idx_link_source',
+    'CREATE INDEX idx_link_source ON link (source_table, source_id, kind, deleted_at)',
+  );
+  late final Index idxLinkTarget = Index(
+    'idx_link_target',
+    'CREATE INDEX idx_link_target ON link (target_table, target_id, kind, deleted_at)',
   );
   late final Index idxActionReceiptCreated = Index(
     'idx_action_receipt_created',
@@ -6930,18 +7155,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String actionKind,
     String summary,
     String undoPayloadJson,
-    String? conversationId,
     String createdAt,
     String expiresAt,
   ) {
     return customInsert(
-      'INSERT INTO action_receipt (id, action_kind, summary, undo_payload_json, conversation_id, reverted_at, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7)',
+      'INSERT INTO action_receipt (id, action_kind, summary, undo_payload_json, reverted_at, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)',
       variables: [
         Variable<String>(id),
         Variable<String>(actionKind),
         Variable<String>(summary),
         Variable<String>(undoPayloadJson),
-        Variable<String>(conversationId),
         Variable<String>(createdAt),
         Variable<String>(expiresAt),
       ],
@@ -7001,9 +7224,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<QuestionRow> questionsOfConversation(String conversationId) {
     return customSelect(
-      'SELECT * FROM question WHERE deleted_at IS NULL AND (origin_link LIKE \'zhixin://conversation/\' || ?1 || \'%\' OR id IN (SELECT a.question_id FROM attempt AS a JOIN conversation AS c ON c.attempt_id = a.id WHERE c.id = ?1)) ORDER BY created_at ASC, id ASC',
+      'SELECT q.* FROM question AS q WHERE deleted_at IS NULL AND (EXISTS (SELECT 1 AS _c0 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = ?1) OR id IN (SELECT a.question_id FROM attempt AS a JOIN conversation AS c ON c.attempt_id = a.id WHERE c.id = ?1)) ORDER BY created_at ASC, id ASC',
       variables: [Variable<String>(conversationId)],
-      readsFrom: {this.questions, this.attempts, this.conversations},
+      readsFrom: {
+        this.questions,
+        this.links,
+        this.messages,
+        this.attempts,
+        this.conversations,
+      },
     ).asyncMap(this.questions.mapFromRow);
   }
 
@@ -7031,7 +7260,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int? rowLimit,
   ) {
     return customSelect(
-      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND (?1 IS NULL OR q.goal_id = ?1) AND (?2 IS NULL OR q.material_id = ?2) AND (?3 IS NULL OR q.mastery = ?3) AND (?4 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM json_each(q.tags) AS j WHERE j.value = ?4)) ORDER BY q.updated_at DESC, q.id DESC LIMIT COALESCE(?5, -1)',
+      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1)) AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?2)) AND (?3 IS NULL OR q.mastery = ?3) AND (?4 IS NULL OR EXISTS (SELECT 1 AS _c2 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.kind = \'tag\' AND l.target_table = \'tag\' AND l.deleted_at IS NULL AND t.deleted_at IS NULL AND t.name = ?4)) ORDER BY q.updated_at DESC, q.id DESC LIMIT COALESCE(?5, -1)',
       variables: [
         Variable<String>(goalId),
         Variable<String>(materialId),
@@ -7039,41 +7268,29 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(tagName),
         Variable<int>(rowLimit),
       ],
-      readsFrom: {this.questions},
+      readsFrom: {this.questions, this.links, this.tags, this.materialPages},
     ).asyncMap(this.questions.mapFromRow);
   }
 
   Future<int> insertQuestion(
     String id,
-    String? goalId,
-    String? materialId,
-    int? pageNo,
-    String? originLink,
     String stem,
     String imageHashesJson,
     String referenceSolution,
-    String tags,
     String mastery,
     int intervalDays,
-    int reviewCount,
     String? nextReviewAt,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO question (id, goal_id, material_id, page_no, origin_link, stem, image_hashes_json, reference_solution, tags, mastery, interval_days, review_count, next_review_at, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, NULL)',
+      'INSERT INTO question (id, stem, image_hashes_json, reference_solution, mastery, interval_days, next_review_at, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL)',
       variables: [
         Variable<String>(id),
-        Variable<String>(goalId),
-        Variable<String>(materialId),
-        Variable<int>(pageNo),
-        Variable<String>(originLink),
         Variable<String>(stem),
         Variable<String>(imageHashesJson),
         Variable<String>(referenceSolution),
-        Variable<String>(tags),
         Variable<String>(mastery),
         Variable<int>(intervalDays),
-        Variable<int>(reviewCount),
         Variable<String>(nextReviewAt),
         Variable<String>(stamp),
       ],
@@ -7085,21 +7302,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String stem,
     String imageHashesJson,
     String referenceSolution,
-    String? goalId,
-    String? materialId,
-    int? pageNo,
     String stamp,
     String id,
   ) {
     return customUpdate(
-      'UPDATE question SET stem = ?1, image_hashes_json = ?2, reference_solution = ?3, goal_id = ?4, material_id = ?5, page_no = ?6, updated_at = ?7 WHERE id = ?8 AND deleted_at IS NULL',
+      'UPDATE question SET stem = ?1, image_hashes_json = ?2, reference_solution = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(stem),
         Variable<String>(imageHashesJson),
         Variable<String>(referenceSolution),
-        Variable<String>(goalId),
-        Variable<String>(materialId),
-        Variable<int>(pageNo),
         Variable<String>(stamp),
         Variable<String>(id),
       ],
@@ -7108,31 +7319,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> updateQuestionOrigin(
-    String? originLink,
-    String stamp,
-    String id,
-  ) {
+  Future<int> updateQuestionOrigin(String stamp, String id) {
     return customUpdate(
-      'UPDATE question SET origin_link = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(originLink),
-        Variable<String>(stamp),
-        Variable<String>(id),
-      ],
+      'UPDATE question SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
       updates: {this.questions},
       updateKind: UpdateKind.update,
     );
   }
 
-  Future<int> updateQuestionTags(String tags, String stamp, String id) {
+  Future<int> updateQuestionTags(String stamp, String id) {
     return customUpdate(
-      'UPDATE question SET tags = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(tags),
-        Variable<String>(stamp),
-        Variable<String>(id),
-      ],
+      'UPDATE question SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
       updates: {this.questions},
       updateKind: UpdateKind.update,
     );
@@ -7141,17 +7340,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   Future<int> updateQuestionSchedule(
     String mastery,
     int intervalDays,
-    int reviewCount,
     String? nextReviewAt,
     String stamp,
     String id,
   ) {
     return customUpdate(
-      'UPDATE question SET mastery = ?1, interval_days = ?2, review_count = ?3, next_review_at = ?4, updated_at = ?5 WHERE id = ?6 AND deleted_at IS NULL',
+      'UPDATE question SET mastery = ?1, interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(mastery),
         Variable<int>(intervalDays),
-        Variable<int>(reviewCount),
         Variable<String>(nextReviewAt),
         Variable<String>(stamp),
         Variable<String>(id),
@@ -7181,9 +7378,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<EvidenceQuestionSourcesResult> evidenceQuestionSources() {
     return customSelect(
-      'SELECT q.id, q.goal_id, q.origin_link, q.material_id, q.page_no, q.stem, q.reference_solution, q.updated_at FROM question AS q WHERE q.deleted_at IS NULL ORDER BY q.updated_at DESC, q.id DESC',
+      'SELECT q.id, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no, q.stem, q.reference_solution, q.updated_at FROM question AS q WHERE q.deleted_at IS NULL ORDER BY q.updated_at DESC, q.id DESC',
       variables: [],
-      readsFrom: {this.questions},
+      readsFrom: {
+        this.questions,
+        this.tags,
+        this.links,
+        this.messages,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceQuestionSourcesResult(
         id: row.read<String>('id'),
@@ -7202,9 +7405,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String id,
   ) {
     return customSelect(
-      'SELECT q.id, q.goal_id, q.origin_link, q.material_id, q.page_no, q.stem, q.reference_solution, q.updated_at FROM question AS q WHERE q.id = ?1 AND q.deleted_at IS NULL LIMIT 1',
+      'SELECT q.id, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no, q.stem, q.reference_solution, q.updated_at FROM question AS q WHERE q.id = ?1 AND q.deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.questions},
+      readsFrom: {
+        this.questions,
+        this.tags,
+        this.links,
+        this.messages,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceQuestionSourceByIdResult(
         id: row.read<String>('id'),
@@ -7219,12 +7428,37 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<QuestionRow> evidenceQuestionsCurrent(String questionIds) {
+  Selectable<EvidenceQuestionsCurrentResult> evidenceQuestionsCurrent(
+    String questionIds,
+  ) {
     return customSelect(
-      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND q.id IN (SELECT value FROM json_each(?1))',
+      'SELECT q.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no FROM question AS q WHERE q.deleted_at IS NULL AND q.id IN (SELECT value FROM json_each(?1))',
       variables: [Variable<String>(questionIds)],
-      readsFrom: {this.questions},
-    ).asyncMap(this.questions.mapFromRow);
+      readsFrom: {
+        this.tags,
+        this.links,
+        this.questions,
+        this.messages,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => EvidenceQuestionsCurrentResult(
+        id: row.read<String>('id'),
+        stem: row.read<String>('stem'),
+        imageHashesJson: row.read<String>('image_hashes_json'),
+        referenceSolution: row.read<String>('reference_solution'),
+        mastery: row.read<String>('mastery'),
+        intervalDays: row.read<int>('interval_days'),
+        nextReviewAt: row.readNullable<String>('next_review_at'),
+        createdAt: row.read<String>('created_at'),
+        updatedAt: row.read<String>('updated_at'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+        goalId: row.readNullable<String>('goal_id'),
+        originLink: row.readNullable<String>('origin_link'),
+        materialId: row.readNullable<String>('material_id'),
+        pageNo: row.readNullable<int>('page_no'),
+      ),
+    );
   }
 
   Selectable<PlanItemRow> itemById(String id) {
@@ -7255,17 +7489,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> insertPlanItem(
     String id,
-    String? questionId,
     String title,
     String status,
     String? startAt,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO plan_item (id, question_id, title, status, start_at, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL)',
+      'INSERT INTO plan_item (id, title, status, start_at, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)',
       variables: [
         Variable<String>(id),
-        Variable<String>(questionId),
         Variable<String>(title),
         Variable<String>(status),
         Variable<String>(startAt),
@@ -7276,16 +7508,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Future<int> updatePlanItem(
-    String? questionId,
     String title,
     String? startAt,
     String stamp,
     String id,
   ) {
     return customUpdate(
-      'UPDATE plan_item SET question_id = ?1, title = ?2, start_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE plan_item SET title = ?1, start_at = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
       variables: [
-        Variable<String>(questionId),
         Variable<String>(title),
         Variable<String>(startAt),
         Variable<String>(stamp),
@@ -7495,9 +7725,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<EvidenceMessageSourcesResult> evidenceMessageSources() {
     return customSelect(
-      'SELECT m.id, m.conversation_id, m.content, m.created_at, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> \'\' ORDER BY m.created_at DESC, m.id DESC',
+      'SELECT m.id, m.conversation_id, m.content, m.created_at, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> \'\' ORDER BY m.created_at DESC, m.id DESC',
       variables: [],
-      readsFrom: {this.messages, this.conversations},
+      readsFrom: {
+        this.messages,
+        this.tags,
+        this.links,
+        this.conversations,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceMessageSourcesResult(
         id: row.read<String>('id'),
@@ -7529,9 +7765,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String messageId,
   ) {
     return customSelect(
-      'SELECT m.id, m.conversation_id, m.content, m.created_at, m.updated_at, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL LIMIT 1',
+      'SELECT m.id, m.conversation_id, m.content, m.created_at, m.updated_at, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id = ?1 AND m.deleted_at IS NULL AND c.deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(messageId)],
-      readsFrom: {this.messages, this.conversations},
+      readsFrom: {
+        this.messages,
+        this.tags,
+        this.links,
+        this.conversations,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceMessageSourceByIdResult(
         id: row.read<String>('id'),
@@ -7549,9 +7791,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String messageIds,
   ) {
     return customSelect(
-      'SELECT m.id, m.content, m.created_at, c.id AS conversation_id, c.goal_id, c.material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.id IN (SELECT value FROM json_each(?1))',
+      'SELECT m.id, m.content, m.created_at, c.id AS conversation_id, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.id IN (SELECT value FROM json_each(?1))',
       variables: [Variable<String>(messageIds)],
-      readsFrom: {this.messages, this.conversations},
+      readsFrom: {
+        this.messages,
+        this.conversations,
+        this.tags,
+        this.links,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceMessagesCurrentResult(
         id: row.read<String>('id'),
@@ -7593,17 +7841,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String content,
     bool isPinned,
     String? validUntil,
-    String? link,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO memory (id, content, is_pinned, valid_until, link, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL)',
+      'INSERT INTO memory (id, content, is_pinned, valid_until, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(content),
         Variable<bool>(isPinned),
         Variable<String>(validUntil),
-        Variable<String>(link),
         Variable<String>(stamp),
       ],
       updates: {this.memories},
@@ -7614,17 +7860,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String content,
     bool isPinned,
     String? validUntil,
-    String? link,
     String stamp,
     String memoryId,
   ) {
     return customUpdate(
-      'UPDATE memory SET content = ?1, is_pinned = ?2, valid_until = ?3, link = ?4, updated_at = ?5 WHERE id = ?6 AND deleted_at IS NULL',
+      'UPDATE memory SET content = ?1, is_pinned = ?2, valid_until = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(content),
         Variable<bool>(isPinned),
         Variable<String>(validUntil),
-        Variable<String>(link),
         Variable<String>(stamp),
         Variable<String>(memoryId),
       ],
@@ -7661,24 +7905,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MaterialByIdResult> materialById(String id) {
     return customSelect(
-      'SELECT m.*, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.id = ?1 AND m.deleted_at IS NULL LIMIT 1',
+      'SELECT m.*, (SELECT MAX(page_no) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.id = ?1 AND m.deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.materialPages, this.materials},
+      readsFrom: {this.materialPages, this.materials, this.tags, this.links},
     ).map(
       (QueryRow row) => MaterialByIdResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
         title: row.read<String>('title'),
         sourceKind: row.read<String>('source_kind'),
         sourceFileName: row.readNullable<String>('source_file_name'),
         sourceFileHash: row.readNullable<String>('source_file_hash'),
         lastReadPage: row.read<int>('last_read_page'),
-        totalPages: row.read<int>('total_pages'),
         outlineJson: row.readNullable<String>('outline_json'),
-        parseStatus: row.read<String>('parse_status'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         deletedAt: row.readNullable<String>('deleted_at'),
+        totalPages: row.readNullable<int>('total_pages'),
+        goalId: row.readNullable<String>('goal_id'),
         pageCount: row.read<int>('page_count'),
       ),
     );
@@ -7686,24 +7929,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MaterialByIdAnyResult> materialByIdAny(String id) {
     return customSelect(
-      'SELECT m.*, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.id = ?1 LIMIT 1',
+      'SELECT m.*, (SELECT MAX(page_no) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.id = ?1 LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.materialPages, this.materials},
+      readsFrom: {this.materialPages, this.materials, this.tags, this.links},
     ).map(
       (QueryRow row) => MaterialByIdAnyResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
         title: row.read<String>('title'),
         sourceKind: row.read<String>('source_kind'),
         sourceFileName: row.readNullable<String>('source_file_name'),
         sourceFileHash: row.readNullable<String>('source_file_hash'),
         lastReadPage: row.read<int>('last_read_page'),
-        totalPages: row.read<int>('total_pages'),
         outlineJson: row.readNullable<String>('outline_json'),
-        parseStatus: row.read<String>('parse_status'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         deletedAt: row.readNullable<String>('deleted_at'),
+        totalPages: row.readNullable<int>('total_pages'),
+        goalId: row.readNullable<String>('goal_id'),
         pageCount: row.read<int>('page_count'),
       ),
     );
@@ -7711,24 +7953,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MaterialListResult> materialList(String? goalId) {
     return customSelect(
-      'SELECT m.*, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR m.goal_id = ?1 OR m.goal_id IS NULL) ORDER BY m.updated_at DESC, m.id DESC',
+      'SELECT m.*, (SELECT MAX(page_no) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1) OR (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) IS NULL) ORDER BY m.updated_at DESC, m.id DESC',
       variables: [Variable<String>(goalId)],
-      readsFrom: {this.materialPages, this.materials},
+      readsFrom: {this.materialPages, this.materials, this.tags, this.links},
     ).map(
       (QueryRow row) => MaterialListResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
         title: row.read<String>('title'),
         sourceKind: row.read<String>('source_kind'),
         sourceFileName: row.readNullable<String>('source_file_name'),
         sourceFileHash: row.readNullable<String>('source_file_hash'),
         lastReadPage: row.read<int>('last_read_page'),
-        totalPages: row.read<int>('total_pages'),
         outlineJson: row.readNullable<String>('outline_json'),
-        parseStatus: row.read<String>('parse_status'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         deletedAt: row.readNullable<String>('deleted_at'),
+        totalPages: row.readNullable<int>('total_pages'),
+        goalId: row.readNullable<String>('goal_id'),
         pageCount: row.read<int>('page_count'),
       ),
     );
@@ -7736,44 +7977,34 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> insertMaterial(
     String id,
-    String? goalId,
     String title,
     String sourceKind,
     String? fileName,
     String? fileHash,
     int lastReadPage,
-    int totalPages,
     String? outlineJson,
-    String parseStatus,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO material (id, goal_id, title, source_kind, source_file_name, source_file_hash, last_read_page, total_pages, outline_json, parse_status, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, NULL)',
+      'INSERT INTO material (id, title, source_kind, source_file_name, source_file_hash, last_read_page, outline_json, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, NULL)',
       variables: [
         Variable<String>(id),
-        Variable<String>(goalId),
         Variable<String>(title),
         Variable<String>(sourceKind),
         Variable<String>(fileName),
         Variable<String>(fileHash),
         Variable<int>(lastReadPage),
-        Variable<int>(totalPages),
         Variable<String>(outlineJson),
-        Variable<String>(parseStatus),
         Variable<String>(stamp),
       ],
       updates: {this.materials},
     );
   }
 
-  Future<int> setMaterialGoal(String? goalId, String stamp, String materialId) {
+  Future<int> setMaterialGoal(String stamp, String materialId) {
     return customUpdate(
-      'UPDATE material SET goal_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(goalId),
-        Variable<String>(stamp),
-        Variable<String>(materialId),
-      ],
+      'UPDATE material SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(materialId)],
       updates: {this.materials},
       updateKind: UpdateKind.update,
     );
@@ -7797,18 +8028,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Future<int> updateMaterialParsed(
-    int totalPages,
     String? outlineJson,
-    String parseStatus,
     String stamp,
     String materialId,
   ) {
     return customUpdate(
-      'UPDATE material SET total_pages = ?1, outline_json = ?2, parse_status = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE material SET outline_json = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
       variables: [
-        Variable<int>(totalPages),
         Variable<String>(outlineJson),
-        Variable<String>(parseStatus),
         Variable<String>(stamp),
         Variable<String>(materialId),
       ],
@@ -7890,18 +8117,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int pageNo,
     String label,
     String content,
-    String? imageHash,
+    String imageHashesJson,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO material_page (id, material_id, page_no, label, content, image_hash, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)',
+      'INSERT INTO material_page (id, material_id, page_no, label, content, image_hashes_json, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(materialId),
         Variable<int>(pageNo),
         Variable<String>(label),
         Variable<String>(content),
-        Variable<String>(imageHash),
+        Variable<String>(imageHashesJson),
         Variable<String>(stamp),
       ],
       updates: {this.materialPages},
@@ -8020,28 +8247,28 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<LearningGoalRow> activeGoals() {
+  Selectable<TagRow> activeGoals() {
     return customSelect(
-      'SELECT * FROM learning_goal WHERE deleted_at IS NULL ORDER BY target_date IS NULL, target_date, id DESC',
+      'SELECT * FROM tag WHERE deleted_at IS NULL AND is_pinned = 1 ORDER BY target_date IS NULL, target_date, id DESC',
       variables: [],
-      readsFrom: {this.learningGoals},
-    ).asyncMap(this.learningGoals.mapFromRow);
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
   }
 
-  Selectable<LearningGoalRow> goalById(String id) {
+  Selectable<TagRow> goalById(String id) {
     return customSelect(
-      'SELECT * FROM learning_goal WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
+      'SELECT * FROM tag WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.learningGoals},
-    ).asyncMap(this.learningGoals.mapFromRow);
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
   }
 
-  Selectable<LearningGoalRow> goalByIdAny(String id) {
+  Selectable<TagRow> goalByIdAny(String id) {
     return customSelect(
-      'SELECT * FROM learning_goal WHERE id = ?1 LIMIT 1',
+      'SELECT * FROM tag WHERE id = ?1 LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.learningGoals},
-    ).asyncMap(this.learningGoals.mapFromRow);
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
   }
 
   Future<int> insertLearningGoal(
@@ -8051,14 +8278,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO learning_goal (id, title, target_date, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?4, NULL)',
+      'INSERT INTO tag (id, name, target_date, is_pinned, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, 1, ?4, ?4, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(title),
         Variable<String>(targetDate),
         Variable<String>(stamp),
       ],
-      updates: {this.learningGoals},
+      updates: {this.tags},
     );
   }
 
@@ -8069,51 +8296,54 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String goalId,
   ) {
     return customUpdate(
-      'UPDATE learning_goal SET title = ?1, target_date = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
+      'UPDATE tag SET name = ?1, target_date = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
       variables: [
         Variable<String>(title),
         Variable<String>(targetDate),
         Variable<String>(stamp),
         Variable<String>(goalId),
       ],
-      updates: {this.learningGoals},
+      updates: {this.tags},
       updateKind: UpdateKind.update,
     );
   }
 
   Future<int> softDeleteLearningGoal(String? stamp, String goalId) {
     return customUpdate(
-      'UPDATE learning_goal SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      'UPDATE tag SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
       variables: [Variable<String>(stamp), Variable<String>(goalId)],
-      updates: {this.learningGoals},
+      updates: {this.tags},
       updateKind: UpdateKind.update,
     );
   }
 
   Future<int> restoreLearningGoal(String stamp, String goalId) {
     return customUpdate(
-      'UPDATE learning_goal SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2',
+      'UPDATE tag SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2',
       variables: [Variable<String>(stamp), Variable<String>(goalId)],
-      updates: {this.learningGoals},
+      updates: {this.tags},
       updateKind: UpdateKind.update,
     );
   }
 
-  Selectable<LearningGoalRow> goals() {
+  Selectable<TagRow> goals() {
     return customSelect(
-      'SELECT * FROM learning_goal WHERE deleted_at IS NULL ORDER BY target_date IS NULL, target_date, id DESC',
+      'SELECT * FROM tag WHERE deleted_at IS NULL AND is_pinned = 1 ORDER BY target_date IS NULL, target_date, id DESC',
       variables: [],
-      readsFrom: {this.learningGoals},
-    ).asyncMap(this.learningGoals.mapFromRow);
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
   }
 
   Selectable<ConversationByIdResult> conversationById(String conversationId) {
     return customSelect(
-      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (q.origin_link LIKE \'zhixin://conversation/\' || c.id || \'%\' OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message FROM conversation AS c WHERE c.id = ?1 AND c.deleted_at IS NULL LIMIT 1',
+      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message FROM conversation AS c WHERE c.id = ?1 AND c.deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(conversationId)],
       readsFrom: {
-        this.materials,
+        this.tags,
+        this.links,
         this.conversations,
+        this.materialPages,
+        this.materials,
         this.messages,
         this.questions,
         this.attempts,
@@ -8121,13 +8351,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => ConversationByIdResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
-        materialId: row.readNullable<String>('material_id'),
         attemptId: row.readNullable<String>('attempt_id'),
         title: row.read<String>('title'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         deletedAt: row.readNullable<String>('deleted_at'),
+        goalId: row.readNullable<String>('goal_id'),
+        materialId: row.readNullable<String>('material_id'),
         materialTitle: row.readNullable<String>('material_title'),
         messageCount: row.read<int>('message_count'),
         questionCount: row.read<int>('question_count'),
@@ -8144,7 +8374,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int? rowLimit,
   ) {
     return customSelect(
-      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (q.origin_link LIKE \'zhixin://conversation/\' || c.id || \'%\' OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL AND (?1 IS NULL OR c.goal_id = ?1) AND (?2 IS NULL OR c.material_id = ?2) AND (?3 IS NULL OR c.updated_at < ?3 OR (c.updated_at = ?3 AND c.id < ?4)) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?5, -1)',
+      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1)) AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?2)) AND (?3 IS NULL OR c.updated_at < ?3 OR (c.updated_at = ?3 AND c.id < ?4)) ORDER BY c.updated_at DESC, c.id DESC LIMIT COALESCE(?5, -1)',
       variables: [
         Variable<String>(goalId),
         Variable<String>(materialId),
@@ -8153,8 +8383,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<int>(rowLimit),
       ],
       readsFrom: {
-        this.materials,
+        this.tags,
+        this.links,
         this.conversations,
+        this.materialPages,
+        this.materials,
         this.messages,
         this.questions,
         this.attempts,
@@ -8162,13 +8395,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => ConversationRecordsResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
-        materialId: row.readNullable<String>('material_id'),
         attemptId: row.readNullable<String>('attempt_id'),
         title: row.read<String>('title'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         deletedAt: row.readNullable<String>('deleted_at'),
+        goalId: row.readNullable<String>('goal_id'),
+        materialId: row.readNullable<String>('material_id'),
         materialTitle: row.readNullable<String>('material_title'),
         messageCount: row.read<int>('message_count'),
         questionCount: row.read<int>('question_count'),
@@ -8181,11 +8414,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<RecentlyActiveRecordsResult> recentlyActiveRecords(int? limit) {
     return customSelect(
-      'SELECT c.*, (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (q.origin_link LIKE \'zhixin://conversation/\' || c.id || \'%\' OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC LIMIT COALESCE(?1, -1)',
+      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS preview, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_user_message, (SELECT m.created_at FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at FROM conversation AS c WHERE c.deleted_at IS NULL ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC LIMIT COALESCE(?1, -1)',
       variables: [Variable<int>(limit)],
       readsFrom: {
-        this.materials,
+        this.tags,
+        this.links,
         this.conversations,
+        this.materialPages,
+        this.materials,
         this.messages,
         this.questions,
         this.attempts,
@@ -8193,13 +8429,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => RecentlyActiveRecordsResult(
         id: row.read<String>('id'),
-        goalId: row.readNullable<String>('goal_id'),
-        materialId: row.readNullable<String>('material_id'),
         attemptId: row.readNullable<String>('attempt_id'),
         title: row.read<String>('title'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
         deletedAt: row.readNullable<String>('deleted_at'),
+        goalId: row.readNullable<String>('goal_id'),
+        materialId: row.readNullable<String>('material_id'),
         materialTitle: row.readNullable<String>('material_title'),
         messageCount: row.read<int>('message_count'),
         questionCount: row.read<int>('question_count'),
@@ -8212,7 +8448,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<ConversationRow> conversationForAttempt(String? attemptId) {
     return customSelect(
-      'SELECT * FROM conversation WHERE attempt_id = ?1 AND deleted_at IS NULL LIMIT 1',
+      'SELECT * FROM conversation WHERE attempt_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id LIMIT 1',
       variables: [Variable<String>(attemptId)],
       readsFrom: {this.conversations},
     ).asyncMap(this.conversations.mapFromRow);
@@ -8220,18 +8456,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> insertConversationRecord(
     String id,
-    String? goalId,
-    String? materialId,
     String? attemptId,
     String title,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO conversation (id, goal_id, material_id, attempt_id, title, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, NULL)',
+      'INSERT INTO conversation (id, attempt_id, title, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?4, NULL)',
       variables: [
         Variable<String>(id),
-        Variable<String>(goalId),
-        Variable<String>(materialId),
         Variable<String>(attemptId),
         Variable<String>(title),
         Variable<String>(stamp),
@@ -8266,35 +8498,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> setConversationGoal(
-    String? goalId,
-    String stamp,
-    String conversationId,
-  ) {
+  Future<int> setConversationGoal(String stamp, String conversationId) {
     return customUpdate(
-      'UPDATE conversation SET goal_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(goalId),
-        Variable<String>(stamp),
-        Variable<String>(conversationId),
-      ],
+      'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
       updates: {this.conversations},
       updateKind: UpdateKind.update,
     );
   }
 
-  Future<int> setConversationMaterial(
-    String? materialId,
-    String stamp,
-    String conversationId,
-  ) {
+  Future<int> setConversationMaterial(String stamp, String conversationId) {
     return customUpdate(
-      'UPDATE conversation SET material_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(materialId),
-        Variable<String>(stamp),
-        Variable<String>(conversationId),
-      ],
+      'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
       updates: {this.conversations},
       updateKind: UpdateKind.update,
     );
@@ -8407,19 +8623,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   Future<int> insertOpenAttempt(
     String id,
     String questionId,
-    String? sourceMessageId,
     String answerText,
-    String solutionNote,
+    String imageHashesJson,
+    String approach,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO attempt (id, question_id, source_message_id, answer_text, solution_note, is_correct, used_hint, feedback, model_result, model_basis, submitted_at, created_at, updated_at, deleted_at) SELECT ?1, ?2, ?3, ?4, ?5, NULL, 0, \'\', NULL, NULL, NULL, ?6, ?6, NULL WHERE NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ?2 AND deleted_at IS NULL AND submitted_at IS NULL)',
+      'INSERT INTO attempt (id, question_id, answer_text, image_hashes_json, approach, is_correct, used_hint, feedback, grading_json, submitted_at, created_at, updated_at, deleted_at) SELECT ?1, ?2, ?3, ?4, ?5, NULL, 0, \'\', NULL, NULL, ?6, ?6, NULL WHERE NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ?2 AND deleted_at IS NULL AND submitted_at IS NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(questionId),
-        Variable<String>(sourceMessageId),
         Variable<String>(answerText),
-        Variable<String>(solutionNote),
+        Variable<String>(imageHashesJson),
+        Variable<String>(approach),
         Variable<String>(stamp),
       ],
       updates: {this.attempts},
@@ -8428,15 +8644,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> saveOpenAttemptDraft(
     String answerText,
-    String solutionNote,
+    String imageHashesJson,
+    String approach,
     String stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET answer_text = ?1, solution_note = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL AND submitted_at IS NULL',
+      'UPDATE attempt SET answer_text = ?1, image_hashes_json = ?2, approach = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL AND submitted_at IS NULL',
       variables: [
         Variable<String>(answerText),
-        Variable<String>(solutionNote),
+        Variable<String>(imageHashesJson),
+        Variable<String>(approach),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -8455,17 +8673,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   }
 
   Future<int> setAttemptModelAssessment(
-    String? modelResult,
-    String? modelBasis,
+    String? gradingJson,
     String feedback,
     String stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET model_result = ?1, model_basis = ?2, feedback = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE attempt SET grading_json = ?1, feedback = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
       variables: [
-        Variable<String>(modelResult),
-        Variable<String>(modelBasis),
+        Variable<String>(gradingJson),
         Variable<String>(feedback),
         Variable<String>(stamp),
         Variable<String>(attemptId),
@@ -8494,16 +8710,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Future<int> submitAttempt(
     String answerText,
-    String solutionNote,
+    String imageHashesJson,
+    String approach,
     bool? isCorrect,
     String? stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET answer_text = ?1, solution_note = ?2, is_correct = ?3, submitted_at = ?4, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE attempt SET answer_text = ?1, image_hashes_json = ?2, approach = ?3, is_correct = ?4, submitted_at = ?5, updated_at = ?5 WHERE id = ?6 AND deleted_at IS NULL',
       variables: [
         Variable<String>(answerText),
-        Variable<String>(solutionNote),
+        Variable<String>(imageHashesJson),
+        Variable<String>(approach),
         Variable<bool>(isCorrect),
         Variable<String>(stamp),
         Variable<String>(attemptId),
@@ -8533,15 +8751,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<EvidenceAnswerSourcesResult> evidenceAnswerSources() {
     return customSelect(
-      'SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback, a.submitted_at, q.origin_link, q.material_id FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL ORDER BY a.submitted_at DESC, a.id DESC',
+      'SELECT a.id, a.question_id, a.answer_text, a.approach, a.feedback, a.submitted_at, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL ORDER BY a.submitted_at DESC, a.id DESC',
       variables: [],
-      readsFrom: {this.attempts, this.questions},
+      readsFrom: {
+        this.attempts,
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceAnswerSourcesResult(
         id: row.read<String>('id'),
         questionId: row.read<String>('question_id'),
         answerText: row.read<String>('answer_text'),
-        solutionNote: row.read<String>('solution_note'),
+        approach: row.read<String>('approach'),
         feedback: row.read<String>('feedback'),
         submittedAt: row.readNullable<String>('submitted_at'),
         originLink: row.readNullable<String>('origin_link'),
@@ -8554,13 +8778,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String attemptId,
   ) {
     return customSelect(
-      'SELECT a.answer_text, a.solution_note, a.feedback, a.submitted_at FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.id = ?1 AND a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL LIMIT 1',
+      'SELECT a.answer_text, a.approach, a.feedback, a.submitted_at FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.id = ?1 AND a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL LIMIT 1',
       variables: [Variable<String>(attemptId)],
       readsFrom: {this.attempts, this.questions},
     ).map(
       (QueryRow row) => EvidenceAnswerSourceResult(
         answerText: row.read<String>('answer_text'),
-        solutionNote: row.read<String>('solution_note'),
+        approach: row.read<String>('approach'),
         feedback: row.read<String>('feedback'),
         submittedAt: row.readNullable<String>('submitted_at'),
       ),
@@ -8571,13 +8795,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String attemptId,
   ) {
     return customSelect(
-      'SELECT a.answer_text, a.solution_note, a.feedback, a.submitted_at, a.question_id, q.origin_link, q.material_id FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.id = ?1 AND a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL LIMIT 1',
+      'SELECT a.answer_text, a.approach, a.feedback, a.submitted_at, a.question_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.id = ?1 AND a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL LIMIT 1',
       variables: [Variable<String>(attemptId)],
-      readsFrom: {this.attempts, this.questions},
+      readsFrom: {
+        this.attempts,
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceAttemptSourceByIdResult(
         answerText: row.read<String>('answer_text'),
-        solutionNote: row.read<String>('solution_note'),
+        approach: row.read<String>('approach'),
         feedback: row.read<String>('feedback'),
         submittedAt: row.readNullable<String>('submitted_at'),
         questionId: row.read<String>('question_id'),
@@ -8591,15 +8821,21 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String attemptIds,
   ) {
     return customSelect(
-      'SELECT a.id, a.question_id, a.answer_text, a.solution_note, a.feedback, a.submitted_at, q.origin_link, q.material_id, q.page_no, q.stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND a.id IN (SELECT value FROM json_each(?1))',
+      'SELECT a.id, a.question_id, a.answer_text, a.approach, a.feedback, a.submitted_at, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no, q.stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND a.id IN (SELECT value FROM json_each(?1))',
       variables: [Variable<String>(attemptIds)],
-      readsFrom: {this.attempts, this.questions},
+      readsFrom: {
+        this.attempts,
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+      },
     ).map(
       (QueryRow row) => EvidenceAnswersCurrentResult(
         id: row.read<String>('id'),
         questionId: row.read<String>('question_id'),
         answerText: row.read<String>('answer_text'),
-        solutionNote: row.read<String>('solution_note'),
+        approach: row.read<String>('approach'),
         feedback: row.read<String>('feedback'),
         submittedAt: row.readNullable<String>('submitted_at'),
         originLink: row.readNullable<String>('origin_link'),
@@ -8623,7 +8859,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int rowLimit,
   ) {
     return customSelect(
-      'SELECT a.*, q.origin_link AS thread_origin_link, q.material_id AS thread_material_id, q.page_no AS thread_page_no, q.goal_id AS thread_goal_id, q.stem AS thread_stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND (?1 IS NULL OR q.id = ?1) AND (?2 IS NULL OR q.origin_link LIKE \'zhixin://conversation/\' || ?2 || \'%\' OR q.id IN (SELECT a2.question_id FROM attempt AS a2 JOIN conversation AS c ON c.attempt_id = a2.id WHERE c.id = ?2)) AND (?3 IS NULL OR q.stem = ?3) AND (?4 IS NULL OR (q.material_id = ?4 AND (?5 IS NULL OR q.page_no = ?5))) AND (?6 IS NULL OR q.goal_id = ?6 OR (?7 = 1 AND q.goal_id IS NULL)) AND (?8 IS NULL OR a.submitted_at >= ?8) AND (?9 IS NULL OR a.submitted_at < ?9) ORDER BY a.submitted_at DESC, a.id DESC LIMIT ?10',
+      'SELECT a.*, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS thread_origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS thread_material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS thread_page_no, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS thread_goal_id, q.stem AS thread_stem FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND (?1 IS NULL OR q.id = ?1) AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = ?2) OR q.id IN (SELECT a2.question_id FROM attempt AS a2 JOIN conversation AS c ON c.attempt_id = a2.id WHERE c.id = ?2)) AND (?3 IS NULL OR q.stem = ?3) AND (?4 IS NULL OR (EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?4) AND (?5 IS NULL OR (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) = ?5))) AND (?6 IS NULL OR EXISTS (SELECT 1 AS _c2 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?6) OR (?7 = 1 AND (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) IS NULL)) AND (?8 IS NULL OR a.submitted_at >= ?8) AND (?9 IS NULL OR a.submitted_at < ?9) ORDER BY a.submitted_at DESC, a.id DESC LIMIT ?10',
       variables: [
         Variable<String>(questionId),
         Variable<String>(conversationId),
@@ -8636,19 +8872,26 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(to),
         Variable<int>(rowLimit),
       ],
-      readsFrom: {this.questions, this.attempts, this.conversations},
+      readsFrom: {
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+        this.tags,
+        this.attempts,
+        this.conversations,
+      },
     ).map(
       (QueryRow row) => EvidenceThreadAttemptsResult(
         id: row.read<String>('id'),
         questionId: row.read<String>('question_id'),
-        sourceMessageId: row.readNullable<String>('source_message_id'),
         answerText: row.read<String>('answer_text'),
-        solutionNote: row.read<String>('solution_note'),
+        imageHashesJson: row.read<String>('image_hashes_json'),
+        gradingJson: row.readNullable<String>('grading_json'),
+        approach: row.read<String>('approach'),
         isCorrect: row.readNullable<bool>('is_correct'),
         usedHint: row.read<bool>('used_hint'),
         feedback: row.read<String>('feedback'),
-        modelResult: row.readNullable<String>('model_result'),
-        modelBasis: row.readNullable<String>('model_basis'),
         submittedAt: row.readNullable<String>('submitted_at'),
         createdAt: row.read<String>('created_at'),
         updatedAt: row.read<String>('updated_at'),
@@ -8670,7 +8913,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     appMeta,
     syncOutbox,
     actionReceipts,
-    learningGoals,
+    settings,
+    tags,
     materials,
     materialPages,
     questions,
@@ -8679,52 +8923,28 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     messages,
     planItems,
     memories,
-    idxMaterialGoal,
+    links,
     idxMaterialSourceFileHash,
-    idxMaterialPageImageHash,
+    idxMaterialPageMaterial,
     idxConversationUpdated,
-    idxConversationGoal,
-    idxConversationMaterial,
     idxConversationAttempt,
-    idxQuestionGoal,
-    idxQuestionMaterial,
     idxQuestionReview,
     idxAttemptQuestion,
     idxMessageConversation,
     idxPlanItemStatusStart,
-    idxPlanItemQuestion,
     idxMemoryActive,
+    idxLinkSource,
+    idxLinkTarget,
     idxActionReceiptCreated,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
     WritePropagation(
       on: TableUpdateQuery.onTableName(
-        'learning_goal',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('material', kind: UpdateKind.update)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
         'material',
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('material_page', kind: UpdateKind.delete)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'learning_goal',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('question', kind: UpdateKind.update)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'material',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('question', kind: UpdateKind.update)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -8735,24 +8955,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
-        'learning_goal',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('conversation', kind: UpdateKind.update)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'material',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('conversation', kind: UpdateKind.update)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
         'attempt',
         limitUpdateKind: UpdateKind.delete,
       ),
-      result: [TableUpdate('conversation', kind: UpdateKind.update)],
+      result: [TableUpdate('conversation', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -8760,13 +8966,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('message', kind: UpdateKind.delete)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'question',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('plan_item', kind: UpdateKind.update)],
     ),
   ]);
 }
@@ -8810,6 +9009,39 @@ class EvidenceQuestionSourceByIdResult {
     required this.stem,
     required this.referenceSolution,
     required this.updatedAt,
+  });
+}
+
+class EvidenceQuestionsCurrentResult {
+  final String id;
+  final String stem;
+  final String imageHashesJson;
+  final String referenceSolution;
+  final String mastery;
+  final int intervalDays;
+  final String? nextReviewAt;
+  final String createdAt;
+  final String updatedAt;
+  final String? deletedAt;
+  final String? goalId;
+  final String? originLink;
+  final String? materialId;
+  final int? pageNo;
+  EvidenceQuestionsCurrentResult({
+    required this.id,
+    required this.stem,
+    required this.imageHashesJson,
+    required this.referenceSolution,
+    required this.mastery,
+    required this.intervalDays,
+    this.nextReviewAt,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+    this.goalId,
+    this.originLink,
+    this.materialId,
+    this.pageNo,
   });
 }
 
@@ -8887,99 +9119,93 @@ class EvidenceMessagesCurrentResult {
 
 class MaterialByIdResult {
   final String id;
-  final String? goalId;
   final String title;
   final String sourceKind;
   final String? sourceFileName;
   final String? sourceFileHash;
   final int lastReadPage;
-  final int totalPages;
   final String? outlineJson;
-  final String parseStatus;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
+  final int? totalPages;
+  final String? goalId;
   final int pageCount;
   MaterialByIdResult({
     required this.id,
-    this.goalId,
     required this.title,
     required this.sourceKind,
     this.sourceFileName,
     this.sourceFileHash,
     required this.lastReadPage,
-    required this.totalPages,
     this.outlineJson,
-    required this.parseStatus,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.totalPages,
+    this.goalId,
     required this.pageCount,
   });
 }
 
 class MaterialByIdAnyResult {
   final String id;
-  final String? goalId;
   final String title;
   final String sourceKind;
   final String? sourceFileName;
   final String? sourceFileHash;
   final int lastReadPage;
-  final int totalPages;
   final String? outlineJson;
-  final String parseStatus;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
+  final int? totalPages;
+  final String? goalId;
   final int pageCount;
   MaterialByIdAnyResult({
     required this.id,
-    this.goalId,
     required this.title,
     required this.sourceKind,
     this.sourceFileName,
     this.sourceFileHash,
     required this.lastReadPage,
-    required this.totalPages,
     this.outlineJson,
-    required this.parseStatus,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.totalPages,
+    this.goalId,
     required this.pageCount,
   });
 }
 
 class MaterialListResult {
   final String id;
-  final String? goalId;
   final String title;
   final String sourceKind;
   final String? sourceFileName;
   final String? sourceFileHash;
   final int lastReadPage;
-  final int totalPages;
   final String? outlineJson;
-  final String parseStatus;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
+  final int? totalPages;
+  final String? goalId;
   final int pageCount;
   MaterialListResult({
     required this.id,
-    this.goalId,
     required this.title,
     required this.sourceKind,
     this.sourceFileName,
     this.sourceFileHash,
     required this.lastReadPage,
-    required this.totalPages,
     this.outlineJson,
-    required this.parseStatus,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.totalPages,
+    this.goalId,
     required this.pageCount,
   });
 }
@@ -9048,26 +9274,26 @@ class EvidenceMaterialPageSourceByIdResult {
 
 class ConversationByIdResult {
   final String id;
-  final String? goalId;
-  final String? materialId;
   final String? attemptId;
   final String title;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
+  final String? goalId;
+  final String? materialId;
   final String? materialTitle;
   final int messageCount;
   final int questionCount;
   final String? firstUserMessage;
   ConversationByIdResult({
     required this.id,
-    this.goalId,
-    this.materialId,
     this.attemptId,
     required this.title,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.goalId,
+    this.materialId,
     this.materialTitle,
     required this.messageCount,
     required this.questionCount,
@@ -9077,13 +9303,13 @@ class ConversationByIdResult {
 
 class ConversationRecordsResult {
   final String id;
-  final String? goalId;
-  final String? materialId;
   final String? attemptId;
   final String title;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
+  final String? goalId;
+  final String? materialId;
   final String? materialTitle;
   final int messageCount;
   final int questionCount;
@@ -9092,13 +9318,13 @@ class ConversationRecordsResult {
   final String? lastMessageAt;
   ConversationRecordsResult({
     required this.id,
-    this.goalId,
-    this.materialId,
     this.attemptId,
     required this.title,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.goalId,
+    this.materialId,
     this.materialTitle,
     required this.messageCount,
     required this.questionCount,
@@ -9110,13 +9336,13 @@ class ConversationRecordsResult {
 
 class RecentlyActiveRecordsResult {
   final String id;
-  final String? goalId;
-  final String? materialId;
   final String? attemptId;
   final String title;
   final String createdAt;
   final String updatedAt;
   final String? deletedAt;
+  final String? goalId;
+  final String? materialId;
   final String? materialTitle;
   final int messageCount;
   final int questionCount;
@@ -9125,13 +9351,13 @@ class RecentlyActiveRecordsResult {
   final String? lastMessageAt;
   RecentlyActiveRecordsResult({
     required this.id,
-    this.goalId,
-    this.materialId,
     this.attemptId,
     required this.title,
     required this.createdAt,
     required this.updatedAt,
     this.deletedAt,
+    this.goalId,
+    this.materialId,
     this.materialTitle,
     required this.messageCount,
     required this.questionCount,
@@ -9145,7 +9371,7 @@ class EvidenceAnswerSourcesResult {
   final String id;
   final String questionId;
   final String answerText;
-  final String solutionNote;
+  final String approach;
   final String feedback;
   final String? submittedAt;
   final String? originLink;
@@ -9154,7 +9380,7 @@ class EvidenceAnswerSourcesResult {
     required this.id,
     required this.questionId,
     required this.answerText,
-    required this.solutionNote,
+    required this.approach,
     required this.feedback,
     this.submittedAt,
     this.originLink,
@@ -9164,12 +9390,12 @@ class EvidenceAnswerSourcesResult {
 
 class EvidenceAnswerSourceResult {
   final String answerText;
-  final String solutionNote;
+  final String approach;
   final String feedback;
   final String? submittedAt;
   EvidenceAnswerSourceResult({
     required this.answerText,
-    required this.solutionNote,
+    required this.approach,
     required this.feedback,
     this.submittedAt,
   });
@@ -9177,7 +9403,7 @@ class EvidenceAnswerSourceResult {
 
 class EvidenceAttemptSourceByIdResult {
   final String answerText;
-  final String solutionNote;
+  final String approach;
   final String feedback;
   final String? submittedAt;
   final String questionId;
@@ -9185,7 +9411,7 @@ class EvidenceAttemptSourceByIdResult {
   final String? materialId;
   EvidenceAttemptSourceByIdResult({
     required this.answerText,
-    required this.solutionNote,
+    required this.approach,
     required this.feedback,
     this.submittedAt,
     required this.questionId,
@@ -9198,7 +9424,7 @@ class EvidenceAnswersCurrentResult {
   final String id;
   final String questionId;
   final String answerText;
-  final String solutionNote;
+  final String approach;
   final String feedback;
   final String? submittedAt;
   final String? originLink;
@@ -9209,7 +9435,7 @@ class EvidenceAnswersCurrentResult {
     required this.id,
     required this.questionId,
     required this.answerText,
-    required this.solutionNote,
+    required this.approach,
     required this.feedback,
     this.submittedAt,
     this.originLink,
@@ -9222,14 +9448,13 @@ class EvidenceAnswersCurrentResult {
 class EvidenceThreadAttemptsResult {
   final String id;
   final String questionId;
-  final String? sourceMessageId;
   final String answerText;
-  final String solutionNote;
+  final String imageHashesJson;
+  final String? gradingJson;
+  final String approach;
   final bool? isCorrect;
   final bool usedHint;
   final String feedback;
-  final String? modelResult;
-  final String? modelBasis;
   final String? submittedAt;
   final String createdAt;
   final String updatedAt;
@@ -9242,14 +9467,13 @@ class EvidenceThreadAttemptsResult {
   EvidenceThreadAttemptsResult({
     required this.id,
     required this.questionId,
-    this.sourceMessageId,
     required this.answerText,
-    required this.solutionNote,
+    required this.imageHashesJson,
+    this.gradingJson,
+    required this.approach,
     this.isCorrect,
     required this.usedHint,
     required this.feedback,
-    this.modelResult,
-    this.modelBasis,
     this.submittedAt,
     required this.createdAt,
     required this.updatedAt,

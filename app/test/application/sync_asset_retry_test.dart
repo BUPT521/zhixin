@@ -53,14 +53,14 @@ void main() {
     // 服务端每页只返回一行，第一页没有附件，第二页的材料引用附件。
     server.pullPageSize = 1;
     server.v2Rows[id] = {
-      'learning_goal|g1': {
-        'table_name': 'learning_goal',
+      'tag|g1': {
+        'table_name': 'tag',
         'row_id': 'g1',
         'server_seq': 1,
         'updated_at': stamp,
         'payload': {
           'id': 'g1',
-          'title': '第一页目标',
+          'name': '第一页目标',
           'target_date': null,
           'created_at': stamp,
           'updated_at': stamp,
@@ -74,15 +74,12 @@ void main() {
         'updated_at': stamp,
         'payload': {
           'id': 'doc',
-          'goal_id': null,
           'title': '教材',
           'source_kind': 'pdf',
           'source_file_name': 'test.pdf',
           'source_file_hash': assetHash,
           'last_read_page': 1,
-          'total_pages': 1,
           'outline_json': null,
-          'parse_status': 'ready',
           'created_at': stamp,
           'updated_at': stamp,
           'deleted_at': null,
@@ -108,7 +105,7 @@ void main() {
     await expectLater(first.syncNow(), throwsA(isA<ServerProblem>()));
 
     // 第一页已经提交并保留；第二页的行与游标都不能越过附件。
-    expect(await first.repo.rowPayload('learning_goal', 'g1'), isNotNull);
+    expect(await first.repo.rowPayload('tag', 'g1'), isNotNull);
     expect(await first.repo.rowPayload('material', 'doc'), isNull);
     expect((await first.repo.cursor()).lastSeq, 1);
     expect(await rig.assets.verify(rig.db, assetHash), isFalse);
@@ -121,7 +118,7 @@ void main() {
     await restarted.syncNow();
 
     expect((await restarted.repo.cursor()).lastSeq, 2);
-    expect(await restarted.repo.rowPayload('learning_goal', 'g1'), isNotNull);
+    expect(await restarted.repo.rowPayload('tag', 'g1'), isNotNull);
     final material = await restarted.repo.rowPayload('material', 'doc');
     expect(material, isNotNull);
     expect(material!['source_file_hash'], assetHash);
