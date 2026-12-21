@@ -157,6 +157,15 @@ class _LibraryDetailPaneState extends State<LibraryDetailPane> {
   }
 }
 
+/// 右栏页面推入与退回时的淡入动画。
+///
+/// 曲线用 [CurveTween] 现推一条派生动画，不构造 `CurvedAnimation`：后者在构造
+/// 时向父动画登记一个状态监听，只有 `dispose` 才能移除，而过渡构建器在过渡期间
+/// 每帧执行一次，每次构建都会多留一个监听。派生动画不登记监听，反复构建不会累积。
+@visibleForTesting
+Animation<double> paneFadeAnimation(Animation<double> parent) =>
+    parent.drive(CurveTween(curve: Curves.easeOut));
+
 /// 右栏的两种页面都用同一种短淡入，换一项时不做整页横移。
 abstract class _PaneFadePage extends Page<void> {
   const _PaneFadePage({super.key});
@@ -171,10 +180,8 @@ abstract class _PaneFadePage extends Page<void> {
       transitionDuration: duration,
       reverseTransitionDuration: duration,
       pageBuilder: (context, _, _) => buildChild(context),
-      transitionsBuilder: (context, animation, _, child) => FadeTransition(
-        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-        child: child,
-      ),
+      transitionsBuilder: (context, animation, _, child) =>
+          FadeTransition(opacity: paneFadeAnimation(animation), child: child),
     );
   }
 }

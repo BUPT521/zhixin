@@ -146,6 +146,20 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
   );
 }
 
+/// 双击放大的缩放动画：在起止矩阵之间插值，曲线经 [CurveTween] 现推一条派生动画。
+///
+/// 不构造 `CurvedAnimation`：它在构造时向控制器登记状态监听，只有 `dispose` 才能
+/// 移除，而双击可以反复发生，每双击一次都会多留一个监听。派生动画不登记监听。
+@visibleForTesting
+Animation<Matrix4> zoomAnimation(
+  Animation<double> parent, {
+  required Matrix4 begin,
+  required Matrix4 end,
+}) => Matrix4Tween(
+  begin: begin,
+  end: end,
+).animate(parent.drive(CurveTween(curve: const ZhixinMotion().springSnappy)));
+
 class _ImagePreviewViewer extends StatefulWidget {
   const _ImagePreviewViewer({
     required this.file,
@@ -235,8 +249,10 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
       _transform.value = target;
       return;
     }
-    _zoomAnimation = Matrix4Tween(begin: _transform.value, end: target).animate(
-      CurvedAnimation(parent: _zoomController, curve: motion.springSnappy),
+    _zoomAnimation = zoomAnimation(
+      _zoomController,
+      begin: _transform.value,
+      end: target,
     );
     _zoomController
       ..duration = duration
