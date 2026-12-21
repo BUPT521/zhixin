@@ -15,8 +15,11 @@ import 'package:http/testing.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/drift_raw.dart';
+import 'package:zhixin/data/db/database_gate.dart';
+import 'package:zhixin/data/db/guarded_database.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
+import 'package:zhixin/application/sync_service.dart' show SyncDatabaseReplaced;
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
@@ -468,6 +471,94 @@ void main() {
     );
     expect((await repo.cursor()).lastSeq, 0);
     expect(await repo.rowPayload(table, 'a'), isNull);
+  });
+
+  test('换库之后回执与拉取页都不写入新库', () async {
+    final first = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    final second = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    var current = first;
+    final guarded = GuardedDatabase(
+      gate: DatabaseGate(),
+      resolve: () => current,
+    );
+    addTearDown(() async {
+      await guarded.close();
+      await first.close();
+    });
+    final repository = SyncRepository(guarded);
+    await WriteTransactions(guarded)
+        .run((txn) => txn.insertValues(table, {'id': 'a', 'title': 'first'}));
+
+    // 恢复或清空把连接换成另一份库，并推进换库代次；守卫按新代次作废旧一轮。
+    var epoch = 0;
+    void checkIdentity() {
+      if (epoch != 0) throw const SyncDatabaseReplaced();
+    }
+
+    current = second;
+    guarded.connectionReplaced();
+    epoch = 1;
+
+    await expectLater(
+      repository.acknowledge(
+        [
+          SyncPushRowInput(
+            tableName: table,
+            rowId: 'a',
+            updatedAt: time,
+            payload: {
+              'id': 'a',
+              'title': 'first',
+              'created_at': time,
+              'updated_at': time,
+            },
+          ),
+        ],
+        const ServerSyncPushResult(
+          head: 1,
+          generation: 1,
+          rows: [
+            SyncPushAckRow(
+              tableName: table,
+              rowId: 'a',
+              serverSeq: 1,
+              accepted: true,
+            ),
+          ],
+        ),
+        generation: 1,
+        checkIdentity: checkIdentity,
+      ),
+      throwsA(isA<SyncDatabaseReplaced>()),
+    );
+    await expectLater(
+      repository.applyPage(
+        ServerSyncPullResult(
+          head: 1,
+          generation: 1,
+          hasMore: false,
+          resetRequired: false,
+          rows: [row(1, id: 'b')],
+        ),
+        after: 0,
+        generation: 1,
+        checkIdentity: checkIdentity,
+      ),
+      throwsA(isA<SyncDatabaseReplaced>()),
+    );
+
+    expect(
+      await second.rawQuery(
+        "SELECT key FROM app_meta WHERE key IN ('sync_generation','sync_last_seq')",
+      ),
+      isEmpty,
+      reason: '换库之后不得把旧一轮的游标写进新库',
+    );
+    expect(
+      await second.rawQuery('SELECT 1 FROM learning_goal'),
+      isEmpty,
+      reason: '换库之后不得把旧一轮拉到的行写进新库',
+    );
   });
 
   test('备份包含按哈希分目录的附件，恢复后等待确认重建', () async {

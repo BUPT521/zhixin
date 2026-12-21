@@ -49,6 +49,17 @@ class SyncNetworkDisabled implements Exception {
   String toString() => '请先阅读并同意用户须知与隐私政策后再同步';
 }
 
+/// 同步进行期间本机库被整库替换（恢复、清空或接收云端），旧代次的写入必须放弃。
+///
+/// 与 [SyncIdentityChanged] 区分开：账号没有变化，变的是本机库本身，所以换库之后
+/// 不能把旧一轮的游标、回执与拉取到的行写进新库，也不该按账号失效提示用户重登。
+class SyncDatabaseReplaced implements Exception {
+  const SyncDatabaseReplaced();
+
+  @override
+  String toString() => '本机数据库已经在同步期间被替换，这次同步没有完成';
+}
+
 class SyncStatus {
   const SyncStatus({
     required this.signedIn,
@@ -179,8 +190,10 @@ class SyncService {
     this.receiveCloud,
     this.pullOnly = false,
     bool Function()? networkAllowed,
+    int Function()? databaseEpoch,
     SyncTimerFactory? timerFactory,
   }) : _allowNetwork = networkAllowed,
+       _databaseEpochSource = databaseEpoch,
        _timerFactory = timerFactory ?? Timer.new,
        repo = SyncRepository(database, clock: clock);
   final AccountService account;
@@ -190,6 +203,9 @@ class SyncService {
   final Clock clock;
   final void Function(Object, StackTrace, {required String kind}) recordFailure;
   final bool Function()? _allowNetwork;
+
+  /// 本机库的换库代次（整库恢复、清空与接收云端都会推进）；为空时不判代次。
+  final int Function()? _databaseEpochSource;
   final SyncTimerFactory _timerFactory;
   final Future<SyncResult?> Function(
     RebaselineConfirmation confirmation,
@@ -201,6 +217,28 @@ class SyncService {
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
   Timer? _timer;
   int _scheduleEpoch = 0;
+
+  int _databaseEpoch() => _databaseEpochSource?.call() ?? 0;
+
+  /// 换库之后旧代次的同步与附件核对都不能再写库。
+  void _checkDatabaseUnchanged(int epoch) {
+    if (_databaseEpoch() != epoch) throw const SyncDatabaseReplaced();
+  }
+
+  /// 记下这一轮开始时的身份与换库代次；发请求、写库前后都用返回的函数复核。
+  void Function() _guard() {
+    final epoch = account.identityEpoch;
+    final databaseEpoch = _databaseEpoch();
+    return () {
+      if (!_canUseNetwork) {
+        throw const SyncNetworkDisabled();
+      }
+      if (_closed || account.identityEpoch != epoch) {
+        throw const SyncIdentityChanged();
+      }
+      _checkDatabaseUnchanged(databaseEpoch);
+    };
+  }
 
   /// 连续瞬时失败已经重试的次数；暂停取消定时器时保留，恢复后接着退避。
   int _retryCount = 0;
@@ -335,7 +373,9 @@ class SyncService {
           return;
         }
       } catch (e, st) {
-        if (e is SyncNetworkDisabled || !valid()) return;
+        if (e is SyncNetworkDisabled || e is SyncDatabaseReplaced || !valid()) {
+          return;
+        }
         if (isTransientFailure(e) && _retryCount < 3) {
           final wait = Duration(seconds: 5 << _retryCount);
           _retryCount++;
@@ -540,6 +580,7 @@ class SyncService {
     final user = await account.snapshot();
     if (user.session == null) return 0;
     final epoch = account.identityEpoch;
+    final databaseEpoch = _databaseEpoch();
     final hashes = await AssetStore.currentHashes(database);
     final fetched = <({String hash, Uint8List bytes})>[];
     for (final hash in hashes) {
@@ -551,10 +592,13 @@ class SyncService {
       fetched.add((hash: hash, bytes: bytes));
     }
     if (fetched.isEmpty) return 0;
+    // 下载期间本机库可能已经被整库替换：写回之前按代次复核一次。
+    _checkDatabaseUnchanged(databaseEpoch);
     await database.transaction((txn) async {
       if (_closed || account.identityEpoch != epoch) {
         throw const SyncIdentityChanged();
       }
+      _checkDatabaseUnchanged(databaseEpoch);
       for (final item in fetched) {
         await assets.putBytes(txn, item.hash, item.bytes);
       }
@@ -565,20 +609,66 @@ class SyncService {
     return fetched.length;
   }
 
+  /// 首推已经排队、云端却已有行时，核对这些行是否都来自本机的这次首推。
+  ///
+  /// 首推标记在排队时就落盘，回执丢失之后重启仍要继续上传本机记录；可这个标记
+  /// 无法区分“服务端已经有本机上一轮发出去的一部分行”和“云端已经有另一台设备
+  /// 的整库”，两者都表现为 `head > 0`。这里按本机现行行逐行核对云端：主键必须在
+  /// 本机，时间戳不能比本机的新，删除事实一致。任一行不符就说明云端有本机没有
+  /// 推过的内容，应按“本机与云端都有数据”处理，而不是直接合并。
+  ///
+  /// 只读，不改游标、不落库；调用方据此决定继续首推还是先备份再接收云端。
+  Future<bool> firstPushMatchesCloud(ServerSyncState state) async {
+    final check = _guard();
+    check();
+    final device = await account.deviceId();
+    final local = <String, SyncPushRowInput>{
+      for (final row in await repo.snapshot(all: true))
+        '${row.tableName}|${row.rowId}': row,
+    };
+    // 本机一行只推一行，云端行数比本机多就不可能全来自这一次首推。
+    if (state.head > local.length) return false;
+    var after = 0;
+    while (after < state.head) {
+      final page = await account.call(
+        (client, token) => client.pullRows(
+          token,
+          generation: state.generation,
+          afterSeq: after,
+          deviceId: device,
+        ),
+      );
+      check();
+      if (page.resetRequired || page.generation != state.generation) {
+        throw const SyncGenerationChanged(
+          SyncGenerationCause.generationMismatch,
+        );
+      }
+      // 服务端应保证页内序号严格递增；空页或不推进就不再请求，按云端不可信处理。
+      if (page.rows.isEmpty) return false;
+      for (final row in page.rows) {
+        final known = local['${row.tableName}|${row.rowId}'];
+        if (known == null) return false;
+        if (DateTime.parse(row.updatedAt)
+            .isAfter(DateTime.parse(known.updatedAt))) {
+          return false;
+        }
+        if (row.isDeleted != (known.deletedAt != null)) return false;
+      }
+      final next = page.rows.last.serverSeq;
+      if (next <= after) return false;
+      after = next;
+      if (!page.hasMore) break;
+    }
+    return true;
+  }
+
   Future<SyncResult> _run(
     bool confirmed,
     bool restore,
     ServerSyncState? expected,
   ) async {
-    final epoch = account.identityEpoch;
-    void check() {
-      if (!_canUseNetwork) {
-        throw const SyncNetworkDisabled();
-      }
-      if (_closed || account.identityEpoch != epoch) {
-        throw const SyncIdentityChanged();
-      }
-    }
+    final check = _guard();
 
     Future<T> request<T>(Future<T> Function(ServerClient, String) send) async {
       check();
@@ -636,8 +726,10 @@ class SyncService {
       if (!rebuild && cursor.generation == 0 && await repo.hasLocalRows()) {
         check();
         // 云端有行且本机从未开始首推时，那些行来自其他设备，不能直接合并；
-        // 已经开始首推但游标没落下，说明上次首推中断，继续上传才是安全方向。
-        if (state.head > 0 && !baselinePushStarted) {
+        // 已经开始首推但游标没落下时，还要核对云端这些行确实来自本机的待推
+        // 快照：回执丢失可以继续上传，另一台设备的整库则同样不能合并。
+        if (state.head > 0 &&
+            (!baselinePushStarted || !await firstPushMatchesCloud(state))) {
           await account.setAutoSync(false);
           throw const SyncGenerationChanged(
             SyncGenerationCause.cloudRowsOnFreshInstall,
@@ -757,6 +849,7 @@ class SyncService {
               deviceId: device,
             ),
           );
+          check();
           await repo.acknowledge(
             batch,
             ack,
@@ -791,6 +884,7 @@ class SyncService {
               if (!row.isDeleted && row.payload != null)
                 ...AssetStore.hashesInPayload(row.tableName, row.payload!),
           });
+          check();
           after = await repo.applyPage(
             page,
             after: after,
@@ -823,6 +917,9 @@ class SyncService {
         uploadedAssets: uploaded,
         downloadedAssets: downloaded,
       );
+    } on SyncDatabaseReplaced {
+      // 整库已经替换：这一次的剩余写入全部放弃，也不覆盖新库上的状态说明。
+      rethrow;
     } on ServerProblem catch (e) {
       if (e.isConflict && e.extra['reason'] == 'baseline_changed') {
         _error = '确认后云端数据已变化，请重新核对';
