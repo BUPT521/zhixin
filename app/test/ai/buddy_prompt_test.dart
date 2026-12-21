@@ -414,6 +414,43 @@ void main() {
     expect(unseen.memories, isEmpty, reason: '没有看过的编号不能改也不能删');
   });
 
+  test('修改记忆时省略字段保留原值，显式 false 与 null 是最终值', () async {
+    final memory = Memory(
+      id: 'memory-1',
+      content: '原来的一条',
+      isPinned: true,
+      validUntil: DateTime.utc(2030),
+    );
+
+    Future<BuddyReply> update(Map<String, Object?> fields) => _runTools(
+      text: '好。',
+      mode: BuddyMode.chat,
+      memories: [memory],
+      calls: [
+        call(manageMemoryTool, {
+          'action': 'update',
+          'memory_id': 'm1',
+          'content': '改后的一条',
+          'source': 'inferred',
+          ...fields,
+        }),
+      ],
+    );
+
+    final kept = await update(const {});
+    expect(kept.memories.single.isPinned, isTrue);
+    expect(kept.memories.single.validUntil, DateTime.utc(2030));
+
+    final cleared = await update(const {
+      'is_pinned': false,
+      'valid_until': null,
+    });
+    expect(cleared.memories.single.isPinned, isFalse);
+    expect(cleared.memories.single.validUntil, isNull);
+    expect(cleared.memories.single.previous!.isPinned, isTrue);
+    expect(cleared.memories.single.previous!.validUntil, DateTime.utc(2030));
+  });
+
   test('写入前先返回没看过的相似候选，第二次新增才暂存', () async {
     const existing = Memory(id: 'memory-1', content: '喜欢先看例子，再看定义');
     final tools = BuddyTurnTools(
