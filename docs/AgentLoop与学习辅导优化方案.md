@@ -34,7 +34,7 @@
 | P0（S2 已修复） | [部分回答](../app/lib/application/answer_outcome.dart)可以标为来自模型，[历史筛选](../app/lib/ai/ai_chat_service.dart)只检查来源和内容，未排除停止、中断与截断 | 分别在三种状态后追问，历史页保留原文与状态，普通追问不会将残句当成完整结论 |
 | P0（S2 已改为扁平工具与强制工具调用，需复验） | [循环](../app/lib/ai/agent_loop.dart)在执行工具前判断能否随正文结束，[新增记忆](../app/lib/ai/buddy_tools.dart)可能只返回相似候选 | 同一步给出正文和新增请求，工具返回已有相似条目，本次尚未新增。应继续核对或展示待确认状态，只有实际写入后才显示“已记下” |
 | P0（S2 已修复，改为独立题目实体） | [模型判断](../app/lib/application/learning_service.dart)按讨论读取题目，[题目查询](../app/lib/data/db/drift/queries/conversations.drift)取最近一次尝试的原题 | 在同一讨论先后作答甲、乙两题，再检查甲。题干、图片与解法均来自甲对应的尝试，题目缺失时提示补充 |
-| P0（部分修复：`BuddyMode.grade` 仍可能回退纯正文，需继续修） | [无工具重试](../app/lib/ai/ai_chat_service.dart)可返回纯正文，[模型判断](../app/lib/application/learning_service.dart)与学习顺序（原 `app/lib/application/study_plan_service.dart`，已删除）仍要求结构化结果 | 模拟工具不可用。普通讲解可保留正文并说明缺项，正式判断和学习顺序不再请求无法交付的纯正文，也不生成成功记录 |
+| P0（2026-12-21 已修复） | [无工具重试](../app/lib/ai/ai_chat_service.dart)只在普通讲解、提示与讨论里保留，批改模式按 `BuddyCapabilities.requiresToolResult` 直接按工具失败收尾；[模型判断](../app/lib/application/learning_service.dart)只在拿到 `grade_attempt` 结论时写模型结论与回执（学习顺序随 `study_plan_service.dart` 删除，不再有第二种要求结构化结果的模式） | 模拟工具不可用。普通讲解保留正文并说明缺项，正式批改不再请求无法交付的纯正文，也不生成成功记录；用例见 `app/test/ai/ai_chat_service_test.dart` 与 `app/test/ui/workspace_learning_guards_test.dart` |
 
 ### 2.2 上下文与检索
 
