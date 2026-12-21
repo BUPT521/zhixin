@@ -28,14 +28,21 @@ class NowHome {
 /// 最近讨论与待办在一次订阅里并行读回；任一相关表写入之后整屏重读一次，
 /// 页面不再自己刷新。不再混排材料续读与未提交草稿。
 class ContinueService {
-  ContinueService({
-    required this.conversations,
-    required this.activity,
-    required this.runtime,
-    this.queries,
-  });
+  factory ContinueService({
+    required ConversationRepository conversations,
+    required Future<NowActivity> Function() activity,
+    required ServiceRuntime runtime,
+    ContinueQueries? queries,
+  }) => ContinueService._(conversations, activity, runtime, queries);
 
-  final ConversationRepository conversations;
+  ContinueService._(
+    this._conversations,
+    this.activity,
+    this._runtime,
+    this.queries,
+  );
+
+  final ConversationRepository _conversations;
 
   /// 空库判断的只读查询；测试或旧入口没有接线时按非空库处理。
   final ContinueQueries? queries;
@@ -43,16 +50,17 @@ class ContinueService {
   /// 首屏待办摘要的读法：未完成的待办与到期复习题。
   final Future<NowActivity> Function() activity;
 
-  final ServiceRuntime runtime;
+  final ServiceRuntime _runtime;
 
   /// 按编号读取当前讨论；记录不存在或已永久删除时返回空。
-  Future<ConversationRecord?> conversation(String id) => conversations.byId(id);
+  Future<ConversationRecord?> conversation(String id) =>
+      _conversations.byId(id);
 
   /// 当前数据代次：换库、恢复之后随之变化，页面据此判断读到的旧结果是否还可用。
-  int get dataEpoch => runtime.dataEpoch;
+  int get dataEpoch => _runtime.dataEpoch;
 
   /// 首屏摘要订阅：题目、讨论与待办都在表集合里。
-  Stream<NowHome> watchHome({int limit = 3}) => runtime.watch(
+  Stream<NowHome> watchHome({int limit = 3}) => _runtime.watch(
     tables: ScreenTables.home,
     read: () => loadHome(limit: limit),
   );
@@ -80,6 +88,6 @@ class ContinueService {
   /// 最近讨论：按最后一条消息或更新时间倒序，只取前 [limit] 条。
   Future<List<ConversationRecord>> load({int limit = 3}) async {
     if (limit <= 0) return const [];
-    return conversations.recentlyActive(limit: limit);
+    return _conversations.recentlyActive(limit: limit);
   }
 }

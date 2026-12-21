@@ -6,44 +6,21 @@ import '../domain/rules/score_weights.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_condition.dart';
 
-/// 一次跨次综合的结果：按时间顺序的作答、缺少证据时待确认的内容与命中上下文。
+/// 一次跨次综合的结果：按时间顺序的作答与命中上下文。
 class CrossSessionSummary {
   const CrossSessionSummary({
     this.attempts = const [],
-    this.pendingNotes = const [],
     this.evidence = const [],
     this.timeLabel,
     this.threadLabel,
   });
 
   final List<ThreadAttempt> attempts;
-  final List<String> pendingNotes;
   final List<EvidenceHit> evidence;
   final String? timeLabel;
   final String? threadLabel;
 
-  bool get isEmpty => attempts.isEmpty && pendingNotes.isEmpty;
-
-  /// 把各次作答写成可供回答引用的说明，区分使用过的分级提示与无提示独立表现。
-  String get narrative {
-    if (attempts.isEmpty) return pendingNotes.join('\n');
-    final lines = <String>[];
-    for (final entry in attempts) {
-      final attempt = entry.attempt;
-      final at = attempt.submittedAt;
-      final when = at == null
-          ? '时间未记录'
-          : '${at.month} 月 ${at.day} 日 '
-                '${at.hour.toString().padLeft(2, '0')}:'
-                '${at.minute.toString().padLeft(2, '0')}';
-      final hintText = attempt.hintUsed ? '，借助过提示' : '，未使用提示';
-      final feedbackText = attempt.feedback.trim().isEmpty
-          ? ''
-          : '，批改反馈：${attempt.feedback.trim()}';
-      lines.add('$when：${attempt.judgmentLabel}$hintText$feedbackText');
-    }
-    return lines.join('\n');
-  }
+  bool get isEmpty => attempts.isEmpty;
 }
 
 class _ThreadTier {
@@ -154,31 +131,12 @@ class CrossSessionService {
       keepLaterPair: TimeCondition.wantsLaterPerformance(query),
     );
 
-    final pending = <String>[];
-    if (capped.isEmpty) {
-      pending.add(
-        '${condition == null ? '这次范围里' : '${condition.label}这一天'}'
-        '没有找到更多作答，尚待确认：是否记错了日期，或那次学习没有提交作答。',
-      );
-    }
-    var unjudged = 0;
-    for (final entry in capped) {
-      if (entry.attempt.isCorrect == null) unjudged++;
-    }
-    if (unjudged > 0) {
-      pending.add('有 $unjudged 次作答还没有标定对错，尚待确认掌握情况。');
-    }
-    if (capped.length == 1 && TimeCondition.wantsLaterPerformance(query)) {
-      pending.add('目前只有一次作答，缺少后来的重做对比，尚待确认。');
-    }
-
     final evidence = <EvidenceHit>[
       for (var index = 0; index < capped.length; index++)
         _hitFor(capped[index], index),
     ];
     return CrossSessionSummary(
       attempts: capped,
-      pendingNotes: pending,
       evidence: evidence,
       timeLabel: condition?.label,
       threadLabel: threadLabel,

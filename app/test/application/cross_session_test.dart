@@ -308,7 +308,6 @@ void main() {
     expect(summary.timeLabel, '10 月 1 日');
     expect(summary.attempts, hasLength(1));
     expect(summary.attempts.single.attempt.id, corpus.attemptHelped);
-    expect(summary.pendingNotes, isEmpty);
   });
 
   test('按材料页找作答时不带出其他页的记录', () async {
@@ -470,8 +469,21 @@ void main() {
     );
     final laterIds = [for (final entry in later.attempts) entry.attempt.id];
     expect(laterIds, containsAll([helped, independent]));
-    expect(later.narrative, contains('借助过提示'), reason: '当时一次要保留用了什么帮助');
-    expect(later.narrative, contains('独立做对'), reason: '之后一次要保留独立表现');
+    final helpedEntry = later.attempts.singleWhere(
+      (entry) => entry.attempt.id == helped,
+    );
+    expect(helpedEntry.attempt.hintUsed, isTrue, reason: '当时一次要保留用了什么帮助');
+    expect(later.attempts.last.attempt.id, independent);
+    expect(
+      later.attempts.last.attempt.judgmentLabel,
+      '独立做对',
+      reason: '之后一次要保留独立表现',
+    );
+    expect(
+      later.evidence.last.snippet,
+      contains('独立做对'),
+      reason: '进入上下文的是证据摘录，后来一次的表现写在里面',
+    );
     final times = later.attempts
         .map((entry) => entry.attempt.submittedAt)
         .whereType<DateTime>()

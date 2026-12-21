@@ -17,6 +17,7 @@ import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/application/service_runtime.dart';
 import 'package:zhixin/application/settings_service.dart';
+import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/domain/models/account_models.dart';
@@ -771,6 +772,62 @@ void main() {
       isNull,
     );
     expect(server.userIdOf('d@example.com'), userId);
+  });
+
+  test('没有空间切换入口时退出登录也清掉同步状态与待执行的重试', () async {
+    final timers = <Timer>[];
+    Timer timerFactory(Duration delay, void Function() callback) {
+      final timer = Timer(delay, callback);
+      timers.add(timer);
+      return timer;
+    }
+
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    // 单空间模式（没有空间切换入口）下，账号服务只通过这条回调通知同步服务。
+    late final SyncService sync;
+    final service = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+      onSyncStateCleared: () => sync.releaseSyncCursor(),
+    );
+    addTearDown(service.dispose);
+    sync = SyncService(
+      account: service,
+      database: rig.db,
+      assets: rig.assets,
+      cache: rig.cache,
+      clock: systemClock,
+      recordFailure: (error, stack, {required String kind}) {},
+      timerFactory: timerFactory,
+    );
+    addTearDown(sync.close);
+    await service.setServerBaseUrl('http://server.test');
+    final snapshot = await service.register(
+      identifier: 'h@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final userId = snapshot.session!.userId;
+    await preferences.saveSyncState(
+      SyncState(userId: userId, serverOrigin: 'http://server.test'),
+    );
+    server.putDevice(userId, deviceId: 'other-device', alias: '另一台');
+    await service.setAutoSync(true);
+    await sync.refreshDevices();
+    expect(sync.devices, isNotEmpty, reason: '退登之前名册已经读到');
+    await sync.schedule();
+    expect(timers, hasLength(1), reason: '排期会留下一个待执行的重试');
+    expect(timers.single.isActive, isTrue);
+
+    await service.logout();
+
+    expect(await preferences.syncState(), isNull, reason: '偏好文件里的同步状态清掉');
+    expect(sync.devices, isEmpty, reason: '内存里的设备名册清掉');
+    expect(timers.single.isActive, isFalse, reason: '待执行的重试定时器取消');
   });
 
   test('清除云端数据一次清空备份、提交序列与附件，账号还在', () async {
