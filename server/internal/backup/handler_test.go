@@ -146,6 +146,15 @@ func TestHandlerBackupAcceptsSchemaRange(t *testing.T) {
 		}
 	}
 
+	// 备份记录保存上传时的结构版本，恢复端据此决定能不能直接导入。
+	var list api.BackupList
+	if code := c.JSON(http.MethodGet, "/v1/backups", token, nil, &list); code != http.StatusOK {
+		t.Fatalf("list: %d", code)
+	}
+	if len(list.Backups) != 2 || list.Backups[0].SchemaVersion == nil || *list.Backups[0].SchemaVersion != 31 {
+		t.Fatalf("备份记录应保存上传时的结构版本：%+v", list.Backups)
+	}
+
 	for _, schema := range []int{29, 32} {
 		resp := upload(t, c, token, []byte(fmt.Sprintf("zip-bad-%d", schema)), schema)
 		problem := testutil.ReadProblem(t, resp)

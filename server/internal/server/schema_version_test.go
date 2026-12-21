@@ -38,4 +38,7 @@ func TestClientSchemaVersionMatchesDocs(t *testing.T) {
 	if documentedSync != SyncProtocolVersion {
 		t.Fatalf("01 同步协议是 v%d，SyncProtocolVersion 是 %d，两边要一起改", documentedSync, SyncProtocolVersion)
 	}
+	if MinClientSchemaVersion <= 0 || MinClientSchemaVersion > ClientSchemaVersion {
+		t.Fatalf("最低结构版本 %d 必须落在 1 至 %d 之间，否则所有同步都会被拒绝", MinClientSchemaVersion, ClientSchemaVersion)
+	}
 }

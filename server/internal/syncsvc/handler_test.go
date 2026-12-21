@@ -255,6 +255,107 @@ func TestHandlerEnforcesClientSchemaRange(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
+// doJSON 发一次带自定义请求头的 JSON 请求并返回响应，调用方负责关闭响应体。
+func doJSON(t *testing.T, c *testutil.Client, method, path, token string, in any, headers map[string]string) *http.Response {
+	t.Helper()
+	var body io.Reader
+	if in != nil {
+		encoded, err := json.Marshal(in)
+		if err != nil {
+			t.Fatalf("%s %s: marshal: %v", method, path, err)
+		}
+		body = bytes.NewReader(encoded)
+	}
+	hdrs := map[string]string{"Content-Type": "application/json"}
+	for k, v := range headers {
+		hdrs[k] = v
+	}
+	return c.Do(method, path, token, body, hdrs)
+}
+
+// TestHandlerRejectsSchemaVersionOnWrites 核对推送、拉取与重建同样在读写云端数据
+// 之前按结构版本区间拒绝（ADR-0159）：越界返回 400 并带当前区间，被拒绝的请求
+// 不写行、不新增设备名册记录。
+func TestHandlerRejectsSchemaVersionOnWrites(t *testing.T) {
+	c, authSvc, _ := newTestSyncServerRaw(t, 42, 43)
+	tok := authtest.SignUp(t, authSvc, "schema-writes@b.cn").AccessToken
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"push", http.MethodPost, "/v2/sync/push", map[string]any{
+			"generation": 1,
+			"rows": []map[string]any{{
+				"table_name": "learning_goal",
+				"row_id":     "g1",
+				"updated_at": now,
+				"payload":    map[string]any{"id": "g1"},
+			}},
+		}},
+		{"pull", http.MethodGet, "/v2/sync/pull?after_seq=0&generation=1", nil},
+		{"rebaseline", http.MethodPost, "/v2/sync/rebaseline", map[string]any{
+			"generation":    1,
+			"expected_head": 0,
+			"rows":          []any{},
+		}},
+	}
+	for _, tc := range cases {
+		for _, version := range []string{"41", "44"} {
+			resp := doJSON(t, c, tc.method, tc.path, tok, tc.body, map[string]string{
+				"X-Schema-Version": version,
+				"X-Device-Id":      "dev-1",
+			})
+			problem := testutil.ReadProblem(t, resp)
+			if resp.StatusCode != http.StatusBadRequest || problem.Code != string(httpx.CodeInvalidRequest) {
+				t.Fatalf("%s 在版本 %s 应回 400 invalid_request：%d %+v", tc.name, version, resp.StatusCode, problem)
+			}
+			if problem.Extra["schema_version"] != float64(43) ||
+				problem.Extra["min_client_schema_version"] != float64(42) {
+				t.Fatalf("%s 在版本 %s 的 extra 缺少当前区间：%+v", tc.name, version, problem.Extra)
+			}
+		}
+	}
+
+	// 被拒绝的请求没有落库，也没有把设备写进名册。
+	var st api.SyncState
+	resp := doJSON(t, c, http.MethodGet, "/v2/sync/state", tok, nil, map[string]string{"X-Schema-Version": "42"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("state: %d %s", resp.StatusCode, testutil.ReadBody(t, resp))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	_ = resp.Body.Close()
+	if st.Head != 0 {
+		t.Fatalf("越界请求不应写入行：head=%d", st.Head)
+	}
+	var devices api.SyncDeviceList
+	if code := c.JSON(http.MethodGet, "/v1/sync/devices", tok, nil, &devices); code != http.StatusOK || len(devices.Devices) != 0 {
+		t.Fatalf("越界请求不应新增设备：%d %+v", code, devices)
+	}
+}
+
+// TestHandlerRequiresSchemaHeaderWhenFloorRises 核对最低版本提高到 43 之后，不带
+// X-Schema-Version 的旧客户端按 42 处理并被拒绝，返回的区间可以提示升级应用。
+func TestHandlerRequiresSchemaHeaderWhenFloorRises(t *testing.T) {
+	c, authSvc, _ := newTestSyncServerRaw(t, 43, 43)
+	tok := authtest.SignUp(t, authSvc, "schema-floor@b.cn").AccessToken
+
+	resp := c.Do(http.MethodGet, "/v2/sync/state", tok, nil, nil)
+	problem := testutil.ReadProblem(t, resp)
+	if resp.StatusCode != http.StatusBadRequest || problem.Code != string(httpx.CodeInvalidRequest) {
+		t.Fatalf("旧客户端在最低版本 43 时应被拒绝：%d %+v", resp.StatusCode, problem)
+	}
+	if problem.Extra["schema_version"] != float64(43) ||
+		problem.Extra["min_client_schema_version"] != float64(43) {
+		t.Fatalf("缺少当前区间：%+v", problem.Extra)
+	}
+}
+
 // TestHandlerSyncPushPayloadCompatibility 固化 Sync v2 载荷协议口径（ADR-0154 决定 5）：
 // 服务端只校验传输层必需字段，载荷内部不按表列集合校验键，未知键原样保留、缺可选列
 // 允许；写入胜出时按顶层键合并，墓碑整行清空载荷。请求外层字段仍按通用绑定严格解码。

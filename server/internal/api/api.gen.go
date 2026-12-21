@@ -2021,6 +2021,9 @@ type PostV1OpenResponsesJSONBody_Input struct {
 type GetV1SyncDevicesParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；只用于记录设备版本分布，缺失时不更新这一列
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
 }
 
 // GetV2SyncPullParams defines parameters for GetV2SyncPull.
@@ -4628,6 +4631,25 @@ func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *ht
 		}
 
 		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
 
 	}
 

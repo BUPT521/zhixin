@@ -773,12 +773,18 @@ paths:
       description: |
         按最近出现时间倒序返回名册，最多 50 条。每条带设备标识、用户设置的别名、
         已经应用到的服务端序号与最近出现时间；名册只记录发过同步请求的设备。带
-        `X-Device-Id` 时先更新这台设备的名册记录再返回列表。
+        `X-Device-Id` 时先更新这台设备的名册记录再返回列表，同时记下这台设备上报的
+        库结构版本，供服务端判断能否提高最低版本（ADR-0159）；名册接口本身不做区间
+        校验，只读视图不因版本越界而打不开。
       parameters:
         - name: X-Device-Id
           in: header
           description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；只用于记录设备版本分布，缺失时不更新这一列
+          schema: { type: integer }
       responses:
         "200":
           description: OK

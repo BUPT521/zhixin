@@ -52,7 +52,7 @@
 
 ### 工程、协作与历史归档
 
-- [ADR 记录](docs/adr/README.md)：跨模块架构决策编号、状态与全量索引（当前至 `ADR-0157`）
+- [ADR 记录](docs/adr/README.md)：跨模块架构决策编号、状态与全量索引（当前至 `ADR-0159`）
 - [app/README](app/README.md)：客户端工程目录、数据与检索路径、模型调用与构建发布
 - [server/README](server/README.md)：服务端接口契约、表结构、即刻收积分与后台配置说明
 - [server/运维手册](server/运维手册.md)：线上资源、部署回滚、幂等探针与安全核对清单
