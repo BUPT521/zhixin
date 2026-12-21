@@ -552,10 +552,15 @@ void main() {
       final learning = h.learning;
       final qid = await h.questions.create(stem: '例题');
       await h.questions.setTags(qid, ['原标签']);
-      final draft = await h.attempts.ensureOpen(qid, draftText: '草稿');
+      final draft = await h.attempts.ensureOpen(
+        qid,
+        draftText: '草稿',
+        solutionNote: '草稿思路',
+      );
       final result = await learning.submit(
         attemptId: draft.id,
         answerText: '答案',
+        solutionNote: '提交思路',
         isCorrect: false,
         tagNames: ['新标签'],
       );
@@ -570,8 +575,13 @@ void main() {
       if (scenario == '正常恢复') {
         await h.undo.undoReceipt(rid);
         final restored = (await h.attempts.openFor(qid))!;
+        // 撤销回执保存的是整行前像：作答的正文、思路与提交字段一起回到提交前，
+        // 不再只还原题目字段而留下已提交的作答（01 §6.1）。
         expect(restored.id, draft.id);
         expect(restored.answerText, '草稿');
+        expect(restored.solutionNote, '草稿思路');
+        expect(restored.isCorrect, isNull);
+        expect(restored.submittedAt, isNull);
         expect((await h.questions.byId(qid))!.nextReviewAt, isNull);
         expect((await h.questions.tagsFor(qid)).single, '原标签');
         expect((await h.receipts.byId(rid))!.reverted, isTrue);
