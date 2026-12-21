@@ -104,6 +104,30 @@ func QuarantineOrphansPaged(
 	log *slog.Logger,
 	pageSize int,
 ) (int, error) {
+	return QuarantineOrphansByPage(ctx, store, prefix, func(_ context.Context, keys []string) (map[string]bool, error) {
+		found := make(map[string]bool, len(keys))
+		for _, key := range keys {
+			if live(key) {
+				found[key] = true
+			}
+		}
+		return found, nil
+	}, cutoff, now, log, pageSize)
+}
+
+// QuarantineOrphansByPage 按 ListPage 分页扫描对象前缀，只把超过宽限期的对象键
+// 批量交给 liveCheck 判定，不在内存里缓存全库键集合。liveCheck 返回这批键中仍存在
+// 元数据行的集合；任一页查询失败时在移动任何对象之前返回错误。超过单次数量或比例
+// 上限时只写警告日志，不移动任何对象。
+func QuarantineOrphansByPage(
+	ctx context.Context,
+	store Store,
+	prefix string,
+	liveCheck func(context.Context, []string) (map[string]bool, error),
+	cutoff, now time.Time,
+	log *slog.Logger,
+	pageSize int,
+) (int, error) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -122,18 +146,28 @@ func QuarantineOrphansPaged(
 		if len(page) == 0 {
 			break
 		}
+		stale := make([]string, 0, len(page))
 		for _, obj := range page {
 			total++
-			if live(obj.Key) {
-				continue
-			}
 			if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) {
 				continue
 			}
-			// 超过上限之后不再收集键名，但准确累计孤儿总数用于告警日志与比例判断。
-			orphanCount++
-			if len(candidates) <= ReconcileMaxObjects {
-				candidates = append(candidates, obj.Key)
+			stale = append(stale, obj.Key)
+		}
+		if len(stale) > 0 {
+			live, err := liveCheck(ctx, stale)
+			if err != nil {
+				return 0, err
+			}
+			for _, key := range stale {
+				if live[key] {
+					continue
+				}
+				// 超过上限之后不再收集键名，但准确累计孤儿总数用于告警日志与比例判断。
+				orphanCount++
+				if len(candidates) <= ReconcileMaxObjects {
+					candidates = append(candidates, key)
+				}
 			}
 		}
 		after = page[len(page)-1].Key

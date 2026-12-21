@@ -79,12 +79,12 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 			return 0, nil
 		}
 	}
-	backupKeys, err := s.store.ListAllKeys(ctx)
+	hasBackups, err := s.store.HasAnyKeys(ctx)
 	if err != nil {
 		s.metrics.RecordReconcile("backup", "error", 0, time.Time{})
 		return 0, err
 	}
-	if len(backupKeys) == 0 {
+	if !hasBackups {
 		hasAccounts := false
 		if s.hasAccounts != nil {
 			hasAccounts, err = s.hasAccounts(ctx)
@@ -101,12 +101,8 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	}
 	now := s.now().UTC()
 	cutoff := now.Add(-ReconcileGrace)
-	live := make(map[string]bool, len(backupKeys))
-	for _, key := range backupKeys {
-		live[key] = true
-	}
-	handled, err := objectstore.QuarantineOrphansPaged(ctx, s.objects, objectstore.BackupObjectPrefix,
-		func(key string) bool { return live[key] }, cutoff, now, log, reconcilePageSize)
+	handled, err := objectstore.QuarantineOrphansByPage(ctx, s.objects, objectstore.BackupObjectPrefix,
+		s.store.FilterLiveKeys, cutoff, now, log, reconcilePageSize)
 	if err != nil {
 		s.metrics.RecordReconcile("backup", "error", handled, time.Time{})
 		return handled, err

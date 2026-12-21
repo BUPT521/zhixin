@@ -47,12 +47,42 @@ func BackupKey(userID, id string) string {
 	return BackupPrefix(userID) + id + ".zip"
 }
 
+// ParseBackupKey 解析整库备份的对象键，返回账号编号与备份编号；格式不符时返回 false。
+func ParseBackupKey(key string) (userID, id string, ok bool) {
+	rest, found := strings.CutPrefix(key, BackupObjectPrefix)
+	if !found {
+		return "", "", false
+	}
+	userID, file, found := strings.Cut(rest, "/")
+	if !found || userID == "" || strings.Contains(file, "/") {
+		return "", "", false
+	}
+	id, found = strings.CutSuffix(file, ".zip")
+	if !found || id == "" {
+		return "", "", false
+	}
+	return userID, id, true
+}
+
 // BackupPrefix 是一个账号全部备份的前缀，删除账号时按它清理。
 func BackupPrefix(userID string) string { return BackupObjectPrefix + userID + "/" }
 
 // AttachmentKey 是附件在对象存储里的键：attachments/<账号>/<sha256>。
 func AttachmentKey(userID, sha string) string {
 	return AttachmentPrefix(userID) + sha
+}
+
+// ParseAttachmentKey 解析附件的对象键，返回账号编号与内容哈希；格式不符时返回 false。
+func ParseAttachmentKey(key string) (userID, sha string, ok bool) {
+	rest, found := strings.CutPrefix(key, AttachmentObjectPrefix)
+	if !found {
+		return "", "", false
+	}
+	userID, sha, found = strings.Cut(rest, "/")
+	if !found || userID == "" || sha == "" || strings.Contains(sha, "/") {
+		return "", "", false
+	}
+	return userID, sha, true
 }
 
 // AttachmentPrefix 是一个账号全部附件的前缀。

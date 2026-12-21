@@ -56,6 +56,23 @@ WHERE user_id = sqlc.arg(user_id);
 -- name: ListAllAttachments :many
 SELECT user_id, sha256 FROM attachment;
 
+-- 判断 attachment 表是否至少存在一行，供后台对账在空库保护时避免全表扫描。
+-- name: HasAnyAttachment :one
+SELECT EXISTS (SELECT 1 FROM attachment);
+
+-- 按一批 (账号, 哈希) 回查仍登记的附件索引行，供后台对账按页核对 attachments/
+-- 前缀；主键是 (user_id, sha256)，两列等长展开逐对匹配避免交叉积。
+-- name: ExistingAttachmentsBatch :many
+WITH keys AS (
+  SELECT
+    unnest(sqlc.arg(user_ids)::text[]) AS user_id,
+    unnest(sqlc.arg(shas)::text[]) AS sha256
+)
+SELECT a.user_id, a.sha256
+FROM attachment AS a
+JOIN keys AS k
+  ON a.user_id = k.user_id AND a.sha256 = k.sha256;
+
 -- 先领取最久未核对的一批，事务结束后才访问对象存储。
 -- name: StaleAttachmentRows :many
 WITH pending AS (

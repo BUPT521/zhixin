@@ -49,9 +49,14 @@ type Store interface {
 	// is not an error; a failure anywhere is returned.
 	DeleteAll(ctx context.Context, userID string) error
 	// ListAllKeys returns the object key of every stored snapshot metadata row,
-	// across all accounts. Backup reconciliation uses it to tell leftover bytes
-	// (no row) from live snapshots; order is unspecified.
+	// across all accounts. Kept for diagnostics and tests; reconciliation uses
+	// HasAnyKeys and FilterLiveKeys to avoid loading the full key set into memory.
 	ListAllKeys(ctx context.Context) ([]string, error)
+	// HasAnyKeys reports whether at least one snapshot metadata row exists.
+	HasAnyKeys(ctx context.Context) (bool, error)
+	// FilterLiveKeys returns the subset of object keys that have a matching
+	// snapshot metadata row in storage. Keys with an invalid shape are omitted.
+	FilterLiveKeys(ctx context.Context, keys []string) (map[string]bool, error)
 }
 
 func newID() string {

@@ -56,9 +56,13 @@ type Store interface {
 	Release(ctx context.Context, userID, sha string, size int64) error
 	// Used 返回账号已用的附件总字节数；空账号是 0。
 	Used(ctx context.Context, userID string) (int64, error)
-	// ListAllKeys 返回全部附件索引对应的对象键，供后台对账比对 attachments/
-	// 下的对象：库里查不到的键是遗留字节，见 ADR-0037。
+	// ListAllKeys 返回全部附件索引对应的对象键，保留给排查与测试；后台对账改用
+	// HasAnyKeys 与 FilterLiveKeys 分页按批核对，不在内存里载入全库键集合。
 	ListAllKeys(ctx context.Context) ([]string, error)
+	// HasAnyKeys 报告附件索引表是否至少存在一行。
+	HasAnyKeys(ctx context.Context) (bool, error)
+	// FilterLiveKeys 返回给定对象键中仍存在对应附件索引行的集合，形状不符的键视为不存在。
+	FilterLiveKeys(ctx context.Context, keys []string) (map[string]bool, error)
 	// DeleteUser 删除账号名下的全部附件与索引。
 	DeleteUser(ctx context.Context, userID string) error
 }

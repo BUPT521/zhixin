@@ -68,6 +68,45 @@ func TestPostgresBlobListAllKeys(t *testing.T) {
 	}
 }
 
+// TestPostgresBlobFilterLiveKeys 核对分页对账用的附件存在性检查与按页主键批量回查：
+// unnest 逐对匹配避免交叉积误判。
+func TestPostgresBlobFilterLiveKeys(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"u1", "u2"} {
+		if err := createAccount(ctx, st, auth.User{ID: id, PasswordHash: "h"}, id+"@b.cn"); err != nil {
+			t.Fatalf("user %s: %v", id, err)
+		}
+	}
+	bs := NewBlobStore(st)
+	if has, err := bs.HasAnyKeys(ctx); err != nil || has {
+		t.Fatalf("空库 HasAnyKeys 应为 false，得到 has=%v err=%v", has, err)
+	}
+	sha1 := strings.Repeat("1", 64)
+	sha2 := strings.Repeat("2", 64)
+	if _, err := bs.Reserve(ctx, "u1", sha1, 4, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bs.Reserve(ctx, "u2", sha2, 4, 0); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := bs.HasAnyKeys(ctx); err != nil || !has {
+		t.Fatalf("非空库 HasAnyKeys 应为 true，得到 has=%v err=%v", has, err)
+	}
+
+	k1 := objectstore.AttachmentKey("u1", sha1)
+	swapped := objectstore.AttachmentKey("u1", sha2)
+	orphan := objectstore.AttachmentKey("u2", strings.Repeat("3", 64))
+	bad := "attachments/u1/"
+	live, err := bs.FilterLiveKeys(ctx, []string{k1, swapped, orphan, bad})
+	if err != nil {
+		t.Fatalf("FilterLiveKeys: %v", err)
+	}
+	if !live[k1] || live[swapped] || live[orphan] || live[bad] || len(live) != 1 {
+		t.Fatalf("FilterLiveKeys 结果异常: %v", live)
+	}
+}
+
 // TestPostgresStaleAttachmentRows 核对“索引行在、对象存储里没有字节”的反向对账
 // 所需的两步：按创建时间列出早于 cutoff 的行，删掉其中一条之后配额回落、
 // 行不再出现。晚于 cutoff 的行不会被取到，避免和正在上传的请求抢。
