@@ -241,16 +241,28 @@ extension ZhixinMotionContext on BuildContext {
   /// 先等过当前这一帧再判断：切栏动画在状态变化之后的下一帧才开始，直接读
   /// 状态会读到“已经结束”，回填于是又落进动画里。读不到过渡时不多等。
   /// 祖先要在这一帧之内取好：等完这一帧，这块内容可能已经卸载。
+  ///
+  /// 过渡途中路由被移除、替换或随整棵导航树重建时，动画停在半路，状态回调不会
+  /// 再来；这里同时等路由自己的完成信号 `TransitionRoute.completed`，等待者在
+  /// 路由销毁时结束，不再挂在一条永远不会走完的动画上。
   Future<void> afterTransition() async {
-    final route = ModalRoute.of(this)?.animation;
+    final route = ModalRoute.of(this);
+    final routeAnimation = route?.animation;
     final tabs = TabTransition.allOf(this);
     await SchedulerBinding.instance.endOfFrame;
-    final pending = <Animation<double>>[
-      ?_running(route),
-      for (final tab in tabs) ?_running(tab),
+    final pending = <Future<void>>[
+      if (_running(routeAnimation) case final animation?) _settled(animation),
+      for (final tab in tabs)
+        if (_running(tab) case final animation?) _settled(animation),
     ];
     if (pending.isEmpty) return;
-    await Future.wait(pending.map(_settled));
+    final settled = Future.wait(pending);
+    final closed = route?.completed;
+    if (closed == null) {
+      await settled;
+      return;
+    }
+    await Future.any<void>([settled, closed.then<void>((_) {})]);
   }
 
   /// 正在推进中的动画；已完成或已收起的不算，避免误等一个不会再走的动画。
