@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-> **现状摘要（2026-12-21）**：1.0.0 架构已定案（[ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 至 [ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md)），S2 代码已经落地。服务端数据库结构按编号迁移到 `0017_drop_embedcache.sql`，现行 [schema.sql](internal/store/pg/schema.sql) 共 32 张表；`SyncProtocolVersion` 为 2、`ClientSchemaVersion` 为 42。同步协议是 Sync v2：`GET /v2/sync/state`、`POST /v2/sync/push`、`GET /v2/sync/pull` 与 `POST /v2/sync/rebaseline`，设备名册走 `GET/PUT /v1/sync/devices`；按页精细解析（云端 PaddleOCR）走 `POST /v1/materials/pdf/parse`，相同原件的已解析页可按 7 天缓存复用，PDF 首次导入的轻量解析在客户端完成，精细解析与聊天、嵌入共用每日免费积分与购买积分；注册邮箱域名由 `GET/PUT /admin/v1/settings` 热更新。以下段落按 2026-12-21 的代码与 `schema.sql` 说明现行实现，遥测口径以 [ADR-0138](../docs/adr/0138-匿名遥测恢复版本平台并统计功能使用.md) 与 [ADR-0139](../docs/adr/0139-全设备日活与统一功能入口口径.md) 为准；S2 之前删除的旧同步结构与快照机制在各小节的“历史记录”里保留，只作留档。
+> **现状摘要（2026-12-21）**：1.0.0 架构已定案（[ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 至 [ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md)），S2 代码已经落地。服务端数据库结构按编号迁移到 `0019_sync_reclaim_indexes.sql`，现行 [schema.sql](internal/store/pg/schema.sql) 共 32 张表、25 条显式索引；`SyncProtocolVersion` 为 2、`ClientSchemaVersion` 为 42。同步协议是 Sync v2：`GET /v2/sync/state`、`POST /v2/sync/push`、`GET /v2/sync/pull` 与 `POST /v2/sync/rebaseline`，设备名册走 `GET/PUT /v1/sync/devices`；按页精细解析（云端 PaddleOCR）走 `POST /v1/materials/pdf/parse`，相同原件的已解析页可按 7 天缓存复用，PDF 首次导入的轻量解析在客户端完成，精细解析与聊天、嵌入共用每日免费积分与购买积分；注册邮箱域名由 `GET/PUT /admin/v1/settings` 热更新。以下段落按 2026-12-21 的代码与 `schema.sql` 说明现行实现，遥测口径以 [ADR-0138](../docs/adr/0138-匿名遥测恢复版本平台并统计功能使用.md) 与 [ADR-0139](../docs/adr/0139-全设备日活与统一功能入口口径.md) 为准；S2 之前删除的旧同步结构与快照机制在各小节的“历史记录”里保留，只作留档。
 
 路由由 `api/openapi.yaml` 经 `oapi-codegen` 生成到 `internal/api/`，`internal/server/routes.go` 只把生成的路由转发给各业务包的处理器；契约改了而转发没跟上时编译失败。账号、登录方式验证与找回密码、Sync v2 的同步状态、行级推送、拉取与重基线（`/v2/sync/state`、`/v2/sync/push`、`/v2/sync/pull` 与 `/v2/sync/rebaseline`，[ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）与设备名册（`/v1/sync/devices`）、整库备份的上传下载与保留份数、附件的上传下载与存在检查、模型代理的转发、额度与云端 PDF 解析（`/v1/materials/pdf/parse`）都已经按契约实现。应用内的更新检查与反馈接口也已经在 2026-11-18 实现：`GET /v1/app/releases` 公开返回发布清单，`POST /v1/feedback` 公开接收反馈并写入 `feedback` 表，两者都不需要登录，取舍见 [ADR-0025](../docs/adr/0025-应用内更新检查与反馈的接口口径.md)。留存统计的服务端部分同日完成：登录账号按服务端收到的请求日期记活跃，未登录设备通过 `POST /v1/telemetry/active` 匿名上报，安装标识只保存 HMAC-SHA256，匿名数据按 180 天滚动删除；模型额度也支持按账号单独调整（`llm_quota` 表），调整不用重启服务（[留存统计](#留存统计)、[模型代理](#模型代理)）。账号管理于 2026-11-26 补上后台入口：管理员可以按邮箱或账号编号搜索账号、调整每日免费积分与注销账号，注销复用账号本人的清理流程，取舍见 [ADR-0078](../docs/adr/0078-管理后台的账号注销与额度管理.md)。同日后台补上反馈查看：管理员可以按关键字分页查看反馈、读取诊断摘要与删除单条，公开接口仍然只写不读，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。留存统计的后台读取也在 2026-11-26 补上：后台增加“留存”页签，`GET /admin/v1/retention` 只读返回每日活跃与按首次出现日分组的 7 日、28 日留存，公开的上报接口仍然只写不读，取舍见 [ADR-0080](../docs/adr/0080-管理后台的留存视图.md)。服务端通过 `ZHIXIN_DATABASE_URL` 连接 PostgreSQL，账号、会话、同步行与设备名册、备份元数据、反馈、活跃数据与用量入库（`internal/store/pg`，查询由 `sqlc` 从 `internal/store/queries` 生成），字节放对象存储（`internal/objectstore`）：设了 `ZHIXIN_S3_ENDPOINT` 用 S3 兼容存储，没设时落到 `ZHIXIN_BLOB_DIR` 指定的本地目录，进程重启都不丢。空库首次配置模型时可以设 `ZHIXIN_APPLY_SCHEMA=1` 运行 `configure-models`，服务会按 `internal/store/pg/schema.sql` 建表，完成后将该变量改回 `0`。附件按内容寻址，服务端核对 SHA-256 之后保存，单个上限见配置表的 `ZHIXIN_MAX_ATTACHMENT_BYTES`，一个账号的全部附件另有总量上限 `ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES`，超限时上传返回 413 `storage_full`。
 
@@ -12,7 +12,7 @@
 
 2026-11-20 的加固轮次补上了四处写路径的窗口：嵌入缓存按账号记代次（该机制已随迁移 0017 移除），清除云端数据之后，清除之前发出的嵌入请求写不回旧向量；刷新令牌的轮换与重放记录在同一个事务或同一把锁里完成；备份与附件对象每小时窗口之外由后台对账清理没有元数据的遗留字节；注册增加实例级上限，超过保留期仍没有任何已验证登录方式的账号由每日清理删除。取舍与代价见 [ADR-0037](../docs/adr/0037-遗留写路径与公开入口的加固.md)。
 
-服务端表结构自 2026-12-02 的批 5（[ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)）起统一通过 `schema_migrations` 执行编号 SQL 迁移，不再停服清空账号，新版本发布前由 `deploy-server.yml` 先执行 `zhixin-api migrate` 完成迁移再切换服务；`SyncProtocolVersion` 与客户端库、备份格式版本 `ClientSchemaVersion` 分开定义，当前分别为 2 与 42。现行结构到 `0017_drop_embedcache.sql` 为止共 32 张表，2026-11 至 2026-12-21 期间的表结构演进、同步表替换与已删除的表记录在[表结构](#表结构)的历史记录里。
+服务端表结构自 2026-12-02 的批 5（[ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)）起统一通过 `schema_migrations` 执行编号 SQL 迁移，不再停服清空账号，新版本发布前由 `deploy-server.yml` 先执行 `zhixin-api migrate` 完成迁移再切换服务；`SyncProtocolVersion` 与客户端库、备份格式版本 `ClientSchemaVersion` 分开定义，当前分别为 2 与 42。现行结构到 `0019_sync_reclaim_indexes.sql` 为止共 32 张表、25 条显式索引，2026-11 至 2026-12-21 期间的表结构演进、同步表替换与已删除的表记录在[表结构](#表结构)的历史记录里。
 
 模型代理按优先级与权重从多个来源选择路由，嵌入接口按路由配置拆批，聊天、嵌入与云端 PDF 解析分别记用量，合用账号的每日免费积分与购买积分。模型来源与路由可在[管理后台](#管理后台)配置，取舍见 [ADR-0029](../docs/adr/0029-模型来源路由与嵌入代理.md)。
 
@@ -36,7 +36,7 @@ go tool sqlc generate
 
 服务端 PostgreSQL 的表与索引以 [internal/store/pg/schema.sql](internal/store/pg/schema.sql) 为唯一真相，增量迁移放在 [internal/store/pg/migrations/](internal/store/pg/migrations/)，本节只说明用途；客户端本机 SQLite 的表在 [01](../docs/01-ER数据模型.md)，两份文档不互相复制。自批 5 与 [ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md) 落地后，服务端改表不再停服清空账号重建：空库仍可由 `ZHIXIN_APPLY_SCHEMA=1` 调用 `ApplySchema` 按 `schema.sql` 一次建好表并写入 `server_install` 与全部基线迁移记录，已有实例则由 `zhixin-api migrate`（在部署工作流替换二进制之前运行）与服务启动阶段在 PostgreSQL 咨询锁下按版本号顺序执行尚未应用的 SQL 迁移（针对从无迁移表的 schema 34 存量库会自动登记 `0001_v34_baseline.sql` 后继续后续迁移，空白未建库则直接拒绝，防止错连空库被默默建表）。服务监听前还会把数据库的表、列类型、空性、默认值、主键、唯一约束、外键删除动作与索引同 `schema.sql` 逐项核对，不符时拒绝启动并由自动部署回滚到上一份可执行文件（[ADR-0096](../docs/adr/0096-服务端启动时核对表结构.md)）。
 
-现行结构为 32 张表、21 条显式索引，迁移到 `0017_drop_embedcache.sql`。按用途分成七组：账号与会话是 `app_user`、`user_identity`、`auth_code`、`session`、`session_refresh_used` 与 `api_key`；同步是 `sync_account`、`sync_row` 与 `sync_device`；备份与附件是 `backup`、`attachment` 与 `pdf_page_cache`；模型与计费是 `llm_provider`、`llm_model`、`llm_route`、`llm_health`、`llm_usage`、`llm_instance_usage`、`llm_settlement_failure`、`llm_charge_pending` 与 `llm_quota`；即刻收是 `nowpay_charge`、`nowpay_purchase` 与 `nowpay_balance`；留存与反馈是 `feedback`、`user_active`、`install_active`、`device_active` 与 `install_feature_active`；实例与配置是 `schema_migrations`、`server_install` 与 `app_setting`。分组只用于阅读，表名、列与索引以 `schema.sql` 为准，测试 `TestDropListCoversSchema` 核对删表清单覆盖全部表。
+现行结构为 32 张表、25 条显式索引，迁移到 `0019_sync_reclaim_indexes.sql`。按用途分成七组：账号与会话是 `app_user`、`user_identity`、`auth_code`、`session`、`session_refresh_used` 与 `api_key`；同步是 `sync_account`、`sync_row` 与 `sync_device`；备份与附件是 `backup`、`attachment` 与 `pdf_page_cache`；模型与计费是 `llm_provider`、`llm_model`、`llm_route`、`llm_health`、`llm_usage`、`llm_instance_usage`、`llm_settlement_failure`、`llm_charge_pending` 与 `llm_quota`；即刻收是 `nowpay_charge`、`nowpay_purchase` 与 `nowpay_balance`；留存与反馈是 `feedback`、`user_active`、`install_active`、`device_active` 与 `install_feature_active`；实例与配置是 `schema_migrations`、`server_install` 与 `app_setting`。分组只用于阅读，表名、列与索引以 `schema.sql` 为准，测试 `TestDropListCoversSchema` 核对删表清单覆盖全部表。
 
 同步三张表与运行时配置表如下。`sync_row` 里的墓碑是永久保留的轻量行：`deleted_at` 非空时 `payload` 为空，拉取照常返回，供其他设备删除本地行；单账号的活跃行与墓碑合计不超过 256 MiB。`llm_usage.kind` 取 `chat`、`embedding` 或 `pdf`，云端 PDF 解析按 `pdf` 单独成行，额度与每日免费积分仍按账号合计。
 
@@ -51,7 +51,7 @@ go tool sqlc generate
 
 | 表 | 用途 | 关键列与约束 |
 |---|---|---|
-| `attachment` | 附件索引，按账号与内容哈希去重，用于账号附件总量配额 | `user_id` 外键级联删除，`sha256`、`size`、`created_at`、`probe_at`，主键 `(user_id, sha256)`；对象字节仍在 `attachments/<账号>/<sha256>`，删号时按前缀清理；行上不保存回收标记，未引用回收按活跃 `sync_row` 的四列引用判断，见[附件与备份的字节](#附件与备份的字节) |
+| `attachment` | 附件索引，按账号与内容哈希去重，用于账号附件总量配额 | `user_id` 外键级联删除，`sha256`、`size`、`created_at`、`probe_at`、`generation`（迁移 `0018_attachment_generation.sql` 新增的单调递增正整数代次，用于区分并发重传续期、失败回滚与孤儿回收），主键 `(user_id, sha256)`；对象字节仍在 `attachments/<账号>/<sha256>`，删号时按前缀清理；行上不保存回收标记，未引用回收按活跃 `sync_row` 的四列引用判断，见[附件与备份的字节](#附件与备份的字节) |
 | `session_refresh_used` | 已用刷新令牌的摘要与重试宽限，支撑轮换与 60 秒宽限 | `token_hash` 主键，`session_id` 与 `user_id` 外键级联删除，`request_id`，`rotated_at`、`grace_until` 与本次轮换发出的刷新令牌摘要；重放不带匹配 `request_id` 或超出宽限时撤销该账号全部会话与模型代理密钥并记录安全事件 |
 
 与这两张表相关的现行索引是 `session(user_id, created_at DESC)` 与 `session_refresh_used(session_id)`。字段与索引以 `schema.sql` 为准，本节只用于说明用途，不复制建表语句。
@@ -95,14 +95,14 @@ go tool sqlc generate
 |---|---|---|
 | `llm_charge_pending` | 结算之后还没有申请核销的用量：每十分钟一次的补查按它重新申请，当天已申请的积分追平之后删除这一行 | 主键 `(user_id, day)`，同一个账号同一天只有一行；`user_id` 外键级联删除，`chargeable_micro_yuan` 是当天累计超出免费额度的成本微元，只增不减；`created_at` 支撑补查按时间取一批，超过七天还没有收齐的行删掉并记一条日志 |
 
-2026-12-02 的批 5（[ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)）通过迁移 `0001_v34_baseline.sql` 与 `0002_batch5_schema.sql` 增加 `schema_migrations` 与 `server_install` 两张表。当时为旧同步协议建立的表与列已经在 `0008_v37_sync_v2.sql` 中替换为 `sync_account`、`sync_row` 与 `app_setting`；现行共 32 张表、21 条显式索引，以下列出迁移与建库相关的两张表。
+2026-12-02 的批 5（[ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)）通过迁移 `0001_v34_baseline.sql` 与 `0002_batch5_schema.sql` 增加 `schema_migrations` 与 `server_install` 两张表。当时为旧同步协议建立的表与列已经在 `0008_v37_sync_v2.sql` 中替换为 `sync_account`、`sync_row` 与 `app_setting`；现行共 32 张表、25 条显式索引，以下列出迁移与建库相关的两张表。
 
 | 表 | 用途 | 关键列与约束 |
 |---|---|---|
 | `schema_migrations` | 编号 SQL 迁移的执行记录（Z12、[ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)） | `version` 主键，`name` 与 `applied_at`；启动与 `zhixin-api migrate` 在咨询锁下按版本顺序执行未应用迁移 |
 | `server_install` | 实例建库标记（Z10）：随空库建表或首次迁移写入固定单行，避免未初始化或错连的空库执行对象对账 | `id = 1` 主键与检查约束，`install_id` 与 `initialized_at` |
 
-S2 落地的迁移 `0008_v37_sync_v2.sql` 新建 `sync_account`、`sync_row` 与 `app_setting`，把已有账号从旧世代初始化为新世代并清零游标；删除五张旧同步表与 `sync_device`、`attachment` 上的两个旧列；把 `llm_usage`、`llm_settlement_failure` 与 `llm_route_usage` 的用途约束扩展到 `pdf`（`llm_route_usage` 已由迁移 0016 删除）。2026-12-19 客户端库结构先升到 v38 并增加 PPTX 材料来源，随后按 ADR-0133 升到 v39 并给 `material_page` 增加可空的 `semantic_blocks_json` 列；服务端结构在后续批次继续按编号迁移到 `0017_drop_embedcache.sql`，`SyncProtocolVersion` 为 2、`ClientSchemaVersion` 为 42，`/readyz` 的 `schema_version` 为 2、`backup_schema_version` 为 42。被删除的表与列逐项列在下面的历史记录里。
+S2 落地的迁移 `0008_v37_sync_v2.sql` 新建 `sync_account`、`sync_row` 与 `app_setting`，把已有账号从旧世代初始化为新世代并清零游标；删除五张旧同步表与 `sync_device`、`attachment` 上的两个旧列；把 `llm_usage`、`llm_settlement_failure` 与 `llm_route_usage` 的用途约束扩展到 `pdf`（`llm_route_usage` 已由迁移 0016 删除）。2026-12-19 客户端库结构先升到 v38 并增加 PPTX 材料来源，随后按 ADR-0133 升到 v39 并给 `material_page` 增加可空的 `semantic_blocks_json` 列；服务端结构在后续批次继续按编号迁移到 `0019_sync_reclaim_indexes.sql`，`SyncProtocolVersion` 为 2、`ClientSchemaVersion` 为 42，`/readyz` 的 `schema_version` 为 2、`backup_schema_version` 为 42。被删除的表与列逐项列在下面的历史记录里。
 
 2026-12-18 的迁移 `0009_llm_provider_protocol.sql` 为 `llm_provider` 增加 `protocol` 列，取值为 `openai` 或 `dashscope`，默认 `openai`。已有来源升级之后仍按 OpenAI 兼容协议调用；要使用百炼原生文本向量接口的来源在管理后台显式选择 `dashscope`。这一步不增删表，表结构仍为 33 张。
 
@@ -119,6 +119,8 @@ S2 落地的迁移 `0008_v37_sync_v2.sql` 新建 `sync_account`、`sync_row` 与
 2026-11-21 至 2026-11-23 围绕提交序列、快照压缩、命名版本与设备名册建立了 `sync_head`、`sync_snapshot`、`sync_snapshot_orphan`、`sync_commit_seen`、`sync_state`、`sync_commit`、`sync_ref` 与 `sync_device`，并在 `attachment` 上增加 `orphaned_at`；2026-12-02 的批 5 又给 `sync_state` 增加 `bytes_used`、`protocol_version`、`generation`，给 `sync_commit_seen` 增加 `seen_at`，给 `sync_device` 保留 `snapshot_capable` 与 `synced_seq`；2026-12-04 的迁移 `0005_sync_ref_source_time.sql` 为 `sync_ref` 增加 `source_updated_at`，命名版本的写入与删除从此共用本机编辑时间（[ADR-0054](../docs/adr/0054-数据版本位置标记补强.md)）。这些表和列在 `0008_v37_sync_v2.sql` 中全部删除，现行同步只用 `sync_account`、`sync_row` 与 `sync_device`；对应的 `PUT /v1/sync/assets`、`PUT /v1/sync/snapshot`、`GET /v1/sync/head`、`GET /v1/sync/commits`、`DELETE /v1/sync/commits` 与 `GET/PUT /v1/sync/refs` 接口一并从契约移除，旧协议的操作说明只保留在[同步协议](#同步协议)的历史记录里。
 
 2026-12-21 的三条迁移 `0015_telemetry_feature_names.sql`、`0016_drop_llm_route_usage.sql` 与 `0017_drop_embedcache.sql` 把遥测功能位改名为 `library` 与 `todo`，删除按自然日与路由汇总的 `llm_route_usage`，并删除共享嵌入池的 `embedding_vector`、`embedding_cache_link`、`embedding_cache_generation` 与 `embedding_cache_usage` 四张表；路由用量改由结构化日志记录，嵌入改为无状态代理。历史上写入对象存储 `chunks/` 与 `embeddings/` 前缀的对象不再产生，遗留字节按[运维手册](运维手册.md#414-表结构核对与迁移升级记录)清理。
+
+同日的两条迁移 `0018_attachment_generation.sql` 与 `0019_sync_reclaim_indexes.sql` 不增删表，表数量仍为 32 张：`0018` 为 `attachment` 增加正整数代次列 `generation`，用于区分并发重传续期、失败回滚与孤儿回收；`0019` 新增 `attachment_created_idx`、`sync_row_material_source_hash_idx`、`sync_row_material_page_image_hash_idx` 与 `sync_row_attachment_list_idx` 四条索引，显式索引总数由 21 条增至 25 条，以支撑未引用附件回收的排序与部分表达式查找。
 
 ## 目录
 
@@ -522,6 +524,16 @@ ORDER BY f.first_day;
 |---|---|---|
 | `ZHIXIN_ADDR` | `:8080` | 监听地址 |
 | `ZHIXIN_DATABASE_URL` | 空 | 必填，服务、模型配置和迁移命令共用的 PostgreSQL 连接串 |
+| `ZHIXIN_DB_MAX_CONNS` | `16` | PostgreSQL 连接池最大连接数 |
+| `ZHIXIN_DB_MIN_CONNS` | `2` | PostgreSQL 连接池最小保持连接数，不得大于 `ZHIXIN_DB_MAX_CONNS` |
+| `ZHIXIN_DB_MAX_CONN_LIFETIME` | `30m` | 单个数据库连接最长存活时间；设为 `0` 表示沿用驱动默认 |
+| `ZHIXIN_DB_MAX_CONN_IDLE_TIME` | `5m` | 单个空闲数据库连接最长保留时间；设为 `0` 表示沿用驱动默认 |
+| `ZHIXIN_DB_HEALTH_CHECK_PERIOD` | `30s` | 空闲连接后台探活周期；设为 `0` 表示沿用驱动默认 |
+| `ZHIXIN_DB_STATEMENT_TIMEOUT` | `30s` | 连接运行期参数 `statement_timeout`，限制单条 SQL 最长执行时间；设为 `0` 表示不覆盖 |
+| `ZHIXIN_DB_LOCK_TIMEOUT` | `10s` | 连接运行期参数 `lock_timeout`，限制单次等锁最长时间；设为 `0` 表示不覆盖 |
+| `ZHIXIN_DB_IDLE_TX_TIMEOUT` | `60s` | 连接运行期参数 `idle_in_transaction_session_timeout`，限制事务内空闲最长时间；设为 `0` 表示不覆盖 |
+| `ZHIXIN_METRICS_ADDR` | 空 | 内部监控监听地址（推荐仅绑定回环地址），暴露 `/metrics`（Prometheus 文本格式 0.0.4），含运行时、HTTP、连接池及模型代理（`zhixin_llm_first_output_seconds`、`zhixin_llm_attempts_total`、`zhixin_llm_cost_micro_yuan_total`、`zhixin_pdf_cache_pages_total`）、同步（`zhixin_sync_operations_total`、`zhixin_sync_rows_total`）、对象对账（`zhixin_reconcile_runs_total`、`zhixin_reconcile_handled_objects_total`、`zhixin_reconcile_last_success_timestamp_seconds`）与即刻收核销队列（`zhixin_nowpay_charge_queue_depth`、`zhixin_nowpay_charge_queue_capacity`、`zhixin_nowpay_refresh_queue_depth`、`zhixin_nowpay_refresh_queue_capacity`、`zhixin_nowpay_charge_in_flight`、`zhixin_nowpay_queue_dropped_total`、`zhixin_nowpay_points_charged_total`）指标 |
+| `ZHIXIN_PPROF_ADDR` | 空 | 内部 `pprof` 监听地址，为空时不启用 |
 | `ZHIXIN_BLOB_DIR` | `data/blobs` | 没配置对象存储时，备份与附件字节的落盘目录；只在设置了数据库时读取 |
 | `ZHIXIN_S3_ENDPOINT` | 空 | S3 兼容存储的 `host[:port]`，不带协议；设置之后备份与附件都走对象存储 |
 | `ZHIXIN_S3_BUCKET` | `zhixin` | 对象存储的 bucket，启动时不在就报错 |
@@ -634,7 +646,7 @@ ORDER BY f.first_day;
 
 加固轮次之后，启动时会自检生产配置：`ZHIXIN_MAIL_LOG` 必须为 `0`，`ZHIXIN_CODE_SECRET` 与 `ZHIXIN_TELEMETRY_SECRET` 必须固定，带认证的 SMTP 连接不允许 `none`，任何一项不满足都拒绝启动；第一套实例因此需要在 `api.env` 里补上两个固定密钥。带 key 的模型上游公网地址必须是 https，这条在后台保存来源时校验，不再随启动检查。按地址的限流要分清真实用户，`ZHIXIN_TRUSTED_PROXIES` 写 `127.0.0.1/32,::1/128`（nginx 只从回环地址连进来）；服务直接对外监听时保持为空。改了 `ZHIXIN_TRUSTED_PROXIES` 或其它配置之后重启服务生效，部署前按[运维手册](运维手册.md#4-加固后的运维动作)的核对清单逐项确认。
 
-部署已经与仓库联动：`main` 收到 `server/**` 的推送后，[deploy-server.yml](../.github/workflows/deploy-server.yml) 先复用 [server-verify.yml](../.github/workflows/server-verify.yml) 跑与服务端 CI 相同的一组检查，通过之后交叉编译、上传，在可读取 `/etc/zhixin/api.env` 时于替换在线可执行文件前先执行 `./<新文件> migrate` 在 PostgreSQL 咨询锁下完成 `schema_migrations` 编号迁移与全结构核对（失败则立即中止并保留在线服务），随后再切换文件、重启并核对 `/readyz`，重启失败时自动换回上一份可执行文件，也可以从 Actions 手动运行；服务自身在启动监听前同样执行一次 `Migrate` 与结构核对作为第二道保障（空白未建库时会直接报错退出而不建表），账号、secrets、回滚与轮换步骤见[运维手册](运维手册.md#49-自动部署与回滚)，取舍见 [ADR-0032](../docs/adr/0032-main推送后自动部署服务端.md) 与 [ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)。环境变量 `api.env` 的变更仍在服务器上手工修改后重启；全新空库首次部署时按[运维手册](运维手册.md#3-配置)设置 `ZHIXIN_APPLY_SCHEMA=1` 执行 `ApplySchema` 完成建表、`server_install` 建库标记与基线迁移登记，随后将 `ZHIXIN_APPLY_SCHEMA` 改回 `0`；已有的 schema 34 线上库首次跑批 5 迁移时由迁移器自动登记 `0001_v34_baseline.sql` 再按顺序执行后续迁移，当前到 `0017_drop_embedcache.sql` 为止共 32 张表，执行 `0008` 时会删除旧同步表并为已有账号生成新的同步世代，部署后按 `/readyz` 的 `schema_version=2` 与 `backup_schema_version=42` 核对。注册邮箱域名以 `app_setting` 里的后台设置为准，`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只是初始值；PDF 精细解析由 `ZHIXIN_PDF_PARSER_*` 配置，不配置时只有 `/v1/materials/pdf/parse` 返回 503，其余接口不受影响。清除云端数据期间的互斥只在进程内有效，服务端仍按单实例部署，换成多实例部署时要另做跨进程协调。日常备份是 `pg_dump`，加上对象存储里 `backups/` 与 `attachments/` 两个前缀下的字节；删号与删除备份都会按前缀清理，所以两处要一起备。
+部署已经与仓库联动：`main` 收到 `server/**` 的推送后，[deploy-server.yml](../.github/workflows/deploy-server.yml) 先复用 [server-verify.yml](../.github/workflows/server-verify.yml) 跑与服务端 CI 相同的一组检查，通过之后交叉编译、上传，在可读取 `/etc/zhixin/api.env` 时于替换在线可执行文件前先执行 `./<新文件> migrate` 在 PostgreSQL 咨询锁下完成 `schema_migrations` 编号迁移与全结构核对（失败则立即中止并保留在线服务），随后再切换文件、重启并核对 `/readyz`，重启失败时自动换回上一份可执行文件，也可以从 Actions 手动运行；服务自身在启动监听前同样执行一次 `Migrate` 与结构核对作为第二道保障（空白未建库时会直接报错退出而不建表），账号、secrets、回滚与轮换步骤见[运维手册](运维手册.md#49-自动部署与回滚)，取舍见 [ADR-0032](../docs/adr/0032-main推送后自动部署服务端.md) 与 [ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)。环境变量 `api.env` 的变更仍在服务器上手工修改后重启；全新空库首次部署时按[运维手册](运维手册.md#3-配置)设置 `ZHIXIN_APPLY_SCHEMA=1` 执行 `ApplySchema` 完成建表、`server_install` 建库标记与基线迁移登记，随后将 `ZHIXIN_APPLY_SCHEMA` 改回 `0`；已有的 schema 34 线上库首次跑批 5 迁移时由迁移器自动登记 `0001_v34_baseline.sql` 再按顺序执行后续迁移，当前到 `0019_sync_reclaim_indexes.sql` 为止共 32 张表、25 条显式索引，执行 `0008` 时会删除旧同步表并为已有账号生成新的同步世代，部署后按 `/readyz` 的 `schema_version=2` 与 `backup_schema_version=42` 核对。注册邮箱域名以 `app_setting` 里的后台设置为准，`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只是初始值；PDF 精细解析由 `ZHIXIN_PDF_PARSER_*` 配置，不配置时只有 `/v1/materials/pdf/parse` 返回 503，其余接口不受影响。清除云端数据期间的互斥只在进程内有效，服务端仍按单实例部署，换成多实例部署时要另做跨进程协调。日常备份是 `pg_dump`，加上对象存储里 `backups/` 与 `attachments/` 两个前缀下的字节；删号与删除备份都会按前缀清理，所以两处要一起备。
 
 离站备份也随仓库部署：[server/ops](ops/) 下的 `backup-db.sh`、`backup_crypt.py` 与两个单元由 [deploy-server.yml](../.github/workflows/deploy-server.yml) 在每次切换成功之后经 `install-ops.sh` 装到 `/opt/zhixin/ops` 与 `/etc/systemd/system/zhixin-backup.{service,timer}`，`zhixin-backup.timer` 每天 03:20 跑一次：`pg_dump -Fc`、按保留期限清理、AES-256-GCM 加密、认证回读与 `pg_restore -l` 核对之后上传对象存储的 `db-backups/`，上传失败以非零退出并让工作流标红。`verify-backup.sh --latest` 核对最近一份备份可读，`--full` 把它恢复到临时库并对照生产库核对表数量与配置表行数；旧 `.dump.enc` 由 `migrate-legacy-backup.sh` 用 openssl 解密、重加密并回读比对，默认保留旧文件，加 `--delete-old` 才删除。[server-verify.yml](../.github/workflows/server-verify.yml) 在真实 PostgreSQL 上执行同一套备份、加密、解密与恢复演练（`ops/ci-backup-restore.sh`），并核对上传失败、重入与旧格式迁移。安装、sudoers 一次性配置、恢复演练与失败告警见[运维手册 §4.3](运维手册.md#43-保留期限与清理)，取舍见 [ADR-0129](../docs/adr/0129-离站备份自动部署与恢复验证.md)。
 
