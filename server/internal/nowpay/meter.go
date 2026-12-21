@@ -326,6 +326,15 @@ func (m *Meter) markInFlight(id string) bool {
 	return true
 }
 
+func (m *Meter) isInFlight(id string) bool {
+	if id == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.inFlight[id]
+}
+
 // forgetInFlight 在一份任务执行结束之后释放这笔流水，下一轮补查可以再排它。
 func (m *Meter) forgetInFlight(id string) {
 	if id == "" {
@@ -437,20 +446,26 @@ func (m *Meter) apply(ctx context.Context, charge Charge, consume Consume, err e
 	}
 	if err == nil && consume.Unit != "" && consume.Unit != UnitPoints {
 		// 商品的额度单位不是 POINT 时，扣减不能按积分记，也不写副本；记失败让下一次
-		// 结算重新算，单位恢复之后还能补上。
+		// 结算重新算，单位恢复之后还能补上（ADR-0073）。
 		m.log.Error("the nowpay response is not in points",
-			"charge_id", charge.ID, "quota_unit", consume.Unit)
+			"charge_id", charge.ID, "quota_unit", consume.Unit, "consume_status", consume.Status)
 		m.setStatus(ctx, charge, StatusFailed, "积分单位不是 POINT")
 		return
 	}
 	switch {
 	case err == nil && consume.Confirmed():
-		confirmed := m.setStatus(ctx, charge, StatusSucceeded, "")
+		confirmed, ok := m.setStatus(ctx, charge, StatusSucceeded, "")
+		if !ok {
+			return
+		}
 		if consume.RemainingKnown {
 			m.saveBalance(ctx, charge.UserID, consume.Remaining, laterOf(asOf, confirmed))
 		}
 	case err == nil && consume.Status == ConsumeFailed:
-		confirmed := m.setStatus(ctx, charge, StatusFailed, "即刻收判定本次核销失败")
+		confirmed, ok := m.setStatus(ctx, charge, StatusFailed, "即刻收判定本次核销失败")
+		if !ok {
+			return
+		}
 		if consume.RemainingKnown {
 			m.saveBalance(ctx, charge.UserID, consume.Remaining, laterOf(asOf, confirmed))
 		} else {
@@ -487,14 +502,14 @@ func laterOf(a, b time.Time) time.Time {
 	return a
 }
 
-// setStatus 落一次状态并返回确认时刻；失败时返回零值，调用方按没有这个时刻处理。
-func (m *Meter) setStatus(ctx context.Context, charge Charge, status, note string) time.Time {
+// setStatus 落一次状态并返回确认时刻与是否落库成功；失败时返回 (零值, false)。
+func (m *Meter) setStatus(ctx context.Context, charge Charge, status, note string) (time.Time, bool) {
 	at, err := m.ledger.SetStatus(ctx, charge.ID, status, note)
 	if err != nil {
 		m.log.Error("settle nowpay charge", "charge_id", charge.ID, "status", status, "error", err)
-		return time.Time{}
+		return time.Time{}, false
 	}
-	return at
+	return at, true
 }
 
 // newChargeID 生成本地流水编号，同时作为即刻收的 out_request_no；长度与字符集都在

@@ -554,28 +554,11 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if !stream {
 		// 非流式正文在写回客户端期间仍占用实例预算：占位从读取响应时开始，写回
 		// 结束之后才归还，否则并发写回时实际持有的字节会超过 MaxInstanceBytes。
+		// 若需 DSML 改写，dispatch 已在结算之前完成改写并替换正文与占位。
 		defer reply.releaseBody()
-		body := reply.body
-		if adapter != nil && adapter.mayRewrite(reply.body) {
-			// 改写会另外生成一份响应体；先把这份内存计入实例预算，再解码和写回。
-			release, reserved := p.mem.reserve(p.cfg.MaxResponseBytes)
-			if !reserved {
-				httpx.TooMany(w, r, 1)
-				return
-			}
-			defer release()
-			var err error
-			body, err = adapter.responseLimited(reply.body, p.cfg.MaxResponseBytes)
-			if err != nil {
-				detail := fmt.Sprintf("provider response exceeds %d bytes", p.cfg.MaxResponseBytes)
-				httpx.WriteProblemExtra(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, detail,
-					map[string]any{"reason": "candidates_exhausted"})
-				return
-			}
-		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.status)
-		_, _ = w.Write(body)
+		_, _ = w.Write(reply.body)
 		return
 	}
 
@@ -1016,10 +999,10 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 		}
 		reply.status = resp.StatusCode
 		mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		// 来源回一份页面或 problem+json 错误时，换下一个来源：网关的故障页与
-		// 来源自己的错误体都不是客户端的对话响应，照抄给客户端只会让调用方按
-		// 格式错误结束。流式请求另有下面的流式类型检查，这里只管整段响应。
-		if !stream && reply.status != http.StatusUnauthorized && (mediaType == "text/html" || mediaType == "application/problem+json") {
+		// 来源在 2xx 或可重试状态码下回一份页面或 problem+json 错误时换下一个来源；
+		// 非可重试 4xx（400/404/422）直接走下面的拒绝分支，避免把请求错误记成来源故障。
+		if !stream && ((reply.status >= 200 && reply.status < 300) || (reply.status != http.StatusUnauthorized && retryable(reply.status))) &&
+			(mediaType == "text/html" || mediaType == "application/problem+json") {
 			resp.Body.Close()
 			outcome := httpFailure(reply.status, resp.Header.Get("Retry-After"))
 			outcome.reason, outcome.scope = "响应类型不可用", routeFailure
@@ -1179,6 +1162,29 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 		end := responseEnd(response.Status, response.IncompleteDetails)
 		outcome := end.outcome()
 		outcome.sourceReached = true
+		if outcome.scope != routeFailure {
+			// 在结算前完成 DSML 改写：若实例内存不足或改写后超过响应上限，
+			// 按未计费结束本次尝试，避免用户被扣费后收到 429/502。
+			if adapter := newDSMLAdapter(rt, fields); adapter != nil && adapter.mayRewrite(b) {
+				rewriteRelease, rewriteReserved := p.mem.reserve(p.cfg.MaxResponseBytes)
+				if !rewriteReserved {
+					release()
+					p.finishAttemptUnbilled(plan, attempt, reply.status, amount,
+						healthOutcome{reason: "服务端响应预算不足", sourceReached: true})
+					return reply, errInstanceBusy
+				}
+				rewritten, rewriteErr := adapter.responseLimited(b, p.cfg.MaxResponseBytes)
+				if rewriteErr != nil {
+					rewriteRelease()
+					release()
+					p.finishAttemptUnbilled(plan, attempt, reply.status, amount,
+						healthOutcome{reason: "改写后响应超过上限", sourceReached: true})
+					return reply, rewriteErr
+				}
+				release()
+				b, release = rewritten, rewriteRelease
+			}
+		}
 		p.finishAttemptCompleted(plan, attempt, reply.status, amount,
 			estimateResponseOutput(response.Output),
 			end == responseCompleted, end == responseOutputLimit, outcome)

@@ -60,13 +60,16 @@ func (b *byteBudget) reserveWorkload(n int64, background bool) (release func(), 
 	if background {
 		b.backgroundUsed += n
 	}
+	var once sync.Once
 	return func() {
-		b.mu.Lock()
-		b.used -= n
-		if background {
-			b.backgroundUsed -= n
-		}
-		b.mu.Unlock()
+		once.Do(func() {
+			b.mu.Lock()
+			b.used -= n
+			if background {
+				b.backgroundUsed -= n
+			}
+			b.mu.Unlock()
+		})
 	}, true
 }
 

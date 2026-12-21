@@ -465,6 +465,8 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	// Shared credential and connection failures take precedence over individual batch errors.
 	for _, o := range outs {
 		if o.resp.status == http.StatusUnauthorized {
+			// 失败切换时按 0 结算，避免部分成功批次的 token 在重试下一条路由时重复计费。
+			res.usage.unbilled = true
 			res.passthrough, res.status = &o.resp, o.resp.status
 			return res, true
 		}
@@ -472,6 +474,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	for _, o := range outs {
 		var connection sourceConnectionError
 		if errors.As(o.err, &connection) && !errors.Is(o.err, context.Canceled) {
+			res.usage.unbilled = true
 			res.err = o.err
 			return res, true
 		}
@@ -488,12 +491,14 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	// 先找真正的失败：被取消的批次只是受了别的批次连累。
 	for _, o := range outs {
 		if o.err != nil && !errors.Is(o.err, context.Canceled) {
+			res.usage.unbilled = true
 			res.err, res.status = o.err, o.resp.status
 			return res, true
 		}
 	}
 	for _, o := range outs {
 		if o.err == nil && retryable(o.resp.status) {
+			res.usage.unbilled = true
 			res.passthrough, res.status = &o.resp, o.resp.status
 			return res, true
 		}
@@ -506,6 +511,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	}
 	for _, o := range outs {
 		if o.err != nil {
+			res.usage.unbilled = true
 			res.err, res.status = o.err, o.resp.status
 			return res, true
 		}
@@ -518,6 +524,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	for i, o := range outs {
 		vecs, err := parseEmbedChunkByProtocol(protocol, o.resp.body, len(chunks[i]), m.Dimensions)
 		if err != nil {
+			res.usage.unbilled = true
 			res.err, res.status = err, o.resp.status
 			return res, true
 		}
@@ -774,6 +781,15 @@ func (a *chunkAllowance) take(n int64) int64 {
 	return n
 }
 
+func (a *chunkAllowance) refund(n int64) {
+	if n <= 0 {
+		return
+	}
+	a.mu.Lock()
+	a.left += n
+	a.mu.Unlock()
+}
+
 // allowanceReader 把共享额度接到上游响应体上。读满额度之后再读一次返回
 // errResponseTooLarge，读到的字节数因此不会超过整次请求的响应上限。
 type allowanceReader struct {
@@ -796,7 +812,11 @@ func (r allowanceReader) Read(p []byte) (int, error) {
 		}
 		return 0, err
 	}
-	return r.r.Read(p[:n])
+	read, err := r.r.Read(p[:n])
+	if unused := n - int64(read); unused > 0 {
+		r.a.refund(unused)
+	}
+	return read, err
 }
 
 // parseEmbedChunk 取出一批的向量并按 index 排好。来源省略全部 index 或者全部

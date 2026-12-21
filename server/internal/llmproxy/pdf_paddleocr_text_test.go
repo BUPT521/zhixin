@@ -53,3 +53,11 @@ func TestPaddleOCRReadableTextHandlesMultipleTables(t *testing.T) {
 		t.Fatalf("multiple tables mismatch:\n got: %q\nwant: %q", got, want)
 	}
 }
+
+func TestPaddleOCRReadableTextHandlesUnicodeAndNestedTables(t *testing.T) {
+	raw := "İİİ <table><tr><td>外</td><td><table><tr><td>内</td></tr></table></td></tr></table>"
+	got := paddleOCRReadableText(raw)
+	if !strings.Contains(got, "外") || !strings.Contains(got, "İİİ") || strings.Contains(got, "</table>") {
+		t.Fatalf("unexpected output: %q", got)
+	}
+}

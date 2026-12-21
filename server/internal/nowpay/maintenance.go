@@ -118,6 +118,10 @@ func (m *Meter) Sweep(ctx context.Context, olderThan time.Time, limit int) (int,
 	}
 	enqueued := 0
 	for _, charge := range charges {
+		// 已在队列或执行中的流水不重复计尝试次数，避免背压时把正常流水消耗到 abandoned。
+		if m.isInFlight(charge.ID) {
+			continue
+		}
 		status, err := m.ledger.NoteAttempt(ctx, charge.ID, maxSettleAttempts)
 		if err != nil {
 			m.log.Error("note a nowpay sweep attempt", "charge_id", charge.ID, "error", err)
@@ -128,6 +132,9 @@ func (m *Meter) Sweep(ctx context.Context, olderThan time.Time, limit int) (int,
 			// 按记完尝试之后的状态决定重试还是只查结果，取出来的那一份可能已经过时。
 			if m.enqueue(job{charge: charge, verify: status == StatusPending}) {
 				enqueued++
+			} else if !m.isInFlight(charge.ID) {
+				// 队列已满时提前结束本轮，避免继续为无法入队的流水消耗尝试次数。
+				return enqueued, nil
 			}
 		case StatusAbandoned:
 			m.log.Warn("gave up a nowpay charge after the attempt limit",
@@ -192,7 +199,7 @@ func reconcileAccounts(ctx context.Context, store MaintenanceStore, day string, 
 	for _, account := range accounts {
 		required := Points(account.ChargeableMicroYuan, microYuanPerPoint)
 		unapplied, uncharged := required-account.Applied, required-account.Charged
-		if unapplied > 1 || uncharged > 1 {
+		if unapplied > 1 || unapplied < -1 || uncharged > 1 || uncharged < -1 {
 			log.Warn("nowpay account reconciliation gap",
 				"day", day, "user_id", account.UserID, "chargeable_micro_yuan", account.ChargeableMicroYuan,
 				"required_points", required, "applied_points", account.Applied, "charged_points", account.Charged,

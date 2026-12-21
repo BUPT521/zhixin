@@ -55,7 +55,15 @@ func newPaddleOCRHostedParser(token string, client *http.Client, timeout time.Du
 	if client == nil {
 		client = &http.Client{}
 	}
-	download := &http.Client{Transport: client.Transport}
+	downloadTimeout := timeout
+	if downloadTimeout <= 0 {
+		downloadTimeout = 5 * time.Minute
+	}
+	download := &http.Client{
+		Transport:     client.Transport,
+		CheckRedirect: client.CheckRedirect,
+		Timeout:       downloadTimeout,
+	}
 	return &paddleOCRHostedParser{
 		token:          strings.TrimSpace(token),
 		jobsURL:        paddleOCRDefaultJobsURL,

@@ -42,25 +42,20 @@ func paddleOCRReadableText(text string) string {
 }
 
 func replacePaddleOCRTables(text string) string {
-	lower := strings.ToLower(text)
 	var out strings.Builder
 	cursor := 0
 	for {
-		rel := strings.Index(lower[cursor:], "<table")
-		if rel < 0 {
+		start := findHTMLTagInsensitive(text, cursor, "<table", true)
+		if start < 0 {
 			out.WriteString(text[cursor:])
 			return out.String()
 		}
-		start := cursor + rel
-		closeRel := strings.Index(lower[start:], "</table>")
-		if closeRel < 0 {
+		end := findMatchingTableEnd(text, start)
+		if end < 0 {
 			out.WriteString(text[cursor:])
 			return out.String()
 		}
-		end := start + closeRel + len("</table>")
-		var rendered string
-		var ok bool
-		if rendered, ok = renderPaddleOCRHTMLTable(text[start:end]); ok {
+		if rendered, ok := renderPaddleOCRHTMLTable(text[start:end]); ok {
 			out.WriteString(text[cursor:start])
 			out.WriteByte('\n')
 			out.WriteString(rendered)
@@ -70,6 +65,69 @@ func replacePaddleOCRTables(text string) string {
 		}
 		cursor = end
 	}
+}
+
+// findHTMLTagInsensitive 按 ASCII 大小写不敏感匹配标签前缀，直接返回原串的字节偏移，
+// 避免经 strings.ToLower 后因 Unicode 字符长度变化导致切片错位或越界。
+func findHTMLTagInsensitive(text string, from int, tag string, needBoundary bool) int {
+	for i := from; i+len(tag) <= len(text); i++ {
+		if text[i] != '<' {
+			continue
+		}
+		if !asciiEqualFold(text[i:i+len(tag)], tag) {
+			continue
+		}
+		if needBoundary && i+len(tag) < len(text) {
+			next := text[i+len(tag)]
+			if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') {
+				continue
+			}
+		}
+		return i
+	}
+	return -1
+}
+
+func findMatchingTableEnd(text string, start int) int {
+	depth := 1
+	pos := start + len("<table")
+	for pos < len(text) {
+		nextOpen := findHTMLTagInsensitive(text, pos, "<table", true)
+		nextClose := findHTMLTagInsensitive(text, pos, "</table>", false)
+		if nextClose < 0 {
+			return -1
+		}
+		if nextOpen >= 0 && nextOpen < nextClose {
+			depth++
+			pos = nextOpen + len("<table")
+			continue
+		}
+		depth--
+		pos = nextClose + len("</table>")
+		if depth == 0 {
+			return pos
+		}
+	}
+	return -1
+}
+
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 func renderPaddleOCRHTMLTable(fragment string) (string, bool) {

@@ -78,3 +78,29 @@ func TestChunkAllowance(t *testing.T) {
 		t.Fatalf("额度够时应读完，得到 %q %v", got, err)
 	}
 }
+
+func TestByteBudgetDoubleReleaseIsIdempotent(t *testing.T) {
+	b := newByteBudget(100).withBackgroundShare(50)
+	release, ok := b.reserveWorkload(40, true)
+	if !ok {
+		t.Fatal("应允许预留")
+	}
+	release()
+	release()
+	if b.inUse() != 0 || b.backgroundInUse() != 0 {
+		t.Fatalf("重复归还后占用应为 0，得到 used=%d bg=%d", b.inUse(), b.backgroundInUse())
+	}
+}
+
+func TestAllowanceReaderRefundsShortReads(t *testing.T) {
+	a := newChunkAllowance(10)
+	r := allowanceReader{r: strings.NewReader("abc"), a: a}
+	buf := make([]byte, 8)
+	n, err := r.Read(buf)
+	if err != nil || n != 3 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if a.left != 7 {
+		t.Fatalf("短读后剩余额度应为 7，得到 %d", a.left)
+	}
+}
