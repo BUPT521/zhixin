@@ -1,0 +1,123 @@
+package metrics
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestWritePrometheusFormatAndCardinality(t *testing.T) {
+	reg := New(BuildInfo{GoVersion: "go1.27.5", SchemaVersion: 2, BackupSchemaVersion: 42})
+	reg.SetDBStats(func() DBStats {
+		return DBStats{
+			AcquireCount:      12,
+			AcquiredConns:     2,
+			IdleConns:         3,
+			TotalConns:        5,
+			MaxConns:          10,
+			ConstructingConns: 1,
+			EmptyAcquireCount: 4,
+			AcquireDuration:   150 * time.Millisecond,
+		}
+	})
+
+	reg.InFlightInc()
+	reg.ObserveHTTP(http.MethodGet, "GET /v1/backups", 200, 128, 12*time.Millisecond)
+	reg.ObserveHTTP(http.MethodGet, "GET /v1/backups", 200, 256, 200*time.Millisecond)
+	reg.ObserveHTTP("PROPFIND", "", 0, 0, 5*time.Millisecond)
+	reg.ObserveHTTP(http.MethodPost, "POST /v1/\"weird\"\nroute\\x", 500, 10, 2*time.Second)
+
+	var buf bytes.Buffer
+	if err := reg.WritePrometheus(&buf); err != nil {
+		t.Fatalf("WritePrometheus: %v", err)
+	}
+	out := buf.String()
+	reg.InFlightDec()
+
+	for _, want := range []string{
+		`zhixin_build_info{backup_schema_version="42",go_version="go1.27.5",schema_version="2"} 1`,
+		`zhixin_http_requests_in_flight 1`,
+		`zhixin_http_requests_total{method="GET",route="GET /v1/backups",status="200"} 2`,
+		`zhixin_http_requests_total{method="OTHER",route="unmatched",status="200"} 1`,
+		`zhixin_http_requests_total{method="POST",route="POST /v1/\"weird\"\nroute\\x",status="500"} 1`,
+		`zhixin_http_response_bytes_total{method="GET",route="GET /v1/backups"} 384`,
+		`zhixin_http_request_duration_seconds_bucket{method="GET",route="GET /v1/backups",le="0.025"} 1`,
+		`zhixin_http_request_duration_seconds_bucket{method="GET",route="GET /v1/backups",le="0.25"} 2`,
+		`zhixin_http_request_duration_seconds_bucket{method="GET",route="GET /v1/backups",le="+Inf"} 2`,
+		`zhixin_http_request_duration_seconds_count{method="GET",route="GET /v1/backups"} 2`,
+		`zhixin_db_pool_acquire_count_total 12`,
+		`zhixin_db_pool_idle_conns 3`,
+		`zhixin_db_pool_max_conns 10`,
+		`go_goroutines `,
+		`process_uptime_seconds `,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in metrics output:\n%s", want, out)
+		}
+	}
+}
+
+func TestObserveHTTPBoundsCardinalityAndRaceSafe(t *testing.T) {
+	reg := New(BuildInfo{GoVersion: "go1.27.5"})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				reg.InFlightInc()
+				reg.ObserveHTTP(http.MethodGet, "GET /r/"+string(rune('a'+(id+j)%26)), 200, 1, time.Millisecond)
+				reg.InFlightDec()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := reg.inFlight.Load(); got != 0 {
+		t.Fatalf("in_flight=%d, want 0", got)
+	}
+	for i := 0; i < maxRouteMethodKeys+50; i++ {
+		reg.ObserveHTTP(http.MethodGet, "route-"+string(rune('A'+i%26))+"-"+string(rune('0'+i/26)), 200, 1, time.Millisecond)
+	}
+	var buf bytes.Buffer
+	if err := reg.WritePrometheus(&buf); err != nil {
+		t.Fatalf("WritePrometheus: %v", err)
+	}
+	if !strings.Contains(buf.String(), `route="other"`) {
+		t.Fatal("expected excess routes to fold into route=\"other\"")
+	}
+}
+
+func TestNewInternalMux(t *testing.T) {
+	reg := New(BuildInfo{GoVersion: "go1.27.5"})
+	mux := NewInternalMux(reg, true)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("GET /metrics: code=%d type=%q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/metrics", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /metrics: code=%d, want 405", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /debug/pprof/: code=%d, want 200", rec.Code)
+	}
+
+	// Without pprof enabled, /debug/pprof/ returns 404.
+	metricsOnly := NewInternalMux(reg, false)
+	rec = httptest.NewRecorder()
+	metricsOnly.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /debug/pprof/ when disabled: code=%d, want 404", rec.Code)
+	}
+}

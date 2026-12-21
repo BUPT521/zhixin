@@ -32,6 +32,12 @@ import (
 type Config struct {
 	// Addr is the listen address, e.g. ":8080".
 	Addr string
+	// MetricsAddr is the optional listen address for Prometheus /metrics
+	// (e.g. "127.0.0.1:9090"). Empty disables the metrics listener.
+	MetricsAddr string
+	// PprofAddr is the optional loopback-only listen address for net/http/pprof
+	// (e.g. "127.0.0.1:6060"). Empty disables pprof.
+	PprofAddr string
 	// DatabaseURL is the PostgreSQL DSN required by all server commands.
 	DatabaseURL string
 	// Alipay 是即刻收复用的支付宝应用凭证；为空表示这个实例没有配置收款。
@@ -430,6 +436,8 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg := Config{
 		Addr:                      get("ZHIXIN_ADDR", ":8080"),
+		MetricsAddr:               get("ZHIXIN_METRICS_ADDR", ""),
+		PprofAddr:                 get("ZHIXIN_PPROF_ADDR", ""),
 		DatabaseURL:               get("ZHIXIN_DATABASE_URL", ""),
 		Location:                  loc,
 		AccessTTL:                 dur("ZHIXIN_ACCESS_TTL", "1h"),
@@ -758,6 +766,16 @@ func Load(getenv func(string) string) (Config, error) {
 			cfg.ReleaseManifest = doc.Manifest
 		}
 	}
+	if cfg.MetricsAddr != "" {
+		if err := validateListenAddr("ZHIXIN_METRICS_ADDR", cfg.MetricsAddr, false); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if cfg.PprofAddr != "" {
+		if err := validateListenAddr("ZHIXIN_PPROF_ADDR", cfg.PprofAddr, true); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if cfg.LLM.StreamDrainTimeout > 15*time.Second {
 		errs = append(errs, errors.New("ZHIXIN_LLM_STREAM_DRAIN_TIMEOUT: maximum 15s to allow final writes before shutdown"))
 	}
@@ -880,6 +898,24 @@ func endpointHost(addr string) string {
 		return host
 	}
 	return addr
+}
+
+// validateListenAddr validates an optional host:port listen address. When
+// requireLoopback is true, only loopback hosts (127.0.0.1, ::1, localhost) are
+// accepted and empty hosts are rejected.
+func validateListenAddr(key, addr string, requireLoopback bool) error {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("%s: want host:port such as 127.0.0.1:9090", key)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("%s: port must be between 0 and 65535", key)
+	}
+	if requireLoopback && !isLoopbackHost(host) {
+		return fmt.Errorf("%s: must bind to a loopback address such as 127.0.0.1:6060", key)
+	}
+	return nil
 }
 
 // isLoopbackHost 判断主机名是否指向本机。localhost 与回环地址都算本机；

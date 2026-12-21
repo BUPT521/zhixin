@@ -112,6 +112,9 @@ func (s *Store) SetNowPay(recorder nowpay.Recorder) { s.nowpay = recorder }
 // Ping 报告数据库是否可达，供 /readyz 使用。
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
+// PoolStats returns a snapshot of the underlying pgxpool statistics.
+func (s *Store) PoolStats() *pgxpool.Stat { return s.pool.Stat() }
+
 // Close 关闭连接池。
 func (s *Store) Close() { s.pool.Close() }
 

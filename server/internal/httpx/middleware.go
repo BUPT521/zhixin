@@ -89,12 +89,29 @@ func (s *statusRecorder) HeaderWritten() bool { return s.status != 0 }
 
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
+// RequestObserver receives per-request telemetry from AccessLogWithObserver.
+type RequestObserver interface {
+	InFlightInc()
+	InFlightDec()
+	ObserveHTTP(method, route string, status int, bytes int64, duration time.Duration)
+}
+
 // AccessLog logs one line per request. It records the route pattern rather
 // than the raw path and never logs bodies, query strings or headers, so
 // learning content and tokens stay out of the logs (ADR-0008).
 func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
+	return AccessLogWithObserver(log, nil)
+}
+
+// AccessLogWithObserver is like AccessLog and optionally forwards the matched
+// route pattern, status code, byte count and duration to obs.
+func AccessLogWithObserver(log *slog.Logger, obs RequestObserver) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if obs != nil {
+				obs.InFlightInc()
+				defer obs.InFlightDec()
+			}
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w}
 			next.ServeHTTP(rec, r)
@@ -105,12 +122,16 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 			if pattern == "" {
 				pattern = "unmatched"
 			}
+			dur := time.Since(start)
+			if obs != nil {
+				obs.ObserveHTTP(r.Method, pattern, rec.status, rec.bytes, dur)
+			}
 			log.LogAttrs(r.Context(), slog.LevelInfo, "request",
 				slog.String("request_id", RequestIDFrom(r.Context())),
 				slog.String("route", pattern),
 				slog.Int("status", rec.status),
 				slog.Int64("bytes", rec.bytes),
-				slog.Duration("duration", time.Since(start)),
+				slog.Duration("duration", dur),
 			)
 		})
 	}

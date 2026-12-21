@@ -24,6 +24,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/glitchtip"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/periodic"
@@ -74,6 +75,9 @@ type Stores struct {
 	DeleteAccount auth.AccountDeleter
 	// Ready reports whether external dependencies are reachable.
 	Ready func(ctx context.Context) error
+	// Metrics optionally records HTTP request counters, bytes, latency and
+	// in-flight gauges via httpx.AccessLogWithObserver.
+	Metrics *metrics.Registry
 }
 
 // ProductionStores assembles PostgreSQL, shared object storage and the payment
@@ -492,7 +496,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// nosniff；鉴权与限流已经移进生成的中间件链，这里不再包一层。
 	return httpx.Chain(mux,
 		httpx.RequestID,
-		httpx.AccessLog(log),
+		httpx.AccessLogWithObserver(log, st.Metrics),
 		httpx.SecurityHeaders,
 		httpx.Recover(log),
 		httpx.BodyReadTimeout(cfg.BodyIdleTimeout, cfg.BodyTotalTimeout),

@@ -953,3 +953,37 @@ func TestLoadRejectsNonFiniteRates(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadMetricsAndPprofAddr(t *testing.T) {
+	cfg, err := Load(env(nil))
+	if err != nil {
+		t.Fatalf("default Load: %v", err)
+	}
+	if cfg.MetricsAddr != "" || cfg.PprofAddr != "" {
+		t.Fatalf("metrics and pprof should default to empty, got %q %q", cfg.MetricsAddr, cfg.PprofAddr)
+	}
+
+	cfg, err = Load(env(map[string]string{
+		"ZHIXIN_METRICS_ADDR": "127.0.0.1:9090",
+		"ZHIXIN_PPROF_ADDR":   "127.0.0.1:6060",
+	}))
+	if err != nil {
+		t.Fatalf("valid Load: %v", err)
+	}
+	if cfg.MetricsAddr != "127.0.0.1:9090" || cfg.PprofAddr != "127.0.0.1:6060" {
+		t.Fatalf("unexpected addrs: %q %q", cfg.MetricsAddr, cfg.PprofAddr)
+	}
+
+	for _, bad := range []map[string]string{
+		{"ZHIXIN_METRICS_ADDR": "bad"},
+		{"ZHIXIN_METRICS_ADDR": "127.0.0.1:70000"},
+		{"ZHIXIN_PPROF_ADDR": "0.0.0.0:6060"},
+		{"ZHIXIN_PPROF_ADDR": ":6060"},
+		{"ZHIXIN_PPROF_ADDR": "192.0.2.1:6060"},
+		{"ZHIXIN_PPROF_ADDR": "bad"},
+	} {
+		if _, err := Load(env(bad)); err == nil {
+			t.Fatalf("%v: expected error", bad)
+		}
+	}
+}

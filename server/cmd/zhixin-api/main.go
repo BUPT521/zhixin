@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/retention"
@@ -212,6 +214,29 @@ func run(log *slog.Logger, args []string) error {
 		log.Info("loaded the release manifest", slog.Int("releases", len(cfg.Releases)))
 	}
 
+	var reg *metrics.Registry
+	if !setup {
+		reg = metrics.New(metrics.BuildInfo{
+			GoVersion:           runtime.Version(),
+			SchemaVersion:       server.SyncProtocolVersion,
+			BackupSchemaVersion: server.ClientSchemaVersion,
+		})
+		reg.SetDBStats(func() metrics.DBStats {
+			st := pgStore.PoolStats()
+			return metrics.DBStats{
+				AcquireCount:      st.AcquireCount(),
+				AcquiredConns:     st.AcquiredConns(),
+				IdleConns:         st.IdleConns(),
+				TotalConns:        st.TotalConns(),
+				MaxConns:          st.MaxConns(),
+				ConstructingConns: st.ConstructingConns(),
+				EmptyAcquireCount: st.EmptyAcquireCount(),
+				AcquireDuration:   st.AcquireDuration(),
+			}
+		})
+		stores.Metrics = reg
+	}
+
 	var handler http.Handler
 	var waitBG func(context.Context) error
 	if setup {
@@ -222,6 +247,19 @@ func run(log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	internalServers, err := startInternalServers(cfg, reg, log, setup)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, isrv := range internalServers {
+			if err := isrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Warn("internal server shutdown", slog.String("addr", isrv.Addr), slog.String("error", err.Error()))
+			}
+		}
+	}()
 	// 核销协程跟着进程退出；队列里没有来得及处理的流水留在库里，下一轮请求前补查。
 	// 全局补查每十分钟接手一次，保留期与对账日志每天一次，都在配置了即刻收商品时启用。
 	if meter != nil {
@@ -443,6 +481,64 @@ func writeReport(out io.Writer, v any) error {
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(v)
+}
+
+// startInternalServers starts optional dedicated listeners for Prometheus
+// /metrics and loopback-only pprof endpoints. Neither is exposed on the public
+// API mux.
+func startInternalServers(cfg config.Config, reg *metrics.Registry, log *slog.Logger, setup bool) ([]*http.Server, error) {
+	if setup {
+		return nil, nil
+	}
+	type spec struct {
+		name        string
+		addr        string
+		withMetrics bool
+		withPprof   bool
+	}
+	var specs []spec
+	switch {
+	case cfg.MetricsAddr != "" && cfg.PprofAddr == cfg.MetricsAddr:
+		specs = append(specs, spec{name: "metrics+pprof", addr: cfg.MetricsAddr, withMetrics: true, withPprof: true})
+	default:
+		if cfg.MetricsAddr != "" {
+			specs = append(specs, spec{name: "metrics", addr: cfg.MetricsAddr, withMetrics: true})
+		}
+		if cfg.PprofAddr != "" {
+			specs = append(specs, spec{name: "pprof", addr: cfg.PprofAddr, withPprof: true})
+		}
+	}
+	var servers []*http.Server
+	closeAll := func() {
+		for _, s := range servers {
+			_ = s.Close()
+		}
+	}
+	for _, sp := range specs {
+		var mreg *metrics.Registry
+		if sp.withMetrics {
+			mreg = reg
+		}
+		srv := &http.Server{
+			Addr:              sp.addr,
+			Handler:           metrics.NewInternalMux(mreg, sp.withPprof),
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		ln, err := net.Listen("tcp", sp.addr)
+		if err != nil {
+			closeAll()
+			return nil, fmt.Errorf("listen %s (%s): %w", sp.name, sp.addr, err)
+		}
+		servers = append(servers, srv)
+		log.Info("listening internal", slog.String("role", sp.name), slog.String("addr", ln.Addr().String()))
+		go func(name string, s *http.Server, l net.Listener) {
+			if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("internal server failed", slog.String("role", name), slog.String("error", err.Error()))
+			}
+		}(sp.name, srv, ln)
+	}
+	return servers, nil
 }
 
 // openObjects 选择字节的存放位置：配置了 S3 兼容存储就用它，否则用

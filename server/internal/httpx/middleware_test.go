@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // patternRecorder 模拟访问日志里的 statusRecorder：只关心 RecordPattern 送来的
@@ -63,5 +64,59 @@ func TestRecoverLogsTypeAndStackAndSkipsWriteAfterHeaders(t *testing.T) {
 	h2.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/stream", nil))
 	if rec2.Body.String() != "stream-data" {
 		t.Fatalf("Recover wrote after headers sent: %q", rec2.Body.String())
+	}
+}
+
+type fakeObserver struct {
+	inFlight    int
+	maxInFlight int
+	method      string
+	route       string
+	status      int
+	bytes       int64
+	dur         time.Duration
+}
+
+func (o *fakeObserver) InFlightInc() {
+	o.inFlight++
+	if o.inFlight > o.maxInFlight {
+		o.maxInFlight = o.inFlight
+	}
+}
+
+func (o *fakeObserver) InFlightDec() { o.inFlight-- }
+
+func (o *fakeObserver) ObserveHTTP(method, route string, status int, bytes int64, dur time.Duration) {
+	o.method = method
+	o.route = route
+	o.status = status
+	o.bytes = bytes
+	o.dur = dur
+}
+
+func TestAccessLogWithObserverForwardsPattern(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	obs := &fakeObserver{}
+
+	h := Chain(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("ok"))
+		}),
+		AccessLogWithObserver(log, obs),
+		SecurityHeaders,
+		RecordPattern,
+	)
+	req := httptest.NewRequest(http.MethodPost, "/v1/backups/12345", nil)
+	req.Pattern = "POST /v1/backups/{id}"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if obs.inFlight != 0 || obs.maxInFlight != 1 {
+		t.Fatalf("inFlight=%d max=%d, want 0 and 1", obs.inFlight, obs.maxInFlight)
+	}
+	if obs.method != http.MethodPost || obs.route != "POST /v1/backups/{id}" || obs.status != http.StatusCreated || obs.bytes != 2 {
+		t.Fatalf("unexpected observation: %+v", obs)
 	}
 }
