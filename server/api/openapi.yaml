@@ -499,8 +499,8 @@ paths:
       description: |
         依次清理整库备份、提交序列、附件以及对象存储里遗留的字节，可重复调用：
         中途失败时重试会从剩下的部分继续。清除期间这个账号的写入请求返回 409
-        `conflict`，客户端退避之后重试；会写设备名册的读请求（`GET /v1/sync/head`、
-        `GET /v1/sync/commits` 与 `GET /v1/sync/devices`）照常返回，只是不更新名册。
+        `conflict`，客户端退避之后重试；会写设备名册的读请求（`GET /v2/sync/state`、
+        `GET /v2/sync/pull` 与 `GET /v1/sync/devices`）照常返回，只是不更新名册。
         账号、会话与本机数据不受影响。应用在设置页显示完成状态，再询问是否恢复
         自动同步。
       requestBody: { $ref: "#/components/requestBodies/ConfirmPassword" }
@@ -1699,6 +1699,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /admin/v1/accounts/{id}/quota:
     parameters:
@@ -3048,7 +3049,7 @@ components:
       properties:
         status: { type: string, const: ready }
         schema_version: { type: integer, examples: [2], description: 服务端当前接受的同步协议版本（ADR-0102、ADR-0125） }
-        backup_schema_version: { type: integer, examples: [37], description: 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125） }
+        backup_schema_version: { type: integer, examples: [42], description: 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125） }
     Release:
       type: object
       required: [platform, version, build, url, sha256, signature, ml_dsa_signature]

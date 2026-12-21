@@ -954,7 +954,7 @@ function editModel(m, { copy = false } = {}) {
   $('#model-title').textContent = copy ? '复制模型' : m ? '编辑模型 ' + m.name : '新增模型';
   $('#model-desc').textContent = copy
     ? `复制自 ${m.name}，路由已按原模型填好；为新模型指定名称后保存。`
-    : m ? '路由整体保存；更改用途或向量维度会清理这个模型的嵌入缓存。'
+    : m ? '路由整体保存，保存后立即生效。'
         : '对外模型是客户端请求时使用的名字，路由决定请求发到哪个来源。';
   $('#route-rows').replaceChildren();
   const routes = m?.routes.length ? m.routes : [{ priority: 0 }];
@@ -967,7 +967,7 @@ function editModel(m, { copy = false } = {}) {
   requestAnimationFrame(() => syncSegmented(f.kind));
   refresh();
   markClean(form);
-  (editingModel ? f.name : f.name).focus();
+  f.name.focus();
 }
 
 function checkModelName() {
@@ -1077,7 +1077,7 @@ $('#model-form').addEventListener('submit', async (event) => {
 async function deleteModel(m) {
   const ok = await askConfirm({
     title: '删除这个模型？',
-    message: `删除 ${m.name} 之后，客户端再请求这个名字会得到 model_not_allowed，相关的路由与嵌入缓存也会一并清理。`,
+    message: `删除 ${m.name} 之后，客户端再请求这个名字会得到 model_not_allowed，相关的路由也会一并清理。`,
     ok: '删除',
     danger: true,
   });

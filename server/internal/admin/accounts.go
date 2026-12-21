@@ -176,6 +176,10 @@ func (a *AccountAdmin) RefreshPoints(w http.ResponseWriter, r *http.Request, id 
 		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
+	a.log.Info("admin audit",
+		slog.String("action", "account.points.refresh"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("target_user_id", id))
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
@@ -203,6 +207,19 @@ func (a *AccountAdmin) PutQuota(w http.ResponseWriter, r *http.Request, id strin
 		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
+	if in.DailyPoints != nil {
+		a.log.Info("admin audit",
+			slog.String("action", "account.quota.set"),
+			slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+			slog.String("target_user_id", id),
+			slog.Int64("daily_points", *in.DailyPoints))
+	} else {
+		a.log.Info("admin audit",
+			slog.String("action", "account.quota.set"),
+			slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+			slog.String("target_user_id", id),
+			slog.String("daily_points", "default"))
+	}
 	record, ok := a.load(w, r, id)
 	if !ok {
 		return
@@ -224,6 +241,10 @@ func (a *AccountAdmin) DeleteQuota(w http.ResponseWriter, r *http.Request, id st
 		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
+	a.log.Info("admin audit",
+		slog.String("action", "account.quota.delete"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("target_user_id", id))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -251,6 +272,10 @@ func (a *AccountAdmin) DeleteAccount(w http.ResponseWriter, r *http.Request, id 
 		}
 		return
 	}
+	a.log.Info("admin audit",
+		slog.String("action", "account.delete"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("target_user_id", id))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -383,7 +408,7 @@ func effectiveLimit(override *int64, fallback int64) int64 {
 	return fallback
 }
 
-// identityKind 把存储里的登录方式转成契约的取值。四种取值一一对应，以后加
+// identityKind 把存储里的登录方式转成契约的取值。三种取值一一对应，以后加
 // 新种类时直接透传，不会把它误标成邮箱。
 func identityKind(kind string) api.IdentityKind {
 	switch kind {

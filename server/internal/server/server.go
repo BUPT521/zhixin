@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -139,7 +140,14 @@ func DeleteAccountData(deleters ...func(ctx context.Context, userID string) erro
 // 模型路由快照只在启动时读一次，之后由管理后台保存配置时整体换新（ADR-0029）；
 // 直接改库或多实例部署的修改要经后台保存一次或重启本进程才会生效。
 func Build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger) (http.Handler, error) {
-	return build(ctx, cfg, st, log, false)
+	handler, _, err := buildManagedWithMailer(ctx, cfg, st, log, false, nil)
+	return handler, err
+}
+
+// BuildManaged 与 Build 相同，额外返回等待后台周期任务退出的函数：优雅停机时
+// 应在取消 ctx 并结束 HTTP 服务后调用它，避免数据库连接池在清理任务执行中途关闭。
+func BuildManaged(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger) (http.Handler, func(context.Context) error, error) {
+	return buildManagedWithMailer(ctx, cfg, st, log, false, nil)
 }
 
 // BuildModelSetup serves the management UI and API for initial setup and key
@@ -148,7 +156,7 @@ func BuildModelSetup(ctx context.Context, cfg config.Config, st Stores, log *slo
 	if cfg.AdminToken == "" {
 		return nil, errors.New("ZHIXIN_ADMIN_TOKEN is required for configure-models")
 	}
-	handler, err := build(ctx, cfg, st, log, true)
+	handler, _, err := buildManagedWithMailer(ctx, cfg, st, log, true, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -162,18 +170,24 @@ func BuildModelSetup(ctx context.Context, cfg config.Config, st Stores, log *slo
 }
 
 func build(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool) (http.Handler, error) {
-	return buildWithMailer(ctx, cfg, st, log, setup, nil)
+	handler, _, err := buildManagedWithMailer(ctx, cfg, st, log, setup, nil)
+	return handler, err
 }
 
 // buildWithMailer 与 build 相同，另外允许调用方替换发信通道：邮件内容由它自己
 // 收下，注册需要邮箱验证码的用例据此取回验证码。传 nil 时用配置装配出来的发信器。
 func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool, mailer auth.Mailer) (http.Handler, error) {
+	handler, _, err := buildManagedWithMailer(ctx, cfg, st, log, setup, mailer)
+	return handler, err
+}
+
+func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool, mailer auth.Mailer) (http.Handler, func(context.Context) error, error) {
 	if cfg.NowPay != nil && cfg.DatabaseURL == "" {
-		return nil, errors.New("ZHIXIN_NOWPAY_PRODUCT_ID requires PostgreSQL")
+		return nil, nil, errors.New("ZHIXIN_NOWPAY_PRODUCT_ID requires PostgreSQL")
 	}
 	startup, err := prepareStartup(ctx, cfg, st.Catalog, log, rand.Reader, setup)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if mailer != nil {
 		startup.mailer = mailer
@@ -343,7 +357,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 	if cfg.GlitchTipURL != "" {
 		client, err := glitchtip.New(cfg.GlitchTipURL, cfg.GlitchTipToken, 5*time.Second)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		glitchTipClient = client
 	}
@@ -423,27 +437,52 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		},
 	})
 
+	var bg sync.WaitGroup
+	startBG := func(fn func()) {
+		bg.Add(1)
+		go func() {
+			defer bg.Done()
+			fn()
+		}()
+	}
 	if !setup {
-		go authSvc.PruneLoop(ctx, st.Auth, log)
-		go syncSvc.PruneLoop(ctx, log)
-		go feedbackSvc.PruneLoop(ctx, log)
-		go backupSvc.ReconcileLoop(ctx, log)
-		go blobSvc.ReconcileLoop(ctx, log)
+		startBG(func() { authSvc.PruneLoop(ctx, st.Auth, log) })
+		startBG(func() { syncSvc.PruneLoop(ctx, log) })
+		startBG(func() { feedbackSvc.PruneLoop(ctx, log) })
+		startBG(func() { backupSvc.ReconcileLoop(ctx, log) })
+		startBG(func() { blobSvc.ReconcileLoop(ctx, log) })
 		if cache, ok := st.Blobs.(llmproxy.PDFPageCache); ok {
-			go periodic.Run(ctx, time.Hour, func() {
-				if err := cache.PrunePDFPages(ctx); err != nil {
-					log.Error("prune expired PDF pages", "error", err)
-				}
+			startBG(func() {
+				periodic.Run(ctx, time.Hour, func() {
+					if err := cache.PrunePDFPages(ctx); err != nil {
+						log.Error("prune expired PDF pages", "error", err)
+					}
+				})
 			})
 		}
 		// 附件索引行在、对象存储里没有字节的行按对象存在性核对并删行释放配额；
 		// 与对象对账共用同一个总开关（Z10）。
 		if cfg.ReconcileEnabled {
-			go periodic.Run(ctx, attachmentRowPruneInterval, func() {
-				if _, err := blobSvc.PruneMissingRows(ctx, log); err != nil {
-					log.Error("prune attachment rows without bytes", slog.String("error", err.Error()))
-				}
+			startBG(func() {
+				periodic.Run(ctx, attachmentRowPruneInterval, func() {
+					if _, err := blobSvc.PruneMissingRows(ctx, log); err != nil {
+						log.Error("prune attachment rows without bytes", slog.String("error", err.Error()))
+					}
+				})
 			})
+		}
+	}
+	waitBG := func(waitCtx context.Context) error {
+		done := make(chan struct{})
+		go func() {
+			bg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			return nil
+		case <-waitCtx.Done():
+			return waitCtx.Err()
 		}
 	}
 
@@ -457,7 +496,7 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 		httpx.SecurityHeaders,
 		httpx.Recover(log),
 		httpx.BodyReadTimeout(cfg.BodyIdleTimeout, cfg.BodyTotalTimeout),
-	), nil
+	), waitBG, nil
 }
 
 // limiterIdleTimeout 是按键限流器回收空闲键的时间窗口：15 分钟没用到的桶在下一次

@@ -74,6 +74,9 @@ async function loadFeedback() {
     clearBanner(status);
   } catch (err) {
     if (err.name === 'AbortError') return;
+    state.feedback = [];
+    state.feedbackTotal = 0;
+    renderFeedback();
     setBanner(status, err.message, { tone: 'error' });
   } finally {
     if (feedbackRequest === controller) feedbackRequest = null;
@@ -141,6 +144,8 @@ $('#feedback-copy-diag').addEventListener('click', () => {
 
 $('#feedback-delete').addEventListener('click', async () => {
   if (!feedbackDetail) return;
+  const btn = $('#feedback-delete');
+  if (btn.disabled) return;
   const ok = await askConfirm({
     title: '删除这条反馈？',
     message: '正文与诊断摘要将一起删除，无法恢复。保留期到期的反馈本来会由每日清理删除。',
@@ -148,6 +153,7 @@ $('#feedback-delete').addEventListener('click', async () => {
     danger: true,
   });
   if (!ok) return;
+  btn.disabled = true;
   try {
     await api('DELETE', '/feedback/' + encodeURIComponent(feedbackDetail.id));
     $('#feedback-dialog').close();
@@ -158,6 +164,8 @@ $('#feedback-delete').addEventListener('click', async () => {
     await loadFeedback();
   } catch (err) {
     showError('feedback-error', err.message);
+  } finally {
+    btn.disabled = false;
   }
 });
 

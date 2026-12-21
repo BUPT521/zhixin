@@ -54,6 +54,8 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request) {
 	receipt, err := h.svc.Submit(r.Context(), sub)
 	switch {
 	case errors.Is(err, ErrCapacity):
+		h.log.Warn("feedback table reached capacity; rejecting submission",
+			slog.String("request_id", httpx.RequestIDFrom(r.Context())))
 		httpx.TooMany(w, r, 3600)
 	case errors.Is(err, ErrInvalidInput):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,

@@ -99,5 +99,9 @@ func (a *FeedbackAdmin) Delete(w http.ResponseWriter, r *http.Request, id string
 		httpx.WriteInternal(w, r, a.log, err)
 		return
 	}
+	a.log.Info("admin audit",
+		slog.String("action", "feedback.delete"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("feedback_id", id))
 	w.WriteHeader(http.StatusNoContent)
 }

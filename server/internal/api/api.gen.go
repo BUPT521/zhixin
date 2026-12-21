@@ -1501,7 +1501,7 @@ type QuotaPurchaseProductQuotaUnit string
 type Ready struct {
 	// BackupSchemaVersion 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125）
 	//
-	// Examples: 37
+	// Examples: 42
 	BackupSchemaVersion *int `json:"backup_schema_version,omitempty"`
 
 	// SchemaVersion 服务端当前接受的同步协议版本（ADR-0102、ADR-0125）

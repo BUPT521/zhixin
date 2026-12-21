@@ -75,7 +75,11 @@ func Middleware(opt Options) func(http.Handler) http.Handler {
 					w.Header().Set("Retry-After", strconv.FormatInt(delay, 10))
 					httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many failed admin attempts")
 				}
-				key := "admin:" + opt.ClientHost(r)
+				clientHost := opt.ClientHost
+				if clientHost == nil {
+					clientHost = httpx.RemoteHost
+				}
+				key := "admin:" + clientHost(r)
 				got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 				sum := sha256.Sum256([]byte(got))
 				if got == "" || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {

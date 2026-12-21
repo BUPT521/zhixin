@@ -213,10 +213,11 @@ func run(log *slog.Logger, args []string) error {
 	}
 
 	var handler http.Handler
+	var waitBG func(context.Context) error
 	if setup {
 		handler, err = server.BuildModelSetup(ctx, cfg, stores, log)
 	} else {
-		handler, err = server.Build(ctx, cfg, stores, log)
+		handler, waitBG, err = server.BuildManaged(ctx, cfg, stores, log)
 	}
 	if err != nil {
 		return err
@@ -281,6 +282,13 @@ func run(log *slog.Logger, args []string) error {
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if waitBG != nil {
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer waitCancel()
+		if err := waitBG(waitCtx); err != nil {
+			log.Warn("background tasks did not finish before shutdown timeout", slog.String("error", err.Error()))
+		}
 	}
 	return nil
 }

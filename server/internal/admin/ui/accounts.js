@@ -14,8 +14,8 @@ let accountSearchTimer;
 // 与服务端 config.MaxDailyFreePoints 一致。
 const MAX_DAILY_POINTS = 1000000;
 
-// 每日免费额度按积分配置与显示（docs/积分规则.md 第 2 条），0 表示不限。
-const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 积分` : '不限');
+// 每日免费额度按积分配置与显示（docs/积分规则.md 第 2 条），正数显示积分值。
+const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 积分` : '—');
 
 function accountIdentities(account) {
   return account.identities.map((identity) => identity.identifier).filter(Boolean);

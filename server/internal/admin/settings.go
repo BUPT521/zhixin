@@ -81,5 +81,10 @@ func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.domains.SetRegisterEmailDomains(cleaned)
+	s.log.Info("admin audit",
+		slog.String("action", "settings.update"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("key", SettingRegisterEmailDomains),
+		slog.String("value", encoded))
 	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: cleaned})
 }
