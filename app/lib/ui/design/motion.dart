@@ -9,6 +9,7 @@ import 'package:flutter/physics.dart'
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/rules/read_visibility.dart';
 import 'zhixin_glass_tokens.dart';
 
 part 'motion_tokens.dart';

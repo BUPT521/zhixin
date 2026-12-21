@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/db/live_queries.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/rules/read_visibility.dart';
 
 import '../support/test_db.dart';
 
@@ -188,6 +189,205 @@ void main() {
     expect(values, [1, 2, 3]);
     expect(reads, 3, reason: '三次变更合并成一次补读');
   });
+
+  test('建立订阅时隐藏先预读一次，此后的变更不再查询，重新可见补读一次', () async {
+    final changes = StreamController<TableChange>.broadcast();
+    addTearDown(changes.close);
+    final visible = _Visibility(false);
+    var reads = 0;
+    var version = 0;
+    final values = <int>[];
+    final queries = LiveQueries(
+      changes: changes.stream,
+      run: <T>(Future<T> Function() read) => read(),
+    );
+    final subscription = queries
+        .watch<int>(
+          tables: const {'plan_item'},
+          read: () async {
+            reads++;
+            return version;
+          },
+          visible: visible,
+        )
+        .listen(values.add);
+    addTearDown(subscription.cancel);
+
+    await _tick();
+    expect(reads, 1, reason: '预读保留一次首读，第一次切过去不停在骨架');
+    expect(values, [0]);
+
+    // 隐藏期间连着三批变更：一次查询都不再发，只记一次失效。
+    for (var i = 0; i < 3; i++) {
+      version++;
+      changes.add(TableChange(const {'plan_item'}, Zone.current));
+      await _tick();
+    }
+    expect(reads, 1, reason: '预读之后隐藏期间零查询');
+    expect(values, [0]);
+
+    visible.value = true;
+    await _tick();
+    expect(reads, 2, reason: '重新可见只补读一次');
+    expect(values, [0, 3], reason: '补读拿到隐藏期间的最后一次结果');
+
+    // 可见之后按原有规则重读；最后一批变更仍只有一次查询。
+    version++;
+    changes.add(TableChange(const {'plan_item'}, Zone.current));
+    await _tick();
+    expect(reads, 3);
+    expect(values, [0, 3, 4]);
+
+    await subscription.cancel();
+    visible.value = false;
+    visible.value = true;
+    await _tick();
+    expect(reads, 3, reason: '退订之后显示状态变化不再触发读取');
+  });
+
+  test('可见时读过的订阅切走之后零查询：20 批变更只补读一次', () async {
+    final changes = StreamController<TableChange>.broadcast();
+    addTearDown(changes.close);
+    final visible = _Visibility(true);
+    var reads = 0;
+    var version = 0;
+    final values = <int>[];
+    final queries = LiveQueries(
+      changes: changes.stream,
+      run: <T>(Future<T> Function() read) => read(),
+    );
+    final subscription = queries
+        .watch<int>(
+          tables: const {'plan_item'},
+          read: () async {
+            reads++;
+            return version;
+          },
+          visible: visible,
+        )
+        .listen(values.add);
+    addTearDown(subscription.cancel);
+
+    await _tick();
+    expect(reads, 1, reason: '可见时先读一次');
+
+    // 切到别的页签之后连来二十批变更。
+    visible.value = false;
+    for (var i = 0; i < 20; i++) {
+      version++;
+      changes.add(TableChange(const {'plan_item'}, Zone.current));
+      await _tick();
+    }
+    expect(reads, 1, reason: '隐藏期间零查询');
+
+    visible.value = true;
+    await _tick();
+    expect(reads, 2, reason: '二十批变更合并成一次补读');
+    expect(values, [0, 20], reason: '补读拿到最后一次变更之后的结果');
+  });
+
+  test('读取进行中切走：这一轮读完不再补读，重新可见后补读一次', () async {
+    final changes = StreamController<TableChange>.broadcast();
+    addTearDown(changes.close);
+    final visible = _Visibility(true);
+    final gates = <Completer<void>>[];
+    var reads = 0;
+    final values = <int>[];
+    final queries = LiveQueries(
+      changes: changes.stream,
+      run: <T>(Future<T> Function() read) => read(),
+    );
+    final subscription = queries
+        .watch<int>(
+          tables: const {'plan_item'},
+          read: () async {
+            final gate = Completer<void>();
+            gates.add(gate);
+            final current = ++reads;
+            await gate.future;
+            return current;
+          },
+          visible: visible,
+        )
+        .listen(values.add);
+    addTearDown(subscription.cancel);
+
+    await _tick();
+    expect(reads, 1);
+    gates[0].complete();
+    await _tick();
+    expect(values, [1]);
+
+    changes.add(TableChange(const {'plan_item'}, Zone.current));
+    await _tick();
+    expect(reads, 2, reason: '可见时变更照常重读');
+
+    // 读取还没完成就切到别的页签，随后又有两批变更。
+    visible.value = false;
+    changes.add(TableChange(const {'plan_item'}, Zone.current));
+    await _tick();
+    changes.add(TableChange(const {'plan_item'}, Zone.current));
+    await _tick();
+    expect(reads, 2, reason: '切走之后不再发起新的查询');
+
+    // 这一轮读完只回填它自己的结果，剩余变更留到重新可见时一次补上。
+    gates[1].complete();
+    await _tick();
+    expect(values, [1, 2]);
+    expect(reads, 2, reason: '切走之后不再补读');
+
+    visible.value = true;
+    await _tick();
+    expect(reads, 3);
+    gates[2].complete();
+    await _tick();
+    expect(values, [1, 2, 3]);
+  });
+
+  test('换库补发的全部表通知在隐藏期间只记失效，重新可见补读一次', () async {
+    final changes = TableChanges();
+    addTearDown(changes.close);
+    final visible = _Visibility(false);
+    var reads = 0;
+    var version = 0;
+    final values = <int>[];
+    final queries = LiveQueries(
+      changes: changes.stream,
+      run: <T>(Future<T> Function() read) => read(),
+    );
+    final subscription = queries
+        .watch<int>(
+          tables: const {'plan_item'},
+          read: () async {
+            reads++;
+            return version;
+          },
+          visible: visible,
+        )
+        .listen(values.add);
+    addTearDown(subscription.cancel);
+
+    await _tick();
+    expect(reads, 1, reason: '预读保留一次首读');
+
+    // 整库恢复与清空换掉连接之后按全部表补发一次：隐藏时同样只记失效。
+    version = 1;
+    changes.connectionReplaced();
+    await _tick();
+    expect(reads, 1, reason: '隐藏期间换库也不查询');
+
+    visible.value = true;
+    await _tick();
+    expect(reads, 2, reason: '重新可见补读一次');
+    expect(values, [0, 1], reason: '在新库上读到最新结果');
+
+    // 可见时换库仍然立即重读一次，和改动前一致。
+    version = 2;
+    changes.connectionReplaced();
+    await _tick();
+    expect(reads, 3);
+    expect(values, [0, 1, 2]);
+  });
 }
 
 /// 让通知、读取与回填各推进一轮：不依赖真实时间，只靠事件循环排队。
@@ -208,4 +408,29 @@ Future<void> _settle(TestRig rig) async {
     await gate.whenIdle();
     await Future<void>.delayed(Duration.zero);
   }
+}
+
+/// 可控的页面显隐：用例直接切换，用来数隐藏期间的查询次数。
+class _Visibility implements ReadVisibility {
+  _Visibility(this._value);
+
+  bool _value;
+  final List<void Function()> _listeners = [];
+
+  @override
+  bool get value => _value;
+
+  set value(bool next) {
+    if (_value == next) return;
+    _value = next;
+    for (final listener in List<void Function()>.of(_listeners)) {
+      listener();
+    }
+  }
+
+  @override
+  void addListener(void Function() listener) => _listeners.add(listener);
+
+  @override
+  void removeListener(void Function() listener) => _listeners.remove(listener);
 }

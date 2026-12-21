@@ -1,6 +1,7 @@
 import '../data/repository/continue_queries.dart';
 import '../data/repository/conversation_repository.dart';
 import '../domain/models/conversation.dart';
+import '../domain/rules/read_visibility.dart';
 import 'context_service.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
@@ -52,10 +53,14 @@ class ContinueService {
   int get dataEpoch => runtime.dataEpoch;
 
   /// 首屏摘要订阅：题目、讨论与待办都在表集合里。
-  Stream<NowHome> watchHome({int limit = 3}) => runtime.watch(
-    tables: ScreenTables.home,
-    read: () => loadHome(limit: limit),
-  );
+  ///
+  /// [visible] 是首屏所在页签的显隐：隐藏期间不再发起查询，切回来补读一次。
+  Stream<NowHome> watchHome({int limit = 3, ReadVisibility? visible}) =>
+      runtime.watch(
+        tables: ScreenTables.home,
+        read: () => loadHome(limit: limit),
+        visible: visible,
+      );
 
   /// 读一次首屏摘要：最近讨论、待办与空库判断互不依赖，同时发出。
   Future<NowHome> loadHome({int limit = 3}) async {

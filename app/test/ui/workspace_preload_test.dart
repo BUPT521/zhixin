@@ -63,25 +63,26 @@ void main() {
     }))!;
     await settle(tester);
 
-    // 切栏的第一帧就是内容：学习库默认的讨论页签与“我的”都不再在滑入时摆一段骨架。
+    // 预读已经带来了第一份结果，切栏的第一帧不摆骨架；隐藏期间新增的讨论与
+    // 题目只记失效，切过来补读一次后出现。
     await tester.tap(_bottomTab(tabLearning));
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
+    await settle(tester);
     expect(
       find.byKey(ValueKey('record-row-${seeded.conversationId}')),
       findsOneWidget,
     );
-    await settle(tester);
 
     // 题目页签也一起预读了，切过去的第一帧直接是记录。
     await tester.tap(_libraryTab(recordsTabQuestions));
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
+    await settle(tester);
     expect(
       find.byKey(ValueKey('question-row-${seeded.questionId}')),
       findsOneWidget,
     );
-    await settle(tester);
 
     await tester.tap(_bottomTab(tabMine));
     await tester.pump();
@@ -91,7 +92,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('预读放行后材料页签一并建好，切过去直接是内容', (tester) async {
+  testWidgets('预读放行后材料页签一并建好，切过去补读一次显示内容', (tester) async {
     await openApp(tester);
     final materialId = (await tester.runAsync(() async {
       final id = await scope!.testing.materials.create(
@@ -108,24 +109,16 @@ void main() {
     }))!;
     await settle(tester);
 
-    // 预读放行时材料页签已经建好：还没切过去，材料列表与进度行都已在后台读到内容。
-    expect(
-      find.byKey(const ValueKey('records-materials-list'), skipOffstage: false),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(
-        ValueKey('material-progress-row-$materialId'),
-        skipOffstage: false,
-      ),
-      findsOneWidget,
-    );
+    // 预读放行时材料页签已经建好并读过一次；隐藏期间新增的材料只记失效，
+    // 切过去补读一次后才出现。
+    expect(find.text('预读之后直接看到的讲义'), findsNothing);
 
     await tester.tap(_bottomTab(tabLearning));
     await settle(tester);
     await tester.tap(_libraryTab(recordsTabMaterials));
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
+    await settle(tester);
     expect(
       find.byKey(const ValueKey('records-materials-list')),
       findsOneWidget,
@@ -136,7 +129,6 @@ void main() {
     );
     expect(find.text('预读之后直接看到的讲义'), findsOneWidget);
     expect(find.text('第 1 / 5 页'), findsOneWidget);
-    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -176,28 +168,17 @@ void main() {
     ]);
     expect(_bottomTab('安排'), findsNothing);
 
-    // 预读放行后题目、材料与讨论三个页签一起建好，三份列表在后台都已读到内容。
-    for (final key in const [
-      'records-questions-list',
-      'records-materials-list',
-      'records-discussions-list',
-    ]) {
-      expect(
-        find.byKey(ValueKey(key), skipOffstage: false),
-        findsOneWidget,
-        reason: key,
-      );
-    }
-
+    // 预读放行后三个页签一起建好，各读过一次；隐藏期间新增的内容只记失效，
+    // 切到哪个页签，哪个页签补读一次后再显示。
     await tester.tap(_bottomTab(tabLearning));
     await tester.pump();
     expect(find.byType(ListSkeleton), findsNothing);
+    await settle(tester);
     expect(
       find.byKey(const ValueKey('records-discussions-list')),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('records-goal-chip-all')), findsOneWidget);
-    await settle(tester);
 
     for (final (label, key) in [
       (recordsTabMaterials, 'records-materials-list'),
@@ -207,6 +188,7 @@ void main() {
       await tester.tap(_libraryTab(label));
       await tester.pump();
       expect(find.byType(ListSkeleton), findsNothing, reason: label);
+      await settle(tester);
       expect(find.byKey(ValueKey(key)), findsOneWidget, reason: label);
       // 三个页签共用同一条目标筛选条，切页签不把它换掉。
       expect(
@@ -214,7 +196,6 @@ void main() {
         findsOneWidget,
         reason: label,
       );
-      await settle(tester);
     }
     expect(tester.takeException(), isNull);
   });

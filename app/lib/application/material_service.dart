@@ -13,6 +13,7 @@ import '../data/repository/material_repository.dart';
 import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/write_result.dart';
+import '../domain/rules/read_visibility.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
@@ -106,10 +107,12 @@ class MaterialService {
   Future<List<Material>> list({String? goalId}) =>
       materials.list(goalId: goalId);
 
-  Stream<List<Material>> watchList({String? goalId}) => runtime.watch(
-    tables: ScreenTables.materialList,
-    read: () => list(goalId: goalId),
-  );
+  Stream<List<Material>> watchList({String? goalId, ReadVisibility? visible}) =>
+      runtime.watch(
+        tables: ScreenTables.materialList,
+        read: () => list(goalId: goalId),
+        visible: visible,
+      );
 
   Stream<Material?> watchMaterial(String id) =>
       runtime.watch(tables: ScreenTables.materialList, read: () => byId(id));

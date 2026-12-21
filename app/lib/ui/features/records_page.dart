@@ -144,6 +144,17 @@ class _RecordsPageState extends State<RecordsPage>
   /// 材料栏等到第一次预读时再建。
   final Set<RecordsTab> _visited = {};
 
+  /// 讨论与材料页签各自的显隐：不显示的页签隐藏期间停读，切回来补读一次。
+  ///
+  /// 题目栏的订阅还托着三个页签共用的课程筛选条，按整页显隐停读即可，不随
+  /// 页内页签的切换停读。
+  late final TabVisibility _discussionsVisible = TabVisibility(
+    shown: _tab == RecordsTab.discussions,
+  );
+  late final TabVisibility _materialsVisible = TabVisibility(
+    shown: _tab == RecordsTab.materials,
+  );
+
   /// 课程筛选条在三个页签间共享；其余三项只作用于题目。
   String? _goalId;
   QuestionMastery? _mastery;
@@ -279,6 +290,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
     // 未显示的页面等底栏放行预读再订阅，不和首页的首读抢；切到学习库时
     // 还没放行的，当场开始。材料与讨论同时建好，切过去直接是内容。
+    _syncTabVisibility();
     if (shouldReadTab) _ensurePreloaded(notify: false);
     if (isTabActive && !_recordedActiveTab) {
       _recordedActiveTab = true;
@@ -305,6 +317,8 @@ class _RecordsPageState extends State<RecordsPage>
     widget.request.removeListener(_onRequestChanged);
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     _dataVersion?.removeListener(_onDataVersionChanged);
+    _discussionsVisible.dispose();
+    _materialsVisible.dispose();
     _questionsScroll.dispose();
     _materialsScroll.dispose();
     _discussionsScroll.dispose();
@@ -315,22 +329,38 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   /// 当前题目条件对应的订阅。
-  Stream<RecordsView> _createQuestionsStream() => AppScope.of(context)
-      .chat
-      .learning
-      .watchRecords(
+  Stream<RecordsView> _createQuestionsStream() =>
+      AppScope.of(context).chat.learning.watchRecords(
         filter: _questionFilter,
         limit: _due == null ? _pageSize : _dueScanLimit,
+        visible: tabVisibilityOf(context),
       );
 
   /// 当前课程条件对应的讨论订阅。
-  Stream<RecordsView> _createDiscussionsStream() =>
-      AppScope.of(context).chat.learning
-          .watchRecords(filter: _discussionFilter, limit: _pageSize);
+  Stream<RecordsView> _createDiscussionsStream() => AppScope.of(context)
+      .chat
+      .learning
+      .watchRecords(
+        filter: _discussionFilter,
+        limit: _pageSize,
+        visible: _discussionsVisible,
+      );
 
   /// 当前课程条件对应的材料订阅。
   Stream<List<Material>> _createMaterialsStream() =>
-      AppScope.of(context).library.material.watchList(goalId: _goalId);
+      AppScope.of(context).library.material
+          .watchList(goalId: _goalId, visible: _materialsVisible);
+
+  /// 把页签的当前选择与外层显隐同步给讨论、材料两份订阅。
+  void _syncTabVisibility() {
+    final outer = tabVisibilityOf(context);
+    _discussionsVisible
+      ..parent = outer
+      ..shown = _tab == RecordsTab.discussions;
+    _materialsVisible
+      ..parent = outer
+      ..shown = _tab == RecordsTab.materials;
+  }
 
   /// 课程、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
   void _reload() {
@@ -517,6 +547,7 @@ class _RecordsPageState extends State<RecordsPage>
     setState(() {
       _tab = request.tab;
       _visited.add(request.tab);
+      _syncTabVisibility();
     });
     if (request.openCreate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -962,6 +993,7 @@ class _RecordsPageState extends State<RecordsPage>
           setState(() {
             _tab = tab;
             _visited.add(tab);
+            _syncTabVisibility();
           });
         },
       ),
