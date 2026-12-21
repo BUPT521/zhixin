@@ -194,7 +194,7 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 
 1.0.0 架构取消了插件体系：`lib/plugins/` 已整体移除，插件清单、权限门面、插件页与 `plugin.enabled.*` 键都已移除（[ADR-0124](../docs/adr/0124-单集合混合检索、记忆统计简化与能力原生化.md)）。人格设定收归“个性与设置”（见 [02 第 3.13 节](../docs/02-产品与交互.md#313-对话人格与系统分享)），系统分享与分屏拖拽由主工程的原生接收通道直接处理，不要求用户先到独立页面启用或授权。
 
-- 人格模型与内置人格在领域层：`lib/domain/models/persona.dart` 定义 `Persona` 与按码位计数的 800 字校验，超过时由 `validatePersonaText` 说明超出的字数，不静默截断；`lib/domain/rules/builtin_personas.dart` 是四个内置人格（温和讲题、简短直接、苏格拉底追问、先立提纲）；`lib/application/persona_catalog.dart` 读写 `app_meta` 的 `persona.items` 与 `persona.active`，第一次运行写入内置人格，启用人格时写入标识、停用写入空串，整库恢复与清空之后重新读取；`SettingsPersonaStore` 把设置仓接到 `PersonaStore` 接口，目录只经 `SettingsServices.personas` 访问。
+- 人格模型与内置人格在领域层：`lib/domain/models/persona.dart` 定义 `Persona` 与按码位计数的 800 字校验，超过时由 `validatePersonaText` 说明超出的字数，不静默截断；`lib/domain/rules/builtin_personas.dart` 是四个内置人格（温和讲题、简短直接、苏格拉底追问、先立提纲）；`lib/application/persona_catalog.dart` 按 `setting` 表的 `persona.item.<人格 id>` 与 `persona.active` 读写账号级人格设置，内置人格与默认值不预写，启用人格时写入标识、停用写入空对象，整库恢复与清空之后重新读取；`SettingsPersonaStore` 把设置仓接到 `PersonaStore` 接口，读写走写事务并登记同步待推队列，目录只经 `SettingsServices.personas` 访问。
 - 管理入口在“我的 → 对话与学习风格”与设置页的“学习”一节，打开 [ui/features/persona_dialog.dart](lib/ui/features/persona_dialog.dart) 选择内置风格或停用，也可以粘贴别人分享的纯文本、新建、编辑与删除自定义风格，文本超过 800 个码位时由校验说明超出的字数。人格段落由 `ai/buddy_prompt_builder.dart` 拼在核心规则之后、当前时间与记忆之前，启用人格时另有一条规则说明用户本轮说明、人格与记忆讲解偏好的顺序与边界；停用后下一次请求不再带人格段落，读取到超长文本时用 `truncateCodePoints` 兜底。
 - 人格设置写在 `app_meta`，经 `SettingsRepository.setMetadata` 写入，不形成 `sync_outbox` 行，也不进入同步；整库 `.zhixin.zip` 备份包含 `app_meta`，恢复或清空之后下一轮回答与重新打开的页面读恢复后的状态。
 
