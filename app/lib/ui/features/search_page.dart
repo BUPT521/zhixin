@@ -25,13 +25,13 @@ class SearchPage extends StatefulWidget {
     required this.initialRange,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
-    required this.onOpenLearningRedo,
+    required this.onOpenFreshAttempt,
   });
 
   final SearchRange initialRange;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
-  final Future<void> Function(String) onOpenLearningRedo;
+  final Future<void> Function(String) onOpenFreshAttempt;
   @override
   State<SearchPage> createState() => _SearchPageState();
 }
@@ -166,7 +166,7 @@ class _SearchPageState extends State<SearchPage> {
         scope: _recordScope,
         onOpenLearning: widget.onOpenLearning,
         onOpenDiscussion: widget.onOpenDiscussion,
-        onOpenLearningRedo: widget.onOpenLearningRedo,
+        onOpenFreshAttempt: widget.onOpenFreshAttempt,
       ),
       SearchRange.memory => MemorySearchPanel(
         key: key,

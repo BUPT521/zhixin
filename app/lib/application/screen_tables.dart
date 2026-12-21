@@ -59,13 +59,7 @@ abstract final class ScreenTables {
   /// 设置页：拍照方式等设置都在 `app_meta` 里。
   static const Set<String> settings = {'app_meta'};
 
-  /// 课程列表。
-  static const Set<String> goals = {'learning_goal'};
-
-  /// 待办概览：事项与课程。
-  static const Set<String> planOverview = {'plan_item', 'learning_goal'};
-
-  /// 已完成事项的分页。
+  /// 待办事项列表。
   static const Set<String> planItems = {'plan_item'};
 
   /// 统计页读取的课程与设置。

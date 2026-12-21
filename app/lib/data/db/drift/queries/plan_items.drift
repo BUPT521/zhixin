@@ -22,27 +22,6 @@ ORDER BY
   start_at IS NULL, start_at ASC,
   updated_at DESC, id DESC;
 
--- 已完成事项按最近更新时间倒序分页：排序、游标与条数都留在库里，读一页只取一页
--- 的行（S2 第 5 节“记录列表与仓库”）。
-donePlanItems(
-  REQUIRED :beforeUpdatedAt AS TEXT OR NULL,
-  REQUIRED :beforeId AS TEXT OR NULL,
-  REQUIRED :rowLimit AS INT
-):
-SELECT * FROM plan_item
-WHERE deleted_at IS NULL
-  AND status = 'done'
-  AND (:beforeUpdatedAt IS NULL
-    OR updated_at < :beforeUpdatedAt
-    OR (updated_at = :beforeUpdatedAt AND id < :beforeId))
-ORDER BY updated_at DESC, id DESC
-LIMIT :rowLimit;
-
-donePlanItemCount:
-SELECT COUNT(*) AS total FROM plan_item
-WHERE deleted_at IS NULL
-  AND status = 'done';
-
 insertPlanItem:
 INSERT INTO plan_item
   (id, question_id, title, status, start_at,

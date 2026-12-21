@@ -209,28 +209,4 @@ class TaskRepository {
     final open = await items(includeDone: false);
     return open.firstOrNull;
   }
-
-  Future<int> countDone() async =>
-      await _db.selectGenerated((db) => db.donePlanItemCount().getSingle());
-
-  Future<List<PlanItem>> doneItems({
-    int limit = 30,
-    ({String updatedAt, String id})? after,
-  }) async {
-    final rows = await _db.selectGenerated(
-      (db) => db.donePlanItems(after?.updatedAt, after?.id, limit).get(),
-    );
-    return rows.map(itemFromRow).toList(growable: false);
-  }
-
-  Future<List<PlanItem>> searchItems({
-    PlanItemStatus? status,
-    String? dayStart,
-    String? dayEnd,
-  }) => items(
-    status: status,
-    includeDone: status == null || status == PlanItemStatus.done,
-    startFrom: dayStart,
-    startTo: dayEnd,
-  );
 }

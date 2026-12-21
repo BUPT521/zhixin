@@ -6,31 +6,31 @@ import '../design/theme.dart';
 import '../design/zhixin_header.dart';
 import 'navigation.dart';
 
-/// 学习库右栏里打开的一项：一道题（可直接进入重做）、一份材料或一条讨论。
+/// 学习库右栏里打开的一项：一道题（可直接开始新作答）、一份材料或一条讨论。
 @immutable
 class LibraryDetail {
-  const LibraryDetail.question(this.id, {this.redo = false})
+  const LibraryDetail.question(this.id, {this.freshAttempt = false})
     : kind = LibraryDetailKind.question;
   const LibraryDetail.material(this.id)
     : kind = LibraryDetailKind.material,
-      redo = false;
+      freshAttempt = false;
   const LibraryDetail.discussion(this.id)
     : kind = LibraryDetailKind.discussion,
-      redo = false;
+      freshAttempt = false;
 
   final LibraryDetailKind kind;
   final String id;
-  final bool redo;
+  final bool freshAttempt;
 
   @override
   bool operator ==(Object other) =>
       other is LibraryDetail &&
       other.kind == kind &&
       other.id == id &&
-      other.redo == redo;
+      other.freshAttempt == freshAttempt;
 
   @override
-  int get hashCode => Object.hash(kind, id, redo);
+  int get hashCode => Object.hash(kind, id, freshAttempt);
 }
 
 enum LibraryDetailKind { question, material, discussion }
@@ -196,7 +196,7 @@ class _PaneDetailPage extends _PaneFadePage {
     child: switch (detail.kind) {
       LibraryDetailKind.question => questionDetailPane(
         detail.id,
-        redo: detail.redo,
+        freshAttempt: detail.freshAttempt,
       ),
       LibraryDetailKind.material => materialDetailPane(detail.id),
       LibraryDetailKind.discussion => discussionDetailPane(detail.id),

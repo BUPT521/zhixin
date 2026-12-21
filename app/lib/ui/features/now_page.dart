@@ -40,7 +40,7 @@ class NowPage extends StatefulWidget {
     required this.activeTab,
     this.tabIndex = 0,
     required this.onOpenLearning,
-    required this.onOpenLearningRedo,
+    required this.onOpenFreshAttempt,
     required this.onOpenDiscussion,
     required this.onOpenRecords,
     required this.onOpenMaterials,
@@ -52,7 +52,7 @@ class NowPage extends StatefulWidget {
   final ValueListenable<int> activeTab;
   final int tabIndex;
   final Future<void> Function(String questionId) onOpenLearning;
-  final Future<void> Function(String questionId) onOpenLearningRedo;
+  final Future<void> Function(String questionId) onOpenFreshAttempt;
   final Future<void> Function(String conversationId) onOpenDiscussion;
 
   /// 学习库的题目页签。
@@ -194,7 +194,7 @@ class _NowPageState extends State<NowPage>
   Future<void> _openSearch() => openSearchPage(
     context,
     onOpenLearning: widget.onOpenLearning,
-    onOpenLearningRedo: widget.onOpenLearningRedo,
+    onOpenFreshAttempt: widget.onOpenFreshAttempt,
     onOpenDiscussion: widget.onOpenDiscussion,
   );
 

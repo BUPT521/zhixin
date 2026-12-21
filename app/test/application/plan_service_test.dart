@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/application/plan_search.dart';
 import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
@@ -23,38 +22,7 @@ PlanService _service(
 );
 
 void main() {
-  test('安排页默认只读未完成事项，已完成按页读取', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final tasks = TaskRepository(rig.db);
-    final now = DateTime.utc(2026, 11, 9, 12);
-    final policy = TimePolicy(clock: () => now);
-    final service = _service(rig, policy: policy);
-
-    final open = await tasks.createItem(title: '未完成的一项');
-    final done = <String>[];
-    for (var index = 0; index < 3; index++) {
-      final id = await tasks.createItem(title: '已完成 $index');
-      await tasks.setItemStatus(id, PlanItemStatus.done);
-      done.add(id);
-    }
-
-    final week = await service.loadOverview();
-    expect(week.items.map((item) => item.id), [open]);
-    expect(week.doneItemCount, 3);
-
-    final firstPage = await service.doneItems(limit: 2);
-    final secondPage = await service.doneItems(limit: 2, after: firstPage.last);
-    expect(firstPage, hasLength(2));
-    expect(secondPage, hasLength(1));
-    expect(
-      {...firstPage, ...secondPage}.map((item) => item.id).toSet(),
-      done.toSet(),
-    );
-    expect(await service.doneItems(limit: 2, after: secondPage.last), isEmpty);
-  });
-
-  test('完成的事项离开安排页，恢复待办后回到列表', () async {
+  test('完成的事项离开待办列表，恢复待办后回到列表', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db);
@@ -67,14 +35,12 @@ void main() {
     final done = await tasks.createItem(title: '完成的一项');
     await service.setStatus(done, PlanItemStatus.done);
 
-    final week = await service.loadOverview();
-    expect(week.items.map((item) => item.id), [keep]);
-    expect(week.doneItemCount, 1);
+    expect((await service.todoItems()).map((item) => item.id), [keep]);
     expect((await tasks.nextDue())?.id, keep);
 
     await service.setStatus(done, PlanItemStatus.todo);
     expect(
-      (await service.loadOverview()).items.map((item) => item.id),
+      (await service.todoItems()).map((item) => item.id),
       containsAll([keep, done]),
     );
   });
@@ -140,97 +106,6 @@ void main() {
     expect(saved.startAt, startAt);
   });
 
-  test('安排页的筛选按状态收窄列表，已完成计数跟着算', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final tasks = TaskRepository(rig.db);
-    final today = DateTime.utc(2026, 11, 10, 12);
-    final service = _service(
-      rig,
-      policy: TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 9)),
-    );
-
-    final mine = await tasks.createItem(title: '概率论的一道练习', startAt: today);
-    final other = await tasks.createItem(title: '线性代数的一项');
-    final done = await tasks.createItem(title: '已经做完的一项');
-    await service.setStatus(done, PlanItemStatus.done);
-
-    final doneOnly = await service.loadOverview(
-      filter: const PlanFilter(status: PlanItemStatus.done),
-    );
-    expect(doneOnly.items, isEmpty);
-    expect(doneOnly.doneItemCount, 1);
-    final donePage = await service.doneItems(
-      filter: const PlanFilter(status: PlanItemStatus.done),
-    );
-    expect(donePage.map((item) => item.id), [done]);
-
-    final todoOnly = await service.loadOverview(
-      filter: const PlanFilter(status: PlanItemStatus.todo),
-    );
-    expect(todoOnly.items.map((item) => item.id), containsAll([mine, other]));
-    expect(todoOnly.doneItemCount, 0);
-    expect(
-      await service.doneItems(
-        filter: const PlanFilter(status: PlanItemStatus.todo),
-      ),
-      isEmpty,
-    );
-  });
-
-  test('待办查找按状态与标题关键词命中，按开始日期从晚到早分页', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
-    final tasks = TaskRepository(rig.db);
-    final service = _service(
-      rig,
-      policy: TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 9)),
-    );
-
-    final early = await tasks.createItem(
-      title: '第 8 题预习',
-      startAt: DateTime.utc(2026, 11, 10),
-    );
-    final late = await tasks.createItem(
-      title: '第 8 题复习',
-      startAt: DateTime.utc(2026, 11, 20),
-    );
-    final done = await tasks.createItem(
-      title: '第 8 题完成',
-      startAt: DateTime.utc(2026, 11, 25),
-    );
-    final noStart = await tasks.createItem(title: '第 9 题');
-    await service.setStatus(done, PlanItemStatus.done);
-
-    final firstPage = await service.searchPage(
-      const PlanSearchQuery(keyword: '第 8'),
-      pageSize: 2,
-    );
-    expect(firstPage.items.map((hit) => hit.id), [done, late]);
-    expect(firstPage.hasMore, isTrue);
-    expect(firstPage.nextOffset, 2);
-
-    final secondPage = await service.searchPage(
-      const PlanSearchQuery(keyword: '第 8'),
-      offset: firstPage.nextOffset,
-      pageSize: 2,
-    );
-    expect(secondPage.items.map((hit) => hit.id), [early]);
-    expect(secondPage.hasMore, isFalse);
-
-    final todoOnly = await service.searchPage(
-      const PlanSearchQuery(keyword: '第', status: PlanItemStatus.todo),
-    );
-    expect(todoOnly.items.map((hit) => hit.id), [late, early, noStart]);
-    expect(todoOnly.items.last.at, isNull, reason: '没有开始日期的事项排在最后');
-
-    expect(
-      await service.searchPage(const PlanSearchQuery()),
-      isEmpty,
-      reason: '没有关键词与状态时页面只显示入口提示，不发起查询',
-    );
-  });
-
   test('删除事项后从安排里消失，撤销删除把它放回来', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
@@ -246,7 +121,7 @@ void main() {
     final deleted = await service.deleteItem(item);
     expect(deleted.changed, isTrue);
     expect(await tasks.byId(item), isNull);
-    expect((await service.loadOverview()).items, isEmpty);
+    expect(await service.todoItems(), isEmpty);
 
     await UndoService(
       receipts: receipts,
@@ -255,7 +130,7 @@ void main() {
     expect((await tasks.byId(item))?.title, '写错的名称');
   });
 
-  test('安排列表按开始日期升序排，没有开始日期的排在最后', () async {
+  test('待办列表按开始日期升序排，没有开始日期的排在最后', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db);
@@ -277,18 +152,15 @@ void main() {
     );
     final noStart = await tasks.createItem(title: '没定开始日期的事项');
 
-    final overview = await service.loadOverview();
-    expect(overview.items.map((item) => item.title).toList(), [
+    final todo = await service.todoItems(limit: 10);
+    expect(todo.map((item) => item.title).toList(), [
       '开始最近的事项',
       '开始较晚的事项',
       '开始最晚的事项',
       '没定开始日期的事项',
     ]);
     expect((await tasks.nextDue())!.id, near);
-    expect(
-      {for (final item in overview.items) item.id},
-      {latest, near, far, noStart},
-    );
+    expect({for (final item in todo) item.id}, {latest, near, far, noStart});
   });
 
   test('目标可以改名与目标日期，删除后撤销恢复', () async {

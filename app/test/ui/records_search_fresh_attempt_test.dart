@@ -111,7 +111,7 @@ void main() {
     WidgetTester tester, {
     required RecordsSearchRunner search,
     Future<void> Function(String questionId)? onOpenLearning,
-    Future<void> Function(String questionId)? onOpenLearningRedo,
+    Future<void> Function(String questionId)? onOpenFreshAttempt,
   }) async {
     final themeMode = ThemePreferenceController.mode();
     addTearDown(themeMode.dispose);
@@ -143,7 +143,7 @@ void main() {
           home: RecordsSearchPanel(
             onOpenLearning: onOpenLearning ?? (_) async {},
             onOpenDiscussion: (_) async {},
-            onOpenLearningRedo: onOpenLearningRedo,
+            onOpenFreshAttempt: onOpenFreshAttempt,
             search: search,
           ),
         ),
@@ -175,7 +175,7 @@ void main() {
     await openPage(
       tester,
       search: searchFor(() => ids),
-      onOpenLearningRedo: (questionId) async => opened = questionId,
+      onOpenFreshAttempt: (questionId) async => opened = questionId,
     );
     ids = (await createRecord(tester))!;
     await search(tester);

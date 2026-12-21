@@ -208,12 +208,7 @@ class AppComposition {
   AssetStore get assets => _assets;
   AttachmentCache get attachmentCache => _attachmentCache;
 
-  late final TimePolicyController _timePolicy = TimePolicyController(
-    clock: clock,
-    onChanged: _onTimePolicyChanged,
-  );
-
-  TimePolicy get timePolicy => _timePolicy.policy;
+  late final TimePolicy timePolicy = TimePolicy(clock: clock);
 
   late final ServiceRuntime _runtime = ServiceRuntime(
     policySource: () => timePolicy,
@@ -428,7 +423,6 @@ class AppComposition {
     llmStore: _llmStore,
     ai: _configuredAi!,
     runtime: _runtime,
-    timePolicy: _timePolicy,
     packages: _dataPackages,
     authorizeConfig: (config) => account.prepareModelConfig(config),
     onResetAllData: resetAllData,
@@ -894,14 +888,7 @@ class AppComposition {
         : openZhixinDatabase(path: paths.dbPath, clock: clock));
     _connection = connection;
     _db.connectionReplaced();
-    // 仓库持有的是 [_db] 而不是某个连接；换库后按新库重读时间策略即可。
-    await _timePolicy.refresh();
     return connection;
-  }
-
-  void _onTimePolicyChanged() {
-    if (_closeRequested) return;
-    dataVersion.value++;
   }
 
   Future<void> _invalidatePendingWork() async {

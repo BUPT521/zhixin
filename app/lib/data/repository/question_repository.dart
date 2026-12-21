@@ -60,21 +60,6 @@ class QuestionRepository {
     (db) => db.dueQuestionCount(formatDateTime(now)).getSingle(),
   );
 
-  /// 主动复习队列：按课程与标签交集筛选，包含已掌握题；先列到期题，组内按
-  /// 最久未练排序，同一时刻按题目 ID 升序。
-  Future<List<Question>> reviewQueue({
-    String? goalId,
-    List<String> tagNames = const [],
-    required DateTime now,
-  }) async {
-    final rows = await _db.selectGenerated(
-      (db) => db
-          .reviewQuestions(goalId, jsonEncode(tagNames), formatDateTime(now))
-          .get(),
-    );
-    return rows.map(fromRow).toList(growable: false);
-  }
-
   /// 题库列表：按课程、材料、掌握度或标签筛选，按最近练习时间倒序。
   Future<List<Question>> list({
     String? goalId,

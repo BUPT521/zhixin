@@ -59,7 +59,7 @@ class RecordsSearchPanel extends StatefulWidget {
     this.preview,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
-    this.onOpenLearningRedo,
+    this.onOpenFreshAttempt,
     this.search,
     this.scope,
   });
@@ -70,8 +70,8 @@ class RecordsSearchPanel extends StatefulWidget {
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String conversationId) onOpenDiscussion;
 
-  /// 从一条记录直接进入“先不看上次”的复查；为空时结果行不提供这项动作。
-  final Future<void> Function(String questionId)? onOpenLearningRedo;
+  /// 从一条记录直接清掉旧草稿，开始一次新作答；为空时结果行不提供这项动作。
+  final Future<void> Function(String questionId)? onOpenFreshAttempt;
 
   /// 查找读法；为空时走应用根里的检索服务，测试可以换一份。
   final RecordsSearchRunner? search;
@@ -547,10 +547,10 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 查找结果只带命中，没有记录本身的状态；草稿里的作答与已提交的作答会同时
   /// 出现在命中里，直接进复查会让人以为上次已经完成。因此点按之后读一次记录，
   /// 有草稿就接着作答，与记录列表“有草稿时不出现复查”的规则一致。
-  Future<void> _openRedo(SearchEntry entry) async {
+  Future<void> _openFreshAttempt(SearchEntry entry) async {
     final questionId = _questionIdOf(entry);
-    final redo = widget.onOpenLearningRedo;
-    if (questionId == null || redo == null) return;
+    final openFreshAttempt = widget.onOpenFreshAttempt;
+    if (questionId == null || openFreshAttempt == null) return;
     final QuestionView view;
     try {
       view = await AppScope.of(context).chat.learning.loadQuestion(questionId);
@@ -575,7 +575,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       await widget.onOpenLearning(questionId);
       return;
     }
-    await redo(questionId);
+    await openFreshAttempt(questionId);
   }
 
   String get _scopeLabel {
@@ -1105,11 +1105,11 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           ),
         if (questionId != null &&
             answers.isNotEmpty &&
-            widget.onOpenLearningRedo != null)
+            widget.onOpenFreshAttempt != null)
           ZhixinContextAction(
             label: '复查（先不看上次）',
             icon: FLucideIcons.rotateCcw,
-            onSelected: () => _openRedo(entry),
+            onSelected: () => _openFreshAttempt(entry),
           ),
         if (conversationId != null)
           ZhixinContextAction(

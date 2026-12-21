@@ -77,7 +77,7 @@ void main() {
           initialRange: range,
           onOpenLearning: onOpenLearning ?? (_) async {},
           onOpenDiscussion: onOpenDiscussion ?? (_) async {},
-          onOpenLearningRedo: (_) async {},
+          onOpenFreshAttempt: (_) async {},
         ),
       ),
     );
@@ -419,7 +419,7 @@ void main() {
           initialRange: SearchRange.questions,
           onOpenLearning: (_) async {},
           onOpenDiscussion: (_) async {},
-          onOpenLearningRedo: (_) async {},
+          onOpenFreshAttempt: (_) async {},
         ),
       ),
     );
@@ -453,7 +453,7 @@ void main() {
           initialRange: SearchRange.questions,
           onOpenLearning: (_) async {},
           onOpenDiscussion: (_) async {},
-          onOpenLearningRedo: (_) async {},
+          onOpenFreshAttempt: (_) async {},
         ),
       ),
     );

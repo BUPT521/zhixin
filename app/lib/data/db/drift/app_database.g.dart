@@ -7023,22 +7023,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<int>('count'));
   }
 
-  Selectable<QuestionRow> reviewQuestions(
-    String? goalId,
-    String tagNames,
-    String nowUtcIso,
-  ) {
-    return customSelect(
-      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND (?1 IS NULL OR q.goal_id = ?1) AND (json_array_length(?2) = 0 OR (SELECT COUNT(DISTINCT j.value) FROM json_each(q.tags) AS j WHERE j.value IN (SELECT value FROM json_each(?2))) = json_array_length(?2)) ORDER BY CASE WHEN q.next_review_at IS NOT NULL AND q.next_review_at <= ?3 THEN 0 ELSE 1 END, q.updated_at ASC, q.id ASC',
-      variables: [
-        Variable<String>(goalId),
-        Variable<String>(tagNames),
-        Variable<String>(nowUtcIso),
-      ],
-      readsFrom: {this.questions},
-    ).asyncMap(this.questions.mapFromRow);
-  }
-
   Selectable<QuestionRow> questionsList(
     String? goalId,
     String? materialId,
@@ -7267,30 +7251,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       ],
       readsFrom: {this.planItems},
     ).asyncMap(this.planItems.mapFromRow);
-  }
-
-  Selectable<PlanItemRow> donePlanItems(
-    String? beforeUpdatedAt,
-    String? beforeId,
-    int rowLimit,
-  ) {
-    return customSelect(
-      'SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = \'done\' AND (?1 IS NULL OR updated_at < ?1 OR (updated_at = ?1 AND id < ?2)) ORDER BY updated_at DESC, id DESC LIMIT ?3',
-      variables: [
-        Variable<String>(beforeUpdatedAt),
-        Variable<String>(beforeId),
-        Variable<int>(rowLimit),
-      ],
-      readsFrom: {this.planItems},
-    ).asyncMap(this.planItems.mapFromRow);
-  }
-
-  Selectable<int> donePlanItemCount() {
-    return customSelect(
-      'SELECT COUNT(*) AS total FROM plan_item WHERE deleted_at IS NULL AND status = \'done\'',
-      variables: [],
-      readsFrom: {this.planItems},
-    ).map((QueryRow row) => row.read<int>('total'));
   }
 
   Future<int> insertPlanItem(

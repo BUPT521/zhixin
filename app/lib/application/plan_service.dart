@@ -5,27 +5,11 @@ import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/time_format.dart';
 import '../domain/rules/uuid_v7.dart';
-import 'paged_result.dart';
-import 'plan_search.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'todo_merge.dart';
 import 'user_failure.dart';
-
-/// 首屏待办区块与已完成待办的事项（ADR-0154 决定 3）。
-class PlanOverview {
-  const PlanOverview({
-    required this.items,
-    this.goals = const [],
-    this.doneItemCount = 0,
-  });
-
-  final List<PlanItem> items;
-  final List<LearningGoal> goals;
-  final int doneItemCount;
-}
 
 /// 极简待办事项与课程管理（ADR-0121、ADR-0154）。
 class PlanService {
@@ -56,70 +40,6 @@ class PlanService {
     if (limit <= 0) return const [];
     final open = await tasks.items(includeDone: false);
     return orderedTodoItems(open).take(limit).toList(growable: false);
-  }
-
-  Stream<PlanOverview> watchOverview({PlanFilter filter = PlanFilter.none}) =>
-      runtime.watch(
-        tables: ScreenTables.planOverview,
-        read: () => loadOverview(filter: filter),
-      );
-
-  Stream<List<LearningGoal>> watchGoals() =>
-      runtime.watch(tables: ScreenTables.goals, read: goals);
-
-  Stream<List<PlanItem>> watchDoneItems({
-    int limit = 30,
-    PlanFilter filter = PlanFilter.none,
-  }) => runtime.watch(
-    tables: ScreenTables.planItems,
-    read: () => doneItems(limit: limit, filter: filter),
-  );
-
-  Future<PlanOverview> loadOverview({
-    PlanFilter filter = PlanFilter.none,
-  }) async {
-    final (items, goals, doneCount) = await (
-      tasks.items(status: filter.status, includeDone: false),
-      tasks.goals(),
-      filter.status == null || filter.status == PlanItemStatus.done
-          ? tasks.countDone()
-          : Future.value(0),
-    ).wait;
-    return PlanOverview(items: items, goals: goals, doneItemCount: doneCount);
-  }
-
-  Future<List<PlanItem>> doneItems({
-    int limit = 30,
-    PlanItem? after,
-    PlanFilter filter = PlanFilter.none,
-  }) {
-    if (filter.status != null && filter.status != PlanItemStatus.done) {
-      return Future.value(const []);
-    }
-    return tasks.doneItems(
-      limit: limit,
-      after: after == null ? null : _doneCursor(after),
-    );
-  }
-
-  static ({String updatedAt, String id}) _doneCursor(PlanItem item) => (
-    updatedAt: item.updatedAt == null ? '' : formatDateTime(item.updatedAt!),
-    id: item.id,
-  );
-
-  Future<PagedResult<PlanSearchHit>> searchPage(
-    PlanSearchQuery query, {
-    int offset = 0,
-    int pageSize = kSearchPageSize,
-  }) async {
-    if (query.isEmpty) return const PagedResult<PlanSearchHit>();
-    final items = await tasks.searchItems(status: query.status);
-    final hits = <PlanSearchHit>[
-      for (final item in items)
-        if (planSearchMatches(query.keyword, title: item.title))
-          PlanSearchHit.item(item),
-    ];
-    return pagePlanSearchHits(hits, offset: offset, pageSize: pageSize);
   }
 
   Future<PlanItem?> itemById(String id) => tasks.byId(id);

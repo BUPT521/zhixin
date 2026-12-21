@@ -92,7 +92,7 @@ class RecordsPage extends StatefulWidget {
     required this.request,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
-    this.onOpenLearningRedo,
+    this.onOpenFreshAttempt,
     this.onStartQuestion,
     this.preload,
   });
@@ -114,8 +114,8 @@ class RecordsPage extends StatefulWidget {
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String conversationId) onOpenDiscussion;
 
-  /// 从学习库直接进入“先不看上次”的独立重做。
-  final Future<void> Function(String questionId)? onOpenLearningRedo;
+  /// 从学习库直接清掉旧草稿，开始一次新作答。
+  final Future<void> Function(String questionId)? onOpenFreshAttempt;
 
   @override
   State<RecordsPage> createState() => _RecordsPageState();
@@ -553,16 +553,18 @@ class _RecordsPageState extends State<RecordsPage>
     await openMaterial(context, materialId);
   }
 
-  Future<void> _openLearningRedo(String questionId) async {
-    if (_wide && _hasSource(questionId)) return _openFullRedo(questionId);
-    if (_wide) {
-      return _pane.show(LibraryDetail.question(questionId, redo: true));
+  Future<void> _openFreshAttempt(String questionId) async {
+    if (_wide && _hasSource(questionId)) {
+      return _openFullFreshAttempt(questionId);
     }
-    await _openFullRedo(questionId);
+    if (_wide) {
+      return _pane.show(LibraryDetail.question(questionId, freshAttempt: true));
+    }
+    await _openFullFreshAttempt(questionId);
   }
 
-  Future<void> _openFullRedo(String questionId) async {
-    final open = widget.onOpenLearningRedo;
+  Future<void> _openFullFreshAttempt(String questionId) async {
+    final open = widget.onOpenFreshAttempt;
     if (open == null) {
       await widget.onOpenLearning(questionId);
       return;
@@ -685,7 +687,7 @@ class _RecordsPageState extends State<RecordsPage>
       // 查找页盖在整个学习库上面，命中的结果整页打开，返回时仍回到查找页。
       onOpenLearning: widget.onOpenLearning,
       onOpenDiscussion: widget.onOpenDiscussion,
-      onOpenLearningRedo: _openFullRedo,
+      onOpenFreshAttempt: _openFullFreshAttempt,
     );
   }
 
@@ -874,8 +876,8 @@ class _RecordsPageState extends State<RecordsPage>
       if (detail == null) return;
       unawaited(switch (detail.kind) {
         LibraryDetailKind.question =>
-          detail.redo
-              ? _openFullRedo(detail.id)
+          detail.freshAttempt
+              ? _openFullFreshAttempt(detail.id)
               : widget.onOpenLearning(detail.id),
         LibraryDetailKind.material => openMaterial(context, detail.id),
         LibraryDetailKind.discussion => widget.onOpenDiscussion(detail.id),
@@ -1246,7 +1248,7 @@ class _RecordsPageState extends State<RecordsPage>
           label: canRedo ? '重做' : (hasDraft ? '继续作答' : '去作答'),
           icon: canRedo ? FLucideIcons.rotateCcw : FLucideIcons.notebookPen,
           onTriggered: () => canRedo
-              ? _openLearningRedo(question.id)
+              ? _openFreshAttempt(question.id)
               : _openLearning(question.id),
         ),
         trailingSwipe: ZhixinSwipeAction(
@@ -1265,7 +1267,7 @@ class _RecordsPageState extends State<RecordsPage>
             ZhixinContextAction(
               label: '重做（先不看上次）',
               icon: FLucideIcons.rotateCcw,
-              onSelected: () => _openLearningRedo(question.id),
+              onSelected: () => _openFreshAttempt(question.id),
             ),
           ZhixinContextAction(
             label: '移到课程',

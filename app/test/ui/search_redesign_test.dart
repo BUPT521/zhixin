@@ -77,7 +77,7 @@ void main() {
               initialRange: initialRange,
               onOpenLearning: (_) async {},
               onOpenDiscussion: (_) async {},
-              onOpenLearningRedo: (_) async {},
+              onOpenFreshAttempt: (_) async {},
             ),
           ),
         );

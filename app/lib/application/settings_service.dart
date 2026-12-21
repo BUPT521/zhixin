@@ -25,7 +25,6 @@ class SettingsService {
     required this.llmStore,
     required this.ai,
     required this.runtime,
-    required this.timePolicy,
     required this.packages,
     this.authorizeConfig,
     this.onResetAllData,
@@ -37,7 +36,6 @@ class SettingsService {
   final AiChatService ai;
   final ServiceRuntime runtime;
   final Future<LlmConfig> Function(LlmConfig config)? authorizeConfig;
-  final TimePolicyController timePolicy;
 
   /// `.zhixin.zip` 本地整库备份导出与恢复（ADR-0120）。
   final DataPackageService packages;
@@ -96,22 +94,4 @@ class SettingsService {
       await handler();
     }
   }
-}
-
-/// 时间口径的唯一持有者。
-///
-/// 1.0.0 取消每日截止小时设置（ADR-0154），日期统一按设备本地自然日从零点
-/// 起算；[refresh] 保留为空操作，兼容启动与撤销后统一调用的位置。
-class TimePolicyController {
-  TimePolicyController({required this.clock, this.onChanged});
-
-  final Clock clock;
-
-  /// 数据代次推进后的通知动作；当前口径固定，保留给调用方复用。
-  final void Function()? onChanged;
-
-  /// 当前时间口径；每次读取现构造，服务不缓存旧口径。
-  TimePolicy get policy => TimePolicy(clock: clock);
-
-  Future<void> refresh() async {}
 }
