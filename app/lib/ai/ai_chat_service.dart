@@ -6,6 +6,7 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/result.dart';
 import '../domain/rules/content_identity.dart';
 import 'agent_loop.dart';
+import 'buddy_capabilities.dart';
 import 'buddy_prompt.dart';
 import 'llm_client.dart';
 import 'llm_config.dart';
@@ -206,6 +207,10 @@ class AiChatService implements BuddyAi {
           error.failure != LlmFailure.badResponse) {
         rethrow;
       }
+      // 正式批改只认 grade_attempt 交付的结构化结论：没有工具的那一次请求
+      // 只能得到正文，既不能落库也不能生成批改回执，因此不再发出这次请求，
+      // 直接按工具失败交由上层说明没有取得结构化判定（AgentLoop 方案 §2.1）。
+      if (BuddyCapabilities.of(context.mode).requiresToolResult) rethrow;
       final plain = await client.complete(
         system: '$system\n\n本轮不能调用工具，只写正文，不要提交引用、建议或记忆。',
         messages: messages,

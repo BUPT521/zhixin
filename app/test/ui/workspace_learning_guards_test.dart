@@ -216,6 +216,39 @@ void main() {
     expect(checked.$5, QuestionMastery.unmastered);
   });
 
+  testWidgets('正式批改只拿到正文时不写模型结论，也不留批改回执', (tester) async {
+    final ai = _ScriptedAi()
+      ..replies = const [BuddyReply(text: '这一步应该是 3，不过我没有给出结论。')];
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final checked = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '只给正文的批改');
+      await scope!.chat.learning.openAttempt(id);
+      final result = await scope!.chat.learning.help(
+        questionId: id,
+        mode: BuddyMode.grade,
+      );
+      final view = await scope!.chat.learning.loadQuestion(id);
+      return (
+        result.gradeResult,
+        view.attempts.single.modelResult,
+        view.attempts.single.modelBasis,
+        view.attempts.single.submitted,
+        view.recentMessages.single.payload!.operations,
+        view.question.mastery,
+      );
+    }))!;
+
+    // 批改只认 grade_attempt 交付的结论：这一轮只有正文，按未取得结构化判定
+    // 处理，作答表不写模型结论，也不生成可撤销的批改回执（ADR-0154）。
+    expect(checked.$1, isNull);
+    expect(checked.$2, isNull);
+    expect(checked.$3, isNull);
+    expect(checked.$4, isFalse);
+    expect(checked.$5, isEmpty);
+    expect(checked.$6, QuestionMastery.unmastered);
+  });
+
   testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {
     final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
     await openApp(tester, ai: ai, size: const Size(390, 1400));
