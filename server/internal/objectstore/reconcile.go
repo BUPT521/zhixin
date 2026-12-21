@@ -182,7 +182,8 @@ func QuarantineOrphansPaged(
 	return moved, nil
 }
 
-// PurgeQuarantine 删除隔离区里原始键落在 prefixes 中且已满 7 天的对象，并写结构化日志。
+// PurgeQuarantine 分页扫描隔离区，删除原始键落在 prefixes 中且已满 7 天的对象，
+// 并写结构化日志。内存只保留当前一页；单个对象删除失败时记录警告并继续处理后续对象。
 func PurgeQuarantine(
 	ctx context.Context,
 	store Store,
@@ -193,36 +194,60 @@ func PurgeQuarantine(
 	if log == nil {
 		log = slog.Default()
 	}
-	objects, err := store.List(ctx, QuarantinePrefix)
-	if err != nil {
-		return 0, err
-	}
+	const pageSize = 1000
 	nowUTC := now.UTC()
 	purged := 0
-	purgedKeys := make([]string, 0)
-	for _, obj := range objects {
-		qDate, original, ok := ParseQuarantineKey(obj.Key)
-		if !ok || !hasAnyPrefix(original, prefixes) {
-			continue
-		}
-		// 按隔离日期当天结束再加 7 天判断是否满 7 天，真实时钟与测试时钟都一致。
-		if nowUTC.Before(qDate.Add(24*time.Hour + ReconcileQuarantineKeep)) {
-			continue
-		}
-		if err := store.Remove(ctx, obj.Key); err != nil {
+	purgedKeys := make([]string, 0, reconcileSampleLimit)
+	var firstErr error
+	after := ""
+	for {
+		page, err := store.ListPage(ctx, QuarantinePrefix, after, pageSize)
+		if err != nil {
+			if firstErr != nil {
+				return purged, errors.Join(firstErr, err)
+			}
 			return purged, err
 		}
-		purged++
-		purgedKeys = append(purgedKeys, obj.Key)
+		if len(page) == 0 {
+			break
+		}
+		for _, obj := range page {
+			qDate, original, ok := ParseQuarantineKey(obj.Key)
+			if !ok || !hasAnyPrefix(original, prefixes) {
+				continue
+			}
+			// 按隔离日期当天结束再加 7 天判断是否满 7 天，真实时钟与测试时钟都一致。
+			if nowUTC.Before(qDate.Add(24*time.Hour + ReconcileQuarantineKeep)) {
+				continue
+			}
+			if err := store.Remove(ctx, obj.Key); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				log.Warn("purge expired quarantined object failed",
+					slog.String("key", obj.Key),
+					slog.String("error", err.Error()),
+				)
+				continue
+			}
+			purged++
+			if len(purgedKeys) < reconcileSampleLimit {
+				purgedKeys = append(purgedKeys, obj.Key)
+			}
+		}
+		after = page[len(page)-1].Key
+		if len(page) < pageSize {
+			break
+		}
 	}
 	if purged > 0 {
 		log.Info("purged expired quarantined objects",
 			slog.String("prefix", strings.Join(prefixes, ",")),
 			slog.Int("count", purged),
-			slog.Any("sample_keys", sampleKeys(purgedKeys, reconcileSampleLimit)),
+			slog.Any("sample_keys", purgedKeys),
 		)
 	}
-	return purged, nil
+	return purged, firstErr
 }
 
 func hasAnyPrefix(key string, prefixes []string) bool {
