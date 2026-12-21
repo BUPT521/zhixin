@@ -796,11 +796,18 @@ func (s *Store) DeleteBefore(ctx context.Context, before time.Time) (int64, erro
 // 小写之后交给查询；列表不带诊断摘要。
 func (s *Store) ListFeedback(ctx context.Context, query string, limit, offset int) ([]feedback.ListItem, int, error) {
 	query = strings.ToLower(strings.TrimSpace(query))
-	total, err := s.q.CountFeedback(ctx, query)
+	// 避免在统计总数和读取分页之间收到新反馈或发生清理，导致总数与列表不一致。
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	total, err := q.CountFeedback(ctx, query)
 	if err != nil {
 		return nil, 0, fmt.Errorf("pg: 统计反馈失败: %w", err)
 	}
-	rows, err := s.q.ListFeedback(ctx, db.ListFeedbackParams{
+	rows, err := q.ListFeedback(ctx, db.ListFeedbackParams{
 		Query:     query,
 		RowLimit:  int32(limit),
 		RowOffset: int32(offset),

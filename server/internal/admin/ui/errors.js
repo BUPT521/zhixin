@@ -1,4 +1,4 @@
-import { $, api, el, number, setBanner, clearBanner } from './shared.js';
+import { $, api, el, number, toast, setBanner, clearBanner } from './shared.js';
 
 const state = {
   issues: [],
@@ -128,8 +128,34 @@ function updateIssueFacts(issue) {
   $('#error-issue-first').textContent = fullTime(issue.first_seen);
   $('#error-issue-last').textContent = fullTime(issue.last_seen);
   $('#error-issue-state').textContent = issueState(issue);
-  $('#error-external-link').href = '/errors/zhixin/issues/' + encodeURIComponent(issue.id);
+  $('#error-toggle-status').textContent = issue.resolved ? '重新打开' : '标记已解决';
+  $('#error-external-link').href = 'https://zhixin.chensiyuan.work/errors/zhixin/issues/' + encodeURIComponent(issue.id);
 }
+
+$('#error-toggle-status').addEventListener('click', async () => {
+  const button = $('#error-toggle-status');
+  const issue = state.issue;
+  if (!issue || button.disabled) return;
+  button.disabled = true;
+  state.detailRequest?.abort();
+  state.detailRequest = null;
+  const status = issue.resolved ? 'unresolved' : 'resolved';
+  try {
+    const updated = await api('PUT', '/errors/issues/' + encodeURIComponent(issue.id), { status });
+    if ($('#app').hidden) return;
+    if (state.issue === issue) {
+      state.issue = updated;
+      updateIssueFacts(updated);
+      clearBanner('error-detail-banner');
+    }
+    toast(updated.resolved ? '问题已标记为已解决。' : '问题已重新打开。');
+    await loadErrors(false);
+  } catch (err) {
+    if (!$('#app').hidden) toast('更新问题状态失败：' + err.message, { error: true });
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function loadIssueDetail(id) {
   state.detailRequest?.abort();
@@ -267,6 +293,18 @@ function renderEventDetail(detail) {
       extra ? el('div', { class: 'sub stack-frame-extra' }, extra) : null,
     ));
   });
+  const appFrames = frames.querySelectorAll('.is-app').length;
+  if (appFrames && appFrames < ordered.length) {
+    const filter = el('button', { type: 'button', class: 'ghost sm', 'aria-pressed': 'false',
+      onclick: () => {
+        const onlyApp = filter.getAttribute('aria-pressed') !== 'true';
+        filter.setAttribute('aria-pressed', String(onlyApp));
+        for (const frame of frames.querySelectorAll('.stack-frame:not(.is-app)')) frame.hidden = onlyApp;
+        filter.textContent = onlyApp ? '显示全部堆栈帧' : '只看应用帧（' + appFrames + '）';
+      },
+    }, '只看应用帧（' + appFrames + '）');
+    box.append(filter);
+  }
   box.append(frames);
 }
 
@@ -292,27 +330,39 @@ $('#refresh-errors').addEventListener('click', () => loadErrors(false));
 $('#errors-more').addEventListener('click', () => loadErrors(true));
 $('#error-events-more').addEventListener('click', () => loadEvents(true));
 
-function resetErrors() {
-  state.request?.abort();
+function clearIssue() {
   state.detailRequest?.abort();
   state.eventsRequest?.abort();
   state.eventRequest?.abort();
-  state.issues = [];
-  state.nextCursor = '';
-  state.total = 0;
+  state.detailRequest = state.eventsRequest = state.eventRequest = null;
   state.issue = null;
   state.events = [];
   state.eventsNextCursor = '';
   state.eventsTotal = 0;
   state.selectedEventId = '';
+  $('#error-event-list').replaceChildren();
+  $('#error-event-detail').replaceChildren();
+  $('#error-issue-title').textContent = '';
+  $('#error-issue-type').textContent = '';
+}
+
+$('#error-detail-dialog').addEventListener('close', () => {
+  if (!$('#error-detail-dialog').open) clearIssue();
+});
+
+function resetErrors() {
+  state.request?.abort();
+  state.request = null;
+  state.issues = [];
+  state.nextCursor = '';
+  state.total = 0;
+  clearIssue();
   $('#errors-rows').replaceChildren();
   $('#errors-summary').textContent = '';
   $('#errors-report').hidden = true;
   $('#errors-unconfigured').hidden = true;
   clearBanner('errors-status-banner');
   clearBanner('error-detail-banner');
-  $('#error-event-list').replaceChildren();
-  $('#error-event-detail').replaceChildren();
   $('#error-detail-dialog').close();
 }
 

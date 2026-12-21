@@ -3,6 +3,7 @@ import { $, api, el, number, moment, toast, copyText, copyChip, askConfirm, show
 const state = { feedback: [], feedbackTotal: 0, feedbackLimit: 20, feedbackOffset: 0, feedbackQuery: '' };
 let feedbackRequest;
 let feedbackDetail = null;
+let detailRequest;
 let feedbackSearchTimer;
 
 function feedbackRow(item) {
@@ -70,10 +71,14 @@ async function loadFeedback() {
     if (feedbackRequest !== controller) return;
     state.feedback = data.data || [];
     state.feedbackTotal = data.total || 0;
+    if (!state.feedback.length && state.feedbackOffset > 0 && state.feedbackOffset >= state.feedbackTotal) {
+      state.feedbackOffset = Math.max(0, Math.ceil(state.feedbackTotal / state.feedbackLimit) - 1) * state.feedbackLimit;
+      return loadFeedback();
+    }
     renderFeedback();
     clearBanner(status);
   } catch (err) {
-    if (err.name === 'AbortError') return;
+    if (controller.signal.aborted || feedbackRequest !== controller) return;
     state.feedback = [];
     state.feedbackTotal = 0;
     renderFeedback();
@@ -114,8 +119,12 @@ $('#feedback-next').addEventListener('click', () => {
 });
 
 async function openFeedback(item) {
+  detailRequest?.abort();
+  const current = new AbortController();
+  detailRequest = current;
   try {
-    const detail = await api('GET', '/feedback/' + encodeURIComponent(item.id));
+    const detail = await api('GET', '/feedback/' + encodeURIComponent(item.id), null, current.signal);
+    if (current.signal.aborted || detailRequest !== current) return;
     feedbackDetail = detail;
     $('#feedback-created').textContent = moment(detail.created_at) || '—';
     $('#feedback-version').textContent = detail.app_version || '—';
@@ -131,9 +140,25 @@ async function openFeedback(item) {
     clearError('feedback-error');
     $('#feedback-dialog').showModal();
   } catch (err) {
-    toast(err.message, { error: true });
+    if (!current.signal.aborted) toast(err.message, { error: true });
+  } finally {
+    if (detailRequest === current) detailRequest = null;
   }
 }
+
+function clearFeedbackDetail() {
+  feedbackDetail = null;
+  for (const field of ['created', 'version', 'platform', 'contact', 'id', 'content', 'diagnostics']) {
+    $('#feedback-' + field).textContent = '';
+  }
+}
+
+$('#feedback-dialog').addEventListener('close', () => {
+  if (!$('#feedback-dialog').open) clearFeedbackDetail();
+});
+$('#feedback-copy-content').addEventListener('click', () => {
+  if (feedbackDetail) copyText(feedbackDetail.content, '已复制反馈正文');
+});
 
 $('#feedback-copy-id').addEventListener('click', () => {
   if (feedbackDetail) copyText(feedbackDetail.id, `已复制反馈编号 ${feedbackDetail.id}`);
@@ -146,24 +171,24 @@ $('#feedback-delete').addEventListener('click', async () => {
   if (!feedbackDetail) return;
   const btn = $('#feedback-delete');
   if (btn.disabled) return;
+  const target = feedbackDetail;
   const ok = await askConfirm({
     title: '删除这条反馈？',
     message: '正文与诊断摘要将一起删除，无法恢复。保留期到期的反馈本来会由每日清理删除。',
     ok: '删除',
     danger: true,
   });
-  if (!ok) return;
+  if (!ok || feedbackDetail !== target) return;
   btn.disabled = true;
   try {
-    await api('DELETE', '/feedback/' + encodeURIComponent(feedbackDetail.id));
-    $('#feedback-dialog').close();
+    await api('DELETE', '/feedback/' + encodeURIComponent(target.id));
+    if ($('#app').hidden) return;
+    if (feedbackDetail === target) $('#feedback-dialog').close();
     toast('反馈已删除。');
-    if (state.feedback.length === 1 && state.feedbackOffset > 0) {
-      state.feedbackOffset = Math.max(0, state.feedbackOffset - state.feedbackLimit);
-    }
     await loadFeedback();
   } catch (err) {
-    showError('feedback-error', err.message);
+    if (feedbackDetail === target) showError('feedback-error', err.message);
+    else if (!$('#app').hidden) toast(err.message, { error: true });
   } finally {
     btn.disabled = false;
   }
@@ -171,6 +196,8 @@ $('#feedback-delete').addEventListener('click', async () => {
 
 function resetFeedback() {
   feedbackRequest?.abort();
+  feedbackRequest = null;
+  detailRequest?.abort();
   clearTimeout(feedbackSearchTimer);
   state.feedback = [];
   state.feedbackTotal = 0;
@@ -178,7 +205,9 @@ function resetFeedback() {
   state.feedbackQuery = '';
   $('#feedback-search').value = '';
   syncSearchField($('#feedback-search'));
-  feedbackDetail = null;
+  clearFeedbackDetail();
+  renderFeedback();
+  clearBanner($('#feedback-status'));
 }
 
 export { loadFeedback, resetFeedback };

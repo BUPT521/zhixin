@@ -107,13 +107,7 @@ SELECT count(DISTINCT user_id)::bigint AS users
 FROM user_active
 WHERE day >= sqlc.arg(since)::date;
 
--- 功能使用率的安装级分母：全设备日活的去重安装数；登录设备当天没有使用任何受
--- 统计功能时同样在分母里。分子按功能去重；名单之外的旧值不会进入白名单统计。
--- name: FeatureActiveInstallsSince :one
-SELECT count(DISTINCT install_hash)::bigint AS installs
-FROM device_active
-WHERE day >= sqlc.arg(since)::date;
-
+-- 功能使用率复用全设备活跃统计作为分母，各功能的使用安装数按区间去重。
 -- name: FeatureUsedInstallsSince :many
 SELECT feature, count(DISTINCT install_hash)::bigint AS installs
 FROM install_feature_active
@@ -121,16 +115,9 @@ WHERE day >= sqlc.arg(since)::date
 GROUP BY feature
 ORDER BY feature;
 
--- 功能使用趋势的逐日分母与逐日分子都按（安装哈希、日期）去重。
--- name: FeatureActiveDailySince :many
-SELECT day, count(DISTINCT install_hash)::bigint AS installs
-FROM device_active
-WHERE day >= sqlc.arg(since)::date
-GROUP BY day
-ORDER BY day;
-
+-- 主键已保证同一安装、日期与功能只有一行。
 -- name: FeatureUsedDailySince :many
-SELECT day, feature, count(DISTINCT install_hash)::bigint AS installs
+SELECT day, feature, count(*)::bigint AS installs
 FROM install_feature_active
 WHERE day >= sqlc.arg(since)::date
 GROUP BY day, feature

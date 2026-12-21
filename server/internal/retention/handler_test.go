@@ -57,6 +57,29 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
+func TestFeatureLimitBeforeDeduplication(t *testing.T) {
+	store := OpenTestStore(t)
+	c := newTestServer(t, store, nil)
+	features := make([]string, MaxFeatures+1)
+	for i := range features {
+		features[i] = "search"
+	}
+	for _, endpoint := range []string{"active", "device", "features"} {
+		path := "/v1/telemetry/" + endpoint
+		body := map[string]any{"install_id": "0123456789abcdef", "features": features}
+		if code, _ := postTelemetry(t, c, path, body); code != http.StatusBadRequest {
+			t.Errorf("%s: 17 entries returned %d", path, code)
+		}
+		body["features"] = features[:MaxFeatures]
+		if code, _ := postTelemetry(t, c, path, body); code != http.StatusNoContent {
+			t.Errorf("%s: 16 entries returned %d", path, code)
+		}
+	}
+	if n := store.count(t, "SELECT count(*) FROM install_feature_active"); n != 1 {
+		t.Fatalf("feature rows = %d", n)
+	}
+}
+
 func TestReportStoresOneRowPerInstallPerDay(t *testing.T) {
 	store := OpenTestStore(t, "u1", "user-1")
 	c := newTestServer(t, store, nil)

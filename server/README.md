@@ -387,6 +387,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 | `GET /admin/v1/key-usage?days=7` | 只读对账：返回区间内每把接入密钥的已结算与在途用量、缓存命中、尝试与失败次数、最近使用与撤销状态，对话与嵌入分开，访问令牌的调用记在 `key_id` 为空的一行；PDF 解析只能由访问令牌调用，不计入这个视图，在账号详情里核对 |
 | `GET /admin/v1/retention?days=30` | 只读：返回区间内每天的匿名安装数与登录账号数，以及按首次出现日分组的 7 日与 28 日留存；`days` 允许 1 至 180，默认 30 |
 | `GET /admin/v1/errors/issues?status=&limit=&cursor=` | 只读代理 GlitchTip：`status` 取 `all`、`unresolved`、`resolved`、`ignored`，默认 `unresolved`；`limit` 为 1 至 100，默认 25，`cursor` 为上一页的 `next_cursor`；返回问题摘要与下一页游标，未配置时返回 503 `errors_not_configured` |
+| `PUT /admin/v1/errors/issues/{id}` | 仅接受 `status` 为 `resolved` 或 `unresolved`，返回更新后的问题摘要 |
 | `GET /admin/v1/errors/issues/{id}` | 只读读取一个错误问题的类型、摘要、事件数、首次与最近时间、是否已解决或静默；不存在时返回 404 |
 | `GET /admin/v1/errors/issues/{id}/events?limit=&cursor=` | 只读列出问题下的事件编号、时间、平台、类型与摘要，`limit` 为 1 至 100，默认 20；单页游标用响应里的 `next_cursor` |
 | `GET /admin/v1/errors/issues/{id}/events/{event_id}` | 只读读取单事件的堆栈；只返回文件名、函数、模块、包、行列与 `inApp`，不含原始事件里的 `vars`、请求头或用户信息 |
@@ -424,11 +425,11 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 “反馈”页按编号、正文、联系邮箱、版本或平台搜索，列表显示提交时间、版本与平台、正文前三行与联系邮箱；打开一条反馈时读取全文与诊断摘要，删除按钮放在弹窗里，二次确认之后才提交。列表不返回诊断摘要，正文在列表里只显示前三行，是为了让一页二十条仍然便于浏览；诊断摘要至多 64 KiB，只在单条读取时返回。反馈不绑定账号，删除一条不通知提交人，保留期到期的行仍由每日清理删除。页面读的是 `feedback` 一张表，不新增表与列，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。
 
-“错误上报”页签在“运营管理”分组里，只读显示 GlitchTip 的问题列表、状态筛选、问题详情、事件列表与堆栈；列表按上游游标“加载更多”，空列表、读取失败与未配置各有状态说明。GlitchTip 地址与只读令牌由 `ZHIXIN_GLITCHTIP_URL` 与 `ZHIXIN_GLITCHTIP_TOKEN` 配置，只在 Go 服务端使用，浏览器只拿管理令牌；未配置时接口返回 503 `errors_not_configured`，页签显示“未配置”，其他后台页签仍读 PostgreSQL。上游异常、超时与无效响应分别映射为 502 `upstream_failed` 或 503 `unavailable`，响应不带令牌与上游正文。第一版没有解决、静默或删除操作，取舍见 [ADR-0137](../docs/adr/0137-管理后台只读查看错误上报.md)。
+“错误上报”页签在“运营管理”分组里，显示 GlitchTip 的问题列表、状态筛选、问题详情、事件列表与堆栈；列表按上游游标“加载更多”，空列表、读取失败与未配置各有状态说明。GlitchTip 地址与令牌由 `ZHIXIN_GLITCHTIP_URL` 与 `ZHIXIN_GLITCHTIP_TOKEN` 配置，只在 Go 服务端使用，浏览器只拿管理令牌；未配置时接口返回 503 `errors_not_configured`，页签显示“未配置”，其他后台页签仍读 PostgreSQL。上游异常、超时与无效响应分别映射为 502 `upstream_failed` 或 503 `unavailable`，响应不带令牌与上游正文。管理员可以在详情中标记已解决或重新打开问题，页面按当前筛选条件刷新列表，取舍见 [ADR-0161](../docs/adr/0161-管理后台的错误解决与重新打开.md)。
 
 ## 错误上报
 
-客户端错误事件发到项目组自建的 GlitchTip 7.0.1，服务端入口仍是 `https://zhixin.chensiyuan.work/errors/`，使用 `BASE_PATH=/errors` 与单独 PostgreSQL 数据库；Go 服务不接收客户端错误事件，只在管理后台通过只读令牌代理查询问题和事件，客户端仍通过 `SENTRY_DSN` 把事件发到 GlitchTip，初始化关闭自动会话跟踪，事件过滤与开关仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md)。实例、只读令牌、告警、备份与旧实例回退步骤见[运维手册](运维手册.md#419-自建错误上报glitchtip)与 [ADR-0136](../docs/adr/0136-错误上报改用自建GlitchTip.md)。
+客户端错误事件发到项目组自建的 GlitchTip 7.0.1，服务端入口仍是 `https://zhixin.chensiyuan.work/errors/`，使用 `BASE_PATH=/errors` 与单独 PostgreSQL 数据库；Go 服务不接收客户端错误事件，在管理后台代理查询问题和事件并更新问题状态，客户端仍通过 `SENTRY_DSN` 把事件发到 GlitchTip，初始化关闭自动会话跟踪，事件过滤与开关仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md)。实例、令牌、告警、备份与旧实例回退步骤见[运维手册](运维手册.md#419-自建错误上报glitchtip)与 [ADR-0136](../docs/adr/0136-错误上报改用自建GlitchTip.md)。
 
 ## 更新检查
 
@@ -631,7 +632,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_ADMIN_RATE` | `0.05` | 管理令牌校验失败按来源地址的补充速率（个/秒），设 `0` 关闭 |
 | `ZHIXIN_ADMIN_BURST` | `5` | 管理令牌校验失败的桶容量 |
 | `ZHIXIN_GLITCHTIP_URL` | 空 | 服务端访问 GlitchTip 的基地址，应包含路径前缀，例如 `http://127.0.0.1:8100/errors`；与下一项同时为空时错误页签显示未配置，只配一项或地址无效时拒绝启动 |
-| `ZHIXIN_GLITCHTIP_TOKEN` | 空 | GlitchTip 只读 API 令牌（作用域 `event:read`）；只在服务端使用，不进仓库、日志或浏览器；轮换时更新服务器环境并重启服务 |
+| `ZHIXIN_GLITCHTIP_TOKEN` | 空 | GlitchTip 专用 API 令牌（作用域 `event:read` 和 `event:write`）；只在服务端使用，不进仓库、日志或浏览器；轮换时更新服务器环境并重启服务 |
 | `ZHIXIN_SECRET_KEY` | 空 | 加密来源 key 的 32 字节密钥（base64）；启用后台时必填，新密文只用这一把 |
 | `ZHIXIN_SECRET_KEY_PREVIOUS` | 空 | 主密钥轮换期间上一把主密钥（32 字节 base64，格式同 `ZHIXIN_SECRET_KEY`）；只用于读取旧密文，新密文仍用 `ZHIXIN_SECRET_KEY` 写入，重加密完成后删除，删掉后旧密文无法解密 |
 | `ZHIXIN_LEGACY_PASSWORD_DEADLINE` | 空 | 旧 Argon2id 参数摘要的最后升级期限（RFC3339，例如 `2027-01-01T00:00:00Z`）；为空表示不设截止；到期后旧摘要的密码登录返回 403 `password_upgrade_required`；格式不合法时拒绝启动 |

@@ -1,6 +1,6 @@
-// Package glitchtip 是管理后台读取自建 GlitchTip 的只读 HTTP 客户端。
+// Package glitchtip 是管理后台访问自建 GlitchTip 的 HTTP 客户端。
 //
-// 客户端只访问问题与事件接口，不执行解决、静默或其他写操作。只读令牌只放在
+// 客户端读取问题和事件，写入仅限解决与重新打开问题。令牌只放在
 // Authorization 头里，错误与日志都不带令牌、响应正文或上游请求头。
 package glitchtip
 
@@ -109,14 +109,14 @@ type EventDetail struct {
 	Frames    []Frame
 }
 
-// Client 是只读 GlitchTip 客户端。
+// Client 是 GlitchTip 客户端。
 type Client struct {
 	base  string
 	token string
 	http  *http.Client
 }
 
-// New 校验基地址与令牌，构造带短超时的只读客户端。基地址可以带路径前缀。
+// New 校验基地址与令牌，构造带短超时的客户端。基地址可以带路径前缀。
 func New(baseURL, token string, timeout time.Duration) (*Client, error) {
 	baseURL = strings.TrimSpace(baseURL)
 	token = strings.TrimSpace(token)
@@ -162,12 +162,19 @@ func (c *Client) get(ctx context.Context, endpoint string, query url.Values, dst
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	return c.request(ctx, http.MethodGet, endpoint, nil, dst)
+}
+
+func (c *Client) request(ctx context.Context, method, endpoint string, payload io.Reader, dst any) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
 	if err != nil {
 		return nil, errors.New("glitchtip request could not be created")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("glitchtip request failed: %w", err)
@@ -339,6 +346,23 @@ func (c *Client) GetIssue(ctx context.Context, issueID string) (Issue, error) {
 	var raw issueWire
 	if _, err := c.get(ctx, c.endpoint("issues", issueID), nil, &raw); err != nil {
 		return Issue{}, err
+	}
+	return issueFromWire(raw)
+}
+
+// SetResolved 只构造两种状态，避免将浏览器提供的其他字段转发到上游。
+func (c *Client) SetResolved(ctx context.Context, id string, resolved bool) (Issue, error) {
+	status := "unresolved"
+	if resolved {
+		status = "resolved"
+	}
+	body := strings.NewReader(`{"status":"` + status + `"}`)
+	var raw issueWire
+	if _, err := c.request(ctx, http.MethodPut, c.endpoint("issues", id), body, &raw); err != nil {
+		return Issue{}, err
+	}
+	if string(raw.ID) != id || raw.Status != status {
+		return Issue{}, ErrInvalidResponse
 	}
 	return issueFromWire(raw)
 }

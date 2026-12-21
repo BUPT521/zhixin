@@ -54,7 +54,7 @@ const attachmentRowPruneInterval = 6 * time.Hour
 // 留存视图。
 type RetentionStore interface {
 	retention.Store
-	retention.Reader
+	retention.SnapshotSource
 }
 
 // Stores groups the PostgreSQL and object storage dependencies.

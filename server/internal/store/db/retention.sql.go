@@ -223,57 +223,8 @@ func (q *Queries) DistinctUserActiveSince(ctx context.Context, since pgtype.Date
 	return users, err
 }
 
-const featureActiveDailySince = `-- name: FeatureActiveDailySince :many
-SELECT day, count(DISTINCT install_hash)::bigint AS installs
-FROM device_active
-WHERE day >= $1::date
-GROUP BY day
-ORDER BY day
-`
-
-type FeatureActiveDailySinceRow struct {
-	Day      pgtype.Date
-	Installs int64
-}
-
-// 功能使用趋势的逐日分母与逐日分子都按（安装哈希、日期）去重。
-func (q *Queries) FeatureActiveDailySince(ctx context.Context, since pgtype.Date) ([]FeatureActiveDailySinceRow, error) {
-	rows, err := q.db.Query(ctx, featureActiveDailySince, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []FeatureActiveDailySinceRow{}
-	for rows.Next() {
-		var i FeatureActiveDailySinceRow
-		if err := rows.Scan(&i.Day, &i.Installs); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const featureActiveInstallsSince = `-- name: FeatureActiveInstallsSince :one
-SELECT count(DISTINCT install_hash)::bigint AS installs
-FROM device_active
-WHERE day >= $1::date
-`
-
-// 功能使用率的安装级分母：全设备日活的去重安装数；登录设备当天没有使用任何受
-// 统计功能时同样在分母里。分子按功能去重；名单之外的旧值不会进入白名单统计。
-func (q *Queries) FeatureActiveInstallsSince(ctx context.Context, since pgtype.Date) (int64, error) {
-	row := q.db.QueryRow(ctx, featureActiveInstallsSince, since)
-	var installs int64
-	err := row.Scan(&installs)
-	return installs, err
-}
-
 const featureUsedDailySince = `-- name: FeatureUsedDailySince :many
-SELECT day, feature, count(DISTINCT install_hash)::bigint AS installs
+SELECT day, feature, count(*)::bigint AS installs
 FROM install_feature_active
 WHERE day >= $1::date
 GROUP BY day, feature
@@ -286,6 +237,7 @@ type FeatureUsedDailySinceRow struct {
 	Installs int64
 }
 
+// 主键已保证同一安装、日期与功能只有一行。
 func (q *Queries) FeatureUsedDailySince(ctx context.Context, since pgtype.Date) ([]FeatureUsedDailySinceRow, error) {
 	rows, err := q.db.Query(ctx, featureUsedDailySince, since)
 	if err != nil {
@@ -319,6 +271,7 @@ type FeatureUsedInstallsSinceRow struct {
 	Installs int64
 }
 
+// 功能使用率复用全设备活跃统计作为分母，各功能的使用安装数按区间去重。
 func (q *Queries) FeatureUsedInstallsSince(ctx context.Context, since pgtype.Date) ([]FeatureUsedInstallsSinceRow, error) {
 	rows, err := q.db.Query(ctx, featureUsedInstallsSince, since)
 	if err != nil {

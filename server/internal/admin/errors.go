@@ -25,7 +25,7 @@ var (
 	errorEventIDPattern = regexp.MustCompile(`^[0-9a-fA-F-]{32,36}$`)
 )
 
-// ErrorsAdmin 承载管理后台的只读 GlitchTip 代理接口。
+// ErrorsAdmin 承载管理后台的 GlitchTip 代理接口。
 type ErrorsAdmin struct {
 	client *glitchtip.Client
 	log    *slog.Logger
@@ -70,17 +70,17 @@ func (a *ErrorsAdmin) upstreamFailed(w http.ResponseWriter, r *http.Request, err
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "错误问题或事件不存在")
 			return
 		}
-		a.log.Warn("glitchtip read failed", slog.Int("status", http.StatusNotFound))
+		a.log.Warn("glitchtip request failed", slog.Int("status", http.StatusNotFound))
 		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "错误上报服务返回异常")
 		return
 	}
 	var statusErr *glitchtip.StatusError
 	switch {
 	case errors.As(err, &statusErr):
-		a.log.Warn("glitchtip read failed", slog.Int("status", statusErr.StatusCode))
+		a.log.Warn("glitchtip request failed", slog.Int("status", statusErr.StatusCode))
 		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "错误上报服务返回异常")
 	case errors.Is(err, glitchtip.ErrInvalidResponse), errors.Is(err, glitchtip.ErrResponseTooLarge):
-		a.log.Warn("glitchtip read failed", slog.String("error", err.Error()))
+		a.log.Warn("glitchtip request failed", slog.String("error", err.Error()))
 		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "错误上报服务返回异常")
 	default:
 		// 网络错误可能带内部地址，只写日志排查；响应保持通用说明，绝不带令牌。
@@ -149,6 +149,37 @@ func (a *ErrorsAdmin) GetIssue(w http.ResponseWriter, r *http.Request, id string
 	}
 	item, err := a.client.GetIssue(r.Context(), id)
 	if err != nil {
+		a.upstreamFailed(w, r, err, true)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, issueDTO(item))
+}
+
+func (a *ErrorsAdmin) UpdateIssue(w http.ResponseWriter, r *http.Request, id string) {
+	if !a.configured(w, r) {
+		return
+	}
+	if !validIssueID(id) {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "issue id must be digits")
+		return
+	}
+	var in api.PutAdminV1ErrorsIssuesIdJSONRequestBody
+	if !httpx.DecodeJSON(w, r, 1024, &in) {
+		return
+	}
+	if !in.Status.Valid() {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "status must be resolved or unresolved")
+		return
+	}
+	item, err := a.client.SetResolved(r.Context(), id, in.Status == api.Resolved)
+	a.log.Info("admin audit", slog.String("action", "errors.status"), slog.String("issue_id", id),
+		slog.String("status", string(in.Status)), slog.Bool("success", err == nil), slog.String("request_id", httpx.RequestIDFrom(r.Context())))
+	if err != nil {
+		var statusErr *glitchtip.StatusError
+		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusForbidden {
+			httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "GlitchTip 拒绝更新，请核对服务端令牌的 event:write 权限")
+			return
+		}
 		a.upstreamFailed(w, r, err, true)
 		return
 	}

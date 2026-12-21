@@ -3,6 +3,7 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -47,6 +48,9 @@ func Offset(value *int) (int, error) {
 
 // Query 校验搜索词的长度，超过 MaxQuery 个字符时返回 ErrQuery；整理空白由调用方做。
 func Query(value string) error {
+	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
+		return errors.New("query contains invalid text")
+	}
 	if utf8.RuneCountInString(value) > MaxQuery {
 		return ErrQuery
 	}

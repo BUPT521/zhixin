@@ -12,7 +12,7 @@ type TestStore struct {
 }
 type TestBackend interface {
 	Store
-	Reader
+	SnapshotSource
 }
 
 // 由外部测试包装配，避免业务包反向导入 pg。

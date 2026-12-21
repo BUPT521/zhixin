@@ -85,16 +85,15 @@ func normalizePing(p Ping) (appVersion, platform string, features []string, err 
 	if platform != "" && !platformSet[platform] {
 		return "", "", nil, ErrInvalid
 	}
-	// 先去重再取并集，避免重复项占满上限；输出按白名单顺序固定，便于测试与报表。
+	if len(p.Features) > MaxFeatures {
+		return "", "", nil, ErrInvalid
+	}
 	seen := map[string]bool{}
 	for _, feature := range p.Features {
 		if !featureSet[feature] {
 			return "", "", nil, ErrInvalid
 		}
 		seen[feature] = true
-	}
-	if len(seen) > MaxFeatures {
-		return "", "", nil, ErrInvalid
 	}
 	features = make([]string, 0, len(seen))
 	for _, feature := range FeatureNames {

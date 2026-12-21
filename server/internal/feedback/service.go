@@ -99,10 +99,13 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Receipt, error) {
 
 // prepare 做纯校验与规范化，不碰存储，方便单独核对边界。
 func prepare(sub Submission) (Item, error) {
-	content := strings.TrimSpace(sub.Content)
-	if !utf8.ValidString(content) {
-		return Item{}, ErrInvalidInput
+	// PostgreSQL 的 text 不接受 NUL，须在写库前按输入错误处理。
+	for _, value := range []string{sub.Content, sub.Contact, sub.AppVersion, sub.Platform, sub.Diagnostics} {
+		if strings.IndexByte(value, 0) >= 0 || !utf8.ValidString(value) {
+			return Item{}, ErrInvalidInput
+		}
 	}
+	content := strings.TrimSpace(sub.Content)
 	if n := utf8.RuneCountInString(content); n < 1 || n > MaxContentRunes {
 		return Item{}, ErrInvalidInput
 	}
@@ -111,15 +114,15 @@ func prepare(sub Submission) (Item, error) {
 		return Item{}, err
 	}
 	appVersion := strings.TrimSpace(sub.AppVersion)
-	if !utf8.ValidString(appVersion) || utf8.RuneCountInString(appVersion) > MaxAppVersionRunes {
+	if utf8.RuneCountInString(appVersion) > MaxAppVersionRunes {
 		return Item{}, ErrInvalidInput
 	}
 	platform := strings.TrimSpace(sub.Platform)
-	if !utf8.ValidString(platform) || utf8.RuneCountInString(platform) > MaxPlatformRunes {
+	if utf8.RuneCountInString(platform) > MaxPlatformRunes {
 		return Item{}, ErrInvalidInput
 	}
 	diagnostics := strings.TrimSpace(sub.Diagnostics)
-	if !utf8.ValidString(diagnostics) || len(diagnostics) > MaxDiagnosticsBytes {
+	if len(diagnostics) > MaxDiagnosticsBytes {
 		return Item{}, ErrInvalidInput
 	}
 	return Item{

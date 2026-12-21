@@ -48,6 +48,21 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
+func TestSubmitRejectsNULBeforeStorage(t *testing.T) {
+	store := OpenTestStore(t)
+	c := newTestServer(t, store, nil)
+	for _, field := range []string{"content", "app_version", "platform", "diagnostics", "contact"} {
+		body := map[string]string{"content": "example"}
+		body[field] = "a\x00b"
+		if code, _ := submit(t, c, body); code != http.StatusBadRequest {
+			t.Errorf("%s: got %d", field, code)
+		}
+	}
+	if len(store.snapshot(t)) != 0 {
+		t.Fatal("invalid submissions persisted")
+	}
+}
+
 func TestSubmitStoresFeedback(t *testing.T) {
 	store := OpenTestStore(t)
 	c := newTestServer(t, store, nil)

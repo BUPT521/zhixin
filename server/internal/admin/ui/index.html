@@ -323,14 +323,14 @@
           <div class="card-head">
             <div class="card-title-row">
               <h2 id="retention-cohort-title">按首次出现日的留存</h2>
-              <span class="tag">首次当天不算回访</span>
+              <span class="tag">首次当天不算回访，观察期截至昨日</span>
             </div>
             <p id="retention-summary" class="hint small-hint"></p>
           </div>
           <p id="retention-cohort-empty" class="empty" hidden>所选范围内还没有匿名安装的记录。</p>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-cohort-title" tabindex="0">
             <table class="grid usage-table retention-table">
-              <thead><tr><th scope="col">首次出现</th><th scope="col">新增安装</th><th scope="col">7 日回访</th><th scope="col">7 日留存</th><th scope="col">28 日回访</th><th scope="col">28 日留存</th></tr></thead>
+              <thead><tr><th scope="col">首次出现</th><th scope="col">首次上报的匿名安装</th><th scope="col">7 日回访</th><th scope="col">7 日留存</th><th scope="col">28 日回访</th><th scope="col">28 日留存</th></tr></thead>
               <tbody id="retention-cohort-rows"></tbody>
             </table>
           </div>
@@ -354,13 +354,13 @@
           <div class="card-head">
             <div>
               <h2 id="retention-share-title">版本与平台分布</h2>
-              <p class="hint small-hint">所选区间内全设备日活中有版本或平台记录的安装，按安装哈希去重；未提供版本或平台的旧客户端不在分布里。</p>
+              <p class="hint small-hint">每个版本或平台分别统计区间内的不同安装数，占比的分母是同一维度各行安装数之和。同一设备升级后会分别计入新旧版本，未上报的字段不参与统计。</p>
             </div>
           </div>
           <p id="retention-share-empty" class="empty" hidden>所选区间还没有带版本或平台记录的全设备日活。</p>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-share-title" tabindex="0">
             <table class="grid usage-table retention-table">
-              <thead><tr><th scope="col">维度</th><th scope="col">版本 / 平台</th><th scope="col">安装数</th><th scope="col">占同维度安装比例</th></tr></thead>
+              <thead><tr><th scope="col">维度</th><th scope="col">版本 / 平台</th><th scope="col">安装数</th><th scope="col">占同维度合计</th></tr></thead>
               <tbody id="retention-share-rows"></tbody>
             </table>
           </div>
@@ -369,7 +369,7 @@
           <div class="card-head">
             <div>
               <h2 id="retention-feature-title">功能使用</h2>
-              <p class="hint small-hint">使用率 = 当天进入过该功能入口的安装数 / 当天全设备日活。分母是登录与未登录设备的安装哈希去重；当天没有进入八项功能任一入口的登录设备也在分母里。</p>
+              <p class="hint small-hint">各时段的使用率按进入该功能的安装数除以活跃设备数计算，两项分别去重。旧客户端可能只补报功能，使用数超过活跃数时显示“上报不完整”。</p>
             </div>
           </div>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-feature-title" tabindex="0">
@@ -395,7 +395,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">错误上报</h1>
-          <p class="hint">只读查看自建 GlitchTip 中的客户端问题、事件与堆栈；不会在浏览器保存 GlitchTip 令牌，也不提供解决或静默操作。</p>
+          <p class="hint">查看客户端问题、事件与堆栈，在详情中标记已解决或重新打开。状态与 GlitchTip 同步。</p>
           <p id="errors-summary" class="summary" aria-live="polite"></p>
         </div>
         <div class="panel-actions">
@@ -416,7 +416,7 @@
         <div class="card-head">
           <div>
             <h2>未配置</h2>
-            <p class="hint">服务端没有配置 GlitchTip 地址或只读令牌，错误上报页签暂不可用；其他后台功能不受影响。</p>
+            <p class="hint">服务端没有配置 GlitchTip 地址或令牌，错误上报页签暂不可用；其他后台功能不受影响。</p>
           </div>
         </div>
       </div>
@@ -428,7 +428,7 @@
           </table>
         </div>
         <div class="panel-actions"><button id="errors-more" class="ghost" type="button" hidden>加载更多</button></div>
-        <p class="hint card-footnote">问题列表、事件与堆栈来自自建 GlitchTip，后台通过只读令牌代查；堆栈不展示局部变量或原始事件字段。</p>
+        <p class="hint card-footnote">问题列表、事件与堆栈来自自建 GlitchTip，服务端仅提交问题状态，堆栈不展示局部变量或原始事件字段。</p>
       </div>
     </section>
 
@@ -788,7 +788,10 @@
       <div class="span-2"><dt>编号</dt><dd class="inline-copy"><span id="feedback-id" class="mono"></span><button type="button" id="feedback-copy-id" class="ghost sm">复制</button></dd></div>
     </dl>
     <section class="form-section">
-      <h3>反馈正文</h3>
+      <div class="section-head">
+        <h3>反馈正文</h3>
+        <button type="button" id="feedback-copy-content" class="ghost sm">复制正文</button>
+      </div>
       <div class="detail-box">
         <p id="feedback-content" class="feedback-text"></p>
       </div>
@@ -813,7 +816,7 @@
   <header class="dialog-head">
     <div class="dialog-heading">
       <h2 id="error-issue-title">错误问题</h2>
-      <p id="error-detail-desc" class="dialog-sub">问题摘要、事件与堆栈只读显示；在 GlitchTip 中打开后可查看完整上游页面。</p>
+      <p id="error-detail-desc" class="dialog-sub">状态变更会同步到 GlitchTip。查看原站详情需要单独登录。</p>
     </div>
     <button type="button" class="icon-button" data-close="error-detail-dialog" aria-label="关闭"></button>
   </header>
@@ -841,7 +844,8 @@
     </section>
   </div>
   <footer class="dialog-actions">
-    <a id="error-external-link" class="ghost sm" href="/errors/zhixin/issues/" target="_blank" rel="noopener noreferrer">在 GlitchTip 中打开</a>
+    <button id="error-toggle-status" type="button" class="ghost sm">标记已解决</button>
+    <a id="error-external-link" class="ghost sm" href="https://zhixin.chensiyuan.work/errors/zhixin/issues/" target="_blank" rel="noopener noreferrer">在 GlitchTip 中打开</a>
     <button type="button" class="ghost" data-close="error-detail-dialog">关闭</button>
   </footer>
 </dialog>
