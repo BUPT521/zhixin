@@ -20,6 +20,7 @@ import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
+import '../domain/rules/read_visibility.dart';
 import '../domain/rules/time_format.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
@@ -304,9 +305,11 @@ class LearningService {
   Stream<RecordsView> watchRecords({
     RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
+    ReadVisibility? visible,
   }) => runtime.watch(
     tables: ScreenTables.records,
     read: () => recordsView(filter: filter, limit: limit),
+    visible: visible,
   );
 
   Future<RecordsView> recordsView({

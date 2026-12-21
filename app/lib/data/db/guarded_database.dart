@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show DatabaseConnectionUser;
 
+import '../../domain/rules/read_visibility.dart';
 import 'database_gate.dart';
 import 'drift/app_database.dart';
 import 'live_queries.dart';
@@ -89,7 +90,8 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
   Stream<T> watch<T>({
     required Set<String> tables,
     required Future<T> Function() read,
-  }) => _live.watch(tables: tables, read: read);
+    ReadVisibility? visible,
+  }) => _live.watch(tables: tables, read: read, visible: visible);
 
   void notifyTables(Iterable<String> tables) =>
       gate.runWithoutScope(() => _changes.publish(tables));

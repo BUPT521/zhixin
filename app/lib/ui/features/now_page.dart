@@ -139,7 +139,10 @@ class _NowPageState extends State<NowPage>
   }
 
   Stream<NowHome> _createStream() =>
-      AppScope.of(context).study.continueLast.watchHome();
+      AppScope.of(context).study.continueLast.watchHome(
+        // 切到别的页签之后这一栏不再为写入反复读库，切回来补读一次。
+        visible: tabVisibilityOf(context),
+      );
 
   /// 换一条新流：读取失败之后就地点重试走这里，写入之后的重读由数据层完成。
   void _retry() {

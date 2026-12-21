@@ -222,7 +222,7 @@ void main() {
   });
 
   for (final reduceMotion in [false, true]) {
-    testWidgets('材料页签预读之后第一次打开直接是内容（减少动态效果：$reduceMotion）', (tester) async {
+    testWidgets('材料页签预读之后切过去补读一次显示内容（减少动态效果：$reduceMotion）', (tester) async {
       tester.binding.platformDispatcher.accessibilityFeaturesTestValue =
           FakeAccessibilityFeatures(disableAnimations: reduceMotion);
       addTearDown(
@@ -238,8 +238,9 @@ void main() {
       );
       await settle(tester);
 
-      // 底栏放行预读后，隐藏的材料页签已经订阅并读到内容，没有停在骨架上。
-      expect(find.text(title, skipOffstage: false), findsOneWidget);
+      // 底栏放行预读后，隐藏的材料页签已经建好并读过一次；隐藏期间新增的
+      // 材料只记失效，切过去补读一次后才显示。
+      expect(find.text(title, skipOffstage: false), findsNothing);
 
       await openLibrary(tester);
       await tester.tap(find.text(recordsTabMaterials).hitTestable());

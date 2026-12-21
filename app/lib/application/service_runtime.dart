@@ -1,4 +1,5 @@
 import '../data/db/live_queries.dart';
+import '../domain/rules/read_visibility.dart';
 import '../domain/rules/time_policy.dart';
 
 /// 模型调用失败时写进本机诊断记录；界面只拿归类后的说明。
@@ -50,10 +51,11 @@ class ServiceRuntime {
   Stream<T> watch<T>({
     required Set<String> tables,
     required Future<T> Function() read,
+    ReadVisibility? visible,
   }) {
     final queries = live;
     if (queries == null) return Stream.fromFuture(read());
-    return queries.watch(tables: tables, read: read);
+    return queries.watch(tables: tables, read: read, visible: visible);
   }
 
   /// 模型调用的类型、消息与调用栈只交给本机诊断记录，不进入界面说明。

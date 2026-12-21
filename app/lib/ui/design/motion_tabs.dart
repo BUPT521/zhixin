@@ -2,6 +2,75 @@ part of 'motion.dart';
 
 // 常驻页签栈、换周滑动与像素对齐。
 
+/// 一栏页签子树的显隐：本栏是否当前、外层是否可见，合成之后交给实时查询。
+///
+/// [TabSlideStack] 给每一栏挂一份：切走时置假，隐藏期间的表变更只记失效、不再
+/// 发起查询；切回来置真，订阅补读一次并回填最新结果。嵌套的页面栈把自己的显隐
+/// 接到外层这一份上，外栏隐藏时里层也按隐藏处理。
+class TabVisibility extends ChangeNotifier implements ReadVisibility {
+  TabVisibility({ReadVisibility? parent, bool shown = true})
+    : _parent = parent,
+      _shown = shown,
+      _value = shown && (parent?.value ?? true) {
+    _parent?.addListener(_sync);
+  }
+
+  ReadVisibility? _parent;
+  bool _shown;
+  bool _value;
+
+  @override
+  bool get value => _value;
+
+  /// 本栏是不是当前页签。
+  bool get shown => _shown;
+  set shown(bool next) {
+    if (_shown == next) return;
+    _shown = next;
+    _sync();
+  }
+
+  /// 外层的显隐；嵌套的页面栈在构建时接上外栏的这一份。
+  ReadVisibility? get parent => _parent;
+  set parent(ReadVisibility? next) {
+    if (identical(_parent, next)) return;
+    _parent?.removeListener(_sync);
+    _parent = next;
+    next?.addListener(_sync);
+    _sync();
+  }
+
+  void _sync() {
+    final next = _shown && (_parent?.value ?? true);
+    if (next == _value) return;
+    _value = next;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _parent?.removeListener(_sync);
+    _parent = null;
+    super.dispose();
+  }
+}
+
+/// 当前页签子树的显隐；二级页面没有页签栈，返回空，读取按始终可见处理。
+ReadVisibility? tabVisibilityOf(BuildContext context) => context
+    .dependOnInheritedWidgetOfExactType<_TabVisibilityScope>()
+    ?.visibility;
+
+/// 把一栏的显隐交给这一栏的子树；显隐变化走 [TabVisibility] 的通知，不重建子树。
+class _TabVisibilityScope extends InheritedWidget {
+  const _TabVisibilityScope({required this.visibility, required super.child});
+
+  final TabVisibility visibility;
+
+  @override
+  bool updateShouldNotify(_TabVisibilityScope oldWidget) =>
+      !identical(oldWidget.visibility, visibility);
+}
+
 /// 底栏与页面内页签用的常驻页面栈：换页时新页从切换方向滑入，
 /// 旧页向相反方向滑出，其余页面保持原状态（输入、筛选与滚动位置都不丢）。
 ///
@@ -692,7 +761,7 @@ class _TabSlideStackState extends State<TabSlideStack>
   }
 }
 
-class _TabLayer extends StatelessWidget {
+class _TabLayer extends StatefulWidget {
   const _TabLayer({
     required this.active,
     required this.visible,
@@ -726,37 +795,80 @@ class _TabLayer extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => _TabStage(
-    visible: visible,
-    // 滑出的那一栏还在画面上，但它已经不是当前页：控件查找、读屏与测试按
-    // 原来的口径只看得到当前栏。
-    onstage: active,
-    // 底栏几栏与页内页签都常驻在同一个路由子树里，不同栏可能给出同名 Hero
-    // 标签（“继续上次”的卡片与记录列表里的同一条记录都指向同一个学习页）。
-    // 共享元素只在当前可见的一栏参与转场，隐藏栏的标签不进入这一层的 Hero
-    // 查找，从任一栏推入的页面都能与可见栏正确配对。
-    child: HeroMode(
-      enabled: active,
-      child: ExcludeFocus(
-        excluding: !active,
-        child: TickerMode(
-          enabled: active,
-          child: PrimaryScrollScope(
-            active: active,
-            child: AnimatedBuilder(
-              animation: Listenable.merge([animation, dragTicks]),
-              // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
-              // 上面那一串包裹层都不随动画变化，放在 builder 的 child 里只建
-              // 一次；每帧新建的只有一个 Transform。
-              child: RepaintBoundary(
-                child: BackdropGroup(
-                  backdropKey: backdropKey,
-                  child: TabTransition(animation: animation, child: child),
+  State<_TabLayer> createState() => _TabLayerState();
+}
+
+class _TabLayerState extends State<_TabLayer> {
+  /// 这一栏子树的显隐，页面据此停读与补读。
+  TabVisibility? _visibility;
+  ReadVisibility? _parent;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final parent = tabVisibilityOf(context);
+    if (_visibility == null) {
+      _parent = parent;
+      _visibility = TabVisibility(parent: parent, shown: widget.active);
+    } else if (!identical(parent, _parent)) {
+      _parent = parent;
+      _visibility!.parent = parent;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _TabLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _visibility?.shown = widget.active;
+  }
+
+  @override
+  void dispose() {
+    _visibility?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _TabVisibilityScope(
+    visibility: _visibility!,
+    child: _TabStage(
+      visible: widget.visible,
+      // 滑出的那一栏还在画面上，但它已经不是当前页：控件查找、读屏与测试按
+      // 原来的口径只看得到当前栏。
+      onstage: widget.active,
+      // 底栏几栏与页内页签都常驻在同一个路由子树里，不同栏可能给出同名 Hero
+      // 标签（“继续上次”的卡片与记录列表里的同一条记录都指向同一个学习页）。
+      // 共享元素只在当前可见的一栏参与转场，隐藏栏的标签不进入这一层的 Hero
+      // 查找，从任一栏推入的页面都能与可见栏正确配对。
+      child: HeroMode(
+        enabled: widget.active,
+        child: ExcludeFocus(
+          excluding: !widget.active,
+          child: TickerMode(
+            enabled: widget.active,
+            child: PrimaryScrollScope(
+              active: widget.active,
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  widget.animation,
+                  widget.dragTicks,
+                ]),
+                // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
+                // 上面那一串包裹层都不随动画变化，放在 builder 的 child 里只建
+                // 一次；每帧新建的只有一个 Transform。
+                child: RepaintBoundary(
+                  child: BackdropGroup(
+                    backdropKey: widget.backdropKey,
+                    child: TabTransition(
+                      animation: widget.animation,
+                      child: widget.child,
+                    ),
+                  ),
                 ),
-              ),
-              builder: (context, child) => Transform.translate(
-                offset: Offset(dxAt(index), 0),
-                child: child,
+                builder: (context, child) => Transform.translate(
+                  offset: Offset(widget.dxAt(widget.index), 0),
+                  child: child,
+                ),
               ),
             ),
           ),
