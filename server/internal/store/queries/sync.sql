@@ -130,8 +130,9 @@ ORDER BY a.created_at, a.user_id, a.sha256
 LIMIT sqlc.arg(row_limit);
 
 -- 回收前加行锁复核：仍在宽限期之外，且当前没有任何活跃 sync_row 引用该哈希。
+-- 一并返回代次，删除索引行时按同一代次核对。
 -- name: ReclaimableAttachment :one
-SELECT a.sha256
+SELECT a.sha256, a.generation
 FROM attachment a
 JOIN sync_account s ON s.user_id = a.user_id
 WHERE a.user_id = sqlc.arg(user_id)

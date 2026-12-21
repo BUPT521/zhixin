@@ -28,11 +28,12 @@ type BlobStore struct {
 // NewBlobStore 建立附件存储；它不访问网络，连通性由 Store 的 Ping 负责。
 func NewBlobStore(store *Store) *BlobStore { return &BlobStore{store: store} }
 
-// 装配处按这两个接口取用：Store 是附件读写与配额，RowPruner 是“索引行在而对象
-// 缺失”的每日维护。少实现一个方法会在这里编译失败，不会在运行期静默跳过。
+// 装配处按这三个接口取用：Store 是附件读写与配额，RowPruner 是“索引行在而对象
+// 缺失”的每日维护，ReservationStore 提供带代次的预留与条件回滚。
 var (
-	_ blobs.Store     = (*BlobStore)(nil)
-	_ blobs.RowPruner = (*BlobStore)(nil)
+	_ blobs.Store            = (*BlobStore)(nil)
+	_ blobs.RowPruner        = (*BlobStore)(nil)
+	_ blobs.ReservationStore = (*BlobStore)(nil)
 )
 
 // Stat 返回附件字节数。存在与否以对象存储为准；索引行由 Reserve 在上传时
@@ -79,63 +80,104 @@ func (b *BlobStore) Save(ctx context.Context, userID, sha string, size int64, da
 // 前一个刚预留的字节，所以两个请求不会各自按旧的总量通过检查。同一 sha 已有
 // 索引行时不重复计数，直接返回当前已用量。
 func (b *BlobStore) Reserve(ctx context.Context, userID, sha string, size, limit int64) (int64, error) {
+	used, _, err := b.ReserveWithGeneration(ctx, userID, sha, size, limit)
+	return used, err
+}
+
+// ReserveWithGeneration 在一个事务里锁住账号行，新建或续期附件索引行，并返回
+// 最新已用量与本次预留对应的单调递增代次。
+func (b *BlobStore) ReserveWithGeneration(ctx context.Context, userID, sha string, size, limit int64) (int64, int64, error) {
 	tx, err := b.store.pool.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := b.store.q.WithTx(tx)
 
 	if _, err := q.LockUser(ctx, userID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, fmt.Errorf("pg: 账号 %s 不存在，无法预留附件配额", userID)
+			return 0, 0, fmt.Errorf("pg: 账号 %s 不存在，无法预留附件配额", userID)
 		}
-		return 0, err
+		return 0, 0, err
 	}
 
-	if renewed, err := q.RenewAttachment(ctx, db.RenewAttachmentParams{UserID: userID, Sha256: sha}); err != nil {
-		return 0, err
-	} else if renewed > 0 {
+	gen, err := q.RenewAttachment(ctx, db.RenewAttachmentParams{UserID: userID, Sha256: sha})
+	if err == nil {
 		used, err := q.SumAttachmentBytes(ctx, userID)
 		if err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
-		return used, nil
+		return used, gen, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, err
 	}
 
 	used, err := q.SumAttachmentBytes(ctx, userID)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if limit > 0 && used+size > limit {
 		// 不提交：事务回滚，索引与已用量都没有变化。
-		return used, &blobs.StorageFullError{Used: used, Limit: limit}
+		return used, 0, &blobs.StorageFullError{Used: used, Limit: limit}
 	}
-	if _, err := q.InsertAttachment(ctx, db.InsertAttachmentParams{
+	gen, err = q.InsertAttachment(ctx, db.InsertAttachmentParams{
 		UserID: userID,
 		Sha256: sha,
 		Size:   size,
-	}); err != nil {
-		return 0, err
+	})
+	if err != nil {
+		return 0, 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return used + size, nil
+	return used + size, gen, nil
 }
 
-// Release 撤销一次预留。字节已经在对象存储里时不删索引行：同一内容的并发上传
-// 可能已经把字节写成功，这一次失败的是本次写入；只有在字节确实不存在时才删。
+// Release 撤销一次未携带代次的预留。字节已经在对象存储里时不删索引行；字节
+// 确实不存在时在锁住账号行后删除索引行。并发上传路径应使用 ReserveWithGeneration
+// 与 ReleaseGeneration。
 func (b *BlobStore) Release(ctx context.Context, userID, sha string, _ int64) error {
 	if _, err := b.store.objects.Stat(ctx, objectstore.AttachmentKey(userID, sha)); err == nil {
 		return nil
 	} else if !errors.Is(err, objectstore.ErrNotFound) {
 		return err
 	}
-	_, err := b.store.q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha})
+	tx, err := b.store.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := b.store.q.WithTx(tx)
+	if _, err := q.LockUser(ctx, userID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if _, err := q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ReleaseGeneration 撤销指定代次的预留。对象字节已存在或并发重传已推进代次时
+// 保留索引行；只有在字节确实不存在且代次匹配时才删除。
+func (b *BlobStore) ReleaseGeneration(ctx context.Context, userID, sha string, gen int64) error {
+	if gen <= 0 {
+		return fmt.Errorf("pg: 无效的附件预留代次 %d", gen)
+	}
+	if _, err := b.store.objects.Stat(ctx, objectstore.AttachmentKey(userID, sha)); err == nil {
+		return nil
+	} else if !errors.Is(err, objectstore.ErrNotFound) {
+		return err
+	}
+	_, err := b.store.q.DeleteAttachmentByGeneration(ctx, db.DeleteAttachmentByGenerationParams{
+		UserID:     userID,
+		Sha256:     sha,
+		Generation: gen,
+	})
 	return err
 }
 

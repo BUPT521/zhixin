@@ -29,6 +29,28 @@ func (q *Queries) DeleteAttachment(ctx context.Context, arg DeleteAttachmentPara
 	return result.RowsAffected(), nil
 }
 
+const deleteAttachmentByGeneration = `-- name: DeleteAttachmentByGeneration :execrows
+DELETE FROM attachment
+WHERE user_id = $1
+  AND sha256 = $2
+  AND generation = $3
+`
+
+type DeleteAttachmentByGenerationParams struct {
+	UserID     string
+	Sha256     string
+	Generation int64
+}
+
+// 按预留代次条件删除：并发重传已经推进代次时不删新预留的索引行。
+func (q *Queries) DeleteAttachmentByGeneration(ctx context.Context, arg DeleteAttachmentByGenerationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAttachmentByGeneration, arg.UserID, arg.Sha256, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteAttachments = `-- name: DeleteAttachments :exec
 DELETE FROM attachment
 WHERE user_id = $1
@@ -94,11 +116,15 @@ func (q *Queries) ExistingAttachments(ctx context.Context, arg ExistingAttachmen
 	return items, nil
 }
 
-const insertAttachment = `-- name: InsertAttachment :execrows
+const insertAttachment = `-- name: InsertAttachment :one
 
-INSERT INTO attachment (user_id, sha256, size)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id, sha256) DO NOTHING
+INSERT INTO attachment (user_id, sha256, size, generation)
+VALUES ($1, $2, $3, 1)
+ON CONFLICT (user_id, sha256) DO UPDATE SET
+  probe_at = GREATEST(clock_timestamp(), attachment.probe_at + interval '1 microsecond'),
+  created_at = GREATEST(attachment.created_at, clock_timestamp()),
+  generation = attachment.generation + 1
+RETURNING generation
 `
 
 type InsertAttachmentParams struct {
@@ -111,13 +137,12 @@ type InsertAttachmentParams struct {
 //
 // 字节在对象存储里，这里只记“这个账号有这份内容、占多少字节”。账号总量配额按
 // 它求和。参数一律用 sqlc.arg(名字)，与 backup.sql 的约定相同。
-// 幂等写入：同一账号相同内容已经有一行时保留原行与字节大小。
+// 写入新索引并返回代次；在并发插入冲突下改为推进代次并刷新宽限期与核对时刻。
 func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertAttachment, arg.UserID, arg.Sha256, arg.Size)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, insertAttachment, arg.UserID, arg.Sha256, arg.Size)
+	var generation int64
+	err := row.Scan(&generation)
+	return generation, err
 }
 
 const listAllAttachments = `-- name: ListAllAttachments :many
@@ -151,9 +176,13 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]ListAllAttachmentsR
 	return items, nil
 }
 
-const renewAttachment = `-- name: RenewAttachment :execrows
-UPDATE attachment SET probe_at = GREATEST(clock_timestamp(), probe_at + interval '1 microsecond')
+const renewAttachment = `-- name: RenewAttachment :one
+UPDATE attachment SET
+  probe_at = GREATEST(clock_timestamp(), probe_at + interval '1 microsecond'),
+  created_at = GREATEST(created_at, clock_timestamp()),
+  generation = generation + 1
 WHERE user_id = $1 AND sha256 = $2
+RETURNING generation
 `
 
 type RenewAttachmentParams struct {
@@ -161,13 +190,12 @@ type RenewAttachmentParams struct {
 	Sha256 string
 }
 
-// 重传沿用原配额，同时使先前的缺失判定失效。
+// 重传沿用原配额，同时推进代次、刷新孤儿回收宽限期并使先前的缺失判定失效。
 func (q *Queries) RenewAttachment(ctx context.Context, arg RenewAttachmentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, renewAttachment, arg.UserID, arg.Sha256)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, renewAttachment, arg.UserID, arg.Sha256)
+	var generation int64
+	err := row.Scan(&generation)
+	return generation, err
 }
 
 const staleAttachmentRows = `-- name: StaleAttachmentRows :many

@@ -88,6 +88,23 @@ func (s *Service) MaxBytes() int64 { return s.maxBytes }
 // 413 storage_full，而不是两个都按旧的已用量通过检查、一起把账号写超。保存
 // 失败时回滚预留，配额与索引不会留下一次没写成功的上传。
 func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data io.Reader) error {
+	if rs, ok := s.store.(ReservationStore); ok {
+		_, gen, err := rs.ReserveWithGeneration(ctx, userID, sha, size, s.accountBytes)
+		if err != nil {
+			return err
+		}
+		if err := s.store.Save(ctx, userID, sha, size, data); err != nil {
+			// 客户端断开时请求上下文已取消，回滚预留必须脱离请求生命周期并设独立超时，
+			// 按本次预留代次条件删除，避免并发重传已推进代次时误删新预留的索引行。
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+			defer cancel()
+			if releaseErr := rs.ReleaseGeneration(releaseCtx, userID, sha, gen); releaseErr != nil {
+				return errors.Join(err, fmt.Errorf("blobs: 回滚附件配额失败: %w", releaseErr))
+			}
+			return err
+		}
+		return nil
+	}
 	if _, err := s.store.Reserve(ctx, userID, sha, size, s.accountBytes); err != nil {
 		return err
 	}

@@ -406,6 +406,7 @@ CREATE TABLE attachment (
   size         BIGINT NOT NULL CHECK (size >= 0),
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   probe_at     TIMESTAMPTZ,
+  generation   BIGINT NOT NULL DEFAULT 1 CHECK (generation > 0),
   PRIMARY KEY (user_id, sha256)
 );
 CREATE INDEX attachment_probe_idx ON attachment (COALESCE(probe_at, created_at), user_id, sha256);

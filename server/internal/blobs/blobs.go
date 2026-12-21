@@ -77,3 +77,10 @@ type RowPruner interface {
 	StaleAttachmentRows(ctx context.Context, before time.Time, limit int) ([]AttachmentRow, error)
 	DropAttachmentRow(ctx context.Context, row AttachmentRow) (bool, error)
 }
+
+// ReservationStore 是可选能力：预留返回单调递增的代次，失败回滚按代次条件删除，
+// 避免并发重传已经推进代次时误删新预留的索引行。PostgreSQL 实现提供。
+type ReservationStore interface {
+	ReserveWithGeneration(ctx context.Context, userID, sha string, size, limit int64) (used int64, gen int64, err error)
+	ReleaseGeneration(ctx context.Context, userID, sha string, gen int64) error
+}

@@ -44,10 +44,10 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	}
 	changes := json.RawMessage(`[{"table":"memory","row_key":"k1","op":"insert","after":{}}]`)
 
-	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0017 全链路增量迁移。
+	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0018 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
-		`ALTER TABLE attachment DROP COLUMN probe_at`,
+		`ALTER TABLE attachment DROP COLUMN probe_at, DROP COLUMN generation`,
 		`DROP TABLE IF EXISTS pdf_page_cache, llm_health, device_active, install_feature_active`,
 		`ALTER TABLE install_active ADD COLUMN IF NOT EXISTS app_version TEXT, ADD COLUMN IF NOT EXISTS platform TEXT`,
 		`CREATE TABLE sync_state (
@@ -120,8 +120,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 16 {
-		t.Fatalf("应应用 16 个新迁移（0002 至 0017），实际 %d", ran)
+	if ran != 17 {
+		t.Fatalf("应应用 17 个新迁移（0002 至 0018），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)

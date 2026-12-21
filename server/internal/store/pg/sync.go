@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -440,6 +441,8 @@ func (s *Store) UnreferencedAttachmentsBefore(ctx context.Context, before time.T
 	return out, nil
 }
 
+const reclaimObjectRemoveTimeout = 15 * time.Second
+
 func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha string, before time.Time) error {
 	at, err := pgTime(before)
 	if err != nil {
@@ -458,7 +461,7 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	if _, err := q.LockSyncAccount(ctx, userID); err != nil {
 		return err
 	}
-	_, err = q.ReclaimableAttachment(ctx, db.ReclaimableAttachmentParams{
+	claim, err := q.ReclaimableAttachment(ctx, db.ReclaimableAttachmentParams{
 		UserID: userID,
 		Sha256: sha,
 		Before: at,
@@ -469,11 +472,24 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	if err != nil {
 		return err
 	}
-	if err := s.objects.Remove(ctx, objectstore.AttachmentKey(userID, sha)); err != nil {
+	// 持 sync_account 行锁与 attachment FOR UPDATE 行锁期间限定对象删除超时，
+	// 避免对象存储卡顿长期阻塞同一账号的同步推送与同哈希重传。
+	removeCtx, cancel := context.WithTimeout(ctx, reclaimObjectRemoveTimeout)
+	err = s.objects.Remove(removeCtx, objectstore.AttachmentKey(userID, sha))
+	cancel()
+	if err != nil {
 		return err
 	}
-	if _, err := q.DeleteAttachment(ctx, db.DeleteAttachmentParams{UserID: userID, Sha256: sha}); err != nil {
+	deleted, err := q.DeleteAttachmentByGeneration(ctx, db.DeleteAttachmentByGenerationParams{
+		UserID:     userID,
+		Sha256:     sha,
+		Generation: claim.Generation,
+	})
+	if err != nil {
 		return err
+	}
+	if deleted != 1 {
+		return fmt.Errorf("pg: 回收附件 %s 时预期删除 1 行，实际 %d 行", sha, deleted)
 	}
 	return tx.Commit(ctx)
 }

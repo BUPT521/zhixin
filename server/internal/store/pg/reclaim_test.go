@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,5 +151,137 @@ func TestPostgresReclaimKeepsQuestionImageReference(t *testing.T) {
 	}
 	if objectExists() {
 		t.Fatal("题目墓碑且超过宽限期的附件应被回收")
+	}
+}
+
+type blockingRemoveStore struct {
+	objectstore.Store
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingRemoveStore) Remove(ctx context.Context, key string) error {
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return b.Store.Remove(ctx, key)
+}
+
+func TestBlobReleaseGenerationPreservesRenewedReservation(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "gen@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	bs := NewBlobStore(st)
+	sha := strings.Repeat("c", 64)
+
+	used1, gen1, err := bs.ReserveWithGeneration(ctx, "u1", sha, 10, 100)
+	if err != nil || used1 != 10 || gen1 != 1 {
+		t.Fatalf("first reserve: used=%d gen=%d err=%v", used1, gen1, err)
+	}
+	used2, gen2, err := bs.ReserveWithGeneration(ctx, "u1", sha, 10, 100)
+	if err != nil || used2 != 10 || gen2 != 2 {
+		t.Fatalf("second reserve: used=%d gen=%d err=%v", used2, gen2, err)
+	}
+
+	// 旧代次失败回滚不能删除已被并发重传续期的新代次索引行。
+	if err := bs.ReleaseGeneration(ctx, "u1", sha, gen1); err != nil {
+		t.Fatalf("release stale generation: %v", err)
+	}
+	if used, err := bs.Used(ctx, "u1"); err != nil || used != 10 {
+		t.Fatalf("stale release dropped renewed row: used=%d err=%v", used, err)
+	}
+
+	// 最新代次失败回滚应正常删除索引行并释放配额。
+	if err := bs.ReleaseGeneration(ctx, "u1", sha, gen2); err != nil {
+		t.Fatalf("release current generation: %v", err)
+	}
+	if used, err := bs.Used(ctx, "u1"); err != nil || used != 0 {
+		t.Fatalf("current release should free quota: used=%d err=%v", used, err)
+	}
+}
+
+func TestReclaimRespectsRenewedReservationAndSerializesWithRenew(t *testing.T) {
+	mem := objectstore.NewMemory()
+	blocked := &blockingRemoveStore{
+		Store:   mem,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	st := newTestStoreWith(t, blocked)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "reclaim-gen@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	bs := NewBlobStore(st)
+	sha := strings.Repeat("d", 64)
+	key := objectstore.AttachmentKey("u1", sha)
+	if err := mem.Put(ctx, key, bytes.NewReader([]byte("x")), objectstore.Info{Size: 1}); err != nil {
+		t.Fatalf("put object: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO attachment (user_id, sha256, size, created_at) VALUES ($1, $2, 1, now() - interval '2 days')`,
+		"u1", sha); err != nil {
+		t.Fatalf("insert attachment: %v", err)
+	}
+
+	// 重传续期刷新 created_at 后，回收任务不得误删对象与索引行。
+	if _, _, err := bs.ReserveWithGeneration(ctx, "u1", sha, 1, 10); err != nil {
+		t.Fatalf("renew attachment: %v", err)
+	}
+	cutoff := time.Now().UTC().Add(-time.Hour)
+	if err := st.ReclaimUnreferencedAttachment(ctx, "u1", sha, cutoff); err != nil {
+		t.Fatalf("reclaim after renew: %v", err)
+	}
+	if _, err := mem.Stat(ctx, key); err != nil {
+		t.Fatalf("re-uploaded attachment should survive reclaim: %v", err)
+	}
+
+	// 重新老化后启动回收，阻塞在对象删除阶段；并发 Reserve 必须等待回收提交，
+	// 随后新建代次为 1 的索引行而不是被回收事务删掉。
+	if _, err := st.pool.Exec(ctx,
+		`UPDATE attachment SET created_at = now() - interval '2 days' WHERE user_id = $1 AND sha256 = $2`,
+		"u1", sha); err != nil {
+		t.Fatalf("age attachment: %v", err)
+	}
+
+	reclaimErr := make(chan error, 1)
+	go func() {
+		reclaimErr <- st.ReclaimUnreferencedAttachment(ctx, "u1", sha, cutoff)
+	}()
+	<-blocked.entered
+
+	reserveDone := make(chan struct{})
+	var newGen int64
+	var reserveErr error
+	go func() {
+		defer close(reserveDone)
+		_, newGen, reserveErr = bs.ReserveWithGeneration(ctx, "u1", sha, 1, 10)
+	}()
+
+	select {
+	case <-reserveDone:
+		t.Fatal("ReserveWithGeneration should block until reclaim commits")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(blocked.release)
+	if err := <-reclaimErr; err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	<-reserveDone
+	if reserveErr != nil {
+		t.Fatalf("reserve after reclaim: %v", reserveErr)
+	}
+	if newGen != 1 {
+		t.Fatalf("expected fresh generation 1 after reclaim removed old row, got %d", newGen)
+	}
+	if used, err := bs.Used(ctx, "u1"); err != nil || used != 1 {
+		t.Fatalf("expected quota 1 after re-reserve, got %d err=%v", used, err)
 	}
 }

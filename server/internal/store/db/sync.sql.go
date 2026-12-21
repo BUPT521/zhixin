@@ -153,7 +153,7 @@ func (q *Queries) RebaselineSyncAccount(ctx context.Context, arg RebaselineSyncA
 }
 
 const reclaimableAttachment = `-- name: ReclaimableAttachment :one
-SELECT a.sha256
+SELECT a.sha256, a.generation
 FROM attachment a
 JOIN sync_account s ON s.user_id = a.user_id
 WHERE a.user_id = $1
@@ -180,12 +180,18 @@ type ReclaimableAttachmentParams struct {
 	Before pgtype.Timestamptz
 }
 
+type ReclaimableAttachmentRow struct {
+	Sha256     string
+	Generation int64
+}
+
 // 回收前加行锁复核：仍在宽限期之外，且当前没有任何活跃 sync_row 引用该哈希。
-func (q *Queries) ReclaimableAttachment(ctx context.Context, arg ReclaimableAttachmentParams) (string, error) {
+// 一并返回代次，删除索引行时按同一代次核对。
+func (q *Queries) ReclaimableAttachment(ctx context.Context, arg ReclaimableAttachmentParams) (ReclaimableAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, reclaimableAttachment, arg.UserID, arg.Sha256, arg.Before)
-	var sha256 string
-	err := row.Scan(&sha256)
-	return sha256, err
+	var i ReclaimableAttachmentRow
+	err := row.Scan(&i.Sha256, &i.Generation)
+	return i, err
 }
 
 const renameSyncDevice = `-- name: RenameSyncDevice :one

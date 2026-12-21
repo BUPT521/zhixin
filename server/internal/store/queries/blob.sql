@@ -3,16 +3,24 @@
 -- 字节在对象存储里，这里只记“这个账号有这份内容、占多少字节”。账号总量配额按
 -- 它求和。参数一律用 sqlc.arg(名字)，与 backup.sql 的约定相同。
 
--- 幂等写入：同一账号相同内容已经有一行时保留原行与字节大小。
--- name: InsertAttachment :execrows
-INSERT INTO attachment (user_id, sha256, size)
-VALUES (sqlc.arg(user_id), sqlc.arg(sha256), sqlc.arg(size))
-ON CONFLICT (user_id, sha256) DO NOTHING;
+-- 写入新索引并返回代次；在并发插入冲突下改为推进代次并刷新宽限期与核对时刻。
+-- name: InsertAttachment :one
+INSERT INTO attachment (user_id, sha256, size, generation)
+VALUES (sqlc.arg(user_id), sqlc.arg(sha256), sqlc.arg(size), 1)
+ON CONFLICT (user_id, sha256) DO UPDATE SET
+  probe_at = GREATEST(clock_timestamp(), attachment.probe_at + interval '1 microsecond'),
+  created_at = GREATEST(attachment.created_at, clock_timestamp()),
+  generation = attachment.generation + 1
+RETURNING generation;
 
--- 重传沿用原配额，同时使先前的缺失判定失效。
--- name: RenewAttachment :execrows
-UPDATE attachment SET probe_at = GREATEST(clock_timestamp(), probe_at + interval '1 microsecond')
-WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256);
+-- 重传沿用原配额，同时推进代次、刷新孤儿回收宽限期并使先前的缺失判定失效。
+-- name: RenewAttachment :one
+UPDATE attachment SET
+  probe_at = GREATEST(clock_timestamp(), probe_at + interval '1 microsecond'),
+  created_at = GREATEST(created_at, clock_timestamp()),
+  generation = generation + 1
+WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256)
+RETURNING generation;
 
 -- 批量核对这个账号已经有哪些附件索引行，供客户端在同步上传前一次查清缺失的
 -- 哈希，避免逐个发 HEAD 请求（Z8）。
@@ -31,6 +39,13 @@ WHERE user_id = sqlc.arg(user_id);
 -- name: DeleteAttachment :execrows
 DELETE FROM attachment
 WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256);
+
+-- 按预留代次条件删除：并发重传已经推进代次时不删新预留的索引行。
+-- name: DeleteAttachmentByGeneration :execrows
+DELETE FROM attachment
+WHERE user_id = sqlc.arg(user_id)
+  AND sha256 = sqlc.arg(sha256)
+  AND generation = sqlc.arg(generation);
 
 -- name: DeleteAttachments :exec
 DELETE FROM attachment
