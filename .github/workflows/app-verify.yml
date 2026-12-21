@@ -45,6 +45,13 @@ jobs:
       # git diff 只比对已跟踪文件：新生成的 .g.dart 还没 git add 时是未跟踪文件，
       # 只靠 diff 会漏过去，干净 clone 反而构建不出来。这里再用 git status 兜住。
       - run: test -z "$(git status --porcelain)"
+      # 结构版本样本（app/test/data/samples）与生成脚本不一致时静态检查会在这里
+      # 失败：样本随源文件提交，改表结构或导出清单之后必须重新生成（CONTRIBUTING
+      # 第 7 节、docs/01 §7.6）。test/data/db/schema_samples_test.dart 调的是同一个
+      # checkSchemaSamples()，放在静态检查阶段是为了让失败直接落在“生成结果不一致”
+      # 这一步，不必等单元测试分片执行。
+      - name: 核对结构版本样本
+        run: dart run tool/build_schema_samples.dart --check
       - run: dart format --output=none --set-exit-if-changed lib test tool hook integration_test
       - run: flutter analyze
 

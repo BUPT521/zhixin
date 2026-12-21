@@ -1,6 +1,7 @@
 name: 发版
 
-# 正式包只手动触发，由发版人在 Actions 运行，先跑完客户端静态检查与单元测试再签名构建。
+# 正式包只手动触发，由发版人在 Actions 运行，先跑完客户端静态检查、单元测试与
+# 文档检查再签名构建。
 on:
   workflow_dispatch:
     inputs:
@@ -26,9 +27,15 @@ jobs:
     name: 发版前检查
     uses: ./.github/workflows/app-verify.yml
 
+  # README 与运维手册等文档里的相对链接、ADR 索引以及法律正文版本在签名构建之前
+  # 先核对；docs-check.yml 同时供 push/PR 与这里调用，检查脚本只有一份。
+  docs:
+    name: 发版前文档检查
+    uses: ./.github/workflows/docs-check.yml
+
   build-release:
     name: 构建 release APK（正式签名）
-    needs: verify
+    needs: [verify, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -232,6 +239,12 @@ jobs:
             echo "| 大小 | $(du -h "$APK" | cut -f1) |"
             echo "| SHA-256 | \`$(sha256sum "$APK" | cut -d' ' -f1)\` |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # 服务端签名工具依赖整条服务端模块，先单独编译一次：编译失败时停在这一步，
+      # 不必等 APK 签名之后执行下面的 go run 才发现。
+      - name: 编译服务端签名工具
+        working-directory: server
+        run: go build ./cmd/signrelease
 
       # 发布清单签名：用 Ed25519 与 ML-DSA-65 私钥签发整份清单的外层 manifest
       # 与每条记录，产出 .sha256 与 base64 的 .sig。应用内置对应公钥，更新检查先

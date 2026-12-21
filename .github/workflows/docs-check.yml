@@ -1,6 +1,8 @@
 name: 文档与 ADR 索引检查
 
 on:
+  # release.yml 的发版门禁通过这个入口调用，把发版说明与文档检查放进签名构建之前。
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -10,6 +12,12 @@ on:
       - 'CONTRIBUTING.md'
       - 'app/README.md'
       - 'server/README.md'
+      - 'server/运维手册.md'
+      - 'server/internal/server/terms.md'
+      - 'server/internal/server/privacy.md'
+      - 'server/internal/server/legal_text_test.go'
+      - 'app/lib/platform/onboarding_store.dart'
+      - 'app/assets/legal/**'
       - '.github/workflows/docs-check.yml'
   pull_request:
     paths:
@@ -19,6 +27,12 @@ on:
       - 'CONTRIBUTING.md'
       - 'app/README.md'
       - 'server/README.md'
+      - 'server/运维手册.md'
+      - 'server/internal/server/terms.md'
+      - 'server/internal/server/privacy.md'
+      - 'server/internal/server/legal_text_test.go'
+      - 'app/lib/platform/onboarding_store.dart'
+      - 'app/assets/legal/**'
       - '.github/workflows/docs-check.yml'
 
 permissions:
@@ -91,7 +105,7 @@ jobs:
           from urllib.parse import unquote
 
           targets = ['docs/**/*.md', 'README.md', 'AGENTS.md', 'CONTRIBUTING.md',
-                     'app/README.md', 'server/README.md']
+                     'app/README.md', 'server/README.md', 'server/运维手册.md']
           skip_scheme = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.\-]*:')
           link = re.compile(r'\]\(([^()]*)\)')
           fence = re.compile(r'^\s*(```|~~~)')
@@ -134,4 +148,68 @@ jobs:
           if broken:
               sys.exit(f'文档相对链接失效 {len(broken)} 条：\n' + '\n'.join(broken))
           print(f'文档相对链接检查通过：共 {checked} 条本地相对链接，全部存在。')
+          PY
+
+  # 法律正文的版本号有两处常量（服务端 legal_text_test.go 的 legalTextVersion、
+  # 客户端 onboarding_store.dart 的 kTermsVersion）与四份正文（服务端源文件与随包
+  # 副本各两份）。服务端正文由 legal_text_test.go 核对，随包副本由 legal_assets_test
+  # 核对与源文件逐字节一致，两处常量之间没有检查点：只升一边时，已同意旧版的用户
+  # 会被当作同意新版。这里用不依赖第三方包的 Python 统一核对两处常量与四份正文。
+  legal-version:
+    name: 校验法律正文版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 核对 legalTextVersion、kTermsVersion 与两份正文同版
+        run: |
+          python3 - <<'PY'
+          import re, sys
+
+          def read(path):
+              try:
+                  with open(path, encoding='utf-8') as f:
+                      return f.read()
+              except OSError as exc:
+                  sys.exit(f'{path}: 读取失败（{exc}）')
+
+          def version_of(pattern, path):
+              match = re.search(pattern, read(path))
+              if not match:
+                  sys.exit(f'{path}: 找不到版本号，无法核对')
+              return int(match.group(1))
+
+          server_version = version_of(
+              r'const legalTextVersion = (\d+)',
+              'server/internal/server/legal_text_test.go')
+          app_version = version_of(
+              r'const int kTermsVersion = (\d+);',
+              'app/lib/platform/onboarding_store.dart')
+
+          problems = []
+          if server_version != app_version:
+              problems.append(
+                  f'服务端 legalTextVersion = {server_version}，'
+                  f'客户端 kTermsVersion = {app_version}，两边必须同版提升')
+
+          documents = [
+              'server/internal/server/terms.md',
+              'server/internal/server/privacy.md',
+              'app/assets/legal/terms.md',
+              'app/assets/legal/privacy.md',
+          ]
+          for path in documents:
+              found = {int(v) for v in re.findall(r'第 (\d+) 版', read(path))}
+              if not found:
+                  problems.append(f'{path}: 正文里没有“第 N 版”')
+              elif found != {server_version}:
+                  versions = '、'.join(str(v) for v in sorted(found))
+                  problems.append(
+                      f'{path}: 正文写的是第 {versions} 版，'
+                      f'legalTextVersion 是 {server_version}')
+
+          if problems:
+              sys.exit('\n'.join(problems))
+          print(f'法律正文版本一致：legalTextVersion 与 kTermsVersion 均为 {server_version}。')
           PY
