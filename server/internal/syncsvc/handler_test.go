@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
@@ -34,6 +36,15 @@ func (a syncAPI) GetV2SyncPull(w http.ResponseWriter, r *http.Request, params ap
 }
 func (a syncAPI) PostV2SyncRebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {
 	a.sync.Rebaseline(w, r, params)
+}
+func (a syncAPI) PostV2SyncRebaselineStart(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineStartParams) {
+	a.sync.RebaselineStart(w, r, params)
+}
+func (a syncAPI) PostV2SyncRebaselineSessionIdChunk(w http.ResponseWriter, r *http.Request, sessionId uuid.UUID, params api.PostV2SyncRebaselineSessionIdChunkParams) {
+	a.sync.RebaselineChunk(w, r, sessionId, params)
+}
+func (a syncAPI) PostV2SyncRebaselineSessionIdCommit(w http.ResponseWriter, r *http.Request, sessionId uuid.UUID, params api.PostV2SyncRebaselineSessionIdCommitParams) {
+	a.sync.RebaselineCommit(w, r, sessionId, params)
 }
 func (a syncAPI) GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	a.sync.Devices(w, r, params)
@@ -62,6 +73,12 @@ func newTestSyncServerRaw(t *testing.T, minSchema, maxSchema int) (*testutil.Cli
 
 func newTestSyncServerWithOptions(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, Store) {
 	t.Helper()
+	client, authSvc, syncStore, _ := newTestSyncServerWithService(t, minSchema, maxSchema, injectVersion)
+	return client, authSvc, syncStore
+}
+
+func newTestSyncServerWithService(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, Store, *Service) {
+	t.Helper()
 	syncStore := OpenTestStore(t)
 	authStore := syncStore.Auth
 	authSvc := auth.NewService(authStore, time.Hour, 24*time.Hour)
@@ -84,7 +101,7 @@ func newTestSyncServerWithOptions(t *testing.T, minSchema, maxSchema int, inject
 		// 不能靠中间件补。
 		client.SetHeader("X-Schema-Version", strconv.Itoa(maxSchema))
 	}
-	return client, authSvc, syncStore
+	return client, authSvc, syncStore, svc
 }
 
 func jsonWithHeaders(t *testing.T, c *testutil.Client, method, path, token string, in, out any, headers map[string]string) int {

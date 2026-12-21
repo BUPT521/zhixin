@@ -3,6 +3,7 @@ package syncsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -130,6 +131,52 @@ func (s *Service) Rebaseline(ctx context.Context, userID string, expected State,
 	return s.store.Rebaseline(ctx, userID, expected, rows, deviceID)
 }
 
+// RebaselineStart 在账号锁内核对世代与头游标后建立暂存会话，有效期一小时。
+func (s *Service) RebaselineStart(ctx context.Context, userID string, expected State) (RebaselineSession, error) {
+	if expected.Generation < 1 || expected.Head < 0 {
+		return RebaselineSession{}, ErrInvalid
+	}
+	session, err := s.store.RebaselineStart(ctx, userID, expected, s.now().UTC().Add(RebaselineSessionTTL))
+	if err != nil {
+		return session, err
+	}
+	session.MaxRows = MaxRebaselineRows
+	session.MaxBytes = MaxRebaselineBytes
+	return session, nil
+}
+
+// RebaselineChunk 校验单块大小后追加到暂存表；累计上限由存储层在同一事务内核对。
+func (s *Service) RebaselineChunk(ctx context.Context, userID, sessionID string, rawRows []api.SyncRowInput) (RebaselineChunk, error) {
+	if strings.TrimSpace(sessionID) == "" || len(rawRows) == 0 {
+		return RebaselineChunk{}, ErrInvalid
+	}
+	if len(rawRows) > MaxRebaselineChunkRows {
+		return RebaselineChunk{}, ErrRebaselineChunkTooLarge
+	}
+	now := s.now()
+	rows, err := validateBatch(rawRows, MaxRebaselineChunkBytes, now)
+	if errors.Is(err, ErrPushTooLarge) {
+		return RebaselineChunk{}, ErrRebaselineChunkTooLarge
+	}
+	if err != nil {
+		return RebaselineChunk{}, err
+	}
+	return s.store.RebaselineChunk(ctx, userID, sessionID, rows, now)
+}
+
+// RebaselineCommit 在单个事务内重新核对会话记下的世代与头游标，然后原子替换基线。
+func (s *Service) RebaselineCommit(ctx context.Context, userID, sessionID, deviceID string) (RebaselineResult, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return RebaselineResult{}, ErrInvalid
+	}
+	return s.store.RebaselineCommit(ctx, userID, sessionID, deviceID, s.now())
+}
+
+// DeleteExpiredRebaselineSessions 清理过期的暂存会话，暂存行随外键级联删除。
+func (s *Service) DeleteExpiredRebaselineSessions(ctx context.Context) (int64, error) {
+	return s.store.DeleteExpiredRebaselineSessions(ctx, s.now().UTC())
+}
+
 func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64, now time.Time) ([]RowInput, error) {
 	rows := make([]RowInput, len(rawRows))
 	var total int64
@@ -234,9 +281,14 @@ func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
 	return total, nil
 }
 
-// PruneLoop 每天扫描并清理超出宽限期的未引用云端附件。
+// PruneLoop 每天清理超出宽限期的未引用云端附件与过期的重基线暂存会话。
 func (s *Service) PruneLoop(ctx context.Context, log *slog.Logger) {
 	prune := func() {
+		if removed, err := s.DeleteExpiredRebaselineSessions(ctx); err != nil {
+			log.Error("delete expired rebaseline sessions", slog.String("error", err.Error()))
+		} else if removed > 0 {
+			log.Info("deleted expired rebaseline sessions", slog.Int64("sessions", removed))
+		}
 		reclaimed, err := s.ReclaimExpiredOrphans(ctx)
 		if err != nil {
 			log.Error("reclaim expired sync attachments", slog.String("error", err.Error()))

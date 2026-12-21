@@ -71,6 +71,9 @@ func TestUnverifiedAccountCannotWriteCloudData(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/v2/sync/push"},
 		{http.MethodPost, "/v2/sync/rebaseline"},
+		{http.MethodPost, "/v2/sync/rebaseline/start"},
+		{http.MethodPost, "/v2/sync/rebaseline/{session_id}/chunk"},
+		{http.MethodPost, "/v2/sync/rebaseline/{session_id}/commit"},
 		{http.MethodPut, "/v1/sync/devices"},
 	} {
 		if status := serve(route.method, route.path, "user", false); status != http.StatusForbidden {

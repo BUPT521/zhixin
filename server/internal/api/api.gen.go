@@ -1648,6 +1648,20 @@ type SyncPushResult struct {
 	Results    []SyncRowPushResult `json:"results"`
 }
 
+// SyncRebaselineChunkRequest defines model for SyncRebaselineChunkRequest.
+type SyncRebaselineChunkRequest struct {
+	Rows []SyncRowInput `json:"rows"`
+}
+
+// SyncRebaselineChunkResult defines model for SyncRebaselineChunkResult.
+type SyncRebaselineChunkResult struct {
+	// ReceivedBytes 截至本块累计的暂存字节数
+	ReceivedBytes int64 `json:"received_bytes"`
+
+	// ReceivedRows 截至本块累计的暂存行数
+	ReceivedRows int64 `json:"received_rows"`
+}
+
 // SyncRebaselineRequest defines model for SyncRebaselineRequest.
 type SyncRebaselineRequest struct {
 	ExpectedGeneration int64          `json:"expected_generation"`
@@ -1659,6 +1673,25 @@ type SyncRebaselineRequest struct {
 type SyncRebaselineResult struct {
 	Generation int64 `json:"generation"`
 	Head       int64 `json:"head"`
+}
+
+// SyncRebaselineStartRequest defines model for SyncRebaselineStartRequest.
+type SyncRebaselineStartRequest struct {
+	ExpectedGeneration int64  `json:"expected_generation"`
+	ExpectedHead       *int64 `json:"expected_head"`
+}
+
+// SyncRebaselineStartResult defines model for SyncRebaselineStartResult.
+type SyncRebaselineStartResult struct {
+	// ExpiresAt 暂存会话的过期时刻，默认一小时后
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// MaxBytes 本次重建允许暂存的总字节数
+	MaxBytes int64 `json:"max_bytes"`
+
+	// MaxRows 本次重建允许暂存的总行数
+	MaxRows   int64              `json:"max_rows"`
+	SessionId openapi_types.UUID `json:"session_id"`
 }
 
 // SyncRow 服务端存储与下发的 Sync v2 行记录
@@ -2021,6 +2054,33 @@ type PostV2SyncRebaselineParams struct {
 	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
 }
 
+// PostV2SyncRebaselineStartParams defines parameters for PostV2SyncRebaselineStart.
+type PostV2SyncRebaselineStartParams struct {
+	// XDeviceId 设备标识，不超过 64 字符
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+}
+
+// PostV2SyncRebaselineSessionIdChunkParams defines parameters for PostV2SyncRebaselineSessionIdChunk.
+type PostV2SyncRebaselineSessionIdChunkParams struct {
+	// XDeviceId 设备标识，不超过 64 字符
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+}
+
+// PostV2SyncRebaselineSessionIdCommitParams defines parameters for PostV2SyncRebaselineSessionIdCommit.
+type PostV2SyncRebaselineSessionIdCommitParams struct {
+	// XDeviceId 设备标识，不超过 64 字符
+	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+}
+
 // GetV2SyncStateParams defines parameters for GetV2SyncState.
 type GetV2SyncStateParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
@@ -2131,6 +2191,12 @@ type PostV2SyncPushJSONRequestBody = SyncPushRequest
 
 // PostV2SyncRebaselineJSONRequestBody defines body for PostV2SyncRebaseline for application/json ContentType.
 type PostV2SyncRebaselineJSONRequestBody = SyncRebaselineRequest
+
+// PostV2SyncRebaselineStartJSONRequestBody defines body for PostV2SyncRebaselineStart for application/json ContentType.
+type PostV2SyncRebaselineStartJSONRequestBody = SyncRebaselineStartRequest
+
+// PostV2SyncRebaselineSessionIdChunkJSONRequestBody defines body for PostV2SyncRebaselineSessionIdChunk for application/json ContentType.
+type PostV2SyncRebaselineSessionIdChunkJSONRequestBody = SyncRebaselineChunkRequest
 
 // Getter for additional properties for EmbeddingRequest. Returns the specified
 // element and whether it was found
@@ -2859,6 +2925,15 @@ type ServerInterface interface {
 	// PostV2SyncRebaseline 整库恢复后以当前全量业务行重建云端基线
 	// (POST /v2/sync/rebaseline)
 	PostV2SyncRebaseline(w http.ResponseWriter, r *http.Request, params PostV2SyncRebaselineParams)
+	// PostV2SyncRebaselineStart 开始两阶段重基线并建立暂存会话
+	// (POST /v2/sync/rebaseline/start)
+	PostV2SyncRebaselineStart(w http.ResponseWriter, r *http.Request, params PostV2SyncRebaselineStartParams)
+	// PostV2SyncRebaselineSessionIdChunk 向重基线暂存会话追加一块业务行
+	// (POST /v2/sync/rebaseline/{session_id}/chunk)
+	PostV2SyncRebaselineSessionIdChunk(w http.ResponseWriter, r *http.Request, sessionId openapi_types.UUID, params PostV2SyncRebaselineSessionIdChunkParams)
+	// PostV2SyncRebaselineSessionIdCommit 原子提交重基线暂存会话
+	// (POST /v2/sync/rebaseline/{session_id}/commit)
+	PostV2SyncRebaselineSessionIdCommit(w http.ResponseWriter, r *http.Request, sessionId openapi_types.UUID, params PostV2SyncRebaselineSessionIdCommitParams)
 	// GetV2SyncState 服务端 Sync v2 账号同步状态、游标上限与重基线世代
 	// (GET /v2/sync/state)
 	GetV2SyncState(w http.ResponseWriter, r *http.Request, params GetV2SyncStateParams)
@@ -4842,6 +4917,204 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaseline(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// PostV2SyncRebaselineStart operation middleware
+func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineStart(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostV2SyncRebaselineStartParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Device-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Device-Id")]; found {
+		var XDeviceId string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Device-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Device-Id", valueList[0], &XDeviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Device-Id", Err: err})
+			return
+		}
+
+		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV2SyncRebaselineStart(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV2SyncRebaselineSessionIdChunk operation middleware
+func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineSessionIdChunk(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostV2SyncRebaselineSessionIdChunkParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Device-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Device-Id")]; found {
+		var XDeviceId string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Device-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Device-Id", valueList[0], &XDeviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Device-Id", Err: err})
+			return
+		}
+
+		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV2SyncRebaselineSessionIdChunk(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV2SyncRebaselineSessionIdCommit operation middleware
+func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineSessionIdCommit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostV2SyncRebaselineSessionIdCommitParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Device-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Device-Id")]; found {
+		var XDeviceId string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Device-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Device-Id", valueList[0], &XDeviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Device-Id", Err: err})
+			return
+		}
+
+		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV2SyncRebaselineSessionIdCommit(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetV2SyncState operation middleware
 func (siw *ServerInterfaceWrapper) GetV2SyncState(w http.ResponseWriter, r *http.Request) {
 
@@ -5046,6 +5319,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/push", wrapper.PostV2SyncPush)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/sync/pull", wrapper.GetV2SyncPull)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/rebaseline", wrapper.PostV2SyncRebaseline)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/rebaseline/start", wrapper.PostV2SyncRebaselineStart)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/rebaseline/{session_id}/chunk", wrapper.PostV2SyncRebaselineSessionIdChunk)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/rebaseline/{session_id}/commit", wrapper.PostV2SyncRebaselineSessionIdCommit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/devices", wrapper.GetV1SyncDevices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/devices", wrapper.PutV1SyncDevices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/exists", wrapper.PostV1BlobsExists)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
 	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -135,6 +137,15 @@ func (rt routes) GetV2SyncPull(w http.ResponseWriter, r *http.Request, params ap
 }
 func (rt routes) PostV2SyncRebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {
 	rt.sync.Rebaseline(w, r, params)
+}
+func (rt routes) PostV2SyncRebaselineStart(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineStartParams) {
+	rt.sync.RebaselineStart(w, r, params)
+}
+func (rt routes) PostV2SyncRebaselineSessionIdChunk(w http.ResponseWriter, r *http.Request, sessionId openapi_types.UUID, params api.PostV2SyncRebaselineSessionIdChunkParams) {
+	rt.sync.RebaselineChunk(w, r, sessionId, params)
+}
+func (rt routes) PostV2SyncRebaselineSessionIdCommit(w http.ResponseWriter, r *http.Request, sessionId openapi_types.UUID, params api.PostV2SyncRebaselineSessionIdCommitParams) {
+	rt.sync.RebaselineCommit(w, r, sessionId, params)
 }
 func (rt routes) GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	rt.sync.Devices(w, r, params)

@@ -54,15 +54,18 @@ type CloudWrite struct {
 }
 
 var cloudWrites = map[string]CloudWrite{
-	"POST /v1/backups":         {Upload: true, RequireVerified: true, Spool: BackupSpool},
-	"PUT /v1/blobs/{sha256}":   {Upload: true, RequireVerified: true, Spool: AttachmentSpool},
-	"POST /v2/sync/push":       {Upload: true, RequireVerified: true},
-	"POST /v2/sync/rebaseline": {Upload: true, RequireVerified: true},
-	"PUT /v1/sync/devices":     {RequireVerified: true},
-	"DELETE /v1/backups/{id}":  {},
-	"DELETE /v1/cloud":         {Exclusive: true},
-	"DELETE /v1/backups":       {Exclusive: true},
-	"DELETE /v1/me":            {Exclusive: true},
+	"POST /v1/backups":                             {Upload: true, RequireVerified: true, Spool: BackupSpool},
+	"PUT /v1/blobs/{sha256}":                       {Upload: true, RequireVerified: true, Spool: AttachmentSpool},
+	"POST /v2/sync/push":                           {Upload: true, RequireVerified: true},
+	"POST /v2/sync/rebaseline":                     {Upload: true, RequireVerified: true},
+	"POST /v2/sync/rebaseline/start":               {RequireVerified: true},
+	"POST /v2/sync/rebaseline/{session_id}/chunk":  {Upload: true, RequireVerified: true},
+	"POST /v2/sync/rebaseline/{session_id}/commit": {RequireVerified: true},
+	"PUT /v1/sync/devices":                         {RequireVerified: true},
+	"DELETE /v1/backups/{id}":                      {},
+	"DELETE /v1/cloud":                             {Exclusive: true},
+	"DELETE /v1/backups":                           {Exclusive: true},
+	"DELETE /v1/me":                                {Exclusive: true},
 }
 
 // CloudWritePolicy reports whether a matched operation takes part in cloud

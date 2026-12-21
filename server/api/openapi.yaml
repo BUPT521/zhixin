@@ -652,6 +652,120 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v2/sync/rebaseline/start:
+    post:
+      tags: [sync]
+      summary: 开始两阶段重基线并建立暂存会话
+      description: |
+        整库恢复后行数超过单次重建上限时，客户端改用两阶段分块重建。本接口核对账号当前
+        世代与头游标是否等于 `expected_generation` 与 `expected_head`，不等时返回 409
+        `conflict`，`extra.reason` 为 `generation_mismatch` 并带当前 `generation` 与
+        `head`；相等时建立有效期一小时的暂存会话，返回会话编号、过期时间与本次重建允许
+        的总行数和总字节数。会话过期或未提交时，暂存行由每日清理任务回收。
+      parameters:
+        - name: X-Device-Id
+          in: header
+          description: 设备标识，不超过 64 字符
+          schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncRebaselineStartRequest" }
+      responses:
+        "200":
+          description: 暂存会话已建立
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncRebaselineStartResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v2/sync/rebaseline/{session_id}/chunk:
+    post:
+      tags: [sync]
+      summary: 向重基线暂存会话追加一块业务行
+      description: |
+        按暂存顺序追加一块业务行，单块 1 至 2000 行、序列化后不超过 16 MiB。响应返回截
+        至本块累计的暂存行数与字节数；累计超过 50000 行或 32 MiB 时返回 413
+        `payload_too_large` 并回滚本块。会话不存在或已过期返回 404 `not_found`。行校验与
+        单步重建相同，墓碑行不保存载荷。
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Device-Id
+          in: header
+          description: 设备标识，不超过 64 字符
+          schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncRebaselineChunkRequest" }
+      responses:
+        "200":
+          description: 本块已写入暂存表
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncRebaselineChunkResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v2/sync/rebaseline/{session_id}/commit:
+    post:
+      tags: [sync]
+      summary: 原子提交重基线暂存会话
+      description: |
+        在单个事务内锁定账号，再次核对暂存会话记下的 `expected_generation` 与
+        `expected_head`，任一变化返回 409 `conflict`（`extra.reason` 为
+        `baseline_changed`）。核对通过后清空账号既有 `sync_row`，按暂存顺序写入新基线行
+        并从 1 重新编号 `server_seq`，`head` 等于写入行数、`generation` 加 1、复位设备位
+        置并删除会话；响应与单步重建相同。会话不存在、已过期或已经提交返回 404
+        `not_found`。
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Device-Id
+          in: header
+          description: 设备标识，不超过 64 字符
+          schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 重基线后的服务端头游标与世代编号
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncRebaselineResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/sync/devices:
     get:
       tags: [sync]
@@ -2847,6 +2961,37 @@ components:
       properties:
         head: { type: integer, format: int64 }
         generation: { type: integer, format: int64 }
+    SyncRebaselineStartRequest:
+      type: object
+      required: [expected_generation, expected_head]
+      additionalProperties: false
+      properties:
+        expected_generation: { type: integer, format: int64, minimum: 1 }
+        expected_head: { type: integer, format: int64, minimum: 0, x-go-type: "*int64" }
+    SyncRebaselineStartResult:
+      type: object
+      required: [session_id, expires_at, max_rows, max_bytes]
+      properties:
+        session_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time, description: 暂存会话的过期时刻，默认一小时后 }
+        max_rows: { type: integer, format: int64, description: 本次重建允许暂存的总行数 }
+        max_bytes: { type: integer, format: int64, description: 本次重建允许暂存的总字节数 }
+    SyncRebaselineChunkRequest:
+      type: object
+      required: [rows]
+      additionalProperties: false
+      properties:
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items: { $ref: "#/components/schemas/SyncRowInput" }
+    SyncRebaselineChunkResult:
+      type: object
+      required: [received_rows, received_bytes]
+      properties:
+        received_rows: { type: integer, format: int64, description: 截至本块累计的暂存行数 }
+        received_bytes: { type: integer, format: int64, description: 截至本块累计的暂存字节数 }
     PdfParseRequest:
       type: object
       required: [sha256, page_from, page_to]
