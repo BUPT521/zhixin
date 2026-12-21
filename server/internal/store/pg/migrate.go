@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -71,8 +72,12 @@ func (s *Store) Migrate(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("pg: 获取迁移锁失败: %w", err)
 	}
 	defer func() {
-		unlockCtx := context.WithoutCancel(ctx)
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext($1))`, migrationAdvisoryLockKey)
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext($1))`, migrationAdvisoryLockKey); err != nil {
+			s.logger().Error("unlock schema migrations", slog.String("error", err.Error()))
+			_ = conn.Conn().Close(unlockCtx)
+		}
 	}()
 
 	var hasMigrationsTable, hasAppUser bool

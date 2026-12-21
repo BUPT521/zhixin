@@ -493,10 +493,12 @@ func (s *Store) LockPurchase(ctx context.Context, userID, clientRequestNo string
 	}
 	defer func() {
 		// 解锁用独立上下文：请求可能已经取消，锁不能跟着连接一起留下。
+		// 解锁失败时直接关闭底层连接，避免 pgxpool 把仍持有会话级锁的连接放回池中。
 		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext($1))`, key); err != nil {
 			s.log.Error("unlock the nowpay purchase entry", "user_id", userID, "error", err)
+			_ = conn.Conn().Close(unlockCtx)
 		}
 	}()
 	return fn(ctx)
