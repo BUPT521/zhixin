@@ -20,16 +20,17 @@ import 'package:zhixin/data/db/sqlite_settings.dart';
 import 'package:zhixin/domain/rules/attachments.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
+import '../support/legacy_schema.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('新库是 Schema 42：12 张表、16 个索引且无 triggers/FTS', () async {
+  test('新库是 Schema 43：14 张表、12 个索引且无 triggers/FTS', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
-    expect(zhixinSchemaVersion, 42);
+    expect(zhixinSchemaVersion, 43);
     expect(zhixinSyncProtocolVersion, 2);
 
     final tables = await db.rawQuery(
@@ -37,14 +38,15 @@ void main() {
     );
     final names = {for (final row in tables) row['name']! as String};
     expect(names, equals(schemaTableNames()));
-    expect(names, hasLength(12));
-    expect(syncedTableNames, hasLength(9));
+    expect(names, hasLength(14));
+    expect(syncedTableNames, hasLength(11));
     expect(localAuxiliaryTableNames, hasLength(3));
     expect({...syncedTableNames, ...localAuxiliaryTableNames}, equals(names));
     expect(await unexpectedDatabaseObjects(db), isEmpty);
 
-    // 确认 schema 42 删掉的表与更早的历史表都不在新库里
+    // 确认 schema 43 删掉的表与更早的历史表都不在新库里
     for (final legacy in const [
+      'learning_goal',
       'knowledge_tag',
       'question_tag',
       'study_log',
@@ -82,17 +84,11 @@ void main() {
       await columns('question'),
       containsAll([
         'id',
-        'goal_id',
-        'material_id',
-        'page_no',
-        'origin_link',
         'stem',
         'image_hashes_json',
         'reference_solution',
-        'tags',
         'mastery',
         'interval_days',
-        'review_count',
         'next_review_at',
         'created_at',
         'updated_at',
@@ -104,6 +100,12 @@ void main() {
       isNot(
         contains(
           anyOf([
+            'goal_id',
+            'material_id',
+            'page_no',
+            'origin_link',
+            'tags',
+            'review_count',
             'conversation_id',
             'origin_message_id',
             'hint_level',
@@ -118,12 +120,12 @@ void main() {
         'id',
         'question_id',
         'answer_text',
-        'solution_note',
+        'image_hashes_json',
+        'approach',
+        'grading_json',
         'is_correct',
         'used_hint',
         'feedback',
-        'model_result',
-        'model_basis',
         'submitted_at',
         'deleted_at',
       ]),
@@ -133,6 +135,10 @@ void main() {
       isNot(
         contains(
           anyOf([
+            'solution_note',
+            'model_result',
+            'model_basis',
+            'source_message_id',
             'draft_text',
             'user_basis',
             'max_hint_level',
@@ -170,12 +176,14 @@ void main() {
     );
     expect(
       await columns('plan_item'),
-      containsAll(['question_id', 'title', 'status', 'start_at']),
+      containsAll(['title', 'status', 'start_at']),
     );
+    expect(await columns('memory'), isNot(contains('link')));
     expect(
       await columns('memory'),
-      containsAll(['content', 'is_pinned', 'valid_until', 'link']),
+      containsAll(['content', 'is_pinned', 'valid_until']),
     );
+    expect(await columns('plan_item'), isNot(contains('question_id')));
     expect(
       await columns('message'),
       isNot(contains(anyOf(['question_id', 'attempt_id']))),
@@ -192,10 +200,46 @@ void main() {
         'action_kind',
         'summary',
         'undo_payload_json',
-        'conversation_id',
         'reverted_at',
         'created_at',
         'expires_at',
+      }),
+    );
+    expect(
+      await columns('tag'),
+      equals({
+        'id',
+        'name',
+        'target_date',
+        'is_pinned',
+        'created_at',
+        'updated_at',
+        'deleted_at',
+      }),
+    );
+    expect(
+      await columns('setting'),
+      equals({
+        'id',
+        'key',
+        'value_json',
+        'created_at',
+        'updated_at',
+        'deleted_at',
+      }),
+    );
+    expect(
+      await columns('link'),
+      equals({
+        'id',
+        'kind',
+        'source_table',
+        'source_id',
+        'target_table',
+        'target_id',
+        'created_at',
+        'updated_at',
+        'deleted_at',
       }),
     );
 
@@ -367,18 +411,45 @@ void main() {
     expect(questions.single['stem'], '设 P(AB)=0.3，求 P(A|B)');
     expect(questions.single['mastery'], 'unmastered');
     expect(questions.single['interval_days'], 1);
-    expect(questions.single['tags'], '[]');
+    final links = await selectRows(upgraded, 'link');
     expect(
-      questions.single['origin_link'],
-      'zhixin://conversation/c1#m1',
-      reason: 'v36 的会话与来源消息要合成 question.origin_link',
+      links.any(
+        (row) =>
+            row['kind'] == 'origin' &&
+            row['source_table'] == 'question' &&
+            row['source_id'] == questions.single['id'] &&
+            row['target_table'] == 'message' &&
+            row['target_id'] == 'm1',
+      ),
+      isTrue,
+      reason: 'v36 的会话与来源消息要合成一条 origin 关联',
     );
+    expect(
+      links.any(
+        (row) =>
+            row['kind'] == 'tag' &&
+            row['source_table'] == 'question' &&
+            row['source_id'] == questions.single['id'] &&
+            row['target_id'] == 'g1',
+      ),
+      isTrue,
+      reason: 'v36 的课程归属要转成题目到常用标签的关联',
+    );
+    final tags = await selectRows(upgraded, 'tag');
+    expect(tags.single['id'], 'g1');
+    expect(tags.single['name'], '高数冲刺');
+    expect(tags.single['is_pinned'], 1);
 
     final attempts = await selectRows(upgraded, 'attempt');
     expect(attempts, hasLength(1));
     expect(attempts.single['question_id'], questions.single['id']);
     expect(attempts.single['answer_text'], '0.5');
     expect(attempts.single['used_hint'], 0);
+    expect(attempts.single['approach'], '直接套定义');
+    expect(
+      jsonDecode(attempts.single['grading_json']! as String),
+      containsPair('result', 'wrong'),
+    );
 
     final tables = {
       for (final row in await upgraded.rawQuery(
@@ -397,7 +468,7 @@ void main() {
     expect(memories.single.containsKey('goal_id'), isFalse);
     expect(memories.single.containsKey('material_id'), isFalse);
     expect(memories.single.containsKey('source_kind'), isFalse);
-    expect(memories.single['link'], isNull);
+    expect(memories.single.containsKey('link'), isFalse);
 
     expect(
       (await selectRows(
@@ -430,52 +501,27 @@ void main() {
     );
   });
 
-  test('v38 旧库升级到 v42 时原样保留业务行并移除语义块列', () async {
+  test('v38 旧库升级到 v43 时原样保留业务行并移除语义块列', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v38_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
-    final app = AppDatabase(NativeDatabase(File(dbPath)));
-    final stamp = '2026-12-18T00:00:00.000Z';
-    await app.customStatement(
-      'INSERT INTO learning_goal '
-      '(id, title, target_date, created_at, updated_at, deleted_at) '
-      'VALUES (?, ?, ?, ?, ?, ?)',
-      ['g1', '旧版目标', null, stamp, stamp, null],
-    );
-    await app.customStatement(
-      'INSERT INTO material '
-      '(id, goal_id, title, source_kind, source_file_name, source_file_hash, '
-      'last_read_page, total_pages, outline_json, parse_status, created_at, updated_at, deleted_at) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        'm1',
-        'g1',
-        '旧版讲义',
-        'pdf',
-        'old.pdf',
-        null,
-        1,
-        1,
-        '[]',
-        'ready',
-        stamp,
-        stamp,
-        null,
-      ],
-    );
-    await app.customStatement(
-      'INSERT INTO material_page '
-      '(id, material_id, page_no, label, content, image_hash, created_at, updated_at, deleted_at) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ['p1', 'm1', 1, '', '旧版正文', null, stamp, stamp, null],
-    );
-    await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-    // 伪造成 schema 38 旧库：补上 42 已删除但 38 仍存在的三张表（空表即可）。
-    for (final table in const ['knowledge_tag', 'question_tag', 'study_log']) {
-      await app.customStatement('CREATE TABLE $table (id TEXT PRIMARY KEY)');
+    const stamp = '2026-12-18T00:00:00.000Z';
+
+    final legacy = sqlite3.sqlite3.open(dbPath);
+    try {
+      legacy.execute('$legacyV41Schema PRAGMA user_version = 38;');
+      legacy.execute(
+        "INSERT INTO learning_goal VALUES ('g1', '旧版目标', NULL, '$stamp', '$stamp', NULL)",
+      );
+      legacy.execute(
+        "INSERT INTO material VALUES ('m1', 'g1', '旧版讲义', 'pdf', 'old.pdf', NULL, 1, 1, '[]', 'ready', '$stamp', '$stamp', NULL)",
+      );
+      legacy.execute(
+        "INSERT INTO material_page VALUES ('p1', 'm1', 1, '', '旧版正文', NULL, NULL, '$stamp', '$stamp', NULL)",
+      );
+    } finally {
+      legacy.close();
     }
-    await app.customStatement('PRAGMA user_version = 38');
-    await app.close();
 
     final upgraded = await openZhixinDatabase(path: dbPath);
     addTearDown(upgraded.close);
@@ -484,8 +530,9 @@ void main() {
       zhixinSchemaVersion,
     );
     expect(
-      (await selectRows(upgraded, 'learning_goal')).single['title'],
+      (await selectRows(upgraded, 'tag')).single['name'],
       '旧版目标',
+      reason: '旧版课程改写成常用标签',
     );
     expect(
       (await selectRows(upgraded, 'material_page')).single['content'],
@@ -509,7 +556,6 @@ void main() {
     expect((await selectRows(upgraded, 'material')).length, 2);
     expect(await unexpectedDatabaseObjects(upgraded), isEmpty);
   });
-
   test('高于当前版本的本地库拒绝降级打开并保留原文件', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_downgrade_');
     addTearDown(() => dir.delete(recursive: true));
@@ -624,8 +670,8 @@ void main() {
       (await upgraded.rawQuery('PRAGMA user_version')).first.values.first,
       zhixinSchemaVersion,
     );
-    final goals = await selectRows(upgraded, 'learning_goal');
-    expect(goals.single['title'], 'WAL 中的目标');
+    final tags = await selectRows(upgraded, 'tag');
+    expect(tags.single['name'], 'WAL 中的目标');
     expect(await File('$target.upgrade.snapshot').exists(), isFalse);
     expect(await File('$target.upgrade.tmp').exists(), isFalse);
   });

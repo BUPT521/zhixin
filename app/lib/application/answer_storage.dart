@@ -163,7 +163,6 @@ Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
             conversationId,
             messageId: assistantMessage.id,
           ),
-          conversationId: conversationId,
           transaction: txn,
           clock: runtime.policy.clock,
         );

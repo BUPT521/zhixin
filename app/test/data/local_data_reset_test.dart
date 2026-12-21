@@ -164,9 +164,9 @@ void main() {
     final dbPath = p.join(root.path, 'zhixin.db');
     DateTime clock() => DateTime.utc(2026, 12, 21, 4);
     final db = await openZhixinDatabase(path: dbPath, clock: clock);
-    await insertRow(db, 'learning_goal', {
+    await insertRow(db, 'tag', {
       'id': 'goal-before-reset',
-      'title': '清空前的课程',
+      'name': '清空前的课程',
       'created_at': '2026-12-20T02:00:00.000Z',
       'updated_at': '2026-12-20T02:00:00.000Z',
     });
@@ -199,7 +199,7 @@ void main() {
         .create(recursive: true);
     final reopened = await openZhixinDatabase(path: dbPath, clock: clock);
     addTearDown(reopened.close);
-    expect(await selectRows(reopened, 'learning_goal'), isEmpty);
+    expect(await selectRows(reopened, 'tag'), isEmpty);
     final probe = await reopened.rawQuery('SELECT 1 AS n');
     expect(probe.first['n'], 1);
   });

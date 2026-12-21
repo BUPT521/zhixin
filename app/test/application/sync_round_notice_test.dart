@@ -89,10 +89,10 @@ void main() {
     final goalCounts = <int>[];
     final goals = comp.db
         .watch(
-          tables: {'learning_goal'},
+          tables: {'tag'},
           read: () async {
             final rows = await comp.db.rawQuery(
-              'SELECT COUNT(*) AS total FROM learning_goal',
+              'SELECT COUNT(*) AS total FROM tag',
             );
             return (rows.single['total']! as int);
           },
@@ -119,14 +119,14 @@ void main() {
     final id = (await comp.account.snapshot()).session!.userId;
     server.v2Heads[id] = 1;
     server.v2Rows[id] = {
-      'learning_goal|remote': {
-        'table_name': 'learning_goal',
+      'tag|remote': {
+        'table_name': 'tag',
         'row_id': 'remote',
         'server_seq': 1,
         'updated_at': stamp,
         'payload': {
           'id': 'remote',
-          'title': '另一端新增的目标',
+          'name': '另一端新增的目标',
           'target_date': null,
           'created_at': stamp,
           'updated_at': stamp,
@@ -143,7 +143,7 @@ void main() {
           cursors.last == '1',
       reason: '远端落库与游标前进要推给订阅方',
     );
-    expect(await sync.repo.rowPayload('learning_goal', 'remote'), isNotNull);
+    expect(await sync.repo.rowPayload('tag', 'remote'), isNotNull);
     expect(goalCounts.last, 1, reason: '远端落库要通知订阅目标表的界面');
     expect(cursors.last, '1', reason: '拉取推进的游标也要通知订阅方');
 

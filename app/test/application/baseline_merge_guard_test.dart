@@ -118,8 +118,7 @@ void main() {
   test('首推只有标记、云端行来自另一台设备时要求备份并接收云端', () async {
     final rig = await _openRig();
     await rig.rig.transactions.run(
-      (txn) =>
-          txn.insertValues('learning_goal', {'id': 'mine', 'title': '本机目标'}),
+      (txn) => txn.insertValues('tag', {'id': 'mine', 'name': '本机目标'}),
     );
 
     // 首推排队之后第一次推送失败：本机一行都没有落到云端，标记已经落盘。
@@ -133,14 +132,14 @@ void main() {
 
     // 同一账号的另一台设备把云端推到 head = 1。
     rig.server.v2Rows[rig.userId] = {
-      'learning_goal|other': _cloudRow(
-        table: 'learning_goal',
+      'tag|other': _cloudRow(
+        table: 'tag',
         rowId: 'other',
         seq: 1,
         updatedAt: '2026-12-16T00:00:00.000Z',
         payload: {
           'id': 'other',
-          'title': '另一台设备',
+          'name': '另一台设备',
           'created_at': '2026-12-16T00:00:00.000Z',
           'updated_at': '2026-12-16T00:00:00.000Z',
           'target_date': null,
@@ -172,12 +171,12 @@ void main() {
       reason: '暂停自动同步，等用户备份本机之后再接收云端',
     );
     expect(
-      await rig.sync.repo.rowPayload('learning_goal', 'other'),
+      await rig.sync.repo.rowPayload('tag', 'other'),
       isNull,
       reason: '不得把另一台设备的记录合并进本机',
     );
     expect(
-      await rig.sync.repo.rowPayload('learning_goal', 'mine'),
+      await rig.sync.repo.rowPayload('tag', 'mine'),
       isNotNull,
       reason: '本机记录必须保留',
     );
@@ -188,10 +187,9 @@ void main() {
   test('首推只有标记、云端行确实来自本机时继续首推', () async {
     final rig = await _openRig();
     await rig.rig.transactions.run(
-      (txn) =>
-          txn.insertValues('learning_goal', {'id': 'mine', 'title': '本机目标'}),
+      (txn) => txn.insertValues('tag', {'id': 'mine', 'name': '本机目标'}),
     );
-    final local = (await rig.sync.repo.rowPayload('learning_goal', 'mine'))!;
+    final local = (await rig.sync.repo.rowPayload('tag', 'mine'))!;
     final updatedAt = local['updated_at']! as String;
 
     rig.server.pushFailures = 1;
@@ -203,8 +201,8 @@ void main() {
 
     // 服务端其实已经接受过这一行，只是回执在网络上丢了。
     rig.server.v2Rows[rig.userId] = {
-      'learning_goal|mine': _cloudRow(
-        table: 'learning_goal',
+      'tag|mine': _cloudRow(
+        table: 'tag',
         rowId: 'mine',
         seq: 1,
         updatedAt: updatedAt,
@@ -218,6 +216,6 @@ void main() {
     expect((await rig.sync.repo.cursor()).generation, greaterThan(0));
     expect((await rig.sync.repo.cursor()).lastSeq, greaterThanOrEqualTo(1));
     expect(await rig.sync.repo.baselinePushStarted(), isFalse);
-    expect(await rig.sync.repo.rowPayload('learning_goal', 'mine'), isNotNull);
+    expect(await rig.sync.repo.rowPayload('tag', 'mine'), isNotNull);
   });
 }

@@ -111,12 +111,11 @@ void main() {
 
     // 先完成首次同步，留下一个可以反复推送失败的待推记录。
     await rig.transactions.run(
-      (txn) => txn.insertValues('learning_goal', {'id': 'seed', 'title': '种'}),
+      (txn) => txn.insertValues('tag', {'id': 'seed', 'name': '种'}),
     );
     await sync.syncNow(confirmBaseline: true);
     await rig.transactions.run(
-      (txn) =>
-          txn.insertValues('learning_goal', {'id': 'retry', 'title': '重试'}),
+      (txn) => txn.insertValues('tag', {'id': 'retry', 'name': '重试'}),
     );
     server.pushFailures = 20;
 

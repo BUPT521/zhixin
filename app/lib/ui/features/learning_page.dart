@@ -408,7 +408,7 @@ class _LearningPageState extends State<LearningPage>
       await service.saveDraft(
         attemptId: attempt.id,
         draftText: _answerDraft.text,
-        solutionNote: _solutionDraft.text,
+        approach: _solutionDraft.text,
       );
       if (!mounted) return true;
       setState(() {
@@ -672,11 +672,10 @@ class _LearningPageState extends State<LearningPage>
       final form = CorrectionForm(
         attemptId: attempt.id,
         answer: answer,
-        solutionNote: _solutionDraft.text,
+        approach: _solutionDraft.text,
         usedHint: attempt.usedHint,
         masteryBefore: revealed.question.mastery,
         intervalBefore: revealed.question.intervalDays,
-        reviewCountBefore: revealed.question.reviewCount,
         history: prior,
         referenceSolution: revealed.question.referenceSolution.trim(),
         conversationId: _originConversationId,
@@ -911,7 +910,7 @@ class _LearningPageState extends State<LearningPage>
       final result = await scope.chat.learning.submit(
         attemptId: form.attemptId,
         answerText: form.answer,
-        solutionNote: form.solutionNote,
+        approach: form.approach,
         isCorrect: _verdict,
         masteryOverride: _manualMastery,
       );

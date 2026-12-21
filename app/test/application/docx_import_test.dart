@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqlite3/sqlite3.dart';
 import 'package:zhixin/application/docx_import.dart';
 import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/application/material_service.dart';
@@ -176,7 +175,7 @@ void main() {
         goalId: 'goal-1',
         expectedEpoch: epoch,
       ),
-      throwsA(isA<SqliteException>()),
+      throwsA(isA<ArgumentError>()),
     );
     expect(await AssetStore.currentHashes(sourceDb), isEmpty);
 

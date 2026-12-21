@@ -84,10 +84,10 @@ void main() {
     }
   });
 
-  test('可链接的九种目标与九张同步表的表名一一对应', () {
+  test('可链接的九种目标与十一张同步表的表名对应', () {
     expect({
       for (final kind in ZhixinLinkKind.values) kind.value,
-    }, syncedTableNames.toSet());
+    }, syncedTableNames.toSet().difference({'setting', 'link'}));
     for (final kind in ZhixinLinkKind.values) {
       expect(ZhixinLinkKind.fromValue(kind.value), kind);
     }

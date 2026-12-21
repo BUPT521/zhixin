@@ -1,3 +1,5 @@
+import 'link_repository.dart' as links;
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,7 +14,8 @@ import '../../domain/rules/uuid_v7.dart';
 import '../db/write_transactions.dart';
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
-import '../db/sql.dart';
+import '../../domain/rules/uuid_v5.dart';
+import '../../domain/rules/attachments.dart';
 import '../asset_store.dart';
 import 'literal_match.dart';
 
@@ -111,20 +114,29 @@ class MaterialRepository {
     await txn.executor.writeGenerated(
       (db) => db.insertMaterial(
         id,
-        goalId,
         text,
         kind.value,
         sourceFileName ?? nullableText(sourceRef),
         sourceFileHash,
         1,
-        totalPages,
         outlineJson,
-        parseStatus.value,
         now,
       ),
     );
     await txn.enqueueOutbox("material", id);
+    await _requireGoal(txn, goalId);
+    await links.setPinned(txn, 'material', id, goalId);
     return id;
+  }
+
+  /// 归属标签必须存在；43 起没有外键兜底，删除的标签不能写成悬空关联。
+  static Future<void> _requireGoal(WriteTransaction txn, String? goalId) async {
+    if (goalId == null) return;
+    final rows = await txn.executor.rawQuery(
+      'SELECT 1 FROM tag WHERE id = ? AND deleted_at IS NULL',
+      [goalId],
+    );
+    if (rows.isEmpty) throw ArgumentError('要归属的课程已不存在');
   }
 
   /// 页码行的字段与领域模型同名，只补时间解析。
@@ -134,7 +146,8 @@ class MaterialRepository {
     pageNo: row.pageNo,
     content: row.content,
     label: row.label,
-    imageHash: row.imageHash,
+    imageHashes: decodeStoredAttachmentPaths(row.imageHashesJson),
+    imageHash: decodeStoredAttachmentPaths(row.imageHashesJson).firstOrNull,
     semanticBlocks: semanticBlocksOfContent(row.content),
     createdAt: requiredDateTime(row.createdAt),
     updatedAt: requiredDateTime(row.updatedAt),
@@ -163,9 +176,9 @@ class MaterialRepository {
     kind: r.sourceKind,
     sourceFileHash: r.sourceFileHash,
     lastReadPage: r.lastReadPage,
-    totalPages: r.totalPages,
+    totalPages: r.totalPages ?? 0,
     outlineJson: r.outlineJson,
-    parseStatus: r.parseStatus,
+    parseStatus: 'ready',
     sourceFileName: r.sourceFileName,
     goalId: r.goalId,
     pageCount: r.pageCount,
@@ -179,9 +192,9 @@ class MaterialRepository {
     kind: r.sourceKind,
     sourceFileHash: r.sourceFileHash,
     lastReadPage: r.lastReadPage,
-    totalPages: r.totalPages,
+    totalPages: r.totalPages ?? 0,
     outlineJson: r.outlineJson,
-    parseStatus: r.parseStatus,
+    parseStatus: 'ready',
     sourceFileName: r.sourceFileName,
     goalId: r.goalId,
     pageCount: r.pageCount,
@@ -235,7 +248,8 @@ class MaterialRepository {
       (db) => db
           .customSelect(
             '''
-SELECT m.id, m.title, m.source_kind AS kind,m.source_file_hash,m.last_read_page,m.total_pages,m.outline_json,m.parse_status, m.source_file_name, m.goal_id,
+SELECT m.id, m.title, m.source_kind AS kind,m.source_file_hash,m.last_read_page,m.outline_json,m.source_file_name,
+(SELECT t.id FROM link l JOIN tag t ON l.target_id=t.id WHERE l.source_table='material' AND l.source_id=m.id AND l.kind='tag' AND t.is_pinned=1 AND l.deleted_at IS NULL AND t.deleted_at IS NULL LIMIT 1) AS goal_id,
   m.created_at, m.updated_at,
   (SELECT COUNT(*) FROM material_page c WHERE c.material_id = m.id AND c.deleted_at IS NULL)
     AS page_count,
@@ -269,9 +283,9 @@ LIMIT ? OFFSET ?
             kind: row.read<String>('kind'),
             sourceFileHash: row.readNullable<String>('source_file_hash'),
             lastReadPage: row.read<int>('last_read_page'),
-            totalPages: row.read<int>('total_pages'),
+            totalPages: row.read<int>('page_count'),
             outlineJson: row.readNullable<String>('outline_json'),
-            parseStatus: row.read<String>('parse_status'),
+            parseStatus: 'ready',
             sourceFileName: row.readNullable<String>('source_file_name'),
             goalId: row.readNullable<String>('goal_id'),
             pageCount: row.read<int>('page_count'),
@@ -291,8 +305,10 @@ LIMIT ? OFFSET ?
     WriteTransaction? transaction,
   }) async {
     await _write(transaction, (txn) async {
+      await _requireGoal(txn, goalId);
+      await links.setPinned(txn, 'material', id, goalId);
       await txn.executor.writeGenerated(
-        (db) => db.setMaterialGoal(goalId, txn.stamp, id),
+        (db) => db.setMaterialGoal(txn.stamp, id),
       );
       await txn.enqueueOutbox('material', id);
     });
@@ -324,54 +340,14 @@ LIMIT ? OFFSET ?
     });
   }
 
-  /// 软删除一份材料，并把本次连带隐藏的页一起置删除时间。
-  ///
-  /// 页编号清单记在 `app_meta`：恢复时只还原这一次实际隐藏的页，材料删除
-  /// 之前就单独删除的页保持删除（01 第 8.2 节）。
   Future<String?> delete(
     String id, {
     String? deletionId,
     WriteTransaction? transaction,
-  }) async {
-    return _write(transaction, (txn) async {
-      final material = await txn.executor.selectGenerated(
-        (db) => db.materialByIdAny(id).getSingleOrNull(),
-      );
-      if (material == null || material.deletedAt != null) return null;
-      final pages = await txn.executor.selectGenerated(
-        (db) => db.pagesOfMaterial(id).get(),
-      );
-      final pageIds = [for (final page in pages) page.id];
-      final deletion = deletionId ?? newUuidV7();
-      await txn.executor.execute(
-        'INSERT OR REPLACE INTO app_meta (key,value,updated_at) VALUES (?,?,?)',
-        [
-          'material_delete:$id',
-          jsonEncode({'id': deletion, 'pages': pageIds}),
-          txn.stamp,
-        ],
-      );
-      txn.touchTable('app_meta');
-      for (final pageId in pageIds) {
-        await updateRow(
-          txn.executor,
-          'material_page',
-          {'deleted_at': txn.stamp, 'updated_at': txn.stamp},
-          where: 'id = ?',
-          whereArgs: [pageId],
-        );
-      }
-      txn.touchTable('material_page');
-      await txn.enqueueOutboxBatch('material_page', pageIds);
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteMaterial(txn.stamp, id),
-      );
-      await txn.enqueueOutbox('material', id);
-      return deletion;
-    });
-  }
-
-  /// 还原一次材料删除；缺少这次删除的页清单或页记录不一致时拒绝。
+  }) => _write(transaction, (txn) async {
+    if (!await links.cascade(txn, 'material', id, restore: false)) return null;
+    return txn.stamp;
+  });
   Future<bool> restore(
     String id, {
     String? deletionId,
@@ -380,70 +356,11 @@ LIMIT ? OFFSET ?
     transaction,
     (txn) => restoreDeleted(txn, id, deletionId: deletionId),
   );
-
   static Future<bool> restoreDeleted(
     WriteTransaction txn,
     String id, {
     String? deletionId,
-  }) async {
-    final record = (await txn.executor.rawQuery(
-      'SELECT a.value, a.updated_at AS manifest_at, m.deleted_at '
-      'FROM app_meta a JOIN material m ON m.id = ? '
-      'WHERE a.key = ?',
-      [id, 'material_delete:$id'],
-    )).singleOrNull;
-    if (record == null) return false;
-    // 同步回写会把已删除的 material 与页码的 deleted_at 规范成本机时区文本，
-    // 而本机清单保留写入时的 UTC 文本；两者必须是同一时刻，不能按字符串相等。
-    final manifestAt = record['manifest_at'] as String?;
-    if (!sameStoredInstant(manifestAt, record['deleted_at'] as String?)) {
-      return false;
-    }
-    final decoded = jsonDecode(record['value'] as String);
-    if (decoded is! Map) return false;
-    if (deletionId != null && decoded['id'] != deletionId) return false;
-    final ids = ((decoded['pages'] as List?) ?? const [])
-        .whereType<String>()
-        .toSet();
-    if (ids.isEmpty) return false;
-    final rows = await txn.executor.rawQuery(
-      'SELECT id, deleted_at FROM material_page '
-      'WHERE material_id = ? AND deleted_at IS NOT NULL',
-      [id],
-    );
-    final matching = rows
-        .map((row) => row['id'] as String)
-        .where(ids.contains)
-        .where(
-          (pageId) => rows.any(
-            (row) =>
-                row['id'] == pageId &&
-                sameStoredInstant(manifestAt, row['deleted_at'] as String?),
-          ),
-        )
-        .toList();
-    if (matching.length != ids.length) return false;
-    await txn.executor.writeGenerated(
-      (db) => db.restoreMaterial(txn.stamp, id),
-    );
-    await txn.enqueueOutbox('material', id);
-    for (final pageId in matching) {
-      await updateRow(
-        txn.executor,
-        'material_page',
-        {'deleted_at': null, 'updated_at': txn.stamp},
-        where: 'id = ?',
-        whereArgs: [pageId],
-      );
-    }
-    txn.touchTable('material_page');
-    await txn.enqueueOutboxBatch('material_page', matching);
-    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-      'material_delete:$id',
-    ]);
-    txn.touchTable('app_meta');
-    return true;
-  }
+  }) => links.cascade(txn, 'material', id, restore: true, expected: deletionId);
 
   Future<List<MaterialPage>> pages(String materialId) async {
     final rows = await _db.selectGenerated(
@@ -500,6 +417,7 @@ LIMIT ? OFFSET ?
     required String content,
     String? label,
     String? imageHash,
+    List<String> imageHashes = const [],
     List<SemanticBlock>? semanticBlocks,
     WriteTransaction? transaction,
   }) {
@@ -511,6 +429,7 @@ LIMIT ? OFFSET ?
         content: content,
         label: label,
         imageHash: imageHash,
+        imageHashes: imageHashes,
         semanticBlocks: semanticBlocks,
         txn: txn,
       ),
@@ -523,6 +442,7 @@ LIMIT ? OFFSET ?
     required String content,
     required String? label,
     String? imageHash,
+    List<String> imageHashes = const [],
     List<SemanticBlock>? semanticBlocks,
     required WriteTransaction txn,
     bool allowEmpty = false,
@@ -531,6 +451,7 @@ LIMIT ? OFFSET ?
     final text = content.trim();
     if (!allowEmpty &&
         text.isEmpty &&
+        imageHashes.isEmpty &&
         (imageHash == null || imageHash.isEmpty)) {
       throw ArgumentError('这一页还没有内容');
     }
@@ -539,25 +460,32 @@ LIMIT ? OFFSET ?
     );
     if (existing != null) throw PageNumberTaken(pageNo);
     final now = txn.stamp;
-    final id = newUuidV7();
-    await txn.executor.writeGenerated(
-      (db) => db.insertMaterialPage(
-        id,
-        materialId,
-        pageNo,
-        label?.trim() ?? "",
-        text,
-        imageHash,
-        now,
+    final id = uuidV5('material_page|$materialId|$pageNo');
+    final values = {
+      'material_id': materialId,
+      'page_no': pageNo,
+      'content': text,
+      'label': label?.trim() ?? '',
+      'image_hashes_json': jsonEncode(
+        {
+          ...imageHashes,
+          if (imageHash != null && imageHash.isNotEmpty) imageHash,
+        }.toList(),
       ),
+      'deleted_at': null,
+    };
+    final prior = await txn.executor.rawQuery(
+      'SELECT deleted_at FROM material_page WHERE id=?',
+      [id],
     );
-    await txn.enqueueOutbox('material_page', id);
-    await txn.executor.execute(
-      'UPDATE material SET total_pages = MAX(total_pages, ?), updated_at = ? WHERE id = ?',
-      [pageNo, now, materialId],
-    );
-    await txn.enqueueOutbox("material", materialId);
-
+    if (prior.isEmpty) {
+      await txn.insertValues('material_page', {'id': id, ...values});
+    } else if (prior.first['deleted_at'] != null) {
+      await txn.updateValues('material_page', id, values);
+    } else {
+      throw PageNumberTaken(pageNo);
+    }
+    await txn.updateValues('material', materialId, {'updated_at': now});
     return id;
   }
 
@@ -616,7 +544,7 @@ LIMIT ? OFFSET ?
       await txn.updateValues('material_page', pageId, {
         'content': content.trim(),
         if (label != null) 'label': label.trim(),
-        if (updateImage) 'image_hash': imageHash,
+        if (updateImage) 'image_hashes_json': jsonEncode([?imageHash]),
       });
       await txn.updateValues('material', materialId, {"updated_at": txn.stamp});
     });

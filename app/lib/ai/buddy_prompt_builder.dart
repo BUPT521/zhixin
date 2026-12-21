@@ -196,10 +196,10 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
           'answer': answerBody.isEmpty
               ? ''
               : text.format('system.attempt_answer', {'value': answerBody}),
-          'solution': attempt.solutionNote.trim().isEmpty
+          'solution': attempt.approach.trim().isEmpty
               ? ''
               : text.format('system.attempt_solution', {
-                  'value': attempt.solutionNote.trim(),
+                  'value': attempt.approach.trim(),
                 }),
           'hint': '',
           'judgment': text.format('system.attempt_judgment', {

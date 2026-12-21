@@ -96,7 +96,6 @@ Future<ApplyResult> applyMemoryDrafts({
   required ActionReceiptRepository receipts,
   required List<MemoryDraft> drafts,
   ZhixinLink? link,
-  String? conversationId,
   WriteTransaction? transaction,
   Clock clock = systemClock,
 }) async {
@@ -149,7 +148,6 @@ Future<ApplyResult> applyMemoryDrafts({
               'table': 'memory',
               'row_id': memoryId,
             }),
-            conversationId: conversationId,
             transaction: txn,
           );
           changes.add(
@@ -217,7 +215,6 @@ Future<ApplyResult> applyMemoryDrafts({
                     : formatDateTime(target.validUntil!),
               },
             }),
-            conversationId: conversationId,
             transaction: txn,
           );
           changes.add(
@@ -258,7 +255,6 @@ Future<ApplyResult> applyMemoryDrafts({
               'table': 'memory',
               'row_id': target.id,
             }),
-            conversationId: conversationId,
             transaction: txn,
           );
           changes.add(
@@ -300,7 +296,6 @@ Future<AcceptedMemory> confirmMemoryDraft({
   required ActionReceiptRepository receipts,
   required MemoryDraft draft,
   ZhixinLink? link,
-  String? conversationId,
   required Clock clock,
   required Future<void> Function(MemoryCardStatus status, String? receiptId)
   recordStatus,
@@ -311,7 +306,6 @@ Future<AcceptedMemory> confirmMemoryDraft({
     receipts: receipts,
     drafts: [draft],
     link: link,
-    conversationId: conversationId,
     transaction: transaction,
     clock: clock,
   );

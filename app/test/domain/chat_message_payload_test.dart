@@ -5,6 +5,7 @@ import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/memory_draft.dart';
 import 'package:zhixin/domain/rules/notices.dart';
+import 'package:zhixin/domain/rules/uuid_v5.dart';
 
 /// 一条带齐各类字段的回答：来源、提示、记忆卡片、建议、引用与回执。
 ChatMessagePayload sample() => ChatMessagePayload(
@@ -48,6 +49,9 @@ ChatMessagePayload sample() => ChatMessagePayload(
   ],
 );
 
+String pageRefFor(String materialId, int pageNo) =>
+    'material_page/${uuidV5('material_page|$materialId|$pageNo')}';
+
 void main() {
   test('仅含新版字段的消息仍可原样保存', () {
     const raw = '{"future":{"items":[null,false,2]},"optional":null}';
@@ -56,57 +60,68 @@ void main() {
   });
 
   test('切换聚焦、处理提案和转存笔记时保留各层未知键，已清除的字段不再写回', () {
-    final data = sample().toJson();
-    data['question_id'] = 'old';
-    data['question_proposals'] = [
-      <String, Object?>{'id': 'p', 'stem': '题干'},
-    ];
     const extra = {
       'future': [1, null],
     };
-    data['extension'] = extra;
-    const groups = [
-      'question_proposals',
-      'citations',
-      'memory_items',
-      'operations',
-      'used_pages',
-      'next_steps',
-    ];
-    for (final key in groups) {
-      ((data[key] as List).first as Map)['extension'] = extra;
-    }
-    ((data['memory_items'] as List).first as Map)['previous_state'] = {
-      'content': '旧内容',
-      'extension': extra,
-    };
-    final payload = ChatMessagePayload.decode(jsonEncode(data))!
-        .focusedOn(attemptId: 'a')
-        .memoryItemStatus('m0', MemoryCardStatus.dismissed)!;
+    final payload = ChatMessagePayload.decode(
+      jsonEncode({
+        'question_id': 'old',
+        'attempt_id': 'a',
+        'extension': extra,
+        'proposals': [
+          {
+            'id': 'q1',
+            'kind': 'question',
+            'status': 'pending',
+            'input': {'stem': '题干', 'about': <String>[]},
+            'extension': extra,
+          },
+          {
+            'id': 'm0',
+            'kind': 'memory',
+            'status': 'accepted',
+            'input': {'content': '内容', 'is_pinned': true},
+            'receipt_id': 'receipt-12',
+            'extension': extra,
+          },
+        ],
+      }),
+    )!;
     final updated = payload
-        .copyWith(
-          questionProposals: [
-            payload.questionProposals.single.copyWith(acceptedQuestionId: 'q'),
-          ],
-        )
+        .focusedOn(attemptId: 'a')
+        .memoryItemStatus('m0', MemoryCardStatus.dismissed)!
         .noteSaved(materialId: 'm', receiptId: 'r', title: '笔记');
     final result = jsonDecode(updated.encode()!) as Map;
     expect(result.containsKey('question_id'), isFalse);
-    expect(result['attempt_id'], 'a');
-    expect(result['note_material_id'], 'm');
+    expect(result.containsKey('attempt_id'), isFalse, reason: 'B20 停止写入这两个键');
     expect(result['extension'], extra);
-    for (final key in groups) {
-      expect(result[key].first['extension'], extra, reason: key);
-    }
-    final memory = result['memory_items'].first as Map;
+    final proposals = (result['proposals'] as List).cast<Map>();
+    final question = proposals.firstWhere(
+      (proposal) => proposal['kind'] == 'question',
+    );
+    expect(question['extension'], extra);
+    final memory = proposals.firstWhere(
+      (proposal) => proposal['kind'] == 'memory',
+    );
+    expect(memory['extension'], extra);
+    expect(memory['status'], 'dismissed');
     expect(memory.containsKey('receipt_id'), isFalse);
-    expect(memory['previous_state']['extension'], extra);
-    expect(result['question_proposals'].first['accepted_question_id'], 'q');
+    final note = proposals.firstWhere((proposal) => proposal['kind'] == 'note');
+    expect((note['result'] as Map)['id'], 'm');
   });
 
   test('结构化补充编码之后能原样读回', () {
     final payload = sample();
-    final restored = ChatMessagePayload.decode(payload.encode())!;
+    final restored = ChatMessagePayload.decode(
+      payload.encode(),
+      pages: {
+        for (final page in payload.usedPages)
+          pageRefFor(page.materialId, page.pageNo): (
+            page.materialId,
+            page.pageNo,
+          ),
+      },
+    )!;
     expect(restored.fromModel, isTrue);
     expect(restored.notices, [Notice.answerTruncated]);
     final item = restored.memoryItems.single;
@@ -115,18 +130,14 @@ void main() {
     expect(item.source, MemorySource.user);
     expect(item.status, MemoryCardStatus.accepted);
     expect(item.receiptId, 'receipt-12');
-    final step = restored.nextSteps.single;
-    expect(step.id, 's1');
-    expect(step.note, '分别写出已知条件与要求的事件，能独立写对两题。');
     expect(restored.citations.single.materialTitle, '概率论讲义');
-    expect(restored.isStepHandled('s1', '用抽球问题练习条件概率'), isTrue);
     expect(restored.operations.single.text, '已添加安排：用抽球问题练习条件概率');
     expect(restored.usedPages.map((page) => page.pageKey), [
       ('mat-1', 7),
       ('mat-2', 3),
     ]);
     // 再编码一次与第一次相同，复制路径不会改变无关字段。
-    expect(restored.encode(), payload.encode());
+    expect(jsonDecode(restored.encode()!), jsonDecode(payload.encode()!));
   });
 
   test('额度用完的原因随回答保存，复制路径与旧消息都能读回', () {
@@ -328,7 +339,7 @@ void main() {
     expect(restored.questionProposals[1].acceptedQuestionId, 'question-1');
     expect(restored.questionProposals[1].deferred, isFalse);
     expect(restored.questionProposals[2].stem, '第三题');
-    expect(restored.encode(), deferred.encode());
+    expect(jsonDecode(restored.encode()!), jsonDecode(deferred.encode()!));
 
     // 没有编号的旧提案按题干定位；没有暂缓时不写多余额度。
     const legacy = ChatMessagePayload(

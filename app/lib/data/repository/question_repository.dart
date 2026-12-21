@@ -4,6 +4,7 @@ import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
+import 'link_repository.dart' as links;
 import '../../domain/models/question.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/attachments.dart';
@@ -11,11 +12,11 @@ import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
 
-/// 独立题目（01 `question`）：题干、参考解法、掌握度、间隔复习调度、标签
-/// 与来源讨论链接。
+/// 独立题目（01 `question`）：题干、参考解法、掌握度、间隔复习调度，以及与
+/// 标签、来源、材料页的关联。
 ///
-/// 写入一律经 [WriteTransactions]：业务行与 `sync_outbox` 同一次提交，推送阶段
-/// 按表依赖顺序把脏行发到服务端（ADR-0125）。
+/// 归属用列、关联用 `link`（B4）：题目的标签、来源与材料页都写在关联表里，
+/// 读取时按整页对象批量取回，写入与 `sync_outbox` 同一次提交。
 class QuestionRepository {
   QuestionRepository(this._db, {this._clock = systemClock});
 
@@ -29,38 +30,62 @@ class QuestionRepository {
     Future<T> Function(WriteTransaction txn) action,
   ) => transaction == null ? _tx.run(action) : action(transaction);
 
+  /// 只还原题目自身的列；标签、来源与材料页由 [relationsFor] 批量补齐。
   static Question fromRow(QuestionRow row) => Question(
     id: row.id,
-    goalId: row.goalId,
-    materialId: row.materialId,
-    pageNo: row.pageNo,
-    originLink: ZhixinLink.tryParse(row.originLink),
     stem: row.stem,
     imageHashes: decodeStoredAttachmentPaths(row.imageHashesJson),
     referenceSolution: row.referenceSolution,
-    tags: decodeQuestionTags(row.tags),
     mastery: QuestionMastery.fromValue(row.mastery),
     intervalDays: row.intervalDays,
-    reviewCount: row.reviewCount,
     nextReviewAt: optionalDateTime(row.nextReviewAt),
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
     deletedAt: optionalDateTime(row.deletedAt),
   );
 
+  /// 给一批题目补上标签、来源与材料页关联。
+  Future<List<Question>> relationsFor(
+    List<Question> items, {
+    WriteTransaction? transaction,
+  }) async {
+    if (items.isEmpty) return items;
+    final executor = writeExecutor(transaction, _db);
+    final related = await links.relations(
+      executor,
+      'question',
+      items.map((question) => question.id),
+    );
+    return [
+      for (final question in items) _apply(question, related[question.id]),
+    ];
+  }
+
+  static Question _apply(Question question, links.Relations? related) {
+    if (related == null || related.isEmpty) return question;
+    final material = related.materials.firstOrNull;
+    return question.copyWith(
+      goalId: related.pinned.firstOrNull,
+      tags: related.tags,
+      materialId: material?.$1,
+      pageNo: material?.$2,
+      originLink: related.origin,
+    );
+  }
+
   /// 今日待复习的到期队列：未掌握且已到下次复习时间，按到期时间升序。
   Future<List<Question>> due(DateTime now) async {
     final rows = await _db.selectGenerated(
       (db) => db.dueQuestionsQueue(formatDateTime(now)).get(),
     );
-    return rows.map(fromRow).toList(growable: false);
+    return relationsFor(rows.map(fromRow).toList(growable: false));
   }
 
   Future<int> dueCount(DateTime now) => _db.selectGenerated(
     (db) => db.dueQuestionCount(formatDateTime(now)).getSingle(),
   );
 
-  /// 题库列表：按课程、材料、掌握度或标签筛选，按最近练习时间倒序。
+  /// 题库列表：按常用标签、材料、掌握度或标签名称筛选，按最近练习时间倒序。
   Future<List<Question>> list({
     String? goalId,
     String? materialId,
@@ -73,14 +98,14 @@ class QuestionRepository {
           .questionsList(goalId, materialId, mastery?.value, tagName, limit)
           .get(),
     );
-    return rows.map(fromRow).toList(growable: false);
+    return relationsFor(rows.map(fromRow).toList(growable: false));
   }
 
   Future<List<Question>> ofConversation(String conversationId) async {
     final rows = await _db.selectGenerated(
       (db) => db.questionsOfConversation(conversationId).get(),
     );
-    return rows.map(fromRow).toList(growable: false);
+    return relationsFor(rows.map(fromRow).toList(growable: false));
   }
 
   Future<Question?> byId(String id, {WriteTransaction? transaction}) async {
@@ -88,7 +113,9 @@ class QuestionRepository {
     final row = await executor.selectGenerated(
       (db) => db.questionById(id).getSingleOrNull(),
     );
-    return row == null ? null : fromRow(row);
+    if (row == null) return null;
+    final items = await relationsFor([fromRow(row)], transaction: transaction);
+    return items.first;
   }
 
   Future<Question?> load(String id, {WriteTransaction? transaction}) =>
@@ -96,8 +123,8 @@ class QuestionRepository {
 
   /// 新建一道题；主键由写入方生成，图片以内容哈希保存。
   ///
-  /// 来源讨论既可以传 [originLink]，也可以传旧的会话与消息标识，内部统一合成
-  /// `zhixin://conversation/<id>[#<消息>]` 链接。
+  /// 来源讨论既可以传 [originLink]，也可以传会话与消息标识；标签按规范化名称
+  /// 复用或新建，材料页按 `(materialId, pageNo)` 指向本机那一页。
   Future<String> create({
     String? id,
     String? goalId,
@@ -112,15 +139,11 @@ class QuestionRepository {
     List<String> tags = const [],
     QuestionMastery mastery = QuestionMastery.unmastered,
     int intervalDays = 0,
-    int reviewCount = 0,
     DateTime? nextReviewAt,
     WriteTransaction? transaction,
   }) async {
     final questionId = id ?? newUuidV7();
-    final images = [
-      for (final hash in imageHashes)
-        if (hash.trim().isNotEmpty) hash.trim(),
-    ];
+    final images = _cleanHashes(imageHashes);
     final link =
         originLink ??
         (conversationId == null
@@ -130,67 +153,73 @@ class QuestionRepository {
                 conversationId,
                 messageId: originMessageId,
               ));
-    final normalizedTags = normalizeQuestionTags(tags);
     await _scope(transaction, (txn) async {
       await txn.executor.writeGenerated(
         (db) => db.insertQuestion(
           questionId,
-          goalId,
-          materialId,
-          pageNo,
-          link?.uri,
           stem.trim(),
-          images.isEmpty ? '[]' : _encodeHashes(images),
+          jsonEncode(images),
           referenceSolution,
-          normalizedTags.isEmpty ? '[]' : jsonEncode(normalizedTags),
           mastery.value,
           intervalDays,
-          reviewCount,
           nextReviewAt == null ? null : formatDateTime(nextReviewAt),
           txn.stamp,
         ),
       );
+      await links.setPinned(txn, 'question', questionId, goalId);
+      await links.setMaterial(txn, 'question', questionId, materialId, pageNo);
+      await links.setTagNames(txn, 'question', questionId, tags);
+      await links.setOrigin(txn, 'question', questionId, link);
       await txn.enqueueOutbox('question', questionId);
     });
     return questionId;
   }
 
-  static String _encodeHashes(List<String> hashes) => jsonEncode(hashes);
-
-  /// 改写题干、题图、参考解法与出处；掌握度与调度只经 [applySchedule] 变化。
+  /// 改写题干、题图、参考解法、常用标签、材料页与来源；掌握度与调度只经
+  /// [applySchedule] 变化。
   Future<void> updateContent(
     String id, {
     required String stem,
     String? goalId,
     String? materialId,
     int? pageNo,
+    ZhixinLink? originLink,
     List<String> imageHashes = const [],
     String referenceSolution = '',
+    List<String>? tags,
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('question', id, {
+  }) => _scope(transaction, (txn) async {
+    await txn.updateValues('question', id, {
       'stem': stem.trim(),
-      'goal_id': goalId,
-      'material_id': materialId,
-      'page_no': pageNo,
-      'image_hashes_json': _encodeHashes(imageHashes),
+      'image_hashes_json': jsonEncode(_cleanHashes(imageHashes)),
       'reference_solution': referenceSolution,
-    }),
-  );
+    });
+    await links.setPinned(txn, 'question', id, goalId);
+    await links.setMaterial(txn, 'question', id, materialId, pageNo);
+    if (tags != null) {
+      await links.setTagNames(txn, 'question', id, tags);
+    }
+    if (originLink != null) {
+      await links.setOrigin(txn, 'question', id, originLink);
+    }
+    await txn.enqueueOutbox('question', id);
+  });
 
-  /// 改写来源讨论链接；传空表示清空来源。
+  /// 改写来源；传空表示清空来源。
   Future<void> setOriginLink(
     String id,
     ZhixinLink? link, {
     WriteTransaction? transaction,
-  }) => _scope(
-    transaction,
-    (txn) => txn.updateValues('question', id, {'origin_link': link?.uri}),
-  );
+  }) => _scope(transaction, (txn) async {
+    await links.setOrigin(txn, 'question', id, link);
+    await txn.executor.writeGenerated(
+      (db) => db.updateQuestionOrigin(txn.stamp, id),
+    );
+    await txn.enqueueOutbox('question', id);
+  });
 
   /// 一次提交结算之后的掌握度、间隔与到期时间；[MasteryTransition] 已保证
-  /// 已掌握时到期时间为空。
+  /// 已掌握时到期时间为空。次数只在本机按作答回放，不再落列（B7）。
   Future<void> applySchedule(
     String id,
     MasteryTransition transition, {
@@ -200,7 +229,6 @@ class QuestionRepository {
     (txn) => txn.updateValues('question', id, {
       'mastery': transition.mastery.value,
       'interval_days': transition.intervalDays,
-      'review_count': transition.reviewCount,
       'next_review_at': transition.nextReviewAt == null
           ? null
           : formatDateTime(transition.nextReviewAt!),
@@ -219,18 +247,15 @@ class QuestionRepository {
     }),
   );
 
-  /// 覆盖标签名称数组；去空白、去重并保持字典序，多端并发按后写覆盖。
+  /// 覆盖细标签；名称未存在时新建，已有标签复用（B5）。
   Future<void> setTags(
     String questionId,
     Iterable<String> names, {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
+    await links.setTagNames(txn, 'question', questionId, names);
     await txn.executor.writeGenerated(
-      (db) => db.updateQuestionTags(
-        jsonEncode(normalizeQuestionTags(names)),
-        txn.stamp,
-        questionId,
-      ),
+      (db) => db.updateQuestionTags(txn.stamp, questionId),
     );
     await txn.enqueueOutbox('question', questionId);
   });
@@ -240,25 +265,42 @@ class QuestionRepository {
     return question?.tags ?? const [];
   }
 
-  /// 软删除题目；历史作答与标签保留，题目恢复后原来的标签仍在。
+  /// 把题目移到另一个常用标签（原“课程”）或移出；只改关联，不动题干与调度。
+  Future<void> setGoal(
+    String id,
+    String? tagId, {
+    WriteTransaction? transaction,
+  }) => _scope(transaction, (txn) async {
+    await links.setPinned(txn, 'question', id, tagId);
+    await txn.executor.writeGenerated(
+      (db) => db.updateQuestionOrigin(txn.stamp, id),
+    );
+    await txn.enqueueOutbox('question', id);
+  });
+
+  /// 软删除题目，同时按同一删除时间级联作答与求助线程（B3）。
   Future<void> delete(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.softDeleteQuestion(txn.stamp, id),
-        );
+        await links.cascade(txn, 'question', id, restore: false);
         await txn.enqueueOutbox('question', id);
       });
 
   Future<void> restore(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.restoreQuestion(txn.stamp, id),
-        );
+        await links.cascade(txn, 'question', id, restore: true);
         await txn.enqueueOutbox('question', id);
       });
+
+  /// 去掉空白与重复的附件哈希，保持出现顺序。
+  static List<String> _cleanHashes(Iterable<String> hashes) => [
+    for (final hash in {for (final hash in hashes) hash.trim()})
+      if (hash.isNotEmpty) hash,
+  ];
 }
 
 /// 解析 `question.tags` 的 JSON 名称数组；损坏或非数组时按空处理。
+///
+/// 42 的投影读取旧列时使用，43 起标签只从 `link` 读取。
 List<String> decodeQuestionTags(String? raw) {
   if (raw == null || raw.trim().isEmpty) return const [];
   try {

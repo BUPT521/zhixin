@@ -5,6 +5,7 @@ import '../db/raw_executor.dart';
 import '../db/sql.dart';
 import '../db/write_transactions.dart';
 
+import 'attempt_mapping.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
@@ -28,23 +29,20 @@ class AttemptRepository {
     Future<T> Function(WriteTransaction txn) action,
   ) => transaction == null ? _tx.run(action) : action(transaction);
 
-  static Attempt fromRow(AttemptRow row) => Attempt(
+  static Attempt fromRow(AttemptRow row) => attemptFromFields(
     id: row.id,
     questionId: row.questionId,
-    sourceMessageId: row.sourceMessageId,
     answerText: row.answerText,
-    solutionNote: row.solutionNote,
+    imageHashesJson: row.imageHashesJson,
+    approach: row.approach,
     isCorrect: row.isCorrect,
     usedHint: row.usedHint,
     feedback: row.feedback,
-    modelResult: row.modelResult == null
-        ? null
-        : AttemptModelResult.fromValue(row.modelResult),
-    modelBasis: row.modelBasis,
-    submittedAt: optionalDateTime(row.submittedAt),
-    createdAt: optionalDateTime(row.createdAt),
-    updatedAt: optionalDateTime(row.updatedAt),
-    deletedAt: optionalDateTime(row.deletedAt),
+    gradingJson: row.gradingJson,
+    submittedAt: row.submittedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    deletedAt: row.deletedAt,
   );
 
   Future<List<Attempt>> forQuestion(String questionId) async {
@@ -135,9 +133,9 @@ class AttemptRepository {
   /// 取这道题未提交的作答，没有就建一条；同题并发开始作答只会留下一条草稿。
   Future<Attempt> ensureOpen(
     String questionId, {
-    String? sourceMessageId,
     String draftText = '',
-    String solutionNote = '',
+    List<String> imageHashes = const [],
+    String approach = '',
     WriteTransaction? transaction,
   }) async {
     return _scope(transaction, (txn) async {
@@ -150,9 +148,9 @@ class AttemptRepository {
         (db) => db.insertOpenAttempt(
           id,
           questionId,
-          sourceMessageId,
           draftText,
-          solutionNote,
+          jsonEncode(_cleanHashes(imageHashes)),
+          approach,
           txn.stamp,
         ),
       );
@@ -187,12 +185,12 @@ class AttemptRepository {
       'attempt',
       {
         'answer_text': '',
-        'solution_note': '',
+        'image_hashes_json': '[]',
+        'approach': '',
         'is_correct': null,
         'used_hint': 0,
         'feedback': '',
-        'model_result': null,
-        'model_basis': null,
+        'grading_json': null,
         'submitted_at': null,
         'updated_at': txn.stamp,
       },
@@ -214,13 +212,15 @@ class AttemptRepository {
   Future<void> saveDraft(
     String attemptId, {
     required String draftText,
-    String solutionNote = '',
+    List<String> imageHashes = const [],
+    String approach = '',
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await txn.executor.writeGenerated(
       (db) => db.saveOpenAttemptDraft(
         draftText.trim(),
-        solutionNote.trim(),
+        jsonEncode(_cleanHashes(imageHashes)),
+        approach.trim(),
         txn.stamp,
         attemptId,
       ),
@@ -233,13 +233,31 @@ class AttemptRepository {
     String attemptId, {
     required AttemptModelResult result,
     String? modelBasis,
+    String? firstErrorPoint,
+    QuestionMastery? suggestedMastery,
+    String? model,
     String feedback = '',
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
+    final current = await txn.executor.selectGenerated(
+      (db) => db.attemptById(attemptId).getSingleOrNull(),
+    );
+    final change = AttemptGrading(
+      result: result,
+      basis: modelBasis?.trim().isEmpty ?? true ? null : modelBasis!.trim(),
+      firstErrorPoint: firstErrorPoint?.trim().isEmpty ?? true
+          ? null
+          : firstErrorPoint!.trim(),
+      suggestedMastery: suggestedMastery,
+      model: model,
+      gradedAt: txn.now.toUtc(),
+    );
+    final grading =
+        (AttemptGrading.decode(current?.gradingJson) ?? const AttemptGrading())
+            .merge(change);
     await txn.executor.writeGenerated(
       (db) => db.setAttemptModelAssessment(
-        result.value,
-        modelBasis?.trim().isEmpty ?? true ? null : modelBasis!.trim(),
+        jsonEncode(grading.toJson()),
         feedback.trim(),
         txn.stamp,
         attemptId,
@@ -260,18 +278,20 @@ class AttemptRepository {
     await txn.enqueueOutbox('attempt', attemptId);
   });
 
-  /// 提交这次作答：写最终答案、思路笔记、用户改判的对错与提交时刻，保留模型批改反馈。
+  /// 提交这次作答：写最终答案、思路、图片、用户改判的对错与提交时刻，保留模型批改反馈。
   Future<void> submit(
     String attemptId, {
     required String answerText,
-    String solutionNote = '',
+    List<String> imageHashes = const [],
+    String approach = '',
     bool? isCorrect,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await txn.executor.writeGenerated(
       (db) => db.submitAttempt(
         answerText.trim(),
-        solutionNote.trim(),
+        jsonEncode(_cleanHashes(imageHashes)),
+        approach.trim(),
         isCorrect,
         txn.stamp,
         attemptId,
@@ -306,4 +326,10 @@ class AttemptRepository {
         );
         await txn.enqueueOutbox('attempt', id);
       });
+
+  /// 去掉空白与重复的附件哈希，保持出现顺序。
+  static List<String> _cleanHashes(Iterable<String> hashes) => [
+    for (final hash in {for (final hash in hashes) hash.trim()})
+      if (hash.isNotEmpty) hash,
+  ];
 }

@@ -52,11 +52,23 @@ void main() {
         'content': content,
         'is_pinned': isPinned ? 1 : 0,
         'valid_until': validUntil,
-        'link': link,
         'created_at': '2026-11-10 09:00:00',
         'updated_at': '2026-11-10 09:00:00',
         'deleted_at': deletedAt,
       });
+      if (link != null) {
+        final uri = Uri.parse(link);
+        await insertRow(scope!.testing.db, 'link', {
+          'id': 'link-$id',
+          'kind': 'origin',
+          'source_table': 'memory',
+          'source_id': id,
+          'target_table': uri.host == 'learning_goal' ? 'tag' : uri.host,
+          'target_id': uri.pathSegments.single,
+          'created_at': '2026-11-10 09:00:00',
+          'updated_at': '2026-11-10 09:00:00',
+        });
+      }
     });
   }
 

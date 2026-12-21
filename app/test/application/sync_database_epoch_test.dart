@@ -118,14 +118,14 @@ void main() {
   test('推送回执在换库代次变化后不写入，游标与待推保持', () async {
     final rig = await _openRig();
     await rig.rig.transactions.run(
-      (txn) => txn.insertValues('learning_goal', {'id': 'a', 'title': '基线'}),
+      (txn) => txn.insertValues('tag', {'id': 'a', 'name': '基线'}),
     );
     await rig.sync.syncNow(confirmBaseline: true);
     final baseline = await rig.sync.repo.cursor();
     expect(baseline.generation, greaterThan(0));
 
     await rig.rig.transactions.run(
-      (txn) => txn.insertValues('learning_goal', {'id': 'b', 'title': '在途'}),
+      (txn) => txn.insertValues('tag', {'id': 'b', 'name': '在途'}),
     );
     expect(await rig.sync.repo.pendingCount(), 1);
 
@@ -137,7 +137,7 @@ void main() {
     expect(await rig.sync.repo.pendingCount(), 1, reason: '回执没有落，待推要保留');
     expect(await rig.sync.repo.cursor(), baseline, reason: '游标不得推进');
     expect(
-      await rig.sync.repo.rowPayload('learning_goal', 'b'),
+      await rig.sync.repo.rowPayload('tag', 'b'),
       isNotNull,
       reason: '本机记录必须保留',
     );
@@ -155,7 +155,7 @@ void main() {
   test('拉取页在换库代次变化后不写入，游标停在页前', () async {
     final rig = await _openRig();
     await rig.rig.transactions.run(
-      (txn) => txn.insertValues('learning_goal', {'id': 'a', 'title': '基线'}),
+      (txn) => txn.insertValues('tag', {'id': 'a', 'name': '基线'}),
     );
     await rig.sync.syncNow(confirmBaseline: true);
     final before = await rig.sync.repo.cursor();
@@ -163,14 +163,14 @@ void main() {
     // 另一端写入一行，云端 head 前进。
     rig.server.v2Rows[rig.userId] = {
       ...?rig.server.v2Rows[rig.userId],
-      'learning_goal|remote': {
-        'table_name': 'learning_goal',
+      'tag|remote': {
+        'table_name': 'tag',
         'row_id': 'remote',
         'server_seq': before.lastSeq + 1,
         'updated_at': '2026-12-16T00:00:00.000Z',
         'payload': {
           'id': 'remote',
-          'title': '另一端',
+          'name': '另一端',
           'created_at': '2026-12-16T00:00:00.000Z',
           'updated_at': '2026-12-16T00:00:00.000Z',
           'target_date': null,
@@ -186,7 +186,7 @@ void main() {
     await expectLater(rig.sync.syncNow(), throwsA(isA<SyncDatabaseReplaced>()));
     expect(await rig.sync.repo.cursor(), before, reason: '整页作废时游标不动');
     expect(
-      await rig.sync.repo.rowPayload('learning_goal', 'remote'),
+      await rig.sync.repo.rowPayload('tag', 'remote'),
       isNull,
       reason: '换库之后不得把旧一轮拉到的行写进新库',
     );

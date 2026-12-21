@@ -1136,12 +1136,12 @@ void main() {
     await r.attempts.saveDraft(
       draft.id,
       draftText: '还没提交的草稿',
-      solutionNote: '草稿里的思路',
+      approach: '草稿里的思路',
     );
     final open = await r.attempts.openFor(questionId);
     expect(open, isNotNull);
     expect(open!.answerText, '还没提交的草稿');
-    expect(open.solutionNote, '草稿里的思路');
+    expect(open.approach, '草稿里的思路');
     expect(open.submittedAt, isNull);
 
     final draftKey = 'attempt:${draft.id}';
@@ -1541,7 +1541,7 @@ void main() {
     expect(missing.unresolved, isTrue);
     expect(missing.locators, isEmpty);
     final unknown = await r.repository.semanticLocatorsForRows({
-      'learning_goal': {'some-id'},
+      'tag': {'some-id'},
     });
     expect(unknown.unresolved, isTrue);
   });

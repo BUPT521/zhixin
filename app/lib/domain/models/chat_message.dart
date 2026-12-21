@@ -51,6 +51,7 @@ class ChatMessage {
     required this.content,
     this.imageHashes = const [],
     this.payload,
+    this.attemptIdOverride,
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
@@ -63,6 +64,12 @@ class ChatMessage {
   final String content;
   final List<String> imageHashes;
   final ChatMessagePayload? payload;
+
+  /// 读取时由所属求助线程补上的作答主键（B20）。
+  ///
+  /// 43 起消息 JSON 不再写 `attempt_id`，读端按 `conversation.attempt_id`
+  /// 补上；旧消息仍可从 JSON 读到，[attemptId] 优先用这一份。
+  final String? attemptIdOverride;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
@@ -78,8 +85,8 @@ class ChatMessage {
   /// 聚焦的题目主键；schema 42 起存在 `structured_json` 里（ADR-0155）。
   String? get questionId => payload?.questionId;
 
-  /// 聚焦的作答主键；schema 42 起存在 `structured_json` 里（ADR-0155）。
-  String? get attemptId => payload?.attemptId;
+  /// 聚焦的作答主键；优先用求助线程的归属，旧消息回落到 `structured_json`。
+  String? get attemptId => attemptIdOverride ?? payload?.attemptId;
   bool get truncated =>
       payload?.notices.contains(Notice.answerTruncated) == true;
 
@@ -120,6 +127,7 @@ class ChatMessage {
     content: content ?? this.content,
     imageHashes: imageHashes ?? this.imageHashes,
     payload: payload ?? this.payload,
+    attemptIdOverride: attemptIdOverride,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt,

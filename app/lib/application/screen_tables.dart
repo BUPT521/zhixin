@@ -6,9 +6,10 @@ abstract final class ScreenTables {
     'attempt',
     'plan_item',
     'material',
-    'learning_goal',
+    'tag',
     'conversation',
     'message',
+    'link',
   };
 
   /// 单流对话工作区：主题、消息、题目、作答、材料、课程与撤销回执。
@@ -18,7 +19,8 @@ abstract final class ScreenTables {
     'question',
     'attempt',
     'material',
-    'learning_goal',
+    'tag',
+    'link',
     'action_receipt',
   };
 
@@ -30,6 +32,8 @@ abstract final class ScreenTables {
     'message',
     'material',
     'memory',
+    'tag',
+    'link',
     'action_receipt',
   };
 
@@ -39,29 +43,35 @@ abstract final class ScreenTables {
     'message',
     'question',
     'attempt',
-    'learning_goal',
+    'tag',
     'material',
+    'link',
   };
 
   /// 材料列表：材料行、页码与所属课程。
   static const Set<String> materialList = {
     'material',
     'material_page',
-    'learning_goal',
+    'tag',
+    'link',
   };
 
   /// 材料详情与单页原文。
-  static const Set<String> materialPages = {'material', 'material_page'};
+  static const Set<String> materialPages = {
+    'material',
+    'material_page',
+    'link',
+  };
 
   /// 记忆页：记忆条目。
-  static const Set<String> memoryPage = {'memory'};
+  static const Set<String> memoryPage = {'memory', 'link'};
 
   /// 设置页：拍照方式等设置都在 `app_meta` 里。
-  static const Set<String> settings = {'app_meta'};
+  static const Set<String> settings = {'app_meta', 'setting'};
 
   /// 待办事项列表。
-  static const Set<String> planItems = {'plan_item'};
+  static const Set<String> planItems = {'plan_item', 'link'};
 
   /// 统计页读取的课程与设置。
-  static const Set<String> studyStats = {'learning_goal', 'app_meta'};
+  static const Set<String> studyStats = {'tag', 'app_meta', 'link'};
 }

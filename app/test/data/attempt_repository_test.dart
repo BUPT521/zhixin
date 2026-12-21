@@ -96,21 +96,17 @@ void main() {
     final questionId = await _createQuestion(questions, attempts, stem: '写出推导');
     final attempt = await attempts.ensureOpen(questionId);
 
-    await attempts.saveDraft(
-      attempt.id,
-      draftText: '先写两步',
-      solutionNote: '注意放缩方向',
-    );
+    await attempts.saveDraft(attempt.id, draftText: '先写两步', approach: '注意放缩方向');
 
     var stored = (await attempts.byId(attempt.id))!;
     expect(stored.submitted, isFalse);
     expect(stored.answerText, '先写两步');
-    expect(stored.solutionNote, '注意放缩方向');
+    expect(stored.approach, '注意放缩方向');
 
     await attempts.saveDraft(attempt.id, draftText: '');
     stored = (await attempts.byId(attempt.id))!;
     expect(stored.answerText, isEmpty);
-    expect(stored.solutionNote, isEmpty);
+    expect(stored.approach, isEmpty);
     expect(stored.submitted, isFalse);
   });
 

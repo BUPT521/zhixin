@@ -72,18 +72,18 @@ void main() {
     final raw = await openZhixinDatabase(path: blockerPath);
     addTearDown(raw.close);
 
-    await insertRow(raw, 'learning_goal', {
+    await insertRow(raw, 'tag', {
       'id': 'dup-goal',
-      'title': '第一次写入',
+      'name': '第一次写入',
       'created_at': '2026-12-01 10:00:00',
       'updated_at': '2026-12-01 10:00:00',
     });
 
     Object? caught;
     try {
-      await insertRow(raw, 'learning_goal', {
+      await insertRow(raw, 'tag', {
         'id': 'dup-goal',
-        'title': '重复主键',
+        'name': '重复主键',
         'created_at': '2026-12-01 10:01:00',
         'updated_at': '2026-12-01 10:01:00',
       });
@@ -134,9 +134,9 @@ void main() {
     addTearDown(raw.close);
 
     for (var i = 0; i < 40; i++) {
-      await insertRow(raw, 'learning_goal', {
+      await insertRow(raw, 'tag', {
         'id': 'goal-tick-$i',
-        'title': '目标 $i ' * 20,
+        'name': '目标 $i ' * 20,
         'created_at': '2026-12-01 10:00:00',
         'updated_at': '2026-12-01 10:00:00',
       });
@@ -158,7 +158,7 @@ void main() {
       await raw.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
       final bytes = await packages.exportPackage();
       final inspection = await packages.inspectPackage(bytes);
-      expect(inspection.expectedRows['learning_goal'], 40);
+      expect(inspection.expectedRows['tag'], 40);
       await inspection.dispose();
     } finally {
       timer.cancel();

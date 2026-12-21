@@ -50,7 +50,7 @@ void main() {
       await attempts.saveDraft(
         (await attempts.openFor(imageOnly))!.id,
         draftText: '',
-        solutionNote: '只写了思路',
+        approach: '只写了思路',
       );
 
       var drafts = await queries.drafts();
@@ -77,11 +77,7 @@ void main() {
 
       now = DateTime.utc(2026, 12, 17, 9, 35);
       await attempts.saveDraft(firstAttempt.id, draftText: '');
-      await attempts.saveDraft(
-        firstAttempt.id,
-        draftText: '',
-        solutionNote: '',
-      );
+      await attempts.saveDraft(firstAttempt.id, draftText: '', approach: '');
       drafts = await queries.drafts();
       expect(drafts.map((draft) => draft.questionId), [imageOnly, second]);
       expect(submittedAttempt.id, isNotEmpty);
@@ -127,6 +123,13 @@ void main() {
           (
             pageNo: 1,
             content: '第一页',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+          (
+            pageNo: 120,
+            content: '第 120 页',
             label: null,
             imageHash: null,
             semanticBlocks: null,

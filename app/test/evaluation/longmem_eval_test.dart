@@ -181,10 +181,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     stem: '例 3-2 求条件概率 P(A|B)',
   );
 
-  final helped = await attempts.ensureOpen(
-    questionProbability,
-    sourceMessageId: questionMsg.id,
-  );
+  final helped = await attempts.ensureOpen(questionProbability);
   await attempts.markUsedHint(helped.id);
   await attempts.setModelAssessment(
     helped.id,

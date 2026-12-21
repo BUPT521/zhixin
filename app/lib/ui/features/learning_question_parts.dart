@@ -14,10 +14,7 @@ class AnswerDraft {
 
   factory AnswerDraft.from(Attempt? attempt) {
     if (attempt == null) return const AnswerDraft();
-    return AnswerDraft(
-      answer: attempt.answerText,
-      solution: attempt.solutionNote,
-    );
+    return AnswerDraft(answer: attempt.answerText, solution: attempt.approach);
   }
 
   final String answer;
@@ -82,11 +79,10 @@ class CorrectionForm {
   CorrectionForm({
     required this.attemptId,
     required this.answer,
-    required this.solutionNote,
+    required this.approach,
     required this.usedHint,
     required this.masteryBefore,
     required this.intervalBefore,
-    required this.reviewCountBefore,
     required this.history,
     required this.referenceSolution,
     required this.conversationId,
@@ -94,7 +90,7 @@ class CorrectionForm {
 
   final String attemptId;
   final String answer;
-  final String solutionNote;
+  final String approach;
 
   /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
   final bool usedHint;
@@ -102,7 +98,6 @@ class CorrectionForm {
   /// 订正前的掌握度与调度，历史行的“当时掌握度”和本轮建议都用这一份。
   final QuestionMastery masteryBefore;
   final int intervalBefore;
-  final int reviewCountBefore;
 
   /// 本次作答之前的已提交尝试，按时间从新到旧；为空表示第一次做。
   final List<Attempt> history;
@@ -128,13 +123,12 @@ class CorrectionForm {
   /// 历次作答每一行的“当时掌握度”。
   ///
   /// 按现行规则从首次作答依次推导每次作答后的掌握度；推导结果与订正前的掌握度、
-  /// 间隔和复习次数完全一致时才逐行展示，对不上（手动改档、旧数据或规则变化）
+  /// 掌握度与间隔完全一致时才逐行展示，对不上（手动改档、旧数据或规则变化）
   /// 时统一退回 [masteryBefore]。
   late final List<QuestionMastery> historyMasteries = deriveHistoryMasteries(
     history: history,
     masteryBefore: masteryBefore,
     intervalBefore: intervalBefore,
-    reviewCountBefore: reviewCountBefore,
   );
 
   List<String> get answerLines => answer.split(RegExp(r'\r?\n'));
@@ -167,7 +161,7 @@ class CorrectionForm {
         transition: manualMasteryOverride(
           targetMastery: manualOverride,
           currentIntervalDays: intervalBefore,
-          currentReviewCount: reviewCountBefore,
+          currentReviewCount: 0,
           now: now,
         ),
       );
@@ -177,7 +171,7 @@ class CorrectionForm {
       transition: nextMasteryTransition(
         currentMastery: masteryBefore,
         currentIntervalDays: intervalBefore,
-        currentReviewCount: reviewCountBefore,
+        currentReviewCount: 0,
         isCorrect: verdict,
         memory: reviewMemory(history),
         usedHint: usedHint,
@@ -200,15 +194,13 @@ class MasteryPlan {
 
 /// 从首次作答按现行掌握度规则重放到本轮之前，得到每次作答之后的掌握度。
 ///
-/// [history] 按时间从新到旧传入，结果按同一顺序返回。重放后的掌握度、间隔与
-/// 复习次数与订正前的题目状态完全一致，说明历史里没有被手动改档跳过或漏掉的
+/// [history] 按时间从新到旧传入，结果按同一顺序返回。重放后的掌握度与间隔与订正前的题目状态完全一致，说明历史里没有被手动改档跳过或漏掉的
 /// 推进，可以按每次作答后的掌握度逐行展示；对不上（手动改档、旧数据或规则
 /// 变化）时统一退回 [masteryBefore]，不用推导值冒充历史快照。
 List<QuestionMastery> deriveHistoryMasteries({
   required List<Attempt> history,
   required QuestionMastery masteryBefore,
   required int intervalBefore,
-  required int reviewCountBefore,
 }) {
   if (history.isEmpty) return const [];
   final ordered = [...history]
@@ -248,9 +240,7 @@ List<QuestionMastery> deriveHistoryMasteries({
     reviewCount = transition.reviewCount;
     byAttempt[attempt.id] = mastery;
   }
-  if (mastery != masteryBefore ||
-      intervalDays != intervalBefore ||
-      reviewCount != reviewCountBefore) {
+  if (mastery != masteryBefore || intervalDays != intervalBefore) {
     return [for (final _ in history) masteryBefore];
   }
   return [

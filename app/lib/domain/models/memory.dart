@@ -37,6 +37,23 @@ class Memory {
   /// 固定常驻记忆：未删除且置顶。
   bool get resident => active && isPinned;
 
+  Memory copyWith({
+    String? content,
+    bool? isPinned,
+    DateTime? validUntil,
+    ZhixinLink? link,
+    DateTime? updatedAt,
+  }) => Memory(
+    id: id,
+    content: content ?? this.content,
+    isPinned: isPinned ?? this.isPinned,
+    validUntil: validUntil ?? this.validUntil,
+    link: link ?? this.link,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: deletedAt,
+  );
+
   bool isValidAt(DateTime now) {
     if (!active) return false;
     final until = validUntil;

@@ -60,9 +60,9 @@ void main() {
 
     // 让后续测试同时覆盖“挂起读者 + 排队写者”直接关库，再单独覆盖“未提交活动写入 + 排队写者 + 两次关闭”。
     final firstQueuedWrite = composition.db.runWrite((txn, _) async {
-      await insertRow(txn, 'learning_goal', {
+      await insertRow(txn, 'tag', {
         'id': 'queued-under-hung-read',
-        'title': '不应写入',
+        'name': '不应写入',
         'created_at': '2026-12-01T10:00:00',
         'updated_at': '2026-12-01T10:00:00',
       });
@@ -113,9 +113,10 @@ void main() {
     final releaseActive = Completer<void>();
     var queuedTouchedDb = false;
     final activeWrite = comp2.db.runWrite((txn, _) async {
-      await insertRow(txn, 'learning_goal', {
+      await insertRow(txn, 'tag', {
         'id': 'goal-active-before-close',
-        'title': '活动事务应提交',
+        'name': '活动事务应提交',
+        'is_pinned': 1,
         'created_at': '2026-12-01T10:00:00',
         'updated_at': '2026-12-01T10:00:00',
       });

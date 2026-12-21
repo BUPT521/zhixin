@@ -1,16 +1,18 @@
--- 单流对话工作区读写查询（Schema 42）。
+-- 单流对话工作区读写查询（Schema 43）。
 
 import '../tables.dart';
 
 conversationById:
 SELECT c.*,
-  (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL)
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
+  (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id,
+  (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AND deleted_at IS NULL)
     AS material_title,
   (SELECT COUNT(*) FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
   (SELECT COUNT(*) FROM question q
    WHERE q.deleted_at IS NULL
-     AND (q.origin_link LIKE 'zhixin://conversation/' || c.id || '%'
+     AND (EXISTS (SELECT 1 FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id,l.target_id)=c.id)
        OR q.id = (SELECT a.question_id FROM attempt a WHERE a.id = c.attempt_id)))
     AS question_count,
   (SELECT m.content FROM message m
@@ -28,13 +30,15 @@ conversationRecords(
   REQUIRED :rowLimit AS INT OR NULL
 ):
 SELECT c.*,
-  (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL)
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
+  (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id,
+  (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AND deleted_at IS NULL)
     AS material_title,
   (SELECT COUNT(*) FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
   (SELECT COUNT(*) FROM question q
    WHERE q.deleted_at IS NULL
-     AND (q.origin_link LIKE 'zhixin://conversation/' || c.id || '%'
+     AND (EXISTS (SELECT 1 FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id,l.target_id)=c.id)
        OR q.id = (SELECT a.question_id FROM attempt a WHERE a.id = c.attempt_id)))
     AS question_count,
   (SELECT m.content FROM message m
@@ -48,8 +52,8 @@ SELECT c.*,
    ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_at
 FROM conversation c
 WHERE c.deleted_at IS NULL
-  AND (:goalId IS NULL OR c.goal_id = :goalId)
-  AND (:materialId IS NULL OR c.material_id = :materialId)
+  AND (:goalId IS NULL OR EXISTS (SELECT 1 FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 AND t.id=:goalId))
+  AND (:materialId IS NULL OR EXISTS (SELECT 1 FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) AND COALESCE(p.material_id,l.target_id)=:materialId))
   AND (:beforeUpdatedAt IS NULL
     OR c.updated_at < :beforeUpdatedAt
     OR (c.updated_at = :beforeUpdatedAt AND c.id < :beforeId))
@@ -58,13 +62,15 @@ LIMIT COALESCE(:rowLimit, -1);
 
 recentlyActiveRecords(REQUIRED :limit AS INT OR NULL):
 SELECT c.*,
-  (SELECT title FROM material WHERE id = c.material_id AND deleted_at IS NULL)
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
+  (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id,
+  (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AND deleted_at IS NULL)
     AS material_title,
   (SELECT COUNT(*) FROM message m
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count,
   (SELECT COUNT(*) FROM question q
    WHERE q.deleted_at IS NULL
-     AND (q.origin_link LIKE 'zhixin://conversation/' || c.id || '%'
+     AND (EXISTS (SELECT 1 FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id,l.target_id)=c.id)
        OR q.id = (SELECT a.question_id FROM attempt a WHERE a.id = c.attempt_id)))
     AS question_count,
   (SELECT m.content FROM message m
@@ -85,12 +91,13 @@ LIMIT COALESCE(:limit, -1);
 conversationForAttempt:
 SELECT * FROM conversation
 WHERE attempt_id = :attemptId AND deleted_at IS NULL
+ORDER BY created_at, id
 LIMIT 1;
 
 insertConversationRecord:
 INSERT INTO conversation
-  (id, goal_id, material_id, attempt_id, title, created_at, updated_at, deleted_at)
-VALUES (:id, :goalId, :materialId, :attemptId, :title, :stamp, :stamp, NULL);
+  (id, attempt_id, title, created_at, updated_at, deleted_at)
+VALUES (:id, :attemptId, :title, :stamp, :stamp, NULL);
 
 updateConversationTitle:
 UPDATE conversation SET title = :title,
@@ -102,13 +109,11 @@ UPDATE conversation SET updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
 
 setConversationGoal:
-UPDATE conversation SET goal_id = :goalId,
-  updated_at = :stamp
+UPDATE conversation SET updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
 
 setConversationMaterial:
-UPDATE conversation SET material_id = :materialId,
-  updated_at = :stamp
+UPDATE conversation SET updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
 
 setConversationAttempt:

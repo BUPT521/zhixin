@@ -101,9 +101,9 @@ void main() {
     final db1 = await openZhixinDatabase(path: path1);
     final recordId = await _captureRecord(db1, '导出前的题目');
     final goalId = 'goal-1';
-    await insertRow(db1, 'learning_goal', {
+    await insertRow(db1, 'tag', {
       'id': goalId,
-      'title': '概率论期末',
+      'name': '概率论期末',
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:00:00',
     });
@@ -112,7 +112,16 @@ void main() {
       'id': materialId,
       'title': '概率论课件',
       'source_kind': 'pdf',
-      'goal_id': goalId,
+      'created_at': '2026-11-06 08:00:00',
+      'updated_at': '2026-11-06 08:00:00',
+    });
+    await insertRow(db1, 'link', {
+      'id': 'link-material-tag',
+      'kind': 'tag',
+      'source_table': 'material',
+      'source_id': materialId,
+      'target_table': 'tag',
+      'target_id': goalId,
       'created_at': '2026-11-06 08:00:00',
       'updated_at': '2026-11-06 08:00:00',
     });
@@ -132,11 +141,34 @@ void main() {
     await insertRow(db1, 'conversation', {
       'id': conversationId,
       'title': '为什么这里需要独立性',
-      'goal_id': goalId,
-      'material_id': materialId,
       'created_at': '2026-11-06 09:00:00',
       'updated_at': '2026-11-06 09:05:00',
     });
+    for (final link in [
+      (
+        id: 'link-conversation-tag',
+        kind: 'tag',
+        targetTable: 'tag',
+        targetId: goalId,
+      ),
+      (
+        id: 'link-conversation-about',
+        kind: 'about',
+        targetTable: 'material',
+        targetId: materialId,
+      ),
+    ]) {
+      await insertRow(db1, 'link', {
+        'id': link.id,
+        'kind': link.kind,
+        'source_table': 'conversation',
+        'source_id': conversationId,
+        'target_table': link.targetTable,
+        'target_id': link.targetId,
+        'created_at': '2026-11-06 09:00:00',
+        'updated_at': '2026-11-06 09:00:00',
+      });
+    }
     await insertRow(db1, 'message', {
       'id': 'msg-1',
       'conversation_id': conversationId,
@@ -148,10 +180,19 @@ void main() {
     });
     await insertRow(db1, 'plan_item', {
       'id': 'item-1',
-      'question_id': recordId,
       'title': '重做第 8 题',
       'status': 'todo',
       'start_at': '2026-11-07T00:00:00.000Z',
+      'created_at': '2026-11-06 09:06:00',
+      'updated_at': '2026-11-06 09:06:00',
+    });
+    await insertRow(db1, 'link', {
+      'id': 'link-item-question',
+      'kind': 'about',
+      'source_table': 'plan_item',
+      'source_id': 'item-1',
+      'target_table': 'question',
+      'target_id': recordId,
       'created_at': '2026-11-06 09:06:00',
       'updated_at': '2026-11-06 09:06:00',
     });
@@ -197,8 +238,16 @@ void main() {
     expect(conversations, hasLength(1));
     final discussion = conversations.single;
     expect(discussion['title'], '为什么这里需要独立性');
-    expect(discussion['goal_id'], goalId);
-    expect(discussion['material_id'], materialId);
+    final discussionLinks = await selectRows(
+      restored,
+      'link',
+      where: "source_table = 'conversation' AND source_id = ?",
+      whereArgs: [discussion['id']],
+    );
+    expect(
+      discussionLinks.map((link) => '${link['kind']}/${link['target_id']}'),
+      containsAll(['tag/$goalId', 'about/$materialId']),
+    );
 
     final pages = await selectRows(restored, 'material_page');
     expect(pages, hasLength(1));

@@ -1,3 +1,5 @@
+import 'link_repository.dart' as links;
+
 import 'dart:convert';
 
 import '../../domain/models/chat_message.dart';
@@ -27,18 +29,66 @@ class ConversationRepository {
     Future<T> Function(WriteTransaction txn) action,
   ) => transaction == null ? _tx.run(action) : action(transaction);
 
-  static ChatMessage messageFromRow(MessageRow row) => ChatMessage(
+  /// 把一行消息还原成领域模型。
+  ///
+  /// 43 的消息 JSON 用 `material_page/<页主键>` 表达引用，页主键由材料编号与
+  /// 页码推出；读回时由 [pageRefs] 一次性查回页与材料的对应关系，供引用卡片
+  /// 跳转与上下文定位使用。
+  static ChatMessage messageFromRow(
+    MessageRow row, {
+    Map<String, (String, int)> pageRefs = const {},
+    String? attemptId,
+  }) => ChatMessage(
     id: row.id,
     conversationId: row.conversationId,
     role: MessageRole.fromValue(row.role),
     helpKind: MessageHelpKind.fromNullableValue(row.helpKind),
     content: row.content,
     imageHashes: ChatMessage.decodeHashes(row.imageHashesJson),
-    payload: ChatMessagePayload.decode(row.structuredJson),
+    payload: ChatMessagePayload.decode(row.structuredJson, pages: pageRefs),
+    attemptIdOverride: attemptId,
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
     deletedAt: optionalDateTime(row.deletedAt),
   );
+
+  /// 一批消息 JSON 里出现的材料页引用，一次查询补齐页与材料的对应关系。
+  Future<Map<String, (String, int)>> pageRefs(
+    Iterable<MessageRow> rows, {
+    WriteTransaction? transaction,
+  }) async {
+    final ids = <String>{};
+    final pattern = RegExp(r'material_page/([0-9a-fA-F-]{20,})');
+    for (final row in rows) {
+      final raw = row.structuredJson;
+      if (raw == null) continue;
+      for (final match in pattern.allMatches(raw)) {
+        ids.add(match.group(1)!);
+      }
+    }
+    if (ids.isEmpty) return const {};
+    final executor = writeExecutor(transaction, _db);
+    final pages = await executor.rawQuery(
+      'SELECT id, material_id, page_no FROM material_page '
+      'WHERE id IN (SELECT value FROM json_each(?))',
+      [jsonEncode(ids.toList())],
+    );
+    return {
+      for (final page in pages)
+        'material_page/${page['id']}': (
+          page['material_id'] as String,
+          page['page_no'] as int,
+        ),
+    };
+  }
+
+  Future<List<ChatMessage>> _messages(
+    List<MessageRow> rows, {
+    WriteTransaction? transaction,
+  }) async {
+    final pages = await pageRefs(rows, transaction: transaction);
+    return [for (final row in rows) messageFromRow(row, pageRefs: pages)];
+  }
 
   Future<ConversationRecord?> byId(
     String id, {
@@ -75,16 +125,7 @@ class ConversationRepository {
       (db) => db.conversationForAttempt(attemptId).getSingleOrNull(),
     );
     if (row == null) return null;
-    return ConversationRecord(
-      id: row.id,
-      goalId: row.goalId,
-      materialId: row.materialId,
-      attemptId: row.attemptId,
-      title: row.title,
-      createdAt: optionalDateTime(row.createdAt),
-      updatedAt: optionalDateTime(row.updatedAt),
-      deletedAt: optionalDateTime(row.deletedAt),
-    );
+    return byId(row.id, transaction: transaction);
   }
 
   /// 记录列表，按最近更新时间倒序，带出消息条数、最后一条消息摘要与末尾用户消息。
@@ -169,13 +210,13 @@ class ConversationRepository {
       await txn.executor.writeGenerated(
         (db) => db.insertConversationRecord(
           id,
-          goalId,
-          materialId,
           attemptId,
           title?.trim() ?? '',
           txn.stamp,
         ),
       );
+      await links.setPinned(txn, 'conversation', id, goalId);
+      await links.setMaterial(txn, 'conversation', id, materialId, null);
       await txn.enqueueOutbox('conversation', id);
     });
     return id;
@@ -197,8 +238,9 @@ class ConversationRepository {
     String? goalId, {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
+    await links.setPinned(txn, 'conversation', id, goalId);
     await txn.executor.writeGenerated(
-      (db) => db.setConversationGoal(goalId, txn.stamp, id),
+      (db) => db.setConversationGoal(txn.stamp, id),
     );
     await txn.enqueueOutbox('conversation', id);
   });
@@ -208,8 +250,9 @@ class ConversationRepository {
     required String? materialId,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
+    await links.setMaterial(txn, 'conversation', id, materialId, null);
     await txn.executor.writeGenerated(
-      (db) => db.setConversationMaterial(materialId, txn.stamp, id),
+      (db) => db.setConversationMaterial(txn.stamp, id),
     );
     await txn.enqueueOutbox('conversation', id);
   });
@@ -246,85 +289,52 @@ class ConversationRepository {
       if (await byId(id, transaction: txn) == null) {
         throw StateError('讨论已删除或不存在');
       }
-      final stamp = txn.stamp;
       final rows = await txn.executor.selectGenerated(
         (db) => db.messagesOfConversation(id).get(),
       );
-      final hashes = <String>{
+      await links.cascade(txn, 'conversation', id, restore: false);
+      return {
         for (final row in rows)
           ...ChatMessage.decodeHashes(row.imageHashesJson),
-      };
-      // 同一毫秒内也可能单独删除消息，恢复时只能使用本次实际隐藏的编号。
-      final ids = rows.map((row) => row.id).toList();
-      await txn.executor.execute(
-        'INSERT OR REPLACE INTO app_meta (key,value,updated_at) VALUES (?,?,?)',
-        [
-          'conversation_delete:$id',
-          jsonEncode({'id': deletionId ?? newUuidV7(), 'messages': ids}),
-          stamp,
-        ],
-      );
-      txn.touchTable('app_meta');
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteMessagesForConversation(stamp, id),
-      );
-      await txn.enqueueOutboxBatch('message', ids);
-      await txn.executor.writeGenerated(
-        (db) => db.softDeleteConversation(stamp, id),
-      );
-      await txn.enqueueOutbox('conversation', id);
-      return hashes.toList(growable: false);
+      }.toList();
     });
   }
 
   Future<bool> restore(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) => restoreDeleted(txn, id));
 
+  /// 还原一条讨论；本机没有正文的同步墓碑不还原成空会话。
+  ///
+  /// 43 起不再写 `conversation_delete:` 清单（B3），可还原的判据改为标题非空，
+  /// 或存在与讨论同一次删除、且正文或图片非空的消息；远端墓碑的载荷已被清空，
+  /// 因此不会在这里变成一条空记录。
   static Future<bool> restoreDeleted(
     WriteTransaction txn,
     String id, {
     String? deletionId,
   }) async {
-    final key = 'conversation_delete:$id';
-    final record = (await txn.executor.rawQuery(
-      'SELECT a.value, a.updated_at AS manifest_at, c.deleted_at '
-      'FROM app_meta a JOIN conversation c ON c.id=? WHERE a.key=?',
-      [id, key],
-    )).singleOrNull;
-    if (record == null) return false;
-    // 同步回写后的 deleted_at 可能带有本机时区偏移，与清单写入的 UTC 文本
-    // 表示同一时刻时仍属于这次删除；字符串不同不能直接判成不一致。
-    final manifestAt = record['manifest_at'] as String?;
-    if (!sameStoredInstant(manifestAt, record['deleted_at'] as String?)) {
-      return false;
-    }
-    final manifest = jsonDecode(record['value'] as String) as Map;
-    if (deletionId != null && deletionId != manifest['id']) return false;
-    final ids = (manifest['messages'] as List).cast<String>().toSet();
-    final rows = await txn.executor.rawQuery(
-      'SELECT id, deleted_at FROM message '
-      'WHERE conversation_id=? AND deleted_at IS NOT NULL',
+    final row = (await txn.executor.rawQuery(
+      'SELECT title, attempt_id, deleted_at FROM conversation WHERE id = ?',
       [id],
-    );
-    final matching = rows
-        .map((row) => row['id'] as String)
-        .where(ids.contains)
-        .where(
-          (messageId) => rows.any(
-            (row) =>
-                row['id'] == messageId &&
-                sameStoredInstant(manifestAt, row['deleted_at'] as String?),
-          ),
-        )
-        .toList();
-    if (matching.length != ids.length) return false;
-    await txn.restoreValues('conversation', id);
-    for (final messageId in matching) {
-      await txn.restoreValues('message', messageId);
+    )).firstOrNull;
+    if (row == null || row['deleted_at'] == null) return false;
+    if (row['attempt_id'] == null) {
+      final title = (row['title'] as String? ?? '').trim();
+      final messages = await txn.executor.rawQuery(
+        'SELECT 1 FROM message WHERE conversation_id = ? AND deleted_at = ? '
+        "AND (trim(content) != '' OR image_hashes_json NOT IN ('', '[]')) "
+        'LIMIT 1',
+        [id, row['deleted_at']],
+      );
+      if (title.isEmpty && messages.isEmpty) return false;
     }
-    await txn.executor.execute('DELETE FROM app_meta WHERE key=?', [key]);
-    txn.touchTable('app_meta');
-    return true;
+    return links.cascade(
+      txn,
+      'conversation',
+      id,
+      restore: true,
+      expected: deletionId,
+    );
   }
 
   /// 一条讨论的全部有效消息，按时间从旧到新。
@@ -336,7 +346,7 @@ class ConversationRepository {
     final rows = await executor.selectGenerated(
       (db) => db.messagesOfConversation(conversationId).get(),
     );
-    return rows.map(messageFromRow).toList(growable: false);
+    return _messages(rows, transaction: transaction);
   }
 
   /// 最近 [limit] 条消息，按时间从旧到新返回。
@@ -349,7 +359,7 @@ class ConversationRepository {
     final rows = await executor.selectGenerated(
       (db) => db.recentMessages(conversationId, limit).get(),
     );
-    return rows.map(messageFromRow).toList(growable: false).reversed.toList();
+    return (await _messages(rows, transaction: transaction)).reversed.toList();
   }
 
   /// 分页读取较早的消息：返回这一页（从旧到新）与是否还有更早的。
@@ -374,10 +384,7 @@ class ConversationRepository {
           .get(),
     );
     final hasOlder = rows.length > limit;
-    final page = rows
-        .take(limit)
-        .map(messageFromRow)
-        .toList(growable: false)
+    final page = (await _messages(rows.take(limit).toList(growable: false)))
         .reversed
         .toList(growable: false);
     return (messages: page, hasOlder: hasOlder);
@@ -391,7 +398,9 @@ class ConversationRepository {
     final row = await executor.selectGenerated(
       (db) => db.messageById(messageId).getSingleOrNull(),
     );
-    return row == null ? null : messageFromRow(row);
+    if (row == null) return null;
+    final pages = await pageRefs([row], transaction: transaction);
+    return messageFromRow(row, pageRefs: pages);
   }
 
   /// 这条讨论最早的一条用户消息；重答时以它为问题。
@@ -417,7 +426,34 @@ class ConversationRepository {
     final rows = await _db.selectGenerated(
       (db) => db.messagesForQuestionHelpThreads(questionId).get(),
     );
-    return rows.map(messageFromRow).toList(growable: false);
+    final pages = await pageRefs(rows);
+    final attempts = await _attemptOfConversations(
+      rows.map((row) => row.conversationId),
+    );
+    return [
+      for (final row in rows)
+        messageFromRow(
+          row,
+          pageRefs: pages,
+          attemptId: attempts[row.conversationId],
+        ),
+    ];
+  }
+
+  /// 一批讨论各自的求助线程归属，供消息补上作答编号。
+  Future<Map<String, String>> _attemptOfConversations(
+    Iterable<String> conversationIds,
+  ) async {
+    final ids = conversationIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final rows = await _db.rawQuery(
+      'SELECT id, attempt_id FROM conversation '
+      'WHERE attempt_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
+      [jsonEncode(ids)],
+    );
+    return {
+      for (final row in rows) row['id'] as String: row['attempt_id'] as String,
+    };
   }
 
   /// 某次作答求助线程里的消息；经 `conversation.attempt_id` 定位线程。
@@ -433,7 +469,11 @@ class ConversationRepository {
     final rows = await executor.selectGenerated(
       (db) => db.messagesOfConversation(conversation.id).get(),
     );
-    return rows.map(messageFromRow).toList(growable: false);
+    final pages = await pageRefs(rows, transaction: transaction);
+    return [
+      for (final row in rows)
+        messageFromRow(row, pageRefs: pages, attemptId: attemptId),
+    ];
   }
 
   /// 几次作答各自收到的帮助消息档位，按作答编号分组、按时间先后排列。

@@ -1,4 +1,4 @@
--- 材料读写查询（Schema 37）。
+-- 材料读写查询（Schema 43）。
 
 import '../tables.dart';
 
@@ -9,6 +9,9 @@ LIMIT 1;
 
 materialById:
 SELECT m.*,
+  (SELECT MAX(page_no) FROM material_page p
+   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages,
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='material' AND l.source_id=m.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
   (SELECT COUNT(*) FROM material_page p
    WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
 FROM material m
@@ -17,6 +20,9 @@ LIMIT 1;
 
 materialByIdAny:
 SELECT m.*,
+  (SELECT MAX(page_no) FROM material_page p
+   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages,
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='material' AND l.source_id=m.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
   (SELECT COUNT(*) FROM material_page p
    WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
 FROM material m
@@ -25,24 +31,26 @@ LIMIT 1;
 
 materialList(REQUIRED :goalId AS TEXT OR NULL):
 SELECT m.*,
+  (SELECT MAX(page_no) FROM material_page p
+   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages,
+  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='material' AND l.source_id=m.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
   (SELECT COUNT(*) FROM material_page p
    WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
 FROM material m
 WHERE m.deleted_at IS NULL
-  AND (:goalId IS NULL OR m.goal_id = :goalId OR m.goal_id IS NULL)
+  AND (:goalId IS NULL OR EXISTS (SELECT 1 FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='material' AND l.source_id=m.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 AND t.id=:goalId) OR (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='material' AND l.source_id=m.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) IS NULL)
 ORDER BY m.updated_at DESC, m.id DESC;
 
 insertMaterial:
 INSERT INTO material
-  (id, goal_id, title, source_kind, source_file_name, source_file_hash,
-   last_read_page, total_pages, outline_json, parse_status, created_at, updated_at, deleted_at)
+  (id, title, source_kind, source_file_name, source_file_hash,
+   last_read_page, outline_json, created_at, updated_at, deleted_at)
 VALUES
-  (:id, :goalId, :title, :sourceKind, :fileName, :fileHash,
-   :lastReadPage, :totalPages, :outlineJson, :parseStatus, :stamp, :stamp, NULL);
+  (:id, :title, :sourceKind, :fileName, :fileHash,
+   :lastReadPage, :outlineJson, :stamp, :stamp, NULL);
 
 setMaterialGoal:
-UPDATE material SET goal_id = :goalId,
-  updated_at = :stamp
+UPDATE material SET updated_at = :stamp
 WHERE id = :materialId AND deleted_at IS NULL;
 
 updateMaterialReadPage:
@@ -51,9 +59,7 @@ UPDATE material SET last_read_page = :lastReadPage,
 WHERE id = :materialId AND deleted_at IS NULL;
 
 updateMaterialParsed:
-UPDATE material SET total_pages = :totalPages,
-  outline_json = :outlineJson,
-  parse_status = :parseStatus,
+UPDATE material SET outline_json = :outlineJson,
   updated_at = :stamp
 WHERE id = :materialId AND deleted_at IS NULL;
 

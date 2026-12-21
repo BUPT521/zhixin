@@ -155,7 +155,7 @@ void main() {
       ('conversation', newConversation),
       ('question', newQuestion),
       ('attempt', newAttempt.id),
-      ('learning_goal', newGoal),
+      ('tag', newGoal),
       ('memory', newMemory),
       ('material', newMaterial),
       ('action_receipt', newReceipt),

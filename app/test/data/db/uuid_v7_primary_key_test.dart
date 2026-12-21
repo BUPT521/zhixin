@@ -72,12 +72,12 @@ void main() {
     expect(rolledBack.compareTo(ids.last), greaterThan(0));
   });
 
-  test('9 张同步业务表的主键与外键都是文本', () async {
+  test('11 张同步业务表的主键与外键都是文本', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final syncTables = syncedTableNames.toSet();
-    expect(syncTables, hasLength(9));
+    expect(syncTables, hasLength(11));
 
     final columnTypes = <String, Map<String, String>>{};
     for (final table in syncTables) {
@@ -115,7 +115,7 @@ void main() {
     );
   });
 
-  test('仓库写入为 9 张同步表生成 UUID 主键并登记 sync_outbox', () async {
+  test('仓库写入为 9 张业务表生成 UUID 主键并登记 sync_outbox', () async {
     final rig = await openTestRig(clock: _fixedClock);
     addTearDown(rig.close);
 
@@ -167,7 +167,7 @@ void main() {
     );
 
     final ids = <String, String>{
-      'learning_goal': goalId,
+      'tag': goalId,
       'material': materialId,
       'material_page': pageId,
       'question': questionId,
@@ -177,11 +177,18 @@ void main() {
       'plan_item': itemId,
       'memory': memoryId,
     };
-    expect(ids.keys.toSet(), syncedTableNames.toSet());
+    expect(
+      ids.keys.toSet(),
+      syncedTableNames.toSet().difference({'setting', 'link'}),
+    );
     expect(ids.values.toSet(), hasLength(9));
 
     for (final entry in ids.entries) {
-      _expectUuidV7(entry.value);
+      if (entry.key == 'material_page') {
+        expect(entry.value[14], '5', reason: '材料页主键由材料编号与页码推出');
+      } else {
+        _expectUuidV7(entry.value);
+      }
       final rows = await selectRows(
         rig.raw,
         entry.key,
@@ -197,6 +204,12 @@ void main() {
         whereArgs: [entry.key, entry.value],
       );
       expect(outbox, hasLength(1), reason: '${entry.key} 写入后应当登记到 sync_outbox');
+    }
+
+    final linkRows = await selectRows(rig.raw, 'link');
+    expect(linkRows, isNotEmpty);
+    for (final row in linkRows) {
+      expect('${row['id']}'[14], '5', reason: '关联主键由五元组推出 UUIDv5');
     }
   });
 
@@ -251,7 +264,16 @@ void main() {
       where: 'id = ?',
       whereArgs: [written.itemId],
     )).single;
-    expect(itemRow['question_id'], written.questionId);
+    final itemLink = (await selectRows(
+      rig.raw,
+      'link',
+      where:
+          "source_table = 'plan_item' AND source_id = ? AND kind = 'about' "
+          'AND deleted_at IS NULL',
+      whereArgs: [written.itemId],
+    )).single;
+    expect(itemLink['target_table'], 'question');
+    expect(itemLink['target_id'], written.questionId);
     expect(itemRow['title'], '整理笔记');
     expect(itemRow['status'], 'todo');
     expect(itemRow['start_at'], '2026-11-18T00:00:00.000Z');
@@ -265,17 +287,26 @@ void main() {
     expect(attemptRow['question_id'], written.questionId);
     expect(attemptRow['used_hint'], 0);
 
-    final questionRow = (await selectRows(
+    final goalLink = (await selectRows(
       rig.raw,
-      'question',
-      where: 'id = ?',
+      'link',
+      where:
+          "source_table = 'question' AND source_id = ? AND kind = 'tag' "
+          'AND deleted_at IS NULL',
       whereArgs: [written.questionId],
     )).single;
-    expect(questionRow['goal_id'], written.goalId);
-    expect(
-      questionRow['origin_link'],
-      ZhixinLink.conversation(written.conversationId).uri,
-    );
+    expect(goalLink['target_table'], 'tag');
+    expect(goalLink['target_id'], written.goalId);
+    final originLink = (await selectRows(
+      rig.raw,
+      'link',
+      where:
+          "source_table = 'question' AND source_id = ? AND kind = 'origin' "
+          'AND deleted_at IS NULL',
+      whereArgs: [written.questionId],
+    )).single;
+    expect(originLink['target_table'], 'conversation');
+    expect(originLink['target_id'], written.conversationId);
 
     final messageRow = (await selectRows(
       rig.raw,

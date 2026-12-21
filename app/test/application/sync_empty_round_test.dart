@@ -153,7 +153,7 @@ void main() {
 
     // 本机新增一行待推：提交回调按五秒延后排一轮。
     await rig.transactions.run(
-      (txn) => txn.insertValues('learning_goal', {'id': 'g1', 'title': '目标'}),
+      (txn) => txn.insertValues('tag', {'id': 'g1', 'name': '目标'}),
     );
     await _waitUntil(() => timers.isNotEmpty);
     expect(scheduled, 1);

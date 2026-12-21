@@ -69,7 +69,7 @@ class LargeLibraryScale {
 ///
 /// schema 42 共 12 张表：9 张同步业务表与 3 张本机辅助表。
 const List<String> benchRowCountTables = [
-  'learning_goal',
+  'tag',
   'material',
   'material_page',
   'question',
@@ -249,7 +249,7 @@ Future<Map<String, Object?>> seedLargeLibrary({
         await attempts.submit(
           attempt.id,
           answerText: answerText(scale.seed, i),
-          solutionNote: '按秩判断解的情况，再写通解。',
+          approach: '按秩判断解的情况，再写通解。',
           isCorrect: i.isEven,
           transaction: txn,
         );

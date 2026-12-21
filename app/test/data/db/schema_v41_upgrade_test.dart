@@ -7,7 +7,7 @@ import 'package:zhixin/data/db/schema_upgrade.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
 void main() {
-  test('schema 40 无损升级至 42：精简事项、扁平记忆并丢弃学习时长', () async {
+  test('schema 40 无损升级至 43：精简事项、扁平记忆并丢弃学习时长', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_v41_upgrade_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -327,10 +327,16 @@ PRAGMA user_version = 40;
       expect(memCols, isNot(contains('material_id')));
       expect(memCols, isNot(contains('source_kind')));
       expect(memCols, isNot(contains('source_id')));
-      expect(memCols, contains('link'));
+      expect(memCols, isNot(contains('link')));
       final memRow = upgraded.select('SELECT * FROM memory').single;
       expect(memRow['content'], '喜欢先看反例');
-      expect(memRow['link'], isNull, reason: '来源会话不存在时保留事实但不写悬空链接');
+      expect(
+        upgraded.select(
+          "SELECT * FROM link WHERE source_table = 'memory' AND kind = 'origin'",
+        ),
+        isEmpty,
+        reason: '来源会话不存在时保留事实但不写悬空关联',
+      );
     } finally {
       upgraded.close();
     }

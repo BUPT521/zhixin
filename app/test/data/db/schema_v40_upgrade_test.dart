@@ -8,7 +8,7 @@ import 'package:zhixin/data/db/schema_upgrade.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
 void main() {
-  test('schema 39 无损升级至 42：精简 learning_goal 并合成题目标签', () async {
+  test('schema 39 无损升级至 43：精简 learning_goal 并合成题目标签', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_v40_upgrade_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -263,13 +263,14 @@ PRAGMA user_version = 39;
       );
 
       final goalCols = upgraded
-          .select('PRAGMA table_info("learning_goal")')
+          .select('PRAGMA table_info("tag")')
           .map((row) => row['name'] as String)
           .toList();
       expect(goalCols, [
         'id',
-        'title',
+        'name',
         'target_date',
+        'is_pinned',
         'created_at',
         'updated_at',
         'deleted_at',
@@ -289,9 +290,19 @@ PRAGMA user_version = 39;
       final question = upgraded
           .select("SELECT * FROM question WHERE id = 'q1'")
           .single;
-      expect(question['tags'], '["极限"]');
-      expect(question['origin_link'], isNull);
       expect(question.containsKey('conversation_id'), isFalse);
+      expect(
+        upgraded
+            .select(
+              "SELECT t.name FROM link l JOIN tag t ON t.id = l.target_id "
+              "WHERE l.source_table = 'question' AND l.source_id = 'q1' "
+              "AND l.kind = 'tag' AND l.deleted_at IS NULL ORDER BY t.name",
+            )
+            .map((row) => row['name'] as String)
+            .toList(),
+        ['极限', '高数'],
+        reason: '细标签与常用标签都是 tag 关联',
+      );
     } finally {
       upgraded.close();
     }

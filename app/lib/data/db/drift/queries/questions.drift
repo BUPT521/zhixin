@@ -1,4 +1,4 @@
--- 独立题目与间隔复习队列查询（Schema 42、01 §3.1/§6）。
+-- 独立题目与间隔复习队列查询（Schema 43、01 §3.1/§6）。
 
 import '../tables.dart';
 
@@ -11,10 +11,10 @@ SELECT * FROM question WHERE id = :id LIMIT 1;
 -- 讨论里的题目：来源讨论（origin_link 指向本会话）与本次作答的求助线程
 -- （conversation.attempt_id → attempt.question_id）都算这道讨论涉及的题目。
 questionsOfConversation:
-SELECT * FROM question
+SELECT q.* FROM question q
 WHERE deleted_at IS NULL
   AND (
-    origin_link LIKE 'zhixin://conversation/' || :conversationId || '%'
+    EXISTS (SELECT 1 FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id,l.target_id)=:conversationId)
     OR id IN (
       SELECT a.question_id FROM attempt a
       JOIN conversation c ON c.attempt_id = a.id
@@ -49,23 +49,23 @@ questionsList(
 ):
 SELECT q.* FROM question q
 WHERE q.deleted_at IS NULL
-  AND (:goalId IS NULL OR q.goal_id = :goalId)
-  AND (:materialId IS NULL OR q.material_id = :materialId)
+  AND (:goalId IS NULL OR EXISTS (SELECT 1 FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 AND t.id=:goalId))
+  AND (:materialId IS NULL OR EXISTS (SELECT 1 FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) AND COALESCE(p.material_id,l.target_id)=:materialId))
   AND (:masteryFilter IS NULL OR q.mastery = :masteryFilter)
   AND (:tagName IS NULL OR EXISTS (
-    SELECT 1 FROM json_each(q.tags) j WHERE j.value = :tagName
+    SELECT 1 FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.kind='tag' AND l.target_table='tag' AND l.deleted_at IS NULL AND t.deleted_at IS NULL AND t.name=:tagName
   ))
 ORDER BY q.updated_at DESC, q.id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
 insertQuestion:
 INSERT INTO question
-  (id, goal_id, material_id, page_no, origin_link, stem, image_hashes_json,
-   reference_solution, tags, mastery, interval_days, review_count, next_review_at,
+  (id, stem, image_hashes_json,
+   reference_solution, mastery, interval_days, next_review_at,
    created_at, updated_at, deleted_at)
 VALUES
-  (:id, :goalId, :materialId, :pageNo, :originLink, :stem, :imageHashesJson,
-   :referenceSolution, :tags, :mastery, :intervalDays, :reviewCount, :nextReviewAt,
+  (:id, :stem, :imageHashesJson,
+   :referenceSolution, :mastery, :intervalDays, :nextReviewAt,
    :stamp, :stamp, NULL);
 
 updateQuestionContent:
@@ -73,21 +73,16 @@ UPDATE question SET
   stem = :stem,
   image_hashes_json = :imageHashesJson,
   reference_solution = :referenceSolution,
-  goal_id = :goalId,
-  material_id = :materialId,
-  page_no = :pageNo,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
 updateQuestionOrigin:
 UPDATE question SET
-  origin_link = :originLink,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
 updateQuestionTags:
 UPDATE question SET
-  tags = :tags,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
@@ -95,7 +90,6 @@ updateQuestionSchedule:
 UPDATE question SET
   mastery = :mastery,
   interval_days = :intervalDays,
-  review_count = :reviewCount,
   next_review_at = :nextReviewAt,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
@@ -112,20 +106,20 @@ WHERE id = :id;
 
 -- 统一索引与证据查询（zvec 单集合）：
 evidenceQuestionSources:
-SELECT q.id, q.goal_id, q.origin_link, q.material_id, q.page_no,
+SELECT q.id, (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id,l.target_id) FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS page_no,
   q.stem, q.reference_solution, q.updated_at
 FROM question q
 WHERE q.deleted_at IS NULL
 ORDER BY q.updated_at DESC, q.id DESC;
 
 evidenceQuestionSourceById:
-SELECT q.id, q.goal_id, q.origin_link, q.material_id, q.page_no,
+SELECT q.id, (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id,l.target_id) FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS page_no,
   q.stem, q.reference_solution, q.updated_at
 FROM question q
 WHERE q.id = :id AND q.deleted_at IS NULL
 LIMIT 1;
 
 evidenceQuestionsCurrent:
-SELECT q.* FROM question q
+SELECT q.*, (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id,l.target_id) FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS page_no FROM question q
 WHERE q.deleted_at IS NULL
   AND q.id IN (SELECT value FROM json_each(:questionIds));

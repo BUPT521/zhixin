@@ -7,7 +7,7 @@ library;
 
 /// 链接可以指向的业务表；名称与 `tables.dart` 的同步表名一致。
 enum ZhixinLinkKind {
-  learningGoal('learning_goal'),
+  learningGoal('tag'),
   material('material'),
   materialPage('material_page'),
   question('question'),

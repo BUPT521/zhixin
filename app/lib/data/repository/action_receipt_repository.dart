@@ -34,7 +34,6 @@ class ActionReceiptRepository {
     actionKind: row.actionKind,
     summary: row.summary,
     undoPayloadJson: row.undoPayloadJson,
-    conversationId: row.conversationId,
     revertedAt: optionalDateTime(row.revertedAt),
     createdAt: requiredDateTime(row.createdAt),
     expiresAt: requiredDateTime(row.expiresAt),
@@ -46,7 +45,6 @@ class ActionReceiptRepository {
     required String actionKind,
     required String summary,
     required String undoPayloadJson,
-    String? conversationId,
     DateTime? expiresAt,
     WriteTransaction? transaction,
   }) async {
@@ -59,7 +57,6 @@ class ActionReceiptRepository {
           actionKind,
           summary,
           undoPayloadJson,
-          conversationId,
           txn.stamp,
           formatDateTime(expiry),
         ),

@@ -1,4 +1,4 @@
--- 本地设置、同步队列、撤销回执读写查询（Schema 42）。
+-- 本地设置、同步队列、撤销回执读写查询（Schema 43）。
 
 import '../tables.dart';
 
@@ -37,8 +37,8 @@ DELETE FROM sync_outbox;
 
 insertActionReceipt:
 INSERT INTO action_receipt
-  (id, action_kind, summary, undo_payload_json, conversation_id, reverted_at, created_at, expires_at)
-VALUES (:id, :actionKind, :summary, :undoPayloadJson, :conversationId, NULL, :createdAt, :expiresAt);
+  (id, action_kind, summary, undo_payload_json, reverted_at, created_at, expires_at)
+VALUES (:id, :actionKind, :summary, :undoPayloadJson, NULL, :createdAt, :expiresAt);
 
 actionReceiptById:
 SELECT * FROM action_receipt WHERE id = :id LIMIT 1;

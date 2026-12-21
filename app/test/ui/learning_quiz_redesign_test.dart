@@ -431,7 +431,6 @@ void main() {
     ))!;
     expect(questionBefore.mastery, QuestionMastery.unmastered);
     expect(questionBefore.intervalDays, 1);
-    expect(questionBefore.reviewCount, 1);
 
     // 结论、说明、我的作答、错行与依据。
     expect(find.text('部分正确'), findsOneWidget);
@@ -541,7 +540,6 @@ void main() {
     ))!;
     expect(undoneQuestion.mastery, QuestionMastery.unmastered);
     expect(undoneQuestion.intervalDays, 1);
-    expect(undoneQuestion.reviewCount, 1);
     expect(undoneQuestion.nextReviewAt, now.add(const Duration(days: 1)));
     expect(find.byKey(const ValueKey('learning-receipt')), findsNothing);
     expect(
@@ -778,7 +776,6 @@ void main() {
         stem: '模型判正确但用户改判',
         mastery: QuestionMastery.basic,
         intervalDays: 3,
-        reviewCount: 1,
         nextReviewAt: now.add(const Duration(days: 3)),
       );
       await scope!.chat.learning.openAttempt(id);
@@ -823,7 +820,6 @@ void main() {
     ))!;
     expect(question.mastery, QuestionMastery.unmastered);
     expect(question.intervalDays, 1);
-    expect(question.reviewCount, 2);
     expect(question.nextReviewAt, now.add(const Duration(days: 1)));
     expect(find.textContaining('（1 天后）'), findsOneWidget);
     expect(tester.takeException(), isNull);

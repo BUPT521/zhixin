@@ -128,6 +128,13 @@ void main() {
         pageNo: 1,
         content: '第一页',
       );
+      for (var page = 2; page <= 5; page++) {
+        await scope!.library.material.addPage(
+          materialId: materialA,
+          pageNo: page,
+          content: '第 $page 页',
+        );
+      }
       await scope!.library.material.markRead(materialA, 2);
       await scope!.testing.materials.create(
         title: '线代讲义',
@@ -500,6 +507,11 @@ void main() {
           content: '第 $page 页',
         );
       }
+      await scope!.library.material.addPage(
+        materialId: ready,
+        pageNo: 120,
+        content: '第 120 页',
+      );
       await scope!.library.material.markRead(ready, 41);
       await scope!.testing.materials.create(
         title: '正在解析的讲义',
@@ -520,9 +532,9 @@ void main() {
     expect(find.text('概率论第 12 讲'), findsOneWidget);
     expect(find.text('第 41 / 120 页'), findsOneWidget);
     expect(find.text('正在解析的讲义'), findsOneWidget);
-    expect(find.textContaining('解析中（读取本地文件）'), findsOneWidget);
-    expect(find.text('解析失败'), findsOneWidget);
-    expect(find.textContaining('解析失败：'), findsOneWidget);
+    expect(find.text('解析失败的讲义'), findsOneWidget);
+    // 43 起解析进度只存在于本机缓存，同步行只表示“还没有原文”。
+    expect(find.textContaining('还没有原文'), findsNWidgets(2));
 
     // 标题栏加号打开“材料与笔记”菜单：新建笔记与导入入口都在。
     await tester.tap(find.byKey(const ValueKey('records-add-entry')));
