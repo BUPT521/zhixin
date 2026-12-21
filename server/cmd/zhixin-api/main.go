@@ -227,9 +227,11 @@ func run(log *slog.Logger, args []string) error {
 	var reg *metrics.Registry
 	if !setup {
 		reg = metrics.New(metrics.BuildInfo{
-			GoVersion:           runtime.Version(),
-			SchemaVersion:       server.SyncProtocolVersion,
-			BackupSchemaVersion: server.ClientSchemaVersion,
+			GoVersion:              runtime.Version(),
+			SchemaVersion:          server.ClientSchemaVersion,
+			MinClientSchemaVersion: server.MinClientSchemaVersion,
+			SyncProtocolVersion:    server.SyncProtocolVersion,
+			BackupSchemaVersion:    server.ClientSchemaVersion,
 		})
 		reg.SetDBStats(func() metrics.DBStats {
 			st := pgStore.PoolStats()

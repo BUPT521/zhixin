@@ -42,28 +42,58 @@ func syncMetricOutcome(err error) string {
 		return "conflict"
 	case errors.Is(err, ErrStorageFull):
 		return "storage_full"
-	case errors.Is(err, ErrInvalid), errors.Is(err, ErrPushTooLarge), errors.Is(err, ErrPullTooLarge):
+	case errors.Is(err, ErrInvalid), errors.Is(err, ErrPushTooLarge), errors.Is(err, ErrPullTooLarge),
+		errors.Is(err, ErrSchemaVersionOutOfRange):
 		return "invalid"
 	default:
 		return "error"
 	}
 }
 
+// clientSchemaVersion 取得本次请求上报的客户端库结构版本；缺失按旧客户端处理，
+// 仍然要求落在服务端当前接受的区间内（ADR-0159）。
+func (h *Handler) clientSchemaVersion(v *int) int {
+	if v == nil {
+		return LegacySchemaVersion
+	}
+	return *v
+}
+
+// writeSchemaRange 在版本越界时返回当前区间，客户端据此提示升级应用或等待
+// 服务端更新。
+func (h *Handler) writeSchemaRange(w http.ResponseWriter, r *http.Request) {
+	rg := h.svc.SchemaRange()
+	httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+		fmt.Sprintf("client schema version must be between %d and %d", rg.Min, rg.Max),
+		map[string]any{
+			"resource":                  "sync",
+			"reason":                    "schema_range",
+			"schema_version":            rg.Max,
+			"min_client_schema_version": rg.Min,
+		})
+}
+
 func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2SyncStateParams) {
 	p := auth.MustPrincipal(r.Context())
+	version := h.clientSchemaVersion(params.XSchemaVersion)
+	if err := h.svc.CheckSchemaVersion(version); err != nil {
+		h.writeSchemaRange(w, r)
+		return
+	}
 	state, err := h.svc.State(r.Context(), p.UserID)
 	if err != nil {
 		httpx.WriteInternal(w, r, h.log, err)
 		return
 	}
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1)
+		h.recordDevice(r.Context(), p.UserID, deviceID, -1, version)
 	}
 	out := api.SyncState{
-		Head:                state.Head,
-		Generation:          state.Generation,
-		SchemaVersion:       h.svc.ClientSchemaVersion(),
-		SyncProtocolVersion: h.svc.SyncProtocolVersion(),
+		Head:                   state.Head,
+		Generation:             state.Generation,
+		SchemaVersion:          h.svc.ClientSchemaVersion(),
+		MinClientSchemaVersion: h.svc.MinClientSchemaVersion(),
+		SyncProtocolVersion:    h.svc.SyncProtocolVersion(),
 	}
 	if !state.UpdatedAt.IsZero() {
 		at := state.UpdatedAt
@@ -74,6 +104,10 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 
 func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2SyncPushParams) {
 	p := auth.MustPrincipal(r.Context())
+	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
+		h.writeSchemaRange(w, r)
+		return
+	}
 	var in api.PostV2SyncPushJSONRequestBody
 	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
 		return
@@ -118,6 +152,11 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 
 func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2SyncPullParams) {
 	p := auth.MustPrincipal(r.Context())
+	version := h.clientSchemaVersion(params.XSchemaVersion)
+	if err := h.svc.CheckSchemaVersion(version); err != nil {
+		h.writeSchemaRange(w, r)
+		return
+	}
 	pos := httpx.Deref(params.AfterSeq, 0)
 	gen := httpx.Deref(params.Generation, 0)
 	page, err := h.svc.Pull(r.Context(), p.UserID, params.AfterSeq, params.Generation, params.Limit)
@@ -141,7 +180,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 		if gen == 0 || page.ResetRequired {
 			recordSeq = 0
 		}
-		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq)
+		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, version)
 	}
 	rows := make([]api.SyncRow, len(page.Rows))
 	for i, row := range page.Rows {
@@ -173,6 +212,10 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 
 func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {
 	p := auth.MustPrincipal(r.Context())
+	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
+		h.writeSchemaRange(w, r)
+		return
+	}
 	var in api.PostV2SyncRebaselineJSONRequestBody
 	if !httpx.DecodeJSON(w, r, MaxRebaselineBytes, &in) {
 		return
@@ -201,7 +244,7 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 func (h *Handler) Devices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	p := auth.MustPrincipal(r.Context())
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1)
+		h.recordDevice(r.Context(), p.UserID, deviceID, -1, 0)
 	}
 	devices, err := h.svc.Devices(r.Context(), p.UserID)
 	if err != nil {
@@ -255,11 +298,13 @@ func SuppressRosterWrite(ctx context.Context) context.Context {
 	return context.WithValue(ctx, rosterWriteKey{}, true)
 }
 
-func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position int64) {
+// recordDevice 更新设备名册。schemaVersion 为 0 表示这次请求没有上报结构版本，
+// 名册保留这台设备此前记录的版本。
+func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) {
 	if RosterWriteSuppressed(ctx) {
 		return
 	}
-	if err := h.svc.TouchDevice(ctx, userID, deviceID, position); err != nil {
+	if err := h.svc.TouchDevice(ctx, userID, deviceID, position, schemaVersion); err != nil {
 		h.log.Warn("cannot record a sync device",
 			slog.String("user_id", userID),
 			slog.String("device_id", deviceID),

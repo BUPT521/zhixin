@@ -1499,16 +1499,26 @@ type QuotaPurchaseProductQuotaUnit string
 
 // Ready defines model for Ready.
 type Ready struct {
-	// BackupSchemaVersion 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125）
+	// BackupSchemaVersion 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159）
 	//
 	// Examples: 42
 	BackupSchemaVersion *int `json:"backup_schema_version,omitempty"`
 
-	// SchemaVersion 服务端当前接受的同步协议版本（ADR-0102、ADR-0125）
+	// MinClientSchemaVersion 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159）
 	//
-	// Examples: 2
+	// Examples: 42
+	MinClientSchemaVersion int `json:"min_client_schema_version"`
+
+	// SchemaVersion 服务端认识的最新客户端库结构版本（ADR-0159）
+	//
+	// Examples: 42
 	SchemaVersion int         `json:"schema_version"`
 	Status        ReadyStatus `json:"status"`
+
+	// SyncProtocolVersion 同步协议版本，只在线上协议语义变化时加一（ADR-0125、ADR-0159）
+	//
+	// Examples: 2
+	SyncProtocolVersion int `json:"sync_protocol_version"`
 }
 
 // ReadyStatus defines model for Ready.Status.
@@ -1696,9 +1706,16 @@ type SyncRowPushResult struct {
 
 // SyncState defines model for SyncState.
 type SyncState struct {
-	Generation          int64      `json:"generation"`
-	Head                int64      `json:"head"`
-	SchemaVersion       int        `json:"schema_version"`
+	Generation int64 `json:"generation"`
+	Head       int64 `json:"head"`
+
+	// MinClientSchemaVersion 最低可同步的客户端库结构版本；低于它须升级应用（ADR-0159）
+	MinClientSchemaVersion int `json:"min_client_schema_version"`
+
+	// SchemaVersion 服务端认识的最新客户端库结构版本（ADR-0159）
+	SchemaVersion int `json:"schema_version"`
+
+	// SyncProtocolVersion 同步协议版本，只在线上协议语义变化时加一
 	SyncProtocolVersion int        `json:"sync_protocol_version"`
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
@@ -1843,7 +1860,9 @@ type DeleteV1BackupsJSONBody struct {
 // PostV1BackupsParams defines parameters for PostV1Backups.
 type PostV1BackupsParams struct {
 	XContentSHA256 string `json:"X-Content-SHA256"`
-	XSchemaVersion int    `json:"X-Schema-Version"`
+
+	// XSchemaVersion 上传方本机库结构版本，须在服务端接受的范围之内（ADR-0159）
+	XSchemaVersion int `json:"X-Schema-Version"`
 
 	// XDeviceName 设备名，按 percent-encoding 编码 UTF-8 字节后放在头里；服务端解码后保存原文，超过 64 个字符时按字符截断。
 	XDeviceName *string `json:"X-Device-Name,omitempty"`
@@ -1979,24 +1998,36 @@ type GetV2SyncPullParams struct {
 
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
 }
 
 // PostV2SyncPushParams defines parameters for PostV2SyncPush.
 type PostV2SyncPushParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
 }
 
 // PostV2SyncRebaselineParams defines parameters for PostV2SyncRebaseline.
 type PostV2SyncRebaselineParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
 }
 
 // GetV2SyncStateParams defines parameters for GetV2SyncState.
 type GetV2SyncStateParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
+
+	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
+	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
 }
 
 // DeleteAdminV1AccountsIdJSONRequestBody defines body for DeleteAdminV1AccountsId for application/json ContentType.
@@ -2681,7 +2712,7 @@ type ServerInterface interface {
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
-	// GetReadyz 依赖可用，并返回服务端接受的客户端 schema 版本
+	// GetReadyz 依赖可用，并返回服务端接受的结构版本范围与同步协议版本
 	// (GET /readyz)
 	GetReadyz(w http.ResponseWriter, r *http.Request)
 	// GetV1AppReleases 应用安装包的发布清单
@@ -4661,6 +4692,25 @@ func (siw *ServerInterfaceWrapper) GetV2SyncPull(w http.ResponseWriter, r *http.
 
 	}
 
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetV2SyncPull(w, r, params)
 	}))
@@ -4699,6 +4749,25 @@ func (siw *ServerInterfaceWrapper) PostV2SyncPush(w http.ResponseWriter, r *http
 		}
 
 		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
 
 	}
 
@@ -4743,6 +4812,25 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaseline(w http.ResponseWriter, r
 
 	}
 
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV2SyncRebaseline(w, r, params)
 	}))
@@ -4781,6 +4869,25 @@ func (siw *ServerInterfaceWrapper) GetV2SyncState(w http.ResponseWriter, r *http
 		}
 
 		params.XDeviceId = &XDeviceId
+
+	}
+
+	// ------------- Optional header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = &XSchemaVersion
 
 	}
 

@@ -107,6 +107,8 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 			DeviceID:  deviceID,
 			SyncedSeq: 0,
 			Head:      head,
+			// 推送不携带结构版本时保留名册里已有的记录。
+			SchemaVersion: 0,
 		}); err != nil {
 			return syncsvc.PushResult{}, err
 		}
@@ -380,6 +382,8 @@ func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected
 			DeviceID:  deviceID,
 			SyncedSeq: head,
 			Head:      head,
+			// 重建同样不携带结构版本，名册保留这台设备此前上报的值。
+			SchemaVersion: 0,
 		}); err != nil {
 			return syncsvc.RebaselineResult{}, err
 		}
@@ -497,7 +501,7 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	return tx.Commit(ctx)
 }
 
-func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position int64) error {
+func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -513,10 +517,11 @@ func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, positi
 		return err
 	}
 	if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
-		UserID:    userID,
-		DeviceID:  deviceID,
-		SyncedSeq: position,
-		Head:      locked.Head,
+		UserID:        userID,
+		DeviceID:      deviceID,
+		SyncedSeq:     position,
+		Head:          locked.Head,
+		SchemaVersion: int32(schemaVersion),
 	}); err != nil {
 		return err
 	}
@@ -534,10 +539,11 @@ func (s *Store) Devices(ctx context.Context, userID string, limit int) ([]syncsv
 	out := make([]syncsvc.Device, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, syncsvc.Device{
-			DeviceID:  row.DeviceID,
-			Alias:     row.Alias,
-			SyncedSeq: row.SyncedSeq,
-			LastSeen:  row.LastSeen.Time,
+			DeviceID:      row.DeviceID,
+			Alias:         row.Alias,
+			SyncedSeq:     row.SyncedSeq,
+			SchemaVersion: int(row.SchemaVersion),
+			LastSeen:      row.LastSeen.Time,
 		})
 	}
 	return out, nil
@@ -556,9 +562,10 @@ func (s *Store) RenameDevice(ctx context.Context, userID, deviceID, alias string
 		return syncsvc.Device{}, err
 	}
 	return syncsvc.Device{
-		DeviceID:  row.DeviceID,
-		Alias:     row.Alias,
-		SyncedSeq: row.SyncedSeq,
-		LastSeen:  row.LastSeen.Time,
+		DeviceID:      row.DeviceID,
+		Alias:         row.Alias,
+		SyncedSeq:     row.SyncedSeq,
+		SchemaVersion: int(row.SchemaVersion),
+		LastSeen:      row.LastSeen.Time,
 	}, nil
 }

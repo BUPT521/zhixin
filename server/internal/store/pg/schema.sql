@@ -206,14 +206,15 @@ CREATE TRIGGER sync_row_assets_after_write
 AFTER INSERT OR UPDATE OF payload, deleted_at ON sync_row
 FOR EACH ROW EXECUTE FUNCTION refresh_sync_row_assets();
 
--- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标
--- 与首次、最近出现时间。Sync v2 不再维护快照压缩门槛列。清空云端数据时整表清掉，
--- 删号按外键级联。
+-- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标、
+-- 设备上报的客户端库结构版本（ADR-0159，0 表示尚未上报）与首次、最近出现时间。
+-- Sync v2 不再维护快照压缩门槛列。清空云端数据时整表清掉，删号按外键级联。
 CREATE TABLE sync_device (
   user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   device_id   TEXT NOT NULL,
   alias       TEXT NOT NULL DEFAULT '',
   synced_seq  BIGINT NOT NULL DEFAULT 0,
+  schema_version INTEGER NOT NULL DEFAULT 0 CHECK (schema_version >= 0),
   first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, device_id)

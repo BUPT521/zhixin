@@ -92,6 +92,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 			PRIMARY KEY (user_id, name)
 		)`,
 		`ALTER TABLE sync_device ADD COLUMN IF NOT EXISTS snapshot_capable BOOLEAN NOT NULL DEFAULT false`,
+		// 0021 给名册加的版本列也要退回，否则重放迁移时会撞上重复列。
+		`ALTER TABLE sync_device DROP COLUMN IF EXISTS schema_version`,
 		`ALTER TABLE llm_provider DROP COLUMN IF EXISTS protocol`,
 		`ALTER TABLE install_active ALTER COLUMN app_version SET DEFAULT '', ALTER COLUMN app_version SET NOT NULL, ALTER COLUMN platform SET DEFAULT '', ALTER COLUMN platform SET NOT NULL`,
 		`INSERT INTO sync_state (user_id, head, trimmed_through) VALUES ('u-mig', 1, 0)`,
@@ -121,8 +123,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 19 {
-		t.Fatalf("应应用 19 个新迁移（0002 至 0020），实际 %d", ran)
+	if ran != 20 {
+		t.Fatalf("应应用 20 个新迁移（0002 至 0021），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)

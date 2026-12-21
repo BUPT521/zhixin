@@ -38,8 +38,12 @@ import (
 const (
 	// SyncProtocolVersion 是服务端 Sync v2 同步协议版本（ADR-0125）。
 	SyncProtocolVersion = 2
-	// ClientSchemaVersion 是本版服务端接受与期望的客户端库结构版本（ADR-0102、docs/01）。
+	// ClientSchemaVersion 是本版服务端认识的最新客户端库结构版本（ADR-0102、docs/01）。
 	ClientSchemaVersion = 42
+	// MinClientSchemaVersion 是服务端仍然接受的最低客户端库结构版本（ADR-0159）。
+	// 只有确认版本范围内的设备都已升级之后才提高它；提高前先在设备名册里看
+	// schema_version 的分布。
+	MinClientSchemaVersion = 42
 )
 
 // attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。
@@ -285,7 +289,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 
 	// 快照登记要核对“这个哈希是这个账号的附件”，查询由附件存储提供：构造时
 	// 必填，不静默接受一个查不到归属的哈希（ADR-0043）。同步只认 SyncProtocolVersion。
-	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, ClientSchemaVersion).
+	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, ClientSchemaVersion, MinClientSchemaVersion).
 		SetMaxPullBytes(cfg.SyncPullMaxBytes).
 		SetAttachmentGrace(cfg.AttachmentOrphanGrace).
 		SetLogger(log)
@@ -297,7 +301,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
 	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
 	// 附件前缀的遗留字节由 blobs 包的对账负责，备份包只管备份。
-	backupSvc := backup.NewService(st.Backups, st.Objects, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
+	backupSvc := backup.NewService(st.Backups, st.Objects, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion, MinClientSchemaVersion)
 	backupSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
 	backupSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
 	backupSvc.SetLogger(log)
@@ -380,17 +384,18 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota,
 			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
-		feedback:            feedbackHandler,
-		feedbackAdmin:       admin.NewFeedbackAdmin(st.Feedback, log),
-		release:             release.NewHandler(&release.Document{Manifest: cfg.ReleaseManifest, Releases: cfg.Releases}),
-		retention:           retentionHandler,
-		retentionAdmin:      admin.NewRetentionAdmin(retentionReporter, log),
-		errorsAdmin:         admin.NewErrorsAdmin(glitchTipClient, log),
-		settingsAdmin:       admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
-		cloud:               cloudpurge.NewHandler(purgeSvc, log).Purge,
-		schemaVersion:       SyncProtocolVersion,
-		backupSchemaVersion: ClientSchemaVersion,
-		ready:               st.Ready,
+		feedback:               feedbackHandler,
+		feedbackAdmin:          admin.NewFeedbackAdmin(st.Feedback, log),
+		release:                release.NewHandler(&release.Document{Manifest: cfg.ReleaseManifest, Releases: cfg.Releases}),
+		retention:              retentionHandler,
+		retentionAdmin:         admin.NewRetentionAdmin(retentionReporter, log),
+		errorsAdmin:            admin.NewErrorsAdmin(glitchTipClient, log),
+		settingsAdmin:          admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
+		cloud:                  cloudpurge.NewHandler(purgeSvc, log).Purge,
+		schemaVersion:          ClientSchemaVersion,
+		minClientSchemaVersion: MinClientSchemaVersion,
+		backupSchemaVersion:    ClientSchemaVersion,
+		ready:                  st.Ready,
 	}
 
 	// 协议页面是公开的纯文本与 HTML，不经过生成的路由与鉴权，直接挂在 mux 上；

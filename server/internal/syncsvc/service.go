@@ -13,24 +13,29 @@ import (
 
 // Service 承担 Sync v2 同步校验、分页上限、重基线以及未引用附件定期清理。
 type Service struct {
-	store               Store
-	syncProtocolVersion int
-	clientSchemaVersion int
-	maxPullBytes        int64
-	attachmentGrace     time.Duration
-	now                 func() time.Time
-	log                 *slog.Logger
+	store                  Store
+	syncProtocolVersion    int
+	clientSchemaVersion    int
+	minClientSchemaVersion int
+	maxPullBytes           int64
+	attachmentGrace        time.Duration
+	now                    func() time.Time
+	log                    *slog.Logger
 }
 
-func NewService(store Store, syncProtocolVersion, clientSchemaVersion int) *Service {
+// NewService 构造同步服务。clientSchemaVersion 是服务端认识的最新客户端库结构
+// 版本，minClientSchemaVersion 是仍然接受的最低版本，两者与同步协议版本各自
+// 演进（ADR-0159）。
+func NewService(store Store, syncProtocolVersion, clientSchemaVersion, minClientSchemaVersion int) *Service {
 	return &Service{
-		store:               store,
-		syncProtocolVersion: syncProtocolVersion,
-		clientSchemaVersion: clientSchemaVersion,
-		maxPullBytes:        DefaultPullBytes,
-		attachmentGrace:     DefaultAttachmentGrace,
-		now:                 time.Now,
-		log:                 slog.Default(),
+		store:                  store,
+		syncProtocolVersion:    syncProtocolVersion,
+		clientSchemaVersion:    clientSchemaVersion,
+		minClientSchemaVersion: minClientSchemaVersion,
+		maxPullBytes:           DefaultPullBytes,
+		attachmentGrace:        DefaultAttachmentGrace,
+		now:                    time.Now,
+		log:                    slog.Default(),
 	}
 }
 
@@ -62,8 +67,23 @@ func (s *Service) SetClock(fn func() time.Time) *Service {
 	return s
 }
 
-func (s *Service) SyncProtocolVersion() int { return s.syncProtocolVersion }
-func (s *Service) ClientSchemaVersion() int { return s.clientSchemaVersion }
+func (s *Service) SyncProtocolVersion() int    { return s.syncProtocolVersion }
+func (s *Service) ClientSchemaVersion() int    { return s.clientSchemaVersion }
+func (s *Service) MinClientSchemaVersion() int { return s.minClientSchemaVersion }
+
+// SchemaRange 返回服务端接受的客户端库结构版本区间。
+func (s *Service) SchemaRange() SchemaRange {
+	return SchemaRange{Min: s.minClientSchemaVersion, Max: s.clientSchemaVersion}
+}
+
+// CheckSchemaVersion 校验请求上报的客户端库结构版本。区间之外的请求在读写
+// 云端数据之前就被拒绝，避免旧客户端把新列覆盖成默认值（ADR-0159）。
+func (s *Service) CheckSchemaVersion(version int) error {
+	if version <= 0 || !s.SchemaRange().Accepts(version) {
+		return ErrSchemaVersionOutOfRange
+	}
+	return nil
+}
 
 func (s *Service) State(ctx context.Context, userID string) (State, error) {
 	return s.store.State(ctx, userID)
@@ -131,7 +151,7 @@ func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64, now time.Tim
 	return rows, nil
 }
 
-func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, position int64) error {
+func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
 	deviceID = strings.TrimSpace(deviceID)
 	if deviceID == "" || len(deviceID) > maxDeviceIDBytes {
 		return ErrInvalid
@@ -139,7 +159,10 @@ func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, posi
 	if position < 0 {
 		position = 0
 	}
-	return s.store.TouchDevice(ctx, userID, deviceID, position)
+	if schemaVersion < 0 {
+		schemaVersion = 0
+	}
+	return s.store.TouchDevice(ctx, userID, deviceID, position, schemaVersion)
 }
 
 func (s *Service) Devices(ctx context.Context, userID string) ([]Device, error) {

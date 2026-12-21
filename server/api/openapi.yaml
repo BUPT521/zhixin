@@ -43,7 +43,12 @@ paths:
     get:
       tags: [meta]
       security: []
-      summary: 依赖可用，并返回服务端接受的客户端 schema 版本
+      summary: 依赖可用，并返回服务端接受的结构版本范围与同步协议版本
+      description: |
+        返回库结构版本 `schema_version`、最低可同步的客户端结构版本
+        `min_client_schema_version` 与同步协议版本 `sync_protocol_version`。
+        客户端按两端点在内的范围判断能否同步，越界时提示升级应用或等待服务端更新
+        （ADR-0159）。`backup_schema_version` 与 `schema_version` 同值，只保留一版过渡。
       responses:
         "200":
           description: Ready
@@ -520,13 +525,19 @@ paths:
       summary: 服务端 Sync v2 账号同步状态、游标上限与重基线世代
       description: |
         返回当前账号的全局行游标 `head`、重基线世代 `generation`、客户端数据结构版本
-        `schema_version` 与同步协议版本 `sync_protocol_version`。带 `X-Device-Id` 时记入
-        设备名册。
+        `schema_version`、最低可同步的客户端结构版本 `min_client_schema_version` 与同步
+        协议版本 `sync_protocol_version`。带 `X-Device-Id` 时记入设备名册，并记录这台
+        设备上报的结构版本。`X-Schema-Version` 缺失时按 42 处理，低于下限或高于上限
+        返回 400 `invalid_request`，`extra` 带当前范围（ADR-0159）。
       parameters:
         - name: X-Device-Id
           in: header
           description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
       responses:
         "200":
           description: OK
@@ -546,12 +557,16 @@ paths:
         非墓碑时，服务端把 `payload` 按顶层键合并（`jsonb ||`）到已有行：同键以来行为准，
         来行未携带的旧键与未知键保留，因此旧客户端少列写入不会抹掉新客户端写入的新列；
         带 `deleted_at` 的行整行写为永久轻量墓碑并清空 `payload`，不合并历史键。单批
-        1 至 200 行。
+        1 至 200 行。本机结构版本不在服务端接受范围时返回 400，`extra` 带当前范围。
       parameters:
         - name: X-Device-Id
           in: header
           description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
       requestBody:
         required: true
         content:
@@ -587,6 +602,10 @@ paths:
           in: header
           description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
       responses:
         "200":
           description: OK
@@ -611,6 +630,10 @@ paths:
           in: header
           description: 设备标识，不超过 64 字符
           schema: { type: string, maxLength: 64 }
+        - name: X-Schema-Version
+          in: header
+          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          schema: { type: integer }
       requestBody:
         required: true
         content:
@@ -780,7 +803,11 @@ paths:
       summary: 上传一份版本库备份 zip，超过保留份数时删最旧的
       parameters:
         - { name: X-Content-SHA256, in: header, required: true, schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
-        - { name: X-Schema-Version, in: header, required: true, schema: { type: integer } }
+        - name: X-Schema-Version
+          in: header
+          required: true
+          description: 上传方本机库结构版本，须在服务端接受的范围之内（ADR-0159）
+          schema: { type: integer }
         - name: X-Device-Name
           in: header
           description: 设备名，按 percent-encoding 编码 UTF-8 字节后放在头里；服务端解码后保存原文，超过 64 个字符时按字符截断。
@@ -2756,12 +2783,13 @@ components:
           x-go-type: json.RawMessage
     SyncState:
       type: object
-      required: [head, generation, schema_version, sync_protocol_version]
+      required: [head, generation, schema_version, min_client_schema_version, sync_protocol_version]
       properties:
         head: { type: integer, format: int64 }
         generation: { type: integer, format: int64 }
-        schema_version: { type: integer }
-        sync_protocol_version: { type: integer }
+        schema_version: { type: integer, description: 服务端认识的最新客户端库结构版本（ADR-0159） }
+        min_client_schema_version: { type: integer, description: 最低可同步的客户端库结构版本；低于它须升级应用（ADR-0159） }
+        sync_protocol_version: { type: integer, description: 同步协议版本，只在线上协议语义变化时加一 }
         updated_at: { type: string, format: date-time }
     SyncPushRequest:
       type: object
@@ -3045,11 +3073,13 @@ components:
           items: { $ref: "#/components/schemas/Model" }
     Ready:
       type: object
-      required: [status, schema_version]
+      required: [status, schema_version, min_client_schema_version, sync_protocol_version]
       properties:
         status: { type: string, const: ready }
-        schema_version: { type: integer, examples: [2], description: 服务端当前接受的同步协议版本（ADR-0102、ADR-0125） }
-        backup_schema_version: { type: integer, examples: [42], description: 服务端当前接受的整库备份客户端库版本（ADR-0102、ADR-0125） }
+        schema_version: { type: integer, examples: [42], description: 服务端认识的最新客户端库结构版本（ADR-0159） }
+        min_client_schema_version: { type: integer, examples: [42], description: 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159） }
+        sync_protocol_version: { type: integer, examples: [2], description: 同步协议版本，只在线上协议语义变化时加一（ADR-0125、ADR-0159） }
+        backup_schema_version: { type: integer, examples: [42], description: 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159） }
     Release:
       type: object
       required: [platform, version, build, url, sha256, signature, ml_dsa_signature]

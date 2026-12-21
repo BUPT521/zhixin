@@ -51,7 +51,27 @@ var (
 	ErrPullTooLarge       = errors.New("sync: next row exceeds pull page budget")
 	ErrStorageFull        = errors.New("sync: account sync storage limit reached")
 	ErrDeviceNotFound     = errors.New("sync: device is not in the roster")
+	// ErrSchemaVersionOutOfRange 表示请求上报的客户端库结构版本不在服务端接受
+	// 的区间内（ADR-0159）。下限高于请求版本时客户端应升级应用，上限低于请求
+	// 版本时客户端应暂停同步并等待服务端更新。
+	ErrSchemaVersionOutOfRange = errors.New("sync: client schema version out of range")
 )
+
+// LegacySchemaVersion 是旧客户端没有上报 X-Schema-Version 时按此版本处理
+// （ADR-0159）。43 之前发出的客户端不带这个请求头；服务端下限仍接受 42 时
+// 它们照常同步。
+const LegacySchemaVersion = 42
+
+// SchemaRange 是服务端接受的客户端库结构版本区间，两端都含。
+type SchemaRange struct {
+	Min int
+	Max int
+}
+
+// Accepts 报告版本是否落在区间内。
+func (r SchemaRange) Accepts(version int) bool {
+	return version >= r.Min && version <= r.Max
+}
 
 type State struct {
 	Head       int64
@@ -111,7 +131,10 @@ type Device struct {
 	DeviceID  string
 	Alias     string
 	SyncedSeq int64
-	LastSeen  time.Time
+	// SchemaVersion 是这台设备最近上报的客户端库结构版本；0 表示还没有上报过，
+	// 服务端据此判断能否提高 min_client_schema_version（ADR-0159）。
+	SchemaVersion int
+	LastSeen      time.Time
 }
 
 type OrphanedAttachment struct {
@@ -126,7 +149,7 @@ type Store interface {
 	PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (PullPage, error)
 	Rebaseline(ctx context.Context, userID string, expected State, rows []RowInput, deviceID string) (RebaselineResult, error)
 	Reset(ctx context.Context, userID string) error
-	TouchDevice(ctx context.Context, userID, deviceID string, position int64) error
+	TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error
 	Devices(ctx context.Context, userID string, limit int) ([]Device, error)
 	RenameDevice(ctx context.Context, userID, deviceID, alias string) (Device, error)
 	UnreferencedAttachmentsBefore(ctx context.Context, before time.Time, limit int) ([]OrphanedAttachment, error)

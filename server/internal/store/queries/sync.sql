@@ -137,17 +137,22 @@ FOR UPDATE OF a;
 -- ---- 设备名册（ADR-0048） ----
 
 -- name: TouchSyncDevice :exec
-INSERT INTO sync_device (user_id, device_id, synced_seq)
+INSERT INTO sync_device (user_id, device_id, synced_seq, schema_version)
 VALUES (
   sqlc.arg(user_id), sqlc.arg(device_id),
-  least(sqlc.arg(synced_seq)::bigint, sqlc.arg(head)::bigint)
+  least(sqlc.arg(synced_seq)::bigint, sqlc.arg(head)::bigint),
+  sqlc.arg(schema_version)::integer
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint),
+    schema_version = CASE
+      WHEN EXCLUDED.schema_version > 0 THEN EXCLUDED.schema_version
+      ELSE sync_device.schema_version
+    END,
     last_seen = now();
 
 -- name: ListSyncDevices :many
-SELECT device_id, alias, synced_seq, last_seen
+SELECT device_id, alias, synced_seq, schema_version, last_seen
 FROM sync_device
 WHERE user_id = sqlc.arg(user_id)
 ORDER BY last_seen DESC, device_id
@@ -157,7 +162,7 @@ LIMIT sqlc.arg(row_limit);
 UPDATE sync_device
 SET alias = sqlc.arg(alias)
 WHERE user_id = sqlc.arg(user_id) AND device_id = sqlc.arg(device_id)
-RETURNING device_id, alias, synced_seq, last_seen;
+RETURNING device_id, alias, synced_seq, schema_version, last_seen;
 
 -- name: ResetSyncDevicesOnRebaseline :exec
 UPDATE sync_device

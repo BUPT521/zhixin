@@ -264,12 +264,13 @@ type SyncAccount struct {
 }
 
 type SyncDevice struct {
-	UserID    string
-	DeviceID  string
-	Alias     string
-	SyncedSeq int64
-	FirstSeen pgtype.Timestamptz
-	LastSeen  pgtype.Timestamptz
+	UserID        string
+	DeviceID      string
+	Alias         string
+	SyncedSeq     int64
+	SchemaVersion int32
+	FirstSeen     pgtype.Timestamptz
+	LastSeen      pgtype.Timestamptz
 }
 
 type SyncRow struct {

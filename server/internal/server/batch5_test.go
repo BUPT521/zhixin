@@ -62,7 +62,7 @@ func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 	}
 
 	time.Sleep(5 * time.Millisecond)
-	syncSvc := syncsvc.NewService(h.stores.Sync, SyncProtocolVersion, ClientSchemaVersion).
+	syncSvc := syncsvc.NewService(h.stores.Sync, SyncProtocolVersion, ClientSchemaVersion, MinClientSchemaVersion).
 		SetAttachmentGrace(h.cfg.AttachmentOrphanGrace)
 	reclaimed, err := syncSvc.ReclaimExpiredOrphans(context.Background())
 	if err != nil || reclaimed != 1 {

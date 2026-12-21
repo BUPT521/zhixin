@@ -18,6 +18,9 @@ import (
 type Client struct {
 	t       *testing.T
 	handler http.Handler
+	// headers 是每次请求都带上的请求头，用来模拟客户端固定上报的元数据
+	// （例如库结构版本）；单次请求给出的同名头覆盖这里。
+	headers map[string]string
 }
 
 // NewClient 用已装配好的 handler 建客户端。
@@ -26,12 +29,24 @@ func NewClient(t *testing.T, handler http.Handler) *Client {
 	return &Client{t: t, handler: handler}
 }
 
+// SetHeader 让此后这个客户端的每个请求都带上这个请求头。
+func (c *Client) SetHeader(key, value string) *Client {
+	if c.headers == nil {
+		c.headers = map[string]string{}
+	}
+	c.headers[key] = value
+	return c
+}
+
 // Do 发一次请求并返回响应；token 非空时作为 Bearer 令牌，headers 逐条设置。
 func (c *Client) Do(method, path, token string, body io.Reader, headers map[string]string) *http.Response {
 	c.t.Helper()
 	req := httptest.NewRequest(method, path, body)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range c.headers {
+		req.Header.Set(k, v)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)

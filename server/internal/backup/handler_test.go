@@ -55,10 +55,17 @@ func (a testAPI) DeleteV1BackupsId(w http.ResponseWriter, r *http.Request, id st
 // 账号服务。
 func newTestServer(t *testing.T) (*testutil.Client, *auth.Service) {
 	t.Helper()
+	return newTestServerWithRange(t, testSchemaVersion, testSchemaVersion)
+}
+
+// newTestServerWithRange 用给定的结构版本区间装配服务；上传按区间放行
+// （ADR-0159）。
+func newTestServerWithRange(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service) {
+	t.Helper()
 	store := OpenTestStore(t)
 	authSvc := auth.NewService(store.Auth, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := NewHandler(NewService(store, store.Objects, testMaxBytes, testKept, testSchemaVersion), log)
+	handler := NewHandler(NewService(store, store.Objects, testMaxBytes, testKept, maxSchema, minSchema), log)
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: handler},
 		auth.Middleware(authSvc, log),
@@ -122,6 +129,33 @@ func TestHandlerBackupRoundTripAndRetention(t *testing.T) {
 	got := testutil.ReadBody(t, c.Do(http.MethodGet, "/v1/backups/"+*newest.Id, token, nil, nil))
 	if string(got) != "zip-2" {
 		t.Fatalf("newest backup = %q", got)
+	}
+}
+
+// TestHandlerBackupAcceptsSchemaRange 核对上传按区间而不是精确值放行（ADR-0159）：
+// 区间内两端都接受，越界时返回 400 并带回当前区间。
+func TestHandlerBackupAcceptsSchemaRange(t *testing.T) {
+	c, authSvc := newTestServerWithRange(t, 30, 31)
+	token := signIn(t, authSvc, "range@b.cn")
+
+	for _, schema := range []int{30, 31} {
+		resp := upload(t, c, token, []byte(fmt.Sprintf("zip-%d", schema)), schema)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("区间内的 %d 应接受：%d", schema, resp.StatusCode)
+		}
+	}
+
+	for _, schema := range []int{29, 32} {
+		resp := upload(t, c, token, []byte(fmt.Sprintf("zip-bad-%d", schema)), schema)
+		problem := testutil.ReadProblem(t, resp)
+		if resp.StatusCode != http.StatusBadRequest || problem.Code != string(httpx.CodeInvalidRequest) {
+			t.Fatalf("越界的 %d 应拒绝：%d %+v", schema, resp.StatusCode, problem)
+		}
+		if problem.Extra["schema_version"] != float64(31) ||
+			problem.Extra["min_client_schema_version"] != float64(30) {
+			t.Fatalf("越界的 %d 缺少当前区间：%+v", schema, problem.Extra)
+		}
 	}
 }
 

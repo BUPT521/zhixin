@@ -86,7 +86,7 @@ func TestSyncRebaselineBatchRollback(t *testing.T) {
 	if _, err := st.Push(ctx, user, 1, []syncsvc.RowInput{row}, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.TouchDevice(ctx, user, "first", 1); err != nil {
+	if err := st.TouchDevice(ctx, user, "first", 1, 0); err != nil {
 		t.Fatal(err)
 	}
 	expected := syncsvc.State{Generation: 1, Head: 1}

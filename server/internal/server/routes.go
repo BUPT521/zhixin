@@ -46,9 +46,10 @@ type routes struct {
 	// “未装配”的降级分支。见 DeleteV1Cloud。
 	cloud func(w http.ResponseWriter, r *http.Request)
 
-	schemaVersion       int
-	backupSchemaVersion int
-	ready               func(ctx context.Context) error
+	schemaVersion          int
+	minClientSchemaVersion int
+	backupSchemaVersion    int
+	ready                  func(ctx context.Context) error
 }
 
 var _ api.ServerInterface = routes{}
@@ -64,9 +65,11 @@ func (rt routes) GetReadyz(w http.ResponseWriter, r *http.Request) {
 	}
 	backupVer := rt.backupSchemaVersion
 	httpx.WriteJSON(w, http.StatusOK, api.Ready{
-		Status:              api.ReadyStatusReady,
-		SchemaVersion:       rt.schemaVersion,
-		BackupSchemaVersion: &backupVer,
+		Status:                 api.ReadyStatusReady,
+		SchemaVersion:          rt.schemaVersion,
+		MinClientSchemaVersion: rt.minClientSchemaVersion,
+		SyncProtocolVersion:    SyncProtocolVersion,
+		BackupSchemaVersion:    &backupVer,
 	})
 }
 

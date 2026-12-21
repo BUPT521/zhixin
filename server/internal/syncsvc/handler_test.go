@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,11 +44,29 @@ func (a syncAPI) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 
 func newTestSyncServer(t *testing.T) (*testutil.Client, *auth.Service, Store) {
 	t.Helper()
+	return newTestSyncServerWithRange(t, 37, 37)
+}
+
+// newTestSyncServerWithRange 用给定的结构版本区间装配测试服务；客户端与线上
+// 客户端一样上报 X-Schema-Version，缺失时补成区间上限（ADR-0159）。
+func newTestSyncServerWithRange(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service, Store) {
+	t.Helper()
+	return newTestSyncServerWithOptions(t, minSchema, maxSchema, true)
+}
+
+// newTestSyncServerRaw 不补 X-Schema-Version，用于核对旧客户端与越界请求。
+func newTestSyncServerRaw(t *testing.T, minSchema, maxSchema int) (*testutil.Client, *auth.Service, Store) {
+	t.Helper()
+	return newTestSyncServerWithOptions(t, minSchema, maxSchema, false)
+}
+
+func newTestSyncServerWithOptions(t *testing.T, minSchema, maxSchema int, injectVersion bool) (*testutil.Client, *auth.Service, Store) {
+	t.Helper()
 	syncStore := OpenTestStore(t)
 	authStore := syncStore.Auth
 	authSvc := auth.NewService(authStore, time.Hour, 24*time.Hour)
 
-	svc := NewService(syncStore, 2, 37)
+	svc := NewService(syncStore, 2, maxSchema, minSchema)
 	h := NewHandler(svc, slog.Default(), MaxRequestBytes)
 
 	mux := http.NewServeMux()
@@ -59,7 +78,13 @@ func newTestSyncServer(t *testing.T) (*testutil.Client, *auth.Service, Store) {
 		},
 		ErrorHandlerFunc: httpx.BindingErrorHandler,
 	})
-	return testutil.NewClient(t, httpx.Chain(mux, httpx.RequestID, httpx.SecurityHeaders)), authSvc, syncStore
+	client := testutil.NewClient(t, httpx.Chain(mux, httpx.RequestID, httpx.SecurityHeaders))
+	if injectVersion {
+		// 生成的处理器在中间件之前解析请求头，所以版本头必须由客户端带上，
+		// 不能靠中间件补。
+		client.SetHeader("X-Schema-Version", strconv.Itoa(maxSchema))
+	}
+	return client, authSvc, syncStore
 }
 
 func jsonWithHeaders(t *testing.T, c *testutil.Client, method, path, token string, in, out any, headers map[string]string) int {
@@ -166,6 +191,51 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 	}, &rbOut); code != http.StatusOK || rbOut.Generation != 2 || rbOut.Head != 1 {
 		t.Fatalf("POST /v2/sync/rebaseline: %d %+v", code, rbOut)
 	}
+}
+
+// TestHandlerEnforcesClientSchemaRange 核对结构版本按区间放行（ADR-0159）：状态查询
+// 返回两端，区间之外的请求在读写云端数据之前被拒绝并带回当前区间，缺失请求头的
+// 旧客户端仍按 42 处理。
+func TestHandlerEnforcesClientSchemaRange(t *testing.T) {
+	c, authSvc, _ := newTestSyncServerRaw(t, 42, 43)
+	tok := authtest.SignUp(t, authSvc, "schema-range@b.cn").AccessToken
+
+	// 区间上限 43：状态查询返回两端，客户端按范围判断能否同步。
+	var st api.SyncState
+	resp := c.Do(http.MethodGet, "/v2/sync/state", tok, nil,
+		map[string]string{"X-Schema-Version": "43"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v2/sync/state: %d %s", resp.StatusCode, testutil.ReadBody(t, resp))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	_ = resp.Body.Close()
+	if st.SchemaVersion != 43 || st.MinClientSchemaVersion != 42 {
+		t.Fatalf("state 应带回区间：%+v", st)
+	}
+
+	// 低于下限与高于上限都拒绝，extra 带回当前区间，客户端据此提示升级应用或
+	// 等待服务端更新。
+	for _, version := range []string{"41", "44"} {
+		resp := c.Do(http.MethodGet, "/v2/sync/state", tok, nil,
+			map[string]string{"X-Schema-Version": version})
+		problem := testutil.ReadProblem(t, resp)
+		if resp.StatusCode != http.StatusBadRequest || problem.Code != string(httpx.CodeInvalidRequest) {
+			t.Fatalf("版本 %s 应回 400 invalid_request：%d %+v", version, resp.StatusCode, problem)
+		}
+		if problem.Extra["schema_version"] != float64(43) ||
+			problem.Extra["min_client_schema_version"] != float64(42) {
+			t.Fatalf("版本 %s 的 extra 缺少当前区间：%+v", version, problem.Extra)
+		}
+	}
+
+	// 旧客户端不带这个请求头，按 42 处理；42 仍在区间内，照常同步。
+	resp = c.Do(http.MethodGet, "/v2/sync/state", tok, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("旧客户端应继续同步：%d %s", resp.StatusCode, testutil.ReadBody(t, resp))
+	}
+	_ = resp.Body.Close()
 }
 
 // TestHandlerSyncPushPayloadCompatibility 固化 Sync v2 载荷协议口径（ADR-0154 决定 5）：

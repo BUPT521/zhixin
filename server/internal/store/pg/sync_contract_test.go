@@ -100,7 +100,7 @@ func TestTouchDeviceUpdatesLastSeenWithoutAdvancingSeq(t *testing.T) {
 	if err := createAccount(ctx, st, auth.User{ID: "u-touch", PasswordHash: "h"}, "touch@b.cn"); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0); err != nil {
+	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0, 0); err != nil {
 		t.Fatalf("initial touch: %v", err)
 	}
 	oldTime := time.Now().UTC().Add(-10 * time.Minute)
@@ -110,7 +110,7 @@ func TestTouchDeviceUpdatesLastSeenWithoutAdvancingSeq(t *testing.T) {
 		t.Fatalf("backdate last_seen: %v", err)
 	}
 	// Repeat touch with same synced_seq (0) must still refresh last_seen.
-	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0); err != nil {
+	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0, 0); err != nil {
 		t.Fatalf("repeat touch: %v", err)
 	}
 	devices, err := st.Devices(ctx, "u-touch", 10)
@@ -119,5 +119,40 @@ func TestTouchDeviceUpdatesLastSeenWithoutAdvancingSeq(t *testing.T) {
 	}
 	if !devices[0].LastSeen.After(oldTime.Add(5 * time.Minute)) {
 		t.Fatalf("expected last_seen to refresh even when synced_seq did not advance, old=%v got=%v", oldTime, devices[0].LastSeen)
+	}
+}
+
+// TestTouchDeviceRecordsSchemaVersion 核对设备名册记下各设备最近上报的库结构
+// 版本（ADR-0159）：上报 0 表示这次请求没有带版本，保留已经记下的值；上报新
+// 版本时覆盖，服务端据此判断能否提高 min_client_schema_version。
+func TestTouchDeviceRecordsSchemaVersion(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u-schema", PasswordHash: "h"}, "schema@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := st.TouchDevice(ctx, "u-schema", "dev-1", 0, 42); err != nil {
+		t.Fatalf("touch with 42: %v", err)
+	}
+	devices, err := st.Devices(ctx, "u-schema", 10)
+	if err != nil || len(devices) != 1 || devices[0].SchemaVersion != 42 {
+		t.Fatalf("记录 42：%+v %v", devices, err)
+	}
+
+	// 推送与重建不带版本，不能把已经记下的版本抹成 0。
+	if err := st.TouchDevice(ctx, "u-schema", "dev-1", 0, 0); err != nil {
+		t.Fatalf("touch without version: %v", err)
+	}
+	devices, err = st.Devices(ctx, "u-schema", 10)
+	if err != nil || len(devices) != 1 || devices[0].SchemaVersion != 42 {
+		t.Fatalf("缺失版本时应保留 42：%+v %v", devices, err)
+	}
+
+	if err := st.TouchDevice(ctx, "u-schema", "dev-1", 0, 43); err != nil {
+		t.Fatalf("touch with 43: %v", err)
+	}
+	devices, err = st.Devices(ctx, "u-schema", 10)
+	if err != nil || len(devices) != 1 || devices[0].SchemaVersion != 43 {
+		t.Fatalf("升级后应记录 43：%+v %v", devices, err)
 	}
 }

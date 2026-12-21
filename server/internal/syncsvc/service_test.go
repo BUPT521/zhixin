@@ -15,7 +15,7 @@ func TestServiceFutureClockLimit(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	limit := now.Add(24 * time.Hour)
 	future := limit.Add(time.Nanosecond)
-	svc := NewService(OpenTestStore(t, "u1"), 2, 42).SetClock(func() time.Time { return now })
+	svc := NewService(OpenTestStore(t, "u1"), 2, 42, 42).SetClock(func() time.Time { return now })
 	ctx := t.Context()
 	live := api.SyncRowInput{TableName: api.Memory, RowId: "m1", UpdatedAt: limit, Payload: rawPayload("{}")}
 	deleted := api.SyncRowInput{TableName: api.Memory, RowId: "m2", UpdatedAt: now, DeletedAt: &limit}
@@ -42,7 +42,7 @@ func TestServiceFutureClockLimit(t *testing.T) {
 
 func TestServicePushLWWAndPullCursor(t *testing.T) {
 	store := OpenTestStore(t, "u1")
-	svc := NewService(store, 2, 37)
+	svc := NewService(store, 2, 37, 37)
 	ctx := context.Background()
 
 	t1 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
@@ -94,7 +94,7 @@ func TestServicePushLWWAndPullCursor(t *testing.T) {
 }
 
 func TestConcurrentRebaselineConsumesConfirmationOnce(t *testing.T) {
-	svc := NewService(OpenTestStore(t, "u1"), 2, 37)
+	svc := NewService(OpenTestStore(t, "u1"), 2, 37, 37)
 	expected := State{Generation: 1, Head: 0}
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -114,7 +114,7 @@ func TestConcurrentRebaselineConsumesConfirmationOnce(t *testing.T) {
 
 func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 	store := OpenTestStore(t, "u1")
-	svc := NewService(store, 2, 37)
+	svc := NewService(store, 2, 37, 37)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	raw := json.RawMessage(`{"id":"g1","title":"旧"}`)
@@ -153,7 +153,7 @@ func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 
 func TestServicePullPageRespectsByteBudget(t *testing.T) {
 	store := OpenTestStore(t, "u1")
-	svc := NewService(store, 2, 37).SetMaxPullBytes(MaxRowBytes)
+	svc := NewService(store, 2, 37, 37).SetMaxPullBytes(MaxRowBytes)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 15, 13, 0, 0, 0, time.UTC)
 

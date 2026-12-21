@@ -24,7 +24,7 @@ func TestReconcileRemovesOnlyStaleOrphans(t *testing.T) {
 	}
 	store := OpenTestStore(t, users...)
 	objects := store.Objects
-	svc := NewService(store, objects, 1<<20, 20, 27)
+	svc := NewService(store, objects, 1<<20, 20, 27, 27)
 	fixed := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	svc.now = func() time.Time { return fixed }
 
@@ -117,7 +117,7 @@ func TestReconcileSkipsEmptyDatabase(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34, 34)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return false, nil })
 
@@ -142,7 +142,7 @@ func TestReconcileStopsWhenExceedingCapOrPercent(t *testing.T) {
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	var logs bytes.Buffer
-	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34, 34)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	svc.SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -188,7 +188,7 @@ func TestReconcilePurgesExpiredQuarantineAfterSevenDays(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
 	day0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34, 34)
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 
 	qKey := objectstore.QuarantineKey("2026-12-01", objectstore.BackupKey("u1", strings.Repeat("a", 32)))
@@ -223,7 +223,7 @@ func TestReconcileDisabledSkipsStartupAndManualRun(t *testing.T) {
 	defer cancel()
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 34, 34)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	svc.SetReconcileEnabled(false)
@@ -248,7 +248,7 @@ func TestReconcileRequiresInstallMarker(t *testing.T) {
 	ctx := context.Background()
 	objects := objectstore.NewMemory()
 	fixed := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 35)
+	svc := NewService(OpenTestStore(t, "u1", "u2"), objects, 1<<20, 2, 35, 35)
 	svc.now = func() time.Time { return fixed }
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	svc.SetInstallMarkerChecker(func(context.Context) (bool, error) { return false, nil })

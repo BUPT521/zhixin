@@ -338,9 +338,13 @@ func TestHealthAndUnknownRoute(t *testing.T) {
 		t.Fatalf("healthz %d", code)
 	}
 	var ready struct {
-		SchemaVersion int `json:"schema_version"`
+		SchemaVersion          int `json:"schema_version"`
+		MinClientSchemaVersion int `json:"min_client_schema_version"`
+		SyncProtocolVersion    int `json:"sync_protocol_version"`
 	}
-	if h.json("GET", "/readyz", "", nil, &ready); ready.SchemaVersion != SyncProtocolVersion {
+	if h.json("GET", "/readyz", "", nil, &ready); ready.SchemaVersion != ClientSchemaVersion ||
+		ready.MinClientSchemaVersion != MinClientSchemaVersion ||
+		ready.SyncProtocolVersion != SyncProtocolVersion {
 		t.Fatalf("readyz %+v", ready)
 	}
 	resp := h.do("GET", "/nope", "", nil, nil)
@@ -990,7 +994,7 @@ func (failingSyncStore) Reset(context.Context, string) error {
 	return errors.New("database is down")
 }
 
-func (failingSyncStore) TouchDevice(context.Context, string, string, int64) error {
+func (failingSyncStore) TouchDevice(context.Context, string, string, int64, int) error {
 	return errors.New("database is down")
 }
 

@@ -94,7 +94,7 @@ func TestReclaimExpiredOrphansDrainsMultipleBatchesAndSkipsFailed(t *testing.T) 
 	}
 	failKey := items[0].UserID + "\x00" + items[0].SHA256
 	st := &orphanBatchStore{items: items, failKey: failKey, attempts: map[string]int{}}
-	svc := NewService(st, 2, 42).SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc := NewService(st, 2, 42, 42).SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	reclaimed, err := svc.ReclaimExpiredOrphans(context.Background())
 	if err != nil {

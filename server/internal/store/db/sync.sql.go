@@ -64,7 +64,7 @@ func (q *Queries) HasMoreSyncRowsAfter(ctx context.Context, arg HasMoreSyncRowsA
 }
 
 const listSyncDevices = `-- name: ListSyncDevices :many
-SELECT device_id, alias, synced_seq, last_seen
+SELECT device_id, alias, synced_seq, schema_version, last_seen
 FROM sync_device
 WHERE user_id = $1
 ORDER BY last_seen DESC, device_id
@@ -77,10 +77,11 @@ type ListSyncDevicesParams struct {
 }
 
 type ListSyncDevicesRow struct {
-	DeviceID  string
-	Alias     string
-	SyncedSeq int64
-	LastSeen  pgtype.Timestamptz
+	DeviceID      string
+	Alias         string
+	SyncedSeq     int64
+	SchemaVersion int32
+	LastSeen      pgtype.Timestamptz
 }
 
 func (q *Queries) ListSyncDevices(ctx context.Context, arg ListSyncDevicesParams) ([]ListSyncDevicesRow, error) {
@@ -96,6 +97,7 @@ func (q *Queries) ListSyncDevices(ctx context.Context, arg ListSyncDevicesParams
 			&i.DeviceID,
 			&i.Alias,
 			&i.SyncedSeq,
+			&i.SchemaVersion,
 			&i.LastSeen,
 		); err != nil {
 			return nil, err
@@ -190,7 +192,7 @@ const renameSyncDevice = `-- name: RenameSyncDevice :one
 UPDATE sync_device
 SET alias = $1
 WHERE user_id = $2 AND device_id = $3
-RETURNING device_id, alias, synced_seq, last_seen
+RETURNING device_id, alias, synced_seq, schema_version, last_seen
 `
 
 type RenameSyncDeviceParams struct {
@@ -200,10 +202,11 @@ type RenameSyncDeviceParams struct {
 }
 
 type RenameSyncDeviceRow struct {
-	DeviceID  string
-	Alias     string
-	SyncedSeq int64
-	LastSeen  pgtype.Timestamptz
+	DeviceID      string
+	Alias         string
+	SyncedSeq     int64
+	SchemaVersion int32
+	LastSeen      pgtype.Timestamptz
 }
 
 func (q *Queries) RenameSyncDevice(ctx context.Context, arg RenameSyncDeviceParams) (RenameSyncDeviceRow, error) {
@@ -213,6 +216,7 @@ func (q *Queries) RenameSyncDevice(ctx context.Context, arg RenameSyncDevicePara
 		&i.DeviceID,
 		&i.Alias,
 		&i.SyncedSeq,
+		&i.SchemaVersion,
 		&i.LastSeen,
 	)
 	return i, err
@@ -369,21 +373,27 @@ func (q *Queries) SyncRowsAfterBounded(ctx context.Context, arg SyncRowsAfterBou
 
 const touchSyncDevice = `-- name: TouchSyncDevice :exec
 
-INSERT INTO sync_device (user_id, device_id, synced_seq)
+INSERT INTO sync_device (user_id, device_id, synced_seq, schema_version)
 VALUES (
   $1, $2,
-  least($3::bigint, $4::bigint)
+  least($3::bigint, $4::bigint),
+  $5::integer
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint),
+    schema_version = CASE
+      WHEN EXCLUDED.schema_version > 0 THEN EXCLUDED.schema_version
+      ELSE sync_device.schema_version
+    END,
     last_seen = now()
 `
 
 type TouchSyncDeviceParams struct {
-	UserID    string
-	DeviceID  string
-	SyncedSeq int64
-	Head      int64
+	UserID        string
+	DeviceID      string
+	SyncedSeq     int64
+	Head          int64
+	SchemaVersion int32
 }
 
 // ---- 设备名册（ADR-0048） ----
@@ -393,6 +403,7 @@ func (q *Queries) TouchSyncDevice(ctx context.Context, arg TouchSyncDeviceParams
 		arg.DeviceID,
 		arg.SyncedSeq,
 		arg.Head,
+		arg.SchemaVersion,
 	)
 	return err
 }

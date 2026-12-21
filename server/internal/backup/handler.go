@@ -51,10 +51,17 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request, params api.Post
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "X-Content-SHA256 must be 64 lowercase hex characters")
 		return
 	}
-	if params.XSchemaVersion != h.svc.SchemaVersion() {
-		// Same rule as the client restore entry: only the current version (ADR-0002).
+	if !h.svc.AcceptsSchemaVersion(params.XSchemaVersion) {
+		// 上传同样按版本范围放行，旧客户端在服务端提高上限之后仍能备份
+		// （ADR-0159）。越界时返回当前区间，客户端据此提示升级应用或等待
+		// 服务端更新。
 		httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
-			"schema version does not match the server", map[string]any{"schema_version": h.svc.SchemaVersion()})
+			"schema version is outside the range the server accepts", map[string]any{
+				"resource":                  "backup",
+				"reason":                    "schema_range",
+				"schema_version":            h.svc.SchemaVersion(),
+				"min_client_schema_version": h.svc.MinSchemaVersion(),
+			})
 		return
 	}
 
