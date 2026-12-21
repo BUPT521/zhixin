@@ -472,6 +472,8 @@ void main() {
       zhixin.text.bodyLarge,
       zhixin.text.bodyMedium,
       zhixin.text.bodySmall,
+      zhixin.text.figureLarge,
+      zhixin.text.figureMedium,
       zhixin.text.figureSmall,
       zhixin.text.rowTitle,
       zhixin.text.caption,
@@ -647,6 +649,17 @@ void main() {
     expect(zhixin.text.displayFigure.height, 1.0);
     expect(zhixin.text.displayFigure.letterSpacing, -1);
     expect(zhixin.text.displayFigure.fontWeight, FontWeight.w300);
+    // 账号卡的读数分两档：额度 24、同步时间 16，都沿用等宽数字。
+    expect(zhixin.text.figureLarge.fontSize, 24);
+    expect(zhixin.text.figureLarge.height, 1.2);
+    expect(zhixin.text.figureLarge.fontWeight, FontWeight.w300);
+    expect(zhixin.text.figureMedium.fontSize, 16);
+    expect(zhixin.text.figureMedium.height, 1.3);
+    expect(zhixin.text.figureMedium.fontWeight, FontWeight.w500);
+    for (final style in [zhixin.text.figureLarge, zhixin.text.figureMedium]) {
+      expect(style.fontFamily, forui.FTypeface.defaultFontFamily);
+      expect(style.fontFeatures, contains(const FontFeature.tabularFigures()));
+    }
   });
 
   test('卡片沿用空心按钮的平面样式和中性按下底色', () {

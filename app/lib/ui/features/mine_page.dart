@@ -536,8 +536,7 @@ class _AccountCard extends StatelessWidget {
                           '学习记录只保存在这台设备',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodySmall.copyWith(
-                            fontSize: 13,
+                          style: theme.text.caption.copyWith(
                             color: theme.colors.onSurfaceVariant,
                           ),
                         ),
@@ -553,8 +552,7 @@ class _AccountCard extends StatelessWidget {
               Text(
                 '登录之后可以云端备份、在多台设备之间同步，并使用知新服务的模型额度。'
                 '账号可选，不登录也能完整使用。',
-                style: theme.text.bodySmall.copyWith(
-                  fontSize: 13,
+                style: theme.text.caption.copyWith(
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
@@ -616,8 +614,7 @@ class _AccountCard extends StatelessWidget {
                 SizedBox(height: theme.space.sm),
                 Text(
                   note,
-                  style: theme.text.bodySmall.copyWith(
-                    fontSize: 13,
+                  style: theme.text.caption.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
                 ),
@@ -626,10 +623,7 @@ class _AccountCard extends StatelessWidget {
                 SizedBox(height: theme.space.md),
                 Text(
                   '还没有确认任何登录方式；在账号管理里确认之后，忘记密码时才能收到验证码。',
-                  style: theme.text.bodySmall.copyWith(
-                    fontSize: 13,
-                    color: theme.colors.error,
-                  ),
+                  style: theme.text.caption.copyWith(color: theme.colors.error),
                 ),
               ],
               if (sync?.lastError != null) ...[
@@ -746,8 +740,8 @@ class _Figure extends StatelessWidget {
       children: [
         Text(
           label,
-          style: theme.text.labelMedium.copyWith(
-            fontSize: 13,
+          style: theme.text.caption.copyWith(
+            height: 1.33,
             color: theme.colors.onSurfaceVariant,
           ),
         ),
@@ -759,12 +753,8 @@ class _Figure extends StatelessWidget {
           alignment: Alignment.centerLeft,
           child: AnimatedLabel(
             value,
-            style: theme.text.figures.copyWith(
-              fontSize: large ? 24 : 16,
-              fontWeight: large ? FontWeight.w300 : FontWeight.w500,
-              height: large ? 1.2 : 1.3,
-              color: theme.colors.onSurface,
-            ),
+            style: (large ? theme.text.figureLarge : theme.text.figureMedium)
+                .copyWith(color: theme.colors.onSurface),
             alignment: Alignment.centerLeft,
           ),
         ),

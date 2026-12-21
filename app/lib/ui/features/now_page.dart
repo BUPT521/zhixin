@@ -368,7 +368,6 @@ class _NowPageState extends State<NowPage>
           greeting,
           key: const ValueKey('now-greeting'),
           style: theme.text.bodyLarge.copyWith(
-            fontSize: 16,
             height: 1.5,
             color: theme.colors.onSurfaceVariant,
           ),
@@ -479,7 +478,6 @@ class _NowPageState extends State<NowPage>
               emptyTodo,
               key: const ValueKey('now-todo-empty'),
               style: theme.text.bodyMedium.copyWith(
-                fontSize: 14,
                 color: theme.colors.onSurfaceVariant,
               ),
             ),
@@ -641,7 +639,6 @@ class _NowPageState extends State<NowPage>
                 key: const ValueKey('now-signed-out-note'),
                 textAlign: TextAlign.center,
                 style: theme.text.bodySmall.copyWith(
-                  fontSize: 12,
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
