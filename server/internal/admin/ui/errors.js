@@ -1,4 +1,4 @@
-import { $, api, el, number, setBanner, clearBanner } from './shared.js';
+import { $, api, el, number, toast, setBanner, clearBanner } from './shared.js';
 
 const state = {
   issues: [],
@@ -128,8 +128,34 @@ function updateIssueFacts(issue) {
   $('#error-issue-first').textContent = fullTime(issue.first_seen);
   $('#error-issue-last').textContent = fullTime(issue.last_seen);
   $('#error-issue-state').textContent = issueState(issue);
-  $('#error-external-link').href = '/errors/zhixin/issues/' + encodeURIComponent(issue.id);
+  $('#error-toggle-status').textContent = issue.resolved ? '重新打开' : '标记已解决';
+  $('#error-external-link').href = 'https://zhixin.chensiyuan.work/errors/zhixin/issues/' + encodeURIComponent(issue.id);
 }
+
+$('#error-toggle-status').addEventListener('click', async () => {
+  const button = $('#error-toggle-status');
+  const issue = state.issue;
+  if (!issue || button.disabled) return;
+  button.disabled = true;
+  state.detailRequest?.abort();
+  state.detailRequest = null;
+  const status = issue.resolved ? 'unresolved' : 'resolved';
+  try {
+    const updated = await api('PUT', '/errors/issues/' + encodeURIComponent(issue.id), { status });
+    if ($('#app').hidden) return;
+    if (state.issue === issue) {
+      state.issue = updated;
+      updateIssueFacts(updated);
+      clearBanner('error-detail-banner');
+    }
+    toast(updated.resolved ? '问题已标记为已解决。' : '问题已重新打开。');
+    await loadErrors(false);
+  } catch (err) {
+    if (!$('#app').hidden) toast('更新问题状态失败：' + err.message, { error: true });
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function loadIssueDetail(id) {
   state.detailRequest?.abort();

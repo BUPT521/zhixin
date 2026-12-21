@@ -395,7 +395,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">错误上报</h1>
-          <p class="hint">只读查看自建 GlitchTip 中的客户端问题、事件与堆栈；不会在浏览器保存 GlitchTip 令牌，也不提供解决或静默操作。</p>
+          <p class="hint">查看客户端问题、事件与堆栈，在详情中标记已解决或重新打开。状态与 GlitchTip 同步。</p>
           <p id="errors-summary" class="summary" aria-live="polite"></p>
         </div>
         <div class="panel-actions">
@@ -416,7 +416,7 @@
         <div class="card-head">
           <div>
             <h2>未配置</h2>
-            <p class="hint">服务端没有配置 GlitchTip 地址或只读令牌，错误上报页签暂不可用；其他后台功能不受影响。</p>
+            <p class="hint">服务端没有配置 GlitchTip 地址或令牌，错误上报页签暂不可用；其他后台功能不受影响。</p>
           </div>
         </div>
       </div>
@@ -428,7 +428,7 @@
           </table>
         </div>
         <div class="panel-actions"><button id="errors-more" class="ghost" type="button" hidden>加载更多</button></div>
-        <p class="hint card-footnote">问题列表、事件与堆栈来自自建 GlitchTip，后台通过只读令牌代查；堆栈不展示局部变量或原始事件字段。</p>
+        <p class="hint card-footnote">问题列表、事件与堆栈来自自建 GlitchTip，服务端仅提交问题状态，堆栈不展示局部变量或原始事件字段。</p>
       </div>
     </section>
 
@@ -816,7 +816,7 @@
   <header class="dialog-head">
     <div class="dialog-heading">
       <h2 id="error-issue-title">错误问题</h2>
-      <p id="error-detail-desc" class="dialog-sub">问题摘要、事件与堆栈只读显示；在 GlitchTip 中打开后可查看完整上游页面。</p>
+      <p id="error-detail-desc" class="dialog-sub">状态变更会同步到 GlitchTip。查看原站详情需要单独登录。</p>
     </div>
     <button type="button" class="icon-button" data-close="error-detail-dialog" aria-label="关闭"></button>
   </header>
@@ -844,7 +844,8 @@
     </section>
   </div>
   <footer class="dialog-actions">
-    <a id="error-external-link" class="ghost sm" href="/errors/zhixin/issues/" target="_blank" rel="noopener noreferrer">在 GlitchTip 中打开</a>
+    <button id="error-toggle-status" type="button" class="ghost sm">标记已解决</button>
+    <a id="error-external-link" class="ghost sm" href="https://zhixin.chensiyuan.work/errors/zhixin/issues/" target="_blank" rel="noopener noreferrer">在 GlitchTip 中打开</a>
     <button type="button" class="ghost" data-close="error-detail-dialog">关闭</button>
   </footer>
 </dialog>

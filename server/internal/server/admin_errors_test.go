@@ -24,6 +24,50 @@ func TestAdminErrorsUnconfiguredAndOtherAdminTabsStillWork(t *testing.T) {
 	}
 }
 
+func TestAdminIssueStatus(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PUT" || r.Header.Get("Authorization") != "Bearer test-upstream" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("unexpected upstream request")
+		}
+		if r.URL.Path == "/errors/api/0/organizations/zhixin/issues/8/" {
+			http.Error(w, "private", 403)
+			return
+		}
+		if r.URL.Path != "/errors/api/0/organizations/zhixin/issues/7/" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		var fields map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil || len(fields) != 1 {
+			t.Error("invalid payload")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "7", "count": "1", "status": fields["status"]})
+	}))
+	defer upstream.Close()
+	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken, "ZHIXIN_GLITCHTIP_URL": upstream.URL + "/errors", "ZHIXIN_GLITCHTIP_TOKEN": "test-upstream"})
+	const path = "/admin/v1/errors/issues/"
+	for _, status := range []string{"resolved", "unresolved"} {
+		var item api.AdminErrorIssue
+		if code := h.json("PUT", path+"7", testAdminToken, map[string]string{"status": status}, &item); code != 200 || item.Id != "7" || item.Resolved != (status == "resolved") {
+			t.Fatalf("%s: %d %+v", status, code, item)
+		}
+	}
+	for _, in := range []map[string]string{{}, {"status": "ignored"}, {"status": "resolved", "assignedTo": "unknown"}} {
+		if code := h.json("PUT", path+"7", testAdminToken, in, nil); code != 400 {
+			t.Fatalf("invalid input: %d", code)
+		}
+	}
+	in := map[string]string{"status": "resolved"}
+	if code := h.json("PUT", path+"7", "", in, nil); code != 401 {
+		t.Fatalf("no admin: %d", code)
+	}
+	if code := h.json("PUT", path+"abc", testAdminToken, in, nil); code != 400 {
+		t.Fatalf("bad id: %d", code)
+	}
+	if code := h.json("PUT", path+"8", testAdminToken, in, nil); code != 502 {
+		t.Fatalf("forbidden upstream: %d", code)
+	}
+}
+
 func TestAdminErrorsProxyListDetailAndStack(t *testing.T) {
 	eventID := "0123456789abcdef0123456789abcdef"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

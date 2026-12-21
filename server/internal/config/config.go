@@ -219,7 +219,7 @@ type Config struct {
 
 	// AdminToken 是管理后台的令牌；为空时 /admin 一律 404。
 	AdminToken string
-	// GlitchTipURL 与 GlitchTipToken 是错误上报只读页签的可选配置；两者同时为
+	// GlitchTipURL 与 GlitchTipToken 是错误上报页签的可选配置；两者同时为
 	// 空时页签显示未配置，只设置其中一个会在启动时报错。令牌只在服务端使用。
 	GlitchTipURL   string
 	GlitchTipToken string

@@ -40,7 +40,7 @@ type routes struct {
 	retention     *retention.Handler
 	// retentionAdmin 是后台的留存视图，只读；与公开的上报接口分开。
 	retentionAdmin *admin.RetentionAdmin
-	// errorsAdmin 是管理后台只读读取 GlitchTip 的代理，令牌只在服务端使用。
+	// errorsAdmin 是管理后台访问 GlitchTip 的代理，令牌只在服务端使用。
 	errorsAdmin   *admin.ErrorsAdmin
 	settingsAdmin *admin.SettingsAdmin
 
@@ -248,6 +248,9 @@ func (rt routes) GetAdminV1ErrorsIssues(w http.ResponseWriter, r *http.Request, 
 }
 func (rt routes) GetAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request, id string) {
 	rt.errorsAdmin.GetIssue(w, r, id)
+}
+func (rt routes) PutAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request, id string) {
+	rt.errorsAdmin.UpdateIssue(w, r, id)
 }
 func (rt routes) GetAdminV1ErrorsIssuesIdEvents(w http.ResponseWriter, r *http.Request, id string, params api.GetAdminV1ErrorsIssuesIdEventsParams) {
 	rt.errorsAdmin.ListEvents(w, r, id, params)

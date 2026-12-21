@@ -442,6 +442,24 @@ func (e TokensTokenType) Valid() bool {
 	}
 }
 
+// Defines values for PutAdminV1ErrorsIssuesIdJSONBodyStatus.
+const (
+	Resolved   PutAdminV1ErrorsIssuesIdJSONBodyStatus = "resolved"
+	Unresolved PutAdminV1ErrorsIssuesIdJSONBodyStatus = "unresolved"
+)
+
+// Valid indicates whether the value is a known member of the PutAdminV1ErrorsIssuesIdJSONBodyStatus enum.
+func (e PutAdminV1ErrorsIssuesIdJSONBodyStatus) Valid() bool {
+	switch e {
+	case Resolved:
+		return true
+	case Unresolved:
+		return true
+	default:
+		return false
+	}
+}
+
 // AdminAccount defines model for AdminAccount.
 type AdminAccount struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -616,7 +634,7 @@ type AdminErrorFrame struct {
 	Package  string `json:"package"`
 }
 
-// AdminErrorIssue 管理后台只读视图中的 GlitchTip 问题摘要
+// AdminErrorIssue 管理后台的 GlitchTip 问题摘要
 type AdminErrorIssue struct {
 	EventCount int64     `json:"event_count"`
 	FirstSeen  time.Time `json:"first_seen"`
@@ -1823,6 +1841,14 @@ type GetAdminV1ErrorsIssuesParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// PutAdminV1ErrorsIssuesIdJSONBody defines body for PutAdminV1ErrorsIssuesId for application/json ContentType.
+type PutAdminV1ErrorsIssuesIdJSONBody struct {
+	Status PutAdminV1ErrorsIssuesIdJSONBodyStatus `json:"status"`
+}
+
+// PutAdminV1ErrorsIssuesIdJSONBodyStatus defines model for PutAdminV1ErrorsIssuesIdJSONBody.Status.
+type PutAdminV1ErrorsIssuesIdJSONBodyStatus string
+
 // GetAdminV1ErrorsIssuesIdEventsParams defines parameters for GetAdminV1ErrorsIssuesIdEvents.
 type GetAdminV1ErrorsIssuesIdEventsParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
@@ -2104,6 +2130,9 @@ type DeleteAdminV1AccountsIdJSONRequestBody = AdminAccountDelete
 
 // PutAdminV1AccountsIdQuotaJSONRequestBody defines body for PutAdminV1AccountsIdQuota for application/json ContentType.
 type PutAdminV1AccountsIdQuotaJSONRequestBody = AdminQuotaInput
+
+// PutAdminV1ErrorsIssuesIdJSONRequestBody defines body for PutAdminV1ErrorsIssuesId for application/json ContentType.
+type PutAdminV1ErrorsIssuesIdJSONRequestBody PutAdminV1ErrorsIssuesIdJSONBody
 
 // PostAdminV1ModelsJSONRequestBody defines body for PostAdminV1Models for application/json ContentType.
 type PostAdminV1ModelsJSONRequestBody = AdminModelInput
@@ -2727,6 +2756,9 @@ type ServerInterface interface {
 	// GetAdminV1ErrorsIssuesId 只读读取一个 GlitchTip 错误问题
 	// (GET /admin/v1/errors/issues/{id})
 	GetAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request, id string)
+	// PutAdminV1ErrorsIssuesId 标记 GlitchTip 问题已解决或重新打开
+	// (PUT /admin/v1/errors/issues/{id})
+	PutAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request, id string)
 	// GetAdminV1ErrorsIssuesIdEvents 只读列出一个问题下的错误事件
 	// (GET /admin/v1/errors/issues/{id}/events)
 	GetAdminV1ErrorsIssuesIdEvents(w http.ResponseWriter, r *http.Request, id string, params GetAdminV1ErrorsIssuesIdEventsParams)
@@ -3222,6 +3254,32 @@ func (siw *ServerInterfaceWrapper) GetAdminV1ErrorsIssuesId(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAdminV1ErrorsIssuesId(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAdminV1ErrorsIssuesId operation middleware
+func (siw *ServerInterfaceWrapper) PutAdminV1ErrorsIssuesId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAdminV1ErrorsIssuesId(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5386,6 +5444,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/retention", wrapper.GetAdminV1Retention)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues", wrapper.GetAdminV1ErrorsIssues)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues/{id}", wrapper.GetAdminV1ErrorsIssuesId)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/errors/issues/{id}", wrapper.PutAdminV1ErrorsIssuesId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues/{id}/events", wrapper.GetAdminV1ErrorsIssuesIdEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues/{id}/events/{event_id}", wrapper.GetAdminV1ErrorsIssuesIdEventsEventId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/accounts", wrapper.GetAdminV1Accounts)

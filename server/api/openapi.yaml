@@ -1683,7 +1683,7 @@ paths:
       security: [{ admin: [] }]
       summary: 只读列出 GlitchTip 错误问题
       description: |
-        通过服务端持有的只读令牌读取 GlitchTip，浏览器只拿管理令牌。`status` 可取
+        通过服务端持有的令牌读取 GlitchTip，浏览器只拿管理令牌。`status` 可取
         `all`、`unresolved`、`resolved` 或 `ignored`，省略时为 `unresolved`；
         `cursor` 是上一页响应给出的不透明游标，`limit` 为 1 至 100，默认 25。
         未配置 GlitchTip 时返回 503 `errors_not_configured`；上游异常或超时返回
@@ -1720,6 +1720,31 @@ paths:
       responses:
         "200":
           description: 问题摘要
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminErrorIssue" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 标记 GlitchTip 问题已解决或重新打开
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: { type: string, enum: [resolved, unresolved] }
+      responses:
+        "200":
+          description: 更新后的问题摘要
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminErrorIssue" }
@@ -2490,7 +2515,7 @@ components:
         used_installs: { type: integer, format: int64 }
     AdminErrorIssue:
       type: object
-      description: 管理后台只读视图中的 GlitchTip 问题摘要
+      description: 管理后台的 GlitchTip 问题摘要
       required: [id, type, summary, event_count, first_seen, last_seen, resolved, muted]
       properties:
         id: { type: string }
