@@ -145,6 +145,23 @@ class RestoreJournal {
     if (latest != null) await latest.file.delete();
   }
 
+  /// 清空本机数据时直接丢弃全部阶段记录，不读内容，也不要求写下 `settled`。
+  ///
+  /// [clear] 先写一条 `settled` 再删文件，记录损坏或写不进去时会抛错；清空数据
+  /// 之后没有任何需要回滚的副本，因此这里只要求记录不再存在，读到损坏记录也
+  /// 照删。返回是否全部删除，失败时由调用方写进清空结果。
+  Future<bool> discard() async {
+    var removed = true;
+    for (final stored in await _journalFiles(includeTemporary: true)) {
+      try {
+        await stored.file.delete();
+      } catch (_) {
+        removed = false;
+      }
+    }
+    return removed;
+  }
+
   Future<_StoredJournal?> _latest() async {
     final files = await _journalFiles();
     if (files.isEmpty) return null;

@@ -12,6 +12,7 @@ import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/restore_inspection.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
 
 /// 路径交接之后，预检只把已校验的库与附件留在隔离暂存目录，不再返回字节。
 /// 这里固定取消、坏包、路径越界、暂存写入失败、恢复前复验与原库回滚的关系。
@@ -54,12 +55,14 @@ DataPackageService _service(
   Directory dir, {
   String? dbPath,
   Future<Directory> Function()? createStagingDirectory,
+  DateTime Function()? clock,
 }) => DataPackageService(
   filesDir: dir.path,
   dbPath: dbPath ?? p.join(dir.path, 'zhixin.db'),
   appVersion: 'test',
   schemaVersion: zhixinSchemaVersion,
   createStagingDirectory: createStagingDirectory,
+  clock: clock ?? systemClock,
 );
 
 void main() {
@@ -236,6 +239,39 @@ void main() {
       ),
     );
     expect(await stage.exists(), isFalse);
+  });
+
+  test('启动清理只删除过期的暂存目录，刚创建的不删', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_stage_sweep_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final now = DateTime.now();
+    final stale = await Directory(
+      p.join(dir.path, '${restoreStagingPrefix}stale'),
+    ).create(recursive: true);
+    final unrelated = await Directory(p.join(dir.path, 'zhixin_other_temp'))
+        .create(recursive: true);
+
+    // 启动时钟往后推两天：两天前留下的暂存目录算残留。
+    final staleRemoved = await _service(
+      dir,
+      clock: () => now.add(const Duration(hours: 48)),
+    ).cleanStaleStagingDirectories(root: dir);
+    expect(staleRemoved, 1);
+    expect(await stale.exists(), isFalse, reason: '超过一天的残留被删除');
+    expect(await unrelated.exists(), isTrue, reason: '不碰其他前缀的临时目录');
+
+    // 按当前时刻启动：刚创建的暂存目录保留，留给正在进行的预检。
+    final fresh = await Directory(
+      p.join(dir.path, '${restoreStagingPrefix}fresh'),
+    ).create(recursive: true);
+    final freshRemoved = await _service(
+      dir,
+      clock: () => now,
+    ).cleanStaleStagingDirectories(root: dir);
+    expect(freshRemoved, 0);
+    expect(await fresh.exists(), isTrue, reason: '刚创建的暂存目录保留');
   });
 
   test('恢复前复验暂存附件与暂存库，改坏后拒绝恢复且原数据不动', () async {

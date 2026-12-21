@@ -320,8 +320,8 @@ class _SettingsPageState extends State<SettingsPage> {
           stack,
           action: '清空全部记录',
           kind: 'settings_reset',
-          kept: '本机数据没有改动',
-          next: retryNext,
+          kept: '已经删除的内容不会恢复，没有删掉的记录仍在原处',
+          next: '可以再试一次清空',
         ),
         failed: true,
       );

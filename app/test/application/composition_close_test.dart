@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/data/db/app_database.dart';
+import 'package:zhixin/data/db/local_data_reset.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
 import '../support/telemetry.dart';
+import '../support/test_db.dart';
 import '../support/ui_harness.dart';
 
 void main() {
@@ -298,5 +300,49 @@ void main() {
     await closing;
     expect(closed, isTrue);
     expect(composition.gate.closed, isTrue);
+  });
+
+  test('清空数据删除失败时仍重建空库，连接不停在空', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_reset_failure_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    var opened = 0;
+    final composition = AppComposition(
+      clock: systemClock,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+      databaseOpener: (path, clock) {
+        opened++;
+        return openTestDb();
+      },
+    );
+    addTearDown(composition.close);
+    await composition.initialize();
+
+    // 用同名目录占住主库路径：主库删除一定失败，装配仍应重建并打开空库。
+    final dbPath = spaces.pathsFor(AppSpaces.local).dbPath;
+    await Directory(dbPath).create(recursive: true);
+
+    await expectLater(
+      composition.resetAllData(),
+      throwsA(isA<LocalDataResetFailure>()),
+    );
+
+    expect(opened, 2, reason: '删除失败之后仍然重新打开了一次');
+    final probe = await composition.db.rawQuery('SELECT 1 AS n');
+    expect(probe, isNotEmpty, reason: '连接不能停在空');
+    expect(await composition.tasks.goals(), isEmpty);
+    expect(composition.gate.closed, isFalse);
   });
 }
