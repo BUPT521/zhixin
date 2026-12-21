@@ -6,8 +6,11 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/app_composition.dart';
+import 'package:zhixin/app_maintenance.dart';
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/data/db/sqlite_settings.dart';
+import 'package:zhixin/data/diagnostics/crash_log.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
@@ -170,4 +173,143 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(await late.exists(), isTrue);
   });
+
+  test('维护段有限步归还空闲页，库仍可读写', () async {
+    final now = DateTime.utc(2026, 12, 16, 12);
+    final dir = await Directory.systemTemp.createTemp('zhixin_vacuum_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final composition = AppComposition(
+      clock: () => now,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+    );
+    addTearDown(composition.close);
+    await composition.initialize();
+
+    // 新建库在首次建表前开启了增量回收，这里先确认前提成立。
+    expect(await _pragmaInt(composition, 'auto_vacuum'), 2);
+
+    // 每行约 3 KiB，插入 400 行再整体删除，制造可观的 freelist。
+    final stamp = formatDateTime(now);
+    final stem = 'x' * 3000;
+    await composition.db.runWrite((txn, _) async {
+      for (var i = 0; i < 400; i++) {
+        await insertRow(txn, 'question', {
+          'id': 'q-bulk-$i',
+          'stem': stem,
+          'created_at': stamp,
+          'updated_at': stamp,
+        });
+      }
+    });
+    await composition.db.execute('DELETE FROM question');
+
+    final freeBefore = await _pragmaInt(composition, 'freelist_count');
+    final pagesBefore = await _pragmaInt(composition, 'page_count');
+    expect(
+      freeBefore,
+      greaterThan(zhixinIncrementalVacuumPages),
+      reason: '删除的行应留下足够一块维护段回收的空闲页',
+    );
+
+    await composition.maintenance.maintainAttachments();
+
+    final freeAfter = await _pragmaInt(composition, 'freelist_count');
+    final pagesAfter = await _pragmaInt(composition, 'page_count');
+    expect(freeAfter, lessThan(freeBefore), reason: '维护段应归还有限步空闲页');
+    expect(
+      freeBefore - freeAfter,
+      zhixinIncrementalVacuumPages,
+      reason: '一轮最多回收 $zhixinIncrementalVacuumPages 页，不应多回收',
+    );
+    expect(pagesAfter, lessThanOrEqualTo(pagesBefore), reason: '回收不应让页数增加');
+
+    // 回收之后库仍能正常写入、读取，结构检查通过。
+    await insertRow(composition.db, 'question', {
+      'id': 'q-after-vacuum',
+      'stem': '回收之后写入的题目',
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+    final rows = await selectRows(
+      composition.db,
+      'question',
+      where: 'id = ?',
+      whereArgs: ['q-after-vacuum'],
+    );
+    expect(rows, hasLength(1));
+    expect(rows.single['stem'], '回收之后写入的题目');
+    final integrity = await composition.db.rawQuery('PRAGMA integrity_check');
+    expect(integrity.single.values.single, 'ok');
+  });
+
+  test('空闲页回收失败只记录，不影响其它维护步骤', () async {
+    final now = DateTime.utc(2026, 12, 16, 12);
+    final dir = await Directory.systemTemp.createTemp('zhixin_vacuum_fail_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    await disableTelemetryForTests(dir.path);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final crashLog = CrashLog(filesDir: dir.path, clock: () => now);
+    final composition = AppComposition(
+      clock: () => now,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+      crashLogOverride: crashLog,
+    );
+    addTearDown(composition.close);
+    await composition.initialize();
+
+    // 回收之前的清理段与之后的缓存重建各留一个可观察的痕迹。
+    final expired = await composition.receipts.create(
+      actionKind: 'test',
+      summary: '已经过期的回执',
+      undoPayloadJson: '{}',
+      expiresAt: now.subtract(const Duration(hours: 1)),
+    );
+    await composition.attachmentCache.markPendingRebuild();
+
+    await _FailingVacuumMaintenance(composition).maintainAttachments();
+
+    expect(await composition.receipts.byId(expired), isNull);
+    expect(composition.attachmentCache.pendingRebuild, isFalse);
+    final kinds = crashLog.summary().crashes.map((entry) => entry.kind);
+    expect(kinds, contains('vacuum_storage'));
+  });
+}
+
+Future<int> _pragmaInt(AppComposition composition, String name) async {
+  final rows = await composition.db.rawQuery('PRAGMA $name');
+  return rows.single.values.single! as int;
+}
+
+/// 模拟空闲页回收失败：仅覆盖回收这一步，其余维护步骤仍按原流程执行。
+class _FailingVacuumMaintenance extends AppMaintenance {
+  _FailingVacuumMaintenance(super.composition);
+
+  @override
+  Future<void> reclaimFreePages() async {
+    throw StateError('注入的空闲页回收失败');
+  }
 }

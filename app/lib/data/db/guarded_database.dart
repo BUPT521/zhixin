@@ -253,6 +253,18 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     });
   }
 
+  /// 在独占写锁内、事务之外执行一条没有行数的维护语句。
+  ///
+  /// `PRAGMA incremental_vacuum` 一类命令不经过 [execute] 的写入事务，直接落到
+  /// 当前连接：回收页面的工作量不混进任何业务事务，独占访问保证执行期间没有
+  /// 并发的业务读写，异常原样抛给调用方记录。
+  Future<void> runExclusiveStatement(String sql) async {
+    if (_currentTxn != null) {
+      throw StateError('维护语句要在事务之外执行');
+    }
+    await gate.exclusive(() => _db.execute(sql));
+  }
+
   @override
   Future<List<Map<String, Object?>>> rawQuery(
     String sql, [
