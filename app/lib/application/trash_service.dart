@@ -156,17 +156,25 @@ class TrashService {
 
   /// 永久清理一条记录：子表硬删除，父行只留下轻量墓碑。
   ///
-  /// 删除事实还在待推队列里且账号可用网络时先不清理，等这一轮同步确认；否则
-  /// 本机清掉正文之后，另一端还没有墓碑可对齐。
+  /// 清理分两步，避免删除事实还没有到云端就把行删掉。第一步按软删除为仍在本机
+  /// 的作答补墓碑（题目删除时保留作答），并登记待推；只要父行或即将物理删除的
+  /// 子行还有待推的删除事实，就等下一次推送确认之后再清理。墓碑确认之后才在
+  /// 同一个事务里删除子行、显式清空求助线程的 `attempt_id` 并落父行墓碑，这样
+  /// 队列里不会留下推不出去的孤儿，可空外键也不会在删除时静默改写子行。
   ///
-  /// 父行不再物理删除：清空正文与关联列，保留 `id`、`deleted_at` 与审计列，再按
-  /// 软删除的写法登记 `sync_outbox`。云端 Sync v2 的永久轻量墓碑同样只保留删除
-  /// 事实，所以本机与云端对“已经清理”的理解一致；父行还在，外键
-  /// `ON DELETE SET NULL` 就不会在清理时静默改写子行且不更新 `updated_at`。
+  /// 未启用同步的空间（本机空间，或退出登录后保留的账号空间）没有可确认的对象，
+  /// 直接清理，并清掉子行对应的待推条目。
   Future<TrashPurgeResult> purge(TrashEntry entry) async {
-    if (await _deletePending(entry.kind.table, entry.id) &&
-        await _syncActive()) {
-      return TrashPurgeResult.deferred;
+    final syncActive = await _syncActive();
+    if (syncActive) {
+      // 题目删除阶段只软删题目，作答仍在本机；先补墓碑，等它推送确认。
+      if (await _tombstoneOpenAttempts(entry) > 0) {
+        return TrashPurgeResult.deferred;
+      }
+      if (await _deletePending(entry.kind.table, entry.id) ||
+          await _childDeletesPending(entry.kind, entry.id)) {
+        return TrashPurgeResult.deferred;
+      }
     }
     await _transactions.run((txn) async {
       await _receipts.deleteForTarget(
@@ -174,6 +182,10 @@ class TrashService {
         entry.id,
         transaction: txn,
       );
+      // 子行马上要物理删除，它们对应的待推条目不可能再推送出去；同步空间正常
+      // 走到这里时队列已经为空，这里清掉未启用同步的空间或旧版本留下的条目，
+      // 保证待推数能归零。
+      await _deleteChildOutbox(txn, entry.kind, entry.id);
       switch (entry.kind) {
         case TrashKind.material:
           await deleteRows(
@@ -184,6 +196,9 @@ class TrashService {
           );
           txn.touchTable('material_page');
         case TrashKind.question:
+          // 作答不再存在，求助线程的归属改为显式置空；依赖 `ON DELETE SET NULL`
+          // 会静默改写行，既不推进 `updated_at`，也不登记待推。
+          await _clearAttemptThreads(txn, entry.id);
           await deleteRows(
             txn.executor,
             'attempt',
@@ -220,6 +235,82 @@ class TrashService {
       txn.touchTable('app_meta');
     });
     return TrashPurgeResult.purged;
+  }
+
+  /// 清理时物理删除的子表与它指向父行的列；没有子表的类型返回 null。
+  ({String table, String column})? _childOf(TrashKind kind) => switch (kind) {
+    TrashKind.material => (table: 'material_page', column: 'material_id'),
+    TrashKind.question => (table: 'attempt', column: 'question_id'),
+    TrashKind.conversation => (table: 'message', column: 'conversation_id'),
+    TrashKind.goal || TrashKind.planItem || TrashKind.memory => null,
+  };
+
+  /// 题目到期清理前先给仍在本机的作答补墓碑；返回这次新登记的条数。
+  ///
+  /// 题目删除只软删题目并保留作答，清理阶段必须先把作答的删除事实登记进队列，
+  /// 等推送确认之后再物理删除，否则云端与其它设备会一直保留这些作答。
+  Future<int> _tombstoneOpenAttempts(TrashEntry entry) async {
+    if (entry.kind != TrashKind.question) return 0;
+    final rows = await selectRows(
+      _db,
+      'attempt',
+      columns: ['id'],
+      where: 'question_id = ? AND deleted_at IS NULL',
+      whereArgs: [entry.id],
+    );
+    if (rows.isEmpty) return 0;
+    await _transactions.run((txn) async {
+      for (final row in rows) {
+        await txn.softDeleteValues('attempt', row['id'] as String);
+      }
+    });
+    return rows.length;
+  }
+
+  /// 这次清理要物理删除的子行是否还有待推的删除事实。
+  Future<bool> _childDeletesPending(TrashKind kind, String id) async {
+    final child = _childOf(kind);
+    if (child == null) return false;
+    final rows = await _db.rawQuery(
+      'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id IN '
+      '(SELECT id FROM ${quoteSqlName(child.table)} WHERE ${child.column} = ?) '
+      'LIMIT 1',
+      [child.table, id],
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// 子行物理删除之前清掉它们的待推条目，避免队列留下推不出去的孤儿。
+  Future<void> _deleteChildOutbox(
+    WriteTransaction txn,
+    TrashKind kind,
+    String parentId,
+  ) async {
+    final child = _childOf(kind);
+    if (child == null) return;
+    await txn.executor.execute(
+      'DELETE FROM sync_outbox WHERE table_name = ? AND row_id IN '
+      '(SELECT id FROM ${quoteSqlName(child.table)} WHERE ${child.column} = ?)',
+      [child.table, parentId],
+    );
+    txn.touchTable('sync_outbox');
+  }
+
+  /// 作答物理删除之前显式清空求助线程的归属，让 `updated_at` 前进并登记待推。
+  Future<void> _clearAttemptThreads(
+    WriteTransaction txn,
+    String questionId,
+  ) async {
+    final rows = await txn.executor.rawQuery(
+      'SELECT id FROM conversation WHERE attempt_id IN '
+      '(SELECT id FROM attempt WHERE question_id = ?)',
+      [questionId],
+    );
+    for (final row in rows) {
+      await txn.updateValues('conversation', row['id'] as String, {
+        'attempt_id': null,
+      });
+    }
   }
 
   /// 墓碑要清空的列：`id`、`deleted_at` 与 `created_at` 不在其中，`updated_at`
