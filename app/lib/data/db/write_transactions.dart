@@ -10,13 +10,12 @@ class WriteTransaction {
   WriteTransaction(
     this.executor, {
     required this._changedTables,
-    required this._clock,
+    required this._now,
   });
 
   final RawExecutor executor;
   final Set<String> _changedTables;
-  final DateTime Function() _clock;
-  late final DateTime _now = _clock();
+  final DateTime _now;
   String? _receiptId;
 
   /// 本次事务的统一时刻，写库与回执共用。
@@ -165,30 +164,33 @@ class WriteTransactions {
     final touched = <String>{...tables};
     late final T value;
     String? receiptId;
-    if (db is GuardedDatabase) {
-      value = await db.runWrite((executor, notifyTables) async {
-        final wt = WriteTransaction(
-          executor,
-          changedTables: touched,
-          clock: _clock,
-        );
-        final res = await action(wt);
-        receiptId = wt.receiptId;
-        notifyTables.addAll(touched);
-        return res;
-      });
-    } else {
-      value = await db.transaction((executor) async {
-        final wt = WriteTransaction(
-          executor,
-          changedTables: touched,
-          clock: _clock,
-        );
-        final res = await action(wt);
-        receiptId = wt.receiptId;
-        return res;
-      });
+    Future<T> perform(RawExecutor executor, [Set<String>? notifyTables]) async {
+      // 多个仓储共用同一库，由 SQLite 在写事务中分配毫秒，回滚时一起撤销。
+      final wall = _clock();
+      final rows = await executor.rawQuery(
+        "INSERT INTO app_meta (key,value,updated_at) VALUES ('hlc_last_ms',?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value = "
+        "max(CAST(app_meta.value AS INTEGER) + 1, CAST(excluded.value AS INTEGER)), "
+        "updated_at = excluded.updated_at RETURNING value",
+        ['${wall.millisecondsSinceEpoch}', formatDateTime(wall)],
+      );
+      final wt = WriteTransaction(
+        executor,
+        changedTables: touched,
+        now: DateTime.fromMillisecondsSinceEpoch(
+          int.parse(rows.single['value'] as String),
+          isUtc: wall.isUtc,
+        ),
+      );
+      final res = await action(wt);
+      receiptId = wt.receiptId;
+      notifyTables?.addAll(touched);
+      return res;
     }
+
+    value = db is GuardedDatabase
+        ? await db.runWrite(perform)
+        : await db.transaction(perform);
     return _settle(value, changed: touched.isNotEmpty, receiptId: receiptId);
   }
 

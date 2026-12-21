@@ -31,7 +31,15 @@ void main() {
     await materials.delete(id);
 
     // 同步回写把 deleted_at 与 updated_at 的同一时刻规范为本机时区文本。
-    const normalized = '2026-12-01T17:00:00.000+08:00';
+    final deleted =
+        (await rig.db.rawQuery('SELECT deleted_at FROM material WHERE id = ?', [
+              id,
+            ])).single['deleted_at']
+            as String;
+    final normalized = DateTime.parse(deleted)
+        .add(const Duration(hours: 8))
+        .toIso8601String()
+        .replaceFirst('Z', '+08:00');
     await updateRow(
       rig.db,
       'material',

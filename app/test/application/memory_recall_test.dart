@@ -252,10 +252,10 @@ void main() {
       db,
       clock: _clockAt(DateTime(2026, 11, 12, hour)),
     ).create(id: id, content: content).then((_) {});
-    await write('long-new', '复习${'甲' * 1498}', 9);
-    await write('long-old', '复习${'乙' * 1998}', 8);
-    await write('too-long', '复习${'丁' * 598}', 7);
     await write('short', '复习${'丙' * 298}', 6);
+    await write('too-long', '复习${'丁' * 598}', 7);
+    await write('long-old', '复习${'乙' * 1998}', 8);
+    await write('long-new', '复习${'甲' * 1498}', 9);
     final result = await MemoryRecallService(MemoryRepository(db))
         .recall(now: DateTime(2026, 11, 12, 10), query: '复习');
     expect(result.related.map((memory) => memory.id), [

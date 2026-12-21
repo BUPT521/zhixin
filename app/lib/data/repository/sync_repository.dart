@@ -482,12 +482,16 @@ class SyncRepository {
         }
       }
 
+      var latestMs = txn.now.millisecondsSinceEpoch;
       for (final row in page.rows) {
         if (row.serverSeq <= seq ||
             row.serverSeq > page.head ||
-            row.rowId.isEmpty ||
-            DateTime.tryParse(row.updatedAt) == null) {
+            row.rowId.isEmpty) {
           throw const FormatException('无效的同步行');
+        }
+        for (final time in [row.updatedAt, ?row.deletedAt]) {
+          final ms = requiredDateTime(time).millisecondsSinceEpoch;
+          if (ms > latestMs) latestMs = ms;
         }
         // 本机不认识的表整行跳过但仍推进游标：1.0.0 之后真正做到“只加不改”，
         // 旧客户端不会因为新表或已删表的远端行整页失败。
@@ -518,6 +522,13 @@ class SyncRepository {
           await recordConflict(row, reason);
         }
         seq = row.serverSeq;
+      }
+      // 未命中本机行的墓碑也要参与比较，避免慢时钟重建同一主键时输给墓碑。
+      if (latestMs > txn.now.millisecondsSinceEpoch) {
+        await txn.executor.execute(
+          "UPDATE app_meta SET value = ? WHERE key = 'hlc_last_ms'",
+          ['$latestMs'],
+        );
       }
       if (conflicts.isNotEmpty) {
         await _writeConflicts(

@@ -250,7 +250,7 @@ void main() {
     // 这一行的删除事实推送并确认之后，清理不再推迟。
     await _confirmDelete(rig, 'learning_goal', goalId);
     expect(await _outbox(rig, 'learning_goal', goalId), isEmpty);
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     expect(await _service(rig, clock).purge(entry), TrashPurgeResult.purged);
     final tombstone = (await _row(rig, 'learning_goal', goalId))!;
     expect(tombstone['id'], goalId);
@@ -282,6 +282,7 @@ void main() {
     final deletedAt = (await _row(rig, 'plan_item', itemId))!['deleted_at'];
 
     final trash = _service(rig, clock);
+    clock.now = DateTime.parse(deletedAt as String);
     clock.advance(const Duration(days: 13, hours: 23));
     expect(await trash.purgeExpired(), 0, reason: '差一小时不满 14 天');
     clock.advance(const Duration(hours: 1));
@@ -373,7 +374,16 @@ void main() {
     await conversations.delete(conversationId);
 
     // 服务端回写的删除时间使用本机时区文本，本机删除清单保留写入时的 UTC。
-    const normalized = '2026-12-01T17:00:00.000+08:00';
+    final deleted =
+        (await rig.db.rawQuery(
+              'SELECT deleted_at FROM conversation WHERE id = ?',
+              [conversationId],
+            )).single['deleted_at']
+            as String;
+    final normalized = DateTime.parse(deleted)
+        .add(const Duration(hours: 8))
+        .toIso8601String()
+        .replaceFirst('Z', '+08:00');
     await updateRow(
       rig.db,
       'conversation',
@@ -439,7 +449,7 @@ void main() {
     ]);
     final deletedAt = (await _row(rig, 'material', materialId))!['deleted_at'];
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 1);
 
@@ -498,7 +508,7 @@ void main() {
     await _confirmDelete(rig, 'question', questionId);
     final deletedAt = (await _row(rig, 'question', questionId))!['deleted_at'];
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 0, reason: '先补作答墓碑，确认之后才物理删除');
     final tombstonedAttempt = (await _row(rig, 'attempt', attempt.id))!;
@@ -559,7 +569,7 @@ void main() {
       conversationId,
     ))!['deleted_at'];
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 1);
 
@@ -606,7 +616,7 @@ void main() {
     await _confirmDelete(rig, 'learning_goal', goalId);
     await _confirmDelete(rig, 'memory', memoryId);
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 2);
 
@@ -650,7 +660,7 @@ void main() {
       conversationId,
     ))!;
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 0, reason: '先补作答墓碑，确认之后才物理删除');
     expect(
@@ -717,7 +727,7 @@ void main() {
     // 模拟分批推送只确认到父行，页码的墓碑还在队列里。
     await _confirmDelete(rig, 'material', materialId);
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock);
     expect(await trash.purgeExpired(), 0, reason: '子行墓碑还没确认，先不硬删');
     expect(
@@ -779,7 +789,7 @@ void main() {
     await materials.delete(materialId);
     await _confirmDelete(rig, 'material', materialId);
 
-    clock.advance(const Duration(days: 14));
+    clock.advance(const Duration(days: 14, seconds: 1));
     final trash = _service(rig, clock, syncActive: false);
     expect(await trash.purgeExpired(), 1);
     expect(

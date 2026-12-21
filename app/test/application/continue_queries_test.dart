@@ -100,8 +100,19 @@ void main() {
       final queries = ContinueQueries(db);
       final materials = MaterialRepository(db, clock: clock);
 
-      final unread = await materials.create(title: '还没读的讲义', totalPages: 10);
-      await materials.addPage(materialId: unread, pageNo: 1, content: '第一页');
+      await materials.createWithPages(
+        title: '还没读的讲义',
+        totalPages: 10,
+        pages: [
+          (
+            pageNo: 1,
+            content: '第一页',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
       expect(
         await queries.continuedMaterials(),
         isEmpty,
@@ -109,8 +120,19 @@ void main() {
       );
 
       now = DateTime.utc(2026, 12, 17, 9, 10);
-      final first = await materials.create(title: '高等数学讲义', totalPages: 120);
-      await materials.addPage(materialId: first, pageNo: 1, content: '第一页');
+      final first = await materials.createWithPages(
+        title: '高等数学讲义',
+        totalPages: 120,
+        pages: [
+          (
+            pageNo: 1,
+            content: '第一页',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
       now = DateTime.utc(2026, 12, 17, 9, 20);
       await materials.setLastReadPage(first, 41);
 
@@ -123,8 +145,19 @@ void main() {
 
       // 首次打开停在第 1 页也要推进 updated_at，之后同页重复打开不再改时间。
       now = DateTime.utc(2026, 12, 17, 9, 25);
-      final onepage = await materials.create(title: '一页速记', totalPages: 1);
-      await materials.addPage(materialId: onepage, pageNo: 1, content: '只有这一页');
+      final onepage = await materials.createWithPages(
+        title: '一页速记',
+        totalPages: 1,
+        pages: [
+          (
+            pageNo: 1,
+            content: '只有这一页',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
       now = DateTime.utc(2026, 12, 17, 9, 26);
       await materials.setLastReadPage(onepage, 1);
       continued = await queries.continuedMaterials();

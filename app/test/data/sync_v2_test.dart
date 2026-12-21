@@ -115,6 +115,77 @@ void main() {
   Future<void> insert() => writes.run(
     (txn) => txn.insertValues(table, {'id': 'a', 'title': 'first'}),
   );
+  test('同毫秒连续写入和时钟回拨时，只有提交才推进水位', () async {
+    Future<String> stamp(WriteTransactions tx) =>
+        tx.run((txn) async => txn.stamp);
+    expect(await stamp(writes), time);
+    await expectLater(
+      writes.run<void>((txn) async {
+        expect(txn.stamp, '2026-12-15T00:00:00.001Z');
+        throw StateError('回滚');
+      }),
+      throwsStateError,
+    );
+    expect(await stamp(writes), '2026-12-15T00:00:00.001Z');
+    final slow = WriteTransactions(raw, clock: () => DateTime.utc(2025));
+    expect(await stamp(slow), '2026-12-15T00:00:00.002Z');
+  });
+
+  test('未命中本机的远端墓碑在重启后仍约束同主键的重建时间', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_hlc_');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/db';
+    DateTime clock() => DateTime.parse(time);
+    final db = await openZhixinDatabase(path: path, clock: clock);
+    try {
+      repo = SyncRepository(db, clock: clock);
+      await apply(0, [
+        SyncRowData(
+          tableName: table,
+          rowId: 'a',
+          updatedAt: time,
+          deletedAt: '2026-12-15T08:00:03.125+08:00',
+          serverSeq: 1,
+          payload: null,
+        ),
+        row(2, id: 'b'),
+      ]);
+    } finally {
+      await db.close();
+    }
+    final reopened = await openZhixinDatabase(path: path, clock: clock);
+    addTearDown(reopened.close);
+    writes = WriteTransactions(reopened, clock: clock);
+    await insert();
+    final result = await reopened.rawQuery(
+      "SELECT updated_at FROM learning_goal WHERE id='a'",
+    );
+    expect(result.single['updated_at'], '2026-12-15T00:00:03.126Z');
+  });
+
+  test('旧库缺少水位时从同步行的更新和删除时间初始化', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_hlc_seed_');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/db';
+    final db = await openZhixinDatabase(path: path);
+    try {
+      await db.execute(
+        'INSERT INTO learning_goal (id,title,created_at,updated_at,deleted_at) VALUES (?,?,?,?,?)',
+        ['a', 'old', time, time, '2026-12-15T08:00:02.999+08:00'],
+      );
+      await db.execute("DELETE FROM app_meta WHERE key='hlc_last_ms'");
+    } finally {
+      await db.close();
+    }
+    final reopened = await openZhixinDatabase(path: path);
+    addTearDown(reopened.close);
+    final slow = WriteTransactions(reopened, clock: () => DateTime.parse(time));
+    expect(
+      await slow.run((txn) async => txn.stamp),
+      '2026-12-15T00:00:03.000Z',
+    );
+  });
+
   test('拉取正文和墓碑统一写入 UTC 毫秒时间', () async {
     await apply(0, [
       SyncRowData(

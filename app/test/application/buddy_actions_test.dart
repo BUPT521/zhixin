@@ -157,7 +157,7 @@ void main() {
       drafts: const [MemoryDraft(content: '过期测试条目')],
       clock: () => now,
     );
-    now = now.add(const Duration(hours: 72));
+    now = (await receipts.byId(second.changes.single.receiptId))!.expiresAt;
     await expectLater(
       () => undo.undoReceipt(second.changes.single.receiptId),
       throwsA(isA<UserFailure>()),

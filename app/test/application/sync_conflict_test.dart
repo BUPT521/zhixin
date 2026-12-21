@@ -100,7 +100,7 @@ void main() {
     expect(conflict.rowId, 'p2');
     expect(conflict.serverSeq, 2);
     expect(conflict.reason, contains('唯一键'));
-    expect(conflict.recordedAt, time);
+    expect(conflict.recordedAt, '2026-12-21T04:00:00.001Z');
     expect(summary.latest?.reason, conflict.reason);
   });
 

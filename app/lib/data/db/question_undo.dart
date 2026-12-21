@@ -32,12 +32,16 @@ class QuestionUndo {
     return false;
   }
 
-  static bool _sameRow(_Row? a, _Row? b) =>
+  static bool _sameRow(_Row? a, _Row? b, {bool ignoreUpdatedAt = false}) =>
       identical(a, b) ||
       (a != null &&
           b != null &&
           _sameColumns(a, b) &&
-          a.keys.every((key) => _sameValue(key, a[key], b[key])));
+          a.keys.every(
+            (key) =>
+                (ignoreUpdatedAt && key == 'updated_at') ||
+                _sameValue(key, a[key], b[key]),
+          ));
 
   Future<_Row?> _read(_Key key) async => (await selectRows(
     _txn.executor,
@@ -140,7 +144,13 @@ class QuestionUndo {
       final key = (table, id);
       if (_before.containsKey(key)) throw const FormatException();
       _before[key] = before as _Row?;
-      if (!_sameRow(await _read(key), after) ||
+      // 逐次撤销同一消息的提案时，上一笔撤销会生成新的同步时间。
+      // 消息的其余字段仍须与写后快照完全一致。
+      if (!_sameRow(
+            await _read(key),
+            after,
+            ignoreUpdatedAt: table == 'message',
+          ) ||
           (await _references(key))
               .difference(refs.cast<String>().toSet())
               .isNotEmpty) {

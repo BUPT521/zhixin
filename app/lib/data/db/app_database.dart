@@ -13,6 +13,7 @@ import '../../domain/rules/time_policy.dart';
 import '../asset_store.dart';
 import 'drift/app_database.dart';
 import 'drift/drift_raw.dart';
+import 'drift/tables.dart' show syncedTableNames;
 import 'raw_executor.dart';
 import 'root_zone.dart';
 import 'schema_upgrade.dart';
@@ -145,6 +146,23 @@ Future<void> _seedIfNeeded(RawDatabase db, Clock clock) async {
     limit: 1,
   );
   final now = formatDateTime(clock());
+  final watermark = await db.rawQuery(
+    "SELECT 1 FROM app_meta WHERE key = 'hlc_last_ms'",
+  );
+  if (watermark.isEmpty) {
+    // 旧库可能保留带时区偏移的时间，先换算成毫秒再比较。
+    final maxima = [
+      for (final table in syncedTableNames)
+        for (final column in ['updated_at', 'deleted_at'])
+          'SELECT max(julianday($column)) AS jd FROM $table',
+    ].join(' UNION ALL ');
+    await db.execute(
+      "INSERT OR IGNORE INTO app_meta (key,value,updated_at) "
+      "SELECT 'hlc_last_ms', CAST(round((max(jd) - 2440587.5) * 86400000) AS INTEGER), ? "
+      "FROM ($maxima) HAVING max(jd) IS NOT NULL",
+      [now],
+    );
+  }
   if (existing.isEmpty) {
     await insertRow(db, 'app_meta', {
       'key': 'schema_version',

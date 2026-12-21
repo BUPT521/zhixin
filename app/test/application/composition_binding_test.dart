@@ -150,7 +150,7 @@ void main() {
     expect(await materials.sourceFileBytes(newMaterial), newBytes);
     expect(await receipts.byId(newReceipt), isNotNull);
 
-    final stamp = formatDateTime(now);
+    var expected = now;
     for (final (table, id) in [
       ('conversation', newConversation),
       ('question', newQuestion),
@@ -164,7 +164,12 @@ void main() {
         'SELECT created_at FROM "$table" WHERE id = ?',
         [id],
       )).single;
-      expect(row['created_at'], stamp, reason: '$table 的时间戳应来自装配注入的同一时钟');
+      expect(
+        row['created_at'],
+        formatDateTime(expected),
+        reason: '$table 应按装配时钟和写入顺序分配时间',
+      );
+      expected = expected.add(const Duration(milliseconds: 1));
     }
   });
 
