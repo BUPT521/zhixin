@@ -897,16 +897,7 @@ class DiscussionService {
           questionProposals: [
             for (final item in items)
               if (identical(item, saved))
-                ChatQuestionProposal(
-                  id: item.id,
-                  stem: item.stem,
-                  materialId: item.materialId,
-                  pageNo: item.pageNo,
-                  imageHashes: item.imageHashes,
-                  referenceSolution: item.referenceSolution,
-                  suggestedTags: item.suggestedTags,
-                  acceptedQuestionId: questionId,
-                )
+                item.copyWith(acceptedQuestionId: questionId)
               else
                 item,
           ],
@@ -992,16 +983,7 @@ class DiscussionService {
           questionProposals: [
             for (final item in payload.questionProposals)
               if (item.id == saved.id && item.stem == saved.stem)
-                ChatQuestionProposal(
-                  id: item.id,
-                  stem: item.stem,
-                  materialId: item.materialId,
-                  pageNo: item.pageNo,
-                  imageHashes: item.imageHashes,
-                  referenceSolution: item.referenceSolution,
-                  suggestedTags: item.suggestedTags,
-                  acceptedQuestionId: questionId,
-                )
+                item.copyWith(acceptedQuestionId: questionId)
               else
                 item,
           ],

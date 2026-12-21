@@ -1,11 +1,13 @@
 import '../rules/coded_enum.dart';
 import '../rules/content_identity.dart' as identity;
 import '../rules/time_format.dart';
+import 'json_extras.dart';
 import 'memory.dart';
 
 /// 记忆草案：模型提议、管理工具有待确认或手工编辑共用。
 class MemoryDraft {
   const MemoryDraft({
+    this.extras = const {},
     required this.content,
     this.isPinned = false,
     this.validUntil,
@@ -19,6 +21,7 @@ class MemoryDraft {
     this.receiptId,
   });
 
+  final Map<String, Object?> extras;
   final bool isPinned;
   final String content;
   final DateTime? validUntil;
@@ -56,6 +59,7 @@ class MemoryDraft {
     String? receiptId,
     bool clearReceiptId = false,
   }) => MemoryDraft(
+    extras: extras,
     content: content,
     isPinned: isPinned,
     validUntil: validUntil,
@@ -70,6 +74,7 @@ class MemoryDraft {
   );
 
   Map<String, Object?> toJson() => {
+    ...extras,
     'id': id,
     'is_pinned': isPinned,
     'content': content,
@@ -103,6 +108,19 @@ class MemoryDraft {
       return null;
     }
     return MemoryDraft(
+      extras: jsonExtras(value, const {
+        'id',
+        'is_pinned',
+        'content',
+        'valid_until',
+        'source',
+        'action',
+        'target_id',
+        'previous_content',
+        'previous_state',
+        'status',
+        'receipt_id',
+      }),
       id: id is String ? id : '',
       isPinned: value['is_pinned'] == true,
       content: content.trim(),
@@ -131,11 +149,13 @@ class MemoryDraft {
 /// 这条记忆，应用建议之前要先提示冲突，不能按旧状态覆盖。
 class MemoryDraftSnapshot {
   const MemoryDraftSnapshot({
+    this.extras = const {},
     required this.content,
     this.isPinned = false,
     this.validUntil,
   });
 
+  final Map<String, Object?> extras;
   factory MemoryDraftSnapshot.of(Memory memory) => MemoryDraftSnapshot(
     content: memory.content,
     isPinned: memory.isPinned,
@@ -153,6 +173,7 @@ class MemoryDraftSnapshot {
   }
 
   Map<String, Object?> toJson() => {
+    ...extras,
     'content': content,
     'is_pinned': isPinned,
     'valid_until': validUntil == null ? null : formatDateTime(validUntil!),
@@ -169,6 +190,7 @@ class MemoryDraftSnapshot {
       return null;
     }
     return MemoryDraftSnapshot(
+      extras: jsonExtras(value, const {'content', 'is_pinned', 'valid_until'}),
       content: content is String ? content : '',
       isPinned: value['is_pinned'] == true,
       validUntil: parsedUntil,

@@ -1,12 +1,14 @@
 import 'dart:convert';
 
 import '../rules/notices.dart';
+import 'json_extras.dart';
 import 'material.dart';
 import 'memory_draft.dart';
 
 /// 一条消息的结构化补充（01 `message.structured_json`）。
 class ChatMessagePayload {
   const ChatMessagePayload({
+    this.extras = const {},
     this.helpKind,
     this.reviewHelp = false,
     this.questionId,
@@ -32,6 +34,7 @@ class ChatMessagePayload {
     this.noteReceiptId,
   });
 
+  final Map<String, Object?> extras;
   final String? helpKind;
   final bool reviewHelp;
 
@@ -68,6 +71,7 @@ class ChatMessagePayload {
   final String? noteReceiptId;
 
   bool get isEmpty =>
+      extras.isEmpty &&
       !reviewHelp &&
       helpKind == null &&
       questionId == null &&
@@ -110,6 +114,7 @@ class ChatMessagePayload {
   /// 记下本条消息聚焦的题目与作答，其余结构化补充不变。
   ChatMessagePayload focusedOn({String? questionId, String? attemptId}) =>
       ChatMessagePayload(
+        extras: extras,
         helpKind: helpKind,
         reviewHelp: reviewHelp,
         questionId: questionId,
@@ -262,6 +267,7 @@ class ChatMessagePayload {
     String? noteMaterialId,
     String? noteReceiptId,
   }) => ChatMessagePayload(
+    extras: extras,
     helpKind: helpKind,
     reviewHelp: reviewHelp,
     questionId: questionId,
@@ -288,6 +294,7 @@ class ChatMessagePayload {
   );
 
   Map<String, Object?> toJson() => {
+    ...extras,
     if (helpKind != null) 'help_kind': helpKind,
     if (reviewHelp) 'review_help': true,
     if (questionId != null) 'question_id': questionId,
@@ -342,6 +349,31 @@ class ChatMessagePayload {
     final rawSteps = map['next_steps'];
     final rawQuestions = map['question_proposals'];
     return ChatMessagePayload(
+      extras: jsonExtras(map, const {
+        'help_kind',
+        'review_help',
+        'question_id',
+        'attempt_id',
+        'model',
+        'stopped',
+        'interrupted',
+        'model_failed',
+        'model_failure',
+        'model_quota_reason',
+        'notices',
+        'memory_items',
+        'next_steps',
+        'citations',
+        'question_proposals',
+        'accepted',
+        'accepted_ids',
+        'dismissed',
+        'dismissed_ids',
+        'operations',
+        'used_pages',
+        'note_material_id',
+        'note_receipt_id',
+      }),
       reviewHelp: map['review_help'] == true,
       helpKind: map['help_kind'] is String ? map['help_kind'] as String : null,
       questionId: map['question_id'] is String
@@ -391,6 +423,7 @@ class ChatMessagePayload {
                 value['receipt_id'] is String &&
                 value['text'] is String)
               ChatOperationReceipt(
+                extras: jsonExtras(value, const {'receipt_id', 'text'}),
                 receiptId: value['receipt_id'] as String,
                 text: value['text'] as String,
               ),
@@ -417,6 +450,7 @@ class ChatMessagePayload {
 
 class ChatQuestionProposal {
   const ChatQuestionProposal({
+    this.extras = const {},
     required this.id,
     this.imageHashes = const [],
     this.pageNo,
@@ -428,6 +462,7 @@ class ChatQuestionProposal {
     this.deferred = false,
   });
 
+  final Map<String, Object?> extras;
   final String id;
   final List<String> imageHashes;
   final int? pageNo;
@@ -440,20 +475,25 @@ class ChatQuestionProposal {
   /// 用户暂缓之后不再等待确认；消息与提案保留，重开讨论仍然收起。
   final bool deferred;
 
-  ChatQuestionProposal copyWith({String? stem, bool? deferred}) =>
-      ChatQuestionProposal(
-        id: id,
-        imageHashes: imageHashes,
-        pageNo: pageNo,
-        materialId: materialId,
-        stem: stem ?? this.stem,
-        referenceSolution: referenceSolution,
-        suggestedTags: suggestedTags,
-        acceptedQuestionId: acceptedQuestionId,
-        deferred: deferred ?? this.deferred,
-      );
+  ChatQuestionProposal copyWith({
+    String? stem,
+    bool? deferred,
+    String? acceptedQuestionId,
+  }) => ChatQuestionProposal(
+    extras: extras,
+    id: id,
+    imageHashes: imageHashes,
+    pageNo: pageNo,
+    materialId: materialId,
+    stem: stem ?? this.stem,
+    referenceSolution: referenceSolution,
+    suggestedTags: suggestedTags,
+    acceptedQuestionId: acceptedQuestionId ?? this.acceptedQuestionId,
+    deferred: deferred ?? this.deferred,
+  );
 
   Map<String, Object?> toJson() => {
+    ...extras,
     'id': id,
     if (imageHashes.isNotEmpty) 'image_hashes': imageHashes,
     if (pageNo != null) 'page_no': pageNo,
@@ -476,6 +516,17 @@ class ChatQuestionProposal {
       }
     }
     return ChatQuestionProposal(
+      extras: jsonExtras(value, const {
+        'id',
+        'image_hashes',
+        'page_no',
+        'material_id',
+        'stem',
+        'reference_solution',
+        'suggested_tags',
+        'accepted_question_id',
+        'deferred',
+      }),
       imageHashes: value['image_hashes'] is List
           ? (value['image_hashes'] as List).whereType<String>().toList()
           : const [],
@@ -495,6 +546,7 @@ class ChatQuestionProposal {
 
 class ChatNextStep {
   const ChatNextStep({
+    this.extras = const {},
     required this.id,
     this.pageNo,
     this.materialId,
@@ -503,6 +555,7 @@ class ChatNextStep {
     this.note,
   });
 
+  final Map<String, Object?> extras;
   final String id;
   final int? pageNo;
   final String? materialId;
@@ -517,6 +570,14 @@ class ChatNextStep {
     final id = value['id'];
     final note = value['note'];
     return ChatNextStep(
+      extras: jsonExtras(value, const {
+        'id',
+        'page_no',
+        'material_id',
+        'question_id',
+        'title',
+        'note',
+      }),
       pageNo: value['page_no'] is int ? value['page_no'] as int? : null,
       materialId: value['material_id'] is String
           ? value['material_id'] as String?
@@ -531,6 +592,7 @@ class ChatNextStep {
   }
 
   Map<String, Object?> toJson() => {
+    ...extras,
     'id': id,
     if (pageNo != null) 'page_no': pageNo,
     if (materialId != null) 'material_id': materialId,
@@ -541,23 +603,38 @@ class ChatNextStep {
 }
 
 class ChatOperationReceipt {
-  const ChatOperationReceipt({required this.receiptId, required this.text});
+  const ChatOperationReceipt({
+    this.extras = const {},
+    required this.receiptId,
+    required this.text,
+  });
 
+  final Map<String, Object?> extras;
   final String receiptId;
   final String text;
 
-  Map<String, Object?> toJson() => {'receipt_id': receiptId, 'text': text};
+  Map<String, Object?> toJson() => {
+    ...extras,
+    'receipt_id': receiptId,
+    'text': text,
+  };
 }
 
 class ChatUsedPage {
-  const ChatUsedPage({required this.materialId, required this.pageNo});
+  const ChatUsedPage({
+    this.extras = const {},
+    required this.materialId,
+    required this.pageNo,
+  });
 
+  final Map<String, Object?> extras;
   final String materialId;
   final int pageNo;
 
   (String, int) get pageKey => (materialId, pageNo);
 
   Map<String, Object?> toJson() => {
+    ...extras,
     'material_id': materialId,
     'page_no': pageNo,
   };
@@ -569,6 +646,10 @@ class ChatUsedPage {
     if (materialId is! String || materialId.isEmpty || pageNo is! int) {
       return null;
     }
-    return ChatUsedPage(materialId: materialId, pageNo: pageNo);
+    return ChatUsedPage(
+      extras: jsonExtras(value, const {'material_id', 'page_no'}),
+      materialId: materialId,
+      pageNo: pageNo,
+    );
   }
 }

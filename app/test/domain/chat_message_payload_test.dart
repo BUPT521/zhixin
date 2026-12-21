@@ -49,6 +49,61 @@ ChatMessagePayload sample() => ChatMessagePayload(
 );
 
 void main() {
+  test('仅含新版字段的消息仍可原样保存', () {
+    const raw = '{"future":{"items":[null,false,2]},"optional":null}';
+    final payload = ChatMessagePayload.decode(raw)!;
+    expect(jsonDecode(payload.encode()!), jsonDecode(raw));
+  });
+
+  test('切换聚焦、处理提案和转存笔记时保留各层未知键，已清除的字段不再写回', () {
+    final data = sample().toJson();
+    data['question_id'] = 'old';
+    data['question_proposals'] = [
+      <String, Object?>{'id': 'p', 'stem': '题干'},
+    ];
+    const extra = {
+      'future': [1, null],
+    };
+    data['extension'] = extra;
+    const groups = [
+      'question_proposals',
+      'citations',
+      'memory_items',
+      'operations',
+      'used_pages',
+      'next_steps',
+    ];
+    for (final key in groups) {
+      ((data[key] as List).first as Map)['extension'] = extra;
+    }
+    ((data['memory_items'] as List).first as Map)['previous_state'] = {
+      'content': '旧内容',
+      'extension': extra,
+    };
+    final payload = ChatMessagePayload.decode(jsonEncode(data))!
+        .focusedOn(attemptId: 'a')
+        .memoryItemStatus('m0', MemoryCardStatus.dismissed)!;
+    final updated = payload
+        .copyWith(
+          questionProposals: [
+            payload.questionProposals.single.copyWith(acceptedQuestionId: 'q'),
+          ],
+        )
+        .noteSaved(materialId: 'm', receiptId: 'r', title: '笔记');
+    final result = jsonDecode(updated.encode()!) as Map;
+    expect(result.containsKey('question_id'), isFalse);
+    expect(result['attempt_id'], 'a');
+    expect(result['note_material_id'], 'm');
+    expect(result['extension'], extra);
+    for (final key in groups) {
+      expect(result[key].first['extension'], extra, reason: key);
+    }
+    final memory = result['memory_items'].first as Map;
+    expect(memory.containsKey('receipt_id'), isFalse);
+    expect(memory['previous_state']['extension'], extra);
+    expect(result['question_proposals'].first['accepted_question_id'], 'q');
+  });
+
   test('结构化补充编码之后能原样读回', () {
     final payload = sample();
     final restored = ChatMessagePayload.decode(payload.encode())!;

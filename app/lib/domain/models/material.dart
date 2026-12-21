@@ -5,6 +5,7 @@ import '../rules/coded_enum.dart';
 import '../rules/embedding.dart';
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
+import 'json_extras.dart';
 
 typedef MaterialPageDraft = ({
   int pageNo,
@@ -181,6 +182,7 @@ class MaterialHit {
 /// 一条引用；`verified` 表示 [quote] 能在对应页正文里逐字核对通过。
 class Citation {
   const Citation({
+    this.extras = const {},
     required this.materialId,
     required this.pageNo,
     required this.quote,
@@ -188,6 +190,7 @@ class Citation {
     this.materialTitle,
   });
 
+  final Map<String, Object?> extras;
   factory Citation.fromJson(
     Object? value, {
     Map<String, String> materialTitles = const {},
@@ -204,6 +207,13 @@ class Citation {
     final pageNo = value['page_no'];
     final quote = value['quote'];
     return Citation(
+      extras: jsonExtras(value, const {
+        'material_id',
+        'page_no',
+        'quote',
+        'verified',
+        'material_title',
+      }),
       materialId: materialId is String ? materialId : '',
       pageNo: pageNo is int ? pageNo : 0,
       quote: quote is String ? quote.trim() : '',
@@ -221,6 +231,7 @@ class Citation {
   final String? materialTitle;
 
   Map<String, Object?> toJson() => {
+    ...extras,
     'material_id': materialId,
     'page_no': pageNo,
     'quote': quote,
