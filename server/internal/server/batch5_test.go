@@ -12,8 +12,8 @@ import (
 )
 
 // TestUnreferencedAttachmentsReclaimedAfterGrace 验证 Sync v2 未引用附件清理：
-// 仍在活跃 sync_row 引用的附件保留（这里用题干图片 question.image_hashes_json，
-// 与 01 的四列附件引用一致）；未被任何活跃行（或已被墓碑覆盖）引用的附件在
+// 仍在活跃 sync_row 引用的附件保留（这里用题干图片 question.image_hashes_json）；
+// 未被任何活跃行（或已被墓碑覆盖）引用的附件在
 // 超过宽限期之后由定期回收删除并释放账号存储配额。
 func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 	h := newHarness(t, map[string]string{

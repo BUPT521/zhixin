@@ -10,6 +10,8 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
+	"github.com/BUPT521/zhixin/server/internal/store/db"
+	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
 // TestPostgresReclaimOrphanRechecksState 守住回收前的复核：调用方拿到待回收列表
@@ -86,7 +88,6 @@ func TestPostgresReclaimOrphanRechecksState(t *testing.T) {
 
 // TestPostgresReclaimKeepsQuestionImageReference 守住题干图片这一列：只有
 // question.image_hashes_json 引用的附件不能被当成孤儿回收，墓碑之后才允许删除。
-// docs/01 第 1 章把该列列为四列附件引用之一，旧实现误扫了没有附件列的 attempt。
 func TestPostgresReclaimKeepsQuestionImageReference(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -283,5 +284,59 @@ func TestReclaimRespectsRenewedReservationAndSerializesWithRenew(t *testing.T) {
 	}
 	if used, err := bs.Used(ctx, "u1"); err != nil || used != 1 {
 		t.Fatalf("expected quota 1 after re-reserve, got %d err=%v", used, err)
+	}
+}
+
+func TestSyncRowAssetMigrationAndPartialUpdates(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "assets@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := st.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`DROP TRIGGER sync_row_assets_after_write ON sync_row;
+ DROP TABLE sync_row_asset;
+ DROP INDEX attachment_created_idx;
+ DELETE FROM schema_migrations WHERE version IN (19,20)`)
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	exec(`INSERT INTO sync_row(user_id,table_name,row_id,server_seq,updated_at,deleted_at,payload)
+ VALUES ('u1','material_page','p',1,now(),NULL,jsonb_build_object(
+ 'image_hash',$1::text,'future_hashes_json',$2::text,'extra_hashes_json',jsonb_build_array($1::text,42),
+ 'bad_hashes_json','[invalid','nested',jsonb_build_object('preview_hash',$3::text))),
+ ('u1','question','q',2,now(),now(),jsonb_build_object('image_hash',$3::text))`, a, `["`+b+`","`+b+`"]`, c)
+	if n, err := st.Migrate(ctx); err != nil || n != 2 {
+		t.Fatalf("migrate %d: %v", n, err)
+	}
+	check := func(want string) {
+		t.Helper()
+		var got string
+		if err := st.pool.QueryRow(ctx, `SELECT coalesce(string_agg(sha256,',' ORDER BY sha256),'') FROM sync_row_asset`).Scan(&got); err != nil || got != want {
+			t.Fatalf("refs %q want %q: %v", got, want, err)
+		}
+	}
+	check(a + "," + b)
+	update := func(seq int64, payload string) {
+		w, err := syncWrite("u1", seq, syncsvc.RowInput{TableName: "material_page", RowID: "p", UpdatedAt: time.Now(), Payload: []byte(payload)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.q.UpsertSyncRow(ctx, []db.UpsertSyncRowParams{w}).Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(3, `{"title":"edit"}`)
+	check(a + "," + b)
+	update(4, `{"image_hash":null,"extra_hashes_json":[],"future_hashes_json":["`+c+`"]}`)
+	check(c)
+	exec("DELETE FROM sync_row WHERE user_id='u1'")
+	check("")
+	exec("ALTER TABLE sync_row DISABLE TRIGGER sync_row_assets_after_write")
+	if err := st.CheckSchema(ctx); err == nil {
+		t.Fatal("disabled trigger accepted")
 	}
 }

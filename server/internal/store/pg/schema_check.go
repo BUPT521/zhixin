@@ -93,6 +93,9 @@ func parseSchema(text string) (*schemaSpec, error) {
 		}
 		// 认不出的 CREATE 语句不能静默跳过：核对范围会随 schema.sql 的写法悄悄缩小，
 		// 那张表或那条索引整体逃过启动核对（例如写成 CREATE TABLE IF NOT EXISTS）。
+		if strings.HasPrefix(trimmed, "CREATE OR REPLACE FUNCTION ") || strings.HasPrefix(trimmed, "CREATE TRIGGER ") {
+			continue
+		}
 		if strings.HasPrefix(strings.ToUpper(trimmed), "CREATE ") {
 			return nil, fmt.Errorf("schema.sql 里有无法解析的建表语句，核对会漏掉它: %.100s", trimmed)
 		}
@@ -298,6 +301,23 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		if gotIdx.where != wantIdx.where {
 			return fmt.Errorf("pg: 数据库索引 %s 的条件不一致（期望 %s，实际 %s）", wantIdx.name, wantIdx.where, gotIdx.where)
 		}
+	}
+	// 缺少触发器时，后续推送不会登记附件，回收任务可能误删文件。
+	var ready bool
+	err = s.pool.QueryRow(ctx, `
+ SELECT EXISTS (
+   SELECT FROM pg_trigger WHERE tgrelid = 'sync_row'::regclass
+     AND tgname = 'sync_row_assets_after_write' AND tgenabled IN ('O','A')
+     AND tgfoid = 'refresh_sync_row_assets()'::regprocedure
+ ) AND EXISTS (
+   SELECT FROM pg_constraint WHERE conrelid = 'sync_row_asset'::regclass
+     AND confrelid = 'sync_row'::regclass AND contype = 'f' AND confdeltype = 'c'
+ )`).Scan(&ready)
+	if err != nil {
+		return fmt.Errorf("pg: 核对同步附件引用失败: %w", err)
+	}
+	if !ready {
+		return fmt.Errorf("pg: 同步附件引用缺少启用的写入触发器或级联外键")
 	}
 	return nil
 }
