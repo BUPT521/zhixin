@@ -71,3 +71,25 @@ func TestSyncStoreContract(t *testing.T) {
 		t.Fatalf("future gen push should fail, got %v", err)
 	}
 }
+
+func TestDedupeRebaselineRows(t *testing.T) {
+	t1 := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Second)
+	del := t2
+	rows := []syncsvc.RowInput{
+		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t2, Payload: json.RawMessage(`{"v":2}`)},
+		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t1, Payload: json.RawMessage(`{"v":1}`)},
+		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: t2, DeletedAt: &del},
+		{TableName: api.Memory, RowID: "m1", UpdatedAt: t1, Payload: json.RawMessage(`{"m":1}`)},
+	}
+	got := dedupeRebaselineRows(rows)
+	if len(got) != 2 {
+		t.Fatalf("want 2 deduped rows, got %d: %+v", len(got), got)
+	}
+	if got[0].RowID != "g1" || got[0].DeletedAt == nil {
+		t.Fatalf("同时间戳墓碑应胜出: %+v", got[0])
+	}
+	if got[1].RowID != "m1" || string(got[1].Payload) != `{"m":1}` {
+		t.Fatalf("另一主键应原样保留: %+v", got[1])
+	}
+}

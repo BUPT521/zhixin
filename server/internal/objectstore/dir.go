@@ -62,6 +62,9 @@ func (d *Dir) Put(_ context.Context, key string, data io.Reader, info Info) erro
 	if n != info.Size {
 		return fmt.Errorf("objectstore: 实际写入 %d 字节，与声明的 %d 不符", n, info.Size)
 	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -145,11 +148,11 @@ func (d *Dir) List(_ context.Context, prefix string) ([]Object, error) {
 	if prefix == "" {
 		return nil, errors.New("objectstore: 拒绝列出空前缀")
 	}
-	dirKey := strings.TrimSuffix(prefix, "/")
-	if i := strings.LastIndex(dirKey, "/"); i >= 0 {
-		dirKey = dirKey[:i]
-	} else {
-		dirKey = ""
+	var dirKey string
+	if strings.HasSuffix(prefix, "/") {
+		dirKey = strings.TrimSuffix(prefix, "/")
+	} else if i := strings.LastIndex(prefix, "/"); i >= 0 {
+		dirKey = prefix[:i]
 	}
 	root := d.root
 	if dirKey != "" {
@@ -164,7 +167,7 @@ func (d *Dir) List(_ context.Context, prefix string) ([]Object, error) {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".part-") {
 			return nil
 		}
 		rel, err := filepath.Rel(d.root, path)

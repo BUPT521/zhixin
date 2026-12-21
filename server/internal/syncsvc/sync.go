@@ -157,7 +157,7 @@ func ValidateRowInput(in api.SyncRowInput) (RowInput, error) {
 		return RowInput{}, ErrInvalid
 	}
 	rowID := strings.TrimSpace(in.RowId)
-	if rowID == "" || len(rowID) > maxRowIDBytes || in.UpdatedAt.IsZero() {
+	if rowID == "" || len(rowID) > maxRowIDBytes || strings.ContainsRune(rowID, 0) || in.UpdatedAt.IsZero() {
 		return RowInput{}, ErrInvalid
 	}
 	updatedAt := in.UpdatedAt.UTC().Truncate(time.Microsecond)
@@ -175,7 +175,7 @@ func ValidateRowInput(in api.SyncRowInput) (RowInput, error) {
 			return RowInput{}, ErrInvalid
 		}
 		trimmed := bytes.TrimSpace(*in.Payload)
-		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) || containsUnescapedNullEscape(trimmed) {
 			return RowInput{}, ErrInvalid
 		}
 		if len(trimmed) > MaxRowBytes {
@@ -222,13 +222,32 @@ func ReferencedHashesFromRows(rows map[RowKey]Row) map[string]bool {
 	return refs
 }
 
+// containsUnescapedNullEscape 报告 JSON 载荷里是否含 PostgreSQL JSONB 拒绝的
+// \u0000 转义序列（跳过被反斜杠转义的字面量 \\u0000）。
+func containsUnescapedNullEscape(data []byte) bool {
+	for i := 0; i+6 <= len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		if data[i+1] == '\\' {
+			i++
+			continue
+		}
+		if (data[i+1] == 'u' || data[i+1] == 'U') &&
+			data[i+2] == '0' && data[i+3] == '0' && data[i+4] == '0' && data[i+5] == '0' {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateDeviceID 检查并裁剪可选设备标识；无效时返回空串。
 func ValidateDeviceID(deviceID *string) (string, bool) {
 	if deviceID == nil {
 		return "", false
 	}
 	id := strings.TrimSpace(*deviceID)
-	if id == "" || len(id) > maxDeviceIDBytes {
+	if id == "" || len(id) > maxDeviceIDBytes || strings.ContainsRune(id, 0) {
 		return "", false
 	}
 	return id, true
@@ -236,5 +255,5 @@ func ValidateDeviceID(deviceID *string) (string, bool) {
 
 func ValidateAlias(alias string) (string, bool) {
 	alias = strings.TrimSpace(alias)
-	return alias, utf8.RuneCountInString(alias) <= maxAliasRunes
+	return alias, !strings.ContainsRune(alias, 0) && utf8.RuneCountInString(alias) <= maxAliasRunes
 }

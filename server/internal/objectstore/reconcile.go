@@ -111,6 +111,7 @@ func QuarantineOrphansPaged(
 		pageSize = 1000
 	}
 	total := 0
+	orphanCount := 0
 	candidates := make([]string, 0, ReconcileMaxObjects+1)
 	after := ""
 	for {
@@ -129,7 +130,8 @@ func QuarantineOrphansPaged(
 			if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) {
 				continue
 			}
-			// 超过上限之后不再收集，但计数继续，比例判断仍以全部列出对象为准。
+			// 超过上限之后不再收集键名，但准确累计孤儿总数用于告警日志与比例判断。
+			orphanCount++
 			if len(candidates) <= ReconcileMaxObjects {
 				candidates = append(candidates, obj.Key)
 			}
@@ -139,14 +141,14 @@ func QuarantineOrphansPaged(
 			break
 		}
 	}
-	if len(candidates) == 0 {
+	if orphanCount == 0 {
 		return 0, nil
 	}
-	if len(candidates) > ReconcileMaxObjects || len(candidates)*100 > total*ReconcileMaxPercent {
+	if orphanCount > ReconcileMaxObjects || orphanCount*100 > total*ReconcileMaxPercent {
 		log.Warn("object reconcile exceeded cap; waiting for manual confirmation",
 			slog.String("prefix", prefix),
 			slog.Int("listed", total),
-			slog.Int("orphans", len(candidates)),
+			slog.Int("orphans", orphanCount),
 			slog.Int("max_count", ReconcileMaxObjects),
 			slog.Int("max_percent", ReconcileMaxPercent),
 			slog.Any("sample_keys", sampleKeys(candidates, reconcileSampleLimit)),

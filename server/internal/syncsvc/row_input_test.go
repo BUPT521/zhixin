@@ -235,3 +235,29 @@ func TestValidateRowInputNormalizesTimestamps(t *testing.T) {
 		t.Fatalf("更新时间应转 UTC 截断到微秒，得到 %v", got.UpdatedAt)
 	}
 }
+
+func TestValidateRowInputRejectsNullBytesAndEscapes(t *testing.T) {
+	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	if _, err := ValidateRowInput(api.SyncRowInput{
+		TableName: api.LearningGoal, RowId: "g\x001", UpdatedAt: now, Payload: rawPayload(`{}`),
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("含 NUL 的 row_id 应被拒绝，得到 %v", err)
+	}
+	if _, err := ValidateRowInput(api.SyncRowInput{
+		TableName: api.LearningGoal, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"t":"a\u0000b"}`),
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("含未转义 \\u0000 的载荷应被拒绝，得到 %v", err)
+	}
+	if _, err := ValidateRowInput(api.SyncRowInput{
+		TableName: api.LearningGoal, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"t":"a\\u0000b"}`),
+	}); err != nil {
+		t.Fatalf("字面量 \\\\u0000 应通过校验，得到 %v", err)
+	}
+	badDev := "dev\x001"
+	if _, ok := ValidateDeviceID(&badDev); ok {
+		t.Fatal("含 NUL 的 device_id 应被拒绝")
+	}
+	if _, ok := ValidateAlias("my\x00phone"); ok {
+		t.Fatal("含 NUL 的 alias 应被拒绝")
+	}
+}

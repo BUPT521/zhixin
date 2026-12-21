@@ -288,6 +288,32 @@ func (s *Store) Rebaseline(ctx context.Context, userID string, expected syncsvc.
 	return s.rebaselineWithLimit(ctx, userID, expected, rows, deviceID, syncsvc.MaxAccountBytes)
 }
 
+// dedupeRebaselineRows 在重基线批内按主键 (table_name, row_id) 执行 LWW 去重：
+// 取有效时间戳较新者，时间戳相同时墓碑优先，避免批内旧行覆盖新行或产生空洞序号。
+func dedupeRebaselineRows(rows []syncsvc.RowInput) []syncsvc.RowInput {
+	if len(rows) <= 1 {
+		return rows
+	}
+	indexByKey := make(map[syncKey]int, len(rows))
+	out := make([]syncsvc.RowInput, 0, len(rows))
+	for _, in := range rows {
+		key := syncKey{in.TableName, in.RowID}
+		idx, exists := indexByKey[key]
+		if !exists {
+			indexByKey[key] = len(out)
+			out = append(out, in)
+			continue
+		}
+		prev := out[idx]
+		prevTS := syncsvc.EffectiveTimestamp(prev.UpdatedAt, prev.DeletedAt)
+		curTS := syncsvc.EffectiveTimestamp(in.UpdatedAt, in.DeletedAt)
+		if curTS.After(prevTS) || (curTS.Equal(prevTS) && in.DeletedAt != nil && prev.DeletedAt == nil) {
+			out[idx] = in
+		}
+	}
+	return out
+}
+
 func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected syncsvc.State, rows []syncsvc.RowInput, deviceID string, limit int64) (syncsvc.RebaselineResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -310,18 +336,19 @@ func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected
 	if err := q.DeleteSyncRowsByUser(ctx, userID); err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
+	deduped := dedupeRebaselineRows(rows)
 	var head int64
 	// 整库恢复最多五万行，限制每次发送给驱动的参数数量。
 	const batchSize = 500
-	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(rows)))
-	for i, in := range rows {
+	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(deduped)))
+	for i, in := range deduped {
 		head++
 		write, err := syncWrite(userID, head, in)
 		if err != nil {
 			return syncsvc.RebaselineResult{}, err
 		}
 		writes = append(writes, write)
-		if len(writes) == batchSize || i == len(rows)-1 {
+		if len(writes) == batchSize || i == len(deduped)-1 {
 			if err := writeSyncBatch(ctx, q, writes); err != nil {
 				return syncsvc.RebaselineResult{}, err
 			}

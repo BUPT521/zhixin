@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -40,22 +42,29 @@ func (s *Store) Put(ctx context.Context, userID string, m backup.Meta, data io.R
 		DeviceName:    m.DeviceName,
 		CreatedAt:     createdAt,
 	}); err != nil {
-		_ = s.objects.Remove(ctx, objectstore.BackupKey(userID, m.ID))
+		// 元数据写入失败时脱离已取消的请求 ctx 清理孤儿字节，避免客户端断连留下残留对象。
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if rmErr := s.objects.Remove(cleanupCtx, objectstore.BackupKey(userID, m.ID)); rmErr != nil {
+			s.log.Warn("remove orphan backup object after metadata insert failure",
+				slog.String("user_id", userID), slog.String("backup_id", m.ID), slog.String("error", rmErr.Error()))
+		}
 		return err
-	}
-	if keep <= 0 {
-		return nil
 	}
 	stale, err := s.q.TrimBackups(ctx, db.TrimBackupsParams{
 		UserID: userID,
 		Keep:   int32(keep),
 	})
 	if err != nil {
-		return err
+		// 新备份已提交，保留裁剪失败不应返回 500 诱导客户端重传。
+		s.log.Warn("trim old backups after upload",
+			slog.String("user_id", userID), slog.String("backup_id", m.ID), slog.String("error", err.Error()))
+		return nil
 	}
 	for _, id := range stale {
-		if err := s.objects.Remove(ctx, objectstore.BackupKey(userID, id)); err != nil {
-			return err
+		if rmErr := s.objects.Remove(ctx, objectstore.BackupKey(userID, id)); rmErr != nil {
+			s.log.Warn("remove trimmed backup object",
+				slog.String("user_id", userID), slog.String("backup_id", id), slog.String("error", rmErr.Error()))
 		}
 	}
 	return nil

@@ -130,21 +130,41 @@ func (s *S3) Remove(ctx context.Context, key string) error {
 	return nil
 }
 
-// RemovePrefix 按前缀列出对象再逐个删除；删除账号时一次调用即可清完全部附件。
+// RemovePrefix 按前缀列出对象并批量删除；删除账号时一次调用即可清完全部附件。
 func (s *S3) RemovePrefix(ctx context.Context, prefix string) error {
 	if prefix == "" {
 		return errors.New("objectstore: 拒绝删除空前缀")
 	}
-	objs := s.client.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
-	for obj := range objs {
-		if obj.Err != nil {
-			return fmt.Errorf("objectstore: 列出前缀 %q 失败: %w", prefix, obj.Err)
+	rmCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	listCh := s.client.ListObjects(rmCtx, s.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true})
+	objectsCh := make(chan minio.ObjectInfo, 64)
+	var listErr error
+	go func() {
+		defer close(objectsCh)
+		for obj := range listCh {
+			if obj.Err != nil {
+				listErr = fmt.Errorf("objectstore: 列出前缀 %q 失败: %w", prefix, obj.Err)
+				cancel()
+				return
+			}
+			select {
+			case objectsCh <- obj:
+			case <-rmCtx.Done():
+				return
+			}
 		}
-		if err := s.Remove(ctx, obj.Key); err != nil {
-			return err
+	}()
+	var rmErr error
+	for res := range s.client.RemoveObjects(rmCtx, s.bucket, objectsCh, minio.RemoveObjectsOptions{}) {
+		if res.Err != nil && rmErr == nil {
+			rmErr = fmt.Errorf("objectstore: 删除前缀 %q 下的 %q 失败: %w", prefix, res.ObjectName, res.Err)
 		}
 	}
-	return nil
+	if listErr != nil {
+		return listErr
+	}
+	return rmErr
 }
 
 // List 按前缀列出对象；没有对象时返回空切片，备份对账靠它读出现有键。

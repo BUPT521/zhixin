@@ -251,6 +251,48 @@ func TestDirRejectsTraversal(t *testing.T) {
 	}
 }
 
+func TestDirListIgnoresPartFilesAndTopLevelPrefix(t *testing.T) {
+	root := t.TempDir()
+	d, err := NewDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := d.Put(ctx, "attachments/u1/live", bytes.NewReader([]byte("ok")), Info{Size: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root+"/attachments/u1/.part-stale", []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	objs, err := d.List(ctx, "attachments/")
+	if err != nil || len(objs) != 1 || objs[0].Key != "attachments/u1/live" {
+		t.Fatalf("List 应跳过 .part-* 临时文件: %+v, %v", objs, err)
+	}
+}
+
+func TestQuarantineOrphansPagedLogsExactCount(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	store := NewMemory()
+	const orphanTotal = ReconcileMaxObjects + 25
+	for i := 0; i < orphanTotal; i++ {
+		key := fmt.Sprintf("attachments/orphan-%03d", i)
+		if err := store.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved, err := QuarantineOrphansPaged(ctx, store, "attachments/", func(string) bool { return false }, now.Add(-time.Hour), now, log, 50)
+	if err != nil || moved != 0 {
+		t.Fatalf("超限不应移动: moved=%d err=%v", moved, err)
+	}
+	want := fmt.Sprintf(`"orphans":%d`, orphanTotal)
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("日志应准确记录孤儿总数 %s，实际: %s", want, buf.String())
+	}
+}
+
 func TestNewDirRequiresRoot(t *testing.T) {
 	if _, err := NewDir("  "); err == nil {
 		t.Fatal("an empty root must be rejected")
