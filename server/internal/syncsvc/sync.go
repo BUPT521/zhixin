@@ -192,7 +192,7 @@ func ValidateRowInput(in api.SyncRowInput) (RowInput, error) {
 	}, nil
 }
 
-var sha256Pattern = regexp.MustCompile(`[0-9a-f]{64}`)
+var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ReferencedHashesFromRows 从活跃同步行提取被引用的附件 SHA-256 哈希集合。
 func ReferencedHashesFromRows(rows map[RowKey]Row) map[string]bool {
@@ -201,20 +201,27 @@ func ReferencedHashesFromRows(rows map[RowKey]Row) map[string]bool {
 		if row.DeletedAt != nil || len(row.Payload) == 0 {
 			continue
 		}
-		switch row.TableName {
-		case api.Material, api.MaterialPage, api.Question, api.Message:
-			var obj map[string]any
-			if err := json.Unmarshal(row.Payload, &obj); err != nil {
-				continue
-			}
-			for _, field := range []string{"source_file_hash", "image_hash"} {
-				if v, ok := obj[field].(string); ok && len(v) == 64 && sha256Pattern.MatchString(v) {
-					refs[v] = true
+		var obj map[string]any
+		if json.Unmarshal(row.Payload, &obj) != nil {
+			continue
+		}
+		for key, value := range obj {
+			switch {
+			case strings.HasSuffix(key, "_hash"):
+				if hash, ok := value.(string); ok && sha256Pattern.MatchString(hash) {
+					refs[hash] = true
 				}
-			}
-			if v, ok := obj["image_hashes_json"].(string); ok && v != "" {
-				for _, match := range sha256Pattern.FindAllString(v, -1) {
-					refs[match] = true
+			case strings.HasSuffix(key, "_hashes_json"):
+				if encoded, ok := value.(string); ok {
+					if json.Unmarshal([]byte(encoded), &value) != nil {
+						continue
+					}
+				}
+				items, _ := value.([]any)
+				for _, item := range items {
+					if hash, ok := item.(string); ok && sha256Pattern.MatchString(hash) {
+						refs[hash] = true
+					}
 				}
 			}
 		}

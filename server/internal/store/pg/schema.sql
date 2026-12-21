@@ -5,7 +5,7 @@
 -- 服务端不解析学习内容：同步行 payload 按客户端提交原样保存。Sync v2 一侧的表是
 -- sync_account（每账号一行：head 与 generation）、sync_row（行级 LWW 结果与永久
 -- 轻量墓碑）与 sync_device（设备名册，只登记别名与同步位置）；未引用附件的回收
--- 按活跃 sync_row 的四类附件引用列判断，不单独建表（ADR-0120、ADR-0125）。
+-- 按合并后载荷生成的 sync_row_asset 判断。
 
 -- 服务端迁移记录（Z12、ADR-0102）：按编号记录已经执行过的 SQL 迁移文件。
 CREATE TABLE schema_migrations (
@@ -142,18 +142,69 @@ CREATE TABLE sync_row (
   PRIMARY KEY (user_id, table_name, row_id)
 );
 CREATE INDEX idx_sync_row_cursor ON sync_row (user_id, server_seq);
--- 支撑未引用附件回收的四类声明引用查询（material.source_file_hash、
--- material_page.image_hash、question/message.image_hashes_json）。
-CREATE INDEX sync_row_material_source_hash_idx
-  ON sync_row (user_id, (payload->>'source_file_hash'))
-  WHERE deleted_at IS NULL AND payload IS NOT NULL AND table_name = 'material' AND payload->>'source_file_hash' IS NOT NULL;
-CREATE INDEX sync_row_material_page_image_hash_idx
-  ON sync_row (user_id, (payload->>'image_hash'))
-  WHERE deleted_at IS NULL AND payload IS NOT NULL AND table_name = 'material_page' AND payload->>'image_hash' IS NOT NULL;
-CREATE INDEX sync_row_attachment_list_idx
-  ON sync_row (user_id, table_name)
-  WHERE deleted_at IS NULL AND payload IS NOT NULL AND table_name IN ('question', 'message')
-    AND payload->>'image_hashes_json' IS NOT NULL AND payload->>'image_hashes_json' <> '[]';
+CREATE TABLE sync_row_asset (
+  user_id TEXT NOT NULL,
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  PRIMARY KEY (user_id, table_name, row_id, sha256),
+  FOREIGN KEY (user_id, table_name, row_id)
+    REFERENCES sync_row(user_id, table_name, row_id) ON DELETE CASCADE
+);
+CREATE INDEX sync_row_asset_lookup_idx ON sync_row_asset (user_id, sha256);
+
+-- 同步列可存 JSON 数组或 SQLite 序列化后的数组文本，只读取顶层附件列。
+CREATE OR REPLACE FUNCTION sync_asset_hashes(body jsonb) RETURNS SETOF text
+LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE
+  field record;
+  items jsonb;
+BEGIN
+  IF jsonb_typeof(body) <> 'object' THEN RETURN; END IF;
+  FOR field IN SELECT * FROM jsonb_each(body) LOOP
+    IF right(field.key, 5) = '_hash' AND jsonb_typeof(field.value) = 'string' THEN
+      items := jsonb_build_array(field.value);
+    ELSIF right(field.key, 12) = '_hashes_json' THEN
+      items := field.value;
+      IF jsonb_typeof(items) = 'string' THEN
+        BEGIN
+          items := (items #>> '{}')::jsonb;
+        EXCEPTION WHEN data_exception THEN
+          CONTINUE;
+        END;
+      END IF;
+    ELSE
+      CONTINUE;
+    END IF;
+    IF jsonb_typeof(items) = 'array' THEN
+      RETURN QUERY SELECT item #>> '{}'
+        FROM jsonb_array_elements(items) AS a(item)
+        WHERE jsonb_typeof(item) = 'string' AND (item #>> '{}') ~ '^[0-9a-f]{64}$';
+    END IF;
+  END LOOP;
+END;
+$$;
+
+-- AFTER 读取 ON CONFLICT 合并后的载荷，旧设备未提交的附件列仍然有效。
+CREATE OR REPLACE FUNCTION refresh_sync_row_assets() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    DELETE FROM sync_row_asset
+      WHERE user_id = OLD.user_id AND table_name = OLD.table_name AND row_id = OLD.row_id;
+  END IF;
+  IF NEW.deleted_at IS NULL THEN
+    INSERT INTO sync_row_asset (user_id, table_name, row_id, sha256)
+      SELECT DISTINCT NEW.user_id, NEW.table_name, NEW.row_id, h
+      FROM sync_asset_hashes(NEW.payload) AS hashes(h);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER sync_row_assets_after_write
+AFTER INSERT OR UPDATE OF payload, deleted_at ON sync_row
+FOR EACH ROW EXECUTE FUNCTION refresh_sync_row_assets();
 
 -- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标
 -- 与首次、最近出现时间。Sync v2 不再维护快照压缩门槛列。清空云端数据时整表清掉，

@@ -282,6 +282,13 @@ type SyncRow struct {
 	Payload   []byte
 }
 
+type SyncRowAsset struct {
+	UserID    string
+	TableName string
+	RowID     string
+	Sha256    string
+}
+
 type UserActive struct {
 	UserID string
 	Day    pgtype.Date
