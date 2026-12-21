@@ -162,27 +162,53 @@ func (s *Service) Reset(ctx context.Context, userID string) error {
 	return s.store.Reset(ctx, userID)
 }
 
-// ReclaimExpiredOrphans 跨账号回收创建时间超过宽限期且未在任何活跃 sync_row 中被引用的附件。
+// ReclaimExpiredOrphans 跨账号分批回收创建时间超过宽限期且未在任何活跃 sync_row 中被引用的附件。
+// 单轮最多扫描 maxBatches 批；遇到整批均无法回收或上下文结束时立即停止，避免空转。
 func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
 	cutoff := s.now().UTC().Add(-s.attachmentGrace)
-	const batchLimit = 500
-	items, err := s.store.UnreferencedAttachmentsBefore(ctx, cutoff, batchLimit)
-	if err != nil {
-		return 0, err
-	}
-	reclaimed := 0
-	for _, item := range items {
-		if err := s.store.ReclaimUnreferencedAttachment(ctx, item.UserID, item.SHA256, cutoff); err != nil {
-			s.log.Warn("cannot reclaim unreferenced attachment",
-				slog.String("user_id", item.UserID),
-				slog.String("sha256", item.SHA256),
-				slog.String("error", err.Error()),
-			)
-			continue
+	const (
+		batchLimit = 500
+		maxBatches = 20
+	)
+	total := 0
+	failed := make(map[string]bool)
+	for range maxBatches {
+		if err := ctx.Err(); err != nil {
+			return total, err
 		}
-		reclaimed++
+		items, err := s.store.UnreferencedAttachmentsBefore(ctx, cutoff, batchLimit)
+		if err != nil {
+			return total, err
+		}
+		if len(items) == 0 {
+			break
+		}
+		batchReclaimed := 0
+		for _, item := range items {
+			if err := ctx.Err(); err != nil {
+				return total, err
+			}
+			key := item.UserID + "\x00" + item.SHA256
+			if failed[key] {
+				continue
+			}
+			if err := s.store.ReclaimUnreferencedAttachment(ctx, item.UserID, item.SHA256, cutoff); err != nil {
+				failed[key] = true
+				s.log.Warn("cannot reclaim unreferenced attachment",
+					slog.String("user_id", item.UserID),
+					slog.String("sha256", item.SHA256),
+					slog.String("error", err.Error()),
+				)
+				continue
+			}
+			batchReclaimed++
+			total++
+		}
+		if len(items) < batchLimit || batchReclaimed == 0 {
+			break
+		}
 	}
-	return reclaimed, nil
+	return total, nil
 }
 
 // PruneLoop 每天扫描并清理超出宽限期的未引用云端附件。

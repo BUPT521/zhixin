@@ -93,3 +93,31 @@ func TestDedupeRebaselineRows(t *testing.T) {
 		t.Fatalf("另一主键应原样保留: %+v", got[1])
 	}
 }
+
+func TestTouchDeviceUpdatesLastSeenWithoutAdvancingSeq(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u-touch", PasswordHash: "h"}, "touch@b.cn"); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0); err != nil {
+		t.Fatalf("initial touch: %v", err)
+	}
+	oldTime := time.Now().UTC().Add(-10 * time.Minute)
+	if _, err := st.pool.Exec(ctx,
+		`UPDATE sync_device SET last_seen = $1 WHERE user_id = $2 AND device_id = $3`,
+		oldTime, "u-touch", "dev-1"); err != nil {
+		t.Fatalf("backdate last_seen: %v", err)
+	}
+	// Repeat touch with same synced_seq (0) must still refresh last_seen.
+	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0); err != nil {
+		t.Fatalf("repeat touch: %v", err)
+	}
+	devices, err := st.Devices(ctx, "u-touch", 10)
+	if err != nil || len(devices) != 1 {
+		t.Fatalf("list devices: %+v %v", devices, err)
+	}
+	if !devices[0].LastSeen.After(oldTime.Add(5 * time.Minute)) {
+		t.Fatalf("expected last_seen to refresh even when synced_seq did not advance, old=%v got=%v", oldTime, devices[0].LastSeen)
+	}
+}

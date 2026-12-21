@@ -401,7 +401,6 @@ VALUES (
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint),
     last_seen = now()
-WHERE least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint) > sync_device.synced_seq
 `
 
 type TouchSyncDeviceParams struct {

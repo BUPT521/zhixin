@@ -196,8 +196,7 @@ VALUES (
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint),
-    last_seen = now()
-WHERE least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint) > sync_device.synced_seq;
+    last_seen = now();
 
 -- name: ListSyncDevices :many
 SELECT device_id, alias, synced_seq, last_seen
