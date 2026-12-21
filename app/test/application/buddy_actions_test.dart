@@ -1,4 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/agent_tools.dart';
+import 'package:zhixin/ai/buddy_prompt.dart';
+import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/memory_view.dart';
 import 'package:zhixin/application/undo_service.dart';
@@ -6,7 +11,6 @@ import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
-import 'package:zhixin/domain/models/memory_draft.dart';
 import 'package:zhixin/domain/models/zhixin_link.dart';
 
 import '../support/test_db.dart';
@@ -18,6 +22,7 @@ Future<String> _seedMemory(
   required String content,
   bool isPinned = false,
   String? validUntil,
+  String updatedAt = '2026-11-10T09:00:00',
 }) async {
   await insertRow(rig.db, 'memory', {
     'id': id,
@@ -26,9 +31,26 @@ Future<String> _seedMemory(
     'link': null,
     'valid_until': validUntil,
     'created_at': '2026-11-10T09:00:00',
-    'updated_at': '2026-11-10T09:00:00',
+    'updated_at': updatedAt,
   });
   return id;
+}
+
+LlmToolCall _toolCall(String name, Object? arguments) =>
+    LlmToolCall(id: '', name: name, arguments: jsonEncode(arguments));
+
+Future<AgentToolResult> _execTool(
+  BuddyTurnTools tools,
+  LlmToolCall toolCall,
+) async {
+  final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+  final prepared = tools.registry.prepare([toolCall], budget);
+  final batch = await tools.registry.execute(
+    prepared,
+    budget,
+    extraResultTokens: 0,
+  );
+  return batch.outcomes.single.result;
 }
 
 void main() {
@@ -500,5 +522,99 @@ void main() {
     expect(applied.skipped.single.message, contains('改过'));
     expect((await memories.byId(id))!.content, '原来的一条');
     expect(await selectRows(rig.db, 'action_receipt'), isEmpty);
+  });
+
+  test('提示、工具与本轮写库共用同一份可见记忆编号', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final memories = MemoryRepository(rig.db);
+    final receipts = ActionReceiptRepository(rig.db);
+
+    // 甲 + 乙 占 3999 个码位，丙 恰好补满 4000，丁 超出一个码位。
+    final first = '甲' * 1999;
+    final second = '乙' * 2000;
+    const exact = '丙';
+    const overflow = '丁';
+    await _seedMemory(
+      rig,
+      id: 'memory-a',
+      content: first,
+      updatedAt: '2026-11-10T09:05:00',
+    );
+    await _seedMemory(
+      rig,
+      id: 'memory-blank',
+      content: '   ',
+      updatedAt: '2026-11-10T09:04:00',
+    );
+    await _seedMemory(
+      rig,
+      id: 'memory-b',
+      content: second,
+      updatedAt: '2026-11-10T09:03:00',
+    );
+    await _seedMemory(
+      rig,
+      id: 'memory-c',
+      content: exact,
+      updatedAt: '2026-11-10T09:02:00',
+    );
+    await _seedMemory(
+      rig,
+      id: 'memory-d',
+      content: overflow,
+      updatedAt: '2026-11-10T09:01:00',
+    );
+
+    final context = BuddyContext(
+      now: DateTime(2026, 11, 10, 10),
+      memories: await memories.list(),
+    );
+    final prompt = buildBuddySystemPrompt(context);
+    expect(prompt, contains('- [m1]（普通）$first'), reason: '甲是第一条');
+    expect(prompt, contains('- [m2]（普通）$second'), reason: '空白条目不占编号，乙紧随甲之后');
+    expect(
+      prompt,
+      contains('- [m3]（普通）$exact'),
+      reason: '恰好达到 4000 码位预算的条目仍然展示',
+    );
+    expect(prompt, isNot(contains('- [m4]')));
+    expect(prompt, isNot(contains(overflow)), reason: '超出一个码位的条目不展示');
+
+    final tools = BuddyTurnTools(context);
+    final staged = await _execTool(
+      tools,
+      _toolCall(manageMemoryTool, {
+        'action': 'update',
+        'memory_id': 'm2',
+        'content': '改后的乙',
+        'source': 'inferred',
+      }),
+    );
+    expect(staged.errorCode, isNull);
+    final unseen = await _execTool(
+      tools,
+      _toolCall(manageMemoryTool, {
+        'action': 'delete',
+        'memory_id': 'm4',
+        'source': 'inferred',
+      }),
+    );
+    expect(unseen.errorCode, 'memory_not_seen', reason: '本轮没有展示的编号不能改删');
+
+    final reply = tools.finish('好。');
+    expect(reply.memories.single.targetId, 'memory-b');
+    final applied = await applyMemoryDrafts(
+      transactions: rig.transactions,
+      memories: memories,
+      receipts: receipts,
+      drafts: reply.memories,
+    );
+    expect(applied.changes.single.memoryId, 'memory-b');
+    expect((await memories.byId('memory-b'))!.content, '改后的乙');
+    expect((await memories.byId('memory-a'))!.content, first);
+    expect((await memories.byId('memory-c'))!.content, exact);
+    expect((await memories.byId('memory-d'))!.content, overflow);
+    expect(await selectRows(rig.db, 'action_receipt'), hasLength(1));
   });
 }
