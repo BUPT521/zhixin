@@ -535,3 +535,139 @@ func TestParsePDFSavesCacheWhenClientDisconnectsAfterParse(t *testing.T) {
 		t.Fatalf("expected 1 cached page to be saved after disconnect, got %d", cacheBlobs.saved)
 	}
 }
+
+func TestParsePDFReservesInstanceMemoryBudget(t *testing.T) {
+	pdfBytes := []byte("%PDF-1.4\nmemory-budget-payload")
+	pdfSum := sha256.Sum256(pdfBytes)
+	pdfSHA := hex.EncodeToString(pdfSum[:])
+	cfg := config.LLMConfig{
+		DailyMicroYuan:         12000,
+		MicroYuanPerPoint:      2000,
+		PDFParserPageMicroYuan: 2000,
+		MaxInstanceBytes:       int64(len(pdfBytes) - 1),
+	}
+	quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+	blobsMap := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+	parser := &pdfFakeParser{}
+	proxy := newPDFTestProxy(cfg, quota, blobsMap, nil, parser)
+
+	rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected 429 when instance memory budget is insufficient, got %d %s", rec.Code, rec.Body.String())
+	}
+	if parser.calls != 0 || len(quota.reserves) != 0 {
+		t.Fatalf("budget-rejected PDF parse must not reserve or call upstream: calls=%d reserves=%v", parser.calls, quota.reserves)
+	}
+
+	// Expand budget and confirm memory is reserved and released cleanly.
+	proxy.mem = newByteBudget(int64(len(pdfBytes) * 2))
+	parser.out = PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 1, Content: "ok"}}}
+	rec = callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with sufficient budget, got %d %s", rec.Code, rec.Body.String())
+	}
+	if proxy.mem.inUse() != 0 {
+		t.Fatalf("expected memory budget to be fully released after ParsePDF, still in use: %d", proxy.mem.inUse())
+	}
+}
+
+func TestPDFProfileDistinguishesProviderAndModel(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	baseHTTP := NewRoutedHandler(config.LLMConfig{
+		PDFParserProvider: "http",
+		PDFParserProfile:  "v1",
+	}, nil, nil, nil, time.UTC, log)
+	paddleA := NewRoutedHandler(config.LLMConfig{
+		PDFParserProvider: "paddleocr",
+		PaddleOCRToken:    "tok",
+		PDFParserProfile:  "v1",
+	}, nil, nil, nil, time.UTC, log)
+	paddleB := NewRoutedHandler(config.LLMConfig{
+		PDFParserProvider: "paddleocr",
+		PaddleOCRToken:    "tok",
+		PDFParserProfile:  "v1",
+	}, nil, nil, nil, time.UTC, log)
+	paddleB.hostedPDFParser.model = "PP-StructureV4"
+
+	if baseHTTP.pdfProfile() == paddleA.pdfProfile() {
+		t.Fatal("different PDF providers with empty URL must not share cache profile")
+	}
+	if paddleA.pdfProfile() == paddleB.pdfProfile() {
+		t.Fatal("different PaddleOCR models must not share cache profile")
+	}
+}
+
+type pdfPartialFailCache struct {
+	*pdfFakeBlobs
+	cached map[int]CachedPDFPage
+	saved  []CachedPDFPage
+}
+
+func (c *pdfPartialFailCache) ReadPDFPages(_ context.Context, _, _ string, first, last int) ([]CachedPDFPage, error) {
+	var out []CachedPDFPage
+	for p := first; p <= last; p++ {
+		if page, ok := c.cached[p]; ok {
+			out = append(out, page)
+		}
+	}
+	return out, nil
+}
+
+func (c *pdfPartialFailCache) SavePDFPages(_ context.Context, _, _, _ string, pages []CachedPDFPage) error {
+	c.saved = append(c.saved, pages...)
+	return nil
+}
+
+func (c *pdfPartialFailCache) PrunePDFPages(context.Context) error { return nil }
+
+type pdfSpanParser struct {
+	calls int
+}
+
+func (p *pdfSpanParser) ParsePDF(_ context.Context, _, _ string, _ io.Reader, _ int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
+	p.calls++
+	if pageFrom == 1 && pageTo == 1 {
+		return PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 1, Content: "span-1"}}}, nil
+	}
+	return PdfParsedOutput{}, errors.New("span 2 failed")
+}
+
+func TestParsePDFSavesEarlierSpanOnLaterSpanFailure(t *testing.T) {
+	pdfBytes := []byte("%PDF-1.4\npartial-span")
+	pdfSum := sha256.Sum256(pdfBytes)
+	pdfSHA := hex.EncodeToString(pdfSum[:])
+	cfg := config.LLMConfig{
+		DailyMicroYuan:         12000,
+		MicroYuanPerPoint:      2000,
+		PDFParserPageMicroYuan: 2000,
+		PDFParserProfile:       "v1",
+	}
+	quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+	cache := &pdfPartialFailCache{
+		pdfFakeBlobs: &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}},
+		cached:       map[int]CachedPDFPage{2: {Number: 2, Content: "cached-page-2"}},
+	}
+	parser := &pdfSpanParser{}
+	proxy := newPDFTestProxy(cfg, quota, cache, nil, parser)
+
+	body, _ := json.Marshal(map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 3})
+	req := httptest.NewRequest(http.MethodPost, "/v1/materials/pdf/parse", bytes.NewReader(body)).WithContext(
+		auth.WithPrincipal(context.Background(), auth.Principal{UserID: "pdf-user", ContactVerified: true}),
+	)
+	req.Header.Set("X-Zhixin-PDF-Reuse", "1")
+	rec := httptest.NewRecorder()
+	proxy.ParsePDF(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 when second span fails, got %d %s", rec.Code, rec.Body.String())
+	}
+	if parser.calls != 2 {
+		t.Fatalf("expected 2 span calls, got %d", parser.calls)
+	}
+	if len(cache.saved) != 1 || cache.saved[0].Number != 1 || cache.saved[0].Content != "span-1" {
+		t.Fatalf("expected first successful span to be cached on later failure, got %+v", cache.saved)
+	}
+	if quota.used != 0 || quota.reserved != 0 {
+		t.Fatalf("failed parse should still settle 0 and release reservation: used=%d reserved=%d", quota.used, quota.reserved)
+	}
+}

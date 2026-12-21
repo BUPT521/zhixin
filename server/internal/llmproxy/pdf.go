@@ -126,13 +126,17 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	_, err := p.pdfBlobs.Stat(ctx, pr.UserID, sha)
+	statSize, err := p.pdfBlobs.Stat(ctx, pr.UserID, sha)
 	if err != nil {
 		if errors.Is(err, blobs.ErrNotFound) {
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment is not uploaded for this account")
 			return
 		}
 		httpx.WriteInternal(w, r, p.log, err)
+		return
+	}
+	if statSize < 0 || statSize > 64<<20 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
 		return
 	}
 
@@ -145,6 +149,19 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// 将整份 PDF 读入内存（及托管 OCR 的 multipart 缓冲区）纳入实例级字节预算，
+	// 避免低内存实例在并发解析大文件时触发 OOM。
+	reserveBytes := statSize
+	if p.pdfParser == nil && p.hostedPDFParser != nil {
+		reserveBytes = 2 * statSize
+	}
+	releaseMem, reservedMem := p.mem.reserve(reserveBytes)
+	if !reservedMem {
+		httpx.TooMany(w, r, 5)
+		return
+	}
+	defer releaseMem()
 
 	reuse := p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
 	if reuse {
@@ -218,6 +235,11 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	for _, span := range missing {
 		out, parseErr := parser.ParsePDF(parseCtx, pr.UserID, sha, bytes.NewReader(raw), size, span.first, span.last)
 		if parseErr != nil {
+			if reuse && len(fresh) > 0 {
+				// 前序不连续页段已成功拿到上游结果：即使后续页段失败按 0 结算，
+				// 也先落缓存，避免客户端重试时对前序页重复触发付费解析。
+				p.savePDFCache(ctx, pr.UserID, sha, profile, fresh)
+			}
 			p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
 			if ctx.Err() != nil {
 				return
@@ -243,11 +265,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	if reuse && len(fresh) > 0 {
 		// 上游已完成解析且即将按 actualCost 结算，客户端此刻断开也应尽量写回缓存。
-		cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), pdfCacheWriteTimeout)
-		if err := p.pdfCache.SavePDFPages(cacheCtx, pr.UserID, sha, profile, fresh); err != nil {
-			p.log.Warn("PDF cache write failed", "error", err)
-		}
-		cacheCancel()
+		p.savePDFCache(ctx, pr.UserID, sha, profile, fresh)
 	}
 	actualCost := int64(len(fresh)) * perPage
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
@@ -366,20 +384,39 @@ type httpPDFParser struct {
 	timeout time.Duration
 }
 
+func (p *Proxy) savePDFCache(ctx context.Context, userID, sha, profile string, pages []CachedPDFPage) {
+	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), pdfCacheWriteTimeout)
+	defer cacheCancel()
+	if err := p.pdfCache.SavePDFPages(cacheCtx, userID, sha, profile, pages); err != nil {
+		p.log.Warn("PDF cache write failed", "error", err)
+	}
+}
+
 // ParsePDF 把 PDF 原始字节与请求页范围发送给上游精细解析服务。上游只应处理
 // [pageFrom, pageTo] 内的页面；响应中的 pages、images 与 cost_micro_yuan 之外的
 // 字段一律忽略。
-func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, pdfBytes io.Reader, _ int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
+func (h httpPDFParser) ParsePDF(ctx context.Context, _ string, sha256 string, pdfBytes io.Reader, size int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
 	if h.timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, h.timeout)
 		defer cancel()
 	}
-	raw, err := io.ReadAll(io.LimitReader(pdfBytes, 64<<20))
-	if err != nil {
-		return PdfParsedOutput{}, err
+	const maxUploadBytes = 64 << 20
+	if size > maxUploadBytes {
+		return PdfParsedOutput{}, fmt.Errorf("pdf exceeds %d bytes", maxUploadBytes)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, bytes.NewReader(raw))
+	bodyReader := pdfBytes
+	if _, isBytesReader := pdfBytes.(*bytes.Reader); !isBytesReader {
+		raw, err := io.ReadAll(io.LimitReader(pdfBytes, maxUploadBytes+1))
+		if err != nil {
+			return PdfParsedOutput{}, err
+		}
+		if len(raw) > maxUploadBytes {
+			return PdfParsedOutput{}, fmt.Errorf("pdf exceeds %d bytes", maxUploadBytes)
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, bodyReader)
 	if err != nil {
 		return PdfParsedOutput{}, err
 	}

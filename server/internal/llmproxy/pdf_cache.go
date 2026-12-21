@@ -43,7 +43,19 @@ func (p *Proxy) lockPDF(ctx context.Context, sha string) (func(), error) {
 }
 
 func (p *Proxy) pdfProfile() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("pdf-page-v1\x00"+p.cfg.PDFParserURL+"\x00"+p.cfg.PDFParserProfile)))
+	provider := p.cfg.PDFParserProvider
+	if provider == "" && p.hostedPDFParser != nil {
+		provider = "paddleocr"
+	}
+	key := "pdf-page-v1\x00" + provider + "\x00" + p.cfg.PDFParserURL + "\x00" + p.cfg.PDFParserProfile
+	if provider == "paddleocr" {
+		model := paddleOCRModel
+		if p.hostedPDFParser != nil && p.hostedPDFParser.model != "" {
+			model = p.hostedPDFParser.model
+		}
+		key += "\x00" + model
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 }
 
 type pdfRange struct{ first, last int }

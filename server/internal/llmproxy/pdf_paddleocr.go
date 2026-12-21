@@ -104,15 +104,27 @@ func (h *paddleOCRHostedParser) ParsePDF(
 	if size > paddleOCRMaxPDFBytes {
 		return PdfParsedOutput{}, fmt.Errorf("pdf is %d bytes, exceeding paddleocr upload limit", size)
 	}
-	raw, err := io.ReadAll(io.LimitReader(pdfBytes, paddleOCRMaxPDFBytes+1))
-	if err != nil {
-		return PdfParsedOutput{}, err
-	}
-	if len(raw) == 0 {
-		return PdfParsedOutput{}, errors.New("pdf is empty")
-	}
-	if len(raw) > paddleOCRMaxPDFBytes {
-		return PdfParsedOutput{}, errors.New("pdf exceeds paddleocr upload limit")
+	var src io.ReadSeeker
+	if rs, ok := pdfBytes.(*bytes.Reader); ok {
+		if rs.Size() == 0 {
+			return PdfParsedOutput{}, errors.New("pdf is empty")
+		}
+		if rs.Size() > paddleOCRMaxPDFBytes {
+			return PdfParsedOutput{}, errors.New("pdf exceeds paddleocr upload limit")
+		}
+		src = rs
+	} else {
+		raw, err := io.ReadAll(io.LimitReader(pdfBytes, paddleOCRMaxPDFBytes+1))
+		if err != nil {
+			return PdfParsedOutput{}, err
+		}
+		if len(raw) == 0 {
+			return PdfParsedOutput{}, errors.New("pdf is empty")
+		}
+		if len(raw) > paddleOCRMaxPDFBytes {
+			return PdfParsedOutput{}, errors.New("pdf exceeds paddleocr upload limit")
+		}
+		src = bytes.NewReader(raw)
 	}
 	batch := h.pagesPerJob
 	if batch <= 0 {
@@ -121,7 +133,10 @@ func (h *paddleOCRHostedParser) ParsePDF(
 	out := PdfParsedOutput{Pages: make([]api.PdfParsePage, 0)}
 	for start := pageFrom; start <= pageTo; start += batch {
 		end := min(start+batch-1, pageTo)
-		texts, err := h.parseRange(ctx, raw, start, end)
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
+			return PdfParsedOutput{}, err
+		}
+		texts, err := h.parseRange(ctx, src, start, end)
 		if err != nil {
 			return PdfParsedOutput{}, err
 		}
@@ -135,8 +150,8 @@ func (h *paddleOCRHostedParser) ParsePDF(
 	return out, nil
 }
 
-func (h *paddleOCRHostedParser) parseRange(ctx context.Context, raw []byte, first, last int) ([]string, error) {
-	jobID, err := h.submit(ctx, raw, first, last)
+func (h *paddleOCRHostedParser) parseRange(ctx context.Context, pdf io.Reader, first, last int) ([]string, error) {
+	jobID, err := h.submit(ctx, pdf, first, last)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +162,7 @@ func (h *paddleOCRHostedParser) parseRange(ctx context.Context, raw []byte, firs
 	return h.fetch(ctx, resultURL, last-first+1)
 }
 
-func (h *paddleOCRHostedParser) submit(ctx context.Context, raw []byte, first, last int) (string, error) {
+func (h *paddleOCRHostedParser) submit(ctx context.Context, pdf io.Reader, first, last int) (string, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField("model", h.model); err != nil {
@@ -163,7 +178,7 @@ func (h *paddleOCRHostedParser) submit(ctx context.Context, raw []byte, first, l
 	if err != nil {
 		return "", err
 	}
-	if _, err := part.Write(raw); err != nil {
+	if _, err := io.Copy(part, io.LimitReader(pdf, paddleOCRMaxPDFBytes+1)); err != nil {
 		return "", err
 	}
 	if err := writer.Close(); err != nil {
