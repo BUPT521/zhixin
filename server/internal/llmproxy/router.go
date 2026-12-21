@@ -82,6 +82,8 @@ type Router struct {
 	// shuffle 打乱同一优先级内的候选，测试里换成确定的顺序。
 	shuffle func([]liveRoute)
 	// sticky 按会话和模型记录故障期间接手的路由，超过有效期后恢复原调度顺序。
+	// 该表只保存在进程内存里，重启后清空；横向扩容时各实例独立粘滞或改用共享
+	// 状态，见 ADR-0060 与 server/运维手册.md §4.21。
 	stickyMu sync.Mutex
 	sticky   map[stickySession]stickyRoute
 	now      func() time.Time
