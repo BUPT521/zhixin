@@ -1,7 +1,9 @@
-import { $, api, el, number, toast, setBanner, clearBanner } from './shared.js';
+import { $, api, askConfirm, el, number, toast, setBanner, clearBanner } from './shared.js';
 
 const state = {
   issues: [],
+  selected: new Set(),
+  batch: null,
   nextCursor: '',
   total: 0,
   request: null,
@@ -30,10 +32,92 @@ function issueState(issue) {
   return '未解决';
 }
 
+function targets(resolved) {
+  return state.issues.filter(issue => state.selected.has(issue.id) && !!issue.resolved !== resolved);
+}
+
+function updateSelection() {
+  const count = state.selected.size;
+  const all = $('#errors-all');
+  all.checked = count > 0 && count === state.issues.length;
+  all.indeterminate = count > 0 && !all.checked;
+  $('#errors-count').textContent = `已选 ${count} / ${state.issues.length}`;
+  $('#errors-resolve').disabled = !!state.request || !targets(true).length;
+  $('#errors-reopen').disabled = !!state.request || !targets(false).length;
+}
+
+$('#errors-all').addEventListener('change', event => {
+  const checked = event.target.checked;
+  state.selected = new Set(checked ? state.issues.map(issue => issue.id) : []);
+  for (const box of document.querySelectorAll('#errors-rows input')) box.checked = checked;
+  updateSelection();
+});
+
+function setBatch(controller) {
+  state.batch = controller;
+  $('#tab-errors .panel-head').inert = !!controller;
+  $('#errors-report').inert = !!controller;
+}
+
+async function updateSelected(resolved) {
+  if (state.batch || state.request) return;
+  const issues = targets(resolved);
+  if (!issues.length) return;
+  const action = resolved ? '标记为已解决' : '重新打开';
+  const batch = new AbortController();
+  setBatch(batch);
+  const failed = [];
+  let reason = '';
+  try {
+    if (!await askConfirm({
+      title: '批量更新问题状态',
+      message: `已选 ${state.selected.size} 个问题，其中 ${issues.length} 个将${action}。更改会同步到 GlitchTip。`,
+      ok: action,
+    }) || batch.signal.aborted) return;
+    clearBanner('errors-result');
+    for (const [index, issue] of issues.entries()) {
+      setBanner('errors-status-banner', `正在更新问题 ${index + 1} / ${issues.length}…`);
+      try {
+        await updateStatus(issue.id, resolved, batch.signal);
+      } catch (err) {
+        failed.push('#' + issue.id);
+        reason ||= err.message;
+      }
+      if (batch.signal.aborted) return;
+    }
+  } finally {
+    if (state.batch === batch) setBatch(null);
+  }
+  const summary = `已更新 ${issues.length - failed.length} 个问题。`;
+  loadErrors(false);
+  if (failed.length) {
+    setBanner('errors-result', summary + `${failed.length} 个更新失败（${failed.join('、')}）。${reason}`, { tone: 'error' });
+  } else {
+    setBanner('errors-result', summary);
+  }
+}
+
+$('#errors-resolve').addEventListener('click', () => updateSelected(true));
+$('#errors-reopen').addEventListener('click', () => updateSelected(false));
+
+function updateStatus(id, resolved, signal) {
+  const status = resolved ? 'resolved' : 'unresolved';
+  return api('PUT', '/errors/issues/' + encodeURIComponent(id), { status }, signal);
+}
+
 function issueRow(issue) {
   const tags = el('div', { class: 'error-status-tags' },
     el('span', { class: 'tag' }, issueState(issue)));
   return el('tr', {},
+    el('td', { 'data-label': '选择' },
+      el('label', { class: 'check' }, el('input', {
+        type: 'checkbox', 'aria-label': `选择问题 ${issue.id}`, checked: state.selected.has(issue.id),
+        onchange: event => {
+          if (event.target.checked) state.selected.add(issue.id);
+          else state.selected.delete(issue.id);
+          updateSelection();
+        },
+      }))),
     el('td', { 'data-label': '类型与摘要', class: 'error-issue-cell' },
       el('button', {
         type: 'button',
@@ -68,22 +152,26 @@ function renderErrors() {
     ? `共 ${number.format(total)} 个问题，按最近出现时间倒序`
     : '';
   if (!shown) {
-    body.append(el('tr', {}, el('td', { class: 'empty', colspan: '6' }, '没有符合条件的错误问题。')));
+    body.append(el('tr', {}, el('td', { class: 'empty', colspan: '7' }, '没有符合条件的错误问题。')));
   } else {
     for (const issue of state.issues) body.append(issueRow(issue));
   }
+  $('#errors-batch').hidden = !shown;
   $('#errors-more').hidden = !state.nextCursor;
   $('#errors-report').hidden = false;
   $('#errors-unconfigured').hidden = true;
 }
 
 async function loadErrors(append = false) {
-  if (append && !state.nextCursor) return;
+  if (state.batch || (append && !state.nextCursor)) return;
   state.request?.abort();
   const current = new AbortController();
   state.request = current;
+  updateSelection();
   const status = $('#errors-status-banner');
   if (!append) {
+    clearBanner('errors-result');
+    state.selected.clear();
     state.issues = [];
     state.nextCursor = '';
     state.total = 0;
@@ -99,7 +187,9 @@ async function loadErrors(append = false) {
   try {
     const data = await api('GET', '/errors/issues?' + params, null, current.signal);
     if (state.request !== current) return;
-    state.issues = append ? [...state.issues, ...(data.issues || [])] : (data.issues || []);
+    const issues = new Map(state.issues.map(issue => [issue.id, issue]));
+    for (const issue of data.issues || []) issues.set(issue.id, issue);
+    state.issues = [...issues.values()];
     state.nextCursor = data.next_cursor || '';
     state.total = data.total || 0;
     renderErrors();
@@ -116,7 +206,10 @@ async function loadErrors(append = false) {
     }
     setBanner(status, '读取错误问题失败：' + err.message, { tone: 'error' });
   } finally {
-    if (state.request === current) state.request = null;
+    if (state.request === current) {
+      state.request = null;
+      updateSelection();
+    }
   }
 }
 
@@ -139,9 +232,8 @@ $('#error-toggle-status').addEventListener('click', async () => {
   button.disabled = true;
   state.detailRequest?.abort();
   state.detailRequest = null;
-  const status = issue.resolved ? 'unresolved' : 'resolved';
   try {
-    const updated = await api('PUT', '/errors/issues/' + encodeURIComponent(issue.id), { status });
+    const updated = await updateStatus(issue.id, !issue.resolved);
     if ($('#app').hidden) return;
     if (state.issue === issue) {
       state.issue = updated;
@@ -351,6 +443,10 @@ $('#error-detail-dialog').addEventListener('close', () => {
 });
 
 function resetErrors() {
+  state.batch?.abort();
+  setBatch(null);
+  state.selected.clear();
+  clearBanner('errors-result');
   state.request?.abort();
   state.request = null;
   state.issues = [];

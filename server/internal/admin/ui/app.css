@@ -2905,6 +2905,9 @@ dialog.sheet[open] {
   }
 }
 
+#errors-all:indeterminate {
+  background: linear-gradient(currentColor, currentColor) center / 10px 2px no-repeat;
+}
 .error-issue-cell { min-width: 240px; }
 .error-issue-link {
   padding: 0;

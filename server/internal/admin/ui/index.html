@@ -395,7 +395,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">错误上报</h1>
-          <p class="hint">查看客户端问题、事件与堆栈，在详情中标记已解决或重新打开。状态与 GlitchTip 同步。</p>
+          <p class="hint">查看客户端问题、事件与堆栈，勾选问题后可批量标记已解决或重新打开。状态与 GlitchTip 同步。</p>
           <p id="errors-summary" class="summary" aria-live="polite"></p>
         </div>
         <div class="panel-actions">
@@ -420,10 +420,19 @@
           </div>
         </div>
       </div>
+      <p id="errors-result" class="status-banner inline-notice" role="status" hidden></p>
       <div id="errors-report" hidden>
+        <div class="toolbar" id="errors-batch" hidden>
+          <label class="check"><input id="errors-all" type="checkbox">全选已加载问题</label>
+          <span class="hint" id="errors-count" aria-live="polite"></span>
+          <div class="panel-actions">
+            <button id="errors-resolve" class="ghost sm" type="button" disabled>标记已解决</button>
+            <button id="errors-reopen" class="ghost sm" type="button" disabled>重新打开</button>
+          </div>
+        </div>
         <div class="scroll table-frame" role="region" aria-label="错误问题列表" tabindex="0">
           <table class="grid usage-table errors-table">
-            <thead><tr><th scope="col">类型与摘要</th><th scope="col">事件数</th><th scope="col">首次出现</th><th scope="col">最近出现</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">选择</th><th scope="col">类型与摘要</th><th scope="col">事件数</th><th scope="col">首次出现</th><th scope="col">最近出现</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody id="errors-rows"></tbody>
           </table>
         </div>
