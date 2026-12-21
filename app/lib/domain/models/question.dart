@@ -3,6 +3,7 @@ library;
 
 import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
+import 'chat_message.dart';
 import 'zhixin_link.dart';
 
 export '../rules/mastery_rules.dart'
@@ -221,11 +222,18 @@ class Attempt {
 }
 
 /// 题目与最近作答组合，用于今日待复习、错题本与模型上下文。
+/// 一次已提交作答与它的题目；[helpKinds] 是这次作答收到的帮助消息档位，
+/// 按时间先后排列，用来区分独立做对与提示下做对。
 class AttemptWithQuestion {
-  const AttemptWithQuestion({required this.attempt, required this.question});
+  const AttemptWithQuestion({
+    required this.attempt,
+    required this.question,
+    this.helpKinds = const [],
+  });
 
   final Attempt attempt;
   final Question question;
+  final List<MessageHelpKind> helpKinds;
 }
 
 /// 两个作答查询均按提交时刻、编号倒序返回。

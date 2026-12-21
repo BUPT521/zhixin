@@ -436,6 +436,28 @@ class ConversationRepository {
     return rows.map(messageFromRow).toList(growable: false);
   }
 
+  /// 几次作答各自收到的帮助消息档位，按作答编号分组、按时间先后排列。
+  ///
+  /// 回答里判断“后来有没有独立做对”时要看那次求助是提示、讲解还是批改；
+  /// 这里只读档位，既不读正文，也不用按作答逐条查线程。
+  Future<Map<String, List<MessageHelpKind>>> helpKindsForAttempts(
+    Iterable<String> attemptIds,
+  ) async {
+    final ids = attemptIds.toSet().toList(growable: false);
+    if (ids.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db.helpMessagesForAttempts(jsonEncode(ids)).get(),
+    );
+    final grouped = <String, List<MessageHelpKind>>{};
+    for (final row in rows) {
+      final attemptId = row.attemptId;
+      final kind = MessageHelpKind.fromNullableValue(row.helpKind);
+      if (attemptId == null || kind == null) continue;
+      grouped.putIfAbsent(attemptId, () => <MessageHelpKind>[]).add(kind);
+    }
+    return grouped;
+  }
+
   /// 追加一条消息；正文、图片与结构化补充至少要有一项。
   ///
   /// 聚焦的题目与作答不再写消息列，改为写进 `structured_json`（ADR-0155）。

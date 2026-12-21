@@ -45,6 +45,17 @@ JOIN attempt a ON a.id = c.attempt_id
 WHERE a.question_id = :questionId AND m.deleted_at IS NULL
 ORDER BY m.created_at ASC, m.id ASC;
 
+-- 某几次作答各自收到的帮助消息档位：回答里区分“独立做对”与“提示下做对”时
+-- 按作答编号分组读取，只取带 help_kind 的消息，不读正文。
+helpMessagesForAttempts(REQUIRED :attemptIds AS TEXT):
+SELECT c.attempt_id AS attempt_id, m.id, m.help_kind, m.created_at
+FROM message m
+JOIN conversation c ON c.id = m.conversation_id
+WHERE c.attempt_id IN (SELECT value FROM json_each(:attemptIds))
+  AND m.deleted_at IS NULL
+  AND m.help_kind IS NOT NULL
+ORDER BY m.created_at ASC, m.id ASC;
+
 lastUserMessageOf:
 SELECT * FROM message
 WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'

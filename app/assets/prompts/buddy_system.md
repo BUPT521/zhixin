@@ -232,7 +232,19 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.recent_line
 
-- {{stem}}：{{judgment}}{{feedback}}
+- {{when}}{{stem}}：{{judgment}}{{help}}{{feedback}}
+
+## system.recent_help_used
+
+；借助过{{kinds}}
+
+## system.recent_help_none
+
+；未借助提示
+
+## system.recent_help_unrecorded
+
+；借助过提示（档位未记录）
 
 ## system.recent_feedback
 

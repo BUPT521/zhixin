@@ -7377,6 +7377,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.messages.mapFromRow);
   }
 
+  Selectable<HelpMessagesForAttemptsResult> helpMessagesForAttempts(
+    String attemptIds,
+  ) {
+    return customSelect(
+      'SELECT c.attempt_id AS attempt_id, m.id, m.help_kind, m.created_at FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE c.attempt_id IN (SELECT value FROM json_each(?1)) AND m.deleted_at IS NULL AND m.help_kind IS NOT NULL ORDER BY m.created_at ASC, m.id ASC',
+      variables: [Variable<String>(attemptIds)],
+      readsFrom: {this.conversations, this.messages},
+    ).map(
+      (QueryRow row) => HelpMessagesForAttemptsResult(
+        attemptId: row.readNullable<String>('attempt_id'),
+        id: row.read<String>('id'),
+        helpKind: row.readNullable<String>('help_kind'),
+        createdAt: row.read<String>('created_at'),
+      ),
+    );
+  }
+
   Selectable<MessageRow> lastUserMessageOf(String conversationId) {
     return customSelect(
       'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at DESC, id DESC LIMIT 1',
@@ -8793,6 +8810,19 @@ class EvidenceQuestionSourceByIdResult {
     required this.stem,
     required this.referenceSolution,
     required this.updatedAt,
+  });
+}
+
+class HelpMessagesForAttemptsResult {
+  final String? attemptId;
+  final String id;
+  final String? helpKind;
+  final String createdAt;
+  HelpMessagesForAttemptsResult({
+    this.attemptId,
+    required this.id,
+    this.helpKind,
+    required this.createdAt,
   });
 }
 
