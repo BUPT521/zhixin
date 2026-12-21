@@ -490,10 +490,9 @@ void runVectorIndexContract(
           ),
         ),
       );
-      final allowedByConversation = {
-        '${_message.sourceKey}#0',
-        '${_pageB.sourceKey}#0',
-      };
+      // 43 起索引不保存讨论编号（B19），这一层只按本轮带入的来源放行，
+      // 讨论范围在召回之后由 SQL 判断。
+      final allowedByConversation = {'${_pageB.sourceKey}#0'};
       if (supportsFilter) {
         expect(conversation, allowedByConversation);
       } else {

@@ -235,6 +235,7 @@ class AttemptRepository {
     String? modelBasis,
     String? firstErrorPoint,
     QuestionMastery? suggestedMastery,
+    List<String> suggestedTags = const [],
     String? model,
     String feedback = '',
     WriteTransaction? transaction,
@@ -249,6 +250,10 @@ class AttemptRepository {
           ? null
           : firstErrorPoint!.trim(),
       suggestedMastery: suggestedMastery,
+      suggestedTags: [
+        for (final tag in suggestedTags)
+          if (tag.trim().isNotEmpty) tag.trim(),
+      ],
       model: model,
       gradedAt: txn.now.toUtc(),
     );

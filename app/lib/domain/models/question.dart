@@ -49,6 +49,7 @@ class AttemptGrading {
     this.suggestedMastery,
     this.model,
     this.gradedAt,
+    this.suggestedTags = const [],
     this.extra = const {},
   });
 
@@ -58,6 +59,9 @@ class AttemptGrading {
   final QuestionMastery? suggestedMastery;
   final String? model;
   final DateTime? gradedAt;
+
+  /// 模型建议的标签名称；由界面决定是否写入题目（清单 B21）。
+  final List<String> suggestedTags;
   final Map<String, Object?> extra;
 
   static const Set<String> _knownKeys = {
@@ -67,6 +71,7 @@ class AttemptGrading {
     'suggested_mastery',
     'model',
     'graded_at',
+    'suggested_tags',
   };
 
   /// 解析 `grading_json` 或已经解析好的对象；不是对象时返回 `null`。
@@ -100,6 +105,11 @@ class AttemptGrading {
       gradedAt: data['graded_at'] is String
           ? DateTime.tryParse(data['graded_at'] as String)
           : null,
+      suggestedTags: [
+        if (data['suggested_tags'] case final List values)
+          for (final value in values)
+            if (value is String && value.trim().isNotEmpty) value.trim(),
+      ],
       extra: {
         for (final entry in data.entries)
           if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
@@ -117,6 +127,7 @@ class AttemptGrading {
     if (suggestedMastery != null) 'suggested_mastery': suggestedMastery!.value,
     if (model != null) 'model': model,
     if (gradedAt != null) 'graded_at': gradedAt!.toUtc().toIso8601String(),
+    if (suggestedTags.isNotEmpty) 'suggested_tags': suggestedTags,
   };
 
   bool get isEmpty =>
@@ -126,6 +137,7 @@ class AttemptGrading {
       suggestedMastery == null &&
       model == null &&
       gradedAt == null &&
+      suggestedTags.isEmpty &&
       extra.isEmpty;
 
   /// 与 [change] 合并，保留本版不认识的键。
@@ -136,6 +148,9 @@ class AttemptGrading {
     suggestedMastery: change.suggestedMastery ?? suggestedMastery,
     model: change.model ?? model,
     gradedAt: change.gradedAt ?? gradedAt,
+    suggestedTags: change.suggestedTags.isEmpty
+        ? suggestedTags
+        : change.suggestedTags,
     extra: {...extra, ...change.extra},
   );
 }

@@ -247,12 +247,6 @@ class ZvecVectorIndex implements VectorIndex {
         nullable: true,
       ),
       const ZvecFieldSpec(
-        name: 'conversation_id',
-        type: ZvecBridgeFieldType.string,
-        indexKind: ZvecBridgeIndexKind.invert,
-        nullable: true,
-      ),
-      const ZvecFieldSpec(
         name: _contentField,
         type: ZvecBridgeFieldType.string,
         indexKind: ZvecBridgeIndexKind.fts,
@@ -768,20 +762,13 @@ class ZvecVectorIndex implements VectorIndex {
       ],
       ZvecFieldValue.string('source_key', locator.sourceKey),
       ZvecFieldValue.string('kind', locator.kind),
-      if (locator.materialId == null)
+      if (locator.kind != 'material_page' || locator.materialId == null)
         ZvecFieldValue.nullField(
           'material_id',
           type: ZvecBridgeFieldType.string,
         )
       else
         ZvecFieldValue.string('material_id', locator.materialId!),
-      if (locator.conversationId == null)
-        ZvecFieldValue.nullField(
-          'conversation_id',
-          type: ZvecBridgeFieldType.string,
-        )
-      else
-        ZvecFieldValue.string('conversation_id', locator.conversationId!),
       ZvecFieldValue.string(_contentField, content),
       ZvecFieldValue.string('source_version', sourceVersion),
       // 命中读取已改由 source_key 还原定位；locator_json 是非空旧字段，保留
@@ -1085,16 +1072,15 @@ class ZvecVectorIndex implements VectorIndex {
     return clauses.length == 1 ? clauses.first : '(${clauses.join(' or ')})';
   }
 
-  String _conversationFilter(String? conversationId, Set<String> sourceKeys) {
+  String _conversationFilter(String? _, Set<String> sourceKeys) {
     final clauses = <String>[];
-    if (conversationId != null && conversationId.isNotEmpty) {
-      clauses.add("conversation_id = '${_escape(conversationId)}'");
-    }
+    // 43 起索引不再保存 conversation_id（B19），讨论范围在召回之后用 SQL 按
+    // link 判断；这里只保留本轮带入的来源键，其余候选交给范围过滤。
     if (sourceKeys.isNotEmpty) {
       clauses.add(_sourceKeysClause(sourceKeys));
     }
-    // 两个条件都为空时业务规则一条也不放行；用不可能命中的等值表达式表示。
-    return clauses.isEmpty ? "source_key = ''" : clauses.join(' or ');
+    // 没有带入来源时不做向量层收窄，命中后由 `hitsInScope` 统一判断。
+    return clauses.isEmpty ? "kind != ''" : clauses.join(' or ');
   }
 
   static String _escape(String value) {

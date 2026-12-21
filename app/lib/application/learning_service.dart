@@ -644,6 +644,7 @@ class LearningService {
             modelBasis: grade.modelBasis,
             firstErrorPoint: grade.firstErrorPoint,
             suggestedMastery: grade.suggestedMastery,
+            suggestedTags: grade.suggestedTags,
             feedback: grade.feedback,
             transaction: txn,
           );
@@ -837,10 +838,15 @@ class LearningService {
       includeDone: false,
       transaction: transaction,
     );
-    return [
-      for (final item in items)
-        if (item.questionId == questionId) item.id,
-    ];
+    final result = <String>[];
+    for (final item in items) {
+      if (item.questionId != questionId) continue;
+      final linked = await tasks.linksOf(item.id, transaction: transaction);
+      // 关联多道题的待办只完成本次这一道题时不能整条勾掉（B22）。
+      if (linked.questions.length != 1 || linked.materials > 0) continue;
+      result.add(item.id);
+    }
+    return result;
   }
 
   /// 用户手动标定题目掌握度；达到 `mastered` 时清空 `nextReviewAt` 退出每日队列。

@@ -367,13 +367,12 @@ void main() {
       }
     }
 
-    // 材料范围与回答前无目标范围都有可下推的预过滤，必须真的比较过候选，
-    // 否则这组测试会变成空转。
+    // 材料范围仍然可以下推预过滤；回答前无目标范围改由召回后的 SQL 判断，
+    // 不再有可下推的预过滤。
     expect(checkedByScope['一份材料'], greaterThan(0));
-    expect(checkedByScope['回答前无目标归属'], greaterThan(0));
   });
 
-  test('回答前检索没有目标、当前讨论与带入来源时，预过滤一条也不放行', () async {
+  test('回答前检索没有目标时不下推预过滤，范围在召回后判断', () async {
     final raw = await openTestDb();
     addTearDown(raw.close);
     final db = requireAppDatabase(raw);
@@ -381,10 +380,9 @@ void main() {
     final fixture = await _seedFixture(raw, random);
     const scope = EvidenceScope.answer();
     final prefilter = vectorPrefilterFor(scope);
-    expect(prefilter, isNotNull);
+    expect(prefilter, isNull);
     for (final hit in fixture.hits) {
       expect(await hitInScope(db, hit, scope), isFalse);
-      expect(prefilter!.allows(_locatorOf(hit)), isFalse);
     }
   });
 
@@ -428,7 +426,7 @@ void main() {
     );
   });
 
-  test('回答前无目标范围按当前讨论与本轮带入来源放行', () {
+  test('回答前无目标范围不做向量预过滤，范围在召回后按 link 判断', () {
     final prefilter = vectorPrefilterFor(
       EvidenceScope.answer(
         conversationId: 'conversation-1',
@@ -438,62 +436,7 @@ void main() {
         },
       ),
     );
-    expect(prefilter, isA<ConversationVectorPrefilter>());
-    expect(
-      prefilter!.allows(
-        const SemanticLocator(
-          kind: 'message',
-          sourceKey: 'message:in-conversation',
-          conversationId: 'conversation-1',
-          messageId: 'in-conversation',
-        ),
-      ),
-      isTrue,
-    );
-    expect(
-      prefilter.allows(
-        const SemanticLocator(
-          kind: 'message',
-          sourceKey: 'message:other',
-          conversationId: 'conversation-2',
-          messageId: 'other',
-        ),
-      ),
-      isFalse,
-    );
-    expect(
-      prefilter.allows(
-        const SemanticLocator(
-          kind: 'answer',
-          sourceKey: 'attempt:attempt-1',
-          conversationId: 'conversation-2',
-          attemptId: 'attempt-1',
-        ),
-      ),
-      isTrue,
-    );
-    expect(
-      prefilter.allows(
-        const SemanticLocator(
-          kind: 'material_page',
-          sourceKey: 'material_page:material-1:3',
-          materialId: 'material-1',
-          pageNo: 3,
-        ),
-      ),
-      isTrue,
-    );
-    expect(
-      prefilter.allows(
-        const SemanticLocator(
-          kind: 'material_page',
-          sourceKey: 'material_page:material-2:1',
-          materialId: 'material-2',
-          pageNo: 1,
-        ),
-      ),
-      isFalse,
-    );
+    expect(prefilter, isNull);
   });
 
   test('用户查找全部记录与一个目标时不下推预过滤', () {

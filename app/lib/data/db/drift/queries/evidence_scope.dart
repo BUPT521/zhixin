@@ -321,13 +321,9 @@ VectorPrefilter? vectorPrefilterFor(EvidenceScope scope) {
     };
   }
   if (scope.goalId != null) return null;
-  return ConversationVectorPrefilter(
-    conversationId: scope.conversationId,
-    sourceKeys: {
-      for (final identity in scope.broughtIdentities)
-        if (identity.isNotEmpty) identity,
-    },
-  );
+  // 43 起索引不再保存讨论编号（B19），讨论范围的候选在召回之后用 SQL 按
+  // `link` 判断，向量层只负责召回。
+  return null;
 }
 
 Future<Set<String>> hitsInScope(

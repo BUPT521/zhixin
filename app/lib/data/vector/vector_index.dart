@@ -135,8 +135,9 @@ final class ConversationVectorPrefilter extends VectorPrefilter {
   final Set<String> sourceKeys;
 
   @override
+  // 43 起索引不再保存讨论编号（B19），讨论范围在召回之后按 link 判断；
+  // 这一层只放行本轮明确带入的来源。
   bool allows(SemanticLocator locator) =>
-      (conversationId != null && locator.conversationId == conversationId) ||
       sourceKeys.contains(locator.sourceKey);
 }
 

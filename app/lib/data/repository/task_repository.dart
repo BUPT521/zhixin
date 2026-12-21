@@ -253,4 +253,21 @@ class TaskRepository {
     final open = await items(includeDone: false);
     return open.firstOrNull;
   }
+
+  /// 一条待办通过 `about` 关联的题目与材料。
+  ///
+  /// 作答自动完成待办之前用它判断：关联多道题或同时关联材料的待办不随其中
+  /// 一道题自动完成（清单 B22）。
+  Future<({List<String> questions, int materials})> linksOf(
+    String id, {
+    WriteTransaction? transaction,
+  }) async {
+    final executor = writeExecutor(transaction, _db);
+    final related = await links.relations(executor, 'plan_item', [id]);
+    final item = related[id];
+    return (
+      questions: item?.questions ?? const <String>[],
+      materials: item?.materials.length ?? 0,
+    );
+  }
 }

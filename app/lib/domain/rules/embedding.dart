@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import '../models/evidence_id.dart';
 
 /// 文本处理版本：切块方式、规范化方式或索引字段改变时递增，旧索引据此失效。
-const String semanticTextVersion = 'zhixin-text-v3';
+const String semanticTextVersion = 'zhixin-text-v4';
 
 /// 一次嵌入使用的模型；模型标识、维度与文本处理版本共同决定索引是否可复用。
 class EmbeddingModelSpec {

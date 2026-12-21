@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import '../../domain/models/sync_conflict.dart';
 import '../../domain/models/server_models.dart';
-import '../db/drift/tables.dart' show syncedTableNames;
+import '../db/drift/tables.dart'
+    show localAuxiliaryTableNames, syncedTableNames;
 import '../db/raw_executor.dart';
 import '../db/sql.dart';
 import '../db/write_transactions.dart';
@@ -530,22 +531,97 @@ class SyncRepository {
           ['$latestMs'],
         );
       }
+      if (page.hasMore
+          ? (seq == after || seq >= page.head)
+          : seq != page.head) {
+        throw const FormatException('同步分页不完整');
+      }
+      // 拉取追平到 head 之后检查引用完整性（清单 B11）：外键缺失与关联断头
+      // 记入同步冲突面板，不自动删除数据，也不阻断本次游标推进。
+      if (!page.hasMore) {
+        await _verifyReferences(txn, page.head, recordConflict);
+      }
       if (conflicts.isNotEmpty) {
         await _writeConflicts(
           txn,
           SyncConflictSummary(items: conflicts, truncated: conflictsTruncated),
         );
       }
-      if (page.hasMore
-          ? (seq == after || seq >= page.head)
-          : seq != page.head) {
-        throw const FormatException('同步分页不完整');
-      }
       await _save(txn, seq, generation);
       checkIdentity();
       return seq;
     }),
   );
+
+  /// 追平 head 之后的引用完整性检查：外键与 `link` 两端。
+  Future<void> _verifyReferences(
+    WriteTransaction txn,
+    int serverSeq,
+    Future<void> Function(SyncRowData row, String reason) recordConflict,
+  ) async {
+    final stamp = txn.stamp;
+    Future<void> missing(String table, String rowId) => recordConflict(
+      SyncRowData(
+        tableName: table,
+        rowId: rowId,
+        serverSeq: serverSeq,
+        updatedAt: stamp,
+      ),
+      '引用的记录已不存在',
+    );
+
+    final foreignKeys = await txn.executor.rawQuery('PRAGMA foreign_key_check');
+    for (final row in foreignKeys.take(20)) {
+      final table = row['table'] as String? ?? 'unknown';
+      final rowId = await txn.executor.rawQuery(
+        'SELECT id FROM ${quoteSqlName(table)} WHERE rowid = ? LIMIT 1',
+        [row['rowid']],
+      );
+      if (rowId.isEmpty) continue;
+      await missing(table, rowId.first['id'] as String);
+    }
+
+    final links = await txn.executor.rawQuery(
+      'SELECT id, source_table, source_id, target_table, target_id '
+      'FROM link WHERE deleted_at IS NULL',
+    );
+    final pending = <(String, String, String)>{};
+    for (final link in links) {
+      for (final side in ['source', 'target']) {
+        final table = link['${side}_table'] as String?;
+        final id = link['${side}_id'] as String?;
+        if (table == null || id == null) continue;
+        if (!syncedTableNames.contains(table) &&
+            !localAuxiliaryTableNames.contains(table)) {
+          continue;
+        }
+        pending.add((link['id'] as String, table, id));
+      }
+    }
+    if (pending.isEmpty) return;
+    final byTable = <String, Map<String, List<String>>>{};
+    for (final (linkId, table, id) in pending) {
+      byTable
+          .putIfAbsent(table, () => {})
+          .putIfAbsent(id, () => [])
+          .add(linkId);
+    }
+    for (final entry in byTable.entries) {
+      final ids = entry.value.keys.toList(growable: false);
+      final rows = await txn.executor.rawQuery(
+        'SELECT id FROM ${quoteSqlName(entry.key)} '
+        'WHERE id IN (SELECT value FROM json_each(?))',
+        [jsonEncode(ids)],
+      );
+      final found = {for (final row in rows) row['id'] as String};
+      for (final id in ids) {
+        if (found.contains(id)) continue;
+        for (final linkId in entry.value[id]!) {
+          await missing('link', linkId);
+        }
+      }
+    }
+  }
 
   // 必需列必须存在且类型正确；未知键与带默认值的缺列按宽容读取处理（ADR-0154）。
   void _validatePayload(SyncRowData row, List<Map<String, Object?>> columns) {
