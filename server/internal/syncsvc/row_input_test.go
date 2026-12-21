@@ -34,7 +34,7 @@ func TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := ValidateRowInput(api.SyncRowInput{
-				TableName: api.LearningGoal,
+				TableName: api.Tag,
 				RowId:     "g1",
 				UpdatedAt: now,
 				Payload:   rawPayload(tc.payload),
@@ -51,7 +51,7 @@ func TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys(t *testing.T) {
 
 	t.Run("首尾空白只裁掉不重排", func(t *testing.T) {
 		got, err := ValidateRowInput(api.SyncRowInput{
-			TableName: api.LearningGoal,
+			TableName: api.Tag,
 			RowId:     "g1",
 			UpdatedAt: now,
 			Payload:   rawPayload("  {\"id\":\"g1\", \"title\":\"线代\"}  "),
@@ -62,14 +62,14 @@ func TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys(t *testing.T) {
 	})
 }
 
-// TestValidateRowInputAcceptsOnlyCurrentSyncTables 核对 SyncTable 收窄到 schema 42 的
-// 9 张同步业务表之后，这 9 张表名（按拓扑依赖序）全部通过校验；服务端只认这一份表名
+// TestValidateRowInputAcceptsOnlyCurrentSyncTables 核对 SyncTable 更新至 schema 43 的
+// 11 张同步业务表之后，这 11 张表名（按拓扑依赖序）全部通过校验；服务端只认这一份表名
 // 清单，DDL 与业务行载荷不参与校验（ADR-0154、ADR-0155）。
 func TestValidateRowInputAcceptsOnlyCurrentSyncTables(t *testing.T) {
 	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
 	tables := []api.SyncTable{
-		api.LearningGoal, api.Material, api.MaterialPage, api.Question,
-		api.Attempt, api.Conversation, api.Message, api.PlanItem, api.Memory,
+		api.Setting, api.Tag, api.Material, api.MaterialPage, api.Question,
+		api.Attempt, api.Conversation, api.Message, api.PlanItem, api.Memory, api.Link,
 	}
 	for _, table := range tables {
 		t.Run(string(table), func(t *testing.T) {
@@ -85,13 +85,13 @@ func TestValidateRowInputAcceptsOnlyCurrentSyncTables(t *testing.T) {
 	}
 }
 
-// TestValidateRowInputRejectsDroppedTables 核对 schema 42 删除的三张表名不再被接受：
-// 客户端只有 9 张同步表，旧客户端仍推送 knowledge_tag、question_tag 或 study_log 的
+// TestValidateRowInputRejectsDroppedTables 核对 冻结前删除的四张表名不再被接受：
+// 客户端只有 11 张同步表，旧客户端仍推送 knowledge_tag、question_tag 或 study_log 的
 // 整行时按未知表名返回 400 invalid_request，逼它随同版升级，而不是把已删除的表写进
 // 云端（ADR-0001 开发阶段不向下兼容、ADR-0154 决定 6）。
 func TestValidateRowInputRejectsDroppedTables(t *testing.T) {
 	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
-	for _, table := range []api.SyncTable{"knowledge_tag", "question_tag", "study_log"} {
+	for _, table := range []api.SyncTable{"learning_goal", "knowledge_tag", "question_tag", "study_log"} {
 		t.Run(string(table), func(t *testing.T) {
 			_, err := ValidateRowInput(api.SyncRowInput{
 				TableName: table,
@@ -113,7 +113,7 @@ func TestValidateRowInputRejectsMissingRequiredFields(t *testing.T) {
 	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
 	valid := func() api.SyncRowInput {
 		return api.SyncRowInput{
-			TableName: api.LearningGoal,
+			TableName: api.Tag,
 			RowId:     "g1",
 			UpdatedAt: now,
 			Payload:   rawPayload(`{"id":"g1"}`),
@@ -199,7 +199,7 @@ func TestValidateRowInputTombstoneDropsPayload(t *testing.T) {
 	deleted := now.Add(time.Minute)
 	// 墓碑请求带上旧正文与未知键，都应被丢弃而不是合并进墓碑。
 	got, err := ValidateRowInput(api.SyncRowInput{
-		TableName: api.LearningGoal,
+		TableName: api.Tag,
 		RowId:     "g1",
 		UpdatedAt: deleted,
 		DeletedAt: &deleted,
@@ -222,7 +222,7 @@ func TestValidateRowInputNormalizesTimestamps(t *testing.T) {
 	zone := time.FixedZone("UTC+8", 8*60*60)
 	at := time.Date(2026, 12, 20, 16, 0, 0, 123456789, zone)
 	got, err := ValidateRowInput(api.SyncRowInput{
-		TableName: api.LearningGoal,
+		TableName: api.Tag,
 		RowId:     "g1",
 		UpdatedAt: at,
 		Payload:   rawPayload(`{}`),
@@ -239,17 +239,17 @@ func TestValidateRowInputNormalizesTimestamps(t *testing.T) {
 func TestValidateRowInputRejectsNullBytesAndEscapes(t *testing.T) {
 	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
 	if _, err := ValidateRowInput(api.SyncRowInput{
-		TableName: api.LearningGoal, RowId: "g\x001", UpdatedAt: now, Payload: rawPayload(`{}`),
+		TableName: api.Tag, RowId: "g\x001", UpdatedAt: now, Payload: rawPayload(`{}`),
 	}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("含 NUL 的 row_id 应被拒绝，得到 %v", err)
 	}
 	if _, err := ValidateRowInput(api.SyncRowInput{
-		TableName: api.LearningGoal, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"t":"a\u0000b"}`),
+		TableName: api.Tag, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"t":"a\u0000b"}`),
 	}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("含未转义 \\u0000 的载荷应被拒绝，得到 %v", err)
 	}
 	if _, err := ValidateRowInput(api.SyncRowInput{
-		TableName: api.LearningGoal, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"t":"a\\u0000b"}`),
+		TableName: api.Tag, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"t":"a\\u0000b"}`),
 	}); err != nil {
 		t.Fatalf("字面量 \\\\u0000 应通过校验，得到 %v", err)
 	}

@@ -40,7 +40,7 @@ func syncMetricOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "ok"
-	case errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged):
+	case errors.Is(err, ErrLegacyBaseline), errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged):
 		return "conflict"
 	case errors.Is(err, ErrStorageFull):
 		return "storage_full"
@@ -431,6 +431,9 @@ func (h *Handler) writeSyncProblem(w http.ResponseWriter, r *http.Request, err e
 	switch {
 	case errors.Is(err, ErrInvalid):
 		status, code, detail = http.StatusBadRequest, httpx.CodeInvalidRequest, invalidDetail
+	case errors.Is(err, ErrLegacyBaseline):
+		status, code, detail = http.StatusConflict, httpx.CodeConflict, "replace legacy baseline from upgraded device first"
+		extra = map[string]any{"reason": "legacy_baseline"}
 	case errors.Is(err, ErrBaselineChanged):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict, "cloud state changed; confirm replacement again"
 		extra = map[string]any{"reason": "baseline_changed"}

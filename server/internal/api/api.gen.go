@@ -386,13 +386,15 @@ func (e ReadyStatus) Valid() bool {
 const (
 	Attempt      SyncTable = "attempt"
 	Conversation SyncTable = "conversation"
-	LearningGoal SyncTable = "learning_goal"
+	Link         SyncTable = "link"
 	Material     SyncTable = "material"
 	MaterialPage SyncTable = "material_page"
 	Memory       SyncTable = "memory"
 	Message      SyncTable = "message"
 	PlanItem     SyncTable = "plan_item"
 	Question     SyncTable = "question"
+	Setting      SyncTable = "setting"
+	Tag          SyncTable = "tag"
 )
 
 // Valid indicates whether the value is a known member of the SyncTable enum.
@@ -402,7 +404,7 @@ func (e SyncTable) Valid() bool {
 		return true
 	case Conversation:
 		return true
-	case LearningGoal:
+	case Link:
 		return true
 	case Material:
 		return true
@@ -415,6 +417,10 @@ func (e SyncTable) Valid() bool {
 	case PlanItem:
 		return true
 	case Question:
+		return true
+	case Setting:
+		return true
+	case Tag:
 		return true
 	default:
 		return false
@@ -1501,17 +1507,17 @@ type QuotaPurchaseProductQuotaUnit string
 type Ready struct {
 	// BackupSchemaVersion 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159）
 	//
-	// Examples: 42
+	// Examples: 43
 	BackupSchemaVersion *int `json:"backup_schema_version,omitempty"`
 
 	// MinClientSchemaVersion 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159）
 	//
-	// Examples: 42
+	// Examples: 43
 	MinClientSchemaVersion int `json:"min_client_schema_version"`
 
 	// SchemaVersion 服务端认识的最新客户端库结构版本（ADR-0159）
 	//
-	// Examples: 42
+	// Examples: 43
 	SchemaVersion int         `json:"schema_version"`
 	Status        ReadyStatus `json:"status"`
 
@@ -1703,7 +1709,7 @@ type SyncRow struct {
 	RowId     string           `json:"row_id"`
 	ServerSeq int64            `json:"server_seq"`
 
-	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 11 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -1719,7 +1725,7 @@ type SyncRowInput struct {
 	Payload *json.RawMessage `json:"payload,omitempty"`
 	RowId   string           `json:"row_id"`
 
-	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 11 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 
 	// UpdatedAt UTC 毫秒 ISO-8601
@@ -1733,7 +1739,7 @@ type SyncRowPushResult struct {
 	RowId     string `json:"row_id"`
 	ServerSeq int64  `json:"server_seq"`
 
-	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 11 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 }
 
@@ -1753,7 +1759,7 @@ type SyncState struct {
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
 
-// SyncTable 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
+// SyncTable 参与 Sync v2 双向同步的 11 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 type SyncTable string
 
 // TelemetryFeaturesPing defines model for TelemetryFeaturesPing.

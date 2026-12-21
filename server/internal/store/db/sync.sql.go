@@ -262,20 +262,29 @@ func (q *Queries) ListSyncDevices(ctx context.Context, arg ListSyncDevicesParams
 }
 
 const lockSyncAccount = `-- name: LockSyncAccount :one
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, legacy_baseline
 FROM sync_account
 WHERE user_id = $1
 FOR UPDATE
 `
 
-func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (SyncAccount, error) {
+type LockSyncAccountRow struct {
+	UserID         string
+	Head           int64
+	Generation     int32
+	UpdatedAt      pgtype.Timestamptz
+	LegacyBaseline bool
+}
+
+func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (LockSyncAccountRow, error) {
 	row := q.db.QueryRow(ctx, lockSyncAccount, userID)
-	var i SyncAccount
+	var i LockSyncAccountRow
 	err := row.Scan(
 		&i.UserID,
 		&i.Head,
 		&i.Generation,
 		&i.UpdatedAt,
+		&i.LegacyBaseline,
 	)
 	return i, err
 }
@@ -319,7 +328,7 @@ func (q *Queries) RebaselineStagingStats(ctx context.Context, arg RebaselineStag
 
 const rebaselineSyncAccount = `-- name: RebaselineSyncAccount :one
 UPDATE sync_account
-SET head = $1, generation = sync_account.generation + 1, updated_at = now()
+SET head = $1, legacy_baseline = false, generation = sync_account.generation + 1, updated_at = now()
 WHERE user_id = $2
 RETURNING head, generation, updated_at
 `
@@ -447,24 +456,33 @@ func (q *Queries) SetSyncAccountHead(ctx context.Context, arg SetSyncAccountHead
 const syncAccount = `-- name: SyncAccount :one
 
 
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, legacy_baseline
 FROM sync_account
 WHERE user_id = $1
 `
+
+type SyncAccountRow struct {
+	UserID         string
+	Head           int64
+	Generation     int32
+	UpdatedAt      pgtype.Timestamptz
+	LegacyBaseline bool
+}
 
 // 行级游标同步 v2 与设备名册查询（internal/store/schema.sql 的 sync_account、sync_row、
 // sync_device 与 attachment）。
 //
 // 参数一律用 sqlc.arg(名字) 或 sqlc.narg(名字)：同一名字在语句中多次出现也只绑定一次。
 // ---- 账号同步状态与行级 LWW 读写 ----
-func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccount, error) {
+func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccountRow, error) {
 	row := q.db.QueryRow(ctx, syncAccount, userID)
-	var i SyncAccount
+	var i SyncAccountRow
 	err := row.Scan(
 		&i.UserID,
 		&i.Head,
 		&i.Generation,
 		&i.UpdatedAt,
+		&i.LegacyBaseline,
 	)
 	return i, err
 }

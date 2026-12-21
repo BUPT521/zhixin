@@ -269,6 +269,9 @@ func (h *harness) do(method, path, token string, body io.Reader, hdr map[string]
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	if strings.HasPrefix(path, "/v2/sync/") {
+		req.Header.Set("X-Schema-Version", fmt.Sprint(ClientSchemaVersion))
+	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}

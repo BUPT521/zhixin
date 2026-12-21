@@ -121,6 +121,7 @@ CREATE INDEX api_key_by_user ON api_key(user_id, created_at DESC);
 -- 初值为 1，每次从整库备份恢复覆盖云端或清除重建时递增 1；updated_at 记录最后推进
 -- 时刻。推送与重基线在同一事务中以 FOR UPDATE 锁住本行串行推进序号。
 CREATE TABLE sync_account (
+  legacy_baseline BOOLEAN NOT NULL DEFAULT false,
   user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
   head        BIGINT NOT NULL DEFAULT 0,
   generation  INTEGER NOT NULL DEFAULT 1,

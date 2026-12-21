@@ -143,7 +143,7 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
 		"generation": 1,
 		"rows": []map[string]any{{
-			"table_name": "learning_goal",
+			"table_name": "tag",
 			"row_id":     "g1",
 			"updated_at": now,
 			"payload":    map[string]any{"id": "g1", "title": "离散数学"},
@@ -159,7 +159,7 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 	}
 
 	// generation 错配返回 409 conflict + extra.reason=generation_mismatch
-	resp := c.Do(http.MethodPost, "/v2/sync/push", tok, strings.NewReader(`{"generation":2,"rows":[{"table_name":"learning_goal","row_id":"g2","updated_at":"`+now+`","payload":{}}]}`),
+	resp := c.Do(http.MethodPost, "/v2/sync/push", tok, strings.NewReader(`{"generation":2,"rows":[{"table_name":"tag","row_id":"g2","updated_at":"`+now+`","payload":{}}]}`),
 		map[string]string{"Content-Type": "application/json"})
 	p := testutil.ReadProblem(t, resp)
 	if p.Status != http.StatusConflict || p.Code != "conflict" || p.Extra["reason"] != "generation_mismatch" {
@@ -200,7 +200,7 @@ func TestHandlerSyncV2RoundTripAndDevices(t *testing.T) {
 	if code := c.JSON(http.MethodPost, "/v2/sync/rebaseline", tok, map[string]any{
 		"expected_generation": 1, "expected_head": pushOut.Head,
 		"rows": []map[string]any{{
-			"table_name": "learning_goal",
+			"table_name": "tag",
 			"row_id":     "g9",
 			"updated_at": now,
 			"payload":    map[string]any{"id": "g9", "title": "重基线"},
@@ -290,7 +290,7 @@ func TestHandlerRejectsSchemaVersionOnWrites(t *testing.T) {
 		{"push", http.MethodPost, "/v2/sync/push", map[string]any{
 			"generation": 1,
 			"rows": []map[string]any{{
-				"table_name": "learning_goal",
+				"table_name": "tag",
 				"row_id":     "g1",
 				"updated_at": now,
 				"payload":    map[string]any{"id": "g1"},
@@ -370,7 +370,7 @@ func TestHandlerSyncPushPayloadCompatibility(t *testing.T) {
 	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
 		"generation": 1,
 		"rows": []map[string]any{{
-			"table_name": "learning_goal",
+			"table_name": "tag",
 			"row_id":     "g1",
 			"updated_at": at(0),
 			"payload":    map[string]any{"id": "g1", "title": "线代", "future_column": "保留"},
@@ -384,7 +384,7 @@ func TestHandlerSyncPushPayloadCompatibility(t *testing.T) {
 	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
 		"generation": 1,
 		"rows": []map[string]any{{
-			"table_name": "learning_goal",
+			"table_name": "tag",
 			"row_id":     "g1",
 			"updated_at": at(1),
 			"payload":    map[string]any{"id": "g1", "title": "高等代数", "tags": `["特征值"]`, "origin_link": nil},
@@ -412,11 +412,11 @@ func TestHandlerSyncPushPayloadCompatibility(t *testing.T) {
 
 	// 4. 必需字段缺失或不合法时返回 400 invalid_request。
 	for _, body := range []string{
-		`{"generation":1,"rows":[{"table_name":"learning_goal","row_id":"g2","payload":{"id":"g2"}}]}`,
-		`{"generation":1,"rows":[{"table_name":"learning_goal","row_id":"g2","updated_at":"` + at(2) + `"}]}`,
+		`{"generation":1,"rows":[{"table_name":"tag","row_id":"g2","payload":{"id":"g2"}}]}`,
+		`{"generation":1,"rows":[{"table_name":"tag","row_id":"g2","updated_at":"` + at(2) + `"}]}`,
 		`{"generation":1,"rows":[{"row_id":"g2","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
-		`{"generation":1,"rows":[{"table_name":"learning_goal","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
-		`{"generation":1,"rows":[{"table_name":"learning_goal","row_id":"g2","updated_at":"` + at(2) + `","payload":["id"]}]}`,
+		`{"generation":1,"rows":[{"table_name":"tag","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
+		`{"generation":1,"rows":[{"table_name":"tag","row_id":"g2","updated_at":"` + at(2) + `","payload":["id"]}]}`,
 		`{"generation":1,"rows":[{"table_name":"unknown_table","row_id":"g2","updated_at":"` + at(2) + `","payload":{"id":"g2"}}]}`,
 	} {
 		resp := c.Do(http.MethodPost, "/v2/sync/push", tok, strings.NewReader(body),
@@ -432,7 +432,7 @@ func TestHandlerSyncPushPayloadCompatibility(t *testing.T) {
 	if code := jsonWithHeaders(t, c, http.MethodPost, "/v2/sync/push", tok, map[string]any{
 		"generation": 1,
 		"rows": []map[string]any{{
-			"table_name": "learning_goal",
+			"table_name": "tag",
 			"row_id":     "g1",
 			"updated_at": at(3),
 			"deleted_at": at(3),

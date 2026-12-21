@@ -19,7 +19,7 @@ func TestSyncFinalUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
-	row := syncsvc.RowInput{TableName: api.LearningGoal, RowID: "a", UpdatedAt: base, Payload: []byte(`{"title":"original"}`)}
+	row := syncsvc.RowInput{TableName: api.Tag, RowID: "a", UpdatedAt: base, Payload: []byte(`{"title":"original"}`)}
 	if _, err := st.Push(ctx, user, 1, []syncsvc.RowInput{row}, "first"); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestSyncRebaselineBatchRollback(t *testing.T) {
 	if err := createAccount(ctx, st, auth.User{ID: user, PasswordHash: "h"}, "restore@b.cn"); err != nil {
 		t.Fatal(err)
 	}
-	row := syncsvc.RowInput{TableName: api.LearningGoal, RowID: "old", UpdatedAt: time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC), Payload: []byte(`{"title":"a"}`)}
+	row := syncsvc.RowInput{TableName: api.Tag, RowID: "old", UpdatedAt: time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC), Payload: []byte(`{"title":"a"}`)}
 	if _, err := st.Push(ctx, user, 1, []syncsvc.RowInput{row}, "first"); err != nil {
 		t.Fatal(err)
 	}

@@ -76,7 +76,7 @@ func TestSyncPayloadKeyMerge(t *testing.T) {
 
 	base := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
 	at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
-	const table = api.LearningGoal
+	const table = api.Tag
 	const rowID = "g1"
 
 	// 1. 旧客户端（schema 41 列集合）首次写入整行。
@@ -192,14 +192,14 @@ func TestSyncPayloadKeyMergeWithinBatch(t *testing.T) {
 	base := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 
 	res := mustPushRows(t, st, user,
-		liveRow(api.LearningGoal, "g2", base, `{"id":"g2","title":"第一版","a_only":1}`),
-		liveRow(api.LearningGoal, "g2", base.Add(time.Second), `{"id":"g2","title":"第二版","b_only":2}`),
+		liveRow(api.Tag, "g2", base, `{"id":"g2","title":"第一版","a_only":1}`),
+		liveRow(api.Tag, "g2", base.Add(time.Second), `{"id":"g2","title":"第二版","b_only":2}`),
 	)
 	if len(res.Results) != 2 || !res.Results[0].Applied || !res.Results[1].Applied || res.Head != 2 ||
 		res.Results[0].ServerSeq != 1 || res.Results[1].ServerSeq != 2 {
 		t.Fatalf("同批两次写入：%+v", res)
 	}
-	got := payloadObject(t, pullSyncRow(t, st, user, api.LearningGoal, "g2"))
+	got := payloadObject(t, pullSyncRow(t, st, user, api.Tag, "g2"))
 	want := map[string]any{
 		"id":     "g2",
 		"title":  "第二版",

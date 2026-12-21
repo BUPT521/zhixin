@@ -54,7 +54,7 @@ func TestServicePushLWWAndPullCursor(t *testing.T) {
 	rawOld := json.RawMessage(`{"id":"g1","title":"旧标题"}`)
 
 	res, err := svc.Push(ctx, "u1", 1, []api.SyncRowInput{
-		{TableName: api.LearningGoal, RowId: "g1", UpdatedAt: t1, Payload: &rawA},
+		{TableName: api.Tag, RowId: "g1", UpdatedAt: t1, Payload: &rawA},
 	}, "dev-a")
 	if err != nil || res.Head != 1 || res.Generation != 1 || len(res.Results) != 1 || !res.Results[0].Applied {
 		t.Fatalf("initial push: %+v %v", res, err)
@@ -62,8 +62,8 @@ func TestServicePushLWWAndPullCursor(t *testing.T) {
 
 	// 旧时间戳和同时间戳不覆写，也不推进 head。
 	res, err = svc.Push(ctx, "u1", 1, []api.SyncRowInput{
-		{TableName: api.LearningGoal, RowId: "g1", UpdatedAt: t0, Payload: &rawOld},
-		{TableName: api.LearningGoal, RowId: "g1", UpdatedAt: t1, Payload: &rawB},
+		{TableName: api.Tag, RowId: "g1", UpdatedAt: t0, Payload: &rawOld},
+		{TableName: api.Tag, RowId: "g1", UpdatedAt: t1, Payload: &rawB},
 	}, "dev-b")
 	if err != nil || res.Head != 1 || res.Results[0].Applied || res.Results[1].Applied || res.Results[0].ServerSeq != 1 {
 		t.Fatalf("stale/tie push should not overwrite: %+v %v", res, err)
@@ -71,7 +71,7 @@ func TestServicePushLWWAndPullCursor(t *testing.T) {
 
 	// 更新时间胜出并推高 server_seq，删除行清空 payload 成轻量墓碑。
 	res, err = svc.Push(ctx, "u1", 1, []api.SyncRowInput{
-		{TableName: api.LearningGoal, RowId: "g1", UpdatedAt: t2, Payload: &rawB},
+		{TableName: api.Tag, RowId: "g1", UpdatedAt: t2, Payload: &rawB},
 		{TableName: api.Memory, RowId: "m1", UpdatedAt: t2, DeletedAt: &t2, Payload: &rawA},
 	}, "dev-a")
 	if err != nil || res.Head != 3 || !res.Results[0].Applied || res.Results[0].ServerSeq != 2 || res.Results[1].ServerSeq != 3 {
@@ -121,7 +121,7 @@ func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 	rawNew := json.RawMessage(`{"id":"g2","title":"恢复后"}`)
 
 	if _, err := svc.Push(ctx, "u1", 1, []api.SyncRowInput{
-		{TableName: api.LearningGoal, RowId: "g1", UpdatedAt: now, Payload: &raw},
+		{TableName: api.Tag, RowId: "g1", UpdatedAt: now, Payload: &raw},
 	}, "dev-1"); err != nil {
 		t.Fatalf("push: %v", err)
 	}
@@ -131,14 +131,14 @@ func TestServiceRebaselineBumpsGenerationAndTriggersReset(t *testing.T) {
 		}
 	}
 	rebased, err := svc.Rebaseline(ctx, "u1", State{Generation: 1, Head: 1}, []api.SyncRowInput{
-		{TableName: api.LearningGoal, RowId: "g2", UpdatedAt: now.Add(time.Minute), Payload: &rawNew},
+		{TableName: api.Tag, RowId: "g2", UpdatedAt: now.Add(time.Minute), Payload: &rawNew},
 	}, "dev-1")
 	if err != nil || rebased.Head != 1 || rebased.Generation != 2 {
 		t.Fatalf("rebaseline: %+v %v", rebased, err)
 	}
 
 	if _, err := svc.Push(ctx, "u1", 1, []api.SyncRowInput{
-		{TableName: api.LearningGoal, RowId: "g1", UpdatedAt: now.Add(time.Hour), Payload: &raw},
+		{TableName: api.Tag, RowId: "g1", UpdatedAt: now.Add(time.Hour), Payload: &raw},
 	}, "dev-2"); !errors.Is(err, ErrGenerationMismatch) {
 		t.Fatalf("stale generation push should fail with ErrGenerationMismatch, got %v", err)
 	}

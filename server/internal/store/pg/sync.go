@@ -53,6 +53,9 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 	if err != nil {
 		return syncsvc.PushResult{}, err
 	}
+	if locked.LegacyBaseline {
+		return syncsvc.PushResult{}, syncsvc.ErrLegacyBaseline
+	}
 	if clientGen != int64(locked.Generation) {
 		return syncsvc.PushResult{
 			Head:       locked.Head,
@@ -212,6 +215,9 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 	}
 	if err != nil {
 		return syncsvc.PullPage{}, err
+	}
+	if acc.LegacyBaseline {
+		return syncsvc.PullPage{}, syncsvc.ErrLegacyBaseline
 	}
 	gen := int64(acc.Generation)
 	if clientGen > gen {

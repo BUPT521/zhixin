@@ -257,10 +257,11 @@ type SessionRefreshUsed struct {
 }
 
 type SyncAccount struct {
-	UserID     string
-	Head       int64
-	Generation int32
-	UpdatedAt  pgtype.Timestamptz
+	LegacyBaseline bool
+	UserID         string
+	Head           int64
+	Generation     int32
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type SyncDevice struct {

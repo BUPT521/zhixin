@@ -28,7 +28,7 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 
 	initial, err := st.Push(ctx, "u-staged", 1, []syncsvc.RowInput{{
-		TableName: api.LearningGoal,
+		TableName: api.Tag,
 		RowID:     "old",
 		UpdatedAt: base,
 		Payload:   rawJSON(`{"id":"old","title":"旧基线"}`),
@@ -55,7 +55,7 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 	}
 
 	chunk2, err := st.RebaselineChunk(ctx, "u-staged", session.SessionID, []syncsvc.RowInput{
-		{TableName: api.LearningGoal, RowID: "g1", UpdatedAt: base, Payload: rawJSON(`{"id":"g1","title":"新"}`)},
+		{TableName: api.Tag, RowID: "g1", UpdatedAt: base, Payload: rawJSON(`{"id":"g1","title":"新"}`)},
 		{TableName: api.Memory, RowID: "m1", UpdatedAt: base.Add(time.Second),
 			Payload: rawJSON(`{"id":"m1","title":"新","image_hashes_json":"[\"` + sha + `\"]"}`)},
 	}, base.Add(2*time.Minute))
@@ -115,8 +115,8 @@ FROM sync_row WHERE user_id = $1 ORDER BY server_seq`, "u-staged")
 	if got[1].seq != 2 || got[1].id != "m2" || !got[1].deleted || got[1].payload != "" {
 		t.Fatalf("第二行应为墓碑 memory m2：%+v", got[1])
 	}
-	if got[2].seq != 3 || got[2].table != "learning_goal" || got[2].id != "g1" {
-		t.Fatalf("第三行应为 learning_goal g1：%+v", got[2])
+	if got[2].seq != 3 || got[2].table != "tag" || got[2].id != "g1" {
+		t.Fatalf("第三行应为 tag g1：%+v", got[2])
 	}
 
 	var assetCount, sessionCount, stagingCount int64
