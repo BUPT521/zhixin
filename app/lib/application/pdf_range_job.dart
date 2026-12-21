@@ -31,7 +31,12 @@ class PdfRangeJob {
   bool get pending => from > 0 && completed < total;
   int from = 0, to = 0, current = 0;
   bool running = false, cancelling = false;
+
+  /// 本次已实际结算的积分；复用此前已扣费回执的页不增加。
   double cost = 0;
+
+  /// 本次复用此前解析结果的页数；这些页没有再次计费。
+  int reused = 0;
   String? notice;
 
   void _check() {
@@ -50,6 +55,7 @@ class PdfRangeJob {
     from = data['from'] as int;
     to = data['to'] as int;
     cost = (data['cost'] as num).toDouble();
+    reused = (data['reused'] as num?)?.toInt() ?? 0;
     _done.addAll((data['done'] as List).cast<int>());
     if (from < 1 ||
         to < from ||
@@ -67,6 +73,7 @@ class PdfRangeJob {
         'from': from,
         'to': to,
         'cost': cost,
+        'reused': reused,
         'done': _done.toList(),
       }),
       flush: true,
@@ -74,9 +81,14 @@ class PdfRangeJob {
     await temp.rename(_file.path);
   }
 
-  Future<void> _success(int page, double points) async {
+  Future<void> _success(
+    int page,
+    double chargedPoints, {
+    required bool wasReused,
+  }) async {
     _done.add(page);
-    cost += points;
+    cost += chargedPoints;
+    if (wasReused) reused++;
     await _save();
     _changes.add(null);
   }
@@ -106,6 +118,7 @@ class PdfRangeJob {
         from = first;
         to = last;
         cost = 0;
+        reused = 0;
         _done.clear();
       }
       _changes.add(null);

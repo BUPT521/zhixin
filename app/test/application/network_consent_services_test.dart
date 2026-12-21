@@ -475,7 +475,7 @@ void main() {
       expectedEpoch: 0,
     );
 
-    expect(result.costPoints, 3);
+    expect(result.chargedPoints, 3);
     expect(result.page.content, '精细正文第 2 页');
     expect(result.receiptId, isNotNull);
     expect(recording.parseRequests.single, {
@@ -566,7 +566,8 @@ void main() {
       expectedEpoch: 0,
     );
     expect(result.page.content, '精细正文第 1 页');
-    expect(result.costPoints, 3);
+    expect(result.chargedPoints, 0);
+    expect(result.reusedPoints, 3);
     expect(
       recording.paths.where((p) => p.endsWith('/pdf/parse')),
       hasLength(1),

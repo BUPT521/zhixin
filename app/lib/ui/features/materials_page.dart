@@ -15,6 +15,7 @@ import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../shared/live_view.dart';
+import '../shared/refine_notice.dart';
 import 'material_find_controller.dart';
 import 'material_page_widgets.dart';
 import 'materials_list.dart';
@@ -443,16 +444,16 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         expectedEpoch: service.dataEpoch,
       );
       if (!mounted) return;
-      final cost = result.costPoints > 0
-          ? '，消耗 ${_pointsText(result.costPoints)} 积分'
-          : '';
       final changed =
           result.page.content != page.content ||
           result.page.label != page.label ||
           result.page.imageHash != page.imageHash;
-      final message = changed
-          ? '已精细解析第 ${page.pageNo} 页$cost'
-          : '这一页没有得到新的解析结果$cost';
+      final message = refinePageNotice(
+        pageNo: page.pageNo,
+        changed: changed,
+        chargedPoints: result.chargedPoints,
+        reusedPoints: result.reusedPoints,
+      );
       final receiptId = result.receiptId;
       if (receiptId != null) {
         showActionToast(
@@ -481,10 +482,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       if (mounted) setState(() => _refiningPage = false);
     }
   }
-
-  String _pointsText(double points) => points == points.roundToDouble()
-      ? groupDigits(points.round())
-      : points.toStringAsFixed(1);
 
   Future<void> _undoCorrection(String receiptId, {BuildContext? closeSheet}) {
     return undoCommitWithFeedback(
@@ -1543,8 +1540,15 @@ class _RangeDialogState extends State<_RangeDialog> {
           if (job.from > 0) ...[
             const SizedBox(height: 12),
             Text(
-              '第 ${job.from}–${job.to} 页 · 已保存 ${job.completed}/${job.total} 页 · ${job.cost.toStringAsFixed(1)} 积分',
+              refineRangeProgressText(
+                from: job.from,
+                to: job.to,
+                completed: job.completed,
+                total: job.total,
+                chargedPoints: job.cost,
+              ),
             ),
+            if (job.reused > 0) Text(refineRangeReuseText(job.reused)),
             if (job.running)
               Text(
                 job.cancelling

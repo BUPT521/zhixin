@@ -25,6 +25,18 @@ import 'user_failure.dart';
 
 part 'pdf_range_job.dart';
 
+/// 一页精细解析的结果。
+///
+/// [chargedPoints] 是这一次实际结算的积分，命中本机回执时为 0；[reusedPoints]
+/// 是复用时此前已经结算的积分，没有复用时为空；两者用于界面区分“本次扣费”
+/// 与“复用已扣费结果”。
+typedef PdfRefineOutcome = ({
+  MaterialPage page,
+  double chargedPoints,
+  double? reusedPoints,
+  String? receiptId,
+});
+
 /// 材料页的读写：本地导入、按页精细解析缓存、添加一页与更正页内文字。
 class MaterialService {
   MaterialService({
@@ -333,8 +345,7 @@ class MaterialService {
   /// 轻量正文在请求前已可用；未登录、未授权联网、积分不足或上游失败时都不会
   /// 改动已有正文。成功回执先按账号、文件哈希与页范围落盘，本机写入成功才删，
   /// 避免写入中断后用户重试时再次扣分。
-  Future<({MaterialPage page, double costPoints, String? receiptId})>
-  refinePdfPage({
+  Future<PdfRefineOutcome> refinePdfPage({
     required String materialId,
     required int pageNo,
     int? expectedEpoch,
@@ -347,7 +358,7 @@ class MaterialService {
     }
   }
 
-  Future<({MaterialPage page, double costPoints, String? receiptId})> _refine(
+  Future<PdfRefineOutcome> _refine(
     String materialId,
     int pageNo,
     int? expectedEpoch,
@@ -403,6 +414,8 @@ class MaterialService {
     }
     checkCurrent();
     var parsed = await _parseCache.read(userId, hash, pageNo, pageNo);
+    // 命中本机回执说明这一页此前已经结算过，这次只把结果写进材料，不再请求解析。
+    final reusedPoints = parsed?.costPoints;
     if (parsed == null) {
       parsed = await accountService.call<ServerPdfParseResult>((
         client,
@@ -515,11 +528,13 @@ class MaterialService {
       final updated = await materials.pageById(page.id, transaction: txn);
       return (page: updated ?? current, receiptId: receiptId);
     });
-    await job?._success(pageNo, parsed.costPoints);
+    final chargedPoints = reusedPoints == null ? parsed.costPoints : 0.0;
+    await job?._success(pageNo, chargedPoints, wasReused: reusedPoints != null);
     await _parseCache.remove(userId, hash, pageNo, pageNo);
     return (
       page: result.page,
-      costPoints: parsed.costPoints,
+      chargedPoints: chargedPoints,
+      reusedPoints: reusedPoints,
       receiptId: result.receiptId,
     );
   }
