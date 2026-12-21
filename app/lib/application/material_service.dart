@@ -360,6 +360,20 @@ class MaterialService {
     if (!accountService.networkAllowed) {
       throw const UserFailure('尚未允许联网，可以继续离线阅读轻量解析的正文');
     }
+    // 在读取材料、页码与原件之前先记下代次、身份与授权：读取期间的切换要被后续
+    // 复核发现；如果等读完再记，切换后的新身份就会被当成这次解析的基线。
+    final epoch = expectedEpoch ?? runtime.dataEpoch;
+    final identity = accountService.identityEpoch;
+    void checkCurrent() {
+      if (runtime.dataEpoch != epoch ||
+          accountService.identityEpoch != identity ||
+          accountService.disposed ||
+          !accountService.networkAllowed) {
+        throw const UserFailure('数据、账号或联网授权已变更，请重新发起精细解析');
+      }
+    }
+
+    checkCurrent();
     final material = await materials.byId(materialId);
     if (material == null) throw const UserFailure('这份材料已经不在');
     if (material.sourceKind != MaterialSourceKind.pdf) {
@@ -382,17 +396,6 @@ class MaterialService {
     if (material.sourceFileHash != null && material.sourceFileHash != hash) {
       throw const UserFailure('原始 PDF 文件校验失败，请重新导入这份材料');
     }
-    final epoch = expectedEpoch ?? runtime.dataEpoch;
-    final identity = accountService.identityEpoch;
-    void checkCurrent() {
-      if (runtime.dataEpoch != epoch ||
-          accountService.identityEpoch != identity ||
-          accountService.disposed ||
-          !accountService.networkAllowed) {
-        throw const UserFailure('数据、账号或联网授权已变更，请重新发起精细解析');
-      }
-    }
-
     checkCurrent();
     final userId = (await accountService.snapshot()).session?.userId;
     if (userId == null) {
