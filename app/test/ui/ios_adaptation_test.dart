@@ -347,7 +347,8 @@ void main() {
     expect(find.byType(BackdropFilter), findsOneWidget);
     expect(
       tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter,
-      same(ZhixinGlass.filterFor(light: true)),
+      // 动作胶囊的实际高度是 kHeaderActionHeight，毛玻璃按这个短边取（ADR-0107）。
+      same(ZhixinGlass.filterFor(light: true, shortSide: kHeaderActionHeight)),
     );
 
     await tester.drag(find.byType(ListView), const Offset(0, -120));
@@ -852,7 +853,10 @@ void main() {
     final filterMid = tester
         .widget<BackdropFilter>(find.byType(BackdropFilter))
         .filter;
-    expect(filterMid, same(ZhixinGlass.filterFor(light: true)));
+    expect(
+      filterMid,
+      same(ZhixinGlass.filterFor(light: true, shortSide: kHeaderActionHeight)),
+    );
 
     await tester.drag(find.byType(ListView), const Offset(0, -60));
     await tester.pumpAndSettle();

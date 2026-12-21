@@ -731,21 +731,46 @@ class ZhixinGlassSurface {
   static const String asset = 'shaders/zhixin_glass_surface.frag';
 
   static FragmentProgram? _program;
-  static bool _loading = false;
+  static Future<void>? _loading;
+
+  /// 测试注入的着色器加载器；生产直接读 asset。
+  @visibleForTesting
+  static Future<FragmentProgram> Function(String asset) programLoader =
+      FragmentProgram.fromAsset;
+
+  /// 清掉进程内编译结果，供用例从“尚未加载”的状态开始。
+  @visibleForTesting
+  static void resetProgramForTest() {
+    _program = null;
+    _loading = null;
+    programLoader = FragmentProgram.fromAsset;
+  }
 
   /// 着色器是否可用。
   static bool get available => _program != null;
 
   /// 加载并编译切面着色器；失败时保持不可用，切面走渐变近似。
-  static Future<void> load() async {
-    if (_program != null || _loading) return;
-    _loading = true;
+  ///
+  /// 并发调用共享同一次加载任务，后到的调用等先到的编译完，不会提前返回；失败时
+  /// 清掉共享任务，下一次调用重新尝试。
+  static Future<void> load() {
+    if (_program != null) return Future<void>.value();
+    final loading = _loading;
+    if (loading != null) return loading;
+    final completer = Completer<void>();
+    _loading = completer.future;
+    unawaited(_load(completer));
+    return completer.future;
+  }
+
+  static Future<void> _load(Completer<void> completer) async {
     try {
-      _program = await FragmentProgram.fromAsset(asset);
+      _program = await programLoader(asset);
     } catch (_) {
       _program = null;
     } finally {
-      _loading = false;
+      _loading = null;
+      completer.complete();
     }
   }
 
@@ -1056,93 +1081,93 @@ class ZhixinLiquidGlass extends StatelessWidget {
     final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
     final direction = Directionality.of(context);
+    final content = interactive || glow != null
+        ? ZhixinGlassGlow(controller: glow, child: child)
+        : child;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final shortSide = constraints.biggest.shortestSide.isFinite
-            ? constraints.biggest.shortestSide
-            : 94.0;
-        final clipped = ClipRSuperellipse(
-          borderRadius: borderRadius,
-          child: reduceTransparency
-              ? DecoratedBox(
-                  decoration: BoxDecoration(color: theme.colors.card),
-                  child: child,
-                )
-              : Stack(
-                  children: [
-                    // 顶壁内阴影画在面层换算之前：它只压缩透射进来的光，玻璃自己的
-                    // 自发光在换算时才叠上去，顶缘因此不会变成一块灰。
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: ZhixinGlassBevelPainter(
-                            borderRadius: borderRadius,
-                            textDirection: direction,
-                            pixelRatio: MediaQuery.devicePixelRatioOf(context),
-                          ),
-                        ),
+    // 背景模糊按玻璃自己的实际短边取：Stack 先用非定位子项（内容）定尺寸，再把
+    // 这个尺寸以紧约束交给 Positioned.fill 里的 LayoutBuilder。父级给的是宽松约束
+    // 时，这样也不会把可用空间的上限当成玻璃短边，和紧约束下的同一块玻璃取到同一档。
+    // 顶壁内阴影排在模糊之前，仍然随背景一起被采样与换算。
+    final clipped = ClipRSuperellipse(
+      borderRadius: borderRadius,
+      child: reduceTransparency
+          ? DecoratedBox(
+              decoration: BoxDecoration(color: theme.colors.card),
+              child: child,
+            )
+          : Stack(
+              children: [
+                // 顶壁内阴影画在面层换算之前：它只压缩透射进来的光，玻璃自己的
+                // 自发光在换算时才叠上去，顶缘因此不会变成一块灰。
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: ZhixinGlassBevelPainter(
+                        borderRadius: borderRadius,
+                        textDirection: direction,
+                        pixelRatio: MediaQuery.devicePixelRatioOf(context),
                       ),
                     ),
-                    ZhixinGlass.backdropFilter(
-                      context,
-                      filter: ZhixinGlass.filterFor(
-                        light: light,
-                        shortSide: shortSide,
-                      ),
-                      // 辉光画在面层之上、内容之下：光照亮的是玻璃，不是图标。
-                      child: interactive || glow != null
-                          ? ZhixinGlassGlow(controller: glow, child: child)
-                          : child,
-                    ),
-                  ],
+                  ),
                 ),
-        );
-
-        final chrome = CustomPaint(
-          painter: ZhixinGlassChromePainter(
-            borderRadius: borderRadius,
-            textDirection: direction,
-            light: light,
-            reduceTransparency: reduceTransparency,
-            solidBorderColor:
-                borderColorOverride ?? theme.colors.outlineVariant,
-            borderColorOverride: borderColorOverride,
-            strokeWidth: borderWidth,
-            pixelRatio: MediaQuery.devicePixelRatioOf(context),
-          ),
-        );
-        final clip = foregroundCutout;
-
-        final shadow = CustomPaint(
-          painter: ZhixinGlassShadowPainter(
-            borderRadius: borderRadius,
-            textDirection: direction,
-            light: light,
-            reduceTransparency: reduceTransparency,
-            subtle: subtleShadow,
-          ),
-        );
-        // 高光与轮廓叠在面层之上、不参与底座裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
-        // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
-        // 有前景时，外投影与切面都在前景轮廓之外绘制。
-        Widget outsideForeground(Widget child) =>
-            foreground != null && clip != null
-            ? ClipPath(clipper: clip, child: child)
-            : child;
-
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned.fill(child: outsideForeground(shadow)),
-            clipped,
-            if (foreground != null) Positioned.fill(child: foreground!),
-            Positioned.fill(
-              child: IgnorePointer(child: outsideForeground(chrome)),
+                Positioned.fill(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) =>
+                        ZhixinGlass.backdropFilter(
+                          context,
+                          filter: ZhixinGlass.filterFor(
+                            light: light,
+                            shortSide: constraints.biggest.shortestSide,
+                          ),
+                          child: const SizedBox.expand(),
+                        ),
+                  ),
+                ),
+                // 辉光画在面层之上、内容之下：光照亮的是玻璃，不是图标。
+                content,
+              ],
             ),
-          ],
-        );
-      },
+    );
+
+    final chrome = CustomPaint(
+      painter: ZhixinGlassChromePainter(
+        borderRadius: borderRadius,
+        textDirection: direction,
+        light: light,
+        reduceTransparency: reduceTransparency,
+        solidBorderColor: borderColorOverride ?? theme.colors.outlineVariant,
+        borderColorOverride: borderColorOverride,
+        strokeWidth: borderWidth,
+        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+      ),
+    );
+    final clip = foregroundCutout;
+
+    final shadow = CustomPaint(
+      painter: ZhixinGlassShadowPainter(
+        borderRadius: borderRadius,
+        textDirection: direction,
+        light: light,
+        reduceTransparency: reduceTransparency,
+        subtle: subtleShadow,
+      ),
+    );
+    // 高光与轮廓叠在面层之上、不参与底座裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
+    // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
+    // 有前景时，外投影与切面都在前景轮廓之外绘制。
+    Widget outsideForeground(Widget child) => foreground != null && clip != null
+        ? ClipPath(clipper: clip, child: child)
+        : child;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(child: outsideForeground(shadow)),
+        clipped,
+        if (foreground != null) Positioned.fill(child: foreground!),
+        Positioned.fill(child: IgnorePointer(child: outsideForeground(chrome))),
+      ],
     );
   }
 }
