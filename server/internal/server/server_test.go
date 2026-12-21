@@ -990,6 +990,22 @@ func (failingSyncStore) Rebaseline(context.Context, string, syncsvc.State, []syn
 	return syncsvc.RebaselineResult{}, errors.New("database is down")
 }
 
+func (failingSyncStore) RebaselineStart(context.Context, string, syncsvc.State, time.Time) (syncsvc.RebaselineSession, error) {
+	return syncsvc.RebaselineSession{}, errors.New("database is down")
+}
+
+func (failingSyncStore) RebaselineChunk(context.Context, string, string, []syncsvc.RowInput, time.Time) (syncsvc.RebaselineChunk, error) {
+	return syncsvc.RebaselineChunk{}, errors.New("database is down")
+}
+
+func (failingSyncStore) RebaselineCommit(context.Context, string, string, string, time.Time) (syncsvc.RebaselineResult, error) {
+	return syncsvc.RebaselineResult{}, errors.New("database is down")
+}
+
+func (failingSyncStore) DeleteExpiredRebaselineSessions(context.Context, time.Time) (int64, error) {
+	return 0, errors.New("database is down")
+}
+
 func (failingSyncStore) Reset(context.Context, string) error {
 	return errors.New("database is down")
 }

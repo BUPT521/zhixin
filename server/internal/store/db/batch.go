@@ -89,6 +89,74 @@ func (b *GetSyncRowForUpdateBatchResults) Close() error {
 	return b.br.Close()
 }
 
+const insertRebaselineStagingRows = `-- name: InsertRebaselineStagingRows :batchexec
+INSERT INTO sync_rebaseline_staging (
+  user_id, session_id, position, table_name, row_id, updated_at, deleted_at, payload
+)
+VALUES (
+  $1, $2, $3,
+  $4, $5, $6,
+  $7, $8
+)
+`
+
+type InsertRebaselineStagingRowsBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type InsertRebaselineStagingRowsParams struct {
+	UserID    string
+	SessionID pgtype.UUID
+	Position  int64
+	TableName string
+	RowID     string
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+	Payload   []byte
+}
+
+func (q *Queries) InsertRebaselineStagingRows(ctx context.Context, arg []InsertRebaselineStagingRowsParams) *InsertRebaselineStagingRowsBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.UserID,
+			a.SessionID,
+			a.Position,
+			a.TableName,
+			a.RowID,
+			a.UpdatedAt,
+			a.DeletedAt,
+			a.Payload,
+		}
+		batch.Queue(insertRebaselineStagingRows, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &InsertRebaselineStagingRowsBatchResults{br, len(arg), false}
+}
+
+func (b *InsertRebaselineStagingRowsBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *InsertRebaselineStagingRowsBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const upsertSyncRow = `-- name: UpsertSyncRow :batchexec
 INSERT INTO sync_row (
   user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload

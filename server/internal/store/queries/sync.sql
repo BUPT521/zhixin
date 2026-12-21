@@ -66,6 +66,74 @@ RETURNING head, generation, updated_at;
 DELETE FROM sync_row
 WHERE user_id = sqlc.arg(user_id);
 
+-- ---- 两阶段分块重建云端 ----
+
+-- 会话编号由数据库生成；开始时确认的世代与头游标留在会话行上，提交时重新核对。
+-- name: CreateRebaselineSession :one
+INSERT INTO sync_rebaseline_session (
+  user_id, session_id, expected_generation, expected_head, expires_at
+)
+VALUES (
+  sqlc.arg(user_id), gen_random_uuid(),
+  sqlc.arg(expected_generation), sqlc.arg(expected_head), sqlc.arg(expires_at)
+)
+RETURNING session_id, expires_at;
+
+-- name: GetRebaselineSessionForUpdate :one
+SELECT user_id, session_id, expected_generation, expected_head, created_at, expires_at
+FROM sync_rebaseline_session
+WHERE user_id = sqlc.arg(user_id) AND session_id = sqlc.arg(session_id)
+FOR UPDATE;
+
+-- 暂存累计行数、下一位置与字节数。字节按载荷文本长度加表名、主键与固定开销计量，
+-- 与单步重建的序列化上限口径接近，但按数据库中的实际内容累计。
+-- name: RebaselineStagingStats :one
+SELECT
+  count(*)::bigint AS row_count,
+  COALESCE(max(position), 0)::bigint AS max_position,
+  COALESCE(
+    sum(
+      COALESCE(octet_length(payload::text), 0)::bigint
+      + octet_length(table_name)::bigint
+      + octet_length(row_id)::bigint
+      + 128
+    ),
+    0
+  )::bigint AS bytes
+FROM sync_rebaseline_staging
+WHERE user_id = sqlc.arg(user_id) AND session_id = sqlc.arg(session_id);
+
+-- name: InsertRebaselineStagingRows :batchexec
+INSERT INTO sync_rebaseline_staging (
+  user_id, session_id, position, table_name, row_id, updated_at, deleted_at, payload
+)
+VALUES (
+  sqlc.arg(user_id), sqlc.arg(session_id), sqlc.arg(position),
+  sqlc.arg(table_name), sqlc.arg(row_id), sqlc.arg(updated_at),
+  sqlc.narg(deleted_at), sqlc.narg(payload)
+);
+
+-- 提交时按暂存顺序取出全部行，在 Go 里用与单步重建相同的批内 LWW 去重规则处理，
+-- 再按顺序写入 sync_row。
+-- name: ListRebaselineStagingRows :many
+SELECT table_name, row_id, updated_at, deleted_at, payload
+FROM sync_rebaseline_staging
+WHERE user_id = sqlc.arg(user_id) AND session_id = sqlc.arg(session_id)
+ORDER BY position;
+
+-- name: DeleteRebaselineSession :exec
+DELETE FROM sync_rebaseline_session
+WHERE user_id = sqlc.arg(user_id) AND session_id = sqlc.arg(session_id);
+
+-- name: DeleteExpiredRebaselineSessions :execrows
+DELETE FROM sync_rebaseline_session
+WHERE expires_at <= sqlc.arg(now);
+
+-- 清除云端数据时丢弃该账号所有未提交的分块重建会话。
+-- name: DeleteRebaselineSessionsByUser :exec
+DELETE FROM sync_rebaseline_session
+WHERE user_id = sqlc.arg(user_id);
+
 -- name: SyncRowBytes :one
 SELECT COALESCE(
   sum(COALESCE(pg_column_size(payload), 0)::bigint + octet_length(table_name) + octet_length(row_id) + 128),

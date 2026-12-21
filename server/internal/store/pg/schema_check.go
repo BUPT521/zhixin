@@ -220,6 +220,8 @@ func canonicalPGType(raw string) (string, bool) {
 		return "date", true
 	case "JSONB":
 		return "jsonb", true
+	case "UUID":
+		return "uuid", true
 	default:
 		return "", false
 	}

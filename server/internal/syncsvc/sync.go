@@ -21,6 +21,10 @@ const (
 	MaxPushBytes = 16 << 20
 	// MaxRebaselineBytes 是全库重基线提交的最大载荷字节数。
 	MaxRebaselineBytes = 32 << 20
+	// MaxRebaselineChunkRows 与 MaxRebaselineChunkBytes 约束一次分块上传的块大小；
+	// 总量仍受 MaxRebaselineRows 与 MaxRebaselineBytes 约束。
+	MaxRebaselineChunkRows  = 2000
+	MaxRebaselineChunkBytes = 16 << 20
 	// MaxRequestBytes 是处理器解码同步写请求的请求体上限。
 	MaxRequestBytes = MaxRebaselineBytes
 	// DefaultPullBytes 与 MaxPullBytes 约束一次拉取返回的数据总量。
@@ -33,6 +37,9 @@ const (
 	MaxRebaselineRows = 50000
 	DefaultPull       = 200
 	MaxPull           = 1000
+
+	// RebaselineSessionTTL 是暂存会话从建立到必须提交的最长时间。
+	RebaselineSessionTTL = time.Hour
 
 	DefaultAttachmentGrace = 24 * time.Hour
 	maxFutureSkew          = 24 * time.Hour
@@ -51,6 +58,14 @@ var (
 	ErrPullTooLarge       = errors.New("sync: next row exceeds pull page budget")
 	ErrStorageFull        = errors.New("sync: account sync storage limit reached")
 	ErrDeviceNotFound     = errors.New("sync: device is not in the roster")
+	// ErrRebaselineSessionNotFound 与 ErrRebaselineSessionExpired 表示暂存会话不存在、
+	// 已过期或已经提交；两者都映射成 404 not_found。
+	ErrRebaselineSessionNotFound = errors.New("sync: rebaseline session not found")
+	ErrRebaselineSessionExpired  = errors.New("sync: rebaseline session expired")
+	// ErrRebaselineChunkTooLarge 表示单块超过行数或字节上限，ErrRebaselineTooLarge
+	// 表示累计超过 50000 行或 32 MiB；两者都映射成 413 payload_too_large。
+	ErrRebaselineChunkTooLarge = errors.New("sync: rebaseline chunk exceeds size limit")
+	ErrRebaselineTooLarge      = errors.New("sync: rebaseline exceeds total size limit")
 	// ErrSchemaVersionOutOfRange 表示请求上报的客户端库结构版本不在服务端接受
 	// 的区间内（ADR-0159）。下限高于请求版本时客户端应升级应用，上限低于请求
 	// 版本时客户端应暂停同步并等待服务端更新。
@@ -127,6 +142,23 @@ type RebaselineResult struct {
 	Generation int64
 }
 
+// RebaselineSession 是两阶段重建的暂存会话；Generation 与 Head 是建立会话时账号
+// 的当前值，开始请求核对失败时也带回当前值供客户端重新对齐。
+type RebaselineSession struct {
+	SessionID  string
+	ExpiresAt  time.Time
+	Generation int64
+	Head       int64
+	MaxRows    int64
+	MaxBytes   int64
+}
+
+// RebaselineChunk 是分块上传后截至本块的累计值。
+type RebaselineChunk struct {
+	ReceivedRows  int64
+	ReceivedBytes int64
+}
+
 type Device struct {
 	DeviceID  string
 	Alias     string
@@ -148,6 +180,10 @@ type Store interface {
 	Push(ctx context.Context, userID string, clientGen int64, rows []RowInput, deviceID string) (PushResult, error)
 	PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (PullPage, error)
 	Rebaseline(ctx context.Context, userID string, expected State, rows []RowInput, deviceID string) (RebaselineResult, error)
+	RebaselineStart(ctx context.Context, userID string, expected State, expiresAt time.Time) (RebaselineSession, error)
+	RebaselineChunk(ctx context.Context, userID, sessionID string, rows []RowInput, now time.Time) (RebaselineChunk, error)
+	RebaselineCommit(ctx context.Context, userID, sessionID, deviceID string, now time.Time) (RebaselineResult, error)
+	DeleteExpiredRebaselineSessions(ctx context.Context, now time.Time) (int64, error)
 	Reset(ctx context.Context, userID string) error
 	TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error
 	Devices(ctx context.Context, userID string, limit int) ([]Device, error)

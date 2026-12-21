@@ -273,6 +273,26 @@ type SyncDevice struct {
 	LastSeen      pgtype.Timestamptz
 }
 
+type SyncRebaselineSession struct {
+	UserID             string
+	SessionID          pgtype.UUID
+	ExpectedGeneration int64
+	ExpectedHead       int64
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+}
+
+type SyncRebaselineStaging struct {
+	UserID    string
+	SessionID pgtype.UUID
+	Position  int64
+	TableName string
+	RowID     string
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+	Payload   []byte
+}
+
 type SyncRow struct {
 	UserID    string
 	TableName string

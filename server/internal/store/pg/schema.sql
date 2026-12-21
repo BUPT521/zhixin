@@ -4,8 +4,9 @@
 -- internal/store/migrations/ 下的编号迁移脚本升级（ADR-0102、Z12）。
 -- 服务端不解析学习内容：同步行 payload 按客户端提交原样保存。Sync v2 一侧的表是
 -- sync_account（每账号一行：head 与 generation）、sync_row（行级 LWW 结果与永久
--- 轻量墓碑）与 sync_device（设备名册，只登记别名与同步位置）；未引用附件的回收
--- 按合并后载荷生成的 sync_row_asset 判断。
+-- 轻量墓碑）、sync_device（设备名册，只登记别名与同步位置）与
+-- sync_rebaseline_session、sync_rebaseline_staging（两阶段分块重建的暂存会话与
+-- 暂存行）；未引用附件的回收按合并后载荷生成的 sync_row_asset 判断。
 
 -- 服务端迁移记录（Z12、ADR-0102）：按编号记录已经执行过的 SQL 迁移文件。
 CREATE TABLE schema_migrations (
@@ -221,6 +222,36 @@ CREATE TABLE sync_device (
 );
 -- 设备列表按最近出现时间倒序。
 CREATE INDEX sync_device_by_user_seen ON sync_device(user_id, last_seen DESC);
+
+-- 两阶段分块重建云端的暂存会话：一次重建一行，记录开始时确认的世代与头游标，提交时
+-- 在账号锁内重新核对；expires_at 之后会话与暂存行由每日清理回收，未提交的重建不会
+-- 改动云端基线。按 (user_id, session_id) 定位，按 (user_id, expires_at) 清理。
+CREATE TABLE sync_rebaseline_session (
+  user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  session_id          UUID NOT NULL,
+  expected_generation BIGINT NOT NULL,
+  expected_head       BIGINT NOT NULL,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at          TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (user_id, session_id)
+);
+CREATE INDEX sync_rebaseline_session_expiry_idx ON sync_rebaseline_session (user_id, expires_at);
+
+-- 分块上传的业务行按到达顺序暂存：position 从 1 递增，列与 sync_row 相同。提交时按
+-- position 顺序写入 sync_row 并从 1 重新编号 server_seq；暂存行随会话删除级联清空。
+CREATE TABLE sync_rebaseline_staging (
+  user_id     TEXT NOT NULL,
+  session_id  UUID NOT NULL,
+  position    BIGINT NOT NULL,
+  table_name  TEXT NOT NULL,
+  row_id      TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL,
+  deleted_at  TIMESTAMPTZ,
+  payload     JSONB,
+  PRIMARY KEY (user_id, session_id, position),
+  FOREIGN KEY (user_id, session_id)
+    REFERENCES sync_rebaseline_session(user_id, session_id) ON DELETE CASCADE
+);
 
 -- 实例运行时配置项：保存无需重启即可生效的管理端设置（如注册邮箱域名白名单
 -- register_email_domains）。未设置时由服务端回退到环境变量默认值。

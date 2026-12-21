@@ -11,6 +11,83 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createRebaselineSession = `-- name: CreateRebaselineSession :one
+
+INSERT INTO sync_rebaseline_session (
+  user_id, session_id, expected_generation, expected_head, expires_at
+)
+VALUES (
+  $1, gen_random_uuid(),
+  $2, $3, $4
+)
+RETURNING session_id, expires_at
+`
+
+type CreateRebaselineSessionParams struct {
+	UserID             string
+	ExpectedGeneration int64
+	ExpectedHead       int64
+	ExpiresAt          pgtype.Timestamptz
+}
+
+type CreateRebaselineSessionRow struct {
+	SessionID pgtype.UUID
+	ExpiresAt pgtype.Timestamptz
+}
+
+// ---- 两阶段分块重建云端 ----
+// 会话编号由数据库生成；开始时确认的世代与头游标留在会话行上，提交时重新核对。
+func (q *Queries) CreateRebaselineSession(ctx context.Context, arg CreateRebaselineSessionParams) (CreateRebaselineSessionRow, error) {
+	row := q.db.QueryRow(ctx, createRebaselineSession,
+		arg.UserID,
+		arg.ExpectedGeneration,
+		arg.ExpectedHead,
+		arg.ExpiresAt,
+	)
+	var i CreateRebaselineSessionRow
+	err := row.Scan(&i.SessionID, &i.ExpiresAt)
+	return i, err
+}
+
+const deleteExpiredRebaselineSessions = `-- name: DeleteExpiredRebaselineSessions :execrows
+DELETE FROM sync_rebaseline_session
+WHERE expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredRebaselineSessions(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredRebaselineSessions, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteRebaselineSession = `-- name: DeleteRebaselineSession :exec
+DELETE FROM sync_rebaseline_session
+WHERE user_id = $1 AND session_id = $2
+`
+
+type DeleteRebaselineSessionParams struct {
+	UserID    string
+	SessionID pgtype.UUID
+}
+
+func (q *Queries) DeleteRebaselineSession(ctx context.Context, arg DeleteRebaselineSessionParams) error {
+	_, err := q.db.Exec(ctx, deleteRebaselineSession, arg.UserID, arg.SessionID)
+	return err
+}
+
+const deleteRebaselineSessionsByUser = `-- name: DeleteRebaselineSessionsByUser :exec
+DELETE FROM sync_rebaseline_session
+WHERE user_id = $1
+`
+
+// 清除云端数据时丢弃该账号所有未提交的分块重建会话。
+func (q *Queries) DeleteRebaselineSessionsByUser(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, deleteRebaselineSessionsByUser, userID)
+	return err
+}
+
 const deleteSyncDevices = `-- name: DeleteSyncDevices :exec
 DELETE FROM sync_device
 WHERE user_id = $1
@@ -42,6 +119,32 @@ func (q *Queries) EnsureSyncAccount(ctx context.Context, userID string) error {
 	return err
 }
 
+const getRebaselineSessionForUpdate = `-- name: GetRebaselineSessionForUpdate :one
+SELECT user_id, session_id, expected_generation, expected_head, created_at, expires_at
+FROM sync_rebaseline_session
+WHERE user_id = $1 AND session_id = $2
+FOR UPDATE
+`
+
+type GetRebaselineSessionForUpdateParams struct {
+	UserID    string
+	SessionID pgtype.UUID
+}
+
+func (q *Queries) GetRebaselineSessionForUpdate(ctx context.Context, arg GetRebaselineSessionForUpdateParams) (SyncRebaselineSession, error) {
+	row := q.db.QueryRow(ctx, getRebaselineSessionForUpdate, arg.UserID, arg.SessionID)
+	var i SyncRebaselineSession
+	err := row.Scan(
+		&i.UserID,
+		&i.SessionID,
+		&i.ExpectedGeneration,
+		&i.ExpectedHead,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const hasMoreSyncRowsAfter = `-- name: HasMoreSyncRowsAfter :one
 SELECT EXISTS (
   SELECT 1
@@ -61,6 +164,54 @@ func (q *Queries) HasMoreSyncRowsAfter(ctx context.Context, arg HasMoreSyncRowsA
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const listRebaselineStagingRows = `-- name: ListRebaselineStagingRows :many
+SELECT table_name, row_id, updated_at, deleted_at, payload
+FROM sync_rebaseline_staging
+WHERE user_id = $1 AND session_id = $2
+ORDER BY position
+`
+
+type ListRebaselineStagingRowsParams struct {
+	UserID    string
+	SessionID pgtype.UUID
+}
+
+type ListRebaselineStagingRowsRow struct {
+	TableName string
+	RowID     string
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+	Payload   []byte
+}
+
+// 提交时按暂存顺序取出全部行，在 Go 里用与单步重建相同的批内 LWW 去重规则处理，
+// 再按顺序写入 sync_row。
+func (q *Queries) ListRebaselineStagingRows(ctx context.Context, arg ListRebaselineStagingRowsParams) ([]ListRebaselineStagingRowsRow, error) {
+	rows, err := q.db.Query(ctx, listRebaselineStagingRows, arg.UserID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRebaselineStagingRowsRow{}
+	for rows.Next() {
+		var i ListRebaselineStagingRowsRow
+		if err := rows.Scan(
+			&i.TableName,
+			&i.RowID,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Payload,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSyncDevices = `-- name: ListSyncDevices :many
@@ -126,6 +277,43 @@ func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (SyncAccou
 		&i.Generation,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const rebaselineStagingStats = `-- name: RebaselineStagingStats :one
+SELECT
+  count(*)::bigint AS row_count,
+  COALESCE(max(position), 0)::bigint AS max_position,
+  COALESCE(
+    sum(
+      COALESCE(octet_length(payload::text), 0)::bigint
+      + octet_length(table_name)::bigint
+      + octet_length(row_id)::bigint
+      + 128
+    ),
+    0
+  )::bigint AS bytes
+FROM sync_rebaseline_staging
+WHERE user_id = $1 AND session_id = $2
+`
+
+type RebaselineStagingStatsParams struct {
+	UserID    string
+	SessionID pgtype.UUID
+}
+
+type RebaselineStagingStatsRow struct {
+	RowCount    int64
+	MaxPosition int64
+	Bytes       int64
+}
+
+// 暂存累计行数、下一位置与字节数。字节按载荷文本长度加表名、主键与固定开销计量，
+// 与单步重建的序列化上限口径接近，但按数据库中的实际内容累计。
+func (q *Queries) RebaselineStagingStats(ctx context.Context, arg RebaselineStagingStatsParams) (RebaselineStagingStatsRow, error) {
+	row := q.db.QueryRow(ctx, rebaselineStagingStats, arg.UserID, arg.SessionID)
+	var i RebaselineStagingStatsRow
+	err := row.Scan(&i.RowCount, &i.MaxPosition, &i.Bytes)
 	return i, err
 }
 
