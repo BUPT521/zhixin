@@ -16,12 +16,12 @@ dependencies:
   clock: ^1.1.3
   drift: ^2.35.4
   path: ^1.9.1
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
 
   # 导出/恢复：zip 数据包。
   archive: ^4.7.1
   crypto: ^3.0.8
-  file_picker: ^13.4.0
+  file_picker: ^13.6.3
   xml: ^7.0.1
 
   # 语义索引：zvec 0.9.0 的原生库由 native/zvec_bridge 的 C++ 桥接层调用，
@@ -49,7 +49,7 @@ dependencies:
   gpt_markdown: ^1.4.1
 
   # 基础控件、路由、Markdown 与本地化，以及 Forui 没有的控件（如底部面板）。
-  material_ui: ^1.13.0
+  material_ui: ^1.14.0
   # iOS 与 macOS 路由过渡。
   cupertino_ui: ^1.1.7
 
@@ -72,7 +72,7 @@ dependencies:
   # 传递版本保持一致。
   hooks: ^2.2.0
   code_assets: ^2.2.0
-  native_toolchain_c: ^0.19.6
+  native_toolchain_c: ^0.19.7
   pdfrx: 3.7.0
 
 dev_dependencies:
@@ -85,7 +85,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   # drift 表类与数据类的代码生成。
   drift_dev: ^2.35.0
-  build_runner: ^2.6.0
+  build_runner: ^2.17.2
 
 # sqlite3 在测试里用系统自带的 SQLite：Linux 取 libsqlite3.so，Windows 取
 # winsqlite3.dll，这样 CI 不必从 GitHub Releases 下载（偶发 504）。Android 的
