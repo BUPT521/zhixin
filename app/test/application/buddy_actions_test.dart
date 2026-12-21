@@ -121,9 +121,9 @@ void main() {
   });
 
   test('已落库的记忆可以按回执撤销，重复撤销幂等、过期回执拒绝', () async {
-    final rig = await openTestRig();
-    addTearDown(rig.close);
     var now = DateTime(2026, 11, 10, 9);
+    final rig = await openTestRig(clock: () => now);
+    addTearDown(rig.close);
     final memories = MemoryRepository(rig.db, clock: () => now);
     final receipts = ActionReceiptRepository(rig.db, clock: () => now);
     final undo = UndoService(
@@ -157,7 +157,7 @@ void main() {
       drafts: const [MemoryDraft(content: '过期测试条目')],
       clock: () => now,
     );
-    now = now.add(const Duration(days: 31));
+    now = now.add(const Duration(hours: 72));
     await expectLater(
       () => undo.undoReceipt(second.changes.single.receiptId),
       throwsA(isA<UserFailure>()),

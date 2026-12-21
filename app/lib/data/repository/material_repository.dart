@@ -106,7 +106,7 @@ class MaterialRepository {
   }) async {
     final text = title.trim();
     if (text.isEmpty) throw ArgumentError('材料标题不能为空');
-    final now = formatDateTime(_clock());
+    final now = txn.stamp;
     final id = newUuidV7();
     await txn.executor.writeGenerated(
       (db) => db.insertMaterial(
@@ -290,10 +290,9 @@ LIMIT ? OFFSET ?
     String? goalId, {
     WriteTransaction? transaction,
   }) async {
-    final stamp = formatDateTime(_clock());
     await _write(transaction, (txn) async {
       await txn.executor.writeGenerated(
-        (db) => db.setMaterialGoal(goalId, stamp, id),
+        (db) => db.setMaterialGoal(goalId, txn.stamp, id),
       );
       await txn.enqueueOutbox('material', id);
     });
@@ -539,7 +538,7 @@ LIMIT ? OFFSET ?
       (db) => db.materialPageByNumber(materialId, pageNo).getSingleOrNull(),
     );
     if (existing != null) throw PageNumberTaken(pageNo);
-    final now = formatDateTime(_clock());
+    final now = txn.stamp;
     final id = newUuidV7();
     await txn.executor.writeGenerated(
       (db) => db.insertMaterialPage(
@@ -592,7 +591,7 @@ LIMIT ? OFFSET ?
       (db) => db.pageMaterialId(pageId).getSingleOrNull(),
     );
     if (materialId == null) throw StateError('这一页已不存在');
-    final now = formatDateTime(_clock());
+    final now = txn.stamp;
     await txn.executor.writeGenerated(
       (db) => db.updateMaterialPage(text, label?.trim() ?? "", now, pageId),
     );
@@ -619,9 +618,7 @@ LIMIT ? OFFSET ?
         if (label != null) 'label': label.trim(),
         if (updateImage) 'image_hash': imageHash,
       });
-      await txn.updateValues('material', materialId, {
-        "updated_at": formatDateTime(_clock()),
-      });
+      await txn.updateValues('material', materialId, {"updated_at": txn.stamp});
     });
   }
 

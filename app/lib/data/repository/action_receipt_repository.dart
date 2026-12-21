@@ -51,9 +51,8 @@ class ActionReceiptRepository {
     WriteTransaction? transaction,
   }) async {
     final id = receiptId ?? newUuidV7();
-    final created = _clock();
-    final expiry = expiresAt ?? created.add(retention);
     await _scope(transaction, (txn) async {
+      final expiry = expiresAt ?? txn.now.add(retention);
       await txn.executor.writeGenerated(
         (db) => db.insertActionReceipt(
           id,

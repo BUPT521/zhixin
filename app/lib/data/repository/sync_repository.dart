@@ -564,8 +564,7 @@ class SyncRepository {
         throw FormatException('同步字段与本机版本不符：${row.tableName}.$name');
       }
     }
-    if (DateTime.tryParse(data['created_at'] as String) == null ||
-        DateTime.tryParse(data['updated_at'] as String) == null) {
+    if (DateTime.tryParse(data['updated_at'] as String) == null) {
       throw const FormatException('同步行时间无效');
     }
   }
@@ -576,11 +575,12 @@ class SyncRepository {
     List<Map<String, Object?>> columns,
   ) async {
     final table = quoteSqlName(row.tableName);
+    final updatedAt = formatDateTime(requiredDateTime(row.updatedAt));
     if (row.isDeleted) {
-      DateTime.parse(row.deletedAt!);
+      final deletedAt = formatDateTime(requiredDateTime(row.deletedAt!));
       await txn.executor.execute(
         'UPDATE $table SET deleted_at = ?, updated_at = ? WHERE id = ?',
-        [row.deletedAt, row.updatedAt, row.rowId],
+        [deletedAt, updatedAt, row.rowId],
       );
     } else {
       final data = row.payload;
@@ -594,7 +594,10 @@ class SyncRepository {
       final fields = {
         for (final entry in data.entries)
           if (known.contains(entry.key)) entry.key: entry.value,
-        'updated_at': row.updatedAt,
+        'created_at': formatDateTime(
+          requiredDateTime(data['created_at'] as String),
+        ),
+        'updated_at': updatedAt,
         'deleted_at': null,
       };
       final columnNames = fields.keys.map(quoteSqlName).toList();

@@ -19,6 +19,8 @@ import 'package:zhixin/data/db/database_gate.dart';
 import 'package:zhixin/data/db/guarded_database.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
+import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/application/sync_service.dart' show SyncDatabaseReplaced;
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
@@ -113,6 +115,71 @@ void main() {
   Future<void> insert() => writes.run(
     (txn) => txn.insertValues(table, {'id': 'a', 'title': 'first'}),
   );
+  test('拉取正文和墓碑统一写入 UTC 毫秒时间', () async {
+    await apply(0, [
+      SyncRowData(
+        tableName: table,
+        rowId: 'a',
+        serverSeq: 1,
+        updatedAt: '2026-12-15T00:00:00.12Z',
+        payload: {
+          ...row(1).payload!,
+          'created_at': '2026-12-15T08:00:00+08:00',
+        },
+      ),
+    ]);
+    final live = (await repo.rowPayload(table, 'a'))!;
+    expect(live['created_at'], time);
+    expect(live['updated_at'], '2026-12-15T00:00:00.120Z');
+    await apply(1, [
+      const SyncRowData(
+        tableName: table,
+        rowId: 'a',
+        serverSeq: 2,
+        updatedAt: '2026-12-15T00:00:02Z',
+        deletedAt: '2026-12-14T19:00:01.123456-05:00',
+      ),
+    ]);
+    final deleted = (await repo.rowPayload(table, 'a'))!;
+    expect(deleted['updated_at'], '2026-12-15T00:00:02.000Z');
+    expect(deleted['deleted_at'], '2026-12-15T00:00:01.123Z');
+  });
+  test('材料、导入页和回执共用外层事务时间', () async {
+    DateTime unexpectedClock() => throw StateError('事务内不应另读时钟');
+    await writes.run((txn) async {
+      await MaterialRepository(raw, clock: unexpectedClock).createWithPages(
+        title: '导入测试',
+        pages: [
+          (
+            pageNo: 1,
+            content: '正文',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+        transaction: txn,
+      );
+      await ActionReceiptRepository(raw, clock: unexpectedClock).create(
+        actionKind: 'import',
+        summary: '导入',
+        undoPayloadJson: '{}',
+        transaction: txn,
+      );
+    });
+    for (final name in ['material', 'material_page']) {
+      final data = (await raw.rawQuery(
+        'SELECT created_at, updated_at FROM $name',
+      )).single;
+      expect(data['created_at'], time);
+      expect(data['updated_at'], time);
+    }
+    final receipt = (await raw.rawQuery(
+      'SELECT created_at, expires_at FROM action_receipt',
+    )).single;
+    expect(receipt['created_at'], time);
+    expect(receipt['expires_at'], '2026-12-18T00:00:00.000Z');
+  });
   test('拉取新增、删除和恢复不产生回传', () async {
     await apply(0, [row(1)]);
     expect((await repo.rowPayload(table, 'a'))!['created_at'], time);
