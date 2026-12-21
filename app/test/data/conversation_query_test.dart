@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
@@ -23,6 +24,11 @@ void main() {
     await db.execute('DELETE FROM sync_outbox');
     expect(await repo.restore(id), isTrue);
     expect((await repo.messages(id)).single.content, '保留');
+    final removedRow = (await db.rawQuery(
+      'SELECT deleted_at FROM message WHERE id = ?',
+      [removed.id],
+    )).single;
+    expect(removedRow['deleted_at'], isNotNull, reason: '先单独删除的消息不随讨论恢复');
     expect(await db.rawQuery('SELECT * FROM sync_outbox'), hasLength(2));
     await repo.delete(id);
     await db.execute('DELETE FROM message WHERE conversation_id=?', [id]);
@@ -34,6 +40,53 @@ void main() {
     expect(await repo.restore(id), isFalse);
     expect(await repo.byId(id), isNull);
   });
+
+  test('另一端的会话与消息只有墓碑时不显示空会话，也不能恢复', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = ConversationRepository(
+      db,
+      clock: () => DateTime.utc(2026, 12, 16, 9),
+    );
+    const conversationId = 'conversation-tombstone';
+    const messageId = 'message-tombstone';
+    const deletedAt = '2026-12-16T09:00:00.000Z';
+    await insertRow(db, 'conversation', {
+      'id': conversationId,
+      'title': '',
+      'created_at': deletedAt,
+      'updated_at': deletedAt,
+      'deleted_at': deletedAt,
+    });
+    await insertRow(db, 'message', {
+      'id': messageId,
+      'conversation_id': conversationId,
+      'role': 'user',
+      'content': '',
+      'created_at': deletedAt,
+      'updated_at': deletedAt,
+      'deleted_at': deletedAt,
+    });
+
+    expect(await repo.list(), isEmpty, reason: '墓碑会话不进入记录列表');
+    expect(await repo.byId(conversationId), isNull);
+    expect(await repo.messages(conversationId), isEmpty);
+    expect(await repo.restore(conversationId), isFalse, reason: '本机没有删除清单');
+    expect(
+      (await db.rawQuery('SELECT deleted_at FROM conversation WHERE id = ?', [
+        conversationId,
+      ])).single['deleted_at'],
+      isNotNull,
+      reason: '失败之后会话保持删除状态，不出现空会话',
+    );
+    expect(
+      (await db.rawQuery('SELECT deleted_at FROM message WHERE id = ?', [
+        messageId,
+      ])).single['deleted_at'],
+      isNotNull,
+    );
+  });
+
   test('记录列表按页读取，翻页不重复也不漏行', () async {
     final db = await openTestDb();
     addTearDown(db.close);
