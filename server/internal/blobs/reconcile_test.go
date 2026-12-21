@@ -22,6 +22,30 @@ func (r reconcileStore) ListAllKeys(context.Context) ([]string, error) {
 	return r.keys, r.err
 }
 
+func (r reconcileStore) HasAnyKeys(context.Context) (bool, error) {
+	if r.err != nil {
+		return false, r.err
+	}
+	return len(r.keys) > 0, nil
+}
+
+func (r reconcileStore) FilterLiveKeys(_ context.Context, keys []string) (map[string]bool, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	live := make(map[string]bool, len(r.keys))
+	for _, key := range r.keys {
+		live[key] = true
+	}
+	found := make(map[string]bool)
+	for _, key := range keys {
+		if live[key] {
+			found[key] = true
+		}
+	}
+	return found, nil
+}
+
 // TestReconcileAttachments 核对附件前缀的差集：attachment 表里仍登记的对象保留，
 // 没有行且超过宽限期的对象在比例上限内移入隔离区，宽限期内的保留。
 func TestReconcileAttachments(t *testing.T) {

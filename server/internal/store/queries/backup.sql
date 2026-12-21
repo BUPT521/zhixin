@@ -52,3 +52,14 @@ RETURNING id;
 -- 字节，见 ADR-0037。
 -- name: ListAllBackups :many
 SELECT user_id, id FROM backup;
+
+-- 判断 backup 表是否至少存在一行，供后台对账在空库保护时避免全表扫描。
+-- name: HasAnyBackup :one
+SELECT EXISTS (SELECT 1 FROM backup);
+
+-- 按一批备份编号回查所属账号，供后台对账按页核对 backups/ 前缀；id 是主键，
+-- 单页查询直接走主键索引，不在内存里载入全库键集合。
+-- name: ExistingBackupsByID :many
+SELECT user_id, id
+FROM backup
+WHERE id = ANY(sqlc.arg(ids)::text[]);

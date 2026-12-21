@@ -77,6 +77,51 @@ func (q *Queries) DeleteBackups(ctx context.Context, userID string) error {
 	return err
 }
 
+const existingBackupsByID = `-- name: ExistingBackupsByID :many
+SELECT user_id, id
+FROM backup
+WHERE id = ANY($1::text[])
+`
+
+type ExistingBackupsByIDRow struct {
+	UserID string
+	ID     string
+}
+
+// 按一批备份编号回查所属账号，供后台对账按页核对 backups/ 前缀；id 是主键，
+// 单页查询直接走主键索引，不在内存里载入全库键集合。
+func (q *Queries) ExistingBackupsByID(ctx context.Context, ids []string) ([]ExistingBackupsByIDRow, error) {
+	rows, err := q.db.Query(ctx, existingBackupsByID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExistingBackupsByIDRow{}
+	for rows.Next() {
+		var i ExistingBackupsByIDRow
+		if err := rows.Scan(&i.UserID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hasAnyBackup = `-- name: HasAnyBackup :one
+SELECT EXISTS (SELECT 1 FROM backup)
+`
+
+// 判断 backup 表是否至少存在一行，供后台对账在空库保护时避免全表扫描。
+func (q *Queries) HasAnyBackup(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAnyBackup)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertBackup = `-- name: InsertBackup :exec
 
 INSERT INTO backup (

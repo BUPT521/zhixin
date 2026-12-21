@@ -66,3 +66,31 @@ func TestPostgresListAllKeys(t *testing.T) {
 		t.Fatalf("ListAllKeys 应返回 2 个键，得到 %v", keys)
 	}
 }
+
+// TestPostgresBackupFilterLiveKeys 核对分页对账用的存在性检查与按页主键批量回查：
+// 同时核对账号与编号，跨账号伪造键与格式不符的键均判定为不存在。
+func TestPostgresBackupFilterLiveKeys(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	if has, err := st.HasAnyKeys(ctx); err != nil || has {
+		t.Fatalf("空库 HasAnyKeys 应为 false，得到 has=%v err=%v", has, err)
+	}
+	seedBackup(t, st, "u1", "a@b.cn", "b1")
+	seedBackup(t, st, "u2", "c@d.cn", "b2")
+	if has, err := st.HasAnyKeys(ctx); err != nil || !has {
+		t.Fatalf("非空库 HasAnyKeys 应为 true，得到 has=%v err=%v", has, err)
+	}
+
+	k1 := objectstore.BackupKey("u1", "b1")
+	crossUser := objectstore.BackupKey("u2", "b1")
+	orphan := objectstore.BackupKey("u1", "missing")
+	bad := "backups/u1/not-a-zip"
+	live, err := st.FilterLiveKeys(ctx, []string{k1, crossUser, orphan, bad})
+	if err != nil {
+		t.Fatalf("FilterLiveKeys: %v", err)
+	}
+	if !live[k1] || live[crossUser] || live[orphan] || live[bad] || len(live) != 1 {
+		t.Fatalf("FilterLiveKeys 结果异常: %v", live)
+	}
+}

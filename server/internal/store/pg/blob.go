@@ -186,8 +186,8 @@ func (b *BlobStore) Used(ctx context.Context, userID string) (int64, error) {
 	return b.store.q.SumAttachmentBytes(ctx, userID)
 }
 
-// ListAllKeys 返回全部附件索引行对应的对象键，供备份对账比对 attachments/ 下的
-// 对象：库里查不到的键是遗留字节，见 ADR-0037。
+// ListAllKeys 返回全部附件索引行对应的对象键，供排查与测试使用；后台对账改用
+// HasAnyKeys 与 FilterLiveKeys 分页按批核对，见 ADR-0037。
 func (b *BlobStore) ListAllKeys(ctx context.Context) ([]string, error) {
 	rows, err := b.store.q.ListAllAttachments(ctx)
 	if err != nil {
@@ -196,6 +196,44 @@ func (b *BlobStore) ListAllKeys(ctx context.Context) ([]string, error) {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, objectstore.AttachmentKey(row.UserID, row.Sha256))
+	}
+	return out, nil
+}
+
+// HasAnyKeys 报告 attachment 表是否至少存在一行，供后台对账在空库保护时使用。
+func (b *BlobStore) HasAnyKeys(ctx context.Context) (bool, error) {
+	return b.store.q.HasAnyAttachment(ctx)
+}
+
+// FilterLiveKeys 按页批量回查 attachment 主键 (user_id, sha256)，返回给定对象键中
+// 仍存在对应索引行的集合；格式不符的键不发起查询且视为不存在。
+func (b *BlobStore) FilterLiveKeys(ctx context.Context, keys []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(keys) == 0 {
+		return out, nil
+	}
+	userIDs := make([]string, 0, len(keys))
+	shas := make([]string, 0, len(keys))
+	for _, key := range keys {
+		userID, sha, ok := objectstore.ParseAttachmentKey(key)
+		if !ok {
+			continue
+		}
+		userIDs = append(userIDs, userID)
+		shas = append(shas, sha)
+	}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	rows, err := b.store.q.ExistingAttachmentsBatch(ctx, db.ExistingAttachmentsBatchParams{
+		UserIds: userIDs,
+		Shas:    shas,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[objectstore.AttachmentKey(row.UserID, row.Sha256)] = true
 	}
 	return out, nil
 }

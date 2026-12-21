@@ -90,8 +90,8 @@ func (s *Store) List(ctx context.Context, userID string) ([]backup.Meta, error) 
 	return out, nil
 }
 
-// ListAllKeys 返回全部备份元数据对应的对象键，供后台对账比对 backups/ 下的
-// 对象：库里查不到的键就是遗留字节，见 ADR-0037。
+// ListAllKeys 返回全部备份元数据对应的对象键，供排查与测试使用；后台对账改用
+// HasAnyKeys 与 FilterLiveKeys 分页按批核对，见 ADR-0037。
 func (s *Store) ListAllKeys(ctx context.Context) ([]string, error) {
 	rows, err := s.q.ListAllBackups(ctx)
 	if err != nil {
@@ -100,6 +100,48 @@ func (s *Store) ListAllKeys(ctx context.Context) ([]string, error) {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, objectstore.BackupKey(row.UserID, row.ID))
+	}
+	return out, nil
+}
+
+// HasAnyKeys 报告 backup 表是否至少存在一行，供后台对账在空库保护时使用。
+func (s *Store) HasAnyKeys(ctx context.Context) (bool, error) {
+	return s.q.HasAnyBackup(ctx)
+}
+
+// FilterLiveKeys 按页批量回查 backup 主键，返回给定对象键中仍存在对应元数据行的
+// 集合；同时核对 user_id 与 id，避免跨账号同 id 的假阳性。
+func (s *Store) FilterLiveKeys(ctx context.Context, keys []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(keys) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	wanted := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		userID, id, ok := objectstore.ParseBackupKey(key)
+		if !ok {
+			continue
+		}
+		wanted[objectstore.BackupKey(userID, id)] = struct{}{}
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.q.ExistingBackupsByID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		key := objectstore.BackupKey(row.UserID, row.ID)
+		if _, ok := wanted[key]; ok {
+			out[key] = true
+		}
 	}
 	return out, nil
 }

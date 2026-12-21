@@ -91,12 +91,12 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 			return 0, nil
 		}
 	}
-	keys, err := s.store.ListAllKeys(ctx)
+	hasAttachments, err := s.store.HasAnyKeys(ctx)
 	if err != nil {
 		s.metrics.RecordReconcile("attachment", "error", 0, time.Time{})
 		return 0, err
 	}
-	if len(keys) == 0 {
+	if !hasAttachments {
 		hasAccounts := false
 		if s.hasAccounts != nil {
 			hasAccounts, err = s.hasAccounts(ctx)
@@ -113,12 +113,8 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	}
 	now := s.now().UTC()
 	cutoff := now.Add(-objectstore.ReconcileGrace)
-	live := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		live[key] = true
-	}
-	handled, err := objectstore.QuarantineOrphansPaged(ctx, s.objects, objectstore.AttachmentObjectPrefix,
-		func(key string) bool { return live[key] }, cutoff, now, log, reconcilePageSize)
+	handled, err := objectstore.QuarantineOrphansByPage(ctx, s.objects, objectstore.AttachmentObjectPrefix,
+		s.store.FilterLiveKeys, cutoff, now, log, reconcilePageSize)
 	if err != nil {
 		s.metrics.RecordReconcile("attachment", "error", handled, time.Time{})
 		return handled, err

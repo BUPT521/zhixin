@@ -649,6 +649,126 @@ func TestFullQueueLeavesTheChargeForTheNextRequest(t *testing.T) {
 	}
 }
 
+// selectiveBlockCaller 按账号阻塞指定的核销或余额查询请求，用于验证慢请求不会阻塞
+// 其余账号的任务。
+type selectiveBlockCaller struct {
+	blockUser string
+	blockOn   string
+	blocked   chan string
+	release   chan struct{}
+	replies   map[string]string
+}
+
+func (s *selectiveBlockCaller) Call(_ context.Context, method string, biz map[string]any) ([]byte, error) {
+	buyer, _ := biz["external_buyer_id"].(string)
+	if method == s.blockOn && buyer == s.blockUser {
+		select {
+		case s.blocked <- buyer:
+		default:
+		}
+		<-s.release
+	}
+	return []byte(s.replies[method]), nil
+}
+
+// TestSlowChargeDoesNotBlockOtherAccounts 守住核销队列的并发度：某个账号的核销请求
+// 卡在网关等待超时时，其余账号的核销仍由空闲协程完成。
+func TestSlowChargeDoesNotBlockOtherAccounts(t *testing.T) {
+	release := make(chan struct{})
+	blocked := make(chan string, 2)
+	caller := &selectiveBlockCaller{
+		blockUser: "user_slow",
+		blockOn:   methodVerify,
+		blocked:   blocked,
+		release:   release,
+		replies: map[string]string{
+			methodVerify: `{"code":"10000","consume_status":"SUCCEEDED","consumed":2,"remaining":98}`,
+		},
+	}
+	ledger := &fakeLedger{statusEvents: make(chan statusChange, 4)}
+	meter := newTestMeter(t, ledger, &fakeCaller{})
+	meter.client = newTestClient(t, caller)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	meter.Start(ctx)
+	defer func() {
+		close(release)
+		cancel()
+		meter.Wait()
+	}()
+
+	meter.enqueue(job{charge: Charge{ID: "nc_slow", UserID: "user_slow", Points: 2, Status: StatusPending}, verify: true})
+	select {
+	case <-blocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("两秒内没有等到慢账号发起核销")
+	}
+
+	meter.enqueue(job{charge: Charge{ID: "nc_fast", UserID: "user_fast", Points: 2, Status: StatusPending}, verify: true})
+	select {
+	case got := <-ledger.statusEvents:
+		if got.id != "nc_fast" || got.status != StatusSucceeded {
+			t.Fatalf("其余账号的核销应先完成，得到 %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("单笔慢核销阻塞了其余账号的核销")
+	}
+}
+
+// TestSlowBalanceRefreshDoesNotBlockOtherAccounts 守住余额刷新队列的并发度：某个账号
+// 的余额查询卡在网关时，其余账号的余额刷新仍由空闲协程完成。
+func TestSlowBalanceRefreshDoesNotBlockOtherAccounts(t *testing.T) {
+	release := make(chan struct{})
+	blocked := make(chan string, 2)
+	caller := &selectiveBlockCaller{
+		blockUser: "user_slow",
+		blockOn:   methodQuota,
+		blocked:   blocked,
+		release:   release,
+		replies: map[string]string{
+			methodQuota: `{"code":"10000","quota_unit":"POINT","total":10,"used":1,"remaining":9}`,
+		},
+	}
+	ledger := &fakeLedger{}
+	meter := newTestMeter(t, ledger, &fakeCaller{})
+	meter.client = newTestClient(t, caller)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	meter.Start(ctx)
+	defer func() {
+		close(release)
+		cancel()
+		meter.Wait()
+	}()
+
+	if !meter.RefreshBalance(ctx, "user_slow") {
+		t.Fatal("慢账号余额查询应入队")
+	}
+	select {
+	case <-blocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("两秒内没有等到慢账号发起余额查询")
+	}
+
+	if !meter.RefreshBalance(ctx, "user_fast") {
+		t.Fatal("其余账号余额查询应入队")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ledger.mu.Lock()
+		got, ok := ledger.balances["user_fast"]
+		ledger.mu.Unlock()
+		if ok {
+			if got != 9 {
+				t.Fatalf("余额副本应写入 9，得到 %d", got)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("单笔慢余额查询阻塞了其余账号的余额刷新")
+}
+
 var ErrGatewayForTest = errors.New("nowpay: 调用 alipay.aipay.nowpaydirect.quota.verify 失败: 支付宝查单失败")
 
 func TestNewMeterValidatesArguments(t *testing.T) {

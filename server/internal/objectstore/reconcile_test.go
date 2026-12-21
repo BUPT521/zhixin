@@ -72,3 +72,53 @@ func TestPurgeQuarantinePaginatesAndContinuesOnRemoveError(t *testing.T) {
 type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+func TestParseBackupAndAttachmentKeys(t *testing.T) {
+	u, id, ok := ParseBackupKey(BackupKey("u-1", "b123"))
+	if !ok || u != "u-1" || id != "b123" {
+		t.Fatalf("ParseBackupKey failed: ok=%v u=%q id=%q", ok, u, id)
+	}
+	for _, bad := range []string{"backups/", "backups/u1/", "backups/u1/nozip", "backups/u1/.zip", "backups/u1/a/b.zip", "other/u1/b1.zip"} {
+		if _, _, ok := ParseBackupKey(bad); ok {
+			t.Fatalf("ParseBackupKey(%q) should fail", bad)
+		}
+	}
+	u, sha, ok := ParseAttachmentKey(AttachmentKey("u-2", "abcdef"))
+	if !ok || u != "u-2" || sha != "abcdef" {
+		t.Fatalf("ParseAttachmentKey failed: ok=%v u=%q sha=%q", ok, u, sha)
+	}
+	for _, bad := range []string{"attachments/", "attachments/u1/", "attachments//sha", "attachments/u1/a/b", "backups/u1/sha"} {
+		if _, _, ok := ParseAttachmentKey(bad); ok {
+			t.Fatalf("ParseAttachmentKey(%q) should fail", bad)
+		}
+	}
+}
+
+func TestQuarantineOrphansByPageSkipsFreshAndAbortsOnError(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	mem := NewMemory()
+	fresh := BackupKey("u1", "fresh")
+	stale := BackupKey("u1", "stale")
+	if err := mem.PutAt(ctx, fresh, strings.NewReader("n"), Info{Size: 1}, now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.PutAt(ctx, stale, strings.NewReader("o"), Info{Size: 1}, now.Add(-2*ReconcileGrace)); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(discardWriter{}, nil))
+	var checked []string
+	_, err := QuarantineOrphansByPage(ctx, mem, BackupObjectPrefix, func(_ context.Context, keys []string) (map[string]bool, error) {
+		checked = append(checked, keys...)
+		return nil, errors.New("db down")
+	}, now.Add(-ReconcileGrace), now, log, 10)
+	if err == nil {
+		t.Fatal("expected error when batch live check fails")
+	}
+	if len(checked) != 1 || checked[0] != stale {
+		t.Fatalf("expected only stale key to be queried, got %v", checked)
+	}
+	if _, statErr := mem.Stat(ctx, stale); statErr != nil {
+		t.Fatalf("stale object must not be moved on query error: %v", statErr)
+	}
+}

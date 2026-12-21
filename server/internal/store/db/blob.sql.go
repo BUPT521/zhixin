@@ -116,6 +116,62 @@ func (q *Queries) ExistingAttachments(ctx context.Context, arg ExistingAttachmen
 	return items, nil
 }
 
+const existingAttachmentsBatch = `-- name: ExistingAttachmentsBatch :many
+WITH keys AS (
+  SELECT
+    unnest($1::text[]) AS user_id,
+    unnest($2::text[]) AS sha256
+)
+SELECT a.user_id, a.sha256
+FROM attachment AS a
+JOIN keys AS k
+  ON a.user_id = k.user_id AND a.sha256 = k.sha256
+`
+
+type ExistingAttachmentsBatchParams struct {
+	UserIds []string
+	Shas    []string
+}
+
+type ExistingAttachmentsBatchRow struct {
+	UserID string
+	Sha256 string
+}
+
+// 按一批 (账号, 哈希) 回查仍登记的附件索引行，供后台对账按页核对 attachments/
+// 前缀；主键是 (user_id, sha256)，两列等长展开逐对匹配避免交叉积。
+func (q *Queries) ExistingAttachmentsBatch(ctx context.Context, arg ExistingAttachmentsBatchParams) ([]ExistingAttachmentsBatchRow, error) {
+	rows, err := q.db.Query(ctx, existingAttachmentsBatch, arg.UserIds, arg.Shas)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ExistingAttachmentsBatchRow{}
+	for rows.Next() {
+		var i ExistingAttachmentsBatchRow
+		if err := rows.Scan(&i.UserID, &i.Sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hasAnyAttachment = `-- name: HasAnyAttachment :one
+SELECT EXISTS (SELECT 1 FROM attachment)
+`
+
+// 判断 attachment 表是否至少存在一行，供后台对账在空库保护时避免全表扫描。
+func (q *Queries) HasAnyAttachment(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAnyAttachment)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAttachment = `-- name: InsertAttachment :one
 
 INSERT INTO attachment (user_id, sha256, size, generation)
