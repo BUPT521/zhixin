@@ -310,6 +310,62 @@ void main() {
     expect(prompt, contains('material_id=mat-2 《线性代数笔记》第 1 页'));
   });
 
+  test('题目提案的材料与页码只在成对给出时采用', () async {
+    const material = Material(id: 'mat-current', title: '当前讲义');
+    const page = MaterialPage(
+      id: 'page-current',
+      materialId: 'mat-current',
+      pageNo: 2,
+      content: '当前页',
+    );
+    Future<QuestionProposalDraft> propose(
+      Map<String, Object?> arguments,
+    ) async {
+      final tools = BuddyTurnTools(
+        BuddyContext(
+          now: DateTime(2026, 11, 6),
+          mode: BuddyMode.chat,
+          material: material,
+          materialPage: page,
+        ),
+      );
+      final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+      await tools.registry.execute(
+        tools.registry.prepare([
+          LlmToolCall(
+            id: 'call-proposal',
+            name: proposeQuestionTool,
+            arguments: jsonEncode(arguments),
+          ),
+        ], budget),
+        budget,
+        extraResultTokens: 0,
+      );
+      return tools.finish('题目提案').questionProposals.single;
+    }
+
+    // 只给材料：不拿当前页的页码去配另一份材料。
+    final materialOnly = await propose({
+      'stem': '只给材料的题',
+      'material_id': 'mat-other',
+    });
+    expect(materialOnly.materialId, 'mat-current');
+    expect(materialOnly.pageNo, 2);
+
+    // 只给页码：不拿当前材料去配另一份材料的页码。
+    final pageOnly = await propose({'stem': '只给页码的题', 'page_no': 7});
+    expect(pageOnly.materialId, 'mat-current');
+    expect(pageOnly.pageNo, 2);
+
+    final paired = await propose({
+      'stem': '成对的题',
+      'material_id': 'mat-other',
+      'page_no': 3,
+    });
+    expect(paired.materialId, 'mat-other');
+    expect(paired.pageNo, 3);
+  });
+
   test('长记忆按总字数预算进入提示词，预算放不下时整条留在本机', () {
     final long = '细' * 1000;
     final fit = buildBuddySystemPrompt(
