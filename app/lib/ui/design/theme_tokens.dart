@@ -203,6 +203,8 @@ class ZhixinTextStyles {
     required this.figures,
     required this.figureSmall,
     required this.displayFigure,
+    required this.figureLarge,
+    required this.figureMedium,
   });
 
   /// 时刻、时长与计数用的等宽数字。
@@ -213,6 +215,12 @@ class ZhixinTextStyles {
 
   /// 材料页页首的大号页码：44 sp、细字重、收紧字距，仍用等宽数字。
   final TextStyle displayFigure;
+
+  /// 账号卡里额度这类主要读数：24 sp、细字重、较紧的行高，仍用等宽数字。
+  final TextStyle figureLarge;
+
+  /// 同步时间这类次级读数：16 sp、中等字重；比正文里的 [figures] 大一档。
+  final TextStyle figureMedium;
 
   final TextStyle headlineMedium;
   final TextStyle headlineSmall;
@@ -573,10 +581,24 @@ ZhixinTextStyles _textStyles(_Palette palette) {
         fontFeatures: const [FontFeature.tabularFigures()],
       );
 
+  final figureLarge = figures.copyWith(
+    fontSize: 24,
+    height: 1.2,
+    fontWeight: FontWeight.w300,
+  );
+
+  final figureMedium = figures.copyWith(
+    fontSize: 16,
+    height: 1.3,
+    fontWeight: FontWeight.w500,
+  );
+
   return ZhixinTextStyles(
     figures: figures,
     figureSmall: figureSmall,
     displayFigure: displayFigure,
+    figureLarge: figureLarge,
+    figureMedium: figureMedium,
     // 一屏一个的主标题，例如首页没有当前活动时的“提出一个问题”。
     headlineMedium: style(
       fontSize: 30,
