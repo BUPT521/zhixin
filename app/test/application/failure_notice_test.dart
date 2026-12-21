@@ -4,6 +4,7 @@ import 'package:zhixin/application/failure_notice.dart';
 import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/application/user_failure.dart';
+import 'package:zhixin/data/db/local_data_reset.dart';
 import 'package:zhixin/domain/models/backup_error.dart';
 import 'package:zhixin/domain/models/persona.dart';
 
@@ -45,6 +46,19 @@ void main() {
 
     expect(text, '未找到这条讨论，可能已经被删除，已经写下的消息没有改动。返回记录列表重新打开。');
     expect(text, isNot(contains('发送消息没有完成')));
+  });
+
+  test('清空数据没有删干净时说明具体对象，并保留重试路径', () {
+    final text = failureNotice(
+      const LocalDataResetFailure(['主库：文件被占用', '附件目录：拒绝访问']),
+      action: '清空全部记录',
+      kept: '已经删除的内容不会恢复，没有删掉的记录仍在原处',
+      next: '可以再试一次清空',
+    );
+
+    expect(text, contains('本机数据没有全部清除（主库：文件被占用；附件目录：拒绝访问）'));
+    expect(text, contains('没有删掉的记录仍在原处'));
+    expect(text, isNot(contains('清空全部记录没有完成')));
   });
 
   test('备份失败保留已经说明的原因，不重复句末标点', () {

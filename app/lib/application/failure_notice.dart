@@ -1,5 +1,6 @@
 import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
+import '../data/db/local_data_reset.dart';
 import '../domain/models/persona.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/backup_error.dart';
@@ -85,5 +86,6 @@ String? _knownMessage(Object error) => switch (error) {
   LegalDocumentUnavailable(:final message) => '法律文档读不出来（$message）',
   PersonaValidationException(:final message) => message,
   PersonaNotFound() => '这个对话风格已经不在清单里',
+  LocalDataResetFailure(:final message) => message,
   _ => null,
 };

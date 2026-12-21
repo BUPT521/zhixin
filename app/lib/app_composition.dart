@@ -903,13 +903,18 @@ class AppComposition {
   Future<void> _resetStudyData() async {
     await _connection?.close();
     _connection = null;
-    await deleteLocalStudyData(
-      filesDir: paths.filesDir,
-      dbPath: paths.dbPath,
-      vectorIndexPath: paths.vectorIndexPath,
-    );
-    await paths.ensureDirectories();
-    await _open();
+    try {
+      await deleteLocalStudyData(
+        filesDir: paths.filesDir,
+        dbPath: paths.dbPath,
+        vectorIndexPath: paths.vectorIndexPath,
+      );
+    } finally {
+      // 删除可能只完成一部分：无论成败都重建空库，连接不能停在空；失败说明由
+      // deleteLocalStudyData 抛出，重新打开之后再交给界面。
+      await paths.ensureDirectories();
+      await _open();
+    }
   }
 
   Future<LlmConfig?> _configuredModelConfig() async {
