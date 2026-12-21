@@ -13,7 +13,6 @@ import '../data/repository/material_repository.dart';
 import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/embedding.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
@@ -158,6 +157,41 @@ class MaterialService {
         kind: kind,
         sourceRef: sourceRef,
         goalId: goalId,
+        transaction: txn,
+      ),
+    );
+  }
+
+  /// 新建一条笔记：写一份 `source_kind=manual` 材料与正文所在的第 1 页。
+  ///
+  /// 笔记与导入材料同属知识沉淀载体，1.0.0 不另建笔记表，材料页签、检索与
+  /// 引用都按普通材料处理（ADR-0154）。讨论页的“转存为笔记”与本页的
+  /// “新建笔记”共用这一条写入；正文之后的改动走 [correctPage]，由它写
+  /// `material_page` 与撤销回执。
+  Future<String> saveAsNote({
+    required String title,
+    required String content,
+    String? goalId,
+  }) {
+    final noteTitle = title.trim();
+    final noteContent = content.trim();
+    if (noteTitle.isEmpty) throw const UserFailure('笔记标题不能为空');
+    if (noteContent.isEmpty) throw const UserFailure('笔记正文不能为空');
+    return transactions.run(
+      (txn) => materials.createWithPages(
+        title: noteTitle,
+        kind: MaterialSourceKind.manual,
+        goalId: goalId,
+        totalPages: 1,
+        pages: [
+          (
+            pageNo: 1,
+            content: noteContent,
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
         transaction: txn,
       ),
     );
@@ -464,14 +498,14 @@ class MaterialService {
         actionKind: 'correct_material_page',
         summary: '精细解析第 $pageNo 页',
         undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
           'table': 'material_page',
           'row_id': page.id,
-          'content': current.content,
-          'label': current.label,
-          'image_hash': current.imageHash,
-          'semantic_blocks_json': current.semanticBlocks == null
-              ? null
-              : encodeSemanticBlocks(current.semanticBlocks!),
+          'values': {
+            'content': current.content,
+            'label': current.label,
+            'image_hash': current.imageHash,
+          },
         }),
         transaction: txn,
       );
@@ -540,13 +574,10 @@ class MaterialService {
         actionKind: 'correct_material_page',
         summary: '更正材料第 ${current.pageNo} 页',
         undoPayloadJson: jsonEncode({
+          'op': 'restore_values',
           'table': 'material_page',
           'row_id': current.id,
-          'content': current.content,
-          'label': current.label,
-          'semantic_blocks_json': current.semanticBlocks == null
-              ? null
-              : encodeSemanticBlocks(current.semanticBlocks!),
+          'values': {'content': current.content, 'label': current.label},
         }),
         transaction: txn,
       );

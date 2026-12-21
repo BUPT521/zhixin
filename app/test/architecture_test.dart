@@ -116,54 +116,31 @@ void main() {
     }
   });
 
-  test('全部事项独立保留，GoalPage、PlanPage 薄壳与旧目标页签不再保留', () {
+  test('独立全部事项页与旧计划页壳已按 ADR-0154 移除', () {
     final lib = Directory('lib').absolute;
     final features = p.join(lib.path, 'ui', 'features');
-    final allItems = File(p.join(features, 'all_items_page.dart'));
-    final goal = File(p.join(features, 'goal_page.dart'));
-    final detail = File(p.join(features, 'plan_page.dart'));
+    for (final removed in [
+      'all_items_page.dart',
+      'goal_page.dart',
+      'plan_page.dart',
+      'plan_items_tab.dart',
+      'plan_goals_tab.dart',
+      'plan_search_panel.dart',
+      'plan_filter_sheet.dart',
+    ]) {
+      expect(
+        File(p.join(features, removed)).existsSync(),
+        isFalse,
+        reason: 'ADR-0154 已取消独立全部事项页、旧目标页签与事项搜索筛选：$removed',
+      );
+    }
     final entry = File(p.join(features, 'plan_entry.dart'));
-    expect(allItems.existsSync(), isTrue, reason: '全部事项应保留独立页面');
-    expect(goal.existsSync(), isFalse, reason: 'ADR-0152 已取消独立 GoalPage');
-    expect(detail.existsSync(), isFalse, reason: 'ADR-0153 已取消薄壳 PlanPage');
+    expect(entry.existsSync(), isTrue, reason: '待办入口保留在 plan_entry.dart');
     expect(
       entry.readAsStringSync().contains('Future<void> openPlanDetail('),
       isTrue,
       reason: 'openPlanDetail 应直接从 plan_entry.dart 弹出操作面板',
     );
-    expect(
-      File(p.join(features, 'plan_goals_tab.dart')).existsSync(),
-      isFalse,
-      reason: '安排页已并入学习库与全部事项，旧的目标页签不再保留',
-    );
-
-    final allItemsPath = p.normalize(allItems.absolute.path);
-    final planItemsPath = p.normalize(
-      File(p.join(features, 'plan_items_tab.dart')).absolute.path,
-    );
-    expect(
-      _directives(allItems).any((uri) {
-        final target = _resolveLocal(lib, allItems, uri);
-        return target != null &&
-            p.equals(p.normalize(target.absolute.path), planItemsPath);
-      }),
-      isTrue,
-      reason: '全部事项页复用独立的事项列表组件',
-    );
-    final tab = File(p.join(features, 'plan_items_tab.dart'));
-    expect(tab.existsSync(), isTrue, reason: '全部事项应拆出 plan_items_tab.dart');
-    expect(
-      tab.readAsStringSync().contains('class PlanItemsTab'),
-      isTrue,
-      reason: 'plan_items_tab.dart 应提供 PlanItemsTab',
-    );
-    for (final target in _reachableFiles(lib, tab)) {
-      expect(
-        p.equals(p.normalize(target.absolute.path), allItemsPath),
-        isFalse,
-        reason: 'plan_items_tab.dart 不能通过其他文件绕回全部事项页',
-      );
-    }
   });
 
   test('人格模型与内置人格在领域层，旧插件路径与引用已移除', () {
@@ -294,7 +271,7 @@ void main() {
 /// 界面层直接依赖数据层的文件白名单，只减不增。
 ///
 /// 界面不直接依赖数据层：页面需要的值类型放在 `domain/models`，行为经应用服务取用，
-/// 目标与进度见 `docs/分层整改清单与提示词.md`。这份清单记录搬家还没做完的部分，
+/// 目标与进度见 `docs/archive/2026/分层整改清单与提示词.md`。这份清单记录搬家还没做完的部分，
 /// 不是允许继续新增依赖的许可；每去掉一处引用，就把文件名删掉，用例会强制清单只减不增。
 const _uiDataAllowlist = <String>{};
 

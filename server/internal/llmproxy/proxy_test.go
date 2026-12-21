@@ -39,8 +39,12 @@ func (a testAPI) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, para
 func (a testAPI) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
 	a.p.Embeddings(w, r, params)
 }
-func (a testAPI) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsLookupParams) {
-	a.p.EmbeddingLookup(w, r, params)
+func (a testAPI) GetV1OpenModels(w http.ResponseWriter, r *http.Request) { a.p.Models(w, r) }
+func (a testAPI) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
+	a.p.OpenResponses(w, r)
+}
+func (a testAPI) PostV1OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
+	a.p.OpenEmbeddings(w, r)
 }
 
 type testEnv struct {
@@ -50,6 +54,7 @@ type testEnv struct {
 	catalog Catalog
 	box     *config.Box
 	proxy   *Proxy
+	log     *usageLog
 }
 
 func baseConfig() config.LLMConfig {
@@ -65,13 +70,41 @@ func baseConfig() config.LLMConfig {
 	}
 }
 
+// paidOpenQuota 在代理层用例里替真实存储放行开放门的预留：开放门只使用购买
+// 积分，而这些用例的环境没有开通即刻收，由这个替身假装余额充足。结算仍交给真实
+// 存储，开放门的用量因此照常落库。免费额度与积分余额的判定本身由
+// internal/store/pg 的用例覆盖，这里只核对两扇门的行为差异。
+type paidOpenQuota struct{ *TestStore }
+
+func (q paidOpenQuota) Reserve(ctx context.Context, userID, day string, kind Kind, keyID string, want int64) (int64, error) {
+	if keyID != "" {
+		return want, nil
+	}
+	return q.TestStore.Reserve(ctx, userID, day, kind, keyID, want)
+}
+
 // newTestServer 装配本包处理器与鉴权中间件。cfg 里的 BaseURL 与 APIKey 构成
 // 环境变量来源；setup 可以在第一次读路由之前往测试库 里写来源与模型。
 func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *config.Box)) *testEnv {
+	return newTestServerWithOpenBalance(t, cfg, setup, true)
+}
+
+// newTestServerWithoutOpenBalance 与 newTestServer 相同，但开放门的预留照真实
+// 存储判断：没有开通即刻收时开放门一律因余额不足被拒。
+func newTestServerWithoutOpenBalance(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *config.Box)) *testEnv {
+	return newTestServerWithOpenBalance(t, cfg, setup, false)
+}
+
+func newTestServerWithOpenBalance(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *config.Box), openBalance bool) *testEnv {
 	t.Helper()
 	quota := OpenTestStore(t)
+	var backend TestBackend = quota
+	if openBalance {
+		backend = paidOpenQuota{TestStore: quota}
+	}
 	authSvc := auth.NewService(quota, time.Hour, 24*time.Hour)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logs := &usageLog{}
+	log := slog.New(slog.NewJSONHandler(logs, nil))
 	catalog := quota
 	box := config.Random()
 	if setup != nil {
@@ -83,12 +116,12 @@ func newTestServer(t *testing.T, cfg config.LLMConfig, setup func(Catalog, *conf
 	if err := router.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	proxy := NewRoutedHandler(cfg, router, quota, quota, time.UTC, log)
+	proxy := NewRoutedHandler(cfg, router, backend, backend, time.UTC, log)
 	c := testutil.NewClient(t, testutil.NewServer(
 		testAPI{p: proxy},
 		auth.Middleware(authSvc, log),
 	))
-	return &testEnv{c: c, authSvc: authSvc, quota: quota, catalog: catalog, box: box, proxy: proxy}
+	return &testEnv{c: c, authSvc: authSvc, quota: quota, catalog: catalog, box: box, proxy: proxy, log: logs}
 }
 
 // signIn 注册一个测试账号并返回访问令牌。
@@ -299,9 +332,9 @@ func TestHandlerResponsesDropsClientHints(t *testing.T) {
 	}
 }
 
-// TestHandlerResponsesLenientForAPIKeys 断言“内部严、外部松”：用接入密钥调用
-// 时，不认识的字段删掉、超出范围的输出上限截到 32768，整次请求照常转发；同一个
-// 请求换成访问令牌仍然按 ADR-0052 的字段与上限回 400。
+// TestHandlerResponsesLenientForAPIKeys 断言“内部严、外部松”：开放门用接入密钥
+// 调用时，不认识的字段删掉、超出范围的输出上限截到 32768，整次请求照常转发；
+// 应用门的访问令牌仍然按 ADR-0052 的字段与上限回 400（ADR-0156 决定 3）。
 func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 	var gotBody map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +375,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 		t.Fatalf("访问令牌的上限超出范围应回 400，得到 %d", code)
 	}
 	// 接入密钥：未知字段删掉，上限截到边界，转发照常进行。
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, body, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, body, nil); code != http.StatusOK {
 		t.Fatalf("接入密钥应放行，得到 %d", code)
 	}
 	if _, present := gotBody["some_future_field"]; present {
@@ -354,20 +387,21 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
+		path      string
 		token     string
 		options   map[string]any
 		wantLimit float64
 	}{
-		{name: "密钥省略可选字段", token: apiKey, wantLimit: 32768},
-		{name: "密钥提供无效上限", token: apiKey, options: map[string]any{"max_output_tokens": "auto"}, wantLimit: 32768},
-		{name: "访问令牌省略可选字段", token: tokens.AccessToken, wantLimit: 4096},
+		{name: "密钥省略可选字段", path: "/v1/open/responses", token: apiKey, wantLimit: 32768},
+		{name: "密钥提供无效上限", path: "/v1/open/responses", token: apiKey, options: map[string]any{"max_output_tokens": "auto"}, wantLimit: 32768},
+		{name: "访问令牌省略可选字段", path: "/v1/llm/responses", token: tokens.AccessToken, wantLimit: 4096},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := map[string]any{"model": "deepseek-flash", "input": []any{}}
 			for name, value := range tc.options {
 				request[name] = value
 			}
-			if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", tc.token, request, nil); code != http.StatusOK {
+			if code := env.c.JSON(http.MethodPost, tc.path, tc.token, request, nil); code != http.StatusOK {
 				t.Fatalf("请求应成功，得到 %d", code)
 			}
 			if got := gotBody["max_output_tokens"]; got != tc.wantLimit {
@@ -388,7 +422,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 		map[string]any{"model": "deepseek-flash", "input": alias["input"]}, nil); code != http.StatusBadRequest {
 		t.Fatalf("访问令牌应拒绝字符串输入，得到 %d", code)
 	}
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, alias, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, alias, nil); code != http.StatusOK {
 		t.Fatalf("接入密钥应转换第三方字段，得到 %d", code)
 	}
 	for _, name := range []string{"max_tokens", "max_completion_tokens", "reasoning_effort", "thinking", "response_format", "title"} {
@@ -405,7 +439,7 @@ func TestHandlerResponsesLenientForAPIKeys(t *testing.T) {
 	alias["max_output_tokens"] = nil
 	alias["reasoning"] = map[string]any{"effort": "low", "summary": "auto"}
 	alias["text"] = map[string]any{"format": map[string]any{"type": "text"}}
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, alias, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, alias, nil); code != http.StatusOK {
 		t.Fatalf("同时带正式字段和别名应成功，得到 %d", code)
 	}
 	if gotBody["max_output_tokens"] != float64(32768) ||
@@ -437,10 +471,6 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 	})
 	token := signIn(t, env.authSvc, "affinity@b.cn")
 	principal, err := env.authSvc.Authenticate(t.Context(), token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, apiKey, err := env.authSvc.CreateAPIKey(t.Context(), principal, "测试")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,11 +522,11 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 
 	raw := "discussion-7"
 	key := sessionKey(principal.UserID, &raw, maxSessionIDBytes)
-	call(apiKey, "opencode", "首条消息", `"discussion-7"`, nil)
+	call(token, "opencode", "首条消息", `"discussion-7"`, nil)
 	check(0, key, nil)
-	call(apiKey, "opencode", "压缩之后", `null`, map[string]string{"X-DeepSeek-Harness-Session-Id": raw})
+	call(token, "opencode", "压缩之后", `null`, map[string]string{"X-DeepSeek-Harness-Session-Id": raw})
 	check(0, key, nil)
-	call(apiKey, "command", "压缩之后", `"fallback"`, map[string]string{"X-OpenCode-Session": raw})
+	call(token, "command", "压缩之后", `"fallback"`, map[string]string{"X-OpenCode-Session": raw})
 	check(0, "", key)
 	call(token, "command", "继续讨论", `"fallback"`, map[string]string{"X-Zhixin-Session-Id": raw, "X-OpenCode-Session": "other"})
 	check(0, "", key)
@@ -508,7 +538,7 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 	check(0, "", nil)
 
 	longSession := "ses_" + strings.Repeat("a", 64)
-	call(apiKey, "opencode", "OpenCode 会话", `null`, map[string]string{"X-Session-Affinity": longSession})
+	call(token, "opencode", "OpenCode 会话", `null`, map[string]string{"X-Session-Affinity": longSession})
 	check(0, sessionKey(principal.UserID, &longSession, maxClientSessionIDBytes), nil)
 	call(token, "command", "回退到首条消息", `null`, nil)
 	derivedKey := observed[0].body["prompt_cache_key"]
@@ -518,7 +548,7 @@ func TestHandlerResponsesAdaptsRequestBySource(t *testing.T) {
 	call(token, "command", "回退到首条消息", `42`, map[string]string{"X-OpenCode-Session": strings.Repeat("x", maxClientSessionIDBytes+1)})
 	check(0, "", derivedKey)
 
-	call(apiKey, "failover", "切换来源", `"discussion-7"`, nil)
+	call(token, "failover", "切换来源", `"discussion-7"`, nil)
 	if len(observed) != 2 {
 		t.Fatalf("应从 DeepSeek 官方切换到 Command Code，得到 %d 次尝试", len(observed))
 	}
@@ -1162,8 +1192,6 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	token := signIn(t, env.authSvc, "no-usage@b.cn")
 
 	var out embedOut
@@ -1182,13 +1210,14 @@ func TestEmbeddingsWithoutUsageBillsNothing(t *testing.T) {
 	if q.Used != 0 || q.EmbUsed != 0 {
 		t.Fatalf("没有来源用量不应扣额度：%+v", q)
 	}
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 1 {
+		t.Fatalf("应有一条路由用量的日志，得到 %+v", records)
 	}
-	row := rows[0].UsageCounts
-	if row.Tokens != 0 || row.EstimatedTokens != 9 || row.Successes != 1 {
-		t.Fatalf("估算量应只进统计列：%+v", row)
+	row := records[0]
+	if usageInt(t, row, "tokens") != 0 || usageInt(t, row, "estimated_tokens") != 9 ||
+		usageString(t, row, "outcome") != "success" {
+		t.Fatalf("估算量应只进估算字段：%+v", row)
 	}
 }
 
@@ -1226,8 +1255,6 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 				putProvider(t, c, box, "p", tc.url, "sk")
 				putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{{ProviderID: "p", UpstreamModel: "m"}}})
 			})
-			usage := env.quota
-			env.proxy.SetUsageStore(usage)
 			token := signIn(t, env.authSvc, tc.name+"@b.cn")
 
 			var p testutil.Problem
@@ -1243,13 +1270,14 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 			if q.Used != 0 || q.EmbUsed != 0 {
 				t.Fatalf("失败不应扣额度：%+v", q)
 			}
-			rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-			if err != nil || len(rows) != 1 {
-				t.Fatalf("应有一条路由的用量，得到 %+v, %v", rows, err)
+			records := env.log.routeUsage(t)
+			if len(records) != 1 {
+				t.Fatalf("应有一条路由用量的日志，得到 %+v", records)
 			}
-			row := rows[0].UsageCounts
-			if row.Tokens != 0 || row.EstimatedTokens != 16 || row.Attempts != 1 {
-				t.Fatalf("估算量应只进统计列：%+v", row)
+			row := records[0]
+			if usageInt(t, row, "tokens") != 0 || usageInt(t, row, "estimated_tokens") != 16 ||
+				usageString(t, row, "outcome") != "failed" {
+				t.Fatalf("估算量应只进估算字段：%+v", row)
 			}
 		})
 	}

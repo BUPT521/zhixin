@@ -44,7 +44,7 @@ GlitchTip 7.0 在 2026-11-09 把 Web、任务执行器与调度器合并进一�
 
 ## 影响
 
-- 客户端：[启动与 DSN](../../app/lib/main.dart)、[诊断开关默认值](../../app/lib/platform/diagnostics_store.dart)、[事件过滤](../../app/lib/data/diagnostics/crash_log.dart)、[设置页](../../app/lib/ui/features/settings_page.dart)
+- 客户端：[启动与 DSN](../../app/lib/main.dart)、诊断开关默认值（`app/lib/platform/diagnostics_store.dart`）、[事件过滤](../../app/lib/data/diagnostics/crash_log.dart)、[设置页](../../app/lib/ui/features/settings_page.dart)
 - 发版：[release.yml](../../.github/workflows/release.yml)、[应用工程说明](../../app/README.md#发布)
 - 服务端：[运维手册](../../server/运维手册.md)、[服务端说明](../../server/README.md)、[隐私政策](../../server/internal/server/privacy.md)
 - 文档：[02 产品与交互](../02-产品与交互.md)、[隐私政策草稿](../用户须知与隐私政策草稿.md)

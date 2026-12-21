@@ -1,43 +1,32 @@
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/study.dart';
-import '../../domain/rules/text.dart';
-import '../shared/goal_picker.dart';
+import '../../domain/models/time_values.dart';
+import '../design/date_time_dialogs.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
-import '../design/zhixin_select.dart';
+import '../shared/format.dart';
 
+/// 新建或修改一条待办时的草稿：名称、可选的开始日期与开始时刻。
 class ItemDraft {
-  const ItemDraft({required this.title, this.goalId, this.note, this.dueAt});
+  const ItemDraft({required this.title, this.startAt});
 
   final String title;
-  final String? goalId;
 
-  /// 一句话说明这次做什么、做到什么程度算完成。
-  final String? note;
-  final DateTime? dueAt;
+  /// 开始时间：只选日期时是当天零点，选了时刻时带上时分。
+  final DateTime? startAt;
 }
 
-/// 新建或修改一项学习事项；[initial] 非空时按它预填，保存后由调用方整份写入。
+/// 新建或修改一条待办；[initial] 非空时按它预填，保存后由调用方整份写入。
 class ItemDialog extends StatefulWidget {
-  const ItemDialog({
-    super.key,
-    required this.goals,
-    this.initial,
-    this.suggestedTitle,
-    this.initialGoalId,
-  });
+  const ItemDialog({super.key, this.initial, this.suggestedTitle});
 
-  final List<LearningGoal> goals;
-
-  /// 要修改的事项；为空表示新建。
+  /// 要修改的待办；为空表示新建。
   final PlanItem? initial;
   final String? suggestedTitle;
-
-  /// 新建时的默认目标。
-  final String? initialGoalId;
 
   @override
   State<ItemDialog> createState() => _ItemDialogState();
@@ -45,9 +34,8 @@ class ItemDialog extends StatefulWidget {
 
 class _ItemDialogState extends State<ItemDialog> {
   final _title = TextEditingController();
-  final _note = TextEditingController();
-  GoalChoice _goal = GoalChoice.unassigned;
-  DateTime? _due;
+  DateTime? _date;
+  TimeOfDay? _time;
   String? _titleError;
 
   bool get _editing => widget.initial != null;
@@ -57,54 +45,71 @@ class _ItemDialogState extends State<ItemDialog> {
     super.initState();
     final initial = widget.initial;
     _title.text = initial?.title ?? widget.suggestedTitle ?? '';
-    if (initial == null) {
-      final goalId = widget.initialGoalId;
-      if (goalId != null &&
-          widget.goals.any((goal) => goal.id == goalId && goal.active)) {
-        _goal = GoalChoice(goalId);
+    final startAt = initial?.startAt?.toLocal();
+    if (startAt != null) {
+      _date = DateUtils.dateOnly(startAt);
+      if (startAt.hour != 0 || startAt.minute != 0) {
+        _time = TimeOfDay(hour: startAt.hour, minute: startAt.minute);
       }
-      return;
     }
-    _note.text = initial.note;
-    _goal = GoalChoice(initial.goalId);
-    _due = initial.dueAt;
   }
 
   @override
   void dispose() {
     _title.dispose();
-    _note.dispose();
     super.dispose();
   }
 
-  /// 归属选项：保留无归属与全部未删除的目标。
-  Map<GoalChoice, String> get _goalOptions => {
-    GoalChoice.unassigned: goalUnassigned,
-    for (final goal in widget.goals) GoalChoice(goal.id): goal.title,
-  };
+  Future<void> _pickDate() async {
+    final picked = await showDueDatePicker(context, _date);
+    if (picked == null || !mounted) return;
+    setState(() => _date = picked);
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showZhixinTimePicker(
+      context: context,
+      initialTime: _time ?? const TimeOfDay(hour: 9, minute: 0),
+      helpText: '选择开始时刻',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _time = picked);
+  }
+
+  void _clearDate() {
+    setState(() {
+      _date = null;
+      _time = null;
+    });
+  }
 
   /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方。
   void _save() {
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '先写一个事项名称再保存。' : null;
+      _titleError = title.isEmpty ? '先写一个待办名称再保存。' : null;
     });
     if (_titleError != null) return;
-    Navigator.of(context).pop(
-      ItemDraft(
-        title: title,
-        goalId: _goal.goalId,
-        note: nullableText(_note.text),
-        dueAt: _due,
-      ),
-    );
+    final date = _date;
+    final startAt = date == null
+        ? null
+        : DateTime(
+            date.year,
+            date.month,
+            date.day,
+            _time?.hour ?? 0,
+            _time?.minute ?? 0,
+          );
+    Navigator.of(context).pop(ItemDraft(title: title, startAt: startAt));
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final date = _date;
+    final time = _time;
     return ZhixinDialogLayout(
-      title: Text(_editing ? '修改学习事项' : '新建学习事项'),
+      title: Text(_editing ? '修改待办' : '新建待办'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -113,29 +118,29 @@ class _ItemDialogState extends State<ItemDialog> {
               controller: _title,
               onChange: (_) => setState(() => _titleError = null),
             ),
-            label: const Text('事项名称'),
+            label: const Text('待办名称'),
             error: _titleError == null ? null : Text(_titleError!),
           ),
           SizedBox(height: theme.space.gap),
-          ZhixinSelect<GoalChoice>(
-            value: _goal,
-            label: goalSelectLabel,
-            options: _goalOptions,
-            onChange: (value) =>
-                setState(() => _goal = value ?? GoalChoice.unassigned),
+          ZhixinDateField(
+            label: '开始日期（可选）',
+            text: date == null ? '选择日期' : dateText(date),
+            onPressed: _pickDate,
+            onCleared: date == null ? null : _clearDate,
+            clearLabel: '清除日期',
+            icon: FLucideIcons.calendarDays,
           ),
           SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(controller: _note),
-            minLines: 1,
-            maxLines: 3,
-            label: const Text('说明（可选）'),
-            hint: '合上笔记重做第 8 题，写清放缩依据',
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinDueDateField(
-            value: _due,
-            onChanged: (value) => setState(() => _due = value),
+          ZhixinDateField(
+            label: '开始时刻（可选）',
+            text: time == null
+                ? '全天'
+                : ClockTime(time.hour, time.minute).format(),
+            onPressed: date == null ? null : _pickTime,
+            onCleared: time == null ? null : () => setState(() => _time = null),
+            clearLabel: '清除时刻',
+            icon: FLucideIcons.clock,
+            error: date == null ? '先选开始日期，再选时刻。' : null,
           ),
         ],
       ),

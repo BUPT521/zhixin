@@ -130,7 +130,6 @@ extension _SearchIndexRefresh on SearchIndexService {
       var embedded = 0;
       var lateSkipped = 0;
       var deletedEntries = 0;
-      var cached = 0;
       var embedMs = 0;
       var writeMs = 0;
       var cleanupMs = 0;
@@ -442,29 +441,13 @@ extension _SearchIndexRefresh on SearchIndexService {
           final vectors = <String, List<double>>{};
           final embedStarted = Stopwatch()..start();
           final embedder = embedding!;
-          final writeCache = await _shouldWriteCache();
-          if (hashes.isNotEmpty) {
-            try {
-              vectors.addAll(await embedder.lookupVectors(hashes));
-            } on EmbeddingSourceUnavailable catch (error) {
-              if (_closed || generation != _generation) rethrow;
-              sourceDown ??= error;
-            } on Object {
-              if (_closed || generation != _generation) rethrow;
-            }
-          }
-          for (final entry in byHash.entries) {
-            if (vectors.containsKey(entry.key)) cached += entry.value.length;
-          }
           final missing = [
             for (final hash in hashes)
-              if (!vectors.containsKey(hash))
-                (hash: hash, text: byHash[hash]!.first.text),
+              (hash: hash, text: byHash[hash]!.first.text),
           ];
           final embeddedBatch = await runEmbeddingBatches(
             embedder: embedder,
             missing: missing,
-            writeCache: writeCache,
             ensureCurrent: () => _requireCurrent(generation),
             sourceDown: sourceDown,
           );
@@ -608,7 +591,6 @@ extension _SearchIndexRefresh on SearchIndexService {
         failed: failed,
         removed: deletedEntries + pruned,
         total: targetCount,
-        cached: cached,
         failure: failed == 0 ? IndexFailure.none : IndexFailure.error,
         embedMs: embedMs,
         writeMs: writeMs,
@@ -699,7 +681,6 @@ extension _SearchIndexRefresh on SearchIndexService {
       var skipped = 0;
       var lateSkipped = 0;
       var failed = 0;
-      var cached = 0;
       var embedMs = 0;
       var writeMs = 0;
       var cleanupMs = 0;
@@ -968,29 +949,13 @@ extension _SearchIndexRefresh on SearchIndexService {
           final vectors = <String, List<double>>{};
           final embedStarted = Stopwatch()..start();
           final embedder = embedding!;
-          final writeCache = await _shouldWriteCache();
-          if (hashes.isNotEmpty) {
-            try {
-              vectors.addAll(await embedder.lookupVectors(hashes));
-            } on EmbeddingSourceUnavailable catch (error) {
-              if (_closed || generation != _generation) rethrow;
-              sourceDown ??= error;
-            } on Object {
-              if (_closed || generation != _generation) rethrow;
-            }
-          }
-          for (final entry in byHash.entries) {
-            if (vectors.containsKey(entry.key)) cached += entry.value.length;
-          }
           final missingHashes = [
             for (final hash in hashes)
-              if (!vectors.containsKey(hash))
-                (hash: hash, text: byHash[hash]!.first.text),
+              (hash: hash, text: byHash[hash]!.first.text),
           ];
           final embeddedBatch = await runEmbeddingBatches(
             embedder: embedder,
             missing: missingHashes,
-            writeCache: writeCache,
             ensureCurrent: () => _requireCurrent(generation),
             sourceDown: sourceDown,
           );
@@ -1107,7 +1072,6 @@ extension _SearchIndexRefresh on SearchIndexService {
         failed: failed,
         removed: deletedEntries,
         total: locators.length,
-        cached: cached,
         failure: failed == 0 ? IndexFailure.none : IndexFailure.error,
         embedMs: embedMs,
         writeMs: writeMs,
@@ -1200,16 +1164,6 @@ extension _SearchIndexRefresh on SearchIndexService {
       );
     }
     return false;
-  }
-
-  Future<bool> _shouldWriteCache() async {
-    final probe = cacheWrites;
-    if (probe == null) return false;
-    try {
-      return await probe();
-    } on Object {
-      return false;
-    }
   }
 }
 

@@ -6,15 +6,12 @@ import 'package:zhixin/data/db/drift/tables.dart'
         checkValueSets,
         materialParseStatuses,
         materialSourceKinds,
-        memorySourceKinds,
         messageHelpKinds,
         messageRoles,
         planItemStatuses,
-        questionMasteries,
-        studyLogModes;
+        questionMasteries;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 
@@ -90,14 +87,6 @@ void main() {
         PlanItemStatus.values,
         (value) => value.value,
       ),
-      'study_log.mode': _enumValues<StudyLogMode>(
-        StudyLogMode.values,
-        (value) => value.value,
-      ),
-      'memory.source_kind': _enumValues<MemorySourceKind>(
-        MemorySourceKind.values,
-        (value) => value.value,
-      ),
     };
     for (final entry in enumSets.entries) {
       expect(
@@ -119,16 +108,8 @@ void main() {
     expect(questionMasteries, ['unmastered', 'vague', 'basic', 'mastered']);
     expect(attemptModelResults, ['correct', 'partial', 'wrong', 'uncertain']);
     expect(messageRoles, ['user', 'assistant']);
-    expect(messageHelpKinds, ['hint', 'explain', 'check', 'grade']);
+    expect(messageHelpKinds, ['hint', 'explain', 'grade']);
     expect(planItemStatuses, ['todo', 'done']);
-    expect(studyLogModes, ['focus', 'manual']);
-    expect(memorySourceKinds, [
-      'user',
-      'conversation',
-      'question',
-      'attempt',
-      'manual',
-    ]);
   });
 }
 

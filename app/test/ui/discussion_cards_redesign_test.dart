@@ -44,7 +44,7 @@ void main() {
             stem: '求极限 lim(x→0) (sin x − x) / x³',
             mastery: QuestionMastery.basic,
             onAnswer: () => answered++,
-            onLink: () => linked++,
+            onCreateItem: () => linked++,
           ),
         ),
       );
@@ -57,12 +57,11 @@ void main() {
       expect(answered, 1);
       expect(linked, 0);
 
-      // 编辑、关联这类低频操作收进菜单，不堆在卡片上。
+      // 新建待办这类低频操作收进菜单，不堆在卡片上。
       await tester.tap(find.byIcon(FLucideIcons.ellipsis));
       await tester.pumpAndSettle();
-      expect(find.text('关联已有事项'), findsOneWidget);
-      expect(find.text('新建学习事项'), findsOneWidget);
-      await tester.tap(find.text('关联已有事项'));
+      expect(find.text('新建待办'), findsOneWidget);
+      await tester.tap(find.text('新建待办'));
       await tester.pumpAndSettle();
       expect(linked, 1);
       await tester.pump(const Duration(milliseconds: 150));
@@ -132,9 +131,6 @@ void main() {
                   stepId: 's1',
                   draft: NextStepDraft(title: '用抽球问题练习条件概率'),
                 ),
-                onAccept: () {},
-                onStart: () {},
-                onDismiss: () {},
               ),
               QuestionProposalCard(
                 proposals: const [
@@ -160,8 +156,10 @@ void main() {
       expect(find.text('下一步建议'), findsOneWidget);
       expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
       expect(find.text('记下'), findsOneWidget);
-      expect(find.text('保存为学习事项'), findsOneWidget);
       expect(find.text('收进题库'), findsOneWidget);
+      // 下一步建议只读展示，不再有接受、开始或暂缓。
+      expect(find.text('保存为学习事项'), findsNothing);
+      expect(find.text('旧版本记录'), findsOneWidget);
       // 三张提案卡同一套圆角、边线与内边距，不再各造一种 Card。
       expect(find.byType(forui.FCard), findsNothing);
       expect(tester.takeException(), isNull);
@@ -380,7 +378,6 @@ void main() {
       final page = tester.widget<LearningPage>(find.byType(LearningPage));
       expect(page.questionId, questionId);
       expect(page.planItemId, 'plan-9');
-      expect(page.reviewMode, isFalse, reason: '去作答进入整页作答，不是复习');
       expect(tester.takeException(), isNull);
     });
 

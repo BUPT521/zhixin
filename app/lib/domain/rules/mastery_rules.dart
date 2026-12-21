@@ -1,4 +1,4 @@
-/// 题目掌握度与SM-2 自适应复习调度规则（01 §3.1、02 §2.3、ADR-0123）。
+/// 题目掌握度与 SM-2 自适应复习调度规则（01 §3.1、02 §2.3、ADR-0154）。
 library;
 
 import 'coded_enum.dart';
@@ -23,25 +23,22 @@ enum QuestionMastery implements CodedEnum {
       codedValueOr(QuestionMastery.values, value, unknown: unknown);
 }
 
-/// 分级提示上限与有效取值（L0 表示未使用提示，L1–L5 为渐进提示层级）。
-const int minHintLevel = 0;
-const int maxHintLevelLimit = 5;
-
 /// 从已提交的作答重建 SM-2 状态，易度按百分之一存放，避免向上取整误差。
+///
+/// schema 42 起提示阶梯收敛为布尔 `attempt.used_hint`，评分 q 只区分答错、
+/// 借助提示答对与独立答对三档（ADR-0154 决定 3）。
 class Sm2State {
   const Sm2State({this.successes = 0, this.ease = 250});
 
   final int successes;
   final int ease;
 
-  Sm2State record(bool? correct, int hints) {
+  Sm2State record(bool? correct, bool usedHint) {
     if (correct == null) return this;
     final quality = !correct
         ? 1
-        : hints >= 3
+        : usedHint
         ? 2
-        : hints > 0
-        ? 3
         : 5;
     final gap = 5 - quality;
     final updated = ease + 10 - gap * (8 + gap * 2);
@@ -61,7 +58,7 @@ class Sm2State {
 /// 一次复习或提交结算后的掌握度与下次复习时间。
 ///
 /// 只要 [mastery] 达到 [QuestionMastery.mastered]，[nextReviewAt] 强制为空，
-/// 使题目立即退出首页“今日待复习”每日队列（ADR-0123 决定第 2 条）。
+/// 使题目立即退出首页“今日待复习”每日队列（ADR-0154）。
 class MasteryTransition {
   const MasteryTransition({
     required this.mastery,
@@ -76,14 +73,14 @@ class MasteryTransition {
   final DateTime? nextReviewAt;
 }
 
-/// 根据本次作答结果、有效提示层级与当前调度状态计算下一档掌握度与到期日。
+/// 根据本次作答结果、是否借助提示与当前调度状态计算下一档掌握度与到期日。
 MasteryTransition nextMasteryTransition({
   required QuestionMastery currentMastery,
   required int currentIntervalDays,
   required int currentReviewCount,
   required bool? isCorrect,
   Sm2State memory = const Sm2State(),
-  required int maxHintLevel,
+  required bool usedHint,
   required DateTime now,
 }) {
   final utcNow = now.toUtc();
@@ -122,11 +119,9 @@ MasteryTransition nextMasteryTransition({
     );
   }
 
-  // 答对路径：若使用过分级提示则归入模糊（或保持非已掌握），不直接升至已掌握。
-  if (maxHintLevel > 0) {
-    final nextDays = maxHintLevel >= 3
-        ? 1
-        : memory.interval(currentIntervalDays).clamp(1, 3);
+  // 答对路径：借助提示答对归入模糊，不直接升至已掌握，间隔最多 3 天。
+  if (usedHint) {
+    final nextDays = memory.interval(currentIntervalDays).clamp(1, 3);
     return MasteryTransition(
       mastery: QuestionMastery.vague,
       intervalDays: nextDays,
@@ -193,14 +188,3 @@ MasteryTransition manualMasteryOverride({
 /// 队列内手动跳过复习：顺延到次日，掌握度与原间隔天数保持不变（01 §3.1）。
 DateTime skippedNextReviewAt(DateTime now) =>
     now.toUtc().add(const Duration(days: 1));
-
-/// 仅当本次流式提示实际交付非空有效正文时，才把提示层级推进到 `max(current, delivered)`。
-int advanceDeliveredHintLevel({
-  required int currentMaxHintLevel,
-  required int deliveredLevel,
-  required String deliveredContent,
-}) {
-  if (deliveredContent.trim().isEmpty) return currentMaxHintLevel;
-  final clamped = deliveredLevel.clamp(minHintLevel, maxHintLevelLimit);
-  return clamped > currentMaxHintLevel ? clamped : currentMaxHintLevel;
-}

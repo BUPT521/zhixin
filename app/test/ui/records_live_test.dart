@@ -11,9 +11,6 @@ import 'workspace_support.dart';
 
 /// 学习库改成订阅之后，页面之外的写入与“回到旧数据”都由数据层重读（ADR-0014）。
 ///
-/// 每日截止小时写在 `app_meta` 里，不在学习库订阅的表里；页面另外监听数据版本，
-/// 截止小时保存与撤销之后按新口径重排讨论的日期分组，这里补一条界面用例。
-///
 /// 写入放在 `tester.runAsync` 的真异步区，页面不点右上角刷新、不切栏、不返回重进；
 /// 撤销与整库恢复同样只靠订阅带回重读。
 ///
@@ -95,11 +92,10 @@ void main() {
     await settle(tester);
   }
 
-  /// 进入学习库；默认落在题目页签，空库写“还没有题目”。
+  /// 进入学习库；默认落在讨论页签，空库写“还没有讨论”。
   Future<void> openLibrary(WidgetTester tester) async {
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    expect(find.text(emptyQuestions), findsOneWidget);
   }
 
   /// 切到学习库的讨论页签。
@@ -111,7 +107,6 @@ void main() {
   testWidgets('页面之外的写入之后，学习库不用手动刷新就出现这条讨论与题目', (tester) async {
     await openApp(tester);
     await openLibrary(tester);
-    await openDiscussions(tester);
     expect(find.text(emptyDiscussions), findsOneWidget);
 
     // 一条讨论：标题写进讨论页签的列表标题。
@@ -187,33 +182,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('改每日截止小时之后，讨论页签不用刷新就按新口径重新分组', (tester) async {
-    // 凌晨一点半：默认 4 点截止，这条记录与“今天”都归到 11 月 19 日。
-    await openApp(tester, clock: () => DateTime(2026, 11, 20, 1, 30));
+  testWidgets('讨论按自然日分组，零点后的记录不再并到前一天', (tester) async {
+    // 时钟先停在零点前，再拨到零点后：两条讨论的最近更新时间分属两天。
+    var now = DateTime(2026, 11, 15, 23, 30);
+    await openApp(tester, clock: () => now);
+    await seed(
+      tester,
+      () => scope!.chat.discussion.createConversation(title: '零点前的讨论'),
+    );
+    now = DateTime(2026, 11, 16, 0, 30);
+    await seed(
+      tester,
+      () => scope!.chat.discussion.createConversation(title: '零点后的讨论'),
+    );
+    // 分组以“今天”为 11 月 16 日计算：凌晨 1 点的记录按自然日算当天。
+    now = DateTime(2026, 11, 16, 1, 0);
+
     await openLibrary(tester);
     await openDiscussions(tester);
-    await seed(tester, () async {
-      final id = await scope!.chat.discussion.createConversation(
-        title: '凌晨写下的讨论',
-      );
-      await scope!.testing.conversations.append(
-        id,
-        role: MessageRole.user,
-        content: '这一条写在凌晨。',
-      );
-    });
-    await pumpUntil(tester, find.text('凌晨写下的讨论'));
-    expect(find.textContaining('今天 · 11月19日'), findsOneWidget);
-
-    // 截止时间在“我的”里改，讨论页此时不在前台；切回来时按新口径重排分组。
-    await tester.tap(find.text(tabMine).last);
-    await settle(tester);
-    await tester.runAsync(() => scope!.settings.edit.saveCutoffHour(0));
-    await settle(tester);
-    await tester.tap(find.text(tabLearning).last);
-    await settle(tester);
-    expect(find.textContaining('今天 · 11月20日'), findsOneWidget);
-    expect(find.textContaining('11月19日'), findsNothing);
+    await pumpUntil(tester, find.text('零点后的讨论'));
+    expect(find.text('零点前的讨论'), findsOneWidget);
+    expect(find.textContaining('今天 ·'), findsOneWidget);
+    expect(find.textContaining('昨天 ·'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

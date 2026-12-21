@@ -44,7 +44,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	}
 	changes := json.RawMessage(`[{"table":"memory","row_key":"k1","op":"insert","after":{}}]`)
 
-	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0014 全链路增量迁移。
+	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0017 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
 		`ALTER TABLE attachment DROP COLUMN probe_at`,
@@ -98,7 +98,6 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 		 VALUES ('u-mig', 1, 'uid-1', 'write', 'd1', 34, 'user', '记录', '2026-12-01 10:00:00', $1)`,
 		`INSERT INTO sync_commit_seen (user_id, uid, seq) VALUES ('u-mig', 'uid-1', 1)`,
 		`ALTER TABLE llm_route DROP COLUMN IF EXISTS cached_input_price, DROP COLUMN IF EXISTS input_price, DROP COLUMN IF EXISTS output_price`,
-		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan, DROP CONSTRAINT IF EXISTS llm_route_usage_kind_check, ADD CONSTRAINT llm_route_usage_kind_check CHECK (kind IN ('chat', 'embedding'))`,
 		`ALTER TABLE llm_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_billed_tokens BIGINT NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS embedding_reserved_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP CONSTRAINT IF EXISTS llm_usage_kind_check, ADD CONSTRAINT llm_usage_kind_check CHECK (kind IN ('chat', 'embedding'))`,
 		`ALTER TABLE llm_instance_usage ADD COLUMN IF NOT EXISTS tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS cost_micro_yuan`,
 		`ALTER TABLE llm_settlement_failure ADD COLUMN IF NOT EXISTS reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens > 0), ADD COLUMN IF NOT EXISTS billed_tokens BIGINT NOT NULL DEFAULT 0, DROP COLUMN IF EXISTS reserved_micro_yuan, DROP COLUMN IF EXISTS cost_micro_yuan, DROP CONSTRAINT IF EXISTS llm_settlement_failure_kind_check, ADD CONSTRAINT llm_settlement_failure_kind_check CHECK (kind IN ('chat', 'embedding'))`,
@@ -121,8 +120,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 13 {
-		t.Fatalf("应应用 13 个新迁移（0002 至 0014），实际 %d", ran)
+	if ran != 16 {
+		t.Fatalf("应应用 16 个新迁移（0002 至 0017），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -172,7 +171,7 @@ func TestMigrate0011BackfillsDeviceActiveAndDropsProfileColumns(t *testing.T) {
 	if _, err := st.pool.Exec(ctx,
 		`INSERT INTO install_feature_active (install_hash, day, feature)
 		 VALUES ('old-login', '2026-12-01', 'search'),
-		        ('old-anon', '2026-12-01', 'records')`); err != nil {
+		        ('old-anon', '2026-12-01', 'library')`); err != nil {
 		t.Fatalf("seed install_feature_active: %v", err)
 	}
 
@@ -237,7 +236,7 @@ func TestMigrate0011BackfillsDeviceActiveAndDropsProfileColumns(t *testing.T) {
 }
 
 // TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema 验证批 5 库升级到
-// 0003（ADR-0072 第一步）时保留已有路由与用量行，且 CheckSchema 通过。
+// 0003（ADR-0072 第一步）时保留已有路由，且 CheckSchema 通过。
 func TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -254,27 +253,9 @@ func TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema(t *testing.T) 
 		`INSERT INTO llm_route (model, provider_id, upstream_model, position) VALUES ('zhixin-chat', 'p1', 'm1', 0)`); err != nil {
 		t.Fatalf("seed route: %v", err)
 	}
-	if _, err := st.pool.Exec(ctx,
-		`INSERT INTO llm_route_usage (
-			day, kind, model, provider_id, upstream_model,
-			attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts,
-			tokens, estimated_tokens, input_tokens, cached_tokens,
-			first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens,
-			first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports
-		) VALUES (
-			'2026-12-01', 'chat', 'zhixin-chat', 'p1', 'm1',
-			1, 1, 0, 1, 0, 0,
-			100, 0, 60, 20,
-			60, 20, 0, 0,
-			1, 1, 0, 0
-		)`); err != nil {
-		t.Fatalf("seed route usage: %v", err)
-	}
-
 	for _, ddl := range []string{
 		`DELETE FROM schema_migrations WHERE version = 3`,
 		`ALTER TABLE llm_route DROP COLUMN IF EXISTS cached_input_price, DROP COLUMN IF EXISTS input_price, DROP COLUMN IF EXISTS output_price`,
-		`ALTER TABLE llm_route_usage DROP COLUMN IF EXISTS cost_micro_yuan`,
 	} {
 		if _, err := st.pool.Exec(ctx, ddl); err != nil {
 			t.Fatalf("rollback DDL %q: %v", ddl, err)
@@ -290,12 +271,6 @@ func TestMigrate0003RoutePricingPreservesDataAndPassesCheckSchema(t *testing.T) 
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("CheckSchema: %v", err)
-	}
-	var cost int64
-	if err := st.pool.QueryRow(ctx,
-		`SELECT cost_micro_yuan FROM llm_route_usage WHERE day = '2026-12-01' AND model = 'zhixin-chat'`,
-	).Scan(&cost); err != nil || cost != 0 {
-		t.Fatalf("existing route usage cost = %d, err = %v", cost, err)
 	}
 }
 
@@ -349,5 +324,57 @@ func TestMigrate0004CostMicroYuanBillingPreservesDataAndPassesCheckSchema(t *tes
 	}
 	if err := st.pool.QueryRow(ctx, `SELECT cost_micro_yuan FROM nowpay_charge WHERE id = 'nc-0004'`).Scan(&chargeCost); err != nil || chargeCost != 2000 {
 		t.Fatalf("cost_micro_yuan = %d, err = %v", chargeCost, err)
+	}
+}
+
+// TestMigrate0015RenamesTelemetryFeatureNamesWithExistingRows 覆盖 0015 在仍有
+// 旧功能位数据的库上的行为：0010 的约束只允许 records/review_plan，迁移必须先
+// 放宽约束再补新名，否则整个迁移事务回滚、部署在 migrate 一步中止。
+func TestMigrate0015RenamesTelemetryFeatureNamesWithExistingRows(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	// 退回 0015 之前的状态：删掉迁移登记、约束收回 0010 的名表，并种入旧功能位。
+	if _, err := st.pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = 15`); err != nil {
+		t.Fatalf("删除 0015 登记失败: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `ALTER TABLE install_feature_active
+		DROP CONSTRAINT install_feature_active_feature_check,
+		ADD CONSTRAINT install_feature_active_feature_check CHECK (feature IN
+			('records', 'search', 'ai_chat', 'review_plan', 'materials', 'memory', 'sync_backup', 'import_export'))`); err != nil {
+		t.Fatalf("收回旧约束失败: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO install_feature_active (install_hash, day, feature)
+		VALUES ('h-mig15', DATE '2026-12-01', 'records'), ('h-mig15', DATE '2026-12-01', 'review_plan')`); err != nil {
+		t.Fatalf("种入旧功能位失败: %v", err)
+	}
+
+	ran, err := st.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("含旧功能位的库执行 0015 失败: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("期望只执行 0015 一条迁移，实际 %d 条", ran)
+	}
+
+	var renamed int
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*) FROM install_feature_active WHERE install_hash = 'h-mig15' AND feature IN ('library', 'todo')`).Scan(&renamed); err != nil {
+		t.Fatalf("统计新功能位失败: %v", err)
+	}
+	if renamed != 2 {
+		t.Fatalf("旧功能位应改名为 library/todo 各一行，实际 %d 行", renamed)
+	}
+	var stale int
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*) FROM install_feature_active WHERE feature IN ('records', 'review_plan')`).Scan(&stale); err != nil {
+		t.Fatalf("统计旧功能位失败: %v", err)
+	}
+	if stale != 0 {
+		t.Fatalf("旧功能位应清零，实际仍有 %d 行", stale)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO install_feature_active (install_hash, day, feature) VALUES ('h-mig15', DATE '2026-12-02', 'records')`); err == nil {
+		t.Fatal("迁移之后的约束应拒绝旧功能位名称")
 	}
 }

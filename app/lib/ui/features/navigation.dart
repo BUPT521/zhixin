@@ -8,14 +8,13 @@
 /// 由本文件转出同一个名字（见 `plan_entry.dart` 的 [openPlanItem]）。导航层因此
 /// 不依赖应用服务，也不在打开页面之前改业务状态。
 ///
-/// 同一条记录可以有多个入口时用各自的入口表达：学习页分首次进入与独立重做，
-/// 讨论分已有记录与新讨论，材料详情带不带页码范围由参数决定。
+/// 同一条记录可以有多个入口时用各自的入口表达：讨论分已有记录与新讨论，材料
+/// 详情带不带页码范围由参数决定。
 library;
 
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../application/plan_search.dart';
 import 'about_page.dart';
 import 'account_page.dart';
 import 'camera_capture_page.dart';
@@ -30,15 +29,12 @@ import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
-import 'all_items_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
 import 'settings_page.dart';
 import '../shared/space_switch_guard.dart';
-import 'study_stats_page.dart';
 import '../design/theme.dart';
 import 'trash_page.dart';
-import '../../domain/models/question.dart' show LearningRoundKind;
 
 export 'plan_entry.dart' show openPlanDetail, openPlanItem;
 
@@ -79,86 +75,34 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
   );
 }
 
-/// 打开学习页：原题、历次尝试与这一次的提示。
+/// 打开学习页：原题、历次作答、简要提示、完整讲解与批改判定。
 Future<void> openLearning(
   BuildContext context,
   String questionId, {
   String? planItemId,
-  bool reviewMode = false,
-  bool startRedo = false,
-  LearningRoundKind? reviewKind,
-  List<String>? reviewQueue,
-  int reviewIndex = 0,
   bool fromDiscussion = false,
 }) => _push<void>(
   context,
   (_) => LearningPage(
     questionId: questionId,
     planItemId: planItemId,
-    reviewMode: reviewMode,
-    startRedo: startRedo,
-    reviewKind: reviewKind,
-    reviewQueue: reviewQueue,
-    reviewIndex: reviewIndex,
     fromDiscussion: fromDiscussion,
   ),
 );
 
-/// 打开学习页并直接进入独立重做（先不看上次答案）。
-Future<void> openLearningRedo(BuildContext context, String questionId) =>
-    _push<void>(
-      context,
-      (_) => LearningPage(
-        questionId: questionId,
-        reviewMode: true,
-        startRedo: true,
-      ),
-    );
-
-/// 开始一轮主动复习：本轮题号在进入第一题前固定，逐题替换当前页。
-Future<void> openReviewRound(
+/// 打开学习页并直接开始一次新作答：清掉旧草稿，从空白写起。
+Future<void> openFreshAttempt(
   BuildContext context,
-  List<String> questionIds, {
-  LearningRoundKind kind = LearningRoundKind.active,
-  int startIndex = 0,
-}) {
-  if (questionIds.isEmpty) return Future.value();
-  final index = startIndex.clamp(0, questionIds.length - 1).toInt();
-  return _push<void>(
-    context,
-    (_) => LearningPage(
-      questionId: questionIds[index],
-      reviewMode: true,
-      reviewQueue: questionIds,
-      reviewKind: kind,
-      reviewIndex: index,
-    ),
-  );
-}
-
-/// 主动复习换到下一题：保留同一组题号，替换当前页，退出直接回到入口。
-Future<void> replaceReviewQuestion(
-  BuildContext context,
-  List<String> questionIds, {
-  LearningRoundKind kind = LearningRoundKind.active,
-  int index = 0,
-}) => Navigator.of(context).pushReplacement<void, void>(
-  MaterialPageRoute<void>(
-    builder: (routeContext) => SpaceSwitchGuard(
-      child: LearningPage(
-        questionId: questionIds[index],
-        reviewMode: true,
-        reviewQueue: questionIds,
-        reviewKind: kind,
-        reviewIndex: index,
-      ),
-    ),
+  String questionId, {
+  String? planItemId,
+}) => _push<void>(
+  context,
+  (_) => LearningPage(
+    questionId: questionId,
+    planItemId: planItemId,
+    startFreshAttempt: true,
   ),
 );
-
-/// 打开全部学习事项：从今天的“快到期的事项”进入，按截止日期分组。
-Future<void> openAllItemsPage(BuildContext context) =>
-    _push<void>(context, (_) => const AllItemsPage());
 
 /// 打开一条已有讨论。
 Future<void> openDiscussion(
@@ -218,16 +162,12 @@ Future<void> openMaterial(
   ),
 );
 
-/// 宽屏学习库右栏里的题目页：与 [openLearning] 和 [openLearningRedo] 打开的是
+/// 宽屏学习库右栏里的题目页：与 [openLearning] 和 [openFreshAttempt] 打开的是
 /// 同一个页面，只是放进右栏自己的导航里（界面重设计方案第 6 节）。
 Widget questionDetailPane(String questionId, {bool redo = false}) =>
     SpaceSwitchGuard(
       child: redo
-          ? LearningPage(
-              questionId: questionId,
-              reviewMode: true,
-              startRedo: true,
-            )
+          ? LearningPage(questionId: questionId, startFreshAttempt: true)
           : LearningPage(questionId: questionId),
     );
 
@@ -273,10 +213,6 @@ Future<void> openMemory(BuildContext context) =>
     _push<void>(context, (_) => const MemoryPage());
 
 /// 打开回收站页：保留期内可还原，过期或提前清理后本机不可恢复。
-/// 打开学习统计页：今日、本周与各模式时长，掌握度分布和手动补录。
-Future<void> openStudyStats(BuildContext context) =>
-    _push<void>(context, (_) => const StudyStatsPage());
-
 Future<void> openTrash(BuildContext context) =>
     _push<void>(context, (_) => const TrashPage());
 
@@ -327,7 +263,6 @@ Future<void> openFeedback(BuildContext context) =>
 Future<void> openSearchPage(
   BuildContext context, {
   SearchRange range = SearchRange.all,
-  ValueNotifier<PlanFilter>? planFilter,
   Future<void> Function(String)? onOpenLearning,
   Future<void> Function(String)? onOpenDiscussion,
   Future<void> Function(String)? onOpenLearningRedo,
@@ -335,11 +270,10 @@ Future<void> openSearchPage(
   context,
   (route) => SearchPage(
     initialRange: range,
-    planFilter: planFilter,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
     onOpenLearningRedo:
-        onOpenLearningRedo ?? (id) => openLearningRedo(route, id),
+        onOpenLearningRedo ?? (id) => openFreshAttempt(route, id),
   ),
 );
 

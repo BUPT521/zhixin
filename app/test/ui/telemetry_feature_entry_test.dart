@@ -1,13 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/features/cloud_backup_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -118,22 +116,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('进入学习库页签每次记一次 records', (tester) async {
+  testWidgets('进入学习库页签每次记一次 library', (tester) async {
     final entries = <String>[];
     await openWithRecorder(tester, entries);
-    expect(entries, isEmpty, reason: '今天页不是学习库入口');
+    expect(entries, isEmpty, reason: '对话页不是学习库入口');
 
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    expect(entries, ['records']);
+    expect(entries, ['library']);
 
-    await tester.tap(find.text(tabNow).last);
+    await tester.tap(find.text(tabDialogue).last);
     await settle(tester);
     entries.clear();
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
-    expect(entries, ['records'], reason: '离开再进入学习库是一次新的入口');
+    expect(entries, ['library'], reason: '离开再进入学习库是一次新的入口');
     expect(tester.takeException(), isNull);
   });
 
@@ -151,9 +149,7 @@ void main() {
       return id;
     }))!;
     await settle(tester);
-    final entry = find.byKey(
-      ValueKey('now-continue-discussion-$conversationId'),
-    );
+    final entry = find.byKey(ValueKey('now-recent-$conversationId'));
     await pumpUntil(tester, entry);
 
     await tester.tap(entry);
@@ -199,29 +195,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从今天页打开事项详情记 review_plan', (tester) async {
+  testWidgets('从对话页打开事项详情记 todo', (tester) async {
     final entries = <String>[];
     final now = DateTime(2026, 12, 17, 9);
     await openWithRecorder(tester, entries, clock: () => now);
     final itemId = (await tester.runAsync(
       () => scope!.testing.tasks.createItem(
         title: '整理矩阵的秩',
-        dueAt: DateTime(2026, 12, 17, 23),
+        startAt: DateTime(2026, 12, 17, 23),
       ),
     ))!;
     await settle(tester);
-    final entry = find.byKey(ValueKey('now-plan-item-$itemId'));
+    final entry = find.byKey(ValueKey('now-todo-$itemId'));
     await pumpUntil(tester, entry);
 
     await tester.tap(entry);
     await settle(tester);
 
-    expect(find.text('完成事项'), findsOneWidget);
-    expect(entries, ['review_plan']);
+    expect(find.text('完成待办'), findsOneWidget);
+    expect(entries, ['todo']);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('从计划事项入口打开复习也记 review_plan', (tester) async {
+  testWidgets('从计划事项入口打开复习也记 todo', (tester) async {
     final entries = <String>[];
     await openWithRecorder(tester, entries);
     final context = tester.element(find.byType(NowPage));
@@ -234,7 +230,7 @@ void main() {
     );
     await settle(tester);
 
-    expect(entries, ['review_plan']);
+    expect(entries, ['todo']);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
@@ -246,20 +242,6 @@ void main() {
     await openMineEntry(tester, '导出本地备份');
 
     expect(entries, ['import_export']);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('打开加密导出入口记 import_export，取消口令仍已进入入口', (tester) async {
-    final entries = <String>[];
-    await openWithRecorder(tester, entries);
-
-    await openMineEntry(tester, '导出加密备份');
-
-    expect(entries, ['import_export']);
-    expect(find.byType(ZhixinDialogLayout), findsOneWidget);
-    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
-    await settle(tester);
-    expect(find.byType(ZhixinDialogLayout), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

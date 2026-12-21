@@ -93,7 +93,7 @@ void main() {
     final firstLead = find.text('第一步先找等量关系。', findRichText: true);
     final firstTail = find.text('把两边的同类项合并，再把系数化成一。', findRichText: true);
 
-    await tester.tap(find.text('要提示 L1'));
+    await tester.tap(find.text('要提示'));
     await tester.pump();
     await _waitFor(tester, firstLead);
     await tester.pump(const Duration(milliseconds: 400));
@@ -111,8 +111,8 @@ void main() {
     expect(tester.renderObject(firstLead), same(firstLeadParagraph));
     expect(tester.renderObject(firstTail), same(firstTailParagraph));
 
-    // 下一级还在生成时，已经交付的提示仍留在原位，正文不跟着重建。
-    await tester.tap(find.text('要提示 L2'));
+    // 第二次求助还在生成时，已经交付的提示仍留在原位，正文不跟着重建。
+    await tester.tap(find.text('要提示'));
     await tester.pump();
     final secondLead = find.text('第二步代入原式验算。', findRichText: true);
     await _waitFor(tester, secondLead);
@@ -129,51 +129,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.text('正在生成'), findsNothing);
-    expect(find.byKey(const ValueKey('learning-hint-card-1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('learning-hint-card-2')), findsOneWidget);
+    expect(firstLead, findsOneWidget);
+    expect(secondLead, findsOneWidget);
     expect(tester.state(_bodyOf(firstLead)), same(firstBody));
     expect(tester.renderObject(firstLead), same(firstLeadParagraph));
     expect(tester.state(_bodyOf(secondLead)), same(secondBody));
     expect(tester.renderObject(secondLead), same(secondParagraph));
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('检查卡收尾沿用生成中的正文与已排好的段落', (tester) async {
-    const answer = '先写等量关系。\n\n再解出未知数并验算。';
-    final ai = _HeldHelpAi([answer]);
-    await _openLearning(tester, ai: ai, stem: '检查卡收尾原地落定');
-
-    await tester.enterText(
-      find
-          .descendant(of: find.byType(LearningPage), matching: editableFields())
-          .first,
-      '第一行写条件\n第二行写结论',
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-check-button')));
-    await settle(tester);
-    await tester.tap(find.byKey(const ValueKey('confirm-check-line')));
-    await tester.pump();
-
-    final lead = find.text('先写等量关系。', findRichText: true);
-    final tail = find.text('再解出未知数并验算。', findRichText: true);
-    await _waitFor(tester, lead);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('正在检查'), findsOneWidget);
-    final body = tester.state(_bodyOf(lead));
-    final leadParagraph = tester.renderObject(lead);
-    final tailParagraph = tester.renderObject(tail);
-
-    ai.release[0].complete();
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    expect(find.text('正在检查'), findsNothing);
-    expect(find.text('检查第 2 行'), findsOneWidget);
-    expect(find.byKey(const ValueKey('learning-check-card')), findsOneWidget);
-    expect(tester.state(_bodyOf(lead)), same(body));
-    expect(tester.renderObject(lead), same(leadParagraph));
-    expect(tester.renderObject(tail), same(tailParagraph));
     expect(tester.takeException(), isNull);
   });
 }

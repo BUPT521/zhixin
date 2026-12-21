@@ -11,7 +11,7 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
-import '../../domain/models/memory.dart' show MemorySourceKind;
+import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show QuestionMastery;
 import 'discussion_message.dart' show discussionCardRadius;
 import '../shared/image_preview.dart';
@@ -138,7 +138,6 @@ class QuestionCard extends StatelessWidget {
     required this.stem,
     required this.mastery,
     required this.onAnswer,
-    this.onLink,
     this.onCreateItem,
     this.imagePaths = const [],
     this.answerLabel = '去作答',
@@ -157,10 +156,7 @@ class QuestionCard extends StatelessWidget {
   final int stemMaxLines;
   final VoidCallback onAnswer;
 
-  /// 关联到已有学习事项；没有题目编号的占位卡不提供。
-  final VoidCallback? onLink;
-
-  /// 以这道题新建一条学习事项。
+  /// 以这道题新建一条待办。
   final VoidCallback? onCreateItem;
 
   /// 题图在本机的路径；有图时在题干右侧显示缩略图，多张图标出余量。
@@ -179,7 +175,7 @@ class QuestionCard extends StatelessWidget {
         : mastery == QuestionMastery.unknown
         ? QuestionMastery.unmastered.label
         : mastery.label;
-    final hasMenu = onLink != null || onCreateItem != null;
+    final hasMenu = onCreateItem != null;
     return _CardSurface(
       margin: margin,
       child: Column(
@@ -256,12 +252,7 @@ class QuestionCard extends StatelessWidget {
                   label: '题目操作',
                   items: [
                     ZhixinMenuItem(
-                      label: '关联已有事项',
-                      enabled: onLink != null,
-                      onSelected: onLink,
-                    ),
-                    ZhixinMenuItem(
-                      label: '新建学习事项',
+                      label: '新建待办',
                       enabled: onCreateItem != null,
                       onSelected: onCreateItem,
                     ),
@@ -369,11 +360,7 @@ class MemoryCard extends StatelessWidget {
       );
     }
     // 来源用领域标签：卡片与记忆页对同一条记忆说同一个词。
-    final source =
-        (draft.source == MemorySource.user
-                ? MemorySourceKind.user
-                : MemorySourceKind.conversation)
-            .label;
+    final source = draft.source == MemorySource.user ? '你说的' : '对话中整理';
     final valid = draft.validLabel;
     final title = switch (action) {
       MemoryCardAction.add => '建议记住',
@@ -452,20 +439,14 @@ class MemoryCard extends StatelessWidget {
   }
 }
 
-/// 一条还没有接受的下一步建议；与记忆建议、题目提取共用提案卡外观。
+/// 旧版本回答里保存的下一步建议，只读展示；与记忆建议、题目提取共用提案卡外观。
+///
+/// AI 工具 `propose_next_steps` 删除后不再写新建议，这条路径也不再接受、暂缓
+/// 或创建待办；留着卡片只为旧数据仍能看出当时模型给过什么。
 class SuggestionCard extends StatelessWidget {
-  const SuggestionCard({
-    super.key,
-    required this.suggestion,
-    required this.onAccept,
-    required this.onStart,
-    required this.onDismiss,
-  });
+  const SuggestionCard({super.key, required this.suggestion});
 
   final PendingSuggestion suggestion;
-  final VoidCallback onAccept;
-  final VoidCallback onStart;
-  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -473,40 +454,12 @@ class SuggestionCard extends StatelessWidget {
     final draft = suggestion.draft;
     return ProposalCard(
       title: '下一步建议',
-      actions: [
-        forui.FButton(
-          variant: forui.FButtonVariant.primary,
-          mainAxisSize: MainAxisSize.min,
-          onPress: onAccept,
-          child: const Text('保存为学习事项'),
-        ),
-        forui.FButton(
-          variant: forui.FButtonVariant.secondary,
-          mainAxisSize: MainAxisSize.min,
-          onPress: onStart,
-          child: const Text('立即开始'),
-        ),
-        forui.FButton(
-          variant: forui.FButtonVariant.ghost,
-          mainAxisSize: MainAxisSize.min,
-          onPress: onDismiss,
-          child: const Text('暂缓'),
-        ),
-      ],
+      hint: '旧版本记录',
       children: [
         Text(
           draft.title,
           style: theme.text.bodyMedium.copyWith(fontWeight: FontWeight.w600),
         ),
-        if (draft.note != null && draft.note!.isNotEmpty) ...[
-          SizedBox(height: theme.space.xs),
-          Text(
-            draft.note!,
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -662,7 +615,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
   }
 }
 
-/// 提案卡里的一道题：勾选框与题干、页码、题图、知识点与参考解法。
+/// 提案卡里的一道题：勾选框与题干、页码、题图、标签与参考解法。
 class _ProposalQuestionRow extends StatelessWidget {
   const _ProposalQuestionRow({
     super.key,
@@ -735,7 +688,7 @@ class _ProposalQuestionRow extends StatelessWidget {
                   ],
                   if (draft.suggestedTags.isNotEmpty) ...[
                     SizedBox(height: 2),
-                    Text('知识点：${draft.suggestedTags.join('、')}', style: muted),
+                    Text('标签：${draft.suggestedTags.join('、')}', style: muted),
                   ],
                   if (draft.referenceSolution.isNotEmpty) ...[
                     SizedBox(height: 2),

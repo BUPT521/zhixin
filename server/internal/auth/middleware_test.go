@@ -54,6 +54,11 @@ func (middlewareAPI) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, 
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"user_id": p.UserID, "key_id": p.KeyID})
 }
 
+func (middlewareAPI) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
+	p := MustPrincipal(r.Context())
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"user_id": p.UserID, "key_id": p.KeyID})
+}
+
 // newAuthedHandler 用生成的契约路由装配中间件，返回的 handler 可以直接发请求；
 // 业务处理器的用例由各包自己负责。
 func newAuthedHandler(t *testing.T, store Store) (http.Handler, *Service) {
@@ -235,9 +240,10 @@ func TestMiddlewareTreatsHeadAsGet(t *testing.T) {
 	}
 }
 
-// TestMiddlewareKeyIsScopedToModels 核对模型代理密钥的两个边界：模型路由接受
-// 密钥并带上 KeyID，账号与数据路由回 403 key_scope_denied；撤销之后立即回到
-// 401，与访问令牌的失效同一口径（ADR-0063）。
+// TestMiddlewareKeyIsScopedToModels 核对两扇门的凭据边界（ADR-0063、ADR-0156
+// 决定 3）：开放门只接受模型代理密钥并带上 KeyID，应用门只接受访问令牌、密钥
+// 调用回 403 key_scope_denied；访问令牌调用开放门回 403 key_required；撤销
+// 之后立即回到 401，与访问令牌的失效同一口径。
 func TestMiddlewareKeyIsScopedToModels(t *testing.T) {
 	h, svc := newAuthedHandler(t, OpenTestStore(t))
 	ctx := context.Background()
@@ -250,9 +256,9 @@ func TestMiddlewareKeyIsScopedToModels(t *testing.T) {
 		t.Fatalf("create key: %v", err)
 	}
 
-	rec := serve(t, h, http.MethodPost, "/v1/llm/responses", "Bearer "+secret)
+	rec := serve(t, h, http.MethodPost, "/v1/open/responses", "Bearer "+secret)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("模型路由应接受密钥，得到 %d：%s", rec.Code, rec.Body.String())
+		t.Fatalf("开放门应接受密钥，得到 %d：%s", rec.Code, rec.Body.String())
 	}
 	var body struct {
 		UserID string `json:"user_id"`
@@ -265,18 +271,32 @@ func TestMiddlewareKeyIsScopedToModels(t *testing.T) {
 		t.Fatalf("调用者不对：%+v", body)
 	}
 
+	// 应用门与账号接口都只接受访问令牌。
+	rec = serve(t, h, http.MethodPost, "/v1/llm/responses", "Bearer "+secret)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("应用门应拒绝密钥，得到 %d：%s", rec.Code, rec.Body.String())
+	}
+	if p := decodeProblem(t, rec); p.Code != string(httpx.CodeKeyScopeDenied) {
+		t.Fatalf("错误码应为 key_scope_denied，得到 %+v", p)
+	}
 	rec = serve(t, h, http.MethodGet, "/v1/me", "Bearer "+secret)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("账号路由应拒绝密钥，得到 %d：%s", rec.Code, rec.Body.String())
 	}
-	if p := decodeProblem(t, rec); p.Code != string(httpx.CodeKeyScopeDenied) {
-		t.Fatalf("错误码应为 key_scope_denied，得到 %+v", p)
+
+	// 开放门拒绝访问令牌。
+	rec = serve(t, h, http.MethodPost, "/v1/open/responses", "Bearer "+tok.AccessToken)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("开放门应拒绝访问令牌，得到 %d：%s", rec.Code, rec.Body.String())
+	}
+	if p := decodeProblem(t, rec); p.Code != string(httpx.CodeKeyRequired) {
+		t.Fatalf("错误码应为 key_required，得到 %+v", p)
 	}
 
 	if err := svc.RevokeAPIKey(ctx, Principal{UserID: tok.UserID}, key.ID); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if rec := serve(t, h, http.MethodPost, "/v1/llm/responses", "Bearer "+secret); rec.Code != http.StatusUnauthorized {
+	if rec := serve(t, h, http.MethodPost, "/v1/open/responses", "Bearer "+secret); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("撤销之后应回 401，得到 %d", rec.Code)
 	}
 }
@@ -305,8 +325,8 @@ func TestMiddlewareKeyRequestsSkipActivity(t *testing.T) {
 		t.Fatalf("create key: %v", err)
 	}
 
-	if rec := serve(t, h, http.MethodPost, "/v1/llm/responses", "Bearer "+secret); rec.Code != http.StatusOK {
-		t.Fatalf("模型路由应接受密钥，得到 %d", rec.Code)
+	if rec := serve(t, h, http.MethodPost, "/v1/open/responses", "Bearer "+secret); rec.Code != http.StatusOK {
+		t.Fatalf("开放门应接受密钥，得到 %d", rec.Code)
 	}
 	if activity.calls != 0 {
 		t.Fatalf("密钥请求不应计入日活，记录 %d 次", activity.calls)

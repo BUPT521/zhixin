@@ -101,7 +101,7 @@ class ComposerBar extends StatelessWidget {
 
   final TextEditingController controller;
 
-  /// 输入框的占位说明；讨论已结束时由调用方换成对应的提示。
+  /// 输入框的占位说明；讨论页与首页各写自己的引导语。
   final String hint;
 
   /// 为空时发送按钮不可点。

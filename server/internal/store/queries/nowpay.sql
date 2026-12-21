@@ -114,10 +114,13 @@ WHERE id IN (
 SELECT status, count(*)::bigint AS count FROM nowpay_charge GROUP BY status ORDER BY status;
 
 -- 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
+-- 已结算成本按调用凭据拆成应用门与开放门两份：免费额度只冲抵应用门用量，开放门
+-- 用量整额由购买积分承担（ADR-0156 决定 4）。
 -- name: DailyChargeReconciliation :many
 WITH usage AS (
   SELECT user_id,
-         SUM(cost_micro_yuan)::bigint AS settled_micro_yuan
+         COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+         COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
   FROM llm_usage
   WHERE day = sqlc.arg(day)::date
   GROUP BY user_id
@@ -129,7 +132,7 @@ WITH usage AS (
   WHERE day = sqlc.arg(day)::date AND user_id IS NOT NULL
   GROUP BY user_id
 )
-SELECT usage.user_id, usage.settled_micro_yuan,
+SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
        COALESCE(quota.daily_points * sqlc.arg(micro_yuan_per_point)::bigint,
                 sqlc.arg(default_daily_micro_yuan)::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,

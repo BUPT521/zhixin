@@ -117,7 +117,7 @@ flowchart TD
 
 > **2026-12-20 范围裁定：** 1.0.0 不采用固定百分比切分输入预算，因为短对话或无材料问答中硬留 30% 会浪费有效上下文。代码继续使用 `LlmContextBudget` 动态计量实际 Token（`inputLimit = contextWindowTokens - outputTokenLimit - 256`）并保留 `toolHeadroom`（2048 Token）。下文表格保留的**裁剪优先级**仍有参考价值，但占比数字不作为开发约束。
 
-现有实现分别限制[讨论历史](../app/lib/ai/ai_chat_service.dart#L35)约 12000 字、[记忆](../app/lib/domain/models/memory.dart#L8)最多 4000 字、[首轮检索摘录](../app/lib/application/context_service.dart#L19)最多 5 条、[材料补搜与读取](../app/lib/ai/agent_read_budget.dart)合计最多 48000 字。组装时应优先保证以下顺序的必要内容，超限时依次裁剪重复内容、无关历史与低相关记忆：
+现有实现分别限制[讨论历史](../app/lib/ai/ai_chat_service.dart#L35)约 12000 字、[记忆](../app/lib/domain/models/memory.dart#L8)最多 4000 字、[首轮检索摘录](../app/lib/application/context_service.dart#L19)最多 5 条、材料补搜与读取（`app/lib/ai/agent_read_budget.dart`）合计最多 48000 字。组装时应优先保证以下顺序的必要内容，超限时依次裁剪重复内容、无关历史与低相关记忆：
 
 | 优先级（从高到低） | 输入内容 | 选择规则 |
 |---|---|---|

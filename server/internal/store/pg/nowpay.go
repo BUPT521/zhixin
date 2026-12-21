@@ -363,8 +363,10 @@ func (s *Store) DailyChargeReconciliation(ctx context.Context, day string) ([]no
 	}
 	accounts := make([]nowpay.AccountCharges, 0, len(rows))
 	for _, row := range rows {
+		limited := row.DailyMicroYuan > 0
+		settled := llmproxy.SplitCost{App: row.AppMicroYuan, Key: row.KeyMicroYuan}
 		accounts = append(accounts, nowpay.AccountCharges{
-			UserID: row.UserID, ChargeableMicroYuan: chargeableMicroYuan(row.SettledMicroYuan, row.DailyMicroYuan),
+			UserID: row.UserID, ChargeableMicroYuan: chargeableMicroYuan(settled, row.DailyMicroYuan, limited),
 			Applied: row.Applied, Charged: row.Charged,
 		})
 	}
@@ -518,30 +520,28 @@ func text(value string) pgtype.Text {
 // chargeNowPay 算出当天累计应当由即刻收积分承担的成本微元，交给核销执行器；
 // 执行器再减去当天已申请的积分，只补差额（ADR-0067、ADR-0072）。
 //
-// 先用当天免费额度，超出部分才折成积分。没有配置每日额度时免费额度不限，不产生
-// 核销。累计量只算已经结算的成本：在途预留还没有产生实际费用，算进去会让并发
-// 请求多扣积分（ADR-0071）。
+// 应用门先用当天免费额度，超出部分才折成积分；开放门的用量整额由购买积分承担，
+// 不享免费额度（ADR-0156 决定 4）。没有配置每日额度时应用门不产生扣费，但开放门
+// 的用量仍然要收。累计量只算已经结算的成本：在途预留还没有产生实际费用，算进去
+// 会让并发请求多扣积分（ADR-0071）。
 func (s *Store) chargeNowPay(ctx context.Context, userID, day string, date pgtype.Date) {
 	limit, limited, err := s.accountLimit(ctx, s.q, userID)
 	if err != nil {
 		s.log.Error("read the daily quota for nowpay", "user_id", userID, "error", err)
 		return
 	}
-	if !limited {
-		return
-	}
-	settled, err := settledCost(ctx, s.q, userID, date, "")
+	settled, err := settledCostSplit(ctx, s.q, userID, date, "")
 	if err != nil {
 		s.log.Error("read the settled cost for nowpay", "user_id", userID, "error", err)
 		return
 	}
-	if chargeable := chargeableMicroYuan(settled, limit); chargeable > 0 {
+	if chargeable := chargeableMicroYuan(settled, limit, limited); chargeable > 0 {
 		s.nowpay.Record(ctx, userID, day, chargeable)
 	}
 }
 
-// chargeableMicroYuan 返回应当由即刻收积分承担的成本微元：先扣当天免费额度，
-// 剩下的才折成积分（ADR-0067、ADR-0072）。
-func chargeableMicroYuan(used, limit int64) int64 {
-	return max(0, used-limit)
+// chargeableMicroYuan 返回应当由即刻收积分承担的成本微元：先扣应用门用量的当天
+// 免费额度，再加上开放门的整额用量（ADR-0067、ADR-0072、ADR-0156 决定 4）。
+func chargeableMicroYuan(used llmproxy.SplitCost, limit int64, limited bool) int64 {
+	return used.Chargeable(limit, limited)
 }

@@ -32,14 +32,17 @@ void main() {
   late Directory directory;
   late TelemetryStore store;
   late CrashLog crashLog;
+  late bool previousReporting;
 
   setUp(() async {
+    previousReporting = CrashLog.reportEnabled;
     directory = await Directory.systemTemp.createTemp('zhixin-active-report-');
     store = TelemetryStore(filesDir: directory.path);
     crashLog = CrashLog(filesDir: directory.path);
   });
 
   tearDown(() async {
+    CrashLog.reportEnabled = previousReporting;
     await directory.delete(recursive: true);
   });
 
@@ -62,6 +65,7 @@ void main() {
 
   test('读取地址时撤回同意，不创建上报客户端或登记成功', () async {
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     var allowed = true;
     var created = false;
     await ActiveReportService(
@@ -94,6 +98,7 @@ void main() {
       return http.Response('', 204);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
 
     await service(client: client).reportIfDue();
     expect(requests, 1);
@@ -124,6 +129,8 @@ void main() {
     expect(requests, 0);
 
     await store.markNoticeSeen();
+
+    await store.setEnabled(true);
     await store.setEnabled(false);
     await service(client: client).reportIfDue(); // 关闭
     expect(requests, 0);
@@ -138,6 +145,7 @@ void main() {
           : http.Response('', 204);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
 
     await service(client: client).reportIfDue();
     expect(requests, 2);
@@ -149,12 +157,44 @@ void main() {
     await service(client: client).completeNotice(enabled: false);
     expect(await store.enabled(), isFalse);
     expect(await store.noticeSeen(), isTrue);
+    expect(CrashLog.reportEnabled, isFalse, reason: '统一开关同时管崩溃上报');
 
-    // 再看一次说明并选择保持开启时，当天就会上报一次。
+    // 再看一次说明并选择开启时，当天就会上报一次。
     await service(client: client).completeNotice(enabled: true);
     expect(await store.enabled(), isTrue);
     expect(await store.noticeSeen(), isTrue);
+    expect(CrashLog.reportEnabled, isTrue, reason: '统一开关同时管崩溃上报');
     expect(await store.lastReportDay(), '2026-11-18');
+  });
+
+  test('统一开关默认关闭，打开后同时允许匿名统计与崩溃上报', () async {
+    final client = MockClient((request) async => http.Response('', 204));
+    final report = service(client: client);
+
+    expect(await store.enabled(), isFalse, reason: '内测包与公开包统一默认关闭');
+    expect(CrashLog.reportEnabled, isFalse);
+
+    await report.setEnabled(true);
+    expect(await store.enabled(), isTrue);
+    expect(CrashLog.reportEnabled, isTrue);
+
+    await report.setEnabled(false);
+    expect(await store.enabled(), isFalse);
+    expect(CrashLog.reportEnabled, isFalse);
+  });
+
+  test('写开关失败时崩溃上报标记回到原值', () async {
+    final client = MockClient((request) async => http.Response('', 204));
+    final report = service(client: client);
+    // 把开关文件的位置占成目录，写入一定失败。
+    await Directory(store.path).create(recursive: true);
+    CrashLog.reportEnabled = false;
+
+    await expectLater(
+      report.setEnabled(true),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(CrashLog.reportEnabled, isFalse);
   });
 
   test('两次都失败时不记日期，只写本机诊断', () async {
@@ -164,6 +204,7 @@ void main() {
       return http.Response('', 500);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
 
     await service(client: client).reportIfDue();
     expect(requests, 2);
@@ -184,6 +225,7 @@ void main() {
           : telemetryOk(now);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     final report = service(client: client, now: now);
 
     await report.reportIfDue();
@@ -212,16 +254,17 @@ void main() {
       return telemetryOk(now);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     final report = service(client: client, now: now);
 
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await activeStarted.future;
     await report.recordFeature('search');
     activeResponse.complete(telemetryOk(now));
     await report.reportIfDue();
 
     expect(paths, ['/v1/telemetry/active', '/v1/telemetry/features']);
-    expect(bodies[0]['features'], ['records']);
+    expect(bodies[0]['features'], ['library']);
     expect(bodies[1]['features'], ['search']);
     expect(
       await store.unreportedFeatures('2026-11-18'),
@@ -251,6 +294,7 @@ void main() {
       );
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     final report = service(client: client, now: now);
 
     await report.reportIfDue();
@@ -285,12 +329,13 @@ void main() {
       return http.Response('', 204);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     final report = service(client: client);
 
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await report.reportIfDue();
     expect(paths, ['/v1/telemetry/active']);
-    expect(bodies.single['features'], ['records']);
+    expect(bodies.single['features'], ['library']);
     expect(bodies.single['app_version'], '0.5.0-dev+1');
     expect(bodies.single['platform'], 'android');
     expect(await store.lastReportDay(), '2026-11-18');
@@ -307,7 +352,7 @@ void main() {
     await report.reportIfDue();
     await report.reportIfDue();
     expect(paths, hasLength(2));
-    expect(await store.usedFeatures('2026-11-18'), {'records', 'search'});
+    expect(await store.usedFeatures('2026-11-18'), {'library', 'search'});
   });
 
   test('登录设备每天上报一次全设备日活，稍后新增功能只补报增量', () async {
@@ -319,6 +364,7 @@ void main() {
       return telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     final report = service(client: client, signedIn: () async => true);
 
     await report.reportIfDue();
@@ -355,6 +401,7 @@ void main() {
       return http.Response('', 204);
     });
     await store.markNoticeSeen();
+    await store.setEnabled(true);
     final report = ActiveReportService(
       store: store,
       signedIn: () async => signedIn,
@@ -390,14 +437,16 @@ void main() {
     });
     final report = service(client: client);
 
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await report.reportIfDue();
     expect(requests, 0);
     expect(await store.usedFeatures('2026-11-18'), isEmpty);
 
     await store.markNoticeSeen();
+
+    await store.setEnabled(true);
     await store.setEnabled(false);
-    await report.recordFeature('records');
+    await report.recordFeature('library');
     await report.reportIfDue();
     expect(requests, 0);
     expect(await store.usedFeatures('2026-11-18'), isEmpty);

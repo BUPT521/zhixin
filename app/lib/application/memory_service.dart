@@ -161,7 +161,7 @@ class MemoryService {
         content: text,
         isPinned: isPinned,
         validUntil: validUntil,
-        sourceKind: MemorySourceKind.user,
+        link: null,
         transaction: txn,
       );
       await receipts?.create(

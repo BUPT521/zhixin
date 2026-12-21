@@ -5,6 +5,7 @@ import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../application/learning_service.dart';
+import '../../domain/models/chat_message.dart';
 import '../shared/buddy_flows.dart';
 import 'discussion_cards.dart';
 import 'discussion_stream.dart';
@@ -15,10 +16,10 @@ import '../shared/undo_feedback.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
 
-/// 讨论页的卡片操作：开始作答、下一步建议、记忆卡片与改动回执。
+/// 讨论页的卡片操作：开始作答、转存为笔记、记忆卡片与改动回执。
 ///
 /// 页面原来把这些流程与 State 的 setState 写在一起，建议、记忆与回执各自拼
-/// 失败说明；现在收进一个普通控制器，页面只保留确认框（选择目标）与渲染。
+/// 失败说明；现在收进一个普通控制器，页面只保留确认框（选择课程）与渲染。
 /// 每一步的说明仍由 [describeFailure] 写，控制器只把结果交回页面的提示位。
 class DiscussionCardActions {
   DiscussionCardActions({
@@ -38,6 +39,9 @@ class DiscussionCardActions {
 
   /// 正在提交的题目提案：连点同一张卡片时只发出一次写入。
   final Set<String> _acceptingProposals = {};
+
+  /// 正在转存的消息：连点“转存为笔记”时只发出一次写入。
+  final Set<String> _savingNotes = {};
 
   /// 从这条讨论开始作答：以当时最后一条用户消息为原题，作答挂在这条记录上。
   Future<void> startAnswering(
@@ -100,29 +104,34 @@ class DiscussionCardActions {
     }
   }
 
-  /// 接受一条下一步建议；归属已经由页面选好。
-  Future<void> acceptSuggestion(
+  /// 把一条消息转存成笔记：写入一份手动整理的材料与第 1 页正文，并记下回执。
+  ///
+  /// 转存成功后提示笔记落在学习库的材料里，提示条上的“撤销”走同一条回执路径；
+  /// 同一消息再点一次时只提示已经转存，并把原来那份笔记打开。
+  Future<void> saveAsNote(
     BuildContext context, {
     required String conversationId,
-    required PendingSuggestion suggestion,
-    required String? goalId,
-    required bool start,
+    required ChatMessage message,
   }) async {
+    if (!_savingNotes.add(message.id)) return;
     try {
-      final result = await AppScope.of(context).chat.discussion.acceptNextStep(
-        conversationId: conversationId,
-        messageId: suggestion.messageId,
-        draft: suggestion.draft,
-        stepId: suggestion.stepId,
-        goalId: goalId,
-        start: start,
-      );
+      final note = await AppScope.of(context).chat.discussion
+          .saveAsNote(conversationId: conversationId, messageId: message.id);
       if (!context.mounted) return;
+      if (!note.created) {
+        showActionToast(
+          context,
+          '这条消息已经转存为笔记',
+          label: '去查看',
+          onPressed: () => openMaterial(context, note.materialId),
+        );
+        return;
+      }
       showActionToast(
         context,
-        start ? '事项已开始' : '已保存为学习事项',
-        label: '查看事项',
-        onPressed: () => openPlanDetail(context, result.item.id),
+        '已转存为笔记，可在学习库 → 材料查看',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, note.receiptId),
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -131,41 +140,14 @@ class DiscussionCardActions {
           context,
           error,
           stack,
-          action: '保存这条学习事项',
-          kind: 'discussion_accept_step',
-          kept: '建议还在讨论里',
+          action: '转存为笔记',
+          kind: 'discussion_save_note',
+          kept: '讨论与材料没有改动',
           next: retryNext,
         ),
       );
-    }
-  }
-
-  /// 收起一条建议：只改记录状态，不删除消息。
-  Future<void> dismissSuggestion(
-    BuildContext context, {
-    required String conversationId,
-    required PendingSuggestion suggestion,
-  }) async {
-    try {
-      await AppScope.of(context).chat.discussion.dismissNextStep(
-        conversationId: conversationId,
-        messageId: suggestion.messageId,
-        title: suggestion.draft.title,
-        stepId: suggestion.stepId,
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showNotice(
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '收起这条建议',
-          kind: 'discussion_dismiss_step',
-          kept: '建议还在讨论里',
-          next: retryNext,
-        ),
-      );
+    } finally {
+      _savingNotes.remove(message.id);
     }
   }
 

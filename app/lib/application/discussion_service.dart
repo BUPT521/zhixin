@@ -18,24 +18,23 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/material.dart';
-import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/content_identity.dart';
+import '../domain/models/zhixin_link.dart';
 import '../domain/rules/notices.dart';
+import '../domain/rules/text.dart';
+import '../domain/rules/time_format.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'answer_storage.dart';
 import 'buddy_actions.dart';
 import 'buddy_answer.dart';
-import 'context_request.dart';
 import 'context_service.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
-import 'used_pages.dart';
 import 'user_failure.dart';
 
 /// 一次讨论回答的结果：用户消息、搭子回答、状态、跳过记忆与提取产物。
@@ -45,7 +44,6 @@ class ChatResult {
     required this.assistantMessage,
     required this.outcome,
     this.skipped = const [],
-    this.nextSteps = const [],
     this.citations = const [],
     this.questionProposals = const [],
   });
@@ -54,7 +52,6 @@ class ChatResult {
   final ChatMessage assistantMessage;
   final AnswerOutcome outcome;
   final List<MemorySkip> skipped;
-  final List<NextStepDraft> nextSteps;
   final List<Citation> citations;
   final List<QuestionProposalDraft> questionProposals;
 
@@ -78,6 +75,22 @@ class PendingSuggestion {
   final NextStepDraft draft;
 }
 
+/// 把一条讨论消息转存成笔记（材料）的结果。
+///
+/// [created] 为假表示这条消息此前已经转存过，[materialId] 是原来那份笔记；
+/// 界面据此提示“已经转存”，不再写入第二份。
+class SavedNote {
+  const SavedNote({
+    required this.materialId,
+    required this.receiptId,
+    required this.created,
+  });
+
+  final String materialId;
+  final String receiptId;
+  final bool created;
+}
+
 /// 一条还没有收入题库的题目提案。
 ///
 /// 提案按消息里的编号定位：同一条消息可以有两道题干相同、页码不同的题，
@@ -94,13 +107,6 @@ class PendingQuestionProposal {
   final QuestionProposalDraft draft;
 }
 
-class AcceptedSuggestion {
-  const AcceptedSuggestion({required this.item, required this.receiptId});
-
-  final PlanItem item;
-  final String receiptId;
-}
-
 /// 单流对话工作区的一屏（ADR-0121）：讨论、关联题目、消息、建议、记忆卡与回执。
 class ConversationView {
   const ConversationView({
@@ -113,6 +119,9 @@ class ConversationView {
     this.proposals = const [],
     this.memoryItems = const [],
     this.changes = const [],
+    this.threadQuestion,
+    this.threadOrigin,
+    this.threadOriginMissing = false,
   });
 
   final ConversationRecord? record;
@@ -124,6 +133,15 @@ class ConversationView {
   final List<PendingQuestionProposal> proposals;
   final List<MemoryItemView> memoryItems;
   final List<AppliedChange> changes;
+
+  /// 这条讨论是某次作答的求助线程时，对应的题目；自由讨论为空。
+  final Question? threadQuestion;
+
+  /// 求助线程对应的题目来自哪条讨论；题目没有来源讨论时为空。
+  final ConversationRecord? threadOrigin;
+
+  /// 题目带有来源讨论链接，但那条讨论已被删除。
+  final bool threadOriginMissing;
 }
 
 /// 单流对话工作区主服务（ADR-0121 / ADR-0123）。
@@ -164,18 +182,40 @@ class DiscussionService {
   Future<List<ConversationRecord>> records({
     String? goalId,
     String? materialId,
-    bool openOnly = false,
     int? limit = 200,
     ({String updatedAt, String id})? after,
   }) => conversations.list(
     goalId: goalId,
     materialId: materialId,
-    openOnly: openOnly,
     limit: limit,
     after: after,
   );
 
   Future<ConversationRecord?> byId(String id) => conversations.byId(id);
+
+  /// 按消息标识找到它所属的讨论。
+  ///
+  /// 记忆的来源存的是消息标识（接受记忆卡片时写入），记忆查找面板用它写出来源
+  /// 讨论的标题；消息或它所在的讨论已经删除时返回空，面板退回只写来源类型。
+  Future<ConversationRecord?> conversationOfMessage(String messageId) async {
+    final message = await conversations.messageById(messageId);
+    if (message == null) return null;
+    return conversations.byId(message.conversationId);
+  }
+
+  /// 按记忆出处的站内链接找到来源讨论。
+  ///
+  /// 会话链接可以带精确消息（`#messageId`）：先按消息定位所属讨论，消息已删除
+  /// 时再退回会话主键；两者都不在时返回空，面板写“来源已删除”。
+  Future<ConversationRecord?> conversationOfLink(ZhixinLink link) async {
+    if (link.kind != ZhixinLinkKind.conversation) return null;
+    final messageId = link.messageId;
+    if (messageId != null) {
+      final viaMessage = await conversationOfMessage(messageId);
+      if (viaMessage != null) return viaMessage;
+    }
+    return conversations.byId(link.id);
+  }
 
   Stream<ConversationView> watchConversation(
     String id, {
@@ -203,6 +243,24 @@ class DiscussionService {
       memoryItemsFromMessages(messages),
       changesFromMessages(messages),
     ).wait;
+    // 求助线程按 conversation.attempt_id 找到本次作答的题目，不再从消息里
+    // 的题目标识猜；题目自身的来源讨论链接给出回看入口，链接目标已删除时
+    // 只保留事实，由界面写“来源已删除”。
+    Question? threadQuestion;
+    ConversationRecord? threadOrigin;
+    var threadOriginMissing = false;
+    final attemptId = record?.attemptId;
+    if (attemptId != null && attempts != null && questionsRepo != null) {
+      final attempt = await attempts!.byId(attemptId);
+      if (attempt != null) {
+        threadQuestion = await questionsRepo.load(attempt.questionId);
+        final link = threadQuestion?.originLink;
+        if (link != null) {
+          threadOrigin = await conversationOfLink(link);
+          threadOriginMissing = threadOrigin == null;
+        }
+      }
+    }
     return ConversationView(
       record: record,
       goals: goals,
@@ -213,6 +271,9 @@ class DiscussionService {
       proposals: pendingQuestionProposals(messages),
       memoryItems: memoryItems,
       changes: changes,
+      threadQuestion: threadQuestion,
+      threadOrigin: threadOrigin,
+      threadOriginMissing: threadOriginMissing,
     );
   }
 
@@ -428,7 +489,6 @@ class DiscussionService {
     }
     final record = await conversations.byId(conversationId);
     if (record == null) throw const UserFailure('未找到这条讨论');
-    final needsReopen = !record.open;
 
     final before = await _promptHistory(conversationId);
     final ingested = await cache.ingest(paths);
@@ -436,9 +496,6 @@ class DiscussionService {
     try {
       userMessage = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
-        if (needsReopen) {
-          await conversations.reopen(conversationId, transaction: txn);
-        }
         for (final item in ingested.pending) {
           await assets.putBytes(txn.executor, item.hash, item.bytes);
         }
@@ -483,7 +540,6 @@ class DiscussionService {
     final requestEpoch = runtime.dataEpoch;
     final record = await conversations.byId(conversationId);
     if (record == null) throw const UserFailure('未找到这条讨论');
-    if (!record.open) await conversations.reopen(conversationId);
     final read = await readModelConfig(
       ai,
       recordFailure: runtime.recordFailure,
@@ -591,7 +647,6 @@ class DiscussionService {
 
     var outcome = run.outcome;
     final skipped = <MemorySkip>[];
-    var nextSteps = const <NextStepDraft>[];
     var citations = const <Citation>[];
     var proposals = const <QuestionProposalDraft>[];
 
@@ -600,10 +655,6 @@ class DiscussionService {
         outcome = outcome.copyWith(text: '图片已保存在本次讨论中。请重新选择可读取的图片，或输入文字继续。');
       }
     } else if (run.usable && run.answer != null) {
-      nextSteps = uniqueById(
-        run.answer!.nextSteps,
-        (draft) => draft.contentId,
-      ).toList(growable: false);
       // 工具只返回题干等文字字段。题图取本轮用户消息，避免追问时误带旧照片。
       proposals = [
         for (final q in run.answer!.questionProposals)
@@ -643,7 +694,6 @@ class DiscussionService {
           quotaReason: outcome.modelFailed ? outcome.quotaReason?.name : null,
           notices: outcome.notices,
           memoryItems: cards.cards,
-          nextSteps: answerSteps(nextSteps),
           citations: citations,
           questionProposals: [
             for (final (index, q) in proposals.indexed)
@@ -682,7 +732,6 @@ class DiscussionService {
       assistantMessage: assistantMessage,
       outcome: outcome,
       skipped: skipped,
-      nextSteps: nextSteps,
       citations: citations,
       questionProposals: proposals,
     );
@@ -707,7 +756,7 @@ class DiscussionService {
   Future<WriteResult> setGoal(String conversationId, String? goalId) async {
     if (goalId != null) {
       final goal = await tasks.goalById(goalId);
-      if (goal == null) throw const UserFailure('未找到这个目标');
+      if (goal == null) throw const UserFailure('未找到这个课程');
     }
     return transactions.run((txn) async {
       await conversations.setGoal(conversationId, goalId, transaction: txn);
@@ -732,12 +781,6 @@ class DiscussionService {
       return txn.result();
     });
   }
-
-  Future<WriteResult> end(String conversationId) =>
-      transactions.run((txn) async {
-        await conversations.end(conversationId, transaction: txn);
-        return txn.result();
-      });
 
   /// 软删除讨论；题目与记忆保留。
   Future<WriteResult> clear(String conversationId) async {
@@ -1050,85 +1093,145 @@ class DiscussionService {
         .singleOrNull;
   }
 
-  /// 接受一条下一步建议：创建轻量待办事项，记下回执并在原消息里标记已接受。
-  Future<AcceptedSuggestion> acceptNextStep({
+  /// 把一条讨论消息转存成笔记（材料）。
+  ///
+  /// 写入一份 `source_kind=manual` 的材料与第 1 页正文：正文取消息内容，末尾
+  /// 附来源讨论与这条回答引用的材料页；标题取正文首个有文字的行，没有可用
+  /// 首行时用讨论标题加当天日期。回执按材料行的创建撤销，撤销之后这份笔记
+  /// 进入回收站；同一消息已经转存且回执仍可撤销时返回原来那份，撤销或超过
+  /// 保留期之后可以重新转存。
+  Future<SavedNote> saveAsNote({
     required String conversationId,
     required String messageId,
-    required NextStepDraft draft,
-    String? stepId,
-    String? goalId,
-    bool start = false,
   }) async {
+    final clock = runtime.policy.clock;
     return transactions.run((txn) async {
       final record = await conversations.byId(conversationId, transaction: txn);
       if (record == null) throw const UserFailure('未找到这条讨论');
-      if (goalId != null) {
-        final goal = await tasks.goalById(goalId, transaction: txn);
-        if (goal == null) throw const UserFailure('未找到这个目标');
-      }
-
       final message = await conversations.messageById(
         messageId,
         transaction: txn,
       );
       if (message == null || message.conversationId != conversationId) {
-        throw const UserFailure('未找到这条建议');
+        throw const UserFailure('未找到这条消息');
       }
       final payload = message.payload ?? const ChatMessagePayload();
-      final saved = payload.nextSteps
-          .where(
-            (item) =>
-                stepId == null ? item.title == draft.title : item.id == stepId,
-          )
-          .singleOrNull;
-      if (saved == null || message.role != MessageRole.assistant) {
-        throw const UserFailure('未找到唯一的下一步建议，请重新选择');
+      final existingReceiptId = payload.noteReceiptId;
+      final existingMaterialId = payload.noteMaterialId;
+      if (existingReceiptId != null && existingMaterialId != null) {
+        final existing = await receipts.byId(
+          existingReceiptId,
+          transaction: txn,
+        );
+        // 回执仍有效，或者笔记虽然撤销过但已经从回收站恢复，都不再写第二份。
+        final stillThere =
+            existing != null &&
+            !existing.reverted &&
+            !existing.isExpiredAt(clock());
+        final restored =
+            !stillThere &&
+            await txn.executor.selectGenerated(
+                  (db) => db.materialById(existingMaterialId).getSingleOrNull(),
+                ) !=
+                null;
+        if (stillThere || restored) {
+          return SavedNote(
+            materialId: existingMaterialId,
+            receiptId: existingReceiptId,
+            created: false,
+          );
+        }
       }
-      if (payload.isStepHandled(saved.id, saved.title)) {
-        final accepted =
-            payload.acceptedStepIds.contains(saved.id) ||
-            (payload.acceptedStepIds.isEmpty &&
-                payload.acceptedTitles.contains(saved.title));
-        throw UserFailure(accepted ? '这条建议已保存为事项' : '这条建议已暂缓');
-      }
-
-      final id = await tasks.createItem(
-        title: saved.title,
-        goalId: goalId,
-        conversationId: conversationId,
-        questionId: saved.questionId,
-        materialId: saved.materialId ?? record.materialId,
-        pageNo: saved.pageNo,
-        note: saved.note ?? '',
-        status: PlanItemStatus.todo,
+      final body = message.content.trim();
+      if (body.isEmpty) throw const UserFailure('这条消息没有可以保存的正文');
+      final title = noteTitle(body, record.displayTitle, clock());
+      final content = noteContent(
+        body,
+        record.displayTitle,
+        DiscussionService.citationsOf(message),
+      );
+      final materialId = await materials.createWithPages(
+        title: title,
+        kind: MaterialSourceKind.manual,
+        goalId: record.goalId,
+        pages: [
+          (
+            pageNo: 1,
+            content: content,
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
         transaction: txn,
       );
       final receiptId = await receipts.create(
-        actionKind: 'add_plan_item',
-        summary: '已添加事项：${saved.title}',
+        actionKind: 'save_note',
+        summary: '转存为笔记：$title',
         undoPayloadJson: jsonEncode({
           'op': 'undo_create',
-          'table': 'plan_item',
-          'row_id': id,
+          'table': 'material',
+          'row_id': materialId,
         }),
         conversationId: conversationId,
         transaction: txn,
       );
       await conversations.updatePayload(
         messageId,
-        (current) => current.acceptedStep(
-          saved.title,
-          stepId: saved.id,
+        (current) => current.noteSaved(
+          materialId: materialId,
           receiptId: receiptId,
+          title: title,
         ),
         transaction: txn,
       );
-      final item = await tasks.byId(id, transaction: txn);
-      if (item == null) throw const UserFailure('学习事项保存失败');
-      return AcceptedSuggestion(item: item, receiptId: receiptId);
+      return SavedNote(
+        materialId: materialId,
+        receiptId: receiptId,
+        created: true,
+      );
     });
   }
 
+  /// 笔记标题：正文首个有文字的行，去掉 Markdown 标题与引用标记；没有时用
+  /// 讨论标题加当天日期。
+  static String noteTitle(
+    String content,
+    String conversationTitle,
+    DateTime now,
+  ) {
+    for (final raw in content.split('\n')) {
+      final line = raw
+          .replaceFirst(RegExp(r'^\s{0,3}(?:#{1,6}\s+|>\s*)'), '')
+          .trim();
+      if (line.isEmpty) continue;
+      return truncateCodePoints(line, 40);
+    }
+    final title = conversationTitle.trim();
+    final base = title.isEmpty ? '讨论笔记' : title;
+    return truncateCodePoints('$base ${formatDate(now)}', 60);
+  }
+
+  /// 笔记正文：消息正文之后附来源讨论与引用的材料页，同名同页只写一次。
+  static String noteContent(
+    String content,
+    String conversationTitle,
+    List<Citation> citations,
+  ) {
+    final buffer = StringBuffer(content.trim())..write('\n\n来源：');
+    final title = conversationTitle.trim();
+    if (title.isNotEmpty) buffer.write('\n- 讨论《$title》');
+    final seen = <String>{};
+    for (final citation in citations) {
+      if (!seen.add('${citation.materialId}:${citation.pageNo}')) continue;
+      final name = citation.materialTitle?.trim() ?? '';
+      final label = name.isEmpty ? '材料' : '《$name》';
+      buffer.write('\n- $label第 ${citation.pageNo} 页');
+    }
+    return buffer.toString();
+  }
+
+  /// 旧版本回答里保存的下一步建议：只读展示，不再接受、暂缓或写入待办。
   static List<PendingSuggestion> pendingSuggestions(
     List<ChatMessage> messages,
   ) {
@@ -1145,39 +1248,13 @@ class DiscussionService {
             stepId: step.id,
             draft: NextStepDraft(
               title: step.title,
-              note: step.note,
               questionId: step.questionId,
-              materialId: step.materialId,
-              pageNo: step.pageNo,
             ),
           ),
         );
       }
     }
     return result;
-  }
-
-  Future<void> dismissNextStep({
-    required String conversationId,
-    required String messageId,
-    required String title,
-    String? stepId,
-  }) async {
-    final message = await conversations.messageById(messageId);
-    if (message == null || message.conversationId != conversationId) {
-      throw const UserFailure('未找到这条建议');
-    }
-    final payload = message.payload ?? const ChatMessagePayload();
-    final accepted = stepId == null
-        ? payload.acceptedTitles.contains(title)
-        : payload.acceptedStepIds.contains(stepId);
-    if (accepted) {
-      throw const UserFailure('这条建议已保存为事项');
-    }
-    await conversations.updatePayload(
-      messageId,
-      (current) => current.dismissedStep(title, stepId: stepId),
-    );
   }
 
   Future<List<MemoryItemView>> memoryItemsFromMessages(
@@ -1219,10 +1296,7 @@ class DiscussionService {
         memories: memories,
         receipts: receipts,
         draft: item,
-        sourceKind: item.source == MemorySource.user
-            ? MemorySourceKind.user
-            : MemorySourceKind.conversation,
-        sourceId: messageId,
+        link: ZhixinLink.conversation(conversationId, messageId: messageId),
         conversationId: conversationId,
         clock: runtime.policy.clock,
         recordStatus: (status, receiptId) => _setMemoryCardStatus(

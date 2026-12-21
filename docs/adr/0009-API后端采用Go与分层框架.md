@@ -38,6 +38,6 @@ ADR-0008 决定增加一个自建 API 服务，第一期承担账号与登录、
 
 ## 影响
 
-- [服务端工程说明](../../server/README.md)、[API 契约](../../server/api/openapi.yaml)与[数据库结构草案](../../server/internal/store/schema.sql)
+- [服务端工程说明](../../server/README.md)、[API 契约](../../server/api/openapi.yaml)与[数据库结构草案](../../server/internal/store/pg/schema.sql)
 - [CI 配置](../../.github/workflows/ci.yml)增加服务端检查，[提交约定第 7 节](../../CONTRIBUTING.md)增加服务端的提交前检查
 - [README](../../README.md) 的技术栈表增加服务端一行

@@ -85,7 +85,7 @@ Future<AgentToolResult> _exec(
 }
 
 void main() {
-  test('正文与扁平工具调用一起解析成记忆、题目、建议与引用', () async {
+  test('正文与扁平工具调用一起解析成记忆、题目与引用', () async {
     final reply = await _runTools(
       text: '先检查这一步。',
       mode: BuddyMode.chat,
@@ -102,11 +102,6 @@ void main() {
           'stem': '已知数列极限，证明收敛',
           'suggested_tags': ['数列极限'],
         }),
-        call(proposeNextStepsTool, {
-          'steps': [
-            {'title': '重做第 8 题', 'note': '不看答案独立重做'},
-          ],
-        }),
         call(proposeCitationsTool, {
           'citations': [
             {'material_id': 'mat-1', 'page_no': 3, 'quote': '原文逐字摘录'},
@@ -120,7 +115,6 @@ void main() {
     expect(reply.memories.single.isPinned, isTrue);
     expect(reply.memories.single.source, MemorySource.user);
     expect(reply.questionProposals.single.stem, '已知数列极限，证明收敛');
-    expect(reply.nextSteps.single.title, '重做第 8 题');
     expect(reply.citations.single.pageNo, 3);
   });
 
@@ -132,7 +126,6 @@ void main() {
     );
     expect(reply.text, '先看定义，再回到这一步。');
     expect(reply.memories, isEmpty);
-    expect(reply.nextSteps, isEmpty);
     expect(reply.citations, isEmpty);
   });
 
@@ -143,13 +136,13 @@ void main() {
       calls: const [
         LlmToolCall(
           id: 'broken',
-          name: proposeNextStepsTool,
-          arguments: '{"steps": [{"title":',
+          name: proposeCitationsTool,
+          arguments: '{"citations": [{"material_id":',
         ),
       ],
     );
     expect(reply.text, '先做第一题。');
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
   });
 
   test('未知工具忽略，坏条目丢掉、好的保留', () async {
@@ -161,19 +154,16 @@ void main() {
         call(proposeCitationsTool, {
           'citations': [
             {'material_id': 'x'},
-            {'material_id': 'mat-1', 'page_no': 2, 'quote': '原文'},
           ],
         }),
-        call(proposeNextStepsTool, {
-          'steps': [
-            {'title': ''},
-            {'title': '读定义'},
+        call(proposeCitationsTool, {
+          'citations': [
+            {'material_id': 'mat-1', 'page_no': 2, 'quote': '原文'},
           ],
         }),
       ],
     );
     expect(reply.citations.single.pageNo, 2);
-    expect(reply.nextSteps.single.title, '读定义');
   });
 
   test('只有工具调用没有正文时拒绝', () async {
@@ -182,7 +172,7 @@ void main() {
         text: '',
         mode: BuddyMode.chat,
         calls: [
-          call(proposeNextStepsTool, {'steps': []}),
+          call(proposeCitationsTool, {'citations': []}),
         ],
       ),
       throwsFormatException,
@@ -194,21 +184,29 @@ void main() {
       text: '做这几步。',
       mode: BuddyMode.chat,
       calls: [
-        call(proposeNextStepsTool, {
-          'steps': [
-            {'title': '第一步'},
-            {'title': '第二步'},
+        call(proposeCitationsTool, {
+          'citations': [
+            {'material_id': 'mat-1', 'page_no': 1, 'quote': '一'},
+            {'material_id': 'mat-1', 'page_no': 2, 'quote': '二'},
+            {'material_id': 'mat-1', 'page_no': 3, 'quote': '三'},
           ],
         }),
-        call(proposeNextStepsTool, {
-          'steps': [
-            {'title': '第三步'},
-            {'title': '第四步'},
+        call(proposeCitationsTool, {
+          'citations': [
+            {'material_id': 'mat-1', 'page_no': 4, 'quote': '四'},
+            {'material_id': 'mat-1', 'page_no': 5, 'quote': '五'},
+            {'material_id': 'mat-1', 'page_no': 6, 'quote': '六'},
           ],
         }),
       ],
     );
-    expect(reply.nextSteps.map((step) => step.title), ['第一步', '第二步', '第三步']);
+    expect(reply.citations.map((citation) => citation.quote), [
+      '一',
+      '二',
+      '三',
+      '四',
+      '五',
+    ]);
   });
 
   test('按请求类型裁剪工具：普通讨论带题目与建议，批改模式开放 grade_attempt', () async {
@@ -217,7 +215,6 @@ void main() {
       containsAll([
         manageMemoryTool,
         proposeQuestionTool,
-        proposeNextStepsTool,
         proposeCitationsTool,
         getAttemptsTool,
       ]),
@@ -229,10 +226,6 @@ void main() {
     expect(
       _tools(BuddyMode.hint).registry.schemas.map((tool) => tool.name),
       containsAll([manageMemoryTool, proposeCitationsTool, getAttemptsTool]),
-    );
-    expect(
-      _tools(BuddyMode.check).registry.schemas.map((tool) => tool.name),
-      isNot(contains(gradeAttemptTool)),
     );
     expect(
       _tools(
@@ -261,36 +254,7 @@ void main() {
     expect(prompt, contains('工具'));
   });
 
-  test('防剧透复习态屏蔽参考解法与近期尝试', () async {
-    final context = BuddyContext(
-      now: DateTime(2026, 11, 7, 20),
-      mode: BuddyMode.hint,
-      reviewMode: true,
-      question: const Question(
-        id: 'q-1',
-        stem: '求极限',
-        referenceSolution: '秘密答案 42',
-      ),
-      recentAttempts: [
-        AttemptWithQuestion(
-          attempt: Attempt(
-            id: 'attempt-1',
-            questionId: 'q-1',
-            answerText: '旧答案',
-            feedback: '旧困难',
-            submittedAt: DateTime(2026, 11, 6, 20),
-          ),
-          question: const Question(id: 'q-1', stem: '求极限'),
-        ),
-      ],
-    );
-    final prompt = buildBuddySystemPrompt(context);
-    expect(prompt, contains('防剧透'));
-    expect(prompt, isNot(contains('秘密答案 42')));
-    expect(prompt, isNot(contains('旧困难')));
-  });
-
-  test('安排上下文带上优先顺序与预计用时', () async {
+  test('安排上下文带上优先顺序与开始时间', () async {
     final prompt = buildBuddySystemPrompt(
       BuddyContext(
         now: DateTime(2026, 11, 7, 20),
@@ -299,7 +263,7 @@ void main() {
           PlanItem(
             id: 'item-1',
             title: '重做第 8 题',
-            dueAt: DateTime(2026, 11, 8, 9),
+            startAt: DateTime(2026, 11, 8, 9),
           ),
           const PlanItem(id: 'item-2', title: '整理笔记'),
           const PlanItem(id: 'item-3', title: '随便看看'),

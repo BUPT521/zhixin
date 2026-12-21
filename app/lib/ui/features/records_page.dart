@@ -31,7 +31,6 @@ import 'materials_list.dart' show addMaterialPage, changeMaterialGoal;
 import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import '../shared/paged_list.dart';
-import 'plan_actions.dart';
 import 'plan_rows.dart';
 import 'record_actions.dart';
 import 'question_capture_button.dart';
@@ -58,11 +57,11 @@ import '../design/haptics.dart';
 /// 平板竖屏（800 上下）与手机横屏整页打开。
 const double librarySplitWidth = 960;
 
-/// 学习库的三个页签：题目、材料、讨论（界面重设计方案 4.2 节）。
+/// 学习库的三个页签：讨论、材料、题目（界面重设计方案 4.2 节）。
 ///
-/// 题目排第一：题目是复习、掌握度与统计的主体；原来“全部记录”里的学习主题流
-/// 改为“讨论”，与讨论页同名。
-enum RecordsTab { questions, materials, discussions }
+/// 讨论排第一：对话是学习知新的主线，进入学习库先看到最近的讨论；材料包含
+/// 导入文档与笔记，题目承担掌握度与间隔复习。
+enum RecordsTab { discussions, materials, questions }
 
 /// 从别的栏目跳到学习库时的意图：切到哪个页签，以及这是第几次请求。
 ///
@@ -79,10 +78,10 @@ class RecordsRequest {
   final bool openCreate;
 }
 
-/// 学习库：题目、材料与讨论都在这一页，顶部目标筛选条在三个页签间共享。
+/// 学习库：讨论、材料与题目都在这一页，顶部课程筛选条在三个页签间共享。
 ///
-/// 目标筛选只按 [LearningGoal] 归属收窄内容：题目、材料与讨论都按 goal_id 筛，
-/// 掌握度、知识点与到期只作用于题目。题目与讨论各自订阅一份数据：掌握度筛选
+/// 课程筛选只按 [LearningGoal] 归属收窄内容：题目、材料与讨论都按 goal_id 筛，
+/// 掌握度、标签与到期只作用于题目。题目与讨论各自订阅一份数据：掌握度筛选
 /// 变化只换题目那条流，讨论不跟着重读。材料另订阅一份材料列表，导入、进度与
 /// 解析状态都在这里呈现。
 class RecordsPage extends StatefulWidget {
@@ -137,12 +136,15 @@ class _RecordsPageState extends State<RecordsPage>
   /// 不会因为前 30 条都不在区间里而看起来一条都没有。
   static const _dueScanLimit = 200;
 
-  RecordsTab _tab = RecordsTab.questions;
+  RecordsTab _tab = RecordsTab.discussions;
 
   /// 进过的页签常驻：切回来不再重建，也不重新读取，滚动位置一并保住。
-  final Set<RecordsTab> _visited = {RecordsTab.questions};
+  ///
+  /// 讨论与题目两栏总是建出来：讨论是默认页，题目栏还托着共享的课程筛选条；
+  /// 材料栏等到第一次预读时再建。
+  final Set<RecordsTab> _visited = {};
 
-  /// 目标筛选条在三个页签间共享；其余三项只作用于题目。
+  /// 课程筛选条在三个页签间共享；其余三项只作用于题目。
   String? _goalId;
   QuestionMastery? _mastery;
   String? _tagId;
@@ -165,7 +167,7 @@ class _RecordsPageState extends State<RecordsPage>
   Stream<RecordsView>? _discussionStream;
   Stream<List<Material>>? _materialsStream;
 
-  /// 题目一屏的数据：目标筛选条、知识点选项与题目列表都取自这里。
+  /// 题目一屏的数据：课程筛选条、标签选项与题目列表都取自这里。
   RecordsView? _view;
 
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
@@ -178,7 +180,10 @@ class _RecordsPageState extends State<RecordsPage>
   bool _importingPaste = false;
   bool _importingPdf = false;
 
-  /// 新建目标之后要选中的目标名称；下一次读到目标列表时按名称找到新目标。
+  /// 新建笔记的写入状态：与导入共用材料页签上方的进度线与入口禁用。
+  bool _savingNote = false;
+
+  /// 新建课程之后要选中的课程名称；下一次读到课程列表时按名称找到新课程。
   String? _pendingGoalTitle;
 
   /// 讨论的续读页与请求序号；第一页由订阅带回，去重、边界与在途结果交给它。
@@ -196,30 +201,41 @@ class _RecordsPageState extends State<RecordsPage>
 
   List<LearningGoal> get _goals => _view?.goals ?? const <LearningGoal>[];
 
-  /// 筛选条只列进行中的目标；已暂停与已结束的目标留在目标页里。
+  /// 筛选条只列进行中的课程；已暂停与已结束的课程留在课程面板里。
   List<LearningGoal> get _activeGoals => [
     for (final goal in _goals)
       if (goal.active) goal,
   ];
 
-  List<KnowledgeTag> get _tags => _view?.tags ?? const <KnowledgeTag>[];
+  /// 标签筛选项：取当前已读题目的标签并集（schema 42 起标签是字符串数组）。
+  List<String> get _tags {
+    final names = <String>{};
+    for (final question in _view?.questions ?? const <Question>[]) {
+      names.addAll(question.tags);
+    }
+    final list = names.toList()..sort();
+    return list;
+  }
 
-  /// 题目一屏；到期筛选只在已读的题目里按日期再筛一次。
+  /// 题目一屏；到期与标签筛选只在已读的题目里再筛一次。
   List<Question> get _questions {
     final all = _view?.questions ?? const <Question>[];
+    final tag = _tagId;
     final due = _due;
-    if (due == null) return all;
+    if (due == null && tag == null) return all;
     return [
       for (final question in all)
-        if (_matchesDue(question, due)) question,
+        if ((tag == null || question.tags.contains(tag)) &&
+            (due == null || _matchesDue(question, due)))
+          question,
     ];
   }
 
-  /// 题目侧的条件：目标 + 掌握度 + 知识点；到期不在 [RecordsFilter] 里。
+  /// 题目侧的条件：课程 + 掌握度；标签与到期在已读题目里再筛。
   RecordsFilter get _questionFilter =>
-      RecordsFilter(goalId: _goalId, mastery: _mastery, tagId: _tagId);
+      RecordsFilter(goalId: _goalId, mastery: _mastery);
 
-  /// 讨论只按目标归属筛；掌握度、知识点与到期不作用于讨论。
+  /// 讨论只按课程归属筛；掌握度、标签与到期不作用于讨论。
   RecordsFilter get _discussionFilter => RecordsFilter(goalId: _goalId);
 
   bool get _questionFiltered =>
@@ -255,7 +271,7 @@ class _RecordsPageState extends State<RecordsPage>
     super.didChangeDependencies();
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
-    // 截止小时改变与整库恢复都会推进数据版本；页面常驻，日期分组要跟着重画。
+    // 整库恢复、清空与导入都会推进数据版本；页面常驻，日期分组要跟着重画。
     final nextVersion = AppScope.of(context).dataVersion;
     if (_dataVersion != nextVersion) {
       _dataVersion?.removeListener(_onDataVersionChanged);
@@ -266,7 +282,7 @@ class _RecordsPageState extends State<RecordsPage>
     if (shouldReadTab) _ensurePreloaded(notify: false);
     if (isTabActive && !_recordedActiveTab) {
       _recordedActiveTab = true;
-      AppScope.of(context).recordTelemetryFeature('records');
+      AppScope.of(context).recordTelemetryFeature('library');
     } else if (!isTabActive) {
       _recordedActiveTab = false;
     }
@@ -307,16 +323,16 @@ class _RecordsPageState extends State<RecordsPage>
         limit: _due == null ? _pageSize : _dueScanLimit,
       );
 
-  /// 当前目标条件对应的讨论订阅。
+  /// 当前课程条件对应的讨论订阅。
   Stream<RecordsView> _createDiscussionsStream() =>
       AppScope.of(context).chat.learning
           .watchRecords(filter: _discussionFilter, limit: _pageSize);
 
-  /// 当前目标条件对应的材料订阅。
+  /// 当前课程条件对应的材料订阅。
   Stream<List<Material>> _createMaterialsStream() =>
       AppScope.of(context).library.material.watchList(goalId: _goalId);
 
-  /// 目标、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
+  /// 课程、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
   void _reload() {
     _paged.reset(notify: false);
     setState(() {
@@ -333,7 +349,7 @@ class _RecordsPageState extends State<RecordsPage>
     });
   }
 
-  /// 掌握度、知识点与到期变化只重读题目，讨论与材料保持原来的订阅。
+  /// 掌握度、标签与到期变化只重读题目，讨论与材料保持原来的订阅。
   void _reloadQuestions() {
     setState(() {
       _notice = null;
@@ -341,7 +357,7 @@ class _RecordsPageState extends State<RecordsPage>
     });
   }
 
-  /// 题目一屏到达：更新目标与知识点选项，处理新建目标后的选中，再校对当前目标。
+  /// 题目一屏到达：更新课程与标签选项，处理新建课程后的选中，再校对当前课程。
   void _onQuestions(RecordsView view) {
     _view = view;
     _notice = null;
@@ -360,8 +376,8 @@ class _RecordsPageState extends State<RecordsPage>
         return;
       }
     }
-    // 选中的目标被暂停或结束之后，筛选条里不再有它；筛选随之回到“全部”，
-    // 学习库照常可用。目标本身仍保留在目标页里，不删除。
+    // 选中的课程被暂停或结束之后，筛选条里不再有它；筛选随之回到“全部课程”，
+    // 学习库照常可用。课程本身仍保留在课程面板里，不删除。
     if (_goalId != null &&
         !view.goals.any((goal) => goal.id == _goalId && goal.active)) {
       _goalId = null;
@@ -451,9 +467,9 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   void onTabBecameActive() {
     _recordedActiveTab = true;
-    AppScope.of(context).recordTelemetryFeature('records');
+    AppScope.of(context).recordTelemetryFeature('library');
     _ensurePreloaded();
-    // 期间可能改过截止小时，切回来按当前口径重排一次日期分组。
+    // 期间可能恢复或清空过数据，切回来按当前数据重排一次日期分组。
     setState(() {});
   }
 
@@ -492,7 +508,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  /// 从今天跳到“题目”“材料”或“讨论”：只切页签，常驻内容不重读。
+  /// 从对话页跳到“讨论”“材料”或“题目”：只切页签，常驻内容不重读。
   void _onRequestChanged() {
     final request = widget.request.value;
     if (!mounted || request.sequence == _seenRequest) return;
@@ -567,23 +583,18 @@ class _RecordsPageState extends State<RecordsPage>
       context: context,
       title: goal.title,
       subtitle: goal.targetDate == null ? null : '截止 ${goal.targetDate}',
-      detents: const [0.4, 0.7],
+      detents: const [0.35, 0.6],
       builder: (context) => ZhixinSheetList(
         children: [
           GroupCard(
             children: [
               ZhixinSheetOption(
-                title: '主动抽查',
-                subtitle: '按这个目标开始一轮复习',
-                onPress: () => Navigator.of(context).pop('review'),
-              ),
-              ZhixinSheetOption(
-                title: '修改目标',
+                title: '修改课程',
                 subtitle: '修改名称与截止日期',
                 onPress: () => Navigator.of(context).pop('edit'),
               ),
               ZhixinSheetOption(
-                title: '删除目标',
+                title: '删除课程',
                 subtitle: '已有讨论、事项、材料与题目都会保留',
                 onPress: () => Navigator.of(context).pop('delete'),
               ),
@@ -594,15 +605,6 @@ class _RecordsPageState extends State<RecordsPage>
     );
     if (choice == null || !mounted) return;
     switch (choice) {
-      case 'review':
-        final ids = await AppScope.of(context).chat.learning
-            .activeReviewIds(goalId: goal.id);
-        if (!mounted) return;
-        if (ids.isEmpty) {
-          showToast(context, '这个目标下还没有题目');
-          return;
-        }
-        await openReviewRound(context, ids, kind: LearningRoundKind.active);
       case 'edit':
         final draft = await showGoalDialog(context, initial: goal);
         if (draft == null || !mounted) return;
@@ -619,7 +621,7 @@ class _RecordsPageState extends State<RecordsPage>
           if (receiptId == null) return;
           showActionToast(
             context,
-            '已修改目标',
+            '已修改课程',
             label: '撤销',
             onPressed: () => undoCommitWithFeedback(context, receiptId),
           );
@@ -629,16 +631,16 @@ class _RecordsPageState extends State<RecordsPage>
             context,
             error,
             stack,
-            action: '修改目标',
+            action: '修改课程',
             kind: 'plan_goal_update',
-            kept: '目标的名称与截止日期保持原样',
+            kept: '课程的名称与截止日期保持原样',
           );
         }
       case 'delete':
         final confirmed = await confirmZhixin(
           context: context,
-          title: '删除目标「${goal.title}」',
-          content: const Text('这个目标下的讨论、事项、材料与题目会保留，归属变为无归属。可以在提示条里撤销。'),
+          title: '删除课程「${goal.title}」',
+          content: const Text('删除课程不清空下属讨论、题目与材料，归属变为无归属。可以在提示条里撤销。'),
           confirmLabel: '删除',
           destructive: true,
         );
@@ -652,7 +654,7 @@ class _RecordsPageState extends State<RecordsPage>
           if (receiptId == null) return;
           showActionToast(
             context,
-            '已删除目标',
+            '已删除课程',
             label: '撤销',
             onPressed: () => undoCommitWithFeedback(context, receiptId),
           );
@@ -662,9 +664,9 @@ class _RecordsPageState extends State<RecordsPage>
             context,
             error,
             stack,
-            action: '删除目标',
+            action: '删除课程',
             kind: 'plan_goal_delete',
-            kept: '目标与关联内容都还在',
+            kept: '课程与关联内容都还在',
           );
         }
     }
@@ -687,7 +689,7 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 标题栏右侧的新增动作随页签变化：新建题目、导入材料或新建讨论。
+  /// 标题栏右侧的新增动作随页签变化：新建讨论、导入材料或新建笔记、贴一道题。
   Future<void> _createNew() {
     return switch (_tab) {
       RecordsTab.questions => captureQuestion(
@@ -699,17 +701,17 @@ class _RecordsPageState extends State<RecordsPage>
     };
   }
 
-  /// 切换共享的目标筛选：三个页签同时按新目标重读。
+  /// 切换共享的课程筛选：三个页签同时按新课程重读。
   void _selectGoal(String? goalId) {
     if (_goalId == goalId) return;
     ZhixinHaptics.selection();
     _goalId = goalId;
-    // 知识点标签按目标归属；换目标之后原来的标签不一定还存在，一并清掉。
+    // 标签随当前已读题目变化；换课程之后原来的标签不一定还存在，一并清掉。
     _tagId = null;
     _reload();
   }
 
-  /// 清除题目侧的全部筛选（含目标），回到“全部”。
+  /// 清除题目侧的全部筛选（含课程），回到“全部课程”。
   void _clearAllFilters() {
     _goalId = null;
     _mastery = null;
@@ -718,7 +720,7 @@ class _RecordsPageState extends State<RecordsPage>
     _reload();
   }
 
-  /// 清除题目侧的行内筛选，保留共享的目标选择。
+  /// 清除题目侧的行内筛选，保留共享的课程选择。
   void _clearInlineFilters() {
     _mastery = null;
     _tagId = null;
@@ -726,7 +728,7 @@ class _RecordsPageState extends State<RecordsPage>
     _reloadQuestions();
   }
 
-  /// 新建目标：保存之后数据层重读目标条，并选中新建的那个目标。
+  /// 新建课程：保存之后数据层重读课程条，并选中新建的那门课程。
   Future<void> _addGoal() async {
     final draft = await showGoalDialog(context);
     if (draft == null || !mounted) return;
@@ -743,9 +745,9 @@ class _RecordsPageState extends State<RecordsPage>
         context,
         error,
         stack,
-        action: '保存目标',
+        action: '保存课程',
         kind: 'plan_goal_save',
-        kept: '目标没有创建',
+        kept: '课程没有创建',
       );
     }
   }
@@ -781,7 +783,7 @@ class _RecordsPageState extends State<RecordsPage>
     },
   );
 
-  /// 到期筛选在已读题目里的判定：已到期看复习规则，今天与三天内看归属日。
+  /// 到期筛选在已读题目里的判定：已到期看复习规则，今天与三天内看自然日。
   bool _matchesDue(Question question, RecordsDueFilter due) {
     final policy = AppScope.of(context).timePolicy;
     final now = policy.now;
@@ -791,12 +793,12 @@ class _RecordsPageState extends State<RecordsPage>
         return question.isDueAt(now);
       case RecordsDueFilter.today:
         if (next == null) return false;
-        return policy.attributionDate(next) == policy.attributionDate(now);
+        return policy.naturalDate(next) == policy.naturalDate(now);
       case RecordsDueFilter.threeDays:
         if (next == null) return false;
         final days = policy
-            .attributionDate(next)
-            .difference(policy.attributionDate(now))
+            .naturalDate(next)
+            .difference(policy.naturalDate(now))
             .inDays;
         return days >= 0 && days <= 3;
       case RecordsDueFilter.unscheduled:
@@ -806,7 +808,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   String _goalLabel(String? goalId) => goalNameOf(_goals, goalId);
 
-  /// 下次复习日期与状态按学习日口径写成一句，放在题目行的辅助行里。
+  /// 下次复习日期与状态按自然日口径写成一句，放在题目行的辅助行里。
   String _reviewLabel(Question question) {
     final next = question.nextReviewAt;
     if (next == null) {
@@ -814,8 +816,8 @@ class _RecordsPageState extends State<RecordsPage>
     }
     final policy = AppScope.of(context).timePolicy;
     final days = policy
-        .attributionDate(next)
-        .difference(policy.attributionDate(policy.now))
+        .naturalDate(next)
+        .difference(policy.naturalDate(policy.now))
         .inDays;
     if (days < 0) return '已到期';
     if (days == 0) return '今天到期';
@@ -924,7 +926,7 @@ class _RecordsPageState extends State<RecordsPage>
       ? 0
       : MediaQuery.paddingOf(context).bottom + theme.space.xl;
 
-  /// 列表一栏：标题栏、页签、目标筛选条与三个页签的列表。
+  /// 列表一栏：标题栏、页签、课程筛选条与三个页签的列表。
   Widget _listColumn(ZhixinTheme theme) {
     // 手机横屏：页签并进标题栏，省下一整行高度给列表。
     final tabsInHeader =
@@ -934,16 +936,16 @@ class _RecordsPageState extends State<RecordsPage>
       builder: (tabContext) => ZhixinSegmented<RecordsTab>(
         segments: const [
           ZhixinSegment(
-            value: RecordsTab.questions,
-            label: recordsTabQuestions,
+            value: RecordsTab.discussions,
+            label: recordsTabDiscussions,
           ),
           ZhixinSegment(
             value: RecordsTab.materials,
             label: recordsTabMaterials,
           ),
           ZhixinSegment(
-            value: RecordsTab.discussions,
-            label: recordsTabDiscussions,
+            value: RecordsTab.questions,
+            label: recordsTabQuestions,
           ),
         ],
         selected: _tab,
@@ -993,8 +995,8 @@ class _RecordsPageState extends State<RecordsPage>
             key: const ValueKey('records-add-entry'),
             icon: FLucideIcons.plus,
             tooltip: switch (_tab) {
-              RecordsTab.questions => '新建题目',
-              RecordsTab.materials => '导入材料',
+              RecordsTab.questions => '贴一道题',
+              RecordsTab.materials => '导入材料或新建笔记',
               RecordsTab.discussions => '新建讨论',
             },
             onPressed: _createNew,
@@ -1012,20 +1014,17 @@ class _RecordsPageState extends State<RecordsPage>
             Expanded(
               child: TabSlideStack(
                 index: switch (_tab) {
-                  RecordsTab.questions => 0,
+                  RecordsTab.discussions => 0,
                   RecordsTab.materials => 1,
-                  RecordsTab.discussions => 2,
+                  RecordsTab.questions => 2,
                 },
                 children: [
-                  _questionsTab(theme),
+                  _discussionsTab(theme),
                   if (_visited.contains(RecordsTab.materials))
                     _materialsTab(theme)
                   else
                     const SizedBox.shrink(),
-                  if (_visited.contains(RecordsTab.discussions))
-                    _discussionsTab(theme)
-                  else
-                    const SizedBox.shrink(),
+                  _questionsTab(theme),
                 ],
               ),
             ),
@@ -1035,9 +1034,9 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 目标筛选条：全部、各目标与新建；横向可滑。
+  /// 课程筛选条：全部课程、各课程与新建；横向可滑。
   ///
-  /// 点未选中的目标＝筛选三个页签；点已选中的目标或长按任一目标＝打开目标操作面板。
+  /// 点未选中的课程＝筛选三个页签；点已选中的课程或长按任一课程＝打开课程操作面板。
   Widget _goalBar(ZhixinTheme theme) {
     final active = _activeGoals;
     final compact = _compactViewport;
@@ -1053,7 +1052,7 @@ class _RecordsPageState extends State<RecordsPage>
         children: [
           _GoalChip(
             key: const ValueKey('records-goal-chip-all'),
-            label: '全部',
+            label: '全部课程',
             selected: _goalId == null,
             dense: compact,
             onTap: () => _selectGoal(null),
@@ -1078,12 +1077,12 @@ class _RecordsPageState extends State<RecordsPage>
           const SizedBox(width: 8),
           _GoalChip(
             key: const ValueKey('records-goal-chip-add'),
-            label: '新建目标',
+            label: '新建课程',
             icon: FLucideIcons.plus,
             dense: compact,
             onTap: _addGoal,
           ),
-          // 高度不足时不再单独占一行放题目筛选，接在目标条后面横向滑动可达。
+          // 高度不足时不再单独占一行放题目筛选，接在课程条后面横向滑动可达。
           if (compact && _tab == RecordsTab.questions) ...[
             const SizedBox(width: 12),
             ..._questionFilters(theme, dense: true),
@@ -1094,16 +1093,10 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   List<Widget> _questionFilters(ZhixinTheme theme, {bool dense = false}) {
-    final tagName = _tagId == null
-        ? null
-        : _tags
-              .where((tag) => tag.id == _tagId)
-              .map((tag) => tag.name)
-              .firstOrNull;
     return [
       _FilterTrigger(
         key: const ValueKey('records-filter-tag'),
-        label: tagName ?? '知识点',
+        label: _tagId ?? '标签',
         active: _tagId != null,
         dense: dense,
         onTap: _openTagSheet,
@@ -1138,7 +1131,7 @@ class _RecordsPageState extends State<RecordsPage>
     ];
   }
 
-  /// 题目页签的行内筛选入口：知识点、掌握度与到期。
+  /// 题目页签的行内筛选入口：标签、掌握度与到期。
   Widget _questionFilterRow(ZhixinTheme theme) {
     return SizedBox(
       height: 44,
@@ -1227,17 +1220,17 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 一行题目：题干首行（最多两行），下方标签、目标与下次复习，右侧四格与文字。
+  /// 一行题目：题干首行（最多两行），下方标签、课程与下次复习，右侧四格与文字。
   ///
   /// 列表行不再套卡片外框，用分隔线与留白分层。长按给出全部动作，右滑重做（不
-  /// 可重做时去作答），左滑移到目标；点按整行进入题目页。
+  /// 可重做时去作答），左滑移到课程；点按整行进入题目页。
   Widget _questionRow(ZhixinTheme theme, Question question) {
     final attempt = question.lastAttempt;
     final hasDraft = question.openDraft != null;
     final canRedo = !hasDraft && attempt?.submitted == true;
     final meta = [
       if (hasDraft) '草稿未提交',
-      for (final tag in question.tags.take(2)) tag.name,
+      ...question.tags.take(2),
       if (question.goalId != null) _goalLabel(question.goalId),
       _reviewLabel(question),
     ].join(' · ');
@@ -1257,7 +1250,7 @@ class _RecordsPageState extends State<RecordsPage>
               : _openLearning(question.id),
         ),
         trailingSwipe: ZhixinSwipeAction(
-          label: '移到目标',
+          label: '移到课程',
           icon: FLucideIcons.folderInput,
           backgroundColor: theme.colors.onSurfaceVariant,
           onTriggered: () => _moveQuestionGoal(question),
@@ -1275,7 +1268,7 @@ class _RecordsPageState extends State<RecordsPage>
               onSelected: () => _openLearningRedo(question.id),
             ),
           ZhixinContextAction(
-            label: '移到目标',
+            label: '移到课程',
             icon: FLucideIcons.folderInput,
             onSelected: () => _moveQuestionGoal(question),
           ),
@@ -1285,15 +1278,6 @@ class _RecordsPageState extends State<RecordsPage>
               icon: FLucideIcons.messageCircle,
               onSelected: () => _openDiscussion(convId),
             ),
-          ZhixinContextAction(
-            label: '关联已有事项',
-            icon: FLucideIcons.calendarPlus,
-            onSelected: () => PlanActions.linkRecord(
-              context,
-              question.conversationId,
-              questionId: question.id,
-            ),
-          ),
           ZhixinContextAction(
             label: '删除题目',
             icon: FLucideIcons.trash2,
@@ -1359,14 +1343,14 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 把一道题移到另一个目标：题干、作答、标签与复习安排保留，只改归属。
+  /// 把一道题移到另一门课程：题干、作答、标签与复习安排保留，只改归属。
   Future<void> _moveQuestionGoal(Question question) async {
     final choice = await showGoalChoice(
       context,
       goals: _goals,
       initialGoalId: question.goalId,
-      title: '把题目移到哪个目标',
-      note: '题干、作答、标签与复习安排都保留，只改目标归属。',
+      title: '把题目移到哪个课程',
+      note: '题干、作答、标签与复习安排都保留，只改课程归属。',
     );
     if (choice == null || !mounted) return;
     if (choice.goalId == question.goalId) return;
@@ -1383,7 +1367,7 @@ class _RecordsPageState extends State<RecordsPage>
           onPressed: () => undoCommitWithFeedback(context, receiptId),
         );
       } else {
-        showToast(context, result.skippedReason ?? '目标没有变化');
+        showToast(context, result.skippedReason ?? '课程没有变化');
       }
     } catch (error, stack) {
       if (!mounted) return;
@@ -1391,9 +1375,9 @@ class _RecordsPageState extends State<RecordsPage>
         context,
         error,
         stack,
-        action: '移动这道题的目标',
+        action: '移动这道题的课程',
         kind: 'question_move_goal',
-        kept: '题目仍在原来的目标里',
+        kept: '题目仍在原来的课程里',
       );
     }
   }
@@ -1403,7 +1387,11 @@ class _RecordsPageState extends State<RecordsPage>
     return Column(
       children: [
         BusyLine(
-          visible: _importingDocument || _importingPaste || _importingPdf,
+          visible:
+              _importingDocument ||
+              _importingPaste ||
+              _importingPdf ||
+              _savingNote,
         ),
         _noticeLine(theme, _materialsNotice, _reloadMaterials),
         Expanded(
@@ -1429,16 +1417,15 @@ class _RecordsPageState extends State<RecordsPage>
                         child: _goalId != null
                             ? EmptyCard.filtered(
                                 compact: _compactViewport,
-                                title: '这个目标下还没有材料',
-                                description: '可以导入一份，或回到“全部”查看其他材料。',
+                                title: '这个课程下还没有材料',
+                                description: '可以导入一份、新建一条笔记，或回到“全部课程”查看其他材料。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
                                 compact: _compactViewport,
                                 icon: FLucideIcons.bookOpenText,
                                 title: emptyMaterials,
-                                description:
-                                    '点右上角加号导入 PDF、Word 或粘贴原文，之后可以搜索、引用与建立学习。',
+                                description: '点右上角加号导入 PDF、Word、粘贴原文，或新建一条笔记；之后可以搜索、引用与建立学习。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1500,7 +1487,7 @@ class _RecordsPageState extends State<RecordsPage>
           onTriggered: () => _openMaterial(material.id),
         ),
         trailingSwipe: ZhixinSwipeAction(
-          label: '改归属',
+          label: '改课程',
           icon: FLucideIcons.folderInput,
           backgroundColor: theme.colors.onSurfaceVariant,
           onTriggered: () => changeMaterialGoal(context, material),
@@ -1512,7 +1499,7 @@ class _RecordsPageState extends State<RecordsPage>
             onSelected: () => _openMaterial(material.id),
           ),
           ZhixinContextAction(
-            label: '改归属',
+            label: '改课程',
             icon: FLucideIcons.folderInput,
             onSelected: () => changeMaterialGoal(context, material),
           ),
@@ -1531,18 +1518,27 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 点击标题栏加号：粘贴原文、从 Word 导入或从 PDF 导入。
+  /// 点击标题栏加号：新建笔记、粘贴原文，或从 Word、PDF、PPT 文件导入。
   Future<void> _showImportMenu() async {
-    if (_importingDocument || _importingPaste || _importingPdf) return;
+    if (_importingDocument || _importingPaste || _importingPdf || _savingNote) {
+      return;
+    }
     final choice = await showZhixinSheet<_MaterialImportChoice>(
       context: context,
-      title: '导入材料',
-      subtitle: '粘贴原文，或从 Word、PDF、PPT 文件导入；导入之后可以搜索、引用与建立学习。',
-      detents: const [0.45, 0.7],
+      title: '材料与笔记',
+      subtitle: '新建一条笔记，或粘贴原文、从 Word、PDF、PPT 文件导入；都能搜索、引用与建立学习。',
+      detents: const [0.5, 0.75],
       builder: (sheet) => ZhixinSheetList(
         children: [
           GroupCard(
             children: [
+              ZhixinSheetOption(
+                key: const ValueKey('material-new-note'),
+                title: '新建笔记',
+                subtitle: '填写标题与正文，作为一份只有一页的材料保存',
+                onPress: () =>
+                    Navigator.of(sheet).pop(_MaterialImportChoice.note),
+              ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-paste'),
                 title: '粘贴原文',
@@ -1578,6 +1574,8 @@ class _RecordsPageState extends State<RecordsPage>
     );
     if (choice == null || !mounted) return;
     switch (choice) {
+      case _MaterialImportChoice.note:
+        await _newNote();
       case _MaterialImportChoice.paste:
         await _importPaste();
       case _MaterialImportChoice.word:
@@ -1589,11 +1587,48 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  /// 导入前读一次目标列表；归属选项只在打开对话框时用得到。
+  /// 新建一条笔记：标题与正文写进 `material` 与 `material_page` 第 1 页，
+  /// 来源类型是 `manual`；笔记复用材料表，不另建笔记表（ADR-0154）。
+  Future<void> _newNote() async {
+    final goals = await _loadGoals();
+    if (goals == null || !mounted) return;
+    final draft = await showZhixinDialog<_NoteDraft>(
+      context: context,
+      builder: (_) => _NewNoteDialog(goals: goals, initialGoalId: _goalId),
+    );
+    if (draft == null || !mounted) return;
+    setState(() => _savingNote = true);
+    try {
+      final id = await AppScope.of(context).library.material.saveAsNote(
+        title: draft.title,
+        content: draft.content,
+        goalId: draft.goalId,
+      );
+      if (!mounted) return;
+      showToast(context, '已保存笔记');
+      await _openMaterial(id);
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '保存这条笔记',
+        kind: 'material_note_save',
+        kept: '笔记没有写入',
+        next: '可以检查标题与正文后重试',
+      );
+      showToast(context, message);
+    } finally {
+      if (mounted) setState(() => _savingNote = false);
+    }
+  }
+
+  /// 导入前读一次课程列表；归属选项只在打开对话框时用得到。
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
       loadMaterialGoalChoices(context);
 
-  /// 粘贴原文导入：先填材料名称、类型、出处、目标与第一页原文。
+  /// 粘贴原文导入：先填材料名称、类型、出处、课程与第一页原文。
   Future<void> _importPaste() async {
     final goals = await _loadGoals();
     if (goals == null || !mounted) return;
@@ -1708,7 +1743,7 @@ class _RecordsPageState extends State<RecordsPage>
         context,
         goals: goals,
         initialGoalId: _goalId,
-        title: '这份 PDF 属于哪个目标',
+        title: '这份 PDF 属于哪个课程',
         note: '将在本机逐页提取文字层，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
       );
       if (choice == null || !mounted) return;
@@ -1786,7 +1821,7 @@ class _RecordsPageState extends State<RecordsPage>
         context,
         goals: goals,
         initialGoalId: _goalId,
-        title: '这份 PPT 属于哪个目标',
+        title: '这份 PPT 属于哪个课程',
         note: '每张幻灯片算一页，将在本机提取形状文字、表格文字与备注。',
       );
       if (choice == null || !mounted) return;
@@ -1867,15 +1902,15 @@ class _RecordsPageState extends State<RecordsPage>
                         child: _goalId != null
                             ? EmptyCard.filtered(
                                 compact: _compactViewport,
-                                title: '这个目标下还没有讨论',
-                                description: '可以提问或新建一条讨论，也可以回到“全部”查看其他讨论。',
+                                title: '这个课程下还没有讨论',
+                                description: '可以提问或新建一条讨论，也可以回到“全部课程”查看其他讨论。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
                                 compact: _compactViewport,
                                 icon: FLucideIcons.messageCircle,
                                 title: emptyDiscussions,
-                                description: '在今天的输入条提问，或直接新建一条讨论；讨论按日期收在这里。',
+                                description: '在对话页的输入条提问，或直接新建一条讨论；讨论按日期收在这里。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1884,7 +1919,7 @@ class _RecordsPageState extends State<RecordsPage>
                                       () => openNewDiscussion(context),
                                   child: Text(
                                     widget.onStartQuestion != null
-                                        ? '去今天提问'
+                                        ? '去对话提问'
                                         : '新建讨论',
                                   ),
                                 ),
@@ -1919,11 +1954,11 @@ class _RecordsPageState extends State<RecordsPage>
 
     final groups = <String, List<ConversationRecord>>{};
     final policy = AppScope.of(context).timePolicy;
-    final today = policy.attributionDate(policy.now);
+    final today = policy.naturalDate(policy.now);
     for (final entry in items) {
       final key = entry.date.year <= 1970
           ? '更早'
-          : relativeDayHeading(policy.attributionDate(entry.date), now: today);
+          : relativeDayHeading(policy.naturalDate(entry.date), now: today);
       groups.putIfAbsent(key, () => []).add(entry.record);
     }
 
@@ -2016,11 +2051,6 @@ class _RecordsPageState extends State<RecordsPage>
             label: '打开讨论',
             icon: FLucideIcons.messageCircle,
             onSelected: () => _openDiscussion(record.id),
-          ),
-          ZhixinContextAction(
-            label: '关联已有事项',
-            icon: FLucideIcons.calendarPlus,
-            onSelected: () => PlanActions.linkRecord(context, record.id),
           ),
           ZhixinContextAction(
             label: '改归属',
@@ -2139,7 +2169,7 @@ class _RecordsPageState extends State<RecordsPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$title」',
-      content: const Text('题目会移入回收站并保留 30 天，可以在“我的 → 回收站”还原。'),
+      content: const Text('题目会移入回收站并保留 14 天，可以在“我的 → 回收站”还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -2173,8 +2203,8 @@ class _RecordsPageState extends State<RecordsPage>
   }
 }
 
-/// 目标胶囊：选中的一项与全应用其他选中态同用主色浅底配主色文字，其余用页面底色
-/// 与描边；长按进入目标页。
+/// 课程胶囊：选中的一项与全应用其他选中态同用主色浅底配主色文字，其余用页面底色
+/// 与描边；长按打开课程操作面板。
 class _GoalChip extends StatelessWidget {
   const _GoalChip({
     super.key,
@@ -2200,7 +2230,7 @@ class _GoalChip extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: selected ? '$label，已选中，再点进入目标页' : label,
+      label: selected ? '$label，已选中，再点打开课程操作' : label,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -2330,8 +2360,17 @@ class _TextAction extends StatelessWidget {
   }
 }
 
-/// 标题栏加号打开的导入方式。
-enum _MaterialImportChoice { paste, word, pdf, pptx }
+/// 标题栏加号打开的新建方式：新建笔记或导入一份材料。
+enum _MaterialImportChoice { note, paste, word, pdf, pptx }
+
+/// 新建笔记时填的一份草稿：标题、正文与可选课程归属。
+class _NoteDraft {
+  const _NoteDraft({required this.title, required this.content, this.goalId});
+
+  final String title;
+  final String content;
+  final String? goalId;
+}
 
 /// 粘贴原文时填的一份材料草稿。
 class _MaterialDraft {
@@ -2357,7 +2396,7 @@ class _MaterialDraft {
 /// 导入一份材料：标题、类型、出处与第一页；也可以先只建材料。
 ///
 /// 与材料页原来的导入对话框同一套字段与校验；归属默认选中学习库当前筛选的
-/// 目标，用户仍可以在下拉框里改。
+/// 课程，用户仍可以在下拉框里改。
 class _ImportMaterialDialog extends StatefulWidget {
   const _ImportMaterialDialog({required this.goals, this.initialGoalId});
 
@@ -2447,7 +2486,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             options: const {
               MaterialSourceKind.text: '纯文本',
               MaterialSourceKind.markdown: 'Markdown',
-              MaterialSourceKind.manual: '手动整理',
+              MaterialSourceKind.manual: '笔记',
             },
             onChange: (value) =>
                 setState(() => _kind = value ?? MaterialSourceKind.text),
@@ -2500,6 +2539,111 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             maxLines: 10,
             label: const Text('页面原文'),
             hint: '先粘贴当前问题涉及的那一页，其他内容再逐步补充。',
+            error: _contentError == null ? null : Text(_contentError!),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
+      ],
+    );
+  }
+}
+
+/// 新建一条笔记：只填标题、正文与可选课程；保存时写一份 `manual` 材料与第 1 页。
+///
+/// 笔记复用材料表，不另建笔记表（ADR-0154）；保存之后按材料打开详情，正文可以
+/// 继续编辑。
+class _NewNoteDialog extends StatefulWidget {
+  const _NewNoteDialog({required this.goals, this.initialGoalId});
+
+  final List<({String id, String title, bool active})> goals;
+  final String? initialGoalId;
+
+  @override
+  State<_NewNoteDialog> createState() => _NewNoteDialogState();
+}
+
+class _NewNoteDialogState extends State<_NewNoteDialog> {
+  final _title = TextEditingController();
+  final _content = TextEditingController();
+  GoalChoice _goal = GoalChoice.unassigned;
+  String? _titleError;
+  String? _contentError;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialGoalId;
+    if (initial != null &&
+        widget.goals.any((goal) => goal.id == initial && goal.active)) {
+      _goal = GoalChoice(initial);
+    }
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _content.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final title = _title.text.trim();
+    final content = _content.text.trim();
+    setState(() {
+      _titleError = title.isEmpty ? '写一个笔记标题再保存。' : null;
+      _contentError = content.isEmpty ? '写下笔记正文再保存。' : null;
+    });
+    if (_titleError != null || _contentError != null) return;
+    Navigator.of(context)
+        .pop(_NoteDraft(title: title, content: content, goalId: _goal.goalId));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return ZhixinDialogLayout(
+      title: const Text('新建笔记'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          forui.FTextField(
+            key: const ValueKey('note-title-field'),
+            control: .managed(
+              controller: _title,
+              onChange: (_) {
+                if (_titleError != null) setState(() => _titleError = null);
+              },
+            ),
+            label: const Text('笔记标题'),
+            hint: '极值的判别步骤',
+            error: _titleError == null ? null : Text(_titleError!),
+          ),
+          SizedBox(height: theme.space.gap),
+          ZhixinSelect<GoalChoice>(
+            value: _goal,
+            label: goalSelectLabel,
+            options: goalChoiceOptionsFrom(widget.goals),
+            onChange: (value) =>
+                setState(() => _goal = value ?? GoalChoice.unassigned),
+          ),
+          SizedBox(height: theme.space.gap),
+          forui.FTextField(
+            key: const ValueKey('note-content-field'),
+            control: .managed(
+              controller: _content,
+              onChange: (_) {
+                if (_contentError != null) {
+                  setState(() => _contentError = null);
+                }
+              },
+            ),
+            minLines: 6,
+            maxLines: 12,
+            label: const Text('笔记正文'),
+            hint: '先写结论，再补步骤或例子。',
             error: _contentError == null ? null : Text(_contentError!),
           ),
         ],

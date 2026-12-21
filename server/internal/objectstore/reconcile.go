@@ -15,7 +15,12 @@ const (
 	ReconcileMaxPercent = 5
 	// ReconcileQuarantineKeep 是隔离区对象等待人工核对的保留时间（7 天）。
 	ReconcileQuarantineKeep = 7 * 24 * time.Hour
-	reconcileSampleLimit    = 5
+	// ReconcileGrace 是遗留对象要超过多久才会被对账处理。写入在对象与元数据之间
+	// 有一段窗口：备份先写对象、后写元数据行，附件先写索引行、后写对象。宽限期把
+	// 这段窗口排除在外，避免对账删掉一次还没写完的上传。一小时与 ADR-0037 决定的
+	// 一致。
+	ReconcileGrace       = time.Hour
+	reconcileSampleLimit = 5
 )
 
 // QuarantineOrphans 把 prefix 下不在 live 里且写入时间早于 cutoff 的对象移入隔离前缀

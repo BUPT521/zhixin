@@ -42,9 +42,9 @@ void main() {
 
     final entries = await service.load();
 
-    expect(entries.map((entry) => entry.record.id), [newer, older]);
-    expect(entries.first.record.displayTitle, '条件概率');
-    expect(entries.last.record.preview, '较早的问题');
+    expect(entries.map((entry) => entry.id), [newer, older]);
+    expect(entries.first.displayTitle, '条件概率');
+    expect(entries.last.preview, '较早的问题');
     expect(await service.load(limit: 1), hasLength(1));
   });
 
@@ -83,8 +83,8 @@ void main() {
 
     expect(all.length, 4);
     expect(
-      head.map((entry) => entry.record.id).toList(),
-      all.take(3).map((entry) => entry.record.id).toList(),
+      head.map((entry) => entry.id).toList(),
+      all.take(3).map((entry) => entry.id).toList(),
     );
   });
 
@@ -107,13 +107,13 @@ void main() {
 
     await _settle(rig);
     expect(homes, hasLength(1), reason: '订阅之后先读一次');
-    expect(homes.single.continueEntries, isEmpty);
+    expect(homes.single.recentDiscussions, isEmpty);
     expect(homes.single.activity.isEmpty, isTrue);
 
     await conversations.create(title: '一条讨论');
     await _settle(rig);
     expect(homes, hasLength(2), reason: '讨论写入之后重读一次');
-    expect(homes.last.continueEntries.single.record.title, '一条讨论');
+    expect(homes.last.recentDiscussions.single.title, '一条讨论');
   });
 
   test('按编号读取讨论与读取数据代次经继续服务转发', () async {

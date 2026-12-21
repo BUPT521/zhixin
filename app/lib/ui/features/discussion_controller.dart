@@ -169,13 +169,13 @@ class DiscussionController extends ChangeNotifier {
     return title.isEmpty ? '已带入材料' : title;
   }
 
-  /// 新讨论发出第一条消息之前选好的目标，随第一条消息写进新记录。
+  /// 新讨论发出第一条消息之前选好的课程，随第一条消息写进新记录。
   String? _pendingGoalId;
 
-  /// 新讨论还没有记录可订阅，目标列表在第一次点目标胶囊时单独读一次。
+  /// 新讨论还没有记录可订阅，课程列表在第一次点课程胶囊时单独读一次。
   List<LearningGoal> _loadedGoals = const [];
 
-  /// 顶部目标胶囊上的目标：已有记录按记录，新讨论按发送前的选择。
+  /// 顶部课程胶囊上的课程：已有记录按记录，新讨论按发送前的选择。
   String? get goalId {
     final current = record;
     return current != null ? current.goalId : _pendingGoalId;
@@ -190,6 +190,15 @@ class DiscussionController extends ChangeNotifier {
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
   List<Question> get questions => _view?.questions ?? const [];
   List<AppliedChange> get changes => _view?.changes ?? const [];
+
+  /// 这条讨论是某次作答的求助线程时对应的题目；自由讨论为空。
+  Question? get threadQuestion => _view?.threadQuestion;
+
+  /// 求助线程的题目来自哪条讨论；题目没有来源讨论时为空。
+  ConversationRecord? get threadOrigin => _view?.threadOrigin;
+
+  /// 题目带有来源讨论链接，但那条讨论已被删除。
+  bool get threadOriginMissing => _view?.threadOriginMissing ?? false;
   bool get readFailed => _readFailed;
   bool get loadingOlder => _loadingOlder;
   bool get retryableNotice => _retryableNotice;
@@ -738,8 +747,8 @@ class DiscussionController extends ChangeNotifier {
       context,
       goals: goals,
       initialGoalId: current.goalId,
-      title: '选择目标',
-      note: '目标为可选项；更改归属会保留已有记录。',
+      title: '选择课程',
+      note: '课程为可选项；更改归属会保留已有记录。',
     );
     if (choice == null || _disposed || !context.mounted) return;
     final service = AppScope.of(context).chat.discussion;
@@ -752,7 +761,7 @@ class DiscussionController extends ChangeNotifier {
           context,
           error,
           stack,
-          action: '修改这条讨论的目标',
+          action: '修改这条讨论的课程',
           kind: 'discussion_goal',
           kept: '原来的归属没有改动',
           next: retryReselect,
@@ -761,7 +770,7 @@ class DiscussionController extends ChangeNotifier {
     }
   }
 
-  /// 新讨论还没有记录：目标先记在页面上，第一条消息发出时随新记录一起写入。
+  /// 新讨论还没有记录：课程先记在页面上，第一条消息发出时随新记录一起写入。
   Future<void> _choosePendingGoal(BuildContext context) async {
     final List<LearningGoal> loaded;
     try {
@@ -773,7 +782,7 @@ class DiscussionController extends ChangeNotifier {
           context,
           error,
           stack,
-          action: '读取目标列表',
+          action: '读取课程列表',
           kind: 'discussion_goal_list',
           kept: '这条讨论还没有归属，可以直接提问',
           next: retryNext,
@@ -787,8 +796,8 @@ class DiscussionController extends ChangeNotifier {
       context,
       goals: loaded,
       initialGoalId: _pendingGoalId,
-      title: '选择目标',
-      note: '目标为可选项；发出第一条消息时一起保存。',
+      title: '选择课程',
+      note: '课程为可选项；发出第一条消息时一起保存。',
     );
     if (choice == null || _disposed || !context.mounted) return;
     _pendingGoalId = choice.goalId;
@@ -841,52 +850,24 @@ class DiscussionController extends ChangeNotifier {
     }
   }
 
-  Future<void> startStudyPlan(BuildContext context) async {
-    final materialId = record?.materialId;
-    if (materialId == null) return;
-    await openMaterial(context, materialId);
+  /// 打开求助线程对应的题目页；来源讨论入口只在题目有来源时显示。
+  Future<void> openThreadQuestion(BuildContext context) async {
+    final question = threadQuestion;
+    if (question == null) return;
+    await openLearning(context, question.id, fromDiscussion: true);
   }
 
-  Future<void> acceptSuggestion(
-    BuildContext context,
-    PendingSuggestion suggestion, {
-    bool start = false,
-  }) async {
-    final id = _conversationId;
-    if (id == null) return;
-    // 讨论已经归到某个目标时直接沿用，不再每条建议都弹一次目标选择；
-    // 事项建好之后仍可在事项面板里改归属。没有归属的讨论才问一次。
-    var goalId = record?.goalId;
-    if (goalId == null) {
-      final choice = await showGoalChoice(
-        context,
-        goals: goals,
-        title: '选择目标',
-        note: '可选择目标，也可保存为独立事项。',
-      );
-      if (choice == null || _disposed || !context.mounted) return;
-      goalId = choice.goalId;
-    }
-    await cards.acceptSuggestion(
-      context,
-      conversationId: id,
-      suggestion: suggestion,
-      goalId: goalId,
-      start: start,
-    );
+  /// 回到求助线程的题的来源讨论。
+  Future<void> openThreadOrigin(BuildContext context) async {
+    final origin = threadOrigin;
+    if (origin == null) return;
+    await openDiscussion(context, origin.id);
   }
 
-  Future<void> dismissSuggestion(
-    BuildContext context,
-    PendingSuggestion suggestion,
-  ) async {
+  Future<void> saveAsNote(BuildContext context, ChatMessage message) async {
     final id = _conversationId;
     if (id == null) return;
-    await cards.dismissSuggestion(
-      context,
-      conversationId: id,
-      suggestion: suggestion,
-    );
+    await cards.saveAsNote(context, conversationId: id, message: message);
   }
 
   Future<void> acceptProposal(
@@ -958,29 +939,6 @@ class DiscussionController extends ChangeNotifier {
 
   Future<void> undoMemory(BuildContext context, MemoryItemView item) async {
     await cards.undoMemory(context, item: item);
-  }
-
-  Future<void> end(BuildContext context) async {
-    final id = _conversationId;
-    final current = record;
-    if (id == null || current == null || !current.open) return;
-    final service = AppScope.of(context).chat.discussion;
-    try {
-      await service.end(id);
-    } catch (error, stack) {
-      if (_disposed || !context.mounted) return;
-      showFailure(
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '结束这条讨论',
-          kind: 'discussion_end',
-          kept: '讨论仍是进行中',
-          next: retryNext,
-        ),
-      );
-    }
   }
 
   String? _visibleAnswerNotice(AnswerOutcome outcome) {

@@ -1,30 +1,21 @@
 import 'dart:convert';
 
 import '../../domain/rules/time_format.dart';
-import '../../domain/rules/uuid_v5.dart';
 import 'sql.dart';
 import 'write_transactions.dart';
 
 typedef _Row = Map<String, Object?>;
 typedef _Key = (String, String);
 
-/// 只在建题或提交作答的写事务内使用。标签和关联有确定的主键，
-/// 写入前需区分新建、复用与恢复软删除三种情况。
+/// 只在建题或提交作答的写事务内使用：写入前记下题目、作答与相关行的前像，
+/// 撤销时逐行核对后续编辑后整组恢复。
 class QuestionUndo {
   QuestionUndo(this._txn);
 
   final WriteTransaction _txn;
   final _before = <_Key, _Row?>{};
 
-  static const _tables = {
-    'question',
-    'attempt',
-    'knowledge_tag',
-    'question_tag',
-    'message',
-    'plan_item',
-    'study_log',
-  };
+  static const _tables = {'question', 'attempt', 'message', 'plan_item'};
 
   // SQLite 业务行只包含标量，空值与缺列必须区分。
   static bool _sameColumns(_Row a, _Row b) =>
@@ -61,64 +52,18 @@ class QuestionUndo {
     String? messageId,
     String? goalId,
     List<String>? tagNames,
+    Iterable<String> planItemIds = const [],
   }) async {
     final keys = <_Key>{
       ('question', questionId),
       if (attemptId != null) ('attempt', attemptId),
       if (messageId != null) ('message', messageId),
+      // 提交作答会顺带完成这道题关联的复习待办，撤销时状态要一起回到未完成。
+      for (final id in planItemIds)
+        if (id.isNotEmpty) ('plan_item', id),
     };
-    if (tagNames != null) {
-      final tagIds = {
-        for (final name in tagNames)
-          if (name.trim().isNotEmpty)
-            knowledgeTagId(
-              normalizedName: normalizeKnowledgeTagName(name.trim()),
-            ),
-      };
-      for (final id in tagIds) {
-        keys.add(('knowledge_tag', id));
-        keys.add((
-          'question_tag',
-          questionTagId(questionId: questionId, tagId: id),
-        ));
-      }
-      final links = await selectRows(
-        _txn.executor,
-        'question_tag',
-        where: 'question_id = ? AND deleted_at IS NULL',
-        whereArgs: [questionId],
-      );
-      for (final link in links) {
-        keys.add(('question_tag', link['id'] as String));
-      }
-    }
     for (final key in keys) {
       _before[key] = await _read(key);
-    }
-  }
-
-  /// 保留原行，按主键迁移关联，撤销时逐行检查后续编辑。
-  Future<void> moveReferences(
-    String source,
-    String target, {
-    String? redundantDraft,
-  }) async {
-    for (final table in ['attempt', 'message', 'plan_item', 'study_log']) {
-      final rows = await selectRows(
-        _txn.executor,
-        table,
-        where: 'question_id = ? AND deleted_at IS NULL',
-        whereArgs: [source],
-      );
-      for (final row in rows) {
-        final id = row['id'] as String;
-        _before[(table, id)] = row;
-        if (table == 'attempt' && id == redundantDraft) {
-          await _txn.softDeleteValues(table, id);
-        } else {
-          await _txn.updateValues(table, id, {'question_id': target});
-        }
-      }
     }
   }
 
@@ -130,16 +75,8 @@ class QuestionUndo {
     final sources = switch (key.$1) {
       'question' => const [
         ('attempt', 'question_id'),
-        ('message', 'question_id'),
         ('plan_item', 'question_id'),
-        ('study_log', 'question_id'),
-        ('question_tag', 'question_id'),
       ],
-      'attempt' => const [
-        ('message', 'attempt_id'),
-        ('attempt', 'redo_of_attempt_id'),
-      ],
-      'knowledge_tag' => const [('question_tag', 'tag_id')],
       _ => const <(String, String)>[],
     };
     final refs = <String>{};

@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/question.dart';
-import '../../domain/models/study.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../shared/workspace_widgets.dart';
@@ -27,7 +26,7 @@ Future<void> showRecordsMasterySheet(
   final picked = await showZhixinSheet<({QuestionMastery? value})>(
     context: context,
     title: '掌握度',
-    subtitle: '只筛学习库里的题目，知识点、到期与目标筛选可以同时使用。',
+    subtitle: '只筛学习库里的题目，标签、到期与课程筛选可以同时使用。',
     detents: const [0.6, 0.9],
     builder: (sheet) => ZhixinSheetList(
       children: [
@@ -59,17 +58,17 @@ Future<void> showRecordsMasterySheet(
   if (picked != null) onSelected(picked.value);
 }
 
-/// 知识点筛选面板：选项来自当前目标下已有的标签。
+/// 标签筛选面板：选项来自当前已读题目的标签名称（schema 42 起是字符串数组）。
 Future<void> showRecordsTagSheet(
   BuildContext context, {
-  required List<KnowledgeTag> tags,
+  required List<String> tags,
   required String? selected,
   required ValueChanged<String?> onSelected,
 }) async {
   final picked = await showZhixinSheet<({String? value})>(
     context: context,
-    title: '知识点',
-    subtitle: '只筛学习库里的题目；标签随所选目标变化。',
+    title: '标签',
+    subtitle: '只筛学习库里的题目；标签随所选课程变化。',
     detents: const [0.6, 0.9],
     builder: (sheet) => ZhixinSheetList(
       children: [
@@ -77,16 +76,16 @@ Future<void> showRecordsTagSheet(
           children: [
             ZhixinSheetOption(
               key: const ValueKey('records-filter-tag-all'),
-              title: '全部知识点',
+              title: '全部标签',
               selected: selected == null,
               onPress: () => Navigator.of(sheet).pop((value: null)),
             ),
             for (final tag in tags)
               ZhixinSheetOption(
-                key: ValueKey('records-filter-tag-${tag.id}'),
-                title: tag.name,
-                selected: selected == tag.id,
-                onPress: () => Navigator.of(sheet).pop((value: tag.id)),
+                key: ValueKey('records-filter-tag-$tag'),
+                title: tag,
+                selected: selected == tag,
+                onPress: () => Navigator.of(sheet).pop((value: tag)),
               ),
           ],
         ),

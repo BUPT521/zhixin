@@ -5,10 +5,20 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.md'
+      - 'app/README.md'
+      - 'server/README.md'
       - '.github/workflows/docs-check.yml'
   pull_request:
     paths:
       - 'docs/**'
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.md'
+      - 'app/README.md'
+      - 'server/README.md'
       - '.github/workflows/docs-check.yml'
 
 permissions:
@@ -62,4 +72,66 @@ jobs:
           if errors:
               sys.exit('\n'.join(errors))
           print(f'校验通过：共 {len(files)} 篇 ADR，编号唯一且索引链接完整。')
+          PY
+
+  # ADR 索引与正文、README 之间的引用都落在相对路径上。ADR 索引那一步只能发现
+  # docs/adr/README.md 里的失效链接，正文与 README 指向已删除或已移动的代码文件时不会报错，
+  # 所以把文档相对链接检查放在同一个工作流里一起跑，改文档、改代码目录结构都能及时发现。
+  doc-links:
+    name: 检查文档相对链接
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 文档相对链接检查
+        run: |
+          python3 - <<'PY'
+          import glob, os, re, sys
+          from urllib.parse import unquote
+
+          targets = ['docs/**/*.md', 'README.md', 'AGENTS.md', 'CONTRIBUTING.md',
+                     'app/README.md', 'server/README.md']
+          skip_scheme = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.\-]*:')
+          link = re.compile(r'\]\(([^()]*)\)')
+          fence = re.compile(r'^\s*(```|~~~)')
+          code_span = re.compile(r'`[^`\n]*`')
+
+
+          def strip_code(text):
+              """把围栏代码块与行内代码替换为空白，避免把示例当链接检查。"""
+              out, fenced = [], False
+              for line in text.split('\n'):
+                  if fence.match(line):
+                      fenced = not fenced
+                      out.append('')
+                      continue
+                  out.append('' if fenced else code_span.sub('', line))
+              return '\n'.join(out)
+
+
+          broken, checked = [], 0
+          for pattern in targets:
+              for path in sorted(glob.glob(pattern, recursive=True)):
+                  with open(path, encoding='utf-8') as f:
+                      text = strip_code(f.read())
+                  for lineno, line in enumerate(text.split('\n'), 1):
+                      for match in link.finditer(line):
+                          target = match.group(1).strip()
+                          if target.startswith('<') and target.endswith('>'):
+                              target = target[1:-1].strip()
+                          target = target.split(' ', 1)[0].strip()
+                          if not target or target.startswith('#') or skip_scheme.match(target):
+                              continue
+                          local = unquote(target.split('#', 1)[0].strip())
+                          if not local or local.startswith('#') or local.startswith('//'):
+                              continue
+                          full = os.path.normpath(os.path.join(os.path.dirname(path), local))
+                          checked += 1
+                          if not os.path.exists(full):
+                              broken.append(f'{path}:{lineno}: {match.group(1).strip()}')
+
+          if broken:
+              sys.exit(f'文档相对链接失效 {len(broken)} 条：\n' + '\n'.join(broken))
+          print(f'文档相对链接检查通过：共 {checked} 条本地相对链接，全部存在。')
           PY

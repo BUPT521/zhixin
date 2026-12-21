@@ -122,6 +122,9 @@ void main() {
     expect(notesOnly.content, '备注\n只有备注也要保留。\n第二段备注。');
     expect(notesOnly.content, isNot(startsWith('\n')));
     expect(notesOnly.semanticBlocks!.single.kind, SemanticBlockKind.notes);
+    final roundTrip = semanticBlocksOfContent(notesOnly.content);
+    expect(roundTrip.single.kind, SemanticBlockKind.notes);
+    expect(roundTrip.single.text, notesOnly.semanticBlocks!.single.text);
     expect(emptyPage.semanticBlocks, isEmpty);
   });
 

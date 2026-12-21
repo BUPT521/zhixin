@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/repository/answer_text.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 
@@ -23,8 +22,7 @@ void main() {
     final db = await openTestDb();
     addTearDown(db.close);
 
-    final tags = KnowledgeTagRepository(db);
-    final questions = QuestionRepository(db, tags: tags);
+    final questions = QuestionRepository(db);
     final attempts = AttemptRepository(db);
     final evidence = EvidenceRepository(db);
 

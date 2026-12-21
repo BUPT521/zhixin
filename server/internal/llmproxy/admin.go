@@ -528,7 +528,7 @@ func (a *Admin) CreateModel(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "model already exists; edit it instead")
 		return
 	}
-	a.saveModel(w, r, name, snap, nil, in, true)
+	a.saveModel(w, r, name, snap, in, true)
 }
 
 // PutModel 修改一个已有的对外模型，名称不存在时返回 404。新建模型请用
@@ -550,15 +550,15 @@ func (a *Admin) PutModel(w http.ResponseWriter, r *http.Request, name string) {
 	if !ok {
 		return
 	}
-	old, exists := snap.model(name)
+	_, exists := snap.model(name)
 	if !exists {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
 	}
-	a.saveModel(w, r, name, snap, old, in, false)
+	a.saveModel(w, r, name, snap, in, false)
 }
 
-func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, snap *snapshot, old *liveModel, in api.AdminModelInput, created bool) {
+func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, snap *snapshot, in api.AdminModelInput, created bool) {
 	rec, detail := modelRecord(name, in, a.now().UTC())
 	if detail != "" {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
@@ -567,16 +567,6 @@ func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, s
 	if detail := checkModelProviderProtocols(snap, rec); detail != "" {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
 		return
-	}
-	// 改维度、用途、来源协议或上游模型之后旧向量不再可用：先删这个模型的缓存，
-	// 再保存。缓存删除失败时模型还没改，重试仍然会走清理；同名模型必须是同一个
-	// 向量空间，换部署要换对外模型名，这条约束见 ADR-0029（ADR-0030 第 7 条）。
-	if old != nil && (old.Kind != rec.Kind || old.Dimensions != rec.Dimensions ||
-		embeddingSpaceSignature(snap, old.ModelRecord) != embeddingSpaceSignature(snap, rec)) {
-		if err := a.proxy.DeleteEmbeddingCache(r.Context(), name); err != nil {
-			httpx.WriteInternal(w, r, a.proxy.log, err)
-			return
-		}
 	}
 	if err := a.catalog.PutModel(r.Context(), rec); err != nil {
 		if errors.Is(err, ErrUnknownProvider) {
@@ -626,27 +616,6 @@ func checkModelProviderProtocols(snap *snapshot, rec ModelRecord) string {
 		}
 	}
 	return ""
-}
-
-// embeddingSpaceSignature 汇总一个嵌入模型的来源协议与上游模型，用来判断保存
-// 改动是否改变了查询与文档的输入规则或向量空间。结果按固定次序排列，可直接
-// 比较；路由的优先级、权重与启停不影响它。
-func embeddingSpaceSignature(snap *snapshot, m ModelRecord) string {
-	if m.Kind != KindEmbedding {
-		return ""
-	}
-	seen := map[string]bool{}
-	for _, rt := range m.Routes {
-		if p, ok := snap.byID[rt.ProviderID]; ok {
-			seen[string(normalizeProviderProtocol(p.Protocol))+"\x00"+rt.UpstreamModel] = true
-		}
-	}
-	parts := make([]string, 0, len(seen))
-	for part := range seen {
-		parts = append(parts, part)
-	}
-	slices.Sort(parts)
-	return strings.Join(parts, "\x01")
 }
 
 // modelRecord 校验请求体并组装保存用的模型记录；第二个返回值是错误说明，为空
@@ -746,16 +715,9 @@ func (a *Admin) DeleteModel(w http.ResponseWriter, r *http.Request, name string)
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
 	}
-	// 先删缓存再删模型：缓存删除失败时模型还在，重试删除仍然可用。缓存是派生
-	// 数据，多删一次只是让客户端重新嵌入（ADR-0030 第 7 条）。
-	if err := a.proxy.DeleteEmbeddingCache(r.Context(), name); err != nil {
-		httpx.WriteInternal(w, r, a.proxy.log, err)
-		return
-	}
 	if err := a.catalog.DeleteModel(r.Context(), name); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			// 另一个管理请求已经先删掉了：缓存也已清空，按删除成功处理没有意义，
-			// 回 404 让调用方知道模型不在。
+			// 另一个管理请求已经先删掉了：回 404 让调用方知道模型不在。
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 			return
 		}

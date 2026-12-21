@@ -185,16 +185,16 @@ class ZhixinMotion {
   Duration get pressUp => const Duration(milliseconds: 140);
 
   /// 玻璃按钮与选中胶囊快速浮起，到位后缩回。
-  Duration get glassRise => const Duration(milliseconds: 64);
+  Duration get glassRise => ZhixinGlassTokens.rise;
 
   /// 选中胶囊与玻璃按钮松手后回到静息尺寸的时长。
   ///
   /// 比浮起长一档，够透镜落稳又比原先的 240 毫秒更短。
-  Duration get glassSettle => const Duration(milliseconds: 160);
+  Duration get glassSettle => ZhixinGlassTokens.settle;
 
   /// 选中胶囊与玻璃按钮松开后的回落曲线：缓入缓出，起步与落定都柔和，
   /// 全程不过冲。
-  Curve get glassSettleCurve => Curves.easeInOut;
+  Curve get glassSettleCurve => ZhixinGlassTokens.settleCurve;
 
   /// 按下收起的曲线：前 40% 保持原尺寸，之后按 [flex] 弹簧收起，末尾带约 2% 的
   /// 过冲；松手时反向走同一条弹簧，回弹同样可打断。

@@ -4,7 +4,6 @@ import '../domain/models/buddy_protocol.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/search_terms.dart';
-import 'agent_read_budget.dart';
 import 'agent_tools.dart';
 import 'llm_client.dart';
 import 'prompt_text.dart';

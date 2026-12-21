@@ -47,7 +47,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 
 	body := map[string]any{"model": "deepseek-flash", "input": []any{}}
 	for range 3 {
-		if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, body, nil); code != http.StatusBadRequest {
+		if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, body, nil); code != http.StatusBadRequest {
 			t.Fatalf("上游拒绝时应把 400 交给调用方，得到 %d", code)
 		}
 	}
@@ -69,7 +69,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 	// 额度不被失败扣掉：恢复之后一次成功调用记 9 微元（按 1M/1M 单价）、新增一次尝试而不增
 	// 加失败，成功的那一次照常计费。
 	fail.Store(false)
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", apiKey, body, nil); code != http.StatusOK {
+	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, body, nil); code != http.StatusOK {
 		t.Fatalf("恢复之后应转发成功，得到 %d", code)
 	}
 	rows, err = env.quota.KeyUsage(context.Background(), "0001-01-01", "9999-12-31", "")
@@ -87,8 +87,6 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	env := newTestServer(t, baseConfig(), nil)
 	env.quota.seedAccount(t, "account")
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	r := httptest.NewRequest(http.MethodPost, "/v1/llm/responses", nil)
@@ -108,9 +106,8 @@ func TestUnsentAttemptReleasesReservationWithoutReportingFailure(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unsent attempt should not appear in account usage: %+v, %v", rows, err)
 	}
-	routes, err := usage.RouteUsage(t.Context(), day, day)
-	if err != nil || len(routes) != 0 {
-		t.Fatalf("unsent attempt should not appear in route usage: %+v, %v", routes, err)
+	if records := env.log.routeUsage(t); len(records) != 0 {
+		t.Fatalf("unsent attempt should not appear in route usage: %+v", records)
 	}
 	if cost, err := env.quota.InstanceUsed(t.Context(), day); err != nil || cost != 0 {
 		t.Fatalf("instance reservation was not released: %d, %v", cost, err)

@@ -56,6 +56,7 @@ void main() {
     required String id,
     String materialId = 'm',
     int pageNo = 1,
+    String? imageHash,
   }) => SyncRowData(
     tableName: 'material_page',
     rowId: id,
@@ -67,8 +68,7 @@ void main() {
       'page_no': pageNo,
       'label': '第 $pageNo 页',
       'content': '',
-      'semantic_blocks_json': null,
-      'image_hash': null,
+      'image_hash': imageHash,
       'created_at': time,
       'updated_at': time,
       'deleted_at': null,
@@ -138,18 +138,23 @@ void main() {
     );
     expect(await repo.pendingCount(), 2);
   });
-  test('未知列、缺列与错误类型均回滚整页和游标', () async {
+  test('未知键与可选缺列宽容接受，必需列缺失或类型错误回滚整页和游标', () async {
+    final tolerant = row(1, id: 'a');
+    tolerant.payload!['unknown'] = 'x';
+    tolerant.payload!.remove('target_date');
+    expect(await apply(0, [tolerant]), 1);
+    expect((await repo.rowPayload(table, 'a'))!['title'], 'remote');
+
     for (final mutate in <void Function(Map<String, Object?>)>[
-      (data) => data['unknown'] = 'x',
-      (data) => data.remove('target_date'),
+      (data) => data.remove('title'),
       (data) => data['title'] = 123,
-      (data) => data['unknown'] = data.remove('target_date'),
+      (data) => data['created_at'] = 'not-a-time',
     ]) {
       final invalid = row(2, id: 'b');
       mutate(invalid.payload!);
-      await expectLater(apply(0, [row(1), invalid]), throwsFormatException);
-      expect(await repo.rowPayload(table, 'a'), isNull);
-      expect((await repo.cursor()).lastSeq, 0);
+      await expectLater(apply(1, [invalid]), throwsFormatException);
+      expect(await repo.rowPayload(table, 'b'), isNull);
+      expect((await repo.cursor()).lastSeq, 1);
     }
   });
 
@@ -280,8 +285,8 @@ void main() {
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
 
-    final invalid = row(2, id: 'b');
-    invalid.payload!['status'] = 'unknown';
+    final invalid = materialRow(2, id: 'm2');
+    invalid.payload!['source_kind'] = 'unknown';
     await expectLater(
       apply(1, [invalid]),
       throwsA(isA<FormatException>()),
@@ -290,7 +295,15 @@ void main() {
     expect((await repo.cursor()).lastSeq, 1);
   });
 
-  test('附件与本页行同事务落盘，页内约束失败时附件登记一起回滚', () async {
+  test('附件随本页一起落盘：本页失败时不留下引用，孤儿附件按宽限期回收', () async {
+    final root = await Directory.systemTemp.createTemp('zhixin_sync_assets_');
+    addTearDown(() async {
+      if (await root.exists()) await root.delete(recursive: true);
+    });
+    // 孤儿回收按文件修改时间与宽限期比较，文件时间取真实时钟，所以这里也从
+    // 当前时刻起算，再手动向前推进。
+    var now = DateTime.now();
+    DateTime clock() => now;
     await writes.run(
       (txn) => txn.insertValues('material', {
         'id': 'm',
@@ -302,7 +315,7 @@ void main() {
     );
     final bytes = Uint8List.fromList([1, 2, 3]);
     final hash = AssetStore.hashBytes(bytes);
-    final assets = AssetStore();
+    final assets = AssetStore(filesDir: root.path, clock: clock);
     Future<int> applyWithAsset(SyncRowData row) => repo.applyPage(
       ServerSyncPullResult(
         head: row.serverSeq,
@@ -317,14 +330,43 @@ void main() {
       prepare: (txn) => assets.putBytes(txn, hash, bytes),
     );
 
+    // 本页因 CHECK 约束失败：业务行与游标都不前进，附件字节虽然已经按内容
+    // 寻址落盘，但没有业务行引用它，只能由宽限期之外的孤儿回收清掉。
     await expectLater(
       applyWithAsset(pageRow(1, id: 'p1', pageNo: 0)),
       throwsA(isA<FormatException>()),
     );
-    expect(await assets.objectHashes(raw), isEmpty, reason: '本页失败时附件登记不能先落下');
+    expect(await AssetStore.currentHashes(raw), isEmpty, reason: '失败页不留业务引用');
+    expect(await assets.objectHashes(raw), contains(hash));
     expect((await repo.cursor()).lastSeq, 0);
 
-    expect(await applyWithAsset(pageRow(1, id: 'p1')), 1);
+    // 本页成功：页行引用这张图片，附件可读且计入保留集合。
+    expect(await applyWithAsset(pageRow(1, id: 'p1', imageHash: hash)), 1);
+    expect(await AssetStore.currentHashes(raw), {hash});
+    expect(await assets.readBytes(raw, hash), bytes);
+    expect((await repo.cursor()).lastSeq, 1);
+
+    // 另写一份没有引用的附件，宽限期内保留，超过宽限期后被回收。
+    final orphan = Uint8List.fromList([4, 5, 6]);
+    final orphanHash = AssetStore.hashBytes(orphan);
+    await assets.putBytes(raw, orphanHash, orphan);
+    now = now.add(const Duration(hours: 1));
+    expect(
+      await assets.collectOrphanFiles(
+        raw,
+        keep: await AssetStore.currentHashes(raw),
+      ),
+      0,
+      reason: '宽限期内的新文件先留着，避免刚写入就被清掉',
+    );
+    now = now.add(const Duration(hours: 24));
+    expect(
+      await assets.collectOrphanFiles(
+        raw,
+        keep: await AssetStore.currentHashes(raw),
+      ),
+      1,
+    );
     expect(await assets.objectHashes(raw), {hash});
   });
 

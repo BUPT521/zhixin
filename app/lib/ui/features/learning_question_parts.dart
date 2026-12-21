@@ -1,4 +1,4 @@
-/// 题目页的值对象与纯规则：草稿、自评、掌握度建议、订正快照与错行定位。
+/// 题目页的值对象与纯规则：草稿、判定、掌握度建议、订正快照与错行定位。
 ///
 /// 这些内容不依赖具体控件，复习与订正两套界面都从同一份读取；掌握度与下次复习
 /// 日期只调用 `mastery_rules.dart`，不在这里另写一套规则。
@@ -38,35 +38,18 @@ class AnswerDraft {
 /// 草稿自动保存的状态：没有草稿时为 idle，输入后先 saving，落库后 saved。
 enum DraftSaveStatus { idle, saving, saved, failed }
 
-/// 订正视图里“这次算”的三选一；还没选（没有模型批改）用空值表示。
-enum SelfEvaluation {
-  correct('做对了'),
-  wrong('做错了'),
-  undecided('暂不判断');
-
-  const SelfEvaluation(this.label);
-
-  final String label;
-
-  /// 写入 `attempt.is_correct` 的取值；“暂不判断”为 null，结算保持原档与原间隔。
-  bool? get isCorrect => switch (this) {
-    SelfEvaluation.correct => true,
-    SelfEvaluation.wrong => false,
-    SelfEvaluation.undecided => null,
-  };
-}
-
-/// 按批改结论预选自评：correct 做对了、wrong 做错了、partial/uncertain 暂不判断。
-/// 没有批改结论时返回空，界面上三项都不预选。
-SelfEvaluation? initialSelfEvaluation(AttemptModelResult? result) =>
-    switch (result) {
-      AttemptModelResult.correct => SelfEvaluation.correct,
-      AttemptModelResult.wrong => SelfEvaluation.wrong,
-      AttemptModelResult.partial ||
-      AttemptModelResult.uncertain => SelfEvaluation.undecided,
-      AttemptModelResult.unknown => null,
-      null => null,
-    };
+/// 按批改结论预选这次的对错：correct 做对、wrong 做错。
+///
+/// partial 与 uncertain 没有替用户判对错，unknown 与没有批改时同样不预选，
+/// 界面上两个选项都不亮，用户自己选或直接按未判定确认。
+bool? initialVerdict(AttemptModelResult? result) => switch (result) {
+  AttemptModelResult.correct => true,
+  AttemptModelResult.wrong => false,
+  AttemptModelResult.partial ||
+  AttemptModelResult.uncertain ||
+  AttemptModelResult.unknown ||
+  null => null,
+};
 
 /// 模型结论在界面上的说法：`uncertain` 写“待核实”，其余与模型标签一致。
 String verdictLabel(AttemptModelResult result) => switch (result) {
@@ -77,46 +60,30 @@ String verdictLabel(AttemptModelResult result) => switch (result) {
   AttemptModelResult.unknown => '待核实',
 };
 
-/// 模型判 partial/uncertain 时没有替用户选对错，订正视图要说明这一点。
-bool needsUndecidedReason(AttemptModelResult? result) =>
-    result == AttemptModelResult.partial ||
-    result == AttemptModelResult.uncertain;
-
 /// 掌握度文案：`unknown` 在界面上按未掌握显示。
 String masteryLabel(QuestionMastery mastery) =>
     mastery == QuestionMastery.unknown
     ? QuestionMastery.unmastered.label
     : mastery.label;
 
-/// 一次作答的一句话摘要：提示层级与自评结果。
+/// 一次作答的一句话摘要：有误、用到提示或独立完成。
 String attemptSummary(Attempt attempt) {
-  final String verdict;
-  if (attempt.isCorrect == false) {
-    verdict = '自评做错';
-  } else if (attempt.isCorrect == null) {
-    verdict = '暂不判断';
-  } else if (attempt.maxHintLevel > 0) {
-    verdict = '自评做对';
-  } else {
-    verdict = '独立做对';
-  }
-  if (attempt.maxHintLevel > 0) {
-    return '用到提示 L${attempt.maxHintLevel}，$verdict';
-  }
-  return verdict;
+  if (attempt.isCorrect == false) return '有误';
+  if (attempt.isCorrect == null) return '未判定';
+  return attempt.usedHint ? '用到提示' : '独立完成';
 }
 
 /// 订正视图要展示的一份固定快照。
 ///
 /// 确认提交之后开放尝试会变成已提交，订阅读到的新视图不再有草稿；订正与回执都读
 /// 这份快照，页面因此不会在确认后跳回“草稿为空”。撤销时删掉本次提交再回到表单，
-/// 仍用同一份快照，参考解法与历次作答不重新从防剧透视图里取。
+/// 仍用同一份快照，参考解法与历次作答不重新从收起视图里取。
 class CorrectionForm {
   CorrectionForm({
     required this.attemptId,
     required this.answer,
     required this.solutionNote,
-    required this.maxHintLevel,
+    required this.usedHint,
     required this.masteryBefore,
     required this.intervalBefore,
     required this.reviewCountBefore,
@@ -128,7 +95,9 @@ class CorrectionForm {
   final String attemptId;
   final String answer;
   final String solutionNote;
-  final int maxHintLevel;
+
+  /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
+  final bool usedHint;
 
   /// 订正前的掌握度与调度，历史行的“当时掌握度”和本轮建议都用这一份。
   final QuestionMastery masteryBefore;
@@ -142,6 +111,7 @@ class CorrectionForm {
 
   AttemptModelResult? modelResult;
   String modelBasis = '';
+  QuestionMastery? suggestedMastery;
   String? firstErrorPoint;
   String gradeText = '';
   String gradeFeedback = '';
@@ -181,13 +151,13 @@ class CorrectionForm {
     return feedback;
   }
 
-  /// 按当前自评与手动改档算建议掌握度与下次复习日期。
+  /// 按用户改判的对错与手动改档算建议掌握度与下次复习日期。
   ///
-  /// 自评是唯一结算依据：选“做对了/做错了”按选中项，选“暂不判断”或没有预选时
-  /// 按未判定处理，与 `LearningService.submit` 的口径一致；手动改档直接走
-  /// `manualMasteryOverride`。模型判分只作展示，不替用户决定这次算不算。
+  /// [verdict] 是用户确认或改判的对错，为空表示未判定，此时结算保持原档与原
+  /// 间隔，与 `LearningService.submit` 的口径一致；手动改档直接走
+  /// `manualMasteryOverride`。模型判分与掌握度建议只作展示，不替用户决定。
   MasteryPlan masteryPlan({
-    required SelfEvaluation? selection,
+    required bool? verdict,
     required QuestionMastery? manualOverride,
     required DateTime now,
   }) {
@@ -202,16 +172,15 @@ class CorrectionForm {
         ),
       );
     }
-    final effective = selection?.isCorrect;
     return MasteryPlan(
       manual: false,
       transition: nextMasteryTransition(
         currentMastery: masteryBefore,
         currentIntervalDays: intervalBefore,
         currentReviewCount: reviewCountBefore,
-        isCorrect: effective,
+        isCorrect: verdict,
         memory: reviewMemory(history),
-        maxHintLevel: maxHintLevel,
+        usedHint: usedHint,
         now: now,
       ),
     );
@@ -267,13 +236,13 @@ List<QuestionMastery> deriveHistoryMasteries({
       currentIntervalDays: intervalDays,
       currentReviewCount: reviewCount,
       isCorrect: attempt.isCorrect,
-      maxHintLevel: attempt.maxHintLevel,
+      usedHint: attempt.usedHint,
       now:
           attempt.submittedAt ??
           attempt.createdAt ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
-    memory = memory.record(attempt.isCorrect, attempt.maxHintLevel);
+    memory = memory.record(attempt.isCorrect, attempt.usedHint);
     mastery = transition.mastery;
     intervalDays = transition.intervalDays;
     reviewCount = transition.reviewCount;
@@ -368,12 +337,10 @@ class QuestionEditResult {
   const QuestionEditResult({
     required this.stem,
     required this.referenceSolution,
-    required this.tagNames,
   });
 
   final String stem;
   final String referenceSolution;
-  final List<String> tagNames;
 }
 
 /// 画在草稿上的数学符号栏；顺序固定，点按插入到光标处。

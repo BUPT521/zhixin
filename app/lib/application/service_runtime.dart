@@ -10,10 +10,9 @@ typedef ModelFailureRecorder = void Function(
 
 /// 服务共用的运行环境：时间口径、数据代次、附件目录与失败记录。
 ///
-/// 这几项在应用根上会变：保存或撤销每日截止小时之后时间口径换新，整库恢复、
-/// 清空与导入之后数据代次加一，应用私有目录要到启动时才确定。服务不自己保存
-/// 这些值，每次从运行环境读当前值，因此应用根只装配一次，不必给每个服务各传
-/// 一个闭包。
+/// 这几项在应用根上会变：整库恢复、清空与导入之后数据代次加一，应用私有目录
+/// 要到启动时才确定。服务不自己保存这些值，每次从运行环境读当前值，因此应用
+/// 根只装配一次，不必给每个服务各传一个闭包。
 class ServiceRuntime {
   ServiceRuntime({
     required this.policySource,
@@ -23,7 +22,7 @@ class ServiceRuntime {
     this.recordFailure,
   });
 
-  /// 时间口径的来源；应用根按当前截止小时现给一份。
+  /// 时间口径的来源；应用根按当前设备时钟现给一份。
   final TimePolicy Function() policySource;
 
   /// 附件目录的来源；启动时才确定路径。
@@ -35,7 +34,7 @@ class ServiceRuntime {
   /// 跟随写入更新的读取；单元测试没有接库时为空，读取只执行一次。
   final LiveQueries? live;
 
-  /// 当前的时间口径；截止小时改变后返回新值，服务不缓存旧口径。
+  /// 当前的时间口径；服务不缓存，每次从应用根读取。
   TimePolicy get policy => policySource();
 
   /// 应用私有目录；图片按文件名保存在这里，读取时拼回目录。

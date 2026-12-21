@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -38,7 +39,7 @@ var embeddingFields = map[string]bool{
 }
 
 // EmbeddingPurpose 区分一次嵌入是检索查询还是进入索引的文档。用途由客户端在
-// 请求体里明确给出，不能从是否携带共享缓存写入标记推断（ADR-0133）。
+// 请求体里明确给出，不从其他请求头推断（ADR-0133）。
 type EmbeddingPurpose string
 
 const (
@@ -88,25 +89,104 @@ func parseEmbeddingEncodingFormat(raw json.RawMessage) (string, error) {
 	return format, nil
 }
 
-// Embeddings 代理 OpenAI Embeddings。一次请求可以带多条输入；路由配置了
+// backgroundWorkload 报告这次请求是不是可以等的后台批次：客户端用请求头
+// X-Zhixin-Workload: batch 标明材料导入、索引重建与补算，其余取值与缺省都按前台
+// 处理，旧客户端因此不受限制。后台批次只能用没有留给前台的那部分并发名额与
+// 内存，占不到时返回 429，由客户端稍后重试。
+func backgroundWorkload(workload *string) bool {
+	return workload != nil && strings.EqualFold(strings.TrimSpace(*workload), "batch")
+}
+
+// parseEmbedding 把提供方返回的一条向量解成浮点数。OpenAI 兼容接口默认返回浮点
+// 数组，请求带 encoding_format=base64 时返回小端序 FP32 的 base64；两种都要能读，
+// 因为客户端可以自己指定编码格式。
+func parseEmbedding(raw json.RawMessage) ([]float32, error) {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return nil, errors.New("llmproxy: 向量为空")
+	}
+	if t[0] == '[' {
+		var v []float32
+		if err := json.Unmarshal(t, &v); err != nil {
+			return nil, fmt.Errorf("llmproxy: 向量不是浮点数组: %w", err)
+		}
+		return v, nil
+	}
+	var s string
+	if err := json.Unmarshal(t, &s); err != nil {
+		return nil, errors.New("llmproxy: 向量既不是浮点数组也不是 base64 字符串")
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		b, err = base64.RawStdEncoding.DecodeString(s)
+	}
+	if err != nil {
+		return nil, errors.New("llmproxy: 向量的 base64 不合法")
+	}
+	if len(b) == 0 || len(b)%4 != 0 {
+		return nil, errors.New("llmproxy: base64 向量的长度不是 FP32 的整数倍")
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return out, nil
+}
+
+// embeddingOptions 区分两扇门的嵌入请求（ADR-0156 决定 3）：应用门要求 purpose
+// 并保留后台批次头，开放门按标准 OpenAI 形状处理。
+type embeddingOptions struct {
+	// workload 是应用门的 X-Zhixin-Workload，开放门没有这个扩展。
+	workload *string
+	// requirePurpose 为真表示应用门：purpose 必填；开放门省略时按 document 处理。
+	requirePurpose bool
+	// standard 为真表示开放门：429 只按购买积分口径回答。
+	standard bool
+}
+
+// Embeddings 代理应用门的 OpenAI Embeddings。一次请求可以带多条输入；路由配置了
 // max_batch 时拆成几批并发发给同一个来源，再按原顺序合并。一批失败时整次请求
 // 换下一个来源重做，所以同一次请求的向量总是来自同一个来源。
 func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
+	p.embeddings(w, r, embeddingOptions{workload: params.XZhixinWorkload, requirePurpose: true})
+}
+
+// OpenEmbeddings 是开放门的嵌入入口（ADR-0156 决定 3）：只接受模型代理密钥，
+// 请求与响应是标准 OpenAI Embeddings 形状，purpose 可省略，额度只使用购买积分。
+func (p *Proxy) OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
+	if !p.allowOpen(auth.MustPrincipal(r.Context()).KeyID, w, r) {
+		return
+	}
+	p.embeddings(w, r, embeddingOptions{standard: true})
+}
+
+func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddingOptions) {
 	userID := auth.MustPrincipal(r.Context()).UserID
-	background := backgroundWorkload(params.XZhixinWorkload)
+	background := backgroundWorkload(opts.workload)
 	done, ok := p.beginRequest(w, r, userID, background)
 	if !ok {
 		return
 	}
 	defer done()
 	fields, ok := p.readBody(w, r)
-	if !ok || !allowFields(w, r, fields, false, embeddingFields) {
+	// 开放门按标准 OpenAI 形状处理：第三方客户端多带的字段删掉，不让整次请求
+	// 因为一个用不上的参数失败（ADR-0082、ADR-0156 决定 3）。
+	if !ok || !allowFields(w, r, fields, !opts.requirePurpose, embeddingFields) {
 		return
 	}
-	purpose, err := parseEmbeddingPurpose(fields["purpose"])
-	if err != nil {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+	switch raw, present := fields["purpose"]; {
+	case present && len(bytes.TrimSpace(raw)) > 0:
+		if _, err := parseEmbeddingPurpose(raw); err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+			return
+		}
+	case opts.requirePurpose:
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "purpose is required")
 		return
+	default:
+		// 标准 OpenAI Embeddings 没有查询与文档之分；来源侧的用途只影响百炼
+		// 原生接口的 text_type，省略时按进入索引的文本处理。
+		fields["purpose"] = json.RawMessage(`"document"`)
 	}
 	inputs, err := parseInputs(fields["input"])
 	if err != nil {
@@ -148,15 +228,6 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		ctx, cancel = context.WithTimeout(ctx, p.cfg.StreamTotalTimeout)
 		defer cancel()
 	}
-	// 缓存代次必须在调用来源之前读：清除可能发生在嵌入进行中，那时请求已经
-	// 拿到旧代次，写回时对不上就丢弃这次写入（ADR-0037）。
-	var generation int64
-	var generationOK bool
-	// 共享池只保存文档向量；查询请求不读也不写池。是否写缓存与用途相互独立：
-	// document 请求没有缓存头时仍然生成文档向量，只是不写池（ADR-0133）。
-	if purpose == EmbeddingPurposeDocument {
-		generation, generationOK = p.embeddingCacheGeneration(ctx, r, userID)
-	}
 	plan := attemptPlan{
 		model: m, candidates: p.router.candidates(m, "", capabilities{}), reserve: p.budget(r, userID, day, m),
 		background: background,
@@ -165,7 +236,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 	var budgetError quotaReservationError
 	switch {
 	case errors.Is(res.err, ErrQuotaExceeded):
-		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, quotaReasonOf(res.err))
+		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, p.quotaReason(res.err, opts.standard))
 	case errors.Is(res.err, errInstanceBusy):
 		httpx.TooMany(w, r, 1)
 	case errors.Is(res.err, errRouteMissingPrice):
@@ -187,8 +258,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(res.body)
-		// 响应已经写出，再把向量写进缓存；客户端带缓存请求头时才有这一步。
-		p.cacheEmbeddings(r, userID, m.Name, m.Dimensions, purpose, inputs, res.vectors, generation, generationOK)
+		// 服务端不再保存向量：嵌入改为无状态代理（ADR-0156 决定 1）。
 	}
 }
 

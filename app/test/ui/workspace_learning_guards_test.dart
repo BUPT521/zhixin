@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
@@ -13,7 +12,7 @@ import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
 
-/// 按顺序返回预设回答的模型替身；记下每次收到的上下文，用来核对防剧透。
+/// 按顺序返回预设回答的模型替身；记下每次收到的上下文。
 class _ScriptedAi implements BuddyAi {
   _ScriptedAi();
 
@@ -45,7 +44,7 @@ class _ScriptedAi implements BuddyAi {
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('独立题保存回答、引文和记忆回执，复习只读本次提示', (tester) async {
+  testWidgets('独立题保存回答、引文和记忆回执，后一次求助进专属线程', (tester) async {
     final ai = _ScriptedAi();
     await openApp(tester, ai: ai, size: const Size(390, 1400));
     await tester.runAsync(() async {
@@ -81,10 +80,11 @@ void main() {
       ];
       await learning.help(questionId: id, mode: BuddyMode.explain);
       final first = await learning.loadQuestion(id);
-      final original = first.question.conversationId;
-      expect(original, isNotNull);
       final message = first.recentMessages.single;
-      expect(message.conversationId, original);
+      // 求助消息写进这次作答的专属线程，题目本身不再挂来源讨论。
+      final threadId = message.conversationId;
+      expect(threadId, isNotNull);
+      expect(first.question.conversationId, isNull);
       expect(message.content, '原题讲解');
       expect(message.payload!.citations.single.verified, isTrue);
       expect(message.payload!.nextSteps, isEmpty);
@@ -92,30 +92,30 @@ void main() {
       expect(await scope!.testing.receipts.byId(receipt), isNotNull);
       final memory = (await scope!.testing.memories.list()).single;
       for (var i = 0; i < 2; i++) {
-        await learning.help(
-          questionId: id,
-          mode: BuddyMode.hint,
-          reviewMode: true,
-        );
+        await learning.help(questionId: id, mode: BuddyMode.hint);
       }
-      final review = await learning.loadQuestion(id, reviewMode: true);
-      expect(review.question.conversationId, original);
-      expect(review.recentMessages.map((m) => m.content), ['复习提示', '复习提示']);
+      final hinted = await learning.loadQuestion(id);
+      final hints = hinted.recentMessages
+          .where((message) => message.content == '复习提示')
+          .toList();
+      expect(hints, hasLength(2));
+      // 同一条开放作答的提示与讲解共用一个线程，都记在这次作答名下。
+      expect(hints.map((message) => message.conversationId).toSet(), {
+        threadId,
+      });
+      // 上下文照常带上已记下的记忆，模型可以按编号读取。
       expect(
-        review.recentMessages.map((m) => m.conversationId).toSet().single,
-        isNot(original),
+        ai.contexts.last.memories.map((item) => item.id),
+        contains(memory.id),
       );
-      expect(review.memoryItems, isEmpty);
-      expect(ai.contexts.last.memories, isEmpty);
-      expect(await ai.contexts.last.memoryLookup!(memory.id), isNull);
-      expect(await ai.contexts.last.memorySearch!('条件概率', 5), isEmpty);
+      expect(await ai.contexts.last.memoryLookup!(memory.id), isNotNull);
       await scope!.data.undo.undoReceipt(receipt);
       expect(await scope!.testing.memories.list(), isEmpty);
       expect((await learning.loadQuestion(id)).memoryItems, isEmpty);
     });
   });
 
-  testWidgets('截断、停止与中断的帮助不推进提示等级', (tester) async {
+  testWidgets('截断、停止与中断的帮助不算用到提示', (tester) async {
     final ai = _ScriptedAi()
       ..replies = const [
         BuddyReply(text: '截断的半句提示', truncated: true),
@@ -125,21 +125,21 @@ void main() {
       ];
     await openApp(tester, ai: ai, size: const Size(390, 1400));
 
-    final levels = (await tester.runAsync(() async {
+    final usedHints = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(stem: '提示推进边界');
-      final result = <int>[];
+      final result = <bool>[];
       for (var i = 0; i < 4; i++) {
         await scope!.chat.learning.help(questionId: id, mode: BuddyMode.hint);
         final view = await scope!.chat.learning.loadQuestion(id);
-        result.add(view.openAttempt!.maxHintLevel);
+        result.add(view.openAttempt!.usedHint);
       }
       return result;
     }))!;
 
-    expect(levels, [0, 0, 0, 1]);
+    expect(usedHints, [false, false, false, true]);
   });
 
-  testWidgets('正式批改落在已提交作答上，暂不判断按未判定结算', (tester) async {
+  testWidgets('正式批改落在已提交作答上，未改判时按未判定结算', (tester) async {
     final ai = _ScriptedAi();
     await openApp(tester, ai: ai, size: const Size(390, 1400));
 
@@ -164,7 +164,7 @@ void main() {
     ];
 
     final checked = (await tester.runAsync(() async {
-      // 模型批改：写入模型结论与依据，不改写用户自评，也不新建第二条作答。
+      // 模型批改：写入模型结论与依据，不改写用户改判，也不新建第二条作答。
       await scope!.chat.learning.help(
         questionId: questionId,
         mode: BuddyMode.grade,
@@ -172,12 +172,16 @@ void main() {
       final graded = await scope!.chat.learning.loadQuestion(questionId);
       expect(graded.attempts.length, 1);
       final payload = graded.recentMessages.single.payload!;
-      expect(payload.nextSteps.single.title, '重新移项');
+      expect(
+        payload.nextSteps,
+        isEmpty,
+        reason: 'propose_next_steps 已随 1.0.0 精简移除，批改不再写入待办提案',
+      );
       expect(
         await scope!.testing.receipts.byId(payload.operations.single.receiptId),
         isNotNull,
       );
-      // 用户选择“暂不判断”提交：保留模型批改结论，但这次不作对错结算。
+      // 用户没有改判就提交：保留模型批改结论，但这次不作对错结算。
       await scope!.chat.learning.submit(
         attemptId: graded.openAttempt!.id,
         answerText: '作答内容',
@@ -207,17 +211,17 @@ void main() {
 
     expect(checked.$1, 1);
     expect(checked.$2, 1);
-    expect(checked.$3, isNull, reason: '模型批改不写入用户自评字段');
+    expect(checked.$3, isNull, reason: '模型批改不写入用户改判字段');
     expect(checked.$4, AttemptModelResult.wrong);
     expect(checked.$5, QuestionMastery.unmastered);
   });
 
-  testWidgets('独立重做隐藏参考解法，模型上下文进入防剧透状态', (tester) async {
+  testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {
     final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
     await openApp(tester, ai: ai, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(
-        stem: '重做时要藏解法',
+        stem: '重新开始时也要能看解法',
         referenceSolution: '参考解法：先求导再代值',
       );
       final attempt = await scope!.chat.learning.openAttempt(id);
@@ -240,37 +244,32 @@ void main() {
     await settle(tester);
     // 非复习时题卡保留折叠的参考解法与一行上次作答摘要。
     expect(find.text('参考解法'), findsOneWidget);
-    expect(find.textContaining('上次作答：独立做对'), findsOneWidget);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
 
-    await tester.tap(
-      find.descendant(
-        of: find.byType(LearningPage),
-        matching: find.byIcon(FLucideIcons.ellipsis),
+    // 从学习库“重做”进入：只清掉本次草稿，参考解法与上次作答摘要照常显示。
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle(tester);
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            LearningPage(questionId: questionId, startFreshAttempt: true),
       ),
     );
     await settle(tester);
-    await tester.tap(find.text('重做这道题'));
-    await settle(tester);
-    expect(find.text('参考解法'), findsNothing);
-    expect(find.textContaining('参考解法、历次作答和来源讨论已隐藏'), findsOneWidget);
+    expect(find.text('参考解法'), findsOneWidget);
+    expect(find.textContaining('参考解法：先求导再代值'), findsNothing);
+    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
     expect(find.textContaining('旧答案'), findsNothing);
 
-    await tester.tap(find.text('要提示 L1'));
+    await tester.tap(find.text('要提示'));
     await settle(tester);
-    expect(ai.contexts.last.hideSpoilers, isTrue);
-    expect(ai.contexts.last.reviewMode, isTrue);
+    expect(ai.contexts.last.mode, BuddyMode.hint);
+    expect(ai.contexts.last.question!.stem, '重新开始时也要能看解法');
     expect(find.textContaining('先看题目里的条件', findRichText: true), findsWidgets);
-
-    // 独立重做不属于本轮，菜单里没有跳过或移出本轮。
-    await tester.tap(
-      find.descendant(
-        of: find.byType(LearningPage),
-        matching: find.byIcon(FLucideIcons.ellipsis),
-      ),
-    );
-    await settle(tester);
-    expect(find.text('跳过，24 小时后再出现'), findsNothing);
-    expect(find.text('移出本轮'), findsNothing);
+    final open = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!.openAttempt!;
+    expect(open.usedHint, isTrue);
     expect(tester.takeException(), isNull);
   });
 }

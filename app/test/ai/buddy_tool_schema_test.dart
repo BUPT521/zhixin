@@ -180,18 +180,6 @@ void main() {
     ),
     _Contract(
       mode: BuddyMode.chat,
-      toolName: proposeNextStepsTool,
-      arguments: {
-        'steps': [
-          {'title': '重做第 8 题', 'note': '不看答案独立重做'},
-        ],
-      },
-      signature: (reply) =>
-          [for (final draft in reply.nextSteps) '${draft.title}|${draft.note}']
-              .join(';'),
-    ),
-    _Contract(
-      mode: BuddyMode.chat,
       toolName: proposeCitationsTool,
       arguments: {
         'citations': [
@@ -230,7 +218,6 @@ void main() {
       proposeQuestionTool: 'tool.propose_question',
       gradeAttemptTool: 'tool.grade_attempt',
       getAttemptsTool: 'tool.get_attempts',
-      proposeNextStepsTool: 'tool.propose_next_steps',
       proposeCitationsTool: 'tool.propose_citations',
       readMaterialPageTool: 'tool.read_material_page',
       searchSourcesTool: 'tool.search_sources',
@@ -306,7 +293,6 @@ void main() {
         for (final tool in _tools(mode).registry.schemas) tool.name,
       };
       expect(declared.contains(manageMemoryTool), capabilities.memories);
-      expect(declared.contains(proposeNextStepsTool), capabilities.nextSteps);
       expect(declared.contains(proposeCitationsTool), capabilities.citations);
       expect(
         declared.contains(proposeQuestionTool),

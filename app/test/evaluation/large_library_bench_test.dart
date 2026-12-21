@@ -24,7 +24,6 @@ import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
@@ -354,14 +353,12 @@ class _FakeEmbeddingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async => _vectorFor(text);
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async => [for (final text in texts) _vectorFor(text)];
 
   List<double> _vectorFor(String text) {
@@ -683,12 +680,7 @@ Future<Map<String, Object?>> _runCase({
     if (config.recordsLimit > 0) {
       final runtime = testRuntime(filesDir: () => filesDir, dataEpoch: () => 0);
       final tasks = TaskRepository(counted, clock: () => _fixedNow);
-      final tags = KnowledgeTagRepository(counted, clock: () => _fixedNow);
-      final questions = QuestionRepository(
-        counted,
-        tags: tags,
-        clock: () => _fixedNow,
-      );
+      final questions = QuestionRepository(counted, clock: () => _fixedNow);
       final attempts = AttemptRepository(counted, clock: () => _fixedNow);
       final conversations = ConversationRepository(
         counted,
@@ -700,7 +692,6 @@ Future<Map<String, Object?>> _runCase({
         questions: questions,
         attempts: attempts,
         conversations: conversations,
-        tags: tags,
         memories: memories,
         receipts: receipts,
         tasks: tasks,
@@ -1011,7 +1002,6 @@ Map<String, Object?> _refreshCounts(IndexRefreshResult result) => {
   'failed': result.failed,
   'removed': result.removed,
   'total': result.total,
-  'cached': result.cached,
   'failure': result.failure.name,
   if (result.sourceProblem != null) 'source_problem': result.sourceProblem,
   'embed_ms': result.embedMs,

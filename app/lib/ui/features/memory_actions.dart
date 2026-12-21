@@ -287,9 +287,7 @@ Widget memoryRow(
   final canRestore = memory.deleted || expired;
   final sourceTag = StatusTag(
     memory.sourceLabel,
-    tone: memory.sourceKind == MemorySourceKind.user
-        ? TagTone.neutral
-        : TagTone.attention,
+    tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
   );
   return ZhixinInteractiveRow(
     rowKey: ValueKey(

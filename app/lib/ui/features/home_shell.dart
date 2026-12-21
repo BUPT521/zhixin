@@ -9,7 +9,6 @@ import '../../application/active_report_service.dart';
 import '../../application/update_check_service.dart';
 import '../../platform/share_intake_channel.dart';
 import '../shared/copy.dart';
-import 'focus_surface.dart';
 import '../design/haptics.dart';
 import '../design/keyboard_inset.dart';
 import 'mine_page.dart';
@@ -28,9 +27,9 @@ import '../design/zhixin_glass.dart';
 import '../design/zhixin_side_rail.dart';
 import '../design/zhixin_toast.dart';
 
-/// 底部三栏（界面重设计方案第 3 节）：今天 / 学习库 / 我的；账号、设置与其余
-/// 次级入口都收在“我的”里。目标与事项不再单独占一栏：目标并入学习库顶部的
-/// 筛选条，事项按截止日期进入今天与“全部事项”。
+/// 底部三栏（界面重设计方案第 3 节）：对话 / 学习库 / 我的；账号、设置与其余
+/// 次级入口都收在“我的”里。课程并入学习库顶部的筛选条，待办在对话首屏出现，
+/// 两者都不再单独占一栏。打开应用落在“对话”首屏（ADR-0154 决定 1）。
 ///
 /// 三栏常驻，不按数据版本换 key：返回详情之后由打开它的栏目自己重读数据，
 /// 其他栏目的筛选、输入与滚动位置不跟着重建。切栏只走底栏的点按与拖动，
@@ -49,16 +48,13 @@ class HomeShell extends StatefulWidget {
 /// 首页首读完成之前最多等这么久；读取失败或变慢时由这个时限放行其余三栏。
 const Duration preloadDelay = Duration(milliseconds: 600);
 
-/// 切到某一栏之后等这么久再预读它的二级界面：先让切栏动画走完，再读下一层。
-const Duration secondaryPrefetchDelay = Duration(milliseconds: 320);
-
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 当前栏与跳转请求都走 notifier：切栏只换常驻栈的下标，各栏的构造参数
   /// 不变，切栏那一帧因此不必把各栏一起重建。
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
   final ValueNotifier<RecordsRequest> _recordsRequest =
       ValueNotifier<RecordsRequest>(
-        const RecordsRequest(RecordsTab.questions, 0),
+        const RecordsRequest(RecordsTab.discussions, 0),
       );
 
   /// 其余两栏能否在后台预读；首页首读完成或到 [preloadDelay] 时置真，之后不再变。
@@ -70,7 +66,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
   StudySurface? _surface;
-  FocusSurface? _focusSurface;
   bool _handlingShare = false;
   String? _activeShareFingerprint;
   Set<String> _activeSharePaths = const <String>{};
@@ -131,7 +126,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _preloadTimer = Timer(preloadDelay, _releasePreload);
         _showPendingAccountNotice();
         _surface = StudySurface(context, scope, () => _open(0))..attach();
-        _focusSurface = FocusSurface(scope.study.focus)..attach();
       });
     }
     // 引导里同意用户须知之后联网开关才打开；在本机模式下启动时这一段不执行，
@@ -152,9 +146,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         activeTab: _index,
         tabIndex: 0,
         onOpenLearning: _openLearning,
-        onOpenLearningRedo: _openLearningRedo,
+        onOpenLearningRedo: _openFreshAttempt,
         onOpenDiscussion: _openDiscussion,
-        onOpenPlan: _openAllItems,
         onOpenRecords: () => _openRecords(RecordsTab.questions),
         onOpenMaterials: () => _openRecords(RecordsTab.materials),
         onOpenDiscussions: () => _openRecords(RecordsTab.discussions),
@@ -167,7 +160,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         request: _recordsRequest,
         onStartQuestion: () => _open(0),
         onOpenLearning: _openLearning,
-        onOpenLearningRedo: _openLearningRedo,
+        onOpenLearningRedo: _openFreshAttempt,
         onOpenDiscussion: _openDiscussion,
         preload: _preload,
       ),
@@ -187,7 +180,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
     _removeDragOverlay();
     _surface?.dispose();
-    _focusSurface?.dispose();
     _shareChannel.dispose();
     _preloadTimer?.cancel();
     // 这些 notifier 由各栏共享，页面卸载时还会移除自己的监听，所以不在这里
@@ -198,10 +190,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    // 专注计时按壁钟读数：回到前台重新读一次状态，读数自动追上，
-    // 也能把重启之前没有发出去的通知补上。
-    final focus = _focusSurface;
-    if (focus != null) unawaited(focus.refresh());
     // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
     // 上方，看起来就像没有收到分享；返回首页时又会被发现。
     if (_shareChannel.pending.value == null) return;
@@ -346,7 +334,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     ActiveReportService report,
     UpdateCheckService updates,
   ) async {
-    await showTelemetryNoticeIfNeeded(context, report);
+    await showReportingNoticeIfNeeded(context, report);
     if (!mounted) return;
     await showStartupUpdateCheck(context, updates);
   }
@@ -391,19 +379,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openAllItems() async {
-    if (!mounted) return;
-    await openAllItemsPage(context);
-  }
-
   Future<void> _openLearning(String questionId) async {
     if (!mounted) return;
     await openLearning(context, questionId);
   }
 
-  Future<void> _openLearningRedo(String questionId) async {
+  Future<void> _openFreshAttempt(String questionId) async {
     if (!mounted) return;
-    await openLearningRedo(context, questionId);
+    await openFreshAttempt(context, questionId);
   }
 
   Future<void> _openDiscussion(String conversationId) async {
@@ -412,7 +395,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   static const List<ZhixinBottomBarItem> _items = [
-    ZhixinBottomBarItem(icon: FLucideIcons.sun, label: tabNow),
+    ZhixinBottomBarItem(icon: FLucideIcons.messageCircle, label: tabDialogue),
     ZhixinBottomBarItem(icon: FLucideIcons.library, label: tabLearning),
     ZhixinBottomBarItem(icon: FLucideIcons.circleUserRound, label: tabMine),
   ];

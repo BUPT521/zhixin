@@ -13,6 +13,7 @@ import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v5.dart';
+import '../../domain/models/zhixin_link.dart';
 import '../asset_store.dart';
 import 'app_database.dart' show zhixinDbSideFiles;
 import 'drift/app_database.dart';
@@ -22,7 +23,7 @@ import 'raw_executor.dart';
 import 'sql.dart';
 import 'sqlite_settings.dart';
 
-/// 从这一版起的本地库提供无损数据转换升级至 schema 41。
+/// 从这一版起的本地库提供无损数据转换升级至 schema 42。
 const int zhixinMinUpgradableSchemaVersion = 33;
 
 class ClientSchemaDowngradeUnsupported implements Exception {
@@ -49,7 +50,7 @@ class ClientSchemaUpgradeFailed implements Exception {
   String toString() => cause == null ? message : '$message（$cause）';
 }
 
-/// 打开本地库前检查并从 v33–v40 无损转换升级至 schema 41（01 §7.4）。
+/// 打开本地库前检查并从 v33–v41 无损转换升级至 schema 42（01 §7.4）。
 Future<void> upgradeClientDatabaseIfNeeded({
   required String path,
   String? assetsDir,
@@ -137,8 +138,9 @@ Future<void> _upgradeDatabase({
             now: now,
           );
     final v40Data = fromVersion < 40 ? _projectToV40(rawBundle) : rawBundle;
-    final v37Data = fromVersion < 41 ? _projectToV41(v40Data) : v40Data;
-    final requiredHashes = _collectReferencedAssetsV37(v37Data.syncedRows);
+    final v41Data = fromVersion < 41 ? _projectToV41(v40Data) : v40Data;
+    final v42Data = _projectToV42(v41Data);
+    final requiredHashes = _collectReferencedAssetsV37(v42Data.syncedRows);
     for (final hash in requiredHashes) {
       if (!snapshot.assetLengths.containsKey(hash)) {
         throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
@@ -157,7 +159,7 @@ Future<void> _upgradeDatabase({
         await _populateUpgradedDatabaseV37(
           txn,
           snapshot: snapshot,
-          v37Data: v37Data,
+          v37Data: v42Data,
           now: now,
         );
       });
@@ -165,7 +167,7 @@ Future<void> _upgradeDatabase({
       await _verifyUpgradedDatabaseV37(
         tempRaw,
         assets: assets,
-        expectedRows: v37Data.syncedRows,
+        expectedRows: v42Data.syncedRows,
         requiredAssets: requiredHashes,
       );
       await tempRaw.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -250,15 +252,32 @@ class _LegacySnapshot {
     required this.assessments,
     required this.metaRows,
     required this.assetLengths,
-    required this.localMemoryUses,
   });
 
   final Map<String, Map<String, Map<String, Object?>>> legacyTables;
   final List<Map<String, Object?>> assessments;
   final List<Map<String, Object?>> metaRows;
   final Map<String, int> assetLengths;
-  final List<Map<String, Object?>> localMemoryUses;
 }
+
+/// schema 41 的 12 张同步业务表；v37–v41 旧库按这份清单读表。
+///
+/// schema 42 的 [syncedTableNames] 只含 9 张表，但升级 v37–v41 旧库时仍要读到
+/// 已删除的标签表来合成 `question.tags`，所以旧表清单单独保留。
+const List<String> _legacySyncedTableNames = [
+  'learning_goal',
+  'material',
+  'material_page',
+  'knowledge_tag',
+  'conversation',
+  'question',
+  'question_tag',
+  'attempt',
+  'message',
+  'plan_item',
+  'study_log',
+  'memory',
+];
 
 const List<String> _legacyBusinessTables = [
   'learning_goal',
@@ -300,9 +319,8 @@ Future<_LegacySnapshot> _readLegacySnapshot(
         ? await selectRows(oldRaw, 'assessment')
         : const <Map<String, Object?>>[];
 
-    // v37 至 v40 的旧本机辅助表 memory_usage 在升至 v41 时已丢弃，不再作为必读源表。
     final sourceTables = fromVersion >= 37
-        ? syncedTableNames
+        ? _legacySyncedTableNames
         : _legacyBusinessTables;
     final legacyTables = <String, Map<String, Map<String, Object?>>>{};
     for (final table in sourceTables) {
@@ -315,10 +333,6 @@ Future<_LegacySnapshot> _readLegacySnapshot(
 
     final metaRows = tables.contains('app_meta')
         ? await selectRows(oldRaw, 'app_meta')
-        : const <Map<String, Object?>>[];
-
-    final localMemoryUses = tables.contains('local_memory_use')
-        ? await selectRows(oldRaw, 'local_memory_use')
         : const <Map<String, Object?>>[];
 
     final assetLengths = <String, int>{};
@@ -372,7 +386,6 @@ Future<_LegacySnapshot> _readLegacySnapshot(
       assessments: assessmentRows,
       metaRows: metaRows,
       assetLengths: assetLengths,
-      localMemoryUses: localMemoryUses,
     );
   } finally {
     oldSqlite.close();
@@ -380,13 +393,9 @@ Future<_LegacySnapshot> _readLegacySnapshot(
 }
 
 class _V37UpgradeBundle {
-  const _V37UpgradeBundle({
-    required this.syncedRows,
-    required this.memoryUsages,
-  });
+  const _V37UpgradeBundle({required this.syncedRows});
 
   final Map<String, List<Map<String, Object?>>> syncedRows;
-  final List<Map<String, Object?>> memoryUsages;
 }
 
 _V37UpgradeBundle _transformLegacyToV37({
@@ -398,17 +407,13 @@ _V37UpgradeBundle _transformLegacyToV37({
   if (fromVersion < 36) {
     tables = _upgradeLegacyToV36Shape(tables, snapshot.assessments);
   }
-  return _projectV36ToV37(
-    tables,
-    localMemoryUses: snapshot.localMemoryUses,
-    now: now,
-  );
+  return _projectV36ToV37(tables, now: now);
 }
 
-/// v37 到 v39 没有表、列或取值转换：业务行与 memory_usage 原样复制。
+/// v37 到 v39 没有表、列或取值转换：业务行原样复制。
 _V37UpgradeBundle _identityV37(_LegacySnapshot snapshot) => _V37UpgradeBundle(
   syncedRows: {
-    for (final table in syncedTableNames)
+    for (final table in _legacySyncedTableNames)
       table: [
         for (final row
             in snapshot.legacyTables[table]?.values ??
@@ -416,12 +421,6 @@ _V37UpgradeBundle _identityV37(_LegacySnapshot snapshot) => _V37UpgradeBundle(
           Map<String, Object?>.from(row),
       ],
   },
-  memoryUsages: [
-    for (final row
-        in snapshot.legacyTables['memory_usage']?.values ??
-            const <Map<String, Object?>>[])
-      Map<String, Object?>.from(row),
-  ],
 );
 
 /// 升至 schema 40（ADR-0152）：
@@ -506,10 +505,7 @@ _V37UpgradeBundle _projectToV40(_V37UpgradeBundle bundle) {
     'knowledge_tag': tagsByNewId.values.toList(growable: false),
     'question_tag': linksByNewId.values.toList(growable: false),
   };
-  return _V37UpgradeBundle(
-    syncedRows: nextSynced,
-    memoryUsages: bundle.memoryUsages,
-  );
+  return _V37UpgradeBundle(syncedRows: nextSynced);
 }
 
 /// 升至 schema 41（ADR-0153）：
@@ -555,7 +551,314 @@ _V37UpgradeBundle _projectToV41(_V37UpgradeBundle bundle) {
     'study_log': nextStudyLogs,
     'memory': nextMemories,
   };
-  return _V37UpgradeBundle(syncedRows: nextSynced, memoryUsages: const []);
+  return _V37UpgradeBundle(syncedRows: nextSynced);
+}
+
+/// 升至 schema 42（ADR-0154、ADR-0155）：
+/// 1. 删除 `knowledge_tag` 与 `question_tag`，标签名称合成 `question.tags`；
+/// 2. `question` 的 `conversation_id` 与 `origin_message_id` 收敛为 `origin_link`；
+/// 3. `conversation` 用 `attempt_id` 显式表达求助线程并删除 `ended_at`；
+/// 4. `attempt` 的 `max_hint_level` 收敛为 `used_hint`，删除 `redo_of_attempt_id`；
+/// 5. `message` 删除 `question_id` 与 `attempt_id`，`check` 不再作为 `help_kind`；
+/// 6. `plan_item` 只留关联题目、标题、状态与 `start_at`（取自原 `due_at`）；
+/// 7. `memory` 的 `source_kind` 与 `source_id` 合成 `ZhixinLink`；
+/// 8. `study_log` 整表丢弃，`asset_object` 不再进入新库。
+_V37UpgradeBundle _projectToV42(_V37UpgradeBundle bundle) {
+  final rows = bundle.syncedRows;
+  Map<String, Map<String, Object?>> byId(String table) => {
+    for (final row in rows[table] ?? const <Map<String, Object?>>[])
+      '${row['id']}': row,
+  };
+
+  final messages = byId('message');
+  final attempts = byId('attempt');
+  final conversations = byId('conversation');
+  final questions = byId('question');
+  final tags = byId('knowledge_tag');
+
+  // 1. question.tags：只取未删除的关联，按关联创建顺序收集名称，去重后稳定排序。
+  final linksByQuestion = <String, List<Map<String, Object?>>>{};
+  for (final row in rows['question_tag'] ?? const <Map<String, Object?>>[]) {
+    if (row['deleted_at'] != null) continue;
+    final questionId = row['question_id'] as String?;
+    final tagId = row['tag_id'] as String?;
+    if (questionId == null || tagId == null) continue;
+    final tag = tags[tagId];
+    if (tag == null || tag['deleted_at'] != null) continue;
+    (linksByQuestion[questionId] ??= []).add(row);
+  }
+  final tagsByQuestion = <String, String>{};
+  for (final entry in linksByQuestion.entries) {
+    final ordered = [...entry.value]
+      ..sort((a, b) {
+        final byTime = '${a['created_at'] ?? ''}'.compareTo(
+          '${b['created_at'] ?? ''}',
+        );
+        return byTime != 0 ? byTime : '${a['id']}'.compareTo('${b['id']}');
+      });
+    final names = <String>[];
+    final seen = <String>{};
+    for (final link in ordered) {
+      final tag = tags['${link['tag_id']}'];
+      final name = _normalizedTagName('${tag?['name'] ?? ''}');
+      if (name.isEmpty) continue;
+      if (seen.add(name.toLowerCase())) names.add(name);
+    }
+    tagsByQuestion[entry.key] = jsonEncode(names);
+  }
+
+  // 2. 求助线程：没有用户消息、且消息带 attempt_id 的讨论属于该次作答。
+  final messagesByConversation = <String, List<Map<String, Object?>>>{};
+  for (final message in messages.values) {
+    if (message['deleted_at'] != null) continue;
+    final conversationId = message['conversation_id'] as String?;
+    if (conversationId == null) continue;
+    (messagesByConversation[conversationId] ??= []).add(message);
+  }
+  final candidateAttempts = <String, String>{};
+  for (final entry in messagesByConversation.entries) {
+    if (entry.value.any((message) => message['role'] == 'user')) continue;
+    final candidates = [
+      for (final message in entry.value)
+        if (message['attempt_id'] is String &&
+            attempts.containsKey(message['attempt_id']))
+          message,
+    ];
+    if (candidates.isEmpty) continue;
+    candidates.sort((a, b) {
+      final byTime = '${a['created_at'] ?? ''}'.compareTo(
+        '${b['created_at'] ?? ''}',
+      );
+      return byTime != 0 ? byTime : '${a['id']}'.compareTo('${b['id']}');
+    });
+    candidateAttempts[entry.key] = candidates.last['attempt_id'] as String;
+  }
+  // 同一个 attempt 被多条讨论命中时只保留创建最早的一条，满足唯一索引。
+  final attemptThreadConversation = <String, String>{};
+  final linkedAttempts = <String>{};
+  final orderedConversations = candidateAttempts.keys.toList()
+    ..sort((a, b) {
+      final byTime = '${conversations[a]?['created_at'] ?? ''}'.compareTo(
+        '${conversations[b]?['created_at'] ?? ''}',
+      );
+      return byTime != 0 ? byTime : a.compareTo(b);
+    });
+  for (final conversationId in orderedConversations) {
+    final attemptId = candidateAttempts[conversationId]!;
+    if (!linkedAttempts.add(attemptId)) continue;
+    attemptThreadConversation[conversationId] = attemptId;
+  }
+
+  // 3. question 行：来源讨论链接与标签数组。
+  final nextQuestions = <Map<String, Object?>>[];
+  for (final row in rows['question'] ?? const <Map<String, Object?>>[]) {
+    final id = row['id'];
+    final conversationId = row['conversation_id'] as String?;
+    final originMessageId = row['origin_message_id'] as String?;
+    String? originLink;
+    if (conversationId != null &&
+        conversations.containsKey(conversationId) &&
+        attemptThreadConversation[conversationId] == null) {
+      final messageId =
+          originMessageId != null &&
+              messages[originMessageId]?['conversation_id'] == conversationId
+          ? originMessageId
+          : null;
+      originLink = ZhixinLink.of(
+        ZhixinLinkKind.conversation,
+        conversationId,
+        messageId: messageId,
+      ).uri;
+    }
+    nextQuestions.add({
+      'id': id,
+      'goal_id': row['goal_id'],
+      'material_id': row['material_id'],
+      'page_no': row['page_no'],
+      'origin_link': originLink,
+      'stem': row['stem'] ?? '',
+      'image_hashes_json': row['image_hashes_json'] ?? '[]',
+      'reference_solution': row['reference_solution'] ?? '',
+      'tags': tagsByQuestion['$id'] ?? '[]',
+      'mastery': row['mastery'] ?? 'unmastered',
+      'interval_days': row['interval_days'] ?? 0,
+      'review_count': row['review_count'] ?? 0,
+      'next_review_at': row['next_review_at'],
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    });
+  }
+
+  // 4. attempt 行：提示层级收敛为布尔 used_hint。
+  final nextAttempts = <Map<String, Object?>>[];
+  for (final row in rows['attempt'] ?? const <Map<String, Object?>>[]) {
+    final maxHintLevel = row['max_hint_level'];
+    nextAttempts.add({
+      'id': row['id'],
+      'question_id': row['question_id'],
+      'source_message_id': row['source_message_id'],
+      'answer_text': row['answer_text'] ?? '',
+      'solution_note': row['solution_note'] ?? '',
+      'is_correct': row['is_correct'],
+      'used_hint': maxHintLevel is int && maxHintLevel > 0 ? 1 : 0,
+      'feedback': row['feedback'] ?? '',
+      'model_result': row['model_result'],
+      'model_basis': row['model_basis'],
+      'submitted_at': row['submitted_at'],
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    });
+  }
+
+  // 5. conversation 行：显式求助线程并删除结束时间。
+  final nextConversations = <Map<String, Object?>>[];
+  for (final row in rows['conversation'] ?? const <Map<String, Object?>>[]) {
+    final id = '${row['id']}';
+    nextConversations.add({
+      'id': row['id'],
+      'goal_id': row['goal_id'],
+      'material_id': row['material_id'],
+      'attempt_id': attemptThreadConversation[id],
+      'title': row['title'] ?? '',
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    });
+  }
+
+  // 6. message 行：删除题目与作答外键，check 不再作为帮助种类。
+  //
+  // 这里不把旧的 question_id 与 attempt_id 写进 structured_json，是已知取舍：
+  // 历史消息的聚焦信息因此不回填，升级后题目页只按 conversation.attempt_id
+  // 识别求助线程，旧自由讨论里提及本题的消息留在原讨论中，由 origin_link 回到
+  // 来源讨论查看。补写会改掉历史载荷形状，并让消息与题目之间重新出现无主引用，
+  // 所以按不回填处理。
+  final nextMessages = <Map<String, Object?>>[];
+  for (final row in rows['message'] ?? const <Map<String, Object?>>[]) {
+    final helpKind = row['help_kind'];
+    nextMessages.add({
+      'id': row['id'],
+      'conversation_id': row['conversation_id'],
+      'role': row['role'],
+      'help_kind': const {'hint', 'explain', 'grade'}.contains(helpKind)
+          ? helpKind
+          : null,
+      'content': row['content'] ?? '',
+      'image_hashes_json': row['image_hashes_json'] ?? '[]',
+      'structured_json': row['structured_json'],
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    });
+  }
+
+  // 7. plan_item 行：只留关联题目、标题、两态状态与开始时间。
+  final nextPlanItems = <Map<String, Object?>>[];
+  for (final row in rows['plan_item'] ?? const <Map<String, Object?>>[]) {
+    final questionId = row['question_id'] as String?;
+    nextPlanItems.add({
+      'id': row['id'],
+      'question_id': questionId != null && questions.containsKey(questionId)
+          ? questionId
+          : null,
+      'title': row['title'] ?? '',
+      'status': row['status'] == 'done' ? 'done' : 'todo',
+      'start_at': _optUtcIso(row['due_at']),
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    });
+  }
+
+  // 8. memory 行：来源改写为站内链接，修掉“存消息 ID、按会话 ID 查”的错位。
+  final nextMemories = <Map<String, Object?>>[];
+  for (final row in rows['memory'] ?? const <Map<String, Object?>>[]) {
+    nextMemories.add({
+      'id': row['id'],
+      'content': row['content'] ?? '',
+      'is_pinned': row['is_pinned'] ?? 0,
+      'valid_until': row['valid_until'],
+      'link': _memoryLink(
+        row,
+        messages: messages,
+        conversations: conversations,
+        questions: questions,
+        attempts: attempts,
+      ),
+      'created_at': row['created_at'],
+      'updated_at': row['updated_at'],
+      'deleted_at': row['deleted_at'],
+    });
+  }
+
+  return _V37UpgradeBundle(
+    syncedRows: {
+      'learning_goal': [
+        for (final row
+            in rows['learning_goal'] ?? const <Map<String, Object?>>[])
+          Map<String, Object?>.from(row),
+      ],
+      'material': [
+        for (final row in rows['material'] ?? const <Map<String, Object?>>[])
+          Map<String, Object?>.from(row),
+      ],
+      'material_page': [
+        for (final row
+            in rows['material_page'] ?? const <Map<String, Object?>>[])
+          Map<String, Object?>.from(row)..remove('semantic_blocks_json'),
+      ],
+      'question': nextQuestions,
+      'attempt': nextAttempts,
+      'conversation': nextConversations,
+      'message': nextMessages,
+      'plan_item': nextPlanItems,
+      'memory': nextMemories,
+    },
+  );
+}
+
+/// 标签名称写入规范化：去首尾空白、把连续空白折成一个空格。
+String _normalizedTagName(String raw) =>
+    raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+/// 记忆出处合成：优先按消息 ID 解析出会话与消息，其次按会话、题目、作答。
+String? _memoryLink(
+  Map<String, Object?> row, {
+  required Map<String, Map<String, Object?>> messages,
+  required Map<String, Map<String, Object?>> conversations,
+  required Map<String, Map<String, Object?>> questions,
+  required Map<String, Map<String, Object?>> attempts,
+}) {
+  final sourceId = row['source_id'] as String?;
+  if (sourceId == null || sourceId.isEmpty) return null;
+  switch (row['source_kind']) {
+    case 'conversation':
+      final message = messages[sourceId];
+      final conversationId = message?['conversation_id'] as String?;
+      if (conversationId != null && conversations.containsKey(conversationId)) {
+        return ZhixinLink.of(
+          ZhixinLinkKind.conversation,
+          conversationId,
+          messageId: sourceId,
+        ).uri;
+      }
+      if (conversations.containsKey(sourceId)) {
+        return ZhixinLink.of(ZhixinLinkKind.conversation, sourceId).uri;
+      }
+      return null;
+    case 'question':
+      return questions.containsKey(sourceId)
+          ? ZhixinLink.of(ZhixinLinkKind.question, sourceId).uri
+          : null;
+    case 'attempt':
+      return attempts.containsKey(sourceId)
+          ? ZhixinLink.of(ZhixinLinkKind.attempt, sourceId).uri
+          : null;
+    default:
+      return null;
+  }
 }
 
 Map<String, Map<String, Map<String, Object?>>> _upgradeLegacyToV36Shape(
@@ -663,12 +966,11 @@ Map<String, Map<String, Map<String, Object?>>> _upgradeLegacyToV36Shape(
 
 _V37UpgradeBundle _projectV36ToV37(
   Map<String, Map<String, Map<String, Object?>>> v36, {
-  required List<Map<String, Object?>> localMemoryUses,
   required DateTime now,
 }) {
   final nowIso = formatDateTime(now);
   final out = <String, List<Map<String, Object?>>>{
-    for (final name in syncedTableNames) name: [],
+    for (final name in _legacySyncedTableNames) name: [],
   };
 
   // 1. learning_goal
@@ -1016,45 +1318,7 @@ _V37UpgradeBundle _projectV36ToV37(
     });
   }
 
-  final usageAgg = <String, ({int recall, int search, String? lastUsed})>{};
-  for (final u in (v36['memory_usage'] ?? const {}).values) {
-    final memId = u['memory_id'] as String?;
-    if (memId == null || !validMemoryIds.contains(memId)) continue;
-    final cur = usageAgg[memId] ?? (recall: 0, search: 0, lastUsed: null);
-    final rCount = (u['recall_count'] as int? ?? 0) + cur.recall;
-    final sCount = (u['search_count'] as int? ?? 0) + cur.search;
-    final latest = _maxIso(
-      cur.lastUsed,
-      _maxIso(
-        _optUtcIso(u['last_recalled_at']),
-        _optUtcIso(u['last_searched_at']),
-      ),
-    );
-    usageAgg[memId] = (recall: rCount, search: sCount, lastUsed: latest);
-  }
-  for (final l in localMemoryUses) {
-    final memId = l['memory_id'] as String?;
-    if (memId == null || !validMemoryIds.contains(memId)) continue;
-    final cur = usageAgg[memId] ?? (recall: 0, search: 0, lastUsed: null);
-    final isSearch = l['kind'] == 'search';
-    final used = _optUtcIso(l['used_at']);
-    usageAgg[memId] = (
-      recall: cur.recall + (isSearch ? 0 : 1),
-      search: cur.search + (isSearch ? 1 : 0),
-      lastUsed: _maxIso(cur.lastUsed, used),
-    );
-  }
-  final usages = [
-    for (final e in usageAgg.entries)
-      {
-        'memory_id': e.key,
-        'recall_count': e.value.recall,
-        'search_count': e.value.search,
-        'last_used_at': e.value.lastUsed,
-      },
-  ];
-
-  return _V37UpgradeBundle(syncedRows: out, memoryUsages: usages);
+  return _V37UpgradeBundle(syncedRows: out);
 }
 
 Future<void> _populateUpgradedDatabaseV37(
@@ -1071,9 +1335,13 @@ Future<void> _populateUpgradedDatabaseV37(
         key == 'revision_auto_retention_from' ||
         key == 'auto_retention_from' ||
         key == 'memory_usage_started_at' ||
+        key == 'day_cutoff_hour' ||
+        key == 'focus_timer_state_json' ||
         key.startsWith('plugin.enabled.') ||
         key == 'sync_last_seq' ||
-        key == 'sync_generation') {
+        key == 'sync_generation' ||
+        key == 'sync_last_synced_at' ||
+        key == 'sync_baseline_push_started') {
       continue;
     }
     await insertRow(txn, 'app_meta', row, replace: true);
@@ -1089,14 +1357,7 @@ Future<void> _populateUpgradedDatabaseV37(
     'updated_at': stamp,
   }, replace: true);
 
-  for (final entry in snapshot.assetLengths.entries) {
-    await insertRow(txn, 'asset_object', {
-      'hash': entry.key,
-      'byte_length': entry.value,
-      'mime_type': 'application/octet-stream',
-      'created_at': stamp,
-    }, replace: true);
-  }
+  // schema 42 起附件以内容寻址目录为索引，不再写 `asset_object`。
 
   for (final table in syncedTableNames) {
     final rows = v37Data.syncedRows[table] ?? const [];
@@ -1109,6 +1370,13 @@ Future<void> _populateUpgradedDatabaseV37(
       }, replace: true);
     }
   }
+  // schema 42 是 1.0.0 冻结前最后一次破坏性结构变更：旧云端可能残留已删表
+  // 的行，升级后强制用户确认按当前世代重建云端（ADR-0154 的代价与边界）。
+  await insertRow(txn, 'app_meta', {
+    'key': 'sync_restore_pending',
+    'value': '1',
+    'updated_at': stamp,
+  }, replace: true);
 }
 
 Future<void> _verifyUpgradedDatabaseV37(
@@ -1139,6 +1407,15 @@ Future<void> _verifyUpgradedDatabaseV37(
   final fk = await db.rawQuery('PRAGMA foreign_key_check');
   if (fk.isNotEmpty) {
     throw ClientSchemaUpgradeFailed('升级后外键约束检查未通过：${fk.first['table']}');
+  }
+  final leftovers = await db.rawQuery(
+    "SELECT name FROM sqlite_master WHERE type = 'table' "
+    "AND name IN ('knowledge_tag', 'question_tag', 'study_log', 'asset_object')",
+  );
+  if (leftovers.isNotEmpty) {
+    throw ClientSchemaUpgradeFailed(
+      '升级后仍存在 schema 42 已删除的表：${leftovers.first['name']}',
+    );
   }
   for (final table in syncedTableNames) {
     final expected = expectedRows[table] ?? const [];
@@ -1182,12 +1459,6 @@ String? _optUtcIso(Object? raw) {
     if (parsed != null) return formatDateTime(parsed);
   }
   return null;
-}
-
-String? _maxIso(String? a, String? b) {
-  if (a == null) return b;
-  if (b == null) return a;
-  return a.compareTo(b) >= 0 ? a : b;
 }
 
 String _allowIn(

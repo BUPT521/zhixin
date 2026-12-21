@@ -23,7 +23,7 @@ class RecordActions {
   /// 页面传进来的上下文；对话框与提示都从这里取主题。
   final BuildContext context;
 
-  /// 改归属时列出的目标。
+  /// 改归属时列出的课程。
   final List<LearningGoal> goals;
 
   /// 写入成功之后的回调；记录页由订阅带回重读，查找页据此按当前条件重查。
@@ -58,8 +58,8 @@ class RecordActions {
       context,
       goals: goals,
       initialGoalId: record.goalId,
-      title: '这条记录属于哪个目标',
-      note: '目标用于筛选和后续建议，已有记录保持原样。',
+      title: '这条讨论属于哪个课程',
+      note: '课程用于筛选与整理，已有讨论保持原样。',
     );
     if (choice == null || !context.mounted) return;
     try {
@@ -72,7 +72,7 @@ class RecordActions {
           context,
           error,
           stack,
-          action: '更改记录的目标',
+          action: '更改讨论的课程',
           kind: 'records_goal',
           kept: '原来的归属没有改动',
           next: retryReselect,
@@ -95,7 +95,7 @@ class RecordActions {
       context: context,
       title: '清空这条记录',
       content: Text(
-        '清空“$title”后，这条记录的消息与作答会移入回收站并保留 30 天，'
+        '清空“$title”后，这条记录的消息与作答会移入回收站并保留 14 天，'
         '可以在“我的 → 回收站”还原。确定清空这条记录？',
       ),
       confirmLabel: '清空',

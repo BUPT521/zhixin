@@ -73,7 +73,6 @@ class IndexRefreshResult {
     this.failed = 0,
     this.removed = 0,
     this.total = 0,
-    this.cached = 0,
     this.failure = IndexFailure.none,
     this.embedMs = 0,
     this.writeMs = 0,
@@ -95,7 +94,6 @@ class IndexRefreshResult {
   final int failed;
   final int removed;
   final int total;
-  final int cached;
   final IndexFailure failure;
   final int embedMs;
   final int writeMs;
@@ -146,7 +144,6 @@ class SearchIndexService {
     this.queryTimeout = const Duration(seconds: 4),
     Future<VectorStore> Function(EmbeddingModelSpec spec)? storeOpener,
     this.recordFailure,
-    this.cacheWrites,
     this.shareSignature,
     bool Function()? networkAllowed,
     this.nativeHybrid = false,
@@ -180,7 +177,6 @@ class SearchIndexService {
   final Duration queryTimeout;
   final Future<VectorStore> Function(EmbeddingModelSpec spec)?
   _openStoreOverride;
-  final Future<bool> Function()? cacheWrites;
   final String Function()? shareSignature;
   final bool Function()? _allowNetwork;
 

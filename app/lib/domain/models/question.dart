@@ -1,31 +1,18 @@
-/// 独立题目与作答尝试模型（01 `question`、`attempt`、ADR-0123）。
+/// 独立题目与作答尝试模型（01 `question`、`attempt`、ADR-0154、ADR-0155）。
 library;
 
 import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
-import 'study.dart';
+import 'zhixin_link.dart';
 
 export '../rules/mastery_rules.dart'
     show
         MasteryTransition,
         QuestionMastery,
-        advanceDeliveredHintLevel,
         manualMasteryOverride,
-        maxHintLevelLimit,
-        minHintLevel,
         nextMasteryTransition,
         skippedNextReviewAt,
         Sm2State;
-
-/// 一轮复习的来处：每日复习与主动抽查的标题、跳过菜单和完成回执各按来处显示。
-enum LearningRoundKind {
-  daily('复习'),
-  active('抽查');
-
-  const LearningRoundKind(this.label);
-
-  final String label;
-}
 
 /// 模型批改或检查的结论取值（01 `attempt.model_result`）。
 enum AttemptModelResult implements CodedEnum {
@@ -52,19 +39,16 @@ class Question {
   const Question({
     required this.id,
     this.goalId,
-    this.conversationId,
-    this.originMessageId,
     this.materialId,
     this.pageNo,
+    this.originLink,
     this.stem = '',
     this.imageHashes = const [],
     this.referenceSolution = '',
     this.mastery = QuestionMastery.unmastered,
-    this.hintLevel = 0,
     this.intervalDays = 0,
     this.reviewCount = 0,
     this.nextReviewAt,
-    this.lastAttemptedAt,
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
@@ -75,27 +59,34 @@ class Question {
 
   final String id;
   final String? goalId;
-  final String? conversationId;
-  final String? originMessageId;
   final String? materialId;
   final int? pageNo;
+
+  /// 来源讨论链接（`zhixin://conversation/<id>[#<message_id>]`），无外键。
+  final ZhixinLink? originLink;
   final String stem;
   final List<String> imageHashes;
   final String referenceSolution;
+
+  /// 规范化后的标签名称数组（01 `question.tags`）。
+  final List<String> tags;
   final QuestionMastery mastery;
-  final int hintLevel;
   final int intervalDays;
   final int reviewCount;
   final DateTime? nextReviewAt;
-  final DateTime? lastAttemptedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
 
   // 只读派生与联查字段：
-  final List<KnowledgeTag> tags;
   final Attempt? lastAttempt;
   final Attempt? openDraft;
+
+  /// 来源讨论的会话主键（来自 [originLink]）。
+  String? get conversationId => originLink?.conversationId;
+
+  /// 来源讨论中精确到的那条消息主键（来自 [originLink]）。
+  String? get originMessageId => originLink?.messageId;
 
   bool get hasImages => imageHashes.isNotEmpty;
   bool get deleted => deletedAt != null;
@@ -117,39 +108,34 @@ class Question {
 
   Question copyWith({
     String? goalId,
-    String? conversationId,
     String? materialId,
     int? pageNo,
+    ZhixinLink? originLink,
     String? stem,
     List<String>? imageHashes,
     String? referenceSolution,
     QuestionMastery? mastery,
-    int? hintLevel,
     int? intervalDays,
     int? reviewCount,
     DateTime? nextReviewAt,
     bool clearNextReview = false,
-    DateTime? lastAttemptedAt,
     DateTime? updatedAt,
-    List<KnowledgeTag>? tags,
+    List<String>? tags,
     Attempt? lastAttempt,
     Attempt? openDraft,
   }) => Question(
     id: id,
     goalId: goalId ?? this.goalId,
-    conversationId: conversationId ?? this.conversationId,
-    originMessageId: originMessageId,
     materialId: materialId ?? this.materialId,
     pageNo: pageNo ?? this.pageNo,
+    originLink: originLink ?? this.originLink,
     stem: stem ?? this.stem,
     imageHashes: imageHashes ?? this.imageHashes,
     referenceSolution: referenceSolution ?? this.referenceSolution,
     mastery: mastery ?? this.mastery,
-    hintLevel: hintLevel ?? this.hintLevel,
     intervalDays: intervalDays ?? this.intervalDays,
     reviewCount: reviewCount ?? this.reviewCount,
     nextReviewAt: clearNextReview ? null : (nextReviewAt ?? this.nextReviewAt),
-    lastAttemptedAt: lastAttemptedAt ?? this.lastAttemptedAt,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
     deletedAt: deletedAt,
@@ -159,7 +145,7 @@ class Question {
   );
 }
 
-/// 一次围绕某道题目的作答、过程提示记录与批改结论（01 `attempt`）。
+/// 一次围绕某道题目的作答与批改结论（01 `attempt`）。
 class Attempt {
   const Attempt({
     required this.id,
@@ -168,11 +154,10 @@ class Attempt {
     this.answerText = '',
     this.solutionNote = '',
     this.isCorrect,
-    this.maxHintLevel = 0,
+    this.usedHint = false,
     this.feedback = '',
     this.modelResult,
     this.modelBasis,
-    this.redoOfAttemptId,
     this.submittedAt,
     this.createdAt,
     this.updatedAt,
@@ -185,11 +170,12 @@ class Attempt {
   final String answerText;
   final String solutionNote;
   final bool? isCorrect;
-  final int maxHintLevel;
+
+  /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
+  final bool usedHint;
   final String feedback;
   final AttemptModelResult? modelResult;
   final String? modelBasis;
-  final String? redoOfAttemptId;
   final DateTime? submittedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -197,12 +183,12 @@ class Attempt {
 
   bool get submitted => submittedAt != null;
   bool get isOpen => submittedAt == null;
-  bool get hintUsed => maxHintLevel > 0;
+  bool get hintUsed => usedHint;
   bool get deleted => deletedAt != null;
 
   String get judgmentLabel => switch (isCorrect) {
     null => '未判分',
-    true => hintUsed ? '提示下做对（L$maxHintLevel）' : '独立做对',
+    true => usedHint ? '提示下做对' : '独立做对',
     false => '有误',
   };
 
@@ -210,7 +196,7 @@ class Attempt {
     String? answerText,
     String? solutionNote,
     bool? isCorrect,
-    int? maxHintLevel,
+    bool? usedHint,
     String? feedback,
     AttemptModelResult? modelResult,
     String? modelBasis,
@@ -223,11 +209,10 @@ class Attempt {
     answerText: answerText ?? this.answerText,
     solutionNote: solutionNote ?? this.solutionNote,
     isCorrect: isCorrect ?? this.isCorrect,
-    maxHintLevel: maxHintLevel ?? this.maxHintLevel,
+    usedHint: usedHint ?? this.usedHint,
     feedback: feedback ?? this.feedback,
     modelResult: modelResult ?? this.modelResult,
     modelBasis: modelBasis ?? this.modelBasis,
-    redoOfAttemptId: redoOfAttemptId,
     submittedAt: submittedAt ?? this.submittedAt,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
@@ -247,6 +232,6 @@ class AttemptWithQuestion {
 Sm2State reviewMemory(List<Attempt> newestFirst) => newestFirst.reversed.fold(
   const Sm2State(),
   (state, attempt) => attempt.submitted
-      ? state.record(attempt.isCorrect, attempt.maxHintLevel)
+      ? state.record(attempt.isCorrect, attempt.usedHint)
       : state,
 );

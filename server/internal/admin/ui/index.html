@@ -99,10 +99,6 @@
         <span class="tab-label">上游来源</span>
         <span id="nav-providers-badge" class="nav-count" hidden></span>
       </button>
-      <button type="button" role="tab" id="nav-usage" data-tab="usage" aria-selected="false" aria-controls="tab-usage" tabindex="-1">
-        <span class="tab-icon" data-icon="usage" aria-hidden="true"></span>
-        <span class="tab-label">路由统计</span>
-      </button>
 
       <div class="tab-group" role="presentation">运营管理</div>
       <button type="button" role="tab" id="nav-accounts" data-tab="accounts" aria-selected="false" aria-controls="tab-accounts" tabindex="-1">
@@ -195,101 +191,6 @@
             <tbody id="providers"></tbody>
           </table>
         </div>
-      </div>
-    </section>
-
-    <section id="tab-usage" class="panel" role="tabpanel" aria-labelledby="nav-usage" hidden>
-      <div class="panel-head">
-        <div class="panel-intro">
-          <h1 class="panel-title">路由统计</h1>
-          <p id="usage-period" class="hint">统计托管模型的路由调用、成本折算与共享嵌入池命中情况。</p>
-        </div>
-        <div class="panel-actions">
-          <div class="inline-field">
-            <span class="field-caption" id="usage-days-label">范围</span>
-            <select id="usage-days" aria-labelledby="usage-days-label" data-segmented><option value="1">今天</option><option value="7" selected>最近 7 天</option><option value="30">最近 30 天</option></select>
-          </div>
-          <button id="refresh-usage" class="ghost" type="button">刷新</button>
-        </div>
-      </div>
-      <p id="usage-status" class="status-banner inline-notice" role="status" hidden></p>
-      <div id="usage-report" hidden>
-        <div class="toolbar usage-filters">
-          <label class="inline-select">用途<select id="usage-kind"><option value="all">全部用途</option><option value="chat">聊天</option><option value="embedding">嵌入</option></select></label>
-          <label class="inline-select">对外模型<select id="usage-model"></select></label>
-          <label class="inline-select">来源<select id="usage-provider"></select></label>
-          <label class="inline-select" id="usage-upstream-field" hidden>来源侧模型<select id="usage-upstream"></select></label>
-          <button id="clear-usage-filters" type="button" class="link" hidden>清除筛选</button>
-        </div>
-        <dl class="kpi-grid kpi-4">
-          <div class="kpi-card"><dt>上游 Token</dt><dd id="usage-tokens" class="kpi-value"></dd><dd id="usage-estimate" class="kpi-sub"></dd><dd id="usage-cost" class="kpi-sub"></dd><dd id="usage-cache" class="kpi-sub"></dd></div>
-          <div class="kpi-card"><dt>路由尝试</dt><dd id="usage-attempts" class="kpi-value"></dd><dd id="usage-attempt-detail" class="kpi-sub"></dd><dd id="usage-unsuccessful" class="kpi-sub"></dd></div>
-          <div class="kpi-card"><dt>路由成功率</dt><dd id="usage-success-rate" class="kpi-value"></dd><dd id="usage-successes" class="kpi-sub"></dd></div>
-          <div class="kpi-card"><dt>共享嵌入池</dt><dd id="usage-embedding-cache" class="kpi-value"></dd><dd id="usage-embedding-cache-detail" class="kpi-sub"></dd></div>
-        </dl>
-        <section class="surface-card" aria-labelledby="usage-trend">
-          <div class="card-head">
-            <div>
-              <h2 id="usage-trend">每日趋势</h2>
-              <p id="usage-day-detail" class="hint small-hint" aria-live="polite"></p>
-            </div>
-            <div class="card-head-right">
-              <div id="usage-legend" class="chart-legend">
-                <span id="legend-chat"><i class="swatch-chat"></i>聊天</span>
-                <span id="legend-embedding"><i class="swatch-embedding"></i>嵌入</span>
-              </div>
-              <label class="inline-field">指标
-                <select id="usage-metric">
-                  <option value="tokens">Token 用量</option>
-                  <option value="cost_micro_yuan">成本（微元）</option>
-                  <option value="attempts">路由尝试</option>
-                  <option value="unsuccessful">未成功尝试</option>
-                  <option value="first_attempts">首次尝试</option>
-                  <option value="failover_attempts">故障切换</option>
-                </select>
-              </label>
-            </div>
-          </div>
-          <p id="usage-chart-empty" class="empty" hidden>所选范围内没有符合筛选条件的托管调用。</p>
-          <div id="usage-chart-wrap" class="svg-chart-wrap"></div>
-        </section>
-        <section class="surface-card" aria-labelledby="usage-breakdown">
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2 id="usage-breakdown">路由明细</h2>
-              <span id="usage-table-scope" class="tag"></span>
-              <button id="clear-usage-day" class="link" type="button" hidden>查看整个区间</button>
-            </div>
-            <div class="inline-field">
-              <span class="field-caption" id="usage-group-label">聚合</span>
-              <select id="usage-group" aria-labelledby="usage-group-label" data-segmented>
-                <option value="model">按模型</option>
-                <option value="provider">按来源</option>
-                <option value="route">按路由</option>
-              </select>
-            </div>
-          </div>
-          <div class="scroll table-frame" role="region" aria-labelledby="usage-breakdown" tabindex="0">
-            <table class="grid usage-table">
-              <thead>
-                <tr>
-                  <th scope="col">名称</th>
-                  <th scope="col">种类</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-usage-sort="tokens">Token</button></th>
-                  <th scope="col">估算 Token</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-usage-sort="cost">成本</button></th>
-                  <th scope="col"><button type="button" class="sort-btn" data-usage-sort="attempts">尝试</button></th>
-                  <th scope="col">首次</th>
-                  <th scope="col">切换</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-usage-sort="unsuccessful">未成功</button></th>
-                  <th scope="col"><button type="button" class="sort-btn" data-usage-sort="rate">成功率</button></th>
-                </tr>
-              </thead>
-              <tbody id="usage-rows"></tbody>
-            </table>
-          </div>
-          <p class="hint card-footnote">每次请求的第一条实际执行路由计入首次尝试，失败后执行的后续路由计入故障切换，嵌入拆批仍按一次尝试计算。</p>
-        </section>
       </div>
     </section>
 
@@ -594,10 +495,6 @@
         <span class="bottom-bar-icon" data-icon="routes" aria-hidden="true"></span>
         <span class="bottom-bar-label">调度</span>
         <span id="mobile-models-dot" class="nav-dot" hidden aria-hidden="true"></span>
-      </button>
-      <button type="button" class="bottom-bar-btn" data-mobile-tab="usage">
-        <span class="bottom-bar-icon" data-icon="usage" aria-hidden="true"></span>
-        <span class="bottom-bar-label">统计</span>
       </button>
       <button type="button" class="bottom-bar-btn" data-mobile-tab="accounts">
         <span class="bottom-bar-icon" data-icon="accounts" aria-hidden="true"></span>

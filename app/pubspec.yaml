@@ -18,10 +18,6 @@ dependencies:
   path: ^1.9.1
   path_provider: ^2.1.6
 
-  # 命名版本名字的 NFC 规范化：两端按同一种形状比较名字与主键（ADR-0054）。
-  # 固定到具体版本：0.x 会随 Unicode 版本更换规范表，结果变化会改动名字的主键。
-  unorm_dart: 0.3.4
-
   # 导出/恢复：zip 数据包。
   archive: ^4.7.1
   crypto: ^3.0.8
@@ -52,7 +48,7 @@ dependencies:
   # 回答里的 Markdown：按段缓存，流式输出时不重解析整段；依赖要求 Flutter 3.47 以上。
   gpt_markdown: ^1.4.1
 
-  # 基础控件、路由、Markdown 与本地化，以及 Forui 没有的控件（如底部面板、日期时间选择）。
+  # 基础控件、路由、Markdown 与本地化，以及 Forui 没有的控件（如底部面板）。
   material_ui: ^1.13.0
   # iOS 与 macOS 路由过渡。
   cupertino_ui: ^1.1.7
@@ -77,7 +73,6 @@ dependencies:
   hooks: ^2.2.0
   code_assets: ^2.2.0
   native_toolchain_c: ^0.19.6
-  purepq: 1.3.0
   pdfrx: 3.7.0
 
 dev_dependencies:
@@ -112,6 +107,9 @@ flutter:
   # 提示词与请求文本独立成文件；改文案不需要改 Dart 代码。
   assets:
     - assets/prompts/
+    # 随包的《用户须知》与《隐私政策》离线正文；由 tool/sync_legal_assets.dart
+    # 从 server/internal/server/ 的两份正文生成，联网时仍优先读服务端版本。
+    - assets/legal/
   # 液态玻璃的切面：高光、轮廓与内阴影按像素法线算，Skia 与 Impeller 都能跑。
   shaders:
     - shaders/zhixin_glass_surface.frag

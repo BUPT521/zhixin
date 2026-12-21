@@ -11,7 +11,7 @@ import java.io.File
 // 卡片每次更新时读一次，按名称换主按钮的底色。
 internal object WidgetTheme {
     private const val ACCENT_FILE = "theme_accent"
-    private const val PREFS = "study_widget_theme"
+    private const val PREFS = "widget_theme"
 
     fun apply(context: Context, views: RemoteViews) {
         views.setInt(R.id.widget_primary_action, "setBackgroundResource", accent(context).pill)
@@ -23,10 +23,8 @@ internal object WidgetTheme {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("state", null) == state) return
         val manager = AppWidgetManager.getInstance(context) ?: return
-        for (provider in listOf(StudyWidget(), CameraWidget())) {
-            val ids = manager.getAppWidgetIds(ComponentName(context, provider.javaClass))
-            if (ids.isNotEmpty()) provider.onUpdate(context, manager, ids)
-        }
+        val ids = manager.getAppWidgetIds(ComponentName(context, CameraWidget::class.java))
+        if (ids.isNotEmpty()) CameraWidget().onUpdate(context, manager, ids)
         prefs.edit().putString("state", state).apply()
     }
 

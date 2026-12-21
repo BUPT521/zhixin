@@ -32,10 +32,7 @@ void main() {
     late String itemId;
     await tester.runAsync(() async {
       goalId = await scope!.testing.tasks.createGoal(title: '期末复习');
-      itemId = await scope!.testing.tasks.createItem(
-        title: '整理错题',
-        goalId: goalId,
-      );
+      itemId = await scope!.testing.tasks.createItem(title: '整理错题');
       await scope!.testing.tasks.deleteGoal(goalId);
       await scope!.testing.tasks.deleteItem(itemId);
     });
@@ -91,7 +88,7 @@ void main() {
     expect(
       await tester.runAsync(() => scope!.testing.tasks.byId(itemId)),
       isNull,
-      reason: '两次确认之后正文与本机记录一起删掉',
+      reason: '两次确认之后正文清空，只留一条不显示的墓碑',
     );
     expect(find.text('整理错题'), findsNothing);
     expect(find.text('回收站是空的'), findsOneWidget);

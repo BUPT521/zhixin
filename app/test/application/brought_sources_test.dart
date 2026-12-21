@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/application/brought_sources.dart';
+import 'package:zhixin/app_scope.dart';
 
 void main() {
   test('带入来源按业务标识记录，只保留认得的写法且不重复', () {

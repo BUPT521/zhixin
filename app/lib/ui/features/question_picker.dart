@@ -49,8 +49,7 @@ Future<String?> showQuestionPicker(
 }) async {
   final List<Question> questions;
   try {
-    final learning = AppScope.of(context).chat.learning;
-    questions = await learning.withQuestionTags(await learning.listQuestions());
+    questions = await AppScope.of(context).chat.learning.listQuestions();
   } catch (error, stack) {
     if (!context.mounted) return null;
     showToast(
@@ -89,7 +88,7 @@ String _clip(String text, int max) {
   return flat.length <= max ? flat : '${flat.substring(0, max)}…';
 }
 
-/// 题目候选：按题干与知识点在本机过滤，输入变化即时生效。
+/// 题目候选：按题干与标签在本机过滤，输入变化即时生效。
 class QuestionPicker extends StatefulWidget {
   const QuestionPicker({super.key, required this.questions});
 
@@ -119,7 +118,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
     return [
       for (final question in widget.questions)
         if (_normalize(question.stem).contains(query) ||
-            question.tags.any((tag) => _normalize(tag.name).contains(query)))
+            question.tags.any((tag) => _normalize(tag).contains(query)))
           question,
     ];
   }
@@ -137,7 +136,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
         ZhixinSearchField(
           key: const ValueKey('question-picker-search'),
           controller: _query,
-          hint: '按题干或知识点查找',
+          hint: '按题干或标签查找',
           onChanged: _apply,
           onSubmitted: _apply,
           onCleared: () => _apply(''),
@@ -177,7 +176,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
   }
 
   Widget _row(ZhixinTheme theme, Question question) {
-    final tags = question.tags.map((tag) => tag.name).join('、');
+    final tags = question.tags.join('、');
     final path = question.imageHashes.isEmpty
         ? null
         : AppScope.of(context).paths.resolveImage(question.imageHashes.first);

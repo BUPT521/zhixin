@@ -16,23 +16,23 @@ import '../design/zhixin_switch.dart';
 
 /// 弹出用户须知与隐私政策的同意对话框。
 ///
-/// [update] 为真时标题写成“用户须知有更新”，用在已经用过应用的设备上；[telemetryEnabled]
-/// 是匿名使用统计开关的初始值。两份文件的入口放在正文里，以《用户须知》与《隐私政策》
+/// [update] 为真时标题写成“用户须知有更新”，用在已经用过应用的设备上；[reportingEnabled]
+/// 是匿名使用统计与崩溃与诊断上报共用开关的初始值，默认关闭。两份文件的入口放在正文里，以《用户须知》与《隐私政策》
 /// 两条文字链出现，点开从服务端读取正文；回来之后对话框还在，已经勾选的状态不丢。
 ///
 /// 对话框不能点外面或按返回键关掉，只有“同意并继续”与“暂时退出”两个出口：
 /// 后者结束应用，不写同意也不写拒绝，下次启动重新询问。返回值是这次的选择，
 /// 结束应用时为空；对话框只有同意一个出口，所以非空即表示已经同意，并带上
-/// 匿名使用统计的开关取值。
-Future<({bool telemetryEnabled})?> showOnboardingConsent(
+/// 统一隐私上报开关的取值。
+Future<({bool reportingEnabled})?> showOnboardingConsent(
   BuildContext context, {
   required bool update,
-  required bool telemetryEnabled,
-}) => showZhixinDialog<({bool telemetryEnabled})>(
+  required bool reportingEnabled,
+}) => showZhixinDialog<({bool reportingEnabled})>(
   context: context,
   barrierDismissible: false,
   builder: (context) =>
-      _ConsentDialog(update: update, telemetryEnabled: telemetryEnabled),
+      _ConsentDialog(update: update, reportingEnabled: reportingEnabled),
 );
 
 /// 引导里要联网之前先取得同意：已经同意过当前版本就直接放行，否则弹对话框并
@@ -55,20 +55,20 @@ Future<bool> ensureOnboardingConsent(
   final choice = await showOnboardingConsent(
     context,
     update: controller.record.completed,
-    telemetryEnabled: controller.telemetryEnabled,
+    reportingEnabled: controller.reportingEnabled,
   );
   if (choice == null) return false;
-  // 先写同意文件，成功之后再写匿名统计的说明状态：同意写不进去时不能留下
-  // “已看过说明”的记录，免得下次启动把没同意的人当成已经看过匿名统计说明。
+  // 先写同意文件，成功之后再写上报的说明状态：同意写不进去时不能留下
+  // “已看过说明”的记录，免得下次启动把没同意的人当成已经看过上报说明。
   // 首页收到联网恢复后读 `noticeSeen` 会等这次写入落地，不重复弹窗。
   await controller.acceptTerms(finish: finish);
   try {
     if (!scope.dataReady) await scope.ready;
     await scope.accountServices.activeReport.completeNotice(
-      enabled: choice.telemetryEnabled,
+      enabled: choice.reportingEnabled,
       report: false,
     );
-    if (report && choice.telemetryEnabled) {
+    if (report && choice.reportingEnabled) {
       unawaited(scope.accountServices.activeReport.reportIfDue());
     }
   } catch (_) {
@@ -78,10 +78,10 @@ Future<bool> ensureOnboardingConsent(
 }
 
 class _ConsentDialog extends StatefulWidget {
-  const _ConsentDialog({required this.update, required this.telemetryEnabled});
+  const _ConsentDialog({required this.update, required this.reportingEnabled});
 
   final bool update;
-  final bool telemetryEnabled;
+  final bool reportingEnabled;
 
   @override
   State<_ConsentDialog> createState() => _ConsentDialogState();
@@ -89,7 +89,7 @@ class _ConsentDialog extends StatefulWidget {
 
 class _ConsentDialogState extends State<_ConsentDialog> {
   bool _checked = false;
-  late bool _telemetry = widget.telemetryEnabled;
+  late bool _reporting = widget.reportingEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -130,14 +130,15 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             ),
             const CardDivider(),
             ZhixinSwitch(
-              label: const Text('匿名使用统计'),
+              label: const Text('匿名使用统计与崩溃报告'),
               description: const Text(
                 '每天最多向服务端上报一次活跃：一个$telemetryCollected；'
                 '$telemetryDeviceActive'
+                '崩溃报告只含错误类型、分类与代码位置，不含学习内容。'
                 '采集范围、用途与保存期限见《隐私政策》第二部分，可在设置中随时关闭。',
               ),
-              value: _telemetry,
-              onChange: (value) => setState(() => _telemetry = value),
+              value: _reporting,
+              onChange: (value) => setState(() => _reporting = value),
             ),
           ],
         ),
@@ -153,7 +154,7 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             mainAxisSize: MainAxisSize.min,
             onPress: _checked
                 ? () =>
-                      Navigator.of(context).pop((telemetryEnabled: _telemetry))
+                      Navigator.of(context).pop((reportingEnabled: _reporting))
                 : null,
             child: const Text('同意并继续'),
           ),

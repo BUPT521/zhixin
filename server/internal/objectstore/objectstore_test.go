@@ -127,11 +127,11 @@ func TestQuarantineOrphansPaged(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	orphans := map[string]bool{"chunks/orphan-1": true, "chunks/orphan-2": true}
+	orphans := map[string]bool{"attachments/orphan-1": true, "attachments/orphan-2": true}
 
 	store := NewMemory()
 	for i := 0; i < 100; i++ {
-		key := fmt.Sprintf("chunks/obj-%03d", i)
+		key := fmt.Sprintf("attachments/obj-%03d", i)
 		if err := store.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
 			t.Fatalf("put %s: %v", key, err)
 		}
@@ -141,8 +141,8 @@ func TestQuarantineOrphansPaged(t *testing.T) {
 			t.Fatalf("put %s: %v", key, err)
 		}
 	}
-	live := func(key string) bool { return !orphans[key] && strings.HasPrefix(key, "chunks/obj-") }
-	moved, err := QuarantineOrphansPaged(ctx, store, "chunks/", live, now.Add(-time.Hour), now, log, 7)
+	live := func(key string) bool { return !orphans[key] && strings.HasPrefix(key, "attachments/obj-") }
+	moved, err := QuarantineOrphansPaged(ctx, store, "attachments/", live, now.Add(-time.Hour), now, log, 7)
 	if err != nil || moved != 2 {
 		t.Fatalf("应移动两个孤儿对象: %d %v", moved, err)
 	}
@@ -155,7 +155,7 @@ func TestQuarantineOrphansPaged(t *testing.T) {
 	// 比例超过 5% 时只写日志，一个都不移动。
 	small := NewMemory()
 	for i := 0; i < 10; i++ {
-		key := fmt.Sprintf("chunks/obj-%03d", i)
+		key := fmt.Sprintf("attachments/obj-%03d", i)
 		if err := small.PutAt(ctx, key, bytes.NewReader([]byte("x")), Info{Size: 1}, now.Add(-2*time.Hour)); err != nil {
 			t.Fatalf("put %s: %v", key, err)
 		}
@@ -165,7 +165,7 @@ func TestQuarantineOrphansPaged(t *testing.T) {
 			t.Fatalf("put %s: %v", key, err)
 		}
 	}
-	moved, err = QuarantineOrphansPaged(ctx, small, "chunks/", live, now.Add(-time.Hour), now, log, 4)
+	moved, err = QuarantineOrphansPaged(ctx, small, "attachments/", live, now.Add(-time.Hour), now, log, 4)
 	if err != nil || moved != 0 {
 		t.Fatalf("超过比例上限不应移动: %d %v", moved, err)
 	}

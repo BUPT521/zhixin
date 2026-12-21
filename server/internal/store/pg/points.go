@@ -90,22 +90,22 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 	if err != nil {
 		return llmproxy.PointsView{}, err
 	}
-	paidUsage := int64(0)
-	if limited {
-		used, err := usedCost(ctx, q, userID, date)
-		if err != nil {
-			return llmproxy.PointsView{}, err
-		}
-		paidUsage = chargeableMicroYuan(used, limit)
+	// 可用积分要扣掉两扇门的用量：应用门只算超出免费额度的部分，开放门整额
+	// （ADR-0156 决定 4）。
+	used, err := usedCost(ctx, q, userID, date)
+	if err != nil {
+		return llmproxy.PointsView{}, err
 	}
+	paidUsage := chargeableMicroYuan(used, limit, limited)
 	budget := pointBudgetFor(paidUsage, ledger.applied, ledger.available(), s.nowpay.MicroYuanPerPoint())
 	points.Remaining = budget.Points
 	return points, nil
 }
 
 // paidMicroYuan 返回免费额度之外还能预留的成本微元、是否还有积分可用，以及是否
-// 已安排一次余额刷新。余额过期时，这次预留仍按当前副本判断。
-func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, used, limit int64) (microYuan int64, hasPoints, syncing bool, err error) {
+// 已安排一次余额刷新。paidUsage 是当天两扇门按购买积分口径累计的成本微元，由
+// 调用方用 SplitCost.Chargeable 算好；余额过期时，这次预留仍按当前副本判断。
+func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, paidUsage int64) (microYuan int64, hasPoints, syncing bool, err error) {
 	if !s.balanceReady.Load() {
 		return 0, false, false, nil
 	}
@@ -120,7 +120,7 @@ func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string,
 		return 0, false, syncing, nil
 	}
 	available := ledger.available()
-	budget := pointBudgetFor(chargeableMicroYuan(used, limit), ledger.applied, available, s.nowpay.MicroYuanPerPoint())
+	budget := pointBudgetFor(paidUsage, ledger.applied, available, s.nowpay.MicroYuanPerPoint())
 	return budget.MicroYuan, available > 0 || budget.MicroYuan > 0, syncing, nil
 }
 

@@ -19,7 +19,7 @@ import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 记录类查找的范围筛选与分页：题目、材料、讨论三个范围共用“本机全部记录 /
-/// 一个目标 / 一份材料”的查找范围筛选；切换范围或在“全部”里看分组都不改检索
+/// 一门课程 / 一份材料”的查找范围筛选；切换范围或在“全部”里看分组都不改检索
 /// 口径。防抖、焦点、清空按钮与分页继续覆盖。
 void main() {
   registerWorkspaceTests();
@@ -93,7 +93,6 @@ void main() {
         SearchRange.questions => 'questions-search-field',
         SearchRange.materials => 'materials-search-field',
         SearchRange.discussions => 'discussions-search-field',
-        SearchRange.plan => 'plan-search-field',
         SearchRange.memory => 'memory-search-field',
         SearchRange.all => 'all-search-field',
       }),
@@ -117,10 +116,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets('范围筛选把题目与材料限定在选定的目标或材料里', (tester) async {
+  testWidgets('范围筛选把题目与材料限定在选定的课程或材料里', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
 
-    // 两个目标各一道题、一条讨论与一份材料，同一个词在各处都能命中。
+    // 两门课程各一道题、一条讨论与一份材料，同一个词在各处都能命中。
     await tester.runAsync(() async {
       final goalA = await scope!.testing.tasks.createGoal(title: '概率论期末');
       final goalB = await scope!.testing.tasks.createGoal(title: '线性代数作业');
@@ -184,7 +183,7 @@ void main() {
         )
         .active;
 
-    // 面板按当前的目标与材料生成，默认落在本机全部记录。
+    // 面板按当前的课程与材料生成，默认落在本机全部记录。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     expect(find.text('本机全部记录'), findsOneWidget);
@@ -202,10 +201,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
 
-    // 选目标之后面板收起，条件写成一行，结果只留下这个目标的题目。
+    // 选课程之后面板收起，条件写成一行，结果只留下这门课程的题目。
     await tester.tap(find.text('线性代数作业').last);
     await waitSheetClosed(tester);
-    await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
+    await pumpUntil(tester, find.textContaining('当前筛选：课程：线性代数作业'));
     expect(filterActive(), isTrue);
     await pumpUntilGone(tester, find.text('条件概率的方法是什么'));
     expect(find.text('矩阵的秩的方法是什么'), findsOneWidget);
@@ -235,12 +234,12 @@ void main() {
     );
     await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
 
-    // 材料范围里按目标与材料筛选，结果只留下对应的一份材料页。
+    // 材料范围里按课程与材料筛选，结果只留下对应的一份材料页。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('线性代数作业').last);
     await waitSheetClosed(tester);
-    await pumpUntil(tester, find.textContaining('当前筛选：目标：线性代数作业'));
+    await pumpUntil(tester, find.textContaining('当前筛选：课程：线性代数作业'));
     expect(filterActive(), isTrue);
     await pumpUntilGone(tester, find.text('概率论讲义 · 第 1 页'));
     expect(find.text('线性代数讲义 · 第 2 页'), findsOneWidget);
@@ -324,9 +323,9 @@ void main() {
     await pumpUntil(tester, find.text('甲目标的题'));
     await pumpUntil(tester, find.text('乙目标的题'));
 
-    // 在题目范围选甲目标；切到“全部”后，题目与材料两组都沿用这个范围。
+    // 在题目范围选一门课程；切到“全部”后，题目与材料两组都沿用这个范围。
     await chooseScope(ValueKey('records-search-filter-goal-${goals!.goalA}'));
-    await pumpUntil(tester, find.textContaining('当前筛选：目标：甲目标'));
+    await pumpUntil(tester, find.textContaining('当前筛选：课程：甲目标'));
     await pumpUntilGone(tester, find.text('乙目标的题'));
     await tapRange(SearchRange.all);
     await pumpUntil(tester, find.text('题目 · 1'));
@@ -336,9 +335,9 @@ void main() {
     expect(find.textContaining('题在甲材料里'), findsOneWidget);
     expect(find.textContaining('题在乙材料里'), findsNothing);
 
-    // 再切到材料范围：关键词与目标筛选都还在，不是从头查本机全部记录。
+    // 再切到材料范围：关键词与课程筛选都还在，不是从头查本机全部记录。
     await tapRange(SearchRange.materials);
-    await pumpUntil(tester, find.textContaining('当前筛选：目标：甲目标'));
+    await pumpUntil(tester, find.textContaining('当前筛选：课程：甲目标'));
     await pumpUntil(tester, find.textContaining('题在甲材料里'));
     expect(find.textContaining('题在乙材料里'), findsNothing);
     expect(

@@ -11,9 +11,10 @@ import 'paged_result.dart';
 import 'plan_search.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'todo_merge.dart';
 import 'user_failure.dart';
 
-/// 安排页的事项与目标。
+/// 首屏待办区块与已完成待办的事项（ADR-0154 决定 3）。
 class PlanOverview {
   const PlanOverview({
     required this.items,
@@ -26,7 +27,7 @@ class PlanOverview {
   final int doneItemCount;
 }
 
-/// 轻量待办事项与学习目标管理（ADR-0121：废除 `study_plan` 逐页计划）。
+/// 极简待办事项与课程管理（ADR-0121、ADR-0154）。
 class PlanService {
   PlanService({
     required this.tasks,
@@ -42,6 +43,20 @@ class PlanService {
 
   Future<List<LearningGoal>> goals() => tasks.goals();
   Future<List<LearningGoal>> activeGoals() => tasks.activeGoals();
+
+  /// 对话首屏待办区块订阅：未完成的待办与到期题由 [ContinueService] 一起读出，
+  /// 这里只负责人工待办这一侧的固定顺序。
+  Stream<List<PlanItem>> watchTodo({int limit = 5}) => runtime.watch(
+    tables: ScreenTables.planItems,
+    read: () => todoItems(limit: limit),
+  );
+
+  /// 未完成的待办，按开始日期升序、没有开始日期的排在后面。
+  Future<List<PlanItem>> todoItems({int limit = 5}) async {
+    if (limit <= 0) return const [];
+    final open = await tasks.items(includeDone: false);
+    return orderedTodoItems(open).take(limit).toList(growable: false);
+  }
 
   Stream<PlanOverview> watchOverview({PlanFilter filter = PlanFilter.none}) =>
       runtime.watch(
@@ -63,33 +78,14 @@ class PlanService {
   Future<PlanOverview> loadOverview({
     PlanFilter filter = PlanFilter.none,
   }) async {
-    final range = _filterDayRange(filter);
-    final dueFrom = range == null ? null : formatDateTime(range.start);
-    final dueTo = range == null ? null : formatDateTime(range.endExclusive);
-    final doneCount =
-        filter.status == null || filter.status == PlanItemStatus.done
-        ? tasks.countDone(
-            goalId: filter.goalId,
-            unassignedOnly: filter.unassignedOnly,
-            dueFrom: dueFrom,
-            dueTo: dueTo,
-          )
-        : Future.value(0);
-    final (rawItems, goals, done) = await (
-      tasks.items(
-        goalId: filter.unassignedOnly ? null : filter.goalId,
-        status: filter.status,
-        includeDone: false,
-        dueFrom: dueFrom,
-        dueTo: dueTo,
-      ),
+    final (items, goals, doneCount) = await (
+      tasks.items(status: filter.status, includeDone: false),
       tasks.goals(),
-      doneCount,
+      filter.status == null || filter.status == PlanItemStatus.done
+          ? tasks.countDone()
+          : Future.value(0),
     ).wait;
-    final items = filter.unassignedOnly
-        ? rawItems.where((item) => item.goalId == null).toList(growable: false)
-        : rawItems;
-    return PlanOverview(items: items, goals: goals, doneItemCount: done);
+    return PlanOverview(items: items, goals: goals, doneItemCount: doneCount);
   }
 
   Future<List<PlanItem>> doneItems({
@@ -100,30 +96,16 @@ class PlanService {
     if (filter.status != null && filter.status != PlanItemStatus.done) {
       return Future.value(const []);
     }
-    final range = _filterDayRange(filter);
     return tasks.doneItems(
       limit: limit,
       after: after == null ? null : _doneCursor(after),
-      goalId: filter.goalId,
-      unassignedOnly: filter.unassignedOnly,
-      dueFrom: range == null ? null : formatDateTime(range.start),
-      dueTo: range == null ? null : formatDateTime(range.endExclusive),
     );
   }
 
-  static ({String completedAt, String id}) _doneCursor(PlanItem item) => (
-    completedAt: item.completedAt == null
-        ? ''
-        : formatDateTime(item.completedAt!),
+  static ({String updatedAt, String id}) _doneCursor(PlanItem item) => (
+    updatedAt: item.updatedAt == null ? '' : formatDateTime(item.updatedAt!),
     id: item.id,
   );
-
-  ({DateTime start, DateTime endExclusive})? _filterDayRange(
-    PlanFilter filter,
-  ) {
-    final day = filter.day;
-    return day == null ? null : runtime.policy.naturalDayRange(day);
-  }
 
   Future<PagedResult<PlanSearchHit>> searchPage(
     PlanSearchQuery query, {
@@ -131,22 +113,10 @@ class PlanService {
     int pageSize = kSearchPageSize,
   }) async {
     if (query.isEmpty) return const PagedResult<PlanSearchHit>();
-    final day = query.day;
-    final range = day == null ? null : runtime.policy.naturalDayRange(day);
-    final items = await tasks.searchItems(
-      goalId: query.unassignedOnly ? null : query.goalId,
-      status: query.status,
-      dayStart: range == null ? null : formatDateTime(range.start),
-      dayEnd: range == null ? null : formatDateTime(range.endExclusive),
-    );
+    final items = await tasks.searchItems(status: query.status);
     final hits = <PlanSearchHit>[
       for (final item in items)
-        if ((!query.unassignedOnly || item.goalId == null) &&
-            planSearchMatches(
-              query.keyword,
-              title: item.title,
-              note: item.note,
-            ))
+        if (planSearchMatches(query.keyword, title: item.title))
           PlanSearchHit.item(item),
     ];
     return pagePlanSearchHits(hits, offset: offset, pageSize: pageSize);
@@ -155,27 +125,17 @@ class PlanService {
   Future<PlanItem?> itemById(String id) => tasks.byId(id);
 
   Future<WriteResult> addItem({
-    String? conversationId,
     String? questionId,
-    String? materialId,
-    int? pageNo,
     required String title,
-    String? goalId,
-    String? note,
-    DateTime? dueAt,
+    DateTime? startAt,
   }) {
     return transactions.run((txn) async {
       final id = newUuidV7();
       await tasks.createItem(
         id: id,
-        conversationId: conversationId,
         questionId: questionId,
-        materialId: materialId,
-        pageNo: pageNo,
         title: title,
-        goalId: goalId,
-        note: note ?? '',
-        dueAt: dueAt,
+        startAt: startAt,
         transaction: txn,
       );
       await receipts?.create(
@@ -186,7 +146,6 @@ class PlanService {
           'table': 'plan_item',
           'row_id': id,
         }),
-        conversationId: conversationId,
         transaction: txn,
       );
       return txn.result();
@@ -204,7 +163,7 @@ class PlanService {
       );
       await receipts?.create(
         actionKind: 'add_goal',
-        summary: '新建目标：${title.trim()}',
+        summary: '新建课程：${title.trim()}',
         undoPayloadJson: jsonEncode({
           'op': 'undo_create',
           'table': 'learning_goal',
@@ -223,15 +182,7 @@ class PlanService {
         if (current.status == status) {
           return const WriteResult.skipped('事项已经是这个状态');
         }
-        final completedAt = status == PlanItemStatus.done
-            ? runtime.policy.now
-            : null;
-        await tasks.setItemStatus(
-          id,
-          status,
-          completedAt: completedAt,
-          transaction: txn,
-        );
+        await tasks.setItemStatus(id, status, transaction: txn);
         await receipts?.create(
           actionKind: 'plan_item_status',
           summary: '${status.label}：${current.title}',
@@ -239,12 +190,7 @@ class PlanService {
             'op': 'restore_values',
             'table': 'plan_item',
             'row_id': id,
-            'values': {
-              'status': current.status.value,
-              'completed_at': current.completedAt == null
-                  ? null
-                  : formatDateTime(current.completedAt!),
-            },
+            'values': {'status': current.status.value},
           }),
           transaction: txn,
         );
@@ -254,9 +200,8 @@ class PlanService {
   Future<WriteResult> updateItem({
     required String id,
     required String title,
-    String? goalId,
-    String? note,
-    DateTime? dueAt,
+    String? questionId,
+    DateTime? startAt,
   }) {
     return transactions.run((txn) async {
       final current = await tasks.byId(id, transaction: txn);
@@ -264,9 +209,8 @@ class PlanService {
       await tasks.updateItem(
         id,
         title: title,
-        goalId: goalId,
-        note: note ?? '',
-        dueAt: dueAt,
+        questionId: questionId,
+        startAt: startAt,
         transaction: txn,
       );
       return txn.result();
@@ -297,7 +241,7 @@ class PlanService {
   }) {
     return transactions.run((txn) async {
       final goal = await tasks.goalById(id, transaction: txn);
-      if (goal == null) throw const UserFailure('未找到这个目标');
+      if (goal == null) throw const UserFailure('未找到这个课程');
       await tasks.updateGoal(
         id,
         title: title,
@@ -310,11 +254,11 @@ class PlanService {
 
   Future<WriteResult> deleteGoal(String id) => transactions.run((txn) async {
     final goal = await tasks.goalById(id, transaction: txn);
-    if (goal == null) return const WriteResult.skipped('这个目标已不存在');
+    if (goal == null) return const WriteResult.skipped('这个课程已不存在');
     await tasks.deleteGoal(id, transaction: txn);
     await receipts?.create(
       actionKind: 'delete_goal',
-      summary: '删除目标：${goal.title}',
+      summary: '删除课程：${goal.title}',
       undoPayloadJson: jsonEncode({
         'op': 'soft_delete',
         'table': 'learning_goal',
@@ -325,39 +269,30 @@ class PlanService {
     return txn.result();
   });
 
-  Future<WriteResult> linkTarget(
-    String itemId, {
-    String? questionId,
-    String? conversationId,
-  }) => transactions.run((txn) async {
-    final current = await tasks.byId(itemId, transaction: txn);
-    if (current == null) throw const UserFailure('这条事项已不存在');
-    final nextQuestion = questionId ?? current.questionId;
-    final nextConversation = conversationId ?? current.conversationId;
-    if (nextQuestion == current.questionId &&
-        nextConversation == current.conversationId) {
-      return const WriteResult.skipped('已经关联过这一条内容');
-    }
-    await txn.updateValues('plan_item', itemId, {
-      'question_id': nextQuestion,
-      'conversation_id': nextConversation,
-    });
-    final receiptId = await receipts?.create(
-      actionKind: 'link_plan_target',
-      summary: '关联学习事项：${current.title}',
-      undoPayloadJson: jsonEncode({
-        'op': 'restore_values',
-        'table': 'plan_item',
-        'row_id': itemId,
-        'values': {
-          'question_id': current.questionId,
-          'conversation_id': current.conversationId,
-        },
-      }),
-      transaction: txn,
-    );
-    return receiptId == null
-        ? txn.result()
-        : WriteResult.applied(receiptId: receiptId);
-  });
+  Future<WriteResult> linkTarget(String itemId, {String? questionId}) =>
+      transactions.run((txn) async {
+        final current = await tasks.byId(itemId, transaction: txn);
+        if (current == null) throw const UserFailure('这条事项已不存在');
+        final nextQuestion = questionId ?? current.questionId;
+        if (nextQuestion == current.questionId) {
+          return const WriteResult.skipped('已经关联过这一条内容');
+        }
+        await txn.updateValues('plan_item', itemId, {
+          'question_id': nextQuestion,
+        });
+        final receiptId = await receipts?.create(
+          actionKind: 'link_plan_target',
+          summary: '关联学习事项：${current.title}',
+          undoPayloadJson: jsonEncode({
+            'op': 'restore_values',
+            'table': 'plan_item',
+            'row_id': itemId,
+            'values': {'question_id': current.questionId},
+          }),
+          transaction: txn,
+        );
+        return receiptId == null
+            ? txn.result()
+            : WriteResult.applied(receiptId: receiptId);
+      });
 }

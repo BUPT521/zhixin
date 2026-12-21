@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:zhixin/ai/llm_config_store.dart';
+import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';
@@ -40,7 +40,7 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    await waitFor(tester, find.text('知新：问点什么，或拍一道题'), rounds: 80);
+    await waitFor(tester, find.text('问点什么，或拍一道题'), rounds: 80);
   }
 
   Future<void> ask(WidgetTester tester, String text) async {

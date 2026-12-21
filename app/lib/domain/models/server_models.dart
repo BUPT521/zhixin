@@ -660,6 +660,9 @@ class ServerRelease {
 
   /// 对 [sha256] 十六进制字符串的 Ed25519 签名（base64）。
   final String signature;
+
+  /// 服务端仍按双签写入的 ML-DSA-65 签名；客户端 1.0.0 起不参与验签，
+  /// 读到也忽略（ADR-0154 决定 6）。
   final String mlDsaSignature;
   final int size;
   final String minVersion;

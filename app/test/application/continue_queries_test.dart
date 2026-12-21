@@ -1,22 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zhixin/application/context_service.dart';
-import 'package:zhixin/application/continue_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/continue_queries.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
-import 'package:zhixin/data/repository/study_log_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
-import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/rules/time_policy.dart';
 
-import '../support/service_runtime.dart';
 import '../support/test_db.dart';
 
-/// 今天页“接着来”的只读查询：未提交草稿、材料续读、空库判断与三类合并顺序。
+/// 对话页“接着来”的只读查询：未提交草稿、材料续读、空库判断与三类合并顺序。
 void main() {
   late RawDatabase db;
   late DateTime now;
@@ -33,8 +26,7 @@ void main() {
     test('只取有内容的未提交草稿，按最近保存倒序，修改时间跟着最新', () async {
       await open();
       final queries = ContinueQueries(db);
-      final tags = KnowledgeTagRepository(db, clock: clock);
-      final questions = QuestionRepository(db, tags: tags, clock: clock);
+      final questions = QuestionRepository(db, clock: clock);
       final attempts = AttemptRepository(db, clock: clock);
 
       final first = await questions.create(stem: '第一题');
@@ -183,15 +175,11 @@ void main() {
       final queries = ContinueQueries(db);
       expect(await queries.isLibraryEmpty(), isTrue);
 
-      await QuestionRepository(
-        db,
-        tags: KnowledgeTagRepository(db, clock: clock),
-        clock: clock,
-      ).create(stem: '有题了');
+      await QuestionRepository(db, clock: clock).create(stem: '有题了');
       expect(await queries.isLibraryEmpty(), isFalse);
     });
 
-    test('只有材料、讨论、事项、目标或学习记录也不是空库', () async {
+    test('只有材料、讨论、事项或目标也不是空库', () async {
       Future<bool> after(Future<void> Function() seed) async {
         await open();
         await seed();
@@ -222,89 +210,8 @@ void main() {
         ),
         isFalse,
       );
-      expect(
-        await after(
-          () => StudyLogRepository(db, clock: clock).insert(
-            mode: StudyLogMode.manual,
-            startedAt: now.subtract(const Duration(minutes: 30)),
-            endedAt: now,
-            durationSeconds: 30 * 60,
-          ),
-        ),
-        isFalse,
-      );
     });
   });
 
-  group('继续入口合并', () {
-    test('草稿、材料与讨论按最近时间混排并只取前三条', () async {
-      await open();
-      final tags = KnowledgeTagRepository(db, clock: clock);
-      final questions = QuestionRepository(db, tags: tags, clock: clock);
-      final attempts = AttemptRepository(db, clock: clock);
-      final materials = MaterialRepository(db, clock: clock);
-      final conversations = ConversationRepository(db, clock: clock);
-
-      final questionId = await questions.create(stem: '最早保存的题');
-      now = DateTime.utc(2026, 12, 17, 9, 5);
-      final draft = await attempts.ensureOpen(questionId, draftText: '草稿');
-      now = DateTime.utc(2026, 12, 17, 9, 10);
-      final materialId = await materials.create(
-        title: '中午读的讲义',
-        totalPages: 30,
-      );
-      await materials.setLastReadPage(materialId, 12);
-      now = DateTime.utc(2026, 12, 17, 9, 20);
-      final conversationId = await conversations.create(title: '最新的讨论');
-
-      final service = ContinueService(
-        conversations: conversations,
-        queries: ContinueQueries(db),
-        activity: () async => const NowActivity(),
-        runtime: testRuntime(policy: () => TimePolicy(clock: clock)),
-      );
-      final entries = await service.load();
-      expect(entries.map((entry) => entry.key), [
-        'conversation:$conversationId',
-        'material:$materialId',
-        'draft:$questionId',
-      ]);
-      expect(entries.first, isA<ConversationContinueEntry>());
-      expect(entries[1], isA<MaterialContinueEntry>());
-      expect(entries.last, isA<DraftContinueEntry>());
-      expect(draft.id, isNotEmpty);
-
-      final home = await service.loadHome();
-      expect(home.continueEntries, hasLength(3));
-      expect(home.libraryEmpty, isFalse);
-      expect(await service.load(limit: 0), isEmpty);
-    });
-
-    test('同一时刻草稿排在材料前，材料排在讨论前', () async {
-      await open();
-      final tags = KnowledgeTagRepository(db, clock: clock);
-      final questions = QuestionRepository(db, tags: tags, clock: clock);
-      final attempts = AttemptRepository(db, clock: clock);
-      final materials = MaterialRepository(db, clock: clock);
-      final conversations = ConversationRepository(db, clock: clock);
-      now = DateTime.utc(2026, 12, 17, 10);
-      final questionId = await questions.create(stem: '题');
-      await attempts.ensureOpen(questionId, draftText: '草稿');
-      final materialId = await materials.create(title: '讲义', totalPages: 3);
-      await materials.setLastReadPage(materialId, 2);
-      await conversations.create(title: '讨论');
-      final service = ContinueService(
-        conversations: conversations,
-        queries: ContinueQueries(db),
-        activity: () async => const NowActivity(),
-        runtime: testRuntime(policy: () => TimePolicy(clock: clock)),
-      );
-      final entries = await service.load();
-      expect(entries.map((entry) => entry.runtimeType), [
-        DraftContinueEntry,
-        MaterialContinueEntry,
-        ConversationContinueEntry,
-      ]);
-    });
-  });
+  group('继续入口合并', () {});
 }

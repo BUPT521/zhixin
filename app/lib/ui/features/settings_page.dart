@@ -9,7 +9,6 @@ import '../../app_scope.dart';
 import '../../application/persona_catalog.dart';
 import '../../application/settings_service.dart';
 import '../../application/update_check_service.dart';
-import '../../domain/rules/time_policy.dart';
 import '../../platform/app_info.dart';
 import '../design/accent_picker.dart';
 import '../shared/copy.dart';
@@ -22,7 +21,6 @@ import 'update_notice.dart';
 import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
-import '../design/zhixin_select.dart';
 
 /// 设置：学习、外观、诊断与危险操作。
 ///
@@ -53,8 +51,7 @@ class _SettingsPageState extends State<SettingsPage> {
   ThemeMode _themeMode = ThemeMode.system;
   ZhixinAccent _themeAccent = kDefaultAccent;
 
-  bool _reportCrashes = true;
-  bool _reportUsage = true;
+  bool _reporting = false;
   String? _activeStyleLabel;
 
   /// 手动检查更新进行中：按钮禁用，副标题改成读取状态。
@@ -66,10 +63,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 首屏已经从预读结果填过；设置项的订阅第一次回来之前不再摆骨架。
   final bool _prewarmed = false;
 
-  /// 本页正在显示的截止小时：点选之后先换它，库里的值读回来或者保存失败时清掉。
-  int? _cutoffHour;
-
-  /// 库里设置项的订阅：截止小时与拍照方式随写入更新（ADR-0014）。
+  /// 库里设置项的订阅：拍照方式随写入更新（ADR-0014）。
   Stream<SettingsView>? _stream;
 
   @override
@@ -112,9 +106,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onSettings(SettingsView settings) {
-    // 读回来的截止小时就是刚点选的那个，本页的临时值不再需要；LiveView 已经排了
-    // 这一次重建，这里只改字段。
-    if (_cutoffHour == settings.cutoffHour) _cutoffHour = null;
     if (_notices.loadFailure == null) return;
     _notices.clearLoadFailure();
   }
@@ -194,8 +185,8 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 读本机保存的诊断设置与开发者模式是否已经解锁。
   Future<void> _loadLocal(AppScopeState scope) async {
     try {
-      final reportCrashes = await scope.settings.edit.crashReporting();
-      final reportUsage = await scope.accountServices.activeReport.enabled();
+      // 匿名使用统计与崩溃与诊断上报共用一个开关，默认关闭（ADR-0154 决定 4）。
+      final reporting = await scope.accountServices.activeReport.enabled();
       final developerMode = await scope.accountServices.account.developerMode();
       final personas = scope.settings.personas;
       await personas.load();
@@ -206,8 +197,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _developerMode = developerMode;
-        _reportCrashes = reportCrashes;
-        _reportUsage = reportUsage;
+        _reporting = reporting;
         _activeStyleLabel = activeStyleLabel;
         _loading = false;
       });
@@ -308,9 +298,9 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       title: '清空全部记录',
       content: const Text(
-        '将删除目标、题目、作答、事项、记忆、讨论记录、图片和保存的版本，'
-        '以及本机语义索引，且无法撤销。模型配置与外观会保留，人格、截止时间'
-        '等设置回到默认。确定清空？',
+        '将删除课程、题目、作答、事项、记忆、讨论记录、图片和保存的版本，'
+        '以及本机语义索引，且无法撤销。模型配置与外观会保留，人格等设置回到'
+        '默认。确定清空？',
       ),
       confirmLabel: '清空',
       destructive: true,
@@ -367,17 +357,13 @@ class _SettingsPageState extends State<SettingsPage> {
     final theme = context.zhixin;
     // 未同意用户须知时应用不联网，更新检查的入口一并停用（02 第 3.1 节）。
     final networkAllowed = NetworkAllowedScope.of(context);
-    // 首读失败时按默认值显示，原因写在页面顶部的就地说明里。
-    final storedCutoff = settings?.cutoffHour ?? defaultDayCutoffHour;
-    // 点选之后先显示刚选的小时，库里的值读回来或者保存失败时再由订阅的值接手。
-    final cutoff = _cutoffHour ?? storedCutoff;
     final systemCamera = settings?.useSystemCamera ?? false;
     final sections = <WidgetBuilder>[
       if (_notices.loadFailure != null)
         (_) => InlineNotice(message: _notices.loadFailure!, onRetry: _retry),
       (_) => const SectionHeading(
         title: '学习',
-        subtitle: '每天的截止时间与拍照方式影响记录与拍题。',
+        subtitle: '拍照方式影响拍题与框选的顺序。',
         first: true,
       ),
       (_) => forui.FCard(
@@ -386,45 +372,6 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ZhixinSelect<int>(
-                value: cutoff,
-                label: '每天的截止时间',
-                description: '截止时刻前的凌晨记录计入前一天；保存后立即生效。',
-                options: {
-                  for (var hour = 0; hour <= 6; hour++) hour: '$hour 点',
-                },
-                onChange: (value) async {
-                  if (value == null || value == cutoff) return;
-                  // 截止小时写在 app_meta 里，不形成提交、没有表通知；点选之后先
-                  // 换本页的值，保存成功再换一条新流重读，失败时退回原值。
-                  setState(() => _cutoffHour = value);
-                  try {
-                    await AppScope.of(context).settings.edit
-                        .saveCutoffHour(value);
-                  } catch (error, stack) {
-                    if (!mounted || !context.mounted) return;
-                    setState(() => _cutoffHour = null);
-                    _report(
-                      SettingsArea.learning,
-                      describeFailure(
-                        context,
-                        error,
-                        stack,
-                        action: '保存每日截止时间',
-                        kind: 'settings_cutoff',
-                        kept: '截止时间保持原样',
-                        next: retryReselect,
-                      ),
-                      failed: true,
-                    );
-                    return;
-                  }
-                  if (!mounted) return;
-                  _reloadSettings();
-                  _report(SettingsArea.learning, '每日截止时间已保存');
-                },
-              ),
-              SizedBox(height: theme.space.gap),
               ZhixinSwitch(
                 label: const Text('拍照使用系统相机'),
                 description: const Text(
@@ -496,48 +443,26 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // 一个开关同时控制匿名使用统计与崩溃与诊断上报：默认关闭，
+              // 内测包与公开包同一口径（ADR-0154 决定 4）。
               ZhixinSwitch(
-                label: const Text('发送崩溃报告'),
-                description: const Text(
-                  '错误类型、分类与代码位置；不含学习内容。关闭之后立即停止上报，'
-                  '本机诊断记录仍单独保存。',
-                ),
-                value: _reportCrashes,
-                onChange: (value) async {
-                  final previous = _reportCrashes;
-                  final settings = AppScope.of(context).settings.edit;
-                  setState(() => _reportCrashes = value);
-                  try {
-                    await settings.setCrashReporting(value);
-                  } catch (_) {
-                    if (!context.mounted) return;
-                    setState(() => _reportCrashes = previous);
-                    _report(
-                      SettingsArea.diagnostics,
-                      '设置没有保存，可以再试一次',
-                      failed: true,
-                    );
-                  }
-                },
-              ),
-              const CardDivider(),
-              ZhixinSwitch(
-                label: const Text('匿名使用统计'),
+                label: const Text('匿名使用统计与崩溃报告'),
                 description: const Text(
                   '每天最多向服务端上报一次活跃：一个$telemetryCollected；'
                   '$telemetryDeviceActive'
-                  '关闭之后不再记录或上报。',
+                  '崩溃报告只含错误类型、分类与代码位置，不含学习内容。'
+                  '关闭之后立即停止记录与上报，本机诊断记录仍单独保存。',
                 ),
-                value: _reportUsage,
+                value: _reporting,
                 onChange: (value) async {
-                  final previous = _reportUsage;
-                  setState(() => _reportUsage = value);
+                  final previous = _reporting;
+                  setState(() => _reporting = value);
                   try {
                     await AppScope.of(context).accountServices.activeReport
                         .setEnabled(value);
                   } catch (_) {
                     if (!context.mounted) return;
-                    setState(() => _reportUsage = previous);
+                    setState(() => _reporting = previous);
                     _report(
                       SettingsArea.diagnostics,
                       '设置没有保存，可以再试一次',

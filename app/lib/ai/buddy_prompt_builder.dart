@@ -1,5 +1,4 @@
 import '../domain/models/buddy_protocol.dart';
-import '../domain/models/question.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
@@ -28,7 +27,6 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
       text['system.rule.grade_mode']
     else
       text['system.rule.no_grading'],
-    if (context.hideSpoilers) text['system.rule.review_guard'],
     text['system.rule.length'],
     text['system.rule.markdown'],
     text['system.rule.tools'],
@@ -44,7 +42,6 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
       text.format('system.rule.search_sources', {'tool': searchSourcesTool}),
     if (capabilities.getAttempts) text['system.rule.get_attempts'],
     if (capabilities.proposeQuestion) text['system.rule.propose_question'],
-    if (capabilities.nextSteps) text['system.rule.next_steps'],
     text['system.rule.no_goal'],
     if (capabilities.citations) text['system.rule.citations'],
     if (persona != null) text['system.rule.persona'],
@@ -87,8 +84,8 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
 
   if (context.availableTags.isNotEmpty) {
     lines.add(text['system.tags_header']);
-    for (final tag in uniqueById(context.availableTags, (t) => t.id)) {
-      lines.add(text.format('system.tag_line', {'name': tag.name}));
+    for (final tag in context.availableTags.toSet()) {
+      lines.add(text.format('system.tag_line', {'name': tag}));
     }
   }
 
@@ -174,14 +171,10 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
     );
     if (question.tags.isNotEmpty) {
       lines.add(
-        text.format('system.question_tags', {
-          'tags': question.tags.map((t) => t.name).join('、'),
-        }),
+        text.format('system.question_tags', {'tags': question.tags.join('、')}),
       );
     }
-    if (context.hideSpoilers) {
-      lines.add(text['system.review_spoiler_hidden']);
-    } else if (question.referenceSolution.trim().isNotEmpty) {
+    if (question.referenceSolution.trim().isNotEmpty) {
       lines.add(
         text.format('system.question_solution', {
           'solution': question.referenceSolution.trim(),
@@ -206,11 +199,7 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
               : text.format('system.attempt_solution', {
                   'value': attempt.solutionNote.trim(),
                 }),
-          'hint': attempt.hintUsed
-              ? text.format('system.attempt_hint', {
-                  'level': '${attempt.maxHintLevel}',
-                })
-              : '',
+          'hint': '',
           'judgment': text.format('system.attempt_judgment', {
             'label': attempt.judgmentLabel,
           }),
@@ -238,25 +227,21 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
           text.format('system.plan_line', {
             'id': item.id,
             'title': item.title,
-            'note': item.note.trim().isEmpty
-                ? ''
-                : text.format('system.plan_note', {'note': item.note.trim()}),
-            'due': item.dueAt == null
+            'due': item.startAt == null
                 ? ''
                 : text.format('system.plan_due', {
-                    'date': formatDateTime(item.dueAt!),
+                    'date': formatDateTime(item.startAt!),
                   }),
+            'note': '',
           }),
         );
       }
     }
   }
 
-  final recent = context.hideSpoilers
-      ? const <AttemptWithQuestion>[]
-      : context.recentAttempts
-            .where((entry) => attemptIds.add(entry.attempt.id))
-            .toList(growable: false);
+  final recent = context.recentAttempts
+      .where((entry) => attemptIds.add(entry.attempt.id))
+      .toList(growable: false);
   if (recent.isNotEmpty) {
     lines.add(text['system.recent_attempts']);
     for (final entry in recent) {

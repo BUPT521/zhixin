@@ -99,7 +99,7 @@ func (rt routes) GetV1Me(w http.ResponseWriter, r *http.Request)    { rt.auth.Me
 func (rt routes) DeleteV1Me(w http.ResponseWriter, r *http.Request) { rt.auth.DeleteMe(w, r) }
 
 // 模型代理的接入密钥（ADR-0063）：签发、列出与撤销都要求登录令牌，密钥本身
-// 只能调用 /v1/llm 下的模型接口。
+// 只能调用开放门 /v1/open/* 下的模型接口。
 func (rt routes) GetV1MeApiKeys(w http.ResponseWriter, r *http.Request) {
 	rt.auth.ListAPIKeys(w, r)
 }
@@ -191,11 +191,17 @@ func (rt routes) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, para
 func (rt routes) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
 	rt.llm.Embeddings(w, r, params)
 }
-func (rt routes) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsLookupParams) {
-	rt.llm.EmbeddingLookup(w, r, params)
-}
 func (rt routes) PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request) {
 	rt.llm.ParsePDF(w, r)
+}
+
+// 开放门（ADR-0156 决定 3）：只接受模型代理密钥，与应用门共用同一台代理引擎。
+func (rt routes) GetV1OpenModels(w http.ResponseWriter, r *http.Request) { rt.llm.Models(w, r) }
+func (rt routes) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
+	rt.llm.OpenResponses(w, r)
+}
+func (rt routes) PostV1OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
+	rt.llm.OpenEmbeddings(w, r)
 }
 
 // 管理接口：管理令牌由 internal/admin.Middleware 校验，这里只转发。
@@ -234,10 +240,6 @@ func (rt routes) GetAdminV1ErrorsIssuesIdEvents(w http.ResponseWriter, r *http.R
 }
 func (rt routes) GetAdminV1ErrorsIssuesIdEventsEventId(w http.ResponseWriter, r *http.Request, id, eventID string) {
 	rt.errorsAdmin.GetEvent(w, r, id, eventID)
-}
-
-func (rt routes) GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1UsageParams) {
-	rt.llmAdmin.Usage(w, r, params)
 }
 
 func (rt routes) GetAdminV1Accounts(w http.ResponseWriter, r *http.Request, params api.GetAdminV1AccountsParams) {

@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/coded_enum.dart';
@@ -28,7 +27,7 @@ void expectRoundTrip<T extends CodedEnum>({
 }
 
 void main() {
-  test('事项、题目掌握度与学习时长模式枚举未知值回落到未知', () {
+  test('事项状态与题目四档掌握度枚举未知值回落到未知', () {
     expectRoundTrip(
       values: PlanItemStatus.values,
       unknown: PlanItemStatus.unknown,
@@ -39,14 +38,9 @@ void main() {
       unknown: QuestionMastery.unknown,
       fromValue: QuestionMastery.fromValue,
     );
-    expectRoundTrip(
-      values: StudyLogMode.values,
-      unknown: StudyLogMode.unknown,
-      fromValue: StudyLogMode.fromValue,
-    );
   });
 
-  test('材料、消息、作答结论与记忆来源枚举各自回落到未知值', () {
+  test('材料、消息与作答结论枚举各自回落到未知值', () {
     expectRoundTrip(
       values: MaterialSourceKind.values,
       unknown: MaterialSourceKind.unknown,
@@ -66,11 +60,6 @@ void main() {
       values: AttemptModelResult.values,
       unknown: AttemptModelResult.unknown,
       fromValue: AttemptModelResult.fromValue,
-    );
-    expectRoundTrip(
-      values: MemorySourceKind.values,
-      unknown: MemorySourceKind.unknown,
-      fromValue: MemorySourceKind.fromValue,
     );
     expectRoundTrip(
       values: EvidenceKind.values,

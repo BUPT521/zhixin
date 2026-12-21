@@ -1,8 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/application/persona_catalog.dart';
-import 'package:zhixin/application/settings_persona_store.dart';
 import 'package:zhixin/data/repository/settings_repository.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
@@ -83,6 +83,13 @@ void main() {
     // 初次写入放在显式初始化入口。
     await catalog.ensureInitialized();
     expect(store.values[personaItemsKey], isNotNull, reason: '初始化时写入内置人格');
+    expect(
+      store.values[personaActiveKey],
+      defaultPersonaId,
+      reason: '首次初始化默认启用内置“温和讲题”',
+    );
+    expect(catalog.activeId, 'calm-teacher');
+    expect(catalog.active!.name, '温和讲题');
 
     await catalog.setActive('brief-coach');
     expect(store.values[personaActiveKey], 'brief-coach');
@@ -244,7 +251,8 @@ void main() {
 
     await catalog.ensureInitialized();
     expect(await settings.metadata(personaItemsKey), isNotNull);
-    expect(await settings.metadata(personaActiveKey), isNull);
+    expect(await settings.metadata(personaActiveKey), defaultPersonaId);
+    expect(catalog.active!.name, '温和讲题');
 
     await catalog.setActive('calm-teacher');
     expect(await settings.metadata(personaActiveKey), 'calm-teacher');
@@ -322,11 +330,23 @@ void main() {
       'socratic-guide',
       'outline-reviewer',
     ]);
-    expect(catalog.active, isNull);
+    expect(catalog.activeId, defaultPersonaId, reason: '清空后重新初始化回到默认人格');
     expect(
       await settings.metadata(personaItemsKey),
       isNotNull,
       reason: '显式初始化把内置人格写回 app_meta',
     );
+  });
+
+  test('已有清单但没有启用项时不替用户自动启用人格', () async {
+    final store = _MemoryPersonaStore();
+    store.values[personaItemsKey] = encodePersonaItems(builtinPersonas);
+    final catalog = PersonaCatalog(store: store);
+
+    await catalog.ensureInitialized();
+
+    expect(catalog.items, hasLength(4));
+    expect(catalog.active, isNull, reason: '已有配置的设备保持用户原来的停用状态');
+    expect(store.values[personaActiveKey], isNull);
   });
 }

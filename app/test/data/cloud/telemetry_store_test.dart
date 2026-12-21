@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/cloud/telemetry_store.dart';
 
-/// 匿名活跃上报的本机状态：安装标识只生成一次，默认开启，说明与日期都按文件
-/// 保存；文件损坏时退回空状态，不影响启动。
+/// 隐私上报的本机状态：安装标识只生成一次，统一开关默认关闭，说明与日期都按
+/// 文件保存；文件损坏时退回空状态，不影响启动。
 void main() {
   late Directory directory;
   late TelemetryStore store;
@@ -26,10 +26,10 @@ void main() {
     expect(await store.installId(), first);
   });
 
-  test('默认开启，关闭之后读出关闭状态', () async {
-    expect(await store.enabled(), isTrue);
-    await store.setEnabled(false);
+  test('默认关闭，打开之后读出打开状态', () async {
     expect(await store.enabled(), isFalse);
+    await store.setEnabled(true);
+    expect(await store.enabled(), isTrue);
   });
 
   test('首次说明默认没看过，看过之后不再弹出', () async {
@@ -50,7 +50,7 @@ void main() {
   test('文件损坏时按空状态处理', () async {
     await File(store.path).parent.create(recursive: true);
     await File(store.path).writeAsString('not-json');
-    expect(await store.enabled(), isTrue);
+    expect(await store.enabled(), isFalse);
     expect(await store.lastReportDay(), isNull);
     expect(await store.installId(), hasLength(32));
   });
@@ -100,17 +100,17 @@ void main() {
   });
 
   test('功能位按自然日去重保存，发送记录只覆盖已经发送的集合', () async {
-    expect(await store.recordFeature('2026-11-18', 'records'), isTrue);
-    expect(await store.recordFeature('2026-11-18', 'records'), isFalse);
+    expect(await store.recordFeature('2026-11-18', 'library'), isTrue);
+    expect(await store.recordFeature('2026-11-18', 'library'), isFalse);
     expect(await store.recordFeature('2026-11-18', 'search'), isTrue);
     expect(
       await store.recordFeature('2026-11-18', 'not_in_whitelist'),
       isFalse,
     );
-    expect(await store.usedFeatures('2026-11-18'), {'records', 'search'});
-    expect(await store.unreportedFeatures('2026-11-18'), {'records', 'search'});
+    expect(await store.usedFeatures('2026-11-18'), {'library', 'search'});
+    expect(await store.unreportedFeatures('2026-11-18'), {'library', 'search'});
 
-    await store.markFeaturesReported('2026-11-18', {'records'});
+    await store.markFeaturesReported('2026-11-18', {'library'});
     expect(await store.unreportedFeatures('2026-11-18'), {'search'});
     // 请求进行期间新增的功能不被记为已发送。
     expect(await store.recordFeature('2026-11-18', 'memory'), isTrue);
@@ -120,8 +120,8 @@ void main() {
     final raw = (jsonDecode(await File(store.path).readAsString()) as Map)
         .cast<String, Object?>();
     expect(raw['feature_day'], '2026-11-18');
-    expect(raw['features'], ['records', 'search', 'memory']);
-    expect(raw['reported_features'], ['records', 'search']);
+    expect(raw['features'], ['library', 'search', 'memory']);
+    expect(raw['reported_features'], ['library', 'search']);
 
     expect(await store.recordFeature('2026-11-19', 'ai_chat'), isTrue);
     expect(await store.usedFeatures('2026-11-19'), {'ai_chat'});

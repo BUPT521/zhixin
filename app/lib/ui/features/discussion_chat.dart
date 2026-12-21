@@ -33,7 +33,7 @@ import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_toast.dart';
 
-/// 同一条讨论的聊天页：文字或图片发起、继续、接受下一步、选择归属。
+/// 同一条讨论的聊天页：文字或图片发起、继续、选择归属与转存为笔记。
 ///
 /// 调用方必须给出 `conversationId` 或把 `startNew` 设为 true，不存在第三种状态，
 /// 因此打开页面时不会悄悄接上别的讨论。状态与业务流由 [DiscussionController] 管理，
@@ -50,7 +50,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.emptyHint = '提出问题或添加题目图片即可开始。上方可以先选目标和材料，不选也行。',
+    this.emptyHint = '提出问题、拍一道题或导入一份材料即可开始。上方可以先选课程和材料，不选也行。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -538,7 +538,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
               _controller.onConversationError(context, error, stack),
           builder: (context, data, loading) {
             final theme = context.zhixin;
-            // 手机横屏只有三百来点高：目标、材料与查找胶囊并进标题行，
+            // 手机横屏只有三百来点高：课程、材料与查找胶囊并进标题行，
             // 不再单独占一行，消息区多出一行高度。
             final inlineContext =
                 TabScaffold.hasShortBody(context) &&
@@ -550,10 +550,18 @@ class _DiscussionChatState extends State<DiscussionChat> {
                 goalId: _controller.goalId,
                 goals: _controller.goals,
                 materialLabel: _controller.materialLabel,
-                closed: _controller.record?.open == false,
                 sending: _controller.reply.sending,
                 onChooseGoal: () => _controller.chooseGoal(context),
                 onChooseMaterial: () => _controller.chooseMaterial(context),
+                helpStem: _controller.threadQuestion?.displayStem,
+                onOpenHelpQuestion: _controller.threadQuestion == null
+                    ? null
+                    : () => _controller.openThreadQuestion(context),
+                originTitle: _controller.threadOrigin?.displayTitle,
+                onOpenOrigin: _controller.threadOrigin == null
+                    ? null
+                    : () => _controller.openThreadOrigin(context),
+                originMissing: _controller.threadOriginMissing,
               );
             }
 
@@ -589,7 +597,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
                         );
                       }
                     },
-                    onEnd: () => _controller.end(context),
                     onOpenSearch: _controller.openSearch,
                     searchOpen: _controller.search.open,
                   ),
@@ -613,7 +620,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                 if (bar == null) {
                                   return const SizedBox.shrink();
                                 }
-                                // 目标、材料、查找与结束状态这一行随记录读完才出现，按
+                                // 课程、材料、求助与查找这一行随记录读完才出现，按
                                 // 高度展开，消息列表不在一帧里被它挤下去。
                                 return ExpandReveal(
                                   visible: true,
@@ -739,11 +746,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                       .busy,
                                                   sending:
                                                       _controller.reply.sending,
-                                                  conversationClosed:
-                                                      _controller
-                                                          .record
-                                                          ?.open ==
-                                                      false,
                                                   onClearBroughtSources: () =>
                                                       _controller
                                                           .clearBroughtSources(
@@ -1089,19 +1091,9 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   }
 
   @override
-  void linkQuestion(Question question) {
-    PlanActions.linkRecord(
-      _state.context,
-      question.conversationId,
-      questionId: question.id,
-    );
-  }
-
-  @override
   void createItemForQuestion(Question question) {
     PlanActions.createItem(
       _state.context,
-      conversationId: question.conversationId,
       questionId: question.id,
       suggestedTitle: question.displayStem,
     );
@@ -1128,12 +1120,15 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   void undoMemory(MemoryItemView item) => _c.undoMemory(_state.context, item);
 
   @override
-  void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) =>
-      _c.acceptSuggestion(_state.context, suggestion, start: start);
+  ValueChanged<ChatMessage>? get onSaveAsNote =>
+      (message) => _c.saveAsNote(_state.context, message);
 
   @override
-  void dismissSuggestion(PendingSuggestion suggestion) =>
-      _c.dismissSuggestion(_state.context, suggestion);
+  bool isNoteSaved(ChatMessage message) {
+    final receiptId = message.payload?.noteReceiptId;
+    if (receiptId == null) return false;
+    return _c.changes.any((change) => change.receiptId == receiptId);
+  }
 
   @override
   void acceptProposal(PendingQuestionProposal proposal) =>

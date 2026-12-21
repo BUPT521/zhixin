@@ -210,6 +210,7 @@ const (
 	ProblemCodeInvalidCode             ProblemCode = "invalid_code"
 	ProblemCodeInvalidCredentials      ProblemCode = "invalid_credentials"
 	ProblemCodeInvalidRequest          ProblemCode = "invalid_request"
+	ProblemCodeKeyRequired             ProblemCode = "key_required"
 	ProblemCodeKeyScopeDenied          ProblemCode = "key_scope_denied"
 	ProblemCodeModelNotAllowed         ProblemCode = "model_not_allowed"
 	ProblemCodeNotFound                ProblemCode = "not_found"
@@ -244,6 +245,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeInvalidCredentials:
 		return true
 	case ProblemCodeInvalidRequest:
+		return true
+	case ProblemCodeKeyRequired:
 		return true
 	case ProblemCodeKeyScopeDenied:
 		return true
@@ -383,7 +386,6 @@ func (e ReadyStatus) Valid() bool {
 const (
 	Attempt      SyncTable = "attempt"
 	Conversation SyncTable = "conversation"
-	KnowledgeTag SyncTable = "knowledge_tag"
 	LearningGoal SyncTable = "learning_goal"
 	Material     SyncTable = "material"
 	MaterialPage SyncTable = "material_page"
@@ -391,8 +393,6 @@ const (
 	Message      SyncTable = "message"
 	PlanItem     SyncTable = "plan_item"
 	Question     SyncTable = "question"
-	QuestionTag  SyncTable = "question_tag"
-	StudyLog     SyncTable = "study_log"
 )
 
 // Valid indicates whether the value is a known member of the SyncTable enum.
@@ -401,8 +401,6 @@ func (e SyncTable) Valid() bool {
 	case Attempt:
 		return true
 	case Conversation:
-		return true
-	case KnowledgeTag:
 		return true
 	case LearningGoal:
 		return true
@@ -417,10 +415,6 @@ func (e SyncTable) Valid() bool {
 	case PlanItem:
 		return true
 	case Question:
-		return true
-	case QuestionTag:
-		return true
-	case StudyLog:
 		return true
 	default:
 		return false
@@ -667,7 +661,7 @@ type AdminFeatureUsage struct {
 	// ActiveInstalls 全设备日活的去重安装数（使用率分母）
 	ActiveInstalls int64 `json:"active_installs"`
 
-	// Feature records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+	// Feature library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
 	Feature string `json:"feature"`
 
 	// UsedInstalls 用过该功能的去重安装数
@@ -1112,115 +1106,6 @@ type AdminSettingsInput struct {
 	RegisterEmailDomains []string `json:"register_email_domains"`
 }
 
-// AdminUsageCache defines model for AdminUsageCache.
-type AdminUsageCache struct {
-	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
-	Daily map[string]AdminUsageCacheCounts `json:"daily"`
-
-	// Hits 查找命中的条数合计
-	Hits int64 `json:"hits"`
-
-	// Model 对外模型名
-	Model string `json:"model"`
-
-	// Writes 写入池的条数合计
-	Writes int64 `json:"writes"`
-}
-
-// AdminUsageCacheCounts defines model for AdminUsageCacheCounts.
-type AdminUsageCacheCounts struct {
-	// Hits 查找命中的条数
-	Hits int64 `json:"hits"`
-
-	// Writes 写入池的条数
-	Writes int64 `json:"writes"`
-}
-
-// AdminUsageCounts defines model for AdminUsageCounts.
-type AdminUsageCounts struct {
-	// Attempts 尝试路由的次数，嵌入拆批仍计一次
-	Attempts int64 `json:"attempts"`
-
-	// CachedTokens input_tokens 中命中上游缓存的部分，用于计算缓存命中占比
-	CachedTokens int64 `json:"cached_tokens"`
-
-	// CanceledAttempts 客户端取消或断开时未完成的尝试
-	CanceledAttempts int64 `json:"canceled_attempts"`
-
-	// CostMicroYuan 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0
-	CostMicroYuan int64 `json:"cost_micro_yuan"`
-
-	// EstimatedTokens 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减
-	EstimatedTokens int64 `json:"estimated_tokens"`
-
-	// FailoverAttempts 同一请求内首次尝试失败后实际执行的路由尝试
-	FailoverAttempts int64 `json:"failover_attempts"`
-
-	// FailoverCachedReports 故障切换后的尝试中也给出 cached_tokens 的条数
-	FailoverCachedReports int64 `json:"failover_cached_reports"`
-
-	// FailoverCachedTokens 故障切换后的输入量中命中缓存的部分
-	FailoverCachedTokens int64 `json:"failover_cached_tokens"`
-
-	// FailoverInputReports 故障切换后的尝试中来源给出输入量的条数
-	FailoverInputReports int64 `json:"failover_input_reports"`
-
-	// FailoverInputTokens 故障切换后执行的尝试报告的输入量之和
-	FailoverInputTokens int64 `json:"failover_input_tokens"`
-
-	// FirstAttempts 每次请求首次执行的路由尝试
-	FirstAttempts int64 `json:"first_attempts"`
-
-	// FirstCachedReports 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数
-	FirstCachedReports int64 `json:"first_cached_reports"`
-
-	// FirstCachedTokens 首次尝试的输入量中命中缓存的部分
-	FirstCachedTokens int64 `json:"first_cached_tokens"`
-
-	// FirstInputReports 首次尝试中来源给出输入量的条数
-	FirstInputReports int64 `json:"first_input_reports"`
-
-	// FirstInputTokens 首次尝试报告的输入量之和
-	FirstInputTokens int64 `json:"first_input_tokens"`
-
-	// InputTokens 上游报告的输入量之和；没有报告时为 0
-	InputTokens int64 `json:"input_tokens"`
-	Successes   int64 `json:"successes"`
-
-	// Tokens 原始 token 合计；按 0 结算的尝试不计入，嵌入没有用量时的估算量只记在 estimated_tokens
-	Tokens int64 `json:"tokens"`
-
-	// TruncatedAttempts 达到输出上限的尝试
-	TruncatedAttempts int64 `json:"truncated_attempts"`
-}
-
-// AdminUsageDay defines model for AdminUsageDay.
-type AdminUsageDay struct {
-	Chat      AdminUsageCounts   `json:"chat"`
-	Day       openapi_types.Date `json:"day"`
-	Embedding AdminUsageCounts   `json:"embedding"`
-}
-
-// AdminUsageReport defines model for AdminUsageReport.
-type AdminUsageReport struct {
-	// Cache 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
-	Cache    []AdminUsageCache `json:"cache"`
-	Daily    []AdminUsageDay   `json:"daily"`
-	Routes   []AdminUsageRoute `json:"routes"`
-	Timezone string            `json:"timezone"`
-}
-
-// AdminUsageRoute defines model for AdminUsageRoute.
-type AdminUsageRoute struct {
-	// Daily 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
-	Daily         map[string]AdminUsageCounts `json:"daily"`
-	Kind          ModelKind                   `json:"kind"`
-	Model         string                      `json:"model"`
-	ProviderId    string                      `json:"provider_id"`
-	UpstreamModel string                      `json:"upstream_model"`
-	Usage         AdminUsageCounts            `json:"usage"`
-}
-
 // ApiKey defines model for ApiKey.
 type ApiKey struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -1313,34 +1198,6 @@ type EmbeddingList struct {
 		PromptTokens int64 `json:"prompt_tokens"`
 		TotalTokens  int64 `json:"total_tokens"`
 	} `json:"usage"`
-}
-
-// EmbeddingLookupRequest defines model for EmbeddingLookupRequest.
-type EmbeddingLookupRequest struct {
-	// Hashes 片段文本按 UTF-8 字节计算的 SHA-256，小写十六进制
-	Hashes []string `json:"hashes"`
-	Model  string   `json:"model"`
-}
-
-// EmbeddingLookupResult defines model for EmbeddingLookupResult.
-type EmbeddingLookupResult struct {
-	// Dimensions 模型配置的维度；没有配置时取命中行的维度，全部未命中时省略
-	Dimensions *int `json:"dimensions,omitempty"`
-
-	// Model 对外模型名
-	Model string `json:"model"`
-
-	// Vectors 命中的条目，顺序与请求无关
-	Vectors []EmbeddingLookupVector `json:"vectors"`
-}
-
-// EmbeddingLookupVector defines model for EmbeddingLookupVector.
-type EmbeddingLookupVector struct {
-	// Embedding 小端序 FP16 的 base64
-	Embedding string `json:"embedding"`
-
-	// Hash 请求里的文本哈希
-	Hash string `json:"hash"`
 }
 
 // EmbeddingPurpose `query` 表示用户发出的检索查询，`document` 表示材料、题目等进入索引的文本。
@@ -1493,6 +1350,35 @@ type ModelList struct {
 
 	// Object Examples: list
 	Object string `json:"object"`
+}
+
+// OpenEmbeddingRequest defines model for OpenEmbeddingRequest.
+type OpenEmbeddingRequest struct {
+	// Dimensions 期望的向量维度；模型配置了维度时必须与配置一致
+	Dimensions *int `json:"dimensions,omitempty"`
+
+	// EncodingFormat 可选值为 `float` 或 `base64`；百炼原生接口固定返回浮点数组，`base64` 由服务端转换
+	EncodingFormat *string `json:"encoding_format,omitempty"`
+
+	// Input 一段文本或文本数组
+	Input OpenEmbeddingRequest_Input `json:"input"`
+	Model string                     `json:"model"`
+
+	// Purpose 可选，省略时按 `document` 处理。`query` 表示检索查询，`document`
+	// 表示进入索引的文本；两种用途使用同一个嵌入模型。
+	Purpose              *EmbeddingPurpose `json:"purpose,omitempty"`
+	AdditionalProperties map[string]any    `json:"-"`
+}
+
+// OpenEmbeddingRequestInput0 defines model for OpenEmbeddingRequest.Input.0.
+type OpenEmbeddingRequestInput0 = string
+
+// OpenEmbeddingRequestInput1 defines model for OpenEmbeddingRequest.Input.1.
+type OpenEmbeddingRequestInput1 = []string
+
+// OpenEmbeddingRequest_Input 一段文本或文本数组
+type OpenEmbeddingRequest_Input struct {
+	union json.RawMessage
 }
 
 // PdfParsePage defines model for PdfParsePage.
@@ -1767,12 +1653,14 @@ type SyncRebaselineResult struct {
 
 // SyncRow 服务端存储与下发的 Sync v2 行记录
 type SyncRow struct {
-	DeletedAt *time.Time       `json:"deleted_at,omitempty"`
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+
+	// Payload 按键合并后的业务行 JSON 对象；永久轻量墓碑为 null
 	Payload   *json.RawMessage `json:"payload,omitempty"`
 	RowId     string           `json:"row_id"`
 	ServerSeq int64            `json:"server_seq"`
 
-	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -1782,11 +1670,13 @@ type SyncRowInput struct {
 	// DeletedAt 非空表示为软删除墓碑
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 
-	// Payload 业务行完整 JSON 对象；软删除墓碑省略或置 null
+	// Payload 业务行 JSON 对象。服务端只要求它是对象，不按表列集合校验键：未知键原样保留，
+	// 缺少可选列允许，旧客户端少列与新客户端多列都能写入；写入胜出时按顶层键合并。
+	// 软删除墓碑省略或置 null，带 `deleted_at` 时该字段一律丢弃。
 	Payload *json.RawMessage `json:"payload,omitempty"`
 	RowId   string           `json:"row_id"`
 
-	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 
 	// UpdatedAt UTC 毫秒 ISO-8601
@@ -1800,7 +1690,7 @@ type SyncRowPushResult struct {
 	RowId     string `json:"row_id"`
 	ServerSeq int64  `json:"server_seq"`
 
-	// TableName 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+	// TableName 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 	TableName SyncTable `json:"table_name"`
 }
 
@@ -1813,7 +1703,7 @@ type SyncState struct {
 	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
 
-// SyncTable 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+// SyncTable 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
 type SyncTable string
 
 // TelemetryFeaturesPing defines model for TelemetryFeaturesPing.
@@ -1912,12 +1802,6 @@ type GetAdminV1RetentionParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
 }
 
-// GetAdminV1UsageParams defines parameters for GetAdminV1Usage.
-type GetAdminV1UsageParams struct {
-	// Days 包含今天，按服务端时区计算
-	Days *int `form:"days,omitempty" json:"days,omitempty"`
-}
-
 // PostV1AuthLoginVerificationJSONBody defines body for PostV1AuthLoginVerification for application/json ContentType.
 type PostV1AuthLoginVerificationJSONBody struct {
 	Identifier string `json:"identifier"`
@@ -1972,9 +1856,6 @@ type DeleteV1CloudJSONBody struct {
 
 // PostV1LlmEmbeddingsParams defines parameters for PostV1LlmEmbeddings.
 type PostV1LlmEmbeddingsParams struct {
-	// XZhixinEmbeddingCache 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
-	XZhixinEmbeddingCache *string `json:"X-Zhixin-Embedding-Cache,omitempty"`
-
 	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
 	// 这类可以等的后台批次；后台批次在账号并发与实例内存上只能用前台之外的
 	// 剩余容量，占不到时返回 429，由客户端稍后重试。省略时按 `query` 处理。
@@ -1982,21 +1863,13 @@ type PostV1LlmEmbeddingsParams struct {
 	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
 }
 
-// PostV1LlmEmbeddingsLookupParams defines parameters for PostV1LlmEmbeddingsLookup.
-type PostV1LlmEmbeddingsLookupParams struct {
-	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
-	// 这类可以等的后台批次；两者都只影响并发与内存的排队顺序，不改变返回内容。
-	// 省略时按 `query` 处理，旧客户端因此不受限制。
-	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
-}
-
 // PostV1LlmResponsesJSONBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONBody struct {
-	// Input 输入条目列表，使用接入密钥时也可写成一条用户消息的文本。
+	// Input 输入条目列表；开放门也接受一条用户消息的文本。
 	Input        PostV1LlmResponsesJSONBody_Input `json:"input"`
 	Instructions *string                          `json:"instructions,omitempty"`
 
-	// MaxOutputTokens 省略时接入密钥调用默认 32768，访问令牌调用默认 4096。
+	// MaxOutputTokens 省略时访问令牌调用默认 4096；开放门的默认值与边界见 `/v1/open/responses`。
 	MaxOutputTokens *int   `json:"max_output_tokens,omitempty"`
 	Model           string `json:"model"`
 
@@ -2062,6 +1935,34 @@ type PostV1MeModelQuotaPurchasesJSONBody struct {
 
 	// SkuId 取自查商品返回的档位；省略时由用户在购买页选择
 	SkuId *string `json:"sku_id,omitempty"`
+}
+
+// PostV1OpenResponsesJSONBody defines body for PostV1OpenResponses for application/json ContentType.
+type PostV1OpenResponsesJSONBody struct {
+	// Input 输入条目列表，也可以写成一条用户消息的文本。
+	Input        PostV1OpenResponsesJSONBody_Input `json:"input"`
+	Instructions *string                           `json:"instructions,omitempty"`
+
+	// MaxOutputTokens 省略时为 32768；超出 16 到 32768 时取最近的边界。
+	MaxOutputTokens *int   `json:"max_output_tokens,omitempty"`
+	Model           string `json:"model"`
+
+	// Store 接受但不使用客户端的取值；服务端转发给来源时固定写成 false
+	Store      *bool             `json:"store,omitempty"`
+	Stream     *bool             `json:"stream,omitempty"`
+	ToolChoice any               `json:"tool_choice,omitempty"`
+	Tools      *[]map[string]any `json:"tools,omitempty"`
+}
+
+// PostV1OpenResponsesJSONBodyInput0 defines model for PostV1OpenResponsesJSONBody.Input.0.
+type PostV1OpenResponsesJSONBodyInput0 = []map[string]any
+
+// PostV1OpenResponsesJSONBodyInput1 defines model for PostV1OpenResponsesJSONBody.Input.1.
+type PostV1OpenResponsesJSONBodyInput1 = string
+
+// PostV1OpenResponsesJSONBody_Input defines model for PostV1OpenResponsesJSONBody.Input.
+type PostV1OpenResponsesJSONBody_Input struct {
+	union json.RawMessage
 }
 
 // GetV1SyncDevicesParams defines parameters for GetV1SyncDevices.
@@ -2158,9 +2059,6 @@ type PostV1FeedbackJSONRequestBody = Feedback
 // PostV1LlmEmbeddingsJSONRequestBody defines body for PostV1LlmEmbeddings for application/json ContentType.
 type PostV1LlmEmbeddingsJSONRequestBody = EmbeddingRequest
 
-// PostV1LlmEmbeddingsLookupJSONRequestBody defines body for PostV1LlmEmbeddingsLookup for application/json ContentType.
-type PostV1LlmEmbeddingsLookupJSONRequestBody = EmbeddingLookupRequest
-
 // PostV1LlmResponsesJSONRequestBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONRequestBody PostV1LlmResponsesJSONBody
 
@@ -2178,6 +2076,12 @@ type PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody PostV1MeIdentitiesId
 
 // PostV1MeModelQuotaPurchasesJSONRequestBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONRequestBody PostV1MeModelQuotaPurchasesJSONBody
+
+// PostV1OpenEmbeddingsJSONRequestBody defines body for PostV1OpenEmbeddings for application/json ContentType.
+type PostV1OpenEmbeddingsJSONRequestBody = OpenEmbeddingRequest
+
+// PostV1OpenResponsesJSONRequestBody defines body for PostV1OpenResponses for application/json ContentType.
+type PostV1OpenResponsesJSONRequestBody PostV1OpenResponsesJSONBody
 
 // PutV1SyncDevicesJSONRequestBody defines body for PutV1SyncDevices for application/json ContentType.
 type PutV1SyncDevicesJSONRequestBody = SyncDeviceRename
@@ -2319,6 +2223,130 @@ func (a EmbeddingRequest) MarshalJSON() ([]byte, error) {
 	return runtime.JSONMarshal(object)
 }
 
+// Getter for additional properties for OpenEmbeddingRequest. Returns the specified
+// element and whether it was found
+func (a OpenEmbeddingRequest) Get(fieldName string) (value any, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for OpenEmbeddingRequest
+func (a *OpenEmbeddingRequest) Set(fieldName string, value any) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]any)
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for OpenEmbeddingRequest to handle AdditionalProperties
+func (a *OpenEmbeddingRequest) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := runtime.JSONUnmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["dimensions"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Dimensions)
+		if err != nil {
+			return fmt.Errorf("error reading 'dimensions': %w", err)
+		}
+		delete(object, "dimensions")
+	}
+
+	if raw, found := object["encoding_format"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.EncodingFormat)
+		if err != nil {
+			return fmt.Errorf("error reading 'encoding_format': %w", err)
+		}
+		delete(object, "encoding_format")
+	}
+
+	if raw, found := object["input"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Input)
+		if err != nil {
+			return fmt.Errorf("error reading 'input': %w", err)
+		}
+		delete(object, "input")
+	}
+
+	if raw, found := object["model"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Model)
+		if err != nil {
+			return fmt.Errorf("error reading 'model': %w", err)
+		}
+		delete(object, "model")
+	}
+
+	if raw, found := object["purpose"]; found {
+		err = runtime.JSONUnmarshal(raw, &a.Purpose)
+		if err != nil {
+			return fmt.Errorf("error reading 'purpose': %w", err)
+		}
+		delete(object, "purpose")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]any)
+		for fieldName, fieldBuf := range object {
+			var fieldVal any
+			err := runtime.JSONUnmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for OpenEmbeddingRequest to handle AdditionalProperties
+func (a OpenEmbeddingRequest) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Dimensions != nil {
+		object["dimensions"], err = runtime.JSONMarshal(a.Dimensions)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'dimensions': %w", err)
+		}
+	}
+
+	if a.EncodingFormat != nil {
+		object["encoding_format"], err = runtime.JSONMarshal(a.EncodingFormat)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'encoding_format': %w", err)
+		}
+	}
+
+	object["input"], err = runtime.JSONMarshal(a.Input)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'input': %w", err)
+	}
+
+	object["model"], err = runtime.JSONMarshal(a.Model)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'model': %w", err)
+	}
+
+	if a.Purpose != nil {
+		object["purpose"], err = runtime.JSONMarshal(a.Purpose)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'purpose': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = runtime.JSONMarshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return runtime.JSONMarshal(object)
+}
+
 // AsEmbeddingRequestInput0 returns the union data inside the EmbeddingRequest_Input as a EmbeddingRequestInput0
 func (t EmbeddingRequest_Input) AsEmbeddingRequestInput0() (EmbeddingRequestInput0, error) {
 	var body EmbeddingRequestInput0
@@ -2381,6 +2409,68 @@ func (t *EmbeddingRequest_Input) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// AsOpenEmbeddingRequestInput0 returns the union data inside the OpenEmbeddingRequest_Input as a OpenEmbeddingRequestInput0
+func (t OpenEmbeddingRequest_Input) AsOpenEmbeddingRequestInput0() (OpenEmbeddingRequestInput0, error) {
+	var body OpenEmbeddingRequestInput0
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromOpenEmbeddingRequestInput0 overwrites any union data inside the OpenEmbeddingRequest_Input as the provided OpenEmbeddingRequestInput0
+func (t *OpenEmbeddingRequest_Input) FromOpenEmbeddingRequestInput0(v OpenEmbeddingRequestInput0) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeOpenEmbeddingRequestInput0 performs a merge with any union data inside the OpenEmbeddingRequest_Input, using the provided OpenEmbeddingRequestInput0
+func (t *OpenEmbeddingRequest_Input) MergeOpenEmbeddingRequestInput0(v OpenEmbeddingRequestInput0) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsOpenEmbeddingRequestInput1 returns the union data inside the OpenEmbeddingRequest_Input as a OpenEmbeddingRequestInput1
+func (t OpenEmbeddingRequest_Input) AsOpenEmbeddingRequestInput1() (OpenEmbeddingRequestInput1, error) {
+	var body OpenEmbeddingRequestInput1
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromOpenEmbeddingRequestInput1 overwrites any union data inside the OpenEmbeddingRequest_Input as the provided OpenEmbeddingRequestInput1
+func (t *OpenEmbeddingRequest_Input) FromOpenEmbeddingRequestInput1(v OpenEmbeddingRequestInput1) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeOpenEmbeddingRequestInput1 performs a merge with any union data inside the OpenEmbeddingRequest_Input, using the provided OpenEmbeddingRequestInput1
+func (t *OpenEmbeddingRequest_Input) MergeOpenEmbeddingRequestInput1(v OpenEmbeddingRequestInput1) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t OpenEmbeddingRequest_Input) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *OpenEmbeddingRequest_Input) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // AsPostV1LlmResponsesJSONBodyInput0 returns the union data inside the PostV1LlmResponsesJSONBody_Input as a PostV1LlmResponsesJSONBodyInput0
 func (t PostV1LlmResponsesJSONBody_Input) AsPostV1LlmResponsesJSONBodyInput0() (PostV1LlmResponsesJSONBodyInput0, error) {
 	var body PostV1LlmResponsesJSONBodyInput0
@@ -2439,6 +2529,68 @@ func (t PostV1LlmResponsesJSONBody_Input) MarshalJSON() ([]byte, error) {
 }
 
 func (t *PostV1LlmResponsesJSONBody_Input) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsPostV1OpenResponsesJSONBodyInput0 returns the union data inside the PostV1OpenResponsesJSONBody_Input as a PostV1OpenResponsesJSONBodyInput0
+func (t PostV1OpenResponsesJSONBody_Input) AsPostV1OpenResponsesJSONBodyInput0() (PostV1OpenResponsesJSONBodyInput0, error) {
+	var body PostV1OpenResponsesJSONBodyInput0
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPostV1OpenResponsesJSONBodyInput0 overwrites any union data inside the PostV1OpenResponsesJSONBody_Input as the provided PostV1OpenResponsesJSONBodyInput0
+func (t *PostV1OpenResponsesJSONBody_Input) FromPostV1OpenResponsesJSONBodyInput0(v PostV1OpenResponsesJSONBodyInput0) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergePostV1OpenResponsesJSONBodyInput0 performs a merge with any union data inside the PostV1OpenResponsesJSONBody_Input, using the provided PostV1OpenResponsesJSONBodyInput0
+func (t *PostV1OpenResponsesJSONBody_Input) MergePostV1OpenResponsesJSONBodyInput0(v PostV1OpenResponsesJSONBodyInput0) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsPostV1OpenResponsesJSONBodyInput1 returns the union data inside the PostV1OpenResponsesJSONBody_Input as a PostV1OpenResponsesJSONBodyInput1
+func (t PostV1OpenResponsesJSONBody_Input) AsPostV1OpenResponsesJSONBodyInput1() (PostV1OpenResponsesJSONBodyInput1, error) {
+	var body PostV1OpenResponsesJSONBodyInput1
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromPostV1OpenResponsesJSONBodyInput1 overwrites any union data inside the PostV1OpenResponsesJSONBody_Input as the provided PostV1OpenResponsesJSONBodyInput1
+func (t *PostV1OpenResponsesJSONBody_Input) FromPostV1OpenResponsesJSONBodyInput1(v PostV1OpenResponsesJSONBodyInput1) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergePostV1OpenResponsesJSONBodyInput1 performs a merge with any union data inside the PostV1OpenResponsesJSONBody_Input, using the provided PostV1OpenResponsesJSONBodyInput1
+func (t *PostV1OpenResponsesJSONBody_Input) MergePostV1OpenResponsesJSONBodyInput1(v PostV1OpenResponsesJSONBodyInput1) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t PostV1OpenResponsesJSONBody_Input) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *PostV1OpenResponsesJSONBody_Input) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
@@ -2526,9 +2678,6 @@ type ServerInterface interface {
 	// PutAdminV1Settings 更新可动态调整的实例运行配置
 	// (PUT /admin/v1/settings)
 	PutAdminV1Settings(w http.ResponseWriter, r *http.Request)
-	// GetAdminV1Usage 托管模型的每日用量与路由汇总
-	// (GET /admin/v1/usage)
-	GetAdminV1Usage(w http.ResponseWriter, r *http.Request, params GetAdminV1UsageParams)
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -2601,9 +2750,6 @@ type ServerInterface interface {
 	// PostV1LlmEmbeddings Embeddings 代理，支持批量与查询、文档用途
 	// (POST /v1/llm/embeddings)
 	PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsParams)
-	// PostV1LlmEmbeddingsLookup 批量查找已缓存的嵌入向量
-	// (POST /v1/llm/embeddings/lookup)
-	PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request, params PostV1LlmEmbeddingsLookupParams)
 	// GetV1LlmModels 当前可用的模型，OpenAI 列表格式
 	// (GET /v1/llm/models)
 	GetV1LlmModels(w http.ResponseWriter, r *http.Request)
@@ -2649,6 +2795,15 @@ type ServerInterface interface {
 	// GetV1MeModelQuotaPurchasesQuota 查询本账号在即刻收一侧的积分余额
 	// (GET /v1/me/model-quota-purchases/quota)
 	GetV1MeModelQuotaPurchasesQuota(w http.ResponseWriter, r *http.Request)
+	// PostV1OpenEmbeddings 开放门的 Embeddings 代理，标准 OpenAI 形状
+	// (POST /v1/open/embeddings)
+	PostV1OpenEmbeddings(w http.ResponseWriter, r *http.Request)
+	// GetV1OpenModels 开放门可用的模型列表，只接受模型代理密钥
+	// (GET /v1/open/models)
+	GetV1OpenModels(w http.ResponseWriter, r *http.Request)
+	// PostV1OpenResponses 开放门的 Responses 代理，标准协议、只接受模型代理密钥
+	// (POST /v1/open/responses)
+	PostV1OpenResponses(w http.ResponseWriter, r *http.Request)
 	// GetV1SyncDevices 账号的设备名册
 	// (GET /v1/sync/devices)
 	GetV1SyncDevices(w http.ResponseWriter, r *http.Request, params GetV1SyncDevicesParams)
@@ -3510,39 +3665,6 @@ func (siw *ServerInterfaceWrapper) PutAdminV1Settings(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
-// GetAdminV1Usage operation middleware
-func (siw *ServerInterfaceWrapper) GetAdminV1Usage(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetAdminV1UsageParams
-
-	// ------------- Optional query parameter "days" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "days"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAdminV1Usage(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetHealthz operation middleware
 func (siw *ServerInterfaceWrapper) GetHealthz(w http.ResponseWriter, r *http.Request) {
 
@@ -4009,25 +4131,6 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "X-Zhixin-Embedding-Cache" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Embedding-Cache")]; found {
-		var XZhixinEmbeddingCache string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Embedding-Cache", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Embedding-Cache", valueList[0], &XZhixinEmbeddingCache, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Embedding-Cache", Err: err})
-			return
-		}
-
-		params.XZhixinEmbeddingCache = &XZhixinEmbeddingCache
-
-	}
-
 	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
 		var XZhixinWorkload string
@@ -4049,47 +4152,6 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1LlmEmbeddings(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PostV1LlmEmbeddingsLookup operation middleware
-func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddingsLookup(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params PostV1LlmEmbeddingsLookupParams
-
-	headers := r.Header
-
-	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
-		var XZhixinWorkload string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Workload", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Workload", valueList[0], &XZhixinWorkload, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Workload", Err: err})
-			return
-		}
-
-		params.XZhixinWorkload = &XZhixinWorkload
-
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1LlmEmbeddingsLookup(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4382,6 +4444,48 @@ func (siw *ServerInterfaceWrapper) GetV1MeModelQuotaPurchasesQuota(w http.Respon
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetV1MeModelQuotaPurchasesQuota(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1OpenEmbeddings operation middleware
+func (siw *ServerInterfaceWrapper) PostV1OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1OpenEmbeddings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV1OpenModels operation middleware
+func (siw *ServerInterfaceWrapper) GetV1OpenModels(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1OpenModels(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1OpenResponses operation middleware
+func (siw *ServerInterfaceWrapper) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1OpenResponses(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4853,7 +4957,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/quota", wrapper.GetV1LlmQuota)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/responses", wrapper.PostV1LlmResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings", wrapper.PostV1LlmEmbeddings)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings/lookup", wrapper.PostV1LlmEmbeddingsLookup)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/open/models", wrapper.GetV1OpenModels)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/open/responses", wrapper.PostV1OpenResponses)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/open/embeddings", wrapper.PostV1OpenEmbeddings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)
@@ -4865,7 +4971,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.DeleteAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.PutAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/providers/{id}/test", wrapper.PostAdminV1ProvidersIdTest)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/usage", wrapper.GetAdminV1Usage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/key-usage", wrapper.GetAdminV1KeyUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/retention", wrapper.GetAdminV1Retention)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues", wrapper.GetAdminV1ErrorsIssues)

@@ -52,7 +52,6 @@ class ZhixinSlotSliderController {
   bool _pressed = false;
 
   bool _transit = false;
-  static const _travel = Duration(milliseconds: 96);
 
   Animation<double> get position => _position;
   Animation<double> get lift => _lift;
@@ -141,25 +140,32 @@ class ZhixinSlotSliderController {
       _position.value = target;
       return;
     }
-    _position.animateTo(target, duration: _travel, curve: Curves.easeOutCubic);
+    _position.animateTo(
+      target,
+      duration: ZhixinGlassTokens.travel,
+      curve: ZhixinGlassTokens.travelCurve,
+    );
   }
 
   void _setLift(bool active, {bool tapping = false}) {
-    final target = active ? (tapping ? 0.8 : 1.0) : 0.0;
+    final target = active
+        ? (tapping ? ZhixinGlassTokens.tappingLift : 1.0)
+        : 0.0;
     if (contextProvider().reduceMotion || _lift.value == target) {
       _lift.value = target;
       return;
     }
-    const motion = ZhixinMotion();
     // 点按时等位移基本完成再放大，避免透镜放大沿途经过的图标。
     _lift.animateTo(
       target,
       duration: tapping
-          ? _travel
-          : (active ? motion.glassRise : motion.glassSettle),
+          ? ZhixinGlassTokens.travel
+          : (active ? ZhixinGlassTokens.rise : ZhixinGlassTokens.settle),
       curve: tapping
-          ? const Interval(0.5, 1, curve: Curves.easeOut)
-          : (active ? Curves.easeOut : motion.glassSettleCurve),
+          ? ZhixinGlassTokens.tappingLiftCurve
+          : (active
+                ? ZhixinGlassTokens.liftCurve
+                : ZhixinGlassTokens.settleCurve),
     );
   }
 

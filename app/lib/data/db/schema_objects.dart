@@ -1,15 +1,13 @@
 import 'raw_executor.dart';
 import 'schema.dart';
 
-/// 当前数据库允许出现的对象（Schema 37 严格等于 17 张表与 33 个索引）。
+/// 当前数据库允许出现的对象（schema 42 严格等于 12 张表与 16 个索引）。
 ///
 /// S2 移除类 Git 版本引擎后，本地库不再动态创建 `rev_stage_*` 暂存表、
 /// `rev_capture_*` 触发器或任何视图，恢复预检拒绝一切计划外的数据库对象。
 Set<String> allowedDatabaseTableNames() => {...schemaTableNames()};
 
 Set<String> allowedDatabaseIndexNames() => {...schemaIndexNames()};
-
-Set<String> allowedDatabaseTriggerNames() => const {};
 
 /// 列出不在允许清单里的数据库对象；空表示结构与当前程序一致。
 Future<List<String>> unexpectedDatabaseObjects(RawExecutor db) async {

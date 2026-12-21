@@ -9,7 +9,6 @@ import '../application/context_service.dart';
 import '../application/discussion_service.dart';
 import '../application/embedding_settings.dart';
 import '../application/feedback_service.dart';
-import '../application/focus_timer.dart';
 import '../application/learning_service.dart';
 import '../application/material_service.dart';
 import '../application/memory_service.dart';
@@ -18,7 +17,6 @@ import '../application/plan_service.dart';
 import '../application/search_index_service.dart';
 import '../application/search_service.dart';
 import '../application/settings_service.dart';
-import '../application/study_log_service.dart';
 import '../application/sync_service.dart';
 import '../application/trash_service.dart';
 import '../application/undo_service.dart';
@@ -62,20 +60,11 @@ class ChatServices {
   final ContextService context;
 }
 
-/// 安排、学习时长与首页继续入口。
+/// 极简待办与首页继续入口。
 class StudyServices {
-  const StudyServices({
-    required this.plan,
-    required this.studyLogs,
-    required this.focus,
-    required this.continueLast,
-  });
+  const StudyServices({required this.plan, required this.continueLast});
 
   final PlanService plan;
-  final StudyLogService studyLogs;
-
-  /// 专注计时的跨页读数；工作区与材料页的顶栏共用同一份状态。
-  final FocusTimer focus;
   final ContinueService continueLast;
 }
 
@@ -163,36 +152,6 @@ class DataServices {
   /// 兼容已经持有包字节的预检入口；生产恢复走 [inspectRestorePackageFile]。
   Future<RestoreInspection> inspectRestorePackage(Uint8List bytes) =>
       packages.inspectPackage(bytes);
-
-  /// 是否为 `ZHIXIN-ENC-1` 认证加密包；恢复入口据此先问口令。
-  bool isEncryptedPackage(Uint8List bytes) =>
-      DataPackageService.isEncryptedPackage(bytes);
-
-  /// 只读文件头判断选中的文件是否为认证加密包，不把整包读进内存。
-  Future<bool> isEncryptedPackageFile(String path) =>
-      DataPackageService.isEncryptedPackageFile(path);
-
-  /// 导出认证加密包：界面只拿文件，不拿整包字节。
-  Future<void> exportEncryptedPackageTo(
-    String path, {
-    required String password,
-  }) => packages.exportEncryptedPackageTo(path, password: password);
-
-  /// 整包字节的加密导出入口；界面导出走 [exportEncryptedPackageTo]。
-  Future<Uint8List> exportEncryptedPackage({required String password}) =>
-      packages.exportEncryptedPackage(password: password);
-
-  /// 解密加密包并预检；口令不对或包损坏时抛备份异常。
-  Future<RestoreInspection> inspectEncryptedPackage(
-    Uint8List bytes, {
-    required String password,
-  }) => packages.inspectEncryptedPackage(bytes, password: password);
-
-  /// 按文件路径解密加密包并预检；口令不对或包损坏时抛备份异常。
-  Future<RestoreInspection> inspectEncryptedPackageFile(
-    String path, {
-    required String password,
-  }) => packages.inspectEncryptedPackageFile(path, password: password);
 }
 
 /// 账号、云端备份与行级游标同步 v2。

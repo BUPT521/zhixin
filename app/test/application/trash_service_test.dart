@@ -1,17 +1,21 @@
 // 回收站（01 第 8.2 节、02 第 3.9 节）：本机正文的列出与还原、附件缺失
-// 拦截、提前清理与到期清理的同步确认。用可控时钟跨过保留期，核对数据库行与
-// 待推队列的实际状态。
+// 拦截、提前清理与到期清理的同步确认。用可控时钟跨过 14 天保留期，核对数据库
+// 行、待推队列与轻量墓碑的实际状态。
+
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/trash_service.dart';
 import 'package:zhixin/application/user_failure.dart';
+import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
+import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 
@@ -30,11 +34,7 @@ TrashService _service(
   clock: clock.call,
   tasks: TaskRepository(rig.db, clock: clock.call),
   materials: MaterialRepository(rig.db, clock: clock.call, assets: rig.assets),
-  questions: QuestionRepository(
-    rig.db,
-    tags: KnowledgeTagRepository(rig.db, clock: clock.call),
-    clock: clock.call,
-  ),
+  questions: QuestionRepository(rig.db, clock: clock.call),
   memories: MemoryRepository(rig.db, clock: clock.call),
   conversations: ConversationRepository(rig.db, clock: clock.call),
 );
@@ -49,6 +49,25 @@ Future<Map<String, Object?>?> _row(TestRig rig, String table, String id) async {
   return rows.isEmpty ? null : rows.single;
 }
 
+Future<List<Map<String, Object?>>> _outbox(
+  TestRig rig,
+  String table,
+  String id,
+) => selectRows(
+  rig.db,
+  'sync_outbox',
+  where: 'table_name = ? AND row_id = ?',
+  whereArgs: [table, id],
+);
+
+/// 模拟这一行的删除事实已经推送并确认，让清理不再因为待推而推迟。
+Future<void> _confirmDelete(TestRig rig, String table, String id) => deleteRows(
+  rig.db,
+  'sync_outbox',
+  where: 'table_name = ? AND row_id = ?',
+  whereArgs: [table, id],
+);
+
 void main() {
   test('删除的目标、材料、题目、待办与记忆按类型列出，还原后回到原处', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
@@ -60,16 +79,12 @@ void main() {
       clock: clock.call,
       assets: rig.assets,
     );
-    final questions = QuestionRepository(
-      rig.db,
-      tags: KnowledgeTagRepository(rig.db, clock: clock.call),
-      clock: clock.call,
-    );
+    final questions = QuestionRepository(rig.db, clock: clock.call);
     final memories = MemoryRepository(rig.db, clock: clock.call);
     final trash = _service(rig, clock);
 
     final goalId = await tasks.createGoal(title: '期末复习');
-    final itemId = await tasks.createItem(title: '整理错题', goalId: goalId);
+    final itemId = await tasks.createItem(title: '整理错题');
     final memoryId = await memories.create(content: '喜欢先看例子再看定义');
     final questionId = await questions.create(stem: '求极限');
     final materialId = await materials.createWithPages(
@@ -155,11 +170,7 @@ void main() {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
-    final questions = QuestionRepository(
-      rig.db,
-      tags: KnowledgeTagRepository(rig.db, clock: clock.call),
-      clock: clock.call,
-    );
+    final questions = QuestionRepository(rig.db, clock: clock.call);
     final trash = _service(rig, clock);
     const missingHash =
         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -175,7 +186,7 @@ void main() {
     expect((await _row(rig, 'question', questionId))!['deleted_at'], isNotNull);
   });
 
-  test('待推删除未确认时提前清理先不动，未启用同步时直接清理', () async {
+  test('待推删除未确认时提前清理先不动，确认后清理留墓碑并重新登记待推', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
@@ -183,37 +194,38 @@ void main() {
     final goalId = await tasks.createGoal(title: '要清理的目标');
     await tasks.deleteGoal(goalId);
     final entry = (await _service(rig, clock).entries()).single;
+    final deletedAt = (await _row(rig, 'learning_goal', goalId))!['deleted_at'];
     expect(
-      await selectRows(
-        rig.db,
-        'sync_outbox',
-        where: 'table_name = ? AND row_id = ?',
-        whereArgs: ['learning_goal', goalId],
-      ),
+      await _outbox(rig, 'learning_goal', goalId),
       isNotEmpty,
       reason: '软删除本身会登记待推',
     );
 
     expect(await _service(rig, clock).purge(entry), TrashPurgeResult.deferred);
-    expect(await _row(rig, 'learning_goal', goalId), isNotNull);
+    expect(
+      (await _row(rig, 'learning_goal', goalId))!['deleted_at'],
+      deletedAt,
+      reason: '删除事实还没推送确认时正文先保留',
+    );
 
+    // 这一行的删除事实推送并确认之后，清理不再推迟。
+    await _confirmDelete(rig, 'learning_goal', goalId);
+    expect(await _outbox(rig, 'learning_goal', goalId), isEmpty);
+    clock.advance(const Duration(days: 14));
+    expect(await _service(rig, clock).purge(entry), TrashPurgeResult.purged);
+    final tombstone = (await _row(rig, 'learning_goal', goalId))!;
+    expect(tombstone['id'], goalId);
+    expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
+    expect(tombstone['title'], '');
     expect(
-      await _service(rig, clock, syncActive: false).purge(entry),
-      TrashPurgeResult.purged,
+      await _outbox(rig, 'learning_goal', goalId),
+      isNotEmpty,
+      reason: '墓碑按软删除的写法重新登记待推',
     );
-    expect(await _row(rig, 'learning_goal', goalId), isNull);
-    expect(
-      await selectRows(
-        rig.db,
-        'sync_outbox',
-        where: 'table_name = ? AND row_id = ?',
-        whereArgs: ['learning_goal', goalId],
-      ),
-      isEmpty,
-    );
+    expect(await _service(rig, clock).entries(), isEmpty);
   });
 
-  test('跨过保留期后清理正文，并把撤销回执一起删掉', () async {
+  test('回收站保留 14 天，到期清理留下轻量墓碑并删掉撤销回执', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
@@ -227,19 +239,21 @@ void main() {
       undoPayloadJson:
           '{"op":"soft_delete","table":"plan_item","row_id":"$itemId"}',
     );
-    await deleteRows(
-      rig.db,
-      'sync_outbox',
-      where: 'table_name = ? AND row_id = ?',
-      whereArgs: ['plan_item', itemId],
-    );
+    await _confirmDelete(rig, 'plan_item', itemId);
+    final deletedAt = (await _row(rig, 'plan_item', itemId))!['deleted_at'];
 
     final trash = _service(rig, clock);
-    expect(await trash.purgeExpired(), 0, reason: '保留期内不动');
-    clock.advance(const Duration(days: 31));
-    expect(await trash.purgeExpired(), 1);
-    expect(await _row(rig, 'plan_item', itemId), isNull);
-    expect(await trash.entries(), isEmpty);
+    clock.advance(const Duration(days: 13, hours: 23));
+    expect(await trash.purgeExpired(), 0, reason: '差一小时不满 14 天');
+    clock.advance(const Duration(hours: 1));
+    expect(await trash.purgeExpired(), 1, reason: '满 14 天到期清理');
+
+    final tombstone = (await _row(rig, 'plan_item', itemId))!;
+    expect(tombstone['id'], itemId);
+    expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
+    expect(tombstone['title'], '');
+    expect(tombstone['start_at'], isNull);
+    expect(await trash.entries(), isEmpty, reason: '墓碑没有正文，回收站不再列出');
     expect(
       (await selectRows(
         rig.db,
@@ -247,6 +261,27 @@ void main() {
       )).where((row) => (row['undo_payload_json'] as String).contains(itemId)),
       isEmpty,
     );
+    expect(await _outbox(rig, 'plan_item', itemId), isNotEmpty);
+  });
+
+  test('回收站只列还有正文的删除，已清理的墓碑不再出现', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db, clock: clock.call);
+    final keptId = await tasks.createGoal(title: '还要还原的目标');
+    final purgedId = await tasks.createGoal(title: '已经清理的目标');
+    await tasks.deleteGoal(keptId);
+    await tasks.deleteGoal(purgedId);
+    await _confirmDelete(rig, 'learning_goal', purgedId);
+    final trash = _service(rig, clock);
+    final entry = (await trash.entries()).singleWhere(
+      (item) => item.id == purgedId,
+    );
+
+    expect(await trash.purge(entry), TrashPurgeResult.purged);
+    final entries = await trash.entries();
+    expect(entries.map((item) => item.id), [keptId]);
   });
 
   test('讨论删除后进回收站，还原时带回这次隐藏的消息', () async {
@@ -322,5 +357,217 @@ void main() {
     expect(await conversations.byId(conversationId), isNotNull);
     expect(await conversations.messages(conversationId), hasLength(2));
     expect(await trash.entries(), isEmpty);
+  });
+
+  test('材料到期清理只留墓碑，页码硬删除且推送的墓碑不带正文', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final materials = MaterialRepository(
+      rig.db,
+      clock: clock.call,
+      assets: rig.assets,
+    );
+    final sourceBytes = Uint8List.fromList([1, 2, 3, 4]);
+    final materialId = await materials.createWithPages(
+      title: '讲义第一章',
+      sourceFile: (
+        name: '讲义.pdf',
+        hash: AssetStore.hashBytes(sourceBytes),
+        bytes: sourceBytes,
+      ),
+      pages: const [
+        (
+          pageNo: 1,
+          content: '第一页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
+    );
+    await materials.delete(materialId);
+    await _confirmDelete(rig, 'material', materialId);
+    final deletedAt = (await _row(rig, 'material', materialId))!['deleted_at'];
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 1);
+
+    final tombstone = (await _row(rig, 'material', materialId))!;
+    expect(tombstone['id'], materialId);
+    expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
+    expect(tombstone['title'], '');
+    expect(tombstone['source_file_hash'], isNull);
+    expect(tombstone['source_file_name'], isNull);
+    expect(tombstone['total_pages'], 0);
+    expect(
+      await selectRows(
+        rig.db,
+        'material_page',
+        where: 'material_id = ?',
+        whereArgs: [materialId],
+      ),
+      isEmpty,
+      reason: '子表继续硬删除',
+    );
+    expect(
+      await selectRows(
+        rig.db,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['material_delete:$materialId'],
+      ),
+      isEmpty,
+      reason: '墓碑无法还原，删除清单随之清掉',
+    );
+    expect(await trash.entries(), isEmpty);
+
+    final queued = await SyncRepository(rig.db, clock: clock.call).snapshot();
+    final push = queued.singleWhere((row) => row.tableName == 'material');
+    expect(push.rowId, materialId);
+    expect(push.deletedAt, isNotNull);
+    expect(push.payload, isNull, reason: '推送墓碑只带删除事实，与云端 Sync v2 的永久轻量墓碑一致');
+  });
+
+  test('题目到期清理只留墓碑，作答硬删除', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final attempts = AttemptRepository(rig.db, clock: clock.call);
+    const imageHash =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    final questionId = await questions.create(
+      stem: '求极限',
+      imageHashes: const [imageHash],
+      referenceSolution: '用洛必达法则',
+      tags: const ['微积分'],
+    );
+    await attempts.ensureOpen(questionId, draftText: '先通分');
+    await questions.delete(questionId);
+    await _confirmDelete(rig, 'question', questionId);
+    final deletedAt = (await _row(rig, 'question', questionId))!['deleted_at'];
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 1);
+
+    final tombstone = (await _row(rig, 'question', questionId))!;
+    expect(tombstone['id'], questionId);
+    expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
+    expect(tombstone['stem'], '');
+    expect(tombstone['image_hashes_json'], '[]');
+    expect(tombstone['reference_solution'], '');
+    expect(
+      await selectRows(
+        rig.db,
+        'attempt',
+        where: 'question_id = ?',
+        whereArgs: [questionId],
+      ),
+      isEmpty,
+      reason: '子表继续硬删除',
+    );
+    expect(await trash.entries(), isEmpty);
+    expect(await _outbox(rig, 'question', questionId), isNotEmpty);
+  });
+
+  test('讨论到期清理只留墓碑，消息与删除清单硬删除', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final conversations = ConversationRepository(rig.db, clock: clock.call);
+    final conversationId = await conversations.create(title: '积分练习');
+    await conversations.append(
+      conversationId,
+      role: MessageRole.user,
+      content: '先问一题',
+    );
+    await conversations.append(
+      conversationId,
+      role: MessageRole.assistant,
+      content: '先看定义',
+    );
+    await conversations.delete(conversationId);
+    await _confirmDelete(rig, 'conversation', conversationId);
+    final deletedAt = (await _row(
+      rig,
+      'conversation',
+      conversationId,
+    ))!['deleted_at'];
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 1);
+
+    final tombstone = (await _row(rig, 'conversation', conversationId))!;
+    expect(tombstone['id'], conversationId);
+    expect(tombstone['deleted_at'], deletedAt, reason: '删除时间随墓碑保留');
+    expect(tombstone['title'], '');
+    expect(
+      await selectRows(
+        rig.db,
+        'message',
+        where: 'conversation_id = ?',
+        whereArgs: [conversationId],
+      ),
+      isEmpty,
+      reason: '子表继续硬删除',
+    );
+    expect(
+      await selectRows(
+        rig.db,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['conversation_delete:$conversationId'],
+      ),
+      isEmpty,
+    );
+    expect(await trash.entries(), isEmpty);
+    expect(await _outbox(rig, 'conversation', conversationId), isNotEmpty);
+  });
+
+  test('目标与记忆到期清理清空正文，子行可空外键不被静默置空', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db, clock: clock.call);
+    final memories = MemoryRepository(rig.db, clock: clock.call);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final goalId = await tasks.createGoal(title: '期末复习');
+    final itemId = await questions.create(stem: '整理错题', goalId: goalId);
+    final memoryId = await memories.create(content: '喜欢先看例子再看定义');
+    final itemBefore = (await _row(rig, 'question', itemId))!;
+    await tasks.deleteGoal(goalId);
+    await memories.delete(memoryId);
+    await _confirmDelete(rig, 'learning_goal', goalId);
+    await _confirmDelete(rig, 'memory', memoryId);
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 2);
+
+    final goal = (await _row(rig, 'learning_goal', goalId))!;
+    expect(goal['title'], '');
+    expect(goal['deleted_at'], isNotNull);
+    final memory = (await _row(rig, 'memory', memoryId))!;
+    expect(memory['content'], '');
+    expect(memory['deleted_at'], isNotNull);
+
+    // 父行保留之后外键级联不会触发，子行的归属与审计时间保持原样。
+    final itemAfter = (await _row(rig, 'question', itemId))!;
+    expect(itemAfter['goal_id'], goalId);
+    expect(itemAfter['updated_at'], itemBefore['updated_at']);
+    expect(await trash.entries(), isEmpty);
+    expect(await _outbox(rig, 'learning_goal', goalId), isNotEmpty);
+    expect(await _outbox(rig, 'memory', memoryId), isNotEmpty);
   });
 }

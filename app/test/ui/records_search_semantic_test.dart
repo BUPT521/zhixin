@@ -36,7 +36,6 @@ class _FailingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     throw const EmbeddingUnavailable('测试里的嵌入服务不可用');
   }

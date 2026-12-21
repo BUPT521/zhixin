@@ -4,14 +4,14 @@ library;
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
 
-/// 一次连续学习主题工作区（01 `conversation`）。
+/// 一次连续讨论工作区（01 `conversation`）。
 class ConversationRecord {
   const ConversationRecord({
     required this.id,
     this.goalId,
     this.materialId,
+    this.attemptId,
     this.title = '',
-    this.endedAt,
     this.createdAt,
     this.updatedAt,
     this.deletedAt,
@@ -26,8 +26,10 @@ class ConversationRecord {
   final String id;
   final String? goalId;
   final String? materialId;
+
+  /// 非空时表示该次作答的专属求助线程，为空时表示自由讨论（ADR-0155）。
+  final String? attemptId;
   final String title;
-  final DateTime? endedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
@@ -40,7 +42,8 @@ class ConversationRecord {
   final String? lastUserMessage;
   final DateTime? lastMessageAt;
 
-  bool get open => endedAt == null;
+  /// 是否为某次作答的专属求助线程。
+  bool get isHelpThread => attemptId != null;
   bool get deleted => deletedAt != null;
   bool get hasMaterial => materialId != null;
 

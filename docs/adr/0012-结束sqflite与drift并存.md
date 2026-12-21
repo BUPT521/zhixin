@@ -12,7 +12,7 @@
 
 [ADR-0004](0004-数据层改用drift与自带sqlite.md) 将主库改为 drift 与随包 SQLite，理由是固定设备上的 SQLite 版本、取消系统库差异。主库已经按这个决定打开，但库副本的打开方式没有跟着换：`DataPackageService`、`StagedRestoreValidator` 与 `RevisionPackageService` 仍接收 sqflite 的 `DatabaseFactory`，用它打开数据包里的数据库与版本库快照，共 6 处 `factory.openDatabase`；`raw_executor.dart` 里还保留着 `SqfliteRawExecutor` 与两个扩展方法，40 个测试文件通过 `sqflite_common_ffi` 建库。同一份库文件因此在恢复路径上被另一套驱动打开，而这个驱动在 Android 上用的是系统 SQLite，ADR-0004 要消除的版本差异在恢复与打包路径上仍然存在。
 
-评估见 [轮子与技术选型评估第 2.2 节](../轮子与技术选型评估.md#22-结束-sqflite-与-drift-并存)。
+评估见 [轮子与技术选型评估第 2.2 节](../archive/2026/轮子与技术选型评估.md#22-结束-sqflite-与-drift-并存)。
 
 ## 决定
 
@@ -39,6 +39,6 @@
 
 ## 影响
 
-- 数据层：[raw_executor.dart](../../app/lib/data/db/raw_executor.dart)、[data_package_service.dart](../../app/lib/data/backup/data_package_service.dart)、[restore_validation.dart](../../app/lib/data/backup/restore_validation.dart)、[revision_package.dart](../../app/lib/data/revisions/revision_package.dart)、[app_scope.dart](../../app/lib/app_scope.dart)。
+- 数据层：[raw_executor.dart](../../app/lib/data/db/raw_executor.dart)、[data_package_service.dart](../../app/lib/data/backup/data_package_service.dart)、[restore_validation.dart](../../app/lib/data/backup/restore_validation.dart)、`revision_package.dart`、[app_scope.dart](../../app/lib/app_scope.dart)。
 - 依赖与测试：[app/pubspec.yaml](../../app/pubspec.yaml)、`app/test/` 下的 40 个测试文件与 [test_db.dart](../../app/test/support/test_db.dart)。
-- 文档：[ADR-0004](0004-数据层改用drift与自带sqlite.md) 的收尾状态、[app/README 的数据一节](../../app/README.md)、[评估第 2.2 节](../轮子与技术选型评估.md#22-结束-sqflite-与-drift-并存)。
+- 文档：[ADR-0004](0004-数据层改用drift与自带sqlite.md) 的收尾状态、[app/README 的数据一节](../../app/README.md)、[评估第 2.2 节](../archive/2026/轮子与技术选型评估.md#22-结束-sqflite-与-drift-并存)。

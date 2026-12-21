@@ -168,8 +168,6 @@ func TestSessionHeaderKeepsOneRoute(t *testing.T) {
 			{ProviderID: "b", UpstreamModel: "b", Priority: 1},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
 	var shuffled atomic.Int64
 	env.proxy.router.shuffle = func(routes []liveRoute) {
 		shuffled.Add(1)
@@ -186,9 +184,16 @@ func TestSessionHeaderKeepsOneRoute(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	rows, err := usage.RouteUsage(t.Context(), env.proxy.day(), env.proxy.day())
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("同一会话的四次请求应只落到一条来源，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 4 {
+		t.Fatalf("四次请求应各留一条路由用量，得到 %+v", records)
+	}
+	providers := map[string]bool{}
+	for _, record := range records {
+		providers[usageString(t, record, "provider_id")] = true
+	}
+	if len(providers) != 1 {
+		t.Fatalf("同一会话的四次请求应只落到一条来源，得到 %+v", providers)
 	}
 	if total := hitsA.Load() + hitsB.Load(); total != 4 {
 		t.Fatalf("应共发出 4 次上游调用，得到 %d", total)

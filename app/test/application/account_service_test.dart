@@ -11,15 +11,12 @@ import 'package:zhixin/data/db/app_database.dart' show zhixinDbFileName;
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/llm_config.dart';
-import 'package:zhixin/ai/llm_config_store.dart';
 import 'package:zhixin/ai/llm_protocol.dart';
 import 'package:zhixin/ai/llm_transport.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/application/service_runtime.dart';
 import 'package:zhixin/application/settings_service.dart';
-import 'package:zhixin/platform/diagnostics_store.dart';
-import 'package:zhixin/application/time_policy_controller.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/domain/models/account_models.dart';
@@ -35,7 +32,7 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 import '../support/fake_server.dart';
 import '../support/test_db.dart';
 
-/// 保存模型配置的用例用固定时刻：提交时间与截止小时口径都落在这里。
+/// 保存模型配置的用例用固定时刻：提交时间落在这里。
 DateTime _fixedClock() => DateTime(2026, 11, 7, 20);
 
 void main() {
@@ -351,18 +348,13 @@ void main() {
         policySource: () => TimePolicy(clock: _fixedClock),
         filesDirSource: () => rig.filesDir,
       ),
-      timePolicy: TimePolicyController(
-        settings: settings,
-        clock: _fixedClock,
-        onChanged: () {},
-      ),
+      timePolicy: TimePolicyController(clock: _fixedClock, onChanged: () {}),
       packages: DataPackageService(
         filesDir: rig.filesDir,
         dbPath: p.join(rig.filesDir, zhixinDbFileName),
         appVersion: 'test',
         schemaVersion: zhixinSchemaVersion,
       ),
-      diagnostics: DiagnosticsStore(rig.filesDir),
       authorizeConfig: account.prepareModelConfig,
     );
 
@@ -1193,10 +1185,6 @@ void main() {
       final target = await account.embeddingEndpoint();
       expect(target.endpoint, 'http://server.test/v1/llm');
       expect(endpointUri(target, '/embeddings').path, '/v1/llm/embeddings');
-      expect(
-        endpointUri(target, '/embeddings/lookup').path,
-        '/v1/llm/embeddings/lookup',
-      );
     });
   });
 

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -61,7 +60,7 @@ func fakeProvider(t *testing.T) (*httptest.Server, func() string) {
 
 func TestAdminDisabledWithoutToken(t *testing.T) {
 	h := newHarness(t, nil)
-	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/admin/icons.js", "/admin/key-usage.js", "/admin/mark.png", "/admin/v1/providers", "/admin/v1/usage?days=invalid"} {
+	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/admin/icons.js", "/admin/key-usage.js", "/admin/mark.png", "/admin/v1/providers", "/admin/v1/key-usage?days=invalid"} {
 		resp := h.do("GET", path, testAdminToken, nil, nil)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
@@ -189,18 +188,15 @@ func TestAdminModelRoutePricesAndUsageCost(t *testing.T) {
 	}, nil); code != http.StatusOK {
 		t.Fatalf("embeddings status = %d", code)
 	}
-	var report api.AdminUsageReport
-	admin("GET", "/admin/v1/usage?days=1", nil, &report, http.StatusOK)
-	// fakeProvider 的 /embeddings 返回 prompt_tokens=4；4 * 500_000 / 1_000_000 = 2 微元
-	if len(report.Daily) != 1 || report.Daily[0].Embedding.CostMicroYuan != 2 {
-		t.Fatalf("usage report embedding cost = %+v", report.Daily)
-	}
-	if len(report.Routes) != 1 || report.Routes[0].Usage.CostMicroYuan != 2 {
-		t.Fatalf("usage route cost = %+v", report.Routes)
+	// fakeProvider 的 /embeddings 返回 prompt_tokens=4；4 * 500_000 / 1_000_000 = 2 微元。
+	var keyReport api.AdminKeyUsageReport
+	admin("GET", "/admin/v1/key-usage?days=1", nil, &keyReport, http.StatusOK)
+	if len(keyReport.Keys) != 1 || keyReport.Keys[0].Embedding.CostMicroYuan != 2 {
+		t.Fatalf("key usage embedding cost = %+v", keyReport.Keys)
 	}
 }
 
-func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
+func TestAdminProbesAndKeyUsage(t *testing.T) {
 	var rejectProbe atomic.Bool
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rejectProbe.Load() {
@@ -252,22 +248,15 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 			t.Fatalf("%s %s: got %d, want %d", method, path, code, want)
 		}
 	}
-	var report api.AdminUsageReport
-	admin("GET", "/admin/v1/usage", nil, &report, http.StatusOK)
-	if len(report.Daily) != 7 || report.Timezone != "Asia/Shanghai" || len(report.Routes) != 0 {
-		t.Fatalf("empty report: %+v", report)
-	}
 	var keyReport api.AdminKeyUsageReport
 	admin("GET", "/admin/v1/key-usage", nil, &keyReport, http.StatusOK)
 	if len(keyReport.Keys) != 0 || keyReport.Timezone != "Asia/Shanghai" || keyReport.MicroYuanPerPoint <= 0 {
 		t.Fatalf("empty key report: %+v", keyReport)
 	}
-	admin("GET", "/admin/v1/usage?days=31", nil, nil, http.StatusBadRequest)
-	admin("GET", "/admin/v1/usage?days=invalid", nil, nil, http.StatusBadRequest)
 	admin("GET", "/admin/v1/key-usage?days=0", nil, nil, http.StatusBadRequest)
 	admin("GET", "/admin/v1/key-usage?days=31", nil, nil, http.StatusBadRequest)
 	user := h.signUp("route-stats@example.test")
-	if code := h.json("GET", "/admin/v1/usage?days=invalid", user, nil, nil); code != http.StatusUnauthorized {
+	if code := h.json("GET", "/admin/v1/key-usage?days=invalid", user, nil, nil); code != http.StatusUnauthorized {
 		t.Fatalf("invalid query with account token: %d", code)
 	}
 	for id, baseURL := range map[string]string{"primary": primary.URL, "backup": backup.URL} {
@@ -360,34 +349,6 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 	if !probe.Ok || probe.Attempts == nil || len(*probe.Attempts) != 1 || !(*probe.Attempts)[0].RecoveryProbe {
 		t.Fatalf("targeted probe should be able to recover a cooling route: %+v", probe)
 	}
-	admin("GET", "/admin/v1/usage?days=1", nil, &report, http.StatusOK)
-	if len(report.Daily) != 1 || len(report.Routes) != 3 {
-		t.Fatalf("route usage: %+v", report)
-	}
-	day := report.Daily[0]
-	// 三次对话尝试：流式那一次先被 primary 的故障页挡回来、由 backup 接住，
-	// 后两次探针各走一条指定路由。故障页这次没有产生用量，按 0 结算，按输入
-	// 估算的 32 只进估算列（ADR-0070、ADR-0084）；用量按各来源自己报告的数字
-	// 核对。嵌入拆成两批，只有第一批报告了 7 个 token，第二批没有带回用量、按 0
-	// 结算，1 个 Token 的估算只进估算列（ADR-0084）。
-	if day.Chat.Attempts != 3 || day.Chat.FirstAttempts != 2 || day.Chat.FailoverAttempts != 1 ||
-		day.Chat.Successes != 2 || day.Chat.Tokens != 8 || day.Chat.EstimatedTokens != 32 ||
-		day.Embedding != (api.AdminUsageCounts{
-			Attempts: 1, FirstAttempts: 1, Successes: 1, Tokens: 7, EstimatedTokens: 1, InputTokens: 7, CostMicroYuan: 7,
-		}) {
-		t.Fatalf("daily totals: %+v", day)
-	}
-	for _, route := range report.Routes {
-		if len(route.Daily) != 1 || route.Daily[day.Day.Format("2006-01-02")] != route.Usage {
-			t.Fatalf("single-day route breakdown: %+v", route)
-		}
-		switch {
-		case route.ProviderId == "primary" && (route.Usage.Successes != 1 || route.Usage.FirstAttempts != 2 || route.Usage.FailoverAttempts != 0):
-			t.Fatalf("primary: %+v", route)
-		case route.UpstreamModel == backupModel && (route.Usage.Successes != 1 || route.Usage.FirstAttempts != 0 || route.Usage.FailoverAttempts != 1):
-			t.Fatalf("fallback: %+v", route)
-		}
-	}
 	// 按密钥的对账视图把同一个账号的对话与嵌入分开列出。这两次调用都用访问令牌，
 	// api_key_id 因此是空字符串，页面显示“访问令牌”。
 	admin("GET", "/admin/v1/key-usage?days=1", nil, &keyReport, http.StatusOK)
@@ -395,33 +356,11 @@ func TestAdminUsageIncludesFallbackAndExcludesProbes(t *testing.T) {
 		t.Fatalf("key usage: %+v", keyReport)
 	}
 	keyRow := keyReport.Keys[0]
-	today := day.Day.Format("2006-01-02")
 	if keyRow.KeyId != "" || keyRow.UserId == "" || keyRow.Name != "" ||
-		keyRow.Chat.CostMicroYuan != day.Chat.Tokens || keyRow.Embedding.CostMicroYuan != 7 ||
+		keyRow.Chat.CostMicroYuan != 8 || keyRow.Embedding.CostMicroYuan != 7 ||
 		keyRow.Chat.ReservedMicroYuan != 0 ||
-		len(keyRow.Daily) != 1 || keyRow.Daily[today].Chat.CostMicroYuan != day.Chat.Tokens {
+		len(keyRow.Daily) != 1 {
 		t.Fatalf("key usage row: %+v", keyRow)
-	}
-	yesterday := day.Day.AddDate(0, 0, -1).Format("2006-01-02")
-	if err := h.stores.Usage.AddRouteUsage(context.Background(), llmproxy.RouteUsage{
-		Day: yesterday,
-		RouteUsageKey: llmproxy.RouteUsageKey{
-			Kind: llmproxy.KindChat, Model: "chat-test", ProviderID: "backup", UpstreamModel: backupModel,
-		},
-		UsageCounts: llmproxy.UsageCounts{Attempts: 1, FirstAttempts: 1, Successes: 1, Tokens: 4},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	admin("GET", "/admin/v1/usage?days=7", nil, &report, http.StatusOK)
-	if len(report.Daily) != 7 || len(report.Routes) != 3 {
-		t.Fatalf("seven-day report: %+v", report)
-	}
-	for _, route := range report.Routes {
-		if route.UpstreamModel == backupModel && (len(route.Daily) != 2 ||
-			route.Daily[yesterday].Tokens != 4 || route.Usage.Tokens != 10 ||
-			route.Usage.FirstAttempts != 1 || route.Usage.FailoverAttempts != 1) {
-			t.Fatalf("route breakdown across dates: %+v", route)
-		}
 	}
 	admin("PUT", "/admin/v1/providers/backup", map[string]any{"base_url": backup.URL, "enabled": false}, nil, http.StatusOK)
 	probe = api.AdminProbe{}

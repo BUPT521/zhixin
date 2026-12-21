@@ -29,6 +29,11 @@ WHERE user_id = sqlc.arg(user_id)
   AND row_id = sqlc.arg(row_id)
 FOR UPDATE;
 
+-- 写入胜出后的落库。活跃行按 jsonb || 做顶层按键合并：同键以来行为准，来行没有的
+-- 旧键与未知键保留，因此 schema 42 之后只加不改，旧客户端少列写入不会抹掉新客户端
+-- 写入的新列，新客户端多列写入也不会被旧客户端拒绝。墓碑行（deleted_at 非空）整行
+-- 置为墓碑并把 payload 置 NULL，不与历史载荷合并，避免旧键值从墓碑里残留或复活。
+-- 是否胜出由事务内的 LWW 判定决定，本语句只处理已经胜出的行。
 -- name: UpsertSyncRow :batchexec
 INSERT INTO sync_row (
   user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload
@@ -41,7 +46,10 @@ ON CONFLICT (user_id, table_name, row_id) DO UPDATE SET
   server_seq = EXCLUDED.server_seq,
   updated_at = EXCLUDED.updated_at,
   deleted_at = EXCLUDED.deleted_at,
-  payload = EXCLUDED.payload;
+  payload = CASE
+    WHEN EXCLUDED.deleted_at IS NOT NULL THEN NULL
+    ELSE COALESCE(sync_row.payload, '{}'::jsonb) || COALESCE(EXCLUDED.payload, '{}'::jsonb)
+  END;
 
 -- name: SetSyncAccountHead :exec
 UPDATE sync_account

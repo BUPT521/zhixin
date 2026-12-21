@@ -236,13 +236,17 @@ abstract class BuddyTimelineAdapter {
   /// 打开引用对应的材料原文；学习页的摘要不显示引用。
   void openCitation(Citation citation) {}
 
+  /// 把一条消息转存成笔记；为空时消息下方不显示这个入口，学习页不实现。
+  ValueChanged<ChatMessage>? get onSaveAsNote => null;
+
+  /// 这条消息的转存笔记是否仍然有效；回执撤销之后按钮恢复成“转存为笔记”。
+  bool isNoteSaved(ChatMessage message) => false;
+
   void acceptMemory(MemoryItemView item);
   void dismissMemory(MemoryItemView item);
   void undoMemory(MemoryItemView item);
 
-  /// 下一步建议与回执只有讨论页会出现；学习页不需要实现。
-  void acceptSuggestion(PendingSuggestion suggestion, {bool start = false}) {}
-  void dismissSuggestion(PendingSuggestion suggestion) {}
+  /// 旧版本回答里的下一步建议只读展示，不再提供接受或暂缓。
   void acceptProposal(PendingQuestionProposal proposal) {}
   void deferProposal(PendingQuestionProposal proposal) {}
   void editProposalStem(PendingQuestionProposal proposal) {}
@@ -260,8 +264,7 @@ abstract class BuddyTimelineAdapter {
   /// 点题目卡的“去作答”：整页进入题目页。
   void openQuestion(Question question) {}
 
-  /// 题目卡菜单：关联已有事项、以这道题新建学习事项。
-  void linkQuestion(Question question) {}
+  /// 题目卡菜单：以这道题新建一条待办。
   void createItemForQuestion(Question question) {}
 
   /// 纯文字讨论的占位题目卡：沿用最近一次提问收进题库并进入题目页。
@@ -564,6 +567,8 @@ class BuddyTimelineEntryView extends StatelessWidget {
           justSettled: justSettled,
           progressive: progressive,
           onOpenCitation: adapter.openCitation,
+          onSaveAsNote: adapter.onSaveAsNote,
+          noteSaved: adapter.isNoteSaved(message),
         ),
       ),
       BuddyStreamingEntry(
@@ -597,9 +602,6 @@ class BuddyTimelineEntryView extends StatelessWidget {
       ),
       BuddySuggestionEntry(:final suggestion) => SuggestionCard(
         suggestion: suggestion,
-        onAccept: () => adapter.acceptSuggestion(suggestion),
-        onStart: () => adapter.acceptSuggestion(suggestion, start: true),
-        onDismiss: () => adapter.dismissSuggestion(suggestion),
       ),
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(
         proposals: [proposal],
@@ -622,7 +624,6 @@ class BuddyTimelineEntryView extends StatelessWidget {
           for (final hash in question.imageHashes) adapter.imagePath(hash),
         ],
         onAnswer: () => adapter.openQuestion(question),
-        onLink: () => adapter.linkQuestion(question),
         onCreateItem: () => adapter.createItemForQuestion(question),
       ),
       BuddyPromptQuestionEntry(:final stem, :final imageHashes) => QuestionCard(

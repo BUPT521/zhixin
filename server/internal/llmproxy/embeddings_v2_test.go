@@ -1,7 +1,6 @@
 package llmproxy
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -203,21 +202,25 @@ func TestDashScopeEmbeddingsUseNativeProtocol(t *testing.T) {
 	}
 }
 
-func TestQueryEmbeddingsDoNotWriteSharedCache(t *testing.T) {
-	env, cache, tokens := newCacheTestServer(t)
-	body, _ := json.Marshal(map[string]any{"model": "zhixin-embed", "input": []string{"text-3"}, "purpose": "query"})
-	resp := env.c.Do(http.MethodPost, "/v1/llm/embeddings", tokens.AccessToken, bytes.NewReader(body),
-		map[string]string{embeddingCacheHeader: "1"})
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("query embedding with cache header: %d", resp.StatusCode)
+// TestParseEmbeddingFormats 守住提供方两种向量格式的解码：默认的浮点数组与
+// encoding_format=base64 时的小端序 FP32 base64。
+func TestParseEmbeddingFormats(t *testing.T) {
+	arr, err := parseEmbedding(json.RawMessage(`[1, -2.5, 3]`))
+	if err != nil || len(arr) != 3 || arr[1] != -2.5 {
+		t.Fatalf("数组格式：%v %v", arr, err)
 	}
-	hits, err := cache.Lookup(context.Background(), "zhixin-embed", []string{textHash("text-3")})
-	if err != nil {
-		t.Fatal(err)
+	buf := make([]byte, 8)
+	binary.LittleEndian.PutUint32(buf[0:], math.Float32bits(0.5))
+	binary.LittleEndian.PutUint32(buf[4:], math.Float32bits(-4))
+	encoded, _ := json.Marshal(base64.StdEncoding.EncodeToString(buf))
+	b64, err := parseEmbedding(encoded)
+	if err != nil || len(b64) != 2 || b64[0] != 0.5 || b64[1] != -4 {
+		t.Fatalf("base64 格式：%v %v", b64, err)
 	}
-	if len(hits) != 0 {
-		t.Fatalf("query embedding wrote the shared document pool: %+v", hits)
+	for _, bad := range []string{`null`, `{}`, `"***"`, `[1, x]`} {
+		if _, err := parseEmbedding(json.RawMessage(bad)); err == nil {
+			t.Fatalf("%s 应解码失败", bad)
+		}
 	}
 }
 

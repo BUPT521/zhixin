@@ -107,7 +107,7 @@ void main() {
         isCorrect: true,
       );
     });
-    await pumpUntil(tester, find.textContaining('上次作答：独立做对'));
+    await pumpUntil(tester, find.textContaining('上次作答：独立完成'));
     final field = tester.widget<EditableText>(
       find.descendant(
         of: find.byKey(const ValueKey('learning-answer-draft')),

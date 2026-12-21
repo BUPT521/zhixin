@@ -1,28 +1,23 @@
 import '../ai/ai_chat_service.dart';
 import '../ai/llm_config.dart';
-import '../ai/llm_config_store.dart';
 import '../data/backup/data_package_service.dart';
 import '../data/db/write_transactions.dart';
-import '../data/diagnostics/crash_log.dart';
 import '../data/repository/settings_repository.dart';
 import '../domain/models/result.dart';
 import '../domain/models/write_result.dart';
-import '../domain/rules/day_key.dart';
+import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
-import 'crash_reporting.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
-import 'time_policy_controller.dart';
 
-/// 设置页从库里读到的设置项：每日截止小时与拍照方式。
+/// 设置页从库里读到的设置项：拍照方式。
 class SettingsView {
-  const SettingsView({required this.cutoffHour, required this.useSystemCamera});
+  const SettingsView({required this.useSystemCamera});
 
-  final int cutoffHour;
   final bool useSystemCamera;
 }
 
-/// 设置页读写：模型配置、本地导出恢复、数据清空、崩溃开关与每日截止小时。
+/// 设置页读写：模型配置、本地导出恢复与数据清空。
 class SettingsService {
   SettingsService({
     required this.settings,
@@ -32,8 +27,6 @@ class SettingsService {
     required this.runtime,
     required this.timePolicy,
     required this.packages,
-    required this.diagnostics,
-    this.crashReportingDefault = true,
     this.authorizeConfig,
     this.onResetAllData,
   });
@@ -51,9 +44,6 @@ class SettingsService {
 
   /// 清空当前本机学习数据的回调；由应用根装配传入，未注入时为空操作。
   final Future<void> Function()? onResetAllData;
-
-  final CrashReportingSwitch diagnostics;
-  final bool crashReportingDefault;
 
   /// 拍照方式的设置键；值为 `'1'` 表示使用系统相机。
   static const String systemCameraKey = 'capture_system_camera';
@@ -75,28 +65,12 @@ class SettingsService {
     return ai.test(prepared);
   }
 
-  Future<int> cutoffHour() async =>
-      requireDayCutoffHour(await settings.cutoffHour() ?? defaultDayCutoffHour);
-
-  Future<WriteResult> saveCutoffHour(int hour) async {
-    requireDayCutoffHour(hour);
-    final result = await transactions.run((txn) async {
-      await settings.setCutoffHour(hour, runtime.policy.now, transaction: txn);
-      return txn.result();
-    });
-    await timePolicy.refresh();
-    return result;
-  }
-
   Future<bool> useSystemCamera() async =>
       await settings.metadata(systemCameraKey) == '1';
 
   Stream<SettingsView> watchSettings() => runtime.watch(
     tables: ScreenTables.settings,
-    read: () async => SettingsView(
-      cutoffHour: await cutoffHour(),
-      useSystemCamera: await useSystemCamera(),
-    ),
+    read: () async => SettingsView(useSystemCamera: await useSystemCamera()),
   );
 
   Future<WriteResult> setUseSystemCamera(bool value) =>
@@ -110,26 +84,9 @@ class SettingsService {
         return txn.result();
       });
 
-  Future<bool> crashReporting() async {
-    final enabled = await diagnostics.read(fallback: crashReportingDefault);
-    CrashLog.reportEnabled = enabled;
-    return enabled;
-  }
-
-  Future<void> setCrashReporting(bool value) async {
-    final previous = CrashLog.reportEnabled;
-    CrashLog.reportEnabled = value;
-    try {
-      await diagnostics.write(value);
-    } catch (_) {
-      CrashLog.reportEnabled = previous;
-      rethrow;
-    }
-  }
-
   String exportFileName() {
     final current = runtime.policy;
-    final day = current.attributionDay(current.now).replaceAll('-', '');
+    final day = compactDate(naturalDay(current.now));
     return 'zhixin-$day.zhixin.zip';
   }
 
@@ -139,4 +96,22 @@ class SettingsService {
       await handler();
     }
   }
+}
+
+/// 时间口径的唯一持有者。
+///
+/// 1.0.0 取消每日截止小时设置（ADR-0154），日期统一按设备本地自然日从零点
+/// 起算；[refresh] 保留为空操作，兼容启动与撤销后统一调用的位置。
+class TimePolicyController {
+  TimePolicyController({required this.clock, this.onChanged});
+
+  final Clock clock;
+
+  /// 数据代次推进后的通知动作；当前口径固定，保留给调用方复用。
+  final void Function()? onChanged;
+
+  /// 当前时间口径；每次读取现构造，服务不缓存旧口径。
+  TimePolicy get policy => TimePolicy(clock: clock);
+
+  Future<void> refresh() async {}
 }

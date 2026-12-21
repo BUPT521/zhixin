@@ -2,11 +2,10 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
-import 'package:zhixin/application/context_request.dart';
+import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
-import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
@@ -124,7 +123,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('立即开始建议会保存进行中的事项与对话回执', (tester) async {
+  testWidgets('旧的下一步建议不再写成待办，讨论里也没有立即开始', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(() async {
       final conversation = await scope!.testing.conversations.create(
@@ -157,35 +156,36 @@ void main() {
     );
     await settle(tester);
 
-    await tester.ensureVisible(find.text('立即开始'));
-    await tester.tap(find.text('立即开始').hitTestable());
-    await settle(tester);
-    await tester.tap(find.text('无归属').hitTestable());
-    await settle(tester);
+    // 下一步建议的写入入口已随批次 2 取消：旧记录只读展示，不再出现“立即开始”，
+    // 也不生成待办。
+    expect(find.text('下一步建议'), findsOneWidget);
+    expect(find.text('旧版本记录'), findsOneWidget);
+    expect(find.text('再独立做一遍第 8 题'), findsOneWidget);
+    expect(find.text('立即开始'), findsNothing);
+    expect(find.text('暂缓'), findsNothing);
     final stored = await tester.runAsync(() => scope!.testing.tasks.items());
-    expect(stored!.single.title, '再独立做一遍第 8 题');
-    expect(stored.single.status, PlanItemStatus.todo);
-    expect(find.text('已添加事项：再独立做一遍第 8 题'), findsOneWidget);
+    expect(stored, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('首页把三天内到期的事项放进快到期的事项', (tester) async {
+  testWidgets('对话首屏把未完成的待办放进待办区块', (tester) async {
     await openApp(tester, clock: () => DateTime(2026, 11, 10, 10));
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '整理错题',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       scope!.dataVersion.value++;
     });
     await settle(tester);
 
-    expect(find.text('快到期的事项'), findsOneWidget);
-    expect(find.text('全部事项'), findsOneWidget);
+    expect(find.text('待办'), findsOneWidget);
     expect(find.text('整理错题'), findsOneWidget);
-    // 事项行右侧写截止日期（只写自然日）。
+    // 待办行右侧写开始日期（只写自然日）。
     expect(find.text('11月12日'), findsOneWidget);
-    expect(find.text('接下来'), findsNothing);
+    // 不再有独立的待复习主区与“全部事项”入口。
+    expect(find.text('全部事项'), findsNothing);
+    expect(find.text('温故'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -205,7 +205,7 @@ void main() {
     await tester.runAsync(() async {
       await scope!.testing.tasks.createItem(
         title: '完成今日复习',
-        dueAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12),
       );
       for (var i = 0; i < 4; i++) {
         await scope!.testing.conversations.create(title: '历史讨论 $i');
@@ -214,7 +214,8 @@ void main() {
     });
     await settle(tester);
 
-    expect(find.text('快到期的事项'), findsOneWidget);
+    expect(find.text('待办'), findsOneWidget);
+    expect(find.text('完成今日复习'), findsOneWidget);
     final populatedComposer = tester.getRect(composerFinder);
     expect(populatedComposer.top, closeTo(initialComposer.top, 0.5));
     expect(populatedComposer.bottom, closeTo(initialComposer.bottom, 0.5));

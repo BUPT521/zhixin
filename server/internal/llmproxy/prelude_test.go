@@ -129,8 +129,6 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 				fmt.Fprint(w, sseEvent(`{"type":"response.created"}`), tc.ending)
 			})
 			env, primaryHits, backupHits := newPreludeTestServer(t, time.Second, primary, streamReply("备用正文"))
-			usage := env.quota
-			env.proxy.SetUsageStore(usage)
 			token := signIn(t, env.authSvc, "complete-output@b.cn")
 			resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token,
 				bytes.NewReader(chatBody(true)), roundBudgetHeaders(5000))
@@ -142,17 +140,23 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 				t.Fatalf("每条来源应尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 			}
 			if tc.used > 0 {
-				day := env.proxy.day()
-				rows, err := usage.RouteUsage(t.Context(), day, day)
-				if err != nil || len(rows) != 2 {
-					t.Fatalf("应保存两次尝试的用量，得到 %+v，%v", rows, err)
+				records := env.log.routeUsage(t)
+				if len(records) != 2 {
+					t.Fatalf("应保存两次尝试的用量，得到 %+v", records)
 				}
-				for _, row := range rows {
-					if row.ProviderID == "primary" && (row.Tokens != tc.used || row.FirstAttempts != 1 || row.Successes != 0) {
-						t.Fatalf("首发应按上游实际用量结算为失败，得到 %+v", row)
-					}
-					if row.ProviderID == "backup" && (row.FailoverAttempts != 1 || row.Successes != 1) {
-						t.Fatalf("备用尝试应记为切换成功，得到 %+v", row)
+				for _, record := range records {
+					switch usageString(t, record, "provider_id") {
+					case "primary":
+						if usageInt(t, record, "tokens") != tc.used ||
+							!usageBool(t, record, "first_attempt") ||
+							usageString(t, record, "outcome") == "success" {
+							t.Fatalf("首发应按上游实际用量记为失败，得到 %+v", record)
+						}
+					case "backup":
+						if usageBool(t, record, "first_attempt") ||
+							usageString(t, record, "outcome") != "success" {
+							t.Fatalf("备用尝试应记为切换成功，得到 %+v", record)
+						}
 					}
 				}
 			}

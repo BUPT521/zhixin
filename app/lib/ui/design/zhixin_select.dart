@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 import 'zhixin_glass.dart';
 
-/// 选项以业务标识区分，允许多个目标或事项使用同一个名称。
+/// 选项以业务标识区分，允许多个课程或事项使用同一个名称。
 class ZhixinSelect<T extends Object> extends StatelessWidget {
   const ZhixinSelect({
     required this.value,

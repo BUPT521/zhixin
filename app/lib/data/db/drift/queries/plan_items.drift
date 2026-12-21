@@ -1,4 +1,4 @@
--- 轻量待办事项查询（Schema 41）。
+-- 轻量待办事项查询（Schema 42）。
 
 import '../tables.dart';
 
@@ -6,89 +6,62 @@ itemById:
 SELECT * FROM plan_item WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
 items(
-  REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :statusFilter AS TEXT OR NULL,
   REQUIRED :includeDone AS INT,
-  REQUIRED :dueFrom AS TEXT OR NULL,
-  REQUIRED :dueTo AS TEXT OR NULL
+  REQUIRED :startFrom AS TEXT OR NULL,
+  REQUIRED :startTo AS TEXT OR NULL
 ):
 SELECT * FROM plan_item
 WHERE deleted_at IS NULL
-  AND (:goalId IS NULL OR goal_id = :goalId)
   AND (:statusFilter IS NULL OR status = :statusFilter)
   AND (:includeDone = 1 OR status != 'done')
-  AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
-  AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo))
+  AND (:startFrom IS NULL OR (start_at IS NOT NULL AND start_at >= :startFrom))
+  AND (:startTo IS NULL OR (start_at IS NOT NULL AND start_at < :startTo))
 ORDER BY
   CASE status WHEN 'todo' THEN 0 ELSE 1 END,
-  due_at IS NULL, due_at ASC,
+  start_at IS NULL, start_at ASC,
   updated_at DESC, id DESC;
 
--- 已完成事项按完成时间倒序分页：排序、游标与条数都留在库里，读一页只取一页
+-- 已完成事项按最近更新时间倒序分页：排序、游标与条数都留在库里，读一页只取一页
 -- 的行（S2 第 5 节“记录列表与仓库”）。
 donePlanItems(
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :unassignedOnly AS INT,
-  REQUIRED :dueFrom AS TEXT OR NULL,
-  REQUIRED :dueTo AS TEXT OR NULL,
-  REQUIRED :beforeCompletedAt AS TEXT OR NULL,
+  REQUIRED :beforeUpdatedAt AS TEXT OR NULL,
   REQUIRED :beforeId AS TEXT OR NULL,
   REQUIRED :rowLimit AS INT
 ):
 SELECT * FROM plan_item
 WHERE deleted_at IS NULL
   AND status = 'done'
-  AND (
-    (:unassignedOnly = 1 AND goal_id IS NULL)
-    OR (:unassignedOnly = 0 AND (:goalId IS NULL OR goal_id = :goalId))
-  )
-  AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
-  AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo))
-  AND (:beforeCompletedAt IS NULL
-    OR COALESCE(completed_at, '') < :beforeCompletedAt
-    OR (COALESCE(completed_at, '') = :beforeCompletedAt AND id < :beforeId))
-ORDER BY COALESCE(completed_at, '') DESC, id DESC
+  AND (:beforeUpdatedAt IS NULL
+    OR updated_at < :beforeUpdatedAt
+    OR (updated_at = :beforeUpdatedAt AND id < :beforeId))
+ORDER BY updated_at DESC, id DESC
 LIMIT :rowLimit;
 
-donePlanItemCount(
-  REQUIRED :goalId AS TEXT OR NULL,
-  REQUIRED :unassignedOnly AS INT,
-  REQUIRED :dueFrom AS TEXT OR NULL,
-  REQUIRED :dueTo AS TEXT OR NULL
-):
+donePlanItemCount:
 SELECT COUNT(*) AS total FROM plan_item
 WHERE deleted_at IS NULL
-  AND status = 'done'
-  AND (
-    (:unassignedOnly = 1 AND goal_id IS NULL)
-    OR (:unassignedOnly = 0 AND (:goalId IS NULL OR goal_id = :goalId))
-  )
-  AND (:dueFrom IS NULL OR (due_at IS NOT NULL AND due_at >= :dueFrom))
-  AND (:dueTo IS NULL OR (due_at IS NOT NULL AND due_at < :dueTo));
+  AND status = 'done';
 
 insertPlanItem:
 INSERT INTO plan_item
-  (id, goal_id, conversation_id, question_id, material_id, page_no,
-   title, note, status, due_at, completed_at,
+  (id, question_id, title, status, start_at,
    created_at, updated_at, deleted_at)
 VALUES
-  (:id, :goalId, :conversationId, :questionId, :materialId, :pageNo,
-   :title, :note, :status, :dueAt, :completedAt,
+  (:id, :questionId, :title, :status, :startAt,
    :stamp, :stamp, NULL);
 
 updatePlanItem:
 UPDATE plan_item SET
-  goal_id = :goalId,
+  question_id = :questionId,
   title = :title,
-  note = :note,
-  due_at = :dueAt,
+  start_at = :startAt,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
 setPlanItemStatus:
 UPDATE plan_item SET
   status = :status,
-  completed_at = :completedAt,
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 

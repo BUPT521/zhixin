@@ -21,6 +21,7 @@ tags:
   - name: sync
   - name: backup
   - name: llm
+  - name: open
   - name: app
   - name: cloud
   - name: payment
@@ -394,10 +395,11 @@ paths:
       tags: [auth]
       summary: 列出本账号的模型代理密钥，新的在前
       description: |
-        密钥只用于用户自己的脚本或第三方工具调用 `/v1/llm` 下的模型接口，与账号
-        共用每日额度、并发上限、实例预算与“登录方式已验证”的门槛，不持有学习数据
-        （ADR-0063）。响应不含明文密钥与
-        摘要，只有展示用的前缀；已经撤销的密钥仍然列出，`revoked` 为真。
+        密钥只用于用户自己的脚本或第三方工具调用开放门 `/v1/open/*`，与账号共用
+        并发上限、实例预算与“登录方式已验证”的门槛，但不享每日免费积分，全部按
+        已购买积分结算（ADR-0063、ADR-0156 决定 3、4）。密钥不持有学习数据。
+        响应不含明文密钥与摘要，只有展示用的前缀；已经撤销的密钥仍然列出，
+        `revoked` 为真。
       responses:
         "200":
           description: OK
@@ -540,8 +542,11 @@ paths:
         客户端携带本地持有的 `generation` 与拓扑排序后的脏行清单发起推送。服务端校验
         `generation` 必须等于云端 `sync_account.generation`（不一致返回 409 `conflict`，
         `extra.reason = "generation_mismatch"` 提示先拉取对齐），并在同一事务内比较时间戳
-        `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`；带
-        `deleted_at` 的行保留永久轻量墓碑并清空 `payload`。单批 1 至 200 行。
+        `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`。写入胜出且
+        非墓碑时，服务端把 `payload` 按顶层键合并（`jsonb ||`）到已有行：同键以来行为准，
+        来行未携带的旧键与未知键保留，因此旧客户端少列写入不会抹掉新客户端写入的新列；
+        带 `deleted_at` 的行整行写为永久轻量墓碑并清空 `payload`，不合并历史键。单批
+        1 至 200 行。
       parameters:
         - name: X-Device-Id
           in: header
@@ -894,7 +899,8 @@ paths:
       description: |
         列出管理后台启用、并且至少有一条可用路由的对外模型。每一项带 `kind`，聊天
         模型是 `chat`，嵌入模型是 `embedding`；嵌入模型配置了维度时带 `dimensions`，
-        客户端据此建立索引。
+        客户端据此建立索引。这条接口属于应用门，只接受账号会话令牌；模型代理密钥
+        请用 `GET /v1/open/models`（ADR-0156 决定 3）。
       responses:
         "200":
           description: OK
@@ -905,6 +911,11 @@ paths:
     get:
       tags: [llm]
       summary: 今日用量与额度
+      description: |
+        应用门的额度视图。`used_points` 是聊天、嵌入与云端 PDF 解析当天已结算成本
+        按积分计的合计，`free_points` 是账号当天的每日免费积分。使用模型代理密钥
+        的调用（开放门）同样按账号汇总在这里，但不占每日免费积分，全部由已购买
+        积分承担（ADR-0156 决定 4）。
       responses:
         "200":
           description: OK
@@ -932,15 +943,14 @@ paths:
         Responses 接口在缺少该字段时默认让上游保存响应。
         用访问令牌调用时，未知字段与超出 16 到 32768 的输出上限返回 400
         `invalid_request`，省略 `max_output_tokens` 时使用 4096。
-        用接入密钥调用时按放宽的口径处理（见 ADR-0082）：
-        字符串 `input` 转成一条用户消息；`max_completion_tokens`、`max_tokens` 按此顺序
-        补充 `max_output_tokens`，`thinking` 与 `reasoning_effort` 补充 `reasoning.effort`，
-        `response_format` 的 `text` 与 `json_object` 转成 `text.format`。Responses 正式
-        字段优先，未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768 的边界，
-        省略、为 `null` 或无法解析为整数时使用 32768。
         选择 DeepSeek 官方路由时，服务端保留 `text.format` 与实际生效的推理强度，
         按官方定义换算 `minimal`、`medium`、`xhigh`，移除该来源忽略的
-        `reasoning.summary`、`text.verbosity` 和 `parallel_tool_calls`。
+         `reasoning.summary`、`text.verbosity` 和 `parallel_tool_calls`。
+        这条接口只接受账号会话令牌，是“应用门”：用模型代理密钥调用一律返回 403
+        `key_scope_denied`，密钥改走 `POST /v1/open/responses`（ADR-0156 决定 3）。
+        应用门保留知新的流式扩展与正文摊开节奏（`X-Zhixin-Round-Budget-Ms`、
+        `X-Zhixin-Session-Id`，ADR-0116），额度先扣每日免费积分、再扣购买积分；
+        接入密钥的放宽口径（ADR-0082）只适用于开放门，见 `POST /v1/open/responses`。
         额度预留与结算取流里
         `response.completed` 的 `usage`（`input_tokens`、`output_tokens`），非流式
         取响应体的 `usage`；缺少用量时按 ADR-0070 分档结算，没有产生上游费用的失败记 0，
@@ -989,7 +999,7 @@ paths:
                 instructions: { type: string }
                 input:
                   description: |
-                    输入条目列表，使用接入密钥时也可写成一条用户消息的文本。
+                    输入条目列表；开放门也接受一条用户消息的文本。
                   oneOf:
                     - type: array
                       items:
@@ -1007,7 +1017,7 @@ paths:
                   minimum: 16
                   maximum: 32768
                   description: |
-                    省略时接入密钥调用默认 32768，访问令牌调用默认 4096。
+                    省略时访问令牌调用默认 4096；开放门的默认值与边界见 `/v1/open/responses`。
                 stream: { type: boolean, default: false }
                 store:
                   type: boolean
@@ -1037,21 +1047,16 @@ paths:
       description: |
         请求体沿用 OpenAI Embeddings 的响应形状，并增加必填的 `purpose`：
         `query` 是用户检索查询，`document` 是材料、题目等待索引的文本。用途由请求体
-        明确给出，不从缓存请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
+        明确给出，不从其他请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
         来源（百炼原生接口的 `text_type`），OpenAI 兼容来源保持原请求含义。`input`
         只接受字符串或字符串数组，条数上限由 `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS`
         决定。服务端按路由的 `max_batch` 把一次请求拆成几批并发发给同一个来源，再
         按原顺序合并，`index` 从 0 连续编号；一批失败时整次请求换下一个来源重做，
         同一次请求的向量因此总是来自同一个来源。`dimensions` 与模型配置不一致时返回
-        400 `invalid_request`。只有 `purpose=document` 且请求头带
-        `X-Zhixin-Embedding-Cache: 1` 时，服务端在嵌入成功之后才把向量写入共享嵌入
-        池，重复写入不覆盖已有向量；查询请求不会写入共享池。
+        400 `invalid_request`。服务端不保存向量，每次请求都直接转发给来源
+        （ADR-0156 决定 1）。这条接口只接受账号会话令牌，是应用门；模型代理密钥
+        改走 `POST /v1/open/embeddings`。
       parameters:
-        - name: X-Zhixin-Embedding-Cache
-          in: header
-          required: false
-          description: 值为 `1` 且请求体 `purpose` 为 `document` 时，把这次文档向量写入共享嵌入池
-          schema: { type: string }
         - name: X-Zhixin-Workload
           in: header
           required: false
@@ -1078,49 +1083,142 @@ paths:
         "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
-  /v1/llm/embeddings/lookup:
-    post:
-      tags: [llm]
-      summary: 批量查找已缓存的嵌入向量
+  /v1/open/models:
+    get:
+      tags: [open]
+      summary: 开放门可用的模型列表，只接受模型代理密钥
       description: |
-        按对外模型和文本哈希查找共享嵌入池里已经算过的文档向量，命中时客户端不再
-        重复嵌入。`hashes` 是
-        片段文本按 UTF-8 字节计算的 SHA-256 小写十六进制，单次最多
-        `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 条，与 `/v1/llm/embeddings` 一致。响应只含
-        命中的条目，全部未命中不是错误；查找不消耗额度，不写 `llm_usage`，访问日志
-        与嵌入接口一样只记录路由、状态与字节数。`embedding` 是小端序 FP16 的 base64，
-        客户端解码之后按现有方式归一化。缓存属于派生数据，可以从业务库与嵌入服务
-        重建：只在 `purpose=document` 且客户端带 `X-Zhixin-Embedding-Cache: 1` 的
-        嵌入请求成功之后写入，随清除云端数据与删除账号一起删除，不进入数据包与整库
-        备份（ADR-0030、ADR-0133）。
-      parameters:
-        - name: X-Zhixin-Workload
-          in: header
-          required: false
-          description: |
-            `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
-            这类可以等的后台批次；两者都只影响并发与内存的排队顺序，不改变返回内容。
-            省略时按 `query` 处理，旧客户端因此不受限制。
-          schema: { type: string }
+        开放门的模型元数据接口，返回与应用门 `GET /v1/llm/models` 同一份列表。
+        开放门只接受个人 API Key，用访问令牌调用返回 403 `key_required`；模型代理
+        密钥调用应用门同样返回 403 `key_scope_denied`（ADR-0156 决定 3）。这条接口
+        只读模型元数据，不经过开放门按密钥的令牌桶，因此不声明 429。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModelList" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: "`key_required`：用访问令牌调用开放门，开放门只接受模型代理密钥"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /v1/open/responses:
+    post:
+      tags: [open]
+      summary: 开放门的 Responses 代理，标准协议、只接受模型代理密钥
+      description: |
+        开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥（`zx_` 开头，
+        用登录令牌调 `POST /v1/me/api-keys` 签发），用访问令牌调用返回 403
+        `key_required`。请求与响应是标准 OpenAI Responses 形状，不读知新的本轮
+        预算与讨论标识扩展；服务端仍按账号散列 `prompt_cache_key` 供来源缓存亲和，
+        第三方会话头也照旧识别（ADR-0063、ADR-0156 决定 3）。
+        这条门的额度只使用已购买积分：不享每日免费积分，也不计入全站免费成本预算
+        （`llm_instance_usage`），当天免费额度只冲抵应用门的用量（ADR-0156 决定 4）。
+        没有可用的购买积分余额、实例没有开通收款，或余额副本缺失、过期时返回
+        429 `quota_exceeded`，`extra.reason` 固定为 `points`。用量照常按账号记入
+        `llm_usage`，按签发这次调用的密钥分列，后台可查。
+        开放门与应用门共用同一份路由、健康状态与上游适配层，DeepSeek 来源偶发的
+        正文 DSML 工具标记同样由服务端解析为标准 `function_call` 输出项事件
+        （ADR-0156 决定 5）。流式响应原速转发，不经过应用门的正文摊开节奏；开放门
+        另有独立的按键令牌桶（`ZHIXIN_LLM_OPEN_RATE`、`ZHIXIN_LLM_OPEN_BURST`），
+        超出时返回 429 `rate_limited`，应用门不受这个桶影响。
+        请求体按放宽的口径处理（ADR-0082）：字符串 `input` 转成一条用户消息；
+        `max_completion_tokens`、`max_tokens` 按此顺序补充 `max_output_tokens`，
+        `thinking` 与 `reasoning_effort` 补充 `reasoning.effort`，`response_format`
+        的 `text` 与 `json_object` 转成 `text.format`。Responses 正式字段优先，
+        未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768 的边界，
+        省略、为 `null` 或无法解析为整数时使用 32768。必填 `model` 与 `input`，
+        省略 `stream` 时返回非流式响应。PDF 精细解析不开放，密钥调用
+        `POST /v1/materials/pdf/parse` 返回 403 `key_scope_denied`。
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/EmbeddingLookupRequest" }
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model: { type: string }
+                instructions: { type: string }
+                input:
+                  description: 输入条目列表，也可以写成一条用户消息的文本。
+                  oneOf:
+                    - type: array
+                      items:
+                        type: object
+                        additionalProperties: true
+                    - type: string
+                tools:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+                tool_choice: {}
+                max_output_tokens:
+                  type: integer
+                  description: 省略时为 32768；超出 16 到 32768 时取最近的边界。
+                stream: { type: boolean, default: false }
+                store:
+                  type: boolean
+                  description: 接受但不使用客户端的取值；服务端转发给来源时固定写成 false
       responses:
         "200":
-          description: 命中的向量；全部未命中时 `vectors` 为空数组并省略 `dimensions`
+          description: 提供方的响应，流式时为 text/event-stream，事件名为 response.*
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: "`key_required`：用访问令牌调用开放门；`contact_unverified`：账号还没有任何一种已验证的登录方式"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+        "504":
+          description: "`upstream_failed`：服务端的整段时限用完，没有任何来源交付有效输出"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /v1/open/embeddings:
+    post:
+      tags: [open]
+      summary: 开放门的 Embeddings 代理，标准 OpenAI 形状
+      description: |
+        开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥，用访问令牌
+        调用返回 403 `key_required`。请求与响应沿用 OpenAI Embeddings 形状，
+        `purpose` 可选：`query` 表示检索查询，`document` 表示进入索引的文本，
+        省略时按 `document` 处理；服务端把 `purpose` 传给支持查询与文档角色的
+        来源（百炼原生接口的 `text_type`），OpenAI 兼容来源保持原请求含义。
+        `input` 只接受字符串或字符串数组，条数上限由
+        `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 决定。其余未识别的字段在转发前删除，
+        不因为第三方客户端的多余参数让整次请求失败。
+        开放门的额度只使用已购买积分：不享每日免费积分，也不计入全站免费成本
+        预算，余额不足或实例没有开通收款时返回 429 `quota_exceeded`，
+        `extra.reason` 固定为 `points`（ADR-0156 决定 3、4）。服务端不保存向量，
+        每次请求都直接转发给来源（ADR-0156 决定 1）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenEmbeddingRequest" }
+      responses:
+        "200":
+          description: 合并之后的向量列表；提供方的错误状态与响应体原样返回
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/EmbeddingLookupResult" }
+              schema: { $ref: "#/components/schemas/EmbeddingList" }
         "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
         "403":
-          description: "`contact_unverified`：账号还没有任何一种已验证的登录方式，托管额度未开放"
+          description: "`key_required`：用访问令牌调用开放门；`contact_unverified`：账号还没有任何一种已验证的登录方式"
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
   /v1/materials/pdf/parse:
@@ -1129,6 +1227,8 @@ paths:
       summary: 按页精细解析已上传的 PDF 材料并计入共享积分
       description: |
         首次导入 PDF 由客户端在端侧完成轻量文字提取，本接口只负责按需精细解析（ADR-0132）。
+        这条接口属于应用门，只接受账号会话令牌；模型代理密钥调用返回 403
+        `key_scope_denied`，开放门不提供 PDF 精细解析（ADR-0156 决定 3）。
         校验当前账号上传的原件。请求头 `X-Zhixin-PDF-Reuse: 1` 允许按原件哈希、引擎配置与页码复用七天内的结果。
         命中页不调用上游、不预留或扣分。缺少此请求头时不读取或写入缓存。原始字节连同未命中的页范围
          `[page_from, page_to]`（1-based 闭区间）交给当前实例配置的解析服务，上游只应处理
@@ -1386,26 +1486,6 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProbe" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
-  /admin/v1/usage:
-    get:
-      tags: [admin]
-      security: [{ admin: [] }]
-      summary: 托管模型的每日用量与路由汇总
-      description: 只读视图。按日给出对话与嵌入的用量，按路由给出区间总量与逐日用量；另按模型给出嵌入池的查找命中与写入条数，不含账号、文本与哈希。
-      parameters:
-        - name: days
-          in: query
-          description: 包含今天，按服务端时区计算
-          schema: { type: integer, minimum: 1, maximum: 30, default: 7 }
-      responses:
-        "200":
-          description: 按日及按路由汇总的托管调用
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AdminUsageReport" }
-        "400": { $ref: "#/components/responses/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
   /admin/v1/key-usage:
     get:
       tags: [admin]
@@ -1877,7 +1957,7 @@ components:
     bearer:
       type: http
       scheme: bearer
-      description: 不透明访问令牌，一小时过期；刷新令牌三十天过期并在每次刷新时轮换。`zx_` 开头、共 39 个字符的是模型代理密钥，末尾 4 位是校验码；密钥只接受 `/v1/llm` 下的模型接口，与账号共用额度，没有有效期（ADR-0063）。
+      description: 不透明访问令牌，一小时过期；刷新令牌三十天过期并在每次刷新时轮换。`zx_` 开头、共 39 个字符的是模型代理密钥，末尾 4 位是校验码；密钥只接受开放门 `/v1/open/*`，与账号共用并发上限与“登录方式已验证”的门槛，但不享每日免费积分，没有有效期（ADR-0063、ADR-0156）。
     admin:
       type: http
       scheme: bearer
@@ -1988,6 +2068,28 @@ components:
         encoding_format:
           type: string
           description: 可选值为 `float` 或 `base64`；百炼原生接口固定返回浮点数组，`base64` 由服务端转换
+    OpenEmbeddingRequest:
+      type: object
+      required: [model, input]
+      additionalProperties: true
+      properties:
+        model: { type: string }
+        input:
+          description: 一段文本或文本数组
+          oneOf:
+            - { type: string }
+            - { type: array, items: { type: string } }
+        purpose:
+          $ref: "#/components/schemas/EmbeddingPurpose"
+          description: |
+            可选，省略时按 `document` 处理。`query` 表示检索查询，`document`
+            表示进入索引的文本；两种用途使用同一个嵌入模型。
+        dimensions:
+          type: integer
+          description: 期望的向量维度；模型配置了维度时必须与配置一致
+        encoding_format:
+          type: string
+          description: 可选值为 `float` 或 `base64`；百炼原生接口固定返回浮点数组，`base64` 由服务端转换
     EmbeddingPurpose:
       type: string
       enum: [query, document]
@@ -2015,34 +2117,6 @@ components:
           properties:
             prompt_tokens: { type: integer, format: int64 }
             total_tokens: { type: integer, format: int64 }
-    EmbeddingLookupRequest:
-      type: object
-      required: [model, hashes]
-      additionalProperties: false
-      properties:
-        model: { type: string }
-        hashes:
-          type: array
-          description: 片段文本按 UTF-8 字节计算的 SHA-256，小写十六进制
-          items: { type: string }
-    EmbeddingLookupResult:
-      type: object
-      required: [model, vectors]
-      properties:
-        model: { type: string, description: 对外模型名 }
-        dimensions:
-          type: integer
-          description: 模型配置的维度；没有配置时取命中行的维度，全部未命中时省略
-        vectors:
-          type: array
-          description: 命中的条目，顺序与请求无关
-          items: { $ref: "#/components/schemas/EmbeddingLookupVector" }
-    EmbeddingLookupVector:
-      type: object
-      required: [hash, embedding]
-      properties:
-        hash: { type: string, description: 请求里的文本哈希 }
-        embedding: { type: string, description: 小端序 FP16 的 base64 }
     AdminProbe:
       type: object
       required: [ok, latency_ms]
@@ -2124,81 +2198,6 @@ components:
         `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
         向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
         来源时为 `openai`。
-    AdminUsageCounts:
-      type: object
-      required: [attempts, first_attempts, failover_attempts, successes, truncated_attempts, canceled_attempts, tokens, estimated_tokens, input_tokens, cached_tokens, first_input_tokens, first_cached_tokens, failover_input_tokens, failover_cached_tokens, first_input_reports, first_cached_reports, failover_input_reports, failover_cached_reports, cost_micro_yuan]
-      properties:
-        attempts: { type: integer, format: int64, description: 尝试路由的次数，嵌入拆批仍计一次 }
-        first_attempts: { type: integer, format: int64, description: 每次请求首次执行的路由尝试 }
-        failover_attempts: { type: integer, format: int64, description: 同一请求内首次尝试失败后实际执行的路由尝试 }
-        successes: { type: integer, format: int64 }
-        truncated_attempts: { type: integer, format: int64, description: 达到输出上限的尝试 }
-        canceled_attempts: { type: integer, format: int64, description: 客户端取消或断开时未完成的尝试 }
-        tokens: { type: integer, format: int64, description: 原始 token 合计；按 0 结算的尝试不计入，嵌入没有用量时的估算量只记在 estimated_tokens }
-        estimated_tokens: { type: integer, format: int64, description: 按估算计入的原始 token；没有上游用量的尝试也记在这里，不参与扣减 }
-        input_tokens: { type: integer, format: int64, description: 上游报告的输入量之和；没有报告时为 0 }
-        cached_tokens: { type: integer, format: int64, description: input_tokens 中命中上游缓存的部分，用于计算缓存命中占比 }
-        first_input_tokens: { type: integer, format: int64, description: 首次尝试报告的输入量之和 }
-        first_cached_tokens: { type: integer, format: int64, description: 首次尝试的输入量中命中缓存的部分 }
-        failover_input_tokens: { type: integer, format: int64, description: 故障切换后执行的尝试报告的输入量之和 }
-        failover_cached_tokens: { type: integer, format: int64, description: 故障切换后的输入量中命中缓存的部分 }
-        first_input_reports: { type: integer, format: int64, description: 首次尝试中来源给出输入量的条数 }
-        first_cached_reports: { type: integer, format: int64, description: 首次尝试中也给出 cached_tokens 的条数，与 first_input_reports 的差是缺报条数 }
-        failover_input_reports: { type: integer, format: int64, description: 故障切换后的尝试中来源给出输入量的条数 }
-        failover_cached_reports: { type: integer, format: int64, description: 故障切换后的尝试中也给出 cached_tokens 的条数 }
-        cost_micro_yuan: { type: integer, format: int64, description: 按路由单价计算的成本微元合计（1 元 = 1000000 微元）；路由缺价或未产生扣减时为 0 }
-    AdminUsageDay:
-      type: object
-      required: [day, chat, embedding]
-      properties:
-        day: { type: string, format: date }
-        chat: { $ref: "#/components/schemas/AdminUsageCounts" }
-        embedding: { $ref: "#/components/schemas/AdminUsageCounts" }
-    AdminUsageRoute:
-      type: object
-      required: [model, kind, provider_id, upstream_model, usage, daily]
-      properties:
-        model: { type: string }
-        kind: { $ref: "#/components/schemas/ModelKind" }
-        provider_id: { type: string }
-        upstream_model: { type: string }
-        usage: { $ref: "#/components/schemas/AdminUsageCounts" }
-        daily:
-          type: object
-          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该路由有记录的日期。
-          additionalProperties: { $ref: "#/components/schemas/AdminUsageCounts" }
-    AdminUsageCacheCounts:
-      type: object
-      required: [hits, writes]
-      properties:
-        hits: { type: integer, format: int64, description: 查找命中的条数 }
-        writes: { type: integer, format: int64, description: 写入池的条数 }
-    AdminUsageCache:
-      type: object
-      required: [model, hits, writes, daily]
-      properties:
-        model: { type: string, description: 对外模型名 }
-        hits: { type: integer, format: int64, description: 查找命中的条数合计 }
-        writes: { type: integer, format: int64, description: 写入池的条数合计 }
-        daily:
-          type: object
-          description: 按服务端自然日汇总，键为 YYYY-MM-DD，只包含该模型有记录的日期。
-          additionalProperties: { $ref: "#/components/schemas/AdminUsageCacheCounts" }
-    AdminUsageReport:
-      type: object
-      required: [timezone, daily, routes, cache]
-      properties:
-        timezone: { type: string }
-        daily:
-          type: array
-          items: { $ref: "#/components/schemas/AdminUsageDay" }
-        routes:
-          type: array
-          items: { $ref: "#/components/schemas/AdminUsageRoute" }
-        cache:
-          type: array
-          description: 嵌入池按模型汇总的查找命中与写入；不含账号、文本与哈希。
-          items: { $ref: "#/components/schemas/AdminUsageCache" }
     AdminKeyUsageCounts:
       type: object
       required: [cost_micro_yuan, reserved_micro_yuan, input_tokens, cached_tokens, attempts, failures]
@@ -2315,7 +2314,7 @@ components:
       properties:
         feature:
           type: string
-          description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+          description: library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
         used_installs: { type: integer, format: int64, description: 用过该功能的去重安装数 }
         active_installs: { type: integer, format: int64, description: 全设备日活的去重安装数（使用率分母） }
     AdminFeatureWindow:
@@ -2641,6 +2640,7 @@ components:
             - email_domain_not_allowed
             - contact_unverified
             - key_scope_denied
+            - key_required
             - not_found
             - conflict
             - payload_too_large
@@ -2711,19 +2711,16 @@ components:
         user_id: { type: string }
     SyncTable:
       type: string
-      description: 参与 Sync v2 双向同步的业务表名（docs/01-ER数据模型）
+      description: 参与 Sync v2 双向同步的 9 张业务表名，按拓扑依赖序排列；其余表名整行拒绝（docs/01-ER数据模型）
       enum:
         - learning_goal
         - material
         - material_page
-        - knowledge_tag
-        - conversation
         - question
-        - question_tag
         - attempt
+        - conversation
         - message
         - plan_item
-        - study_log
         - memory
     SyncRowInput:
       type: object
@@ -2736,7 +2733,10 @@ components:
         updated_at: { type: string, format: date-time, description: UTC 毫秒 ISO-8601 }
         deleted_at: { type: string, format: date-time, nullable: true, description: 非空表示为软删除墓碑 }
         payload:
-          description: 业务行完整 JSON 对象；软删除墓碑省略或置 null
+          description: |
+            业务行 JSON 对象。服务端只要求它是对象，不按表列集合校验键：未知键原样保留，
+            缺少可选列允许，旧客户端少列与新客户端多列都能写入；写入胜出时按顶层键合并。
+            软删除墓碑省略或置 null，带 `deleted_at` 时该字段一律丢弃。
           nullable: true
           x-go-type: json.RawMessage
     SyncRow:
@@ -2750,6 +2750,7 @@ components:
         updated_at: { type: string, format: date-time }
         deleted_at: { type: string, format: date-time, nullable: true }
         payload:
+          description: 按键合并后的业务行 JSON 对象；永久轻量墓碑为 null
           nullable: true
           x-go-type: json.RawMessage
     SyncState:
@@ -3149,7 +3150,7 @@ components:
           description: 当天进入过入口的功能名称，服务端按白名单去重；可选
           items:
             type: string
-            description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+            description: library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export
     TelemetryFeaturesPing:
       type: object
       required: [install_id]
@@ -3166,4 +3167,4 @@ components:
           description: 当天新用过或尚未发送的功能名称；服务端按白名单去重
           items:
             type: string
-            description: records、search、ai_chat、review_plan、materials、memory、sync_backup 或 import_export
+            description: library、search、ai_chat、todo、materials、memory、sync_backup 或 import_export

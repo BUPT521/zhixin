@@ -119,9 +119,6 @@ func TestStreamWriteTimeoutReleasesConcurrencyAndDoesNotCoolRoute(t *testing.T) 
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
-
 	writer := &deadlineWriter{
 		header:       make(http.Header),
 		firstWritten: make(chan struct{}),
@@ -159,10 +156,9 @@ func TestStreamWriteTimeoutReleasesConcurrencyAndDoesNotCoolRoute(t *testing.T) 
 	if got := env.proxy.router.health.modelViews(m)[0]; got.route.failures != 0 || got.source.failures != 0 {
 		t.Fatalf("写超时不应记成上游故障，得到 %+v", got)
 	}
-	day := env.proxy.day()
-	rows, err := usage.RouteUsage(t.Context(), day, day)
-	if err != nil || len(rows) != 1 || rows[0].CanceledAttempts != 1 {
-		t.Fatalf("写超时应按客户端取消计入用量明细，得到 %+v, %v", rows, err)
+	if records := env.log.routeUsage(t); len(records) != 1 ||
+		usageString(t, records[0], "outcome") != "canceled" {
+		t.Fatalf("写超时应按客户端取消计入用量明细，得到 %+v", records)
 	}
 }
 
@@ -273,9 +269,6 @@ func TestStreamHeartbeatSendsKeepaliveBetweenEvents(t *testing.T) {
 			{ProviderID: "p", UpstreamModel: "a"},
 		}})
 	})
-	usage := env.quota
-	env.proxy.SetUsageStore(usage)
-
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: env.quota.seedAccount(t, "heartbeat-user")})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses",
 		strings.NewReader(`{"model":"m","input":[],"stream":true}`))
@@ -298,9 +291,9 @@ func TestStreamHeartbeatSendsKeepaliveBetweenEvents(t *testing.T) {
 		!strings.Contains(body, `"total_tokens":11`) {
 		t.Fatalf("心跳不应影响后续事件与结束事件，得到 %q", body)
 	}
-	day := env.proxy.day()
-	rows, err := usage.RouteUsage(t.Context(), day, day)
-	if err != nil || len(rows) != 1 || rows[0].Successes != 1 || rows[0].Tokens != 11 {
-		t.Fatalf("心跳不应影响用量结算，得到 %+v, %v", rows, err)
+	records := env.log.routeUsage(t)
+	if len(records) != 1 || usageString(t, records[0], "outcome") != "success" ||
+		usageInt(t, records[0], "tokens") != 11 {
+		t.Fatalf("心跳不应影响用量结算，得到 %+v", records)
 	}
 }

@@ -5,58 +5,50 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:purepq/purepq.dart' show MlDsa, MlDsaKeyPair;
 import 'package:zhixin/data/cloud/release_verification.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 
-/// 发布清单的哈希与签名核对：哈希表示、PEM 解析与 Ed25519 验签。
+/// 发布清单的哈希与签名核对：哈希表示、PEM 解析、单一 Ed25519 验签与可信密钥
+/// 清单。1.0.0 起客户端不再校验 ML-DSA-65，清单与信任文件里的对应字段读到也
+/// 忽略；服务端继续双签（ADR-0154 决定 6、复审 4.8）。
 void main() {
-  test('Go 生成的 ML-DSA-65 签名覆盖清单全部字段，缺签或替换字段均拒绝', () async {
+  test('Go 生成的签名向量按 Ed25519 通过，ML-DSA 字段读到也忽略', () async {
     final fixture = jsonDecode(
-      File('test/data/cloud/mldsa_vector.json').readAsStringSync(),
+      File('test/data/cloud/release_vector.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final entry = (fixture['releases'] as List).single as Map<String, dynamic>;
-    final key = fixture['public'] as String;
-    final release = ServerRelease.fromJson(entry);
     final pem = fixture['ed'] as String;
+    final release = ServerRelease.fromJson(entry);
     expect(
-      await verifySignedRelease(
-        release: release,
-        publicKeyPem: pem,
-        mlDsaPublicKey: key,
-      ),
+      await verifySignedRelease(release: release, publicKeyPem: pem),
       isTrue,
     );
+
+    // 服务端仍然双签，清单里的 ML-DSA-65 字段被替换或清空都不影响客户端验签。
+    final changedMlDsa = ServerRelease.fromJson({
+      ...entry,
+      'ml_dsa_signature': '不是签名',
+    });
     expect(
-      await verifySignedRelease(
-        release: release,
-        publicKeyPem: pem,
-        mlDsaPublicKey: '',
-      ),
+      await verifySignedRelease(release: changedMlDsa, publicKeyPem: pem),
+      isTrue,
+    );
+    final withoutMlDsa = ServerRelease.fromJson(
+      {...entry}..remove('ml_dsa_signature'),
+    );
+    expect(
+      await verifySignedRelease(release: withoutMlDsa, publicKeyPem: pem),
+      isTrue,
+    );
+
+    // Ed25519 的签名对象是安装包哈希本身：改哈希或者没有公钥都不通过。
+    final changedHash = ServerRelease.fromJson({...entry, 'sha256': 'f' * 64});
+    expect(
+      await verifySignedRelease(release: changedHash, publicKeyPem: pem),
       isFalse,
     );
     expect(
-      await verifySignedRelease(
-        release: release,
-        publicKeyPem: '',
-        mlDsaPublicKey: key,
-      ),
-      isFalse,
-    );
-    expect(verifyManifestSignature(ServerRelease.fromJson(entry), key), isTrue);
-    expect(verifyManifestSignature(ServerRelease.fromJson(entry), ''), isFalse);
-    for (final name in entry.keys) {
-      final value = entry[name];
-      final changed = {...entry, name: value is int ? value + 1 : '${value}x'};
-      expect(
-        verifyManifestSignature(ServerRelease.fromJson(changed), key),
-        isFalse,
-        reason: name,
-      );
-    }
-    entry.remove('ml_dsa_signature');
-    expect(
-      verifyManifestSignature(ServerRelease.fromJson(entry), key),
+      await verifySignedRelease(release: release, publicKeyPem: ''),
       isFalse,
     );
   });
@@ -163,23 +155,15 @@ void main() {
     test('未配置可信密钥清单时仍按单密钥验签', () async {
       final release = await _signedRelease(first, keyId: '');
       expect(
-        await verifySignedRelease(
-          release: release,
-          publicKeyPem: first.pem,
-          mlDsaPublicKey: first.mlDsaPublicKeyBase64,
-        ),
+        await verifySignedRelease(release: release, publicKeyPem: first.pem),
         isTrue,
       );
       final tampered = ServerRelease.fromJson({
         ..._releaseJson(release),
-        'notes': '改过的说明',
+        'sha256': 'f' * 64,
       });
       expect(
-        await verifySignedRelease(
-          release: tampered,
-          publicKeyPem: first.pem,
-          mlDsaPublicKey: first.mlDsaPublicKeyBase64,
-        ),
+        await verifySignedRelease(release: tampered, publicKeyPem: first.pem),
         isFalse,
       );
     });
@@ -277,7 +261,7 @@ void main() {
       );
     });
 
-    test('可信密钥下篡改任一字段都拒绝', () async {
+    test('篡改安装包哈希时拒绝，清单其他字段不在 Ed25519 签名范围', () async {
       final release = await _signedRelease(first);
       final trust = _trustJson([_trustEntry(first)]);
 
@@ -287,8 +271,16 @@ void main() {
         releaseTrustJson: trust,
       );
 
+      final changedHash = ServerRelease.fromJson({
+        ..._releaseJson(release),
+        'sha256': 'f' * 64,
+      });
+      expect(await verify(changedHash), isFalse, reason: '安装包哈希被改');
+
+      // Ed25519 只签安装包哈希，说明、地址等字段由服务端仍保留的 ML-DSA-65
+      // 双签覆盖；客户端 1.0.0 只验哈希，这是 ADR-0154 决定 6 接受的取舍。
       for (final change in <Map<String, Object?>>[
-        {'notes': '篡改的说明'},
+        {'notes': '改过的说明'},
         {'url': 'https://example.test/other.apk'},
         {'build': 7},
         {'min_version': '0.4.0'},
@@ -297,38 +289,39 @@ void main() {
           ..._releaseJson(release),
           ...change,
         });
-        expect(await verify(tampered), isFalse, reason: change.keys.join(','));
+        expect(
+          await verify(tampered),
+          isTrue,
+          reason: '${change.keys.join(',')} 不在 Ed25519 签名范围',
+        );
       }
     });
 
-    test('Ed25519 不通过而 ML-DSA-65 通过时仍然拒绝', () async {
+    test('ML-DSA 签名缺失或替换不影响 Ed25519 验签', () async {
       final release = await _signedRelease(first);
-      // 先写入另一把密钥的 Ed25519 签名，再为这条记录补算合法的 ML-DSA-65
-      // 签名：Ed25519 不通过、ML-DSA-65 通过，两项都通过才算通过。
-      final json = _releaseJson(release);
-      final otherSignature = await Ed25519().sign(
-        utf8.encode(release.sha256),
-        keyPair: second.ed25519KeyPair,
-      );
-      json['signature'] = base64.encode(otherSignature.bytes);
-      final withOtherEd25519 = ServerRelease.fromJson(json);
-      final mlDsaSignature = MlDsa.mlDsa65.sign(
-        first.mlDsaKeyPair.privateKey,
-        utf8.encode(_v2Payload(withOtherEd25519)),
-      );
-      json['ml_dsa_signature'] = base64.encode(mlDsaSignature);
-      final candidate = ServerRelease.fromJson(json);
+      final trust = _trustJson([_trustEntry(first)]);
+      final replaced = ServerRelease.fromJson({
+        ..._releaseJson(release),
+        'ml_dsa_signature': '不是 ML-DSA 签名',
+      });
       expect(
-        verifyManifestSignature(candidate, first.mlDsaPublicKeyBase64),
+        await verifySignedRelease(
+          release: replaced,
+          publicKeyPem: '',
+          releaseTrustJson: trust,
+        ),
         isTrue,
+      );
+      final missing = ServerRelease.fromJson(
+        {..._releaseJson(release)}..remove('ml_dsa_signature'),
       );
       expect(
         await verifySignedRelease(
-          release: candidate,
+          release: missing,
           publicKeyPem: '',
-          releaseTrustJson: _trustJson([_trustEntry(first)]),
+          releaseTrustJson: trust,
         ),
-        isFalse,
+        isTrue,
       );
     });
 
@@ -337,7 +330,6 @@ void main() {
       Future<bool> verify(String trustJson) => verifySignedRelease(
         release: release,
         publicKeyPem: first.pem,
-        mlDsaPublicKey: first.mlDsaPublicKeyBase64,
         releaseTrustJson: trustJson,
       );
       expect(await verify('{不是 JSON'), isFalse);
@@ -356,8 +348,20 @@ void main() {
       expect(keys, hasLength(1));
       expect(keys.single.id, first.id);
       expect(keys.single.ed25519PublicKey, hasLength(32));
-      expect(keys.single.mlDsaPublicKey, hasLength(1952));
       expect(keys.single.usableAt(DateTime.utc(2026, 12, 17)), isTrue);
+    });
+
+    test('信任文件里的 ML-DSA 公钥字段不解析也不影响解析', () {
+      final keys = parseReleaseTrustKeys(
+        _trustJson([
+          {..._trustEntry(first), 'ml_dsa_public_key': '不是公钥'},
+          {..._trustEntry(second), 'ml_dsa_public_key': ''},
+        ]),
+      );
+      expect(keys.map((key) => key.id), [first.id, second.id]);
+      for (final key in keys) {
+        expect(key.ed25519PublicKey, hasLength(32));
+      }
     });
   });
 }
@@ -390,15 +394,14 @@ String _publicKeyPem(List<int> publicKeyBytes) {
 /// 清单里安装包哈希的测试值，所有签名用例共用。
 final String _releaseHash = releaseSha256Hex(utf8.encode('zhixin apk bytes'));
 
-/// 测试用发布签名密钥：Ed25519 与 ML-DSA-65 各一对，只在本文件里使用。
+/// 测试用发布签名密钥：只有一对 Ed25519 密钥，服务端仍双签但客户端不再使用
+/// ML-DSA-65，测试里也不生成它。
 class _TestSigningKey {
   _TestSigningKey({
     required this.id,
     required this.ed25519KeyPair,
     required this.ed25519PublicKeyBytes,
-    required this.mlDsaKeyPair,
-  }) : pem = _publicKeyPem(ed25519PublicKeyBytes),
-       mlDsaPublicKeyBase64 = base64.encode(mlDsaKeyPair.publicKey);
+  }) : pem = _publicKeyPem(ed25519PublicKeyBytes);
 
   static Future<_TestSigningKey> generate(String id) async {
     final keyPair = await Ed25519().newKeyPair();
@@ -407,7 +410,6 @@ class _TestSigningKey {
       id: id,
       ed25519KeyPair: keyPair,
       ed25519PublicKeyBytes: publicKey.bytes,
-      mlDsaKeyPair: MlDsa.mlDsa65.generateKeyPair(),
     );
   }
 
@@ -415,28 +417,11 @@ class _TestSigningKey {
   final KeyPair ed25519KeyPair;
   final List<int> ed25519PublicKeyBytes;
   final String pem;
-  final MlDsaKeyPair mlDsaKeyPair;
-  final String mlDsaPublicKeyBase64;
-}
-
-/// 按一条清单记录拼出 v2 签名输入，与 server/cmd/signrelease 的字段顺序一致。
-String _v2Payload(ServerRelease entry) {
-  final fields = [
-    entry.platform,
-    entry.version,
-    entry.build.toString(),
-    entry.publishedAt,
-    entry.url,
-    entry.sha256,
-    entry.signature,
-    entry.size.toString(),
-    entry.minVersion,
-    entry.notes,
-  ];
-  return 'zhixin.release.v2.${fields.map((value) => base64.encode(utf8.encode(value))).join('.')}';
 }
 
 /// 构造一条由 [key] 签名的清单记录；[keyId] 缺省时写入密钥编号。
+///
+/// 清单里仍然写入服务端双签的 `ml_dsa_signature` 字段，客户端读到也忽略。
 Future<ServerRelease> _signedRelease(
   _TestSigningKey key, {
   String? keyId,
@@ -462,13 +447,6 @@ Future<ServerRelease> _signedRelease(
     keyPair: key.ed25519KeyPair,
   );
   json['signature'] = base64.encode(signature.bytes);
-  // v2 签名输入包含 Ed25519 签名本身，所以先写入它再算 ML-DSA-65 签名。
-  final withEd25519 = ServerRelease.fromJson(json);
-  final mlDsaSignature = MlDsa.mlDsa65.sign(
-    key.mlDsaKeyPair.privateKey,
-    utf8.encode(_v2Payload(withEd25519)),
-  );
-  json['ml_dsa_signature'] = base64.encode(mlDsaSignature);
   return ServerRelease.fromJson(json);
 }
 
@@ -498,7 +476,6 @@ Map<String, Object?> _trustEntry(
   final entry = <String, Object?>{
     'id': key.id,
     'ed25519_public_key': base64.encode(key.ed25519PublicKeyBytes),
-    'ml_dsa_public_key': key.mlDsaPublicKeyBase64,
     'not_before': (notBefore ?? DateTime.utc(2020)).toIso8601String(),
     'not_after': (notAfter ?? DateTime.utc(2099)).toIso8601String(),
   };

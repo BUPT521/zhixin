@@ -249,7 +249,6 @@ Future<_RunResult> _runPolicy({
       final outcome = await runEmbeddingBatches(
         embedder: client,
         missing: jobs,
-        writeCache: false,
         ensureCurrent: () {},
         policy: policy,
       );
@@ -263,7 +262,6 @@ Future<_RunResult> _runPolicy({
         final outcome = await runEmbeddingBatches(
           embedder: client,
           missing: jobs.sublist(start, end),
-          writeCache: false,
           ensureCurrent: () {},
           policy: policy,
         );

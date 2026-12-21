@@ -27,7 +27,7 @@ import (
 
 // dropSchemaTables 是重建测试库之前要删掉的表，与 schema.sql 的表一一对应。
 // 漏一张会让残留的旧表挡住下一次建表，testSchemaTables 在无数据库时也会核对。
-const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, embedding_cache_usage, embedding_cache_link, embedding_vector, embedding_cache_generation, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_route_usage, llm_health, llm_route, llm_model, llm_provider, pdf_page_cache, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
+const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_health, llm_route, llm_model, llm_provider, pdf_page_cache, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_device, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
 
 // newTestStore 连一个真实的 PostgreSQL 并整份建表。
 //
@@ -84,8 +84,8 @@ func TestDropListCoversSchema(t *testing.T) {
 	for _, name := range strings.Split(listed, ",") {
 		got = append(got, strings.TrimSpace(name))
 	}
-	if len(want) != 37 {
-		t.Fatalf("schema.sql 应有 37 张表，实际 %d: %v", len(want), want)
+	if len(want) != 32 {
+		t.Fatalf("schema.sql 应有 32 张表，实际 %d: %v", len(want), want)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("删表清单 %d 张，schema.sql %d 张: %v", len(got), len(want), got)
@@ -1090,7 +1090,7 @@ func TestPostgresRetention(t *testing.T) {
 		if err := st.MarkUserActive(ctx, "u1", "2026-11-18"); err != nil {
 			t.Fatalf("mark user active %d: %v", i+1, err)
 		}
-		if err := st.RecordInstallActive(ctx, "hash-1", "2026-11-18", "1.0.0", "android", []string{"records"}); err != nil {
+		if err := st.RecordInstallActive(ctx, "hash-1", "2026-11-18", "1.0.0", "android", []string{"library"}); err != nil {
 			t.Fatalf("mark install active %d: %v", i+1, err)
 		}
 	}

@@ -16,7 +16,7 @@
 
 ## tool.get_attempts
 
-读取指定题目最近几次已提交的历史作答记录与当时使用的提示层级，用于定位持续性薄弱环节（复习防剧透模式下提交前会拦截同题作答）。
+读取指定题目最近几次已提交的历史作答记录，以及当时是否借助过提示，用于定位持续性薄弱环节。
 
 ## tool.get_attempts.question_id
 
@@ -40,7 +40,7 @@
 
 ## tool.propose_question.suggested_tags
 
-建议归类的知识点标签名（优先复用上下文里列出的既有标签）
+建议归类的标签名（优先复用上下文里列出的既有标签）
 
 ## tool.propose_question.material_id
 
@@ -80,7 +80,7 @@
 
 ## tool.grade_attempt.suggested_tags
 
-建议补充或修正的知识点标签名称
+建议补充或修正的标签名称
 
 ## tool.propose_citations
 
@@ -89,30 +89,6 @@
 ## tool.propose_citations.quote
 
 材料页中的逐字连续摘录
-
-## tool.propose_next_steps
-
-提出 1 到 3 条轻量后续待办建议；用户没有询问下一步时不要调用。
-
-## tool.propose_next_steps.title
-
-行动标题
-
-## tool.propose_next_steps.note
-
-具体做法或完成条件说明
-
-## tool.propose_next_steps.question_id
-
-可选，关联的题目编号
-
-## tool.propose_next_steps.material_id
-
-可选，关联的材料编号
-
-## tool.propose_next_steps.page_no
-
-可选，关联的材料页码（从 1 开始）
 
 ## tool.manage_memory
 

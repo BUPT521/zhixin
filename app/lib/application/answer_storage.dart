@@ -5,10 +5,9 @@ import '../data/repository/material_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message.dart';
-import '../domain/models/chat_message_payload.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
-import '../domain/models/memory.dart';
+import '../domain/models/zhixin_link.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/notices.dart';
 import 'answer_outcome.dart';
@@ -101,25 +100,6 @@ Map<(String, int), CitationSource> _citationSources(
 
 String _normalize(String text) => text.replaceAll(RegExp(r'\s+'), '').trim();
 
-/// 把模型给出的下一步建议整理成消息里保存的形式；同一份建议只保留第一次出现。
-///
-/// 讨论与作答都按建议内容去重，编号按去重后的次序生成；两条路径的编号与条数
-/// 因此一致，不会把同一条建议列两遍。
-List<ChatNextStep> answerSteps(Iterable<NextStepDraft> nextSteps) => [
-  for (final (index, step) in uniqueById(
-    nextSteps,
-    (step) => step.contentId,
-  ).indexed)
-    ChatNextStep(
-      id: 's${index + 1}',
-      title: step.title,
-      note: step.note,
-      questionId: step.questionId,
-      materialId: step.materialId,
-      pageNo: step.pageNo,
-    ),
-];
-
 /// 从消息里读出仍然有效的记忆卡：已驳回的不出现，已记下的只在回执仍有效时出现。
 ///
 /// 讨论与作答原先各写一遍这段过滤，作答一侧还会把状态不明的卡片当成待确认；
@@ -179,8 +159,10 @@ Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
           memories: memories,
           receipts: receipts,
           drafts: userMemoryDrafts,
-          sourceKind: MemorySourceKind.user,
-          sourceId: assistantMessage.id,
+          link: ZhixinLink.conversation(
+            conversationId,
+            messageId: assistantMessage.id,
+          ),
           conversationId: conversationId,
           transaction: txn,
           clock: runtime.policy.clock,

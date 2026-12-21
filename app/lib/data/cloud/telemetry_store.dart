@@ -4,20 +4,25 @@ import 'package:path/path.dart' as p;
 
 import '../atomic_file.dart';
 
-/// 功能统计的白名单与客户端编号（ADR-0138）；服务端和文档使用同一组字符串。
+/// 功能统计的白名单与客户端编号（ADR-0138、ADR-0139）；服务端和文档使用同一组
+/// 字符串，功能位名称按 ADR-0154 与服务端同步为 `library` 与 `todo`。
 const List<String> telemetryFeatureIds = [
-  'records',
+  'library',
   'search',
   'ai_chat',
-  'review_plan',
+  'todo',
   'materials',
   'memory',
   'sync_backup',
   'import_export',
 ];
 
-/// 匿名活跃上报的本机状态（ADR-0019）：安装标识、上次上报的日期、首次说明是否
-/// 看过，以及开关。
+/// 隐私上报的本机状态（ADR-0019、ADR-0154 决定 4）：安装标识、上次上报的日期、
+/// 首次说明是否看过，以及一个统一的用户开关。
+///
+/// 开关同时决定匿名使用统计与崩溃与诊断上报（GlitchTip）：打开之后两件事都发，
+/// 关闭之后都不发。首次同意对话框与设置页默认关闭，内测包与公开包同一口径，
+/// 取代 ADR-0130 的内测包默认开启与两个分立开关。
 ///
 /// 文件写在应用私有目录，不进入数据库、数据包与整库备份：安装标识属于这台设备
 /// 的安装，换机或恢复备份之后应当重新生成，而不是沿用别的设备或另一次安装的
@@ -57,8 +62,10 @@ class TelemetryStore {
     });
   }
 
-  /// 是否允许匿名上报，默认开启；用户关闭之后不再上报，已经上报的记录保留。
-  Future<bool> enabled() async => (await read())['enabled'] != false;
+  /// 是否允许匿名统计与崩溃与诊断上报，默认关闭。
+  ///
+  /// 用户打开之后才上报，关掉之后立即停止，已经上报的记录保留。
+  Future<bool> enabled() async => (await read())['enabled'] == true;
 
   Future<void> setEnabled(bool value) => _file.update((data) {
     data['enabled'] = value;

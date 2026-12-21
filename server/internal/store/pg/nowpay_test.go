@@ -15,21 +15,29 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/nowpay"
 )
 
+// TestChargeableMicroYuanSubtractsTheFreeAllowance 核对核销量只由购买积分承担：
+// 免费额度只冲抵应用门的用量，开放门的用量整额收，两扇门都不越过免费上限
+// （ADR-0156 决定 4）。
 func TestChargeableMicroYuanSubtractsTheFreeAllowance(t *testing.T) {
 	for _, test := range []struct {
-		name              string
-		used, limit, want int64
+		name                  string
+		app, key, limit, want int64
+		limited               bool
 	}{
-		{"没有用量", 0, 200000, 0},
-		{"免费额度够用", 150000, 200000, 0},
-		{"刚好用完免费额度", 200000, 200000, 0},
-		{"超出免费额度", 250000, 200000, 50000},
-		{"没有配置每日额度", 250000, 0, 250000},
+		{"没有用量", 0, 0, 200000, 0, true},
+		{"免费额度够用", 150000, 0, 200000, 0, true},
+		{"刚好用完免费额度", 200000, 0, 200000, 0, true},
+		{"超出免费额度", 250000, 0, 200000, 50000, true},
+		{"开放门用量整额收费", 150000, 7500, 200000, 7500, true},
+		{"两扇门各自计算", 250000, 7500, 200000, 57500, true},
+		{"没有配置每日额度时应用门不收费", 250000, 0, 0, 0, false},
+		{"没有配置每日额度时开放门照收", 250000, 7500, 0, 7500, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := chargeableMicroYuan(test.used, test.limit); got != test.want {
-				t.Fatalf("chargeableMicroYuan(%d, %d) = %d，应为 %d",
-					test.used, test.limit, got, test.want)
+			used := llmproxy.SplitCost{App: test.app, Key: test.key}
+			if got := chargeableMicroYuan(used, test.limit, test.limited); got != test.want {
+				t.Fatalf("chargeableMicroYuan(%+v, %d, %v) = %d，应为 %d",
+					used, test.limit, test.limited, got, test.want)
 			}
 		})
 	}

@@ -13,7 +13,6 @@ enum BuddyMode {
   chat('chat'),
   hint('hint'),
   explain('explain'),
-  check('check'),
   grade('grade');
 
   const BuddyMode(this.value);
@@ -45,7 +44,7 @@ class BuddyPersona {
   final String text;
 }
 
-/// 生成回答所需的最小上下文（支持单流对话、分级提示、过程检查与批改，01 §3.1/3.3）。
+/// 生成回答所需的最小上下文（支持单流对话、提示、讲解与批改，01 §3.1/3.3）。
 class BuddyContext {
   const BuddyContext({
     required this.now,
@@ -58,9 +57,6 @@ class BuddyContext {
     this.memories = const [],
     this.question,
     this.attempt,
-    this.hintLevel,
-    this.reviewMode = false,
-    this.revealHistoryInReview = false,
     this.mode = BuddyMode.chat,
     this.material,
     this.materialPage,
@@ -79,7 +75,7 @@ class BuddyContext {
   final BuddyPersona? persona;
   final LearningGoal? goal;
   final List<LearningGoal> goals;
-  final List<KnowledgeTag> availableTags;
+  final List<String> availableTags;
   final List<PlanItem> openItems;
   final List<AttemptWithQuestion> recentAttempts;
   final List<Memory> memories;
@@ -99,14 +95,6 @@ class BuddyContext {
   final Question? question;
   final Attempt? attempt;
 
-  /// 请求分级提示时的目标等级（1..5）。
-  final int? hintLevel;
-
-  /// 是否处于今日待复习防剧透模式（ADR-0123 决定第 3 条）。
-  final bool reviewMode;
-
-  /// 用户是否已显式选择直接看完整讲解（解除复习屏蔽）。
-  final bool revealHistoryInReview;
   final BuddyMode mode;
   final Material? material;
   final MaterialPage? materialPage;
@@ -119,12 +107,6 @@ class BuddyContext {
   final MemoryRead? onMemoryRead;
   final QuestionAttemptsLookup? questionAttemptsLookup;
   final String? conversationId;
-
-  /// 复习尚未提交且未点选直接看完整讲解时，必须屏蔽参考解法与历史答案（ADR-0123）。
-  bool get hideSpoilers =>
-      reviewMode &&
-      !revealHistoryInReview &&
-      (attempt == null || !attempt!.submitted);
 
   Iterable<MaterialHit> get additionalMaterialHits sync* {
     final included = <(String, int)>{
@@ -185,27 +167,13 @@ class GradeAttemptDraft {
 }
 
 class NextStepDraft {
-  const NextStepDraft({
-    required this.title,
-    this.note,
-    this.questionId,
-    this.materialId,
-    this.pageNo,
-  });
+  const NextStepDraft({required this.title, this.questionId});
 
   final String title;
-  final String? note;
   final String? questionId;
-  final String? materialId;
-  final int? pageNo;
 
-  String get contentId => identity.contentId('next-step', [
-    title.trim(),
-    note?.trim() ?? '',
-    questionId ?? '',
-    materialId ?? '',
-    pageNo,
-  ]);
+  String get contentId =>
+      identity.contentId('next-step', [title.trim(), questionId ?? '']);
 }
 
 class CitationDraft {

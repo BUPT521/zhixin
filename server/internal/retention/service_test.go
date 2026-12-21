@@ -133,15 +133,9 @@ func TestPruneRemovesOnlyRowsOutsideKeepWindow(t *testing.T) {
 	store := OpenTestStore(t, "u1", "user-1")
 	svc := newTestService(store, "a")
 	ctx := context.Background()
-	if err := store.MarkInstallActive(ctx, "old", "2026-05-01"); err != nil {
-		t.Fatalf("seed old: %v", err)
-	}
-	if err := store.MarkInstallActive(ctx, "fresh", "2026-11-18"); err != nil {
-		t.Fatalf("seed fresh: %v", err)
-	}
-	if err := store.MarkInstallActive(ctx, "edge", "2026-05-22"); err != nil {
-		t.Fatalf("seed edge: %v", err)
-	}
+	store.markInstallActive(t, "old", "2026-05-01")
+	store.markInstallActive(t, "fresh", "2026-11-18")
+	store.markInstallActive(t, "edge", "2026-05-22")
 
 	if err := svc.Prune(ctx); err != nil {
 		t.Fatalf("prune: %v", err)
@@ -192,7 +186,7 @@ func TestPruneRemovesFeatureRowsAfterKeepWindow(t *testing.T) {
 	svc := newTestService(store, "a")
 	ctx := context.Background()
 	for _, day := range []string{"2026-05-21", "2026-05-22", "2026-11-18"} {
-		if err := store.RecordInstallActive(ctx, "h", day, "", "", []string{"records"}); err != nil {
+		if err := store.RecordInstallActive(ctx, "h", day, "", "", []string{"library"}); err != nil {
 			t.Fatalf("seed feature %s: %v", day, err)
 		}
 	}

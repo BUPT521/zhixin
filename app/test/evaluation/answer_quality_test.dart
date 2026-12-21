@@ -46,7 +46,7 @@ void main() {
     });
   }
 
-  test('V1 工具参数无效：保留正文，丢弃无效建议', () async {
+  test('V1 工具参数无效：保留正文，丢弃无效引用', () async {
     final tools = BuddyTurnTools(
       BuddyContext(now: DateTime(2026, 11, 16, 9), mode: BuddyMode.chat),
     );
@@ -54,13 +54,13 @@ void main() {
     final prepared = tools.registry.prepare(const [
       LlmToolCall(
         id: 'broken',
-        name: proposeNextStepsTool,
-        arguments: '{"steps": [{"title":',
+        name: proposeCitationsTool,
+        arguments: '{"citations": [{"material_id":',
       ),
     ], budget);
     await tools.registry.execute(prepared, budget, extraResultTokens: 0);
     final reply = tools.finish('正文保留。');
     expect(reply.text, '正文保留。');
-    expect(reply.nextSteps, isEmpty);
+    expect(reply.citations, isEmpty);
   });
 }

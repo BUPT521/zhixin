@@ -23,13 +23,13 @@ import 'package:zhixin/domain/rules/schema_version.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('新库是 Schema 41：16 张表、29 个索引且无 triggers/FTS', () async {
+  test('新库是 Schema 42：12 张表、16 个索引且无 triggers/FTS', () async {
     final db = await openTestDb();
     addTearDown(db.close);
 
     final version = await db.rawQuery('PRAGMA user_version');
     expect(version.first.values.first, zhixinSchemaVersion);
-    expect(zhixinSchemaVersion, 41);
+    expect(zhixinSchemaVersion, 42);
     expect(zhixinSyncProtocolVersion, 2);
 
     final tables = await db.rawQuery(
@@ -37,14 +37,18 @@ void main() {
     );
     final names = {for (final row in tables) row['name']! as String};
     expect(names, equals(schemaTableNames()));
-    expect(names, hasLength(16));
-    expect(syncedTableNames, hasLength(12));
-    expect(localAuxiliaryTableNames, hasLength(4));
+    expect(names, hasLength(12));
+    expect(syncedTableNames, hasLength(9));
+    expect(localAuxiliaryTableNames, hasLength(3));
     expect({...syncedTableNames, ...localAuxiliaryTableNames}, equals(names));
     expect(await unexpectedDatabaseObjects(db), isEmpty);
 
-    // 确认废除旧版本表、study_plan、study_session、local_memory_use 与 triggers
+    // 确认 schema 42 删掉的表与更早的历史表都不在新库里
     for (final legacy in const [
+      'knowledge_tag',
+      'question_tag',
+      'study_log',
+      'asset_object',
       'study_plan',
       'study_session',
       'local_memory_use',
@@ -79,23 +83,34 @@ void main() {
       containsAll([
         'id',
         'goal_id',
-        'conversation_id',
-        'origin_message_id',
         'material_id',
         'page_no',
+        'origin_link',
         'stem',
         'image_hashes_json',
         'reference_solution',
+        'tags',
         'mastery',
-        'hint_level',
         'interval_days',
         'review_count',
         'next_review_at',
-        'last_attempted_at',
         'created_at',
         'updated_at',
         'deleted_at',
       ]),
+    );
+    expect(
+      await columns('question'),
+      isNot(
+        contains(
+          anyOf([
+            'conversation_id',
+            'origin_message_id',
+            'hint_level',
+            'last_attempted_at',
+          ]),
+        ),
+      ),
     );
     expect(
       await columns('attempt'),
@@ -105,7 +120,7 @@ void main() {
         'answer_text',
         'solution_note',
         'is_correct',
-        'max_hint_level',
+        'used_hint',
         'feedback',
         'model_result',
         'model_basis',
@@ -120,6 +135,8 @@ void main() {
           anyOf([
             'draft_text',
             'user_basis',
+            'max_hint_level',
+            'redo_of_attempt_id',
             'independent',
             'delayed',
             'model_at',
@@ -135,8 +152,35 @@ void main() {
     );
     expect(
       await columns('plan_item'),
-      isNot(contains(anyOf(['priority', 'estimated_minutes']))),
+      isNot(
+        contains(
+          anyOf([
+            'goal_id',
+            'conversation_id',
+            'material_id',
+            'page_no',
+            'note',
+            'due_at',
+            'completed_at',
+            'priority',
+            'estimated_minutes',
+          ]),
+        ),
+      ),
     );
+    expect(
+      await columns('plan_item'),
+      containsAll(['question_id', 'title', 'status', 'start_at']),
+    );
+    expect(
+      await columns('memory'),
+      containsAll(['content', 'is_pinned', 'valid_until', 'link']),
+    );
+    expect(
+      await columns('message'),
+      isNot(contains(anyOf(['question_id', 'attempt_id']))),
+    );
+    expect(await columns('conversation'), contains('attempt_id'));
     expect(
       await columns('sync_outbox'),
       equals({'table_name', 'row_id', 'queued_at'}),
@@ -234,7 +278,7 @@ void main() {
     }
   });
 
-  test('v35/v36 旧库无损转换升级到 v39 并核对附件、题目与 UTC 时间', () async {
+  test('v35/v36 旧库无损转换升级到 v42 并核对附件、题目与 UTC 时间', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v37_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -323,21 +367,37 @@ void main() {
     expect(questions.single['stem'], '设 P(AB)=0.3，求 P(A|B)');
     expect(questions.single['mastery'], 'unmastered');
     expect(questions.single['interval_days'], 1);
+    expect(questions.single['tags'], '[]');
+    expect(
+      questions.single['origin_link'],
+      'zhixin://conversation/c1#m1',
+      reason: 'v36 的会话与来源消息要合成 question.origin_link',
+    );
 
     final attempts = await selectRows(upgraded, 'attempt');
     expect(attempts, hasLength(1));
     expect(attempts.single['question_id'], questions.single['id']);
     expect(attempts.single['answer_text'], '0.5');
+    expect(attempts.single['used_hint'], 0);
 
-    final studyLogs = await selectRows(upgraded, 'study_log');
-    expect(studyLogs, hasLength(1));
-    expect(studyLogs.single['duration_seconds'], 1800);
-    expect(studyLogs.single['mode'], 'focus');
+    final tables = {
+      for (final row in await upgraded.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name NOT LIKE 'sqlite_%'",
+      ))
+        row['name']! as String,
+    };
+    expect(tables, isNot(contains('study_log')));
+    expect(tables, isNot(contains('knowledge_tag')));
+    expect(tables, isNot(contains('question_tag')));
+    expect(tables, isNot(contains('asset_object')));
 
     final memories = await selectRows(upgraded, 'memory');
     expect(memories.single['is_pinned'], 1);
     expect(memories.single.containsKey('goal_id'), isFalse);
     expect(memories.single.containsKey('material_id'), isFalse);
+    expect(memories.single.containsKey('source_kind'), isFalse);
+    expect(memories.single['link'], isNull);
 
     expect(
       (await selectRows(
@@ -348,9 +408,29 @@ void main() {
       )).single['value'],
       '2',
     );
+    expect(
+      (await selectRows(
+        upgraded,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['sync_restore_pending'],
+      )).single['value'],
+      '1',
+      reason: 'schema 42 升级后要求确认重建云端',
+    );
+    expect(
+      await selectRows(
+        upgraded,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['sync_last_seq'],
+      ),
+      isEmpty,
+      reason: '升级后清空同步游标',
+    );
   });
 
-  test('v38 旧库升级到 v39 时原样保留业务行并补上语义块空列', () async {
+  test('v38 旧库升级到 v42 时原样保留业务行并移除语义块列', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_upgrade_v38_');
     addTearDown(() => dir.delete(recursive: true));
     final dbPath = p.join(dir.path, 'zhixin.db');
@@ -390,9 +470,10 @@ void main() {
       ['p1', 'm1', 1, '', '旧版正文', null, stamp, stamp, null],
     );
     await app.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
-    await app.customStatement(
-      'ALTER TABLE material_page DROP COLUMN semantic_blocks_json',
-    );
+    // 伪造成 schema 38 旧库：补上 42 已删除但 38 仍存在的三张表（空表即可）。
+    for (final table in const ['knowledge_tag', 'question_tag', 'study_log']) {
+      await app.customStatement('CREATE TABLE $table (id TEXT PRIMARY KEY)');
+    }
     await app.customStatement('PRAGMA user_version = 38');
     await app.close();
 
@@ -410,13 +491,12 @@ void main() {
       (await selectRows(upgraded, 'material_page')).single['content'],
       '旧版正文',
     );
-    expect(
-      (await selectRows(
-        upgraded,
-        'material_page',
-      )).single['semantic_blocks_json'],
-      isNull,
-    );
+    expect({
+      for (final row in await upgraded.rawQuery(
+        'PRAGMA table_info("material_page")',
+      ))
+        row['name']! as String,
+    }, isNot(contains('semantic_blocks_json')));
     await WriteTransactions(upgraded).run((txn) async {
       await txn.insertValues('material', {
         'id': 'm2',

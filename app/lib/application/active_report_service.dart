@@ -4,8 +4,12 @@ import '../data/cloud/server_client.dart';
 import '../data/cloud/telemetry_store.dart';
 import '../data/diagnostics/crash_log.dart';
 
-/// 匿名遥测（ADR-0019、ADR-0138、ADR-0139）：登录与未登录设备每天最多一次
-/// 活跃上报，带随机安装标识、应用版本、平台与当天进入过功能入口的功能位。
+/// 隐私上报（ADR-0019、ADR-0138、ADR-0139、ADR-0154 决定 4）：一个用户开关
+/// 同时控制匿名使用统计与崩溃与诊断上报（GlitchTip），默认关闭。
+///
+/// 打开时登录与未登录设备每天最多一次活跃上报，带随机安装标识、应用版本、
+/// 平台与当天进入过功能入口的功能位。各次启动由组合根按同一个开关决定是否
+/// 初始化 Sentry，设置页与首次同意对话框改动开关时同步 [CrashLog.reportEnabled]。
 /// 未登录设备写入匿名安装活跃与全设备日活，登录设备只写入全设备日活；登录
 /// 账号活跃仍由服务端按请求日期统计，不写入遥测。
 ///
@@ -226,9 +230,19 @@ class ActiveReportService {
     }
   }
 
-  /// 设置页的开关；打开时立刻尝试一次，用户不必等到下次启动。
+  /// 设置页的统一开关：同时控制匿名统计与崩溃与诊断上报。
+  ///
+  /// 写入文件成功后同步 [CrashLog.reportEnabled]；写失败时把它恢复原值并把异常
+  /// 交给页面。打开时立刻尝试一次上报，用户不必等到下次启动。
   Future<void> setEnabled(bool value) async {
-    await store.setEnabled(value);
+    final previous = CrashLog.reportEnabled;
+    CrashLog.reportEnabled = value;
+    try {
+      await store.setEnabled(value);
+    } catch (_) {
+      CrashLog.reportEnabled = previous;
+      rethrow;
+    }
     if (value) unawaited(reportIfDue());
   }
 
@@ -242,7 +256,7 @@ class ActiveReportService {
     return store.noticeSeen();
   }
 
-  /// 首次说明的选择结果：记住说明看过，并按用户的选择决定是否上报。
+  /// 首次说明与同意对话框的选择结果：记住说明看过，并按用户的选择决定是否上报。
   ///
   /// [report] 为假时只写开关与“说明已看过”，不发这次请求：首次启动引导在第一
   /// 步就把这两项写下来，但真正的上报要等引导走完、进入首页之后才发出，见
@@ -252,13 +266,18 @@ class ActiveReportService {
     required bool enabled,
     bool report = true,
   }) async {
+    final previous = CrashLog.reportEnabled;
     final save = store.saveNotice(enabled: enabled);
     _pendingNotice = save;
     try {
       await save;
+    } catch (_) {
+      CrashLog.reportEnabled = previous;
+      rethrow;
     } finally {
       if (identical(_pendingNotice, save)) _pendingNotice = null;
     }
+    CrashLog.reportEnabled = enabled;
     if (enabled && report) await reportIfDue();
   }
 

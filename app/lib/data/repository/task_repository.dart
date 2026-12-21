@@ -7,10 +7,10 @@ import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v7.dart';
 
-/// 学习目标与轻量待办（01 `learning_goal` / `plan_item`）。
+/// 课程与极简待办（01 `learning_goal` / `plan_item`，ADR-0154 决定 3）。
 ///
-/// 目标只承载名称与可选截止日期；事项只保留待办与已完成两态，可关联目标、
-/// 讨论、题目或材料页，不再承载优先级、预计时长、进行中与已暂缓状态。
+/// 课程只承载名称与可选截止日期；事项只保留题目关联、标题、待办与已完成两态
+/// 以及可选开始日期，不再承载课程、讨论、材料、页码、备注与完成时间。
 class TaskRepository {
   TaskRepository(this._db, {this._clock = systemClock});
 
@@ -35,22 +35,16 @@ class TaskRepository {
 
   static PlanItem itemFromRow(PlanItemRow row) => PlanItem(
     id: row.id,
-    goalId: row.goalId,
-    conversationId: row.conversationId,
     questionId: row.questionId,
-    materialId: row.materialId,
-    pageNo: row.pageNo,
     title: row.title,
-    note: row.note,
     status: PlanItemStatus.fromValue(row.status),
-    dueAt: optionalDateTime(row.dueAt),
-    completedAt: optionalDateTime(row.completedAt),
+    startAt: optionalDateTime(row.startAt),
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
     deletedAt: optionalDateTime(row.deletedAt),
   );
 
-  // ---- 目标 ----
+  // ---- 课程 ----
 
   Future<List<LearningGoal>> activeGoals() async {
     final rows = await _db.selectGenerated((db) => db.activeGoals().get());
@@ -122,17 +116,16 @@ class TaskRepository {
   // ---- 事项 ----
 
   Future<List<PlanItem>> items({
-    String? goalId,
     PlanItemStatus? status,
     bool includeDone = false,
-    String? dueFrom,
-    String? dueTo,
+    String? startFrom,
+    String? startTo,
     WriteTransaction? transaction,
   }) async {
     final executor = writeExecutor(transaction, _db);
     final rows = await executor.selectGenerated(
       (db) => db
-          .items(goalId, status?.value, includeDone ? 1 : 0, dueFrom, dueTo)
+          .items(status?.value, includeDone ? 1 : 0, startFrom, startTo)
           .get(),
     );
     return rows.map(itemFromRow).toList(growable: false);
@@ -148,15 +141,10 @@ class TaskRepository {
 
   Future<String> createItem({
     String? id,
-    String? goalId,
-    String? conversationId,
     String? questionId,
-    String? materialId,
-    int? pageNo,
     required String title,
-    String note = '',
     PlanItemStatus status = PlanItemStatus.todo,
-    DateTime? dueAt,
+    DateTime? startAt,
     WriteTransaction? transaction,
   }) async {
     final itemId = id ?? newUuidV7();
@@ -164,16 +152,10 @@ class TaskRepository {
       await txn.executor.writeGenerated(
         (db) => db.insertPlanItem(
           itemId,
-          goalId,
-          conversationId,
           questionId,
-          materialId,
-          pageNo,
           title.trim(),
-          note.trim(),
           status.value,
-          dueAt == null ? null : formatDateTime(dueAt),
-          null,
+          startAt == null ? null : formatDateTime(startAt),
           txn.stamp,
         ),
       );
@@ -185,31 +167,25 @@ class TaskRepository {
   Future<void> updateItem(
     String id, {
     required String title,
-    String? goalId,
-    String note = '',
-    DateTime? dueAt,
+    String? questionId,
+    DateTime? startAt,
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
     (txn) => txn.updateValues('plan_item', id, {
       'title': title.trim(),
-      'goal_id': goalId,
-      'note': note.trim(),
-      'due_at': dueAt == null ? null : formatDateTime(dueAt),
+      'question_id': questionId,
+      'start_at': startAt == null ? null : formatDateTime(startAt),
     }),
   );
 
   Future<void> setItemStatus(
     String id,
     PlanItemStatus status, {
-    DateTime? completedAt,
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
-    (txn) => txn.updateValues('plan_item', id, {
-      'status': status.value,
-      'completed_at': completedAt == null ? null : formatDateTime(completedAt),
-    }),
+    (txn) => txn.updateValues('plan_item', id, {'status': status.value}),
   );
 
   Future<void> deleteItem(String id, {WriteTransaction? transaction}) =>
@@ -228,75 +204,33 @@ class TaskRepository {
         await txn.enqueueOutbox('plan_item', id);
       });
 
-  /// 首页最近到期的一条待办事项。
+  /// 首页最近开始的一条待办事项。
   Future<PlanItem?> nextDue() async {
     final open = await items(includeDone: false);
     return open.firstOrNull;
   }
 
-  /// 当前仍在进行中的目标及其下未分配目标的待办事项。
-  Future<List<PlanItem>> openForActiveGoals() async {
-    final activeIds = {for (final goal in await activeGoals()) goal.id};
-    final open = await items(includeDone: false);
-    return [
-      for (final item in open)
-        if (item.goalId == null || activeIds.contains(item.goalId)) item,
-    ];
-  }
-
-  Future<PlanItem?> byConversation(String conversationId) async {
-    final all = await items(includeDone: true);
-    for (final item in all) {
-      if (item.conversationId == conversationId) return item;
-    }
-    return null;
-  }
-
-  Future<int> countDone({
-    String? goalId,
-    bool unassignedOnly = false,
-    String? dueFrom,
-    String? dueTo,
-  }) async => await _db.selectGenerated(
-    (db) => db
-        .donePlanItemCount(unassignedOnly ? 1 : 0, goalId, dueFrom, dueTo)
-        .getSingle(),
-  );
+  Future<int> countDone() async =>
+      await _db.selectGenerated((db) => db.donePlanItemCount().getSingle());
 
   Future<List<PlanItem>> doneItems({
     int limit = 30,
-    ({String completedAt, String id})? after,
-    String? goalId,
-    bool unassignedOnly = false,
-    String? dueFrom,
-    String? dueTo,
+    ({String updatedAt, String id})? after,
   }) async {
     final rows = await _db.selectGenerated(
-      (db) => db
-          .donePlanItems(
-            unassignedOnly ? 1 : 0,
-            goalId,
-            dueFrom,
-            dueTo,
-            after?.completedAt,
-            after?.id,
-            limit,
-          )
-          .get(),
+      (db) => db.donePlanItems(after?.updatedAt, after?.id, limit).get(),
     );
     return rows.map(itemFromRow).toList(growable: false);
   }
 
   Future<List<PlanItem>> searchItems({
-    String? goalId,
     PlanItemStatus? status,
     String? dayStart,
     String? dayEnd,
   }) => items(
-    goalId: goalId,
     status: status,
     includeDone: status == null || status == PlanItemStatus.done,
-    dueFrom: dayStart,
-    dueTo: dayEnd,
+    startFrom: dayStart,
+    startTo: dayEnd,
   );
 }

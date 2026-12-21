@@ -68,7 +68,8 @@ func (q *Queries) ClaimCharge(ctx context.Context, arg ClaimChargeParams) (int64
 const dailyChargeReconciliation = `-- name: DailyChargeReconciliation :many
 WITH usage AS (
   SELECT user_id,
-         SUM(cost_micro_yuan)::bigint AS settled_micro_yuan
+         COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+         COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
   FROM llm_usage
   WHERE day = $3::date
   GROUP BY user_id
@@ -80,7 +81,7 @@ WITH usage AS (
   WHERE day = $3::date AND user_id IS NOT NULL
   GROUP BY user_id
 )
-SELECT usage.user_id, usage.settled_micro_yuan,
+SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
        COALESCE(quota.daily_points * $1::bigint,
                 $2::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
@@ -99,14 +100,17 @@ type DailyChargeReconciliationParams struct {
 }
 
 type DailyChargeReconciliationRow struct {
-	UserID           string
-	SettledMicroYuan int64
-	DailyMicroYuan   int64
-	Applied          int64
-	Charged          int64
+	UserID         string
+	AppMicroYuan   int64
+	KeyMicroYuan   int64
+	DailyMicroYuan int64
+	Applied        int64
+	Charged        int64
 }
 
 // 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
+// 已结算成本按调用凭据拆成应用门与开放门两份：免费额度只冲抵应用门用量，开放门
+// 用量整额由购买积分承担（ADR-0156 决定 4）。
 func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyChargeReconciliationParams) ([]DailyChargeReconciliationRow, error) {
 	rows, err := q.db.Query(ctx, dailyChargeReconciliation, arg.MicroYuanPerPoint, arg.DefaultDailyMicroYuan, arg.Day)
 	if err != nil {
@@ -118,7 +122,8 @@ func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyCharge
 		var i DailyChargeReconciliationRow
 		if err := rows.Scan(
 			&i.UserID,
-			&i.SettledMicroYuan,
+			&i.AppMicroYuan,
+			&i.KeyMicroYuan,
 			&i.DailyMicroYuan,
 			&i.Applied,
 			&i.Charged,

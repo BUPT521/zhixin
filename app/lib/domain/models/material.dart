@@ -22,7 +22,7 @@ enum MaterialSourceKind implements CodedEnum {
   markdown('markdown', 'Markdown'),
   text('text', '纯文本'),
   image('image', '图片'),
-  manual('manual', '手动整理'),
+  manual('manual', '笔记'),
   unknown('', '种类未知');
 
   const MaterialSourceKind(this.value, this.label);

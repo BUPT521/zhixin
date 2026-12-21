@@ -8,7 +8,7 @@ import '../data/atomic_file.dart';
 ///
 /// 正文改动（采集范围、第三方清单、权利与期限这类实质内容）之后加一；启动时
 /// 存下的版本比它旧，就在首页上弹一次同意对话框，同意之后再恢复联网功能。
-const int kTermsVersion = 7;
+const int kTermsVersion = 8;
 
 /// 首次启动引导停在哪一步：登录、选择外观。
 ///
@@ -63,8 +63,8 @@ class OnboardingRecord {
 /// 引导状态存在设备级位置：应用私有目录根下的小文件，不放进账号空间。
 ///
 /// 按 ADR-0056，退出登录会新建一个空的未登录空间，换账号又换一个空间；引导
-/// 状态若按空间保存，退出登录之后会重复出现。写入照 `DiagnosticsStore` 的
-/// 做法先写临时文件再改名，读失败按未完成处理。
+/// 状态若按空间保存，退出登录之后会重复出现。写入照 `TelemetryStore` 的做法
+/// 先写临时文件再改名，读失败按未完成处理。
 class OnboardingStore {
   const OnboardingStore(this.filesDir);
 

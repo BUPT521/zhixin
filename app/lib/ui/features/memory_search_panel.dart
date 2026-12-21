@@ -10,6 +10,7 @@ import '../../app_scope.dart';
 import '../../application/memory_service.dart';
 import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
+import '../../domain/models/zhixin_link.dart';
 import '../shared/copy.dart';
 import '../shared/format.dart';
 import 'memory_actions.dart';
@@ -54,7 +55,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   bool get _onlyPinned => _filter.value.onlyPinned;
   bool get _onlyDeleted => _filter.value.onlyDeleted;
 
-  /// 讨论来源的记忆要写出来源讨论的标题；按来源编号缓存这一次读到的名字。
+  /// 讨论来源的记忆要写出来源讨论的标题；来源编号是消息标识，按它缓存读到的名字。
   final Map<String, String> _sourceTitles = {};
 
   String? _notice;
@@ -108,23 +109,23 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   }
 
   Future<void> _loadSourceTitles(List<Memory> memories) async {
-    final ids = <String>{};
+    final links = <String, ZhixinLink>{};
     for (final memory in memories) {
-      final id = memory.sourceId;
-      if (memory.sourceKind == MemorySourceKind.conversation &&
-          id != null &&
-          !_sourceTitles.containsKey(id)) {
-        ids.add(id);
+      final link = memory.link;
+      if (link != null &&
+          link.kind == ZhixinLinkKind.conversation &&
+          !_sourceTitles.containsKey(link.id)) {
+        links[link.id] = link;
       }
     }
-    if (ids.isEmpty) return;
+    if (links.isEmpty) return;
     final discussion = AppScope.of(context).chat.discussion;
-    for (final id in ids) {
+    for (final entry in links.entries) {
       try {
-        final record = await discussion.byId(id);
-        _sourceTitles[id] = record?.displayTitle ?? '';
+        final record = await discussion.conversationOfLink(entry.value);
+        _sourceTitles[entry.key] = record?.displayTitle ?? '';
       } catch (_) {
-        _sourceTitles[id] = '';
+        _sourceTitles[entry.key] = '';
       }
     }
   }
@@ -353,9 +354,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
                   const StatusTag('置顶', tone: TagTone.accent, animated: false),
                 StatusTag(
                   memory.sourceLabel,
-                  tone: memory.sourceKind == MemorySourceKind.user
-                      ? TagTone.neutral
-                      : TagTone.attention,
+                  tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
                 ),
                 if (memory.deleted)
                   const StatusTag('已删除', tone: TagTone.muted, animated: false)
@@ -403,23 +402,28 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   String _sourceText(Memory memory) {
     final date = memory.createdAt ?? memory.updatedAt;
     final day = date == null ? '' : ' ${monthDay(date)}';
-    switch (memory.sourceKind) {
-      case MemorySourceKind.conversation:
-        final title = memory.sourceId == null
-            ? null
-            : _sourceTitles[memory.sourceId];
+    final link = memory.link;
+    if (link == null) return '手动整理';
+    switch (link.kind) {
+      case ZhixinLinkKind.conversation:
+        final title = _sourceTitles[link.id];
         final name = title?.trim() ?? '';
-        return '来自$day ${name.isEmpty ? '讨论' : '$name讨论'}';
-      case MemorySourceKind.question:
+        return name.isEmpty ? '来源已删除' : '来自$day $name';
+      case ZhixinLinkKind.question:
         return '来自$day 题目';
-      case MemorySourceKind.attempt:
+      case ZhixinLinkKind.attempt:
         return '来自$day 作答';
-      case MemorySourceKind.user:
-        return '来自$day 你的补充';
-      case MemorySourceKind.manual:
-        return '手动整理';
-      case MemorySourceKind.unknown:
-        return '来自本机';
+      case ZhixinLinkKind.material:
+      case ZhixinLinkKind.materialPage:
+        return '来自$day 材料';
+      case ZhixinLinkKind.learningGoal:
+        return '来自$day 课程';
+      case ZhixinLinkKind.message:
+        return '来自$day 消息';
+      case ZhixinLinkKind.planItem:
+        return '来自$day 待办';
+      case ZhixinLinkKind.memory:
+        return '来自$day 记忆';
     }
   }
 

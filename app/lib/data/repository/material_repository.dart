@@ -135,7 +135,7 @@ class MaterialRepository {
     content: row.content,
     label: row.label,
     imageHash: row.imageHash,
-    semanticBlocks: decodeSemanticBlocks(row.semanticBlocksJson),
+    semanticBlocks: semanticBlocksOfContent(row.content),
     createdAt: requiredDateTime(row.createdAt),
     updatedAt: requiredDateTime(row.updatedAt),
   );
@@ -195,7 +195,7 @@ class MaterialRepository {
   }
 
   Future<List<Material>> list({String? goalId}) async {
-    // 不传目标表示不限范围，查询按空参数关掉目标条件。
+    // 不传课程表示不限范围，查询按空参数关掉课程条件。
     final rows = await _db.selectGenerated(
       (db) => db.materialList(goalId).get(),
     );
@@ -548,9 +548,6 @@ LIMIT ? OFFSET ?
         pageNo,
         label?.trim() ?? "",
         text,
-        semanticBlocks == null || semanticBlocks.isEmpty
-            ? null
-            : encodeSemanticBlocks(semanticBlocks),
         imageHash,
         now,
       ),
@@ -597,8 +594,7 @@ LIMIT ? OFFSET ?
     if (materialId == null) throw StateError('这一页已不存在');
     final now = formatDateTime(_clock());
     await txn.executor.writeGenerated(
-      (db) =>
-          db.updateMaterialPage(text, label?.trim() ?? "", null, now, pageId),
+      (db) => db.updateMaterialPage(text, label?.trim() ?? "", now, pageId),
     );
     await txn.enqueueOutbox('material_page', pageId);
     await txn.updateValues("material", materialId, {"updated_at": now});
@@ -620,7 +616,6 @@ LIMIT ? OFFSET ?
       if (materialId == null) throw StateError('这一页已不存在');
       await txn.updateValues('material_page', pageId, {
         'content': content.trim(),
-        'semantic_blocks_json': null,
         if (label != null) 'label': label.trim(),
         if (updateImage) 'image_hash': imageHash,
       });

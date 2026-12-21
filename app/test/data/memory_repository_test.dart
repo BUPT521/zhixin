@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
-import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/test_db.dart';
@@ -22,33 +22,29 @@ Future<Map<String, Object?>> _row(TestRig rig, String id) async =>
     )).single;
 
 void main() {
-  test('扁平记忆建库、固定标记与来源往返保留', () async {
+  test('扁平记忆建库、固定标记与出处链接往返保留', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final repo = MemoryRepository(rig.db);
 
-    final pinnedId = await repo.create(
-      content: '先给提示，再看完整解法',
-      isPinned: true,
-      sourceKind: MemorySourceKind.user,
-    );
+    final pinnedId = await repo.create(content: '先给提示，再看完整解法', isPinned: true);
     final aiId = await repo.create(
       content: '放缩边界总是漏掉等号',
-      sourceKind: MemorySourceKind.conversation,
-      sourceId: 'conv-1',
+      link: ZhixinLink.conversation('conv-1'),
     );
 
     final stored = await repo.list();
     expect(stored, hasLength(2));
     final pinned = stored.singleWhere((m) => m.id == pinnedId);
     expect(pinned.isPinned, isTrue);
-    expect(pinned.sourceKind, MemorySourceKind.user);
+    expect(pinned.link, isNull);
+    expect(pinned.sourceLabel, '手动整理');
     expect(pinned.deletedAt, isNull);
 
     final ai = stored.singleWhere((m) => m.id == aiId);
     expect(ai.isPinned, isFalse);
-    expect(ai.sourceKind, MemorySourceKind.conversation);
-    expect(ai.sourceId, 'conv-1');
+    expect(ai.link, ZhixinLink.conversation('conv-1'));
+    expect(ai.sourceLabel, '来自讨论');
   });
 
   test('记忆正文长度上限是 2000 字，超出时仓库拒绝写入', () async {

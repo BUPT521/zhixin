@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
@@ -38,6 +39,13 @@ func TestKeyUsageJoinsKeys(t *testing.T) {
 	}
 	if err := st.Settle(ctx, user.ID, day2, llmproxy.KindChat, key.ID, 0, 60, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatalf("settle next day: %v", err)
+	}
+	// 密钥的在途预留按开放门口径只使用购买积分，先打开购买积分的放行（ADR-0156
+	// 决定 4）。
+	enablePaidQuota(t, st)
+	st.SetNowPay(&fakeRecorder{perPoint: 1})
+	if err := st.SaveBalance(ctx, user.ID, 1000, time.Now()); err != nil {
+		t.Fatalf("save balance: %v", err)
 	}
 	// 在途预留也要在视图里看得到，否则对账只看到已结算量，解释不了当天的额度占用。
 	if _, err := st.Reserve(ctx, user.ID, day3, llmproxy.KindChat, key.ID, 70); err != nil {

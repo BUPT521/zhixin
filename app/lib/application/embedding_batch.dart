@@ -56,7 +56,7 @@ List<List<T>> embeddingBatches<T>(
   return batches;
 }
 
-/// 把未命中缓存的片段交给批量嵌入，失败时沿用两次批量尝试与逐条回退。
+/// 把还没有向量的片段交给批量嵌入，失败时沿用两次批量尝试与逐条回退。
 ///
 /// [ensureCurrent] 沿用刷新窗口的代次检查：每次请求与重试前调用，已过期时抛错
 /// 终止。遇到 [EmbeddingSourceUnavailable] 时记下来源错误并停下所有并发 worker，
@@ -67,7 +67,6 @@ Future<
 runEmbeddingBatches({
   required EmbeddingClient embedder,
   required List<({String hash, String text})> missing,
-  required bool writeCache,
   required void Function() ensureCurrent,
   EmbeddingSourceUnavailable? sourceDown,
   EmbeddingBatchPolicy policy = EmbeddingBatchPolicy.production,
@@ -92,7 +91,6 @@ runEmbeddingBatches({
           got = await embedder.embedBatch(
             texts,
             purpose: EmbeddingPurpose.document,
-            writeCache: writeCache,
           );
           ok = got.length == texts.length;
         } on EmbeddingSourceUnavailable catch (error) {
@@ -117,7 +115,6 @@ runEmbeddingBatches({
           vectors[job.hash] = await embedder.embed(
             job.text,
             purpose: EmbeddingPurpose.document,
-            writeCache: writeCache,
           );
         } on EmbeddingSourceUnavailable catch (error) {
           ensureCurrent();

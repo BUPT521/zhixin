@@ -36,9 +36,7 @@ class CrossSessionSummary {
           : '${at.month} 月 ${at.day} 日 '
                 '${at.hour.toString().padLeft(2, '0')}:'
                 '${at.minute.toString().padLeft(2, '0')}';
-      final hintText = attempt.hintUsed
-          ? '，使用至 L${attempt.maxHintLevel} 提示'
-          : '，未使用提示';
+      final hintText = attempt.hintUsed ? '，借助过提示' : '，未使用提示';
       final feedbackText = attempt.feedback.trim().isEmpty
           ? ''
           : '，批改反馈：${attempt.feedback.trim()}';
@@ -68,7 +66,7 @@ class _ThreadTier {
   final bool includeUnassigned;
 }
 
-/// 跨次综合：沿当前讨论、同一道题、这份材料页与用户选定的目标找齐作答。
+/// 跨次综合：沿当前讨论、同一道题、这份材料页与用户选定的课程找齐作答。
 class CrossSessionService {
   CrossSessionService({required this.repository});
 
@@ -112,7 +110,7 @@ class CrossSessionService {
                 pageNo: scope.pageNo,
               ),
             if (scope.materialId == null && scope.goalId != null)
-              _ThreadTier(label: '当前目标', goalId: scope.goalId),
+              _ThreadTier(label: '当前课程', goalId: scope.goalId),
           ];
 
     final collected = <String, ThreadAttempt>{};
@@ -255,8 +253,7 @@ class CrossSessionService {
       attempt.judgmentLabel,
       if (answer.isNotEmpty) '答案：$shortAnswer',
       if (attempt.feedback.trim().isNotEmpty) '批改反馈：${attempt.feedback.trim()}',
-      if (attempt.hintUsed) '使用分级提示 L${attempt.maxHintLevel}',
-      if (attempt.redoOfAttemptId != null) '重做练习',
+      if (attempt.hintUsed) '借助过提示',
     ];
     return EvidenceHit(
       kind: EvidenceKind.answer,

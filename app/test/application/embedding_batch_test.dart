@@ -60,7 +60,6 @@ class _RecordingBatchClient extends EmbeddingClient {
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     batchCalls++;
     batchSizes.add(texts.length);
@@ -87,7 +86,6 @@ class _RecordingBatchClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     singleCalls.add(text);
     return [1.0, 0.0, 0.0, 0.0];
@@ -181,7 +179,6 @@ void main() {
       final result = await runEmbeddingBatches(
         embedder: client,
         missing: _jobs(100),
-        writeCache: false,
         ensureCurrent: () {},
       );
       expect(client.batchCalls, 5);
@@ -206,7 +203,6 @@ void main() {
         final result = await runEmbeddingBatches(
           embedder: client,
           missing: _jobs(policy.maxItems),
-          writeCache: false,
           ensureCurrent: () {},
           policy: policy,
         );
@@ -223,7 +219,6 @@ void main() {
       final result = await runEmbeddingBatches(
         embedder: client,
         missing: _jobs(20),
-        writeCache: false,
         ensureCurrent: () {},
       );
       expect(client.batchCalls, 2);
@@ -236,7 +231,6 @@ void main() {
       final result = await runEmbeddingBatches(
         embedder: client,
         missing: _jobs(20),
-        writeCache: false,
         ensureCurrent: () {},
       );
       expect(client.batchCalls, 2);
@@ -249,7 +243,6 @@ void main() {
       final result = await runEmbeddingBatches(
         embedder: client,
         missing: _jobs(25),
-        writeCache: false,
         ensureCurrent: () {},
         policy: const EmbeddingBatchPolicy(
           maxItems: 20,

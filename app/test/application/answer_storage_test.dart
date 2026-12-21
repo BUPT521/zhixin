@@ -19,19 +19,6 @@ ChatMessage _assistantMessage(List<MemoryDraft> items) => ChatMessage(
 );
 
 void main() {
-  test('下一步建议按内容去重，编号按去重后的次序生成', () {
-    final steps = answerSteps(const [
-      NextStepDraft(title: '整理笔记'),
-      NextStepDraft(title: '整理笔记'),
-      NextStepDraft(title: '重做第 8 题', note: '不看提示'),
-      NextStepDraft(title: '整理笔记'),
-    ]);
-
-    expect(steps.map((step) => step.id), ['s1', 's2']);
-    expect(steps.map((step) => step.title), ['整理笔记', '重做第 8 题']);
-    expect(steps.last.note, '不看提示');
-  });
-
   test('记忆卡只保留待确认与回执仍有效的已记下，撤销和未知状态都不出现', () async {
     const pending = MemoryDraft(id: 'm1', content: '待确认');
     const acceptedActive = MemoryDraft(

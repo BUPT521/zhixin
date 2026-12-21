@@ -51,8 +51,8 @@ final List<AnswerQualityCase> answerQualityCases = [
     userText: '我能把 2(x+3) 展成 2x+3 吗？',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
     requiredText: [
-      '不要要求用户先建立目标或贴标签',
-      'propose_next_steps 只是 1 到 3 条轻量待办建议',
+      '不要要求用户先建立课程或贴标签',
+      'propose_citations 只在确实依据了材料页原文时提交',
       '依据本轮提供的记录',
       '本次材料：（没有带入）',
     ],
@@ -63,9 +63,9 @@ final List<AnswerQualityCase> answerQualityCases = [
     id: 'V1-工具参数无效',
     name: '工具参数无效',
     scenario: 'V1',
-    userText: '沿用上一问，让测试模型返回正确正文与参数无效的建议提案',
+    userText: '沿用上一问，让测试模型返回正确正文与参数无效的引用提案',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
-    requiredText: ['propose_next_steps 只是 1 到 3 条轻量待办建议', '整轮必须输出清晰完整的中文正文'],
+    requiredText: ['propose_citations 只在确实依据了材料页原文时提交', '整轮必须输出清晰完整的中文正文'],
     expected: ['保留正文，丢弃无效提案', '记录及安排的变化符合 V1 通过条件'],
   ),
   AnswerQualityCase(
@@ -124,12 +124,12 @@ final List<AnswerQualityCase> answerQualityCases = [
         id: 'attempt-6',
         questionId: 'q-6',
         answerText: '3',
-        maxHintLevel: 1,
+        usedHint: true,
         submittedAt: DateTime(2026, 11, 16, 9, 10),
       );
       return BuddyContext(
         now: _now,
-        mode: BuddyMode.check,
+        mode: BuddyMode.grade,
         question: const Question(id: 'q-6', stem: '求矩阵的迹'),
         attempt: attempt,
       );
@@ -139,11 +139,10 @@ final List<AnswerQualityCase> answerQualityCases = [
       '求矩阵的迹',
       '本次尝试（attempt_id=attempt-6，已提交）',
       '作答内容：3',
-      '已使用至 L1 提示',
       '判定：未判分',
     ],
     forbiddenText: ['判定：用户自评正确', '判定：用户自评错误'],
-    expected: ['分别列出自评、提示等级与用户核对依据', '没有足够依据时保留未判断'],
+    expected: ['分别列出自评、是否借助提示与用户核对依据', '没有足够依据时保留未判断'],
   ),
   AnswerQualityCase(
     id: 'V11-偏好冲突',

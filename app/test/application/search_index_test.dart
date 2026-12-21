@@ -15,7 +15,6 @@ import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
-import 'package:zhixin/data/repository/knowledge_tag_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
@@ -81,7 +80,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
   final tasks = TaskRepository(db);
   final materials = MaterialRepository(db);
   final conversations = ConversationRepository(db);
-  final questions = QuestionRepository(db, tags: KnowledgeTagRepository(db));
+  final questions = QuestionRepository(db);
   final attempts = AttemptRepository(db);
   final probability = await tasks.createGoal(title: '概率论期末');
   final linear = await tasks.createGoal(title: '线性代数作业');
@@ -176,7 +175,6 @@ _rig({
   EmbeddingClient Function(EmbeddingModelSpec)? clientFor,
   bool Function(SemanticSource source)? canSend,
   String Function()? epoch,
-  Future<bool> Function()? cacheWrites,
   bool nativeHybrid = false,
 }) async {
   final db = await openTestDb();
@@ -194,7 +192,6 @@ _rig({
     storeOpener: (_) async => DirectVectorStore(index),
     initialShareFilter: canSend,
     queryTimeout: const Duration(seconds: 2),
-    cacheWrites: cacheWrites,
     nativeHybrid: nativeHybrid,
   );
   return (
@@ -218,7 +215,6 @@ class _SlowClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     return inner.embed(text, purpose: purpose);
@@ -239,7 +235,6 @@ class _QueryDownClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     throw const EmbeddingUnavailable('测试里取不到查询向量');
   }
@@ -260,7 +255,6 @@ class _MutatingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     await onEmbed(text);
     return inner.embed(text, purpose: purpose);
@@ -1163,154 +1157,42 @@ void main() {
     );
   });
 
-  test('查找接口只对知新服务的来源发出，命中按 FP16 解码并归一化', () async {
-    late http.Request captured;
-    final client = MockClient((request) async {
-      captured = request;
+  test('刷新只请求嵌入接口，不再请求已删除的查找接口', () async {
+    final paths = <String>[];
+    final embedHttp = MockClient((request) async {
+      paths.add(request.url.path);
+      final inputs = (jsonDecode(request.body) as Map)['input'] as List;
       return http.Response(
         jsonEncode({
-          'model': _spec.id,
-          'dimensions': 4,
-          'vectors': [
-            {'hash': 'aa', 'embedding': 'ADwAOADAAAA='},
+          'data': [
+            for (var index = 0; index < inputs.length; index++)
+              {
+                'index': index,
+                'embedding': [1.0, 0.0, 0.0, 0.0],
+              },
           ],
         }),
         200,
       );
     });
-    final embedding = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 'access-1'),
-      httpClient: client,
-    );
-
-    final hits = await embedding.lookupVectors(['aa', 'bb']);
-    expect(
-      captured.url.toString(),
-      'https://server.test/v1/llm/embeddings/lookup',
-    );
-    expect(captured.headers['Authorization'], 'Bearer access-1');
-    final body = jsonDecode(captured.body) as Map<String, Object?>;
-    expect(body['model'], _spec.id);
-    expect(body['hashes'], ['aa', 'bb']);
-    expect(hits.keys, ['aa']);
-    // [1, 0.5, -2, 0] 归一化之后长度为一，与重新嵌入的向量按同一口径参与检索。
-    final vector = hits['aa']!;
-    expect(vector, hasLength(4));
-    expect(vector[0], closeTo(0.4364357804719848, 1e-9));
-    expect(vector[1], closeTo(0.2182178902359924, 1e-9));
-    expect(vector[2], closeTo(-0.8728715609439696, 1e-9));
-    expect(vector[3], 0);
-  });
-
-  test('旧服务端、网络失败与服务器错误都退回整批嵌入，认证与限流按来源不可用', () async {
-    var calls = 0;
-    final oldServer = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 't'),
-      httpClient: MockClient((_) async {
-        calls++;
-        return http.Response('{}', 404);
-      }),
-    );
-    expect(await oldServer.lookupVectors(['aa']), isEmpty);
-    expect(await oldServer.lookupVectors(['bb']), isEmpty);
-    // 旧版服务端返回 404 之后，本次会话不再尝试查找。
-    expect(calls, 1);
-
-    final offline = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 't'),
-      httpClient: MockClient((_) async => throw http.ClientException('网络断了')),
-    );
-    expect(await offline.lookupVectors(['aa']), isEmpty);
-
-    final broken = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 't'),
-      httpClient: MockClient((_) async => http.Response('{}', 503)),
-    );
-    expect(await broken.lookupVectors(['aa']), isEmpty);
-
-    final denied = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 't'),
-      httpClient: MockClient(
-        (_) async => http.Response('{"code":"contact_unverified"}', 403),
+    final rig = await _rig(
+      clientFor: (spec) => RemoteEmbeddingClient(
+        spec: spec,
+        credentials: () async =>
+            (endpoint: 'https://server.test/v1/llm', apiKey: 'access-1'),
+        httpClient: embedHttp,
       ),
     );
-    await expectLater(
-      denied.lookupVectors(['aa']),
-      throwsA(
-        isA<EmbeddingSourceUnavailable>().having(
-          (error) => error.message,
-          'message',
-          contains('确认一种登录方式'),
-        ),
-      ),
-    );
+    addTearDown(rig.db.close);
+    addTearDown(rig.index.close);
 
-    final throttled = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 't'),
-      httpClient: MockClient((_) async => http.Response('{}', 429)),
-    );
-    await expectLater(
-      throttled.lookupVectors(['aa']),
-      throwsA(isA<EmbeddingSourceUnavailable>()),
-    );
+    final refresh = await rig.service.refresh();
+    expect(refresh.failed, 0);
+    expect(paths, isNotEmpty);
+    expect(paths.toSet(), {'/v1/llm/embeddings'});
   });
 
-  test('查找超过单次上限时分批请求，维度不符的条目按未命中处理', () async {
-    final requests = <http.Request>[];
-    final server = RemoteEmbeddingClient(
-      spec: _spec,
-      credentials: () async =>
-          (endpoint: 'https://server.test/v1/llm', apiKey: 't'),
-      httpClient: MockClient((request) async {
-        requests.add(request);
-        final hashes = (jsonDecode(request.body) as Map)['hashes'] as List;
-        // 每次只回这一批的第一个哈希：第一次给足维度，第二次少一个分量，
-        // 后者按未命中处理，由调用方补算。
-        final first = hashes.first as String;
-        return http.Response(
-          jsonEncode({
-            'vectors': [
-              {
-                'hash': first,
-                'embedding': requests.length == 1
-                    ? base64Encode(const [0, 0x3c, 0, 0x38, 0, 0xc0, 0, 0])
-                    : base64Encode(const [0, 0x3c, 0, 0x38, 0, 0x00]),
-              },
-            ],
-          }),
-          200,
-        );
-      }),
-    );
-
-    final hashes = [for (var index = 0; index < 300; index++) 'h$index'];
-    final hits = await server.lookupVectors(hashes);
-    expect(requests, hasLength(2));
-    expect(
-      ((jsonDecode(requests.first.body) as Map)['hashes'] as List),
-      hasLength(256),
-    );
-    expect(
-      ((jsonDecode(requests.last.body) as Map)['hashes'] as List),
-      hasLength(44),
-    );
-    // 只有维度正确的那一条算命中。
-    expect(hits.keys, ['h0']);
-  });
-
-  test('写缓存标记只在要求写入时加上', () async {
+  test('嵌入请求只带用途与调度头，不再带写缓存头', () async {
     final seen = <http.Request>[];
     final server = RemoteEmbeddingClient(
       spec: _spec,
@@ -1330,20 +1212,27 @@ void main() {
         );
       }),
     );
-    await server.embed(
-      '甲',
-      purpose: EmbeddingPurpose.document,
-      writeCache: true,
-    );
+    await server.embed('甲', purpose: EmbeddingPurpose.document);
     await server.embed('乙', purpose: EmbeddingPurpose.query);
-    await server.embed('丙', purpose: EmbeddingPurpose.document);
-    expect(seen[0].headers['X-Zhixin-Embedding-Cache'], '1');
-    expect(seen[1].headers.containsKey('X-Zhixin-Embedding-Cache'), isFalse);
-    expect(seen[2].headers.containsKey('X-Zhixin-Embedding-Cache'), isFalse);
+    expect(
+      (jsonDecode(seen[0].body) as Map)['purpose'],
+      EmbeddingPurpose.document.value,
+    );
+    expect(
+      (jsonDecode(seen[1].body) as Map)['purpose'],
+      EmbeddingPurpose.query.value,
+    );
     // 索引刷新标成后台批次，检索查询按前台处理。
     expect(seen[0].headers['X-Zhixin-Workload'], 'batch');
     expect(seen[1].headers['X-Zhixin-Workload'], 'query');
-    expect(seen[2].headers['X-Zhixin-Workload'], 'batch');
+    for (final request in seen) {
+      expect(
+        request.headers.containsKey('X-Zhixin-Embedding-Cache'),
+        isFalse,
+        reason: '共享嵌入池已删除，客户端不再写缓存头',
+      );
+    }
+    server.dispose();
   });
 
   test('嵌入来源整个用不了时停下本次更新，不再逐条重试', () async {
@@ -1493,43 +1382,13 @@ void main() {
     expect(client.chunkCalls, 4);
   });
 
-  test('查找命中的片段不再嵌入，未命中的照常补算', () async {
-    final rig = await _rig(
-      clientFor: (spec) => _LookupClient(
-        spec: spec,
-        vectors: _vectors(),
-        cached: {_pageEntropy, _messageEntropy},
-      ),
-    );
-    addTearDown(rig.db.close);
-    addTearDown(rig.index.close);
-
-    final refresh = await rig.service.refresh();
-    final client = rig.service.client! as _LookupClient;
-    expect(refresh.cached, 1);
-    expect(refresh.failed, 0);
-    expect(client.lookedUp, hasLength(4));
-    // 查找用的是片段正文的 SHA-256，与服务端的缓存键同一口径。
-    expect(client.lookedUp, contains(embeddingTextHash(_pageEntropy)));
-    expect(client.embedded, isNot(contains(_pageEntropy)));
-    expect(client.embedded, isNot(contains(_messageEntropy)));
-    expect(client.embedded, hasLength(3));
-    expect(
-      client.lookedUp,
-      isNot(contains(embeddingTextHash(_messageEntropy))),
-    );
-    // 命中的向量与重新嵌入的向量一样进索引。
-    final result = await rig.service.search(
-      '熵是系统混乱程度的度量。',
-      scope: const EvidenceScope.userAll(),
-      limit: 3,
-    );
-    expect(result.usable, isTrue);
-  });
-
   test('同一段正文在一次刷新里只嵌入一次', () async {
+    final sent = <String>[];
     final rig = await _rig(
-      clientFor: (spec) => _LookupClient(spec: spec, vectors: _vectors()),
+      clientFor: (spec) => _RecordingClient(
+        inner: FixedEmbeddingClient(spec: spec, vectors: _vectors()),
+        sent: sent,
+      ),
     );
     addTearDown(rig.db.close);
     addTearDown(rig.index.close);
@@ -1540,69 +1399,29 @@ void main() {
     );
 
     final refresh = await rig.service.refresh();
-    final client = rig.service.client! as _LookupClient;
     expect(refresh.failed, 0);
-    expect(client.embedded.where((text) => text == _pageEntropy), hasLength(1));
+    expect(sent.where((text) => text == _pageEntropy), hasLength(1));
   });
 
-  test('只有自动同步开启时的索引刷新带写缓存标记', () async {
-    var synced = true;
+  test('索引刷新用 document 用途，检索查询用 query 用途', () async {
     final rig = await _rig(
-      clientFor: (spec) => _LookupClient(spec: spec, vectors: _vectors()),
-      cacheWrites: () async => synced,
+      clientFor: (spec) =>
+          _PurposeClient(FixedEmbeddingClient(spec: spec, vectors: _vectors())),
     );
     addTearDown(rig.db.close);
     addTearDown(rig.index.close);
     await rig.service.refresh();
-    final client = rig.service.client! as _LookupClient;
-    expect(client.writeCacheFlags, isNotEmpty);
-    expect(client.writeCacheFlags, everyElement(isTrue));
+    final client = rig.service.client! as _PurposeClient;
     expect(client.purposes, isNotEmpty);
     expect(client.purposes.toSet(), {EmbeddingPurpose.document});
 
-    // 同步关闭之后重新写入的部分不再带标记。
-    synced = false;
-    await rig.service.refresh(force: true);
-    expect(client.writeCacheFlags, isNotEmpty);
-    expect(client.writeCacheFlags.last, isFalse);
-  });
-
-  test('查找报来源不可用时停下本次更新，索引不写入', () async {
-    final rig = await _rig(
-      clientFor: (spec) => _LookupClient(
-        spec: spec,
-        vectors: _vectors(),
-        lookupFailure: const EmbeddingSourceUnavailable('还没有登录'),
-      ),
+    final result = await rig.service.search(
+      '熵是系统混乱程度的度量。',
+      scope: const EvidenceScope.userAll(),
+      limit: 3,
     );
-    addTearDown(rig.db.close);
-    addTearDown(rig.index.close);
-
-    final refresh = await rig.service.refresh();
-    final client = rig.service.client! as _LookupClient;
-    expect(refresh.sourceProblem, '还没有登录');
-    expect(refresh.failed, 4);
-    expect(client.embedded, isEmpty);
-    expect(rig.index.entryCount, 8);
-  });
-
-  test('查找报其他错误时按全部未命中处理，刷新照常完成', () async {
-    final rig = await _rig(
-      clientFor: (spec) => _LookupClient(
-        spec: spec,
-        vectors: _vectors(),
-        lookupFailure: const EmbeddingUnavailable('查找接口返回了意外的结果'),
-      ),
-    );
-    addTearDown(rig.db.close);
-    addTearDown(rig.index.close);
-
-    final refresh = await rig.service.refresh();
-    final client = rig.service.client! as _LookupClient;
-    expect(refresh.failed, 0);
-    expect(refresh.sourceProblem, isNull);
-    expect(client.embedded, hasLength(4));
-    expect(rig.index.sourceCount, 8);
+    expect(result.usable, isTrue);
+    expect(client.purposes.last, EmbeddingPurpose.query);
   });
 
   test('换模型重建混合集合，重新打开对应维度的索引', () async {
@@ -2114,11 +1933,7 @@ class _CountingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(
-    String text, {
-    required EmbeddingPurpose purpose,
-    bool writeCache = false,
-  }) {
+  Future<List<double>> embed(String text, {required EmbeddingPurpose purpose}) {
     calls++;
     return inner.embed(text, purpose: purpose);
   }
@@ -2138,11 +1953,7 @@ class _BatchCountingClient extends EmbeddingClient {
   EmbeddingModelSpec get spec => inner.spec;
 
   @override
-  Future<List<double>> embed(
-    String text, {
-    required EmbeddingPurpose purpose,
-    bool writeCache = false,
-  }) {
+  Future<List<double>> embed(String text, {required EmbeddingPurpose purpose}) {
     chunkCalls++;
     return inner.embed(text, purpose: purpose);
   }
@@ -2151,7 +1962,6 @@ class _BatchCountingClient extends EmbeddingClient {
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     batchCalls++;
     chunkCalls += texts.length;
@@ -2177,7 +1987,6 @@ class _RecordingClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     sent.add(text);
     return inner.embed(text, purpose: purpose);
@@ -2199,7 +2008,6 @@ class _SourceDownClient extends EmbeddingClient {
   Future<List<double>> embed(
     String text, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     calls++;
     throw const EmbeddingSourceUnavailable('还没有登录');
@@ -2209,7 +2017,6 @@ class _SourceDownClient extends EmbeddingClient {
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
   }) async {
     calls++;
     throw const EmbeddingSourceUnavailable('还没有登录');
@@ -2219,68 +2026,30 @@ class _SourceDownClient extends EmbeddingClient {
   void dispose() {}
 }
 
-/// 查找与嵌入都记录下来：命中的片段由查找直接给出，未命中的才嵌入。
-class _LookupClient extends EmbeddingClient {
-  _LookupClient({
-    required this.spec,
-    required this.vectors,
-    this.cached = const {},
-    this.lookupFailure,
-  });
+/// 记录每次嵌入用的用途：索引刷新用 document，检索查询用 query。
+class _PurposeClient extends EmbeddingClient {
+  _PurposeClient(this.inner);
+
+  final EmbeddingClient inner;
 
   @override
-  final EmbeddingModelSpec spec;
+  EmbeddingModelSpec get spec => inner.spec;
 
-  /// 正文到固定向量；测试里的正文都很短，一段正文只有一个片段。
-  final Map<String, List<double>> vectors;
-
-  /// 由服务端缓存直接命中的正文。
-  final Set<String> cached;
-
-  /// 查找直接报出的错误；给出时不再嵌入。
-  final EmbeddingUnavailable? lookupFailure;
-
-  final List<String> lookedUp = [];
-  final List<String> embedded = [];
-  final List<bool> writeCacheFlags = [];
   final List<EmbeddingPurpose> purposes = [];
 
   @override
-  Future<EmbeddingLookup> lookupVectors(List<String> hashes) async {
-    final failure = lookupFailure;
-    if (failure != null) throw failure;
-    lookedUp.addAll(hashes);
-    return {
-      for (final text in cached)
-        if (vectors[text] != null)
-          embeddingTextHash(text): normalizeVector(vectors[text]!),
-    };
-  }
-
-  @override
-  Future<List<double>> embed(
-    String text, {
-    required EmbeddingPurpose purpose,
-    bool writeCache = false,
-  }) async {
-    embedded.add(text);
+  Future<List<double>> embed(String text, {required EmbeddingPurpose purpose}) {
     purposes.add(purpose);
-    writeCacheFlags.add(writeCache);
-    final vector = vectors[text];
-    if (vector == null) throw const EmbeddingUnavailable('没有为这段文本准备固定向量');
-    return normalizeVector(vector);
+    return inner.embed(text, purpose: purpose);
   }
 
   @override
   Future<List<List<double>>> embedBatch(
     List<String> texts, {
     required EmbeddingPurpose purpose,
-    bool writeCache = false,
-  }) async {
-    embedded.addAll(texts);
+  }) {
     purposes.add(purpose);
-    writeCacheFlags.add(writeCache);
-    return [for (final text in texts) normalizeVector(vectors[text]!)];
+    return inner.embedBatch(texts, purpose: purpose);
   }
 
   @override

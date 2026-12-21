@@ -1,7 +1,7 @@
 // 本测试只校验客户端 `ServerClient` 使用的路径键在服务端 OpenAPI 契约中存在，
 // 不校验请求体、查询参数、状态码或响应字段；字段级校验不在这里引入 OpenAPI
 // 生成器，契约一致性由服务端 `oapi-codegen` 与契约用例共同约束，若要引入客户端
-// 代码生成器需另开 ADR（见 `docs/分层整改清单与提示词.md` 批次 E）。
+// 代码生成器需另开 ADR（见 `docs/archive/2026/分层整改清单与提示词.md` 批次 E）。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
