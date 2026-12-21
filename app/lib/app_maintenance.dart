@@ -8,6 +8,7 @@ import 'data/asset_store.dart';
 import 'data/attachment_store.dart';
 import 'data/db/drift/tables.dart' show syncedTableNames;
 import 'data/db/root_zone.dart';
+import 'data/db/sqlite_settings.dart';
 
 /// 首帧之后的后台维护：附件整理、单集合混合索引刷新、同步调度与匿名上报。
 class AppMaintenance {
@@ -126,6 +127,14 @@ class AppMaintenance {
     }
     if (_disposed || _composition.closing) return;
     try {
+      // 删除只把页退回 freelist，库文件不回落；在独占写锁内、事务之外归还有限
+      // 步空闲页。失败只记录，不阻断后面的缓存重建。
+      await reclaimFreePages();
+    } catch (error, stack) {
+      _composition.crashLog.record(error, stack, kind: 'vacuum_storage');
+    }
+    if (_disposed || _composition.closing) return;
+    try {
       await _composition.gate.shared(() async {
         final cache = _composition.attachmentCache;
         if (!await cache.needsRebuild) return;
@@ -136,6 +145,13 @@ class AppMaintenance {
       _composition.crashLog.record(error, stack, kind: 'rebuild_attachments');
     }
   }
+
+  /// 归还维护段删除后留在 freelist 的空闲页。
+  ///
+  /// 一次只回收 [zhixinIncrementalVacuumPages] 页，避免启动首跑与周期维护长时间
+  /// 占用写锁；只对主业务库执行，只读副本、导出临时库与预检暂存库不经过这里。
+  Future<void> reclaimFreePages() =>
+      _composition.db.runExclusiveStatement(incrementalVacuumStatement());
 
   void scheduleActiveReport() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
