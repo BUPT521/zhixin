@@ -1,8 +1,8 @@
 # iOS 风格与双端适配设计方案
 
-> 状态：阶段性实施记录（第一、二批界面与交互已大体落地，第三批与部分 iOS 系统读取项待排期/待修；1.0.0 只面向 Android 发布，iOS 工程脚手架、上架合规与真机适配延后到 1.0.0 之后评估）。1.0.0 架构重构已移除 `study_plan`、`study_log` 与 `speech_to_text`，本文涉及的旧页面（如 `study_plan_page.dart`）与语音输入权限说明不再适用。页面清单、底栏与页签名自 2026-12-21 起以 [02 第 2 章](02-产品与交互.md#2-页面与入口) 与 [ADR-0154](adr/0154-1.0.0前进一步精简范围并保留zvec.md) 为准：底栏为“对话、学习库、我的”三栏，学习库分“讨论、材料、题目”三个页签，讨论页、题目页与材料阅读页等为二级页面（此前 [ADR-0131](adr/0131-界面改为今天学习库我的三栏与刻度设计.md) 的“今天、学习库、我的”口径已被取代）。本文是刻度界面重构前的阶段性实施记录，文中落点文件按实施当时记录，视觉、材质与动效规则继续适用。
+> 状态：刻度界面重构前的阶段性实施记录（第一、二批界面与交互已大体落地，第三批与部分 iOS 系统读取项待排期/待修；1.0.0 只面向 Android 发布，iOS 工程脚手架、上架合规与真机适配延后到 1.0.0 之后评估）。1.0.0 架构重构已移除 `study_plan`、`study_log` 与 `speech_to_text`，本文涉及的旧页面（如 `study_plan_page.dart`）与语音输入权限说明不再适用。页面清单、底栏与页签名自 2026-12-21 起以 [02 第 2 章](02-产品与交互.md#2-页面与入口) 与 [ADR-0154](adr/0154-1.0.0前进一步精简范围并保留zvec.md) 为准：底栏为“对话、学习库、我的”三栏，学习库分“讨论、材料、题目”三个页签，讨论页、题目页与材料阅读页等为二级页面（此前 [ADR-0131](adr/0131-界面改为今天学习库我的三栏与刻度设计.md) 的“今天、学习库、我的”口径已被取代）。文中的落点文件与页面名按实施当时记录，视觉、材质与动效规则继续适用。
 > 范围：`app/lib/ui` 视觉材质、底栏导航、动效曲线、触觉反馈、面板/确认框、滚动与键盘交互，以及 iOS 上架合规、原生通道与系统生态接入。
-> 原则：**视觉与流体质感全端向 iOS HIG 看齐，底层交互肌肉记忆按 iOS / Android 分流**；保持既有性能边界（重绘边界隔离、切栏不重建、减少动态效果直达终态）。
+> 原则：**视觉与流体质感全端向 iOS HIG 看齐，交互习惯按 iOS / Android 分流**；保持既有性能边界（重绘边界隔离、切栏不重建、减少动态效果直达终态）。
 
 ---
 
@@ -38,7 +38,7 @@
 - `44×44pt` 最小触控热区、二级页标题居中；
 - `pageTransitionsTheme` 已按平台区分 Android 预测性返回与 iOS `CupertinoPageTransitionsBuilder`，`app/lib/ui/design/zhixin_switch.dart` 也按平台在 iOS 端分流使用 `CupertinoSwitch` 并在其余端保留 Material 3 `Switch`。
 
-本次升级在保留全部既有性能与测试契约的前提下，分三批补齐 iOS 级体验、双端原生适配与 iOS 上架合规：
+本次升级在保留既有性能与测试契约的前提下，分三批补齐 iOS 级体验、双端原生适配与 iOS 上架合规。
 
 ---
 
@@ -58,14 +58,14 @@
 
 ### 2.3 iOS 风格半透明毛玻璃底栏与手势分流
 改造 `app/lib/ui/features/home_shell.dart` 的 `_BottomBar`：
-- **视觉材质**：采用 iOS 经典半透明毛玻璃（`ClipRect` + `BackdropFilter(sigmaX: 20, sigmaY: 20)` + 高透底色：浅色约 `0.82` 不透明度，深色约 `0.78` 不透明度），顶部配 `0.5pt` 发丝分隔线。当 `context.reduceTransparency` 为真时自动退回实色，兼顾性能与可读性；不过 Flutter 未暴露 iOS 系统的“降低透明度”开关，所以 `app/lib/ui/design/motion.dart` 当前仅以“减少动态效果或高对比度（`MediaQuery.highContrastOf`）”作为兜底判断，真实读取 `UIAccessibility.isReduceTransparencyEnabled` 标记为待修，留待 D3-1 补齐 iOS 平台通道。
-- **底部安全区**：正确吃进 `MediaQuery.paddingOf(context).bottom`，贴合 iPhone Home Indicator 与 Android 手势导航条。
+- **视觉材质**：采用 iOS 经典半透明毛玻璃（`ClipRect` + `BackdropFilter(sigmaX: 20, sigmaY: 20)` + 高透底色：浅色约 `0.82` 不透明度，深色约 `0.78` 不透明度），顶部配 `0.5pt` 发丝分隔线。当 `context.reduceTransparency` 为真时自动退回实色；由于 Flutter 未暴露 iOS 系统的“降低透明度”开关，当前由 `app/lib/ui/design/motion.dart` 以“减少动态效果或高对比度（`MediaQuery.highContrastOf`）”代为判断。
+- **底部安全区**：按 `MediaQuery.paddingOf(context).bottom` 留出安全区，贴合 iPhone Home Indicator 与 Android 手势导航条。
 - **选中动效与触觉**：图标切换带轻微弹簧微弹（`0.92 → 1.0`）与色彩平滑过渡，切换触发 `ZhixinHaptics.selection()`。
-- **双端手势分流**：底栏三栏按底栏的点按与拖动切换，主页面的 `TabSlideStack` 不传 `onSwipe`，页面区域的横拖留给内容与列表行自己的左右滑快捷动作；iOS 左边缘右滑返回照旧，两端口径一致。整个应用里仍接这一层横滑的只有首次启动引导的两步。
+- **双端手势分流**：底栏三栏的切换由底栏上的点按与拖动触发，主页面的 `TabSlideStack` 不传 `onSwipe`，页面区域的横拖留给内容与列表行自己的左右滑快捷动作；iOS 左边缘右滑返回照旧，两端口径一致。整个应用里仍接这一层横滑的只有首次启动引导的两步。
 
 ### 2.4 iOS 风格毛玻璃卡片 Sheet
 升级 `app/lib/ui/design/zhixin_sheet.dart`：
-- 顶部 `20pt` 大圆角 + 毛玻璃半透明容器 + `0.5pt` 顶部高光描边，并在 `context.reduceTransparency` 为真时退回实色（同样依赖 D3-1 补齐 iOS“降低透明度”原生读取，当前状态记为待修）；
+- 顶部 `20pt` 大圆角 + 毛玻璃半透明容器 + `0.5pt` 顶部高光描边，并在 `context.reduceTransparency` 为真时退回实色；
 - 顶部居中的 iOS 风格精致拖拽条（`36×4.5pt` 圆角胶囊）；
 - 弹出时触发 `ZhixinHaptics.light()`，统一安全区与边距规范。
 
@@ -83,8 +83,8 @@
 
 ## 3. 第二批：视觉纵深与高频手势效率（后续迭代）
 
-1. **毛玻璃顶栏与主 Tab 标题折叠**：三个主 Tab（今天、学习库、我的）采用自定义折叠顶栏，标题与二级页同一档（`20pt` 半粗 `w600`、`0` 字距），靠左呈现，随列表从顶栏下方穿底滚动时顶栏收成紧凑高度、标题移到居中并浮现毛玻璃紧凑标题栏；顶栏毛玻璃通过 `context.reduceTransparency` 决定是否退回实色，真实读取 iOS 系统“降低透明度”待 `D3-1` 补齐原生通道（当前状态记为待修）。
-2. **Context Menu 与 Swipe Actions**：为学习库（题目、材料、讨论）与目标页、全部事项的列表行增加长按预览菜单（卡片微放大 + 背景模糊）及行内左右滑快捷动作（右滑继续作答/完成，左滑归属/删除）；长按预览的背景模糊同样依赖 `context.reduceTransparency`（当前状态记为待修，待 `D3-1` 补齐原生通道）。
+1. **毛玻璃顶栏与主 Tab 标题折叠**：三个主 Tab 采用自定义折叠顶栏，标题与二级页同一档（`20pt` 半粗 `w600`、`0` 字距），靠左呈现；列表内容从顶栏下方滚过时，顶栏收成紧凑高度，标题移到居中并浮现毛玻璃紧凑标题栏；顶栏毛玻璃通过 `context.reduceTransparency` 决定是否退回实色，真实读取 iOS 系统“降低透明度”的通道待 `D3-1` 补齐。
+2. **Context Menu 与 Swipe Actions**：为学习库（题目、材料、讨论）与目标页、全部事项的列表行增加长按预览菜单（卡片微放大 + 背景模糊）及行内左右滑快捷动作（右滑继续作答/完成，左滑归属/删除）；长按预览的背景模糊同样依赖 `context.reduceTransparency`。
 3. **共享元素转场**：拍题缩略图 → 裁剪/看图页、今天页“接着来”条目 → 讨论页或题目页、`材料标题` → 材料阅读页；`ZhixinHero` 显式启用 `transitionOnUserGestures: true`，保证 iOS 边缘右滑返回时共享元素随手势连续还原而不是松手后瞬移回原位。
 4. **iOS 原生日期/时间选择器与紧凑日历**：`date_time_dialogs.dart` 在 iOS 端分流使用滚轮面板（`CupertinoDatePicker`），面板内的“取消 / 确定”操作改用无水波纹的 `CupertinoButton`；Android 与桌面端的日期选择则通过 `zhixin_calendar.dart` 的 `ZhixinDatePickerDialog` 提供与知新设计系统统一的紧凑日历对话框。
 5. **多段高度 Sheet（Detents）**：支持半屏/全屏两段吸附与跟手拖拽切换；打开面板时底层页面保持原尺寸，不跟随面板缩放（[ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)）。
@@ -94,7 +94,7 @@
 ## 4. 第三批：双端系统生态融合与上架准备（iOS 发版阶段）
 
 ### 4.0 上架合规（D3-0）
-1. **积分购买改为 Apple 应用内购买（IAP）**：`app/lib/application/quota_purchase_controller.dart` 当前通过拉起支付宝完成付款，而模型积分属于应用内消费的数字内容，依据 App Store 审核指南 3.1.1 在 iOS 端必须走 Apple 应用内购买（IAP），且中国区无法取得外部支付链接豁免。因为该项牵连客户端购买流程、服务端收据核验与退款通知处理、积分商品价格对齐 Apple 价格档位，以及 30% / 15% 平台分成对[积分规则](积分规则.md)与[计量与计费审查](archive/2026/计量与计费审查.md)口径的影响，所以必须独立成项并优先排期。
+1. **积分购买改为 Apple 应用内购买（IAP）**：`app/lib/application/quota_purchase_controller.dart` 当前通过调用支付宝完成付款，而模型积分属于应用内消费的数字内容，依据 App Store 审核指南 3.1.1 在 iOS 端必须走 Apple 应用内购买（IAP），且中国区无法取得外部支付链接豁免。因为该项牵连客户端购买流程、服务端收据核验与退款通知处理、积分商品价格对齐 Apple 价格档位，以及 30% / 15% 平台分成对[积分规则](积分规则.md)与[计量与计费审查](archive/2026/计量与计费审查.md)口径的影响，所以必须独立成项并优先排期。
 2. **中国区上架合规材料**：中国区 App Store 要求在提审前填写应用 ICP 备案号，并为带生成式 AI 功能的应用提供大模型备案或登记证明；两项材料审批周期较长，需在发版排期前尽早启动办理。
 3. **应用内更新提示改造**：`app/lib/ui/features/update_notice.dart` 当前主按钮为“打开下载地址”，点击后会把外部安装包链接交给系统浏览器；在 iOS 上架包中必须改为跳转 App Store 应用页面，或者在 iOS 端直接不显示该弹窗。
 4. **加密出口合规**：应用引入 `cryptography` 且全站使用 HTTPS，提审时需要在 `Info.plist` 中声明 `ITSAppUsesNonExemptEncryption` 并按实际加密算法用途完成出口合规申报。
