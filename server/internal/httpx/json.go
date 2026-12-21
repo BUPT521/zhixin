@@ -15,20 +15,25 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any)
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, fmt.Sprintf("body exceeds %d bytes", maxBytes))
+	// Decode through the interface so a top-level null clears dst instead of
+	// silently leaving a zero-valued request struct.
+	err := dec.Decode(&dst)
+	if err == nil && dst != nil {
+		if _, err = dec.Token(); err == io.EOF {
+			return true
+		}
+		if err == nil {
+			WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "body must contain exactly one JSON object")
 			return false
 		}
-		WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "body is not a valid JSON object for this endpoint")
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, fmt.Sprintf("body exceeds %d bytes", maxBytes))
 		return false
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "body must contain exactly one JSON object")
-		return false
-	}
-	return true
+	WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "body is not a valid JSON object for this endpoint")
+	return false
 }
 
 // WriteJSON writes v as a JSON response with the given status.
