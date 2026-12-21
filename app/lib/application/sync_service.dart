@@ -8,6 +8,7 @@ import '../data/asset_store.dart';
 import '../data/cloud/server_client.dart';
 import '../data/db/raw_executor.dart';
 import '../data/repository/sync_repository.dart';
+import '../domain/models/sync_conflict.dart';
 import '../domain/models/server_models.dart';
 import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
@@ -75,6 +76,9 @@ class SyncStatus {
     this.restoreNeedsConfirmation = false,
     this.lastSyncedAt,
     this.lastError,
+    this.conflictCount = 0,
+    this.conflictReason,
+    this.conflictsTruncated = false,
   });
 
   final bool signedIn;
@@ -97,6 +101,15 @@ class SyncStatus {
 
   final DateTime? lastSyncedAt;
   final String? lastError;
+
+  /// 本机隔离的冲突行条数；这些行没有写入本机，游标已经越过它们。
+  final int conflictCount;
+
+  /// 最近一条冲突的原因；没有冲突时为空。
+  final String? conflictReason;
+
+  /// 隔离记录曾经超过上限，更早的记录已经丢弃。
+  final bool conflictsTruncated;
 }
 
 class SyncResult {
@@ -258,6 +271,7 @@ class SyncService {
   int? _head;
   DateTime? _last;
   String? _error;
+  bool _pullRequested = false;
   bool get syncing => _running != null;
   List<SyncRosterDevice> devices = const [];
 
@@ -295,6 +309,9 @@ class SyncService {
     // 增加一次没有用处的数据库往返。
     final lastSyncedAt =
         _last ?? (user.signedIn ? await repo.lastSyncedAt() : null);
+    final conflicts = user.signedIn
+        ? await repo.conflicts()
+        : const SyncConflictSummary();
     return SyncStatus(
       signedIn: user.signedIn,
       accountLabel: user.displayLabel,
@@ -310,6 +327,9 @@ class SyncService {
       firstPushInterrupted: firstPushInterrupted,
       lastSyncedAt: lastSyncedAt,
       lastError: _error,
+      conflictCount: conflicts.count,
+      conflictReason: conflicts.latest?.reason,
+      conflictsTruncated: conflicts.truncated,
     );
   }
 
@@ -364,10 +384,11 @@ class SyncService {
           if (info.signedIn &&
               !info.restoreNeedsConfirmation &&
               !info.baselineNeedsConfirmation &&
-              (info.pendingCommits > 0 || _last == null)) {
+              (info.pendingCommits > 0 || _last == null || _pullRequested)) {
             // 同步自己写下的游标与回执也会经过提交回调；本机没有新的待推
             // 变更、上一轮又已完成时再拉一遍只会产生空同步，所以只要启动
-            // 或换由来之后的第一轮仍按计划拉取远端。
+            // 或换由来之后的第一轮、以及冲突重试回退游标之后，仍按计划
+            // 拉取远端。
             await syncNow();
           }
           return;
@@ -398,11 +419,41 @@ class SyncService {
     _head = null;
     _last = null;
     _error = null;
+    _pullRequested = false;
   }
 
   Future<void> clearState({bool forgetPosition = false}) async {
     await releaseSyncCursor();
     if (forgetPosition) await repo.resetCursor();
+  }
+
+  /// 本机隔离的冲突行；冲突面板与同步状态共用这一份读取。
+  Future<SyncConflictSummary> conflicts() => repo.conflicts();
+
+  /// 只清空冲突记录，不改游标，也不重新拉取。
+  Future<void> ignoreConflicts() async {
+    if (_closed) throw const SyncIdentityChanged();
+    await repo.clearConflicts();
+  }
+
+  /// 清空冲突记录并把游标回退到最早一条冲突之前，再按自动同步设置排期。
+  ///
+  /// 返回是否真的回退了游标，以及是否排上了下一轮同步。本机业务行不改写；
+  /// 已经同步过的后续行会在下一轮拉取时重新应用（ADR-0158）。
+  Future<({bool moved, bool scheduled})> retryConflicts() async {
+    if (!_canUseNetwork) throw const SyncNetworkDisabled();
+    if (_closed) throw const SyncIdentityChanged();
+    if (_paused > 0) throw StateError('同步已暂停，请稍后再试');
+    if (_running != null) throw StateError('同步正在进行，请稍后再试');
+    final moved = await repo.retryConflicts();
+    _retryCount = 0;
+    _nextRetryDelay = null;
+    if (!moved) return (moved: false, scheduled: false);
+    // 回退之后即使本机没有待推行也要拉取一轮，排期条件靠这个标记放行。
+    _pullRequested = true;
+    final autoSync = await account.autoSync();
+    await schedule(delay: const Duration(seconds: 1));
+    return (moved: true, scheduled: autoSync && _canUseNetwork);
   }
 
   Future<T> withSyncPaused<T>(Future<T> Function() action) async {
@@ -909,6 +960,7 @@ class SyncService {
       await repo.markSynced(syncedAt);
       _last = syncedAt;
       _error = null;
+      _pullRequested = false;
       _retryCount = 0;
       _nextRetryDelay = null;
       return SyncResult(

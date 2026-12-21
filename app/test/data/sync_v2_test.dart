@@ -232,70 +232,61 @@ void main() {
     );
   });
 
-  test('唯一键冲突回滚整页并给出可理解的冲突说明', () async {
-    await writes.run(
-      (txn) => txn.insertValues('material', {
-        'id': 'm',
-        'title': 'doc',
-        'source_kind': 'pdf',
-        'created_at': time,
-        'updated_at': time,
-      }),
+  test('唯一键冲突按行隔离：游标推进、冲突被记录、其余行照常应用', () async {
+    await raw.execute(
+      'INSERT INTO material (id, title, source_kind, created_at, updated_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      ['m', 'doc', 'pdf', time, time],
     );
     await apply(0, [pageRow(1, id: 'p1')]);
-    await expectLater(
-      apply(1, [pageRow(2, id: 'p2')]),
-      throwsA(
-        isA<SyncRowConflict>().having(
-          (error) => error.toString(),
-          'message',
-          contains('唯一键冲突'),
-        ),
-      ),
-    );
-    expect((await repo.cursor()).lastSeq, 1);
+    expect(await apply(1, [pageRow(2, id: 'p2'), row(3, id: 'g2')]), 3);
+    expect((await repo.cursor()).lastSeq, 3);
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
+    expect((await repo.rowPayload(table, 'g2'))!['title'], 'remote');
+    final conflicts = await repo.conflicts();
+    expect(conflicts.count, 1);
+    expect(conflicts.truncated, isFalse);
+    expect(conflicts.items.single.tableName, 'material_page');
+    expect(conflicts.items.single.rowId, 'p2');
+    expect(conflicts.items.single.serverSeq, 2);
+    expect(conflicts.items.single.reason, contains('唯一键'));
+    expect(conflicts.latest?.reason, contains('唯一键'));
+    expect(await repo.pendingCount(), 0, reason: '冲突行没有进入待推队列');
     expect(
       (await raw.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
       1,
-      reason: '失败回滚之后外键检查也要恢复',
+      reason: '隔离冲突行之后外键检查也要恢复',
     );
   });
-  test('CHECK 约束不满足时回滚整页并把约束原因写进说明', () async {
-    await writes.run(
-      (txn) => txn.insertValues('material', {
-        'id': 'm',
-        'title': 'doc',
-        'source_kind': 'pdf',
-        'created_at': time,
-        'updated_at': time,
-      }),
+  test('CHECK 约束按行隔离，结构错误仍整页回滚', () async {
+    await raw.execute(
+      'INSERT INTO material (id, title, source_kind, created_at, updated_at) '
+      'VALUES (?, ?, ?, ?, ?)',
+      ['m', 'doc', 'pdf', time, time],
     );
     await apply(0, [pageRow(1, id: 'p1')]);
 
-    await expectLater(
-      apply(1, [pageRow(2, id: 'p2', pageNo: 0)]),
-      throwsA(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'message',
-          allOf(contains('约束'), contains('material_page')),
-        ),
-      ),
+    expect(
+      await apply(1, [pageRow(2, id: 'p2', pageNo: 0), row(3, id: 'g2')]),
+      3,
     );
-    expect((await repo.cursor()).lastSeq, 1);
+    expect((await repo.cursor()).lastSeq, 3);
     expect(await repo.rowPayload('material_page', 'p2'), isNull);
     expect(await repo.rowPayload('material_page', 'p1'), isNotNull);
+    expect((await repo.rowPayload(table, 'g2'))!['title'], 'remote');
+    expect((await repo.conflicts()).items.single.reason, contains('检查约束'));
 
-    final invalid = materialRow(2, id: 'm2');
-    invalid.payload!['source_kind'] = 'unknown';
+    final invalid = row(4, id: 'g3');
+    invalid.payload!.remove('title');
     await expectLater(
-      apply(1, [invalid]),
+      apply(3, [invalid]),
       throwsA(isA<FormatException>()),
-      reason: '枚举取值不在本机 CHECK 约束里时整页拒绝',
+      reason: '缺必需列属于结构错误，整页拒绝',
     );
-    expect((await repo.cursor()).lastSeq, 1);
+    expect((await repo.cursor()).lastSeq, 3);
+    expect(await repo.rowPayload(table, 'g3'), isNull);
+    expect((await repo.conflicts()).count, 1, reason: '回滚的页不保留新记录');
   });
 
   test('附件随本页一起落盘：本页失败时不留下引用，孤儿附件按宽限期回收', () async {
@@ -333,12 +324,11 @@ void main() {
       prepare: (txn) => assets.putBytes(txn, hash, bytes),
     );
 
-    // 本页因 CHECK 约束失败：业务行与游标都不前进，附件字节虽然已经按内容
+    // 本页因缺必需列整页失败：业务行与游标都不前进，附件字节虽然已经按内容
     // 寻址落盘，但没有业务行引用它，只能由宽限期之外的孤儿回收清掉。
-    await expectLater(
-      applyWithAsset(pageRow(1, id: 'p1', pageNo: 0)),
-      throwsA(isA<FormatException>()),
-    );
+    final invalid = pageRow(1, id: 'p1');
+    invalid.payload!.remove('page_no');
+    await expectLater(applyWithAsset(invalid), throwsA(isA<FormatException>()));
     expect(await AssetStore.currentHashes(raw), isEmpty, reason: '失败页不留业务引用');
     expect(await assets.objectHashes(raw), contains(hash));
     expect((await repo.cursor()).lastSeq, 0);
