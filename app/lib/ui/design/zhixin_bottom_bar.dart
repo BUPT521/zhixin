@@ -37,7 +37,7 @@ class ZhixinBottomBar extends StatefulWidget {
   /// 悬浮底栏在内容区底部预留的视觉高度（不含系统底部安全区），注入下层
   /// [MediaQuery.padding.bottom] 后，列表末项可完整滚出胶囊上方，同时滚动时
   /// 内容会从半透明胶囊背后穿过。
-  static const double clearance = 85.0;
+  static const double clearance = 79.0;
 
   /// 按当前文本缩放计算底栏所需预留高度：常规字号维持 [clearance]，超大字号下
   /// 顺延文字增高部分，防止列表末行被放大后的底栏遮挡。
@@ -57,10 +57,10 @@ class ZhixinBottomBar extends StatefulWidget {
   static const double _horizontalMargin = 16.0;
 
   /// 无底部安全区时的悬空距离。
-  static const double _bottomMarginNoInset = 22.0;
+  static const double _bottomMarginNoInset = 16.0;
 
   /// 有系统底部安全区（手势条）时在安全区之上的悬空距离。
-  static const double _bottomMarginWithInset = 18.0;
+  static const double _bottomMarginWithInset = 12.0;
 
   /// 胶囊外框与内部可滑动玻璃块之间的内边距。
   static const double _innerPadding = 4.0;

@@ -411,7 +411,7 @@ void main() {
       closeTo(390 - 2 * 16 - 14 - 54, 0.01),
       reason: '左右留白同为 16，给右侧 54 的圆形按钮与 14 的间隙让出位置',
     );
-    expect(bar.bottom, closeTo(844 - 22, 0.01), reason: '无安全区时整条底栏上移');
+    expect(bar.bottom, closeTo(844 - 16, 0.01), reason: '无安全区时整条底栏上移');
     expect(
       button.size,
       const Size(54, 54),
@@ -459,7 +459,7 @@ void main() {
       ),
     );
     expect(raisedBar.height, 56);
-    expect(raisedBar.bottom, closeTo(844 - 34 - 18, 0.01));
+    expect(raisedBar.bottom, closeTo(844 - 34 - 12, 0.01));
     expect(raisedButton.center.dy, closeTo(raisedBar.center.dy, 0.01));
   });
 
@@ -771,7 +771,7 @@ void main() {
     );
   });
 
-  testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 85 并在 2.0x 下覆盖增高底栏', (
+  testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 79 并在 2.0x 下覆盖增高底栏', (
     tester,
   ) async {
     final index = ValueNotifier<int>(0);
