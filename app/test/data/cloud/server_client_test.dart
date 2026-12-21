@@ -16,6 +16,96 @@ import 'package:zhixin/domain/rules/package_budget.dart';
 import '../../support/fake_server.dart';
 
 void main() {
+  test('新版就绪与同步状态按闭区间校验结构，协议单独校验', () {
+    final data = {
+      'status': 'ready',
+      'head': 0,
+      'generation': 1,
+      'schema_version': 45,
+      'min_client_schema_version': 43,
+      'sync_protocol_version': 2,
+    };
+    final ready = ServerReady.fromJson(data);
+    expect(ready.protocolVersion, 2);
+    expect(
+      () => ServerReady.fromJson({...data, 'min_client_schema_version': 43.5}),
+      throwsFormatException,
+    );
+    for (final range in [
+      ready.schemaRange!,
+      ServerSyncState.fromJson(data).schemaRange,
+    ]) {
+      for (final version in [43, 44, 45]) {
+        expect(range.incompatibility(version), isNull);
+      }
+      expect(range.incompatibility(42), contains('升级应用'));
+      expect(range.incompatibility(46), contains('服务端待更新'));
+    }
+    expect(const ServerSchemaRange(45, 43).incompatibility(44), contains('无效'));
+  });
+
+  test('旧版就绪状态按协议与备份结构分别精确匹配', () {
+    final ready = ServerReady.fromJson({
+      'status': 'ready',
+      'schema_version': 2,
+      'backup_schema_version': 42,
+    });
+    expect(ready.protocolVersion, 2);
+    expect(ready.schemaRange!.incompatibility(42), isNull);
+    expect(ready.schemaRange!.incompatibility(41), isNotNull);
+    expect(ready.schemaRange!.incompatibility(43), isNotNull);
+  });
+
+  test('服务端在握手前拒绝结构版本时提示更新方向', () {
+    final problem = ServerProblem(
+      code: 'invalid_request',
+      status: 400,
+      extra: {
+        'schema_version': zhixinSchemaVersion + 2,
+        'min_client_schema_version': zhixinSchemaVersion + 1,
+      },
+    );
+    expect(problem.userMessage, contains('升级应用'));
+  });
+
+  test('所有同步请求都上报本机结构版本，无设备编号时也上报', () async {
+    final paths = <String>[];
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient((request) async {
+        paths.add(request.url.path);
+        expect(request.headers['x-schema-version'], '$zhixinSchemaVersion');
+        return http.Response('{"code":"invalid_request"}', 400);
+      }),
+    );
+    addTearDown(client.dispose);
+    const state = ServerSyncState(
+      head: 0,
+      generation: 1,
+      schemaVersion: zhixinSchemaVersion,
+      protocolVersion: zhixinSyncProtocolVersion,
+    );
+    for (final call in [
+      () => client.syncState('token'),
+      () => client.pullRows('token', generation: 1, afterSeq: 0),
+      () => client.pushRows('token', generation: 1, rows: []),
+      () => client.rebaseline(
+        'token',
+        expected: state,
+        rows: [],
+        deviceId: 'phone',
+      ),
+    ]) {
+      await expectLater(call(), throwsA(isA<ServerProblem>()));
+    }
+    expect(paths, [
+      '/v2/sync/state',
+      '/v2/sync/pull',
+      '/v2/sync/push',
+      '/v2/sync/rebaseline',
+    ]);
+  });
+
   group('地址规范化', () {
     test('只填域名时补 https 并去掉末尾斜杠', () {
       expect(

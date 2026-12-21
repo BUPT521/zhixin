@@ -1,4 +1,5 @@
 import '../../domain/rules/byte_size.dart' show formatBytes;
+import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart' show waitText;
 
 /// 服务端的一次拒绝：`application/problem+json` 里的 `code` 是分支依据，
@@ -26,6 +27,16 @@ class ServerProblem implements Exception {
   /// 409 时的最新 `head`、400 时的 `schema_version` 等附加信息。
   final Map<String, Object?> extra;
   final int? retryAfterSeconds;
+
+  String? get _schemaIssue {
+    final maximum = extra['schema_version'];
+    final minimum = extra['min_client_schema_version'] ?? maximum;
+    if (maximum is! int || minimum is! int) return null;
+    return ServerSchemaRange(
+      minimum,
+      maximum,
+    ).incompatibility(zhixinSchemaVersion);
+  }
 
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
@@ -56,7 +67,7 @@ class ServerProblem implements Exception {
     'model_not_allowed' => '服务端不允许使用这个模型',
     'quota_exceeded' => _quotaExceededMessage,
     'not_found' => '云端没有这条记录',
-    'invalid_request' => '服务端没有接受这次请求',
+    'invalid_request' => _schemaIssue ?? '服务端没有接受这次请求',
     'redirect_blocked' => '服务地址发生了跨域跳转，已停止这次请求',
     'unavailable' || 'upstream_failed' => '服务端暂时不可用，请稍后再试',
     'not_implemented' => '服务端还没有实现这个操作',
@@ -281,14 +292,20 @@ class ServerSyncState {
     required this.generation,
     required this.schemaVersion,
     required this.protocolVersion,
+    this.minClientSchemaVersion,
   });
 
   factory ServerSyncState.fromJson(Map<String, Object?> json) =>
       ServerSyncState(
         head: json['head'] as int,
         generation: json['generation'] as int,
-        schemaVersion: json['schema_version'] as int,
-        protocolVersion: json['sync_protocol_version'] as int,
+        schemaVersion:
+            _version(json, 'schema_version') ??
+            (throw const FormatException('缺少数据库结构版本')),
+        minClientSchemaVersion: _version(json, 'min_client_schema_version'),
+        protocolVersion:
+            _version(json, 'sync_protocol_version') ??
+            (throw const FormatException('缺少同步协议版本')),
       );
 
   Map<String, Object?> rebaselineBody(List<SyncPushRowInput> rows) => {
@@ -300,6 +317,31 @@ class ServerSyncState {
   final int generation;
   final int schemaVersion;
   final int protocolVersion;
+  final int? minClientSchemaVersion;
+
+  ServerSchemaRange get schemaRange =>
+      ServerSchemaRange(minClientSchemaVersion ?? schemaVersion, schemaVersion);
+}
+
+int? _version(Map<String, Object?> json, String key) {
+  final value = json[key];
+  if (value == null) return null;
+  if (value is! int || value <= 0) throw FormatException('无效的版本字段 $key');
+  return value;
+}
+
+class ServerSchemaRange {
+  const ServerSchemaRange(this.minimum, this.maximum);
+
+  final int minimum;
+  final int maximum;
+
+  String? incompatibility(int client) {
+    if (minimum <= 0 || minimum > maximum) return '服务端返回的数据库版本范围无效';
+    if (client < minimum) return '服务端要求数据库版本至少为 v$minimum，请升级应用';
+    if (client > maximum) return '服务端待更新，当前最高支持数据库版本 v$maximum';
+    return null;
+  }
 }
 
 /// 一次 `POST /v2/sync/push` 响应：推送后水位、世代与逐行服务端序号。
@@ -450,17 +492,39 @@ class ServerReady {
     required this.ready,
     required this.schemaVersion,
     this.backupSchemaVersion,
+    this.minClientSchemaVersion,
+    this.syncProtocolVersion,
   });
 
   factory ServerReady.fromJson(Map<String, Object?> json) => ServerReady(
     ready: json['status'] == 'ready',
-    schemaVersion: (json['schema_version'] as num?)?.toInt() ?? 0,
-    backupSchemaVersion: (json['backup_schema_version'] as num?)?.toInt(),
+    schemaVersion: _version(json, 'schema_version') ?? 0,
+    backupSchemaVersion: _version(json, 'backup_schema_version'),
+    minClientSchemaVersion: _version(json, 'min_client_schema_version'),
+    syncProtocolVersion: _version(json, 'sync_protocol_version'),
   );
 
   final bool ready;
   final int schemaVersion;
   final int? backupSchemaVersion;
+  final int? minClientSchemaVersion;
+  final int? syncProtocolVersion;
+
+  // 旧版 readyz 用 schema_version 表示协议，另报备份结构。
+  int get protocolVersion =>
+      syncProtocolVersion ??
+      (minClientSchemaVersion == null ? schemaVersion : 0);
+
+  ServerSchemaRange? get schemaRange {
+    if (syncProtocolVersion == null && minClientSchemaVersion == null) {
+      final backup = backupSchemaVersion;
+      return backup == null ? null : ServerSchemaRange(backup, backup);
+    }
+    return ServerSchemaRange(
+      minClientSchemaVersion ?? schemaVersion,
+      schemaVersion,
+    );
+  }
 }
 
 /// 账号设备名册里的一台设备（已移除 `snapshot_capable`）。

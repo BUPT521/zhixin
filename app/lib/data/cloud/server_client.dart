@@ -10,6 +10,7 @@ import '../../domain/models/model_api_key.dart';
 import '../../domain/models/quota_purchase.dart';
 import '../../domain/models/server_models.dart';
 import '../../domain/rules/package_budget.dart';
+import '../../domain/rules/schema_version.dart';
 
 /// 创建服务端客户端的工厂类型；生产默认构造 [ServerClient]，测试可注入假服务。
 typedef ServerClientFactory = ServerClient Function(String baseUrl);
@@ -857,7 +858,10 @@ class ServerClient {
 
   Map<String, String> _syncHeaders(String deviceId) {
     final id = deviceId.trim();
-    return {if (id.isNotEmpty) 'X-Device-Id': id};
+    return {
+      'X-Schema-Version': '$zhixinSchemaVersion',
+      if (id.isNotEmpty) 'X-Device-Id': id,
+    };
   }
 
   Uri _uri(String path, [Map<String, String>? query]) =>

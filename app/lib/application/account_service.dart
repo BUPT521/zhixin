@@ -253,18 +253,16 @@ class AccountService {
           if (!ready.ready || ready.schemaVersion == 0) {
             throw const AccountConfigException('该地址没有可用的知新服务');
           }
-          if (ready.schemaVersion != schemaVersion) {
+          if (ready.protocolVersion != schemaVersion) {
             throw AccountConfigException(
-              '该服务支持同步协议 ${ready.schemaVersion}，当前客户端使用 $schemaVersion',
+              '该服务支持同步协议 ${ready.protocolVersion}，当前客户端使用 $schemaVersion',
             );
           }
-          final serverBackupSchema = ready.backupSchemaVersion;
-          if (backupSchemaVersion != null &&
-              serverBackupSchema != null &&
-              serverBackupSchema != backupSchemaVersion) {
-            throw AccountConfigException(
-              '该服务接受备份结构 $serverBackupSchema，当前客户端使用 $backupSchemaVersion',
+          if (backupSchemaVersion != null) {
+            final issue = ready.schemaRange?.incompatibility(
+              backupSchemaVersion,
             );
+            if (issue != null) throw AccountConfigException(issue);
           }
         },
         clientFactory: clientFactory,

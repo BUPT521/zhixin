@@ -44,6 +44,7 @@ class FakeServer {
 
   final int schemaVersion;
   final int backupSchemaVersion;
+  int? minClientSchemaVersion;
 
   final Map<String, String> _passwords = {};
   final Map<String, String> _userIds = {};
@@ -507,6 +508,7 @@ class FakeServer {
         'head': v2HeadOf(userId),
         'generation': v2GenOf(userId),
         'schema_version': backupSchemaVersion,
+        'min_client_schema_version': ?minClientSchemaVersion,
         'sync_protocol_version': schemaVersion,
       });
     }

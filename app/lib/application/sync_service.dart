@@ -28,13 +28,35 @@ typedef SyncTimerFactory = Timer Function(
 );
 
 class SyncSchemaMismatch implements Exception {
-  const SyncSchemaMismatch({required this.server, required this.client});
+  const SyncSchemaMismatch({
+    required this.server,
+    required this.client,
+    this.reason,
+  });
 
   final int server;
   final int client;
+  final String? reason;
 
   @override
-  String toString() => '服务端接受同步协议 v$server，本机是 v$client；升级应用或服务端后再同步';
+  String toString() => reason ?? '服务端接受同步协议 v$server，本机是 v$client；升级应用或服务端后再同步';
+}
+
+void _checkSyncVersions(ServerSyncState state) {
+  if (state.protocolVersion != zhixinSyncProtocolVersion) {
+    throw SyncSchemaMismatch(
+      server: state.protocolVersion,
+      client: zhixinSyncProtocolVersion,
+    );
+  }
+  final issue = state.schemaRange.incompatibility(zhixinSchemaVersion);
+  if (issue != null) {
+    throw SyncSchemaMismatch(
+      server: state.schemaVersion,
+      client: zhixinSchemaVersion,
+      reason: issue,
+    );
+  }
 }
 
 class SyncIdentityChanged implements Exception {
@@ -501,6 +523,7 @@ class SyncService {
     if (epoch != account.identityEpoch || _closed) {
       throw const SyncIdentityChanged();
     }
+    _checkSyncVersions(state);
     return (epoch: epoch, state: state);
   }
 
@@ -556,6 +579,7 @@ class SyncService {
 
     Future<void> verifyState() async {
       final current = await state();
+      _checkSyncVersions(current);
       require(
         current.generation == generation &&
             current.head == sent.length &&
@@ -735,18 +759,7 @@ class SyncService {
     try {
       final device = await account.deviceId();
       final state = await request((c, t) => c.syncState(t, deviceId: device));
-      if (state.protocolVersion != zhixinSyncProtocolVersion) {
-        throw SyncSchemaMismatch(
-          server: state.protocolVersion,
-          client: zhixinSyncProtocolVersion,
-        );
-      }
-      if (state.schemaVersion != zhixinSchemaVersion) {
-        throw SyncSchemaMismatch(
-          server: state.schemaVersion,
-          client: zhixinSchemaVersion,
-        );
-      }
+      _checkSyncVersions(state);
       if (restore != await repo.needsRebaseline()) {
         throw StateError('恢复后请先确认重建云端');
       }
@@ -843,6 +856,7 @@ class SyncService {
         final latest = await request(
           (c, t) => c.syncState(t, deviceId: device),
         );
+        _checkSyncVersions(latest);
         if (latest.generation != generation || latest.head != state.head) {
           throw StateError('确认后云端数据已变化，请重新核对');
         }

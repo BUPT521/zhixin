@@ -19,6 +19,7 @@ import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/drift_raw.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:drift/native.dart';
 
 import '../support/fake_server.dart';
@@ -60,9 +61,9 @@ class _Rig {
   }
 }
 
-Future<_Rig> _openRig() async {
+Future<_Rig> _openRig({int maximum = zhixinSchemaVersion}) async {
   final dir = await Directory.systemTemp.createTemp('zhixin_rebaseline_');
-  final server = FakeServer();
+  final server = FakeServer(backupSchemaVersion: maximum);
   final recording = _RecordingClient(server.client);
   final account = AccountService(
     store: AccountStore(MemorySecretStore()),
@@ -135,6 +136,33 @@ Future<void> _expectPrecheckRejected(_Rig rig, String message) async {
 }
 
 void main() {
+  test('重建前服务端提高结构下限，停止覆盖并保留本机恢复标记', () async {
+    final rig = await _openRig(maximum: zhixinSchemaVersion + 1);
+    rig.server.minClientSchemaVersion = zhixinSchemaVersion;
+    await rig.sync.repo.markRestored();
+    await rig.insertGoal('local', '本机目标');
+    final confirmation = await rig.sync.prepareRebaseline();
+    var checks = 0;
+    rig.server.onHead = () async {
+      if (++checks == 2) {
+        rig.server.minClientSchemaVersion = zhixinSchemaVersion + 1;
+      }
+    };
+    await expectLater(
+      rig.sync.confirmRestore(confirmation),
+      throwsA(
+        isA<SyncSchemaMismatch>().having(
+          (e) => e.toString(),
+          '提示',
+          contains('升级应用'),
+        ),
+      ),
+    );
+    expect(checks, 2);
+    expect(rig.recording.requests, isNot(contains('POST /v2/sync/rebaseline')));
+    expect(await rig.sync.repo.needsRebaseline(), isTrue);
+  });
+
   test('单行超过 2 MiB 时拒绝重建并保留本机与云端', () async {
     final rig = await _openRig();
     await rig.sync.repo.markRestored();
