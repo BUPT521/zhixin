@@ -448,6 +448,10 @@ void main() {
     expect(zhixin.text.bodyMedium.height, 1.5);
     // 控件里的字比正文大一档，与 48 的控件高度按同一比例。
     expect(zhixin.text.control.fontSize, 15);
+    // 列表行与入口标题比正文小一档；紧凑标签取 12.5，与 Forui 小按钮的标签同高。
+    expect(zhixin.text.rowTitle.fontSize, 15);
+    expect(zhixin.text.labelCompact.fontSize, 12.5);
+    expect(zhixin.text.labelCompact.fontWeight, FontWeight.w500);
     // 字重只有常规与强调两档：标题、标签与主标题都是强调，正文与二级页面
     // 标题是常规；中文不写字距，每一档都取 0。
     expect(zhixin.text.bodyMedium.fontWeight, FontWeight.w400);
@@ -468,10 +472,13 @@ void main() {
       zhixin.text.bodyLarge,
       zhixin.text.bodyMedium,
       zhixin.text.bodySmall,
+      zhixin.text.figureSmall,
+      zhixin.text.rowTitle,
       zhixin.text.caption,
       zhixin.text.questionStem,
       zhixin.text.materialBody,
       zhixin.text.labelLarge,
+      zhixin.text.labelCompact,
       zhixin.text.labelMedium,
       zhixin.text.labelSmall,
       zhixin.text.control,
@@ -483,6 +490,10 @@ void main() {
     expect(zhixin.colors.error, zhixinTheme.colorScheme.error);
     expect(zhixin.colors.card, zhixinForuiTheme.colors.card);
     expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(20)));
+    expect(zhixin.radius.inline, const BorderRadius.all(Radius.circular(8)));
+    expect(zhixin.radius.block, const BorderRadius.all(Radius.circular(10)));
+    expect(zhixin.radius.tile, const BorderRadius.all(Radius.circular(14)));
+    expect(zhixin.radius.subCard, const BorderRadius.all(Radius.circular(16)));
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.xs2);
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.sm);
     expect(zhixin.radius.control, zhixinForuiTheme.style.borderRadius.md);
@@ -621,6 +632,21 @@ void main() {
       zhixin.text.figures.fontFeatures,
       contains(const FontFeature.tabularFigures()),
     );
+    // 页码与答题序号沿用同一套等宽数字，字号降到 13；材料页大号页码取 44。
+    expect(zhixin.text.figureSmall.fontSize, 13);
+    expect(zhixin.text.figureSmall.height, 1.3);
+    expect(
+      zhixin.text.figureSmall.fontFamily,
+      forui.FTypeface.defaultFontFamily,
+    );
+    expect(
+      zhixin.text.figureSmall.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
+    expect(zhixin.text.displayFigure.fontSize, 44);
+    expect(zhixin.text.displayFigure.height, 1.0);
+    expect(zhixin.text.displayFigure.letterSpacing, -1);
+    expect(zhixin.text.displayFigure.fontWeight, FontWeight.w300);
   });
 
   test('卡片沿用空心按钮的平面样式和中性按下底色', () {

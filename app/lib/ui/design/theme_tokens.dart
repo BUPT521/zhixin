@@ -141,7 +141,11 @@ enum ZhixinAccent {
 const ZhixinAccent kDefaultAccent = ZhixinAccent.blue;
 
 const _tagRadius = Radius.circular(6);
+const _inlineRadius = Radius.circular(8);
+const _blockRadius = Radius.circular(10);
 const _controlRadius = Radius.circular(12);
+const _tileRadius = Radius.circular(14);
+const _subCardRadius = Radius.circular(16);
 const _cardRadius = Radius.circular(20);
 const _featureRadius = Radius.circular(24);
 
@@ -193,12 +197,22 @@ class ZhixinTextStyles {
     required this.labelLarge,
     required this.labelMedium,
     required this.labelSmall,
+    required this.labelCompact,
+    required this.rowTitle,
     required this.control,
     required this.figures,
+    required this.figureSmall,
+    required this.displayFigure,
   });
 
   /// 时刻、时长与计数用的等宽数字。
   final TextStyle figures;
+
+  /// 页码与答题序号这类 13 sp 的等宽数字；比 [figures] 小一档，随正文排。
+  final TextStyle figureSmall;
+
+  /// 材料页页首的大号页码：44 sp、细字重、收紧字距，仍用等宽数字。
+  final TextStyle displayFigure;
 
   final TextStyle headlineMedium;
   final TextStyle headlineSmall;
@@ -207,6 +221,13 @@ class ZhixinTextStyles {
   final TextStyle pageTitle;
 
   final TextStyle titleLarge;
+
+  /// 列表行、入口卡片与区块的标题：15 sp。
+  ///
+  /// 这一档只定字号与常规字重；入口标题取 w600、区块标题的行高收到 1.43 时
+  /// 由调用方 copyWith，不再各写一个字号。
+  final TextStyle rowTitle;
+
   final TextStyle titleMedium;
   final TextStyle titleSmall;
   final TextStyle bodyLarge;
@@ -226,6 +247,10 @@ class ZhixinTextStyles {
   final TextStyle materialBody;
 
   final TextStyle labelLarge;
+
+  /// 紧凑的文字动作与查找分组标题：12.5 sp，与 Forui 小按钮的标签同高。
+  final TextStyle labelCompact;
+
   final TextStyle labelMedium;
   final TextStyle labelSmall;
 
@@ -444,8 +469,20 @@ class ZhixinRadius {
   /// 标签与小按钮。
   BorderRadius get tag => const BorderRadius.all(_tagRadius);
 
+  /// 行内动作、状态标签与答题行的高亮底。
+  BorderRadius get inline => const BorderRadius.all(_inlineRadius);
+
+  /// 正文里的代码块、提示块与来源卡。
+  BorderRadius get block => const BorderRadius.all(_blockRadius);
+
   /// 按钮、分段控件与对话气泡。
   BorderRadius get control => const BorderRadius.all(_controlRadius);
+
+  /// 卡片内逐条排列的次级条目，例如相似题。
+  BorderRadius get tile => const BorderRadius.all(_tileRadius);
+
+  /// 卡片内的回执与答题面板。
+  BorderRadius get subCard => const BorderRadius.all(_subCardRadius);
 
   /// 输入框、选择框与搜索框：单行两端是半圆，多行按同一档圆角。
   BorderRadius get field => kFieldRadius;
@@ -519,8 +556,27 @@ ZhixinTextStyles _textStyles(_Palette palette) {
         fontFeatures: const [FontFeature.tabularFigures()],
       );
 
+  final figureSmall = style(fontSize: 13, height: 1.3, letterSpacing: 0)
+      .copyWith(
+        fontFamily: forui.FTypeface.defaultFontFamily,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
+  final displayFigure =
+      style(
+        fontSize: 44,
+        height: 1.0,
+        letterSpacing: -1,
+        weight: FontWeight.w300,
+      ).copyWith(
+        fontFamily: forui.FTypeface.defaultFontFamily,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      );
+
   return ZhixinTextStyles(
     figures: figures,
+    figureSmall: figureSmall,
+    displayFigure: displayFigure,
     // 一屏一个的主标题，例如首页没有当前活动时的“提出一个问题”。
     headlineMedium: style(
       fontSize: 30,
@@ -546,6 +602,7 @@ ZhixinTextStyles _textStyles(_Palette palette) {
       letterSpacing: 0,
       weight: FontWeight.w600,
     ),
+    rowTitle: style(fontSize: 15, height: 1.55, letterSpacing: 0),
     titleMedium: style(
       fontSize: 16,
       height: 1.5,
@@ -574,6 +631,12 @@ ZhixinTextStyles _textStyles(_Palette palette) {
       height: 1.43,
       letterSpacing: 0,
       weight: FontWeight.w600,
+    ),
+    labelCompact: style(
+      fontSize: 12.5,
+      height: 1.43,
+      letterSpacing: 0,
+      weight: FontWeight.w500,
     ),
     labelMedium: style(
       fontSize: 12,
