@@ -21,9 +21,14 @@ func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuan
 	s.microYuanPerPoint = microYuanPerPoint
 }
 
-// Reserve 在一个事务里完成“比较上限、写入预留”。同一天的预留用事务级 advisory
-// lock 排成队，因为实例预算是当天所有账号的合计，行锁管不住并发插入的新行；账
-// 号额度与实例预算因此在同一个临界区里检查并扣减，不会各自按旧值通过。
+// quotaLockKey 返回按自然日与账号隔离的事务级咨询锁键，不同账号之间不再串行。
+func quotaLockKey(day, userID string) string {
+	return "llm_usage:" + day + ":" + userID
+}
+
+// Reserve 在一个事务里完成“比较上限、写入预留”。同一账号同一天的预留与结算用
+// 事务级 advisory lock 串行，避免并发请求各自按旧用量通过；实例免费预算则在提交
+// 前通过单行原子条件更新扣减，不同账号之间互不阻塞。
 //
 // 两扇门共用一份额度：应用门（访问令牌，keyID 为空）先占用每日免费额度，超出
 // 部分再用购买积分；开放门（模型代理密钥，keyID 非空）不享免费额度，整额由购买
@@ -54,9 +59,9 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	}
 	// 提交成功之后 Rollback 是空操作；任何失败路径都由这里回滚。
 	defer func() { _ = tx.Rollback(ctx) }()
-	// 锁随事务结束自动释放，进程崩溃也不会留下锁。
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "llm_usage:"+day); err != nil {
-		return 0, fmt.Errorf("pg: 锁定当日额度失败: %w", err)
+	// 锁随事务结束自动释放，按 (day, userID) 隔离，进程崩溃也不会留下锁。
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(day, userID)); err != nil {
+		return 0, fmt.Errorf("pg: 锁定账号当日额度失败: %w", err)
 	}
 	q := db.New(tx)
 	limit, limited, err := s.accountLimit(ctx, q, userID)
@@ -116,15 +121,6 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	if keyID == "" {
 		instance = llmproxy.InstancePortion(want, freeRemaining, limited)
 	}
-	if instance > 0 && s.instanceDailyMicroYuan > 0 {
-		instanceUsed, err := q.InstanceCostMicroYuan(ctx, date)
-		if err != nil {
-			return 0, fmt.Errorf("pg: 读取实例当日用量失败: %w", err)
-		}
-		if instance > max(0, s.instanceDailyMicroYuan-instanceUsed) {
-			return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonInstance}
-		}
-	}
 	if want > 0 {
 		if err := q.AddReservedCostMicroYuan(ctx, db.AddReservedCostMicroYuanParams{
 			UserID: userID, Day: date, Kind: string(kind), ApiKeyID: keyID, ReservedMicroYuan: want,
@@ -132,11 +128,18 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 			return 0, fmt.Errorf("pg: 写入额度预留失败: %w", err)
 		}
 	}
-	// 实例账本与账号用量在同一个事务里增加：实例预算读的是这份账本，它不随账号
+	// 实例账本与账号用量在同一个事务里原子预留：放在最后一步以缩短单行锁持有时间；
+	// 超出实例上限时未受影响，事务由 defer 回滚一并撤销账号预留。实例账本不随账号
 	// 删除，删号因此不会把已经占用的实例预算重新腾出来（ADR-0036）。
 	if instance > 0 {
-		if err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{Day: date, Delta: instance}); err != nil {
+		updated, err := q.ReserveInstanceCostMicroYuan(ctx, db.ReserveInstanceCostMicroYuanParams{
+			Day: date, Delta: instance, LimitMicroYuan: s.instanceDailyMicroYuan,
+		})
+		if err != nil {
 			return 0, fmt.Errorf("pg: 写入实例额度预留失败: %w", err)
+		}
+		if updated == 0 {
+			return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonInstance}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -364,11 +367,11 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 		return fmt.Errorf("pg: 开始额度结算事务失败: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// 实例账本的免费段按“当前用量减这次预留”反推，读与写必须在同一个临界区：
-	// 不取锁时另一个请求的预留或结算会插在读取与写入之间，实例账与 llm_usage 的
-	// 差额会随并发放大。锁与 Reserve 用的同一把，按天串行（ADR-0070、ADR-0073）。
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "llm_usage:"+p.settleDay()); err != nil {
-		return fmt.Errorf("pg: 锁定当日额度失败: %w", err)
+	// 实例账本的免费段按“当前用量减这次预留”反推，只依赖同一账号当天的用量，
+	// 因此按 (day, userID) 锁住该账号即可；实例账本差额本身走单行原子 upsert，
+	// 与其他账号并发结算互不阻塞（ADR-0070、ADR-0073）。
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(p.settleDay(), p.userID)); err != nil {
+		return fmt.Errorf("pg: 锁定账号当日额度失败: %w", err)
 	}
 	q := db.New(tx)
 	if deleteID != "" {
@@ -405,8 +408,10 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	}); err != nil {
 		return fmt.Errorf("pg: 结算额度失败: %w", err)
 	}
-	if err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{Day: p.day, Delta: instanceDelta}); err != nil {
-		return fmt.Errorf("pg: 结算实例额度失败: %w", err)
+	if instanceDelta != 0 {
+		if err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{Day: p.day, Delta: instanceDelta}); err != nil {
+			return fmt.Errorf("pg: 结算实例额度失败: %w", err)
+		}
 	}
 	// 核销申请另起一步，用量与待办在同一个事务里落库：进程在那一步之前退出、或者
 	// 那一步读失败时，这一行让补查按当天的累计成本重新申请，跨日也不会漏（ADR-0087）。

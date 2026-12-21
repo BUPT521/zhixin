@@ -88,6 +88,18 @@ SELECT COALESCE(
   0
 )::bigint;
 
+-- 原子预留实例当日免费预算：仅当预留后不超过 limit（limit <= 0 表示不限制）时写入。
+-- 并发的不同账号只在这单行上短时竞争行锁，不再需要按天的全局咨询锁。
+-- name: ReserveInstanceCostMicroYuan :execrows
+INSERT INTO llm_instance_usage (day, cost_micro_yuan)
+SELECT sqlc.arg(day)::date, sqlc.arg(delta)::bigint
+WHERE sqlc.arg(limit_micro_yuan)::bigint <= 0
+   OR sqlc.arg(delta)::bigint <= sqlc.arg(limit_micro_yuan)::bigint
+ON CONFLICT (day)
+DO UPDATE SET cost_micro_yuan = llm_instance_usage.cost_micro_yuan + EXCLUDED.cost_micro_yuan
+WHERE sqlc.arg(limit_micro_yuan)::bigint <= 0
+   OR llm_instance_usage.cost_micro_yuan <= sqlc.arg(limit_micro_yuan)::bigint - EXCLUDED.cost_micro_yuan;
+
 -- 按差额调整实例当天的账本：预留时记正数，结算时记多退少补。插入与更新两个分支
 -- 都把结果限在 0 以上，异常参数也不会留下负用量。
 -- name: AddInstanceCostMicroYuan :exec

@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -377,5 +378,65 @@ func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 	// 账号合计仍是两扇门之和，展示口径不变。
 	if used, err := st.Used(ctx, "u1", day, ""); err != nil || used != 300 {
 		t.Fatalf("账号当天合计应为 100+200=300，得到 %d %v", used, err)
+	}
+}
+
+// TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers 核对改为按账号锁加实例单行
+// 原子条件更新后，10 个不同账号并发各自预留 20、实例上限 100 时，恰好 5 个成功、
+// 其余 5 个返回 instance 原因且不留下账号预留。
+func TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	const n = 10
+	userIDs := make([]string, n)
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("iu-%d", i)
+		userIDs[i] = id
+		if err := createAccount(ctx, st, auth.User{ID: id, PasswordHash: "h"}, id+"@b.cn"); err != nil {
+			t.Fatalf("user %s: %v", id, err)
+		}
+	}
+	st.SetQuotaLimits(100, 100, 1)
+	const day = "2026-12-21"
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var succeeded, instanceExceeded, other int
+	for _, id := range userIDs {
+		wg.Add(1)
+		go func(userID string) {
+			defer wg.Done()
+			<-start
+			_, err := st.Reserve(ctx, userID, day, llmproxy.KindChat, "", 20)
+			mu.Lock()
+			defer mu.Unlock()
+			var qe *llmproxy.QuotaExceededError
+			switch {
+			case err == nil:
+				succeeded++
+			case errors.As(err, &qe) && qe.Reason == llmproxy.QuotaReasonInstance:
+				instanceExceeded++
+			default:
+				other++
+				t.Errorf("user %s unexpected err: %v", userID, err)
+			}
+		}(id)
+	}
+	close(start)
+	wg.Wait()
+
+	if other != 0 || succeeded != 5 || instanceExceeded != 5 {
+		t.Fatalf("succeeded=%d instanceExceeded=%d other=%d, want 5/5/0", succeeded, instanceExceeded, other)
+	}
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 100 {
+		t.Fatalf("InstanceUsed=%d err=%v, want 100", used, err)
+	}
+	var totalReserved int64
+	if err := st.pool.QueryRow(ctx, `SELECT COALESCE(SUM(reserved_micro_yuan), 0) FROM llm_usage WHERE day = $1::date`, day).Scan(&totalReserved); err != nil {
+		t.Fatalf("sum reserved: %v", err)
+	}
+	if totalReserved != 100 {
+		t.Fatalf("totalReserved=%d, want 100 (rejected accounts must roll back)", totalReserved)
 	}
 }

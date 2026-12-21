@@ -134,6 +134,33 @@ func (q *Queries) LLMQuotaOverride(ctx context.Context, userID string) (pgtype.I
 	return daily_points, err
 }
 
+const reserveInstanceCostMicroYuan = `-- name: ReserveInstanceCostMicroYuan :execrows
+INSERT INTO llm_instance_usage (day, cost_micro_yuan)
+SELECT $1::date, $2::bigint
+WHERE $3::bigint <= 0
+   OR $2::bigint <= $3::bigint
+ON CONFLICT (day)
+DO UPDATE SET cost_micro_yuan = llm_instance_usage.cost_micro_yuan + EXCLUDED.cost_micro_yuan
+WHERE $3::bigint <= 0
+   OR llm_instance_usage.cost_micro_yuan <= $3::bigint - EXCLUDED.cost_micro_yuan
+`
+
+type ReserveInstanceCostMicroYuanParams struct {
+	Day            pgtype.Date
+	Delta          int64
+	LimitMicroYuan int64
+}
+
+// 原子预留实例当日免费预算：仅当预留后不超过 limit（limit <= 0 表示不限制）时写入。
+// 并发的不同账号只在这单行上短时竞争行锁，不再需要按天的全局咨询锁。
+func (q *Queries) ReserveInstanceCostMicroYuan(ctx context.Context, arg ReserveInstanceCostMicroYuanParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveInstanceCostMicroYuan, arg.Day, arg.Delta, arg.LimitMicroYuan)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const settleCost = `-- name: SettleCost :exec
 INSERT INTO llm_usage (user_id, day, kind, api_key_id, cost_micro_yuan, input_tokens, cached_tokens, attempts, failures)
 VALUES (
