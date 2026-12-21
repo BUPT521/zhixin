@@ -1466,6 +1466,12 @@ button:disabled {
   animation: zhixin-fade-up var(--t-std) var(--ease-enter);
 }
 
+.report-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: inherit;
+}
+
 .panel-head {
   display: flex;
   align-items: flex-start;

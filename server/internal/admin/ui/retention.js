@@ -99,7 +99,7 @@ function renderRetentionChart(daily) {
 
 function retentionMeterCell(part, total) {
   const pct = total > 0 ? Math.min(100, (part / total) * 100) : 0;
-  const bar = el('span');
+  const bar = el('span', { class: 'retention-meter-fill' });
   bar.style.width = `${pct.toFixed(1)}%`;
   return el('div', { class: 'retention-cell' },
     el('span', { class: 'retention-meter', 'aria-hidden': 'true' }, bar),
@@ -231,7 +231,7 @@ function featureUsageCell(row) {
   const used = Number(row?.used_installs) || 0;
   const active = Number(row?.active_installs) || 0;
   const width = active > 0 && used <= active ? (used / active) * 100 : 0;
-  const bar = el('span');
+  const bar = el('span', { class: 'retention-meter-fill' });
   bar.style.width = `${width.toFixed(1)}%`;
   return el('div', { class: 'retention-cell' },
     el('span', { class: 'retention-meter', 'aria-hidden': 'true' }, bar),
