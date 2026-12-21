@@ -41,8 +41,8 @@
 
 | 优先级 | 现有行为与代码位置 | 复验场景与通过条件 |
 |---|---|---|
-| P1（需复验） | [普通讨论会读取待办](../app/lib/application/context_service.dart)，但[能力配置](../app/lib/ai/buddy_capabilities.dart)只在规划模式向模型列出事项 | 分别询问定义和“今晚只有二十分钟，先复习什么”。前者无需加载待办，后者能结合期限与关联内容选择已有事项 |
-| P1（需复验） | [最近作答查询](../app/lib/application/context_service.dart)未设条数上限，[结果映射](../app/lib/data/repository/conversation_repository.dart)未带回帮助消息 | 同一目标有大量作答时，输入仍在预算内。询问“后来有没有独立做对”时，保留原尝试和后续复查，帮助条件与作答详情一致 |
+| P1（2026-12-21 已修复） | [普通讨论](../app/lib/application/context_service.dart)原每轮无条件读取未完成待办并把整份放进提示词；[能力配置](../app/lib/ai/buddy_capabilities.dart)在 b0b885e0 删除 `BuddyMode.plan` 之后普通讨论已列出事项，旧说法“只在规划模式”过期。本次按本轮是否为安排类问题读取，最多 8 条（[plan_intent.dart](../app/lib/domain/rules/plan_intent.dart)） | 分别询问定义和“今晚只有二十分钟，先复习什么”。前者无需加载待办，后者能结合期限与关联内容选择已有事项；用例见 `app/test/application/context_service_test.dart` |
+| P1（2026-12-21 已修复） | [最近作答查询](../app/lib/application/context_service.dart)的条数上限原已存在（5 条），旧说法“未设上限”过期；[结果映射](../app/lib/data/repository/conversation_repository.dart)未带回帮助消息，本次补上提交时间与帮助档位 | 同一目标有大量作答时，输入仍在预算内。询问“后来有没有独立做对”时，保留原尝试和后续复查，帮助条件与作答详情一致；用例见 `app/test/application/context_service_test.dart` |
 | P1（2026-12-20 已修复：围绕命中位置截取约 200 码位并回传偏移） | [补搜工具](../app/lib/ai/search_sources_tool.dart)在查询词覆盖最多的正文窗口截取约 200 码位摘录，返回该窗口在原文中的 `offset`、`end_offset`（Unicode 字符）及材料页的 `material_id`、`page_no`；没有字面命中时沿用检索摘要位置，都没有才从开头截取 | 定义位于长页第 1800 字附近时，首份摘录含定义和定位信息，偏移可传给 `read_material_page` 继续向前或向后读 |
 | P1（2026-12-20 已修复：相关层按最低相关性门槛过滤） | [记忆召回](../app/lib/application/memory_recall.dart)的置顶层照常常驻，相关层与主动搜索共用关键词与二元组最低门槛，零分条目不因预算有空余而进入提示词 | 用同一组记忆发起无关与相关查询，比较入选内容。无关条目不因预算有余而进入提示词 |
 | P1（2026-12-20 已修复：重复摘录与已读记忆降级为 `unchanged`） | [来源补搜](../app/lib/ai/search_sources_tool.dart)记录了每条来源已返回的摘录范围，[记忆搜索](../app/lib/ai/buddy_tools.dart)记录了本轮已读记忆；同一段原文或同一条记忆再次出现时返回 `unchanged`，不刷新进展计数 | 连续改写查询仍只命中同一段原文时，循环停止重复搜索；读到同页未见过的另一段或新的记忆时，允许继续 |
