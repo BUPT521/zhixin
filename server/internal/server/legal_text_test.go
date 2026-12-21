@@ -44,6 +44,11 @@ func TestEmbeddedDocuments(t *testing.T) {
 		!strings.Contains(terms.Markdown, "开放门只接受个人 API 密钥，只从你购买的积分中扣减，不占用每日免费额度") {
 		t.Fatal("用户须知没有写明应用门与开放门的扣费口径")
 	}
+	// 批次 5 的拍照作答与转存笔记口径要写进服务说明。
+	if !strings.Contains(terms.Markdown, "新建笔记或追加到已有笔记") ||
+		!strings.Contains(terms.Markdown, "拍照或选图作答") {
+		t.Fatal("用户须知没有写明转存笔记与拍照作答")
+	}
 
 	privacy := Privacy()
 	if privacy.Title != "隐私政策" {
@@ -86,6 +91,15 @@ func TestEmbeddedDocuments(t *testing.T) {
 	if !strings.Contains(privacy.Markdown, "回收站保留 14 天") ||
 		!strings.Contains(privacy.Markdown, "撤销回执保存 72 小时") {
 		t.Fatal("隐私政策没有写明回收站 14 天与撤销回执 72 小时")
+	}
+	// 批次 5 之后作答图片随同步上传，对象关联由 link 表达。
+	if !strings.Contains(privacy.Markdown, "作答图片") ||
+		!strings.Contains(privacy.Markdown, "对象之间的关联（`link`）") {
+		t.Fatal("隐私政策没有写明同步行包含作答图片与 link 关联")
+	}
+	// 撤销回执按写入前后的快照记录受影响的行与列。
+	if !strings.Contains(privacy.Markdown, "回执按写入前后的快照记录受影响的行与列") {
+		t.Fatal("隐私政策没有写明撤销回执按写入前后的快照记录受影响的行与列")
 	}
 
 	// 两份正文的版本号一致，且与 legalTextVersion 同版。
