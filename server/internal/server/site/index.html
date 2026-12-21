@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>知新 · 开源学习搭子</title>
 <meta name="description" content="知新是面向大学生和自学者的开源学习应用：导入教材与讲义后直接提问或拍题，回答引用你自己的材料并逐字核对出处页码；错题按 SM-2 间隔回到待办。">
-<meta name="theme-color" content="#F0F1F2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#F7F9FD" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%232059D4'/%3E%3Cpath fill='%238CEADA' d='M5.5 13C12.5 13 16 16.8 16 24C9.2 24 5.5 20 5.5 13Z'/%3E%3Cpath fill='%23fff' d='M17.8 27.5C17 16.5 19.2 9.5 29.2 8.5C28.8 16 25.5 20.5 20.2 21.5C20 23.5 20.1 25.5 20.3 27.3C20.5 29 18 29.2 17.8 27.5Z'/%3E%3C/svg%3E">
 <style>
 :root {
 	color-scheme: light dark;
-	--page: #F0F1F2;
+	--page: #F7F9FD;
 	--card: #FFFFFF;
 	--control: #E9EBEF;
 	--ink: #111111;
@@ -20,8 +20,7 @@
 	--primary: #2563EB;
 	--primary-soft: rgba(37, 99, 235, .14);
 	--on-primary: #FFFFFF;
-	--amber: #B45309;
-	--amber-soft: rgba(217, 119, 6, .14);
+	--grid: #E7EFFE;
 	--serif: "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "Source Han Serif CN", "Songti SC", "STSong", "SimSun", serif;
 	--sans: system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
@@ -36,8 +35,7 @@
 		--primary: #6B9BFF;
 		--primary-soft: rgba(107, 155, 255, .18);
 		--on-primary: #06132E;
-		--amber: #F0B35A;
-		--amber-soft: rgba(240, 179, 90, .16);
+		--grid: #111C30;
 	}
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -54,7 +52,7 @@ a { color: inherit; }
 .wrap { width: min(1120px, 100% - 48px); margin-inline: auto; }
 
 /* 顶栏 */
-.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--serif); font-size: 21px; font-weight: 700; letter-spacing: .08em; }
 .brand svg { width: 32px; height: 32px; display: block; }
 .top nav { display: flex; gap: 24px; font-size: 15px; }
@@ -62,38 +60,56 @@ a { color: inherit; }
 .top nav a:hover { color: var(--ink); }
 
 /* 首屏 */
-.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; align-items: center; padding: 48px 0 88px; }
+.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 44px; align-items: center; padding: 56px 0 72px; }
 .hero h1 {
 	margin: 0;
 	font-family: var(--serif);
 	font-weight: 700;
-	font-size: clamp(34px, 4.9vw, 60px);
+	font-size: clamp(min(42px, 8.6vw), 4.7vw, 60px);
 	line-height: 1.25;
 	letter-spacing: .02em;
 }
 .hero h1 span { display: block; white-space: nowrap; }
-.hero .lede { margin: 28px 0 0; max-width: 30em; font-size: 18px; color: var(--muted); }
-.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 36px; }
+.hero h1 strong { color: var(--primary); font-weight: inherit; }
+.kicker { display: flex; align-items: center; gap: 10px; color: var(--primary); font-size: 14px; font-weight: 600; letter-spacing: .08em; margin: 0 0 18px; }
+.kicker::before { content: ""; width: 24px; height: 2px; background: currentColor; }
+.hero .lede { margin: 22px 0 0; max-width: 30em; font-size: 18px; color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin-top: 30px; }
 .btn {
 	display: inline-flex; align-items: center; gap: 10px;
 	min-height: 48px; padding: 0 24px;
-	border-radius: 999px;
+	border-radius: 12px; flex-wrap: wrap; justify-content: center; padding-block: 10px;
 	background: var(--primary); color: var(--on-primary);
 	font-weight: 600; text-decoration: none;
 }
 .btn:hover { filter: brightness(1.08); }
+.btn small:empty { display: none; }
 .btn small { font-weight: 400; opacity: .8; font-size: 13px; }
 .textlink { color: var(--ink); text-underline-offset: 4px; text-decoration-color: var(--muted); text-decoration-thickness: 1px; }
 .textlink:hover { text-decoration-color: currentColor; }
 .note { margin: 20px 0 0; max-width: 32em; font-size: 13px; line-height: 1.7; color: var(--muted); }
 
 /* 首屏演示：材料页与回答 */
-.demo { position: relative; }
+.demo {
+	padding: 32px;
+	border-radius: 26px;
+	background-color: var(--grid);
+	background-image: radial-gradient(var(--primary-soft) 1px, transparent 1px);
+	background-size: 16px 16px;
+}
+.page, .reply { box-shadow: 0 14px 34px -18px #152E653D; }
+.page header::before {
+	content: ""; align-self: flex-start; margin-top: -22px;
+	width: 18px; height: 32px; background: var(--primary);
+	clip-path: polygon(0 0,100% 0,100% 100%,50% 80%,0 100%);
+}
+.page header b { margin-right: auto; }
+.answer { font-weight: 600; color: var(--primary); font-size: 13px; margin-bottom: 6px; }
 .page {
 	background: var(--card);
 	border: 1px solid var(--line);
-	border-radius: 6px;
-	padding: 26px 30px 30px;
+	border-radius: 12px; margin-right: 28px;
+	padding: 22px 24px 34px;
 	font-family: var(--serif);
 	font-size: 16px;
 	line-height: 1.95;
@@ -113,15 +129,15 @@ mark {
 .reply {
 	position: relative;
 	width: min(400px, 88%);
-	margin: -44px -16px 0 auto;
+	margin: -24px 0 0 auto;
 	background: var(--card);
 	border: 1px solid var(--line);
 	border-radius: 18px;
 	padding: 18px 20px 16px;
 	font-size: 14.5px; line-height: 1.75;
-	box-shadow: 0 18px 40px -24px rgba(17, 17, 17, .45);
+
 }
-.reply .q { margin: 0 0 10px; padding: 8px 14px; border-radius: 14px; background: var(--control); width: fit-content; max-width: 100%; margin-left: auto; }
+.reply .q { margin: 0 0 10px; padding: 8px 14px; border-radius: 14px; background: var(--primary-soft); width: fit-content; max-width: 100%; margin-left: auto; }
 .reply p { margin: 0; }
 .cite {
 	display: flex; align-items: center; gap: 8px; width: 100%;
@@ -132,7 +148,7 @@ mark {
 }
 .cite:hover { background: var(--control); }
 .cite .ok { color: var(--primary); font-weight: 700; }
-.cite span:last-child { margin-left: auto; color: var(--muted); }
+.cite span:last-child { margin-left: auto; color: var(--primary); }
 .demo[data-cite="on"] .cite { border-color: var(--primary); }
 
 /* 正文分节 */
@@ -151,13 +167,13 @@ section.band .body > p:first-child { margin-top: 0; }
 /* 四档掌握度 */
 .mastery { margin-top: 28px; padding: 22px 24px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .mastery .stem { margin: 0 0 16px; font-size: 15px; }
-.levels { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
+.levels { min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
 .levels legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .levels label { position: relative; }
 .levels input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .levels label > span {
 	display: inline-flex; align-items: center; gap: 10px;
-	padding: 8px 14px; border-radius: 999px;
+	width: 100%; justify-content: center; padding: 10px 4px; border-radius: 10px;
 	background: var(--control); font-size: 14px; cursor: pointer;
 }
 .levels input:checked + span { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
@@ -181,15 +197,23 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; font-size: 13p
 footer a { color: var(--muted); }
 
 @media (max-width: 900px) {
-	.hero { grid-template-columns: 1fr; gap: 48px; padding-top: 24px; }
-	.reply { margin-right: 0; }
-	section.band { grid-template-columns: 1fr; gap: 20px; padding: 48px 0; }
+	.hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 36px 0; }
+	.demo { max-width: 660px; }
+	section.band { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 48px 0; }
 }
 @media (max-width: 600px) {
 	.wrap { width: calc(100% - 40px); }
-	.top nav a.hide-sm { display: none; }
-	.page { padding: 20px 20px 24px; font-size: 15px; }
-	.reply { width: auto; margin: -28px 12px 0; }
+	.top nav { gap: 14px; font-size: 14px; }
+	.top nav .hide-sm { display: none; }
+	.hero .lede { font-size: 16px; }
+	.actions { margin-top: 22px; }
+	.demo { padding: 16px 12px; margin-inline: -8px; border-radius: 18px; }
+	.page { margin: 0; padding: 22px 16px 24px; font-size: 15px; }
+	.reply { width: auto; margin: -12px 4px 0; padding: 14px; }
+	.cite { flex-wrap: wrap; padding: 8px; gap: 4px; }
+	.mastery { padding: 16px; }
+	.ticks i { width: 8px; }
+	.verdict { flex-direction: column; align-items: flex-start; gap: 8px; }
 	.tabs { grid-template-columns: 1fr; }
 	.tabs div + div { border-left: 0; border-top: 1px solid var(--line); }
 	.facts { grid-template-columns: 1fr; }
@@ -207,7 +231,7 @@ footer a { color: var(--muted); }
 			知新
 		</a>
 		<nav aria-label="站点">
-			<a class="hide-sm" href="#review">做题与复习</a>
+			<a href="#review">做题与复习</a>
 			<a class="hide-sm" href="#data">你的数据</a>
 			<a href="https://github.com/BUPT521/zhixin">源代码</a>
 		</nav>
@@ -216,29 +240,31 @@ footer a { color: var(--muted); }
 	<main>
 		<section class="hero">
 			<div>
-				<h1><span>问一句，</span><span>翻到原文那一页。</span></h1>
-				<p class="lede">知新是给大学生和自学者用的开源学习搭子。把教材、讲义和课件导进手机，直接提问或拍题；回答引用你自己的材料，逐字核对之后标出出处和页码。</p>
+				<p class="kicker">开源学习搭子 · 1.0.0 预览</p>
+				<h1><span>问一句，</span><span>翻到<strong>原文那一页</strong>。</span></h1>
+				<p class="lede">导入教材或讲义，打字提问或拍下题目。知新会逐字核对回答中引用的原文，标出材料和页码，方便你回到上下文里读。</p>
 				<div class="actions">
-					<a class="btn" id="download" href="https://github.com/BUPT521/zhixin/releases/latest">下载安卓版<small id="download-meta"></small></a>
-					<a class="textlink" href="https://github.com/BUPT521/zhixin">在 GitHub 查看源代码</a>
+					<a class="btn" id="download" href="https://github.com/BUPT521/zhixin/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span id="download-label">安卓试用包</span><small id="download-meta"></small></a>
+					<a class="textlink" href="#review">体验复习安排 ↓</a>
 				</div>
-				<p class="note">现在是内测版，需要 Android 11 及以上的 64 位手机，注册暂时只开放北邮邮箱。1.0.0 正式版计划在 2027 年 1 月 10 日发布。</p>
+				<p class="note">需要 Android 11 及以上的 64 位手机，内测注册仅限北邮邮箱。正式版计划于 2027 年 1 月 10 日发布。</p>
+				<p class="note" id="release-note">下载链接前往 GitHub 发布页。0.5.0 试用包不支持新版同步，功能与本页预览有差异。</p>
 			</div>
 
 			<div class="demo" id="demo" data-cite="on">
 				<article class="page" aria-label="示例：一页导入的讲义">
-					<header><b>数学分析讲义.pdf</b><span class="pno">37</span></header>
+					<header><b>数学分析讲义.pdf</b><span class="pno">第 37 页</span></header>
 					<p><em>定理 3（有界性定理）</em> 若函数 f 在闭区间 [a, b] 上连续，则 f 在 [a, b] 上有界。</p>
-					<p>证　<mark>由连续性，对每一点 x ∈ [a, b] 都有一个邻域，f 在其中有界。这些邻域覆盖了 [a, b]，由有限覆盖定理可从中选出有限个，f 在它们的并上有界。</mark></p>
-					<p class="muted">注意闭区间不能换成开区间：f(x) = 1/x 在 (0, 1) 上连续，却无界。</p>
+					<p>证　<mark id="source">由连续性，区间内每一点都有一个邻域，函数在其中有界。由有限覆盖定理，可选出有限个这样的邻域覆盖整个闭区间。</mark></p>
 				</article>
 				<div class="reply" aria-label="示例：知新的回答">
 					<p class="q">为什么闭区间上的连续函数一定有界？</p>
-					<p>关键是把“每一点附近有界”变成“整个区间有界”。连续保证每点有一个有界的邻域；闭区间保证能从这些邻域里挑出有限个盖住全区间，有限个界取最大的就行。</p>
-					<button class="cite" id="cite" type="button" aria-pressed="true">
+					<div class="answer">知新 · 已核对原文</div>
+					<p>关键在于只需要有限个邻域。给每个邻域内的 |f(x)| 找一个上界，再取这些上界中的最大值，就得到了整个区间上的界。</p>
+					<button class="cite" id="cite" type="button" aria-pressed="true" aria-controls="source" aria-label="高亮数学分析讲义第 37 页原文">
 						<span class="ok" aria-hidden="true">✓</span>
 						<span>数学分析讲义 第 37 页</span>
-						<span>已核对原文</span>
+						<span id="highlight-label">取消高亮</span>
 					</button>
 				</div>
 			</div>
@@ -318,6 +344,7 @@ footer a { color: var(--muted); }
 		var on = demo.getAttribute('data-cite') !== 'on';
 		demo.setAttribute('data-cite', on ? 'on' : 'off');
 		cite.setAttribute('aria-pressed', on ? 'true' : 'false');
+		document.getElementById('highlight-label').textContent = on ? '取消高亮' : '高亮原文';
 	});
 
 	var texts = {
@@ -342,10 +369,12 @@ footer a { color: var(--muted); }
 				var list = (data && data.releases) || [];
 				for (var i = 0; i < list.length; i++) {
 					var r = list[i];
-					if (r.platform === 'android' && /^https:\/\//.test(r.url)) {
+					if (r && r.platform === 'android' && r.version && typeof r.url === 'string' && /^https:\/\//.test(r.url)) {
 						document.getElementById('download').href = r.url;
+						document.getElementById('download-label').textContent = '下载安卓版';
+						document.getElementById('release-note').hidden = true;
 						var meta = r.version;
-						if (r.size) meta += '，' + Math.round(r.size / 1048576) + ' MB';
+						if (r.size > 0) meta += ' · ' + Math.ceil(r.size / 1048576) + ' MiB';
 						document.getElementById('download-meta').textContent = meta;
 						return;
 					}

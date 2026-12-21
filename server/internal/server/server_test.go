@@ -1086,6 +1086,7 @@ func TestInternalErrorsAreProblems(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/v2/sync/state", nil)
+	req.Header.Set("X-Schema-Version", fmt.Sprint(ClientSchemaVersion))
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
