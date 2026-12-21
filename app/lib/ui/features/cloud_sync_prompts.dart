@@ -27,13 +27,20 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     return sync.confirmRestore(confirmation);
   }
   final cursor = await sync.repo.cursor();
-  if (!info.firstPushInterrupted &&
-      (info.baselineNeedsConfirmation || cursor.generation > 0)) {
+  if (info.baselineNeedsConfirmation || cursor.generation > 0) {
     final confirmation = await sync.prepareRebaseline();
     if (!context.mounted) return null;
     if (epoch != confirmation.epoch) throw const SyncIdentityChanged();
     final state = confirmation.state;
-    if ((cursor.generation == 0 && state.head > 0) ||
+    // 首推回执丢失时云端也会有行：只有这些行确实来自本机待推快照时才算
+    // “上次首推没有完成”，否则与云端已有另一台设备的整库同样处理。
+    final foreignFirstPush =
+        info.firstPushInterrupted &&
+        state.head > 0 &&
+        !await sync.firstPushMatchesCloud(state);
+    if ((cursor.generation == 0 &&
+            state.head > 0 &&
+            (!info.firstPushInterrupted || foreignFirstPush)) ||
         (cursor.generation > 0 && state.generation > cursor.generation)) {
       await sync.account.setAutoSync(false);
       if (!context.mounted) return null;
