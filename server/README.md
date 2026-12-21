@@ -485,6 +485,10 @@ DELETE FROM feedback WHERE created_at < now() - interval '365 days';
 
 响应按 `Accept` 协商：带 `text/markdown` 时返回 `text/markdown; charset=utf-8` 与 Markdown 原文，客户端在应用内自己渲染；其余请求（浏览器通常发 `*/*`）返回 `text/html; charset=utf-8`，是一个完整的页面，带 `lang="zh-CN"`、字符集与视口声明、内联样式，不引用外部资源与脚本。两种格式都用 `httpx.Cacheable` 声明 `Cache-Control: public, max-age=600`，并带 `Vary: Accept`，因为同一路径按 `Accept` 返回两种内容，共享缓存要分开存放；正文只随版本变化，十分钟的缓存省掉客户端每次启动的往返。Markdown 由 `internal/server` 的 `legal_text.go` 转成 HTML，默认全部转义，只把标题、段落、列表、表格、引用、水平线与行内的加粗、代码、`http` 或 `https` 链接换成标签，其余写法按段落文字输出，链接协议不在 `http` 与 `https` 内时只保留显示文字，不生成 `a`。
 
+## 站点介绍页
+
+`GET /` 返回知新的介绍页，`HEAD /` 只回响应头；只接管根路径本身（`GET /{$}`），`/index.html` 等子路径与其他方法仍走兜底 404 的 problem+json。页面是 `internal/server/site/index.html` 一个文件，样式、脚本与图标内联，经 `go:embed` 随二进制发布，带 `Cache-Control: public, max-age=600`。下载按钮默认指向 GitHub Releases，页面加载后读同源的 `/v1/app/releases`，有安卓包时改为直接下载。改页面后推到 `main` 即随服务端部署，`site_test.go` 核对状态码、缓存头、协议页链接与不引用外部资源（[ADR-0160](../docs/adr/0160-站点根路径由服务端提供介绍页.md)）。
+
 ## 留存统计
 
 S4 与 S5 要求统计一周与四周留存（[03 第 4 节](../docs/03-团队分工与协作.md#4-成功标准)），采集口径见 [ADR-0019](../docs/adr/0019-留存统计用匿名上报.md)、[ADR-0138](../docs/adr/0138-匿名遥测恢复版本平台并统计功能使用.md) 与 [ADR-0139](../docs/adr/0139-全设备日活与统一功能入口口径.md)，[00 第 7 章](../docs/00-产品定义.md#7-边界)写明不含学习内容。服务端分四路记录，都不解析学习内容：
