@@ -578,6 +578,18 @@ void main() {
         title: '习题集',
         totalPages: 2,
       );
+      // 提案的来源页要能读到：真实导入的材料每一页都有记录，收编时会核对
+      // 材料与页码成对且该页存在，测试数据因此也补上两页正文。
+      await scope!.testing.materials.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '第 1 页 求极限',
+      );
+      await scope!.testing.materials.addPage(
+        materialId: materialId,
+        pageNo: 2,
+        content: '第 2 页 求极限',
+      );
       conversationId = await scope!.chat.discussion.createConversation(
         title: '整理题目',
       );
