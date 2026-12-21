@@ -11,21 +11,16 @@ class CrossSessionSummary {
   const CrossSessionSummary({
     this.attempts = const [],
     this.evidence = const [],
-    this.timeLabel,
-    this.threadLabel,
   });
 
   final List<ThreadAttempt> attempts;
   final List<EvidenceHit> evidence;
-  final String? timeLabel;
-  final String? threadLabel;
 
   bool get isEmpty => attempts.isEmpty;
 }
 
 class _ThreadTier {
   const _ThreadTier({
-    required this.label,
     this.conversationId,
     this.stem,
     this.materialId,
@@ -34,7 +29,6 @@ class _ThreadTier {
     this.includeUnassigned = false,
   });
 
-  final String label;
   final String? conversationId;
   final String? stem;
   final String? materialId;
@@ -64,12 +58,11 @@ class CrossSessionService {
 
     final questionTiers = <_ThreadTier>[
       if (scope.conversationId != null)
-        _ThreadTier(label: '当前讨论', conversationId: scope.conversationId),
+        _ThreadTier(conversationId: scope.conversationId),
       if (!scope.restrictsToCurrentRecord &&
           stem != null &&
           stem.trim().isNotEmpty)
         _ThreadTier(
-          label: '同一道题',
           stem: stem.trim(),
           goalId: scope.goalId,
           includeUnassigned: scope.goalId != null,
@@ -81,17 +74,12 @@ class CrossSessionService {
         ? questionTiers
         : <_ThreadTier>[
             if (scope.materialId != null)
-              _ThreadTier(
-                label: '这份材料',
-                materialId: scope.materialId,
-                pageNo: scope.pageNo,
-              ),
+              _ThreadTier(materialId: scope.materialId, pageNo: scope.pageNo),
             if (scope.materialId == null && scope.goalId != null)
-              _ThreadTier(label: '当前课程', goalId: scope.goalId),
+              _ThreadTier(goalId: scope.goalId),
           ];
 
     final collected = <String, ThreadAttempt>{};
-    String? threadLabel;
     for (final tier in tiers) {
       final found = await repository.threadAttempts(
         conversationId: tier.conversationId,
@@ -107,9 +95,6 @@ class CrossSessionService {
       for (final entry in found) {
         if (entry.attempt.id == excludeAttemptId) continue;
         collected.putIfAbsent(entry.attempt.id, () => entry);
-      }
-      if (found.any((entry) => entry.attempt.id != excludeAttemptId)) {
-        threadLabel ??= tier.label;
       }
     }
 
@@ -135,12 +120,7 @@ class CrossSessionService {
       for (var index = 0; index < capped.length; index++)
         _hitFor(capped[index], index),
     ];
-    return CrossSessionSummary(
-      attempts: capped,
-      evidence: evidence,
-      timeLabel: condition?.label,
-      threadLabel: threadLabel,
-    );
+    return CrossSessionSummary(attempts: capped, evidence: evidence);
   }
 
   static List<ThreadAttempt> _recent(
