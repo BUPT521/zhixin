@@ -393,14 +393,7 @@ void main() {
     await tester.pumpWidget(
       buildHarness(index: index, onCreate: () => creates++),
     );
-    final bar = tester.getRect(
-      find
-          .ancestor(
-            of: find.byKey(const ValueKey('bottom-bar-lens')),
-            matching: find.byType(ZhixinLiquidGlass),
-          )
-          .first,
-    );
+    final bar = tester.getRect(find.byKey(const ValueKey('bottom-bar-glass')));
     final create = find.byKey(const ValueKey('bottom-bar-create'));
     final button = tester.getRect(
       find.descendant(of: create, matching: find.byType(ZhixinLiquidGlass)),
@@ -445,12 +438,7 @@ void main() {
       ),
     );
     final raisedBar = tester.getRect(
-      find
-          .ancestor(
-            of: find.byKey(const ValueKey('bottom-bar-lens')),
-            matching: find.byType(ZhixinLiquidGlass),
-          )
-          .first,
+      find.byKey(const ValueKey('bottom-bar-glass')),
     );
     final raisedButton = tester.getRect(
       find.descendant(
@@ -629,40 +617,54 @@ void main() {
     }
   });
 
-  testWidgets('透镜作为玻璃前景排在底座投影与切面之前，底座只在前景轮廓之外绘制', (tester) async {
+  testWidgets('透镜排在底栏与加号之后，底座只在前景轮廓之外绘制', (tester) async {
     final index = ValueNotifier<int>(0);
     addTearDown(index.dispose);
 
-    await tester.pumpWidget(buildHarness(index: index));
+    await tester.pumpWidget(buildHarness(index: index, onCreate: () {}));
     final glass = tester.widget<ZhixinLiquidGlass>(
-      find.byType(ZhixinLiquidGlass),
+      find.byKey(const ValueKey('bottom-bar-glass')),
     );
-    expect(glass.foreground, isNotNull);
-    expect(glass.foregroundCutout, isNotNull);
+    expect(glass.foreground, isNull, reason: '透镜不在玻璃内部绘制，否则会被排在后面的加号压住');
+    expect(glass.foregroundCutout, isNotNull, reason: '底座仍按透镜的轮廓让开投影与切面');
     final cutClips = find.descendant(
-      of: find.byType(ZhixinLiquidGlass),
+      of: find.byKey(const ValueKey('bottom-bar-glass')),
       matching: find.byType(ClipPath),
     );
     expect(cutClips, findsNWidgets(2), reason: '底座的投影与切面各在自己的裁剪区域里绘制');
     for (final clip in tester.widgetList<ClipPath>(cutClips)) {
       expect(clip.clipper, isNotNull);
     }
+
+    // 透镜与底栏、加号同处一层堆叠，排在它们之后绘制：按住最右一栏放大时，越出
+    // 胶囊右缘的那一段盖在加号与它的投影上面，不会被加号切掉。
+    const lensKey = ValueKey('bottom-bar-lens');
+    const createKey = ValueKey('bottom-bar-create');
+    final group = tester.widget<Stack>(
+      find.byKey(const ValueKey('bottom-bar-group')),
+    );
+    int layerOf(Key key) => group.children.indexWhere(
+      (child) => find
+          .descendant(of: find.byWidget(child), matching: find.byKey(key))
+          .evaluate()
+          .isNotEmpty,
+    );
+    expect(layerOf(createKey), isNonNegative, reason: '加号在底栏这一组里');
     expect(
-      find.descendant(
-        of: find.byWidget(glass.foreground!),
-        matching: find.byKey(const ValueKey('bottom-bar-lens')),
-      ),
-      findsOneWidget,
-      reason: '透镜属于玻璃前景，画在被让开的投影与切面之前',
+      layerOf(lensKey),
+      greaterThan(layerOf(createKey)),
+      reason: '透镜排在最右侧的加号之后，放大的那一段才不会被加号压住',
     );
 
-    await tester.pumpWidget(buildHarness(index: index, highContrast: true));
+    await tester.pumpWidget(
+      buildHarness(index: index, highContrast: true, onCreate: () {}),
+    );
     await tester.pumpAndSettle();
     final solid = tester.widget<ZhixinLiquidGlass>(
-      find.byType(ZhixinLiquidGlass),
+      find.byKey(const ValueKey('bottom-bar-glass')),
     );
-    expect(solid.foreground, isNull, reason: '退回实色后不再画透镜前景');
-    expect(solid.foregroundCutout, isNull);
+    expect(solid.foregroundCutout, isNull, reason: '退回实色后不需要让位轮廓');
+    expect(find.byKey(lensKey), findsNothing);
   });
 
   testWidgets('按到哪一栏，底座从指尖亮起，松手后褪去', (tester) async {

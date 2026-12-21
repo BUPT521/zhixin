@@ -1066,13 +1066,14 @@ class ZhixinLiquidGlass extends StatelessWidget {
 
   /// 画在面层与内容之上、切面轮廓之下的一层，允许越出玻璃轮廓。
   ///
-  /// 底栏把选中胶囊的透镜放这里：它盖在面层与图标上，底座的切面轮廓和加色
-  /// 高光既不会从透镜里透出来，也不会被画到透镜上面。
+  /// 与 [foregroundCutout] 一起用：它盖在面层与图标上，底座的切面轮廓和加色
+  /// 高光既不会从它里面透出来，也不会被画到它上面。底栏需要透镜盖过玻璃之外
+  /// 的同级控件，透镜改由调用方另排一层，只把 [foregroundCutout] 交给玻璃。
   final Widget? foreground;
 
-  /// 给了 [foreground] 时，前景盖住的那一块轮廓：玻璃自己的外投影与切面都
-  /// 让开这里。切面不会压在前景上，投影也不会从前景的半透明面里透出一道
-  /// 重复的底座边。
+  /// 前景盖住的那一块轮廓：玻璃自己的外投影与切面都让开这里。切面不会压在
+  /// 前景上，投影也不会从前景的半透明面里透出一道重复的底座边。给了它就在
+  /// 这里的轮廓之外绘制，不管 [foreground] 画在本层还是排在别处。
   final CustomClipper<Path>? foregroundCutout;
 
   @override
@@ -1155,10 +1156,9 @@ class ZhixinLiquidGlass extends StatelessWidget {
     );
     // 高光与轮廓叠在面层之上、不参与底座裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
     // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
-    // 有前景时，外投影与切面都在前景轮廓之外绘制。
-    Widget outsideForeground(Widget child) => foreground != null && clip != null
-        ? ClipPath(clipper: clip, child: child)
-        : child;
+    // 给了让位轮廓时，外投影与切面都在它之外绘制，前景画在哪里都一样。
+    Widget outsideForeground(Widget child) =>
+        clip != null ? ClipPath(clipper: clip, child: child) : child;
 
     return Stack(
       clipBehavior: Clip.none,

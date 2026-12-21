@@ -182,9 +182,10 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
       ),
     );
 
-    // 透镜画在玻璃面层与图标之后、底座切面之前：它只是一块盖在内容上的玻璃，
-    // 底座自己的边框和高光不会出现在透镜里。选中项的放大由槽位自己围绕图标与
-    // 文字各自的中心完成，不移动两者的位置；透镜本身等比放大。
+    // 透镜画在胶囊与右侧加号之后：它是一块盖在两者之上的玻璃，底座自己的边框
+    // 与高光不会出现在透镜里，按住最右一栏时越出胶囊右缘的那一段也压在加号与
+    // 它的投影上面，不会被切掉。选中项的放大由槽位自己围绕图标与文字各自的中
+    // 心完成，不移动两者的位置；透镜本身等比放大。
     final lens = reduceTransparency
         ? null
         : IgnorePointer(
@@ -220,8 +221,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
           );
 
     // 底栏比 48 高的控件高一截，圆角取任意高度的胶囊档，两侧才不会各留一段
-    // 直边。透镜作为玻璃的前景画在切面之前：它不参与底座裁剪，放大时越出上下缘
-    // 的部分仍完整可见；切面再按它的轮廓让出被盖住的一块。
+    // 直边。透镜不在玻璃里绘制，玻璃只按它的轮廓让出投影与切面被盖住的一块。
     final bar = Flexible(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
@@ -229,9 +229,9 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
         ),
         child: RepaintBoundary(
           child: ZhixinLiquidGlass(
+            key: const ValueKey('bottom-bar-glass'),
             borderRadius: kCapsuleRadius,
             glow: reduceTransparency ? null : _glow,
-            foreground: lens,
             foregroundCutout: lens == null
                 ? null
                 : _LensCutout(
@@ -260,15 +260,34 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
             constraints: const BoxConstraints(
               maxWidth: ZhixinBottomBar._maxWidth,
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
+            child: Stack(
+              key: const ValueKey('bottom-bar-group'),
+              clipBehavior: Clip.none,
               children: [
-                bar,
-                if (onCreate != null) ...[
-                  const SizedBox(width: ZhixinBottomBar._actionGap),
-                  ZhixinNavCreateButton(onPressed: onCreate),
-                ],
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    bar,
+                    if (onCreate != null) ...[
+                      const SizedBox(width: ZhixinBottomBar._actionGap),
+                      ZhixinNavCreateButton(onPressed: onCreate),
+                    ],
+                  ],
+                ),
+                // 透镜这一层与胶囊同框：它从胶囊左缘铺到加号左缘，正好是底栏
+                // 玻璃的位置，排在上面的那一行之后绘制。
+                if (lens != null)
+                  PositionedDirectional(
+                    start: 0,
+                    end: onCreate == null
+                        ? 0
+                        : ZhixinBottomBar._actionGap +
+                              ZhixinBottomBar._actionSize,
+                    top: 0,
+                    bottom: 0,
+                    child: lens,
+                  ),
               ],
             ),
           ),
