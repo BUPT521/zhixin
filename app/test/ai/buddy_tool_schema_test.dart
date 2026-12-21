@@ -302,4 +302,43 @@ void main() {
       expect(declared.contains(getAttemptsTool), capabilities.getAttempts);
     }
   });
+
+  test('批改编号与当前作答不一致时按参数错误拒绝', () async {
+    final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+    Map<String, Object?> arguments(String attemptId) => {
+      'attempt_id': attemptId,
+      'model_result': 'wrong',
+      'model_basis': '移项之后符号应当相反',
+    };
+
+    final mismatched = _tools(BuddyMode.grade);
+    final rejected = await mismatched.registry.execute(
+      mismatched.registry.prepare([
+        LlmToolCall(
+          id: 'contract-mismatch',
+          name: gradeAttemptTool,
+          arguments: jsonEncode(arguments('attempt-2')),
+        ),
+      ], budget),
+      budget,
+      extraResultTokens: 0,
+    );
+    expect(rejected.outcomes.single.result.errorCode, 'invalid_args');
+    expect(mismatched.finish('回答正文').gradeResult, isNull);
+
+    final matched = _tools(BuddyMode.grade);
+    final accepted = await matched.registry.execute(
+      matched.registry.prepare([
+        LlmToolCall(
+          id: 'contract-match',
+          name: gradeAttemptTool,
+          arguments: jsonEncode(arguments('attempt-1')),
+        ),
+      ], budget),
+      budget,
+      extraResultTokens: 0,
+    );
+    expect(accepted.outcomes.single.result.errorCode, isNull);
+    expect(matched.finish('回答正文').gradeResult?.attemptId, 'attempt-1');
+  });
 }

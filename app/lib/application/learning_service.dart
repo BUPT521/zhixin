@@ -569,7 +569,7 @@ class LearningService {
         imageOnly &&
         outcome.omittedImages.any(_questionImageOmissions.contains);
     var usedHint = false;
-    final gradeResult = run.usable && !imagesBlocked
+    var gradeResult = run.usable && !imagesBlocked
         ? run.answer?.gradeResult
         : null;
     final skipped = <MemorySkip>[];
@@ -605,6 +605,14 @@ class LearningService {
             target.questionId != questionId) {
           throw const UserFailure('题目或作答已删除，无法保存回答');
         }
+        // 写入前再核对一次：工具层的参数校验之外，模型仍可能用别的编号交付
+        // 结构化结论；与当前作答不符时按未取得结构化判定收尾，不写模型结论、
+        // 不留回执。
+        if (mode == BuddyMode.grade &&
+            gradeResult != null &&
+            gradeResult!.attemptId != target.id) {
+          gradeResult = null;
+        }
         // 每次作答的求助消息都写进它的专属线程；线程经 attempt_id 显式归属。
         var thread = await conversations.byAttempt(target.id, transaction: txn);
         final convId =
@@ -625,12 +633,13 @@ class LearningService {
           await attempts.markUsedHint(target.id, transaction: txn);
           usedHint = true;
         }
-        if (mode == BuddyMode.grade && gradeResult != null) {
+        final grade = gradeResult;
+        if (mode == BuddyMode.grade && grade != null) {
           await attempts.setModelAssessment(
             target.id,
-            result: gradeResult.modelResult,
-            modelBasis: gradeResult.modelBasis,
-            feedback: gradeResult.feedback,
+            result: grade.modelResult,
+            modelBasis: grade.modelBasis,
+            feedback: grade.feedback,
             transaction: txn,
           );
           gradeReceipt = await receipts.create(

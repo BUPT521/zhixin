@@ -332,6 +332,41 @@ void main() {
     expect(checked.$4, isEmpty);
   });
 
+  testWidgets('批改点名其他作答时不写当前草稿，也不留批改回执', (tester) async {
+    final ai = _ScriptedAi()
+      ..replies = [
+        BuddyReply(
+          text: '按另一条作答给出的批改',
+          gradeResult: GradeAttemptDraft(
+            attemptId: 'attempt-elsewhere',
+            modelResult: AttemptModelResult.wrong,
+            modelBasis: '移项之后符号应当相反',
+          ),
+        ),
+      ];
+    await openApp(tester, ai: ai, size: const Size(390, 1400));
+
+    final checked = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '批改编号核对');
+      await learning.openAttempt(id);
+      final result = await learning.help(questionId: id, mode: BuddyMode.grade);
+      final view = await learning.loadQuestion(id);
+      return (
+        result.gradeResult,
+        view.attempts.single.modelResult,
+        view.attempts.single.modelBasis,
+        view.recentMessages.single.payload!.operations,
+      );
+    }))!;
+
+    // 结论、依据与回执都只认本轮作答：编号不符时按未取得结构化判定收尾。
+    expect(checked.$1, isNull);
+    expect(checked.$2, isNull);
+    expect(checked.$3, isNull);
+    expect(checked.$4, isEmpty);
+  });
+
   testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {
     final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
     await openApp(tester, ai: ai, size: const Size(390, 1400));

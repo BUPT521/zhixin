@@ -162,6 +162,11 @@ class BuddyTurnTools {
       if (attemptId.isEmpty) {
         return const AgentToolResult.invalid('缺少可批改的作答编号');
       }
+      // 批改对象必须就是本轮上下文里的作答：应用层只会把结论写到当前作答，
+      // 模型点名历史作答时不能按另一个编号生成结论、落到当前这一行。
+      if (currentAttempt != null && attemptId != currentAttempt.id) {
+        return const AgentToolResult.invalid('attempt_id 必须是本轮上下文中的作答编号');
+      }
       final result = AttemptModelResult.fromValue(
         args['model_result'] as String?,
       );
