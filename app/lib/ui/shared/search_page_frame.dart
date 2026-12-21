@@ -445,8 +445,8 @@ class _RangeChip extends StatelessWidget {
           child: Text(
             range.label,
             maxLines: 1,
-            style: theme.text.labelLarge.copyWith(
-              fontSize: 13,
+            style: theme.text.caption.copyWith(
+              height: 1.43,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               color: foreground,
             ),

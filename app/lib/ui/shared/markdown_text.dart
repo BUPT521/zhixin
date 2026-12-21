@@ -366,7 +366,7 @@ class MarkdownText extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: theme.colors.primaryContainer,
-                borderRadius: const BorderRadius.all(Radius.circular(10)),
+                borderRadius: theme.radius.block,
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -560,7 +560,7 @@ class MarkdownText extends StatelessWidget {
               DecoratedBox(
                 decoration: BoxDecoration(
                   color: theme.colors.card,
-                  borderRadius: const BorderRadius.all(Radius.circular(10)),
+                  borderRadius: theme.radius.block,
                   border: Border.all(
                     color: theme.colors.outlineVariant,
                     width: 0.75,
@@ -582,7 +582,7 @@ class MarkdownText extends StatelessWidget {
               DecoratedBox(
                 decoration: BoxDecoration(
                   color: theme.colors.surfaceContainerHigh,
-                  borderRadius: const BorderRadius.all(Radius.circular(8)),
+                  borderRadius: theme.radius.inline,
                 ),
                 child: Padding(
                   padding: EdgeInsets.all(theme.space.sm),

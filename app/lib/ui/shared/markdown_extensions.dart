@@ -521,7 +521,7 @@ Widget _buildContainerBlock(
   final background =
       visual.background ?? visual.accent.withValues(alpha: light ? 0.07 : 0.13);
   final card = ClipRRect(
-    borderRadius: const BorderRadius.all(Radius.circular(10)),
+    borderRadius: theme.radius.block,
     child: DecoratedBox(
       decoration: BoxDecoration(
         color: background,
@@ -593,11 +593,11 @@ class _CollapsibleDisclosureState extends State<_CollapsibleDisclosure> {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: theme.colors.card,
-          borderRadius: const BorderRadius.all(Radius.circular(10)),
+          borderRadius: theme.radius.block,
           border: Border.all(color: theme.colors.outlineVariant, width: 0.75),
         ),
         child: ClipRRect(
-          borderRadius: const BorderRadius.all(Radius.circular(10)),
+          borderRadius: theme.radius.block,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
