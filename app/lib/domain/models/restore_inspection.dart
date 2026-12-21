@@ -68,6 +68,9 @@ class RestoreInspection {
   int get rowCount => expectedRows.values.fold(0, (sum, value) => sum + value);
 
   /// 清理预检产出的隔离暂存目录；目录已被恢复入口清理或本来不存在时不做任何事。
+  ///
+  /// 删除失败不再抛出：残留目录由下一次启动按前缀与最后修改时间清理
+  /// （`DataPackageService.cleanStaleStagingDirectories`）。
   Future<void> dispose() async {
     if (stagingDirectory.isEmpty) return;
     final name = p.basename(p.normalize(stagingDirectory));

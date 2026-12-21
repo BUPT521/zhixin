@@ -652,6 +652,39 @@ class DataPackageService {
     return rolledBack;
   }
 
+  /// 预检暂存目录超过这个时长仍留在系统临时目录里，就按残留清掉。
+  static const Duration staleStagingAge = Duration(hours: 24);
+
+  /// 启动时清理预检残留的隔离暂存目录。
+  ///
+  /// 暂存目录位于系统临时目录下，进程被系统回收或 [RestoreInspection.dispose]
+  /// 删除失败时会留下来；这里按 [restoreStagingPrefix] 前缀与最后修改时间扫描，
+  /// 只删除超过 [staleStagingAge] 的目录，本次新建的不动。删除失败只跳过当前项，
+  /// 返回实际删除的数量。[root] 只用于测试，生产传空即扫描系统临时目录。
+  Future<int> cleanStaleStagingDirectories({Directory? root}) async {
+    final cutoff = clock().subtract(staleStagingAge);
+    var removed = 0;
+    try {
+      final temp = root ?? Directory.systemTemp;
+      if (!await temp.exists()) return 0;
+      await for (final entity in temp.list(followLinks: false)) {
+        if (entity is! Directory) continue;
+        if (!p.basename(entity.path).startsWith(restoreStagingPrefix)) continue;
+        try {
+          final modified = (await entity.stat()).modified;
+          if (modified.isAfter(cutoff)) continue;
+          await entity.delete(recursive: true);
+          removed++;
+        } on FileSystemException {
+          // 仍被占用或删除失败时留到下一次启动。
+        }
+      }
+    } on FileSystemException {
+      // 临时目录不可读时跳过本次清理，不影响启动。
+    }
+    return removed;
+  }
+
   /// 清掉没写完的阶段记录、残留的回滚目录与替换用的临时文件。
   Future<void> _cleanStaleRestoreFiles() async {
     final incoming = File('$dbPath.incoming');
