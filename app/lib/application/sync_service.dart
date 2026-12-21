@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../data/asset_store.dart';
+import '../data/attachment_store.dart' show AttachmentColumns;
 import '../data/cloud/server_client.dart';
 import '../data/db/raw_executor.dart';
 import '../data/repository/sync_repository.dart';
@@ -825,7 +826,8 @@ class SyncService {
         }
       }
 
-      final hashes = await AssetStore.currentHashes(database);
+      final columns = await AttachmentColumns.discover(database);
+      final hashes = await AssetStore.currentHashes(database, columns: columns);
       if (!pullOnly && hashes.isNotEmpty) {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
         for (final hash in hashes.difference(existing)) {
@@ -933,7 +935,9 @@ class SyncService {
           final pageAssets = await fetchMissing({
             for (final row in page.rows)
               if (!row.isDeleted && row.payload != null)
-                ...AssetStore.hashesInPayload(row.tableName, row.payload!),
+                ...columns
+                    .inPayload(row.tableName, row.payload!)
+                    .where(AssetStore.isHash),
           });
           check();
           after = await repo.applyPage(

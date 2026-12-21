@@ -64,16 +64,6 @@ const Map<String, List<String>> checkValueSets = {
   'plan_item.status': planItemStatuses,
 };
 
-/// 附件引用列：附件收集、孤立清理与 `.zhixin.zip` 打包只扫描以下四列（01 第 1 章）。
-enum AttachmentReferenceKind { hash, hashArray }
-
-const Map<String, AttachmentReferenceKind> attachmentReferenceColumns = {
-  'material.source_file_hash': AttachmentReferenceKind.hash,
-  'material_page.image_hash': AttachmentReferenceKind.hash,
-  'question.image_hashes_json': AttachmentReferenceKind.hashArray,
-  'message.image_hashes_json': AttachmentReferenceKind.hashArray,
-};
-
 @DataClassName('LearningGoalRow')
 class LearningGoals extends Table {
   @override

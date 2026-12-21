@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'db/drift/tables.dart' show syncedTableNames;
 import 'db/raw_executor.dart';
 import 'db/sql.dart';
 
@@ -27,41 +28,100 @@ import '../domain/rules/time_policy.dart';
   );
 }
 
-/// 图片缓存与原件共用的图片引用来源：消息、题目与材料页的图片列，只取保活
-/// 范围内的行；回收站里的行在保留期内仍需要本机图片。
+/// 一轮同步共用本机列清单，换库后重新读取。
+class AttachmentColumns {
+  AttachmentColumns._(this._columns);
+  final Map<String, List<String>> _columns;
+
+  static bool isReference(String name) =>
+      name.endsWith('_hash') || name.endsWith('_hashes_json');
+
+  static Future<AttachmentColumns> discover(RawExecutor db) async {
+    final columns = <String, List<String>>{};
+    for (final table in syncedTableNames) {
+      final info = await db.rawQuery(
+        'PRAGMA table_info(${quoteSqlName(table)})',
+      );
+      final names = info
+          .map((row) => row['name'] as String)
+          .where(isReference)
+          .toList();
+      if (names.isNotEmpty) columns[table] = names;
+    }
+    return AttachmentColumns._(columns);
+  }
+
+  /// 拉取时只下载本机能保存的引用。
+  Iterable<String> inPayload(String table, Map<String, Object?> payload) =>
+      values(_columns[table] ?? const [], payload);
+
+  static Iterable<String> values(
+    Iterable<String> columns,
+    Map<String, Object?> row,
+  ) sync* {
+    for (final name in columns) {
+      final raw = row[name];
+      if (raw is! String || raw.trim().isEmpty) continue;
+      if (name.endsWith('_hash')) {
+        yield raw.trim();
+      } else {
+        for (final item in decodeStoredAttachmentPaths(raw)) {
+          yield item.trim();
+        }
+      }
+    }
+  }
+
+  Future<Set<String>> scan(
+    RawExecutor db, {
+    DateTime? retainedAt,
+    bool includeDeleted = false,
+    bool imagesOnly = false,
+  }) async {
+    final refs = <String>{};
+    for (final entry in _columns.entries) {
+      final table = entry.key;
+      final columns = imagesOnly
+          ? entry.value
+                .where(
+                  (name) => name == 'image_hash' || name == 'image_hashes_json',
+                )
+                .toList()
+          : entry.value;
+      if (columns.isEmpty) continue;
+      final condition = retainedAt == null
+          ? (
+              sql: includeDeleted ? '1' : 'deleted_at IS NULL',
+              args: const <Object?>[],
+            )
+          : retainedAttachmentRowCondition(table, retainedAt);
+      final present = columns
+          .map((name) {
+            final column = quoteSqlName(name);
+            return "$column IS NOT NULL AND $column != ''";
+          })
+          .join(' OR ');
+      final rows = await selectRows(
+        db,
+        table,
+        columns: columns,
+        where: '($present) AND ${condition.sql}',
+        whereArgs: condition.args,
+      );
+      for (final row in rows) {
+        refs.addAll(values(columns, row));
+      }
+    }
+    return refs;
+  }
+}
+
 Future<Set<String>> retainedImageReferences(
   RawExecutor executor, {
   required DateTime now,
 }) async {
-  final refs = <String>{};
-  for (final table in const ['message', 'question']) {
-    final (:sql, :args) = retainedAttachmentRowCondition(table, now);
-    final rows = await selectRows(
-      executor,
-      table,
-      columns: ['image_hashes_json'],
-      where: 'image_hashes_json IS NOT NULL AND $sql',
-      whereArgs: args,
-    );
-    for (final row in rows) {
-      refs.addAll(
-        decodeStoredAttachmentPaths(row['image_hashes_json'] as String?),
-      );
-    }
-  }
-  final (:sql, :args) = retainedAttachmentRowCondition('material_page', now);
-  final pages = await selectRows(
-    executor,
-    'material_page',
-    columns: ['image_hash'],
-    where: "image_hash IS NOT NULL AND image_hash != '' AND $sql",
-    whereArgs: args,
-  );
-  for (final row in pages) {
-    final value = row['image_hash'];
-    if (value is String && value.trim().isNotEmpty) refs.add(value.trim());
-  }
-  return refs;
+  final columns = await AttachmentColumns.discover(executor);
+  return columns.scan(executor, retainedAt: now, imagesOnly: true);
 }
 
 /// 按数据库中的图片引用读取或回收附件文件。

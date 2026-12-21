@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,10 +6,7 @@ import 'package:path/path.dart' as p;
 import 'atomic_file.dart';
 import 'attachment_store.dart';
 import 'db/drift/app_database.dart' show registerDatabaseCloseHook;
-import 'db/drift/tables.dart'
-    show AttachmentReferenceKind, attachmentReferenceColumns;
 import 'db/raw_executor.dart';
-import 'db/sql.dart';
 
 import '../domain/rules/attachments.dart';
 import '../domain/rules/content_identity.dart';
@@ -229,148 +225,24 @@ class AssetStore {
     return deleted;
   }
 
-  /// Sync v2 载荷被引用到的附件哈希；只扫描 [attachmentReferenceColumns] 四列。
-  static Set<String> hashesInPayload(
-    String table,
-    Map<String, Object?> payload,
-  ) {
-    final result = <String>{};
-    for (final declared in attachmentReferenceColumns.entries) {
-      final (declaredTable, column) = _splitColumn(declared.key);
-      if (declaredTable != table) continue;
-      final raw = payload[column];
-      if (raw is String) _collectHashFromText(result, raw, declared.value);
-    }
-    return result;
-  }
-
-  /// Sync v2 远端行引用的附件已被回收时的降级重写，避免断网或缺失附件阻塞其余数据落地。
-  static Map<String, Object?>? withoutMissingAssetsInPayload(
-    String table,
-    Map<String, Object?> payload,
-    Set<String> missing,
-  ) {
-    if (missing.isEmpty) return null;
-    Map<String, Object?>? result;
-    for (final declared in attachmentReferenceColumns.entries) {
-      final (declaredTable, column) = _splitColumn(declared.key);
-      if (declaredTable != table) continue;
-      final raw = payload[column];
-      if (raw is! String || raw.trim().isEmpty) continue;
-      switch (declared.value) {
-        case AttachmentReferenceKind.hash:
-          if (!missing.contains(raw.trim())) continue;
-          (result ??= Map<String, Object?>.of(payload))[column] = null;
-        case AttachmentReferenceKind.hashArray:
-          final kept = _hashesWithoutMissing(raw, missing);
-          if (kept == null) continue;
-          (result ??= Map<String, Object?>.of(payload))[column] = jsonEncode(
-            kept,
-          );
-      }
-    }
-    return result;
-  }
-
-  static (String, String) _splitColumn(String declared) {
-    final separator = declared.lastIndexOf('.');
-    if (separator <= 0) return (declared, '');
-    return (
-      declared.substring(0, separator),
-      declared.substring(separator + 1),
-    );
-  }
-
-  static List<String>? _hashesWithoutMissing(String text, Set<String> missing) {
-    if (!text.startsWith('[')) return null;
-    try {
-      final decoded = jsonDecode(text);
-      if (decoded is! List) return null;
-      final kept = <String>[];
-      var dropped = false;
-      for (final item in decoded) {
-        if (item is String && missing.contains(item.trim())) {
-          dropped = true;
-          continue;
-        }
-        if (item is String) kept.add(item);
-      }
-      return dropped ? kept : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// 当前仍未软删的业务表行所引用的全部有效附件哈希集合。
   static Future<Set<String>> currentHashes(
     RawExecutor executor, {
     bool includeDeleted = false,
+    AttachmentColumns? columns,
   }) async {
-    final result = <String>{};
-    for (final declared in attachmentReferenceColumns.entries) {
-      final (table, column) = _splitColumn(declared.key);
-      final where = includeDeleted
-          ? "$column IS NOT NULL AND $column != ''"
-          : "$column IS NOT NULL AND $column != '' AND deleted_at IS NULL";
-      final rows = await selectRows(
-        executor,
-        table,
-        columns: [column],
-        where: where,
-      );
-      for (final row in rows) {
-        final raw = row[column];
-        if (raw is String) _collectHashFromText(result, raw, declared.value);
-      }
-    }
-    return result;
+    final schema = columns ?? await AttachmentColumns.discover(executor);
+    final refs = await schema.scan(executor, includeDeleted: includeDeleted);
+    return refs..retainWhere(isHash);
   }
 
-  /// 保活范围内的附件哈希：四个引用列中未删除、回收站保留期内，或者仍在
-  /// `sync_outbox` 里等待确认的行所引用的对象（01 第 8.2 节）。
+  /// 未删除、回收站保留期内或仍在等待同步确认的行都保留原件。
   static Future<Set<String>> retainedHashes(
     RawExecutor executor, {
     required DateTime now,
   }) async {
-    final result = <String>{};
-    for (final declared in attachmentReferenceColumns.entries) {
-      final (table, column) = _splitColumn(declared.key);
-      final (:sql, :args) = retainedAttachmentRowCondition(table, now);
-      final rows = await selectRows(
-        executor,
-        table,
-        columns: [column],
-        where: "$column IS NOT NULL AND $column != '' AND $sql",
-        whereArgs: args,
-      );
-      for (final row in rows) {
-        final raw = row[column];
-        if (raw is String) _collectHashFromText(result, raw, declared.value);
-      }
-    }
-    return result;
-  }
-
-  static void _collectHashFromText(
-    Set<String> result,
-    String text,
-    AttachmentReferenceKind kind,
-  ) {
-    switch (kind) {
-      case AttachmentReferenceKind.hash:
-        final trimmed = text.trim();
-        if (isHash(trimmed)) result.add(trimmed);
-      case AttachmentReferenceKind.hashArray:
-        if (!text.startsWith('[')) return;
-        try {
-          final decoded = jsonDecode(text);
-          if (decoded is! List) return;
-          for (final item in decoded.whereType<String>()) {
-            final trimmed = item.trim();
-            if (isHash(trimmed)) result.add(trimmed);
-          }
-        } catch (_) {}
-    }
+    final schema = await AttachmentColumns.discover(executor);
+    final refs = await schema.scan(executor, retainedAt: now);
+    return refs..retainWhere(isHash);
   }
 }
 

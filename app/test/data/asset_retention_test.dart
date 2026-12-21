@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/attachment_store.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/rules/attachments.dart';
@@ -69,6 +70,42 @@ void main() {
 
   Future<bool> fileExists(String hash) =>
       AssetStore.fileInRoot(p.join(root.path, assetsDirName), hash).exists();
+
+  test('同表新增单个与数组引用后，扫描和拉取只认本机同步列', () async {
+    final first = await put([1]);
+    final second = await put([2]);
+    final other = await put([3]);
+    final payload = {
+      'cover_hash': first,
+      'extra_hashes_json': '  ${jsonEncode([second, second])}',
+      'future_hash': other,
+      'stem': jsonEncode({'nested_hash': other}),
+    };
+    final before = await AttachmentColumns.discover(db);
+    expect(before.inPayload('question', payload), isEmpty);
+    await db.execute('ALTER TABLE question ADD COLUMN cover_hash TEXT');
+    await db.execute('ALTER TABLE question ADD COLUMN extra_hashes_json TEXT');
+    await db.execute('ALTER TABLE app_meta ADD COLUMN cover_hash TEXT');
+    final columns = await AttachmentColumns.discover(db);
+    expect(columns.inPayload('question', payload).toSet(), {first, second});
+    expect(columns.inPayload('app_meta', payload), isEmpty);
+    expect(columns.inPayload('future_table', payload), isEmpty);
+    await insertQuestion('extra');
+    await db.execute(
+      'UPDATE question SET cover_hash = ?, extra_hashes_json = ?, stem = ?',
+      [first, payload['extra_hashes_json'], payload['stem']],
+    );
+    expect(await AssetStore.currentHashes(db), {first, second});
+    expect(await retainedImageReferences(db, now: clock()), isEmpty);
+    expect(await collect(), 1);
+    expect(await assets.verify(db, first), isTrue);
+    expect(await assets.verify(db, second), isTrue);
+    await db.execute('UPDATE question SET deleted_at = ?', [
+      formatDateTime(clock()),
+    ]);
+    expect(await AssetStore.currentHashes(db), isEmpty);
+    expect(await AssetStore.retainedHashes(db, now: clock()), {first, second});
+  });
 
   test('未删除、保留期内与未确认删除的附件保留，过期且已确认的才回收', () async {
     final live = await put([1]);

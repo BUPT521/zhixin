@@ -15,6 +15,7 @@ import '../../domain/rules/time_policy.dart';
 import '../../domain/rules/uuid_v5.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../asset_store.dart';
+import '../attachment_store.dart' show AttachmentColumns;
 import 'app_database.dart' show zhixinDbSideFiles;
 import 'drift/app_database.dart';
 import 'drift/drift_raw.dart';
@@ -140,7 +141,7 @@ Future<void> _upgradeDatabase({
     final v40Data = fromVersion < 40 ? _projectToV40(rawBundle) : rawBundle;
     final v41Data = fromVersion < 41 ? _projectToV41(v40Data) : v40Data;
     final v42Data = _projectToV42(v41Data);
-    final requiredHashes = _collectReferencedAssetsV37(v42Data.syncedRows);
+    final requiredHashes = _collectProjectedAssets(v42Data.syncedRows);
     for (final hash in requiredHashes) {
       if (!snapshot.assetLengths.containsKey(hash)) {
         throw ClientSchemaUpgradeFailed('旧库引用的附件 $hash 缺失或校验失败，已保留原库');
@@ -1433,16 +1434,18 @@ Future<void> _verifyUpgradedDatabaseV37(
   }
 }
 
-Set<String> _collectReferencedAssetsV37(
+Set<String> _collectProjectedAssets(
   Map<String, List<Map<String, Object?>>> rowsByTable,
 ) {
-  final fakePayloadRefs = <String>{};
-  for (final entry in rowsByTable.entries) {
-    for (final row in entry.value) {
-      fakePayloadRefs.addAll(AssetStore.hashesInPayload(entry.key, row));
-    }
-  }
-  return fakePayloadRefs;
+  // 投影结果尚未建表，直接读目标行的顶层列名。
+  return {
+    for (final table in syncedTableNames)
+      for (final row in rowsByTable[table] ?? const <Map<String, Object?>>[])
+        ...AttachmentColumns.values(
+          row.keys.where(AttachmentColumns.isReference),
+          row,
+        ).where(AssetStore.isHash),
+  };
 }
 
 String _utcIso(Object? raw, String fallback) {
