@@ -150,12 +150,12 @@ func ParseRetryAfterHint(err error) time.Duration {
 	if err == nil {
 		return 0
 	}
-	text := err.Error()
-	idx := strings.Index(strings.ToLower(text), "retry-after")
+	lower := strings.ToLower(err.Error())
+	idx := strings.Index(lower, "retry-after")
 	if idx < 0 {
 		return 0
 	}
-	rest := text[idx+len("retry-after"):]
+	rest := lower[idx+len("retry-after"):]
 	rest = strings.TrimLeft(rest, " :=")
 	digits := ""
 	for _, r := range rest {

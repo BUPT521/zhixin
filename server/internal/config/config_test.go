@@ -944,3 +944,12 @@ func TestLoadOptionalGlitchTipConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRejectsNonFiniteRates(t *testing.T) {
+	for _, raw := range []string{"NaN", "nan", "+Inf", "Inf", "-Inf"} {
+		_, err := Load(env(map[string]string{"ZHIXIN_AUTH_RATE": raw}))
+		if err == nil || !strings.Contains(err.Error(), "ZHIXIN_AUTH_RATE") {
+			t.Fatalf("ZHIXIN_AUTH_RATE=%q 应被拒绝，得到 %v", raw, err)
+		}
+	}
+}

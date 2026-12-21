@@ -105,3 +105,17 @@ func TestClientHostIgnoresForgedForwardedFor(t *testing.T) {
 		t.Fatalf("不可信对端的伪造头不应影响分桶，得到 %q 与 %q", first, second)
 	}
 }
+
+func TestClientHostWalksMultipleHeadersAndTrustedHops(t *testing.T) {
+	host := NewClientHost([]netip.Prefix{
+		netip.MustParsePrefix("127.0.0.1/32"),
+		netip.MustParsePrefix("10.0.0.0/8"),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Add("X-Forwarded-For", "198.51.100.99")
+	req.Header.Add("X-Forwarded-For", "203.0.113.9, 10.0.0.2")
+	if got := host(req); got != "203.0.113.9" {
+		t.Fatalf("多行与多跳可信反代应取第一个不可信地址，得到 %q", got)
+	}
+}

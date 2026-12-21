@@ -361,8 +361,8 @@ func Load(getenv func(string) string) (Config, error) {
 	fnum := func(key, def string) float64 {
 		v := get(key, def)
 		f, err := strconv.ParseFloat(v, 64)
-		if err != nil || f < 0 {
-			errs = append(errs, fmt.Errorf("%s: want a non-negative number such as 0.2", key))
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+			errs = append(errs, fmt.Errorf("%s: want a finite non-negative number such as 0.2", key))
 			return 0
 		}
 		return f

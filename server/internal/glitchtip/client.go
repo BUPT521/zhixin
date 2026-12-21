@@ -200,20 +200,30 @@ type pageMeta struct {
 }
 
 var nextLinkPattern = regexp.MustCompile(`<([^>]+)>\s*;\s*rel="next"`)
+var resultsFalsePattern = regexp.MustCompile(`;\s*results="false"(?:;|\s|,|$)`)
 
 func metaFromHeader(header http.Header) pageMeta {
 	meta := pageMeta{}
 	for _, value := range header.Values("Link") {
-		match := nextLinkPattern.FindStringSubmatch(value)
-		if len(match) != 2 {
-			continue
+		for _, segment := range strings.Split(value, ",") {
+			match := nextLinkPattern.FindStringSubmatch(segment)
+			if len(match) != 2 {
+				continue
+			}
+			// GlitchTip/Sentry 末页仍会带 rel="next"，同时标 results="false"。
+			if resultsFalsePattern.MatchString(segment) {
+				break
+			}
+			next, err := url.Parse(match[1])
+			if err != nil {
+				continue
+			}
+			meta.NextCursor = next.Query().Get("cursor")
+			break
 		}
-		next, err := url.Parse(match[1])
-		if err != nil {
-			continue
+		if meta.NextCursor != "" {
+			break
 		}
-		meta.NextCursor = next.Query().Get("cursor")
-		break
 	}
 	if raw := header.Get("X-Hits"); raw != "" {
 		if total, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil {

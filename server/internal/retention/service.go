@@ -31,6 +31,7 @@ type Service struct {
 	now    func() time.Time
 
 	mu          sync.Mutex
+	lastDay     string
 	lastUserDay map[string]string
 }
 
@@ -114,6 +115,11 @@ func (s *Service) recordFeatures(ctx context.Context, ping Ping, day string) err
 func (s *Service) RecordUserActive(ctx context.Context, userID string) error {
 	day := s.today()
 	s.mu.Lock()
+	if s.lastDay != day {
+		// 自然日切换时清空前一天的去重表，避免已删除或长期离线账号无限堆积。
+		clear(s.lastUserDay)
+		s.lastDay = day
+	}
 	written := s.lastUserDay[userID] == day
 	s.mu.Unlock()
 	if written {
@@ -123,6 +129,10 @@ func (s *Service) RecordUserActive(ctx context.Context, userID string) error {
 		return err
 	}
 	s.mu.Lock()
+	if s.lastDay != day {
+		clear(s.lastUserDay)
+		s.lastDay = day
+	}
 	s.lastUserDay[userID] = day
 	s.mu.Unlock()
 	return nil

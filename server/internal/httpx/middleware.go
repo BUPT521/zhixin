@@ -3,9 +3,11 @@ package httpx
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"time"
 )
 
@@ -83,6 +85,8 @@ func (s *statusRecorder) Flush() {
 	}
 }
 
+func (s *statusRecorder) HeaderWritten() bool { return s.status != 0 }
+
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // AccessLog logs one line per request. It records the route pattern rather
@@ -112,8 +116,10 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// Recover turns a panic into a 500 problem and logs the panic value type only.
+// Recover turns a panic into a 500 problem and logs the panic value type and a
+// bounded stack trace without the panic message, so secrets stay out of logs.
 func Recover(log *slog.Logger) func(http.Handler) http.Handler {
+	const maxStackBytes = 4096
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
@@ -121,7 +127,19 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 					if v == http.ErrAbortHandler {
 						panic(v)
 					}
-					log.Error("panic", slog.String("request_id", RequestIDFrom(r.Context())), slog.String("route", r.Pattern))
+					stack := debug.Stack()
+					if len(stack) > maxStackBytes {
+						stack = stack[:maxStackBytes]
+					}
+					log.Error("panic",
+						slog.String("request_id", RequestIDFrom(r.Context())),
+						slog.String("route", r.Pattern),
+						slog.String("type", fmt.Sprintf("%T", v)),
+						slog.String("stack", string(stack)),
+					)
+					if rec, ok := w.(interface{ HeaderWritten() bool }); ok && rec.HeaderWritten() {
+						return
+					}
 					WriteProblem(w, r, http.StatusInternalServerError, CodeInternal, "")
 				}
 			}()

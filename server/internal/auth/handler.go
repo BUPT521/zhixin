@@ -339,8 +339,13 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
 		return
 	}
+	requestID := optional(in.RequestId)
+	if len(requestID) > 64 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "request_id must be at most 64 characters")
+		return
+	}
 	var accountDelay int64
-	t, err := h.svc.refresh(r.Context(), in.RefreshToken, optional(in.RequestId), func(userID string) bool {
+	t, err := h.svc.refresh(r.Context(), in.RefreshToken, requestID, func(userID string) bool {
 		accountDelay = h.refreshLimits.Take("account:" + userID)
 		return accountDelay == 0
 	})

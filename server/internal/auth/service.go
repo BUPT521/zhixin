@@ -408,8 +408,17 @@ func signInIdentifier(raw string) (kind, identifier string, err error) {
 	return kind, identifier, nil
 }
 
+const maxPasswordRunes = 128
+
+// maxPasswordBytes 防止超长多字节串在计算符文数与送入 Argon2id 前消耗过量 CPU。
+const maxPasswordBytes = maxPasswordRunes * utf8.UTFMax
+
+func passwordTooLong(p string) bool {
+	return len(p) > maxPasswordBytes || utf8.RuneCountInString(p) > maxPasswordRunes
+}
+
 func checkPassword(p string) error {
-	if n := utf8.RuneCountInString(p); n < 8 || n > 128 {
+	if n := utf8.RuneCountInString(p); n < 8 || n > maxPasswordRunes {
 		return ErrInvalidInput
 	}
 	return nil
@@ -497,6 +506,9 @@ func (s *Service) Register(ctx context.Context, rawIdentifier, password, code, d
 // Login checks the password of the account that owns the identifier and opens a
 // new session for the device.
 func (s *Service) Login(ctx context.Context, rawIdentifier, password, device string) (Tokens, error) {
+	if passwordTooLong(password) {
+		return Tokens{}, ErrInvalidCredentials
+	}
 	kind, identifier, err := signInIdentifier(rawIdentifier)
 	if err != nil {
 		// Spend the same work as a real check so timing does not reveal which
@@ -638,7 +650,7 @@ func (s *Service) refresh(ctx context.Context, refreshToken, requestID string, a
 	switch {
 	case errors.Is(err, ErrNotFound):
 		// 旧令牌已经不在会话表里：可能是已经轮换掉的令牌又出现，交给重放检测。
-		return s.handleRefreshReuse(ctx, oldHash, requestID, now)
+		return s.handleRefreshReuse(ctx, oldHash, requestID, now, allowed)
 	case err != nil:
 		return Tokens{}, err
 	}
@@ -667,7 +679,7 @@ func (s *Service) refresh(ctx context.Context, refreshToken, requestID string, a
 // 轮换一次，宽限截止时间保持不变。其余情况（宽限期已过、request_id 缺失或不同）
 // 视为令牌被复制，撤销该账号的全部会话与全部模型代理密钥，并记一条安全事件。
 // 完全没有记录时连账号都无法定位，只回 401。
-func (s *Service) handleRefreshReuse(ctx context.Context, oldHash, requestID string, now time.Time) (Tokens, error) {
+func (s *Service) handleRefreshReuse(ctx context.Context, oldHash, requestID string, now time.Time, allowed func(string) bool) (Tokens, error) {
 	used, err := s.store.UsedRefresh(ctx, oldHash)
 	if errors.Is(err, ErrNotFound) {
 		return Tokens{}, ErrInvalidToken
@@ -706,6 +718,9 @@ func (s *Service) handleRefreshReuse(ctx context.Context, oldHash, requestID str
 	// 指向新的一对，宽限截止时间沿用原记录。同一客户端在宽限期内连续重试因此都
 	// 能拿到新令牌，而宽限期不会因为重试变长；这次轮换与两条记录一起成功或一起
 	// 不发生，不存在只换令牌、旧摘要没记下的窗口。
+	if allowed != nil && !allowed(used.UserID) {
+		return Tokens{}, errRefreshLimited
+	}
 	return s.rotateSessionAndRecord(ctx, used.SessionID, used.ReplacedRefreshHash, used.UserID, now, RefreshUsed{
 		TokenHash:  oldHash,
 		SessionID:  used.SessionID,
@@ -1064,6 +1079,9 @@ func newCode() (string, error) {
 // 的访问令牌不能直接把账号删掉，也不能清空云端数据。密码校验与登录共用同一个
 // 内存预算与哈希校验规则。
 func (s *Service) VerifyCurrentPassword(ctx context.Context, p Principal, password string) error {
+	if passwordTooLong(password) {
+		return ErrInvalidCredentials
+	}
 	u, err := s.store.UserByID(ctx, p.UserID)
 	if errors.Is(err, ErrNotFound) {
 		return ErrInvalidCredentials

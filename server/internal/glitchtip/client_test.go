@@ -169,3 +169,11 @@ func TestNewRejectsPartialAndBadInputs(t *testing.T) {
 		t.Fatalf("client=%+v err=%v", client, err)
 	}
 }
+
+func TestMetaFromHeaderIgnoresResultsFalseNextLink(t *testing.T) {
+	h := http.Header{}
+	h.Set("Link", `<https://example.test/issues/?cursor=prev>; rel="previous"; results="true", <https://example.test/issues/?cursor=done>; rel="next"; results="false"`)
+	if got := metaFromHeader(h); got.NextCursor != "" {
+		t.Fatalf("results=false 时 NextCursor 应为空，得到 %q", got.NextCursor)
+	}
+}

@@ -20,9 +20,10 @@ func RemoteHost(r *http.Request) string {
 
 // NewClientHost 返回取来源地址的函数，供按地址限流的处理器使用。
 //
-// 只有直接对端落在 trusted 里时才相信 X-Forwarded-For 的末项：末项是直连的
-// 反向代理写入的，前面的项由客户端自己写，不可信。对端不可信、头的末项不是
-// 合法地址或列表为空时都回退到直接对端，客户端因此换不到另一个限流桶。
+// 只有直接对端落在 trusted 里时才从 X-Forwarded-For 右侧向左跳过可信反向代理，
+// 取第一个不可信地址：这样既能防范客户端伪造多行请求头绕过限流，也支持多级
+// 可信反代。对端不可信、头里没有合法地址或列表为空时都回退到直接对端，客户端
+// 因此换不到另一个限流桶。
 // IPv6 按 /64 分桶，其余按地址分桶；IPv4 映射到 IPv6 的地址先还原成 IPv4。
 func NewClientHost(trusted []netip.Prefix) func(*http.Request) string {
 	return func(r *http.Request) string {
@@ -30,17 +31,34 @@ func NewClientHost(trusted []netip.Prefix) func(*http.Request) string {
 		if !peer.IsValid() || !trustedPeer(peer, trusted) {
 			return bucketKey(peer, RemoteHost(r))
 		}
-		value := r.Header.Get("X-Forwarded-For")
-		if value == "" {
+		values := r.Header.Values("X-Forwarded-For")
+		if len(values) == 0 {
 			return bucketKey(peer, RemoteHost(r))
 		}
-		parts := strings.Split(value, ",")
-		last := strings.TrimSpace(parts[len(parts)-1])
-		addr, err := netip.ParseAddr(last)
-		if err != nil || !addr.IsValid() {
-			return bucketKey(peer, RemoteHost(r))
+		var fallback netip.Addr
+		var fallbackRaw string
+		for i := len(values) - 1; i >= 0; i-- {
+			parts := strings.Split(values[i], ",")
+			for j := len(parts) - 1; j >= 0; j-- {
+				raw := strings.TrimSpace(parts[j])
+				addr, err := netip.ParseAddr(raw)
+				if raw == "" || err != nil || !addr.IsValid() {
+					if fallback.IsValid() {
+						return bucketKey(fallback, fallbackRaw)
+					}
+					return bucketKey(peer, RemoteHost(r))
+				}
+				addr = addr.Unmap()
+				if !trustedPeer(addr, trusted) {
+					return bucketKey(addr, raw)
+				}
+				fallback, fallbackRaw = addr, raw
+			}
 		}
-		return bucketKey(addr.Unmap(), last)
+		if fallback.IsValid() {
+			return bucketKey(fallback, fallbackRaw)
+		}
+		return bucketKey(peer, RemoteHost(r))
 	}
 }
 

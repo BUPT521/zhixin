@@ -210,3 +210,11 @@ func TestNewMailerAppliesTransportDefaults(t *testing.T) {
 		t.Fatalf("默认值 = %d/%d/%v，想要 4/3/30s", smtp.cfg.MaxConcurrent, smtp.cfg.MaxAttempts, smtp.cfg.MaxRetryAfter)
 	}
 }
+
+func TestParseRetryAfterHintHandlesUnicodeLengthChange(t *testing.T) {
+	// 'İ' 在 strings.ToLower 后字节长度变化，按原串下标切片会错位甚至越界。
+	err := errors.New("İİİİ retry-after: 42 seconds")
+	if got := ParseRetryAfterHint(err); got != 42*time.Second {
+		t.Fatalf("got %v, want 42s", got)
+	}
+}
