@@ -68,6 +68,45 @@ Future<void> _confirmDelete(TestRig rig, String table, String id) => deleteRows(
   whereArgs: [table, id],
 );
 
+/// 模拟这些子行的删除事实已经推送并确认；父行确认、子行还没确认就是分批推送
+/// 只完成前一批的状态。
+Future<void> _confirmChildDeletes(
+  TestRig rig,
+  String table,
+  String where,
+  List<Object?> whereArgs,
+) => deleteRows(
+  rig.db,
+  'sync_outbox',
+  where:
+      'table_name = ? AND row_id IN '
+      '(SELECT id FROM ${quoteSqlName(table)} WHERE $where)',
+  whereArgs: [table, ...whereArgs],
+);
+
+/// 待推队列里指向不存在行的条目：它们既推不出去，也会让待推数永远不归零；
+/// 拉取命中同一行时还会因为队列里还有待推记录而整页失败。
+Future<List<Map<String, Object?>>> _orphanOutbox(TestRig rig) async {
+  final queued = await selectRows(
+    rig.db,
+    'sync_outbox',
+    columns: ['table_name', 'row_id'],
+  );
+  final orphans = <Map<String, Object?>>[];
+  for (final row in queued) {
+    final table = row['table_name'] as String;
+    final exists = await selectRows(
+      rig.db,
+      table,
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [row['row_id']],
+    );
+    if (exists.isEmpty) orphans.add(row);
+  }
+  return orphans;
+}
+
 void main() {
   test('删除的目标、材料、题目、待办与记忆按类型列出，还原后回到原处', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
@@ -395,6 +434,9 @@ void main() {
     );
     await materials.delete(materialId);
     await _confirmDelete(rig, 'material', materialId);
+    await _confirmChildDeletes(rig, 'material_page', 'material_id = ?', [
+      materialId,
+    ]);
     final deletedAt = (await _row(rig, 'material', materialId))!['deleted_at'];
 
     clock.advance(const Duration(days: 14));
@@ -437,7 +479,7 @@ void main() {
     expect(push.payload, isNull, reason: '推送墓碑只带删除事实，与云端 Sync v2 的永久轻量墓碑一致');
   });
 
-  test('题目到期清理只留墓碑，作答硬删除', () async {
+  test('题目到期清理先补作答墓碑，确认后只留墓碑并硬删除作答', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
     addTearDown(rig.close);
@@ -451,13 +493,21 @@ void main() {
       referenceSolution: '用洛必达法则',
       tags: const ['微积分'],
     );
-    await attempts.ensureOpen(questionId, draftText: '先通分');
+    final attempt = await attempts.ensureOpen(questionId, draftText: '先通分');
     await questions.delete(questionId);
     await _confirmDelete(rig, 'question', questionId);
     final deletedAt = (await _row(rig, 'question', questionId))!['deleted_at'];
 
     clock.advance(const Duration(days: 14));
     final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 0, reason: '先补作答墓碑，确认之后才物理删除');
+    final tombstonedAttempt = (await _row(rig, 'attempt', attempt.id))!;
+    expect(tombstonedAttempt['deleted_at'], isNotNull);
+    expect(await _outbox(rig, 'attempt', attempt.id), isNotEmpty);
+    expect(await _orphanOutbox(rig), isEmpty);
+
+    // 作答墓碑推送确认之后，清理才硬删作答并留下题目的轻量墓碑。
+    await _confirmDelete(rig, 'attempt', attempt.id);
     expect(await trash.purgeExpired(), 1);
 
     final tombstone = (await _row(rig, 'question', questionId))!;
@@ -474,10 +524,12 @@ void main() {
         whereArgs: [questionId],
       ),
       isEmpty,
-      reason: '子表继续硬删除',
+      reason: '作答墓碑确认之后物理删除',
     );
     expect(await trash.entries(), isEmpty);
     expect(await _outbox(rig, 'question', questionId), isNotEmpty);
+    expect(await _outbox(rig, 'attempt', attempt.id), isEmpty);
+    expect(await _orphanOutbox(rig), isEmpty);
   });
 
   test('讨论到期清理只留墓碑，消息与删除清单硬删除', () async {
@@ -498,6 +550,9 @@ void main() {
     );
     await conversations.delete(conversationId);
     await _confirmDelete(rig, 'conversation', conversationId);
+    await _confirmChildDeletes(rig, 'message', 'conversation_id = ?', [
+      conversationId,
+    ]);
     final deletedAt = (await _row(
       rig,
       'conversation',
@@ -569,5 +624,186 @@ void main() {
     expect(await trash.entries(), isEmpty);
     expect(await _outbox(rig, 'learning_goal', goalId), isNotEmpty);
     expect(await _outbox(rig, 'memory', memoryId), isNotEmpty);
+  });
+
+  test('题目清理确认作答墓碑后显式清空求助线程，不依赖外键静默置空', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final attempts = AttemptRepository(rig.db, clock: clock.call);
+    final conversations = ConversationRepository(rig.db, clock: clock.call);
+    final questionId = await questions.create(stem: '求极限');
+    final attempt = await attempts.ensureOpen(questionId, draftText: '先通分');
+    final conversationId = await conversations.create(
+      title: '求助',
+      attemptId: attempt.id,
+    );
+    // 作答与线程的创建事实先同步确认，清理只受删除事实影响。
+    await _confirmDelete(rig, 'attempt', attempt.id);
+    await _confirmDelete(rig, 'conversation', conversationId);
+    await questions.delete(questionId);
+    await _confirmDelete(rig, 'question', questionId);
+    final conversationBefore = (await _row(
+      rig,
+      'conversation',
+      conversationId,
+    ))!;
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 0, reason: '先补作答墓碑，确认之后才物理删除');
+    expect(
+      (await _row(rig, 'conversation', conversationId))!['attempt_id'],
+      attempt.id,
+      reason: '作答还在本机，线程归属先保留',
+    );
+    expect(await _orphanOutbox(rig), isEmpty);
+
+    // 作答墓碑确认之后才物理删除；线程归属显式置空并重新进队列。
+    await _confirmDelete(rig, 'attempt', attempt.id);
+    expect(await trash.purgeExpired(), 1);
+    expect(await _row(rig, 'attempt', attempt.id), isNull);
+    final conversationAfter = (await _row(
+      rig,
+      'conversation',
+      conversationId,
+    ))!;
+    expect(conversationAfter['attempt_id'], isNull);
+    expect(
+      conversationAfter['updated_at'],
+      isNot(conversationBefore['updated_at']),
+      reason: '显式置空要推进 updated_at',
+    );
+    expect(await _outbox(rig, 'conversation', conversationId), isNotEmpty);
+    expect(await _outbox(rig, 'attempt', attempt.id), isEmpty);
+    expect(await _orphanOutbox(rig), isEmpty);
+
+    // 队列里的删除事实确认之后归零：拉取不会再命中指向不存在行的待推记录。
+    await _confirmDelete(rig, 'conversation', conversationId);
+    await _confirmDelete(rig, 'question', questionId);
+    expect(await SyncRepository(rig.db, clock: clock.call).pendingCount(), 0);
+  });
+
+  test('分批推送只确认到父行时清理推迟，确认子行后队列不留孤儿', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final materials = MaterialRepository(
+      rig.db,
+      clock: clock.call,
+      assets: rig.assets,
+    );
+    final materialId = await materials.createWithPages(
+      title: '讲义第二章',
+      pages: const [
+        (
+          pageNo: 1,
+          content: '第一页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '第二页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
+    );
+    await materials.delete(materialId);
+    // 模拟分批推送只确认到父行，页码的墓碑还在队列里。
+    await _confirmDelete(rig, 'material', materialId);
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock);
+    expect(await trash.purgeExpired(), 0, reason: '子行墓碑还没确认，先不硬删');
+    expect(
+      await selectRows(
+        rig.db,
+        'material_page',
+        where: 'material_id = ?',
+        whereArgs: [materialId],
+      ),
+      hasLength(2),
+      reason: '推迟期间页码与正文都保留',
+    );
+    expect(await _orphanOutbox(rig), isEmpty);
+
+    await _confirmChildDeletes(rig, 'material_page', 'material_id = ?', [
+      materialId,
+    ]);
+    expect(await trash.purgeExpired(), 1);
+    expect(
+      await selectRows(
+        rig.db,
+        'material_page',
+        where: 'material_id = ?',
+        whereArgs: [materialId],
+      ),
+      isEmpty,
+    );
+    final queued = await SyncRepository(rig.db, clock: clock.call).snapshot();
+    expect(queued.map((row) => row.tableName), [
+      'material',
+    ], reason: '只剩父行墓碑待推');
+    expect(await _orphanOutbox(rig), isEmpty);
+
+    await _confirmDelete(rig, 'material', materialId);
+    expect(await SyncRepository(rig.db, clock: clock.call).pendingCount(), 0);
+  });
+
+  test('未启用同步的空间直接清理并清掉子行的待推孤儿', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final materials = MaterialRepository(
+      rig.db,
+      clock: clock.call,
+      assets: rig.assets,
+    );
+    final materialId = await materials.createWithPages(
+      title: '讲义第三章',
+      pages: const [
+        (
+          pageNo: 1,
+          content: '第一页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
+    );
+    await materials.delete(materialId);
+    await _confirmDelete(rig, 'material', materialId);
+
+    clock.advance(const Duration(days: 14));
+    final trash = _service(rig, clock, syncActive: false);
+    expect(await trash.purgeExpired(), 1);
+    expect(
+      await selectRows(
+        rig.db,
+        'material_page',
+        where: 'material_id = ?',
+        whereArgs: [materialId],
+      ),
+      isEmpty,
+    );
+    expect(
+      await selectRows(
+        rig.db,
+        'sync_outbox',
+        where: 'table_name = ?',
+        whereArgs: ['material_page'],
+      ),
+      isEmpty,
+      reason: '子行已经物理删除，队列里的页码条目一并清掉',
+    );
+    expect(await _orphanOutbox(rig), isEmpty);
+
+    await _confirmDelete(rig, 'material', materialId);
+    expect(await SyncRepository(rig.db, clock: clock.call).pendingCount(), 0);
   });
 }
