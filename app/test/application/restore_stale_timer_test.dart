@@ -3,9 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/application/search_index_service.dart';
+import 'package:zhixin/data/cloud/device_preferences_store.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/database_gate.dart';
 import 'package:zhixin/data/db/guarded_database.dart';
@@ -20,9 +23,37 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
 import '../support/direct_vector_store.dart';
+import '../support/fake_server.dart';
 import '../support/memory_vector_index.dart';
 import '../support/telemetry.dart';
 import '../support/ui_harness.dart';
+
+/// 让下一次同步推送停在“请求已经发出、回执还没有回来”的位置。
+class _HeldPushClient extends http.BaseClient {
+  _HeldPushClient(this._inner);
+
+  final http.Client _inner;
+  final Completer<void> pushStarted = Completer<void>();
+  final Completer<void> _release = Completer<void>();
+  bool holdPush = false;
+
+  void releasePush() {
+    if (!_release.isCompleted) _release.complete();
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (holdPush && request.url.path == '/v2/sync/push') {
+      holdPush = false;
+      if (!pushStarted.isCompleted) pushStarted.complete();
+      await _release.future;
+    }
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
+}
 
 void main() {
   setUp(useFakeSecureStorage);
@@ -215,5 +246,89 @@ void main() {
       isEmpty,
       reason: '清库换库已完成，旧定时器等待结束后因代次不匹配放弃刷新',
     );
+  });
+
+  test('清空本机记录与在途同步轮互斥，换库之后旧一轮不再写入', () async {
+    final dir = await Directory.systemTemp.createTemp(
+      'zhixin_reset_sync_race_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    await disableTelemetryForTests(dir.path);
+
+    final fake = FakeServer();
+    final client = _HeldPushClient(fake.client);
+    addTearDown(client.close);
+
+    final spaces = AppSpaces(
+      AppPaths(dir.path, cacheDir: p.join(dir.path, 'cache')),
+    );
+    await spaces.open(AppSpaces.local);
+    await DevicePreferencesStore(filesDir: dir.path)
+        .setServerBaseUrl('http://server.test');
+
+    final seed = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: fake.client,
+    );
+    addTearDown(seed.dispose);
+    await seed.register(
+      identifier: 'reset-race@example.com',
+      password: 'password123',
+      code: '123456',
+      deviceName: 'seed',
+    );
+
+    final dataVersion = ValueNotifier(0);
+    addTearDown(dataVersion.dispose);
+    final composition = AppComposition(
+      clock: systemClock,
+      dataVersion: dataVersion,
+      networkAllowedSource: () => true,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: client),
+    );
+    addTearDown(composition.close);
+    // 用例中途失败时先放行挂起的推送，否则关闭装配会一直等在途一轮。
+    addTearDown(client.releasePush);
+    await composition.initialize();
+    await composition.account.login(
+      identifier: 'reset-race@example.com',
+      password: 'password123',
+    );
+    // 关掉自动同步，只留这一轮手动同步，排除后台排期的干扰。
+    await composition.account.setAutoSync(false);
+
+    final sync = composition.sync!;
+    await composition.tasks.createGoal(title: '已推基线');
+    await sync.syncNow(confirmBaseline: true);
+    await composition.tasks.createGoal(title: '在途待推');
+
+    client.holdPush = true;
+    final round = sync.syncNow();
+    await client.pushStarted.future;
+
+    final epochBefore = composition.operationEpoch;
+    var resetDone = false;
+    final reset = composition.resetAllData().whenComplete(
+      () => resetDone = true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(resetDone, isFalse, reason: '在途一轮结束之前不得开始换库');
+    expect(composition.operationEpoch, epochBefore, reason: '换库尚未开始');
+    expect(await composition.tasks.goals(), isNotEmpty, reason: '旧库仍有记录');
+
+    client.releasePush();
+    await round;
+    await reset;
+
+    expect(composition.operationEpoch, greaterThan(epochBefore));
+    expect(await composition.tasks.goals(), isEmpty, reason: '清空之后旧一轮不得把记录写回来');
+    expect(await sync.repo.cursor(), (
+      lastSeq: 0,
+      generation: 0,
+    ), reason: '清空之后不得留下旧一轮的游标');
+    expect(await sync.repo.pendingCount(), 0);
   });
 }

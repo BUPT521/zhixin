@@ -623,6 +623,7 @@ class AppComposition {
         recordFailure: (error, stack, {required kind}) =>
             crashLog.record(error, stack, kind: kind),
         networkAllowed: networkAllowedSource,
+        databaseEpoch: () => _operationEpoch,
       );
       final embeddingConfig = await _embeddingSettings.read();
       if (closing) return;
@@ -722,6 +723,7 @@ class AppComposition {
             check();
             return true;
           },
+          databaseEpoch: () => _operationEpoch,
           recordFailure: sync.recordFailure,
         );
         try {
@@ -816,20 +818,22 @@ class AppComposition {
   /// 用整库 `.zhixin.zip` 预检包覆盖当前本机空间，并在恢复后重新加载人格与索引。
   Future<void> restorePackage(RestoreInspection inspection) async {
     maintenance.cancelIndexTimer();
-    await _gate.exclusive(() async {
-      // 释放索引也放在独占区内：换库期间不再打开或写入旧路径的向量存储，
-      // 释放返回后目录才可以被恢复流程替换。
-      _searchIndexService?.invalidatePending();
-      await _searchIndexService?.release();
-      await _dataPackages.restorePackage(
-        inspection,
-        currentDb: _connection!,
-        openDb: _open,
-      );
-      await _attachmentCache.markPendingRebuild();
-      _operationEpoch++;
-      _searchIndexService?.invalidatePending();
-    });
+    await _whileSyncPausedForReplace(
+      () => _gate.exclusive(() async {
+        // 释放索引也放在独占区内：换库期间不再打开或写入旧路径的向量存储，
+        // 释放返回后目录才可以被恢复流程替换。
+        _searchIndexService?.invalidatePending();
+        await _searchIndexService?.release();
+        await _dataPackages.restorePackage(
+          inspection,
+          currentDb: _connection!,
+          openDb: _open,
+        );
+        await _attachmentCache.markPendingRebuild();
+        _operationEpoch++;
+        _searchIndexService?.invalidatePending();
+      }),
+    );
     await _personas.load();
     await _invalidatePendingWork();
     maintenance.scheduleAttachmentMaintenance();
@@ -841,15 +845,32 @@ class AppComposition {
   /// 清空当前本机学习数据并重建空库。
   Future<void> resetAllData() async {
     maintenance.cancelIndexTimer();
-    await _gate.exclusive(() async {
-      _searchIndexService?.invalidatePending();
-      await _searchIndexService?.release();
-      await _resetStudyData();
-      _operationEpoch++;
-      _searchIndexService?.invalidatePending();
-    });
+    await _whileSyncPausedForReplace(
+      () => _gate.exclusive(() async {
+        _searchIndexService?.invalidatePending();
+        await _searchIndexService?.release();
+        await _resetStudyData();
+        _operationEpoch++;
+        _searchIndexService?.invalidatePending();
+      }),
+    );
     await _personas.ensureInitialized();
     await _invalidatePendingWork();
+  }
+
+  /// 整库替换（恢复、清空）期间暂停同步：先等在途一轮结束，期间不再接受新一轮，
+  /// 替换之后旧代次的写入按 [SyncDatabaseReplaced] 作废，不再写进新库。
+  ///
+  /// 与接收云端（[receiveCloud]）同一口径；暂停在取得独占锁之前进入，避免在途
+  /// 一轮的写入排在换库之后拿到新连接。
+  Future<T> _whileSyncPausedForReplace<T>(Future<T> Function() action) {
+    final sync = _cloudSync;
+    if (sync == null) return action();
+    return sync.withSyncPaused(() async {
+      // 暂停之后再出现一轮，说明有路径绕过了排期；宁可放弃这次替换。
+      if (sync.syncing) throw const SyncDatabaseReplaced();
+      return action();
+    });
   }
 
   /// 释放启动失败那一次半途建好的服务与连接，重试时重新初始化，但不永久关闭门或维护器。

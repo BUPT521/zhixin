@@ -49,6 +49,17 @@ class SyncNetworkDisabled implements Exception {
   String toString() => '请先阅读并同意用户须知与隐私政策后再同步';
 }
 
+/// 同步进行期间本机库被整库替换（恢复、清空或接收云端），旧代次的写入必须放弃。
+///
+/// 与 [SyncIdentityChanged] 区分开：账号没有变化，变的是本机库本身，所以换库之后
+/// 不能把旧一轮的游标、回执与拉取到的行写进新库，也不该按账号失效提示用户重登。
+class SyncDatabaseReplaced implements Exception {
+  const SyncDatabaseReplaced();
+
+  @override
+  String toString() => '本机数据库已经在同步期间被替换，这次同步没有完成';
+}
+
 class SyncStatus {
   const SyncStatus({
     required this.signedIn,
@@ -179,8 +190,10 @@ class SyncService {
     this.receiveCloud,
     this.pullOnly = false,
     bool Function()? networkAllowed,
+    int Function()? databaseEpoch,
     SyncTimerFactory? timerFactory,
   }) : _allowNetwork = networkAllowed,
+       _databaseEpochSource = databaseEpoch,
        _timerFactory = timerFactory ?? Timer.new,
        repo = SyncRepository(database, clock: clock);
   final AccountService account;
@@ -190,6 +203,9 @@ class SyncService {
   final Clock clock;
   final void Function(Object, StackTrace, {required String kind}) recordFailure;
   final bool Function()? _allowNetwork;
+
+  /// 本机库的换库代次（整库恢复、清空与接收云端都会推进）；为空时不判代次。
+  final int Function()? _databaseEpochSource;
   final SyncTimerFactory _timerFactory;
   final Future<SyncResult?> Function(
     RebaselineConfirmation confirmation,
@@ -201,6 +217,13 @@ class SyncService {
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
   Timer? _timer;
   int _scheduleEpoch = 0;
+
+  int _databaseEpoch() => _databaseEpochSource?.call() ?? 0;
+
+  /// 换库之后旧代次的同步与附件核对都不能再写库。
+  void _checkDatabaseUnchanged(int epoch) {
+    if (_databaseEpoch() != epoch) throw const SyncDatabaseReplaced();
+  }
 
   /// 连续瞬时失败已经重试的次数；暂停取消定时器时保留，恢复后接着退避。
   int _retryCount = 0;
@@ -335,7 +358,9 @@ class SyncService {
           return;
         }
       } catch (e, st) {
-        if (e is SyncNetworkDisabled || !valid()) return;
+        if (e is SyncNetworkDisabled || e is SyncDatabaseReplaced || !valid()) {
+          return;
+        }
         if (isTransientFailure(e) && _retryCount < 3) {
           final wait = Duration(seconds: 5 << _retryCount);
           _retryCount++;
@@ -540,6 +565,7 @@ class SyncService {
     final user = await account.snapshot();
     if (user.session == null) return 0;
     final epoch = account.identityEpoch;
+    final databaseEpoch = _databaseEpoch();
     final hashes = await AssetStore.currentHashes(database);
     final fetched = <({String hash, Uint8List bytes})>[];
     for (final hash in hashes) {
@@ -551,10 +577,13 @@ class SyncService {
       fetched.add((hash: hash, bytes: bytes));
     }
     if (fetched.isEmpty) return 0;
+    // 下载期间本机库可能已经被整库替换：写回之前按代次复核一次。
+    _checkDatabaseUnchanged(databaseEpoch);
     await database.transaction((txn) async {
       if (_closed || account.identityEpoch != epoch) {
         throw const SyncIdentityChanged();
       }
+      _checkDatabaseUnchanged(databaseEpoch);
       for (final item in fetched) {
         await assets.putBytes(txn, item.hash, item.bytes);
       }
@@ -571,6 +600,7 @@ class SyncService {
     ServerSyncState? expected,
   ) async {
     final epoch = account.identityEpoch;
+    final databaseEpoch = _databaseEpoch();
     void check() {
       if (!_canUseNetwork) {
         throw const SyncNetworkDisabled();
@@ -578,6 +608,7 @@ class SyncService {
       if (_closed || account.identityEpoch != epoch) {
         throw const SyncIdentityChanged();
       }
+      _checkDatabaseUnchanged(databaseEpoch);
     }
 
     Future<T> request<T>(Future<T> Function(ServerClient, String) send) async {
@@ -757,6 +788,7 @@ class SyncService {
               deviceId: device,
             ),
           );
+          check();
           await repo.acknowledge(
             batch,
             ack,
@@ -791,6 +823,7 @@ class SyncService {
               if (!row.isDeleted && row.payload != null)
                 ...AssetStore.hashesInPayload(row.tableName, row.payload!),
           });
+          check();
           after = await repo.applyPage(
             page,
             after: after,
@@ -823,6 +856,9 @@ class SyncService {
         uploadedAssets: uploaded,
         downloadedAssets: downloaded,
       );
+    } on SyncDatabaseReplaced {
+      // 整库已经替换：这一次的剩余写入全部放弃，也不覆盖新库上的状态说明。
+      rethrow;
     } on ServerProblem catch (e) {
       if (e.isConflict && e.extra['reason'] == 'baseline_changed') {
         _error = '确认后云端数据已变化，请重新核对';
