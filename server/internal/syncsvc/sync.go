@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -93,11 +92,6 @@ type State struct {
 	Head       int64
 	Generation int64
 	UpdatedAt  time.Time
-}
-
-type RowKey struct {
-	TableName api.SyncTable
-	RowID     string
 }
 
 type RowInput struct {
@@ -260,43 +254,6 @@ func validateRowInputAt(in api.SyncRowInput, now time.Time) (RowInput, error) {
 		DeletedAt: deletedAt,
 		Payload:   payload,
 	}, nil
-}
-
-var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// ReferencedHashesFromRows 从活跃同步行提取被引用的附件 SHA-256 哈希集合。
-func ReferencedHashesFromRows(rows map[RowKey]Row) map[string]bool {
-	refs := map[string]bool{}
-	for _, row := range rows {
-		if row.DeletedAt != nil || len(row.Payload) == 0 {
-			continue
-		}
-		var obj map[string]any
-		if json.Unmarshal(row.Payload, &obj) != nil {
-			continue
-		}
-		for key, value := range obj {
-			switch {
-			case strings.HasSuffix(key, "_hash"):
-				if hash, ok := value.(string); ok && sha256Pattern.MatchString(hash) {
-					refs[hash] = true
-				}
-			case strings.HasSuffix(key, "_hashes_json"):
-				if encoded, ok := value.(string); ok {
-					if json.Unmarshal([]byte(encoded), &value) != nil {
-						continue
-					}
-				}
-				items, _ := value.([]any)
-				for _, item := range items {
-					if hash, ok := item.(string); ok && sha256Pattern.MatchString(hash) {
-						refs[hash] = true
-					}
-				}
-			}
-		}
-	}
-	return refs
 }
 
 // containsUnescapedNullEscape 报告 JSON 载荷里是否含 PostgreSQL JSONB 拒绝的

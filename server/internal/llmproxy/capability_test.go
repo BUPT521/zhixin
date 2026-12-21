@@ -20,10 +20,11 @@ func imageChatBody(model string) []byte {
 		`{"type":"input_text","text":"看这张图"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`)
 }
 
-// toolsChatBody 是声明了 tools 的对话请求。
+// toolsChatBody 是声明了 tools 的对话请求。工具名只用来让 tools 数组非空，
+// 能力判断不读工具名，因此这里用中性名，不对应任何现存业务工具。
 func toolsChatBody(model string) []byte {
 	return []byte(`{"model":"` + model + `","input":[{"type":"message","role":"user","content":"hi"}],` +
-		`"tools":[{"type":"function","name":"next_steps","parameters":{"type":"object","properties":{}}}]}`)
+		`"tools":[{"type":"function","name":"lookup_material","parameters":{"type":"object","properties":{}}}]}`)
 }
 
 // TestRequiredCapabilities 核对从请求体判断能力：只有 tools 数组非空才算要函数

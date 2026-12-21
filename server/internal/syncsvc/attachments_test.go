@@ -6,56 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/BUPT521/zhixin/server/internal/api"
 )
-
-func TestReferencedHashesFromRowsCoversDeclaredColumns(t *testing.T) {
-	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
-	shaSource := strings.Repeat("1", 64)
-	shaPage := strings.Repeat("2", 64)
-	shaQuestion := strings.Repeat("3", 64)
-	shaMessage := strings.Repeat("4", 64)
-	shaTombstone := strings.Repeat("5", 64)
-
-	row := func(table api.SyncTable, payload string) Row {
-		return Row{
-			TableName: table,
-			UpdatedAt: now,
-			Payload:   []byte(payload),
-		}
-	}
-	tombstone := row(api.Question, `{"image_hashes_json":"[\"`+shaTombstone+`\"]"}`)
-	deleted := now
-	tombstone.DeletedAt = &deleted
-
-	rows := map[RowKey]Row{
-		{"material", "m1"}: row(api.Material, `{"source_file_hash":"`+shaSource+`"}`),
-		{"material_page", "p1"}: row(api.MaterialPage,
-			`{"image_hash":"`+shaPage+`"}`),
-		{"question", "q1"}: row(api.Question,
-			`{"image_hashes_json":"[\"`+shaQuestion+`\"]"}`),
-		{"message", "g1"}: row(api.Message,
-			`{"image_hashes_json":"[\"`+shaMessage+`\"]"}`),
-		{"question", "q2"}: tombstone,
-		{"attempt", "a1"}: row(api.Attempt,
-			`{"image_hashes_json":"[\"`+strings.Repeat("6", 64)+`\"]"}`),
-	}
-
-	refs := ReferencedHashesFromRows(rows)
-	for _, sha := range []string{shaSource, shaPage, shaQuestion, shaMessage, strings.Repeat("6", 64)} {
-		if !refs[sha] {
-			t.Errorf("附件引用中的 %s 应计入引用", sha[:8])
-		}
-	}
-	if refs[shaTombstone] {
-		t.Error("墓碑行的旧载荷不应计入引用")
-	}
-
-}
 
 type orphanBatchStore struct {
 	Store
