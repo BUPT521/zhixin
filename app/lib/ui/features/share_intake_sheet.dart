@@ -665,7 +665,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
   }
 }
 
-/// 导入 PDF 前的确认：文件名、大小、名称、可选课程与端侧解析说明。
+/// 导入 PDF 前的确认：文件名、大小、名称、可选标签与端侧解析说明。
 ///
 /// 只展示元数据，不预先解析：解析在用户点“导入为材料”之后进行，取消或失败
 /// 都不写入材料，也不产生云端请求与积分。

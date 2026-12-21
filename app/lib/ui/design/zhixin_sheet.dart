@@ -489,7 +489,7 @@ class ZhixinSheet extends StatelessWidget {
 
 /// 面板内容的列表：高度按内容走，滚动交给面板自己，底部留一档留白。
 ///
-/// 筛选、选择课程与选择页码四处原先各写一份同样的 `ListView`；现在只留这一处，
+/// 筛选、选择标签与选择页码四处原先各写一份同样的 `ListView`；现在只留这一处，
 /// 调用方只给 [children]，不再各自重复配置滚动与内边距。
 class ZhixinSheetList extends StatelessWidget {
   const ZhixinSheetList({super.key, required this.children, this.padding});

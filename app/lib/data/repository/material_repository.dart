@@ -136,7 +136,7 @@ class MaterialRepository {
       'SELECT 1 FROM tag WHERE id = ? AND deleted_at IS NULL',
       [goalId],
     );
-    if (rows.isEmpty) throw ArgumentError('要归属的课程已不存在');
+    if (rows.isEmpty) throw ArgumentError('要归属的标签已不存在');
   }
 
   /// 页码行的字段与领域模型同名，只补时间解析。
@@ -208,7 +208,7 @@ class MaterialRepository {
   }
 
   Future<List<Material>> list({String? goalId}) async {
-    // 不传课程表示不限范围，查询按空参数关掉课程条件。
+    // 不传标签表示不限范围，查询按空参数关掉标签条件。
     final rows = await _db.selectGenerated(
       (db) => db.materialList(goalId).get(),
     );

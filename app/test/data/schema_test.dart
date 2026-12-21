@@ -433,7 +433,7 @@ void main() {
             row['target_id'] == 'g1',
       ),
       isTrue,
-      reason: 'v36 的课程归属要转成题目到常用标签的关联',
+      reason: 'v36 的标签归属要转成题目到常用标签的关联',
     );
     final tags = await selectRows(upgraded, 'tag');
     expect(tags.single['id'], 'g1');
@@ -532,7 +532,7 @@ void main() {
     expect(
       (await selectRows(upgraded, 'tag')).single['name'],
       '旧版目标',
-      reason: '旧版课程改写成常用标签',
+      reason: '旧版标签改写成常用标签',
     );
     expect(
       (await selectRows(upgraded, 'material_page')).single['content'],

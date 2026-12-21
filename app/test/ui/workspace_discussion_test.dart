@@ -340,7 +340,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('新讨论发消息前可以先选课程，随第一条消息写进记录', (tester) async {
+  testWidgets('新讨论发消息前可以先选标签，随第一条消息写进记录', (tester) async {
     await openApp(tester);
     await tester.runAsync(() => scope!.study.plan.addGoal(title: '期末复习'));
     final navigator = tester.state<NavigatorState>(
@@ -353,11 +353,11 @@ void main() {
     );
     await settle(tester);
     // 还没有记录时上下文条已经在：目标与材料可先选，不再要等第一条消息发出。
-    expect(find.text('选择课程'), findsOneWidget);
+    expect(find.text('选择标签'), findsOneWidget);
     expect(find.text('选择材料'), findsOneWidget);
     expect(find.text('查找'), findsNothing, reason: '查找只在更多菜单里');
 
-    await tester.tap(find.text('选择课程'));
+    await tester.tap(find.text('选择标签'));
     await settle(tester);
     await tester.tap(find.text('期末复习').last);
     await settle(tester);

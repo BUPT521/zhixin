@@ -1,6 +1,6 @@
 /// 各界面首屏订阅的数据表：写入这些表之后，对应的一屏整份重读一次（ADR-0014）。
 abstract final class ScreenTables {
-  /// 首页摘要：今日待复习、进行中讨论、待办、材料与课程。
+  /// 首页摘要：今日待复习、进行中讨论、待办、材料与标签。
   static const Set<String> home = {
     'question',
     'attempt',
@@ -12,7 +12,7 @@ abstract final class ScreenTables {
     'link',
   };
 
-  /// 单流对话工作区：主题、消息、题目、作答、材料、课程与撤销回执。
+  /// 单流对话工作区：主题、消息、题目、作答、材料、标签与撤销回执。
   static const Set<String> conversation = {
     'conversation',
     'message',
@@ -48,7 +48,7 @@ abstract final class ScreenTables {
     'link',
   };
 
-  /// 材料列表：材料行、页码与所属课程。
+  /// 材料列表：材料行、页码与所属标签。
   static const Set<String> materialList = {
     'material',
     'material_page',
@@ -72,6 +72,6 @@ abstract final class ScreenTables {
   /// 待办事项列表。
   static const Set<String> planItems = {'plan_item', 'link'};
 
-  /// 统计页读取的课程与设置。
+  /// 统计页读取的标签与设置。
   static const Set<String> studyStats = {'tag', 'app_meta', 'link'};
 }

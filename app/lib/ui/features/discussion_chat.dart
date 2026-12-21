@@ -50,7 +50,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.emptyHint = '提出问题、拍一道题或导入一份材料即可开始。上方可以先选课程和材料，不选也行。',
+    this.emptyHint = '提出问题、拍一道题或导入一份材料即可开始。上方可以先选标签和材料，不选也行。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -538,7 +538,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
               _controller.onConversationError(context, error, stack),
           builder: (context, data, loading) {
             final theme = context.zhixin;
-            // 手机横屏只有三百来点高：课程、材料与查找胶囊并进标题行，
+            // 手机横屏只有三百来点高：标签、材料与查找胶囊并进标题行，
             // 不再单独占一行，消息区多出一行高度。
             final inlineContext =
                 TabScaffold.hasShortBody(context) &&
@@ -620,7 +620,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                 if (bar == null) {
                                   return const SizedBox.shrink();
                                 }
-                                // 课程、材料、求助与查找这一行随记录读完才出现，按
+                                // 标签、材料、求助与查找这一行随记录读完才出现，按
                                 // 高度展开，消息列表不在一帧里被它挤下去。
                                 return ExpandReveal(
                                   visible: true,

@@ -265,7 +265,7 @@ class QuestionRepository {
     return question?.tags ?? const [];
   }
 
-  /// 把题目移到另一个常用标签（原“课程”）或移出；只改关联，不动题干与调度。
+  /// 把题目移到另一个常用标签（原“标签”）或移出；只改关联，不动题干与调度。
   Future<void> setGoal(
     String id,
     String? tagId, {

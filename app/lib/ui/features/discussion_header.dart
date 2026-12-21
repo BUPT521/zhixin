@@ -104,12 +104,12 @@ class DiscussionHeader extends StatelessWidget {
   }
 }
 
-/// 讨论页顶部的单行轻量上下文胶囊条：课程与材料。
+/// 讨论页顶部的单行轻量上下文胶囊条：标签与材料。
 ///
 /// 采用单行横向轻滑胶囊代替原先的多行换行状态栏，显著降低顶部视觉占位，
 /// 窄屏上不会折成三行挤压聊天区。
 ///
-/// 新讨论在发出第一条消息之前也显示这一行：课程与材料先记在页面上，随第一条
+/// 新讨论在发出第一条消息之前也显示这一行：标签与材料先记在页面上，随第一条
 /// 消息一起写进新记录，回答从第一句起就按所选材料取上下文。讨论内查找只在
 /// 更多菜单里给一处入口，这一行不再重复。
 ///
@@ -135,7 +135,7 @@ class DiscussionContextBar extends StatelessWidget {
   /// 并进标题行时的形态：不铺满整行、不带页边距，内容放不下时仍可横向轻滑。
   final bool inline;
 
-  /// 当前归属的课程；新讨论是发送前选好的课程。
+  /// 当前归属的标签；新讨论是发送前选好的标签。
   final String? goalId;
   final List<LearningGoal> goals;
 
@@ -209,7 +209,7 @@ class DiscussionContextBar extends StatelessWidget {
             ],
             _ContextPill(
               icon: FLucideIcons.flag,
-              label: goal?.title ?? '选择课程',
+              label: goal?.title ?? '选择标签',
               active: goal != null,
               onTap: sending ? null : onChooseGoal,
             ),

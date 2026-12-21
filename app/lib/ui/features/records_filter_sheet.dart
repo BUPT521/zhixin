@@ -26,7 +26,7 @@ Future<void> showRecordsMasterySheet(
   final picked = await showZhixinSheet<({QuestionMastery? value})>(
     context: context,
     title: '掌握度',
-    subtitle: '只筛学习库里的题目，标签、到期与课程筛选可以同时使用。',
+    subtitle: '只筛学习库里的题目，标签、到期与标签筛选可以同时使用。',
     detents: const [0.6, 0.9],
     builder: (sheet) => ZhixinSheetList(
       children: [
@@ -68,7 +68,7 @@ Future<void> showRecordsTagSheet(
   final picked = await showZhixinSheet<({String? value})>(
     context: context,
     title: '标签',
-    subtitle: '只筛学习库里的题目；标签随所选课程变化。',
+    subtitle: '只筛学习库里的题目；标签随所选标签变化。',
     detents: const [0.6, 0.9],
     builder: (sheet) => ZhixinSheetList(
       children: [

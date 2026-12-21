@@ -147,7 +147,7 @@ Future<String> ensureTag(
   return actual;
 }
 
-/// 设置主体的常用标签（原“课程”），同一时刻只保留一个。
+/// 设置主体的常用标签（原课程），同一时刻只保留一个。
 Future<void> setPinned(
   WriteTransaction txn,
   String table,
@@ -215,7 +215,7 @@ Future<void> setMaterial(
 
 /// 一个主体的关联汇总，供题目、讨论、材料、待办与记忆共用。
 class Relations {
-  /// 常用标签主键（原“课程”），按关联建立时间倒序。
+  /// 常用标签主键（原课程），按关联建立时间倒序。
   final pinned = <String>[];
 
   /// 细标签名称，按关联建立时间倒序。

@@ -16,7 +16,7 @@ void main() {
 
     final id = await receipts.create(
       actionKind: 'create_goal',
-      summary: '新建课程',
+      summary: '新建标签',
       undoPayloadJson: jsonEncode({'table': 'tag', 'row_id': 'goal-1'}),
     );
 
@@ -38,7 +38,7 @@ void main() {
     addTearDown(rig.close);
     await insertRow(rig.raw, 'tag', {
       'id': 'goal-1',
-      'name': '撤销课程',
+      'name': '撤销标签',
       'created_at': '2026-12-16 09:00:00',
       'updated_at': '2026-12-16 09:00:00',
     });
@@ -64,7 +64,7 @@ void main() {
     await insertRow(rig.raw, 'action_receipt', {
       'id': 'receipt-1',
       'action_kind': 'rename_goal',
-      'summary': '改名课程',
+      'summary': '改名标签',
       'undo_payload_json': jsonEncode({
         'version': 2,
         'changes': [
@@ -93,7 +93,7 @@ void main() {
     ]);
 
     expect(results.map((result) => result.message).toSet(), {
-      '已撤销：改名课程',
+      '已撤销：改名标签',
       '这次操作已经撤销过了',
     });
     final goal = (await selectRows(
@@ -102,7 +102,7 @@ void main() {
       where: 'id = ?',
       whereArgs: ['goal-1'],
     )).single;
-    expect(goal['name'], '撤销课程');
+    expect(goal['name'], '撤销标签');
     final receipt = (await selectRows(
       rig.raw,
       'action_receipt',

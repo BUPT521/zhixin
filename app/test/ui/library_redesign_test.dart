@@ -12,7 +12,7 @@ import 'package:zhixin/ui/shared/copy.dart';
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 学习库（讨论 / 材料 / 题目）的界面用例：页签顺序与默认页、课程筛选条、
+/// 学习库（讨论 / 材料 / 题目）的界面用例：页签顺序与默认页、标签筛选条、
 /// 题目行内筛选与材料页签。
 void main() {
   registerWorkspaceTests();
@@ -106,7 +106,7 @@ void main() {
 
   final fixedNow = DateTime(2026, 12, 17, 10);
 
-  testWidgets('学习库默认讨论页签，页签顺序为讨论、材料、题目，切换保留课程筛选与滚动位置', (tester) async {
+  testWidgets('学习库默认讨论页签，页签顺序为讨论、材料、题目，切换保留标签筛选与滚动位置', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     final seeded = await tester.runAsync(() async {
       final goalA = await createGoal('高等数学', targetDate: '2026-12-31');
@@ -189,10 +189,10 @@ void main() {
       [recordsTabDiscussions, recordsTabMaterials, recordsTabQuestions],
     );
     expect(segmented.selected, RecordsTab.discussions);
-    // 课程筛选条：全部课程、进行中的课程与新建课程。
+    // 标签筛选条：全部标签、进行中的标签与新建标签。
     expect(find.byKey(const ValueKey('records-goal-chip-all')), findsOneWidget);
-    expect(find.text('全部课程'), findsOneWidget);
-    expect(find.text('新建课程'), findsOneWidget);
+    expect(find.text('全部标签'), findsOneWidget);
+    expect(find.text('新建标签'), findsOneWidget);
     expect(
       find.byKey(ValueKey('records-goal-chip-${seeded!.goalA}')),
       findsOneWidget,
@@ -207,7 +207,7 @@ void main() {
     expect(find.text('矩阵秩的讨论'), findsOneWidget);
     expect(find.text('高数讲义'), findsNothing);
     expect(find.text('求极限'), findsNothing);
-    // 选中的课程胶囊与全应用选中态一致：主色浅底配主色文字。
+    // 选中的标签胶囊与全应用选中态一致：主色浅底配主色文字。
     BoxDecoration chipDecoration(String key) =>
         tester
                 .widget<Container>(
@@ -228,7 +228,7 @@ void main() {
       colors.surface,
     );
 
-    // 选第一门课程：三个页签同时按这门课程收窄。
+    // 选第一门标签：三个页签同时按这门标签收窄。
     await tester.tap(find.byKey(ValueKey('records-goal-chip-${seeded.goalA}')));
     await settle(tester);
     await pumpUntil(tester, find.text('极限的直观理解'));
@@ -268,23 +268,23 @@ void main() {
       closeTo(offset, 1),
     );
 
-    // 再点已选中的课程：打开课程操作面板，不再有主动抽查入口。
+    // 再点已选中的标签：打开标签操作面板，不再有主动抽查入口。
     await tester.tap(find.byKey(ValueKey('records-goal-chip-${seeded.goalA}')));
     await settle(tester);
-    expect(find.text('修改课程'), findsOneWidget);
-    expect(find.text('删除课程'), findsOneWidget);
+    expect(find.text('修改标签'), findsOneWidget);
+    expect(find.text('删除标签'), findsOneWidget);
     expect(find.text('主动抽查'), findsNothing);
     expect(find.textContaining('截止 2026-12-31'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await settle(tester);
 
-    // 长按未选中的课程同样打开面板，且不改变当前筛选。
+    // 长按未选中的标签同样打开面板，且不改变当前筛选。
     await tester.longPress(
       find.byKey(ValueKey('records-goal-chip-${seeded.goalB}')),
     );
     await settle(tester);
-    expect(find.text('修改课程'), findsOneWidget);
-    expect(find.text('删除课程'), findsOneWidget);
+    expect(find.text('修改标签'), findsOneWidget);
+    expect(find.text('删除标签'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await settle(tester);
     expect(find.text('求极限'), findsOneWidget);
@@ -292,32 +292,32 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('新建课程后课程条刷新并选中新课程，课程筛选空态给出清除出口', (tester) async {
+  testWidgets('新建标签后标签条刷新并选中新标签，标签筛选空态给出清除出口', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     await tester.runAsync(() => createQuestion('已有的一道题'));
     await settle(tester);
     await openLibrary(tester);
-    await pumpUntil(tester, find.text('新建课程'));
+    await pumpUntil(tester, find.text('新建标签'));
 
     await tester.tap(find.byKey(const ValueKey('records-goal-chip-add')));
     await settle(tester);
-    expect(find.text('新建课程'), findsWidgets);
+    expect(find.text('新建标签'), findsWidgets);
     await tester.enterText(editableFields().first, '线代复习');
     await settle(tester);
     await tester.tap(find.text('保存'));
     await settle(tester);
     await pumpUntil(tester, find.text('线代复习'));
 
-    // 新课程出现在筛选条并被选中；默认讨论页签里这门课程还没有讨论。
+    // 新标签出现在筛选条并被选中；默认讨论页签里这门标签还没有讨论。
     final chip = find.byKey(
       ValueKey(
         'records-goal-chip-${(await tester.runAsync(() => scope!.testing.tasks.goals()))!.single.id}',
       ),
     );
     expect(chip, findsOneWidget);
-    expect(find.text('这个课程下还没有讨论'), findsOneWidget);
+    expect(find.text('这个标签下还没有讨论'), findsOneWidget);
 
-    // 题目页签同样按课程筛空，清除筛选回到全部课程。
+    // 题目页签同样按标签筛空，清除筛选回到全部标签。
     await selectTab(tester, recordsTabQuestions);
     expect(find.text('没有符合筛选的题目'), findsOneWidget);
     await tester.tap(find.text('清除筛选'));
@@ -328,7 +328,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('课程面板可以改名与删除，删除课程不清空下属讨论、题目与材料', (tester) async {
+  testWidgets('标签面板可以改名与删除，删除标签不清空下属讨论、题目与材料', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     final seeded = await tester.runAsync(() async {
       final goal = await createGoal('高等数学', targetDate: '2026-12-31');
@@ -354,28 +354,28 @@ void main() {
     await openLibrary(tester);
     await pumpUntil(tester, find.text('极限为什么重要'));
 
-    // 改名：面板入口与对话框都按课程称呼。
+    // 改名：面板入口与对话框都按标签称呼。
     await tester.longPress(
       find.byKey(ValueKey('records-goal-chip-${seeded!.goal}')),
     );
     await settle(tester);
-    await tester.tap(find.text('修改课程'));
+    await tester.tap(find.text('修改标签'));
     await settle(tester);
-    expect(find.text('修改课程'), findsWidgets);
+    expect(find.text('修改标签'), findsWidgets);
     await tester.enterText(editableFields().first, '高数复习');
     await settle(tester);
     await tester.tap(find.text('保存'));
     await settle(tester);
     await pumpUntil(tester, find.text('高数复习'));
 
-    // 删除：确认句写明不清空下属内容，课程消失但内容都在。
+    // 删除：确认句写明不清空下属内容，标签消失但内容都在。
     await tester.longPress(
       find.byKey(ValueKey('records-goal-chip-${seeded.goal}')),
     );
     await settle(tester);
-    await tester.tap(find.text('删除课程'));
+    await tester.tap(find.text('删除标签'));
     await settle(tester);
-    expect(find.textContaining('删除课程不清空下属讨论、题目与材料'), findsOneWidget);
+    expect(find.textContaining('删除标签不清空下属讨论、题目与材料'), findsOneWidget);
     await tester.tap(find.text('删除'));
     await settle(tester);
     await pumpUntilGone(tester, find.text('高数复习'));
@@ -485,7 +485,7 @@ void main() {
     expect(find.text('以后才复习的一道'), findsNothing);
     expect(find.text('已到期的一道'), findsNothing);
 
-    // 到期筛选不影响讨论：切到讨论页签仍按课程筛选而不是到期。
+    // 到期筛选不影响讨论：切到讨论页签仍按标签筛选而不是到期。
     await selectTab(tester, recordsTabDiscussions);
     expect(find.byType(RecordsPage), findsOneWidget);
     expect(tester.takeException(), isNull);

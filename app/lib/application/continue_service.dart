@@ -20,7 +20,7 @@ class NowHome {
   /// 未完成的待办与到期复习题目。
   final NowActivity activity;
 
-  /// 题目、材料、讨论、待办与课程都还没有时，首屏显示三条起步动作。
+  /// 题目、材料、讨论、待办与标签都还没有时，首屏显示三条起步动作。
   final bool libraryEmpty;
 }
 

@@ -169,13 +169,13 @@ class DiscussionController extends ChangeNotifier {
     return title.isEmpty ? '已带入材料' : title;
   }
 
-  /// 新讨论发出第一条消息之前选好的课程，随第一条消息写进新记录。
+  /// 新讨论发出第一条消息之前选好的标签，随第一条消息写进新记录。
   String? _pendingGoalId;
 
-  /// 新讨论还没有记录可订阅，课程列表在第一次点课程胶囊时单独读一次。
+  /// 新讨论还没有记录可订阅，标签列表在第一次点标签胶囊时单独读一次。
   List<LearningGoal> _loadedGoals = const [];
 
-  /// 顶部课程胶囊上的课程：已有记录按记录，新讨论按发送前的选择。
+  /// 顶部标签胶囊上的标签：已有记录按记录，新讨论按发送前的选择。
   String? get goalId {
     final current = record;
     return current != null ? current.goalId : _pendingGoalId;
@@ -747,8 +747,8 @@ class DiscussionController extends ChangeNotifier {
       context,
       goals: goals,
       initialGoalId: current.goalId,
-      title: '选择课程',
-      note: '课程为可选项；更改归属会保留已有记录。',
+      title: '选择标签',
+      note: '标签为可选项；更改归属会保留已有记录。',
     );
     if (choice == null || _disposed || !context.mounted) return;
     final service = AppScope.of(context).chat.discussion;
@@ -761,7 +761,7 @@ class DiscussionController extends ChangeNotifier {
           context,
           error,
           stack,
-          action: '修改这条讨论的课程',
+          action: '修改这条讨论的标签',
           kind: 'discussion_goal',
           kept: '原来的归属没有改动',
           next: retryReselect,
@@ -770,7 +770,7 @@ class DiscussionController extends ChangeNotifier {
     }
   }
 
-  /// 新讨论还没有记录：课程先记在页面上，第一条消息发出时随新记录一起写入。
+  /// 新讨论还没有记录：标签先记在页面上，第一条消息发出时随新记录一起写入。
   Future<void> _choosePendingGoal(BuildContext context) async {
     final List<LearningGoal> loaded;
     try {
@@ -782,7 +782,7 @@ class DiscussionController extends ChangeNotifier {
           context,
           error,
           stack,
-          action: '读取课程列表',
+          action: '读取标签列表',
           kind: 'discussion_goal_list',
           kept: '这条讨论还没有归属，可以直接提问',
           next: retryNext,
@@ -796,8 +796,8 @@ class DiscussionController extends ChangeNotifier {
       context,
       goals: loaded,
       initialGoalId: _pendingGoalId,
-      title: '选择课程',
-      note: '课程为可选项；发出第一条消息时一起保存。',
+      title: '选择标签',
+      note: '标签为可选项；发出第一条消息时一起保存。',
     );
     if (choice == null || _disposed || !context.mounted) return;
     _pendingGoalId = choice.goalId;

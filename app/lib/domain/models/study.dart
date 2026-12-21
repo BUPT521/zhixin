@@ -1,11 +1,11 @@
-/// 课程与待办事项（01 第 4 章）。
+/// 标签与待办事项（01 第 4 章）。
 library;
 
 import '../rules/coded_enum.dart';
 
-/// 课程（01 `learning_goal`）。
+/// 标签（01 `tag`）。
 ///
-/// 只承载名称与可选截止日期，用于学习库分组筛选与按课程统计。
+/// 只承载名称与可选截止日期，用于学习库分组筛选与按标签统计。
 class LearningGoal {
   const LearningGoal({
     required this.id,

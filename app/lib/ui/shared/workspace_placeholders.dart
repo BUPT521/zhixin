@@ -58,7 +58,7 @@ class EmptyState extends StatelessWidget {
 /// 同一种圆角与填充色的卡片。
 ///
 /// 外面再包一层撑满宽度的盒子，放在可滚动的列表里时不会按文字的固有宽度缩窄；
-/// 记录、材料、事项与课程四类列表的空态因此同宽、同位置。
+/// 记录、材料、事项与标签四类列表的空态因此同宽、同位置。
 class EmptyCard extends StatelessWidget {
   const EmptyCard({
     super.key,

@@ -363,7 +363,7 @@ void main() {
     // 目标操作面板在最窄屏与放大文字下不溢出。
     await tester.longPress(find.byKey(ValueKey('records-goal-chip-$goalId')));
     await settle(tester);
-    expect(find.text('修改课程'), findsOneWidget);
+    expect(find.text('修改标签'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.binding.handlePopRoute();
     await settle(tester);

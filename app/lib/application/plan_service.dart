@@ -11,7 +11,7 @@ import 'service_runtime.dart';
 import 'todo_merge.dart';
 import 'user_failure.dart';
 
-/// 极简待办事项与课程管理（ADR-0121、ADR-0154）。
+/// 极简待办事项与标签管理（ADR-0121、ADR-0154）。
 class PlanService {
   PlanService({
     required this.tasks,
@@ -83,7 +83,7 @@ class PlanService {
       );
       await receipts?.create(
         actionKind: 'add_goal',
-        summary: '新建课程：${title.trim()}',
+        summary: '新建标签：${title.trim()}',
         undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
@@ -152,7 +152,7 @@ class PlanService {
   }) {
     return transactions.run((txn) async {
       final goal = await tasks.goalById(id, transaction: txn);
-      if (goal == null) throw const UserFailure('未找到这个课程');
+      if (goal == null) throw const UserFailure('未找到这个标签');
       await tasks.updateGoal(
         id,
         title: title,
@@ -165,13 +165,13 @@ class PlanService {
 
   Future<WriteResult> deleteGoal(String id) => transactions.run((txn) async {
     final goal = await tasks.goalById(id, transaction: txn);
-    if (goal == null) return const WriteResult.skipped('这个课程已不存在');
+    if (goal == null) return const WriteResult.skipped('这个标签已不存在');
     final undo = UndoChanges(txn);
     await undo.capture('tag', id, only: {'deleted_at'});
     await tasks.deleteGoal(id, transaction: txn);
     await receipts?.create(
       actionKind: 'delete_goal',
-      summary: '删除课程：${goal.title}',
+      summary: '删除标签：${goal.title}',
       undoPayloadJson: await undo.encode(),
       transaction: txn,
     );

@@ -37,7 +37,7 @@ class _ThreadTier {
   final bool includeUnassigned;
 }
 
-/// 跨次综合：沿当前讨论、同一道题、这份材料页与用户选定的课程找齐作答。
+/// 跨次综合：沿当前讨论、同一道题、这份材料页与用户选定的标签找齐作答。
 class CrossSessionService {
   CrossSessionService({required this.repository});
 

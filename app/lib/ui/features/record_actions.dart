@@ -23,7 +23,7 @@ class RecordActions {
   /// 页面传进来的上下文；对话框与提示都从这里取主题。
   final BuildContext context;
 
-  /// 改归属时列出的课程。
+  /// 改归属时列出的标签。
   final List<LearningGoal> goals;
 
   /// 写入成功之后的回调；记录页由订阅带回重读，查找页据此按当前条件重查。
@@ -58,8 +58,8 @@ class RecordActions {
       context,
       goals: goals,
       initialGoalId: record.goalId,
-      title: '这条讨论属于哪个课程',
-      note: '课程用于筛选与整理，已有讨论保持原样。',
+      title: '这条讨论属于哪个标签',
+      note: '标签用于筛选与整理，已有讨论保持原样。',
     );
     if (choice == null || !context.mounted) return;
     try {
@@ -72,7 +72,7 @@ class RecordActions {
           context,
           error,
           stack,
-          action: '更改讨论的课程',
+          action: '更改讨论的标签',
           kind: 'records_goal',
           kept: '原来的归属没有改动',
           next: retryReselect,

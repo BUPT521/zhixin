@@ -84,7 +84,7 @@ LIMIT ?
     ];
   }
 
-  /// 整库是否还没有任何学习内容：题目、材料、讨论、事项与课程都为空。
+  /// 整库是否还没有任何学习内容：题目、材料、讨论、事项与标签都为空。
   Future<bool> isLibraryEmpty() async {
     final rows = await _db.rawQuery('''
 SELECT

@@ -166,7 +166,7 @@ void main() {
     });
     await settle(tester);
 
-    // 底栏只有对话、学习库与我的；安排不再单独占一栏，课程与题目都收在学习库里。
+    // 底栏只有对话、学习库与我的；安排不再单独占一栏，标签与题目都收在学习库里。
     final bar = tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar));
     expect(bar.items.map((item) => item.label).toList(), [
       tabDialogue,

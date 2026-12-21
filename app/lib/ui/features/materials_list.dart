@@ -83,10 +83,10 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
   }
 }
 
-/// 改一份材料的归属：读课程、选一门、写入并回执；列表行与详情页共用这一条。
+/// 改一份材料的归属：读标签、选一门、写入并回执；列表行与详情页共用这一条。
 ///
 /// 两处原先各写一遍同样的读取、选择与写入，诊断分类和保留说明已经分叉；现在只
-/// 留一处，改归属失败时两处给同一句说明，归属保持修改前的课程。
+/// 留一处，改归属失败时两处给同一句说明，归属保持修改前的标签。
 Future<void> changeMaterialGoal(BuildContext context, Material material) async {
   final scope = AppScope.of(context);
   final List<LearningGoal> goals;
@@ -100,7 +100,7 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
         context,
         error,
         stack,
-        action: '读取课程列表',
+        action: '读取标签列表',
         kind: 'materials_goals',
         kept: '材料的归属没有改动',
         next: retryNext,
@@ -113,8 +113,8 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
     context,
     goals: goals,
     initialGoalId: material.goalId,
-    title: '这份材料属于哪个课程',
-    note: '可选择课程，也可将材料用于独立讨论。',
+    title: '这份材料属于哪个标签',
+    note: '可选择标签，也可将材料用于独立讨论。',
   );
   if (choice == null || !context.mounted) return;
   try {
@@ -138,7 +138,7 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
         stack,
         action: '调整这份材料的归属',
         kind: 'material_set_goal',
-        kept: '材料的归属仍是修改前的课程',
+        kept: '材料的归属仍是修改前的标签',
         next: retryNext,
       ),
     );
@@ -159,7 +159,7 @@ class MaterialList extends StatefulWidget {
 
 class MaterialListState extends State<MaterialList>
     with FailureReporting<MaterialList> {
-  /// 材料列表的订阅：材料、页码与课程任一被写入之后由数据层整份重读。
+  /// 材料列表的订阅：材料、页码与标签任一被写入之后由数据层整份重读。
   ///
   /// 导入、加页、更正与从详情返回之后不再由页面重读，刷新按钮与切回材料页签
   /// 只是换一条新流（ADR-0014）。
@@ -206,7 +206,7 @@ class MaterialListState extends State<MaterialList>
 
   void _clearNotice() => clearNotice(_notice, () => _notice = null);
 
-  /// 打开导入对话框之前读一次课程列表；归属选项只在打开对话框时用得到。
+  /// 打开导入对话框之前读一次标签列表；归属选项只在打开对话框时用得到。
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
       loadMaterialGoalChoices(context);
 
@@ -233,7 +233,7 @@ class MaterialListState extends State<MaterialList>
       final choice = await showGoalChoice(
         context,
         goals: goals,
-        title: '这份 PDF 属于哪个课程',
+        title: '这份 PDF 属于哪个标签',
         note: '将在本机逐页提取文字层，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
       );
       if (choice == null || !mounted) return;
@@ -410,7 +410,7 @@ class MaterialListState extends State<MaterialList>
       final choice = await showGoalChoice(
         context,
         goals: goals,
-        title: '这份 PPT 属于哪个课程',
+        title: '这份 PPT 属于哪个标签',
         note: '每张幻灯片算一页，将在本机提取形状文字、表格文字与备注。',
       );
       if (choice == null || !mounted) return;

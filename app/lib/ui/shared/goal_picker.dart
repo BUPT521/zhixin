@@ -9,16 +9,16 @@ import '../../domain/models/study.dart';
 /// 没有归属时的统一写法；00 与 02 文档都写“无归属”，界面不再写“单独记录”。
 const goalUnassigned = '无归属';
 
-/// 归属的课程已经删除时的统一写法。
-const goalDeleted = '课程已删除';
+/// 归属的标签已经删除时的统一写法。
+const goalDeleted = '标签已删除';
 
 /// 表单里选择归属时的标签；选项本身见 [goalChoiceOptionsFrom]。
-const goalSelectLabel = '课程（可选）';
+const goalSelectLabel = '标签（可选）';
 
-/// 一条内容归属的课程名称：没有归属、课程已删除与正常三种情况各一句。
+/// 一条内容归属的标签名称：没有归属、标签已删除与正常三种情况各一句。
 ///
-/// 记录页、安排页、两个查找页与材料页原先各写一份，同一个已经删除的课程会读出
-/// “课程已删除”与“已删除的课程”两种说法，材料页还把它当成“无归属”。名称只从
+/// 记录页、安排页、两个查找页与材料页原先各写一份，同一个已经删除的标签会读出
+/// “标签已删除”与“已删除的标签”两种说法，材料页还把它当成“无归属”。名称只从
 /// 这里取，页面不再自己拼。
 String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
   if (goalId == null) return goalUnassigned;
@@ -28,20 +28,20 @@ String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
   return goalDeleted;
 }
 
-/// 一条内容归属课程在标签上的写法：正常课程是“课程：名称”，没有归属与已经
-/// 删除各用 [goalNameOf] 给的那一句，不再在前面重复“课程：”。
+/// 一条内容在标签胶囊上的写法：正常标签是“标签：名称”，没有归属与已经
+/// 删除各用 [goalNameOf] 给的那一句，不再在前面重复“标签：”。
 String goalTagLabel(Iterable<LearningGoal> goals, String? goalId) {
   final name = goalNameOf(goals, goalId);
-  return name == goalUnassigned || name == goalDeleted ? name : '课程：$name';
+  return name == goalUnassigned || name == goalDeleted ? name : '标签：$name';
 }
 
-/// 一次明确的归属选择；`goalId` 为空表示不归属任何课程。
+/// 一次明确的归属选择；`goalId` 为空表示不归属任何标签。
 ///
 /// 选择器、下拉与提交都用这一个容器，页面不再各自用 0 当哨兵。
 class GoalChoice {
   const GoalChoice(this.goalId);
 
-  /// 不归属任何课程。
+  /// 不归属任何标签。
   static const unassigned = GoalChoice(null);
 
   final String? goalId;
@@ -54,7 +54,7 @@ class GoalChoice {
   int get hashCode => goalId.hashCode;
 }
 
-/// 材料导入等处只缓存课程的编号、名称与是否有效，选项只列仍然有效的课程。
+/// 材料导入等处只缓存标签的编号、名称与是否有效，选项只列仍然有效的标签。
 Map<GoalChoice, String> goalChoiceOptionsFrom(
   Iterable<({String id, String title, bool active})> goals,
 ) => {
@@ -70,8 +70,8 @@ Future<GoalChoice?> showGoalChoice(
   BuildContext context, {
   required List<LearningGoal> goals,
   String? initialGoalId,
-  String title = '选择课程',
-  String note = '可选择一门课程，也可只把内容保存在本机。',
+  String title = '选择标签',
+  String note = '可选择标签，也可只把内容保存在本机。',
 }) {
   return showZhixinSheet<GoalChoice>(
     context: context,

@@ -417,7 +417,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       case ZhixinLinkKind.materialPage:
         return '来自$day 材料';
       case ZhixinLinkKind.learningGoal:
-        return '来自$day 课程';
+        return '来自$day 标签';
       case ZhixinLinkKind.message:
         return '来自$day 消息';
       case ZhixinLinkKind.planItem:

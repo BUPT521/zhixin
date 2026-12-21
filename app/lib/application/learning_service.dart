@@ -946,24 +946,24 @@ class LearningService {
     });
   }
 
-  /// 把题目移到另一个课程或移出课程；只改归属，不动题干与调度。
+  /// 把题目移到另一个标签或移出标签；只改归属，不动题干与调度。
   Future<WriteResult> setQuestionGoal(String questionId, String? goalId) {
     return transactions.run((txn) async {
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) throw const UserFailure('未找到这道题');
       if (question.goalId == goalId) {
-        return const WriteResult.skipped('这道题已经在这个课程里');
+        return const WriteResult.skipped('这道题已经在这个标签里');
       }
       if (goalId != null) {
         final goal = await tasks.goalById(goalId, transaction: txn);
-        if (goal == null) throw const UserFailure('未找到这个课程');
+        if (goal == null) throw const UserFailure('未找到这个标签');
       }
       final undo = UndoChanges(txn);
       await undo.capture('question', questionId, only: {'updated_at'});
       await questions.setGoal(questionId, goalId, transaction: txn);
       await receipts.create(
         actionKind: 'set_question_goal',
-        summary: goalId == null ? '移出课程' : '移动题目到课程',
+        summary: goalId == null ? '移出标签' : '移动题目到标签',
         undoPayloadJson: await undo.encode(),
         transaction: txn,
       );

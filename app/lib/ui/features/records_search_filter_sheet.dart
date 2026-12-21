@@ -7,10 +7,10 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 
-/// 记录查找的筛选面板：查找范围按“本机全部记录、一个课程、一份材料”三组列出。
+/// 记录查找的筛选面板：查找范围按“本机全部记录、一个标签、一份材料”三组列出。
 ///
 /// 与记录列表的筛选面板（`records_filter_sheet.dart`）分开：列表页筛的是作答
-/// 状态与课程归属，查找页筛的是这一次查找的范围，选项来源与作用都不同。选中
+/// 状态与标签归属，查找页筛的是这一次查找的范围，选项来源与作用都不同。选中
 /// 一项就生效并收起面板；已经筛过时标题右侧给出“清除”。范围只影响这一次查找，
 /// 回答时使用的范围由当前讨论决定，这一句写在面板副标题里，不随选项滚动。
 Future<void> showRecordsSearchFilterSheet(
@@ -53,7 +53,7 @@ Future<void> showRecordsSearchFilterSheet(
             ],
           ),
           if (goals.isNotEmpty) ...[
-            const ZhixinSheetSection(title: '课程'),
+            const ZhixinSheetSection(title: '标签'),
             GroupCard(
               children: [
                 for (final goal in goals)

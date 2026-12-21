@@ -6,7 +6,7 @@ import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
 
-/// 新建或修改课程的一次输入。
+/// 新建或修改标签的一次输入。
 class GoalDraft {
   const GoalDraft({required this.title, this.dueDate});
 
@@ -14,7 +14,7 @@ class GoalDraft {
   final DateTime? dueDate;
 }
 
-/// 新建课程或按 [initial] 预填编辑名称与可选截止日期。
+/// 新建标签或按 [initial] 预填编辑名称与可选截止日期。
 Future<GoalDraft?> showGoalDialog(
   BuildContext context, {
   LearningGoal? initial,
@@ -63,7 +63,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   void _save() {
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '先写一个课程名称再保存。' : null;
+      _titleError = title.isEmpty ? '先写一个标签名称再保存。' : null;
     });
     if (_titleError != null) return;
     Navigator.of(context).pop(GoalDraft(title: title, dueDate: _due));
@@ -73,7 +73,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return ZhixinDialogLayout(
-      title: Text(_editing ? '修改课程' : '新建课程'),
+      title: Text(_editing ? '修改标签' : '新建标签'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -82,7 +82,7 @@ class _GoalDialogState extends State<_GoalDialog> {
               controller: _title,
               onChange: (_) => setState(() => _titleError = null),
             ),
-            label: const Text('课程名称'),
+            label: const Text('标签名称'),
             hint: '期中前过完极限与连续',
             error: _titleError == null ? null : Text(_titleError!),
           ),

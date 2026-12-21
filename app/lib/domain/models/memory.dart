@@ -72,7 +72,7 @@ class Memory {
     ZhixinLinkKind.attempt => '作答',
     ZhixinLinkKind.material => '材料',
     ZhixinLinkKind.materialPage => '材料页',
-    ZhixinLinkKind.learningGoal => '课程',
+    ZhixinLinkKind.learningGoal => '标签',
     ZhixinLinkKind.message => '消息',
     ZhixinLinkKind.planItem => '待办',
     ZhixinLinkKind.memory => '记忆',

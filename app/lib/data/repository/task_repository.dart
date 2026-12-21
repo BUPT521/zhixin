@@ -10,7 +10,7 @@ import '../../domain/rules/uuid_v7.dart';
 
 /// 标签与极简待办（01 `tag` / `plan_item`，ADR-0154 决定 3、清单 B5）。
 ///
-/// 原“课程”是常用标签：只承载名称与可选截止日期，显示在学习库筛选条上；
+/// 常用标签是原来课程一级的分组：只承载名称与可选截止日期，显示在学习库筛选条上；
 /// 事项只保留标题、待办与已完成两态、可选开始日期以及与题目或材料的关联，
 /// 关联写在 `link` 表里。
 class TaskRepository {
@@ -26,7 +26,7 @@ class TaskRepository {
     Future<T> Function(WriteTransaction txn) action,
   ) => transaction == null ? _tx.run(action) : action(transaction);
 
-  /// 常用标签按原“课程”的领域模型返回，界面字段保持不变。
+  /// 常用标签按原课程的领域模型返回，界面字段保持不变。
   static LearningGoal goalFromRow(TagRow row) => LearningGoal(
     id: row.id,
     title: row.name,
@@ -75,7 +75,7 @@ class TaskRepository {
     ];
   }
 
-  // ---- 常用标签（原“课程”） ----
+  // ---- 常用标签（原课程） ----
 
   Future<List<LearningGoal>> activeGoals() async {
     final rows = await _db.selectGenerated((db) => db.activeGoals().get());

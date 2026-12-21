@@ -762,7 +762,7 @@ class DiscussionService {
   Future<WriteResult> setGoal(String conversationId, String? goalId) async {
     if (goalId != null) {
       final goal = await tasks.goalById(goalId);
-      if (goal == null) throw const UserFailure('未找到这个课程');
+      if (goal == null) throw const UserFailure('未找到这个标签');
     }
     return transactions.run((txn) async {
       await conversations.setGoal(conversationId, goalId, transaction: txn);

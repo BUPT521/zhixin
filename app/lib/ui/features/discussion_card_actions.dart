@@ -19,7 +19,7 @@ import '../design/zhixin_toast.dart';
 /// 讨论页的卡片操作：开始作答、转存为笔记、记忆卡片与改动回执。
 ///
 /// 页面原来把这些流程与 State 的 setState 写在一起，建议、记忆与回执各自拼
-/// 失败说明；现在收进一个普通控制器，页面只保留确认框（选择课程）与渲染。
+/// 失败说明；现在收进一个普通控制器，页面只保留确认框（选择标签）与渲染。
 /// 每一步的说明仍由 [describeFailure] 写，控制器只把结果交回页面的提示位。
 class DiscussionCardActions {
   DiscussionCardActions({

@@ -51,7 +51,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     userText: '我能把 2(x+3) 展成 2x+3 吗？',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
     requiredText: [
-      '不要要求用户先建立课程或贴标签',
+      '不要要求用户先建立标签或贴标签',
       'propose_citations 只在确实依据了材料页原文时提交',
       '依据本轮提供的记录',
       '本次材料：（没有带入）',

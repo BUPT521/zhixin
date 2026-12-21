@@ -166,7 +166,7 @@ void main() {
     final db = await openZhixinDatabase(path: dbPath, clock: clock);
     await insertRow(db, 'tag', {
       'id': 'goal-before-reset',
-      'name': '清空前的课程',
+      'name': '清空前的标签',
       'created_at': '2026-12-20T02:00:00.000Z',
       'updated_at': '2026-12-20T02:00:00.000Z',
     });
