@@ -18,6 +18,7 @@ import 'navigation.dart';
 import 'now_widgets.dart' show dashboardMaxWidth;
 import 'persona_dialog.dart';
 import 'restore_flow.dart';
+import 'sync_conflicts_sheet.dart';
 import '../shared/tab_aware_state.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
@@ -206,6 +207,50 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     if (mounted) await _load(keepNotice: true);
   }
 
+  /// 打开冲突面板；处理之后重读账号卡，条数与同步位置都以库里的结果为准。
+  Future<void> _openSyncConflicts() async {
+    final services = AppScope.of(context).accountServices;
+    final summary = await services.sync.conflicts();
+    if (!mounted) return;
+    if (summary.items.isEmpty) {
+      await _load(keepNotice: true);
+      return;
+    }
+    final action = await showSyncConflictsSheet(context, summary: summary);
+    if (!mounted || action == null) return;
+    try {
+      if (action == SyncConflictsAction.retry) {
+        final result = await services.sync.retryConflicts();
+        if (!mounted) return;
+        showToast(
+          context,
+          result.moved
+              ? (result.scheduled ? '已回退同步位置，正在重新同步' : '已回退同步位置，下次同步会重试')
+              : '冲突记录已经清空',
+        );
+      } else {
+        await services.sync.ignoreConflicts();
+        if (!mounted) return;
+        showToast(context, '已忽略同步冲突记录');
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '处理同步冲突',
+          kind: 'mine_sync_conflicts',
+          kept: '同步冲突记录与本机学习数据没有改动',
+          next: retryNext,
+        ),
+      );
+    }
+    if (mounted) await _load(keepNotice: true);
+  }
+
   Future<void> _exportBackup() async {
     if (_exportingBackup) return;
     AppScope.of(context).recordTelemetryFeature('import_export');
@@ -337,6 +382,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                         onSignIn: () => _push(openAccount),
                         onManage: () => _push(openAccount),
                         onSync: _syncNow,
+                        onConflicts: _openSyncConflicts,
                       ),
               ),
               if (_notice case final notice?)
@@ -444,6 +490,7 @@ class _AccountCard extends StatelessWidget {
     required this.onSignIn,
     required this.onManage,
     required this.onSync,
+    required this.onConflicts,
   });
 
   final AccountSnapshot? account;
@@ -454,6 +501,7 @@ class _AccountCard extends StatelessWidget {
   final VoidCallback onSignIn;
   final VoidCallback onManage;
   final VoidCallback onSync;
+  final VoidCallback onConflicts;
 
   @override
   Widget build(BuildContext context) {
@@ -523,6 +571,20 @@ class _AccountCard extends StatelessWidget {
             ] else ...[
               SizedBox(height: theme.space.md),
               _Figure(label: '上次同步', value: _lastSynced()),
+              if ((sync?.conflictCount ?? 0) > 0) ...[
+                SizedBox(height: theme.space.sm),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: forui.FButton(
+                    key: const ValueKey('mine-sync-conflicts'),
+                    mainAxisSize: MainAxisSize.min,
+                    variant: forui.FButtonVariant.outline,
+                    onPress: onConflicts,
+                    prefix: const Icon(FLucideIcons.triangleAlert),
+                    child: Text('${sync!.conflictCount} 条同步冲突待处理'),
+                  ),
+                ),
+              ],
               SizedBox(height: theme.space.md),
               HairlineDivider(color: theme.colors.outlineVariant),
               SizedBox(height: theme.space.md),

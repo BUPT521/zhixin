@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import '../../domain/models/sync_conflict.dart';
 import '../../domain/models/server_models.dart';
 import '../db/drift/tables.dart' show syncedTableNames;
 import '../db/raw_executor.dart';
@@ -17,18 +20,52 @@ const String syncLastSyncedMetaKey = 'sync_last_synced_at';
 /// 标记区分“其他设备已经写过云端”和“本机首推只完成了一部分”。
 const String syncBaselinePushMetaKey = 'sync_baseline_push_started';
 
-/// 拉取的行与本机已有记录在唯一键上冲突。
-///
-/// 整页事务已经回滚，游标不前进、本机不覆盖；消息提示用户核对两端数据，
-/// 避免把约束错误当成未知故障或悄悄跳过这一行。
-class SyncRowConflict implements Exception {
-  const SyncRowConflict(this.tableName, this.rowId);
+/// 同步冲突行隔离记录所在 `app_meta` 键（ADR-0158）。
+const String syncConflictsMetaKey = 'sync_conflicts';
 
-  final String tableName;
-  final String rowId;
+SyncConflictSummary _decodeConflicts(String? raw) {
+  if (raw == null || raw.isEmpty) return const SyncConflictSummary();
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return const SyncConflictSummary();
+    final items =
+        <SyncConflict>[
+              for (final item in decoded['items'] as List? ?? const [])
+                if (item is Map)
+                  SyncConflict.fromJson(item.cast<String, Object?>()),
+            ]
+            .where(
+              (item) =>
+                  item.tableName.isNotEmpty &&
+                  item.rowId.isNotEmpty &&
+                  item.serverSeq > 0,
+            )
+            .toList(growable: false);
+    return SyncConflictSummary(
+      items: items,
+      truncated: decoded['truncated'] == true,
+    );
+  } catch (_) {
+    // 记录只用于查看与重试；本机键损坏时按没有记录处理，不阻塞同步状态。
+    return const SyncConflictSummary();
+  }
+}
 
-  @override
-  String toString() => '同步的 $tableName 记录（$rowId）与本机现有记录的唯一键冲突，请核对两端数据后再同步';
+String _encodeConflicts(SyncConflictSummary summary) => jsonEncode({
+  'truncated': summary.truncated,
+  'items': [for (final item in summary.items) item.toJson()],
+});
+
+/// 约束类失败的面向用户说明；不是可以逐行隔离的约束错误时返回空。
+String? _constraintReason(Object error) {
+  if (isUniqueConstraintError(error)) return '唯一键与本机已有记录重复';
+  final detail = sqliteConstraintDetail(error);
+  if (detail == null) return null;
+  final text = detail.toUpperCase();
+  if (text.contains('NOT NULL')) return '缺少本机表要求的字段';
+  if (text.contains('CHECK')) return '取值不符合本机表的检查约束';
+  if (text.contains('FOREIGN KEY')) return '关联的记录在本机不存在';
+  return '不符合本机表的约束';
 }
 
 /// 待推送的行与本地游标（01 `sync_outbox`、`app_meta`）。
@@ -131,6 +168,63 @@ class SyncRepository {
     txn.touchTable('app_meta');
   });
 
+  /// 本机隔离的冲突行；同步状态与冲突面板共用这一份读取。
+  Future<SyncConflictSummary> conflicts() async {
+    final raw = await _db.selectGenerated(
+      (db) => db.appMetaValue(syncConflictsMetaKey).getSingleOrNull(),
+    );
+    return _decodeConflicts(raw);
+  }
+
+  /// 只清空隔离记录，不改游标，也不重新拉取。
+  Future<void> clearConflicts() => _tx.run(_clearConflicts);
+
+  /// 清空隔离记录并把游标回退到最早一条冲突之前。
+  ///
+  /// 返回是否真的回退了游标；没有记录时不改动库。本机业务行不改写，已经同步
+  /// 过的后续行会在下一轮拉取时重新应用。
+  Future<bool> retryConflicts() => _tx.run((txn) async {
+    final summary = await _readConflicts(txn.executor);
+    if (summary.items.isEmpty) return false;
+    final current = await _cursor(txn.executor);
+    final earliest = summary.earliestServerSeq!;
+    final target = earliest > 0 ? earliest - 1 : 0;
+    final seq = target < current.lastSeq ? target : current.lastSeq;
+    await _clearConflicts(txn);
+    if (seq == current.lastSeq) return false;
+    await _save(txn, seq, current.generation);
+    return true;
+  });
+
+  Future<SyncConflictSummary> _readConflicts(RawExecutor executor) async {
+    final raw = await executor.selectGenerated(
+      (db) => db.appMetaValue(syncConflictsMetaKey).getSingleOrNull(),
+    );
+    return _decodeConflicts(raw);
+  }
+
+  Future<void> _writeConflicts(
+    WriteTransaction txn,
+    SyncConflictSummary summary,
+  ) async {
+    if (summary.items.isEmpty) return _clearConflicts(txn);
+    await txn.executor.writeGenerated(
+      (db) => db.saveAppMetadata(
+        syncConflictsMetaKey,
+        _encodeConflicts(summary),
+        txn.stamp,
+      ),
+    );
+    txn.touchTable('app_meta');
+  }
+
+  Future<void> _clearConflicts(WriteTransaction txn) async {
+    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
+      syncConflictsMetaKey,
+    ]);
+    txn.touchTable('app_meta');
+  }
+
   Future<({int lastSeq, int generation})> _cursor(RawExecutor db) async {
     Future<int> read(String key) async {
       final value = await db.selectGenerated(
@@ -180,6 +274,7 @@ class SyncRepository {
     if (pending.isNotEmpty) {
       throw StateError('接收库还有待推记录，不能登记云端游标');
     }
+    await _clearConflicts(txn);
     await _save(txn, head, generation);
   });
 
@@ -194,6 +289,7 @@ class SyncRepository {
     ]);
     txn.touchTable('sync_outbox');
     txn.touchTable('action_receipt');
+    await _clearConflicts(txn);
     await _save(txn, 0, 0);
     await txn.executor.writeGenerated(
       (db) => db.saveAppMetadata('sync_restore_pending', '1', txn.stamp),
@@ -207,6 +303,7 @@ class SyncRepository {
     await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
       syncLastSyncedMetaKey,
     ]);
+    await _clearConflicts(txn);
     await _save(txn, 0, 0);
   });
 
@@ -326,8 +423,9 @@ class SyncRepository {
 
   /// 同一事务写入远端页和游标，遇到本机待推送行时保留原游标。
   ///
-  /// [prepare] 在同一事务里先落本页附件等前置数据：页内任何一行失败时，
-  /// 附件登记随整页一起回滚，游标停在原处。
+  /// [prepare] 在同一事务里先落本页附件等前置数据：页内结构或协议错误时，
+  /// 附件登记与整页一起回滚，游标停在原处；唯一键、CHECK 等本机约束错误只
+  /// 隔离该行并记在 `app_meta`（ADR-0158），本页其余行与游标照常推进。
   ///
   /// 远端各行的服务端序号由最近一次写入决定，父行更新得晚就可能排在子行
   /// 后面，甚至落在下一页。外键检查因此在应用这一页时暂时关闭，页内其它
@@ -350,6 +448,40 @@ class SyncRepository {
       final schemas = <String, List<Map<String, Object?>>>{};
       if (prepare != null) await prepare(txn.executor);
       var seq = after;
+      final conflicts = <SyncConflict>[];
+      var conflictsTruncated = false;
+      var conflictsLoaded = false;
+
+      // 记录在第一次遇到约束错误时才读，整页没有冲突时不多一次往返。
+      Future<void> recordConflict(SyncRowData row, String reason) async {
+        if (!conflictsLoaded) {
+          final existing = await _readConflicts(txn.executor);
+          conflicts.addAll(existing.items);
+          conflictsTruncated = existing.truncated;
+          conflictsLoaded = true;
+        }
+        // 同一行同一次拉取重试时不重复累计，只刷新记录时间与原因。
+        conflicts.removeWhere(
+          (item) =>
+              item.tableName == row.tableName &&
+              item.rowId == row.rowId &&
+              item.serverSeq == row.serverSeq,
+        );
+        conflicts.add(
+          SyncConflict(
+            tableName: row.tableName,
+            rowId: row.rowId,
+            serverSeq: row.serverSeq,
+            reason: reason,
+            recordedAt: txn.stamp,
+          ),
+        );
+        while (conflicts.length > syncConflictLimit) {
+          conflicts.removeAt(0);
+          conflictsTruncated = true;
+        }
+      }
+
       for (final row in page.rows) {
         if (row.serverSeq <= seq ||
             row.serverSeq > page.head ||
@@ -377,22 +509,21 @@ class SyncRepository {
         try {
           await _apply(txn, row, columns);
         } catch (error, stack) {
-          if (isUniqueConstraintError(error)) {
-            Error.throwWithStackTrace(
-              SyncRowConflict(row.tableName, row.rowId),
-              stack,
-            );
+          // 唯一键、CHECK 等约束错误只影响这一行：记下原因后跳过，游标照常
+          // 推进；缺列、类型错误与坏载荷在进入这里之前已经整页拒绝。
+          final reason = _constraintReason(error);
+          if (reason == null) {
+            Error.throwWithStackTrace(error, stack);
           }
-          final detail = sqliteConstraintDetail(error);
-          if (detail != null) {
-            Error.throwWithStackTrace(
-              FormatException('同步行不符合本机约束：${row.tableName}（$detail）'),
-              stack,
-            );
-          }
-          rethrow;
+          await recordConflict(row, reason);
         }
         seq = row.serverSeq;
+      }
+      if (conflicts.isNotEmpty) {
+        await _writeConflicts(
+          txn,
+          SyncConflictSummary(items: conflicts, truncated: conflictsTruncated),
+        );
       }
       if (page.hasMore
           ? (seq == after || seq >= page.head)
