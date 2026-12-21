@@ -1522,6 +1522,50 @@ void main() {
     );
   });
 
+  test('正式批改不接受工具时不再补发只能得到正文的请求', () async {
+    var requests = 0;
+    final service = await serviceWith(
+      MockClient((request) async {
+        requests++;
+        return http.Response(
+          jsonEncode({
+            'error': {'message': 'tools are not supported'},
+          }),
+          400,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    // 批改只认 grade_attempt 的结构化结果；纯正文既不能落库也不能算批改成功，
+    // 因此这一轮不再补一次无工具的请求，直接把工具失败交给上层说明
+    // （AgentLoop 方案 §2.1、ADR-0154）。400 按响应失败处理。
+    await expectLater(
+      service.ask(
+        context: BuddyContext(
+          now: DateTime(2026, 11, 7, 20),
+          mode: BuddyMode.grade,
+          question: const Question(id: 'q1', stem: '求 f(2) 的值。'),
+          attempt: const Attempt(
+            id: 'a1',
+            questionId: 'q1',
+            answerText: '2+1=3',
+          ),
+        ),
+        history: const [],
+        text: '批改这次作答',
+      ),
+      throwsA(
+        isA<LlmException>().having(
+          (error) => error.failure,
+          'failure',
+          LlmFailure.badResponse,
+        ),
+      ),
+    );
+    expect(requests, 1);
+  });
+
   test('兜底请求沿用取消令牌，用户停下之后不再当成普通失败', () async {
     var requests = 0;
     final cancel = LlmCancelToken();

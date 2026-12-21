@@ -44,4 +44,8 @@ class BuddyCapabilities {
   final bool gradeAttempt;
   final bool getAttempts;
   final bool planContext;
+
+  /// 这一模式的成功结果必须由工具交付。批改没有 `grade_attempt` 结论时只有
+  /// 正文，不能算批改成功，也不为它补发一次只能得到正文的请求（ADR-0154）。
+  bool get requiresToolResult => gradeAttempt;
 }
