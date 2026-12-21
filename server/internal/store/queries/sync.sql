@@ -109,7 +109,9 @@ SELECT EXISTS (
 
 -- ---- 未引用附件回收（不依赖 sync_asset_ref） ----
 
--- 创建时间早于 before 且未在任何活跃同步行里被引用的附件哈希，供定期回收扫描。
+-- 创建时间早于 before 且未在四类声明引用列（material.source_file_hash、
+-- material_page.image_hash、question/message.image_hashes_json）里被引用的附件哈希。
+-- 拆成三个 NOT EXISTS 以分别命中 sync_row 上的部分表达式索引。
 -- name: UnreferencedAttachmentsBefore :many
 SELECT a.user_id, a.sha256
 FROM attachment a
@@ -119,12 +121,28 @@ WHERE a.created_at < sqlc.arg(before)
     WHERE r.user_id = a.user_id
       AND r.deleted_at IS NULL
       AND r.payload IS NOT NULL
-      AND r.table_name IN ('material', 'material_page', 'question', 'message')
-      AND (
-        r.payload->>'source_file_hash' = a.sha256
-        OR r.payload->>'image_hash' = a.sha256
-        OR position(a.sha256 in COALESCE(r.payload->>'image_hashes_json', '')) > 0
-      )
+      AND r.table_name = 'material'
+      AND r.payload->>'source_file_hash' IS NOT NULL
+      AND r.payload->>'source_file_hash' = a.sha256
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_row r
+    WHERE r.user_id = a.user_id
+      AND r.deleted_at IS NULL
+      AND r.payload IS NOT NULL
+      AND r.table_name = 'material_page'
+      AND r.payload->>'image_hash' IS NOT NULL
+      AND r.payload->>'image_hash' = a.sha256
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_row r
+    WHERE r.user_id = a.user_id
+      AND r.deleted_at IS NULL
+      AND r.payload IS NOT NULL
+      AND r.table_name IN ('question', 'message')
+      AND r.payload->>'image_hashes_json' IS NOT NULL
+      AND r.payload->>'image_hashes_json' <> '[]'
+      AND position(a.sha256 in (r.payload->>'image_hashes_json')) > 0
   )
 ORDER BY a.created_at, a.user_id, a.sha256
 LIMIT sqlc.arg(row_limit);
@@ -143,12 +161,28 @@ WHERE a.user_id = sqlc.arg(user_id)
     WHERE r.user_id = a.user_id
       AND r.deleted_at IS NULL
       AND r.payload IS NOT NULL
-      AND r.table_name IN ('material', 'material_page', 'question', 'message')
-      AND (
-        r.payload->>'source_file_hash' = a.sha256
-        OR r.payload->>'image_hash' = a.sha256
-        OR position(a.sha256 in COALESCE(r.payload->>'image_hashes_json', '')) > 0
-      )
+      AND r.table_name = 'material'
+      AND r.payload->>'source_file_hash' IS NOT NULL
+      AND r.payload->>'source_file_hash' = a.sha256
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_row r
+    WHERE r.user_id = a.user_id
+      AND r.deleted_at IS NULL
+      AND r.payload IS NOT NULL
+      AND r.table_name = 'material_page'
+      AND r.payload->>'image_hash' IS NOT NULL
+      AND r.payload->>'image_hash' = a.sha256
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM sync_row r
+    WHERE r.user_id = a.user_id
+      AND r.deleted_at IS NULL
+      AND r.payload IS NOT NULL
+      AND r.table_name IN ('question', 'message')
+      AND r.payload->>'image_hashes_json' IS NOT NULL
+      AND r.payload->>'image_hashes_json' <> '[]'
+      AND position(a.sha256 in (r.payload->>'image_hashes_json')) > 0
   )
 FOR UPDATE OF a;
 

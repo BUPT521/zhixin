@@ -142,6 +142,18 @@ CREATE TABLE sync_row (
   PRIMARY KEY (user_id, table_name, row_id)
 );
 CREATE INDEX idx_sync_row_cursor ON sync_row (user_id, server_seq);
+-- 支撑未引用附件回收的四类声明引用查询（material.source_file_hash、
+-- material_page.image_hash、question/message.image_hashes_json）。
+CREATE INDEX sync_row_material_source_hash_idx
+  ON sync_row (user_id, (payload->>'source_file_hash'))
+  WHERE deleted_at IS NULL AND payload IS NOT NULL AND table_name = 'material' AND payload->>'source_file_hash' IS NOT NULL;
+CREATE INDEX sync_row_material_page_image_hash_idx
+  ON sync_row (user_id, (payload->>'image_hash'))
+  WHERE deleted_at IS NULL AND payload IS NOT NULL AND table_name = 'material_page' AND payload->>'image_hash' IS NOT NULL;
+CREATE INDEX sync_row_attachment_list_idx
+  ON sync_row (user_id, table_name)
+  WHERE deleted_at IS NULL AND payload IS NOT NULL AND table_name IN ('question', 'message')
+    AND payload->>'image_hashes_json' IS NOT NULL AND payload->>'image_hashes_json' <> '[]';
 
 -- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标
 -- 与首次、最近出现时间。Sync v2 不再维护快照压缩门槛列。清空云端数据时整表清掉，
@@ -410,6 +422,7 @@ CREATE TABLE attachment (
   PRIMARY KEY (user_id, sha256)
 );
 CREATE INDEX attachment_probe_idx ON attachment (COALESCE(probe_at, created_at), user_id, sha256);
+CREATE INDEX attachment_created_idx ON attachment (created_at, user_id, sha256);
 
 CREATE TABLE pdf_page_cache (
   sha256       TEXT NOT NULL,

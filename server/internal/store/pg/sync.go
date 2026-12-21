@@ -441,7 +441,10 @@ func (s *Store) UnreferencedAttachmentsBefore(ctx context.Context, before time.T
 	return out, nil
 }
 
-const reclaimObjectRemoveTimeout = 15 * time.Second
+// reclaimObjectRemoveTimeout 控制在持有 sync_account 与 attachment 行锁期间删除
+// 对象字节的最长等待时间：保持在默认 ZHIXIN_DB_LOCK_TIMEOUT（10s）以内，避免对象存储
+// 抖动时导致同账号并发推送或重传等锁超时；超时后保留索引行，等待下一轮回收重试。
+const reclaimObjectRemoveTimeout = 5 * time.Second
 
 func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha string, before time.Time) error {
 	at, err := pgTime(before)

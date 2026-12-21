@@ -53,7 +53,7 @@ var (
 	fkRefRe             = regexp.MustCompile(`(?is)\bREFERENCES\s+([a-z_][a-z0-9_]*)\s*\(\s*([a-z_][a-z0-9_]*)\s*\)(?:\s+ON\s+DELETE\s+(CASCADE|SET NULL|RESTRICT|NO ACTION))?`)
 	// checkTokenRe 保留运算符与关键字，CHECK 比对因此能区分 a <= 100 与 a > 100。
 	// 字符串字面量整体保留，正则里的方括号不会被当成数组。
-	checkTokenRe = regexp.MustCompile(`'(?:[^']|'')*'|[a-z_][a-z0-9_]*|[0-9]+(?:\.[0-9]+)?|>=|<=|<>|!=|::|=|>|<|~|!~|\(|\)|\[|\]|,`)
+	checkTokenRe = regexp.MustCompile(`'(?:[^']|'')*'|[a-z_][a-z0-9_]*|[0-9]+(?:\.[0-9]+)?|->>|->|>=|<=|<>|!=|::|=|>|<|~|!~|\(|\)|\[|\]|,`)
 )
 
 // parseSchema 读出 schema.sql 的全部表、列类型/空性/默认值、索引与约束，供启动核对（Z12）。
