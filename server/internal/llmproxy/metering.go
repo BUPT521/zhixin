@@ -136,6 +136,8 @@ func (p *Proxy) logRouteUsage(ctx context.Context, ev routeUsageEvent) {
 	case !ev.result.success:
 		outcome = "failed"
 	}
+	p.metrics.IncLLMAttempt(string(ev.kind), outcome, ev.first)
+	p.metrics.AddLLMCostMicroYuan(string(ev.kind), ev.costMicroYuan)
 	p.log.Info("llm route usage",
 		slog.String("request_id", httpx.RequestIDFrom(ctx)),
 		slog.String("day", ev.day),

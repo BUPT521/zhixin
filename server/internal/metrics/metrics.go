@@ -25,9 +25,17 @@ const ContentType = "text/plain; version=0.0.4; charset=utf-8"
 // against unexpected route cardinality.
 const maxRouteMethodKeys = 512
 
+// maxLLMSeriesKeys caps distinct (model, provider_id) histogram series.
+const maxLLMSeriesKeys = 256
+
 // durationBuckets defines HTTP request duration histogram upper bounds (seconds).
 var durationBuckets = []float64{
 	0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60,
+}
+
+// llmFirstOutputBuckets defines LLM streaming first-output latency bounds (seconds).
+var llmFirstOutputBuckets = []float64{
+	0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60,
 }
 
 // BuildInfo describes static process metadata exported via zhixin_build_info.
@@ -49,6 +57,15 @@ type DBStats struct {
 	AcquireDuration   time.Duration
 }
 
+// NowPayQueueStats mirrors the in-process NowPay meter queue backlog snapshot.
+type NowPayQueueStats struct {
+	ChargeDepth  int
+	ChargeCap    int
+	RefreshDepth int
+	RefreshCap   int
+	InFlight     int
+}
+
 type statusKey struct {
 	method string
 	route  string
@@ -60,13 +77,34 @@ type routeKey struct {
 	route  string
 }
 
+type llmRouteKey struct {
+	model      string
+	providerID string
+}
+
+type llmAttemptKey struct {
+	kind         string
+	outcome      string
+	firstAttempt string
+}
+
+type syncOpKey struct {
+	op      string
+	outcome string
+}
+
+type reconcileRunKey struct {
+	scope   string
+	outcome string
+}
+
 type histogramData struct {
 	buckets []uint64
 	count   uint64
 	sum     float64
 }
 
-// Registry aggregates process, HTTP and optional database pool metrics.
+// Registry aggregates process, HTTP, database pool and business metrics.
 type Registry struct {
 	build     BuildInfo
 	startedAt time.Time
@@ -75,10 +113,24 @@ type Registry struct {
 	dbStatsMu sync.RWMutex
 	dbStatsFn func() DBStats
 
-	mu        sync.Mutex
-	requests  map[statusKey]uint64
-	respBytes map[routeKey]uint64
-	durations map[routeKey]*histogramData
+	nowpayStatsMu sync.RWMutex
+	nowpayStatsFn func() NowPayQueueStats
+
+	mu                   sync.Mutex
+	requests             map[statusKey]uint64
+	respBytes            map[routeKey]uint64
+	durations            map[routeKey]*histogramData
+	llmFirstOutput       map[llmRouteKey]*histogramData
+	llmAttempts          map[llmAttemptKey]uint64
+	llmCostMicroYuan     map[string]uint64
+	pdfCachePages        map[string]uint64
+	syncOps              map[syncOpKey]uint64
+	syncRows             map[string]uint64
+	reconcileRuns        map[reconcileRunKey]uint64
+	reconcileHandled     map[string]uint64
+	reconcileLastSuccess map[string]float64
+	nowpayQueueDropped   map[string]uint64
+	nowpayPointsCharged  uint64
 }
 
 // New creates a new metric registry initialized with static build metadata.
@@ -87,11 +139,21 @@ func New(build BuildInfo) *Registry {
 		build.GoVersion = runtime.Version()
 	}
 	return &Registry{
-		build:     build,
-		startedAt: time.Now(),
-		requests:  make(map[statusKey]uint64),
-		respBytes: make(map[routeKey]uint64),
-		durations: make(map[routeKey]*histogramData),
+		build:                build,
+		startedAt:            time.Now(),
+		requests:             make(map[statusKey]uint64),
+		respBytes:            make(map[routeKey]uint64),
+		durations:            make(map[routeKey]*histogramData),
+		llmFirstOutput:       make(map[llmRouteKey]*histogramData),
+		llmAttempts:          make(map[llmAttemptKey]uint64),
+		llmCostMicroYuan:     make(map[string]uint64),
+		pdfCachePages:        make(map[string]uint64),
+		syncOps:              make(map[syncOpKey]uint64),
+		syncRows:             make(map[string]uint64),
+		reconcileRuns:        make(map[reconcileRunKey]uint64),
+		reconcileHandled:     make(map[string]uint64),
+		reconcileLastSuccess: make(map[string]float64),
+		nowpayQueueDropped:   make(map[string]uint64),
 	}
 }
 
@@ -103,6 +165,153 @@ func (r *Registry) SetDBStats(fn func() DBStats) {
 	r.dbStatsMu.Lock()
 	r.dbStatsFn = fn
 	r.dbStatsMu.Unlock()
+}
+
+// SetNowPayQueueStats registers a callback invoked on scrape to read queue depth.
+func (r *Registry) SetNowPayQueueStats(fn func() NowPayQueueStats) {
+	if r == nil {
+		return
+	}
+	r.nowpayStatsMu.Lock()
+	r.nowpayStatsFn = fn
+	r.nowpayStatsMu.Unlock()
+}
+
+// ObserveLLMFirstOutput records streaming time-to-first-output for a route.
+func (r *Registry) ObserveLLMFirstOutput(model, providerID string, duration time.Duration) {
+	if r == nil {
+		return
+	}
+	secs := duration.Seconds()
+	if secs < 0 {
+		secs = 0
+	}
+	key := llmRouteKey{
+		model:      normalizeLabel(model, "unknown"),
+		providerID: normalizeLabel(providerID, "unknown"),
+	}
+	r.mu.Lock()
+	if _, exists := r.llmFirstOutput[key]; !exists && len(r.llmFirstOutput) >= maxLLMSeriesKeys {
+		key = llmRouteKey{model: "other", providerID: "other"}
+	}
+	h := r.llmFirstOutput[key]
+	if h == nil {
+		h = &histogramData{buckets: make([]uint64, len(llmFirstOutputBuckets))}
+		r.llmFirstOutput[key] = h
+	}
+	h.count++
+	h.sum += secs
+	for i, bound := range llmFirstOutputBuckets {
+		if secs <= bound {
+			h.buckets[i]++
+		}
+	}
+	r.mu.Unlock()
+}
+
+// IncLLMAttempt records one upstream LLM route attempt or PDF parse settlement.
+func (r *Registry) IncLLMAttempt(kind, outcome string, firstAttempt bool) {
+	if r == nil {
+		return
+	}
+	key := llmAttemptKey{
+		kind:         normalizeLabel(kind, "unknown"),
+		outcome:      normalizeLabel(outcome, "unknown"),
+		firstAttempt: strconv.FormatBool(firstAttempt),
+	}
+	r.mu.Lock()
+	r.llmAttempts[key]++
+	r.mu.Unlock()
+}
+
+// AddLLMCostMicroYuan accumulates settled LLM cost in micro-yuan by kind.
+func (r *Registry) AddLLMCostMicroYuan(kind string, microYuan int64) {
+	if r == nil || microYuan <= 0 {
+		return
+	}
+	k := normalizeLabel(kind, "unknown")
+	r.mu.Lock()
+	r.llmCostMicroYuan[k] += uint64(microYuan)
+	r.mu.Unlock()
+}
+
+// AddPDFCachePages records cached page hits and misses for PDF fine parsing.
+func (r *Registry) AddPDFCachePages(hit, miss int) {
+	if r == nil || (hit <= 0 && miss <= 0) {
+		return
+	}
+	r.mu.Lock()
+	if hit > 0 {
+		r.pdfCachePages["hit"] += uint64(hit)
+	}
+	if miss > 0 {
+		r.pdfCachePages["miss"] += uint64(miss)
+	}
+	r.mu.Unlock()
+}
+
+// IncSyncOperation records one Sync v2 push/pull/rebaseline operation outcome.
+func (r *Registry) IncSyncOperation(op, outcome string) {
+	if r == nil {
+		return
+	}
+	key := syncOpKey{
+		op:      normalizeLabel(op, "unknown"),
+		outcome: normalizeLabel(outcome, "unknown"),
+	}
+	r.mu.Lock()
+	r.syncOps[key]++
+	r.mu.Unlock()
+}
+
+// AddSyncRows accumulates row counts processed by Sync v2 operations.
+func (r *Registry) AddSyncRows(op string, count int) {
+	if r == nil || count <= 0 {
+		return
+	}
+	k := normalizeLabel(op, "unknown")
+	r.mu.Lock()
+	r.syncRows[k] += uint64(count)
+	r.mu.Unlock()
+}
+
+// RecordReconcile records one object reconcile run outcome and handled objects.
+func (r *Registry) RecordReconcile(scope, outcome string, handled int, now time.Time) {
+	if r == nil {
+		return
+	}
+	s := normalizeLabel(scope, "unknown")
+	o := normalizeLabel(outcome, "unknown")
+	r.mu.Lock()
+	r.reconcileRuns[reconcileRunKey{scope: s, outcome: o}]++
+	if handled > 0 {
+		r.reconcileHandled[s] += uint64(handled)
+	}
+	if o == "ok" && !now.IsZero() {
+		r.reconcileLastSuccess[s] = float64(now.Unix())
+	}
+	r.mu.Unlock()
+}
+
+// IncNowPayQueueDropped counts tasks dropped because a NowPay queue was full.
+func (r *Registry) IncNowPayQueueDropped(queue string) {
+	if r == nil {
+		return
+	}
+	k := normalizeLabel(queue, "unknown")
+	r.mu.Lock()
+	r.nowpayQueueDropped[k]++
+	r.mu.Unlock()
+}
+
+// AddNowPayPointsCharged accumulates points reserved for NowPay deduction.
+func (r *Registry) AddNowPayPointsCharged(points int64) {
+	if r == nil || points <= 0 {
+		return
+	}
+	r.mu.Lock()
+	r.nowpayPointsCharged += uint64(points)
+	r.mu.Unlock()
 }
 
 // InFlightInc increments the active HTTP request gauge.
@@ -225,6 +434,19 @@ func (r *Registry) WritePrometheus(out io.Writer) error {
 		writeGauge(bw, "zhixin_db_pool_total_conns", "Total number of resources currently in the pool.", float64(st.TotalConns))
 	}
 
+	// NowPay queue stats
+	r.nowpayStatsMu.RLock()
+	npFn := r.nowpayStatsFn
+	r.nowpayStatsMu.RUnlock()
+	if npFn != nil {
+		nq := npFn()
+		writeGauge(bw, "zhixin_nowpay_charge_queue_depth", "Current number of pending NowPay charge tasks in queue.", float64(nq.ChargeDepth))
+		writeGauge(bw, "zhixin_nowpay_charge_queue_capacity", "Capacity of the NowPay charge queue.", float64(nq.ChargeCap))
+		writeGauge(bw, "zhixin_nowpay_refresh_queue_depth", "Current number of pending NowPay balance refresh tasks in queue.", float64(nq.RefreshDepth))
+		writeGauge(bw, "zhixin_nowpay_refresh_queue_capacity", "Capacity of the NowPay balance refresh queue.", float64(nq.RefreshCap))
+		writeGauge(bw, "zhixin_nowpay_charge_in_flight", "Number of deduplicated NowPay charge tasks in flight.", float64(nq.InFlight))
+	}
+
 	// HTTP in-flight
 	writeGauge(bw, "zhixin_http_requests_in_flight", "Current number of HTTP requests being served.", float64(r.inFlight.Load()))
 
@@ -319,7 +541,171 @@ func (r *Registry) WritePrometheus(out io.Writer) error {
 			m, rt, item.v.count)
 	}
 
+	r.writeBusinessMetrics(bw)
 	return bw.Flush()
+}
+
+func (r *Registry) writeBusinessMetrics(bw *bufio.Writer) {
+	r.mu.Lock()
+	llmHists := make([]struct {
+		k llmRouteKey
+		v histogramData
+	}, 0, len(r.llmFirstOutput))
+	for k, v := range r.llmFirstOutput {
+		llmHists = append(llmHists, struct {
+			k llmRouteKey
+			v histogramData
+		}{k: k, v: histogramData{buckets: append([]uint64(nil), v.buckets...), count: v.count, sum: v.sum}})
+	}
+	llmAttempts := make([]struct {
+		k llmAttemptKey
+		v uint64
+	}, 0, len(r.llmAttempts))
+	for k, v := range r.llmAttempts {
+		llmAttempts = append(llmAttempts, struct {
+			k llmAttemptKey
+			v uint64
+		}{k: k, v: v})
+	}
+	llmCosts := copyStringCounters(r.llmCostMicroYuan)
+	pdfPages := copyStringCounters(r.pdfCachePages)
+	syncOps := make([]struct {
+		k syncOpKey
+		v uint64
+	}, 0, len(r.syncOps))
+	for k, v := range r.syncOps {
+		syncOps = append(syncOps, struct {
+			k syncOpKey
+			v uint64
+		}{k: k, v: v})
+	}
+	syncRows := copyStringCounters(r.syncRows)
+	recRuns := make([]struct {
+		k reconcileRunKey
+		v uint64
+	}, 0, len(r.reconcileRuns))
+	for k, v := range r.reconcileRuns {
+		recRuns = append(recRuns, struct {
+			k reconcileRunKey
+			v uint64
+		}{k: k, v: v})
+	}
+	recHandled := copyStringCounters(r.reconcileHandled)
+	recLast := make([]struct {
+		k string
+		v float64
+	}, 0, len(r.reconcileLastSuccess))
+	for k, v := range r.reconcileLastSuccess {
+		recLast = append(recLast, struct {
+			k string
+			v float64
+		}{k: k, v: v})
+	}
+	npDropped := copyStringCounters(r.nowpayQueueDropped)
+	npPoints := r.nowpayPointsCharged
+	r.mu.Unlock()
+
+	sort.Slice(llmHists, func(i, j int) bool {
+		if llmHists[i].k.model != llmHists[j].k.model {
+			return llmHists[i].k.model < llmHists[j].k.model
+		}
+		return llmHists[i].k.providerID < llmHists[j].k.providerID
+	})
+	fmt.Fprintln(bw, "# HELP zhixin_llm_first_output_seconds LLM streaming time to first deliverable output in seconds.")
+	fmt.Fprintln(bw, "# TYPE zhixin_llm_first_output_seconds histogram")
+	for _, item := range llmHists {
+		model := escapeLabel(item.k.model)
+		prov := escapeLabel(item.k.providerID)
+		for i, bound := range llmFirstOutputBuckets {
+			fmt.Fprintf(bw, "zhixin_llm_first_output_seconds_bucket{model=\"%s\",provider_id=\"%s\",le=\"%s\"} %d\n",
+				model, prov, strconv.FormatFloat(bound, 'g', -1, 64), item.v.buckets[i])
+		}
+		fmt.Fprintf(bw, "zhixin_llm_first_output_seconds_bucket{model=\"%s\",provider_id=\"%s\",le=\"+Inf\"} %d\n",
+			model, prov, item.v.count)
+		fmt.Fprintf(bw, "zhixin_llm_first_output_seconds_sum{model=\"%s\",provider_id=\"%s\"} %s\n",
+			model, prov, strconv.FormatFloat(item.v.sum, 'g', -1, 64))
+		fmt.Fprintf(bw, "zhixin_llm_first_output_seconds_count{model=\"%s\",provider_id=\"%s\"} %d\n",
+			model, prov, item.v.count)
+	}
+
+	sort.Slice(llmAttempts, func(i, j int) bool {
+		if llmAttempts[i].k.kind != llmAttempts[j].k.kind {
+			return llmAttempts[i].k.kind < llmAttempts[j].k.kind
+		}
+		if llmAttempts[i].k.outcome != llmAttempts[j].k.outcome {
+			return llmAttempts[i].k.outcome < llmAttempts[j].k.outcome
+		}
+		return llmAttempts[i].k.firstAttempt < llmAttempts[j].k.firstAttempt
+	})
+	fmt.Fprintln(bw, "# HELP zhixin_llm_attempts_total Total number of LLM route attempts and PDF parse settlements.")
+	fmt.Fprintln(bw, "# TYPE zhixin_llm_attempts_total counter")
+	for _, item := range llmAttempts {
+		fmt.Fprintf(bw, "zhixin_llm_attempts_total{first_attempt=\"%s\",kind=\"%s\",outcome=\"%s\"} %d\n",
+			escapeLabel(item.k.firstAttempt), escapeLabel(item.k.kind), escapeLabel(item.k.outcome), item.v)
+	}
+
+	writeLabeledCounter(bw, "zhixin_llm_cost_micro_yuan_total", "Total settled LLM cost in micro-yuan.", "kind", llmCosts)
+	writeLabeledCounter(bw, "zhixin_pdf_cache_pages_total", "Total number of PDF pages hitting or missing page cache.", "result", pdfPages)
+
+	sort.Slice(syncOps, func(i, j int) bool {
+		if syncOps[i].k.op != syncOps[j].k.op {
+			return syncOps[i].k.op < syncOps[j].k.op
+		}
+		return syncOps[i].k.outcome < syncOps[j].k.outcome
+	})
+	fmt.Fprintln(bw, "# HELP zhixin_sync_operations_total Total number of Sync v2 push/pull/rebaseline operations.")
+	fmt.Fprintln(bw, "# TYPE zhixin_sync_operations_total counter")
+	for _, item := range syncOps {
+		fmt.Fprintf(bw, "zhixin_sync_operations_total{op=\"%s\",outcome=\"%s\"} %d\n",
+			escapeLabel(item.k.op), escapeLabel(item.k.outcome), item.v)
+	}
+	writeLabeledCounter(bw, "zhixin_sync_rows_total", "Total number of Sync v2 rows processed.", "op", syncRows)
+
+	sort.Slice(recRuns, func(i, j int) bool {
+		if recRuns[i].k.scope != recRuns[j].k.scope {
+			return recRuns[i].k.scope < recRuns[j].k.scope
+		}
+		return recRuns[i].k.outcome < recRuns[j].k.outcome
+	})
+	fmt.Fprintln(bw, "# HELP zhixin_reconcile_runs_total Total number of object store reconcile runs.")
+	fmt.Fprintln(bw, "# TYPE zhixin_reconcile_runs_total counter")
+	for _, item := range recRuns {
+		fmt.Fprintf(bw, "zhixin_reconcile_runs_total{outcome=\"%s\",scope=\"%s\"} %d\n",
+			escapeLabel(item.k.outcome), escapeLabel(item.k.scope), item.v)
+	}
+	writeLabeledCounter(bw, "zhixin_reconcile_handled_objects_total", "Total number of objects quarantined or purged by reconciliation.", "scope", recHandled)
+
+	sort.Slice(recLast, func(i, j int) bool { return recLast[i].k < recLast[j].k })
+	fmt.Fprintln(bw, "# HELP zhixin_reconcile_last_success_timestamp_seconds Unix timestamp of the last successful object reconcile run.")
+	fmt.Fprintln(bw, "# TYPE zhixin_reconcile_last_success_timestamp_seconds gauge")
+	for _, item := range recLast {
+		fmt.Fprintf(bw, "zhixin_reconcile_last_success_timestamp_seconds{scope=\"%s\"} %s\n",
+			escapeLabel(item.k), strconv.FormatFloat(item.v, 'f', 0, 64))
+	}
+
+	writeLabeledCounter(bw, "zhixin_nowpay_queue_dropped_total", "Total number of NowPay tasks dropped due to full queue.", "queue", npDropped)
+	writeCounter(bw, "zhixin_nowpay_points_charged_total", "Total number of NowPay points reserved for deduction.", float64(npPoints))
+}
+
+type labeledCounter struct {
+	k string
+	v uint64
+}
+
+func copyStringCounters(src map[string]uint64) []labeledCounter {
+	out := make([]labeledCounter, 0, len(src))
+	for k, v := range src {
+		out = append(out, labeledCounter{k: k, v: v})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].k < out[j].k })
+	return out
+}
+
+func writeLabeledCounter(w io.Writer, name, help, label string, items []labeledCounter) {
+	fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
+	for _, item := range items {
+		fmt.Fprintf(w, "%s{%s=\"%s\"} %d\n", name, label, escapeLabel(item.k), item.v)
+	}
 }
 
 // NewInternalMux builds a dedicated mux for /metrics and optional pprof
@@ -361,11 +747,15 @@ func normalizeMethod(method string) string {
 }
 
 func normalizeRoute(route string) string {
-	route = strings.TrimSpace(route)
-	if route == "" {
-		return "unmatched"
+	return normalizeLabel(route, "unmatched")
+}
+
+func normalizeLabel(value, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
 	}
-	return route
+	return value
 }
 
 func escapeLabel(s string) string {

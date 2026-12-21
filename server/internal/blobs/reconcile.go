@@ -5,8 +5,14 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/periodic"
+)
+
+const (
+	reconcilePageSize   = 1000
+	reconcileRunTimeout = 10 * time.Minute
 )
 
 // SetObjectStore 注入附件字节所在的对象存储。对账只处理 objectstore.AttachmentObjectPrefix
@@ -43,6 +49,12 @@ func (s *Service) SetLogger(log *slog.Logger) *Service {
 	return s
 }
 
+// SetMetrics 注入业务指标注册表；传 nil 时不导出指标。
+func (s *Service) SetMetrics(m *metrics.Registry) *Service {
+	s.metrics = m
+	return s
+}
+
 func (s *Service) logger() *slog.Logger {
 	if s.log != nil {
 		return s.log
@@ -63,21 +75,25 @@ func (s *Service) logger() *slog.Logger {
 //  4. 隔离区满 7 天的附件对象在本轮顺带删除并写结构化日志。
 func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	if !s.reconcileEnabled || s.objects == nil {
+		s.metrics.RecordReconcile("attachment", "skipped", 0, time.Time{})
 		return 0, nil
 	}
 	log := s.logger()
 	if s.hasInstallMarker != nil {
 		ok, err := s.hasInstallMarker(ctx)
 		if err != nil {
+			s.metrics.RecordReconcile("attachment", "error", 0, time.Time{})
 			return 0, err
 		}
 		if !ok {
 			log.Warn("skipping attachment reconcile: install marker missing")
+			s.metrics.RecordReconcile("attachment", "skipped", 0, time.Time{})
 			return 0, nil
 		}
 	}
 	keys, err := s.store.ListAllKeys(ctx)
 	if err != nil {
+		s.metrics.RecordReconcile("attachment", "error", 0, time.Time{})
 		return 0, err
 	}
 	if len(keys) == 0 {
@@ -85,11 +101,13 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 		if s.hasAccounts != nil {
 			hasAccounts, err = s.hasAccounts(ctx)
 			if err != nil {
+				s.metrics.RecordReconcile("attachment", "error", 0, time.Time{})
 				return 0, err
 			}
 		}
 		if !hasAccounts {
 			log.Warn("skipping attachment reconcile: database is empty")
+			s.metrics.RecordReconcile("attachment", "skipped", 0, time.Time{})
 			return 0, nil
 		}
 	}
@@ -99,14 +117,21 @@ func (s *Service) Reconcile(ctx context.Context) (int, error) {
 	for _, key := range keys {
 		live[key] = true
 	}
-	handled, err := objectstore.QuarantineOrphans(ctx, s.objects, objectstore.AttachmentObjectPrefix,
-		live, cutoff, now, log)
+	handled, err := objectstore.QuarantineOrphansPaged(ctx, s.objects, objectstore.AttachmentObjectPrefix,
+		func(key string) bool { return live[key] }, cutoff, now, log, reconcilePageSize)
 	if err != nil {
+		s.metrics.RecordReconcile("attachment", "error", handled, time.Time{})
 		return handled, err
 	}
 	purged, err := objectstore.PurgeQuarantine(ctx, s.objects,
 		[]string{objectstore.AttachmentObjectPrefix}, now, log)
-	return handled + purged, err
+	handled += purged
+	if err != nil {
+		s.metrics.RecordReconcile("attachment", "error", handled, time.Time{})
+		return handled, err
+	}
+	s.metrics.RecordReconcile("attachment", "ok", handled, now)
+	return handled, nil
 }
 
 // ReconcileLoop 在启动时对账一次，之后按间隔对账，直到 ctx 结束。间隔为 0 时
@@ -120,7 +145,9 @@ func (s *Service) ReconcileLoop(ctx context.Context, log *slog.Logger) {
 		return
 	}
 	periodic.Run(ctx, s.reconcileInterval, func() {
-		if _, err := s.Reconcile(ctx); err != nil {
+		runCtx, cancel := context.WithTimeout(ctx, reconcileRunTimeout)
+		defer cancel()
+		if _, err := s.Reconcile(runCtx); err != nil {
 			s.logger().Error("reconcile orphan attachment objects", slog.String("error", err.Error()))
 		}
 	})

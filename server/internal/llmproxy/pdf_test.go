@@ -19,6 +19,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
@@ -167,7 +168,7 @@ type pdfFakeBlobs struct {
 func (b *pdfFakeBlobs) Stat(_ context.Context, _, sha string) (int64, error) {
 	data, ok := b.files[sha]
 	if !ok {
-		return 0, errors.New("blob not found")
+		return 0, blobs.ErrNotFound
 	}
 	return int64(len(data)), nil
 }
@@ -175,7 +176,7 @@ func (b *pdfFakeBlobs) Stat(_ context.Context, _, sha string) (int64, error) {
 func (b *pdfFakeBlobs) Open(_ context.Context, _, sha string) (io.ReadCloser, int64, error) {
 	data, ok := b.files[sha]
 	if !ok {
-		return nil, 0, errors.New("blob not found")
+		return nil, 0, blobs.ErrNotFound
 	}
 	return io.NopCloser(bytes.NewReader(data)), int64(len(data)), nil
 }
@@ -431,4 +432,106 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 			t.Fatalf("over-quota request must not call upstream: calls=%d", parser.calls)
 		}
 	})
+
+	t.Run("non-ErrNotFound stat error returns 500 even if message says not found", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		parser := &pdfFakeParser{}
+		proxy := newPDFTestProxy(cfg, quota, pdfErrBlobs{err: errors.New("upstream route not found")}, nil, parser)
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500, got %d %s", rec.Code, rec.Body.String())
+		}
+		if len(quota.reserves) != 0 || parser.calls != 0 {
+			t.Fatalf("error must not reserve or call upstream: %+v calls=%d", quota, parser.calls)
+		}
+	})
+
+	t.Run("pdf buffer slot exhaustion returns 429 before reading body", func(t *testing.T) {
+		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+		blobsMap := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
+		parser := &pdfFakeParser{}
+		proxy := newPDFTestProxy(cfg, quota, blobsMap, nil, parser)
+		// Fill all buffer slots.
+		for range maxConcurrentPDFParses {
+			proxy.pdfSlots <- struct{}{}
+		}
+		defer func() {
+			for range maxConcurrentPDFParses {
+				<-proxy.pdfSlots
+			}
+		}()
+		rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+			t.Fatalf("expected 429 with Retry-After, got %d header=%q body=%s",
+				rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+		}
+		if len(quota.reserves) != 0 || parser.calls != 0 {
+			t.Fatalf("throttled request must not reserve or call upstream")
+		}
+	})
+}
+
+type pdfErrBlobs struct{ err error }
+
+func (b pdfErrBlobs) Stat(context.Context, string, string) (int64, error) { return 0, b.err }
+func (b pdfErrBlobs) Open(context.Context, string, string) (io.ReadCloser, int64, error) {
+	return nil, 0, b.err
+}
+
+type pdfCancelCacheBlobs struct {
+	*pdfFakeBlobs
+	saved    int
+	savedErr error
+}
+
+func (b *pdfCancelCacheBlobs) ReadPDFPages(context.Context, string, string, int, int) ([]CachedPDFPage, error) {
+	return nil, nil
+}
+
+func (b *pdfCancelCacheBlobs) SavePDFPages(ctx context.Context, _, _, _ string, pages []CachedPDFPage) error {
+	if err := ctx.Err(); err != nil {
+		b.savedErr = err
+		return err
+	}
+	b.saved += len(pages)
+	return nil
+}
+
+func (b *pdfCancelCacheBlobs) PrunePDFPages(context.Context) error { return nil }
+
+type pdfCancelingParser struct {
+	cancel context.CancelFunc
+	out    PdfParsedOutput
+}
+
+func (p pdfCancelingParser) ParsePDF(context.Context, string, string, io.Reader, int64, int, int) (PdfParsedOutput, error) {
+	p.cancel()
+	return p.out, nil
+}
+
+func TestParsePDFSavesCacheWhenClientDisconnectsAfterParse(t *testing.T) {
+	pdfBytes := []byte("%PDF-1.4\ncancel-cache")
+	pdfSum := sha256.Sum256(pdfBytes)
+	pdfSHA := hex.EncodeToString(pdfSum[:])
+	cfg := config.LLMConfig{DailyMicroYuan: 12000, MicroYuanPerPoint: 2000, PDFParserPageMicroYuan: 2000, PDFParserProfile: "v1"}
+	quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
+	cacheBlobs := &pdfCancelCacheBlobs{pdfFakeBlobs: &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	parser := pdfCancelingParser{cancel: cancel, out: PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 1, Content: "parsed"}}}}
+	proxy := newPDFTestProxy(cfg, quota, cacheBlobs, nil, parser)
+
+	body, _ := json.Marshal(map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
+	req := httptest.NewRequest(http.MethodPost, "/v1/materials/pdf/parse", bytes.NewReader(body)).WithContext(
+		auth.WithPrincipal(ctx, auth.Principal{UserID: "pdf-user", ContactVerified: true}),
+	)
+	req.Header.Set("X-Zhixin-PDF-Reuse", "1")
+	rec := httptest.NewRecorder()
+	proxy.ParsePDF(rec, req)
+
+	if cacheBlobs.savedErr != nil {
+		t.Fatalf("SavePDFPages received canceled context: %v", cacheBlobs.savedErr)
+	}
+	if cacheBlobs.saved != 1 {
+		t.Fatalf("expected 1 cached page to be saved after disconnect, got %d", cacheBlobs.saved)
+	}
 }

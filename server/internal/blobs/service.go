@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
@@ -50,6 +51,7 @@ type Service struct {
 	hasAccounts func(context.Context) (bool, error)
 	now         func() time.Time
 	log         *slog.Logger
+	metrics     *metrics.Registry
 }
 
 // NewService 组装附件服务。maxBytes 管单个附件；账号总量上限用
@@ -150,7 +152,11 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 			return 0, nil
 		}
 	}
-	before := time.Now().UTC().Add(-pruneRowGrace)
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+	before := now().UTC().Add(-pruneRowGrace)
 	rows, err := pruner.StaleAttachmentRows(ctx, before, pruneRowBatch)
 	if err != nil {
 		return 0, err

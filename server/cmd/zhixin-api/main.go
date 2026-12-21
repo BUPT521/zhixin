@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the container image may not ship zoneinfo
@@ -153,7 +154,16 @@ func run(log *slog.Logger, args []string) error {
 		return err
 	}
 	pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
-		Objects: objects, Log: log,
+		Objects:                objects,
+		MaxConns:               cfg.DBMaxConns,
+		MinConns:               cfg.DBMinConns,
+		MaxConnLifetime:        cfg.DBMaxConnLifetime,
+		MaxConnIdleTime:        cfg.DBMaxConnIdleTime,
+		HealthCheckPeriod:      cfg.DBHealthCheckPeriod,
+		StatementTimeout:       cfg.DBStatementTimeout,
+		LockTimeout:            cfg.DBLockTimeout,
+		IdleInTxSessionTimeout: cfg.DBIdleInTxSessionTimeout,
+		Log:                    log,
 	})
 	if err != nil {
 		return err
@@ -260,8 +270,16 @@ func run(log *slog.Logger, args []string) error {
 			}
 		}
 	}()
-	// 核销协程跟着进程退出；队列里没有来得及处理的流水留在库里，下一轮请求前补查。
-	// 全局补查每十分钟接手一次，保留期与对账日志每天一次，都在配置了即刻收商品时启用。
+	// 核销协程与后台清理循环统一纳入 auxWG，确保停机阶段等待它们退出之后再关闭
+	// 数据库连接池，避免优雅重启时出现对已关闭连接池的在途写入。
+	var auxWG sync.WaitGroup
+	startAux := func(fn func()) {
+		auxWG.Add(1)
+		go func() {
+			defer auxWG.Done()
+			fn()
+		}()
+	}
 	if meter != nil {
 		// 商品能力可在运行期间变化，临时查询失败仍由购买接口重试。
 		probeCtx, probeCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -270,17 +288,31 @@ func run(log *slog.Logger, args []string) error {
 				"product_id", cfg.NowPay.ProductID, "error", err)
 		}
 		probeCancel()
+		meter.SetMetrics(reg)
+		if reg != nil {
+			reg.SetNowPayQueueStats(func() metrics.NowPayQueueStats {
+				qDepth, qCap, rDepth, rCap, inFlight := meter.QueueStats()
+				return metrics.NowPayQueueStats{
+					ChargeDepth:  qDepth,
+					ChargeCap:    qCap,
+					RefreshDepth: rDepth,
+					RefreshCap:   rCap,
+					InFlight:     inFlight,
+				}
+			})
+		}
 		meter.Start(ctx)
-		go nowpay.SweepLoop(ctx, meter, log)
-		go nowpay.ChargeSweepLoop(ctx, chargePending, log)
-		go nowpay.MaintenanceLoop(ctx, nowpayMaintenance, cfg.Location, cfg.LLM.MicroYuanPerPoint, log)
+		startAux(meter.Wait)
+		startAux(func() { nowpay.SweepLoop(ctx, meter, log) })
+		startAux(func() { nowpay.ChargeSweepLoop(ctx, chargePending, log) })
+		startAux(func() { nowpay.MaintenanceLoop(ctx, nowpayMaintenance, cfg.Location, cfg.LLM.MicroYuanPerPoint, log) })
 	}
 	// 结算失败留下的预留每十分钟补退一次、每天清一次两天之前的在途预留；它不依赖
 	// 收款配置，配了数据库就启用（ADR-0086）。
 	if !setup {
-		go llmproxy.SettlementSweepLoop(ctx, settlementFailures, log)
+		startAux(func() { llmproxy.SettlementSweepLoop(ctx, settlementFailures, log) })
 		// 匿名活跃按保留期滚动删除：启动时清一次，之后每天一次。
-		go retention.PruneLoop(ctx, stores.Retention, cfg.Location, log)
+		startAux(func() { retention.PruneLoop(ctx, stores.Retention, cfg.Location, log) })
 	}
 
 	drain, interrupt := context.WithCancel(context.Background())
@@ -311,24 +343,50 @@ func run(log *slog.Logger, args []string) error {
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	var drainTimer *time.Timer
+	var drainMu sync.Mutex
 	// Shutdown 先关闭监听器，普通请求仍可使用完整的 20 秒窗口。
 	srv.RegisterOnShutdown(func() {
-		time.AfterFunc(cfg.LLM.StreamDrainTimeout, interrupt)
+		drainMu.Lock()
+		drainTimer = time.AfterFunc(cfg.LLM.StreamDrainTimeout, interrupt)
+		drainMu.Unlock()
 	})
+	defer func() {
+		drainMu.Lock()
+		if drainTimer != nil {
+			drainTimer.Stop()
+		}
+		drainMu.Unlock()
+	}()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return err
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	waitShutdown(waitBG, &auxWG, 10*time.Second, log)
+	return nil
+}
+
+// waitShutdown 在总时限内等待 server 内部与 main 启动的全部后台协程退出。
+func waitShutdown(waitBG func(context.Context) error, auxWG *sync.WaitGroup, timeout time.Duration, log *slog.Logger) {
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), timeout)
+	defer waitCancel()
 	if waitBG != nil {
-		waitCtx, waitCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer waitCancel()
 		if err := waitBG(waitCtx); err != nil {
 			log.Warn("background tasks did not finish before shutdown timeout", slog.String("error", err.Error()))
 		}
 	}
-	return nil
+	done := make(chan struct{})
+	go func() {
+		auxWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-waitCtx.Done():
+		log.Warn("auxiliary background tasks did not finish before shutdown timeout", slog.String("error", waitCtx.Err().Error()))
+	}
 }
 
 // legacyReport 是 legacy-report 输出的 JSON 统计。密码摘要按旧参数与当前参数

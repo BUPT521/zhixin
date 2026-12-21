@@ -3,6 +3,7 @@ package llmproxy
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/periodic"
@@ -37,7 +38,14 @@ func SettlementSweepLoop(ctx context.Context, store SettlementFailureStore, log 
 		return
 	}
 	// 两条周期不同，各用一个协程：合在一个 ticker 里要自己记上一次清理的时间。
-	go settlementClearLoop(ctx, store, log)
+	// 返回前等待清理协程退出，避免停机时数据库连接池先被关闭。
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		settlementClearLoop(ctx, store, log)
+	}()
+	defer wg.Wait()
 	periodic.Run(ctx, settlementSweepInterval, func() {
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()

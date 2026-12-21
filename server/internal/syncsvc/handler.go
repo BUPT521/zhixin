@@ -10,6 +10,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+	"github.com/BUPT521/zhixin/server/internal/metrics"
 )
 
 // Handler exposes /v2/sync/* and /v1/sync/devices.
@@ -17,6 +18,7 @@ type Handler struct {
 	svc      *Service
 	log      *slog.Logger
 	maxBytes int64
+	metrics  *metrics.Registry
 }
 
 func NewHandler(svc *Service, log *slog.Logger, maxBytes int64) *Handler {
@@ -24,6 +26,27 @@ func NewHandler(svc *Service, log *slog.Logger, maxBytes int64) *Handler {
 		maxBytes = MaxRequestBytes
 	}
 	return &Handler{svc: svc, log: log, maxBytes: min(maxBytes, MaxRequestBytes)}
+}
+
+// SetMetrics 注入业务指标注册表；传 nil 时不导出指标。
+func (h *Handler) SetMetrics(m *metrics.Registry) *Handler {
+	h.metrics = m
+	return h
+}
+
+func syncMetricOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged):
+		return "conflict"
+	case errors.Is(err, ErrStorageFull):
+		return "storage_full"
+	case errors.Is(err, ErrInvalid), errors.Is(err, ErrPushTooLarge), errors.Is(err, ErrPullTooLarge):
+		return "invalid"
+	default:
+		return "error"
+	}
 }
 
 func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2SyncStateParams) {
@@ -57,6 +80,7 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 	}
 	deviceID, _ := ValidateDeviceID(params.XDeviceId)
 	res, err := h.svc.Push(r.Context(), p.UserID, in.Generation, in.Rows, deviceID)
+	h.metrics.IncSyncOperation("push", syncMetricOutcome(err))
 	if err != nil {
 		extra := map[string]any{}
 		if errors.Is(err, ErrGenerationMismatch) {
@@ -71,7 +95,11 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 		return
 	}
 	apiResults := make([]api.SyncRowPushResult, len(res.Results))
+	applied := 0
 	for i, item := range res.Results {
+		if item.Applied {
+			applied++
+		}
 		apiResults[i] = api.SyncRowPushResult{
 			TableName: item.TableName,
 			RowId:     item.RowID,
@@ -79,6 +107,8 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 			ServerSeq: item.ServerSeq,
 		}
 	}
+	h.metrics.AddSyncRows("push_applied", applied)
+	h.metrics.AddSyncRows("push_skipped", len(res.Results)-applied)
 	httpx.WriteJSON(w, http.StatusOK, api.SyncPushResult{
 		Head:       res.Head,
 		Generation: res.Generation,
@@ -91,6 +121,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 	pos := httpx.Deref(params.AfterSeq, 0)
 	gen := httpx.Deref(params.Generation, 0)
 	page, err := h.svc.Pull(r.Context(), p.UserID, params.AfterSeq, params.Generation, params.Limit)
+	h.metrics.IncSyncOperation("pull", syncMetricOutcome(err))
 	if err != nil {
 		extra := map[string]any{}
 		if errors.Is(err, ErrGenerationMismatch) {
@@ -130,6 +161,7 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 		}
 		rows[i] = out
 	}
+	h.metrics.AddSyncRows("pull", len(page.Rows))
 	httpx.WriteJSON(w, http.StatusOK, api.SyncPullPage{
 		Head:          page.Head,
 		Generation:    page.Generation,
@@ -151,6 +183,7 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 		return
 	}
 	res, err := h.svc.Rebaseline(r.Context(), p.UserID, State{Generation: in.ExpectedGeneration, Head: *in.ExpectedHead}, in.Rows, deviceID)
+	h.metrics.IncSyncOperation("rebaseline", syncMetricOutcome(err))
 	if err != nil {
 		if h.writeSyncProblem(w, r, err, "rebaseline failed validation", nil) {
 			return
@@ -158,6 +191,7 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 		httpx.WriteInternal(w, r, h.log, err)
 		return
 	}
+	h.metrics.AddSyncRows("rebaseline", len(in.Rows))
 	httpx.WriteJSON(w, http.StatusOK, api.SyncRebaselineResult{
 		Head:       res.Head,
 		Generation: res.Generation,

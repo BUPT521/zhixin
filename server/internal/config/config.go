@@ -40,6 +40,19 @@ type Config struct {
 	PprofAddr string
 	// DatabaseURL is the PostgreSQL DSN required by all server commands.
 	DatabaseURL string
+	// DBMaxConns 与 DBMinConns 配置 PostgreSQL 连接池大小；避免默认 4 条连接在
+	// 并发同步请求下饿死鉴权、额度与健康检查。
+	DBMaxConns int32
+	DBMinConns int32
+	// DBMaxConnLifetime、DBMaxConnIdleTime 与 DBHealthCheckPeriod 控制连接复用与探活周期。
+	DBMaxConnLifetime   time.Duration
+	DBMaxConnIdleTime   time.Duration
+	DBHealthCheckPeriod time.Duration
+	// DBStatementTimeout、DBLockTimeout 与 DBIdleInTxSessionTimeout 保护连接池不被
+	// 慢查询、等锁或空闲事务长期占满；设为 0 表示关闭对应上限。
+	DBStatementTimeout       time.Duration
+	DBLockTimeout            time.Duration
+	DBIdleInTxSessionTimeout time.Duration
 	// Alipay 是即刻收复用的支付宝应用凭证；为空表示这个实例没有配置收款。
 	Alipay *payment.Gateway
 	// NowPay 是即刻收直连的商品配置；为空表示不卖积分包，购买接口只回空余额。
@@ -439,6 +452,14 @@ func Load(getenv func(string) string) (Config, error) {
 		MetricsAddr:               get("ZHIXIN_METRICS_ADDR", ""),
 		PprofAddr:                 get("ZHIXIN_PPROF_ADDR", ""),
 		DatabaseURL:               get("ZHIXIN_DATABASE_URL", ""),
+		DBMaxConns:                int32(num("ZHIXIN_DB_MAX_CONNS", "16")),
+		DBMinConns:                int32(nonnegNum("ZHIXIN_DB_MIN_CONNS", "2")),
+		DBMaxConnLifetime:         nonnegDur("ZHIXIN_DB_MAX_CONN_LIFETIME", "30m"),
+		DBMaxConnIdleTime:         nonnegDur("ZHIXIN_DB_MAX_CONN_IDLE_TIME", "5m"),
+		DBHealthCheckPeriod:       nonnegDur("ZHIXIN_DB_HEALTH_CHECK_PERIOD", "30s"),
+		DBStatementTimeout:        nonnegDur("ZHIXIN_DB_STATEMENT_TIMEOUT", "30s"),
+		DBLockTimeout:             nonnegDur("ZHIXIN_DB_LOCK_TIMEOUT", "10s"),
+		DBIdleInTxSessionTimeout:  nonnegDur("ZHIXIN_DB_IDLE_TX_TIMEOUT", "60s"),
 		Location:                  loc,
 		AccessTTL:                 dur("ZHIXIN_ACCESS_TTL", "1h"),
 		RefreshTTL:                dur("ZHIXIN_REFRESH_TTL", "720h"),
@@ -778,6 +799,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.LLM.StreamDrainTimeout > 15*time.Second {
 		errs = append(errs, errors.New("ZHIXIN_LLM_STREAM_DRAIN_TIMEOUT: maximum 15s to allow final writes before shutdown"))
+	}
+	if cfg.DBMaxConns > 0 && cfg.DBMinConns > cfg.DBMaxConns {
+		errs = append(errs, errors.New("ZHIXIN_DB_MIN_CONNS must not exceed ZHIXIN_DB_MAX_CONNS"))
 	}
 	return cfg, errors.Join(errs...)
 }
