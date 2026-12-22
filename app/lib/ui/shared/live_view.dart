@@ -149,9 +149,11 @@ class _LiveViewState<T> extends State<LiveView<T>> {
                   if (!_failed) return;
                   setState(_subscribe);
                 },
-                child: const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('读取失败，点此重试'),
+                child: const PressFeedback.dim(
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('读取失败，点此重试'),
+                  ),
                 ),
               ),
             ),

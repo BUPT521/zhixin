@@ -231,12 +231,12 @@ void main() {
     await tester.tap(send);
     await waitFor(
       tester,
-      find.widgetWithText(forui.FButton, '确认'),
+      find.widgetWithText(forui.FButton, '确认验证码'),
       rounds: 150,
     );
 
     await tester.enterText(find.byType(EditableText).last, '000000');
-    await tester.tap(find.widgetWithText(forui.FButton, '确认'));
+    await tester.tap(find.widgetWithText(forui.FButton, '确认验证码'));
     await waitFor(tester, find.textContaining('验证码不正确或已经过期'), rounds: 150);
 
     expect(

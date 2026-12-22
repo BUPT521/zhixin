@@ -209,7 +209,7 @@ class TodoActions {
                 ],
               ),
               SizedBox(height: theme.space.sm),
-              Text(item.title, style: theme.text.headlineSmall),
+              Text(item.title, style: theme.text.titleLarge),
               if (item.startAt case final startAt?)
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.sm),
@@ -424,7 +424,7 @@ class PlanActions {
                 ],
               ),
               SizedBox(height: theme.space.sm),
-              Text(item.title, style: theme.text.headlineSmall),
+              Text(item.title, style: theme.text.titleLarge),
               if (item.startAt case final startAt?)
                 fact(FLucideIcons.calendar, '开始于 ${monthDay(startAt)}'),
               SizedBox(height: theme.space.page),

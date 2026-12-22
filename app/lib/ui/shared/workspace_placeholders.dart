@@ -447,7 +447,7 @@ class ListSkeleton extends StatelessWidget {
                     horizontal: theme.space.lg,
                     vertical: vertical,
                   ),
-                  decoration: _cardShell(context),
+                  decoration: theme.cardDecoration,
                   child: ExcludeSemantics(child: _bars(theme, row, inner)),
                 ),
               ),

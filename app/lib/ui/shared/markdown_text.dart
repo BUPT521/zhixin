@@ -363,20 +363,25 @@ class MarkdownText extends StatelessWidget {
           excludeSemantics: true,
           child: GestureDetector(
             onTap: () => _showSourceTagSheet(context, details.id, url),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.colors.primaryContainer,
-                borderRadius: theme.radius.block,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                child: Text(
-                  details.id,
-                  style: theme.text.labelSmall.copyWith(
-                    color: theme.colors.onPrimaryContainer,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    height: 1.2,
+            child: PressFeedback.dim(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.colors.primaryContainer,
+                  borderRadius: theme.radius.block,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  child: Text(
+                    details.id,
+                    style: theme.text.labelSmall.copyWith(
+                      color: theme.colors.onPrimaryContainer,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      height: 1.2,
+                    ),
                   ),
                 ),
               ),

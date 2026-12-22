@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/design/motion.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/design/zhixin_side_rail.dart';
@@ -545,7 +546,7 @@ void main() {
     expect(parent.statusListenerAdds, 1, reason: '计数替身本身生效');
   });
 
-  test('右栏过渡的淡入值与 Curves.easeOut 逐点一致，进退两个方向相同', () {
+  test('右栏过渡的淡入值与 进入曲线令牌逐点一致，进退两个方向相同', () {
     final parent = CountingAnimation();
     final fade = paneFadeAnimation(parent);
     for (final status in [AnimationStatus.forward, AnimationStatus.reverse]) {
@@ -554,8 +555,8 @@ void main() {
         parent.value = t;
         expect(
           fade.value,
-          Curves.easeOut.transform(t),
-          reason: '$status 行程 $t 处的淡入值应与 easeOut 一致',
+          const ZhixinMotion().enter.transform(t),
+          reason: '$status 行程 $t 处的淡入值应与 motion.enter 一致',
         );
       }
     }

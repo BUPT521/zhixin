@@ -1577,8 +1577,8 @@ class _LearningPageState extends State<LearningPage>
           unawaited(
             controller.animateTo(
               0,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
+              duration: context.zhixin.motion.standard,
+              curve: context.zhixin.motion.move,
             ),
           );
         }

@@ -188,6 +188,13 @@ class ZhixinMotion {
   /// [PressFeedback.scale] 都取这一档，一次按下在任何组件上都是同一种节奏。
   Duration get pressDown => const Duration(milliseconds: 130);
 
+  /// 按下收缩的默认倍率：按钮、胶囊与图片缩略图同取这一档。
+  static const double pressScale = 0.95;
+
+  /// 图形不超过 32 见方的控件（色块、缩略图角上的叉号）按下收缩的倍率：缩到
+  /// [pressScale] 只差一两个像素，看不出已经按下。
+  static const double pressScaleSmall = 0.9;
+
   /// 按下反馈的松手回弹时长，与 [pressDown] 用同一条 [flex] 弹簧。
   Duration get pressUp => const Duration(milliseconds: 140);
 

@@ -597,10 +597,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                 Semantics(
                   image: true,
                   label: '待带入的图片',
-                  child: ClipRSuperellipse(
-                    borderRadius: theme.radius.tag,
-                    child: ImageThumbnail(path: path, width: 64, height: 64),
-                  ),
+                  child: ImageThumbnail(path: path, width: 64, height: 64),
                 ),
             ],
           ),

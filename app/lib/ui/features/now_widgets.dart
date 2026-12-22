@@ -198,16 +198,7 @@ class NowSectionHeader extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Expanded(
-          child: Text(
-            title,
-            style: theme.text.rowTitle.copyWith(
-              height: 1.43,
-              fontWeight: FontWeight.w600,
-              color: theme.colors.onSurface,
-            ),
-          ),
-        ),
+        Expanded(child: Text(title, style: theme.text.sectionTitle)),
         if (action != null)
           action!
         else if (meta != null)
@@ -385,7 +376,7 @@ class _GuideAction extends StatelessWidget {
               children: [
                 Icon(
                   icon,
-                  size: 17,
+                  size: 16,
                   color: enabled
                       ? theme.colors.primary
                       : theme.colors.onSurfaceVariant,
@@ -492,36 +483,38 @@ class NowTodoRow extends StatelessWidget {
                 onLongPress: onLongPress,
                 splashFactory: NoSplash.splashFactory,
                 highlightColor: Colors.transparent,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.rowTitle.copyWith(
-                          height: 1.4,
-                          fontWeight: trailingStrong
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: colors.onSurface,
+                child: PressFeedback.dim(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.rowTitle.copyWith(
+                            height: 1.4,
+                            fontWeight: trailingStrong
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: colors.onSurface,
+                          ),
                         ),
-                      ),
-                      if (meta.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 2,
-                          children: [
-                            for (final item in meta)
-                              Text(item, style: metaStyle),
-                          ],
-                        ),
+                        if (meta.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 2,
+                            children: [
+                              for (final item in meta)
+                                Text(item, style: metaStyle),
+                            ],
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -578,68 +571,70 @@ class NowDiscussionRow extends StatelessWidget {
         onTap: onPressed,
         splashFactory: NoSplash.splashFactory,
         highlightColor: Colors.transparent,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 56),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(width: 1),
-                Container(
-                  width: 3,
-                  decoration: BoxDecoration(
-                    color: colors.primarySoft,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.text.rowTitle.copyWith(
-                            height: 1.4,
-                            color: colors.onSurface,
-                          ),
-                        ),
-                        if (meta.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 2,
-                            children: [
-                              for (final item in meta)
-                                Text(item, style: metaStyle),
-                            ],
-                          ),
-                        ],
-                      ],
+        child: PressFeedback.dim(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(width: 1),
+                  Container(
+                    width: 3,
+                    decoration: BoxDecoration(
+                      color: colors.primarySoft,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Text(
-                      tabDialogue,
-                      maxLines: 1,
-                      style: theme.text.caption.copyWith(
-                        color: colors.onSurfaceVariant,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.text.rowTitle.copyWith(
+                              height: 1.4,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                          if (meta.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 2,
+                              children: [
+                                for (final item in meta)
+                                  Text(item, style: metaStyle),
+                              ],
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 2),
-              ],
+                  const SizedBox(width: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Text(
+                        tabDialogue,
+                        maxLines: 1,
+                        style: theme.text.caption.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                ],
+              ),
             ),
           ),
         ),
@@ -675,44 +670,48 @@ class NowStarterTile extends StatelessWidget {
         onTap: onPressed,
         splashFactory: NoSplash.splashFactory,
         highlightColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: ShapeDecoration(
-                  color: colors.surface,
-                  shape: const CircleBorder(),
+        child: PressFeedback.tint(
+          enabled: onPressed != null,
+          color: colors.pressed,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: ShapeDecoration(
+                    color: colors.surface,
+                    shape: const CircleBorder(),
+                  ),
+                  child: Center(
+                    child: Icon(icon, size: 20, color: colors.primary),
+                  ),
                 ),
-                child: Center(
-                  child: Icon(icon, size: 20, color: colors.primary),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: theme.text.rowTitle.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: colors.onSurface,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.text.rowTitle.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.text.caption.copyWith(
-                        color: colors.onSurfaceVariant,
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: theme.text.caption.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -885,7 +884,6 @@ class _ComposerIconButton extends StatelessWidget {
       label: tooltip,
       excludeSemantics: true,
       child: PressFeedback.scale(
-        scale: 0.96,
         enabled: onPressed != null,
         child: Material(
           color: filled ? colors.primary : Colors.transparent,
@@ -902,7 +900,7 @@ class _ComposerIconButton extends StatelessWidget {
               child: Center(
                 child: Icon(
                   icon,
-                  size: filled ? 19 : 22,
+                  size: 20,
                   color: filled ? colors.onPrimary : colors.onSurfaceVariant,
                 ),
               ),

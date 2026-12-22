@@ -501,7 +501,7 @@ extension _AccountSections on _AccountPageState {
                                   onPress: _state.busy
                                       ? null
                                       : _confirmVerification,
-                                  child: const Text('确认'),
+                                  child: const Text('确认验证码'),
                                 ),
                             ],
                           ),

@@ -58,15 +58,11 @@ Future<T?> _push<T>(
 /// 标题栏与正文由 [DiscussionChat] 按这条路由的动画各自归位；返回时反过来先让
 /// 内容退出，再撤掉整页，露出的仍是同一张纸。系统开减少动态效果时两个时长都取零。
 Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
-  final reduceMotion = context.reduceMotion;
+  final motion = context.zhixin.motion;
   return Navigator.of(context).push<T>(
     PageRouteBuilder<T>(
-      transitionDuration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 300),
-      reverseTransitionDuration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
+      transitionDuration: context.motionOf(motion.page),
+      reverseTransitionDuration: context.motionOf(motion.emphasized),
       pageBuilder: (context, animation, secondaryAnimation) =>
           SpaceSwitchGuard(child: builder(context)),
       transitionsBuilder: (context, animation, secondaryAnimation, child) =>

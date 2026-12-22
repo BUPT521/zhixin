@@ -1007,7 +1007,6 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
           builder: (context) {
             final theme = context.zhixin;
             final colors = theme.colors;
-            final light = context.isLight;
             return Padding(
               padding: const EdgeInsets.all(8),
               child: CompanionBadge(
@@ -1018,15 +1017,6 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
                   decoration: ShapeDecoration(
                     color: colors.card,
                     shape: const CircleBorder(),
-                    shadows: light
-                        ? [
-                            BoxShadow(
-                              color: colors.onSurface.withValues(alpha: 0.08),
-                              blurRadius: 18,
-                              offset: const Offset(0, 6),
-                            ),
-                          ]
-                        : null,
                   ),
                   child: Container(
                     alignment: Alignment.center,

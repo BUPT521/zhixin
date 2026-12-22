@@ -797,36 +797,45 @@ class _OnboardingGlassPill extends StatelessWidget {
       borderRadius: theme.radius.pill,
     );
 
-    return ZhixinLiquidGlass(
-      subtleShadow: true,
-      interactive: onPressed != null,
-      child: forui.FButton(
-        variant: forui.FButtonVariant.ghost,
-        mainAxisSize: MainAxisSize.min,
-        prefix: prefix,
-        onPress: onPressed,
-        style: forui.FButtonStyleDelta.delta(
-          decoration: .delta([
-            .base(
-              forui.DecorationDelta.value(ShapeDecoration(shape: pillShape)),
+    // 与顶栏圆形玻璃按钮同一种反馈：整枚玻璃鼓起，按钮自己不再收缩。
+    return PressFeedback.glass(
+      enabled: onPressed != null,
+      child: ZhixinLiquidGlass(
+        subtleShadow: true,
+        interactive: onPressed != null,
+        child: forui.FButton(
+          variant: forui.FButtonVariant.ghost,
+          mainAxisSize: MainAxisSize.min,
+          prefix: prefix,
+          onPress: onPressed,
+          style: forui.FButtonStyleDelta.delta(
+            tappableStyle: const forui.FTappableStyleDelta.delta(
+              motion: forui.FTappableMotion.none,
             ),
-            .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
-          ]),
-          contentStyle: .delta(
-            padding: .value(
-              EdgeInsets.fromLTRB(prefix != null ? 14 : 20, 12, 20, 12),
+            decoration: .delta([
+              .base(
+                forui.DecorationDelta.value(ShapeDecoration(shape: pillShape)),
+              ),
+              .exact({.hovered, .pressed}, .shapeDelta(color: pressedBg)),
+            ]),
+            contentStyle: .delta(
+              padding: .value(
+                EdgeInsets.fromLTRB(prefix != null ? 14 : 20, 12, 20, 12),
+              ),
+              textStyle: .delta([
+                .all(.delta(color: foreground)),
+                .exact({.disabled}, .delta(color: disabledForeground)),
+              ]),
+              iconStyle: .delta([
+                .all(.delta(color: foreground, size: 18)),
+                .exact({
+                  .disabled,
+                }, .delta(color: disabledForeground, size: 18)),
+              ]),
             ),
-            textStyle: .delta([
-              .all(.delta(color: foreground)),
-              .exact({.disabled}, .delta(color: disabledForeground)),
-            ]),
-            iconStyle: .delta([
-              .all(.delta(color: foreground, size: 18)),
-              .exact({.disabled}, .delta(color: disabledForeground, size: 18)),
-            ]),
           ),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
   }

@@ -443,7 +443,6 @@ class _CameraCapturePageState extends State<CameraCapturePage>
             button: true,
             label: '拍照',
             child: PressFeedback.scale(
-              scale: 0.94,
               enabled: ready && !_capturing,
               child: GestureDetector(
                 key: const ValueKey('camera-shutter'),

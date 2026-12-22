@@ -1276,7 +1276,7 @@ class _RecordsPageState extends State<RecordsPage>
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _questionRow(theme, questions[index]),
-                            _hairline(theme),
+                            const HairlineDivider(),
                           ],
                         ),
                       ),
@@ -1359,50 +1359,54 @@ class _RecordsPageState extends State<RecordsPage>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _openLearning(question.id),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ZhixinHero(
-                        tag: ZhixinHeroTags.continueEntry(question.id),
-                        child: Text(
-                          question.displayStem,
+          child: PressFeedback.dim(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ZhixinHero(
+                          tag: ZhixinHeroTags.continueEntry(question.id),
+                          child: Text(
+                            question.displayStem,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.text.questionStem.copyWith(
+                              height: 1.45,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          meta,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.text.questionStem.copyWith(height: 1.45),
+                          style: planMetaStyle(theme),
                         ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const SizedBox(height: 8),
+                      ZhixinMasteryTicks(
+                        mastery: question.mastery,
+                        width: 8,
+                        height: 6,
+                        gap: 3,
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        meta,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: planMetaStyle(theme),
-                      ),
+                      Text(question.mastery.label, style: planMetaStyle(theme)),
                     ],
                   ),
-                ),
-                const SizedBox(width: 16),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const SizedBox(height: 8),
-                    ZhixinMasteryTicks(
-                      mastery: question.mastery,
-                      width: 8,
-                      height: 6,
-                      gap: 3,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(question.mastery.label, style: planMetaStyle(theme)),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1517,7 +1521,7 @@ class _RecordsPageState extends State<RecordsPage>
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _materialRow(theme, list[index]),
-                            _hairline(theme),
+                            const HairlineDivider(),
                           ],
                         ),
                       ),
@@ -2048,7 +2052,7 @@ class _RecordsPageState extends State<RecordsPage>
       );
       for (final record in entry.value) {
         rows.add(_discussionRow(theme, record));
-        rows.add(_hairline(theme));
+        rows.add(const HairlineDivider());
       }
     }
 
@@ -2136,61 +2140,57 @@ class _RecordsPageState extends State<RecordsPage>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _openDiscussion(record.id),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ZhixinHero(
-                        tag: ZhixinHeroTags.continueEntry(record.id),
-                        child: Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodyLarge.copyWith(
-                            fontWeight: FontWeight.w500,
+          child: PressFeedback.dim(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ZhixinHero(
+                          tag: ZhixinHeroTags.continueEntry(record.id),
+                          child: Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.text.bodyLarge.copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                      ),
-                      if (previewLine.isNotEmpty && previewLine != title) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          previewLine,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: planMetaStyle(theme),
-                        ),
+                        if (previewLine.isNotEmpty && previewLine != title) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            previewLine,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: planMetaStyle(theme),
+                          ),
+                        ],
+                        if (meta.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(meta, style: planMetaStyle(theme)),
+                        ],
                       ],
-                      if (meta.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(meta, style: planMetaStyle(theme)),
-                      ],
-                    ],
+                    ),
                   ),
-                ),
-                if (record.questionCount > 0) ...[
-                  const SizedBox(width: 12),
-                  Text(
-                    '${record.questionCount} 道题',
-                    style: planMetaStyle(theme),
-                  ),
+                  if (record.questionCount > 0) ...[
+                    const SizedBox(width: 12),
+                    Text(
+                      '${record.questionCount} 道题',
+                      style: planMetaStyle(theme),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
-
-  /// 两条内容之间的细分隔线；列表行本身不套卡片外框。
-  Widget _hairline(ZhixinTheme theme) => SizedBox(
-    height: 1,
-    child: ColoredBox(color: theme.colors.outlineVariant),
-  );
 
   /// 首读失败时的说明条：可重试，已经读出的内容不动。
   Widget _noticeLine(ZhixinTheme theme, String? notice, VoidCallback onRetry) {
@@ -2305,33 +2305,39 @@ class _GoalChip extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         onLongPress: onLongPress,
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: dense ? 2 : 6),
-          child: Container(
-            constraints: BoxConstraints(minHeight: dense ? 34 : 36),
-            padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 10),
-            decoration: BoxDecoration(
-              color: selected ? theme.colors.primarySoft : theme.colors.surface,
-              borderRadius: kCapsuleRadius,
-              border: selected
-                  ? null
-                  : Border.all(color: theme.colors.outlineVariant),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 16, color: foreground),
-                  const SizedBox(width: 4),
-                ],
-                Text(
-                  label,
-                  style: theme.text.labelLarge.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w500,
-                  ),
+        child: PressFeedback.scale(
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: dense ? 2 : 6),
+            child: Container(
+              constraints: BoxConstraints(minHeight: dense ? 34 : 36),
+              padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 10),
+              decoration: ShapeDecoration(
+                color: selected
+                    ? theme.colors.primarySoft
+                    : theme.colors.surface,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: theme.radius.pill,
+                  side: selected
+                      ? BorderSide.none
+                      : BorderSide(color: theme.colors.outlineVariant),
                 ),
-              ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 16, color: foreground),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    label,
+                    style: theme.text.labelLarge.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -2366,22 +2372,24 @@ class _FilterTrigger extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: SizedBox(
-          height: dense ? 38 : 44,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: theme.text.caption.copyWith(
-                  height: 1.43,
-                  color: color,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+        child: PressFeedback.dim(
+          child: SizedBox(
+            height: dense ? 38 : 44,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: theme.text.caption.copyWith(
+                    height: 1.43,
+                    color: color,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 2),
-              Icon(FLucideIcons.chevronDown, size: 14, color: color),
-            ],
+                const SizedBox(width: 2),
+                Icon(FLucideIcons.chevronDown, size: 14, color: color),
+              ],
+            ),
           ),
         ),
       ),
@@ -2412,15 +2420,17 @@ class _TextAction extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: SizedBox(
-          height: dense ? 38 : 44,
-          child: Center(
-            child: Text(
-              label,
-              style: theme.text.caption.copyWith(
-                height: 1.43,
-                fontWeight: FontWeight.w600,
-                color: theme.colors.primary,
+        child: PressFeedback.dim(
+          child: SizedBox(
+            height: dense ? 38 : 44,
+            child: Center(
+              child: Text(
+                label,
+                style: theme.text.caption.copyWith(
+                  height: 1.43,
+                  fontWeight: FontWeight.w600,
+                  color: theme.colors.primary,
+                ),
               ),
             ),
           ),

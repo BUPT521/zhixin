@@ -164,7 +164,7 @@ class _LibraryDetailPaneState extends State<LibraryDetailPane> {
 /// 每帧执行一次，每次构建都会多留一个监听。派生动画不登记监听，反复构建不会累积。
 @visibleForTesting
 Animation<double> paneFadeAnimation(Animation<double> parent) =>
-    parent.drive(CurveTween(curve: Curves.easeOut));
+    parent.drive(CurveTween(curve: const ZhixinMotion().enter));
 
 /// 右栏的两种页面都用同一种短淡入，换一项时不做整页横移。
 abstract class _PaneFadePage extends Page<void> {

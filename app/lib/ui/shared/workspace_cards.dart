@@ -198,8 +198,7 @@ EdgeInsetsGeometry _rowPadding(
 
 /// 一组同类入口：共用一张卡片，行与行之间用极细分隔线，行本身不再各带边框。
 ///
-/// 浅色下白卡在微灰画布上自然浮起，配极轻阴影不再画硬框；深色下靠近黑卡片
-/// 与纯黑画布的明度差分出边界，同样不画外框。
+/// 外壳取 [ZhixinTheme.cardDecoration]，只有填充与圆角，深浅两套都不画外框与投影。
 /// 列表页的整段列表也收进这一层：行用 [GroupRow] 或自绘的整行控件，行间不再留
 /// 间距，记录、材料、安排、记忆与查找结果的列表因此和其它分组入口是同一种容器。
 class GroupCard extends StatelessWidget {
@@ -255,7 +254,7 @@ class GroupCard extends StatelessWidget {
     }
     return RepaintBoundary(
       child: DecoratedBox(
-        decoration: _cardShell(context),
+        decoration: theme.cardDecoration,
         child: ClipRSuperellipse(
           borderRadius: theme.radius.card,
           // 卡片只按行数取高：放进面板的 Flexible 或页面的 Column 时，
@@ -265,32 +264,6 @@ class GroupCard extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 卡片外框：浅色下白卡配极轻投影、不画描边，深色下靠近黑卡片与纯黑画布的明度差分出边界。
-///
-/// [GroupCard]、[GroupCardSlice] 与首读骨架 [ListSkeleton] 共用这一种写法，
-/// 骨架读完原位换成真卡片时，换的只是卡片里的内容，外框不变。深色同样不画描边，
-/// 与浅色、与普通卡片 [forui.FCard] 一致。
-ShapeDecoration _cardShell(BuildContext context) {
-  final theme = context.zhixin;
-  final light = context.isLight;
-  return ShapeDecoration(
-    color: theme.colors.card,
-    shape: RoundedSuperellipseBorder(
-      borderRadius: theme.radius.card,
-      side: BorderSide.none,
-    ),
-    shadows: light
-        ? [
-            BoxShadow(
-              color: theme.colors.onSurface.withValues(alpha: 0.03),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ]
-        : null,
-  );
 }
 
 /// 分组卡片里等数据回来才出现的一行：出现时按高度展开，收起时连同上方的分隔线
@@ -311,7 +284,7 @@ class GroupReveal extends StatelessWidget {
 }
 
 /// 分组卡片的按行切片，供 `ListView.builder` 或 `SliverList.builder` 在长列表中按视口
-/// 懒加载构建各行，同时保持与整张 [GroupCard] 一致的圆角、投影与分隔线。
+/// 懒加载构建各行，同时保持与整张 [GroupCard] 一致的圆角与分隔线。
 class GroupCardSlice extends StatelessWidget {
   const GroupCardSlice({
     super.key,
@@ -347,7 +320,7 @@ class GroupCardSlice extends StatelessWidget {
 
     if (isFirst && isLast) {
       return DecoratedBox(
-        decoration: _cardShell(context),
+        decoration: theme.cardDecoration,
         child: ClipRSuperellipse(borderRadius: theme.radius.card, child: body),
       );
     }

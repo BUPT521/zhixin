@@ -206,7 +206,7 @@ void main() {
     expect(find.text('高数讲义'), findsNothing);
     expect(find.text('求极限'), findsNothing);
     // 选中的标签胶囊与全应用选中态一致：主色浅底配主色文字。
-    BoxDecoration chipDecoration(String key) =>
+    ShapeDecoration chipDecoration(String key) =>
         tester
                 .widget<Container>(
                   find.descendant(
@@ -215,7 +215,7 @@ void main() {
                   ),
                 )
                 .decoration!
-            as BoxDecoration;
+            as ShapeDecoration;
     final colors = tester
         .element(find.byKey(const ValueKey('records-goal-chip-all')))
         .zhixin

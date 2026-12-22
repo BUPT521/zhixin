@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -261,9 +260,6 @@ class CapturePhotoStrip extends StatelessWidget {
   /// 移除按钮超出缩略图外的那一截，给按钮留出放得下 44 点可点区域的外边距。
   static const double _overhang = 12;
 
-  /// 图标按钮的最小可点区域；系统的人机界面规范取 44。
-  static const double _tapTarget = 44;
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -286,62 +282,25 @@ class CapturePhotoStrip extends StatelessWidget {
                   child: Semantics(
                     image: true,
                     label: '已选图片 ${index + 1}',
-                    child: ClipRSuperellipse(
-                      borderRadius: theme.radius.tag,
-                      child: ImageThumbnail(
-                        path: photos[index].path,
-                        width: size,
-                        height: size,
-                      ),
+                    child: ImageThumbnail(
+                      path: photos[index].path,
+                      width: size,
+                      height: size,
                     ),
                   ),
                 ),
                 Positioned(
                   top: 0,
                   right: 0,
-                  child: Semantics(
-                    button: true,
+                  child: ThumbnailRemoveButton(
                     label: '移除图片',
-                    // 叉号本身只有 26，按下时缩到约 23，点一下才看得出按下去了；
-                    // 可点区域仍是 44 见方，缩小只改绘制。
-                    child: PressFeedback.scale(
-                      scale: 0.9,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onRemove(index),
-                        child: const SizedBox(
-                          width: _tapTarget,
-                          height: _tapTarget,
-                          child: Center(child: _RemoveBadge()),
-                        ),
-                      ),
-                    ),
+                    onPressed: () => onRemove(index),
                   ),
                 ),
               ],
             ),
           ),
       ],
-    );
-  }
-}
-
-/// 缩略图右上角的移除图标：实心圆底压在照片上，深色浅色照片都看得清。
-class _RemoveBadge extends StatelessWidget {
-  const _RemoveBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return Container(
-      width: 26,
-      height: 26,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: theme.colors.card,
-        border: Border.all(color: theme.colors.outlineVariant),
-      ),
-      child: Icon(FLucideIcons.x, size: 16, color: theme.colors.onSurface),
     );
   }
 }

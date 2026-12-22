@@ -1247,7 +1247,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     return Semantics(
       image: true,
       label: '第 $pageNo 页的图片',
-      child: ClipRRect(
+      child: ClipRSuperellipse(
         borderRadius: theme.radius.control,
         child: Image.file(
           File(path),

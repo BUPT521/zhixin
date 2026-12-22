@@ -538,7 +538,7 @@ Widget _buildContainerBlock(
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(visual.icon, size: 15, color: visual.accent),
+                Icon(visual.icon, size: 16, color: visual.accent),
                 const SizedBox(width: 6),
                 Flexible(
                   child: _buildContainerTitle(

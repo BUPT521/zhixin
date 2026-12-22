@@ -183,9 +183,13 @@ class _QuestionPickerState extends State<QuestionPicker> {
     return GroupRow(
       leading: path == null
           ? null
-          : GestureDetector(
-              onTap: () => showImagePreview(context, path),
-              child: ImageThumbnail(path: path, width: 48, height: 48),
+          : SuppressRowHighlight(
+              child: GestureDetector(
+                onTap: () => showImagePreview(context, path),
+                child: PressFeedback.scale(
+                  child: ImageThumbnail(path: path, width: 48, height: 48),
+                ),
+              ),
             ),
       key: ValueKey('question-picker-${question.id}'),
       title: question.displayStem,

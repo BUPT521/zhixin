@@ -25,7 +25,7 @@ import 'learning_question_parts.dart';
 import 'source_panes.dart';
 import 'navigation.dart';
 
-/// 页面里的按钮：统一最小点按高度 48 dp，文字单行不换行，窄屏由布局决定是否换行。
+/// 页面里的按钮：高度与全应用按钮相同，文字单行不换行，窄屏由布局决定是否换行。
 forui.FButton quizButton({
   Key? key,
   required String label,
@@ -39,11 +39,6 @@ forui.FButton quizButton({
   mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
   onPress: onPress,
   prefix: prefix,
-  style: forui.FButtonStyleDelta.delta(
-    contentStyle: const .delta(
-      constraints: BoxConstraints(minWidth: 48, minHeight: 48),
-    ),
-  ),
   // FButton 的内容是一个 Row；给展开宽度时文字必须可收缩，否则窄屏上
   // Row 会按文字的固有宽度溢出，而不是把标签省略。
   child: expand
@@ -60,9 +55,6 @@ forui.FButton quizButton({
 
 TextStyle _noteStyle(ZhixinTheme theme) =>
     theme.text.caption.copyWith(color: theme.colors.onSurfaceVariant);
-
-TextStyle _sectionTitleStyle(ZhixinTheme theme) =>
-    theme.text.titleMedium.copyWith(height: 1.43);
 
 /// 可展开的一段：标题一行，点按展开或收起内容。
 class QuizFold extends StatefulWidget {
@@ -101,23 +93,26 @@ class _QuizFoldState extends State<QuizFold> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.enabled ? () => setState(() => _open = !_open) : null,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(widget.title, style: _sectionTitleStyle(theme)),
-                  ),
-                  if (trailing != null) ...[
-                    Text(trailing, style: _noteStyle(theme)),
-                    const SizedBox(width: 8),
+            child: PressFeedback.dim(
+              enabled: widget.enabled,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(widget.title, style: theme.text.sectionTitle),
+                    ),
+                    if (trailing != null) ...[
+                      Text(trailing, style: _noteStyle(theme)),
+                      const SizedBox(width: 8),
+                    ],
+                    Icon(
+                      _open ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
+                      size: 16,
+                      color: theme.colors.onSurfaceVariant,
+                    ),
                   ],
-                  Icon(
-                    _open ? FLucideIcons.chevronUp : FLucideIcons.chevronDown,
-                    size: 18,
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -191,10 +186,7 @@ class QuizQuestionCard extends StatelessWidget {
     final attempt = lastAttempt;
     return Container(
       key: const ValueKey('learning-question-card'),
-      decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.card),
-      ),
+      decoration: theme.cardDecoration,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,26 +250,27 @@ class QuizQuestionCard extends StatelessWidget {
                   key: const ValueKey('learning-add-tag'),
                   behavior: HitTestBehavior.opaque,
                   onTap: onEditTags,
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    alignment: Alignment.center,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          FLucideIcons.plus,
-                          size: 14,
-                          color: theme.colors.primary,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '标签',
-                          style: theme.text.labelMedium.copyWith(
+                  child: PressFeedback.dim(
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            FLucideIcons.plus,
+                            size: 14,
                             color: theme.colors.primary,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Text(
+                            '标签',
+                            style: theme.text.labelMedium.copyWith(
+                              color: theme.colors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -403,7 +396,7 @@ class _CardLink extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: row,
+        child: PressFeedback.dim(child: row),
       ),
     );
   }
@@ -424,8 +417,9 @@ class _SimilarQuestionRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.tile),
+        // 题卡里再套的一块面：取表单面，与外层卡片同色时看不出一条的边界。
+        color: theme.colors.field,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,15 +478,22 @@ class _TagChip extends StatelessWidget {
           ),
           if (onRemove != null) ...[
             const SizedBox(width: 2),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onRemove,
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Icon(
-                  FLucideIcons.x,
-                  size: 13,
-                  color: theme.colors.onSurfaceVariant,
+            Semantics(
+              button: true,
+              label: '移除标签 $label',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onRemove,
+                child: PressFeedback.scale(
+                  small: true,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      FLucideIcons.x,
+                      size: 14,
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -516,7 +517,6 @@ class _QuestionImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     return Semantics(
       button: true,
       image: true,
@@ -524,18 +524,12 @@ class _QuestionImage extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => showImagePreview(context, path),
-        child: ClipRRect(
-          borderRadius: theme.radius.control,
-          child: Container(
+        child: PressFeedback.scale(
+          child: ImageThumbnail(
+            path: path,
             width: width,
             height: height,
-            color: theme.colors.surface,
-            child: ImageThumbnail(
-              path: path,
-              width: width,
-              height: height,
-              errorLabel: '本机没有这张题图',
-            ),
+            errorLabel: '本机没有这张题图',
           ),
         ),
       ),
@@ -624,7 +618,6 @@ class _AnswerImageTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     final remove = onRemove;
     return SizedBox(
       width: size + (remove == null ? 0 : 14),
@@ -642,8 +635,7 @@ class _AnswerImageTile extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => showImagePreview(context, path),
-                child: ClipRSuperellipse(
-                  borderRadius: theme.radius.tag,
+                child: PressFeedback.scale(
                   child: ImageThumbnail(
                     path: path,
                     width: size,
@@ -658,38 +650,10 @@ class _AnswerImageTile extends StatelessWidget {
             Positioned(
               top: 0,
               right: 0,
-              child: Semantics(
-                button: true,
+              child: ThumbnailRemoveButton(
+                key: removeKey,
                 label: '移除作答图片',
-                child: GestureDetector(
-                  key: removeKey,
-                  behavior: HitTestBehavior.opaque,
-                  onTap: remove,
-                  // 可点区域按 44 见方给，叉号本身只画 26，缩略图不大也点得中。
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: theme.colors.card,
-                          border: Border.all(
-                            color: theme.colors.outlineVariant,
-                          ),
-                        ),
-                        child: Icon(
-                          FLucideIcons.x,
-                          size: 16,
-                          color: theme.colors.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                onPressed: remove,
               ),
             ),
         ],
@@ -739,7 +703,7 @@ class QuizDraftEditor extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: Text('我的草稿', style: _sectionTitleStyle(theme))),
+            Expanded(child: Text('我的草稿', style: theme.text.sectionTitle)),
             _SaveStatus(status: status),
           ],
         ),
@@ -866,20 +830,24 @@ class QuizSymbolBar extends StatelessWidget {
               key: ValueKey('learning-symbol-$symbol'),
               behavior: HitTestBehavior.opaque,
               onTap: () => onSymbol(symbol),
-              child: Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: theme.colors.card,
-                  borderRadius: theme.radius.control,
-                  border: Border.all(color: theme.colors.outlineVariant),
-                ),
-                child: Text(
-                  symbol,
-                  style: theme.text.bodyLarge.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w500,
+              child: PressFeedback.scale(
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  alignment: Alignment.center,
+                  decoration: ShapeDecoration(
+                    color: theme.colors.card,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: theme.radius.control,
+                      side: BorderSide(color: theme.colors.outlineVariant),
+                    ),
+                  ),
+                  child: Text(
+                    symbol,
+                    style: theme.text.bodyLarge.copyWith(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
@@ -1061,10 +1029,7 @@ class QuizReceiptBar extends StatelessWidget {
       key: const ValueKey('learning-receipt'),
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.only(left: 14, right: 4),
-      decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.subCard),
-      ),
+      decoration: theme.cardDecoration,
       child: Row(
         children: [
           Icon(FLucideIcons.circleCheck, size: 18, color: theme.colors.primary),
@@ -1107,10 +1072,7 @@ class QuizTagProposalCard extends StatelessWidget {
       key: const ValueKey('learning-tag-proposal'),
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-      decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.subCard),
-      ),
+      decoration: theme.cardDecoration,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1271,7 +1233,7 @@ class QuizCorrectionView extends StatelessWidget {
         const SizedBox(height: 22),
         Row(
           children: [
-            Expanded(child: Text('我的作答', style: _sectionTitleStyle(theme))),
+            Expanded(child: Text('我的作答', style: theme.text.sectionTitle)),
             if (errorIndex != null)
               Text(
                 '第 ${errorIndex + 1} 行有误',
@@ -1310,7 +1272,7 @@ class QuizCorrectionView extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 48),
             child: Row(
               children: [
-                Expanded(child: Text('历次作答', style: _sectionTitleStyle(theme))),
+                Expanded(child: Text('历次作答', style: theme.text.sectionTitle)),
                 Text('第一次做', style: _noteStyle(theme)),
               ],
             ),
@@ -1331,7 +1293,7 @@ class QuizCorrectionView extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 16),
-        Text('判定', style: _sectionTitleStyle(theme)),
+        Text('判定', style: theme.text.sectionTitle),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
@@ -1361,7 +1323,7 @@ class QuizCorrectionView extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 20),
-        Text('掌握度', style: _sectionTitleStyle(theme)),
+        Text('掌握度', style: theme.text.sectionTitle),
         const SizedBox(height: 8),
         if (confirmed)
           Wrap(
@@ -1494,10 +1456,7 @@ class _AnswerLines extends StatelessWidget {
     final theme = context.zhixin;
     final error = errorIndex;
     return Container(
-      decoration: ShapeDecoration(
-        color: theme.colors.card,
-        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.subCard),
-      ),
+      decoration: theme.cardDecoration,
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1602,30 +1561,33 @@ class _VerdictPill extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? onPressed : null,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 48, minWidth: 72),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: ShapeDecoration(
-            color: selected ? theme.colors.primarySoft : theme.colors.card,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: theme.radius.pill,
-              side: BorderSide(
-                color: selected
-                    ? theme.colors.primary
-                    : theme.colors.outlineVariant,
+        child: PressFeedback.scale(
+          enabled: enabled,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 72),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: ShapeDecoration(
+              color: selected ? theme.colors.primarySoft : theme.colors.card,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: theme.radius.pill,
+                side: BorderSide(
+                  color: selected
+                      ? theme.colors.primary
+                      : theme.colors.outlineVariant,
+                ),
               ),
             ),
-          ),
-          child: Text(
-            label,
-            style: theme.text.labelLarge.copyWith(
-              color: selected
-                  ? theme.colors.onPrimaryContainer
-                  : enabled
-                  ? theme.colors.onSurface
-                  : theme.colors.onSurfaceVariant,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            child: Text(
+              label,
+              style: theme.text.labelLarge.copyWith(
+                color: selected
+                    ? theme.colors.primary
+                    : enabled
+                    ? theme.colors.onSurface
+                    : theme.colors.onSurfaceVariant,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              ),
             ),
           ),
         ),

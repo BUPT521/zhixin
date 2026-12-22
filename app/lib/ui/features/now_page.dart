@@ -484,7 +484,7 @@ class _NowPageState extends State<NowPage>
           )
         else
           for (var index = 0; index < rows.length; index++) ...[
-            if (index > 0) _rowDivider(theme),
+            if (index > 0) const HairlineDivider(),
             _todoRow(theme, rows[index], now),
           ],
       ],
@@ -552,7 +552,7 @@ class _NowPageState extends State<NowPage>
         ),
         const SizedBox(height: 2),
         for (var index = 0; index < records.length; index++) ...[
-          if (index > 0) _rowDivider(theme),
+          if (index > 0) const HairlineDivider(),
           _discussionRow(theme, records[index], now),
         ],
       ],
@@ -575,9 +575,6 @@ class _NowPageState extends State<NowPage>
       onPressed: () => unawaited(openDiscussion(context, record.id)),
     );
   }
-
-  Widget _rowDivider(ZhixinTheme theme) =>
-      Divider(height: 1, thickness: 1, color: theme.colors.outlineVariant);
 
   /// 空库首屏：三行起步动作，待办与最近讨论都不出现。
   Widget _starterSection(ZhixinTheme theme) {

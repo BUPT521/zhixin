@@ -144,8 +144,6 @@ const _tagRadius = Radius.circular(6);
 const _inlineRadius = Radius.circular(8);
 const _blockRadius = Radius.circular(10);
 const _controlRadius = Radius.circular(12);
-const _tileRadius = Radius.circular(14);
-const _subCardRadius = Radius.circular(16);
 const _cardRadius = Radius.circular(20);
 const _featureRadius = Radius.circular(24);
 
@@ -199,6 +197,7 @@ class ZhixinTextStyles {
     required this.labelSmall,
     required this.labelCompact,
     required this.rowTitle,
+    required this.sectionTitle,
     required this.control,
     required this.figures,
     required this.figureSmall,
@@ -230,11 +229,13 @@ class ZhixinTextStyles {
 
   final TextStyle titleLarge;
 
-  /// 列表行、入口卡片与区块的标题：15 sp。
-  ///
-  /// 这一档只定字号与常规字重；入口标题取 w600、区块标题的行高收到 1.43 时
-  /// 由调用方 copyWith，不再各写一个字号。
+  /// 列表行与入口卡片的标题：15 sp、常规字重；入口标题取 w600 时由调用方 copyWith。
   final TextStyle rowTitle;
+
+  /// 内容页里一个区块的标题：15 sp、w600，用于对话首屏的区块与题目页的折叠段。
+  ///
+  /// 设置类页面在分组卡片上方的小标题是分组说明，另取 [labelLarge] 配次要文字色。
+  final TextStyle sectionTitle;
 
   final TextStyle titleMedium;
   final TextStyle titleSmall;
@@ -483,14 +484,8 @@ class ZhixinRadius {
   /// 正文里的代码块、提示块与来源卡。
   BorderRadius get block => const BorderRadius.all(_blockRadius);
 
-  /// 按钮、分段控件与对话气泡。
+  /// 按钮、分段控件、图片缩略图与卡片里再套的一块面。
   BorderRadius get control => const BorderRadius.all(_controlRadius);
-
-  /// 卡片内逐条排列的次级条目，例如相似题。
-  BorderRadius get tile => const BorderRadius.all(_tileRadius);
-
-  /// 卡片内的回执与答题面板。
-  BorderRadius get subCard => const BorderRadius.all(_subCardRadius);
 
   /// 输入框、选择框与搜索框：单行两端是半圆，多行按同一档圆角。
   BorderRadius get field => kFieldRadius;
@@ -522,6 +517,15 @@ class ZhixinTheme extends ThemeExtension<ZhixinTheme> {
   final ZhixinSpace space;
   final ZhixinRadius radius;
   final ZhixinMotion motion;
+
+  /// 直接铺在页面底色上的卡片外壳：卡片色填充加 [ZhixinRadius.card] 圆角。
+  ///
+  /// 不画描边也不画投影，与 [forui.FCard] 一致：浅色靠白卡压在灰白画布上分层，
+  /// 深色靠近黑卡片压在纯黑画布上分层（ADR-0165）。
+  ShapeDecoration get cardDecoration => ShapeDecoration(
+    color: colors.card,
+    shape: RoundedSuperellipseBorder(borderRadius: radius.card),
+  );
 
   @override
   ThemeExtension<ZhixinTheme> copyWith() => this;
@@ -625,6 +629,12 @@ ZhixinTextStyles _textStyles(_Palette palette) {
       weight: FontWeight.w600,
     ),
     rowTitle: style(fontSize: 15, height: 1.55, letterSpacing: 0),
+    sectionTitle: style(
+      fontSize: 15,
+      height: 1.43,
+      letterSpacing: 0,
+      weight: FontWeight.w600,
+    ),
     titleMedium: style(
       fontSize: 16,
       height: 1.5,

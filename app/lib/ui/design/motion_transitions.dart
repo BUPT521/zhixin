@@ -523,18 +523,19 @@ class PressFeedback extends StatefulWidget {
          glass: true,
        );
 
-  /// 按下时收缩到 [scale]；默认 0.95，再小就会让邻近的图标与文字明显错位。
+  /// 按下时收缩。倍率只有两档：默认取 [ZhixinMotion.pressScale]，图形不超过 32
+  /// 见方的控件传 [small]，取 [ZhixinMotion.pressScaleSmall]。
   const PressFeedback.scale({
     Key? key,
     required Widget child,
     bool enabled = true,
-    double scale = 0.95,
+    bool small = false,
     bool suppressible = false,
   }) : this._(
          key: key,
          child: child,
          enabled: enabled,
-         scale: scale,
+         scale: small ? ZhixinMotion.pressScaleSmall : ZhixinMotion.pressScale,
          suppressible: suppressible,
        );
 

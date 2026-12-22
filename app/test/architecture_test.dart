@@ -183,6 +183,22 @@ void main() {
     }
   });
 
+  test('页面不自写投影与分隔线，外观取公共组件（ADR-0165）', () {
+    final ui = Directory(p.join(Directory('lib').absolute.path, 'ui'));
+    final pattern = RegExp(r'\bBoxShadow\(|(?<![A-Za-z])Divider\(');
+    for (final dir in ['features', 'shared']) {
+      for (final file in _dartFiles(Directory(p.join(ui.path, dir)))) {
+        // HairlineDivider 自己由 Material 的 Divider 画出来。
+        if (p.basename(file.path) == 'workspace_cards.dart') continue;
+        expect(
+          pattern.hasMatch(file.readAsStringSync()),
+          isFalse,
+          reason: '${file.path} 应改用 cardDecoration、玻璃组件或 HairlineDivider',
+        );
+      }
+    }
+  });
+
   test('独立全部事项页与旧计划页壳已按 ADR-0154 移除', () {
     final lib = Directory('lib').absolute;
     final features = p.join(lib.path, 'ui', 'features');

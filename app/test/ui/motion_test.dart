@@ -932,6 +932,21 @@ void main() {
     expect(_scaleOf(tester, find.text('甲')), 1);
   });
 
+  testWidgets('小图形按下时取更深的一档收缩', (tester) async {
+    await tester.pumpWidget(
+      _host(const PressFeedback.scale(small: true, child: Text('甲'))),
+    );
+    final gesture = await tester.startGesture(tester.getCenter(find.text('甲')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 380));
+    expect(
+      _scaleOf(tester, find.text('甲')),
+      closeTo(ZhixinMotion.pressScaleSmall, 0.001),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('按下时收缩，松开与取消都回到原尺寸', (tester) async {
     await tester.pumpWidget(_host(const PressFeedback.scale(child: Text('甲'))));
     expect(_scaleOf(tester, find.text('甲')), 1);

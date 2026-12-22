@@ -450,6 +450,8 @@ void main() {
     expect(zhixin.text.control.fontSize, 15);
     // 列表行与入口标题比正文小一档；紧凑标签取 12.5，与 Forui 小按钮的标签同高。
     expect(zhixin.text.rowTitle.fontSize, 15);
+    expect(zhixin.text.sectionTitle.fontSize, 15);
+    expect(zhixin.text.sectionTitle.fontWeight, FontWeight.w600);
     expect(zhixin.text.labelCompact.fontSize, 12.5);
     expect(zhixin.text.labelCompact.fontWeight, FontWeight.w500);
     // 字重只有常规与强调两档：标题、标签与主标题都是强调，正文与二级页面
@@ -476,6 +478,7 @@ void main() {
       zhixin.text.figureMedium,
       zhixin.text.figureSmall,
       zhixin.text.rowTitle,
+      zhixin.text.sectionTitle,
       zhixin.text.caption,
       zhixin.text.questionStem,
       zhixin.text.materialBody,
@@ -494,8 +497,13 @@ void main() {
     expect(zhixin.radius.card, const BorderRadius.all(Radius.circular(20)));
     expect(zhixin.radius.inline, const BorderRadius.all(Radius.circular(8)));
     expect(zhixin.radius.block, const BorderRadius.all(Radius.circular(10)));
-    expect(zhixin.radius.tile, const BorderRadius.all(Radius.circular(14)));
-    expect(zhixin.radius.subCard, const BorderRadius.all(Radius.circular(16)));
+    // 铺在页面底色上的卡片只有一种外壳：不画描边，也不画投影。
+    expect(zhixin.cardDecoration.color, zhixin.colors.card);
+    expect(zhixin.cardDecoration.shadows, isNull);
+    expect(
+      zhixin.cardDecoration.shape,
+      RoundedSuperellipseBorder(borderRadius: zhixin.radius.card),
+    );
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.xs2);
     expect(zhixin.radius.tag, zhixinForuiTheme.style.borderRadius.sm);
     expect(zhixin.radius.control, zhixinForuiTheme.style.borderRadius.md);
@@ -838,7 +846,6 @@ void main() {
           data: zhixinForuiTheme,
           child: Center(
             child: PressFeedback.scale(
-              scale: 0.96,
               child: ZhixinHeaderButton(label: '保存', onPressed: () {}),
             ),
           ),

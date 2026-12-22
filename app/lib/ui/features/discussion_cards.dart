@@ -24,7 +24,7 @@ import '../shared/workspace_widgets.dart';
 EdgeInsets discussionCardMargin(ZhixinTheme theme) =>
     EdgeInsets.fromLTRB(theme.space.page, 12, theme.space.page, 0);
 
-/// 卡片外壳：实色表面、统一圆角与边线，不叠玻璃、不画阴影。
+/// 卡片外壳：取全应用共用的 [ZhixinTheme.cardDecoration]，不叠玻璃。
 class _CardSurface extends StatelessWidget {
   const _CardSurface({required this.child, this.margin});
 
@@ -37,13 +37,7 @@ class _CardSurface extends StatelessWidget {
     return Padding(
       padding: margin ?? discussionCardMargin(theme),
       child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: theme.colors.card,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.card,
-            side: BorderSide(color: theme.colors.outlineVariant, width: 1),
-          ),
-        ),
+        decoration: theme.cardDecoration,
         child: Padding(
           padding: EdgeInsets.fromLTRB(theme.space.md, 14, theme.space.md, 14),
           child: child,
@@ -279,8 +273,7 @@ class _QuestionCardFigure extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => showImagePreview(context, path),
-        child: ClipRRect(
-          borderRadius: theme.radius.block,
+        child: PressFeedback.scale(
           child: SizedBox(
             width: 72,
             height: 56,

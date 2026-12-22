@@ -272,7 +272,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                           decoration: ShapeDecoration(
                             color: theme.colors.surfaceContainerHigh,
                             shape: RoundedSuperellipseBorder(
-                              borderRadius: theme.radius.card,
+                              borderRadius: theme.radius.control,
                             ),
                           ),
                           child: Padding(

@@ -108,7 +108,6 @@ class DiscussionMessage extends StatelessWidget {
                   image: true,
                   label: '查看原图',
                   child: PressFeedback.scale(
-                    scale: 0.96,
                     child: GestureDetector(
                       onTap: () => showImagePreview(context, imagePath(path)),
                       child: ZhixinHero(
@@ -124,14 +123,11 @@ class DiscussionMessage extends StatelessWidget {
                               ),
                             ),
                           ),
-                          child: ClipRSuperellipse(
-                            borderRadius: theme.radius.control,
-                            child: ImageThumbnail(
-                              path: imagePath(path),
-                              width: 160,
-                              height: 120,
-                              errorLabel: '本机没有这张原图',
-                            ),
+                          child: ImageThumbnail(
+                            path: imagePath(path),
+                            width: 160,
+                            height: 120,
+                            errorLabel: '本机没有这张原图',
                           ),
                         ),
                       ),
@@ -338,7 +334,6 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
       onTap: _copy,
       excludeSemantics: true,
       child: PressFeedback.scale(
-        scale: 0.94,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -399,7 +394,6 @@ class _SaveNoteButton extends StatelessWidget {
       onTap: onTap,
       excludeSemantics: true,
       child: PressFeedback.scale(
-        scale: 0.94,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -515,63 +509,70 @@ class _CitationStripState extends State<CitationStrip> {
                 splashFactory: NoSplash.splashFactory,
                 highlightColor: Colors.transparent,
                 onTap: onOpen ?? toggle,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 2, 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.text.caption.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                  color: colors.onSurface,
+                child: PressFeedback.tint(
+                  suppressible: true,
+                  color: colors.pressed,
+                  borderRadius: theme.radius.control,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 2, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.text.caption.copyWith(
+                                    fontWeight: FontWeight.w500,
+                                    color: colors.onSurface,
+                                  ),
                                 ),
                               ),
-                            ),
-                            SizedBox(width: theme.space.sm),
-                            Flexible(
-                              child: Text(
-                                '第 ${citation.pageNo} 页',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.text.caption.copyWith(
-                                  color: colors.onSurfaceVariant,
+                              SizedBox(width: theme.space.sm),
+                              Flexible(
+                                child: Text(
+                                  '第 ${citation.pageNo} 页',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.text.caption.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      SizedBox(width: theme.space.xs),
-                      Icon(
-                        citation.verified
-                            ? FLucideIcons.check
-                            : FLucideIcons.circleAlert,
-                        size: 14,
-                        color: statusColor,
-                      ),
-                      SizedBox(width: theme.space.xs),
-                      Text(
-                        statusLabel,
-                        style: theme.text.labelMedium.copyWith(
-                          fontWeight: FontWeight.w600,
+                        SizedBox(width: theme.space.xs),
+                        Icon(
+                          citation.verified
+                              ? FLucideIcons.check
+                              : FLucideIcons.circleAlert,
+                          size: 14,
                           color: statusColor,
                         ),
-                      ),
-                      ZhixinIconButton(
-                        tooltip: _open ? '收起引文' : '展开引文',
-                        icon: _open
-                            ? FLucideIcons.chevronUp
-                            : FLucideIcons.chevronDown,
-                        size: forui.FButtonSizeVariant.sm,
-                        onPressed: toggle,
-                      ),
-                    ],
+                        SizedBox(width: theme.space.xs),
+                        Text(
+                          statusLabel,
+                          style: theme.text.labelMedium.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: statusColor,
+                          ),
+                        ),
+                        SuppressRowHighlight(
+                          child: ZhixinIconButton(
+                            tooltip: _open ? '收起引文' : '展开引文',
+                            icon: _open
+                                ? FLucideIcons.chevronUp
+                                : FLucideIcons.chevronDown,
+                            size: forui.FButtonSizeVariant.sm,
+                            onPressed: toggle,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -830,13 +831,7 @@ class DiscussionCard extends StatelessWidget {
     return Padding(
       padding: margin,
       child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: theme.colors.card,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.card,
-            side: BorderSide(color: theme.colors.outlineVariant, width: 1),
-          ),
-        ),
+        decoration: theme.cardDecoration,
         child: Padding(
           padding: EdgeInsets.fromLTRB(theme.space.md, 14, theme.space.md, 14),
           child: context.reduceMotion
@@ -905,15 +900,6 @@ class _UserBubble extends StatelessWidget {
             ),
             side: isUser ? BorderSide.none : side,
           ),
-          shadows: tinted && context.isLight
-              ? [
-                  BoxShadow(
-                    color: theme.colors.primary.withValues(alpha: 0.06),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ]
-              : null,
         ),
         child: child,
       ),

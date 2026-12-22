@@ -244,7 +244,6 @@ class _ContextPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final light = context.isLight;
     final bg = active ? colors.primarySoft : colors.card;
     final fg = active ? colors.primary : colors.onSurfaceVariant;
     final borderColor = active
@@ -252,7 +251,6 @@ class _ContextPill extends StatelessWidget {
         : colors.outlineVariant;
 
     return PressFeedback.scale(
-      scale: 0.96,
       enabled: onTap != null,
       child: Material(
         type: MaterialType.transparency,
@@ -279,15 +277,6 @@ class _ContextPill extends StatelessWidget {
                 borderRadius: theme.radius.pill,
                 side: BorderSide(color: borderColor, width: 0.5),
               ),
-              shadows: light && !context.reduceTransparency
-                  ? [
-                      BoxShadow(
-                        color: colors.onSurface.withValues(alpha: 0.03),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ]
-                  : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,

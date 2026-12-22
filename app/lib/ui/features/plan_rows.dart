@@ -55,34 +55,36 @@ class MaterialProgressRow extends StatelessWidget {
             key: ValueKey('material-progress-row-${material.id}'),
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ZhixinHero(
-                    tag: ZhixinHeroTags.materialTitle(material.id),
-                    child: Text(
-                      material.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.bodyLarge.copyWith(
-                        fontWeight: FontWeight.w500,
+            child: PressFeedback.dim(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ZhixinHero(
+                      tag: ZhixinHeroTags.materialTitle(material.id),
+                      child: Text(
+                        material.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.text.bodyLarge.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    meta,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: muted,
-                  ),
-                  if (!empty) ...[
-                    const SizedBox(height: 8),
-                    _ProgressLine(value: ratio),
+                    const SizedBox(height: 3),
+                    Text(
+                      meta,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: muted,
+                    ),
+                    if (!empty) ...[
+                      const SizedBox(height: 8),
+                      _ProgressLine(value: ratio),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

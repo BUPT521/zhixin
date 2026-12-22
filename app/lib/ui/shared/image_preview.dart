@@ -13,7 +13,8 @@ import '../design/zhixin_toast.dart';
 ///
 /// 讨论消息、学习页原题、分享带入与待发送照片四处原先各写一遍 `Image.file`
 /// 与各自的错误占位；现在缩略图只在这里按显示尺寸解码，错误占位也统一成同一块
-/// 浅底；需要说明“本机没有这张原图”的地方传入 [errorLabel]。
+/// 浅底；需要说明“本机没有这张原图”的地方传入 [errorLabel]。圆角统一取
+/// [ZhixinRadius.control]，调用方不再各自裁切。
 class ImageThumbnail extends StatelessWidget {
   const ImageThumbnail({
     super.key,
@@ -33,14 +34,63 @@ class ImageThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context)).round();
-    return Image.file(
-      File(path),
-      width: width,
-      height: height,
-      cacheWidth: cacheWidth,
-      fit: BoxFit.cover,
-      errorBuilder: (_, _, _) =>
-          ImagePlaceholder(width: width, height: height, label: errorLabel),
+    return ClipRSuperellipse(
+      borderRadius: context.zhixin.radius.control,
+      child: Image.file(
+        File(path),
+        width: width,
+        height: height,
+        cacheWidth: cacheWidth,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) =>
+            ImagePlaceholder(width: width, height: height, label: errorLabel),
+      ),
+    );
+  }
+}
+
+/// 缩略图右上角的移除按钮：实心圆底压在照片上，深色浅色照片都看得清。
+///
+/// 可点区域按 44 见方给，叉号本身只画 26，缩略图不大也点得中；按下只缩绘制，
+/// 可点区域不变。
+class ThumbnailRemoveButton extends StatelessWidget {
+  const ThumbnailRemoveButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.zhixin.colors;
+    return Semantics(
+      button: true,
+      label: label,
+      child: PressFeedback.scale(
+        small: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPressed,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: colors.card,
+                  border: Border.all(color: colors.outlineVariant),
+                ),
+                child: Icon(FLucideIcons.x, size: 16, color: colors.onSurface),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
