@@ -10,12 +10,13 @@ import 'package:zhixin/data/vector/vector_index.dart';
 import 'package:zhixin/data/vector/zvec_vector_index.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 
-/// 索引重建的本机基准：本地写入、收尾与查询的耗时和进程内存占用。
+/// 单一混合 collection 的索引重建本机基准：写入、收尾与查询的耗时和进程内存。
 ///
-/// 全量重建里真正花时间的是这一段（桌面基准里跨线程写入占 47%、收尾整理占
-/// 20%）加上网络嵌入；嵌入要真实服务，不能在用例里复现，所以这里只量本地这一段。
-/// 同一份脚本在两个提交上各跑一次，就能给出“改之前/改之后”的对比数字；[文档]
-/// 第 9 节一直缺的就是这组数字。
+/// 全量重建由业务库读取、切片、网络嵌入、写入与整理组成。网络嵌入要真实服务，
+/// 业务库与 isolate 由各自用例覆盖，这里只量直接调用 [ZvecVectorIndex] 的本地
+/// 写入、收尾与查询，口径与 ADR-0124 后的生产目录一致：一个 collection 同时保存
+/// 正文、全文索引、标量过滤字段与可选向量。真机版本见
+/// `integration_test/index_rebuild_device_bench_test.dart`。
 ///
 /// 只在显式打开时运行，正常测试与 CI 里整组跳过：
 ///
@@ -100,57 +101,40 @@ void main() {
         rssPeak[0] = math.max(rssPeak[0], ProcessInfo.currentRss);
       }
 
-      final text = ZvecVectorIndex.open(
-        rootPath: p.join(root.path, 'text'),
-        spec: textOnlyModelSpec,
-      );
-      addTearDown(text.close);
-      final vector = ZvecVectorIndex.open(
-        rootPath: p.join(root.path, 'vector'),
+      final openWatch = Stopwatch()..start();
+      final index = ZvecVectorIndex.open(
+        rootPath: p.join(root.path, 'documents'),
         spec: spec,
       );
-      addTearDown(vector.close);
+      openWatch.stop();
+      addTearDown(index.close);
 
       // 与刷新流水线同一口径：按 96 个片段切窗口，每个窗口一次批量写入。
       const windowChunks = 96;
-      var textWriteMicros = 0;
-      var vectorWriteMicros = 0;
-      var writtenText = 0;
-      var writtenVector = 0;
-      var textWindow = <VectorSourceWrite>[];
-      var vectorWindow = <VectorSourceWrite>[];
-      var textWindowSize = 0;
-      var vectorWindowSize = 0;
+      var writeMicros = 0;
+      var writeCalls = 0;
+      var writtenEntries = 0;
+      var window = <VectorSourceWrite>[];
+      var windowSize = 0;
       final queryVectors = <Float32List>[];
 
-      Future<void> flushTextWindow() async {
-        if (textWindow.isEmpty) return;
+      void flushWindow() {
+        if (window.isEmpty) return;
         final watch = Stopwatch()..start();
-        text.writeSources(textWindow);
+        index.writeSources(window);
         watch.stop();
-        textWriteMicros += watch.elapsedMicroseconds;
-        writtenText += textWindowSize;
-        textWindow = <VectorSourceWrite>[];
-        textWindowSize = 0;
-        sampleMemory();
-      }
-
-      Future<void> flushVectorWindow() async {
-        if (vectorWindow.isEmpty) return;
-        final watch = Stopwatch()..start();
-        vector.writeSources(vectorWindow);
-        watch.stop();
-        vectorWriteMicros += watch.elapsedMicroseconds;
-        writtenVector += vectorWindowSize;
-        vectorWindow = <VectorSourceWrite>[];
-        vectorWindowSize = 0;
+        writeMicros += watch.elapsedMicroseconds;
+        writeCalls += 1;
+        writtenEntries += windowSize;
+        window = <VectorSourceWrite>[];
+        windowSize = 0;
         sampleMemory();
       }
 
       for (var source = 0; source < sources; source++) {
         final locator = SemanticLocator(
           kind: 'material_page',
-          sourceKey: 'material_page/bench-$source-1',
+          sourceKey: 'material_page/bench-$source',
         );
         final chunks = List<String>.generate(
           chunksPerSource,
@@ -161,61 +145,50 @@ void main() {
           for (var i = 0; i < chunks.length; i++) _vector(random, dim),
         ];
         if (source % 50 == 0) queryVectors.add(vectors.first);
-        textWindow.add(
+        window.add(
           VectorSourceWrite(
             locator: locator,
             sourceVersion: 'v1',
             previousChunks: 0,
             createdAt: '2026-12-13 10:00:00',
             chunks: chunks,
-          ),
-        );
-        textWindowSize += chunks.length;
-        vectorWindow.add(
-          VectorSourceWrite(
-            locator: locator,
-            sourceVersion: 'v1',
-            previousChunks: 0,
-            createdAt: '2026-12-13 10:00:00',
             hashes: hashes,
             vectors: vectors,
             normalized: true,
           ),
         );
-        vectorWindowSize += chunks.length;
-        if (textWindowSize >= windowChunks) await flushTextWindow();
-        if (vectorWindowSize >= windowChunks) await flushVectorWindow();
+        windowSize += chunks.length;
+        if (windowSize >= windowChunks) flushWindow();
       }
-      await flushTextWindow();
-      await flushVectorWindow();
+      flushWindow();
 
       final finishWatch = Stopwatch()..start();
-      text.finishRefresh(
+      final maintenance = index.finishRefresh(
         builtAt: '2026-12-13 10:05:00',
         sourceCount: sources,
-        writtenEntries: writtenText,
-      );
-      vector.finishRefresh(
-        builtAt: '2026-12-13 10:05:00',
-        sourceCount: sources,
-        writtenEntries: writtenVector,
+        writtenEntries: writtenEntries,
       );
       finishWatch.stop();
       sampleMemory();
 
-      // 查询延迟：文本一路按关键词，向量一路按向量；各取中位数。
+      // 三条查询路径各取中位数；混合一路走与生产一致的原生 RRF。
       final textLatency = <int>[];
       final vectorLatency = <int>[];
+      final hybridLatency = <int>[];
       final queriesToRun = math.min(queries, queryVectors.length);
-      for (var index = 0; index < queriesToRun; index++) {
-        final watch = Stopwatch()..start();
-        text.searchText('矩阵的秩', k: 40);
-        watch.stop();
-        textLatency.add(watch.elapsedMicroseconds);
+      for (var queryIndex = 0; queryIndex < queriesToRun; queryIndex++) {
+        final textWatch = Stopwatch()..start();
+        index.searchText('矩阵的秩', k: 40);
+        textWatch.stop();
+        textLatency.add(textWatch.elapsedMicroseconds);
         final vectorWatch = Stopwatch()..start();
-        vector.search(queryVectors[index], k: 40);
+        index.search(queryVectors[queryIndex], k: 40);
         vectorWatch.stop();
         vectorLatency.add(vectorWatch.elapsedMicroseconds);
+        final hybridWatch = Stopwatch()..start();
+        index.searchHybrid('矩阵的秩', queryVectors[queryIndex], k: 40);
+        hybridWatch.stop();
+        hybridLatency.add(hybridWatch.elapsedMicroseconds);
         sampleMemory();
       }
       int median(List<int> values) {
@@ -228,19 +201,19 @@ void main() {
         'sources': sources,
         'chunks_per_source': chunksPerSource,
         'dim': dim,
-        'text_entries': writtenText,
-        'vector_entries': writtenVector,
-        'text_write_ms': textWriteMicros / 1000,
-        'vector_write_ms': vectorWriteMicros / 1000,
+        'entries': index.entryCount,
+        'open_ms': openWatch.elapsedMilliseconds,
+        'write_ms': writeMicros / 1000,
+        'write_calls': writeCalls,
         'finish_ms': finishWatch.elapsedMilliseconds,
+        'flush_ms': maintenance.flushMs,
+        'optimize_ms': maintenance.optimizeMs,
+        'optimized': maintenance.optimized,
         'text_query_median_ms': median(textLatency) / 1000,
         'vector_query_median_ms': median(vectorLatency) / 1000,
-        'text_index_mb':
-            _directoryBytes(Directory(p.join(root.path, 'text'))) /
-            (1024 * 1024),
-        'vector_index_mb':
-            _directoryBytes(Directory(p.join(root.path, 'vector'))) /
-            (1024 * 1024),
+        'hybrid_query_median_ms': median(hybridLatency) / 1000,
+        'index_mb':
+            _directoryBytes(Directory(index.collectionPath)) / (1024 * 1024),
         'rss_before_mb': rssBefore / (1024 * 1024),
         'rss_after_mb': ProcessInfo.currentRss / (1024 * 1024),
         'rss_peak_mb': rssPeak[0] / (1024 * 1024),

@@ -1,0 +1,51 @@
+{
+  "case": "source",
+  "mode": "dart",
+  "platform": "FlutterImageCompressCommon",
+  "input": "photo_4032x3024.jpg",
+  "input_bytes": 7195670,
+  "max_side": 2048,
+  "quality": 90,
+  "warmup": 1,
+  "runs": 5,
+  "output_width": 2048,
+  "output_height": 1536,
+  "output_bytes": 2066578,
+  "elapsed_ms": [
+    1700.9,
+    1707.6,
+    1705.7,
+    1715.3,
+    1706.3
+  ],
+  "elapsed_median_ms": 1706.3,
+  "rss_before_mb": [
+    291.42578125,
+    297.3125,
+    298.34375,
+    302.09765625,
+    301.9609375
+  ],
+  "rss_peak_mb": [
+    333.65234375,
+    334.23828125,
+    334.28515625,
+    335.55078125,
+    338.3125
+  ],
+  "rss_after_mb": [
+    297.30859375,
+    298.34375,
+    302.09765625,
+    301.9609375,
+    304.1796875
+  ],
+  "rss_peak_delta_mb": [
+    42.2265625,
+    36.92578125,
+    35.94140625,
+    33.453125,
+    36.3515625
+  ],
+  "rss_peak_delta_median_mb": 36.3515625
+}
