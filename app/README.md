@@ -50,6 +50,8 @@ flutter test
 
 合成大库性能基线默认跳过，设置 `ZHIXIN_LARGE_LIB_BENCH=1` 后运行 `flutter test test/evaluation/large_library_bench_test.dart -r expanded`，生成空库与含 400 道题、约 480 万字符讲义和 160 MiB 附件的固定种子数据集，量出冷/热打开、学习库列表、索引刷新、导出与预检的耗时、RSS 峰值与临时磁盘峰值；数字与复现说明见 [S2 第 5.1 节](../docs/S2后客户端实现审查.md#51-合成大库基线2026-12-17)。
 
+真机测量入口是 `integration_test/image_compress_device_bench_test.dart`（原生图片压缩与旧纯 Dart 实现对照）和 `integration_test/index_rebuild_device_bench_test.dart`（单一混合 collection 的本地重建）。两者通过 `flutter drive --profile` 运行并输出一行 JSON，同时把结果写入 `build/integration_response_data.json`；命令、采样口径、PLK110 上的结果与已知边界见[真机测量与复验记录](../docs/真机测量与复验记录-2026-12-23.md)。主机侧可直接运行的合集在 `test/evaluation/index_rebuild_bench_test.dart`，默认跳过，设置 `ZHIXIN_INDEX_BENCH=1` 与 `ZVEC_LIBRARY_PATH` 后运行。
+
 ## 目录
 
 ```
@@ -90,7 +92,7 @@ hook/build.dart                              ← 原生资产构建钩子：编�
 
 ### S3 收尾项
 
-S2 已按现行结构完成表、同步与检索的切换；S3 完成三栏导航、题目页与讨论页分工等页面改造、同步恢复交互与法务定稿，并按期复验 [02 第 8 章](../docs/02-产品与交互.md#8-验收标准) 的 V1–V10、A1–A7 与专项回归，补测流体云、分屏拖拽、深色与大字号二级页，运行原生压缩与单一索引重建实测，并在定稿服务端法律文本之后回填实测数据。在此之前，[`architecture_test.dart`](test/architecture_test.dart) 核对分层与依赖方向，改动分层边界以这份测试为准。
+S2 已按现行结构完成表、同步与检索的切换；S3 完成三栏导航、题目页与讨论页分工等页面改造、同步恢复交互与法务定稿，并按期复验 [02 第 8 章](../docs/02-产品与交互.md#8-验收标准) 的 V1–V10、A1–A7 与专项回归，补测流体云、分屏拖拽、深色与大字号二级页，并在定稿服务端法律文本之后回填实测数据。原生压缩与单一混合索引重建的真机测量已在 2026-12-23 完成，结果见[真机测量与复验记录](../docs/真机测量与复验记录-2026-12-23.md)。按分层边界改动界面与数据层时，以 [`architecture_test.dart`](test/architecture_test.dart) 核对分层与依赖方向。
 
 ## 数据
 
