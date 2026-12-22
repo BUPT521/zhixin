@@ -1,0 +1,125 @@
+// 首次同意对话框：两份文件以书名号出现在正文里，点开走应用内的文档页；回来
+// 之后对话框还在，已经勾选的状态不丢。同意按钮只有在勾选之后才能按，匿名上报
+// 开关的取值随同意一起返回给调用方；须知更新过时标题与说明换成另一套说法。
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/features/legal_document.dart';
+import 'package:zhixin/ui/features/onboarding_consent.dart';
+import 'package:zhixin/ui/shared/markdown_text.dart';
+
+import '../support/ui_harness.dart';
+import 'workspace_support.dart';
+
+void main() {
+  registerWorkspaceTests();
+
+  late GlobalKey<NavigatorState> navigator;
+  late ({bool reportingEnabled})? choice;
+
+  setUp(() {
+    useFakeSecureStorage();
+    navigator = GlobalKey<NavigatorState>();
+    choice = null;
+  });
+
+  /// 装应用根，首页上放一颗按钮打开同意对话框；对话框打开的文档页要能读到
+  /// 应用内的用户须知，所以宿主必须是真实的应用根。
+  Future<void> pumpDialog(
+    WidgetTester tester, {
+    bool update = false,
+    bool reportingEnabled = false,
+  }) async {
+    scope = await pumpAppScope(
+      tester,
+      navigator: navigator,
+      size: const Size(390, 1600),
+      home: Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () async {
+              choice = await showOnboardingConsent(
+                context,
+                update: update,
+                reportingEnabled: reportingEnabled,
+              );
+            },
+            child: const Text('打开同意对话框'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开同意对话框'));
+    await tester.pumpAndSettle();
+  }
+
+  forui.FButton agreeButton(WidgetTester tester) =>
+      tester.widget<forui.FButton>(find.widgetWithText(forui.FButton, '同意并继续'));
+
+  Future<void> tapSwitch(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('同意按钮只有勾选之后才能按，匿名上报开关的取值随同意返回', (tester) async {
+    await pumpDialog(tester);
+
+    expect(find.text('用户须知与隐私政策'), findsOneWidget);
+    expect(find.textContaining('使用知新之前，需要阅读并同意这两份文件'), findsOneWidget);
+    expect(find.text('本人已阅读并同意《用户须知》与《隐私政策》'), findsOneWidget);
+    expect(find.text('匿名使用统计与崩溃报告'), findsOneWidget);
+    expect(agreeButton(tester).onPress, isNull, reason: '没有勾选就不同意');
+    expect(find.widgetWithText(forui.FButton, '暂时退出'), findsOneWidget);
+
+    await tapSwitch(tester, '本人已阅读并同意《用户须知》与《隐私政策》');
+    expect(agreeButton(tester).onPress, isNotNull, reason: '勾选之后可以同意');
+    // 分项：勾选同意不等于打开匿名上报，两个开关各自取值。
+    await tapSwitch(tester, '匿名使用统计与崩溃报告');
+
+    await tester.tap(find.widgetWithText(forui.FButton, '同意并继续'));
+    await tester.pumpAndSettle();
+    expect(choice, isNotNull);
+    expect(choice!.reportingEnabled, isTrue, reason: '打开匿名上报之后同意，返回的是打开');
+    expect(find.text('用户须知与隐私政策'), findsNothing, reason: '同意之后对话框收起');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('须知更新过的设备上标题与说明换成更新的一套', (tester) async {
+    await pumpDialog(tester, update: true);
+
+    expect(find.text('用户须知与隐私政策已更新'), findsOneWidget);
+    expect(find.textContaining('这两份文件已有更新'), findsOneWidget);
+    expect(
+      find.textContaining('这次不写任何记录，下次启动重新询问'),
+      findsOneWidget,
+      reason: '更新之后同样只有同意与暂时退出两个出口',
+    );
+    expect(agreeButton(tester).onPress, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('对话框里打开用户须知，回来之后勾选状态不丢', (tester) async {
+    await pumpDialog(tester);
+    await tapSwitch(tester, '本人已阅读并同意《用户须知》与《隐私政策》');
+
+    await tester.tap(find.text('《用户须知》'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LegalDocumentPage), findsOneWidget);
+    // 正文从当前实例读，读不到时回退到随包内置的那一份，离线也能读到全文。
+    await waitFor(tester, find.byType(MarkdownText), rounds: 150);
+
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('用户须知与隐私政策'), findsOneWidget, reason: '回来之后对话框还在');
+    expect(agreeButton(tester).onPress, isNotNull, reason: '看过文件回来，刚才的勾选不丢');
+
+    await tester.tap(find.text('《隐私政策》'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LegalDocumentPage), findsOneWidget);
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('用户须知与隐私政策'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
