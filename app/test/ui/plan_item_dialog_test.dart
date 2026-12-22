@@ -1,0 +1,206 @@
+import 'package:forui/forui.dart' as forui;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
+import 'package:zhixin/ui/features/plan_dialogs.dart';
+
+import '../support/ui_harness.dart';
+
+/// 新建与修改待办的对话框：名称必填，开始日期与开始时刻都可留空；交出草稿时
+/// 只选日期是设备本地当天零点，选了时刻是带时分的时刻（清单 B10）。
+void main() {
+  ItemDraft? result;
+
+  setUp(() => result = null);
+
+  Widget app({PlanItem? initial, String? suggestedTitle}) => pageHost(
+    Builder(
+      builder: (context) => Center(
+        child: TextButton(
+          onPressed: () async {
+            result = await showZhixinDialog<ItemDraft>(
+              context: context,
+              builder: (_) =>
+                  ItemDialog(initial: initial, suggestedTitle: suggestedTitle),
+            );
+          },
+          child: const Text('打开待办'),
+        ),
+      ),
+    ),
+    scaffold: true,
+  );
+
+  Finder titleField() => find.descendant(
+    of: find.widgetWithText(forui.FTextField, '待办名称'),
+    matching: find.byType(EditableText),
+  );
+
+  /// 字段行里的日期或时刻按钮：点按打开对应的选择器，清除动作另有一颗按钮。
+  forui.FButton fieldButton(WidgetTester tester, String text) =>
+      tester.widget<forui.FButton>(find.widgetWithText(forui.FButton, text));
+
+  testWidgets('名称为空时保存留在对话框，补上名称后交出裁剪过的草稿', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+    expect(find.text('新建待办'), findsOneWidget);
+
+    // 保存按钮常亮；没有名称时点按不关闭，问题写在字段下方。
+    await tester.tap(find.text('保存'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(result, isNull);
+    expect(find.text('新建待办'), findsOneWidget);
+    expect(find.text('先写一个待办名称再保存。'), findsOneWidget);
+
+    // 开始输入就把上一次的校验问题撤掉。
+    await tester.enterText(titleField(), '  整理错题  ');
+    await tester.pump();
+    expect(find.text('先写一个待办名称再保存。'), findsNothing);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(result?.title, '整理错题');
+    expect(result?.startAt, isNull);
+    expect(find.text('新建待办'), findsNothing);
+  });
+
+  testWidgets('新建时两个开始字段都留空，没选日期之前时刻字段不可点', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('选择日期'), findsOneWidget);
+    expect(find.text('全天'), findsOneWidget);
+    expect(find.text('开始日期（可选）'), findsOneWidget);
+    expect(find.text('开始时刻（可选）'), findsOneWidget);
+    // 没选日期时时刻字段置灰，并在字段下方说明先后顺序。
+    expect(fieldButton(tester, '选择日期').onPress, isNotNull);
+    expect(fieldButton(tester, '全天').onPress, isNull);
+    expect(find.text('先选开始日期，再选时刻。'), findsOneWidget);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(result, isNull, reason: '名称没写时仍然留在对话框');
+  });
+
+  testWidgets('修改只选日期的待办时回显当天零点，保存仍是只选日期', (tester) async {
+    final startAt = DateTime(2026, 11, 12);
+    await tester.pumpWidget(
+      app(
+        initial: PlanItem(id: 'p1', title: '整理第三章', startAt: startAt),
+      ),
+    );
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('修改待办'), findsOneWidget);
+    expect(tester.widget<EditableText>(titleField()).controller.text, '整理第三章');
+    expect(find.text('2026-11-12'), findsOneWidget);
+    // 只选日期读回设备本地零点，时刻字段仍写“全天”。
+    expect(find.text('全天'), findsOneWidget);
+    expect(find.text('先选开始日期，再选时刻。'), findsNothing);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(result?.title, '整理第三章');
+    expect(result?.startAt, startAt);
+    expect(result?.startAt?.isUtc, isFalse);
+  });
+
+  testWidgets('修改带时刻的待办时回显时刻，保存交出同一时刻', (tester) async {
+    final startAt = DateTime(2026, 11, 12, 9, 30);
+    await tester.pumpWidget(
+      app(
+        initial: PlanItem(id: 'p1', title: '上午做题', startAt: startAt),
+      ),
+    );
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+
+    final local = startAt.toLocal();
+    final clock =
+        '${local.hour.toString().padLeft(2, '0')}:'
+        '${local.minute.toString().padLeft(2, '0')}';
+    expect(find.text('2026-11-12'), findsOneWidget);
+    expect(find.text(clock), findsOneWidget);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(result?.startAt, startAt.toUtc());
+    expect(result?.startAt?.isUtc, isTrue, reason: '选了时刻按 UTC 毫秒时刻交出');
+  });
+
+  testWidgets('清除开始日期之后时刻跟着清空，保存交出没有开始时间的草稿', (tester) async {
+    await tester.pumpWidget(
+      app(
+        initial: PlanItem(
+          id: 'p1',
+          title: '上午做题',
+          startAt: DateTime(2026, 11, 12, 9, 30),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(forui.FButton, '清除日期'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('选择日期'), findsOneWidget);
+    expect(find.text('全天'), findsOneWidget);
+    expect(find.text('先选开始日期，再选时刻。'), findsOneWidget);
+    expect(fieldButton(tester, '全天').onPress, isNull);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(result?.title, '上午做题');
+    expect(result?.startAt, isNull);
+  });
+
+  testWidgets('取消不交出草稿', (tester) async {
+    await tester.pumpWidget(app(suggestedTitle: '再练一次第 8 题'));
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+
+    // 从题目或标签进入时把建议的标题写在输入框里，用户可以直接保存。
+    expect(
+      tester.widget<EditableText>(titleField()).controller.text,
+      '再练一次第 8 题',
+    );
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+    expect(find.text('新建待办'), findsNothing);
+  });
+
+  testWidgets('清除时刻只清时刻，开始日期仍然保留', (tester) async {
+    await tester.pumpWidget(
+      app(
+        initial: PlanItem(
+          id: 'p1',
+          title: '上午做题',
+          startAt: DateTime(2026, 11, 12, 9, 30),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(forui.FButton, '清除时刻'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2026-11-12'), findsOneWidget);
+    expect(find.text('全天'), findsOneWidget);
+    expect(find.text('清除时刻'), findsNothing);
+    // 只留日期时时刻字段照旧可点，再选一次时刻仍有地方。
+    expect(fieldButton(tester, '全天').onPress, isNotNull);
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(result?.startAt, DateTime(2026, 11, 12));
+  });
+}
