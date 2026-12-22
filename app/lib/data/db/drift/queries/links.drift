@@ -1,0 +1,67 @@
+import '../tables.dart';
+
+linkState:
+SELECT id, deleted_at
+FROM link
+WHERE id = :id;
+
+replacementLinks(REQUIRED :pinned AS BOOLEAN OR NULL):
+SELECT l.id, l.target_table, l.target_id FROM link l
+WHERE l.source_table = :sourceTable AND l.source_id = :sourceId AND l.kind = :kind AND l.deleted_at IS NULL
+AND (:pinned IS NULL OR EXISTS (SELECT 1 FROM tag t WHERE t.id = l.target_id AND t.is_pinned = :pinned AND t.deleted_at IS NULL));
+
+regularTagIds:
+SELECT l.target_id FROM link l JOIN tag t ON t.id = l.target_id
+WHERE l.source_table = :sourceTable AND l.source_id = :sourceId AND l.kind = 'tag'
+  AND l.target_table = 'tag' AND l.deleted_at IS NULL
+  AND t.deleted_at IS NULL AND t.is_pinned = 0;
+
+relationsForIds:
+SELECT l.source_id, l.kind, l.target_id, l.target_table,
+  t.name AS tag_name, t.is_pinned AS tag_pinned,
+  t.target_date AS tag_target_date, t.created_at AS tag_created_at,
+  p.page_no AS page_no, p.material_id AS page_material_id,
+  m.id AS material_id,
+  msg.conversation_id AS message_conversation_id,
+  q.id AS question_id
+FROM link l
+LEFT JOIN tag t ON l.target_table = 'tag' AND t.id = l.target_id AND t.deleted_at IS NULL
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+LEFT JOIN material m ON (l.target_table = 'material' OR p.id IS NOT NULL)
+  AND m.id = COALESCE(p.material_id, l.target_id) AND m.deleted_at IS NULL
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
+LEFT JOIN question q ON l.target_table = 'question' AND q.id = l.target_id AND q.deleted_at IS NULL
+WHERE l.source_table = :sourceTable AND l.deleted_at IS NULL
+  AND l.source_id IN (SELECT value FROM json_each(:sourceIds))
+ORDER BY l.created_at DESC, l.id;
+
+noteOrigins:
+SELECT l.target_table, l.target_id,
+  msg.conversation_id AS message_conversation_id,
+  msg.deleted_at AS message_deleted_at,
+  c.title AS message_conversation_title,
+  c.deleted_at AS message_conversation_deleted_at,
+  q.stem AS question_stem,
+  q.deleted_at AS question_deleted_at,
+  p.page_no AS page_no,
+  p.deleted_at AS page_deleted_at,
+  p.material_id AS page_material_id,
+  pm.title AS page_material_title,
+  pm.deleted_at AS page_material_deleted_at,
+  cv.title AS conversation_title,
+  cv.deleted_at AS conversation_deleted_at
+FROM link l
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id
+LEFT JOIN conversation c ON c.id = msg.conversation_id
+LEFT JOIN question q ON l.target_table = 'question' AND q.id = l.target_id
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id
+LEFT JOIN material pm ON pm.id = p.material_id
+LEFT JOIN conversation cv ON l.target_table = 'conversation' AND cv.id = l.target_id
+WHERE l.source_table = 'material' AND l.source_id = :materialId
+  AND l.kind = 'origin' AND l.deleted_at IS NULL
+ORDER BY l.created_at ASC, l.id;
+
+liveLinkEndpoints:
+SELECT id, source_table, source_id, target_table, target_id
+FROM link
+WHERE deleted_at IS NULL;

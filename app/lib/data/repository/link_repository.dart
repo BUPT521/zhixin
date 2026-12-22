@@ -23,11 +23,11 @@ Future<void> putLink(
   String targetId,
 ) async {
   final id = uuidV5('link|$kind|$sourceTable|$sourceId|$targetTable|$targetId');
-  final row = (await txn.executor.rawQuery(
-    'SELECT deleted_at FROM link WHERE id = ?',
-    [id],
+  final row = (await txn.executor.selectGenerated(
+    (db) => db.linkState(id).get(),
   )).firstOrNull;
-  if (row != null && row['deleted_at'] == null) return;
+
+  if (row != null && row.deletedAt == null) return;
   final fields = {
     'kind': kind,
     'source_table': sourceTable,
@@ -56,17 +56,15 @@ Future<void> replaceLinks(
   Set<Target> targets, {
   bool? pinned,
 }) async {
-  final rows = await txn.executor.rawQuery(
-    '''SELECT l.id, l.target_table, l.target_id FROM link l
-    WHERE l.source_table = ? AND l.source_id = ? AND l.kind = ? AND l.deleted_at IS NULL
-    AND (? IS NULL OR EXISTS (SELECT 1 FROM tag t WHERE t.id = l.target_id AND t.is_pinned = ? AND t.deleted_at IS NULL))''',
-    [table, id, kind, pinned == null ? null : 1, pinned == true ? 1 : 0],
+  final rows = await txn.executor.selectGenerated(
+    (db) => db.replacementLinks(table, id, kind, pinned).get(),
   );
+
   final pending = targets.toSet();
   for (final row in rows) {
-    final target = (row['target_table'] as String, row['target_id'] as String);
+    final target = (row.targetTable, row.targetId);
     if (pending.remove(target)) continue;
-    final linkId = row['id'] as String;
+    final linkId = row.id;
     await txn.softDeleteValues('link', linkId);
     await txn.enqueueOutbox('link', linkId);
   }
@@ -112,11 +110,11 @@ Future<void> removeTagLink(
   String tagId,
 ) async {
   final linkId = uuidV5('link|tag|$table|$id|tag|$tagId');
-  final row = (await txn.executor.rawQuery(
-    'SELECT deleted_at FROM link WHERE id = ?',
-    [linkId],
+  final row = (await txn.executor.selectGenerated(
+    (db) => db.linkState(linkId).get(),
   )).firstOrNull;
-  if (row == null || row['deleted_at'] != null) return;
+
+  if (row == null || row.deletedAt != null) return;
   await txn.softDeleteValues('link', linkId);
   await txn.enqueueOutbox('link', linkId);
 }
@@ -125,10 +123,10 @@ Future<void> removeTagLink(
 Future<String> _resolveTag(WriteTransaction txn, Tag tag) async {
   final id = tag.id;
   if (id.isNotEmpty) {
-    final rows = await txn.executor.rawQuery(
-      'SELECT 1 FROM tag WHERE id = ? AND deleted_at IS NULL',
-      [id],
+    final rows = await txn.executor.selectGenerated(
+      (db) => db.activeTagId(id).get(),
     );
+
     if (rows.isNotEmpty) return id;
   }
   return ensureTag(
@@ -147,22 +145,12 @@ Future<void> copyTags(
   String destTable,
   String destId,
 ) async {
-  final rows = await txn.executor.rawQuery(
-    '''SELECT l.target_id FROM link l JOIN tag t ON t.id = l.target_id
-    WHERE l.source_table = ? AND l.source_id = ? AND l.kind = 'tag'
-      AND l.target_table = 'tag' AND l.deleted_at IS NULL
-      AND t.deleted_at IS NULL AND t.is_pinned = 0''',
-    [sourceTable, sourceId],
+  final rows = await txn.executor.selectGenerated(
+    (db) => db.regularTagIds(sourceTable, sourceId).get(),
   );
+
   for (final row in rows) {
-    await putLink(
-      txn,
-      'tag',
-      destTable,
-      destId,
-      'tag',
-      row['target_id'] as String,
-    );
+    await putLink(txn, 'tag', destTable, destId, 'tag', row);
   }
 }
 
@@ -180,18 +168,18 @@ Future<String> ensureTag(
   final normalized = normalizeKnowledgeTagName(name);
   if (normalized.isEmpty) throw ArgumentError('标签名称不能为空');
   final key = uuidV5('tag|$normalized');
-  final rows = await txn.executor.rawQuery(
-    'SELECT * FROM tag WHERE deleted_at IS NULL OR id = ? ORDER BY id',
-    [key],
+  final rows = await txn.executor.selectGenerated(
+    (db) => db.tagCandidates(key).get(),
   );
+
   for (final row in rows) {
-    if (row['deleted_at'] != null) continue;
-    if (normalizeKnowledgeTagName(row['name'] as String) != normalized) {
+    if (row.deletedAt != null) continue;
+    if (normalizeKnowledgeTagName(row.name) != normalized) {
       continue;
     }
-    final existing = row['id'] as String;
-    if ((pinned && row['is_pinned'] == 0) ||
-        (targetDate != null && row['target_date'] != targetDate)) {
+    final existing = row.id;
+    if ((pinned && !row.isPinned) ||
+        (targetDate != null && row.targetDate != targetDate)) {
       await txn.updateValues('tag', existing, {
         if (pinned) 'is_pinned': 1,
         'target_date': ?targetDate,
@@ -200,8 +188,7 @@ Future<String> ensureTag(
     }
     return existing;
   }
-  final actual =
-      id ?? (rows.any((row) => row['id'] == key) ? newUuidV7() : key);
+  final actual = id ?? (rows.any((row) => row.id == key) ? newUuidV7() : key);
   await txn.insertValues('tag', {
     'id': actual,
     'name': name.trim(),
@@ -266,13 +253,13 @@ Future<void> setMaterial(
 ) async {
   final page = materialId == null || pageNo == null
       ? null
-      : (await txn.executor.rawQuery(
-          'SELECT id FROM material_page WHERE material_id = ? AND page_no = ? AND deleted_at IS NULL',
-          [materialId, pageNo],
+      : (await txn.executor.selectGenerated(
+          (db) => db.activePageId(materialId, pageNo).get(),
         )).firstOrNull;
+
   await replaceLinks(txn, table, id, 'about', {
     if (page != null)
-      ('material_page', page['id'] as String)
+      ('material_page', page)
     else if (materialId != null)
       ('material', materialId),
   });
@@ -320,59 +307,41 @@ Future<Map<String, Relations>> relations(
   final result = <String, Relations>{};
   final keys = ids.toSet().toList(growable: false);
   if (keys.isEmpty) return result;
-  final rows = await db.rawQuery(
-    '''SELECT l.source_id, l.kind, l.target_id, l.target_table,
-      t.name AS tag_name, t.is_pinned AS tag_pinned,
-      t.target_date AS tag_target_date, t.created_at AS tag_created_at,
-      p.page_no AS page_no, p.material_id AS page_material_id,
-      m.id AS material_id,
-      msg.conversation_id AS message_conversation_id,
-      q.id AS question_id
-    FROM link l
-    LEFT JOIN tag t ON l.target_table = 'tag' AND t.id = l.target_id AND t.deleted_at IS NULL
-    LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
-    LEFT JOIN material m ON (l.target_table = 'material' OR p.id IS NOT NULL)
-      AND m.id = COALESCE(p.material_id, l.target_id) AND m.deleted_at IS NULL
-    LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
-    LEFT JOIN question q ON l.target_table = 'question' AND q.id = l.target_id AND q.deleted_at IS NULL
-    WHERE l.source_table = ? AND l.deleted_at IS NULL
-      AND l.source_id IN (SELECT value FROM json_each(?))
-    ORDER BY l.created_at DESC, l.id''',
-    [table, jsonEncode(keys)],
+  final rows = await db.selectGenerated(
+    (db) => db.relationsForIds(table, jsonEncode(keys)).get(),
   );
+
   for (final row in rows) {
-    final item = result.putIfAbsent(row['source_id'] as String, Relations.new);
-    final target = row['target_id'] as String;
-    switch (row['kind']) {
+    final item = result.putIfAbsent(row.sourceId, Relations.new);
+    final target = row.targetId;
+    switch (row.kind) {
       case 'tag':
-        final name = row['tag_name'];
+        final name = row.tagName;
         if (name == null) continue;
         item.tagItems.add(
           Tag(
             id: target,
-            title: name as String,
-            targetDate: row['tag_target_date'] as String?,
-            isPinned: row['tag_pinned'] == 1,
-            createdAt: DateTime.tryParse(
-              row['tag_created_at'] as String? ?? '',
-            ),
+            title: name,
+            targetDate: row.tagTargetDate,
+            isPinned: row.tagPinned == true,
+            createdAt: DateTime.tryParse(row.tagCreatedAt ?? ''),
           ),
         );
       case 'about':
-        if (row['question_id'] != null) {
+        if (row.questionId != null) {
           item.questions.add(target);
           continue;
         }
-        final material = row['material_id'] as String?;
+        final material = row.materialId;
         if (material == null) continue;
-        item.materials.add((material, row['page_no'] as int?));
+        item.materials.add((material, row.pageNo));
       case 'origin':
         if (item.origin != null) continue;
-        final kind = row['target_table'] == 'tag'
+        final kind = row.targetTable == 'tag'
             ? ZhixinLinkKind.learningGoal
-            : ZhixinLinkKind.fromValue(row['target_table'] as String);
+            : ZhixinLinkKind.fromValue(row.targetTable);
         if (kind == null) continue;
-        final conversation = row['message_conversation_id'] as String?;
+        final conversation = row.messageConversationId;
         item.origin = conversation == null
             ? ZhixinLink(kind: kind, id: target)
             : ZhixinLink.conversation(conversation, messageId: target);

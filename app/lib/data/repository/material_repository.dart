@@ -63,6 +63,17 @@ class MaterialRepository {
   final Clock _clock;
   final AssetStore _assets;
 
+  Future<List<NoteOriginsResult>> noteOrigins(String materialId) =>
+      _db.selectGenerated((db) => db.noteOrigins(materialId).get());
+
+  Future<bool> proposalSourceExists(
+    WriteTransaction txn,
+    String materialId,
+    int? pageNo,
+  ) => txn.executor.selectGenerated(
+    (db) => db.proposalSourceExists(materialId, pageNo).getSingle(),
+  );
+
   Future<T> _write<T>(
     WriteTransaction? txn,
     Future<T> Function(WriteTransaction) action,
@@ -129,10 +140,10 @@ class MaterialRepository {
   /// 归属标签必须存在；43 起没有外键兜底，删除的标签不能写成悬空关联。
   static Future<void> _requireGoal(WriteTransaction txn, String? goalId) async {
     if (goalId == null) return;
-    final rows = await txn.executor.rawQuery(
-      'SELECT 1 FROM tag WHERE id = ? AND deleted_at IS NULL',
-      [goalId],
+    final rows = await txn.executor.selectGenerated(
+      (db) => db.activeTagId(goalId).get(),
     );
+
     if (rows.isEmpty) throw ArgumentError('要归属的标签已不存在');
   }
 
@@ -195,6 +206,13 @@ class MaterialRepository {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   ));
+
+  Future<MaterialByIdResult?> rowInTransaction(
+    WriteTransaction txn,
+    String id,
+  ) => txn.executor.selectGenerated(
+    (db) => db.materialById(id).getSingleOrNull(),
+  );
 
   Future<Material?> byId(String id) async {
     final rows = await _db.selectGenerated((db) => db.materialById(id).get());
@@ -367,7 +385,7 @@ LIMIT ? OFFSET ?
   /// 记下这份材料最近读到的页码。
   ///
   /// 页码没有变化时不写入，避免翻页往返或重新打开时推进 `updated_at`，
-  /// 让“接着来”里的材料续读反复改时间；写入与其它材料更新一样登记同步。
+  /// 影响材料的最近更新时间；写入与其它材料更新一样登记同步。
   Future<void> setLastReadPage(
     String id,
     int pageNo, {
@@ -375,12 +393,10 @@ LIMIT ? OFFSET ?
   }) {
     if (pageNo < 1) return Future.value();
     return _write(transaction, (txn) async {
-      final current = await txn.executor.selectGenerated(
-        (db) => db.materialById(id).getSingleOrNull(),
-      );
+      final current = await rowInTransaction(txn, id);
       if (current == null) return;
       // 首次打开就停在第 1 页时，页码和默认值一样，但 updated_at 还没有动过；
-      // 仍然写一次，让“接着来”能认出这份材料已经读过。此后同一页反复打开
+      // 仍然写一次，记录首次阅读时间。此后同一页反复打开
       // 不再推进时间，避免每次进出材料页都把续读顺序打乱。
       if (current.lastReadPage == pageNo &&
           current.updatedAt != current.createdAt) {
@@ -524,13 +540,13 @@ LIMIT ? OFFSET ?
       ),
       'deleted_at': null,
     };
-    final prior = await txn.executor.rawQuery(
-      'SELECT deleted_at FROM material_page WHERE id=?',
-      [id],
+    final prior = await txn.executor.selectGenerated(
+      (db) => db.pageState(id).get(),
     );
+
     if (prior.isEmpty) {
       await txn.insertValues('material_page', {'id': id, ...values});
-    } else if (prior.first['deleted_at'] != null) {
+    } else if (prior.first.deletedAt != null) {
       await txn.updateValues('material_page', id, values);
     } else {
       throw PageNumberTaken(pageNo);

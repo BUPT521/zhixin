@@ -206,3 +206,9 @@ WHERE a.deleted_at IS NULL
   AND (:to IS NULL OR a.submitted_at < :to)
 ORDER BY a.submitted_at DESC, a.id DESC
 LIMIT :rowLimit;
+
+resetOpenAttempt:
+UPDATE attempt SET answer_text = '', image_hashes_json = '[]', approach = '',
+  is_correct = NULL, used_hint = 0, feedback = '', grading_json = NULL,
+  submitted_at = NULL, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;

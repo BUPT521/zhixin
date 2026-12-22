@@ -7087,6 +7087,16 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Future<List<String>> allocateWriteClock(String wallMs, String stamp) {
+    return customWriteReturning(
+      'INSERT INTO app_meta ("key", value, updated_at) VALUES (\'hlc_last_ms\', ?1, ?2) ON CONFLICT ("key") DO UPDATE SET value = max(CAST(app_meta.value AS INTEGER) + 1, CAST(excluded.value AS INTEGER)), updated_at = excluded.updated_at RETURNING value',
+      variables: [Variable<String>(wallMs), Variable<String>(stamp)],
+      updates: {this.appMeta},
+    ).then(
+      (rows) => rows.map((QueryRow row) => row.read<String>('value')).toList(),
+    );
+  }
+
   Selectable<SyncOutboxRow> listOutbox() {
     return customSelect(
       'SELECT * FROM sync_outbox ORDER BY queued_at ASC, table_name ASC, row_id ASC',
@@ -7187,6 +7197,121 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       updates: {this.actionReceipts},
       updateKind: UpdateKind.delete,
     );
+  }
+
+  Selectable<String> activeSettingValue(String id, String settingKey) {
+    return customSelect(
+      'SELECT value_json FROM setting WHERE id = ?1 AND "key" = ?2 AND deleted_at IS NULL LIMIT 1',
+      variables: [Variable<String>(id), Variable<String>(settingKey)],
+      readsFrom: {this.settings},
+    ).map((QueryRow row) => row.read<String>('value_json'));
+  }
+
+  Selectable<SettingValuesByPrefixResult> settingValuesByPrefix(
+    String pattern,
+  ) {
+    return customSelect(
+      'SELECT "key", value_json FROM setting WHERE deleted_at IS NULL AND "key" LIKE ?1 ESCAPE \'\\\' ORDER BY "key"',
+      variables: [Variable<String>(pattern)],
+      readsFrom: {this.settings},
+    ).map(
+      (QueryRow row) => SettingValuesByPrefixResult(
+        key: row.read<String>('key'),
+        valueJson: row.read<String>('value_json'),
+      ),
+    );
+  }
+
+  Future<int> saveAccountSetting(
+    String id,
+    String settingKey,
+    String valueJson,
+    String stamp,
+  ) {
+    return customInsert(
+      'INSERT INTO setting (id, "key", value_json, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?4, NULL) ON CONFLICT (id) DO UPDATE SET "key" = excluded."key", value_json = excluded.value_json, updated_at = excluded.updated_at, deleted_at = NULL',
+      variables: [
+        Variable<String>(id),
+        Variable<String>(settingKey),
+        Variable<String>(valueJson),
+        Variable<String>(stamp),
+      ],
+      updates: {this.settings},
+    );
+  }
+
+  Future<int> deleteAccountSetting(String? stamp, String id) {
+    return customUpdate(
+      'UPDATE setting SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.settings},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Selectable<ReceiptCandidatesResult> receiptCandidates(String pattern) {
+    return customSelect(
+      'SELECT id, undo_payload_json FROM action_receipt WHERE undo_payload_json LIKE ?1',
+      variables: [Variable<String>(pattern)],
+      readsFrom: {this.actionReceipts},
+    ).map(
+      (QueryRow row) => ReceiptCandidatesResult(
+        id: row.read<String>('id'),
+        undoPayloadJson: row.read<String>('undo_payload_json'),
+      ),
+    );
+  }
+
+  Future<int> deleteReceipt(String id) {
+    return customUpdate(
+      'DELETE FROM action_receipt WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      updates: {this.actionReceipts},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> deleteMetadata(String metaKey) {
+    return customUpdate(
+      'DELETE FROM app_meta WHERE "key" = ?1',
+      variables: [Variable<String>(metaKey)],
+      updates: {this.appMeta},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> clearReceipts() {
+    return customUpdate(
+      'DELETE FROM action_receipt',
+      variables: [],
+      updates: {this.actionReceipts},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Selectable<int> pendingOutboxEntry(String targetTable, String rowId) {
+    return customSelect(
+      'SELECT 1 AS _c0 FROM sync_outbox WHERE table_name = ?1 AND row_id = ?2 LIMIT 1',
+      variables: [Variable<String>(targetTable), Variable<String>(rowId)],
+      readsFrom: {this.syncOutbox},
+    ).map((QueryRow row) => row.read<int>('_c0'));
+  }
+
+  Future<int> setSyncClock(String latestMs) {
+    return customUpdate(
+      'UPDATE app_meta SET value = ?1 WHERE "key" = \'hlc_last_ms\'',
+      variables: [Variable<String>(latestMs)],
+      updates: {this.appMeta},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Selectable<int> anyPendingOutbox() {
+    return customSelect(
+      'SELECT 1 AS _c0 FROM sync_outbox LIMIT 1',
+      variables: [],
+      readsFrom: {this.syncOutbox},
+    ).map((QueryRow row) => row.read<int>('_c0'));
   }
 
   Selectable<QuestionRow> questionById(String id) {
@@ -7765,6 +7890,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<int> restorableMessages(String conversationId, String? deletedAt) {
+    return customSelect(
+      'SELECT 1 AS _c0 FROM message WHERE conversation_id = ?1 AND deleted_at = ?2 AND (trim(content) != \'\' OR image_hashes_json NOT IN (\'\', \'[]\')) LIMIT 1',
+      variables: [
+        Variable<String>(conversationId),
+        Variable<String>(deletedAt),
+      ],
+      readsFrom: {this.messages},
+    ).map((QueryRow row) => row.read<int>('_c0'));
+  }
+
   Selectable<MemoryRow> listMemories(int includeDeleted) {
     return customSelect(
       'SELECT * FROM memory WHERE (?1 = 1 OR deleted_at IS NULL) ORDER BY CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, is_pinned DESC, updated_at DESC, id DESC',
@@ -8024,6 +8160,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<bool> proposalSourceExists(String materialId, int? pageNo) {
+    return customSelect(
+      'SELECT EXISTS (SELECT 1 AS _c0 FROM material AS m WHERE m.id = ?1 AND m.deleted_at IS NULL AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM material_page AS p WHERE p.material_id = m.id AND p.page_no = ?2 AND p.deleted_at IS NULL))) AS present',
+      variables: [Variable<String>(materialId), Variable<int>(pageNo)],
+      readsFrom: {this.materials, this.materialPages},
+    ).map((QueryRow row) => row.read<bool>('present'));
+  }
+
   Selectable<MaterialPageRow> pagesOfMaterial(String materialId) {
     return customSelect(
       'SELECT * FROM material_page WHERE material_id = ?1 AND deleted_at IS NULL ORDER BY page_no',
@@ -8202,6 +8346,41 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<String> activePageId(String materialId, int pageNo) {
+    return customSelect(
+      'SELECT id FROM material_page WHERE material_id = ?1 AND page_no = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(materialId), Variable<int>(pageNo)],
+      readsFrom: {this.materialPages},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<PageCoordinatesResult> pageCoordinates(String pageIds) {
+    return customSelect(
+      'SELECT id, material_id, page_no FROM material_page WHERE id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(pageIds)],
+      readsFrom: {this.materialPages},
+    ).map(
+      (QueryRow row) => PageCoordinatesResult(
+        id: row.read<String>('id'),
+        materialId: row.read<String>('material_id'),
+        pageNo: row.read<int>('page_no'),
+      ),
+    );
+  }
+
+  Selectable<PageStateResult> pageState(String id) {
+    return customSelect(
+      'SELECT id, deleted_at FROM material_page WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      readsFrom: {this.materialPages},
+    ).map(
+      (QueryRow row) => PageStateResult(
+        id: row.read<String>('id'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
   Selectable<TagRow> activeGoals() {
     return customSelect(
       'SELECT * FROM tag WHERE deleted_at IS NULL AND is_pinned = 1 ORDER BY target_date IS NULL, target_date, id DESC',
@@ -8285,6 +8464,46 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     return customSelect(
       'SELECT * FROM tag WHERE deleted_at IS NULL AND is_pinned = 1 ORDER BY target_date IS NULL, target_date, id DESC',
       variables: [],
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
+  }
+
+  Selectable<TagRow> allActiveTags() {
+    return customSelect(
+      'SELECT * FROM tag WHERE deleted_at IS NULL ORDER BY is_pinned DESC, name COLLATE NOCASE, id',
+      variables: [],
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
+  }
+
+  Selectable<String> unusedTagIds() {
+    return customSelect(
+      'SELECT t.id FROM tag AS t WHERE t.deleted_at IS NULL AND NOT EXISTS (SELECT 1 AS _c0 FROM link AS l WHERE l.kind = \'tag\' AND l.target_table = \'tag\' AND l.target_id = t.id AND l.deleted_at IS NULL)',
+      variables: [],
+      readsFrom: {this.tags, this.links},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<TagRow> recentTags(int maxRows) {
+    return customSelect(
+      'SELECT * FROM tag WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?1',
+      variables: [Variable<int>(maxRows)],
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
+  }
+
+  Selectable<String> activeTagId(String id) {
+    return customSelect(
+      'SELECT id FROM tag WHERE id = ?1 AND deleted_at IS NULL',
+      variables: [Variable<String>(id)],
+      readsFrom: {this.tags},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<TagRow> tagCandidates(String id) {
+    return customSelect(
+      'SELECT * FROM tag WHERE deleted_at IS NULL OR id = ?1 ORDER BY id',
+      variables: [Variable<String>(id)],
       readsFrom: {this.tags},
     ).asyncMap(this.tags.mapFromRow);
   }
@@ -8469,6 +8688,639 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(stamp), Variable<String>(conversationId)],
       updates: {this.conversations},
       updateKind: UpdateKind.update,
+    );
+  }
+
+  Selectable<ConversationForRestoreResult> conversationForRestore(String id) {
+    return customSelect(
+      'SELECT title, attempt_id, deleted_at FROM conversation WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      readsFrom: {this.conversations},
+    ).map(
+      (QueryRow row) => ConversationForRestoreResult(
+        title: row.read<String>('title'),
+        attemptId: row.readNullable<String>('attempt_id'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<AttemptsForConversationsResult> attemptsForConversations(
+    String ids,
+  ) {
+    return customSelect(
+      'SELECT id, attempt_id FROM conversation WHERE attempt_id IS NOT NULL AND id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.conversations},
+    ).map(
+      (QueryRow row) => AttemptsForConversationsResult(
+        id: row.read<String>('id'),
+        attemptId: row.readNullable<String>('attempt_id'),
+      ),
+    );
+  }
+
+  Selectable<String> helpThreadQuestionId(String conversationId) {
+    return customSelect(
+      'SELECT a.question_id FROM conversation AS c JOIN attempt AS a ON a.id = c.attempt_id WHERE c.id = ?1 LIMIT 1',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.attempts, this.conversations},
+    ).map((QueryRow row) => row.read<String>('question_id'));
+  }
+
+  Selectable<bool> libraryIsEmpty() {
+    return customSelect(
+      'SELECT NOT (EXISTS (SELECT 1 AS _c0 FROM question WHERE deleted_at IS NULL) OR EXISTS (SELECT 1 AS _c1 FROM material WHERE deleted_at IS NULL) OR EXISTS (SELECT 1 AS _c2 FROM conversation WHERE deleted_at IS NULL) OR EXISTS (SELECT 1 AS _c3 FROM plan_item WHERE deleted_at IS NULL) OR EXISTS (SELECT 1 AS _c4 FROM tag WHERE deleted_at IS NULL AND is_pinned = 1)) AS empty',
+      variables: [],
+      readsFrom: {
+        this.questions,
+        this.materials,
+        this.conversations,
+        this.planItems,
+        this.tags,
+      },
+    ).map((QueryRow row) => row.read<bool>('empty'));
+  }
+
+  Selectable<TrashedTagsResult> trashedTags() {
+    return customSelect(
+      'SELECT id, name, deleted_at FROM tag WHERE deleted_at IS NOT NULL AND name != \'\'',
+      variables: [],
+      readsFrom: {this.tags},
+    ).map(
+      (QueryRow row) => TrashedTagsResult(
+        id: row.read<String>('id'),
+        name: row.read<String>('name'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashedItemsResult> trashedItems() {
+    return customSelect(
+      'SELECT id, title, deleted_at FROM plan_item WHERE deleted_at IS NOT NULL AND title != \'\'',
+      variables: [],
+      readsFrom: {this.planItems},
+    ).map(
+      (QueryRow row) => TrashedItemsResult(
+        id: row.read<String>('id'),
+        title: row.read<String>('title'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashedMemoriesResult> trashedMemories() {
+    return customSelect(
+      'SELECT id, content, deleted_at FROM memory WHERE deleted_at IS NOT NULL AND content != \'\'',
+      variables: [],
+      readsFrom: {this.memories},
+    ).map(
+      (QueryRow row) => TrashedMemoriesResult(
+        id: row.read<String>('id'),
+        content: row.read<String>('content'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashedQuestionsResult> trashedQuestions() {
+    return customSelect(
+      'SELECT id, stem, image_hashes_json, deleted_at FROM question WHERE deleted_at IS NOT NULL',
+      variables: [],
+      readsFrom: {this.questions},
+    ).map(
+      (QueryRow row) => TrashedQuestionsResult(
+        id: row.read<String>('id'),
+        stem: row.read<String>('stem'),
+        imageHashesJson: row.read<String>('image_hashes_json'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashedMaterialsResult> trashedMaterials() {
+    return customSelect(
+      'SELECT id, title, source_file_hash, deleted_at FROM material WHERE deleted_at IS NOT NULL AND title != \'\'',
+      variables: [],
+      readsFrom: {this.materials},
+    ).map(
+      (QueryRow row) => TrashedMaterialsResult(
+        id: row.read<String>('id'),
+        title: row.read<String>('title'),
+        sourceFileHash: row.readNullable<String>('source_file_hash'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashPagesResult> trashPages(String materialId) {
+    return customSelect(
+      'SELECT image_hashes_json, deleted_at FROM material_page WHERE material_id = ?1',
+      variables: [Variable<String>(materialId)],
+      readsFrom: {this.materialPages},
+    ).map(
+      (QueryRow row) => TrashPagesResult(
+        imageHashesJson: row.read<String>('image_hashes_json'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashedConversationsResult> trashedConversations() {
+    return customSelect(
+      'SELECT id, title, attempt_id, deleted_at FROM conversation WHERE deleted_at IS NOT NULL AND attempt_id IS NULL',
+      variables: [],
+      readsFrom: {this.conversations},
+    ).map(
+      (QueryRow row) => TrashedConversationsResult(
+        id: row.read<String>('id'),
+        title: row.read<String>('title'),
+        attemptId: row.readNullable<String>('attempt_id'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<TrashMessagesResult> trashMessages(String conversationId) {
+    return customSelect(
+      'SELECT image_hashes_json, deleted_at FROM message WHERE conversation_id = ?1 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.messages},
+    ).map(
+      (QueryRow row) => TrashMessagesResult(
+        imageHashesJson: row.read<String>('image_hashes_json'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<String> pagesOf(String materialId) {
+    return customSelect(
+      'SELECT id FROM material_page WHERE material_id = ?1',
+      variables: [Variable<String>(materialId)],
+      readsFrom: {this.materialPages},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<String> attemptsOf(String questionId) {
+    return customSelect(
+      'SELECT id FROM attempt WHERE question_id = ?1',
+      variables: [Variable<String>(questionId)],
+      readsFrom: {this.attempts},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<String> messagesOf(String conversationId) {
+    return customSelect(
+      'SELECT id FROM message WHERE conversation_id = ?1',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.messages},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<String> discussionsOf(String? attemptId) {
+    return customSelect(
+      'SELECT id FROM conversation WHERE attempt_id = ?1',
+      variables: [Variable<String>(attemptId)],
+      readsFrom: {this.conversations},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<String> openAttempts(String questionId) {
+    return customSelect(
+      'SELECT id FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL',
+      variables: [Variable<String>(questionId)],
+      readsFrom: {this.attempts},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<int> pendingDeletes(String tbl, String ids) {
+    return customSelect(
+      'SELECT 1 AS _c0 FROM sync_outbox WHERE table_name = ?1 AND row_id IN (SELECT value FROM json_each(?2)) LIMIT 1',
+      variables: [Variable<String>(tbl), Variable<String>(ids)],
+      readsFrom: {this.syncOutbox},
+    ).map((QueryRow row) => row.read<int>('_c0'));
+  }
+
+  Selectable<String> activeLinkIds(String tbl, String id) {
+    return customSelect(
+      'SELECT id FROM link WHERE deleted_at IS NULL AND ((source_table = ?1 AND source_id = ?2) OR (target_table = ?1 AND target_id = ?2))',
+      variables: [Variable<String>(tbl), Variable<String>(id)],
+      readsFrom: {this.links},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Future<int> clearManifest(String firstKey, String secondKey) {
+    return customUpdate(
+      'DELETE FROM app_meta WHERE "key" IN (?1, ?2)',
+      variables: [Variable<String>(firstKey), Variable<String>(secondKey)],
+      updates: {this.appMeta},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> purgeAttempt(String id) {
+    return customUpdate(
+      'DELETE FROM attempt WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      updates: {this.attempts},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> purgeConversation(String id) {
+    return customUpdate(
+      'DELETE FROM conversation WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      updates: {this.conversations},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> purgeMessage(String id) {
+    return customUpdate(
+      'DELETE FROM message WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      updates: {this.messages},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> purgeMaterialPage(String id) {
+    return customUpdate(
+      'DELETE FROM material_page WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      updates: {this.materialPages},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Selectable<IndexPagesResult> indexPages() {
+    return customSelect(
+      'SELECT mp.id, mp.material_id, mp.page_no, mp.updated_at, length(mp.content) AS content_length, length(CAST(mp.content AS BLOB)) AS content_bytes FROM material_page AS mp JOIN material AS m ON m.id = mp.material_id WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND trim(mp.content, char(9, 10, 11, 12, 13, 32)) <> \'\' ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
+      variables: [],
+      readsFrom: {this.materialPages, this.materials},
+    ).map(
+      (QueryRow row) => IndexPagesResult(
+        id: row.read<String>('id'),
+        materialId: row.read<String>('material_id'),
+        pageNo: row.read<int>('page_no'),
+        updatedAt: row.read<String>('updated_at'),
+        contentLength: row.read<int>('content_length'),
+        contentBytes: row.read<int>('content_bytes'),
+      ),
+    );
+  }
+
+  Selectable<IndexQuestionsResult> indexQuestions() {
+    return customSelect(
+      'SELECT q.id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no, q.updated_at, length(q.stem) AS stem_length, length(q.reference_solution) AS solution_length, length(CAST(q.stem AS BLOB)) AS stem_bytes, length(CAST(q.reference_solution AS BLOB)) AS solution_bytes FROM question AS q WHERE q.deleted_at IS NULL AND (trim(coalesce(q.stem, \'\'), char(9, 10, 11, 12, 13, 32)) <> \'\' OR trim(coalesce(q.reference_solution, \'\'), char(9, 10, 11, 12, 13, 32)) <> \'\') ORDER BY q.updated_at DESC, q.id DESC',
+      variables: [],
+      readsFrom: {
+        this.questions,
+        this.messages,
+        this.links,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => IndexQuestionsResult(
+        id: row.read<String>('id'),
+        originLink: row.readNullable<String>('origin_link'),
+        materialId: row.readNullable<String>('material_id'),
+        pageNo: row.readNullable<int>('page_no'),
+        updatedAt: row.read<String>('updated_at'),
+        stemLength: row.read<int>('stem_length'),
+        solutionLength: row.read<int>('solution_length'),
+        stemBytes: row.read<int>('stem_bytes'),
+        solutionBytes: row.read<int>('solution_bytes'),
+      ),
+    );
+  }
+
+  Selectable<IndexMessagesResult> indexMessages() {
+    return customSelect(
+      'SELECT m.id, m.conversation_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, m.created_at, m.updated_at, length(m.content) AS content_length, length(CAST(m.content AS BLOB)) AS content_bytes FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> \'\' ORDER BY m.created_at DESC, m.id DESC',
+      variables: [],
+      readsFrom: {
+        this.messages,
+        this.materialPages,
+        this.links,
+        this.conversations,
+      },
+    ).map(
+      (QueryRow row) => IndexMessagesResult(
+        id: row.read<String>('id'),
+        conversationId: row.read<String>('conversation_id'),
+        materialId: row.readNullable<String>('material_id'),
+        createdAt: row.read<String>('created_at'),
+        updatedAt: row.read<String>('updated_at'),
+        contentLength: row.read<int>('content_length'),
+        contentBytes: row.read<int>('content_bytes'),
+      ),
+    );
+  }
+
+  Selectable<IndexAnswersResult> indexAnswers() {
+    return customSelect(
+      'SELECT a.id, a.question_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, a.submitted_at, a.updated_at, length(a.answer_text) AS answer_length, length(a.approach) AS solution_length, length(a.feedback) AS feedback_length, length(CAST(a.answer_text AS BLOB)) AS answer_bytes, length(CAST(a.approach AS BLOB)) AS solution_bytes, length(CAST(a.feedback AS BLOB)) AS feedback_bytes FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND (trim(coalesce(a.answer_text, \'\'), char(9, 10, 11, 12, 13, 32)) <> \'\' OR trim(coalesce(a.approach, \'\'), char(9, 10, 11, 12, 13, 32)) <> \'\' OR trim(coalesce(a.feedback, \'\'), char(9, 10, 11, 12, 13, 32)) <> \'\') ORDER BY a.submitted_at DESC, a.id DESC',
+      variables: [],
+      readsFrom: {
+        this.attempts,
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => IndexAnswersResult(
+        id: row.read<String>('id'),
+        questionId: row.read<String>('question_id'),
+        originLink: row.readNullable<String>('origin_link'),
+        materialId: row.readNullable<String>('material_id'),
+        submittedAt: row.readNullable<String>('submitted_at'),
+        updatedAt: row.read<String>('updated_at'),
+        answerLength: row.read<int>('answer_length'),
+        solutionLength: row.read<int>('solution_length'),
+        feedbackLength: row.read<int>('feedback_length'),
+        answerBytes: row.read<int>('answer_bytes'),
+        solutionBytes: row.read<int>('solution_bytes'),
+        feedbackBytes: row.read<int>('feedback_bytes'),
+      ),
+    );
+  }
+
+  Selectable<IndexQuestionRefsResult> indexQuestionRefs(String ids) {
+    return customSelect(
+      'SELECT q.id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no FROM question AS q WHERE q.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {
+        this.questions,
+        this.messages,
+        this.links,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => IndexQuestionRefsResult(
+        id: row.read<String>('id'),
+        originLink: row.readNullable<String>('origin_link'),
+        materialId: row.readNullable<String>('material_id'),
+        pageNo: row.readNullable<int>('page_no'),
+      ),
+    );
+  }
+
+  Selectable<IndexAttemptsByQuestionResult> indexAttemptsByQuestion(
+    String ids,
+  ) {
+    return customSelect(
+      'SELECT a.id, a.question_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.question_id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {
+        this.attempts,
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => IndexAttemptsByQuestionResult(
+        id: row.read<String>('id'),
+        questionId: row.read<String>('question_id'),
+        originLink: row.readNullable<String>('origin_link'),
+        materialId: row.readNullable<String>('material_id'),
+      ),
+    );
+  }
+
+  Selectable<IndexMessageRefsResult> indexMessageRefs(String ids) {
+    return customSelect(
+      'SELECT m.id, m.conversation_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m LEFT JOIN conversation AS c ON c.id = m.conversation_id WHERE m.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {
+        this.messages,
+        this.materialPages,
+        this.links,
+        this.conversations,
+      },
+    ).map(
+      (QueryRow row) => IndexMessageRefsResult(
+        id: row.read<String>('id'),
+        conversationId: row.read<String>('conversation_id'),
+        materialId: row.readNullable<String>('material_id'),
+      ),
+    );
+  }
+
+  Selectable<IndexAttemptRefsResult> indexAttemptRefs(String ids) {
+    return customSelect(
+      'SELECT a.id, a.question_id, (SELECT \'zhixin://conversation/\' || COALESCE(msg.conversation_id || \'#\' || msg.id, l.target_id) FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM attempt AS a LEFT JOIN question AS q ON q.id = a.question_id WHERE a.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {
+        this.attempts,
+        this.messages,
+        this.links,
+        this.questions,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => IndexAttemptRefsResult(
+        id: row.read<String>('id'),
+        questionId: row.read<String>('question_id'),
+        originLink: row.readNullable<String>('origin_link'),
+        materialId: row.readNullable<String>('material_id'),
+      ),
+    );
+  }
+
+  Selectable<String> indexedMaterialIds(String ids) {
+    return customSelect(
+      'SELECT id FROM material WHERE id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.materials},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<IndexPagesByMaterialResult> indexPagesByMaterial(String ids) {
+    return customSelect(
+      'SELECT id, material_id, page_no FROM material_page WHERE material_id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.materialPages},
+    ).map(
+      (QueryRow row) => IndexPagesByMaterialResult(
+        id: row.read<String>('id'),
+        materialId: row.read<String>('material_id'),
+        pageNo: row.read<int>('page_no'),
+      ),
+    );
+  }
+
+  Selectable<String> indexedConversationIds(String ids) {
+    return customSelect(
+      'SELECT id FROM conversation WHERE id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.conversations},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<IndexMessagesByConversationResult> indexMessagesByConversation(
+    String ids,
+  ) {
+    return customSelect(
+      'SELECT m.id, m.conversation_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m LEFT JOIN conversation AS c ON c.id = m.conversation_id WHERE m.conversation_id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {
+        this.messages,
+        this.materialPages,
+        this.links,
+        this.conversations,
+      },
+    ).map(
+      (QueryRow row) => IndexMessagesByConversationResult(
+        id: row.read<String>('id'),
+        conversationId: row.read<String>('conversation_id'),
+        materialId: row.readNullable<String>('material_id'),
+      ),
+    );
+  }
+
+  Selectable<LinkStateResult> linkState(String id) {
+    return customSelect(
+      'SELECT id, deleted_at FROM link WHERE id = ?1',
+      variables: [Variable<String>(id)],
+      readsFrom: {this.links},
+    ).map(
+      (QueryRow row) => LinkStateResult(
+        id: row.read<String>('id'),
+        deletedAt: row.readNullable<String>('deleted_at'),
+      ),
+    );
+  }
+
+  Selectable<ReplacementLinksResult> replacementLinks(
+    String sourceTable,
+    String sourceId,
+    String kind,
+    bool? pinned,
+  ) {
+    return customSelect(
+      'SELECT l.id, l.target_table, l.target_id FROM link AS l WHERE l.source_table = ?1 AND l.source_id = ?2 AND l.kind = ?3 AND l.deleted_at IS NULL AND (?4 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM tag AS t WHERE t.id = l.target_id AND t.is_pinned = ?4 AND t.deleted_at IS NULL))',
+      variables: [
+        Variable<String>(sourceTable),
+        Variable<String>(sourceId),
+        Variable<String>(kind),
+        Variable<bool>(pinned),
+      ],
+      readsFrom: {this.links, this.tags},
+    ).map(
+      (QueryRow row) => ReplacementLinksResult(
+        id: row.read<String>('id'),
+        targetTable: row.read<String>('target_table'),
+        targetId: row.read<String>('target_id'),
+      ),
+    );
+  }
+
+  Selectable<String> regularTagIds(String sourceTable, String sourceId) {
+    return customSelect(
+      'SELECT l.target_id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = ?1 AND l.source_id = ?2 AND l.kind = \'tag\' AND l.target_table = \'tag\' AND l.deleted_at IS NULL AND t.deleted_at IS NULL AND t.is_pinned = 0',
+      variables: [Variable<String>(sourceTable), Variable<String>(sourceId)],
+      readsFrom: {this.links, this.tags},
+    ).map((QueryRow row) => row.read<String>('target_id'));
+  }
+
+  Selectable<RelationsForIdsResult> relationsForIds(
+    String sourceTable,
+    String sourceIds,
+  ) {
+    return customSelect(
+      'SELECT l.source_id, l.kind, l.target_id, l.target_table, t.name AS tag_name, t.is_pinned AS tag_pinned, t.target_date AS tag_target_date, t.created_at AS tag_created_at, p.page_no AS page_no, p.material_id AS page_material_id, m.id AS material_id, msg.conversation_id AS message_conversation_id, q.id AS question_id FROM link AS l LEFT JOIN tag AS t ON l.target_table = \'tag\' AND t.id = l.target_id AND t.deleted_at IS NULL LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL LEFT JOIN material AS m ON (l.target_table = \'material\' OR p.id IS NOT NULL) AND m.id = COALESCE(p.material_id, l.target_id) AND m.deleted_at IS NULL LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id AND q.deleted_at IS NULL WHERE l.source_table = ?1 AND l.deleted_at IS NULL AND l.source_id IN (SELECT value FROM json_each(?2)) ORDER BY l.created_at DESC, l.id',
+      variables: [Variable<String>(sourceTable), Variable<String>(sourceIds)],
+      readsFrom: {
+        this.links,
+        this.tags,
+        this.materialPages,
+        this.materials,
+        this.messages,
+        this.questions,
+      },
+    ).map(
+      (QueryRow row) => RelationsForIdsResult(
+        sourceId: row.read<String>('source_id'),
+        kind: row.read<String>('kind'),
+        targetId: row.read<String>('target_id'),
+        targetTable: row.read<String>('target_table'),
+        tagName: row.readNullable<String>('tag_name'),
+        tagPinned: row.readNullable<bool>('tag_pinned'),
+        tagTargetDate: row.readNullable<String>('tag_target_date'),
+        tagCreatedAt: row.readNullable<String>('tag_created_at'),
+        pageNo: row.readNullable<int>('page_no'),
+        pageMaterialId: row.readNullable<String>('page_material_id'),
+        materialId: row.readNullable<String>('material_id'),
+        messageConversationId: row.readNullable<String>(
+          'message_conversation_id',
+        ),
+        questionId: row.readNullable<String>('question_id'),
+      ),
+    );
+  }
+
+  Selectable<NoteOriginsResult> noteOrigins(String materialId) {
+    return customSelect(
+      'SELECT l.target_table, l.target_id, msg.conversation_id AS message_conversation_id, msg.deleted_at AS message_deleted_at, c.title AS message_conversation_title, c.deleted_at AS message_conversation_deleted_at, q.stem AS question_stem, q.deleted_at AS question_deleted_at, p.page_no AS page_no, p.deleted_at AS page_deleted_at, p.material_id AS page_material_id, pm.title AS page_material_title, pm.deleted_at AS page_material_deleted_at, cv.title AS conversation_title, cv.deleted_at AS conversation_deleted_at FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id LEFT JOIN conversation AS c ON c.id = msg.conversation_id LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id LEFT JOIN material AS pm ON pm.id = p.material_id LEFT JOIN conversation AS cv ON l.target_table = \'conversation\' AND cv.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = ?1 AND l.kind = \'origin\' AND l.deleted_at IS NULL ORDER BY l.created_at ASC, l.id',
+      variables: [Variable<String>(materialId)],
+      readsFrom: {
+        this.links,
+        this.messages,
+        this.conversations,
+        this.questions,
+        this.materialPages,
+        this.materials,
+      },
+    ).map(
+      (QueryRow row) => NoteOriginsResult(
+        targetTable: row.read<String>('target_table'),
+        targetId: row.read<String>('target_id'),
+        messageConversationId: row.readNullable<String>(
+          'message_conversation_id',
+        ),
+        messageDeletedAt: row.readNullable<String>('message_deleted_at'),
+        messageConversationTitle: row.readNullable<String>(
+          'message_conversation_title',
+        ),
+        messageConversationDeletedAt: row.readNullable<String>(
+          'message_conversation_deleted_at',
+        ),
+        questionStem: row.readNullable<String>('question_stem'),
+        questionDeletedAt: row.readNullable<String>('question_deleted_at'),
+        pageNo: row.readNullable<int>('page_no'),
+        pageDeletedAt: row.readNullable<String>('page_deleted_at'),
+        pageMaterialId: row.readNullable<String>('page_material_id'),
+        pageMaterialTitle: row.readNullable<String>('page_material_title'),
+        pageMaterialDeletedAt: row.readNullable<String>(
+          'page_material_deleted_at',
+        ),
+        conversationTitle: row.readNullable<String>('conversation_title'),
+        conversationDeletedAt: row.readNullable<String>(
+          'conversation_deleted_at',
+        ),
+      ),
+    );
+  }
+
+  Selectable<LiveLinkEndpointsResult> liveLinkEndpoints() {
+    return customSelect(
+      'SELECT id, source_table, source_id, target_table, target_id FROM link WHERE deleted_at IS NULL',
+      variables: [],
+      readsFrom: {this.links},
+    ).map(
+      (QueryRow row) => LiveLinkEndpointsResult(
+        id: row.read<String>('id'),
+        sourceTable: row.read<String>('source_table'),
+        sourceId: row.read<String>('source_id'),
+        targetTable: row.read<String>('target_table'),
+        targetId: row.read<String>('target_id'),
+      ),
     );
   }
 
@@ -8809,6 +9661,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Future<int> resetOpenAttempt(String stamp, String id) {
+    return customUpdate(
+      'UPDATE attempt SET answer_text = \'\', image_hashes_json = \'[]\', approach = \'\', is_correct = NULL, used_hint = 0, feedback = \'\', grading_json = NULL, submitted_at = NULL, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.attempts},
+      updateKind: UpdateKind.update,
+    );
+  }
+
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -8872,6 +9733,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       result: [TableUpdate('message', kind: UpdateKind.delete)],
     ),
   ]);
+}
+
+class SettingValuesByPrefixResult {
+  final String key;
+  final String valueJson;
+  SettingValuesByPrefixResult({required this.key, required this.valueJson});
+}
+
+class ReceiptCandidatesResult {
+  final String id;
+  final String undoPayloadJson;
+  ReceiptCandidatesResult({required this.id, required this.undoPayloadJson});
 }
 
 class EvidenceQuestionSourcesResult {
@@ -9184,6 +10057,23 @@ class EvidenceMaterialPageSourceByIdResult {
   });
 }
 
+class PageCoordinatesResult {
+  final String id;
+  final String materialId;
+  final int pageNo;
+  PageCoordinatesResult({
+    required this.id,
+    required this.materialId,
+    required this.pageNo,
+  });
+}
+
+class PageStateResult {
+  final String id;
+  final String? deletedAt;
+  PageStateResult({required this.id, this.deletedAt});
+}
+
 class ConversationByIdResult {
   final String id;
   final String? attemptId;
@@ -9276,6 +10166,357 @@ class RecentlyActiveRecordsResult {
     this.preview,
     this.lastUserMessage,
     this.lastMessageAt,
+  });
+}
+
+class ConversationForRestoreResult {
+  final String title;
+  final String? attemptId;
+  final String? deletedAt;
+  ConversationForRestoreResult({
+    required this.title,
+    this.attemptId,
+    this.deletedAt,
+  });
+}
+
+class AttemptsForConversationsResult {
+  final String id;
+  final String? attemptId;
+  AttemptsForConversationsResult({required this.id, this.attemptId});
+}
+
+class TrashedTagsResult {
+  final String id;
+  final String name;
+  final String? deletedAt;
+  TrashedTagsResult({required this.id, required this.name, this.deletedAt});
+}
+
+class TrashedItemsResult {
+  final String id;
+  final String title;
+  final String? deletedAt;
+  TrashedItemsResult({required this.id, required this.title, this.deletedAt});
+}
+
+class TrashedMemoriesResult {
+  final String id;
+  final String content;
+  final String? deletedAt;
+  TrashedMemoriesResult({
+    required this.id,
+    required this.content,
+    this.deletedAt,
+  });
+}
+
+class TrashedQuestionsResult {
+  final String id;
+  final String stem;
+  final String imageHashesJson;
+  final String? deletedAt;
+  TrashedQuestionsResult({
+    required this.id,
+    required this.stem,
+    required this.imageHashesJson,
+    this.deletedAt,
+  });
+}
+
+class TrashedMaterialsResult {
+  final String id;
+  final String title;
+  final String? sourceFileHash;
+  final String? deletedAt;
+  TrashedMaterialsResult({
+    required this.id,
+    required this.title,
+    this.sourceFileHash,
+    this.deletedAt,
+  });
+}
+
+class TrashPagesResult {
+  final String imageHashesJson;
+  final String? deletedAt;
+  TrashPagesResult({required this.imageHashesJson, this.deletedAt});
+}
+
+class TrashedConversationsResult {
+  final String id;
+  final String title;
+  final String? attemptId;
+  final String? deletedAt;
+  TrashedConversationsResult({
+    required this.id,
+    required this.title,
+    this.attemptId,
+    this.deletedAt,
+  });
+}
+
+class TrashMessagesResult {
+  final String imageHashesJson;
+  final String? deletedAt;
+  TrashMessagesResult({required this.imageHashesJson, this.deletedAt});
+}
+
+class IndexPagesResult {
+  final String id;
+  final String materialId;
+  final int pageNo;
+  final String updatedAt;
+  final int contentLength;
+  final int contentBytes;
+  IndexPagesResult({
+    required this.id,
+    required this.materialId,
+    required this.pageNo,
+    required this.updatedAt,
+    required this.contentLength,
+    required this.contentBytes,
+  });
+}
+
+class IndexQuestionsResult {
+  final String id;
+  final String? originLink;
+  final String? materialId;
+  final int? pageNo;
+  final String updatedAt;
+  final int stemLength;
+  final int solutionLength;
+  final int stemBytes;
+  final int solutionBytes;
+  IndexQuestionsResult({
+    required this.id,
+    this.originLink,
+    this.materialId,
+    this.pageNo,
+    required this.updatedAt,
+    required this.stemLength,
+    required this.solutionLength,
+    required this.stemBytes,
+    required this.solutionBytes,
+  });
+}
+
+class IndexMessagesResult {
+  final String id;
+  final String conversationId;
+  final String? materialId;
+  final String createdAt;
+  final String updatedAt;
+  final int contentLength;
+  final int contentBytes;
+  IndexMessagesResult({
+    required this.id,
+    required this.conversationId,
+    this.materialId,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.contentLength,
+    required this.contentBytes,
+  });
+}
+
+class IndexAnswersResult {
+  final String id;
+  final String questionId;
+  final String? originLink;
+  final String? materialId;
+  final String? submittedAt;
+  final String updatedAt;
+  final int answerLength;
+  final int solutionLength;
+  final int feedbackLength;
+  final int answerBytes;
+  final int solutionBytes;
+  final int feedbackBytes;
+  IndexAnswersResult({
+    required this.id,
+    required this.questionId,
+    this.originLink,
+    this.materialId,
+    this.submittedAt,
+    required this.updatedAt,
+    required this.answerLength,
+    required this.solutionLength,
+    required this.feedbackLength,
+    required this.answerBytes,
+    required this.solutionBytes,
+    required this.feedbackBytes,
+  });
+}
+
+class IndexQuestionRefsResult {
+  final String id;
+  final String? originLink;
+  final String? materialId;
+  final int? pageNo;
+  IndexQuestionRefsResult({
+    required this.id,
+    this.originLink,
+    this.materialId,
+    this.pageNo,
+  });
+}
+
+class IndexAttemptsByQuestionResult {
+  final String id;
+  final String questionId;
+  final String? originLink;
+  final String? materialId;
+  IndexAttemptsByQuestionResult({
+    required this.id,
+    required this.questionId,
+    this.originLink,
+    this.materialId,
+  });
+}
+
+class IndexMessageRefsResult {
+  final String id;
+  final String conversationId;
+  final String? materialId;
+  IndexMessageRefsResult({
+    required this.id,
+    required this.conversationId,
+    this.materialId,
+  });
+}
+
+class IndexAttemptRefsResult {
+  final String id;
+  final String questionId;
+  final String? originLink;
+  final String? materialId;
+  IndexAttemptRefsResult({
+    required this.id,
+    required this.questionId,
+    this.originLink,
+    this.materialId,
+  });
+}
+
+class IndexPagesByMaterialResult {
+  final String id;
+  final String materialId;
+  final int pageNo;
+  IndexPagesByMaterialResult({
+    required this.id,
+    required this.materialId,
+    required this.pageNo,
+  });
+}
+
+class IndexMessagesByConversationResult {
+  final String id;
+  final String conversationId;
+  final String? materialId;
+  IndexMessagesByConversationResult({
+    required this.id,
+    required this.conversationId,
+    this.materialId,
+  });
+}
+
+class LinkStateResult {
+  final String id;
+  final String? deletedAt;
+  LinkStateResult({required this.id, this.deletedAt});
+}
+
+class ReplacementLinksResult {
+  final String id;
+  final String targetTable;
+  final String targetId;
+  ReplacementLinksResult({
+    required this.id,
+    required this.targetTable,
+    required this.targetId,
+  });
+}
+
+class RelationsForIdsResult {
+  final String sourceId;
+  final String kind;
+  final String targetId;
+  final String targetTable;
+  final String? tagName;
+  final bool? tagPinned;
+  final String? tagTargetDate;
+  final String? tagCreatedAt;
+  final int? pageNo;
+  final String? pageMaterialId;
+  final String? materialId;
+  final String? messageConversationId;
+  final String? questionId;
+  RelationsForIdsResult({
+    required this.sourceId,
+    required this.kind,
+    required this.targetId,
+    required this.targetTable,
+    this.tagName,
+    this.tagPinned,
+    this.tagTargetDate,
+    this.tagCreatedAt,
+    this.pageNo,
+    this.pageMaterialId,
+    this.materialId,
+    this.messageConversationId,
+    this.questionId,
+  });
+}
+
+class NoteOriginsResult {
+  final String targetTable;
+  final String targetId;
+  final String? messageConversationId;
+  final String? messageDeletedAt;
+  final String? messageConversationTitle;
+  final String? messageConversationDeletedAt;
+  final String? questionStem;
+  final String? questionDeletedAt;
+  final int? pageNo;
+  final String? pageDeletedAt;
+  final String? pageMaterialId;
+  final String? pageMaterialTitle;
+  final String? pageMaterialDeletedAt;
+  final String? conversationTitle;
+  final String? conversationDeletedAt;
+  NoteOriginsResult({
+    required this.targetTable,
+    required this.targetId,
+    this.messageConversationId,
+    this.messageDeletedAt,
+    this.messageConversationTitle,
+    this.messageConversationDeletedAt,
+    this.questionStem,
+    this.questionDeletedAt,
+    this.pageNo,
+    this.pageDeletedAt,
+    this.pageMaterialId,
+    this.pageMaterialTitle,
+    this.pageMaterialDeletedAt,
+    this.conversationTitle,
+    this.conversationDeletedAt,
+  });
+}
+
+class LiveLinkEndpointsResult {
+  final String id;
+  final String sourceTable;
+  final String sourceId;
+  final String targetTable;
+  final String targetId;
+  LiveLinkEndpointsResult({
+    required this.id,
+    required this.sourceTable,
+    required this.sourceId,
+    required this.targetTable,
+    required this.targetId,
   });
 }
 

@@ -220,9 +220,10 @@ class SyncRepository {
   }
 
   Future<void> _clearConflicts(WriteTransaction txn) async {
-    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-      syncConflictsMetaKey,
-    ]);
+    await txn.executor.writeGenerated(
+      (db) => db.deleteMetadata(syncConflictsMetaKey),
+    );
+
     txn.touchTable('app_meta');
   }
 
@@ -250,9 +251,9 @@ class SyncRepository {
       );
     }
     if (generation != 0) {
-      await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-        syncBaselinePushMetaKey,
-      ]);
+      await txn.executor.writeGenerated(
+        (db) => db.deleteMetadata(syncBaselinePushMetaKey),
+      );
     }
     txn.touchTable('app_meta');
   }
@@ -269,9 +270,10 @@ class SyncRepository {
     }
     // 接收库应当是云端整库的落地结果；还留着待推记录说明调用路径错了，
     // 直接报错，别让新游标盖过尚未同步的本机修改。
-    final pending = await txn.executor.rawQuery(
-      'SELECT 1 FROM sync_outbox LIMIT 1',
+    final pending = await txn.executor.selectGenerated(
+      (db) => db.anyPendingOutbox().get(),
     );
+
     if (pending.isNotEmpty) {
       throw StateError('接收库还有待推记录，不能登记云端游标');
     }
@@ -280,14 +282,16 @@ class SyncRepository {
   });
 
   Future<void> markRestored() => _tx.run((txn) async {
-    await txn.executor.execute('DELETE FROM sync_outbox');
-    await txn.executor.execute('DELETE FROM action_receipt');
-    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-      syncBaselinePushMetaKey,
-    ]);
-    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-      syncLastSyncedMetaKey,
-    ]);
+    await txn.executor.writeGenerated((db) => db.clearOutbox());
+    await txn.executor.writeGenerated((db) => db.clearReceipts());
+    await txn.executor.writeGenerated(
+      (db) => db.deleteMetadata(syncBaselinePushMetaKey),
+    );
+
+    await txn.executor.writeGenerated(
+      (db) => db.deleteMetadata(syncLastSyncedMetaKey),
+    );
+
     txn.touchTable('sync_outbox');
     txn.touchTable('action_receipt');
     await _clearConflicts(txn);
@@ -298,12 +302,14 @@ class SyncRepository {
   });
 
   Future<void> resetCursor() => _tx.run((txn) async {
-    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-      syncBaselinePushMetaKey,
-    ]);
-    await txn.executor.execute('DELETE FROM app_meta WHERE key = ?', [
-      syncLastSyncedMetaKey,
-    ]);
+    await txn.executor.writeGenerated(
+      (db) => db.deleteMetadata(syncBaselinePushMetaKey),
+    );
+
+    await txn.executor.writeGenerated(
+      (db) => db.deleteMetadata(syncLastSyncedMetaKey),
+    );
+
     await _clearConflicts(txn);
     await _save(txn, 0, 0);
   });
@@ -416,9 +422,10 @@ class SyncRepository {
       await _removeUnchanged(txn, row);
     }
     await _save(txn, result.head, result.generation);
-    await txn.executor.execute(
-      "DELETE FROM app_meta WHERE key = 'sync_restore_pending'",
+    await txn.executor.writeGenerated(
+      (db) => db.deleteMetadata('sync_restore_pending'),
     );
+
     checkIdentity();
   });
 
@@ -500,10 +507,10 @@ class SyncRepository {
           seq = row.serverSeq;
           continue;
         }
-        final pending = await txn.executor.rawQuery(
-          'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id = ?',
-          [row.tableName, row.rowId],
+        final pending = await txn.executor.selectGenerated(
+          (db) => db.pendingOutboxEntry(row.tableName, row.rowId).get(),
         );
+
         if (pending.isNotEmpty) throw StateError('同步期间本机记录已变化，请重试');
         final columns = schemas[row.tableName] ??= await txn.executor.rawQuery(
           'PRAGMA table_info(${quoteSqlName(row.tableName)})',
@@ -526,10 +533,7 @@ class SyncRepository {
       }
       // 未命中本机行的墓碑也要参与比较，避免慢时钟重建同一主键时输给墓碑。
       if (latestMs > txn.now.millisecondsSinceEpoch) {
-        await txn.executor.execute(
-          "UPDATE app_meta SET value = ? WHERE key = 'hlc_last_ms'",
-          ['$latestMs'],
-        );
+        await txn.executor.writeGenerated((db) => db.setSyncClock('$latestMs'));
       }
       if (page.hasMore
           ? (seq == after || seq >= page.head)
@@ -581,21 +585,21 @@ class SyncRepository {
       await missing(table, rowId.first['id'] as String);
     }
 
-    final links = await txn.executor.rawQuery(
-      'SELECT id, source_table, source_id, target_table, target_id '
-      'FROM link WHERE deleted_at IS NULL',
+    final links = await txn.executor.selectGenerated(
+      (db) => db.liveLinkEndpoints().get(),
     );
+
     final pending = <(String, String, String)>{};
     for (final link in links) {
-      for (final side in ['source', 'target']) {
-        final table = link['${side}_table'] as String?;
-        final id = link['${side}_id'] as String?;
-        if (table == null || id == null) continue;
+      for (final (table, id) in [
+        (link.sourceTable, link.sourceId),
+        (link.targetTable, link.targetId),
+      ]) {
         if (!syncedTableNames.contains(table) &&
             !localAuxiliaryTableNames.contains(table)) {
           continue;
         }
-        pending.add((link['id'] as String, table, id));
+        pending.add((link.id, table, id));
       }
     }
     if (pending.isEmpty) return;

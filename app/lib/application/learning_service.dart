@@ -438,7 +438,7 @@ class LearningService {
     final filteredQuestions = filter.unassignedOnly
         ? rawQuestions.where((q) => q.goalId == null).toList(growable: false)
         : rawQuestions;
-    // 整页题目的作答用一条语句取回：逐题查询会把一页变成数倍的语句数。
+    // 整页题目的最近作答与未提交草稿各用一条语句取回，避免逐题查询。
     final questionIds = [for (final question in filteredQuestions) question.id];
     final latestAttempts = await attempts.latestSubmittedByQuestion(
       questionIds,

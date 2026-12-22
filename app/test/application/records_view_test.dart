@@ -45,6 +45,7 @@ class _CountingDatabase implements RawDatabase {
 
   final RawDatabase _inner;
   int selects = 0;
+  int rawReads = 0;
 
   @override
   DatabaseConnectionUser? get driftConnection => _inner.driftConnection;
@@ -57,7 +58,10 @@ class _CountingDatabase implements RawDatabase {
   Future<List<Map<String, Object?>>> rawQuery(
     String sql, [
     List<Object?>? arguments,
-  ]) => _inner.rawQuery(sql, arguments);
+  ]) {
+    rawReads++;
+    return _inner.rawQuery(sql, arguments);
+  }
 
   @override
   Future<T> selectGenerated<T>(Future<T> Function(AppDatabase db) query) {
@@ -82,7 +86,7 @@ class _CountingDatabase implements RawDatabase {
 }
 
 void main() {
-  test('记录页的语句数不随一页题目增加：每页固定七条生成查询', () async {
+  test('记录页的语句数不随一页题目增加：每页固定六条生成查询且没有原生查询', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final counted = _CountingDatabase(rig.db);
@@ -123,17 +127,20 @@ void main() {
       await seed(index);
     }
     counted.selects = 0;
+    counted.rawReads = 0;
     var view = await learning.recordsView(limit: 30);
     final twoQuestions = counted.selects;
-    expect(twoQuestions, 5, reason: '目标、记录、题目各一条，页内作答两条');
+    expect(twoQuestions, 6, reason: '目标、记录、题目、批量关联各一条，页内作答两条');
+    expect(counted.rawReads, 0);
 
     for (var index = 2; index < 24; index++) {
       await seed(index);
     }
     counted.selects = 0;
+    counted.rawReads = 0;
     view = await learning.recordsView(limit: 30);
     expect(counted.selects, twoQuestions, reason: '一页题目共用固定条数的语句');
-    expect(counted.selects, lessThanOrEqualTo(5));
+    expect(counted.rawReads, 0);
 
     expect(view.questions, hasLength(24));
     final first = view.questions.firstWhere((q) => q.stem == '第 0 题');

@@ -72,3 +72,18 @@ SELECT material_id, page_no, content, updated_at
 FROM material_page
 WHERE id = :pageId AND deleted_at IS NULL
 LIMIT 1;
+
+activePageId:
+SELECT id
+FROM material_page
+WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL;
+
+pageCoordinates:
+SELECT id, material_id, page_no
+FROM material_page
+WHERE id IN (SELECT value FROM json_each(:pageIds));
+
+pageState:
+SELECT id, deleted_at
+FROM material_page
+WHERE id = :id;

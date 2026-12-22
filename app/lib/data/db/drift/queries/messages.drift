@@ -124,3 +124,8 @@ FROM message m
 JOIN conversation c ON c.id = m.conversation_id
 WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL
   AND m.id IN (SELECT value FROM json_each(:messageIds));
+
+restorableMessages:
+SELECT 1
+FROM message
+WHERE conversation_id = :conversationId AND deleted_at = :deletedAt AND (trim(content) != '' OR image_hashes_json NOT IN ('', '[]')) LIMIT 1;

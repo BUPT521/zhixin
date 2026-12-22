@@ -76,3 +76,8 @@ restoreMaterial:
 UPDATE material SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :materialId;
+
+proposalSourceExists(REQUIRED :pageNo AS INT OR NULL):
+SELECT EXISTS(SELECT 1 FROM material m WHERE m.id = :materialId AND m.deleted_at IS NULL
+  AND (:pageNo IS NULL OR EXISTS (SELECT 1 FROM material_page p WHERE p.material_id = m.id
+    AND p.page_no = :pageNo AND p.deleted_at IS NULL))) AS present;

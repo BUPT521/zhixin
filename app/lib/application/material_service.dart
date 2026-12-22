@@ -357,9 +357,7 @@ class MaterialService {
     final block = content.trim();
     if (block.isEmpty) throw const UserFailure('这段正文没有可以保存的内容');
     return transactions.run((txn) async {
-      final material = await txn.executor.selectGenerated(
-        (db) => db.materialById(materialId).getSingleOrNull(),
-      );
+      final material = await materials.rowInTransaction(txn, materialId);
       if (material == null || material.deletedAt != null) {
         throw const UserFailure('这份笔记已经不在');
       }
@@ -424,98 +422,67 @@ class MaterialService {
   /// 读取只按 `link`、消息、题目、材料页与讨论这几张表取展示需要的字段，不
   /// 打开正文，也不改动任何行。
   Future<List<NoteOrigin>> noteOrigins(String materialId) async {
-    final rows = await transactions.run(
-      (txn) => txn.executor.rawQuery(
-        '''SELECT l.target_table, l.target_id,
-          msg.conversation_id AS message_conversation_id,
-          msg.deleted_at AS message_deleted_at,
-          c.title AS message_conversation_title,
-          c.deleted_at AS message_conversation_deleted_at,
-          q.stem AS question_stem,
-          q.deleted_at AS question_deleted_at,
-          p.page_no AS page_no,
-          p.deleted_at AS page_deleted_at,
-          p.material_id AS page_material_id,
-          pm.title AS page_material_title,
-          pm.deleted_at AS page_material_deleted_at,
-          cv.title AS conversation_title,
-          cv.deleted_at AS conversation_deleted_at
-        FROM link l
-        LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id
-        LEFT JOIN conversation c ON c.id = msg.conversation_id
-        LEFT JOIN question q ON l.target_table = 'question' AND q.id = l.target_id
-        LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id
-        LEFT JOIN material pm ON pm.id = p.material_id
-        LEFT JOIN conversation cv ON l.target_table = 'conversation' AND cv.id = l.target_id
-        WHERE l.source_table = 'material' AND l.source_id = ?
-          AND l.kind = 'origin' AND l.deleted_at IS NULL
-        ORDER BY l.created_at ASC, l.id''',
-        [materialId],
-      ),
-    );
-    return [for (final row in rows) _noteOriginOf(row)];
-  }
+    final rows = await materials.noteOrigins(materialId);
 
-  /// 把一条来源查询结果转成展示用的来源；目标行不存在时按“来源已删除”处理。
-  static NoteOrigin _noteOriginOf(Map<String, Object?> row) {
-    final table = row['target_table'] as String? ?? '';
-    final id = row['target_id'] as String? ?? '';
-    switch (table) {
-      case 'message':
-        final conversationId = row['message_conversation_id'] as String?;
-        final title = (row['message_conversation_title'] as String? ?? '')
-            .trim();
-        final deleted =
-            row['message_deleted_at'] != null ||
-            conversationId == null ||
-            row['message_conversation_deleted_at'] != null;
-        return NoteOrigin(
-          table: table,
-          id: id,
-          title: title,
-          detail: '讨论里的一条回答',
-          conversationId: conversationId,
-          deleted: deleted,
-        );
-      case 'question':
-        final stem = (row['question_stem'] as String? ?? '').trim();
-        return NoteOrigin(
-          table: table,
-          id: id,
-          title: trimOriginTitle(stem),
-          detail: '题目',
-          deleted: stem.isEmpty || row['question_deleted_at'] != null,
-        );
-      case 'material_page':
-        final materialId = row['page_material_id'] as String?;
-        final pageNo = row['page_no'] as int?;
-        final title = (row['page_material_title'] as String? ?? '').trim();
-        return NoteOrigin(
-          table: table,
-          id: id,
-          title: title,
-          detail: pageNo == null ? '材料页' : '第 $pageNo 页',
-          pageNo: pageNo,
-          materialId: materialId,
-          deleted:
-              materialId == null ||
-              pageNo == null ||
-              row['page_deleted_at'] != null ||
-              row['page_material_deleted_at'] != null,
-        );
-      case 'conversation':
-        final title = (row['conversation_title'] as String? ?? '').trim();
-        return NoteOrigin(
-          table: table,
-          id: id,
-          title: title,
-          detail: '讨论',
-          conversationId: id,
-          deleted: title.isEmpty || row['conversation_deleted_at'] != null,
-        );
-      default:
-        return NoteOrigin(table: table, id: id, deleted: true);
-    }
+    return rows.map((row) {
+      final table = row.targetTable;
+      final id = row.targetId;
+      switch (table) {
+        case 'message':
+          final conversationId = row.messageConversationId;
+          final title = (row.messageConversationTitle ?? '').trim();
+          final deleted =
+              row.messageDeletedAt != null ||
+              conversationId == null ||
+              row.messageConversationDeletedAt != null;
+          return NoteOrigin(
+            table: table,
+            id: id,
+            title: title,
+            detail: '讨论里的一条回答',
+            conversationId: conversationId,
+            deleted: deleted,
+          );
+        case 'question':
+          final stem = (row.questionStem ?? '').trim();
+          return NoteOrigin(
+            table: table,
+            id: id,
+            title: trimOriginTitle(stem),
+            detail: '题目',
+            deleted: stem.isEmpty || row.questionDeletedAt != null,
+          );
+        case 'material_page':
+          final materialId = row.pageMaterialId;
+          final pageNo = row.pageNo;
+          final title = (row.pageMaterialTitle ?? '').trim();
+          return NoteOrigin(
+            table: table,
+            id: id,
+            title: title,
+            detail: pageNo == null ? '材料页' : '第 $pageNo 页',
+            pageNo: pageNo,
+            materialId: materialId,
+            deleted:
+                materialId == null ||
+                pageNo == null ||
+                row.pageDeletedAt != null ||
+                row.pageMaterialDeletedAt != null,
+          );
+        case 'conversation':
+          final title = (row.conversationTitle ?? '').trim();
+          return NoteOrigin(
+            table: table,
+            id: id,
+            title: title,
+            detail: '讨论',
+            conversationId: id,
+            deleted: title.isEmpty || row.conversationDeletedAt != null,
+          );
+        default:
+          return NoteOrigin(table: table, id: id, deleted: true);
+      }
+    }).toList();
   }
 
   /// 来源标题：题干按一行显示，过长的部分截断；换行折成空格。

@@ -4,6 +4,46 @@ import 'package:zhixin/data/repository/settings_repository.dart';
 import '../support/test_db.dart';
 
 void main() {
+  test('设置前缀中的下划线按字面匹配，删除后写回恢复同一键', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final settings = SettingsRepository(rig.db);
+    await rig.transactions.run((txn) async {
+      await settings.setSetting('study_a', {'n': 1}, txn);
+      await settings.setSetting('studyxa', {'n': 2}, txn);
+      expect(await settings.settingValues('study_', transaction: txn), {
+        'study_a': {'n': 1},
+      });
+      await settings.deleteSetting('study_a', txn);
+      expect(await settings.settingValue('study_a', transaction: txn), isNull);
+      await settings.setSetting('study_a', {'n': 3}, txn);
+    });
+    expect(await settings.settingValues('study_'), {
+      'study_a': {'n': 3},
+    });
+  });
+
+  test('回滚同时撤销设置、待推条目和写入时钟', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final settings = SettingsRepository(rig.db);
+    final before = await settings.metadata('hlc_last_ms');
+    final pending = await rig.db.selectGenerated((db) => db.listOutbox().get());
+    await expectLater(
+      rig.transactions.run<void>((txn) async {
+        await settings.setSetting('study.rollback', {'enabled': true}, txn);
+        throw StateError('取消事务');
+      }),
+      throwsStateError,
+    );
+    expect(await settings.settingValue('study.rollback'), isNull);
+    expect(await settings.metadata('hlc_last_ms'), before);
+    expect(
+      await rig.db.selectGenerated((db) => db.listOutbox().get()),
+      pending,
+    );
+  });
+
   test('元数据保存后提交结果和 app_meta 订阅都收到变更', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

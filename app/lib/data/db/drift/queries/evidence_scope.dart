@@ -288,14 +288,7 @@ Future<String?> helpThreadQuestionIdFor(
   if (scope.origin != EvidenceOrigin.answer || conversationId == null) {
     return null;
   }
-  final rows = await db
-      .customSelect(
-        'SELECT a.question_id AS question_id FROM conversation c '
-        'JOIN attempt a ON a.id = c.attempt_id WHERE c.id = ? LIMIT 1',
-        variables: [Variable<String>(conversationId)],
-      )
-      .get();
-  return rows.isEmpty ? null : rows.first.readNullable<String>('question_id');
+  return db.helpThreadQuestionId(conversationId).getSingleOrNull();
 }
 
 ({String sql, List<Object> values})? renderInSql(

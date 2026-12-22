@@ -2,7 +2,7 @@ import 'dart:convert' show jsonEncode;
 
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
-import '../db/sql.dart';
+
 import '../db/write_transactions.dart';
 
 import 'attempt_mapping.dart';
@@ -180,23 +180,10 @@ class AttemptRepository {
     if (existing == null) {
       return ensureOpen(questionId, transaction: txn);
     }
-    await updateRow(
-      txn.executor,
-      'attempt',
-      {
-        'answer_text': '',
-        'image_hashes_json': '[]',
-        'approach': '',
-        'is_correct': null,
-        'used_hint': 0,
-        'feedback': '',
-        'grading_json': null,
-        'submitted_at': null,
-        'updated_at': txn.stamp,
-      },
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [existing.id],
+    await txn.executor.writeGenerated(
+      (db) => db.resetOpenAttempt(txn.stamp, existing.id),
     );
+
     txn.touchTable('attempt');
     await txn.enqueueOutbox('attempt', existing.id);
     final updated = await txn.executor.selectGenerated(

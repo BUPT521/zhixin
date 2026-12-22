@@ -1,0 +1,128 @@
+import '../tables.dart';
+
+indexPages:
+SELECT mp.id, mp.material_id, mp.page_no, mp.updated_at, length(mp.content) AS content_length, length(CAST(mp.content AS BLOB)) AS content_bytes
+FROM material_page mp JOIN material m ON m.id = mp.material_id
+WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL AND trim(mp.content, char(9, 10, 11, 12, 13, 32)) <> ''
+ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no;
+
+indexQuestions:
+SELECT q.id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id, l.target_id)
+FROM link l
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'origin' AND (l.target_table = 'conversation' OR msg.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no, q.updated_at, length(q.stem) AS stem_length, length(q.reference_solution) AS solution_length, length(CAST(q.stem AS BLOB)) AS stem_bytes, length(CAST(q.reference_solution AS BLOB)) AS solution_bytes
+FROM question q
+WHERE q.deleted_at IS NULL AND (trim(coalesce(q.stem, ''), char(9, 10, 11, 12, 13, 32)) <> '' OR trim(coalesce(q.reference_solution, ''), char(9, 10, 11, 12, 13, 32)) <> '')
+ORDER BY q.updated_at DESC, q.id DESC;
+
+indexMessages:
+SELECT m.id, m.conversation_id, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'conversation' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, m.created_at, m.updated_at, length(m.content) AS content_length, length(CAST(m.content AS BLOB)) AS content_bytes
+FROM message m JOIN conversation c ON c.id = m.conversation_id
+WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> ''
+ORDER BY m.created_at DESC, m.id DESC;
+
+indexAnswers:
+SELECT a.id, a.question_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id, l.target_id)
+FROM link l
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'origin' AND (l.target_table = 'conversation' OR msg.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, a.submitted_at, a.updated_at, length(a.answer_text) AS answer_length, length(a.approach) AS solution_length, length(a.feedback) AS feedback_length, length(CAST(a.answer_text AS BLOB)) AS answer_bytes, length(CAST(a.approach AS BLOB)) AS solution_bytes, length(CAST(a.feedback AS BLOB)) AS feedback_bytes
+FROM attempt a JOIN question q ON q.id = a.question_id
+WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.submitted_at IS NOT NULL AND (trim(coalesce(a.answer_text, ''), char(9, 10, 11, 12, 13, 32)) <> '' OR trim(coalesce(a.approach, ''), char(9, 10, 11, 12, 13, 32)) <> '' OR trim(coalesce(a.feedback, ''), char(9, 10, 11, 12, 13, 32)) <> '')
+ORDER BY a.submitted_at DESC, a.id DESC;
+
+indexQuestionRefs:
+SELECT q.id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id, l.target_id)
+FROM link l
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'origin' AND (l.target_table = 'conversation' OR msg.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT p.page_no
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS page_no
+FROM question q
+WHERE q.id IN (SELECT value FROM json_each(:ids));
+
+indexAttemptsByQuestion:
+SELECT a.id, a.question_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id, l.target_id)
+FROM link l
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'origin' AND (l.target_table = 'conversation' OR msg.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id
+FROM attempt a JOIN question q ON q.id = a.question_id
+WHERE a.question_id IN (SELECT value FROM json_each(:ids));
+
+indexMessageRefs:
+SELECT m.id, m.conversation_id, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'conversation' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id
+FROM message m
+LEFT JOIN conversation c ON c.id = m.conversation_id
+WHERE m.id IN (SELECT value FROM json_each(:ids));
+
+indexAttemptRefs:
+SELECT a.id, a.question_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id, l.target_id)
+FROM link l
+LEFT JOIN message msg ON l.target_table = 'message' AND msg.id = l.target_id AND msg.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'origin' AND (l.target_table = 'conversation' OR msg.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'question' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id
+FROM attempt a
+LEFT JOIN question q ON q.id = a.question_id
+WHERE a.id IN (SELECT value FROM json_each(:ids));
+
+indexedMaterialIds:
+SELECT id
+FROM material
+WHERE id IN (SELECT value FROM json_each(:ids));
+
+indexPagesByMaterial:
+SELECT id, material_id, page_no
+FROM material_page
+WHERE material_id IN (SELECT value FROM json_each(:ids));
+
+indexedConversationIds:
+SELECT id
+FROM conversation
+WHERE id IN (SELECT value FROM json_each(:ids));
+
+indexMessagesByConversation:
+SELECT m.id, m.conversation_id, (SELECT COALESCE(p.material_id, l.target_id)
+FROM link l
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+WHERE l.source_table = 'conversation' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = 'about' AND (l.target_table = 'material' OR p.id IS NOT NULL)
+ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id
+FROM message m
+LEFT JOIN conversation c ON c.id = m.conversation_id
+WHERE m.conversation_id IN (SELECT value FROM json_each(:ids));

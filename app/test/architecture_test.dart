@@ -5,6 +5,48 @@ import 'package:path/path.dart' as p;
 
 /// 依赖方向只指向更稳定的层；平台适配集中在 composition root 与 platform。
 void main() {
+  test('应用层不执行 SQL，仓库的固定查询由 drift 生成', () {
+    final lib = Directory('lib').absolute;
+    // 级联与同步按运行时表名读写，材料与证据检索按关键词和范围组装谓词。
+    const exceptions = {
+      'link_repository.dart': {'rawQuery'},
+      'sync_repository.dart': {'rawQuery', 'execute', 'selectRows'},
+      'material_repository.dart': {'customSelect'},
+      'evidence_repository.dart': {'customSelect'},
+    };
+    final databaseCalls = RegExp(
+      r'\b(rawQuery|execute|selectRows|insertRow|updateRow|deleteRows|customSelect|customStatement|customInsert|customUpdate|customWriteReturning|selectGenerated|writeGenerated)\s*\(',
+    );
+    for (final dir in ['application', 'data/repository']) {
+      for (final file in _dartFiles(Directory(p.join(lib.path, dir)))) {
+        final name = p.basename(file.path);
+        final repository = dir == 'data/repository';
+        final imports = _directives(file);
+        expect(
+          imports.where(
+            (uri) =>
+                uri.startsWith('package:sqlite3/') ||
+                (uri.endsWith('/db/sql.dart') &&
+                    !(repository && name == 'sync_repository.dart')),
+          ),
+          isEmpty,
+          reason: file.path,
+        );
+        final source = file.readAsStringSync();
+        for (final call in databaseCalls.allMatches(source)) {
+          final method = call[1]!;
+          if (repository &&
+              (method == 'selectGenerated' ||
+                  method == 'writeGenerated' ||
+                  (exceptions[name]?.contains(method) ?? false))) {
+            continue;
+          }
+          fail('$name 中的 $method 应改用仓库的 drift 生成查询');
+        }
+      }
+    }
+  });
+
   test('domain、AI、data 与 application 的依赖保持单向', () {
     final lib = Directory('lib').absolute;
     final files = _dartFiles(lib);
@@ -20,14 +62,6 @@ void main() {
           .where((file) => _inside(lib, entry.key, file))
           .toList(growable: false);
       for (final source in sourceFiles) {
-        if (entry.key == 'application') {
-          expect(
-            _directives(source)
-                .where((uri) => uri.startsWith('package:sqlite3')),
-            isEmpty,
-            reason: '${source.path} 应通过数据层访问数据库',
-          );
-        }
         final reachable = _reachableFiles(lib, source);
         for (final target in reachable) {
           for (final forbidden in entry.value) {

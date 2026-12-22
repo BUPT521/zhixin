@@ -122,3 +122,27 @@ restoreConversation:
 UPDATE conversation SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :conversationId;
+
+conversationForRestore:
+SELECT title, attempt_id, deleted_at
+FROM conversation
+WHERE id = :id;
+
+attemptsForConversations:
+SELECT id, attempt_id
+FROM conversation
+WHERE attempt_id IS NOT NULL AND id IN (SELECT value FROM json_each(:ids));
+
+helpThreadQuestionId:
+SELECT a.question_id FROM conversation c
+JOIN attempt a ON a.id = c.attempt_id
+WHERE c.id = :conversationId LIMIT 1;
+
+libraryIsEmpty:
+SELECT NOT (
+  EXISTS(SELECT 1 FROM question WHERE deleted_at IS NULL) OR
+  EXISTS(SELECT 1 FROM material WHERE deleted_at IS NULL) OR
+  EXISTS(SELECT 1 FROM conversation WHERE deleted_at IS NULL) OR
+  EXISTS(SELECT 1 FROM plan_item WHERE deleted_at IS NULL) OR
+  EXISTS(SELECT 1 FROM tag WHERE deleted_at IS NULL AND is_pinned = 1)
+) AS empty;

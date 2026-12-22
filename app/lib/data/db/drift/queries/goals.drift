@@ -40,3 +40,32 @@ goals:
 SELECT * FROM tag
 WHERE deleted_at IS NULL AND is_pinned = 1
 ORDER BY target_date IS NULL, target_date, id DESC;
+
+allActiveTags:
+SELECT *
+FROM tag
+WHERE deleted_at IS NULL
+ORDER BY is_pinned DESC, name COLLATE NOCASE, id;
+
+unusedTagIds:
+SELECT t.id FROM tag t WHERE t.deleted_at IS NULL AND NOT EXISTS (
+  SELECT 1 FROM link l WHERE l.kind = 'tag' AND l.target_table = 'tag'
+    AND l.target_id = t.id AND l.deleted_at IS NULL
+);
+
+recentTags:
+SELECT *
+FROM tag
+WHERE deleted_at IS NULL
+ORDER BY updated_at DESC, id DESC LIMIT :maxRows;
+
+activeTagId:
+SELECT id
+FROM tag
+WHERE id = :id AND deleted_at IS NULL;
+
+tagCandidates:
+SELECT *
+FROM tag
+WHERE deleted_at IS NULL OR id = :id
+ORDER BY id;

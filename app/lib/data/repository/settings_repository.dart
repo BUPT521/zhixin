@@ -31,14 +31,16 @@ class SettingsRepository {
     DateTime now, {
     WriteTransaction? transaction,
   }) async {
-    final executor = writeExecutor(transaction, _db);
-    await executor.execute(
-      'INSERT INTO app_meta ("key", value, updated_at) VALUES (?, ?, ?) '
-      'ON CONFLICT ("key") DO UPDATE SET value = excluded.value, '
-      'updated_at = excluded.updated_at',
-      [key, value, formatDateTime(now)],
-    );
-    transaction?.touchTable('app_meta');
+    Future<void> save(WriteTransaction txn) async {
+      await txn.executor.writeGenerated(
+        (db) => db.saveAppMetadata(key, value, formatDateTime(now)),
+      );
+      txn.touchTable('app_meta');
+    }
+
+    return transaction == null
+        ? WriteTransactions(_db, clock: () => now).run(save)
+        : save(transaction);
   }
 
   /// 账号级设置键的允许写法：`<领域>.<名>` 或 `<领域>.item.<id>`，只用小写
@@ -60,13 +62,12 @@ class SettingsRepository {
     WriteTransaction? transaction,
   }) async {
     if (!isValidSettingKey(key)) return null;
-    final rows = await writeExecutor(transaction, _db).rawQuery(
-      'SELECT value_json FROM setting '
-      'WHERE id = ? AND "key" = ? AND deleted_at IS NULL LIMIT 1',
-      [settingRowId(key), key],
+    final rows = await writeExecutor(transaction, _db).selectGenerated(
+      (db) => db.activeSettingValue(settingRowId(key), key).get(),
     );
+
     if (rows.isEmpty) return null;
-    return decodeSettingValue(rows.single['value_json']);
+    return decodeSettingValue(rows.single);
   }
 
   /// 按前缀列出没有删除的设置键与解码后的值，按键排序。
@@ -77,16 +78,11 @@ class SettingsRepository {
     String prefix, {
     WriteTransaction? transaction,
   }) async {
-    final rows = await writeExecutor(transaction, _db).rawQuery(
-      'SELECT "key", value_json FROM setting '
-      'WHERE deleted_at IS NULL AND "key" LIKE ? ESCAPE \'\\\' '
-      'ORDER BY "key"',
-      ['${_escapeLikePattern(prefix)}%'],
+    final rows = await writeExecutor(transaction, _db).selectGenerated(
+      (db) => db.settingValuesByPrefix('${_escapeLikePattern(prefix)}%').get(),
     );
-    return {
-      for (final row in rows)
-        row['key']! as String: decodeSettingValue(row['value_json']),
-    };
+
+    return {for (final row in rows) row.key: decodeSettingValue(row.valueJson)};
   }
 
   /// 写入一个账号级设置：`value` 必须是 JSON 对象，同一行按主键收敛。
@@ -107,14 +103,10 @@ class SettingsRepository {
     }
     final id = settingRowId(key);
     final stamp = transaction.stamp;
-    await transaction.executor.execute(
-      'INSERT INTO setting (id, "key", value_json, created_at, updated_at, '
-      'deleted_at) VALUES (?, ?, ?, ?, ?, NULL) '
-      'ON CONFLICT (id) DO UPDATE SET "key" = excluded."key", '
-      'value_json = excluded.value_json, updated_at = excluded.updated_at, '
-      'deleted_at = NULL',
-      [id, key, jsonEncode(value), stamp, stamp],
+    await transaction.executor.writeGenerated(
+      (db) => db.saveAccountSetting(id, key, jsonEncode(value), stamp),
     );
+
     transaction.touchTable('setting');
     await transaction.enqueueOutbox('setting', id);
   }
@@ -132,11 +124,10 @@ class SettingsRepository {
     }
     final id = settingRowId(key);
     final stamp = transaction.stamp;
-    final affected = await transaction.executor.execute(
-      'UPDATE setting SET deleted_at = ?, updated_at = ? '
-      'WHERE id = ? AND deleted_at IS NULL',
-      [stamp, stamp, id],
+    final affected = await transaction.executor.writeGenerated(
+      (db) => db.deleteAccountSetting(stamp, id),
     );
+
     transaction.touchTable('setting');
     if (affected > 0) await transaction.enqueueOutbox('setting', id);
   }

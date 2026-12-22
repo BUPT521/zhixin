@@ -11,6 +11,14 @@ VALUES (:metaKey, :metaValue, :stamp)
 ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value",
   updated_at = excluded.updated_at;
 
+allocateWriteClock:
+INSERT INTO app_meta ("key", "value", updated_at)
+VALUES ('hlc_last_ms', :wallMs, :stamp)
+ON CONFLICT ("key") DO UPDATE SET
+  "value" = max(CAST(app_meta."value" AS INTEGER) + 1, CAST(excluded."value" AS INTEGER)),
+  updated_at = excluded.updated_at
+RETURNING "value";
+
 listOutbox:
 SELECT * FROM sync_outbox ORDER BY queued_at ASC, table_name ASC, row_id ASC;
 
@@ -48,3 +56,51 @@ WHERE id = :id AND reverted_at IS NULL;
 
 pruneExpiredActionReceipts:
 DELETE FROM action_receipt WHERE expires_at <= :nowUtcIso OR reverted_at IS NOT NULL;
+
+activeSettingValue:
+SELECT value_json
+FROM setting
+WHERE id = :id AND "key" = :settingKey AND deleted_at IS NULL LIMIT 1;
+
+settingValuesByPrefix:
+SELECT "key", value_json
+FROM setting
+WHERE deleted_at IS NULL AND "key" LIKE :pattern ESCAPE '\'
+ORDER BY "key";
+
+saveAccountSetting:
+INSERT INTO setting (id, "key", value_json, created_at, updated_at, deleted_at) VALUES (:id, :settingKey, :valueJson, :stamp, :stamp, NULL)
+ON CONFLICT (id) DO UPDATE SET "key" = excluded."key", value_json = excluded.value_json, updated_at = excluded.updated_at, deleted_at = NULL;
+
+deleteAccountSetting:
+UPDATE setting SET deleted_at = :stamp, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+receiptCandidates:
+SELECT id, undo_payload_json
+FROM action_receipt
+WHERE undo_payload_json LIKE :pattern;
+
+deleteReceipt:
+DELETE FROM action_receipt
+WHERE id = :id;
+
+deleteMetadata:
+DELETE FROM app_meta
+WHERE "key" = :metaKey;
+
+clearReceipts:
+DELETE FROM action_receipt;
+
+pendingOutboxEntry:
+SELECT 1
+FROM sync_outbox
+WHERE table_name = :targetTable AND row_id = :rowId LIMIT 1;
+
+setSyncClock:
+UPDATE app_meta SET "value" = :latestMs
+WHERE "key" = 'hlc_last_ms';
+
+anyPendingOutbox:
+SELECT 1
+FROM sync_outbox LIMIT 1;

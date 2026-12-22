@@ -69,17 +69,13 @@ class ConversationRepository {
     }
     if (ids.isEmpty) return const {};
     final executor = writeExecutor(transaction, _db);
-    final pages = await executor.rawQuery(
-      'SELECT id, material_id, page_no FROM material_page '
-      'WHERE id IN (SELECT value FROM json_each(?))',
-      [jsonEncode(ids.toList())],
+    final pages = await executor.selectGenerated(
+      (db) => db.pageCoordinates(jsonEncode(ids.toList())).get(),
     );
+
     return {
       for (final page in pages)
-        'material_page/${page['id']}': (
-          page['material_id'] as String,
-          page['page_no'] as int,
-        ),
+        'material_page/${page.id}': (page.materialId, page.pageNo),
     };
   }
 
@@ -347,19 +343,17 @@ class ConversationRepository {
     String id, {
     String? deletionId,
   }) async {
-    final row = (await txn.executor.rawQuery(
-      'SELECT title, attempt_id, deleted_at FROM conversation WHERE id = ?',
-      [id],
+    final row = (await txn.executor.selectGenerated(
+      (db) => db.conversationForRestore(id).get(),
     )).firstOrNull;
-    if (row == null || row['deleted_at'] == null) return false;
-    if (row['attempt_id'] == null) {
-      final title = (row['title'] as String? ?? '').trim();
-      final messages = await txn.executor.rawQuery(
-        'SELECT 1 FROM message WHERE conversation_id = ? AND deleted_at = ? '
-        "AND (trim(content) != '' OR image_hashes_json NOT IN ('', '[]')) "
-        'LIMIT 1',
-        [id, row['deleted_at']],
+
+    if (row == null || row.deletedAt == null) return false;
+    if (row.attemptId == null) {
+      final title = row.title.trim();
+      final messages = await txn.executor.selectGenerated(
+        (db) => db.restorableMessages(id, row.deletedAt).get(),
       );
+
       if (title.isEmpty && messages.isEmpty) return false;
     }
     return links.cascade(
@@ -480,14 +474,11 @@ class ConversationRepository {
   ) async {
     final ids = conversationIds.toSet().toList(growable: false);
     if (ids.isEmpty) return const {};
-    final rows = await _db.rawQuery(
-      'SELECT id, attempt_id FROM conversation '
-      'WHERE attempt_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
-      [jsonEncode(ids)],
+    final rows = await _db.selectGenerated(
+      (db) => db.attemptsForConversations(jsonEncode(ids)).get(),
     );
-    return {
-      for (final row in rows) row['id'] as String: row['attempt_id'] as String,
-    };
+
+    return {for (final row in rows) row.id: row.attemptId!};
   }
 
   /// 某次作答求助线程里的消息；经 `conversation.attempt_id` 定位线程。

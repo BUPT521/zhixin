@@ -18,6 +18,9 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
 @DriftDatabase(
   include: {
     'queries/attempts.drift',
+    'queries/links.drift',
+    'queries/evidence.drift',
+    'queries/trash.drift',
     'queries/conversations.drift',
     'queries/goals.drift',
     'queries/material_pages.drift',

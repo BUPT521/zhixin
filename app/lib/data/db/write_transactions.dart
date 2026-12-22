@@ -39,11 +39,8 @@ class WriteTransaction {
     _changedTables.add(tableName);
     _changedTables.add('sync_outbox');
     GuardedDatabase.recordTouchedRow(tableName, rowId);
-    final nowIso = stamp;
-    await executor.execute(
-      'INSERT INTO sync_outbox (table_name, row_id, queued_at) VALUES (?, ?, ?) '
-      'ON CONFLICT (table_name, row_id) DO UPDATE SET queued_at = excluded.queued_at',
-      [tableName, rowId, nowIso],
+    await executor.writeGenerated(
+      (db) => db.enqueueOutbox(tableName, rowId, stamp),
     );
   }
 
@@ -167,18 +164,17 @@ class WriteTransactions {
     Future<T> perform(RawExecutor executor, [Set<String>? notifyTables]) async {
       // 多个仓储共用同一库，由 SQLite 在写事务中分配毫秒，回滚时一起撤销。
       final wall = _clock();
-      final rows = await executor.rawQuery(
-        "INSERT INTO app_meta (key,value,updated_at) VALUES ('hlc_last_ms',?,?) "
-        "ON CONFLICT(key) DO UPDATE SET value = "
-        "max(CAST(app_meta.value AS INTEGER) + 1, CAST(excluded.value AS INTEGER)), "
-        "updated_at = excluded.updated_at RETURNING value",
-        ['${wall.millisecondsSinceEpoch}', formatDateTime(wall)],
+      final rows = await executor.writeGenerated(
+        (db) => db.allocateWriteClock(
+          wall.millisecondsSinceEpoch.toString(),
+          formatDateTime(wall),
+        ),
       );
       final wt = WriteTransaction(
         executor,
         changedTables: touched,
         now: DateTime.fromMillisecondsSinceEpoch(
-          int.parse(rows.single['value'] as String),
+          int.parse(rows.single),
           isUtc: wall.isUtc,
         ),
       );

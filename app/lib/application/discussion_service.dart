@@ -6,7 +6,7 @@ import '../ai/llm_client.dart';
 import '../ai/llm_config.dart';
 import '../data/asset_store.dart';
 import '../data/db/undo_changes.dart';
-import '../data/db/sql.dart';
+
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/attempt_repository.dart';
@@ -903,7 +903,7 @@ class DiscussionService {
       var materialId = saved.materialId ?? record.materialId;
       var pageNo = saved.pageNo;
       if (materialId != null &&
-          !await _proposalSourceExists(txn, materialId, pageNo)) {
+          !await materials.proposalSourceExists(txn, materialId, pageNo)) {
         materialId = record.materialId;
         pageNo = null;
       }
@@ -1276,9 +1276,7 @@ class DiscussionService {
         title: material?.title ?? '',
       );
     }
-    final row = await transaction.executor.selectGenerated(
-      (db) => db.materialById(materialId).getSingleOrNull(),
-    );
+    final row = await materials.rowInTransaction(transaction, materialId);
     if (!stillThere && row == null) return null;
     return SavedNote(
       materialId: materialId,
@@ -1297,9 +1295,7 @@ class DiscussionService {
     required List<String> images,
     required String messageId,
   }) async {
-    final record = await txn.executor.selectGenerated(
-      (db) => db.materialById(targetNoteId).getSingleOrNull(),
-    );
+    final record = await materials.rowInTransaction(txn, targetNoteId);
     if (record == null || record.deletedAt != null) {
       throw const UserFailure('要追加的笔记已经不在，可以改为新建一份笔记');
     }
@@ -1518,32 +1514,4 @@ class DiscussionService {
     for (final path in paths)
       if (path.trim().isNotEmpty) path.trim(),
   }.toList(growable: false);
-}
-
-/// 题目提案的来源页是否仍可读：材料存在，给了页码时页也要存在。
-///
-/// 材料与页码必须成对校验，避免模型只给其中一个时把另一份材料的页码写进题目；
-/// 读不到时由 [DiscussionService.acceptQuestionProposal] 退回讨论自身的材料。
-Future<bool> _proposalSourceExists(
-  WriteTransaction txn,
-  String materialId,
-  int? pageNo,
-) async {
-  final material = await selectRows(
-    txn.executor,
-    'material',
-    columns: ['id'],
-    where: 'id = ? AND deleted_at IS NULL',
-    whereArgs: [materialId],
-  );
-  if (material.isEmpty) return false;
-  if (pageNo == null) return true;
-  final pages = await selectRows(
-    txn.executor,
-    'material_page',
-    columns: ['id'],
-    where: 'material_id = ? AND page_no = ? AND deleted_at IS NULL',
-    whereArgs: [materialId, pageNo],
-  );
-  return pages.isNotEmpty;
 }

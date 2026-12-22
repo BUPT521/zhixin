@@ -57,15 +57,6 @@ const String _questionPageSql =
     "AND (l.target_table = 'material' OR p.id IS NOT NULL) "
     'ORDER BY l.created_at DESC, l.id LIMIT 1)';
 
-/// 讨论关联材料的编号；关联到某一页时取该页所属材料。
-const String _conversationMaterialSql =
-    '(SELECT COALESCE(p.material_id, l.target_id) FROM link l '
-    "LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id "
-    "AND p.deleted_at IS NULL WHERE l.source_table = 'conversation' AND l.source_id = c.id "
-    "AND l.deleted_at IS NULL AND l.kind = 'about' "
-    "AND (l.target_table = 'material' OR p.id IS NOT NULL) "
-    'ORDER BY l.created_at DESC, l.id LIMIT 1)';
-
 /// 一条跨次作答：作答本身、所属题目、可选讨论与出处。
 class ThreadAttempt {
   const ThreadAttempt({
@@ -832,20 +823,13 @@ class EvidenceRepository {
   /// 复核。戳由 [evidenceSourceStamp] 计算，不读取正文。
   Future<List<SemanticSourceStamp>> semanticSourceStamps() async {
     final result = <SemanticSourceStamp>[];
-    final pages = await _db.rawQuery(
-      'SELECT mp.id, mp.material_id, mp.page_no, mp.updated_at, '
-      'length(mp.content) AS content_length, '
-      'length(CAST(mp.content AS BLOB)) AS content_bytes '
-      'FROM material_page mp JOIN material m ON m.id = mp.material_id '
-      'WHERE mp.deleted_at IS NULL AND m.deleted_at IS NULL '
-      "AND trim(mp.content, char(9, 10, 11, 12, 13, 32)) <> '' "
-      'ORDER BY mp.updated_at DESC, mp.material_id, mp.page_no',
-    );
+    final pages = await _db.selectGenerated((db) => db.indexPages().get());
+
     for (final row in pages) {
-      final id = row['id'] as String;
-      final materialId = row['material_id'] as String;
-      final pageNo = row['page_no'] as int;
-      final updatedAt = row['updated_at'] as String?;
+      final id = row.id;
+      final materialId = row.materialId;
+      final pageNo = row.pageNo;
+      final updatedAt = row.updatedAt;
       result.add(
         SemanticSourceStamp(
           locator: SemanticLocator(
@@ -856,120 +840,78 @@ class EvidenceRepository {
           ),
           stamp: evidenceSourceStamp(
             times: [updatedAt],
-            lengths: [row['content_length'] as int? ?? 0],
+            lengths: [row.contentLength],
           ),
-          contentBytes: row['content_bytes'] as int? ?? 0,
+          contentBytes: row.contentBytes,
         ),
       );
     }
-    final questions = await _db.rawQuery(
-      'SELECT q.id, $_questionOriginSql AS origin_link, '
-      '$_questionMaterialSql AS material_id, $_questionPageSql AS page_no, '
-      'q.updated_at, '
-      'length(q.stem) AS stem_length, '
-      'length(q.reference_solution) AS solution_length, '
-      'length(CAST(q.stem AS BLOB)) AS stem_bytes, '
-      'length(CAST(q.reference_solution AS BLOB)) AS solution_bytes '
-      'FROM question q '
-      'WHERE q.deleted_at IS NULL '
-      "AND (trim(coalesce(q.stem, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
-      "OR trim(coalesce(q.reference_solution, ''), char(9, 10, 11, 12, 13, 32)) <> '') "
-      'ORDER BY q.updated_at DESC, q.id DESC',
+    final questions = await _db.selectGenerated(
+      (db) => db.indexQuestions().get(),
     );
+
     for (final row in questions) {
-      final id = row['id'] as String;
+      final id = row.id;
       result.add(
         SemanticSourceStamp(
           locator: SemanticLocator(
             kind: EvidenceKind.question.value,
             sourceKey: EvidenceId.question(id).value,
             questionId: id,
-            conversationId: conversationIdOfLink(row['origin_link']),
-            materialId: row['material_id'] as String?,
-            pageNo: row['page_no'] as int?,
+            conversationId: conversationIdOfLink(row.originLink),
+            materialId: row.materialId,
+            pageNo: row.pageNo,
           ),
           stamp: evidenceSourceStamp(
-            times: [row['updated_at']],
-            lengths: [
-              row['stem_length'] as int? ?? 0,
-              row['solution_length'] as int? ?? 0,
-            ],
+            times: [row.updatedAt],
+            lengths: [row.stemLength, row.solutionLength],
           ),
-          contentBytes:
-              (row['stem_bytes'] as int? ?? 0) +
-              (row['solution_bytes'] as int? ?? 0),
+          contentBytes: row.stemBytes + row.solutionBytes,
         ),
       );
     }
-    final messages = await _db.rawQuery(
-      'SELECT m.id, m.conversation_id, $_conversationMaterialSql AS material_id, '
-      'm.created_at, m.updated_at, length(m.content) AS content_length, '
-      'length(CAST(m.content AS BLOB)) AS content_bytes '
-      'FROM message m JOIN conversation c ON c.id = m.conversation_id '
-      "WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.content <> '' "
-      'ORDER BY m.created_at DESC, m.id DESC',
+    final messages = await _db.selectGenerated(
+      (db) => db.indexMessages().get(),
     );
+
     for (final row in messages) {
-      final id = row['id'] as String;
+      final id = row.id;
       result.add(
         SemanticSourceStamp(
           locator: SemanticLocator(
             kind: EvidenceKind.message.value,
             sourceKey: EvidenceId.message(id).value,
-            conversationId: row['conversation_id'] as String,
-            materialId: row['material_id'] as String?,
+            conversationId: row.conversationId,
+            materialId: row.materialId,
             messageId: id,
           ),
           stamp: evidenceSourceStamp(
-            times: [row['created_at'], row['updated_at']],
-            lengths: [row['content_length'] as int? ?? 0],
+            times: [row.createdAt, row.updatedAt],
+            lengths: [row.contentLength],
           ),
-          contentBytes: row['content_bytes'] as int? ?? 0,
+          contentBytes: row.contentBytes,
         ),
       );
     }
-    final answers = await _db.rawQuery(
-      'SELECT a.id, a.question_id, $_questionOriginSql AS origin_link, '
-      '$_questionMaterialSql AS material_id, '
-      'a.submitted_at, a.updated_at, '
-      'length(a.answer_text) AS answer_length, '
-      'length(a.approach) AS solution_length, '
-      'length(a.feedback) AS feedback_length, '
-      'length(CAST(a.answer_text AS BLOB)) AS answer_bytes, '
-      'length(CAST(a.approach AS BLOB)) AS solution_bytes, '
-      'length(CAST(a.feedback AS BLOB)) AS feedback_bytes '
-      'FROM attempt a JOIN question q ON q.id = a.question_id '
-      'WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL '
-      'AND a.submitted_at IS NOT NULL '
-      "AND (trim(coalesce(a.answer_text, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
-      "OR trim(coalesce(a.approach, ''), char(9, 10, 11, 12, 13, 32)) <> '' "
-      "OR trim(coalesce(a.feedback, ''), char(9, 10, 11, 12, 13, 32)) <> '') "
-      'ORDER BY a.submitted_at DESC, a.id DESC',
-    );
+    final answers = await _db.selectGenerated((db) => db.indexAnswers().get());
+
     for (final row in answers) {
-      final id = row['id'] as String;
+      final id = row.id;
       result.add(
         SemanticSourceStamp(
           locator: SemanticLocator(
             kind: EvidenceKind.answer.value,
             sourceKey: EvidenceId.attempt(id).value,
-            questionId: row['question_id'] as String,
-            conversationId: conversationIdOfLink(row['origin_link']),
-            materialId: row['material_id'] as String?,
+            questionId: row.questionId,
+            conversationId: conversationIdOfLink(row.originLink),
+            materialId: row.materialId,
             attemptId: id,
           ),
           stamp: evidenceSourceStamp(
-            times: [row['submitted_at'], row['updated_at']],
-            lengths: [
-              row['answer_length'] as int? ?? 0,
-              row['solution_length'] as int? ?? 0,
-              row['feedback_length'] as int? ?? 0,
-            ],
+            times: [row.submittedAt, row.updatedAt],
+            lengths: [row.answerLength, row.solutionLength, row.feedbackLength],
           ),
-          contentBytes:
-              (row['answer_bytes'] as int? ?? 0) +
-              (row['solution_bytes'] as int? ?? 0) +
-              (row['feedback_bytes'] as int? ?? 0),
+          contentBytes: row.answerBytes + row.solutionBytes + row.feedbackBytes,
         ),
       );
     }
@@ -1372,164 +1314,144 @@ class EvidenceRepository {
       final requested = jsonEncode(ids.toList(growable: false));
       switch (entry.key) {
         case 'material_page':
-          final found = await _db.rawQuery(
-            'SELECT id, material_id, page_no FROM material_page '
-            'WHERE id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final found = await _db.selectGenerated(
+            (db) => db.pageCoordinates(requested).get(),
           );
+
           final foundIds = <String>{};
           for (final row in found) {
-            final id = row['id'] as String;
+            final id = row.id;
             foundIds.add(id);
             add(
               SemanticLocator(
                 kind: EvidenceKind.materialPage.value,
                 sourceKey: EvidenceId.page(id).value,
-                materialId: row['material_id'] as String,
-                pageNo: row['page_no'] as int,
+                materialId: row.materialId,
+                pageNo: row.pageNo,
               ),
             );
           }
           markMissing(ids, foundIds);
         case 'question':
-          final found = await _db.rawQuery(
-            'SELECT q.id, $_questionOriginSql AS origin_link, '
-            '$_questionMaterialSql AS material_id, $_questionPageSql AS page_no '
-            'FROM question q WHERE q.id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final found = await _db.selectGenerated(
+            (db) => db.indexQuestionRefs(requested).get(),
           );
+
           final foundIds = <String>{};
           for (final row in found) {
-            final id = row['id'] as String;
+            final id = row.id;
             foundIds.add(id);
             add(
               SemanticLocator(
                 kind: EvidenceKind.question.value,
                 sourceKey: EvidenceId.question(id).value,
                 questionId: id,
-                conversationId: conversationIdOfLink(row['origin_link']),
-                materialId: row['material_id'] as String?,
-                pageNo: row['page_no'] as int?,
+                conversationId: conversationIdOfLink(row.originLink),
+                materialId: row.materialId,
+                pageNo: row.pageNo,
               ),
             );
           }
           markMissing(ids, foundIds);
           // 题目被删或恢复会改变其作答是否仍是索引来源，所以一并带上作答。
-          final attempts = await _db.rawQuery(
-            'SELECT a.id, a.question_id, $_questionOriginSql AS origin_link, '
-            '$_questionMaterialSql AS material_id '
-            'FROM attempt a JOIN question q ON q.id = a.question_id '
-            'WHERE a.question_id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final attempts = await _db.selectGenerated(
+            (db) => db.indexAttemptsByQuestion(requested).get(),
           );
+
           for (final row in attempts) {
-            final attemptId = row['id'] as String;
+            final attemptId = row.id;
             add(
               SemanticLocator(
                 kind: EvidenceKind.answer.value,
                 sourceKey: EvidenceId.attempt(attemptId).value,
                 attemptId: attemptId,
-                questionId: row['question_id'] as String,
-                conversationId: conversationIdOfLink(row['origin_link']),
-                materialId: row['material_id'] as String?,
+                questionId: row.questionId,
+                conversationId: conversationIdOfLink(row.originLink),
+                materialId: row.materialId,
               ),
             );
           }
         case 'message':
-          final found = await _db.rawQuery(
-            'SELECT m.id, m.conversation_id, '
-            '$_conversationMaterialSql AS material_id '
-            'FROM message m LEFT JOIN conversation c '
-            'ON c.id = m.conversation_id '
-            'WHERE m.id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final found = await _db.selectGenerated(
+            (db) => db.indexMessageRefs(requested).get(),
           );
+
           final foundIds = <String>{};
           for (final row in found) {
-            final id = row['id'] as String;
+            final id = row.id;
             foundIds.add(id);
             add(
               SemanticLocator(
                 kind: EvidenceKind.message.value,
                 sourceKey: EvidenceId.message(id).value,
                 messageId: id,
-                conversationId: row['conversation_id'] as String,
-                materialId: row['material_id'] as String?,
+                conversationId: row.conversationId,
+                materialId: row.materialId,
               ),
             );
           }
           markMissing(ids, foundIds);
         case 'attempt':
-          final found = await _db.rawQuery(
-            'SELECT a.id, a.question_id, $_questionOriginSql AS origin_link, '
-            '$_questionMaterialSql AS material_id '
-            'FROM attempt a LEFT JOIN question q ON q.id = a.question_id '
-            'WHERE a.id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final found = await _db.selectGenerated(
+            (db) => db.indexAttemptRefs(requested).get(),
           );
+
           final foundIds = <String>{};
           for (final row in found) {
-            final attemptId = row['id'] as String;
+            final attemptId = row.id;
             foundIds.add(attemptId);
             add(
               SemanticLocator(
                 kind: EvidenceKind.answer.value,
                 sourceKey: EvidenceId.attempt(attemptId).value,
                 attemptId: attemptId,
-                questionId: row['question_id'] as String,
-                conversationId: conversationIdOfLink(row['origin_link']),
-                materialId: row['material_id'] as String?,
+                questionId: row.questionId,
+                conversationId: conversationIdOfLink(row.originLink),
+                materialId: row.materialId,
               ),
             );
           }
           markMissing(ids, foundIds);
         case 'material':
-          final found = await _db.rawQuery(
-            'SELECT id FROM material '
-            'WHERE id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final found = await _db.selectGenerated(
+            (db) => db.indexedMaterialIds(requested).get(),
           );
-          markMissing(ids, {for (final row in found) row['id'] as String});
-          final pages = await _db.rawQuery(
-            'SELECT id, material_id, page_no FROM material_page '
-            'WHERE material_id IN (SELECT value FROM json_each(?))',
-            [requested],
+
+          markMissing(ids, found.toSet());
+          final pages = await _db.selectGenerated(
+            (db) => db.indexPagesByMaterial(requested).get(),
           );
+
           for (final row in pages) {
-            final id = row['id'] as String;
+            final id = row.id;
             add(
               SemanticLocator(
                 kind: EvidenceKind.materialPage.value,
                 sourceKey: EvidenceId.page(id).value,
-                materialId: row['material_id'] as String,
-                pageNo: row['page_no'] as int,
+                materialId: row.materialId,
+                pageNo: row.pageNo,
               ),
             );
           }
         case 'conversation':
-          final found = await _db.rawQuery(
-            'SELECT id FROM conversation '
-            'WHERE id IN (SELECT value FROM json_each(?))',
-            [requested],
+          final found = await _db.selectGenerated(
+            (db) => db.indexedConversationIds(requested).get(),
           );
-          markMissing(ids, {for (final row in found) row['id'] as String});
-          final messages = await _db.rawQuery(
-            'SELECT m.id, m.conversation_id, '
-            '$_conversationMaterialSql AS material_id '
-            'FROM message m LEFT JOIN conversation c '
-            'ON c.id = m.conversation_id '
-            'WHERE m.conversation_id IN (SELECT value FROM json_each(?))',
-            [requested],
+
+          markMissing(ids, found.toSet());
+          final messages = await _db.selectGenerated(
+            (db) => db.indexMessagesByConversation(requested).get(),
           );
+
           for (final row in messages) {
-            final id = row['id'] as String;
+            final id = row.id;
             add(
               SemanticLocator(
                 kind: EvidenceKind.message.value,
                 sourceKey: EvidenceId.message(id).value,
                 messageId: id,
-                conversationId: row['conversation_id'] as String,
-                materialId: row['material_id'] as String?,
+                conversationId: row.conversationId,
+                materialId: row.materialId,
               ),
             );
           }

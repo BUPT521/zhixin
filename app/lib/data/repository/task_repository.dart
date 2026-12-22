@@ -90,32 +90,16 @@ class TaskRepository {
 
   /// 全部活跃标签，常用在前、名称升序；多选标签选择器与“未使用标签”使用。
   Future<List<LearningGoal>> allTags() async {
-    final rows = await _db.rawQuery(
-      'SELECT * FROM tag WHERE deleted_at IS NULL '
-      'ORDER BY is_pinned DESC, name COLLATE NOCASE, id',
-    );
-    return [
-      for (final row in rows)
-        LearningGoal(
-          id: row['id'] as String,
-          title: row['name'] as String,
-          targetDate: row['target_date'] as String?,
-          isPinned: row['is_pinned'] == 1,
-          createdAt: optionalDateTime(row['created_at'] as String?),
-          updatedAt: optionalDateTime(row['updated_at'] as String?),
-        ),
-    ];
+    final rows = await _db.selectGenerated((db) => db.allActiveTags().get());
+
+    return rows.map(goalFromRow).toList(growable: false);
   }
 
   /// 没有任何活跃关联的标签主键；选择器把它们排在末尾并允许删除。
   Future<Set<String>> unusedTagIds() async {
-    final rows = await _db.rawQuery(
-      '''SELECT t.id FROM tag t WHERE t.deleted_at IS NULL AND NOT EXISTS (
-        SELECT 1 FROM link l WHERE l.kind = 'tag' AND l.target_table = 'tag'
-        AND l.target_id = t.id AND l.deleted_at IS NULL
-      )''',
-    );
-    return {for (final row in rows) row['id'] as String};
+    final rows = await _db.selectGenerated((db) => db.unusedTagIds().get());
+
+    return rows.toSet();
   }
 
   /// 最近使用的标签，按更新时间倒序，最多 [limit] 个。
@@ -123,22 +107,9 @@ class TaskRepository {
   /// 模型上下文的 `system.tags_header` 只列这一批，几百个细标签不整份送进去。
   Future<List<LearningGoal>> recentTags({int limit = 20}) async {
     if (limit <= 0) return const [];
-    final rows = await _db.rawQuery(
-      'SELECT * FROM tag WHERE deleted_at IS NULL '
-      'ORDER BY updated_at DESC, id DESC LIMIT ?',
-      [limit],
-    );
-    return [
-      for (final row in rows)
-        LearningGoal(
-          id: row['id'] as String,
-          title: row['name'] as String,
-          targetDate: row['target_date'] as String?,
-          isPinned: row['is_pinned'] == 1,
-          createdAt: optionalDateTime(row['created_at'] as String?),
-          updatedAt: optionalDateTime(row['updated_at'] as String?),
-        ),
-    ];
+    final rows = await _db.selectGenerated((db) => db.recentTags(limit).get());
+
+    return rows.map(goalFromRow).toList(growable: false);
   }
 
   Future<LearningGoal?> goalById(

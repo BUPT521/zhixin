@@ -2,11 +2,9 @@
 // 只能逐个转交，因此这里的 prefer_initializing_formals 提示不适用于该构造。
 // ignore_for_file: prefer_initializing_formals
 
-import 'dart:convert' show jsonEncode;
-
 import '../data/asset_store.dart';
 import '../data/db/raw_executor.dart';
-import '../data/db/sql.dart';
+import '../data/repository/trash_repository.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/conversation_repository.dart';
@@ -92,6 +90,7 @@ class TrashService {
        _conversations = conversations;
 
   final RawDatabase _db;
+  late final _trash = TrashRepository(_db);
   final WriteTransactions _transactions;
   final ActionReceiptRepository _receipts;
   final AssetStore _assets;
@@ -193,13 +192,8 @@ class TrashService {
         (entry.kind.table, entry.id),
         ...descendants,
       ]);
-      for (final row in descendants) {
-        await txn.executor.execute(
-          'DELETE FROM ${quoteSqlName(row.$1)} WHERE id = ?',
-          [row.$2],
-        );
-        txn.touchTable(row.$1);
-      }
+      await _trash.purgeDescendants(txn, descendants);
+
       // 墓碑只留主键、删除时间与审计列；正文与关联列清空之后，回收站列表的
       // 正文条件不再成立，界面上不会再出现这一条。
       await txn.updateValues(
@@ -207,10 +201,8 @@ class TrashService {
         entry.id,
         _tombstoneValues(entry.kind),
       );
-      await txn.executor.execute('DELETE FROM app_meta WHERE key IN (?, ?)', [
-        '${_manifestPrefix(entry.kind)}${entry.id}',
-        '${_manifestPrefix(entry.kind)}:${entry.id}',
-      ]);
+      await _trash.clearManifest(txn, _manifestPrefix(entry.kind), entry.id);
+
       txn.touchTable('app_meta');
     });
     return TrashPurgeResult.purged;
@@ -230,37 +222,20 @@ class TrashService {
   /// 父对象之下这次一起软删的子行，按先子后父的顺序列出，清理时依次物理删除。
   Future<List<(String, String)>> _descendants(TrashKind kind, String id) async {
     final rows = <(String, String)>[];
-    Future<List<String>> ids(
-      String table,
-      String where,
-      List<Object?> args,
-    ) async {
-      final result = await _db.rawQuery(
-        'SELECT id FROM ${quoteSqlName(table)} WHERE $where',
-        args,
-      );
-      return [for (final row in result) row['id'] as String];
-    }
 
     switch (kind) {
       case TrashKind.material:
-        for (final pageId in await ids('material_page', 'material_id = ?', [
-          id,
-        ])) {
+        for (final pageId in await _trash.pagesOf(id)) {
           rows.add(('material_page', pageId));
         }
       case TrashKind.question:
-        final attemptIds = await ids('attempt', 'question_id = ?', [id]);
+        final attemptIds = await _trash.attemptsOf(id);
         final conversationIds = <String>[];
         for (final attemptId in attemptIds) {
-          conversationIds.addAll(
-            await ids('conversation', 'attempt_id = ?', [attemptId]),
-          );
+          conversationIds.addAll(await _trash.discussionsOf(attemptId));
         }
         for (final conversationId in conversationIds) {
-          for (final messageId in await ids('message', 'conversation_id = ?', [
-            conversationId,
-          ])) {
+          for (final messageId in await _trash.messagesOf(conversationId)) {
             rows.add(('message', messageId));
           }
         }
@@ -271,9 +246,7 @@ class TrashService {
           rows.add(('attempt', attemptId));
         }
       case TrashKind.conversation:
-        for (final messageId in await ids('message', 'conversation_id = ?', [
-          id,
-        ])) {
+        for (final messageId in await _trash.messagesOf(id)) {
           rows.add(('message', messageId));
         }
       case TrashKind.goal:
@@ -290,17 +263,12 @@ class TrashService {
   /// 等推送确认之后再物理删除，否则云端与其它设备会一直保留这些作答。
   Future<int> _tombstoneOpenAttempts(TrashEntry entry) async {
     if (entry.kind != TrashKind.question) return 0;
-    final rows = await selectRows(
-      _db,
-      'attempt',
-      columns: ['id'],
-      where: 'question_id = ? AND deleted_at IS NULL',
-      whereArgs: [entry.id],
-    );
+    final rows = await _trash.openAttempts(entry.id);
+
     if (rows.isEmpty) return 0;
     await _transactions.run((txn) async {
       for (final row in rows) {
-        await txn.softDeleteValues('attempt', row['id'] as String);
+        await txn.softDeleteValues('attempt', row);
       }
     });
     return rows.length;
@@ -316,12 +284,8 @@ class TrashService {
       for (final row in descendants)
         if (row.$1 == table) row.$2,
     ];
-    final rows = await _db.rawQuery(
-      'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id IN '
-      '(SELECT value FROM json_each(?)) LIMIT 1',
-      [table, jsonEncode(ids)],
-    );
-    if (rows.isNotEmpty) return true;
+    if (await _trash.pending(table, ids)) return true;
+
     return _descendantDeletesPending([
       for (final row in descendants)
         if (row.$1 != table) row,
@@ -334,10 +298,7 @@ class TrashService {
     List<(String, String)> descendants,
   ) async {
     for (final row in descendants) {
-      await txn.executor.execute(
-        'DELETE FROM sync_outbox WHERE table_name = ? AND row_id = ?',
-        [row.$1, row.$2],
-      );
+      await _trash.removePending(txn, row.$1, row.$2);
     }
     if (descendants.isNotEmpty) txn.touchTable('sync_outbox');
   }
@@ -348,14 +309,7 @@ class TrashService {
     List<(String, String)> rows,
   ) async {
     for (final row in rows) {
-      final links = await txn.executor.rawQuery(
-        'SELECT id FROM link WHERE deleted_at IS NULL AND '
-        '((source_table = ? AND source_id = ?) OR '
-        '(target_table = ? AND target_id = ?))',
-        [row.$1, row.$2, row.$1, row.$2],
-      );
-      for (final link in links) {
-        final linkId = link['id'] as String;
+      for (final linkId in await _trash.linkIds(txn, row.$1, row.$2)) {
         await txn.softDeleteValues('link', linkId);
         await txn.enqueueOutbox('link', linkId);
       }
@@ -394,86 +348,68 @@ class TrashService {
   };
 
   Future<List<TrashEntry>> _goalEntries() async {
-    final rows = await selectRows(
-      _db,
-      'tag',
-      columns: ['id', 'name', 'deleted_at'],
-      where: "deleted_at IS NOT NULL AND name != ''",
-    );
+    final rows = await _trash.trashedTags();
+
     return [
       for (final row in rows)
         TrashEntry(
           kind: TrashKind.goal,
-          id: row['id'] as String,
-          title: row['name'] as String,
+          id: row.id,
+          title: row.name,
           detail: '标签',
-          deletedAt: requiredDateTime(row['deleted_at'] as String),
+          deletedAt: requiredDateTime(row.deletedAt!),
           missingAttachments: const [],
         ),
     ];
   }
 
   Future<List<TrashEntry>> _itemEntries() async {
-    final rows = await selectRows(
-      _db,
-      'plan_item',
-      columns: ['id', 'title', 'deleted_at'],
-      where: "deleted_at IS NOT NULL AND title != ''",
-    );
+    final rows = await _trash.trashedItems();
+
     return [
       for (final row in rows)
         TrashEntry(
           kind: TrashKind.planItem,
-          id: row['id'] as String,
-          title: row['title'] as String,
+          id: row.id,
+          title: row.title,
           detail: '待办事项',
-          deletedAt: requiredDateTime(row['deleted_at'] as String),
+          deletedAt: requiredDateTime(row.deletedAt!),
           missingAttachments: const [],
         ),
     ];
   }
 
   Future<List<TrashEntry>> _memoryEntries() async {
-    final rows = await selectRows(
-      _db,
-      'memory',
-      columns: ['id', 'content', 'deleted_at'],
-      where: "deleted_at IS NOT NULL AND content != ''",
-    );
+    final rows = await _trash.trashedMemories();
+
     return [
       for (final row in rows)
         TrashEntry(
           kind: TrashKind.memory,
-          id: row['id'] as String,
-          title: _firstLine(row['content'] as String),
+          id: row.id,
+          title: _firstLine(row.content),
           detail: '长期记忆',
-          deletedAt: requiredDateTime(row['deleted_at'] as String),
+          deletedAt: requiredDateTime(row.deletedAt!),
           missingAttachments: const [],
         ),
     ];
   }
 
   Future<List<TrashEntry>> _questionEntries() async {
-    final rows = await selectRows(
-      _db,
-      'question',
-      columns: ['id', 'stem', 'image_hashes_json', 'deleted_at'],
-      where: 'deleted_at IS NOT NULL',
-    );
+    final rows = await _trash.trashedQuestions();
+
     final entries = <TrashEntry>[];
     for (final row in rows) {
-      final stem = (row['stem'] as String? ?? '').trim();
-      final hashes = decodeStoredAttachmentPaths(
-        row['image_hashes_json'] as String?,
-      );
+      final stem = row.stem.trim();
+      final hashes = decodeStoredAttachmentPaths(row.imageHashesJson);
       if (stem.isEmpty && hashes.isEmpty) continue;
       entries.add(
         TrashEntry(
           kind: TrashKind.question,
-          id: row['id'] as String,
+          id: row.id,
           title: stem.isEmpty ? '只有题图' : _firstLine(stem),
           detail: '题目',
-          deletedAt: requiredDateTime(row['deleted_at'] as String),
+          deletedAt: requiredDateTime(row.deletedAt!),
           missingAttachments: await _missing(hashes),
         ),
       );
@@ -482,35 +418,25 @@ class TrashService {
   }
 
   Future<List<TrashEntry>> _materialEntries() async {
-    final rows = await selectRows(
-      _db,
-      'material',
-      columns: ['id', 'title', 'source_file_hash', 'deleted_at'],
-      where: "deleted_at IS NOT NULL AND title != ''",
-    );
+    final rows = await _trash.trashedMaterials();
+
     final entries = <TrashEntry>[];
     for (final row in rows) {
-      final id = row['id'] as String;
-      final pages = await selectRows(
-        _db,
-        'material_page',
-        columns: ['image_hashes_json', 'deleted_at'],
-        where: 'material_id = ?',
-        whereArgs: [id],
-      );
+      final id = row.id;
+      final pages = await _trash.trashPages(id);
+
       final hashes = <String>{
-        if (row['source_file_hash'] is String)
-          row['source_file_hash'] as String,
+        if (row.sourceFileHash != null) row.sourceFileHash!,
         for (final page in pages)
-          ...decodeStoredAttachmentPaths(page['image_hashes_json'] as String?),
+          ...decodeStoredAttachmentPaths(page.imageHashesJson),
       };
       entries.add(
         TrashEntry(
           kind: TrashKind.material,
           id: id,
-          title: row['title'] as String,
+          title: row.title,
           detail: pages.isEmpty ? '材料' : '${pages.length} 页',
-          deletedAt: requiredDateTime(row['deleted_at'] as String),
+          deletedAt: requiredDateTime(row.deletedAt!),
           missingAttachments: await _missing(hashes),
         ),
       );
@@ -521,35 +447,23 @@ class TrashService {
   Future<List<TrashEntry>> _conversationEntries() async {
     // 求助线程随题目一起进回收站与恢复，不单独列出（B3）；自由讨论的判据是
     // 标题非空，或至少有与讨论同一次删除的消息。
-    final rows = await selectRows(
-      _db,
-      'conversation',
-      columns: ['id', 'title', 'attempt_id', 'deleted_at'],
-      where: 'deleted_at IS NOT NULL AND attempt_id IS NULL',
-    );
+    final rows = await _trash.trashedConversations();
+
     final entries = <TrashEntry>[];
     for (final row in rows) {
-      final id = row['id'] as String;
-      final deletedAt = row['deleted_at'] as String;
-      final title = (row['title'] as String? ?? '').trim();
-      final messages = await selectRows(
-        _db,
-        'message',
-        columns: ['image_hashes_json', 'deleted_at'],
-        where: 'conversation_id = ? AND deleted_at IS NOT NULL',
-        whereArgs: [id],
-      );
+      final id = row.id;
+      final deletedAt = row.deletedAt!;
+      final title = row.title.trim();
+      final messages = await _trash.trashMessages(id);
+
       final sameDeletion = [
         for (final message in messages)
-          if (sameStoredInstant(message['deleted_at'] as String?, deletedAt))
-            message,
+          if (sameStoredInstant(message.deletedAt, deletedAt)) message,
       ];
       if (title.isEmpty && sameDeletion.isEmpty) continue;
       final hashes = <String>{
         for (final message in sameDeletion)
-          ...decodeStoredAttachmentPaths(
-            message['image_hashes_json'] as String?,
-          ),
+          ...decodeStoredAttachmentPaths(message.imageHashesJson),
       };
       entries.add(
         TrashEntry(
@@ -565,13 +479,8 @@ class TrashService {
     return entries;
   }
 
-  Future<bool> _deletePending(String table, String id) async {
-    final rows = await _db.rawQuery(
-      'SELECT 1 FROM sync_outbox WHERE table_name = ? AND row_id = ? LIMIT 1',
-      [table, id],
-    );
-    return rows.isNotEmpty;
-  }
+  Future<bool> _deletePending(String table, String id) =>
+      _trash.pending(table, [id]);
 
   /// 本机没有文件的原件哈希；只认文件是否存在，`asset_object` 里有行但文件
   /// 已经不在了也算缺失。

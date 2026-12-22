@@ -1,0 +1,96 @@
+import '../tables.dart';
+
+trashedTags:
+SELECT id, name, deleted_at
+FROM tag
+WHERE deleted_at IS NOT NULL AND name != '';
+
+trashedItems:
+SELECT id, title, deleted_at
+FROM plan_item
+WHERE deleted_at IS NOT NULL AND title != '';
+
+trashedMemories:
+SELECT id, content, deleted_at
+FROM memory
+WHERE deleted_at IS NOT NULL AND content != '';
+
+trashedQuestions:
+SELECT id, stem, image_hashes_json, deleted_at
+FROM question
+WHERE deleted_at IS NOT NULL;
+
+trashedMaterials:
+SELECT id, title, source_file_hash, deleted_at
+FROM material
+WHERE deleted_at IS NOT NULL AND title != '';
+
+trashPages:
+SELECT image_hashes_json, deleted_at
+FROM material_page
+WHERE material_id = :materialId;
+
+trashedConversations:
+SELECT id, title, attempt_id, deleted_at
+FROM conversation
+WHERE deleted_at IS NOT NULL AND attempt_id IS NULL;
+
+trashMessages:
+SELECT image_hashes_json, deleted_at
+FROM message
+WHERE conversation_id = :conversationId AND deleted_at IS NOT NULL;
+
+pagesOf:
+SELECT id
+FROM material_page
+WHERE material_id = :materialId;
+
+attemptsOf:
+SELECT id
+FROM attempt
+WHERE question_id = :questionId;
+
+messagesOf:
+SELECT id
+FROM message
+WHERE conversation_id = :conversationId;
+
+discussionsOf:
+SELECT id
+FROM conversation
+WHERE attempt_id = :attemptId;
+
+openAttempts:
+SELECT id
+FROM attempt
+WHERE question_id = :questionId AND deleted_at IS NULL;
+
+pendingDeletes:
+SELECT 1
+FROM sync_outbox
+WHERE table_name = :tbl AND row_id IN (SELECT value FROM json_each(:ids)) LIMIT 1;
+
+activeLinkIds:
+SELECT id
+FROM link
+WHERE deleted_at IS NULL AND ((source_table = :tbl AND source_id = :id) OR (target_table = :tbl AND target_id = :id));
+
+clearManifest:
+DELETE FROM app_meta
+WHERE "key" IN (:firstKey, :secondKey);
+
+purgeAttempt:
+DELETE FROM attempt
+WHERE id = :id;
+
+purgeConversation:
+DELETE FROM conversation
+WHERE id = :id;
+
+purgeMessage:
+DELETE FROM message
+WHERE id = :id;
+
+purgeMaterialPage:
+DELETE FROM material_page
+WHERE id = :id;

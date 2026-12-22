@@ -138,22 +138,16 @@ class ActionReceiptRepository {
     String rowId, {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    final rows = await txn.executor.rawQuery(
-      'SELECT id, undo_payload_json FROM action_receipt '
-      'WHERE undo_payload_json LIKE ?',
-      ['%$rowId%'],
+    final rows = await txn.executor.selectGenerated(
+      (db) => db.receiptCandidates('%$rowId%').get(),
     );
+
     final ids = <String>[];
     for (final row in rows) {
-      final payload = row['undo_payload_json'];
-      if (payload is! String || !_targetsRow(payload, table, rowId)) continue;
-      final id = row['id'];
-      if (id is String) ids.add(id);
+      if (_targetsRow(row.undoPayloadJson, table, rowId)) ids.add(row.id);
     }
     for (final id in ids) {
-      await txn.executor.execute('DELETE FROM action_receipt WHERE id = ?', [
-        id,
-      ]);
+      await txn.executor.writeGenerated((db) => db.deleteReceipt(id));
     }
     if (ids.isNotEmpty) txn.touchTable('action_receipt');
     return ids.length;
