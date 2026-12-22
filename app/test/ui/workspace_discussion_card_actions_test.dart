@@ -1,0 +1,168 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/ui/features/discussion_cards.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+
+import '../support/ui_harness.dart';
+import 'workspace_support.dart';
+
+/// 讨论里卡片上的确认与撤回：题目提案追加到已有题目、记忆卡“不记”，以及
+/// 收入题库之后按回执把这道题撤掉。
+void main() {
+  registerWorkspaceTests();
+
+  Future<void> openConversation(WidgetTester tester, String id) async {
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => DiscussionPage(conversationId: id),
+          ),
+        );
+    await settle(tester);
+  }
+
+  /// 一条助手消息里带题目提案：卡片从这条消息的载荷读出来。
+  Future<({String conversationId, String messageId})> seedProposal(
+    WidgetTester tester, {
+    String stem = '求极限',
+  }) async {
+    return (await tester.runAsync(() async {
+      final id = await scope!.chat.discussion.createConversation(title: '整理题目');
+      final message = await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '识别出一道题。',
+        payload: ChatMessagePayload(
+          questionProposals: [ChatQuestionProposal(id: 'q1', stem: stem)],
+        ),
+      );
+      return (conversationId: id, messageId: message.id);
+    }))!;
+  }
+
+  testWidgets('提案行菜单把这道题追加到已有题目，只新增作答不建新题', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final seeded = await tester.runAsync(() async {
+      final questionId = await scope!.chat.learning.capture(stem: '求极限');
+      final conversationId = await scope!.chat.discussion.createConversation(
+        title: '整理题目',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '识别出一道题。',
+        payload: const ChatMessagePayload(
+          questionProposals: [ChatQuestionProposal(id: 'q1', stem: '求极限')],
+        ),
+      );
+      return (questionId, conversationId, message.id);
+    });
+    final (questionId, conversationId, messageId) = seeded!;
+    await openConversation(tester, conversationId);
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+
+    await tester.tap(proposalQuestionMenu().first);
+    await settle(tester);
+    await tester.tap(find.text('追加到已有题目').last);
+    await settle(tester);
+    // 追加先选原题：选择器标题写明这一列是已有题目。
+    expect(find.text('追加到哪道题'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('question-picker-$questionId')));
+    await waitFor(tester, find.text('已追加到原题'));
+    await settle(tester);
+
+    // 提案记到原题名下，页面上的提案卡换成这道题的题目卡，题库里没有多出题目。
+    final stored = await tester.runAsync(
+      () => scope!.testing.conversations.messageById(messageId),
+    );
+    expect(
+      stored!.payload!.questionProposals.single.acceptedQuestionId,
+      questionId,
+    );
+    expect(find.byType(QuestionProposalCard), findsNothing);
+    // 追加在原题名下记一条改动回执，可以按它撤回这次追加。
+    expect(find.byType(ReceiptStrip), findsOneWidget);
+    final questions = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(conversationId),
+    );
+    expect(questions, isEmpty, reason: '追加只新增作答，不再建一道新题');
+    await clearToasts(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('记忆卡点「不记」收起卡片，消息里记为忽略且不写入记忆', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    final conversationId = (await tester.runAsync(() async {
+      final id = await scope!.chat.discussion.createConversation(title: '整理记忆');
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '这段对话里有一条可以记下的事。',
+        payload: const ChatMessagePayload(
+          memoryItems: [
+            MemoryDraft(
+              id: 'memory-1',
+              content: '讲解概率时先用具体例子。',
+              source: MemorySource.inferred,
+            ),
+          ],
+        ),
+      );
+      return id;
+    }))!;
+    await openConversation(tester, conversationId);
+    expect(find.text('建议记住'), findsOneWidget);
+
+    await tester.tap(find.text('不记'));
+    await waitForGone(tester, find.text('建议记住'));
+    await settle(tester);
+
+    final messages = await tester.runAsync(
+      () => scope!.testing.conversations.messages(conversationId),
+    );
+    expect(
+      messages!.last.payload!.memoryItems.single.status,
+      MemoryCardStatus.dismissed,
+    );
+    final rows = await tester.runAsync(() => scope!.testing.memories.list());
+    expect(rows, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('收入题库之后按回执撤销，题目撤掉、提案回到待确认', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final seeded = await seedProposal(tester, stem: '求导数');
+    final conversationId = seeded.conversationId;
+    await openConversation(tester, conversationId);
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+
+    await tester.ensureVisible(find.text('收进题库'));
+    await tester.tap(find.text('收进题库'));
+    await waitFor(tester, find.byType(ReceiptStrip));
+    await settle(tester);
+    expect(find.byType(QuestionCard), findsOneWidget);
+    var questions = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(conversationId),
+    );
+    expect(questions, hasLength(1));
+
+    // 回执上的撤销走提交服务撤回写入，订阅随后把提案放回等待确认。
+    await tester.tap(
+      find.descendant(of: find.byType(ReceiptStrip), matching: find.text('撤销')),
+    );
+    await waitFor(tester, find.byType(QuestionProposalCard));
+    await settle(tester);
+
+    questions = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(conversationId),
+    );
+    expect(questions, isEmpty);
+    expect(find.byType(QuestionCard), findsNothing);
+    expect(find.byType(ReceiptStrip), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
