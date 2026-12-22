@@ -281,6 +281,7 @@ class DiscussionController extends ChangeNotifier {
     BuildContext context, {
     required String? conversationId,
     required String initialText,
+    String? initialDocumentId,
     required List<XFile> initialImages,
     bool autoSend = true,
     String? initialMaterialId,
@@ -288,6 +289,7 @@ class DiscussionController extends ChangeNotifier {
   }) {
     if (_initialized) return;
     _initialized = true;
+    if (initialDocumentId != null) attachments.addSource(initialDocumentId);
     _context = context;
     _conversationId = conversationId;
     _materialId = initialMaterialId ?? _materialId;
@@ -376,8 +378,14 @@ class DiscussionController extends ChangeNotifier {
     _notify();
   }
 
+  Set<String> sources(AppScopeState scope) => {
+    ...scope.broughtSources.identities,
+    ...attachments.documents.identities,
+  };
+
   /// 清空“已带入来源”并刷新输入区。
   void clearBroughtSources(BuildContext context) {
+    attachments.documents.clear();
     AppScope.of(context).broughtSources.clear();
     _notifyComposer();
   }
@@ -642,7 +650,7 @@ class DiscussionController extends ChangeNotifier {
     try {
       scope = AppScope.of(context);
       paths = await _persistPicked(context, scope);
-      final brought = scope.broughtSources.identities;
+      final brought = sources(scope);
       final result = await scope.chat.discussion.reply(
         conversationId: _conversationId,
         text: text,
@@ -657,7 +665,10 @@ class DiscussionController extends ChangeNotifier {
       );
       outcome = result.outcome;
       sent = true;
-      scope.broughtSources.clear();
+      for (final source in brought) {
+        scope.broughtSources.remove(source);
+        attachments.documents.remove(source);
+      }
       final id = result.userMessage.conversationId;
       if (_disposed || !context.mounted) return;
       _conversationId = id;

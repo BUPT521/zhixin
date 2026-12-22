@@ -114,6 +114,7 @@ Future<void> openDiscussion(
 Future<void> openNewDiscussion(
   BuildContext context, {
   String initialText = '',
+  String? initialDocumentId,
   List<XFile> initialImages = const [],
   bool autoSend = true,
   String? materialId,
@@ -126,6 +127,7 @@ Future<void> openNewDiscussion(
     startNew: true,
     planItemId: planItemId,
     initialText: initialText,
+    initialDocumentId: initialDocumentId,
     initialImages: initialImages,
     autoSend: autoSend,
     initialMaterialId: materialId,

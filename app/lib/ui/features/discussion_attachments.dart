@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../app_scope.dart';
+import '../../domain/models/evidence_id.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
 
@@ -20,6 +21,9 @@ class DiscussionAttachments {
   bool picking = false;
 
   /// 正在选文件、存材料；与取图分开，两个入口不能同时开。
+  final documents = BroughtSources();
+  void addSource(String materialId) =>
+      documents.add(EvidenceId.materialPage(materialId, 1).value);
   bool pickingDocument = false;
 
   bool get busy => picking || pickingDocument;
@@ -70,13 +74,14 @@ class DiscussionAttachments {
   /// 选一个文档存成材料，并带入这条讨论的这一次提问。
   ///
   /// 文件不发送出去，回答按页读到之后这一条来源自动清除；顶部的“已加入来源”
-  /// 由页面按应用根上的带入来源重画，因此这里只通知页面重建一次。
+  /// 由当前讨论的输入区重画，因此这里只通知页面重建一次。
   Future<void> addDocument(BuildContext context) async {
     if (pickingDocument) return;
     pickingDocument = true;
     onChanged();
     try {
-      await importDocumentAttachment(context);
+      final id = await importDocumentAttachment(context);
+      if (id != null && context.mounted) addSource(id);
     } finally {
       pickingDocument = false;
       if (context.mounted) onChanged();

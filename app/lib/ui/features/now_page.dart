@@ -237,6 +237,7 @@ class _NowPageState extends State<NowPage>
       await openNewDiscussion(
         context,
         initialText: text,
+        initialDocumentId: imported,
         onSubmitted: () {
           if (mounted) _input.clear();
         },

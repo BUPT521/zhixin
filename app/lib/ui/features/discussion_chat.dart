@@ -47,6 +47,7 @@ class DiscussionChat extends StatefulWidget {
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
+    this.initialDocumentId,
     this.initialImages = const [],
     this.autoSend = true,
     this.initialMaterialId,
@@ -61,6 +62,7 @@ class DiscussionChat extends StatefulWidget {
 
   /// 首页或外部入口带进来的文字与图片：进页面时摆进输入区。
   final String initialText;
+  final String? initialDocumentId;
   final List<XFile> initialImages;
 
   /// 仅有文字且从首页发送入口进入时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
@@ -124,6 +126,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       context,
       conversationId: widget.conversationId,
       initialText: widget.initialText,
+      initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
       autoSend: widget.autoSend,
       initialMaterialId: widget.initialMaterialId,
@@ -736,8 +739,12 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                   contextLabel: _controller
                                                       .composerContextLabel,
                                                   broughtSourcesCount:
-                                                      AppScope.of(context)
-                                                          .broughtSources
+                                                      _controller
+                                                          .sources(
+                                                            AppScope.of(
+                                                              context,
+                                                            ),
+                                                          )
                                                           .length,
                                                   pickedPhotos: _controller
                                                       .attachments

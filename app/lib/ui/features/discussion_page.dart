@@ -14,6 +14,7 @@ class DiscussionPage extends StatelessWidget {
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
+    this.initialDocumentId,
     this.initialImages = const [],
     this.autoSend = true,
     this.initialMaterialId,
@@ -27,6 +28,7 @@ class DiscussionPage extends StatelessWidget {
 
   /// 首页或外部入口带进来的文字与图片：进页面时先摆进输入区。
   final String initialText;
+  final String? initialDocumentId;
   final List<XFile> initialImages;
   final bool autoSend;
 
@@ -45,6 +47,7 @@ class DiscussionPage extends StatelessWidget {
       planItemId: planItemId,
       startNew: startNew,
       initialText: initialText,
+      initialDocumentId: initialDocumentId,
       initialImages: initialImages,
       autoSend: autoSend,
       initialMaterialId: initialMaterialId,
