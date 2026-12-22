@@ -1,0 +1,196 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/ai/buddy_prompt.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/conversation.dart';
+import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/study.dart';
+
+/// 提示词里随上下文变化的段落：标签截止日期、较早记录、题目的标签与参考解法、
+/// 本次尝试的解法笔记与卡点备注、记忆有效期，以及同题提交的帮助档位。
+void main() {
+  BuddyPrompt promptFor(BuddyContext context) => buildBuddyPrompt(context);
+
+  test('当前标签与其他可用标签各自带上截止日期', () {
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime(2026, 11, 6, 9),
+        goal: const LearningGoal(
+          id: 'tag-1',
+          title: '概率论期中',
+          targetDate: '2026-11-20',
+        ),
+        goals: const [
+          LearningGoal(id: 'tag-2', title: '线性代数', targetDate: '2026-12-01'),
+          LearningGoal(id: 'tag-3', title: '日常练习'),
+          LearningGoal(id: 'tag-3', title: '日常练习'),
+        ],
+      ),
+    );
+    expect(prompt.instructions, contains('本次标签：概率论期中，标签截止日期 2026-11-20'));
+    expect(prompt.instructions, contains('- 线性代数，标签截止日期 2026-12-01'));
+    expect(prompt.instructions, contains('- 日常练习\n'));
+    expect(
+      '- 日常练习\n'.allMatches(prompt.instructions).length,
+      1,
+      reason: '同一个标签重复出现时只写一次',
+    );
+    expect(prompt.instructions, contains('其他同时可用的标签：'));
+    expect(
+      '概率论期中'.allMatches(prompt.instructions).length,
+      1,
+      reason: '当前标签不进“其他同时可用”这一组',
+    );
+  });
+
+  test('较早的相关记录按讨论去重，没有标题时写一次讨论', () {
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime(2026, 11, 6, 9),
+        relatedRecords: const [
+          RelatedRecord(
+            conversationId: 'c-1',
+            content: '求极限那道题',
+            title: '极限与连续',
+            snippetText: '上次讲到等价无穷小',
+          ),
+          RelatedRecord(
+            conversationId: 'c-1',
+            content: '求极限那道题',
+            title: '极限与连续',
+            snippetText: '上次讲到等价无穷小',
+          ),
+          RelatedRecord(
+            conversationId: 'c-2',
+            content: '矩阵秩的讨论',
+            snippetText: '秩等于非零子式的最高阶数',
+          ),
+        ],
+      ),
+    );
+    expect(prompt.turn, contains('较早的相关记录（只读）：'));
+    expect(prompt.turn, contains('- 极限与连续：上次讲到等价无穷小'));
+    expect(prompt.turn, contains('- 一次讨论：秩等于非零子式的最高阶数'));
+    expect(
+      '- 极限与连续：上次讲到等价无穷小'.allMatches(prompt.turn).length,
+      1,
+      reason: '同一条讨论命中多次时只列一次',
+    );
+  });
+
+  test('题目带标签与参考解法时一并写进提示词', () {
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime(2026, 11, 6, 9),
+        question: Question(
+          id: 'q-1',
+          stem: '求 lim(x->0) sin(x)/x',
+          mastery: QuestionMastery.vague,
+          referenceSolution: '  用等价无穷小，sin(x) 与 x 等价  ',
+          tags: const [
+            Tag(id: 'tag-1', title: '极限'),
+            Tag(id: 'tag-2', title: '期中复习'),
+          ],
+        ),
+      ),
+    );
+    expect(prompt.turn, contains('当前题目（question_id=q-1，掌握度：模糊）'));
+    expect(
+      prompt.turn,
+      contains('题目已关联标签：期中复习、极限'),
+      reason: '标签按名称排序，不按关联建立时间',
+    );
+    expect(prompt.turn, contains('：用等价无穷小，sin(x) 与 x 等价'));
+    expect(prompt.turn, isNot(contains('  用等价无穷小')));
+  });
+
+  test('本次尝试带上解法笔记、卡点备注与判定', () {
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime(2026, 11, 6, 9),
+        question: const Question(id: 'q-1', stem: '求极限'),
+        attempt: Attempt(
+          id: 'attempt-1',
+          questionId: 'q-1',
+          answerText: '  x = 1  ',
+          approach: '  先通分再求极限  ',
+          feedback: '  第一步符号写反  ',
+          isCorrect: false,
+          submittedAt: DateTime(2026, 11, 5, 20, 30),
+        ),
+      ),
+    );
+    expect(prompt.turn, contains('本次尝试（attempt_id=attempt-1，已提交）'));
+    expect(prompt.turn, contains('，作答内容：x = 1'));
+    expect(prompt.turn, contains('，解法笔记：先通分再求极限'));
+    expect(prompt.turn, contains('，判定：有误'));
+    expect(prompt.turn, contains('，卡点备注：第一步符号写反'));
+  });
+
+  test('记忆带有效期时写明有效至哪天，不带时只写长期有效', () {
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime(2026, 11, 6, 9),
+        memories: [
+          Memory(
+            id: 'memory-1',
+            content: '目前只练选择题',
+            validUntil: DateTime(2026, 11, 20),
+          ),
+          const Memory(id: 'memory-2', content: '习惯先看例子', isPinned: true),
+        ],
+      ),
+    );
+    expect(prompt.turn, contains('- [m1]（普通）目前只练选择题（有效至 2026-11-20）'));
+    expect(prompt.turn, endsWith('- [m2]（常驻）习惯先看例子'));
+  });
+
+  test('同题近期提交记录帮助档位的次数，没有记录时说明或写未借助', () {
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime(2026, 11, 6, 9),
+        recentAttempts: [
+          AttemptWithQuestion(
+            attempt: Attempt(
+              id: 'attempt-1',
+              questionId: 'q-1',
+              isCorrect: true,
+              usedHint: true,
+              feedback: '  符号  ',
+              submittedAt: DateTime(2026, 11, 5, 8),
+            ),
+            question: const Question(id: 'q-1', stem: '求极限'),
+            helpKinds: const [
+              MessageHelpKind.hint,
+              MessageHelpKind.hint,
+              MessageHelpKind.explain,
+            ],
+          ),
+          AttemptWithQuestion(
+            attempt: Attempt(
+              id: 'attempt-2',
+              questionId: 'q-2',
+              usedHint: true,
+              submittedAt: DateTime(2026, 11, 5, 9),
+            ),
+            question: const Question(id: 'q-2', stem: '求逆矩阵'),
+          ),
+          AttemptWithQuestion(
+            attempt: Attempt(
+              id: 'attempt-3',
+              questionId: 'q-3',
+              isCorrect: true,
+              submittedAt: DateTime(2026, 11, 5, 10),
+            ),
+            question: const Question(id: 'q-3', stem: '判断收敛'),
+          ),
+        ],
+      ),
+    );
+    expect(prompt.turn, contains('同题近期提交记录（只读）：'));
+    expect(prompt.turn, contains('；借助过提示 2 次、分步讲解 1 次'));
+    expect(prompt.turn, contains('；卡在：符号'));
+    expect(prompt.turn, contains('；借助过提示（档位未记录）'));
+    expect(prompt.turn, contains('判断收敛：独立做对；未借助提示'));
+  });
+}
