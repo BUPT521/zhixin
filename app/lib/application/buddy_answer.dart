@@ -92,15 +92,19 @@ Future<BuddyAnswerRun> askBuddyModel({
     notices.addAll(read.notices);
   }
   final configReadFailed = notices.contains(Notice.modelConfigReadFailed);
-  final prepared = await AttachmentService(filesDir: filesDir)
-      .prepare(imagePaths, enabled: current?.allowImages ?? false);
+  final prepared = await AttachmentService(filesDir: filesDir).prepare(
+    imagePaths,
+    enabled: current?.allowImages ?? false,
+    maxImages: context.attempt == null ? 2 : 6,
+  );
   if (prepared.omitted.isNotEmpty) notices.add(Notice.imagesUnavailable);
   final modelReady = current?.isConfigured ?? false;
 
   // 有图但一张都发不出去、又没有可问的内容时不调用模型。作答依据检查只带
   // 一段固定的检查说明，题目本身只有图片时，没有一张图片发出去就没有可检查
   // 的内容，[requiresImages] 因此要求至少有一张图片。
-  if (prepared.images.isEmpty && (text.trim().isEmpty || requiresImages)) {
+  if ((context.mode == BuddyMode.grade && prepared.omitted.isNotEmpty) ||
+      (prepared.images.isEmpty && (text.trim().isEmpty || requiresImages))) {
     if (!modelReady && !configReadFailed) {
       notices.add(Notice.modelNotConfigured);
     }

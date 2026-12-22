@@ -1608,7 +1608,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('提示与批改把题图和作答图片一起送给模型', (tester) async {
+  testWidgets('提示与批改完整发送两张题图和四张作答图', (tester) async {
     final ai = _QuizAi((context, call) {
       if (context.mode == BuddyMode.grade) {
         return BuddyReply(
@@ -1624,16 +1624,25 @@ void main() {
     await openApp(tester, ai: ai, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(() async {
       final learning = scope!.chat.learning;
-      final questionPhoto = File('${directory.path}/question.jpg')
-        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
-      final answerPhoto = File('${directory.path}/answer.jpg')
-        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 10, height: 10)));
+      String photo(int size) {
+        final file = File('${directory.path}/image-$size.jpg')
+          ..writeAsBytesSync(
+            img.encodeJpg(img.Image(width: size, height: size)),
+          );
+        return file.path;
+      }
+
       final id = await learning.capture(
         stem: '带图作答的题',
-        imagePaths: [questionPhoto.path],
+        imagePaths: [photo(8), photo(9)],
       );
       final attempt = await learning.openAttempt(id);
-      final hashes = await learning.storeAnswerImages([answerPhoto.path]);
+      final hashes = await learning.storeAnswerImages([
+        photo(10),
+        photo(11),
+        photo(12),
+        photo(13),
+      ]);
       await learning.saveDraft(
         attemptId: attempt.id,
         draftText: '这一步写在纸上',
@@ -1658,8 +1667,8 @@ void main() {
     expect(checked.hint.usedHint, isTrue);
     expect(checked.grade.gradeResult, isNotNull);
     expect(ai.sentImages, hasLength(2));
-    expect(ai.sentImages[0], hasLength(2), reason: '题图与作答图片一起发送');
-    expect(ai.sentImages[1], hasLength(2));
+    expect(ai.sentImages[0], hasLength(6), reason: '题图与作答图片一起发送');
+    expect(ai.sentImages[1], hasLength(6));
     expect(tester.takeException(), isNull);
   });
 

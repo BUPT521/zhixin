@@ -323,7 +323,7 @@ void main() {
       );
     }))!;
 
-    expect(checked.$5, greaterThanOrEqualTo(2), reason: '还有一张题图可发送，模型照常调用');
+    expect(checked.$5, 1, reason: '提示可以参考部分题图，批改缺图时不调用模型');
     expect(checked.$1, isFalse);
     expect(checked.$2, isNull);
     expect(checked.$3, isNull);

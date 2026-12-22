@@ -22,7 +22,6 @@ import '../domain/rules/read_visibility.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'answer_storage.dart';
-import 'attachment_service.dart';
 import 'buddy_actions.dart';
 import 'context_service.dart';
 import 'memory_view.dart';
@@ -30,13 +29,6 @@ import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'similar_questions.dart';
 import 'user_failure.dart';
-
-/// 题图没有实际发送的原因；出现其中任何一种时，纯图题没有可核对的内容。
-const _questionImageOmissions = {
-  AttachmentOmissionReason.uploadDisabled,
-  AttachmentOmissionReason.missing,
-  AttachmentOmissionReason.unreadable,
-};
 
 /// 一道题的当前视图：原题、历史尝试、当前草稿与帮助线程消息。
 class QuestionView {
@@ -679,8 +671,8 @@ class LearningService {
     // 模型已经调用、但题图因关闭上传、文件缺失或不可读没有全部发出时，这一轮
     // 只看得到“图片题目”，不接受提示、批改结论、记忆提案与回执。
     final imagesBlocked =
-        imageOnly &&
-        outcome.omittedImages.any(_questionImageOmissions.contains);
+        outcome.omittedImages.isNotEmpty &&
+        (imageOnly || mode == BuddyMode.grade);
     var usedHint = false;
     var gradeResult = run.usable && !imagesBlocked
         ? run.answer?.gradeResult

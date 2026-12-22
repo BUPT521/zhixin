@@ -861,27 +861,23 @@ class _LearningPageState extends State<LearningPage>
         questionId: widget.questionId,
         mode: BuddyMode.grade,
         draftInput: form.answer,
-        broughtIdentities: app.broughtSources.identities,
         cancelToken: cancel,
         onText: (text) {
           if (!mounted || token != _gradeToken) return;
           _helpStream.showPartial(text);
         },
       );
-      app.broughtSources.clear();
       if (!mounted || token != _gradeToken || _form != form) return;
       if (identical(_cancelToken, cancel)) _cancelToken = null;
       _helpStream.requestSettle(immediate: context.reduceMotion);
       final grade = result.gradeResult;
       final outcome = result.outcome;
-      final updated = result.attempt;
-      final feedback = (grade?.feedback ?? updated.feedback).trim();
+      final feedback = (grade?.feedback ?? '').trim();
       setState(() {
         form.grading = false;
         form.graded = grade != null;
-        form.modelResult = grade?.modelResult ?? updated.modelResult;
-        form.modelBasis = (grade?.modelBasis ?? updated.modelBasis ?? '')
-            .trim();
+        form.modelResult = grade?.modelResult;
+        form.modelBasis = (grade?.modelBasis ?? '').trim();
         form.suggestedMastery = grade?.suggestedMastery;
         form.firstErrorPoint = grade?.firstErrorPoint;
         form.gradeFeedback = feedback;

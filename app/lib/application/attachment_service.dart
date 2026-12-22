@@ -35,6 +35,7 @@ class AttachmentService {
   Future<PreparedAttachments> prepare(
     List<String> storedPaths, {
     required bool enabled,
+    int maxImages = 2,
   }) async {
     final images = <LlmImage>[];
     final omitted = <AttachmentOmissionReason>[];
@@ -64,7 +65,7 @@ class AttachmentService {
         }
         final image = LlmImage(bytes: bytes);
         if (!seenImages.add(image.id)) continue;
-        if (images.length == 2) {
+        if (images.length >= maxImages) {
           omitted.add(AttachmentOmissionReason.tooMany);
           continue;
         }
