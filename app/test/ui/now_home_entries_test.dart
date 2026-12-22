@@ -1,0 +1,317 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/features/camera_capture_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/features/now_page.dart';
+import 'package:zhixin/ui/features/records_page.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+
+import 'workspace_support.dart';
+
+/// 对话首屏的入口与状态：起步动作、输入条与加号的去向，待办空态与到期复习行，
+/// 以及每分钟重算一次的问候。
+void main() {
+  registerWorkspaceTests();
+
+  late FilePickerPlatform previousFilePicker;
+  setUp(() {
+    previousFilePicker = FilePickerPlatform.instance;
+  });
+  tearDown(() {
+    FilePickerPlatform.instance = previousFilePicker;
+  });
+
+  Finder composerInput() => find.descendant(
+    of: find.byKey(const ValueKey('now-composer-input')),
+    matching: find.byType(EditableText),
+  );
+
+  bool inputFocused(WidgetTester tester) =>
+      tester.widget<EditableText>(composerInput()).focusNode.hasFocus;
+
+  int tabIndex(WidgetTester tester) =>
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index;
+
+  double scrollOffset(WidgetTester tester) => tester
+      .widget<CustomScrollView>(find.byKey(const PageStorageKey('now-scroll')))
+      .controller!
+      .offset;
+
+  /// 短提示只挂几秒；`settle` 结尾会把它推进到收起，所以看提示时只推进几帧。
+  Future<void> pumpBrief(WidgetTester tester) async {
+    for (var round = 0; round < 12; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+  }
+
+  /// 取图与框选都在页面里连着走好几步，把相机页退回来之后首屏还在。
+  Future<void> openCameraThenBack(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('now-start-photo')));
+    await settle(tester);
+    expect(find.byType(CameraCapturePage), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle(tester);
+    expect(find.byType(CameraCapturePage), findsNothing);
+    expect(find.byType(NowPage), findsOneWidget);
+  }
+
+  testWidgets('空库的“拍一道题”打开相机，退回来仍停在首屏', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    expect(find.text('先做一件事'), findsOneWidget);
+    await openCameraThenBack(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('空库“导入一份讲义”切到学习库的材料页签', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    await tester.tap(find.byKey(const ValueKey('now-start-import')));
+    await settle(tester);
+
+    expect(tabIndex(tester), 1);
+    final records = tester.widget<RecordsPage>(find.byType(RecordsPage));
+    expect(records.request.value.tab, RecordsTab.materials);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('空库“直接问一个问题”与空输入条按发送都把焦点放回输入条', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    expect(inputFocused(tester), isFalse);
+    await tester.tap(find.byKey(const ValueKey('now-start-ask')));
+    await settle(tester);
+    expect(inputFocused(tester), isTrue);
+
+    await tester.tap(composerInput());
+    await tester.enterText(composerInput(), '   ');
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await settle(tester);
+    expect(inputFocused(tester), isTrue);
+    expect(find.byType(DiscussionPage), findsNothing, reason: '只有空白字符不算一个问题');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('加号抽屉取消时留在首屏，输入框里的文字不丢', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    await tester.enterText(composerInput(), '还没想好怎么问');
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('now-composer-add')));
+    await settle(tester);
+    expect(find.text('添加内容'), findsOneWidget);
+    expect(find.text('从相册选择'), findsOneWidget);
+
+    // 点遮罩收起抽屉：这一次没有选来源，首屏与草稿都还在。
+    await tester.tapAt(const Offset(20, 20));
+    await settle(tester);
+    expect(find.text('添加内容'), findsNothing);
+    expect(
+      tester.widget<EditableText>(composerInput()).controller.text,
+      '还没想好怎么问',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('加号里选相册但取图失败时给一句换一张再试的说明', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    await tester.tap(find.byKey(const ValueKey('now-composer-add')));
+    await settle(tester);
+    await tester.tap(find.text('从相册选择'));
+    await pumpBrief(tester);
+
+    expect(find.text('这张图片没有读取成功，可以换一张再试。'), findsOneWidget);
+    expect(find.byType(CameraCapturePage), findsNothing);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('加号里选文件但选择器打不开时说明这次提问没有变动', (tester) async {
+    FilePickerPlatform.instance = _ThrowingFilePicker();
+    await openApp(tester, size: const Size(390, 1200));
+
+    await tester.tap(find.byKey(const ValueKey('now-composer-add')));
+    await settle(tester);
+    await tester.tap(find.text('从文件选择'));
+    await pumpBrief(tester);
+
+    expect(find.textContaining('这次提问没有变动'), findsOneWidget);
+    expect(find.byType(NowPage), findsOneWidget);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('输入条右侧的相机按钮直接去取图', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    await tester.tap(find.byKey(const ValueKey('now-composer-camera')));
+    await settle(tester);
+    expect(find.byType(CameraCapturePage), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle(tester);
+    expect(find.byType(CameraCapturePage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('库非空时引导卡里的“拍一道题”也打开相机', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    await tester.runAsync(() => scope!.library.material.create(title: '概率论讲义'));
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('now-dialogue-guide')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('now-guide-photo')));
+    await settle(tester);
+    expect(find.byType(CameraCapturePage), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle(tester);
+    expect(find.byType(CameraCapturePage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('库非空但没有待办时待办区块写一句空态并给出添加入口', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    await tester.runAsync(() => scope!.library.material.create(title: '概率论讲义'));
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('now-todo-section')), findsOneWidget);
+    expect(find.text(emptyTodo), findsOneWidget);
+    expect(find.byKey(const ValueKey('now-todo-add')), findsOneWidget);
+    // 没有讨论时最近讨论整节不出现。
+    expect(find.byKey(const ValueKey('now-recent-section')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('到期的复习题按题目列进待办，点一行进题目页', (tester) async {
+    final now = DateTime(2026, 11, 10, 10);
+    await openApp(tester, size: const Size(390, 1200), clock: () => now);
+    final questionId = await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '泰勒展开的余项');
+      // 直接改到期时间：capture 写的是未到期的新题，这里造一道已经过了复习时间的。
+      await updateRow(
+        scope!.testing.db,
+        'question',
+        {
+          'next_review_at': formatDateTime(
+            now.subtract(const Duration(days: 2)),
+          ),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      // 再收一道题：题目表有写入，首屏整份重读一次，上面改的到期时间才读得到。
+      await scope!.chat.learning.capture(stem: '另一道还没到期的题');
+      return id;
+    });
+    await settle(tester);
+
+    expect(find.text('泰勒展开的余项'), findsOneWidget);
+    expect(find.text('到期复习'), findsOneWidget);
+    expect(find.text('已过期 2 天'), findsOneWidget);
+    expect(find.text('另一道还没到期的题'), findsNothing, reason: '没有到期的题不进待办');
+
+    await tester.tap(find.text('泰勒展开的余项'));
+    await settle(tester);
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      questionId,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('最近讨论的“全部”切到学习库的讨论页签', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    await tester.runAsync(
+      () => scope!.testing.conversations.create(title: '泰勒展开的余项'),
+    );
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('now-recent-section')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('now-recent-all')));
+    await settle(tester);
+
+    expect(tabIndex(tester), 1);
+    final records = tester.widget<RecordsPage>(find.byType(RecordsPage));
+    expect(records.request.value.tab, RecordsTab.discussions);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('停在对话栏再点一次对话回到顶部，跨过一分钟仍照常重读', (tester) async {
+    await openApp(tester, size: const Size(390, 700));
+    await tester.runAsync(() async {
+      for (var index = 0; index < 8; index++) {
+        await scope!.testing.tasks.createItem(title: '待办 $index');
+      }
+    });
+    await settle(tester);
+
+    await tester.drag(
+      find.byKey(const PageStorageKey('now-scroll')),
+      const Offset(0, -160),
+    );
+    await settle(tester);
+    expect(scrollOffset(tester), greaterThan(0));
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.text(tabDialogue),
+      ),
+    );
+    await settle(tester);
+    expect(scrollOffset(tester), 0);
+    expect(tabIndex(tester), 0, reason: '再点当前栏只回到顶部，不换栏');
+
+    // 定时重读只在应用回到前台时发生：先让生命周期停在 resumed，再跨过一分钟。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester);
+    expect(find.byType(NowPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('学习库空态里的“去对话提问”切回对话栏', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    expect(tabIndex(tester), 1);
+
+    await tester.tap(find.text('去对话提问'));
+    await settle(tester);
+    expect(tabIndex(tester), 0);
+    expect(find.text('先做一件事'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+/// 打不开的选择器：交给页面的失败说明由这一支给出。
+class _ThrowingFilePicker extends FilePickerPlatform {
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => throw StateError('测试注入：文件选择器打不开');
+}

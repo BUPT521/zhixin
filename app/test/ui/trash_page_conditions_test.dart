@@ -1,0 +1,160 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
+import 'package:zhixin/ui/features/trash_page.dart';
+import 'package:zhixin/ui/shared/format.dart';
+
+import 'workspace_support.dart';
+
+/// 回收站的筛选、保留期说明与还原条件：只列本机还有正文的删除，按类型筛，
+/// 到期写“已到期”，缺少附件时说明并禁用还原，记录在还原前变化时给出刷新提示。
+void main() {
+  registerWorkspaceTests();
+
+  /// 提示只挂几秒；`settle` 结尾会把它推进到收起，所以看提示时只推进几帧。
+  Future<void> pumpBrief(WidgetTester tester) async {
+    for (var round = 0; round < 10; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+  }
+
+  Finder inCard(String title, String label) => find.descendant(
+    of: find.ancestor(of: find.text(title), matching: find.byType(forui.FCard)),
+    matching: find.widgetWithText(forui.FButton, label),
+  );
+
+  testWidgets('回收站按类型筛选，筛不到时说明换一个类型', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    await tester.runAsync(() async {
+      final material = await scope!.library.material.create(title: '待删讲义');
+      await scope!.testing.tasks.createItem(title: '待删待办');
+      await scope!.library.material.delete(material);
+      final items = await scope!.testing.tasks.items();
+      await scope!.testing.tasks.deleteItem(items.single.id);
+    });
+
+    await openMineEntry(tester, '回收站');
+    expect(find.byType(TrashPage), findsOneWidget);
+    expect(find.text('待删讲义'), findsOneWidget);
+    expect(find.text('待删待办'), findsOneWidget);
+
+    // 按“材料”筛：待办那一行不出现。
+    await tester.tap(find.widgetWithText(forui.FButton, '材料'));
+    await settle(tester);
+    expect(find.text('待删讲义'), findsOneWidget);
+    expect(find.text('待删待办'), findsNothing);
+
+    // 筛“记忆”时一条都没有，说明换一个类型看看。
+    await tester.tap(find.widgetWithText(forui.FButton, '记忆'));
+    await settle(tester);
+    expect(find.text('没有这一类内容'), findsOneWidget);
+    expect(find.text('换一个类型看看，或返回继续学习。'), findsOneWidget);
+    expect(find.text('待删讲义'), findsNothing);
+
+    // 回到“全部”时两条都在。
+    await tester.tap(find.widgetWithText(forui.FButton, '全部'));
+    await settle(tester);
+    expect(find.text('待删讲义'), findsOneWidget);
+    expect(find.text('待删待办'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('过了保留期的条目写已到期，没过期的写保留到哪一天', (tester) async {
+    final now = DateTime(2026, 12, 22, 10);
+    await openApp(tester, size: const Size(390, 1400), clock: () => now);
+    late String expiredId;
+    late String keptId;
+    await tester.runAsync(() async {
+      final expired = await scope!.testing.tasks.createItem(title: '早该过期的待办');
+      final kept = await scope!.testing.tasks.createItem(title: '还在保留期的待办');
+      expiredId = expired;
+      keptId = kept;
+      await scope!.testing.tasks.deleteItem(expiredId);
+      await scope!.testing.tasks.deleteItem(keptId);
+      // 直接改删除时间：界面按这条时间算十四天保留期。
+      await updateRow(
+        scope!.testing.db,
+        'plan_item',
+        {'deleted_at': formatDateTime(now.subtract(const Duration(days: 20)))},
+        where: 'id = ?',
+        whereArgs: [expiredId],
+      );
+    });
+
+    await openMineEntry(tester, '回收站');
+    expect(find.textContaining('已到期'), findsOneWidget);
+    expect(
+      find.textContaining('保留至 ${dateText(now.add(const Duration(days: 14)))}'),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('缺少附件的条目说明缺几个并禁用还原', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    await tester.runAsync(() async {
+      final id = await scope!.library.material.create(title: '带附件的讲义');
+      // 记一个本机没有对应文件的内容散列：还原之前读不到它就是缺附件。
+      await updateRow(
+        scope!.testing.db,
+        'material',
+        {'source_file_hash': 'a' * 64},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await scope!.library.material.delete(id);
+    });
+
+    await openMineEntry(tester, '回收站');
+    expect(find.text('带附件的讲义'), findsOneWidget);
+    expect(find.textContaining('本机缺少 1 个附件，请先从备份恢复后再还原'), findsOneWidget);
+    final restore = tester.widget<forui.FButton>(inCard('带附件的讲义', '还原'));
+    expect(restore.onPress, isNull, reason: '附件不全时不能还原');
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('还原时记录已经变化，说明这条仍在回收站并可以再试', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    late String itemId;
+    await tester.runAsync(() async {
+      itemId = await scope!.testing.tasks.createItem(title: '会被改掉的待办');
+      await scope!.testing.tasks.deleteItem(itemId);
+    });
+    await openMineEntry(tester, '回收站');
+    expect(find.text('会被改掉的待办'), findsOneWidget);
+
+    // 页面读过之后把删除时间改掉：还原时按旧时间核对就对不上了。
+    await tester.runAsync(
+      () => updateRow(
+        scope!.testing.db,
+        'plan_item',
+        {
+          'deleted_at': formatDateTime(
+            DateTime.now().subtract(const Duration(minutes: 1)),
+          ),
+        },
+        where: 'id = ?',
+        whereArgs: [itemId],
+      ),
+    );
+    await tester.tap(inCard('会被改掉的待办', '还原'));
+    await pumpBrief(tester);
+
+    expect(find.textContaining('这条记录已变化，请刷新回收站'), findsOneWidget);
+    expect(find.textContaining('这条内容仍在回收站'), findsOneWidget);
+    final left = await tester.runAsync(() => scope!.data.trash.entries());
+    expect(
+      left!.map((entry) => entry.id),
+      contains(itemId),
+      reason: '还原没有生效，记录还在回收站里',
+    );
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+}
