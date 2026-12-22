@@ -391,6 +391,61 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('非常用标签可从管理页查看统计并设为常用', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    final id = (await tester.runAsync(() async {
+      await createQuestion('多重积分', tagNames: ['积分', '数学']);
+      return (await scope!.study.plan.allTags())
+          .firstWhere((t) => t.title == '积分')
+          .id;
+    }))!;
+    await openLibrary(tester);
+    final chip = find.byKey(ValueKey('records-goal-chip-$id'));
+    expect(chip, findsNothing);
+    final manage = find.byKey(const ValueKey('records-manage-tags'));
+    await tester.ensureVisible(manage);
+    await settle(tester);
+    await tester.tap(manage);
+    await settle(tester);
+    expect(find.textContaining('未掌握 1'), findsNWidgets(2));
+    await tester.tap(find.text('积分').last);
+    await settle(tester);
+    await tester.tap(find.text('设为常用'));
+    await settle(tester);
+    await pumpUntil(tester, chip);
+    expect(chip, findsOneWidget);
+    await clearToasts(tester);
+  });
+
+  testWidgets('题库滚动到底后可继续读取第 31 道题', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 31; i++) {
+        await scope!.testing.questions.create(stem: '题库分页第$i题');
+      }
+    });
+    await openLibrary(tester);
+    await selectTab(tester, recordsTabQuestions);
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('records-questions-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final more = find.text('读取更多题目');
+    await tester.scrollUntilVisible(more, 350, scrollable: scrollable);
+    await settle(tester);
+    await tester.tap(more);
+    await settle(tester);
+    await pumpUntilGone(tester, more);
+    await tester.drag(
+      find.byKey(const ValueKey('records-questions-list')),
+      const Offset(0, -400),
+    );
+    await settle(tester);
+    expect(find.text('题库分页第0题'), findsOneWidget);
+  });
+
   testWidgets('题目行内筛选只作用于题目：掌握度、标签与到期', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     await tester.runAsync(() async {

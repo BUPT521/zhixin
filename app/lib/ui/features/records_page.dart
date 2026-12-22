@@ -132,9 +132,7 @@ class _RecordsPageState extends State<RecordsPage>
   /// 一次读这么多条讨论与对应的题目；再多由列表底部的入口继续读。
   static const _pageSize = 30;
 
-  /// 有到期筛选时多读一屏题目：到期在已读结果里按日期再筛一次，多读一些才
-  /// 不会因为前 30 条都不在区间里而看起来一条都没有。
-  static const _dueScanLimit = 200;
+  int _questionLimit = _pageSize;
 
   RecordsTab _tab = RecordsTab.discussions;
 
@@ -218,33 +216,15 @@ class _RecordsPageState extends State<RecordsPage>
       if (goal.active && goal.isPinned) goal,
   ];
 
-  /// 标签筛选项：取当前已读题目的标签并集（schema 42 起标签是字符串数组）。
-  List<String> get _tags {
-    final names = <String>{};
-    for (final question in _view?.questions ?? const <Question>[]) {
-      names.addAll(question.tagNames);
-    }
-    final list = names.toList()..sort();
-    return list;
-  }
+  List<String> get _tags =>
+      _goals.map((tag) => tag.title).toSet().toList()..sort();
 
-  /// 题目一屏；到期与标签筛选只在已读的题目里再筛一次。
-  List<Question> get _questions {
-    final all = _view?.questions ?? const <Question>[];
-    final tag = _tagId;
-    final due = _due;
-    if (due == null && tag == null) return all;
-    return [
-      for (final question in all)
-        if ((tag == null || question.tagNames.contains(tag)) &&
-            (due == null || _matchesDue(question, due)))
-          question,
-    ];
-  }
+  List<Question> get _questions =>
+      _view?.questions.take(_questionLimit).toList() ?? const [];
+  bool get _moreQuestions => (_view?.questions.length ?? 0) > _questionLimit;
 
-  /// 题目侧的条件：标签 + 掌握度；标签与到期在已读题目里再筛。
   RecordsFilter get _questionFilter =>
-      RecordsFilter(goalId: _goalId, mastery: _mastery);
+      RecordsFilter(goalId: _goalId, mastery: _mastery, tagName: _tagId);
 
   /// 讨论只按标签归属筛；掌握度、标签与到期不作用于讨论。
   RecordsFilter get _discussionFilter => RecordsFilter(goalId: _goalId);
@@ -332,7 +312,8 @@ class _RecordsPageState extends State<RecordsPage>
   Stream<RecordsView> _createQuestionsStream() =>
       AppScope.of(context).chat.learning.watchRecords(
         filter: _questionFilter,
-        limit: _due == null ? _pageSize : _dueScanLimit,
+        limit: _questionLimit + 1,
+        dueFilter: _due,
         visible: tabVisibilityOf(context),
       );
 
@@ -364,6 +345,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 标签、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
   void _reload() {
+    _questionLimit = _pageSize;
     _paged.reset(notify: false);
     setState(() {
       _notice = null;
@@ -380,7 +362,8 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   /// 掌握度、标签与到期变化只重读题目，讨论与材料保持原来的订阅。
-  void _reloadQuestions() {
+  void _reloadQuestions({bool more = false}) {
+    _questionLimit = more ? _questionLimit + _pageSize : _pageSize;
     setState(() {
       _notice = null;
       _stream = _createQuestionsStream();
@@ -409,7 +392,9 @@ class _RecordsPageState extends State<RecordsPage>
     // 选中的标签被暂停或结束之后，筛选条里不再有它；筛选随之回到“全部标签”，
     // 学习库照常可用。标签本身仍保留在标签面板里，不删除。
     if (_goalId != null &&
-        !view.goals.any((goal) => goal.id == _goalId && goal.active)) {
+        !view.goals.any(
+          (goal) => goal.id == _goalId && goal.active && goal.isPinned,
+        )) {
       _goalId = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _reload();
@@ -601,6 +586,55 @@ class _RecordsPageState extends State<RecordsPage>
       return;
     }
     await open(questionId);
+  }
+
+  Future<void> _manageTags() async {
+    final tags = _goals;
+    if (tags.isEmpty) {
+      showToast(context, '请先新建标签');
+      return;
+    }
+    try {
+      final counts = await AppScope.of(context).chat.learning.masteryByTag();
+      if (!mounted) return;
+      final id = await showZhixinSheet<String>(
+        context: context,
+        title: '管理标签与掌握度',
+        subtitle: '一道题会计入它所属的每个标签。点标签可修改名称、截止日期和常用状态。',
+        detents: const [0.6, 0.9],
+        builder: (sheet) => ZhixinSheetList(
+          children: [
+            for (final tag in tags)
+              ZhixinSheetOption(
+                title: tag.isPinned ? '${tag.title} · 常用' : tag.title,
+                subtitle: [
+                  if (tag.targetDate != null) '截止 ${tag.targetDate}',
+                  if (counts[tag.id] == null)
+                    '暂无题目'
+                  else
+                    for (final level in QuestionMastery.values)
+                      if (level != QuestionMastery.unknown ||
+                          counts[tag.id]!.containsKey(level))
+                        '${level.label} ${counts[tag.id]![level] ?? 0}',
+                ].join('  '),
+                onPress: () => Navigator.of(sheet).pop(tag.id),
+              ),
+          ],
+        ),
+      );
+      if (id != null && mounted) await _openGoal(id);
+    } catch (error, stack) {
+      if (mounted) {
+        showFailureToast(
+          context,
+          error,
+          stack,
+          action: '读取标签统计',
+          kind: 'tag_mastery',
+          kept: '标签和题目没有变化',
+        );
+      }
+    }
   }
 
   Future<void> _openGoal(String goalId) async {
@@ -851,29 +885,6 @@ class _RecordsPageState extends State<RecordsPage>
       _reloadQuestions();
     },
   );
-
-  /// 到期筛选在已读题目里的判定：已到期看复习规则，今天与三天内看自然日。
-  bool _matchesDue(Question question, RecordsDueFilter due) {
-    final policy = AppScope.of(context).timePolicy;
-    final now = policy.now;
-    final next = question.nextReviewAt;
-    switch (due) {
-      case RecordsDueFilter.overdue:
-        return question.isDueAt(now);
-      case RecordsDueFilter.today:
-        if (next == null) return false;
-        return policy.naturalDate(next) == policy.naturalDate(now);
-      case RecordsDueFilter.threeDays:
-        if (next == null) return false;
-        final days = policy
-            .naturalDate(next)
-            .difference(policy.naturalDate(now))
-            .inDays;
-        return days >= 0 && days <= 3;
-      case RecordsDueFilter.unscheduled:
-        return next == null;
-    }
-  }
 
   /// 下次复习日期与状态按自然日口径写成一句，放在题目行的辅助行里。
   String _reviewLabel(Question question) {
@@ -1155,6 +1166,13 @@ class _RecordsPageState extends State<RecordsPage>
             const SizedBox(width: 12),
             ..._questionFilters(theme, dense: true),
           ],
+          const SizedBox(width: 8),
+          _GoalChip(
+            key: const ValueKey('records-manage-tags'),
+            label: '管理标签与掌握度',
+            dense: compact,
+            onTap: _manageTags,
+          ),
         ],
       ),
     );
@@ -1271,14 +1289,21 @@ class _RecordsPageState extends State<RecordsPage>
                           theme.space.page,
                           _listBottomInset(context, theme),
                         ),
-                        itemCount: questions.length,
-                        itemBuilder: (context, index) => Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _questionRow(theme, questions[index]),
-                            const HairlineDivider(),
-                          ],
-                        ),
+                        itemCount: questions.length + (_moreQuestions ? 1 : 0),
+                        itemBuilder: (context, index) =>
+                            index == questions.length
+                            ? LoadMoreFooter(
+                                label: '读取更多题目',
+                                loading: loading,
+                                onPressed: () => _reloadQuestions(more: true),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _questionRow(theme, questions[index]),
+                                  const HairlineDivider(),
+                                ],
+                              ),
                       ),
               );
             },

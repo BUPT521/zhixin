@@ -86,17 +86,54 @@ class QuestionRepository {
     (db) => db.dueQuestionCount(formatDateTime(now)).getSingle(),
   );
 
+  Future<Map<String, Map<QuestionMastery, int>>> masteryByTag() async {
+    final rows = await _db.selectGenerated(
+      (db) => db.questionMasteryByTag().get(),
+    );
+    final counts = <String, Map<QuestionMastery, int>>{};
+    for (final row in rows) {
+      (counts[row.tagId] ??= {})[QuestionMastery.fromValue(row.mastery)] =
+          row.total;
+    }
+    return counts;
+  }
+
   /// 题库列表：按常用标签、材料、掌握度或标签名称筛选，按最近练习时间倒序。
   Future<List<Question>> list({
     String? goalId,
     String? materialId,
     QuestionMastery? mastery,
     String? tagName,
+    RecordsDueFilter? dueFilter,
+    DateTime? now,
     int? limit,
   }) async {
+    final at = now ?? _clock();
+    final local = at.toLocal();
+    final days = switch (dueFilter) {
+      RecordsDueFilter.today => 1,
+      RecordsDueFilter.threeDays => 4,
+      _ => 0,
+    };
     final rows = await _db.selectGenerated(
       (db) => db
-          .questionsList(goalId, materialId, mastery?.value, tagName, limit)
+          .questionsList(
+            days == 0
+                ? null
+                : formatDateTime(DateTime(local.year, local.month, local.day)),
+            days == 0
+                ? null
+                : formatDateTime(
+                    DateTime(local.year, local.month, local.day + days),
+                  ),
+            dueFilter == RecordsDueFilter.overdue ? formatDateTime(at) : null,
+            dueFilter == RecordsDueFilter.unscheduled,
+            goalId,
+            materialId,
+            mastery?.value,
+            tagName,
+            limit,
+          )
           .get(),
     );
     return relationsFor(rows.map(fromRow).toList(growable: false));

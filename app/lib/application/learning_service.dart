@@ -400,26 +400,33 @@ class LearningService {
   Stream<RecordsView> watchRecords({
     RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
+    RecordsDueFilter? dueFilter,
     ReadVisibility? visible,
   }) => runtime.watch(
     tables: ScreenTables.records,
-    read: () => recordsView(filter: filter, limit: limit),
+    read: () => recordsView(filter: filter, limit: limit, dueFilter: dueFilter),
     visible: visible,
   );
+
+  Future<Map<String, Map<QuestionMastery, int>>> masteryByTag() =>
+      questions.masteryByTag();
 
   Future<RecordsView> recordsView({
     RecordsFilter filter = RecordsFilter.none,
     int limit = 30,
+    RecordsDueFilter? dueFilter,
     ({String updatedAt, String id})? after,
   }) async {
     final goalFilter = filter.unassignedOnly ? null : filter.goalId;
     final (goals, rawRecords, rawQuestions) = await (
-      tasks.goals(),
+      tasks.allTags(),
       conversations.list(goalId: goalFilter, limit: limit, after: after),
       questions.list(
         goalId: goalFilter,
         mastery: filter.mastery,
         tagName: filter.tagName,
+        dueFilter: dueFilter,
+        now: runtime.policy.now,
         limit: limit,
       ),
     ).wait;

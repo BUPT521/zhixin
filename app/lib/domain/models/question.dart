@@ -382,3 +382,15 @@ Sm2State reviewMemory(List<Attempt> newestFirst) => newestFirst.reversed.fold(
       ? state.record(attempt.isCorrect, attempt.usedHint)
       : state,
 );
+
+/// 学习库题目页签“到期”筛选的四档；只作用于题目，不影响材料与讨论。
+enum RecordsDueFilter {
+  overdue('已到期'),
+  today('今天'),
+  threeDays('三天内'),
+  unscheduled('不设日期');
+
+  const RecordsDueFilter(this.label);
+
+  final String label;
+}

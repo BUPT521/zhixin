@@ -7352,7 +7352,25 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<int>('count'));
   }
 
+  Selectable<QuestionMasteryByTagResult> questionMasteryByTag() {
+    return customSelect(
+      'SELECT t.id AS tag_id, q.mastery, COUNT(DISTINCT q.id) AS total FROM tag AS t JOIN link AS l ON l.target_table = \'tag\' AND l.target_id = t.id JOIN question AS q ON l.source_table = \'question\' AND l.source_id = q.id WHERE l.kind = \'tag\' AND l.deleted_at IS NULL AND q.deleted_at IS NULL AND t.deleted_at IS NULL GROUP BY t.id, q.mastery',
+      variables: [],
+      readsFrom: {this.tags, this.questions, this.links},
+    ).map(
+      (QueryRow row) => QuestionMasteryByTagResult(
+        tagId: row.read<String>('tag_id'),
+        mastery: row.read<String>('mastery'),
+        total: row.read<int>('total'),
+      ),
+    );
+  }
+
   Selectable<QuestionRow> questionsList(
+    String? reviewFrom,
+    String? reviewBefore,
+    String? dueBy,
+    bool undated,
     String? goalId,
     String? materialId,
     String? masteryFilter,
@@ -7360,8 +7378,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     int? rowLimit,
   ) {
     return customSelect(
-      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1)) AND (?2 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?2)) AND (?3 IS NULL OR q.mastery = ?3) AND (?4 IS NULL OR EXISTS (SELECT 1 AS _c2 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.kind = \'tag\' AND l.target_table = \'tag\' AND l.deleted_at IS NULL AND t.deleted_at IS NULL AND t.name = ?4)) ORDER BY q.updated_at DESC, q.id DESC LIMIT COALESCE(?5, -1)',
+      'SELECT q.* FROM question AS q WHERE q.deleted_at IS NULL AND (?1 IS NULL OR q.next_review_at >= ?1) AND (?2 IS NULL OR q.next_review_at < ?2) AND (?3 IS NULL OR (q.mastery != \'mastered\' AND q.next_review_at <= ?3)) AND (NOT ?4 OR q.next_review_at IS NULL) AND (?5 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?5)) AND (?6 IS NULL OR EXISTS (SELECT 1 AS _c1 FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) AND COALESCE(p.material_id, l.target_id) = ?6)) AND (?7 IS NULL OR q.mastery = ?7) AND (?8 IS NULL OR EXISTS (SELECT 1 AS _c2 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.kind = \'tag\' AND l.target_table = \'tag\' AND l.deleted_at IS NULL AND t.deleted_at IS NULL AND t.name = ?8)) ORDER BY q.updated_at DESC, q.id DESC LIMIT COALESCE(?9, -1)',
       variables: [
+        Variable<String>(reviewFrom),
+        Variable<String>(reviewBefore),
+        Variable<String>(dueBy),
+        Variable<bool>(undated),
         Variable<String>(goalId),
         Variable<String>(materialId),
         Variable<String>(masteryFilter),
@@ -9740,6 +9762,17 @@ class ReceiptCandidatesResult {
   final String id;
   final String undoPayloadJson;
   ReceiptCandidatesResult({required this.id, required this.undoPayloadJson});
+}
+
+class QuestionMasteryByTagResult {
+  final String tagId;
+  final String mastery;
+  final int total;
+  QuestionMasteryByTagResult({
+    required this.tagId,
+    required this.mastery,
+    required this.total,
+  });
 }
 
 class EvidenceQuestionSourcesResult {

@@ -37,15 +37,30 @@ WHERE q.deleted_at IS NULL
   AND q.next_review_at IS NOT NULL
   AND q.next_review_at <= :nowUtcIso;
 
+questionMasteryByTag:
+SELECT t.id AS tag_id, q.mastery, COUNT(DISTINCT q.id) AS total
+FROM tag t JOIN link l ON l.target_table='tag' AND l.target_id=t.id
+JOIN question q ON l.source_table='question' AND l.source_id=q.id
+WHERE l.kind='tag' AND l.deleted_at IS NULL AND q.deleted_at IS NULL AND t.deleted_at IS NULL
+GROUP BY t.id, q.mastery;
+
 questionsList(
   REQUIRED :goalId AS TEXT OR NULL,
   REQUIRED :materialId AS TEXT OR NULL,
   REQUIRED :masteryFilter AS TEXT OR NULL,
   REQUIRED :tagName AS TEXT OR NULL,
+  REQUIRED :reviewFrom AS TEXT OR NULL,
+  REQUIRED :reviewBefore AS TEXT OR NULL,
+  REQUIRED :dueBy AS TEXT OR NULL,
+  REQUIRED :undated AS BOOL,
   REQUIRED :rowLimit AS INT OR NULL
 ):
 SELECT q.* FROM question q
 WHERE q.deleted_at IS NULL
+  AND (:reviewFrom IS NULL OR q.next_review_at >= :reviewFrom)
+  AND (:reviewBefore IS NULL OR q.next_review_at < :reviewBefore)
+  AND (:dueBy IS NULL OR (q.mastery != 'mastered' AND q.next_review_at <= :dueBy))
+  AND (NOT :undated OR q.next_review_at IS NULL)
   AND (:goalId IS NULL OR EXISTS (SELECT 1 FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 AND t.id=:goalId))
   AND (:materialId IS NULL OR EXISTS (SELECT 1 FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) AND COALESCE(p.material_id,l.target_id)=:materialId))
   AND (:masteryFilter IS NULL OR q.mastery = :masteryFilter)

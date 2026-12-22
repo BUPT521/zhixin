@@ -14,6 +14,7 @@ import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/result.dart';
+import 'package:zhixin/domain/models/question.dart';
 
 import '../support/counting_database.dart';
 import '../support/service_runtime.dart';
@@ -38,6 +39,45 @@ class _UnusedAi implements BuddyAi {
 }
 
 void main() {
+  test('题库先按到期与标签筛选，再分页；多标签题分别计入每组', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db);
+    final now = DateTime(2026, 12, 22, 12);
+    final oldest = await questions.create(
+      stem: '旧题',
+      tags: ['甲', '乙'],
+      nextReviewAt: now.subtract(const Duration(minutes: 1)),
+    );
+    for (var i = 0; i < 201; i++) {
+      await questions.create(stem: '新题$i');
+    }
+    expect(
+      (await questions.list(limit: 30)).map((q) => q.id),
+      isNot(contains(oldest)),
+    );
+    for (final due in [
+      RecordsDueFilter.overdue,
+      RecordsDueFilter.today,
+      RecordsDueFilter.threeDays,
+    ]) {
+      final rows = await questions.list(limit: 30, dueFilter: due, now: now);
+      expect(rows.single.id, oldest);
+    }
+    expect((await questions.list(limit: 30, tagName: '乙')).single.id, oldest);
+    expect(
+      await questions.list(dueFilter: RecordsDueFilter.unscheduled),
+      hasLength(201),
+    );
+    final counts = await questions.masteryByTag();
+    expect(counts, hasLength(2));
+    for (final group in counts.values) {
+      expect(group[QuestionMastery.unmastered], 1);
+    }
+    await questions.delete(oldest);
+    expect(await questions.masteryByTag(), isEmpty);
+  });
+
   test('记录页的语句数不随一页题目增加：每页固定六条生成查询且没有原生查询', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

@@ -186,9 +186,10 @@ void main() {
     expect(find.textContaining('参考：先换元再代入'), findsNothing);
     expect(find.textContaining('来自讨论：泰勒展开'), findsOneWidget);
     expect(find.textContaining('上次作答：'), findsNothing);
-    // 更多菜单只留编辑、存为笔记与删除，不再有查看完整讲解与重做。
+    // 更多菜单允许单独调整掌握度。
     await openLearningMenu(tester);
     expect(menuItem('编辑题目'), findsOneWidget);
+    expect(menuItem('调整掌握度'), findsOneWidget);
     expect(menuItem('存为笔记'), findsOneWidget);
     expect(menuItem('删除题目'), findsOneWidget);
     expect(menuItem('不改掌握度'), findsNothing);
@@ -1736,6 +1737,30 @@ void main() {
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, ['概率']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('独立调整掌握度后退出自动复习，不生成作答', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final id = (await tester.runAsync(
+      () => scope!.testing.questions.create(
+        stem: '单独调整掌握度',
+        nextReviewAt: DateTime(2026),
+      ),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: id));
+    await openLearningMenu(tester);
+    await tester.tap(menuItem('调整掌握度'));
+    await settleFrames(tester, scope, rounds: 8);
+    await tester.tap(
+      find.byKey(const ValueKey('records-filter-mastery-mastered')),
+    );
+    await settleFrames(tester, scope, rounds: 8);
+    final view = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(id),
+    ))!;
+    expect(view.question.mastery, QuestionMastery.mastered);
+    expect(view.question.nextReviewAt, isNull);
+    expect(view.hasSubmittedAttempt, isFalse);
   });
 
   testWidgets('更多菜单的“存为笔记”写入来源指向题目的笔记并可撤销', (tester) async {

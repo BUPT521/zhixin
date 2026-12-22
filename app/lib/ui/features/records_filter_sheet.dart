@@ -5,39 +5,33 @@ import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 学习库题目页签“到期”筛选的四档；只作用于题目，不影响材料与讨论。
-enum RecordsDueFilter {
-  overdue('已到期'),
-  today('今天'),
-  threeDays('三天内'),
-  unscheduled('不设日期');
-
-  const RecordsDueFilter(this.label);
-
-  final String label;
-}
+export '../../domain/models/question.dart' show RecordsDueFilter;
 
 /// 掌握度筛选面板：只筛题目，选一项立即生效并收起。
 Future<void> showRecordsMasterySheet(
   BuildContext context, {
   required QuestionMastery? selected,
+  bool editing = false,
   required ValueChanged<QuestionMastery?> onSelected,
 }) async {
   final picked = await showZhixinSheet<({QuestionMastery? value})>(
     context: context,
-    title: '掌握度',
-    subtitle: '只筛学习库里的题目，标签、到期与标签筛选可以同时使用。',
+    title: editing ? '调整掌握度' : '掌握度',
+    subtitle: editing
+        ? '选择后立即更新复习安排，已掌握的题目不再自动复习。'
+        : '只筛学习库里的题目，标签、到期与标签筛选可以同时使用。',
     detents: const [0.6, 0.9],
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
           children: [
-            ZhixinSheetOption(
-              key: const ValueKey('records-filter-mastery-all'),
-              title: '全部掌握度',
-              selected: selected == null,
-              onPress: () => Navigator.of(sheet).pop((value: null)),
-            ),
+            if (!editing)
+              ZhixinSheetOption(
+                key: const ValueKey('records-filter-mastery-all'),
+                title: '全部掌握度',
+                selected: selected == null,
+                onPress: () => Navigator.of(sheet).pop((value: null)),
+              ),
             for (final mastery in const [
               QuestionMastery.unmastered,
               QuestionMastery.vague,

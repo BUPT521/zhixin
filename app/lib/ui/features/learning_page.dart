@@ -43,6 +43,7 @@ import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'navigation.dart';
 import 'note_actions.dart';
+import 'records_filter_sheet.dart' show showRecordsMasterySheet;
 
 /// 题目页按左右两栏排的宽度门槛（界面重设计方案第 6 节），按页面自己拿到的
 /// 宽度判断：宽屏学习库右栏较窄时仍是一列。
@@ -1643,15 +1644,69 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
+  Future<void> _adjustMastery() async {
+    final question = _view?.question;
+    if (question == null || _busy) return;
+    QuestionMastery? picked;
+    await showRecordsMasterySheet(
+      context,
+      selected: question.mastery,
+      editing: true,
+      onSelected: (value) => picked = value,
+    );
+    if (!mounted || _busy || picked == null || picked == question.mastery) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final result = await AppScope.of(context).chat.learning
+          .setMastery(question.id, picked!);
+      if (!mounted) return;
+      _retryRead();
+      final id = result.receiptId;
+      if (id == null) {
+        showToast(context, result.skippedReason ?? '已更新掌握度');
+        return;
+      }
+      showActionToast(
+        context,
+        '已更新掌握度',
+        label: '撤销',
+        onPressed: () => undoCommitWithFeedback(context, id),
+      );
+    } catch (error, stack) {
+      if (mounted) {
+        showToast(
+          context,
+          describeFailure(
+            context,
+            error,
+            stack,
+            action: '调整掌握度',
+            kind: 'learning_mastery',
+            kept: '复习安排保持原样',
+            next: retryNext,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   List<ZhixinMenuItem> _menuItems() {
-    // 更多菜单只留编辑、存为笔记与删除：跳过、移出本轮、查看完整讲解与重做都
-    // 不再需要，提示、完整讲解与提交在底栏三键里（02 §3.2）。
     return [
       ZhixinMenuItem(
         label: '编辑题目',
         enabled: !_busy,
         onSelected: () => unawaited(_editQuestion()),
       ),
+      if (!_submittedView || _confirmed)
+        ZhixinMenuItem(
+          label: '调整掌握度',
+          enabled: !_busy,
+          onSelected: () => unawaited(_adjustMastery()),
+        ),
       ZhixinMenuItem(
         label: '存为笔记',
         enabled: !_busy,
