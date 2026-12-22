@@ -1,0 +1,447 @@
+// 分享导入的出口：不支持的格式、关掉面板、文件损坏、标题为空与图片超上限。
+//
+// 外部投递进来的内容多半不完整：格式不认识、文件已被移走、解析失败，或者在面板
+// 里被用户关掉。这些出口都不写材料、不留下临时副本，并且要说明为什么没有导入。
+// 这里直接调 handleIncomingShare，把每种负载单独走一遍。
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/platform/share_intake_channel.dart';
+import 'package:zhixin/ui/design/zhixin_select.dart';
+import 'package:zhixin/ui/design/zhixin_sheet.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/share_intake_sheet.dart';
+import 'package:zhixin/ui/shared/goal_picker.dart';
+
+import '../support/app_settle.dart';
+import '../support/ui_harness.dart';
+import 'workspace_support.dart';
+
+/// 分享接收一次调用的结果：是否真正发起了导入，以及是否已经结束。
+class _ShareProbe {
+  bool? result;
+  bool finished = false;
+}
+
+/// 直接调用分享接收的宿主，一次只接一份负载。
+class _ShareLauncher extends StatelessWidget {
+  const _ShareLauncher({required this.probe, required this.payload});
+
+  final _ShareProbe probe;
+  final SharePayload payload;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: forui.FButton(
+        onPress: () async {
+          final accepted = await handleIncomingShare(context, payload);
+          probe
+            ..result = accepted
+            ..finished = true;
+        },
+        child: const Text('接收分享'),
+      ),
+    ),
+  );
+}
+
+void main() {
+  registerWorkspaceTests();
+
+  late _ShareProbe probe;
+
+  setUp(() {
+    probe = _ShareProbe();
+  });
+
+  Future<void> pumpShareHost(WidgetTester tester, SharePayload payload) async {
+    scope = await pumpAppScope(
+      tester,
+      // 窗口给得高一些，让面板里的按钮一次排开：这里核对的是面板内容，滑动与
+      // 吸附高度由面板自己的用例覆盖。
+      size: const Size(390, 2400),
+      home: _ShareLauncher(probe: probe, payload: payload),
+    );
+    await settleFrames(tester, scope);
+  }
+
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 300,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (finder.evaluate().isNotEmpty) {
+        // 弹层与面板有自己的进出动画：等它停稳再点里面的控件。
+        await tester.pump(const Duration(milliseconds: 600));
+        return;
+      }
+    }
+    fail('等待界面出现超时：$finder');
+  }
+
+  Future<void> pumpUntilFinished(
+    WidgetTester tester, {
+    int rounds = 300,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+      if (probe.finished) return;
+    }
+    fail('等待分享接收返回超时');
+  }
+
+  /// 只推进几帧，用来核对还开着的面板里的内容。
+  Future<void> pumpFrames(WidgetTester tester) async {
+    for (var round = 0; round < 6; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+    }
+  }
+
+  Future<void> receive(WidgetTester tester) async {
+    await tester.tap(find.text('接收分享'));
+    await tester.pump();
+  }
+
+  /// 面板里的按钮可能排在滚动区下面：先滚到它，再点。
+  Future<void> tapSheetAction(WidgetTester tester, String label) async {
+    final target = find.text(label);
+    // 半屏高度下按钮在滚动区之外：先把面板拉到最高档，再继续在内容里上滑。
+    for (var round = 0; round < 12; round++) {
+      if (target.hitTestable().evaluate().isNotEmpty) break;
+      await tester.drag(find.byType(ZhixinSheet).last, const Offset(0, -240));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.tap(target);
+    await tester.pump();
+  }
+
+  Future<int> materialCount(WidgetTester tester) async {
+    final count = await tester.runAsync(
+      () async => (await scope!.library.material.list()).length,
+    );
+    return count!;
+  }
+
+  /// 面板里的标题输入框；正文预览本身也是可选的 EditableText，不能按第一个取。
+  Finder titleField() => find.descendant(
+    of: find.byType(forui.FTextField),
+    matching: find.byType(EditableText),
+  );
+
+  File tempFile(String name, List<int> bytes) =>
+      File(p.join(directory.path, name))..writeAsBytesSync(bytes);
+
+  File tempJpeg(String name) =>
+      tempFile(name, img.encodeJpg(img.Image(width: 8, height: 8)));
+
+  testWidgets('平台报错的分享不导入，提示原因并删掉临时副本', (tester) async {
+    final doc = tempFile('too-large.docx', [1, 2, 3]);
+    final image = tempJpeg('share-a.jpg');
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        error: const ShareIntakeError(
+          code: 'file_too_large',
+          message: 'Word 文件超过 16 MB 上限',
+        ),
+        file: ShareDocument(path: doc.path, name: 'too-large.docx'),
+        imagePaths: [image.path],
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('Word 文件超过 16 MB 上限'));
+    await pumpUntilFinished(tester);
+
+    expect(probe.result, isFalse, reason: '报错的分享不算发起导入');
+    expect(doc.existsSync(), isFalse, reason: '文件副本要清掉');
+    expect(image.existsSync(), isFalse, reason: '图片副本也要清掉');
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('不认识的文件格式给出支持的格式清单，不写材料', (tester) async {
+    final zip = tempFile('资料.zip', [0x50, 0x4B, 3, 4]);
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: zip.path, name: '资料.zip'),
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.textContaining('暂不支持这种文件格式'));
+    await pumpUntilFinished(tester);
+
+    expect(find.textContaining('.pdf、.docx、.pptx、.txt、.md'), findsOneWidget);
+    expect(probe.result, isFalse);
+    expect(zip.existsSync(), isFalse);
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('关掉确认面板不算导入，材料库里什么也不多', (tester) async {
+    await pumpShareHost(tester, const SharePayload(text: '分屏拖进来的正文'));
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('分享到知新'));
+    await tester.tapAt(const Offset(10, 10));
+    await pumpUntilFinished(tester);
+    await pumpFrames(tester);
+
+    expect(find.text('分享到知新'), findsNothing);
+    expect(probe.result, isFalse, reason: '直接关掉面板什么也不导入');
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('文本文件分享带入新讨论时只预填编辑框，不改材料库', (tester) async {
+    final md = tempFile(
+      '分享笔记.md',
+      utf8.encode('# 第一章\n微积分基本定理\n\n## 第二节\n牛顿-莱布尼茨公式'),
+    );
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: md.path, name: '分享笔记.md'),
+        source: ShareIntakeSource.drag,
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('拖入文本文件'));
+    await tapSheetAction(tester, '带入新讨论');
+    await pumpUntil(tester, find.byType(DiscussionPage));
+    await pumpUntilFinished(tester);
+
+    expect(probe.result, isTrue);
+    expect(md.existsSync(), isFalse, reason: '读完正文就清掉分享缓存');
+    final editor = tester.widget<EditableText>(
+      find.descendant(
+        of: find.byType(DiscussionPage),
+        matching: find.byType(EditableText),
+      ),
+    );
+    expect(editor.controller.text, contains('微积分基本定理'));
+    expect(await materialCount(tester), 0, reason: '带入讨论不写材料');
+  });
+
+  testWidgets('超长文本文件只预览前两万字，有标签时可以选归属', (tester) async {
+    // 两万多字：预览截到 20000 字，保存时按完整片段数导入。
+    final long = tempFile(
+      '很长的讲义.txt',
+      utf8.encode(List<String>.filled(10025, '概率').join()),
+    );
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: long.path, name: '很长的讲义.txt'),
+      ),
+    );
+    // 标签在面板打开之前写进库里：面板据此列出归属选项。
+    await tester.runAsync(() => scope!.testing.tasks.createGoal(title: '概率练习'));
+
+    await receive(tester);
+    await pumpUntil(tester, find.textContaining('预览前 20000 字'));
+    await pumpFrames(tester);
+
+    expect(
+      find.textContaining('保存为材料时将按'),
+      findsOneWidget,
+      reason: '截断只影响预览，导入仍按完整片段',
+    );
+    expect(
+      find.byType(ZhixinSelect<GoalChoice>),
+      findsOneWidget,
+      reason: '有标签时确认面板给出归属选择',
+    );
+    expect(
+      tester.widget<EditableText>(titleField().first).controller.text,
+      '很长的讲义',
+      reason: '标题默认取文件名',
+    );
+
+    await tester.tapAt(const Offset(10, 10));
+    await pumpUntilFinished(tester);
+    expect(probe.result, isFalse);
+    expect(long.existsSync(), isFalse);
+  });
+
+  testWidgets('标题为空时先提示填标题，不写材料也不关闭面板', (tester) async {
+    await pumpShareHost(tester, const SharePayload(text: '一段要存成材料的分享正文'));
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('导入为材料'));
+    await tester.enterText(titleField().first, '');
+    await tester.tap(find.text('导入为材料'));
+    await pumpUntil(tester, find.text('先填一个材料标题再保存。'));
+
+    expect(find.text('分享到知新'), findsOneWidget, reason: '校验失败时面板留着');
+    expect(await materialCount(tester), 0);
+
+    await tester.tapAt(const Offset(10, 10));
+    await pumpUntilFinished(tester);
+    expect(probe.result, isFalse);
+  });
+
+  testWidgets('分享图片超过上限时说明只保留前两张，标题取首行前 32 字', (tester) async {
+    final images = [
+      for (var index = 0; index < 3; index++) tempJpeg('many-$index.jpg'),
+    ];
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        text: '${List<String>.filled(40, 'A').join()}\n第二行不该出现在标题里',
+        imagePaths: [for (final image in images) image.path],
+        droppedImageCount: 2,
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.textContaining('单次讨论最多带入 2 张图片'));
+    await pumpFrames(tester);
+
+    expect(find.textContaining('已保留前 2 张。'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(titleField().first).controller.text,
+      List<String>.filled(32, 'A').join(),
+      reason: '标题取第一行并截到 32 个字',
+    );
+
+    await tester.tapAt(const Offset(10, 10));
+    await pumpUntilFinished(tester);
+    expect(probe.result, isFalse);
+  });
+
+  testWidgets('损坏的 Word 文件给出解析原因，不写半份材料', (tester) async {
+    final docx = tempFile('坏掉的讲义.docx', [0x50, 0x4B, 1, 2, 3, 4]);
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: docx.path, name: '坏掉的讲义.docx'),
+        source: ShareIntakeSource.drag,
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.textContaining('无法读取 Word 文件'));
+    await pumpUntilFinished(tester);
+
+    expect(find.textContaining('请确认文件完整且未加密'), findsOneWidget);
+    expect(probe.result, isFalse);
+    expect(docx.existsSync(), isFalse, reason: '解析失败也清掉分享缓存');
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('损坏的 PPT 文件给出解析原因，不写半份材料', (tester) async {
+    final pptx = tempFile('坏掉的课件.pptx', [0x50, 0x4B, 9, 9, 9]);
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: pptx.path, name: '坏掉的课件.pptx'),
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.textContaining('PPTX'));
+    await pumpUntilFinished(tester);
+
+    expect(probe.result, isFalse);
+    expect(pptx.existsSync(), isFalse, reason: '解析失败也清掉分享缓存');
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('文本文件已被移走时说明读不到文件，不进入确认面板', (tester) async {
+    final missing = p.join(directory.path, '已经移走的笔记.txt');
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: missing, name: '已经移走的笔记.txt'),
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('无法读取分享的文件，原文件可能已被移走'));
+    await pumpUntilFinished(tester);
+
+    expect(find.text('分享到知新'), findsNothing, reason: '读不到文件就不开确认面板');
+    expect(probe.result, isFalse);
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('PDF 文件已被移走时说明读不到文件，不进入确认面板', (tester) async {
+    final missing = p.join(directory.path, '已经移走的讲义.pdf');
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(path: missing, name: '已经移走的讲义.pdf'),
+      ),
+    );
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('无法读取分享的文件，原文件可能已被移走'));
+    await pumpUntilFinished(tester);
+
+    expect(find.text('导入 PDF 材料'), findsNothing);
+    expect(probe.result, isFalse);
+    expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('PDF 确认框要求先写材料名称，取消之后不解析也不写材料', (tester) async {
+    final pdf = tempFile('公式手册.pdf', [1, 2, 3, 4]);
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        file: ShareDocument(
+          path: pdf.path,
+          name: '公式手册.pdf',
+          mimeType: 'application/pdf',
+        ),
+      ),
+    );
+    // 库里有标签时确认框同时列出归属选择。
+    await tester.runAsync(() => scope!.testing.tasks.createGoal(title: '概率练习'));
+
+    await receive(tester);
+    await pumpUntil(tester, find.text('导入 PDF 材料'));
+    expect(find.text('公式手册.pdf'), findsOneWidget);
+    expect(find.textContaining('导入后将在这台设备上解析'), findsOneWidget);
+    expect(
+      find.byType(ZhixinSelect<GoalChoice>),
+      findsOneWidget,
+      reason: '有标签时可以选归属',
+    );
+
+    final field = titleField().first;
+    await tester.enterText(field, '');
+    await tester.tap(find.widgetWithText(forui.FButton, '导入为材料'));
+    await pumpUntil(tester, find.text('先写一个材料名称再导入。'));
+
+    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
+    await pumpUntilFinished(tester);
+    expect(probe.result, isFalse);
+    expect(await materialCount(tester), 0);
+    expect(pdf.existsSync(), isFalse, reason: '读完字节就清掉分享缓存，取消不再保留');
+  });
+}
