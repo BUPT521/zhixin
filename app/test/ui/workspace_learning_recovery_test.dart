@@ -1,0 +1,154 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/features/account_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
+
+import 'workspace_support.dart';
+
+/// 题目页的失败与恢复：首读失败就地重试、确认写入失败后重试，以及恢复入口。
+void main() {
+  registerWorkspaceTests();
+
+  Future<void> pushLearning(WidgetTester tester, Widget page) async {
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(MaterialPageRoute<void>(builder: (_) => page));
+    await settle(tester);
+  }
+
+  Finder draftField() => find
+      .descendant(of: find.byType(LearningPage), matching: editableFields())
+      .first;
+
+  /// 进入订正与确认落库都要先读模型配置、再写库；逐帧给真实异步留时间。
+  Future<void> waitFor(WidgetTester tester, Finder finder) async {
+    for (var i = 0; i < 240; i++) {
+      if (finder.evaluate().isNotEmpty) return;
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+    }
+  }
+
+  testWidgets('首读失败时在骨架位置就地说明，补建题目后点重试读到内容', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    await pushLearning(
+      tester,
+      const LearningPage(questionId: 'missing-question-id'),
+    );
+
+    // 题目不存在：说明里写清哪一步没有完成与可以再读一次，不再是空骨架。
+    await waitFor(tester, find.textContaining('未找到这道题'));
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(find.textContaining('可以点重试再读一次'), findsOneWidget);
+    final retry = find.text('重试');
+    expect(retry, findsOneWidget);
+
+    // 补建同一编号的题目之后，点重试重新订阅这道题。
+    await tester.runAsync(
+      () => scope!.testing.questions.create(
+        id: 'missing-question-id',
+        stem: '补建的题目',
+        referenceSolution: '参考：先化简',
+      ),
+    );
+    await tester.tap(retry);
+    await waitFor(tester, find.text('补建的题目'));
+    await settle(tester);
+    expect(find.textContaining('未找到这道题'), findsNothing);
+    expect(find.text('我的草稿'), findsOneWidget);
+    expect(draftField(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('确认写入失败时就地说明，故障解除后重试确认成功并完成返回', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '确认之后再失败'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    await tester.enterText(draftField(), '写完了准备提交');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await settle(tester);
+
+    // 写库失败：答案留在订正页上，说明旁边给重试确认，不回到草稿。
+    await tester.runAsync(() async {
+      await scope!.testing.db.execute('''
+        CREATE TRIGGER fail_attempt_update BEFORE UPDATE ON attempt
+        BEGIN
+          SELECT RAISE(ABORT, '模拟确认写入失败');
+        END;
+      ''');
+    });
+    await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
+    await waitFor(tester, find.textContaining('记录这次作答没有完成'));
+    await settle(tester);
+    expect(find.textContaining('答案还留在订正页上'), findsOneWidget);
+    expect(find.text('我的作答'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('learning-retry-confirm')),
+      findsOneWidget,
+    );
+
+    // 故障解除之后重试确认：落库、回执与“完成”都出现，点完成离开学习页。
+    await tester.runAsync(() async {
+      await scope!.testing.db.execute('DROP TRIGGER fail_attempt_update;');
+    });
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('learning-retry-confirm')),
+    );
+    await tester.tap(find.byKey(const ValueKey('learning-retry-confirm')));
+    await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    expect(find.textContaining('记录这次作答没有完成'), findsNothing);
+    expect(find.text('完成'), findsOneWidget);
+    final attempts = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(questionId),
+    ))!;
+    expect(attempts.single.submitted, isTrue);
+    expect(attempts.single.answerText, '写完了准备提交');
+
+    await tester.tap(find.byKey(const ValueKey('learning-primary-action')));
+    await settle(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('带入的来源在题卡下可清除，未登录时恢复入口可打开账号页', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(() async {
+      final id = await scope!.chat.learning.capture(stem: '带入来源之后求助');
+      // 记录检索面板用同样的标识把来源加到下一次回答。
+      scope!.broughtSources.add('question/$id');
+      return id;
+    }))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    expect(find.text('已加入 1 条来源，本次回答后清除。'), findsOneWidget);
+    await tester.tap(find.text('不带入'));
+    await settle(tester);
+    expect(find.text('已加入 1 条来源，本次回答后清除。'), findsNothing);
+    expect(scope!.broughtSources.length, 0);
+
+    // 没有模型时求助给恢复入口；未登录时并排一个登录入口。
+    await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
+    await waitFor(tester, find.text('登录后使用模型'));
+    await settle(tester);
+    expect(find.text('重试这次回答'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('登录后使用模型'));
+    await tester.tap(find.text('登录后使用模型'));
+    await settle(tester);
+    expect(find.byType(AccountPage), findsOneWidget);
+
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settle(tester);
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(find.text('登录后使用模型'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
