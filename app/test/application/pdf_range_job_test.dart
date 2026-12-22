@@ -1,0 +1,189 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:zhixin/application/account_service.dart';
+import 'package:zhixin/application/material_service.dart';
+import 'package:zhixin/application/service_runtime.dart';
+import 'package:zhixin/application/user_failure.dart';
+import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/cloud/account_store.dart';
+import 'package:zhixin/data/cloud/device_preferences_store.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/data/cloud/sync_preferences_store.dart';
+import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/rules/time_policy.dart';
+
+import '../support/fake_server.dart';
+import '../support/test_db.dart';
+
+/// 只接管 `/v1/materials/pdf/parse`：可以返回一次服务端拒绝，也可以回正常结果，
+/// 其余请求仍交给 FakeServer，账号、附件与上传照常工作。
+class _ParseClient extends http.BaseClient {
+  _ParseClient(this._inner, {this.status = 200});
+
+  final http.Client _inner;
+  final int status;
+  int parseRequests = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path == '/v1/materials/pdf/parse') {
+      parseRequests++;
+      final body = status == 200
+          ? {
+              'cost_points': 1,
+              'pages': [
+                {'page_no': 1, 'content': '精细正文第 1 页'},
+                {'page_no': 2, 'content': '精细正文第 2 页'},
+                {'page_no': 3, 'content': '精细正文第 3 页'},
+              ],
+            }
+          : {'code': 'unavailable', 'detail': '上游暂时不可用'};
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(body))),
+        status,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
+}
+
+/// 打开一份三页 PDF 与登录后的材料服务，把页码范围任务交给用例；
+/// 数据代次由 `dataEpoch` 现取，用例可以中途改它来模拟恢复数据包。
+Future<void> _withPdfJob(
+  Future<void> Function(
+    MaterialService service,
+    PdfRangeJob job,
+    String materialId,
+  )
+  body, {
+  int Function()? dataEpoch,
+  int parseStatus = 200,
+}) async {
+  final rig = await openTestRig();
+  final server = FakeServer();
+  final parse = _ParseClient(server.client, status: parseStatus);
+  final account = AccountService(
+    store: AccountStore(MemorySecretStore()),
+    devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
+    syncPreferences: SyncPreferencesStore(filesDir: rig.filesDir),
+    clientFactory: (baseUrl) =>
+        ServerClient(baseUrl: baseUrl, httpClient: parse),
+  );
+  final repository = MaterialRepository(rig.raw, assets: rig.assets);
+  final service = MaterialService(
+    materials: repository,
+    transactions: rig.transactions,
+    assets: rig.assets,
+    account: account,
+    runtime: ServiceRuntime(
+      policySource: () => TimePolicy(clock: systemClock),
+      filesDirSource: () => rig.filesDir,
+      dataEpochSource: dataEpoch ?? () => 0,
+    ),
+  );
+  addTearDown(() async {
+    parse.close();
+    account.dispose();
+    await rig.close();
+  });
+  await account.setServerBaseUrl('http://server.test');
+  final user = await account.register(
+    identifier: 'first@example.com',
+    password: 'password123',
+    code: '123456',
+  );
+  server.blobs[user.session!.userId] = <String, Uint8List>{};
+  final bytes = Uint8List.fromList([3, 4, 5]);
+  final materialId = await repository.createWithPages(
+    title: 'PDF',
+    kind: MaterialSourceKind.pdf,
+    sourceRef: 'doc.pdf',
+    totalPages: 3,
+    pages: [
+      for (var pageNo = 1; pageNo <= 3; pageNo++)
+        (
+          pageNo: pageNo,
+          content: '轻量正文第 $pageNo 页',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+    ],
+    sourceFile: (
+      name: 'doc.pdf',
+      hash: AssetStore.hashBytes(bytes),
+      bytes: bytes,
+    ),
+  );
+
+  final job = await service.pdfJob(materialId);
+  await body(service, job, materialId);
+}
+
+void main() {
+  test('页码范围越界或起止颠倒时不发请求，任务保持未开始', () async {
+    await _withPdfJob((service, job, materialId) async {
+      await expectLater(job.run(0, 2), throwsA(isA<UserFailure>()));
+      await expectLater(job.run(2, 1), throwsA(isA<UserFailure>()));
+      // 这份材料只有 3 页。
+      await expectLater(job.run(2, 4), throwsA(isA<UserFailure>()));
+
+      expect(job.running, isFalse);
+      expect(job.from, 0);
+      expect(job.to, 0);
+      expect(job.notice, isNull);
+    });
+  });
+
+  test('同一份材料已经有精细解析在跑时，页码范围任务只给一句正在解析', () async {
+    await _withPdfJob((service, job, materialId) async {
+      // 单页解析先占住材料，第二个任务不应再发一次计费请求。
+      final single = service.refinePdfPage(
+        materialId: materialId,
+        pageNo: 1,
+        expectedEpoch: 0,
+      );
+
+      await job.run(1, 1);
+
+      expect(job.notice, '这份材料正在精细解析');
+      expect(job.running, isFalse);
+      expect(job.completed, 0);
+      final refined = await single;
+      expect(refined.page.content, '精细正文第 1 页');
+    });
+  });
+
+  test('服务端拒绝时把服务端给的说明写进任务状态，页码范围保持待继续', () async {
+    await _withPdfJob((service, job, materialId) async {
+      await job.run(1, 3);
+
+      expect(job.notice, '服务端暂时不可用，请稍后再试');
+      expect(job.running, isFalse);
+      expect(job.completed, 0);
+      expect(job.pending, isTrue);
+      expect(job.from, 1);
+      expect(job.to, 3);
+    }, parseStatus: 503);
+  });
+
+  test('数据代次变化后页码任务作废，说明里要求重新打开材料', () async {
+    var epoch = 0;
+    await _withPdfJob((service, job, materialId) async {
+      epoch = 1;
+      await job.run(1, 3);
+
+      expect(job.notice, '账号或学习空间已变更，请重新打开材料');
+      expect(job.running, isFalse);
+      expect(job.completed, 0);
+    }, dataEpoch: () => epoch);
+  });
+}
