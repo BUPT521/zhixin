@@ -1,0 +1,251 @@
+// 录入一道题的流程：只填文字、空内容校验，以及题干重复时选原题继续作答
+// 或放弃这次录入。表单与写入都走真实的应用作用域与临时库。
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/ui/features/capture_entry.dart';
+import 'package:zhixin/ui/features/question_capture_button.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+
+import '../support/ui_harness.dart';
+import 'workspace_support.dart';
+
+void main() {
+  registerWorkspaceTests();
+
+  late List<String> opened;
+
+  setUp(() async {
+    useFakeSecureStorage();
+    opened = [];
+  });
+
+  /// 相册取图 → 框选 → 确认，走的是对话框里“相册”按钮的完整一轮。
+  Future<void> addPhotoFromGallery(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('capture-pick-gallery')));
+    await tester.pump();
+    await waitFor(tester, find.text('框选题目'));
+    // 取图副本读完之前底栏确认是空的，解析完才裁得动。
+    await waitForGone(tester, find.byType(PageLoading));
+    await waitForGone(tester, find.byType(forui.FCircularProgress));
+    await tester.tap(find.byKey(const ValueKey('question-crop-confirm')));
+    await waitForGone(tester, find.text('框选题目'));
+    await tester.pumpAndSettle();
+  }
+
+  /// 推进到条件成立：录入要过表单、临时库与学习页回调，只有真实时间放行才走完。
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    bool Function() done, {
+    String? reason,
+  }) async {
+    for (var round = 0; round < 400 && !done(); round++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(done(), isTrue, reason: reason);
+  }
+
+  /// 起一个应用根，从按钮打开“贴一道题”；保存成功的题目编号在这里收到。
+  Future<void> openCapture(WidgetTester tester) async {
+    scope = await pumpAppScope(
+      tester,
+      size: const Size(390, 844),
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => captureQuestion(
+                context,
+                onOpenLearning: (id) async => opened.add(id),
+              ),
+              child: const Text('贴一道题'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('贴一道题'));
+    await tester.pumpAndSettle();
+    expect(find.byType(forui.FDialog), findsOneWidget);
+  }
+
+  /// 对话框里的三个字段：题目内容、出处、材料摘录；后两个填了文字才展开。
+  Finder fields() => find.descendant(
+    of: find.byType(forui.FDialog),
+    matching: find.byType(EditableText),
+  );
+
+  /// 填好题目内容（以及可选的材料摘录），并等展开的那一块动画走完。
+  Future<void> fill(
+    WidgetTester tester, {
+    String? stem,
+    String? contextText,
+  }) async {
+    if (stem != null) {
+      await tester.enterText(fields().first, stem);
+      await tester.pumpAndSettle();
+    }
+    if (contextText != null) {
+      await tester.enterText(fields().at(2), contextText);
+      await tester.pump();
+    }
+  }
+
+  Future<void> submit(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(forui.FButton, '保存'));
+    await tester.pump();
+  }
+
+  Future<List<Question>> storedQuestions(WidgetTester tester) async =>
+      await tester.runAsync(() => scope!.testing.questions.list()) ?? const [];
+
+  testWidgets('只填题目文字与材料摘录也能保存，保存之后打开学习页', (tester) async {
+    await openCapture(tester);
+    await fill(tester, stem: '求条件概率', contextText: '教材第 82 页第 8 题');
+    await submit(tester);
+
+    await pumpUntil(tester, () => opened.isNotEmpty, reason: '保存成功之后应当打开学习页');
+    // 录入对话框收起要走一段退场动画，等它结束再核对界面。
+    await tester.pumpAndSettle();
+    final questions = await storedQuestions(tester);
+    expect(questions, hasLength(1));
+    expect(questions.single.stem, '求条件概率');
+    expect(questions.single.referenceSolution, '教材第 82 页第 8 题');
+    expect(questions.single.imageHashes, isEmpty);
+    expect(opened.single, questions.single.id);
+    expect(find.byType(forui.FDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('既没有文字也没有图片时对话框不关闭，输入题目内容后说明消失', (tester) async {
+    await openCapture(tester);
+
+    await submit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('填写题目文字或添加图片后保存。'), findsOneWidget);
+    expect(find.byType(forui.FDialog), findsOneWidget);
+
+    await fill(tester, stem: '求条件概率');
+    expect(find.text('填写题目文字或添加图片后保存。'), findsNothing);
+    expect(find.text('出处（可选）'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('题干与已有题目相同时选原题，不新建题目', (tester) async {
+    await openCapture(tester);
+    final existingId = await tester.runAsync(
+      () => scope!.chat.learning.capture(
+        stem: '求条件概率',
+        referenceSolution: '原题解法',
+      ),
+    );
+    await fill(tester, stem: '求条件概率');
+    await submit(tester);
+
+    await waitFor(tester, find.text('发现可能重复的题目'));
+    // 面板从底部滑上来，等它停住列表行才点得中。
+    await tester.pumpAndSettle();
+    expect(find.text('另存为新题'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('question-picker-$existingId')).first);
+    await pumpUntil(tester, () => opened.isNotEmpty);
+
+    expect(opened.single, existingId);
+    final questions = await storedQuestions(tester);
+    expect(questions, hasLength(1));
+    expect(questions.single.referenceSolution, '原题解法');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('发现重复时关掉面板等于放弃这次录入，题目数不变', (tester) async {
+    await openCapture(tester);
+    await tester.runAsync(() => scope!.chat.learning.capture(stem: '求条件概率'));
+    await fill(tester, stem: '求条件概率');
+    await submit(tester);
+    await waitFor(tester, find.text('发现可能重复的题目'));
+
+    // 面板可以从上方遮罩处关掉，等同于没有选择。
+    await tester.tapAt(const Offset(195, 40));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('发现可能重复的题目'), findsNothing);
+    expect(opened, isEmpty);
+    final questions = await storedQuestions(tester);
+    expect(questions, hasLength(1));
+    expect(find.byType(forui.FDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('题目没有写成时清掉已经存进图片目录的副本', (tester) async {
+    scope = await pumpAppScope(tester, home: const SizedBox.shrink());
+    final imagesDir = Directory(scope!.paths.imagesDir);
+    await tester.runAsync(() async {
+      await imagesDir.create(recursive: true);
+      await File(p.join(imagesDir.path, 'q-orphan.jpg'))
+          .writeAsBytes(const [1, 2, 3]);
+      // 名字对不上任何文件、路径为空的两条都只是跳过，不抛错。
+      await discardCapturedImages(scope!, [
+        'q-orphan.jpg',
+        'q-missing.jpg',
+        '',
+      ]);
+    });
+
+    expect(File(p.join(imagesDir.path, 'q-orphan.jpg')).existsSync(), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('相册选到两张图之后达到上限，移除一张才能再选', (tester) async {
+    final handle = tester.ensureSemantics();
+    const imagePickerChannel = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    // 每次取图给一张新的缓存副本：确认框选之后取图入口会删掉上一张原图。
+    final jpeg = img.encodeJpg(img.Image(width: 64, height: 48), quality: 95);
+    var next = 0;
+    messenger.setMockMethodCallHandler(imagePickerChannel, (call) async {
+      final file = File(p.join(directory.path, 'gallery-${next++}.jpg'))
+        ..writeAsBytesSync(jpeg);
+      return file.path;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(imagePickerChannel, null),
+    );
+
+    await openCapture(tester);
+    await addPhotoFromGallery(tester);
+    expect(find.text('已添加 1/2 张图片'), findsOneWidget);
+    await addPhotoFromGallery(tester);
+    expect(find.text('已添加 2/2 张图片'), findsOneWidget);
+    expect(find.bySemanticsLabel('移除图片'), findsNWidgets(2));
+
+    // 已经两张时不再打开选择器，先说明要移除一张。
+    await tester.tap(find.byKey(const ValueKey('capture-pick-gallery')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('最多添加 2 张图片，请先移除一张'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.bySemanticsLabel('移除图片').first);
+    await tester.pumpAndSettle();
+    expect(find.text('已添加 1/2 张图片'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(forui.FDialog), findsNothing);
+    expect(opened, isEmpty);
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
+}
