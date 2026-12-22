@@ -1,0 +1,297 @@
+package llmproxy
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/config"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
+)
+
+func TestEmbeddingParsersAndHelpers(t *testing.T) {
+	// parseEmbeddingPurpose 边界。
+	for _, tc := range []struct {
+		raw  string
+		want EmbeddingPurpose
+		ok   bool
+	}{
+		{"", "", false},
+		{"123", "", false},
+		{`"other"`, "", false},
+		{`"query"`, EmbeddingPurposeQuery, true},
+		{`"document"`, EmbeddingPurposeDocument, true},
+	} {
+		got, err := parseEmbeddingPurpose(json.RawMessage(tc.raw))
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("parseEmbeddingPurpose(%s) = (%q, %v), want (%q, ok=%v)", tc.raw, got, err, tc.want, tc.ok)
+		}
+	}
+
+	// parseEmbeddingDimensions 边界。
+	for _, tc := range []struct {
+		raw  string
+		want int
+		set  bool
+		ok   bool
+	}{
+		{"", 0, false, true},
+		{"0", 0, false, false},
+		{"-1", 0, false, false},
+		{`"8"`, 0, false, false},
+		{"8", 8, true, true},
+	} {
+		got, set, err := parseEmbeddingDimensions(json.RawMessage(tc.raw))
+		if (err == nil) != tc.ok || got != tc.want || set != tc.set {
+			t.Errorf("parseEmbeddingDimensions(%s) = (%d,%v,%v)", tc.raw, got, set, err)
+		}
+	}
+
+	// parseEmbeddingEncodingFormat 边界。
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"", "", true},
+		{`"float"`, "float", true},
+		{`"base64"`, "base64", true},
+		{`"int8"`, "", false},
+		{"123", "", false},
+	} {
+		got, err := parseEmbeddingEncodingFormat(json.RawMessage(tc.raw))
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("parseEmbeddingEncodingFormat(%s) = (%q, %v)", tc.raw, got, err)
+		}
+	}
+
+	// parseEmbedChunkByProtocol 未知协议。
+	if _, err := parseEmbedChunkByProtocol("grpc", nil, 1, 0); !errors.Is(err, errBadUpstream) {
+		t.Fatalf("未知协议期望 errBadUpstream，得到 %v", err)
+	}
+
+	// parseDashScopeEmbedChunk 错误分支。
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+		dims int
+	}{
+		{"非法JSON", "{", 1, 0},
+		{"条数不符", `{"embeddings":[]}`, 1, 0},
+		{"序号越界", `{"embeddings":[{"index":2,"embedding":[1,2]}]}`, 1, 0},
+		{"序号重复", `{"embeddings":[{"index":1,"embedding":[1,2]},{"index":1,"embedding":[3,4]}]}`, 2, 0},
+		{"缺失向量", `{"embeddings":[{"embedding":null}]}`, 1, 0},
+		{"非浮点数组", `{"embeddings":[{"embedding":"abc"}]}`, 1, 0},
+		{"维度不符", `{"embeddings":[{"embedding":[1,2]}]}`, 1, 3},
+	} {
+		if _, err := parseDashScopeEmbedChunk([]byte(tc.body), tc.want, tc.dims); !errors.Is(err, errBadUpstream) {
+			t.Errorf("DashScope %s: 期望 errBadUpstream，得到 %v", tc.name, err)
+		}
+	}
+
+	// parseEmbedChunk 错误分支。
+	if _, err := parseEmbedChunk([]byte(`{"data":[{"index":0,"embedding":[1]}]}`), 1, 2); !errors.Is(err, errBadUpstream) {
+		t.Fatal("OpenAI 维度不符应报错")
+	}
+
+	// encodeEmbeddingBase64 错误分支。
+	if _, err := encodeEmbeddingBase64(json.RawMessage(`null`)); !errors.Is(err, errBadUpstream) {
+		t.Fatalf("encodeEmbeddingBase64(null) 期望 errBadUpstream，得到 %v", err)
+	}
+
+	// chunkAllowance 与 allowanceReader 边界。
+	a := newChunkAllowance(4)
+	a.refund(0)
+	ar := allowanceReader{r: bytes.NewReader([]byte("1234")), a: a}
+	buf := make([]byte, 0)
+	if n, err := ar.Read(buf); n != 0 || err != nil {
+		t.Fatalf("零长缓冲期望 (0,nil)，得到 (%d,%v)", n, err)
+	}
+	got, err := io.ReadAll(ar)
+	if err != nil || string(got) != "1234" {
+		t.Fatalf("正好等于上限应正常 EOF: got=%q err=%v", got, err)
+	}
+	a2 := newChunkAllowance(3)
+	if _, err := io.ReadAll(allowanceReader{r: bytes.NewReader([]byte("1234")), a: a2}); !errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("超出上限 1 字节应返回 errResponseTooLarge，得到 %v", err)
+	}
+
+	// embedResult.failure 各分支与 embedBytes<=0。
+	if s := (embedResult{passthrough: &rawResponse{status: 429}}).failure(); s != "HTTP 429" {
+		t.Fatalf("期望 HTTP 429，得到 %q", s)
+	}
+	if s := (embedResult{err: errBadUpstream}).failure(); !strings.Contains(s, "嵌入响应不可用") {
+		t.Fatalf("unexpected failure: %q", s)
+	}
+	if s := (embedResult{err: errFirstOutputTimeout}).failure(); s != "首个有效输出超时" {
+		t.Fatalf("unexpected failure: %q", s)
+	}
+	if s := (embedResult{err: errors.New("io")}).failure(); s != "无法读取模型来源的响应" {
+		t.Fatalf("unexpected failure: %q", s)
+	}
+	if s := (embedResult{}).failure(); s != "" {
+		t.Fatalf("空结果期望空串，得到 %q", s)
+	}
+	if n := (&Proxy{cfg: config.LLMConfig{MaxResponseBytes: 0}}).embedBytes(); n != 0 {
+		t.Fatalf("MaxResponseBytes<=0 期望 0，得到 %d", n)
+	}
+}
+
+func newEmbedUnitProxy(t *testing.T, handler http.HandlerFunc, proto ProviderProtocol, dims, maxBatch int, maxResp int64, quota Quota) *Proxy {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	price := int64(100)
+	cat := &failingReloadCatalog{
+		providers: []ProviderRecord{{ID: "p1", BaseURL: srv.URL, Protocol: proto, Enabled: true}},
+		models: []ModelRecord{{
+			Name: "emb", Kind: KindEmbedding, Dimensions: dims, Enabled: true,
+			Routes: []Route{{ProviderID: "p1", UpstreamModel: "m1", MaxBatch: maxBatch, Enabled: true, InputPrice: &price}},
+		}},
+	}
+	r := NewRouter(cat, nil, log)
+	if err := r.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := baseConfig()
+	cfg.MicroYuanPerPoint = 100
+	cfg.MaxResponseBytes = maxResp
+	return NewRoutedHandler(cfg, r, quota, nil, time.UTC, log)
+}
+
+func callEmbeddings(p *Proxy, body string, keyID string, open bool) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/v1/llm/embeddings", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{UserID: "u1", KeyID: keyID}))
+	rec := httptest.NewRecorder()
+	if open {
+		p.OpenEmbeddings(rec, r)
+	} else {
+		p.Embeddings(rec, r, api.PostV1LlmEmbeddingsParams{})
+	}
+	return rec
+}
+
+func TestEmbeddingsEndpointErrors(t *testing.T) {
+	q := &stubPDFQuota{}
+	p := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,2]}],"usage":{"prompt_tokens":3,"total_tokens":3}}`))
+	}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+
+	// OpenEmbeddings 限流：burst 自动取 1，第二次请求被拒并返回 429。
+	p.SetOpenLimiter(httpx.New(0, 1, 0))
+	if rec := callEmbeddings(p, `{"model":"emb","input":"hi"}`, "k1", true); rec.Code != http.StatusOK {
+		t.Fatalf("开放门首笔请求期望 200，得到 %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := callEmbeddings(p, `{"model":"emb","input":"hi"}`, "k1", true); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("开放门限流期望 429，得到 %d", rec.Code)
+	}
+	p.SetOpenLimiter(nil)
+	// OpenEmbeddings 省略 purpose 与多带未知字段被放宽放行。
+	if rec := callEmbeddings(p, `{"model":"emb","input":"hi","user":"extra"}`, "k1", true); rec.Code != http.StatusOK {
+		t.Fatalf("开放门放宽请求期望 200，得到 %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 应用门参数校验。
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"缺purpose", `{"model":"emb","input":"hi"}`},
+		{"非法purpose", `{"model":"emb","input":"hi","purpose":"bad"}`},
+		{"缺input", `{"model":"emb","purpose":"query"}`},
+		{"超过maxInputs", `{"model":"emb","purpose":"query","input":["a","b","c","d","e","f","g","h","i"]}`},
+		{"非法dimensions", `{"model":"emb","purpose":"query","input":"a","dimensions":0}`},
+		{"dimensions不匹配", `{"model":"emb","purpose":"query","input":"a","dimensions":4}`},
+		{"非法encoding_format", `{"model":"emb","purpose":"query","input":"a","encoding_format":"int8"}`},
+		{"未知字段", `{"model":"emb","purpose":"query","input":"a","user":"x"}`},
+	} {
+		if rec := callEmbeddings(p, tc.body, "", false); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: 期望 400，得到 %d: %s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 额度不足 (429) 与预留错误 (500)。
+	q.reserveErr = &QuotaExceededError{Reason: QuotaReasonAccount}
+	if rec := callEmbeddings(p, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("额度不足期望 429，得到 %d", rec.Code)
+	}
+	q.reserveErr = errors.New("db down")
+	if rec := callEmbeddings(p, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("预留错误期望 500，得到 %d", rec.Code)
+	}
+
+	// 响应过大返回 502。
+	q.reserveErr = nil
+	pBig := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,2,3,4,5,6,7,8,9,10]}],"usage":{"prompt_tokens":3,"total_tokens":3}}`))
+	}, ProviderProtocolOpenAI, 0, 1, 32, q)
+	if rec := callEmbeddings(pBig, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusBadGateway {
+		t.Fatalf("响应超限期望 502，得到 %d", rec.Code)
+	}
+
+	// 多批并发：一批 401 时优先按 401 透传并标记 unbilled。
+	p401 := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+	if rec := callEmbeddings(p401, `{"model":"emb","purpose":"query","input":["a","b"]}`, "", false); rec.Code != http.StatusBadGateway {
+		t.Fatalf("上游 401 应转成 502，得到 %d", rec.Code)
+	}
+
+	// 路由缺价返回 503。
+	pNoPrice := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+	pNoPrice.router.current().models[0].Live[0].InputPrice = nil
+	if rec := callEmbeddings(pNoPrice, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("缺价路由期望 503，得到 %d", rec.Code)
+	}
+
+	// 非重试 400 原样透传。
+	p400 := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+	if rec := callEmbeddings(p400, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("上游 400 期望透传 400，得到 %d", rec.Code)
+	}
+
+	// 内存预算不足返回 429（errInstanceBusy）。
+	pBusy := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+	pBusy.mem = newByteBudget(1)
+	if rec := callEmbeddings(pBusy, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("内存不足期望 429，得到 %d", rec.Code)
+	}
+
+	// DashScope 协议要求 base64 返回时正确转换。
+	pDS := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"embeddings":[{"index":0,"embedding":[1.0,2.0]}],"usage":{"total_tokens":2}}`))
+	}, ProviderProtocolDashScope, 2, 1, 1<<20, q)
+	if rec := callEmbeddings(pDS, `{"model":"emb","purpose":"query","input":"a","encoding_format":"base64"}`, "", false); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"embedding":"`) {
+		t.Fatalf("DashScope base64 转换不符: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 上游响应无 usage 时仍按 0 计费且返回向量。
+	pNoUsage := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,2]}]}`))
+	}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+	if rec := callEmbeddings(pNoUsage, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusOK {
+		t.Fatalf("无 usage 响应期望 200，得到 %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 响应 JSON 结构损坏触发重试耗尽返回 502。
+	pBad := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
+	if rec := callEmbeddings(pBad, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusBadGateway {
+		t.Fatalf("不可用向量响应期望 502，得到 %d", rec.Code)
+	}
+}
