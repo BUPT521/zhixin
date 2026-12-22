@@ -1,4 +1,8 @@
+import 'dart:typed_data' show ByteData;
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -457,6 +461,52 @@ void main() {
     expect(
       find.descendant(of: horizontal, matching: find.byType(RawScrollbar)),
       findsNothing,
+    );
+  });
+
+  testWidgets('横向提示条画在表格外框下沿之外', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(app(wideBlocks['表格']!, scrollable: true));
+    await tester.pumpAndSettle();
+    final bar = tester.widget<RawScrollbar>(
+      find.descendant(
+        of: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+        ),
+        matching: find.byType(RawScrollbar),
+      ),
+    );
+    // 视口里侧的条压在表格最后一行上；条子的上沿对齐视口下沿，整条落在视口
+    // 之外，看起来接在表格最底下，而不是浮在最后一行中间。
+    expect(bar.thickness, greaterThan(0));
+    expect(bar.crossAxisMargin, -bar.thickness!);
+  });
+
+  testWidgets('深色表格的表头底色收进外框圆角里', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final boundaryKey = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundaryKey,
+        child: app(wideBlocks['表格']!, dark: true, scrollable: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final table = tester.getRect(find.byType(Table));
+    final raster = await _raster(tester, boundaryKey);
+    // 表格下面隔开一段取页面底色，避开表格外框正下方的横向提示条。
+    final page = raster.at(table.left + 1, table.bottom + 30);
+    // 圆角外面的一点应当是页面底色：表头底色按矩形铺时会从这里露出方角。
+    expect(
+      _distance(raster.at(table.left + 1, table.top + 1), page),
+      lessThan(12),
+    );
+    // 表头底色本身还在，只是被裁进了外框的圆角。
+    expect(
+      _distance(raster.at(table.left + 10, table.top + 3), page),
+      greaterThan(30),
     );
   });
 
@@ -1462,4 +1512,38 @@ void main() {
     expect(find.textContaining('==', findRichText: true), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
+
+/// 一张按 1 倍画出来的位图，按逻辑坐标取像素。
+class _Raster {
+  const _Raster(this.width, this.bytes);
+
+  final int width;
+  final ByteData bytes;
+
+  (int, int, int) at(double x, double y) {
+    final index = (y.round() * width + x.round()) * 4;
+    return (
+      bytes.getUint8(index),
+      bytes.getUint8(index + 1),
+      bytes.getUint8(index + 2),
+    );
+  }
+}
+
+int _distance((int, int, int) a, (int, int, int) b) =>
+    (a.$1 - b.$1).abs() + (a.$2 - b.$2).abs() + (a.$3 - b.$3).abs();
+
+/// 把整棵界面画成位图，用来核对只在像素上才看得出来的裁切与描边。
+Future<_Raster> _raster(WidgetTester tester, GlobalKey boundaryKey) async {
+  final boundary =
+      boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  late _Raster raster;
+  await tester.runAsync(() async {
+    final image = await boundary.toImage();
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    raster = _Raster(image.width, data!);
+    image.dispose();
+  });
+  return raster;
 }

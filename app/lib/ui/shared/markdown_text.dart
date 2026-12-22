@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderProxyBox, RenderTable;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -15,6 +16,9 @@ import '../design/zhixin_toast.dart';
 import 'markdown_extensions.dart';
 import 'streaming_markdown.dart';
 import 'streaming_reply.dart';
+
+/// 横向提示条的粗细，同时也是它挪到表格外框下沿之外的距离。
+const double _markdownScrollbarThickness = 2;
 
 /// 只给超出正文宽度的内容显示位置提示。保持滚动条不接收手势，
 /// 避免它与公式点按和文本长按选择争用触摸区域。
@@ -46,24 +50,112 @@ class _MarkdownScrollBehavior extends MaterialScrollBehavior {
     if (axisDirectionToAxis(details.direction) != Axis.horizontal) {
       return parent.buildScrollbar(context, child, details);
     }
+    // 表格的行底色按矩形铺，外框却是圆角，横向视口又不裁内容，圆角外面会
+    // 露出一个方角；见 [_TableCornerClip]。公式与代码块同样横向滚动，圆角
+    // 各不相同，同一层裁剪里只有画着表格时才生效。
+    final radius = GptMarkdownTheme.of(context).styleSheet.table?.borderRadius;
+    final content = radius == null
+        ? child
+        : _TableCornerClip(radius: radius, child: child);
     // 桌面端的 Markdown 表格已提供可拖动的滚动条。
     final existing = context.findAncestorWidgetOfExactType<Scrollbar>();
     if (details.controller == null ||
         existing?.controller == details.controller) {
-      return child;
+      return content;
     }
+    // 滚动条按约定画在视口里侧，横向会压在表格最后一行上，看着像浮在内容
+    // 中间；挪到外框下沿之外，才落在表格最底下。
     return RawScrollbar(
       controller: details.controller,
       thumbVisibility: true,
       interactive: false,
-      thickness: 2,
+      thickness: _markdownScrollbarThickness,
+      crossAxisMargin: -_markdownScrollbarThickness,
       radius: const Radius.circular(1),
       thumbColor: context.zhixin.colors.onSurfaceVariant.withValues(
         alpha: 0.45,
       ),
-      child: child,
+      child: content,
     );
   }
+}
+
+/// 把表格裁到它自己的圆角里。
+///
+/// 表格的外框画成圆角，行底色却按矩形铺：深色下表头底色比页面亮得多，方角
+/// 从圆角外框边缘露出来；浅色下表头底色本来就贴近页面底色，露出来也看不见。
+/// 横向视口在表格放得下时与表格同宽、放不下时正好裁在表格上，所以裁这一层
+/// 等于裁表格外框。
+///
+/// 只有子树里画着表格时才裁：公式与代码块也走横向滚动，它们各自的圆角与表格
+/// 不同，一并裁会削掉自己的角。
+class _TableCornerClip extends SingleChildRenderObjectWidget {
+  const _TableCornerClip({required this.radius, required super.child});
+
+  final Radius radius;
+
+  @override
+  _RenderTableCornerClip createRenderObject(BuildContext context) =>
+      _RenderTableCornerClip(radius);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderTableCornerClip renderObject,
+  ) {
+    renderObject.radius = radius;
+  }
+}
+
+class _RenderTableCornerClip extends RenderProxyBox {
+  _RenderTableCornerClip(this._radius);
+
+  Radius _radius;
+  bool _paintsTable = false;
+
+  set radius(Radius value) {
+    if (_radius == value) return;
+    _radius = value;
+    markNeedsPaint();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    _paintsTable = _containsTable(child);
+  }
+
+  static bool _containsTable(RenderObject? node) {
+    if (node == null) return false;
+    if (node is RenderTable) return true;
+    var found = false;
+    void visit(RenderObject element) {
+      if (found) return;
+      found = _containsTable(element);
+    }
+
+    node.visitChildren(visit);
+    return found;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_paintsTable) {
+      super.paint(context, offset);
+      return;
+    }
+    final bounds = Offset.zero & size;
+    context.pushClipRRect(
+      needsCompositing,
+      offset,
+      bounds,
+      RRect.fromRectAndRadius(bounds, _radius),
+      _paintContents,
+    );
+  }
+
+  void _paintContents(PaintingContext context, Offset offset) =>
+      super.paint(context, offset);
 }
 
 final RegExp _topLevelTaskItem = RegExp(
