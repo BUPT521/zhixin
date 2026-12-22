@@ -23,6 +23,7 @@ import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 import '../support/app_settle.dart';
 import '../support/docx_fixture.dart';
+import '../support/pptx_fixture.dart';
 import 'workspace_support.dart';
 
 void main() {
@@ -321,6 +322,32 @@ void main() {
       () => scope!.chat.discussion.records(),
     );
     expect(records, isEmpty, reason: '等待用户确认发送前不得写入讨论记录');
+  });
+
+  testWidgets('系统分享 PPTX 确认后写入四页材料并清理临时文件', (tester) async {
+    final pptx = File('${directory.path}/shared.pptx')
+      ..writeAsBytesSync(pptxFixture());
+    initialShare = {
+      'deliveryId': 'pptx-share-1',
+      'source': 'share',
+      'file': {
+        'path': pptx.path,
+        'name': '概率课程.pptx',
+        'mimeType': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      },
+    };
+    await pumpShell(tester);
+    await waitFor(tester, find.text('导入 PPT 演示文稿'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('无归属').last);
+    await waitFor(tester, find.byType(MaterialDetailPage));
+    final materials = await tester.runAsync(
+      () => scope!.library.material.list(),
+    );
+    expect(materials!.single.title, '概率课程');
+    expect(materials.single.sourceKind, MaterialSourceKind.pptx);
+    expect(materials.single.totalPages, 4);
+    expect(pptx.existsSync(), isFalse);
   });
 
   testWidgets('单份 Word 文档分享复用片段预览，确认后保存并清理临时文件', (tester) async {

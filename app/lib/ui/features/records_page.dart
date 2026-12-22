@@ -12,6 +12,7 @@ import '../design/theme.dart';
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../application/pdf_import.dart';
+import '../../application/text_import.dart';
 import '../../application/pptx_import.dart';
 import '../../application/learning_service.dart';
 import '../../application/user_failure.dart';
@@ -1622,7 +1623,7 @@ class _RecordsPageState extends State<RecordsPage>
     final choice = await showZhixinSheet<_MaterialImportChoice>(
       context: context,
       title: '材料与笔记',
-      subtitle: '新建一条笔记，或粘贴原文、从 Word、PDF、PPT 文件导入；都能搜索、引用与建立学习。',
+      subtitle: '新建一条笔记，或粘贴原文、从 Word、PDF、PPT、TXT、MD 文件导入；都能搜索、引用与建立学习。',
       detents: const [0.5, 0.75],
       builder: (sheet) => ZhixinSheetList(
         children: [
@@ -1663,6 +1664,13 @@ class _RecordsPageState extends State<RecordsPage>
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pptx),
               ),
+              ZhixinSheetOption(
+                key: const ValueKey('material-import-text'),
+                title: '从文本或 Markdown 导入',
+                subtitle: '选择 .txt 或 .md 文件',
+                onPress: () =>
+                    Navigator.of(sheet).pop(_MaterialImportChoice.text),
+              ),
             ],
           ),
         ],
@@ -1678,6 +1686,8 @@ class _RecordsPageState extends State<RecordsPage>
         await _importWord();
       case _MaterialImportChoice.pdf:
         await _importPdf();
+      case _MaterialImportChoice.text:
+        await _importTextFile();
       case _MaterialImportChoice.pptx:
         await _importPptx();
     }
@@ -1886,6 +1896,65 @@ class _RecordsPageState extends State<RecordsPage>
       );
     } finally {
       if (mounted) setState(() => _importingPdf = false);
+    }
+  }
+
+  Future<void> _importTextFile() async {
+    final scope = AppScope.of(context);
+    final service = scope.library.material;
+    final epoch = service.dataEpoch;
+    setState(() => _importingDocument = true);
+    try {
+      final file = await FilePicker.pickFile(
+        dialogTitle: '选择文本或 Markdown 文件',
+        type: FileType.custom,
+        allowedExtensions: const ['txt', 'md'],
+      );
+      if (file == null || !mounted) return;
+      final document = await TextImport.read(
+        file.name,
+        file.readAsByteStream(),
+      );
+      final goals = await scope.study.plan.goals();
+      if (!mounted) return;
+      final choice = await showGoalChoice(
+        context,
+        goals: goals,
+        initialGoalId: _goalId,
+        title: '导入文本材料',
+        note: '${file.name}，共 ${document.pages.length} 页。',
+      );
+      if (choice == null || !mounted) return;
+      final title = file.name
+          .replaceFirst(RegExp(r'\.(txt|md)$', caseSensitive: false), '')
+          .trim();
+      final id = await service.importMaterial(
+        title: title.isEmpty ? '文本材料' : title,
+        sourceRef: document.fileName,
+        pages: document.pages,
+        goalId: choice.goalId,
+        expectedEpoch: epoch,
+      );
+      if (mounted) await _openImportedMaterial(id);
+    } catch (error, stack) {
+      if (mounted) {
+        showToast(
+          context,
+          error is FormatException
+              ? error.message
+              : describeFailure(
+                  context,
+                  error,
+                  stack,
+                  action: '导入文本材料',
+                  kind: 'materials_import_text',
+                  kept: '已有材料没有改动',
+                  next: '请检查文件后重试',
+                ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importingDocument = false);
     }
   }
 
@@ -2466,7 +2535,7 @@ class _TextAction extends StatelessWidget {
 }
 
 /// 标题栏加号打开的新建方式：新建笔记或导入一份材料。
-enum _MaterialImportChoice { note, paste, word, pdf, pptx }
+enum _MaterialImportChoice { note, paste, word, pdf, pptx, text }
 
 /// 新建笔记时填的一份草稿：标题、正文与可选标签归属。
 class _NoteDraft {

@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../application/pdf_import.dart';
+import '../../application/pptx_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/models/material.dart' show MaterialSourceKind;
@@ -80,6 +81,7 @@ Future<bool> handleIncomingShare(
   }
 
   if (payload.file case final doc?) {
+    if (isPptxFile(doc.name)) return _handlePptxShare(context, scope, doc);
     if (isDocxFile(doc.name)) {
       return _handleDocxShare(context, scope, doc);
     }
@@ -91,7 +93,7 @@ Future<bool> handleIncomingShare(
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
-      showToast(context, '暂不支持这种文件格式，目前支持 .pdf、.docx、.txt、.md 文档和常见图片');
+      showToast(context, '暂不支持这种文件格式，目前支持 .pdf、.docx、.pptx、.txt、.md 文档和常见图片');
     }
     return false;
   }
@@ -130,6 +132,60 @@ Future<bool> handleIncomingShare(
       // 与带入新讨论相同：材料页的返回时机不属于分享接收过程。
       unawaited(openMaterial(context, materialId));
       return true;
+  }
+}
+
+Future<bool> _handlePptxShare(
+  BuildContext context,
+  AppScopeState scope,
+  ShareDocument doc,
+) async {
+  final service = scope.library.material;
+  final epoch = service.dataEpoch;
+  try {
+    final document = await PptxImport.read(
+      doc.name,
+      File(doc.path).openRead().map(Uint8List.fromList),
+    );
+    if (!context.mounted) return false;
+    final goals = await scope.study.plan.goals();
+    if (!context.mounted) return false;
+    final choice = await showGoalChoice(
+      context,
+      goals: goals,
+      title: '导入 PPT 演示文稿',
+      note: '${doc.name}，共 ${document.pages.length} 页。确认后保存到学习库。',
+    );
+    if (choice == null || !context.mounted) return false;
+    final title = p.basenameWithoutExtension(doc.name).trim();
+    final id = await service.importPptx(
+      document: document,
+      title: title.isEmpty ? 'PPT 演示文稿' : title,
+      goalId: choice.goalId,
+      expectedEpoch: epoch,
+    );
+    if (context.mounted) unawaited(openMaterial(context, id));
+    return true;
+  } catch (error, stack) {
+    if (context.mounted) {
+      showToast(
+        context,
+        error is FormatException
+            ? error.message
+            : describeFailure(
+                context,
+                error,
+                stack,
+                action: '导入 PPT',
+                kind: 'share_pptx',
+                kept: '已有材料没有改动',
+                next: '请检查文件后重试',
+              ),
+      );
+    }
+    return false;
+  } finally {
+    await _deleteTempFile(doc.path);
   }
 }
 

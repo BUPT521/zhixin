@@ -37,6 +37,7 @@ class MainActivity : FlutterFragmentActivity() {
         data object Image : IncomingKind()
         data object Docx : IncomingKind()
         data object Pdf : IncomingKind()
+        data object Pptx : IncomingKind()
         data class TextDoc(val preferredExtension: String) : IncomingKind()
         data object Unsupported : IncomingKind()
     }
@@ -68,6 +69,7 @@ class MainActivity : FlutterFragmentActivity() {
 
         private const val DOCX_MIME =
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        private const val PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         private const val PDF_MIME = "application/pdf"
         private val TEXT_MIMES = setOf("text/plain", "text/markdown", "text/x-markdown")
         private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
@@ -391,7 +393,7 @@ class MainActivity : FlutterFragmentActivity() {
         val uris = collectSharedUris(intent, action)
         if (text == null && uris.isEmpty()) {
             val mime = intent.type?.lowercase().orEmpty()
-            if (mime.startsWith("image/") || mime == DOCX_MIME || mime == PDF_MIME) {
+            if (mime.startsWith("image/") || mime == DOCX_MIME || mime == PDF_MIME || mime == PPTX_MIME) {
                 deliverSharePayload(
                     errorPayload("share", "read_failed", "没有收到可读取的文件内容"),
                     fromNewIntent,
@@ -476,7 +478,7 @@ class MainActivity : FlutterFragmentActivity() {
             return errorPayload(
                 source,
                 "unsupported_format",
-                "暂不支持这种文件格式，目前支持 .pdf、.docx、.txt、.md 文档和常见图片",
+                "暂不支持这种文件格式，目前支持 .pdf、.docx、.pptx、.txt、.md 文档和常见图片",
             )
         }
 
@@ -484,6 +486,7 @@ class MainActivity : FlutterFragmentActivity() {
             entries.any {
                 it.third.first is IncomingKind.Docx ||
                     it.third.first is IncomingKind.Pdf ||
+                    it.third.first is IncomingKind.Pptx ||
                     it.third.first is IncomingKind.TextDoc
             }
         if (hasDocument) {
@@ -502,19 +505,21 @@ class MainActivity : FlutterFragmentActivity() {
             val isDocx = kind is IncomingKind.Docx
             val maxBytes =
                 when (kind) {
-                    is IncomingKind.Docx -> MAX_DOCX_BYTES
+                    is IncomingKind.Docx, is IncomingKind.Pptx -> MAX_DOCX_BYTES
                     is IncomingKind.Pdf -> MAX_PDF_BYTES
                     else -> MAX_TEXT_BYTES
                 }
             val tooLargeMessage =
                 when (kind) {
                     is IncomingKind.Docx -> "Word 文件超过 16 MB 上限"
+                    is IncomingKind.Pptx -> "PPTX 文件超过 16 MB 上限"
                     is IncomingKind.Pdf -> "PDF 文件超过 32 MB 上限"
                     else -> "文本文件超过 4 MB 上限"
                 }
             val preferredExt =
                 when (kind) {
                     is IncomingKind.Docx -> ".docx"
+                    is IncomingKind.Pptx -> ".pptx"
                     is IncomingKind.Pdf -> ".pdf"
                     is IncomingKind.TextDoc -> kind.preferredExtension
                     else -> ""
@@ -526,6 +531,7 @@ class MainActivity : FlutterFragmentActivity() {
             val targetExt =
                 when {
                     fileName.lowercase().endsWith(".docx") -> ".docx"
+                    fileName.lowercase().endsWith(".pptx") -> ".pptx"
                     fileName.lowercase().endsWith(".pdf") -> ".pdf"
                     fileName.lowercase().endsWith(".md") -> ".md"
                     fileName.lowercase().endsWith(".markdown") -> ".md"
@@ -673,6 +679,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (ext == "docx" || mime == DOCX_MIME) {
             return IncomingKind.Docx
         }
+        if (ext == "pptx" || mime == PPTX_MIME) return IncomingKind.Pptx
         if (ext == "pdf" || mime == PDF_MIME) {
             return IncomingKind.Pdf
         }
@@ -695,7 +702,7 @@ class MainActivity : FlutterFragmentActivity() {
             if (lower.endsWith(".docx")) return trimmed
             return if (trimmed.isEmpty()) "分享的文档.docx" else "$trimmed.docx"
         }
-        if (lower.endsWith(".txt") ||
+        if (lower.endsWith(".pptx") || lower.endsWith(".txt") ||
             lower.endsWith(".md") ||
             lower.endsWith(".markdown") ||
             lower.endsWith(".pdf")
