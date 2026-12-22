@@ -85,6 +85,7 @@ class AppComposition {
     this.updates,
     this.onAccountNotice,
     this.databaseOpener,
+    this.syncFirstRoundImmediately = false,
     this.attachmentMaintenanceInterval =
         AppMaintenance.defaultMaintenanceInterval,
   });
@@ -106,6 +107,13 @@ class AppComposition {
   final BuddyAi? ai;
   final UpdateCheckService? updates;
   final bool Function() networkAllowedSource;
+
+  /// 装配好之后的第一轮自动同步是否立刻排期。
+  ///
+  /// 冷启动按 [SyncService.schedule] 的默认延迟排队，先让首屏与开库跑完；登录、
+  /// 退出与删号之后换空间新开的装配没有首屏要等，立即排一期，用户不必在空的
+  /// 首页上等下一档才看到拉回来的记录（ADR-0164）。
+  final bool syncFirstRoundImmediately;
 
   /// 启动之后补跑附件与回执回收的间隔；测试用较短的间隔核对周期执行。
   final Duration attachmentMaintenanceInterval;
@@ -638,7 +646,15 @@ class AppComposition {
         maintenance.refreshSearchIndexNow();
       }
       maintenance.scheduleAttachmentMaintenance();
-      if (networkAllowed) unawaited(_cloudSync!.schedule());
+      if (networkAllowed) {
+        unawaited(
+          _cloudSync!.schedule(
+            delay: syncFirstRoundImmediately
+                ? Duration.zero
+                : SyncService.defaultScheduleDelay,
+          ),
+        );
+      }
       maintenance.scheduleActiveReport();
       if (closing) return;
       _initialized = true;

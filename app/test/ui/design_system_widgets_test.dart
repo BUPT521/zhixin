@@ -550,6 +550,14 @@ void main() {
       expect(open, greaterThan(0));
 
       await tester.pumpWidget(_host(const BusyLine(visible: false)));
+      // 显示还不满最短显示时长：这一刻不收起，指示保持原样。
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.getSize(find.byType(BusyLine)).height, open);
+
+      // 停满之后才开始收起。
+      await tester.pump(
+        const ZhixinMotion().loadingHold - const Duration(milliseconds: 310),
+      );
       await tester.pump(const Duration(milliseconds: 60));
       final closing = tester.getSize(find.byType(BusyLine)).height;
       expect(closing, lessThan(open));

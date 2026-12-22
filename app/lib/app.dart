@@ -93,6 +93,13 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
   late String _spaceId = widget.spaceId;
   GlobalKey<AppScopeState> _scopeKey = GlobalKey<AppScopeState>();
   var _changingSpace = false;
+
+  /// 当前这一份作用域是不是换空间之后新开的。
+  ///
+  /// 登录、退出与删号都会换到一个新的空间并按新的 key 重开一次，新作用域的首轮
+  /// 同步立即排期；冷启动保持启动同步原有的延迟（ADR-0164）。
+  var _afterSpaceSwitch = false;
+
   Object? _spaceSwitchError;
   String? _spaceSwitchTargetId;
   var _spaceSwitchAdoptLocal = false;
@@ -376,6 +383,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       _spaceId = id;
       _themeMode = mode;
       _themeAccent = accent;
+      _afterSpaceSwitch = true;
       _scopeKey = GlobalKey<AppScopeState>();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -505,6 +513,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
                     // 完整引导只需要本地状态：先不等开库，第一帧就能显示登录页；
                     // 在首页补同意时首页本身要等数据，照常等。
                     waitForData: !showingOnboarding,
+                    afterSpaceSwitch: _afterSpaceSwitch,
                     child: SpaceSwitchScope(
                       switching: _changingSpace,
                       child: Stack(

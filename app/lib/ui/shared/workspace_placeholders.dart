@@ -183,7 +183,8 @@ class EmptyHint extends StatelessWidget {
 /// 留一档间距，紧跟在标题下面的可以传 [padding] 收掉。
 ///
 /// 出现与收起按高度展开：它插在表单、标题与列表之间，直接换行会让下面的内容
-/// 整块跳一档；系统要求减少动态效果时直接到终态。
+/// 整块跳一档；收起按 [ZhixinMotion.loadingHold] 推迟，几十毫秒就结束的操作
+/// 不会只闪一下（ADR-0164）；系统要求减少动态效果时直接到终态。
 class BusyLine extends StatelessWidget {
   const BusyLine({super.key, this.visible = true, this.padding});
 
@@ -195,13 +196,17 @@ class BusyLine extends StatelessWidget {
   Widget build(BuildContext context) {
     // 进度线出现与消失都按高度展开：它插在内容区上方，直接换行会让下面的标题、
     // 表单与列表整块跳一下。系统要求减少动态效果时 ExpandReveal 直接到终态。
-    return ExpandReveal(
+    return HoldVisible(
       visible: visible,
-      animateOnInit: true,
-      child: Padding(
-        padding:
-            padding ?? EdgeInsets.symmetric(vertical: context.zhixin.space.sm),
-        child: const forui.FProgress(),
+      builder: (context, shown) => ExpandReveal(
+        visible: shown,
+        animateOnInit: true,
+        child: Padding(
+          padding:
+              padding ??
+              EdgeInsets.symmetric(vertical: context.zhixin.space.sm),
+          child: const forui.FProgress(),
+        ),
       ),
     );
   }
@@ -291,6 +296,9 @@ class _AutoLoadMoreState extends State<AutoLoadMore> {
 }
 
 /// 列表底部“读取更多”的统一样式：正在读时转圈，否则给一个文字按钮。
+///
+/// 转圈同样按 [ZhixinMotion.loadingHold] 停满再换回按钮，翻得很快的一页不会
+/// 只闪一下（ADR-0164）。
 class LoadMoreFooter extends StatelessWidget {
   const LoadMoreFooter({
     super.key,
@@ -306,15 +314,18 @@ class LoadMoreFooter extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.only(top: context.zhixin.space.md),
     child: Center(
-      child: loading
-          ? const forui.FCircularProgress(size: .sm)
-          : forui.FButton(
-              variant: forui.FButtonVariant.outline,
-              size: forui.FButtonSizeVariant.sm,
-              mainAxisSize: MainAxisSize.min,
-              onPress: onPressed,
-              child: Text(label),
-            ),
+      child: HoldVisible(
+        visible: loading,
+        builder: (context, shown) => shown
+            ? const forui.FCircularProgress(size: .sm)
+            : forui.FButton(
+                variant: forui.FButtonVariant.outline,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: onPressed,
+                child: Text(label),
+              ),
+      ),
     ),
   );
 }

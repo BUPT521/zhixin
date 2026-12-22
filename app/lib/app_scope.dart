@@ -49,6 +49,7 @@ class AppScope extends StatefulWidget {
     this.onAgreeTerms,
     this.updates,
     this.waitForData = true,
+    this.afterSpaceSwitch = false,
     this.onAccountNotice,
     this.onTakeAccountNotice,
   });
@@ -72,6 +73,12 @@ class AppScope extends StatefulWidget {
   final Future<void> Function()? onAgreeTerms;
   final UpdateCheckService? updates;
   final bool waitForData;
+
+  /// 这一份作用域是登录、退出或删号之后换空间新开的：首轮同步不等启动延迟，
+  /// 开库完成就排一期，用户不必在空的首页上再等一档才看到拉回来的记录
+  /// （ADR-0164）。
+  final bool afterSpaceSwitch;
+
   final void Function(String notice)? onAccountNotice;
   final String Function()? onTakeAccountNotice;
   final Clock? clock;
@@ -105,6 +112,7 @@ class AppScopeState extends State<AppScope> {
     ai: widget.ai,
     updates: widget.updates,
     onAccountNotice: widget.onAccountNotice,
+    syncFirstRoundImmediately: widget.afterSpaceSwitch,
   );
 
   late final AppSpaceCoordinator _spaces = _composition.spaceCoordinator;

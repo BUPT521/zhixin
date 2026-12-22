@@ -141,6 +141,13 @@ class ZhixinMotion {
   /// 生成中的三点提示走完一轮的时长；它只在生成期间循环。
   Duration get streaming => const Duration(milliseconds: 900);
 
+  /// 加载指示的最短显示时长。
+  ///
+  /// 一次读库或一次同步往往只要几十毫秒，指示出现即消失，读起来是画面闪了
+  /// 一下，而不是“这里已经好了一次”。凡是只在等待期间出现的指示，出现之后
+  /// 至少停这一档，不跟着操作结束立刻收起（ADR-0164）。
+  Duration get loadingHold => const Duration(milliseconds: 400);
+
   /// 位置与尺寸变化：起步利落、收尾绵长柔和，停下时不过冲。
   Curve get move => const Cubic(0.22, 1.0, 0.36, 1.0);
 

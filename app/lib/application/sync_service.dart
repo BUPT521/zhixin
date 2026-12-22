@@ -275,6 +275,9 @@ class SyncService {
   Timer? _timer;
   int _scheduleEpoch = 0;
 
+  /// 写入之后默认隔一档再排期：连续编辑合成一轮推送，不必每写一次发一次请求。
+  static const Duration defaultScheduleDelay = Duration(seconds: 5);
+
   int _databaseEpoch() => _databaseEpochSource?.call() ?? 0;
 
   /// 换库之后旧代次的同步与附件核对都不能再写库。
@@ -416,7 +419,7 @@ class SyncService {
   /// [keepBackoff] 为真时沿用当前的重试档位：暂停结束补排不能把连续瞬时
   /// 失败后的退避间隔重置回五秒，新提交触发的排期则从五秒重新开始。
   Future<void> schedule({
-    Duration delay = const Duration(seconds: 5),
+    Duration delay = defaultScheduleDelay,
     bool keepBackoff = false,
   }) async {
     _cancelSchedule();
