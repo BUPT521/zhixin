@@ -1,0 +1,538 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
+import 'package:zhixin/app_services.dart';
+import 'package:zhixin/application/material_service.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
+
+import '../support/ui_harness.dart';
+import 'workspace_support.dart';
+
+/// 材料阅读页的顶栏更多菜单：哪些操作按来源给、删除与更正记录、本页题目、
+/// 笔记来源，以及读不到这份材料时的说明与返回。
+void main() {
+  registerWorkspaceTests();
+
+  /// 轮询到目标控件出现；页面读取都在真异步区里完成。
+  Future<void> pumpUntil(
+    WidgetTester tester,
+    Finder finder, {
+    int rounds = 480,
+  }) async {
+    for (var round = 0; round < rounds; round++) {
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      if (finder.evaluate().isNotEmpty) return;
+    }
+    fail('等待界面出现超时：$finder');
+  }
+
+  Future<void> finishTransition(WidgetTester tester) => tester.pumpAndSettle(
+    const Duration(milliseconds: 100),
+    EnginePhase.sendSemanticsUpdate,
+    const Duration(seconds: 5),
+  );
+
+  Future<GlobalKey<NavigatorState>> pumpShell(WidgetTester tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    scope = await pumpAppScope(
+      tester,
+      size: const Size(390, 1400),
+      navigator: navigator,
+    );
+    return navigator;
+  }
+
+  Future<void> pushDetail(
+    WidgetTester tester,
+    GlobalKey<NavigatorState> navigator,
+    String materialId,
+  ) async {
+    unawaited(
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => MaterialDetailPage(materialId: materialId),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  Finder moreMenu() => find.byWidgetPredicate(
+    (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+  );
+
+  /// 打开顶栏“更多”，读到菜单项之后返回。
+  Future<void> openMoreMenu(WidgetTester tester) async {
+    await tester.tap(moreMenu());
+    await pumpUntil(tester, find.text('归属'));
+    await finishTransition(tester);
+  }
+
+  /// 点菜单以外的遮罩收起浮层，回到阅读页。
+  Future<void> dismissMenu(WidgetTester tester) async {
+    await tester.tapAt(const Offset(16, 420));
+    await finishTransition(tester);
+  }
+
+  testWidgets('更多菜单按材料来源给操作：PDF 有精细解析，笔记是编辑笔记', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String textId;
+    late String pdfId;
+    late String noteId;
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      textId = await material.create(title: '纯文本讲义');
+      await material.addPage(
+        materialId: textId,
+        pageNo: 1,
+        content: '纯文本的第一页正文。',
+      );
+      pdfId = await material.create(
+        title: 'PDF 讲义',
+        kind: MaterialSourceKind.pdf,
+      );
+      await material.addPage(
+        materialId: pdfId,
+        pageNo: 1,
+        content: 'PDF 的第一页轻量正文。',
+      );
+      noteId = await material.create(
+        title: '我的笔记',
+        kind: MaterialSourceKind.manual,
+      );
+      await material.addPage(materialId: noteId, pageNo: 1, content: '笔记的正文。');
+    });
+
+    // 普通材料：更正这一页；没有 PDF 才有的两项，也没有编辑笔记。
+    await pushDetail(tester, navigator, textId);
+    await pumpUntil(tester, find.text('纯文本的第一页正文。'));
+    await openMoreMenu(tester);
+    for (final label in ['本页题目', '页内查找', '更正这一页', '更正记录', '归属', '删除材料']) {
+      expect(find.text(label), findsOneWidget, reason: '菜单里没有 $label');
+    }
+    expect(find.text('精细解析这一页'), findsNothing);
+    expect(find.text('编辑笔记'), findsNothing);
+    await dismissMenu(tester);
+    navigator.currentState!.pop();
+    await finishTransition(tester);
+
+    // PDF 材料：多出精细解析这一页与按范围解析；点范围入口先要登录。
+    await pushDetail(tester, navigator, pdfId);
+    await pumpUntil(tester, find.text('PDF 的第一页轻量正文。'));
+    await openMoreMenu(tester);
+    expect(find.text('精细解析这一页'), findsOneWidget);
+    expect(find.text('按范围精细解析与进度'), findsOneWidget);
+    expect(find.text('更正这一页'), findsOneWidget);
+    await tester.tap(find.text('按范围精细解析与进度'));
+    await pumpUntil(tester, find.text('请先登录后再精细解析'));
+    expect(find.byType(forui.FDialog), findsNothing);
+    await finishTransition(tester);
+    navigator.currentState!.pop();
+    await finishTransition(tester);
+
+    // 笔记：菜单里只有编辑笔记，没有更正这一页。
+    await pushDetail(tester, navigator, noteId);
+    await pumpUntil(tester, find.text('笔记的正文。'));
+    await openMoreMenu(tester);
+    expect(find.text('编辑笔记'), findsOneWidget);
+    expect(find.text('更正这一页'), findsNothing);
+    expect(find.text('更正记录'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PDF 空页发起精细解析：取消不写，确认后失败只提示且正文不变', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String pdfId;
+    await tester.runAsync(() async {
+      // 扫描页没有文字层：导入时允许空正文，这里按同一条写入路径造出来。
+      pdfId = await scope!.library.material.importMaterial(
+        title: '扫描版讲义',
+        kind: MaterialSourceKind.pdf,
+        pages: const [
+          (
+            pageNo: 1,
+            content: '',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
+    });
+    await pushDetail(tester, navigator, pdfId);
+    await pumpUntil(tester, find.text('这一页还没有原文。'));
+    // PDF 的空页给的是精细解析这一页，不是“添加一页”。
+    expect(find.text('添加一页'), findsNothing);
+
+    await tester.tap(find.text('精细解析这一页'));
+    await pumpUntil(tester, find.text('开始精细解析'));
+    expect(find.textContaining('将上传原 PDF'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await finishTransition(tester);
+    expect(find.byType(forui.FDialog), findsNothing);
+    expect(find.byType(forui.FToast), findsNothing);
+
+    // 确认之后才发起：原件不在本机时只提示一句，轻量正文原样留着。
+    await tester.tap(find.text('精细解析这一页'));
+    await pumpUntil(tester, find.text('开始精细解析'));
+    await tester.tap(find.text('开始精细解析'));
+    await pumpUntil(
+      tester,
+      find.textContaining(RegExp('原始 PDF 文件不在本机|尚未允许联网|需要登录')),
+    );
+    expect(find.text('这一页还没有原文。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('删除材料：取消则保留，确认后移入回收站并返回上一页', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      materialId = await scope!.library.material.create(title: '要删的讲义');
+      await scope!.library.material.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '这一段会随材料进回收站。',
+      );
+    });
+    await pushDetail(tester, navigator, materialId);
+    await pumpUntil(tester, find.text('这一段会随材料进回收站。'));
+
+    await openMoreMenu(tester);
+    await tester.tap(find.text('删除材料'));
+    await pumpUntil(tester, find.text('删除「要删的讲义」'));
+    expect(find.text('材料与它的页码会移入回收站，保留 14 天，可以在“我的 → 回收站”还原。'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await finishTransition(tester);
+    final kept = await tester.runAsync(
+      () => scope!.library.material.byId(materialId),
+    );
+    expect(kept, isNotNull);
+    expect(find.byType(MaterialDetailPage), findsOneWidget);
+
+    // 再点一次确认删除：材料进回收站，阅读页退回上一级，提示条给撤销。
+    await openMoreMenu(tester);
+    await tester.tap(find.text('删除材料'));
+    await pumpUntil(tester, find.text('删除「要删的讲义」'));
+    await tester.tap(find.text('删除'));
+    await pumpUntil(tester, find.text('已把材料移入回收站'));
+    expect(
+      find.descendant(of: find.byType(forui.FToast), matching: find.text('撤销')),
+      findsOneWidget,
+    );
+    await finishTransition(tester);
+    expect(find.byType(MaterialDetailPage), findsNothing);
+    final listed = await tester.runAsync(() => scope!.library.material.list());
+    expect(listed, isEmpty);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('空正文的一页：本页题目只提示、更正记录说明为空、空页给添加一页', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      materialId = await scope!.library.material.importMaterial(
+        title: '待补正文的讲义',
+        pages: const [
+          (
+            pageNo: 1,
+            content: '',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
+    });
+    await pushDetail(tester, navigator, materialId);
+    await pumpUntil(tester, find.text('这一页还没有原文。'));
+    // 普通材料的空页给“添加一页”，与 PDF 的精细解析分开。
+    expect(find.text('添加一页'), findsOneWidget);
+
+    // 本页没有关联题目：只提示一句，不打开题目面板。
+    await openMoreMenu(tester);
+    await tester.tap(find.text('本页题目'));
+    await pumpUntil(tester, find.text('第 1 页暂无关联题目'));
+    expect(find.text('第 1 页的题目'), findsNothing);
+
+    // 更正记录为空：面板里写一句没有可撤销的近期更正。
+    await openMoreMenu(tester);
+    await tester.tap(find.text('更正记录'));
+    await pumpUntil(tester, find.text('这一页暂无可撤销的近期更正。'));
+    expect(find.text('第 1 页的更正记录'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await finishTransition(tester);
+    expect(find.text('这一页暂无可撤销的近期更正。'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('还没有页码的材料：普通材料给添加一页，Word 材料只说明', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String textId;
+    late String docxId;
+    await tester.runAsync(() async {
+      textId = await scope!.library.material.create(title: '空讲义');
+      docxId = await scope!.library.material.create(
+        title: '空 Word 讲义',
+        kind: MaterialSourceKind.docx,
+      );
+    });
+
+    await pushDetail(tester, navigator, textId);
+    await pumpUntil(tester, find.text('这份材料还没有原文'));
+    expect(find.text('补充这一页的原文之后，可以引用原文或从这一页开始讨论。'), findsOneWidget);
+    expect(find.text('添加一页'), findsOneWidget);
+    navigator.currentState!.pop();
+    await finishTransition(tester);
+
+    // Word 材料的片段随导入写入，空态里不再给添加入口。
+    await pushDetail(tester, navigator, docxId);
+    await pumpUntil(tester, find.text('这份材料还没有原文'));
+    expect(find.text('Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'), findsOneWidget);
+    expect(find.text('添加一页'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('笔记详情列出来源，点来源回到原讨论', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String noteId;
+    await tester.runAsync(() async {
+      final conversationId = await scope!.chat.discussion.createConversation(
+        title: '来源讨论',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.user,
+        content: '这条回答要转存成笔记。',
+      );
+      final note = await scope!.library.material.writeNote(
+        title: '带来源的笔记',
+        content: '笔记正文第一段。',
+        originTable: 'message',
+        originId: message.id,
+        summary: '存为笔记：带来源的笔记',
+      );
+      noteId = note.materialId;
+    });
+    await pushDetail(tester, navigator, noteId);
+    await pumpUntil(tester, find.text('来源'));
+    expect(find.text('讨论《来源讨论》里的一条回答'), findsOneWidget);
+    expect(find.text('这条回答转存进这份笔记'), findsOneWidget);
+
+    // 点来源回到它所在的讨论，笔记页留在下一层。
+    await tester.tap(find.text('讨论《来源讨论》里的一条回答'));
+    await pumpUntil(tester, find.byType(DiscussionPage));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('笔记正文可以就地编辑，正文为空时留在对话框里说明', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String noteId;
+    await tester.runAsync(() async {
+      final note = await scope!.library.material.writeNote(
+        title: '可编辑的笔记',
+        content: '原来的笔记正文。',
+      );
+      noteId = note.materialId;
+    });
+    await pushDetail(tester, navigator, noteId);
+    await pumpUntil(tester, find.text('原来的笔记正文。'));
+
+    await openMoreMenu(tester);
+    await tester.tap(find.text('编辑笔记'));
+    await pumpUntil(tester, find.byKey(const ValueKey('note-edit-content')));
+    await finishTransition(tester);
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('note-edit-content')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(field).controller.text, '原来的笔记正文。');
+
+    // 正文清空之后保存：说明写在字段下方，对话框不关闭。
+    await tester.enterText(field, '   ');
+    await tester.tap(find.text('保存'));
+    await finishTransition(tester);
+    expect(find.text('写一点正文再保存。'), findsOneWidget);
+
+    await tester.enterText(field, '编辑之后的笔记正文。');
+    await tester.tap(find.text('保存'));
+    await pumpUntil(tester, find.text('已保存笔记'));
+    expect(
+      find.descendant(of: find.byType(forui.FToast), matching: find.text('撤销')),
+      findsOneWidget,
+    );
+    await pumpUntil(tester, find.text('编辑之后的笔记正文。'));
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('更正记录列出这一页的近期更正，面板里点撤销恢复原文', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      materialId = await material.create(title: '有更正记录的讲义');
+      await material.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '更正之前的原文。',
+      );
+      final page = await material.page(materialId, 1);
+      await material.correctPage(page: page!, corrected: '更正之后的原文。');
+    });
+    await pushDetail(tester, navigator, materialId);
+    await pumpUntil(tester, find.text('更正之后的原文。'));
+
+    await openMoreMenu(tester);
+    await tester.tap(find.text('更正记录'));
+    await pumpUntil(tester, find.text('第 1 页的更正记录'));
+    await finishTransition(tester);
+    expect(find.text('更正材料第 1 页'), findsOneWidget);
+
+    // 面板里的撤销同时收起面板，正文按订阅读回更正之前的内容。
+    await tester.tap(find.text('撤销'));
+    await pumpUntil(tester, find.text('更正之前的原文。'));
+    await finishTransition(tester);
+    expect(find.text('更正材料第 1 页'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('读不到这份材料时就地说明并保留骨架，点重试重新订阅', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      materialId = await scope!.library.material.create(title: '读不出来的讲义');
+    });
+    final failing = _FailingMaterialService(scope!.library.material);
+    _replaceLibrary(material: failing);
+    await pushDetail(tester, navigator, materialId);
+
+    await pumpUntil(tester, find.textContaining('读取这份材料没有完成'));
+    expect(find.textContaining('材料与页面没有改动'), findsOneWidget);
+    // 首读没有结果：仍用骨架占位，不把页面换成另一句结论。
+    expect(find.byType(ListSkeleton), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+    expect(failing.watchMaterialCalls, 1);
+
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    expect(failing.watchMaterialCalls, 2);
+    // 按钮的按下动画与提示条的定时器要在用例结束前走完。
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('阅读中的材料被删除时显示未找到，返回回到上一级', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      materialId = await scope!.library.material.create(title: '会被删掉的讲义');
+      await scope!.library.material.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '删除之前读到的一页。',
+      );
+    });
+    await pushDetail(tester, navigator, materialId);
+    await pumpUntil(tester, find.text('删除之前读到的一页。'));
+
+    // 页面之外的删除由订阅读到空值，页面换成“未找到”与返回，不再留着旧正文。
+    await tester.runAsync(() => scope!.library.material.delete(materialId));
+    await pumpUntil(tester, find.text('未找到这份材料'));
+    expect(find.text('它可能已经被删除，可以返回材料列表重新选择。'), findsOneWidget);
+    await tester.tap(find.text('返回'));
+    await finishTransition(tester);
+    expect(find.byType(MaterialDetailPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('阅读进度写不进去时不打断阅读', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String materialId;
+    await tester.runAsync(() async {
+      materialId = await scope!.library.material.create(title: '进度写不进的讲义');
+      await scope!.library.material.addPage(
+        materialId: materialId,
+        pageNo: 1,
+        content: '阅读进度失败也照样显示的正文。',
+      );
+    });
+    _replaceLibrary(material: _FailingMarkReadService(scope!.library.material));
+    await pushDetail(tester, navigator, materialId);
+    await pumpUntil(tester, find.text('阅读进度失败也照样显示的正文。'));
+    expect(find.textContaining('读取这份材料没有完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+/// 只替换页面经 AppScope 取到的材料服务，其余服务保持原样。
+void _replaceLibrary({required MaterialService material}) {
+  final current = scope!.services;
+  final library = current.library;
+  scope!.testing.replaceServices(
+    AppServices(
+      chat: current.chat,
+      study: current.study,
+      library: LibraryServices(
+        material: material,
+        search: library.search,
+        searchIndexFactory: library.searchIndexFactory,
+      ),
+      memory: current.memory,
+      settings: current.settings,
+      data: current.data,
+      account: current.account,
+    ),
+  );
+}
+
+/// 材料服务替身：材料订阅按失败返回，用来走读不到这份材料的那一支。
+class _FailingMaterialService extends MaterialService {
+  _FailingMaterialService(MaterialService inner)
+    : super(
+        materials: inner.materials,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+        receipts: inner.receipts,
+        account: inner.account,
+        assets: inner.assets,
+      );
+
+  int watchMaterialCalls = 0;
+
+  @override
+  Stream<Material?> watchMaterial(String id) {
+    watchMaterialCalls++;
+    return Stream<Material?>.error(StateError('测试注入：材料读取失败'));
+  }
+}
+
+/// 材料服务替身：写阅读进度失败，其余访问照常转发。
+class _FailingMarkReadService extends MaterialService {
+  _FailingMarkReadService(MaterialService inner)
+    : super(
+        materials: inner.materials,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+        receipts: inner.receipts,
+        account: inner.account,
+        assets: inner.assets,
+      );
+
+  @override
+  Future<void> markRead(String materialId, int pageNo) async =>
+      throw StateError('测试注入：阅读进度写入失败');
+}
