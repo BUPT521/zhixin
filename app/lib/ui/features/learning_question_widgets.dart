@@ -572,9 +572,15 @@ class QuizDraftImages extends StatelessWidget {
 
 /// 只读的作答图片：按内容哈希取本机缓存文件，点缩略图预览。
 class QuizAttemptImages extends StatelessWidget {
-  const QuizAttemptImages({super.key, required this.hashes, this.size = 60});
+  const QuizAttemptImages({
+    super.key,
+    required this.hashes,
+    this.size = 60,
+    this.label = '查看作答图片',
+  });
 
   final List<String> hashes;
+  final String label;
   final double size;
 
   @override
@@ -592,7 +598,7 @@ class QuizAttemptImages extends StatelessWidget {
             key: ValueKey('learning-answer-image-$index'),
             path: paths[index],
             size: size,
-            label: '查看作答图片',
+            label: label,
           ),
       ],
     );

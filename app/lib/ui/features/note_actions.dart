@@ -44,15 +44,24 @@ Future<void> openSaveQuestionAsNote(
   }
   if (!context.mounted) return;
   final question = view.question;
-  final attempt = view.attempts
-      .where((item) => item.submitted && item.deletedAt == null)
-      .firstOrNull;
+  final draft = view.openAttempt;
+  final hasDraft =
+      draft != null &&
+      (draft.answerText.trim().isNotEmpty ||
+          draft.approach.trim().isNotEmpty ||
+          draft.imageHashes.isNotEmpty);
+  final attempt = hasDraft
+      ? draft
+      : view.attempts
+            .where((item) => item.submitted && item.deletedAt == null)
+            .firstOrNull;
   final title = questionNoteTitle(question);
   final content = questionNoteContent(question, attempt);
   try {
     final written = await scope.library.material.writeNote(
       title: title,
       content: content,
+      imageHashes: {...question.imageHashes, ...?attempt?.imageHashes}.toList(),
       goalId: question.goalId,
       originTable: 'question',
       originId: question.id,
@@ -111,19 +120,22 @@ String questionNoteContent(Question question, Attempt? attempt) {
   final buffer = StringBuffer();
   final stem = question.stem.trim();
   buffer.write('题干\n');
-  buffer.write(stem.isEmpty ? '（这道题只有题图，题干为空）' : stem);
+  buffer.write(stem.isEmpty ? '（见附图）' : stem);
   if (attempt == null) {
     buffer.write('\n\n这份笔记记的是题目本身，还没有提交过作答。');
     return buffer.toString();
   }
   final answer = attempt.answerText.trim();
-  buffer.write('\n\n我的作答\n');
-  buffer.write(answer.isEmpty ? '（这次作答没有写文字）' : answer);
+  buffer.write(attempt.submitted ? '\n\n我的作答\n' : '\n\n作答草稿\n');
+  buffer.write(
+    answer.isEmpty && attempt.imageHashes.isNotEmpty ? '（见附图）' : answer,
+  );
   final approach = attempt.approach.trim();
   if (approach.isNotEmpty) {
     buffer.write('\n\n思路\n');
     buffer.write(approach);
   }
+  if (!attempt.submitted) return buffer.toString();
   final points = <String>[];
   final modelResult = attempt.modelResult;
   if (modelResult != null && modelResult != AttemptModelResult.unknown) {

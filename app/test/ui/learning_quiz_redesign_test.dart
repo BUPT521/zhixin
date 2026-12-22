@@ -1765,9 +1765,25 @@ void main() {
 
   testWidgets('更多菜单的“存为笔记”写入来源指向题目的笔记并可撤销', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
-    final questionId = (await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '把这道题存成笔记'),
-    ))!;
+    final questionId = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final questionPhoto = File('${directory.path}/stem.jpg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+      final answerPhoto = File('${directory.path}/draft.jpg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 10, height: 10)));
+      final id = await learning.capture(
+        stem: '把这道题存成笔记',
+        imagePaths: [questionPhoto.path],
+      );
+      final attempt = await learning.openAttempt(id);
+      await learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '尚未提交的解答',
+        approach: '先画图',
+        imageHashes: await learning.storeAnswerImages([answerPhoto.path]),
+      );
+      return id;
+    }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
     await openLearningMenu(tester);
@@ -1786,6 +1802,9 @@ void main() {
     }))!;
     expect(stored.note.title, '把这道题存成笔记');
     expect(stored.page!.content, contains('题干'));
+    expect(stored.page!.content, contains('尚未提交的解答'));
+    expect(stored.page!.content, contains('先画图'));
+    expect(stored.page!.imageHashes, hasLength(2));
     final origins = await tester.runAsync(
       () => selectRows(
         scope!.testing.db,

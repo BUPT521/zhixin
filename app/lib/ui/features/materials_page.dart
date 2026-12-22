@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'learning_question_widgets.dart' show QuizAttemptImages;
+
 import 'dart:io';
 
 import 'package:forui/forui.dart' as forui;
@@ -1045,7 +1048,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
             ),
           ),
-        if (imageHash.isNotEmpty)
+        if (material.sourceKind == MaterialSourceKind.manual &&
+            page != null &&
+            page.imageHashes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: QuizAttemptImages(hashes: page.imageHashes, label: '查看笔记图片'),
+          )
+        else if (imageHash.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: _pageImage(context, theme, pageNo, imageHash),

@@ -1710,8 +1710,12 @@ class _LearningPageState extends State<LearningPage>
       ZhixinMenuItem(
         label: '存为笔记',
         enabled: !_busy,
-        onSelected: () =>
-            unawaited(openSaveQuestionAsNote(context, widget.questionId)),
+        onSelected: () async {
+          if (!_submittedView && _hasPendingDraft && !await _saveDraft()) {
+            return;
+          }
+          if (mounted) await openSaveQuestionAsNote(context, widget.questionId);
+        },
       ),
       ZhixinMenuItem(
         label: '删除题目',
