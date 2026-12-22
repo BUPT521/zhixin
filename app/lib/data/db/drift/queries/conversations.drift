@@ -101,27 +101,9 @@ INSERT INTO conversation
   (id, attempt_id, title, created_at, updated_at, deleted_at)
 VALUES (:id, :attemptId, :title, :stamp, :stamp, NULL);
 
-recordLastMessageTime:
+touchConversation:
 UPDATE conversation SET updated_at = :stamp
 WHERE id = :conversationId AND deleted_at IS NULL;
-
-setConversationGoal:
-UPDATE conversation SET updated_at = :stamp
-WHERE id = :conversationId AND deleted_at IS NULL;
-
-setConversationMaterial:
-UPDATE conversation SET updated_at = :stamp
-WHERE id = :conversationId AND deleted_at IS NULL;
-
-softDeleteConversation:
-UPDATE conversation SET deleted_at = :stamp,
-  updated_at = :stamp
-WHERE id = :conversationId AND deleted_at IS NULL;
-
-restoreConversation:
-UPDATE conversation SET deleted_at = NULL,
-  updated_at = :stamp
-WHERE id = :conversationId;
 
 conversationForRestore:
 SELECT title, attempt_id, deleted_at

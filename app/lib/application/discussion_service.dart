@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_prompt.dart';
 import '../ai/llm_client.dart';
@@ -1205,7 +1203,7 @@ class DiscussionService {
         transaction: txn,
       );
       await undo.createdTree('material', materialId);
-      await _writeNoteImages(txn, materialId, images);
+      await materials.setNoteImages(txn, materialId, images);
       await putLink(
         txn,
         'origin',
@@ -1327,7 +1325,7 @@ class DiscussionService {
       transaction: txn,
     );
     if (merged.length != page.imageHashes.length) {
-      await _writeNoteImages(txn, targetNoteId, merged);
+      await materials.setNoteImages(txn, targetNoteId, merged);
     }
     await putLink(
       txn,
@@ -1350,23 +1348,6 @@ class DiscussionService {
       appended: true,
       title: record.title,
     );
-  }
-
-  /// 把消息图片写进笔记第 1 页的 `image_hashes_json`；同一批哈希只写一次。
-  Future<void> _writeNoteImages(
-    WriteTransaction txn,
-    String materialId,
-    List<String> images,
-  ) async {
-    final hashes = <String>[
-      for (final hash in images)
-        if (hash.trim().isNotEmpty) hash.trim(),
-    ];
-    if (hashes.isEmpty) return;
-    final pageId = materialPageId(materialId, 1);
-    await txn.updateValues('material_page', pageId, {
-      'image_hashes_json': jsonEncode(hashes),
-    });
   }
 
   /// 笔记标题：正文首个有文字的行，去掉 Markdown 标题与引用标记；没有时用

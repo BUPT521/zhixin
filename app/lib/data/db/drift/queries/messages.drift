@@ -30,12 +30,6 @@ WHERE conversation_id = :conversationId AND deleted_at IS NULL
 ORDER BY created_at DESC, id DESC
 LIMIT :rowLimit;
 
-firstUserMessageOf:
-SELECT * FROM message
-WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
-ORDER BY created_at ASC, id ASC
-LIMIT 1;
-
 -- 一道题各次作答专属求助线程里的消息：求助线程经 conversation.attempt_id 显式
 -- 关联作答（ADR-0155），不再从消息行上猜题目。
 messagesForQuestionHelpThreads:
@@ -56,12 +50,6 @@ WHERE c.attempt_id IN (SELECT value FROM json_each(:attemptIds))
   AND m.help_kind IS NOT NULL
 ORDER BY m.created_at ASC, m.id ASC;
 
-lastUserMessageOf:
-SELECT * FROM message
-WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
-ORDER BY created_at DESC, id DESC
-LIMIT 1;
-
 messageById:
 SELECT * FROM message WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
@@ -78,21 +66,10 @@ UPDATE message SET structured_json = :structuredJson,
   updated_at = :stamp
 WHERE id = :messageId AND deleted_at IS NULL;
 
-setMessageContentAndStructured:
-UPDATE message SET content = :content,
-  structured_json = :structuredJson,
-  updated_at = :stamp
-WHERE id = :messageId AND deleted_at IS NULL;
-
 softDeleteMessage:
 UPDATE message SET deleted_at = :stamp,
   updated_at = :stamp
 WHERE id = :messageId AND deleted_at IS NULL;
-
-softDeleteMessagesForConversation:
-UPDATE message SET deleted_at = :stamp,
-  updated_at = :stamp
-WHERE conversation_id = :conversationId AND deleted_at IS NULL;
 
 evidenceMessageSources:
 SELECT m.id, m.conversation_id, m.content, m.created_at,

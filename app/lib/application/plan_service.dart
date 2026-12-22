@@ -1,7 +1,6 @@
 import '../data/db/write_transactions.dart';
 import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
-import '../data/repository/link_repository.dart' as links;
 import '../data/repository/task_repository.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
@@ -268,10 +267,7 @@ class PlanService {
         }
         final undo = UndoChanges(txn);
         await undo.capture('plan_item', itemId, only: {'updated_at'});
-        await links.replaceLinks(txn, 'plan_item', itemId, 'about', {
-          if (nextQuestion != null) ('question', nextQuestion),
-        });
-        await txn.updateValues('plan_item', itemId, {'updated_at': txn.stamp});
+        await tasks.linkQuestion(txn, itemId, nextQuestion);
         final receiptId = await receipts?.create(
           actionKind: 'link_plan_target',
           summary: '关联学习事项：${current.title}',

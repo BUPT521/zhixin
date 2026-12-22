@@ -1,5 +1,6 @@
 import '../../domain/models/write_result.dart';
 import '../../domain/rules/time_format.dart';
+import 'drift/app_database.dart';
 import 'drift/tables.dart' show syncedTableNames;
 import 'guarded_database.dart';
 import 'raw_executor.dart';
@@ -17,6 +18,8 @@ class WriteTransaction {
   final Set<String> _changedTables;
   final DateTime _now;
   String? _receiptId;
+  // 同一事务内多次修改同一行时，待推时间和最终上传的行都相同。
+  final _queued = <(String, String)>{};
 
   /// 本次事务的统一时刻，写库与回执共用。
   DateTime get now => _now;
@@ -34,24 +37,24 @@ class WriteTransaction {
   }
 
   /// 登记单行待同步进 `sync_outbox`（仅对 syncedTableNames 生效）。
-  Future<void> enqueueOutbox(String tableName, String rowId) async {
+  Future<void> _enqueueOutbox(String tableName, String rowId) async {
     if (!syncedTableNames.contains(tableName)) return;
-    _changedTables.add(tableName);
-    _changedTables.add('sync_outbox');
-    GuardedDatabase.recordTouchedRow(tableName, rowId);
+    if (!_queued.add((tableName, rowId))) return;
+    touchRow(tableName, rowId);
+    touchTable('sync_outbox');
     await executor.writeGenerated(
       (db) => db.enqueueOutbox(tableName, rowId, stamp),
     );
   }
 
-  /// 登记同一表下的多行待同步进 `sync_outbox`。
-  Future<void> enqueueOutboxBatch(
-    String tableName,
-    Iterable<String> rowIds,
+  /// 生成语句写入同步表后登记一次。条件更新没有命中时不产生待推记录。
+  Future<void> writeSynced(
+    String table,
+    String id,
+    Future<int> Function(AppDatabase db) write,
   ) async {
-    for (final rowId in rowIds) {
-      await enqueueOutbox(tableName, rowId);
-    }
+    final result = await executor.writeGenerated(write);
+    if (result != 0) await _enqueueOutbox(table, id);
   }
 
   /// 插入业务表的一行：`values` 里带主键，写入后登记到同步队列。
@@ -65,7 +68,7 @@ class WriteTransaction {
     await insertRow(executor, table, values);
     touchTable(table);
     final rowId = values['id'];
-    if (rowId is String) await enqueueOutbox(table, rowId);
+    if (rowId is String) await _enqueueOutbox(table, rowId);
   }
 
   /// 按主键改写业务表的一行，自动补 `updated_at` 并登记到同步队列。
@@ -85,7 +88,7 @@ class WriteTransaction {
       whereArgs: [rowId],
     );
     touchTable(table);
-    await enqueueOutbox(table, rowId);
+    await _enqueueOutbox(table, rowId);
   }
 
   /// 软删除一行：只写 `deleted_at` 与 `updated_at`，删除事实本身也要同步。
@@ -99,7 +102,7 @@ class WriteTransaction {
       whereArgs: [rowId],
     );
     touchTable(table);
-    await enqueueOutbox(table, rowId);
+    await _enqueueOutbox(table, rowId);
   }
 
   /// 撤销软删除。
@@ -112,25 +115,7 @@ class WriteTransaction {
       whereArgs: [rowId],
     );
     touchTable(table);
-    await enqueueOutbox(table, rowId);
-  }
-
-  /// 写本机辅助表：只广播表变更，不登记同步队列。
-  Future<void> writeLocal(
-    String table,
-    Map<String, Object?> values, {
-    required String where,
-    List<Object?>? whereArgs,
-  }) async {
-    if (values.isEmpty) return;
-    await updateRow(
-      executor,
-      table,
-      {...values, 'updated_at': stamp},
-      where: where,
-      whereArgs: whereArgs,
-    );
-    touchTable(table);
+    await _enqueueOutbox(table, rowId);
   }
 
   /// 本次事务在 `action_receipt` 记下的撤销回执标识。

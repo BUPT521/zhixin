@@ -5,9 +5,6 @@ import '../tables.dart';
 questionById:
 SELECT * FROM question WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
-questionByIdAny:
-SELECT * FROM question WHERE id = :id LIMIT 1;
-
 -- 讨论里的题目：来源讨论（origin_link 指向本会话）与本次作答的求助线程
 -- （conversation.attempt_id → attempt.question_id）都算这道讨论涉及的题目。
 questionsOfConversation:
@@ -76,20 +73,10 @@ UPDATE question SET
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
 
-updateQuestionTags:
+touchQuestion:
 UPDATE question SET
   updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;
-
-softDeleteQuestion:
-UPDATE question SET deleted_at = :stamp,
-  updated_at = :stamp
-WHERE id = :id AND deleted_at IS NULL;
-
-restoreQuestion:
-UPDATE question SET deleted_at = NULL,
-  updated_at = :stamp
-WHERE id = :id;
 
 -- 统一索引与证据查询（zvec 单集合）：
 evidenceQuestionSources:
@@ -110,3 +97,8 @@ evidenceQuestionsCurrent:
 SELECT q.*, (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT 'zhixin://conversation/' || COALESCE(msg.conversation_id || '#' || msg.id,l.target_id) FROM link l LEFT JOIN message msg ON l.target_table='message' AND msg.id=l.target_id AND msg.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='origin' AND (l.target_table='conversation' OR msg.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS origin_link, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id, (SELECT p.page_no FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='question' AND l.source_id=q.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS page_no FROM question q
 WHERE q.deleted_at IS NULL
   AND q.id IN (SELECT value FROM json_each(:questionIds));
+
+scheduleQuestion:
+UPDATE question SET mastery = :mastery, interval_days = :intervalDays,
+  next_review_at = :nextReviewAt, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;

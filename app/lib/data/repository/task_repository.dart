@@ -132,14 +132,17 @@ class TaskRepository {
   }) async {
     if (id != null) {
       await _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) =>
-              db.insertLearningGoal(id, title.trim(), targetDate, txn.stamp),
+        await txn.writeSynced(
+          'tag',
+          id,
+          (db) => db.insertLearningGoal(
+            id,
+            title.trim(),
+            targetDate,
+            pinned,
+            txn.stamp,
+          ),
         );
-        await txn.enqueueOutbox('tag', id);
-        if (!pinned) {
-          await txn.updateValues('tag', id, {'is_pinned': 0});
-        }
       });
       return id;
     }
@@ -159,7 +162,11 @@ class TaskRepository {
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
-    (txn) => txn.updateValues('tag', id, {'is_pinned': pinned ? 1 : 0}),
+    (txn) => txn.writeSynced(
+      'tag',
+      id,
+      (db) => db.setTagPinned(pinned, txn.stamp, id),
+    ),
   );
 
   Future<void> updateGoal(
@@ -169,26 +176,29 @@ class TaskRepository {
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
-    (txn) => txn.updateValues('tag', id, {
-      'name': title.trim(),
-      'target_date': targetDate,
-    }),
+    (txn) => txn.writeSynced(
+      'tag',
+      id,
+      (db) => db.updateLearningGoal(title.trim(), targetDate, txn.stamp, id),
+    ),
   );
 
   Future<void> deleteGoal(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'tag',
+          id,
           (db) => db.softDeleteLearningGoal(txn.stamp, id),
         );
-        await txn.enqueueOutbox('tag', id);
       });
 
   Future<void> restoreGoal(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'tag',
+          id,
           (db) => db.restoreLearningGoal(txn.stamp, id),
         );
-        await txn.enqueueOutbox('tag', id);
       });
 
   // ---- 事项 ----
@@ -238,7 +248,9 @@ class TaskRepository {
   }) async {
     final itemId = id ?? newUuidV7();
     await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'plan_item',
+        itemId,
         (db) => db.insertPlanItem(
           itemId,
           title.trim(),
@@ -252,7 +264,6 @@ class TaskRepository {
           ('question', questionId),
         });
       }
-      await txn.enqueueOutbox('plan_item', itemId);
     });
     return itemId;
   }
@@ -264,15 +275,35 @@ class TaskRepository {
     DateTime? startAt,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await txn.updateValues('plan_item', id, {
-      'title': title.trim(),
-      'start_at': _planStartText(startAt),
-    });
+    await txn.writeSynced(
+      'plan_item',
+      id,
+      (db) => db.updatePlanItem(
+        title.trim(),
+        _planStartText(startAt),
+        txn.stamp,
+        id,
+      ),
+    );
     await links.replaceLinks(txn, 'plan_item', id, 'about', {
       if (questionId != null) ('question', questionId),
     });
-    await txn.enqueueOutbox('plan_item', id);
   });
+
+  Future<void> linkQuestion(
+    WriteTransaction txn,
+    String id,
+    String? questionId,
+  ) async {
+    await links.replaceLinks(txn, 'plan_item', id, 'about', {
+      if (questionId != null) ('question', questionId),
+    });
+    await txn.writeSynced(
+      'plan_item',
+      id,
+      (db) => db.touchPlanItem(txn.stamp, id),
+    );
+  }
 
   Future<void> setItemStatus(
     String id,
@@ -280,23 +311,29 @@ class TaskRepository {
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
-    (txn) => txn.updateValues('plan_item', id, {'status': status.value}),
+    (txn) => txn.writeSynced(
+      'plan_item',
+      id,
+      (db) => db.setPlanItemStatus(status.value, txn.stamp, id),
+    ),
   );
 
   Future<void> deleteItem(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'plan_item',
+          id,
           (db) => db.softDeletePlanItem(txn.stamp, id),
         );
-        await txn.enqueueOutbox('plan_item', id);
       });
 
   Future<void> restoreItem(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'plan_item',
+          id,
           (db) => db.restorePlanItem(txn.stamp, id),
         );
-        await txn.enqueueOutbox('plan_item', id);
       });
 
   /// 首页最近开始的一条待办事项。

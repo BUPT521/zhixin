@@ -120,12 +120,11 @@ class _TrashPageState extends State<TrashPage> {
     try {
       final result = await AppScope.of(context).data.trash.purge(entry);
       if (!mounted) return;
-      showToast(
-        context,
-        result == TrashPurgeResult.deferred
-            ? '这次删除还在等待同步确认，稍后再清理'
-            : '已清理「${entry.title}」',
-      );
+      showToast(context, switch (result) {
+        TrashPurgeResult.deferred => '这次删除还在等待同步确认，稍后再清理',
+        TrashPurgeResult.stale => '这条记录已变化，未清理',
+        TrashPurgeResult.purged => '已清理「${entry.title}」',
+      });
     } catch (error, stack) {
       if (!mounted) return;
       showToast(

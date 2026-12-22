@@ -119,7 +119,9 @@ class MaterialRepository {
     if (text.isEmpty) throw ArgumentError('材料标题不能为空');
     final now = txn.stamp;
     final id = newUuidV7();
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'material',
+      id,
       (db) => db.insertMaterial(
         id,
         text,
@@ -131,7 +133,6 @@ class MaterialRepository {
         now,
       ),
     );
-    await txn.enqueueOutbox("material", id);
     await _requireGoal(txn, goalId);
     await links.setPinned(txn, 'material', id, goalId);
     return id;
@@ -348,10 +349,11 @@ LIMIT ? OFFSET ?
     await _write(transaction, (txn) async {
       await _requireGoal(txn, goalId);
       await links.setPinned(txn, 'material', id, goalId);
-      await txn.executor.writeGenerated(
-        (db) => db.setMaterialGoal(txn.stamp, id),
+      await txn.writeSynced(
+        'material',
+        id,
+        (db) => db.touchMaterial(txn.stamp, id),
       );
-      await txn.enqueueOutbox('material', id);
     });
   }
 
@@ -362,14 +364,22 @@ LIMIT ? OFFSET ?
     WriteTransaction? transaction,
   }) => _write(transaction, (txn) async {
     await links.replaceTagLinks(txn, 'material', id, tags);
-    await txn.updateValues('material', id, {'updated_at': txn.stamp});
+    await txn.writeSynced(
+      'material',
+      id,
+      (db) => db.touchMaterial(txn.stamp, id),
+    );
   });
 
   /// 给材料补一个标签。
   Future<void> addTag(String id, Tag tag, {WriteTransaction? transaction}) =>
       _write(transaction, (txn) async {
         await links.addTagLink(txn, 'material', id, tag);
-        await txn.updateValues('material', id, {'updated_at': txn.stamp});
+        await txn.writeSynced(
+          'material',
+          id,
+          (db) => db.touchMaterial(txn.stamp, id),
+        );
       });
 
   /// 解除材料与一个标签的关联；标签本身不删除。
@@ -379,7 +389,11 @@ LIMIT ? OFFSET ?
     WriteTransaction? transaction,
   }) => _write(transaction, (txn) async {
     await links.removeTagLink(txn, 'material', id, tagId);
-    await txn.updateValues('material', id, {'updated_at': txn.stamp});
+    await txn.writeSynced(
+      'material',
+      id,
+      (db) => db.touchMaterial(txn.stamp, id),
+    );
   });
 
   /// 记下这份材料最近读到的页码。
@@ -402,7 +416,11 @@ LIMIT ? OFFSET ?
           current.updatedAt != current.createdAt) {
         return;
       }
-      await txn.updateValues('material', id, {'last_read_page': pageNo});
+      await txn.writeSynced(
+        'material',
+        id,
+        (db) => db.updateMaterialReadPage(pageNo, txn.stamp, id),
+      );
     });
   }
 
@@ -527,31 +545,30 @@ LIMIT ? OFFSET ?
     if (existing != null) throw PageNumberTaken(pageNo);
     final now = txn.stamp;
     final id = materialPageId(materialId, pageNo);
-    final values = {
-      'material_id': materialId,
-      'page_no': pageNo,
-      'content': text,
-      'label': label?.trim() ?? '',
-      'image_hashes_json': jsonEncode(
-        {
-          ...imageHashes,
-          if (imageHash != null && imageHash.isNotEmpty) imageHash,
-        }.toList(),
-      ),
-      'deleted_at': null,
-    };
-    final prior = await txn.executor.selectGenerated(
-      (db) => db.pageState(id).get(),
+    final images = jsonEncode(
+      {
+        ...imageHashes,
+        if (imageHash != null && imageHash.isNotEmpty) imageHash,
+      }.toList(),
     );
-
-    if (prior.isEmpty) {
-      await txn.insertValues('material_page', {'id': id, ...values});
-    } else if (prior.first.deletedAt != null) {
-      await txn.updateValues('material_page', id, values);
-    } else {
-      throw PageNumberTaken(pageNo);
-    }
-    await txn.updateValues('material', materialId, {'updated_at': now});
+    await txn.writeSynced('material_page', id, (db) async {
+      final written = await db.insertMaterialPage(
+        id,
+        materialId,
+        pageNo,
+        label?.trim() ?? '',
+        text,
+        images,
+        now,
+      );
+      if (written.isEmpty) throw PageNumberTaken(pageNo);
+      return written.length;
+    });
+    await txn.writeSynced(
+      'material',
+      materialId,
+      (db) => db.touchMaterial(now, materialId),
+    );
     return id;
   }
 
@@ -586,11 +603,16 @@ LIMIT ? OFFSET ?
     );
     if (materialId == null) throw StateError('这一页已不存在');
     final now = txn.stamp;
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'material_page',
+      pageId,
       (db) => db.updateMaterialPage(text, label?.trim() ?? "", now, pageId),
     );
-    await txn.enqueueOutbox('material_page', pageId);
-    await txn.updateValues("material", materialId, {"updated_at": now});
+    await txn.writeSynced(
+      'material',
+      materialId,
+      (db) => db.touchMaterial(now, materialId),
+    );
   }
 
   /// 精细解析替换已有页的正文；传入时一并更新页图与标签，原页码不变。
@@ -607,13 +629,41 @@ LIMIT ? OFFSET ?
         (db) => db.pageMaterialId(pageId).getSingleOrNull(),
       );
       if (materialId == null) throw StateError('这一页已不存在');
-      await txn.updateValues('material_page', pageId, {
-        'content': content.trim(),
-        if (label != null) 'label': label.trim(),
-        if (updateImage) 'image_hashes_json': jsonEncode([?imageHash]),
-      });
-      await txn.updateValues('material', materialId, {"updated_at": txn.stamp});
+      await txn.writeSynced(
+        'material_page',
+        pageId,
+        (db) => db.replacePageContent(
+          content.trim(),
+          label?.trim(),
+          updateImage ? jsonEncode([?imageHash]) : null,
+          txn.stamp,
+          pageId,
+        ),
+      );
+      await txn.writeSynced(
+        'material',
+        materialId,
+        (db) => db.touchMaterial(txn.stamp, materialId),
+      );
     });
+  }
+
+  /// 笔记图片保存在第 1 页，空列表清除已有图片。
+  Future<void> setNoteImages(
+    WriteTransaction txn,
+    String materialId,
+    List<String> images,
+  ) {
+    final id = materialPageId(materialId, 1);
+    final hashes = [
+      for (final hash in images)
+        if (hash.trim().isNotEmpty) hash.trim(),
+    ];
+    return txn.writeSynced(
+      'material_page',
+      id,
+      (db) => db.setPageImages(jsonEncode(hashes), txn.stamp, id),
+    );
   }
 
   /// 创建材料与导入的全部页码；传入 [transaction] 时整批落在同一个提交里。

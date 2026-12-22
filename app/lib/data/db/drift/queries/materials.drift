@@ -18,17 +18,6 @@ FROM material m
 WHERE m.id = :id AND m.deleted_at IS NULL
 LIMIT 1;
 
-materialByIdAny:
-SELECT m.*,
-  (SELECT MAX(page_no) FROM material_page p
-   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages,
-  (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='material' AND l.source_id=m.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
-  (SELECT COUNT(*) FROM material_page p
-   WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count
-FROM material m
-WHERE m.id = :id
-LIMIT 1;
-
 materialList(REQUIRED :goalId AS TEXT OR NULL):
 SELECT m.*,
   (SELECT MAX(page_no) FROM material_page p
@@ -49,33 +38,14 @@ VALUES
   (:id, :title, :sourceKind, :fileName, :fileHash,
    :lastReadPage, :outlineJson, :stamp, :stamp, NULL);
 
-setMaterialGoal:
-UPDATE material SET updated_at = :stamp
-WHERE id = :materialId AND deleted_at IS NULL;
-
 updateMaterialReadPage:
 UPDATE material SET last_read_page = :lastReadPage,
-  updated_at = :stamp
-WHERE id = :materialId AND deleted_at IS NULL;
-
-updateMaterialParsed:
-UPDATE material SET outline_json = :outlineJson,
   updated_at = :stamp
 WHERE id = :materialId AND deleted_at IS NULL;
 
 touchMaterial:
 UPDATE material SET updated_at = :stamp
 WHERE id = :materialId AND deleted_at IS NULL;
-
-softDeleteMaterial:
-UPDATE material SET deleted_at = :stamp,
-  updated_at = :stamp
-WHERE id = :materialId AND deleted_at IS NULL;
-
-restoreMaterial:
-UPDATE material SET deleted_at = NULL,
-  updated_at = :stamp
-WHERE id = :materialId;
 
 proposalSourceExists(REQUIRED :pageNo AS INT OR NULL):
 SELECT EXISTS(SELECT 1 FROM material m WHERE m.id = :materialId AND m.deleted_at IS NULL

@@ -52,3 +52,6 @@ restorePlanItem:
 UPDATE plan_item SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :id;
+
+touchPlanItem:
+UPDATE plan_item SET updated_at = :stamp WHERE id = :id AND deleted_at IS NULL;

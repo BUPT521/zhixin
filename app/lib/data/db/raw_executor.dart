@@ -1,16 +1,10 @@
 import 'package:drift/drift.dart' show DatabaseConnectionUser;
 import 'package:drift/isolate.dart' show DriftRemoteException;
-
-import 'drift/app_database.dart';
-
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import 'drift/app_database.dart';
 import 'sqlite_settings.dart';
 
-/// 版本引擎、备份与撤销使用的最小 SQL 执行器。
-///
-/// 只保留执行语句、读回行与开事务三件事；按表名读写由 [sql.dart] 的辅助函数
-/// 组装语句，仓库读写走 drift 生成查询（ADR-0021）。
 /// 原生写语句的类别：语句前缀决定 `execute` 用什么方式执行、返回什么。
 enum SqlStatementKind {
   /// 插入（含 `INSERT OR REPLACE` 与 `REPLACE`）：返回新行的编号。
@@ -92,6 +86,7 @@ DatabaseIsolateWorker? isolateWorkerOf(RawExecutor executor) =>
       _ => null,
     };
 
+/// 主库通过生成查询读写业务数据，动态表操作与副本校验使用参数化 SQL。
 abstract class RawExecutor {
   /// 生成代码使用的 drift 连接；事务内是本次事务的连接，只读副本等实现返回空。
   ///
@@ -103,8 +98,7 @@ abstract class RawExecutor {
 
   /// 执行一条语句；插入返回新行编号，更新与删除返回受影响的行数，其余返回 0。
   ///
-  /// 行号必须在同一条语句之后立刻读回：命令事务在提交收尾时还会写入版本
-  /// 明细，晚一步读到的就是明细行的编号。
+  /// 插入后立即取行号，避免随后登记同步队列的插入覆盖结果。
   Future<int> execute(String sql, [List<Object?>? arguments]);
 
   Future<List<Map<String, Object?>>> rawQuery(
@@ -126,7 +120,7 @@ AppDatabase requireAppDatabase(RawExecutor executor) {
   throw StateError('仓库查询需要 drift 主库连接');
 }
 
-/// 可以自己开事务的执行器；引擎的整版恢复、命名版本与裁剪用到这里。
+/// 提供事务和连接生命周期管理的数据库执行器。
 abstract class RawDatabase implements RawExecutor {
   Future<T> transaction<T>(Future<T> Function(RawExecutor txn) action);
 
@@ -139,7 +133,7 @@ abstract class RawDatabase implements RawExecutor {
   Future<void> close();
 }
 
-/// 只读打开一份库副本：备份、恢复校验与版本包都只读，不需要写入权限。
+/// 以只读方式打开数据库副本，供备份和恢复校验使用。
 ///
 /// 只读打开不会为文件建回滚日志，临时目录里的副本因此可以直接删除。
 RawDatabase openReadOnlyDatabase(String path) {

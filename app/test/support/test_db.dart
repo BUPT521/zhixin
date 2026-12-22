@@ -12,7 +12,7 @@ import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
-/// 在 Dart VM 上开一份 Schema 37 drift 内存库；每个用例各自一份，互不影响。
+/// 每个用例在 Dart VM 上按当前表结构创建独立的 drift 内存库。
 Future<RawDatabase> openTestDb() async {
   final app = AppDatabase.memory();
   final raw = DriftRawDatabase(app);

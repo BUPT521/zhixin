@@ -314,7 +314,7 @@ class MaterialService {
         transaction: txn,
       );
       await undo.createdTree('material', materialId);
-      await _writeNoteImages(txn, materialId, 1, imageHashes);
+      await materials.setNoteImages(txn, materialId, imageHashes);
       if (originTable != null && originId != null) {
         await putLink(
           txn,
@@ -390,7 +390,7 @@ class MaterialService {
         transaction: txn,
       );
       if (images.length != page.imageHashes.length) {
-        await _writeNoteImages(txn, materialId, 1, images);
+        await materials.setNoteImages(txn, materialId, images);
       }
       if (originTable != null && originId != null) {
         await putLink(
@@ -490,23 +490,6 @@ class MaterialService {
     final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (line.codeUnits.length <= 40) return line;
     return '${String.fromCharCodes(line.codeUnits.take(39))}…';
-  }
-
-  /// 把图片内容哈希写进这一页的 `image_hashes_json`；空列表写成空数组。
-  Future<void> _writeNoteImages(
-    WriteTransaction txn,
-    String materialId,
-    int pageNo,
-    List<String> imageHashes,
-  ) async {
-    final hashes = <String>[
-      for (final hash in imageHashes)
-        if (hash.trim().isNotEmpty) hash.trim(),
-    ];
-    final pageId = materialPageId(materialId, pageNo);
-    await txn.updateValues('material_page', pageId, {
-      'image_hashes_json': jsonEncode(hashes),
-    });
   }
 
   Future<String> importMaterial({

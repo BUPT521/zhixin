@@ -12,13 +12,10 @@ SELECT * FROM tag
 WHERE id = :id AND deleted_at IS NULL
 LIMIT 1;
 
-goalByIdAny:
-SELECT * FROM tag WHERE id = :id LIMIT 1;
-
 insertLearningGoal:
 INSERT INTO tag
   (id, name, target_date, is_pinned, created_at, updated_at, deleted_at)
-VALUES (:id, :title, :targetDate, 1, :stamp, :stamp, NULL);
+VALUES (:id, :title, :targetDate, :pinned, :stamp, :stamp, NULL);
 
 updateLearningGoal:
 UPDATE tag SET name = :title,
@@ -69,3 +66,12 @@ SELECT *
 FROM tag
 WHERE deleted_at IS NULL OR id = :id
 ORDER BY id;
+
+setTagPinned:
+UPDATE tag SET is_pinned = :pinned, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+mergeTagAttributes(REQUIRED :targetDate AS TEXT OR NULL):
+UPDATE tag SET is_pinned = is_pinned OR :pinned,
+  target_date = COALESCE(:targetDate, target_date), updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;

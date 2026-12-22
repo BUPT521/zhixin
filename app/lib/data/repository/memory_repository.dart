@@ -140,7 +140,9 @@ class MemoryRepository {
     }
     final memoryId = id ?? newUuidV7();
     await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'memory',
+        memoryId,
         (db) => db.insertMemory(
           memoryId,
           text,
@@ -150,7 +152,6 @@ class MemoryRepository {
         ),
       );
       await links.setOrigin(txn, 'memory', memoryId, link);
-      await txn.enqueueOutbox('memory', memoryId);
     });
     return memoryId;
   }
@@ -168,35 +169,37 @@ class MemoryRepository {
     if (text.runes.length > memoryContentLimit) {
       throw ArgumentError('记忆内容不能超过 $memoryContentLimit 个字');
     }
-    await _scope(
-      transaction,
-      (txn) => txn.updateValues('memory', id, {
-        'content': text,
-        'is_pinned': isPinned,
-        'valid_until': validUntil == null ? null : formatDateTime(validUntil),
-      }),
-    );
-    if (link != null) {
-      await _scope(
-        transaction,
-        (txn) => links.setOrigin(txn, 'memory', id, link),
+    await _scope(transaction, (txn) async {
+      await txn.writeSynced(
+        'memory',
+        id,
+        (db) => db.updateMemoryContent(
+          text,
+          isPinned,
+          validUntil == null ? null : formatDateTime(validUntil),
+          txn.stamp,
+          id,
+        ),
       );
-    }
+      if (link != null) await links.setOrigin(txn, 'memory', id, link);
+    });
   }
 
   Future<void> delete(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'memory',
+          id,
           (db) => db.softDeleteMemory(txn.stamp, id),
         );
-        await txn.enqueueOutbox('memory', id);
       });
 
   Future<void> restore(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'memory',
+          id,
           (db) => db.restoreMemory(txn.stamp, id),
         );
-        await txn.enqueueOutbox('memory', id);
       });
 }

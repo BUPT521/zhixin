@@ -7,10 +7,7 @@ import '../raw_executor.dart';
 import '../root_zone.dart';
 import 'app_database.dart';
 
-/// 把 drift 的连接接到版本引擎与备份使用的 [RawExecutor] 上。
-///
-/// SQL 仍是引擎自己拼的原生语句，这里只负责执行、绑定参数与事务边界；
-/// 执行器本身随恢复替换，仓库与页面持有的对象不变。
+/// 主库与事务共用 drift 连接。恢复时替换执行器，仓库仍通过原有访问入口读写。
 class DriftRawDatabase implements RawDatabase, IsolateWorkerProvider {
   DriftRawDatabase(this.database, {this._worker, this._onClose});
 

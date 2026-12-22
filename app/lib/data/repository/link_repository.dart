@@ -23,25 +23,19 @@ Future<void> putLink(
   String targetId,
 ) async {
   final id = uuidV5('link|$kind|$sourceTable|$sourceId|$targetTable|$targetId');
-  final row = (await txn.executor.selectGenerated(
-    (db) => db.linkState(id).get(),
-  )).firstOrNull;
-
-  if (row != null && row.deletedAt == null) return;
-  final fields = {
-    'kind': kind,
-    'source_table': sourceTable,
-    'source_id': sourceId,
-    'target_table': targetTable,
-    'target_id': targetId,
-    'deleted_at': null,
-  };
-  if (row == null) {
-    await txn.insertValues('link', {'id': id, ...fields});
-  } else {
-    await txn.updateValues('link', id, fields);
-  }
-  await txn.enqueueOutbox('link', id);
+  await txn.writeSynced(
+    'link',
+    id,
+    (db) async => (await db.putLink(
+      id,
+      kind,
+      sourceTable,
+      sourceId,
+      targetTable,
+      targetId,
+      txn.stamp,
+    )).length,
+  );
 }
 
 /// 用 [targets] 替换主体在 [kind] 关联上的全部活跃行；未列出的旧关联被软删。
@@ -65,8 +59,11 @@ Future<void> replaceLinks(
     final target = (row.targetTable, row.targetId);
     if (pending.remove(target)) continue;
     final linkId = row.id;
-    await txn.softDeleteValues('link', linkId);
-    await txn.enqueueOutbox('link', linkId);
+    await txn.writeSynced(
+      'link',
+      linkId,
+      (db) => db.softDeleteLink(txn.stamp, linkId),
+    );
   }
   for (final (targetTable, targetId) in pending) {
     await putLink(txn, kind, table, id, targetTable, targetId);
@@ -110,13 +107,11 @@ Future<void> removeTagLink(
   String tagId,
 ) async {
   final linkId = uuidV5('link|tag|$table|$id|tag|$tagId');
-  final row = (await txn.executor.selectGenerated(
-    (db) => db.linkState(linkId).get(),
-  )).firstOrNull;
-
-  if (row == null || row.deletedAt != null) return;
-  await txn.softDeleteValues('link', linkId);
-  await txn.enqueueOutbox('link', linkId);
+  await txn.writeSynced(
+    'link',
+    linkId,
+    (db) => db.softDeleteLink(txn.stamp, linkId),
+  );
 }
 
 /// 标签主键：已有主键直接沿用，否则按规范化名称复用或新建。
@@ -180,22 +175,26 @@ Future<String> ensureTag(
     final existing = row.id;
     if ((pinned && !row.isPinned) ||
         (targetDate != null && row.targetDate != targetDate)) {
-      await txn.updateValues('tag', existing, {
-        if (pinned) 'is_pinned': 1,
-        'target_date': ?targetDate,
-      });
-      await txn.enqueueOutbox('tag', existing);
+      await txn.writeSynced(
+        'tag',
+        existing,
+        (db) => db.mergeTagAttributes(pinned, targetDate, txn.stamp, existing),
+      );
     }
     return existing;
   }
   final actual = id ?? (rows.any((row) => row.id == key) ? newUuidV7() : key);
-  await txn.insertValues('tag', {
-    'id': actual,
-    'name': name.trim(),
-    'target_date': targetDate,
-    'is_pinned': pinned ? 1 : 0,
-  });
-  await txn.enqueueOutbox('tag', actual);
+  await txn.writeSynced(
+    'tag',
+    actual,
+    (db) => db.insertLearningGoal(
+      actual,
+      name.trim(),
+      targetDate,
+      pinned,
+      txn.stamp,
+    ),
+  );
   return actual;
 }
 
@@ -389,7 +388,6 @@ Future<bool> cascade(
     } else {
       await txn.softDeleteValues(name, key);
     }
-    await txn.enqueueOutbox(name, key);
   }
 
   await visit(table, id);

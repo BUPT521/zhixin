@@ -4,7 +4,6 @@
 
 import '../data/asset_store.dart';
 import '../data/db/raw_executor.dart';
-import '../data/repository/trash_repository.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/conversation_repository.dart';
@@ -12,6 +11,7 @@ import '../data/repository/material_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
+import '../data/repository/trash_repository.dart';
 import '../domain/rules/attachments.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
@@ -60,7 +60,7 @@ class TrashEntry {
   bool expiredAt(DateTime now) => !expiresAt.isAfter(now);
 }
 
-enum TrashPurgeResult { purged, deferred }
+enum TrashPurgeResult { purged, deferred, stale }
 
 /// 本机回收站（01 第 8.2 节、02 第 3.9 节）。
 ///
@@ -127,6 +127,14 @@ class TrashService {
       );
     }
     await _transactions.run((txn) async {
+      if (!await _trash.current(
+        txn,
+        entry.kind.table,
+        entry.id,
+        entry.deletedAt,
+      )) {
+        throw const UserFailure('这条记录已变化，请刷新回收站');
+      }
       switch (entry.kind) {
         case TrashKind.goal:
           await _require(_tasks, '标签').restoreGoal(entry.id, transaction: txn);
@@ -167,45 +175,23 @@ class TrashService {
   /// 直接清理，并清掉子行对应的待推条目。
   Future<TrashPurgeResult> purge(TrashEntry entry) async {
     final syncActive = await _syncActive();
-    final descendants = await _descendants(entry.kind, entry.id);
-    if (syncActive) {
-      if (await _tombstoneOpenAttempts(entry) > 0) {
+    final table = entry.kind.table;
+    final id = entry.id;
+    return _transactions.run((txn) async {
+      if (!await _trash.current(txn, table, id, entry.deletedAt)) {
+        return TrashPurgeResult.stale;
+      }
+      if (syncActive &&
+          entry.kind == TrashKind.question &&
+          await _trash.deleteOpenAttempts(txn, id)) {
         return TrashPurgeResult.deferred;
       }
-      if (await _deletePending(entry.kind.table, entry.id) ||
-          await _descendantDeletesPending(descendants)) {
+      if (!await _trash.clear(txn, table, id, syncActive: syncActive)) {
         return TrashPurgeResult.deferred;
       }
-    }
-    await _transactions.run((txn) async {
-      await _receipts.deleteForTarget(
-        entry.kind.table,
-        entry.id,
-        transaction: txn,
-      );
-      // 子行马上要物理删除，它们对应的待推条目不可能再推送出去；同步空间正常
-      // 走到这里时队列已经为空，这里清掉未启用同步的空间或旧版本留下的条目，
-      // 保证待推数能归零。
-      await _deleteDescendantOutbox(txn, descendants);
-      // 指向父行或即将删除的子行的关联一起软删，随本次清理同步出去（B4）。
-      await _softDeleteLinks(txn, [
-        (entry.kind.table, entry.id),
-        ...descendants,
-      ]);
-      await _trash.purgeDescendants(txn, descendants);
-
-      // 墓碑只留主键、删除时间与审计列；正文与关联列清空之后，回收站列表的
-      // 正文条件不再成立，界面上不会再出现这一条。
-      await txn.updateValues(
-        entry.kind.table,
-        entry.id,
-        _tombstoneValues(entry.kind),
-      );
-      await _trash.clearManifest(txn, _manifestPrefix(entry.kind), entry.id);
-
-      txn.touchTable('app_meta');
+      await _receipts.deleteForTarget(table, id, transaction: txn);
+      return TrashPurgeResult.purged;
     });
-    return TrashPurgeResult.purged;
   }
 
   /// 清理过了保留期的记录，返回实际清理的条数；待同步确认的先跳过。
@@ -218,134 +204,6 @@ class TrashService {
     }
     return purged;
   }
-
-  /// 父对象之下这次一起软删的子行，按先子后父的顺序列出，清理时依次物理删除。
-  Future<List<(String, String)>> _descendants(TrashKind kind, String id) async {
-    final rows = <(String, String)>[];
-
-    switch (kind) {
-      case TrashKind.material:
-        for (final pageId in await _trash.pagesOf(id)) {
-          rows.add(('material_page', pageId));
-        }
-      case TrashKind.question:
-        final attemptIds = await _trash.attemptsOf(id);
-        final conversationIds = <String>[];
-        for (final attemptId in attemptIds) {
-          conversationIds.addAll(await _trash.discussionsOf(attemptId));
-        }
-        for (final conversationId in conversationIds) {
-          for (final messageId in await _trash.messagesOf(conversationId)) {
-            rows.add(('message', messageId));
-          }
-        }
-        for (final conversationId in conversationIds) {
-          rows.add(('conversation', conversationId));
-        }
-        for (final attemptId in attemptIds) {
-          rows.add(('attempt', attemptId));
-        }
-      case TrashKind.conversation:
-        for (final messageId in await _trash.messagesOf(id)) {
-          rows.add(('message', messageId));
-        }
-      case TrashKind.goal:
-      case TrashKind.planItem:
-      case TrashKind.memory:
-        break;
-    }
-    return rows;
-  }
-
-  /// 题目到期清理前先给仍在本机的作答补墓碑；返回这次新登记的条数。
-  ///
-  /// 题目删除只软删题目并保留作答，清理阶段必须先把作答的删除事实登记进队列，
-  /// 等推送确认之后再物理删除，否则云端与其它设备会一直保留这些作答。
-  Future<int> _tombstoneOpenAttempts(TrashEntry entry) async {
-    if (entry.kind != TrashKind.question) return 0;
-    final rows = await _trash.openAttempts(entry.id);
-
-    if (rows.isEmpty) return 0;
-    await _transactions.run((txn) async {
-      for (final row in rows) {
-        await txn.softDeleteValues('attempt', row);
-      }
-    });
-    return rows.length;
-  }
-
-  /// 这次清理要物理删除的子行是否还有待推的删除事实。
-  Future<bool> _descendantDeletesPending(
-    List<(String, String)> descendants,
-  ) async {
-    if (descendants.isEmpty) return false;
-    final table = descendants.first.$1;
-    final ids = [
-      for (final row in descendants)
-        if (row.$1 == table) row.$2,
-    ];
-    if (await _trash.pending(table, ids)) return true;
-
-    return _descendantDeletesPending([
-      for (final row in descendants)
-        if (row.$1 != table) row,
-    ]);
-  }
-
-  /// 子行物理删除之前清掉它们的待推条目，避免队列留下推不出去的孤儿。
-  Future<void> _deleteDescendantOutbox(
-    WriteTransaction txn,
-    List<(String, String)> descendants,
-  ) async {
-    for (final row in descendants) {
-      await _trash.removePending(txn, row.$1, row.$2);
-    }
-    if (descendants.isNotEmpty) txn.touchTable('sync_outbox');
-  }
-
-  /// 软删两端涉及这些行的关联；关联本身不物理删除，避免他端仍引用时失去记录。
-  Future<void> _softDeleteLinks(
-    WriteTransaction txn,
-    List<(String, String)> rows,
-  ) async {
-    for (final row in rows) {
-      for (final linkId in await _trash.linkIds(txn, row.$1, row.$2)) {
-        await txn.softDeleteValues('link', linkId);
-        await txn.enqueueOutbox('link', linkId);
-      }
-    }
-  }
-
-  /// 墓碑要清空的列：`id`、`deleted_at` 与 `created_at` 不在其中，`updated_at`
-  /// 由 [WriteTransaction.updateValues] 写成清理时刻并登记待推。
-  ///
-  /// 必填列回到列默认值；`material.source_kind` 没有空值且受枚举约束，保留原
-  /// 值。子行已经在上面硬删除，所以页数、消息数这类计数一并归零。
-  Map<String, Object?> _tombstoneValues(TrashKind kind) => switch (kind) {
-    TrashKind.goal => {'name': '', 'target_date': null, 'is_pinned': 0},
-    TrashKind.material => {
-      'title': '',
-      'source_file_name': null,
-      'source_file_hash': null,
-      'last_read_page': 1,
-      'outline_json': null,
-    },
-    TrashKind.question => {
-      'stem': '',
-      'image_hashes_json': '[]',
-      'reference_solution': '',
-      'mastery': 'unmastered',
-      'interval_days': 0,
-      'next_review_at': null,
-    },
-    TrashKind.planItem => {'title': '', 'status': 'todo', 'start_at': null},
-    TrashKind.memory => {
-      'content': '',
-      'is_pinned': false,
-      'valid_until': null,
-    },
-    TrashKind.conversation => {'attempt_id': null, 'title': ''},
-  };
 
   Future<List<TrashEntry>> _goalEntries() async {
     final rows = await _trash.trashedTags();
@@ -419,11 +277,15 @@ class TrashService {
 
   Future<List<TrashEntry>> _materialEntries() async {
     final rows = await _trash.trashedMaterials();
+    if (rows.isEmpty) return [];
+    final byParent = await _trash.trashPages([
+      for (final item in rows) item.id,
+    ]);
 
     final entries = <TrashEntry>[];
     for (final row in rows) {
       final id = row.id;
-      final pages = await _trash.trashPages(id);
+      final pages = byParent[id] ?? const [];
 
       final hashes = <String>{
         if (row.sourceFileHash != null) row.sourceFileHash!,
@@ -448,13 +310,17 @@ class TrashService {
     // 求助线程随题目一起进回收站与恢复，不单独列出（B3）；自由讨论的判据是
     // 标题非空，或至少有与讨论同一次删除的消息。
     final rows = await _trash.trashedConversations();
+    if (rows.isEmpty) return [];
+    final byParent = await _trash.trashMessages([
+      for (final item in rows) item.id,
+    ]);
 
     final entries = <TrashEntry>[];
     for (final row in rows) {
       final id = row.id;
       final deletedAt = row.deletedAt!;
       final title = row.title.trim();
-      final messages = await _trash.trashMessages(id);
+      final messages = byParent[id] ?? const [];
 
       final sameDeletion = [
         for (final message in messages)
@@ -479,11 +345,6 @@ class TrashService {
     return entries;
   }
 
-  Future<bool> _deletePending(String table, String id) =>
-      _trash.pending(table, [id]);
-
-  /// 本机没有文件的原件哈希；只认文件是否存在，`asset_object` 里有行但文件
-  /// 已经不在了也算缺失。
   Future<List<String>> _missing(Iterable<String> hashes) async {
     final missing = <String>[];
     for (final hash in hashes) {
@@ -498,13 +359,6 @@ class TrashService {
     if (value == null) throw StateError('回收站缺少$label仓库');
     return value;
   }
-
-  /// 旧版本留下的删除清单键；43 起不再写，也不依赖，只在清理时顺带删掉。
-  String _manifestPrefix(TrashKind kind) => switch (kind) {
-    TrashKind.material => 'material_delete',
-    TrashKind.conversation => 'conversation_delete',
-    _ => 'none',
-  };
 }
 
 String _firstLine(String text) {

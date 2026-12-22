@@ -230,7 +230,9 @@ class ConversationRepository {
   }) async {
     final id = newUuidV7();
     await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'conversation',
+        id,
         (db) => db.insertConversationRecord(
           id,
           attemptId,
@@ -243,7 +245,6 @@ class ConversationRepository {
         await links.replaceTagLinks(txn, 'conversation', id, tags);
       }
       await links.setMaterial(txn, 'conversation', id, materialId, null);
-      await txn.enqueueOutbox('conversation', id);
     });
     return id;
   }
@@ -254,10 +255,11 @@ class ConversationRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.setPinned(txn, 'conversation', id, goalId);
-    await txn.executor.writeGenerated(
-      (db) => db.setConversationGoal(txn.stamp, id),
+    await txn.writeSynced(
+      'conversation',
+      id,
+      (db) => db.touchConversation(txn.stamp, id),
     );
-    await txn.enqueueOutbox('conversation', id);
   });
 
   /// 整体替换讨论的标签列表（清单 B5）。
@@ -267,14 +269,22 @@ class ConversationRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.replaceTagLinks(txn, 'conversation', id, tags);
-    await txn.updateValues('conversation', id, {'updated_at': txn.stamp});
+    await txn.writeSynced(
+      'conversation',
+      id,
+      (db) => db.touchConversation(txn.stamp, id),
+    );
   });
 
   /// 给讨论补一个标签。
   Future<void> addTag(String id, Tag tag, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await links.addTagLink(txn, 'conversation', id, tag);
-        await txn.updateValues('conversation', id, {'updated_at': txn.stamp});
+        await txn.writeSynced(
+          'conversation',
+          id,
+          (db) => db.touchConversation(txn.stamp, id),
+        );
       });
 
   /// 解除讨论与一个标签的关联；标签本身不删除。
@@ -284,7 +294,11 @@ class ConversationRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.removeTagLink(txn, 'conversation', id, tagId);
-    await txn.updateValues('conversation', id, {'updated_at': txn.stamp});
+    await txn.writeSynced(
+      'conversation',
+      id,
+      (db) => db.touchConversation(txn.stamp, id),
+    );
   });
 
   Future<void> setMaterial(
@@ -293,18 +307,20 @@ class ConversationRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.setMaterial(txn, 'conversation', id, materialId, null);
-    await txn.executor.writeGenerated(
-      (db) => db.setConversationMaterial(txn.stamp, id),
+    await txn.writeSynced(
+      'conversation',
+      id,
+      (db) => db.touchConversation(txn.stamp, id),
     );
-    await txn.enqueueOutbox('conversation', id);
   });
 
   Future<void> touch(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
-          (db) => db.recordLastMessageTime(txn.stamp, id),
+        await txn.writeSynced(
+          'conversation',
+          id,
+          (db) => db.touchConversation(txn.stamp, id),
         );
-        await txn.enqueueOutbox('conversation', id);
       });
 
   /// 软删除一条讨论：讨论与它的消息都置删除时间，题目本身保留在题库里。
@@ -555,7 +571,9 @@ class ConversationRepository {
     final id = newUuidV7();
     final now = _clock();
     await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'message',
+        id,
         (db) => db.insertConversationMessage(
           id,
           conversationId,
@@ -567,11 +585,11 @@ class ConversationRepository {
           txn.stamp,
         ),
       );
-      await txn.enqueueOutbox('message', id);
-      await txn.executor.writeGenerated(
-        (db) => db.recordLastMessageTime(txn.stamp, conversationId),
+      await txn.writeSynced(
+        'conversation',
+        conversationId,
+        (db) => db.touchConversation(txn.stamp, conversationId),
       );
-      await txn.enqueueOutbox('conversation', conversationId);
     });
     return ChatMessage(
       id: id,
@@ -595,11 +613,12 @@ class ConversationRepository {
       final current = await messageById(messageId, transaction: txn);
       if (current == null) return null;
       final next = change(current.payload ?? const ChatMessagePayload());
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'message',
+        messageId,
         (db) =>
             db.setMessageStructuredState(next.encode(), txn.stamp, messageId),
       );
-      await txn.enqueueOutbox('message', messageId);
       return current.copyWith(payload: next);
     });
   }
@@ -608,9 +627,10 @@ class ConversationRepository {
     String messageId, {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'message',
+      messageId,
       (db) => db.softDeleteMessage(txn.stamp, messageId),
     );
-    await txn.enqueueOutbox('message', messageId);
   });
 }

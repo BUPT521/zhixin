@@ -155,7 +155,9 @@ class QuestionRepository {
                 messageId: originMessageId,
               ));
     await _scope(transaction, (txn) async {
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'question',
+        questionId,
         (db) => db.insertQuestion(
           questionId,
           stem.trim(),
@@ -171,7 +173,6 @@ class QuestionRepository {
       await links.setMaterial(txn, 'question', questionId, materialId, pageNo);
       await links.setTagNames(txn, 'question', questionId, tags);
       await links.setOrigin(txn, 'question', questionId, link);
-      await txn.enqueueOutbox('question', questionId);
     });
     return questionId;
   }
@@ -190,11 +191,17 @@ class QuestionRepository {
     List<String>? tags,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await txn.updateValues('question', id, {
-      'stem': stem.trim(),
-      'image_hashes_json': jsonEncode(_cleanHashes(imageHashes)),
-      'reference_solution': referenceSolution,
-    });
+    await txn.writeSynced(
+      'question',
+      id,
+      (db) => db.updateQuestionContent(
+        stem.trim(),
+        jsonEncode(_cleanHashes(imageHashes)),
+        referenceSolution,
+        txn.stamp,
+        id,
+      ),
+    );
     await links.setPinned(txn, 'question', id, goalId);
     await links.setMaterial(txn, 'question', id, materialId, pageNo);
     if (tags != null) {
@@ -203,7 +210,6 @@ class QuestionRepository {
     if (originLink != null) {
       await links.setOrigin(txn, 'question', id, originLink);
     }
-    await txn.enqueueOutbox('question', id);
   });
 
   /// 一次提交结算之后的掌握度、间隔与到期时间；[MasteryTransition] 已保证
@@ -214,13 +220,19 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(
     transaction,
-    (txn) => txn.updateValues('question', id, {
-      'mastery': transition.mastery.value,
-      'interval_days': transition.intervalDays,
-      'next_review_at': transition.nextReviewAt == null
-          ? null
-          : formatDateTime(transition.nextReviewAt!),
-    }),
+    (txn) => txn.writeSynced(
+      'question',
+      id,
+      (db) => db.scheduleQuestion(
+        transition.mastery.value,
+        transition.intervalDays,
+        transition.nextReviewAt == null
+            ? null
+            : formatDateTime(transition.nextReviewAt!),
+        txn.stamp,
+        id,
+      ),
+    ),
   );
 
   /// 覆盖细标签；名称未存在时新建，已有标签复用（B5）。
@@ -230,10 +242,11 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.setTagNames(txn, 'question', questionId, names);
-    await txn.executor.writeGenerated(
-      (db) => db.updateQuestionTags(txn.stamp, questionId),
+    await txn.writeSynced(
+      'question',
+      questionId,
+      (db) => db.touchQuestion(txn.stamp, questionId),
     );
-    await txn.enqueueOutbox('question', questionId);
   });
 
   Future<List<String>> tagsFor(String questionId) async {
@@ -248,8 +261,11 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.replaceTagLinks(txn, 'question', questionId, tags);
-    await txn.updateValues('question', questionId, {'updated_at': txn.stamp});
-    await txn.enqueueOutbox('question', questionId);
+    await txn.writeSynced(
+      'question',
+      questionId,
+      (db) => db.touchQuestion(txn.stamp, questionId),
+    );
   });
 
   /// 给题目补一个标签；已有同一标签时不重复写入。
@@ -259,8 +275,11 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.addTagLink(txn, 'question', questionId, tag);
-    await txn.updateValues('question', questionId, {'updated_at': txn.stamp});
-    await txn.enqueueOutbox('question', questionId);
+    await txn.writeSynced(
+      'question',
+      questionId,
+      (db) => db.touchQuestion(txn.stamp, questionId),
+    );
   });
 
   /// 解除题目与一个标签的关联；标签本身与其它标签保持不变。
@@ -270,8 +289,11 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.removeTagLink(txn, 'question', questionId, tagId);
-    await txn.updateValues('question', questionId, {'updated_at': txn.stamp});
-    await txn.enqueueOutbox('question', questionId);
+    await txn.writeSynced(
+      'question',
+      questionId,
+      (db) => db.touchQuestion(txn.stamp, questionId),
+    );
   });
 
   /// 把题目移到另一个常用标签（原“标签”）或移出；只改关联，不动题干与调度。
@@ -281,21 +303,22 @@ class QuestionRepository {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
     await links.setPinned(txn, 'question', id, tagId);
-    await txn.updateValues('question', id, {'updated_at': txn.stamp});
-    await txn.enqueueOutbox('question', id);
+    await txn.writeSynced(
+      'question',
+      id,
+      (db) => db.touchQuestion(txn.stamp, id),
+    );
   });
 
   /// 软删除题目，同时按同一删除时间级联作答与求助线程（B3）。
   Future<void> delete(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await links.cascade(txn, 'question', id, restore: false);
-        await txn.enqueueOutbox('question', id);
       });
 
   Future<void> restore(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
         await links.cascade(txn, 'question', id, restore: true);
-        await txn.enqueueOutbox('question', id);
       });
 
   /// 去掉空白与重复的附件哈希，保持出现顺序。

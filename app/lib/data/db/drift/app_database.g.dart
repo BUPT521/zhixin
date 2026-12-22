@@ -7322,14 +7322,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.questions.mapFromRow);
   }
 
-  Selectable<QuestionRow> questionByIdAny(String id) {
-    return customSelect(
-      'SELECT * FROM question WHERE id = ?1 LIMIT 1',
-      variables: [Variable<String>(id)],
-      readsFrom: {this.questions},
-    ).asyncMap(this.questions.mapFromRow);
-  }
-
   Selectable<QuestionRow> questionsOfConversation(String conversationId) {
     return customSelect(
       'SELECT q.* FROM question AS q WHERE deleted_at IS NULL AND (EXISTS (SELECT 1 AS _c0 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = ?1) OR id IN (SELECT a.question_id FROM attempt AS a JOIN conversation AS c ON c.attempt_id = a.id WHERE c.id = ?1)) ORDER BY created_at ASC, id ASC',
@@ -7427,27 +7419,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> updateQuestionTags(String stamp, String id) {
+  Future<int> touchQuestion(String stamp, String id) {
     return customUpdate(
       'UPDATE question SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(id)],
-      updates: {this.questions},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> softDeleteQuestion(String? stamp, String id) {
-    return customUpdate(
-      'UPDATE question SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(id)],
-      updates: {this.questions},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> restoreQuestion(String stamp, String id) {
-    return customUpdate(
-      'UPDATE question SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2',
       variables: [Variable<String>(stamp), Variable<String>(id)],
       updates: {this.questions},
       updateKind: UpdateKind.update,
@@ -7536,6 +7510,27 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         materialId: row.readNullable<String>('material_id'),
         pageNo: row.readNullable<int>('page_no'),
       ),
+    );
+  }
+
+  Future<int> scheduleQuestion(
+    String mastery,
+    int intervalDays,
+    String? nextReviewAt,
+    String stamp,
+    String id,
+  ) {
+    return customUpdate(
+      'UPDATE question SET mastery = ?1, interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      variables: [
+        Variable<String>(mastery),
+        Variable<int>(intervalDays),
+        Variable<String>(nextReviewAt),
+        Variable<String>(stamp),
+        Variable<String>(id),
+      ],
+      updates: {this.questions},
+      updateKind: UpdateKind.update,
     );
   }
 
@@ -7635,6 +7630,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Future<int> touchPlanItem(String stamp, String id) {
+    return customUpdate(
+      'UPDATE plan_item SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.planItems},
+      updateKind: UpdateKind.update,
+    );
+  }
+
   Selectable<MessageRow> messagesOfConversation(String conversationId) {
     return customSelect(
       'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL ORDER BY created_at ASC, id ASC',
@@ -7669,14 +7673,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.messages.mapFromRow);
   }
 
-  Selectable<MessageRow> firstUserMessageOf(String conversationId) {
-    return customSelect(
-      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at ASC, id ASC LIMIT 1',
-      variables: [Variable<String>(conversationId)],
-      readsFrom: {this.messages},
-    ).asyncMap(this.messages.mapFromRow);
-  }
-
   Selectable<MessageRow> messagesForQuestionHelpThreads(String questionId) {
     return customSelect(
       'SELECT m.* FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id JOIN attempt AS a ON a.id = c.attempt_id WHERE a.question_id = ?1 AND m.deleted_at IS NULL ORDER BY m.created_at ASC, m.id ASC',
@@ -7700,14 +7696,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         createdAt: row.read<String>('created_at'),
       ),
     );
-  }
-
-  Selectable<MessageRow> lastUserMessageOf(String conversationId) {
-    return customSelect(
-      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at DESC, id DESC LIMIT 1',
-      variables: [Variable<String>(conversationId)],
-      readsFrom: {this.messages},
-    ).asyncMap(this.messages.mapFromRow);
   }
 
   Selectable<MessageRow> messageById(String id) {
@@ -7761,41 +7749,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> setMessageContentAndStructured(
-    String content,
-    String? structuredJson,
-    String stamp,
-    String messageId,
-  ) {
-    return customUpdate(
-      'UPDATE message SET content = ?1, structured_json = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(content),
-        Variable<String>(structuredJson),
-        Variable<String>(stamp),
-        Variable<String>(messageId),
-      ],
-      updates: {this.messages},
-      updateKind: UpdateKind.update,
-    );
-  }
-
   Future<int> softDeleteMessage(String? stamp, String messageId) {
     return customUpdate(
       'UPDATE message SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
       variables: [Variable<String>(stamp), Variable<String>(messageId)],
-      updates: {this.messages},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> softDeleteMessagesForConversation(
-    String? stamp,
-    String conversationId,
-  ) {
-    return customUpdate(
-      'UPDATE message SET deleted_at = ?1, updated_at = ?1 WHERE conversation_id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
       updates: {this.messages},
       updateKind: UpdateKind.update,
     );
@@ -8016,30 +7973,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<MaterialByIdAnyResult> materialByIdAny(String id) {
-    return customSelect(
-      'SELECT m.*, (SELECT MAX(page_no) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.id = ?1 LIMIT 1',
-      variables: [Variable<String>(id)],
-      readsFrom: {this.materialPages, this.materials, this.tags, this.links},
-    ).map(
-      (QueryRow row) => MaterialByIdAnyResult(
-        id: row.read<String>('id'),
-        title: row.read<String>('title'),
-        sourceKind: row.read<String>('source_kind'),
-        sourceFileName: row.readNullable<String>('source_file_name'),
-        sourceFileHash: row.readNullable<String>('source_file_hash'),
-        lastReadPage: row.read<int>('last_read_page'),
-        outlineJson: row.readNullable<String>('outline_json'),
-        createdAt: row.read<String>('created_at'),
-        updatedAt: row.read<String>('updated_at'),
-        deletedAt: row.readNullable<String>('deleted_at'),
-        totalPages: row.readNullable<int>('total_pages'),
-        goalId: row.readNullable<String>('goal_id'),
-        pageCount: row.read<int>('page_count'),
-      ),
-    );
-  }
-
   Selectable<MaterialListResult> materialList(String? goalId) {
     return customSelect(
       'SELECT m.*, (SELECT MAX(page_no) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS total_pages, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COUNT(*) FROM material_page AS p WHERE p.material_id = m.id AND p.deleted_at IS NULL) AS page_count FROM material AS m WHERE m.deleted_at IS NULL AND (?1 IS NULL OR EXISTS (SELECT 1 AS _c0 FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 AND t.id = ?1) OR (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = m.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) IS NULL) ORDER BY m.updated_at DESC, m.id DESC',
@@ -8090,15 +8023,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> setMaterialGoal(String stamp, String materialId) {
-    return customUpdate(
-      'UPDATE material SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(materialId)],
-      updates: {this.materials},
-      updateKind: UpdateKind.update,
-    );
-  }
-
   Future<int> updateMaterialReadPage(
     int lastReadPage,
     String stamp,
@@ -8116,44 +8040,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> updateMaterialParsed(
-    String? outlineJson,
-    String stamp,
-    String materialId,
-  ) {
-    return customUpdate(
-      'UPDATE material SET outline_json = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
-      variables: [
-        Variable<String>(outlineJson),
-        Variable<String>(stamp),
-        Variable<String>(materialId),
-      ],
-      updates: {this.materials},
-      updateKind: UpdateKind.update,
-    );
-  }
-
   Future<int> touchMaterial(String stamp, String materialId) {
     return customUpdate(
       'UPDATE material SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(materialId)],
-      updates: {this.materials},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> softDeleteMaterial(String? stamp, String materialId) {
-    return customUpdate(
-      'UPDATE material SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(materialId)],
-      updates: {this.materials},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> restoreMaterial(String stamp, String materialId) {
-    return customUpdate(
-      'UPDATE material SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2',
       variables: [Variable<String>(stamp), Variable<String>(materialId)],
       updates: {this.materials},
       updateKind: UpdateKind.update,
@@ -8208,7 +8097,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<String>('material_id'));
   }
 
-  Future<int> insertMaterialPage(
+  Future<List<String>> insertMaterialPage(
     String id,
     String materialId,
     int pageNo,
@@ -8217,8 +8106,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String imageHashesJson,
     String stamp,
   ) {
-    return customInsert(
-      'INSERT INTO material_page (id, material_id, page_no, label, content, image_hashes_json, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL)',
+    return customWriteReturning(
+      'INSERT INTO material_page (id, material_id, page_no, label, content, image_hashes_json, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, NULL) ON CONFLICT (id) DO UPDATE SET material_id = excluded.material_id, page_no = excluded.page_no, label = excluded.label, content = excluded.content, image_hashes_json = excluded.image_hashes_json, deleted_at = NULL, updated_at = excluded.updated_at WHERE material_page.deleted_at IS NOT NULL RETURNING id',
       variables: [
         Variable<String>(id),
         Variable<String>(materialId),
@@ -8229,6 +8118,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         Variable<String>(stamp),
       ],
       updates: {this.materialPages},
+    ).then(
+      (rows) => rows.map((QueryRow row) => row.read<String>('id')).toList(),
     );
   }
 
@@ -8368,16 +8259,37 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<PageStateResult> pageState(String id) {
-    return customSelect(
-      'SELECT id, deleted_at FROM material_page WHERE id = ?1',
-      variables: [Variable<String>(id)],
-      readsFrom: {this.materialPages},
-    ).map(
-      (QueryRow row) => PageStateResult(
-        id: row.read<String>('id'),
-        deletedAt: row.readNullable<String>('deleted_at'),
-      ),
+  Future<int> replacePageContent(
+    String content,
+    String? label,
+    String? images,
+    String stamp,
+    String id,
+  ) {
+    return customUpdate(
+      'UPDATE material_page SET content = ?1, label = COALESCE(?2, label), image_hashes_json = COALESCE(?3, image_hashes_json), updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      variables: [
+        Variable<String>(content),
+        Variable<String>(label),
+        Variable<String>(images),
+        Variable<String>(stamp),
+        Variable<String>(id),
+      ],
+      updates: {this.materialPages},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> setPageImages(String images, String stamp, String id) {
+    return customUpdate(
+      'UPDATE material_page SET image_hashes_json = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
+      variables: [
+        Variable<String>(images),
+        Variable<String>(stamp),
+        Variable<String>(id),
+      ],
+      updates: {this.materialPages},
+      updateKind: UpdateKind.update,
     );
   }
 
@@ -8397,26 +8309,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.tags.mapFromRow);
   }
 
-  Selectable<TagRow> goalByIdAny(String id) {
-    return customSelect(
-      'SELECT * FROM tag WHERE id = ?1 LIMIT 1',
-      variables: [Variable<String>(id)],
-      readsFrom: {this.tags},
-    ).asyncMap(this.tags.mapFromRow);
-  }
-
   Future<int> insertLearningGoal(
     String id,
     String title,
     String? targetDate,
+    bool pinned,
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO tag (id, name, target_date, is_pinned, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, 1, ?4, ?4, NULL)',
+      'INSERT INTO tag (id, name, target_date, is_pinned, created_at, updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(title),
         Variable<String>(targetDate),
+        Variable<bool>(pinned),
         Variable<String>(stamp),
       ],
       updates: {this.tags},
@@ -8506,6 +8412,38 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(id)],
       readsFrom: {this.tags},
     ).asyncMap(this.tags.mapFromRow);
+  }
+
+  Future<int> setTagPinned(bool pinned, String stamp, String id) {
+    return customUpdate(
+      'UPDATE tag SET is_pinned = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL',
+      variables: [
+        Variable<bool>(pinned),
+        Variable<String>(stamp),
+        Variable<String>(id),
+      ],
+      updates: {this.tags},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> mergeTagAttributes(
+    bool pinned,
+    String? targetDate,
+    String stamp,
+    String id,
+  ) {
+    return customUpdate(
+      'UPDATE tag SET is_pinned = is_pinned OR ?1, target_date = COALESCE(?2, target_date), updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL',
+      variables: [
+        Variable<bool>(pinned),
+        Variable<String>(targetDate),
+        Variable<String>(stamp),
+        Variable<String>(id),
+      ],
+      updates: {this.tags},
+      updateKind: UpdateKind.update,
+    );
   }
 
   Selectable<ConversationByIdResult> conversationById(String conversationId) {
@@ -8646,45 +8584,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Future<int> recordLastMessageTime(String stamp, String conversationId) {
+  Future<int> touchConversation(String stamp, String conversationId) {
     return customUpdate(
       'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
-      updates: {this.conversations},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> setConversationGoal(String stamp, String conversationId) {
-    return customUpdate(
-      'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
-      updates: {this.conversations},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> setConversationMaterial(String stamp, String conversationId) {
-    return customUpdate(
-      'UPDATE conversation SET updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
-      updates: {this.conversations},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> softDeleteConversation(String? stamp, String conversationId) {
-    return customUpdate(
-      'UPDATE conversation SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
-      variables: [Variable<String>(stamp), Variable<String>(conversationId)],
-      updates: {this.conversations},
-      updateKind: UpdateKind.update,
-    );
-  }
-
-  Future<int> restoreConversation(String stamp, String conversationId) {
-    return customUpdate(
-      'UPDATE conversation SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2',
       variables: [Variable<String>(stamp), Variable<String>(conversationId)],
       updates: {this.conversations},
       updateKind: UpdateKind.update,
@@ -8814,15 +8716,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<TrashPagesResult> trashPages(String materialId) {
+  Selectable<TrashPagesResult> trashPages(String ids) {
     return customSelect(
-      'SELECT image_hashes_json, deleted_at FROM material_page WHERE material_id = ?1',
-      variables: [Variable<String>(materialId)],
+      'SELECT material_id, image_hashes_json FROM material_page WHERE material_id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
       readsFrom: {this.materialPages},
     ).map(
       (QueryRow row) => TrashPagesResult(
+        materialId: row.read<String>('material_id'),
         imageHashesJson: row.read<String>('image_hashes_json'),
-        deletedAt: row.readNullable<String>('deleted_at'),
       ),
     );
   }
@@ -8842,13 +8744,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<TrashMessagesResult> trashMessages(String conversationId) {
+  Selectable<TrashMessagesResult> trashMessages(String ids) {
     return customSelect(
-      'SELECT image_hashes_json, deleted_at FROM message WHERE conversation_id = ?1 AND deleted_at IS NOT NULL',
-      variables: [Variable<String>(conversationId)],
+      'SELECT conversation_id, image_hashes_json, deleted_at FROM message WHERE conversation_id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(ids)],
       readsFrom: {this.messages},
     ).map(
       (QueryRow row) => TrashMessagesResult(
+        conversationId: row.read<String>('conversation_id'),
         imageHashesJson: row.read<String>('image_hashes_json'),
         deletedAt: row.readNullable<String>('deleted_at'),
       ),
@@ -8871,18 +8774,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<String>('id'));
   }
 
-  Selectable<String> messagesOf(String conversationId) {
+  Selectable<String> messagesOf(String ids) {
     return customSelect(
-      'SELECT id FROM message WHERE conversation_id = ?1',
-      variables: [Variable<String>(conversationId)],
+      'SELECT id FROM message WHERE conversation_id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
       readsFrom: {this.messages},
     ).map((QueryRow row) => row.read<String>('id'));
   }
 
-  Selectable<String> discussionsOf(String? attemptId) {
+  Selectable<String> discussionsOf(String ids) {
     return customSelect(
-      'SELECT id FROM conversation WHERE attempt_id = ?1',
-      variables: [Variable<String>(attemptId)],
+      'SELECT id FROM conversation WHERE attempt_id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
       readsFrom: {this.conversations},
     ).map((QueryRow row) => row.read<String>('id'));
   }
@@ -8895,18 +8798,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<String>('id'));
   }
 
-  Selectable<int> pendingDeletes(String tbl, String ids) {
+  Selectable<int> pendingDeletes(String targets) {
     return customSelect(
-      'SELECT 1 AS _c0 FROM sync_outbox WHERE table_name = ?1 AND row_id IN (SELECT value FROM json_each(?2)) LIMIT 1',
-      variables: [Variable<String>(tbl), Variable<String>(ids)],
+      'SELECT 1 AS _c0 FROM sync_outbox AS o JOIN json_each(?1) AS t ON o.table_name = json_extract(t.value, \'\$[0]\') AND o.row_id = json_extract(t.value, \'\$[1]\') LIMIT 1',
+      variables: [Variable<String>(targets)],
       readsFrom: {this.syncOutbox},
     ).map((QueryRow row) => row.read<int>('_c0'));
   }
 
-  Selectable<String> activeLinkIds(String tbl, String id) {
+  Selectable<String> activeLinkIds(String targets) {
     return customSelect(
-      'SELECT id FROM link WHERE deleted_at IS NULL AND ((source_table = ?1 AND source_id = ?2) OR (target_table = ?1 AND target_id = ?2))',
-      variables: [Variable<String>(tbl), Variable<String>(id)],
+      'WITH targets (tbl, key_id) AS (SELECT CAST(json_extract(value, \'\$[0]\') AS TEXT), CAST(json_extract(value, \'\$[1]\') AS TEXT) FROM json_each(?1)) SELECT id FROM link WHERE deleted_at IS NULL AND ((source_table, source_id) IN (SELECT tbl, key_id FROM targets) OR (target_table, target_id) IN (SELECT tbl, key_id FROM targets))',
+      variables: [Variable<String>(targets)],
       readsFrom: {this.links},
     ).map((QueryRow row) => row.read<String>('id'));
   }
@@ -8953,6 +8856,76 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(id)],
       updates: {this.materialPages},
       updateKind: UpdateKind.delete,
+    );
+  }
+
+  Selectable<String?> trashDeletion(String tbl, String id) {
+    return customSelect(
+      'SELECT deleted_at FROM tag WHERE ?1 = \'tag\' AND id = ?2 AND name != \'\' UNION ALL SELECT deleted_at FROM plan_item WHERE ?1 = \'plan_item\' AND id = ?2 AND title != \'\' UNION ALL SELECT deleted_at FROM memory WHERE ?1 = \'memory\' AND id = ?2 AND content != \'\' UNION ALL SELECT deleted_at FROM question WHERE ?1 = \'question\' AND id = ?2 AND (trim(stem) != \'\' OR image_hashes_json NOT IN (\'\', \'[]\')) UNION ALL SELECT deleted_at FROM material WHERE ?1 = \'material\' AND id = ?2 AND title != \'\' UNION ALL SELECT deleted_at FROM conversation WHERE ?1 = \'conversation\' AND id = ?2 AND attempt_id IS NULL AND (trim(title) != \'\' OR EXISTS (SELECT 1 FROM message WHERE conversation_id = ?2 AND deleted_at IS NOT NULL))',
+      variables: [Variable<String>(tbl), Variable<String>(id)],
+      readsFrom: {
+        this.tags,
+        this.planItems,
+        this.memories,
+        this.questions,
+        this.materials,
+        this.conversations,
+        this.messages,
+      },
+    ).map((QueryRow row) => row.readNullable<String>('deleted_at'));
+  }
+
+  Future<int> clearDeletedTag(String stamp, String id) {
+    return customUpdate(
+      'UPDATE tag SET name = \'\', target_date = NULL, is_pinned = 0, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.tags},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> clearDeletedMaterial(String stamp, String id) {
+    return customUpdate(
+      'UPDATE material SET title = \'\', source_file_name = NULL, source_file_hash = NULL, last_read_page = 1, outline_json = NULL, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.materials},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> clearDeletedQuestion(String stamp, String id) {
+    return customUpdate(
+      'UPDATE question SET stem = \'\', image_hashes_json = \'[]\', reference_solution = \'\', mastery = \'unmastered\', interval_days = 0, next_review_at = NULL, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.questions},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> clearDeletedItem(String stamp, String id) {
+    return customUpdate(
+      'UPDATE plan_item SET title = \'\', status = \'todo\', start_at = NULL, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.planItems},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> clearDeletedMemory(String stamp, String id) {
+    return customUpdate(
+      'UPDATE memory SET content = \'\', is_pinned = 0, valid_until = NULL, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.memories},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<int> clearDeletedConversation(String stamp, String id) {
+    return customUpdate(
+      'UPDATE conversation SET attempt_id = NULL, title = \'\', updated_at = ?1 WHERE id = ?2 AND deleted_at IS NOT NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.conversations},
+      updateKind: UpdateKind.update,
     );
   }
 
@@ -9184,19 +9157,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<LinkStateResult> linkState(String id) {
-    return customSelect(
-      'SELECT id, deleted_at FROM link WHERE id = ?1',
-      variables: [Variable<String>(id)],
-      readsFrom: {this.links},
-    ).map(
-      (QueryRow row) => LinkStateResult(
-        id: row.read<String>('id'),
-        deletedAt: row.readNullable<String>('deleted_at'),
-      ),
-    );
-  }
-
   Selectable<ReplacementLinksResult> replacementLinks(
     String sourceTable,
     String sourceId,
@@ -9321,6 +9281,41 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         targetTable: row.read<String>('target_table'),
         targetId: row.read<String>('target_id'),
       ),
+    );
+  }
+
+  Future<int> softDeleteLink(String? stamp, String id) {
+    return customUpdate(
+      'UPDATE link SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL',
+      variables: [Variable<String>(stamp), Variable<String>(id)],
+      updates: {this.links},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<List<String>> putLink(
+    String id,
+    String kind,
+    String sourceTable,
+    String sourceId,
+    String targetTable,
+    String targetId,
+    String stamp,
+  ) {
+    return customWriteReturning(
+      'INSERT INTO link (id, kind, source_table, source_id, target_table, target_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) ON CONFLICT (id) DO UPDATE SET deleted_at = NULL, updated_at = excluded.updated_at WHERE link.deleted_at IS NOT NULL RETURNING id',
+      variables: [
+        Variable<String>(id),
+        Variable<String>(kind),
+        Variable<String>(sourceTable),
+        Variable<String>(sourceId),
+        Variable<String>(targetTable),
+        Variable<String>(targetId),
+        Variable<String>(stamp),
+      ],
+      updates: {this.links},
+    ).then(
+      (rows) => rows.map((QueryRow row) => row.read<String>('id')).toList(),
     );
   }
 
@@ -9925,37 +9920,6 @@ class MaterialByIdResult {
   });
 }
 
-class MaterialByIdAnyResult {
-  final String id;
-  final String title;
-  final String sourceKind;
-  final String? sourceFileName;
-  final String? sourceFileHash;
-  final int lastReadPage;
-  final String? outlineJson;
-  final String createdAt;
-  final String updatedAt;
-  final String? deletedAt;
-  final int? totalPages;
-  final String? goalId;
-  final int pageCount;
-  MaterialByIdAnyResult({
-    required this.id,
-    required this.title,
-    required this.sourceKind,
-    this.sourceFileName,
-    this.sourceFileHash,
-    required this.lastReadPage,
-    this.outlineJson,
-    required this.createdAt,
-    required this.updatedAt,
-    this.deletedAt,
-    this.totalPages,
-    this.goalId,
-    required this.pageCount,
-  });
-}
-
 class MaterialListResult {
   final String id;
   final String title;
@@ -10066,12 +10030,6 @@ class PageCoordinatesResult {
     required this.materialId,
     required this.pageNo,
   });
-}
-
-class PageStateResult {
-  final String id;
-  final String? deletedAt;
-  PageStateResult({required this.id, this.deletedAt});
 }
 
 class ConversationByIdResult {
@@ -10238,9 +10196,9 @@ class TrashedMaterialsResult {
 }
 
 class TrashPagesResult {
+  final String materialId;
   final String imageHashesJson;
-  final String? deletedAt;
-  TrashPagesResult({required this.imageHashesJson, this.deletedAt});
+  TrashPagesResult({required this.materialId, required this.imageHashesJson});
 }
 
 class TrashedConversationsResult {
@@ -10257,9 +10215,14 @@ class TrashedConversationsResult {
 }
 
 class TrashMessagesResult {
+  final String conversationId;
   final String imageHashesJson;
   final String? deletedAt;
-  TrashMessagesResult({required this.imageHashesJson, this.deletedAt});
+  TrashMessagesResult({
+    required this.conversationId,
+    required this.imageHashesJson,
+    this.deletedAt,
+  });
 }
 
 class IndexPagesResult {
@@ -10420,12 +10383,6 @@ class IndexMessagesByConversationResult {
     required this.conversationId,
     this.materialId,
   });
-}
-
-class LinkStateResult {
-  final String id;
-  final String? deletedAt;
-  LinkStateResult({required this.id, this.deletedAt});
 }
 
 class ReplacementLinksResult {

@@ -27,7 +27,12 @@ SELECT material_id FROM material_page WHERE id = :pageId LIMIT 1;
 insertMaterialPage:
 INSERT INTO material_page
   (id, material_id, page_no, label, content, image_hashes_json, created_at, updated_at, deleted_at)
-VALUES (:id, :materialId, :pageNo, :label, :content, :imageHashesJson, :stamp, :stamp, NULL);
+VALUES (:id, :materialId, :pageNo, :label, :content, :imageHashesJson, :stamp, :stamp, NULL)
+ON CONFLICT(id) DO UPDATE SET material_id = excluded.material_id, page_no = excluded.page_no,
+  label = excluded.label, content = excluded.content, image_hashes_json = excluded.image_hashes_json,
+  deleted_at = NULL, updated_at = excluded.updated_at
+WHERE material_page.deleted_at IS NOT NULL
+RETURNING id;
 
 updateMaterialPage:
 UPDATE material_page SET content = :content,
@@ -83,7 +88,11 @@ SELECT id, material_id, page_no
 FROM material_page
 WHERE id IN (SELECT value FROM json_each(:pageIds));
 
-pageState:
-SELECT id, deleted_at
-FROM material_page
-WHERE id = :id;
+replacePageContent(REQUIRED :label AS TEXT OR NULL, REQUIRED :images AS TEXT OR NULL):
+UPDATE material_page SET content = :content, label = COALESCE(:label, label),
+  image_hashes_json = COALESCE(:images, image_hashes_json), updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;
+
+setPageImages:
+UPDATE material_page SET image_hashes_json = :images, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NULL;

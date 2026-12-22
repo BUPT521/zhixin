@@ -8,14 +8,22 @@ void main() {
   test('应用层不执行 SQL，仓库的固定查询由 drift 生成', () {
     final lib = Directory('lib').absolute;
     // 级联与同步按运行时表名读写，材料与证据检索按关键词和范围组装谓词。
-    const exceptions = {
-      'link_repository.dart': {'rawQuery'},
-      'sync_repository.dart': {'rawQuery', 'execute', 'selectRows'},
-      'material_repository.dart': {'customSelect'},
-      'evidence_repository.dart': {'customSelect'},
+    // 限制已有调用点的数量，新增例外时须在这里一起说明用途。
+    const limits = {
+      'link_repository.dart': {
+        'rawQuery': 2,
+        'restoreValues': 1,
+        'softDeleteValues': 1,
+      },
+      'sync_repository.dart': {'rawQuery': 5, 'execute': 3, 'selectRows': 3},
+      'material_repository.dart': {'customSelect': 1},
+      'evidence_repository.dart': {'customSelect': 4},
     };
     final databaseCalls = RegExp(
-      r'\b(rawQuery|execute|selectRows|insertRow|updateRow|deleteRows|customSelect|customStatement|customInsert|customUpdate|customWriteReturning|selectGenerated|writeGenerated)\s*\(',
+      r'\b(rawQuery|execute|selectRows|insertRow|updateRow|deleteRows|customSelect|'
+      r'customStatement|customInsert|customUpdate|customWriteReturning|'
+      r'selectGenerated|writeGenerated|writeSynced|enqueueOutbox|insertValues|'
+      r'updateValues|softDeleteValues|restoreValues|touchTable|touchRow)\s*\(',
     );
     for (final dir in ['application', 'data/repository']) {
       for (final file in _dartFiles(Directory(p.join(lib.path, dir)))) {
@@ -26,6 +34,9 @@ void main() {
           imports.where(
             (uri) =>
                 uri.startsWith('package:sqlite3/') ||
+                (!repository &&
+                    (uri.startsWith('package:drift/') ||
+                        uri.endsWith('/db/drift/app_database.dart'))) ||
                 (uri.endsWith('/db/sql.dart') &&
                     !(repository && name == 'sync_repository.dart')),
           ),
@@ -33,13 +44,35 @@ void main() {
           reason: file.path,
         );
         final source = file.readAsStringSync();
+        final counts = <String, int>{};
         for (final call in databaseCalls.allMatches(source)) {
           final method = call[1]!;
-          if (repository &&
-              (method == 'selectGenerated' ||
-                  method == 'writeGenerated' ||
-                  (exceptions[name]?.contains(method) ?? false))) {
-            continue;
+          if (repository) {
+            if (const {
+              'selectGenerated',
+              'writeGenerated',
+              'writeSynced',
+              'touchTable',
+              'touchRow',
+            }.contains(method)) {
+              continue;
+            }
+            final count = counts.update(
+              method,
+              (n) => n + 1,
+              ifAbsent: () => 1,
+            );
+            final allowed = limits[name]?[method] ?? 0;
+            if (count <= allowed) {
+              if (name == 'link_repository.dart') {
+                expect(
+                  call.start,
+                  greaterThan(source.indexOf('Future<bool> cascade(')),
+                  reason: '动态表名仅用于级联删除与还原',
+                );
+              }
+              continue;
+            }
           }
           fail('$name 中的 $method 应改用仓库的 drift 生成查询');
         }

@@ -103,12 +103,11 @@ class SettingsRepository {
     }
     final id = settingRowId(key);
     final stamp = transaction.stamp;
-    await transaction.executor.writeGenerated(
+    await transaction.writeSynced(
+      'setting',
+      id,
       (db) => db.saveAccountSetting(id, key, jsonEncode(value), stamp),
     );
-
-    transaction.touchTable('setting');
-    await transaction.enqueueOutbox('setting', id);
   }
 
   /// 软删一个账号级设置：只写 `deleted_at` 与 `updated_at`，删除事实随同步传播。
@@ -124,12 +123,11 @@ class SettingsRepository {
     }
     final id = settingRowId(key);
     final stamp = transaction.stamp;
-    final affected = await transaction.executor.writeGenerated(
+    await transaction.writeSynced(
+      'setting',
+      id,
       (db) => db.deleteAccountSetting(stamp, id),
     );
-
-    transaction.touchTable('setting');
-    if (affected > 0) await transaction.enqueueOutbox('setting', id);
   }
 }
 

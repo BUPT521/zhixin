@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show DatabaseConnectionUser;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
@@ -6,8 +5,6 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/learning_service.dart';
-import 'package:zhixin/data/db/drift/app_database.dart';
-import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
@@ -18,6 +15,7 @@ import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/result.dart';
 
+import '../support/counting_database.dart';
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
 
@@ -39,57 +37,11 @@ class _UnusedAi implements BuddyAi {
   }) => throw UnsupportedError('记录页读取不调用模型');
 }
 
-/// 统计一次记录页读取发出了多少条生成查询，用来给“记录列表与仓库”留基线。
-class _CountingDatabase implements RawDatabase {
-  _CountingDatabase(this._inner);
-
-  final RawDatabase _inner;
-  int selects = 0;
-  int rawReads = 0;
-
-  @override
-  DatabaseConnectionUser? get driftConnection => _inner.driftConnection;
-
-  @override
-  Future<int> execute(String sql, [List<Object?>? arguments]) =>
-      _inner.execute(sql, arguments);
-
-  @override
-  Future<List<Map<String, Object?>>> rawQuery(
-    String sql, [
-    List<Object?>? arguments,
-  ]) {
-    rawReads++;
-    return _inner.rawQuery(sql, arguments);
-  }
-
-  @override
-  Future<T> selectGenerated<T>(Future<T> Function(AppDatabase db) query) {
-    selects++;
-    return _inner.selectGenerated(query);
-  }
-
-  @override
-  Future<T> writeGenerated<T>(Future<T> Function(AppDatabase db) query) =>
-      _inner.writeGenerated(query);
-
-  @override
-  Future<T> transaction<T>(Future<T> Function(RawExecutor txn) action) =>
-      _inner.transaction(action);
-
-  @override
-  Future<T> withoutForeignKeys<T>(Future<T> Function() action) =>
-      _inner.withoutForeignKeys(action);
-
-  @override
-  Future<void> close() => _inner.close();
-}
-
 void main() {
   test('记录页的语句数不随一页题目增加：每页固定六条生成查询且没有原生查询', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
-    final counted = _CountingDatabase(rig.db);
+    final counted = CountingDatabase(rig.db);
     final questions = QuestionRepository(counted);
     final attempts = AttemptRepository(counted);
     final conversations = ConversationRepository(counted);

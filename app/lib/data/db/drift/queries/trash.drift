@@ -26,9 +26,8 @@ FROM material
 WHERE deleted_at IS NOT NULL AND title != '';
 
 trashPages:
-SELECT image_hashes_json, deleted_at
-FROM material_page
-WHERE material_id = :materialId;
+SELECT material_id, image_hashes_json FROM material_page
+WHERE material_id IN (SELECT value FROM json_each(:ids));
 
 trashedConversations:
 SELECT id, title, attempt_id, deleted_at
@@ -36,9 +35,8 @@ FROM conversation
 WHERE deleted_at IS NOT NULL AND attempt_id IS NULL;
 
 trashMessages:
-SELECT image_hashes_json, deleted_at
-FROM message
-WHERE conversation_id = :conversationId AND deleted_at IS NOT NULL;
+SELECT conversation_id, image_hashes_json, deleted_at FROM message
+WHERE conversation_id IN (SELECT value FROM json_each(:ids)) AND deleted_at IS NOT NULL;
 
 pagesOf:
 SELECT id
@@ -51,14 +49,10 @@ FROM attempt
 WHERE question_id = :questionId;
 
 messagesOf:
-SELECT id
-FROM message
-WHERE conversation_id = :conversationId;
+SELECT id FROM message WHERE conversation_id IN (SELECT value FROM json_each(:ids));
 
 discussionsOf:
-SELECT id
-FROM conversation
-WHERE attempt_id = :attemptId;
+SELECT id FROM conversation WHERE attempt_id IN (SELECT value FROM json_each(:ids));
 
 openAttempts:
 SELECT id
@@ -66,14 +60,17 @@ FROM attempt
 WHERE question_id = :questionId AND deleted_at IS NULL;
 
 pendingDeletes:
-SELECT 1
-FROM sync_outbox
-WHERE table_name = :tbl AND row_id IN (SELECT value FROM json_each(:ids)) LIMIT 1;
+SELECT 1 FROM sync_outbox o JOIN json_each(:targets) t
+  ON o.table_name = json_extract(t.value, '$[0]') AND o.row_id = json_extract(t.value, '$[1]')
+LIMIT 1;
 
 activeLinkIds:
-SELECT id
-FROM link
-WHERE deleted_at IS NULL AND ((source_table = :tbl AND source_id = :id) OR (target_table = :tbl AND target_id = :id));
+WITH targets(tbl, key_id) AS (
+  SELECT CAST(json_extract(value, '$[0]') AS TEXT), CAST(json_extract(value, '$[1]') AS TEXT) FROM json_each(:targets)
+)
+SELECT id FROM link WHERE deleted_at IS NULL AND
+ ((source_table, source_id) IN (SELECT tbl, key_id FROM targets)
+  OR (target_table, target_id) IN (SELECT tbl, key_id FROM targets));
 
 clearManifest:
 DELETE FROM app_meta
@@ -94,3 +91,39 @@ WHERE id = :id;
 purgeMaterialPage:
 DELETE FROM material_page
 WHERE id = :id;
+
+-- 核对本次删除仍有效，已经清空正文的墓碑不能再次清理或还原。
+trashDeletion:
+SELECT deleted_at FROM tag WHERE :tbl = 'tag' AND id = :id AND name != ''
+UNION ALL SELECT deleted_at FROM plan_item WHERE :tbl = 'plan_item' AND id = :id AND title != ''
+UNION ALL SELECT deleted_at FROM memory WHERE :tbl = 'memory' AND id = :id AND content != ''
+UNION ALL SELECT deleted_at FROM question WHERE :tbl = 'question' AND id = :id AND (trim(stem) != '' OR image_hashes_json NOT IN ('', '[]'))
+UNION ALL SELECT deleted_at FROM material WHERE :tbl = 'material' AND id = :id AND title != ''
+UNION ALL SELECT deleted_at FROM conversation WHERE :tbl = 'conversation' AND id = :id AND attempt_id IS NULL
+  AND (trim(title) != '' OR EXISTS (SELECT 1 FROM message WHERE conversation_id = :id AND deleted_at IS NOT NULL));
+
+clearDeletedTag:
+UPDATE tag SET name = '', target_date = NULL, is_pinned = 0, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NOT NULL;
+
+clearDeletedMaterial:
+UPDATE material SET title = '', source_file_name = NULL, source_file_hash = NULL,
+ last_read_page = 1, outline_json = NULL, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NOT NULL;
+
+clearDeletedQuestion:
+UPDATE question SET stem = '', image_hashes_json = '[]', reference_solution = '',
+ mastery = 'unmastered', interval_days = 0, next_review_at = NULL, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NOT NULL;
+
+clearDeletedItem:
+UPDATE plan_item SET title = '', status = 'todo', start_at = NULL, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NOT NULL;
+
+clearDeletedMemory:
+UPDATE memory SET content = '', is_pinned = 0, valid_until = NULL, updated_at = :stamp
+WHERE id = :id AND deleted_at IS NOT NULL;
+
+clearDeletedConversation:
+UPDATE conversation SET attempt_id = NULL, title = '', updated_at = :stamp
+WHERE id = :id AND deleted_at IS NOT NULL;

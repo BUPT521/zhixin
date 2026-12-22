@@ -144,7 +144,9 @@ class AttemptRepository {
       );
       if (existing != null) return fromRow(existing);
       final id = newUuidV7();
-      await txn.executor.writeGenerated(
+      await txn.writeSynced(
+        'attempt',
+        id,
         (db) => db.insertOpenAttempt(
           id,
           questionId,
@@ -160,7 +162,6 @@ class AttemptRepository {
       if (created == null) {
         throw StateError('这次作答没有建立草稿，请重新打开题目');
       }
-      await txn.enqueueOutbox('attempt', created.id);
       return fromRow(created);
     });
   }
@@ -180,12 +181,12 @@ class AttemptRepository {
     if (existing == null) {
       return ensureOpen(questionId, transaction: txn);
     }
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'attempt',
+      existing.id,
       (db) => db.resetOpenAttempt(txn.stamp, existing.id),
     );
 
-    txn.touchTable('attempt');
-    await txn.enqueueOutbox('attempt', existing.id);
     final updated = await txn.executor.selectGenerated(
       (db) => db.attemptById(existing.id).getSingleOrNull(),
     );
@@ -203,7 +204,9 @@ class AttemptRepository {
     String approach = '',
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'attempt',
+      attemptId,
       (db) => db.saveOpenAttemptDraft(
         draftText.trim(),
         jsonEncode(_cleanHashes(imageHashes)),
@@ -212,7 +215,6 @@ class AttemptRepository {
         attemptId,
       ),
     );
-    await txn.enqueueOutbox('attempt', attemptId);
   });
 
   /// 模型批改结论与反馈；不改写用户改判 `is_correct` 或题目掌握度。
@@ -247,7 +249,9 @@ class AttemptRepository {
     final grading =
         (AttemptGrading.decode(current?.gradingJson) ?? const AttemptGrading())
             .merge(change);
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'attempt',
+      attemptId,
       (db) => db.setAttemptModelAssessment(
         jsonEncode(grading.toJson()),
         feedback.trim(),
@@ -255,7 +259,6 @@ class AttemptRepository {
         attemptId,
       ),
     );
-    await txn.enqueueOutbox('attempt', attemptId);
   });
 
   /// 提交这次作答：写最终答案、思路、图片、用户改判的对错与提交时刻，保留模型批改反馈。
@@ -267,7 +270,9 @@ class AttemptRepository {
     bool? isCorrect,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'attempt',
+      attemptId,
       (db) => db.submitAttempt(
         answerText.trim(),
         jsonEncode(_cleanHashes(imageHashes)),
@@ -277,7 +282,6 @@ class AttemptRepository {
         attemptId,
       ),
     );
-    await txn.enqueueOutbox('attempt', attemptId);
   });
 
   /// 本次作答借助过提示或讲解；提示正文实际交付后才标记。
@@ -285,26 +289,29 @@ class AttemptRepository {
     String attemptId, {
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await txn.executor.writeGenerated(
+    await txn.writeSynced(
+      'attempt',
+      attemptId,
       (db) => db.markAttemptUsedHint(txn.stamp, attemptId),
     );
-    await txn.enqueueOutbox('attempt', attemptId);
   });
 
   Future<void> delete(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'attempt',
+          id,
           (db) => db.softDeleteAttempt(txn.stamp, id),
         );
-        await txn.enqueueOutbox('attempt', id);
       });
 
   Future<void> restore(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
-        await txn.executor.writeGenerated(
+        await txn.writeSynced(
+          'attempt',
+          id,
           (db) => db.restoreAttempt(txn.stamp, id),
         );
-        await txn.enqueueOutbox('attempt', id);
       });
 
   /// 去掉空白与重复的附件哈希，保持出现顺序。

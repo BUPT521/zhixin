@@ -20,6 +20,7 @@ import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 
+import '../support/counting_database.dart';
 import '../support/test_db.dart';
 
 TrashService _service(
@@ -109,6 +110,79 @@ Future<List<Map<String, Object?>>> _orphanOutbox(TestRig rig) async {
 }
 
 void main() {
+  test('旧条目不能清理已还原的题目，也不能还原或清理第二次删除的题目', () async {
+    final clock = MutableTestClock();
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final trash = _service(rig, clock, syncActive: false);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final attempts = AttemptRepository(rig.db, clock: clock.call);
+    final id = await questions.create(stem: '原题');
+    final attempt = await attempts.ensureOpen(id, draftText: '保留草稿');
+    await questions.delete(id);
+    final old = (await trash.entries()).single;
+    await trash.restore(old);
+    expect(await trash.purge(old), TrashPurgeResult.stale);
+    expect((await questions.byId(id))!.stem, '原题');
+    expect((await attempts.openFor(id))!.id, attempt.id);
+
+    clock.advance(const Duration(minutes: 1));
+    await questions.delete(id);
+    final current = (await trash.entries()).single;
+    await expectLater(trash.restore(old), throwsA(isA<UserFailure>()));
+    expect(await trash.purge(old), TrashPurgeResult.stale);
+    expect((await _row(rig, 'question', id))!['stem'], '原题');
+    expect(await _row(rig, 'attempt', attempt.id), isNotNull);
+    expect(await trash.purge(current), TrashPurgeResult.purged);
+    expect(await trash.purge(current), TrashPurgeResult.stale);
+    await expectLater(trash.restore(current), throwsA(isA<UserFailure>()));
+  });
+
+  test('材料和讨论增加时回收站列表仍只读六类主体和两批子行', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final counted = CountingDatabase(rig.db);
+    final trash = TrashService(
+      counted,
+      rig.transactions,
+      ActionReceiptRepository(rig.db),
+      rig.assets,
+      () async => false,
+    );
+    final materials = MaterialRepository(rig.db);
+    final conversations = ConversationRepository(rig.db);
+    for (var i = 1; i <= 8; i++) {
+      final material = await materials.createWithPages(
+        title: '材料 $i',
+        pages: const [
+          (
+            pageNo: 1,
+            content: '正文',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
+      await materials.delete(material);
+      final conversation = await conversations.create(title: '讨论 $i');
+      await conversations.append(
+        conversation,
+        role: MessageRole.user,
+        content: '消息',
+      );
+      await conversations.delete(conversation);
+      if (i != 1 && i != 8) continue;
+      counted.selects = 0;
+      counted.rawReads = 0;
+      final entries = await trash.entries();
+      expect(entries.where((e) => e.detail == '1 页'), hasLength(i));
+      expect(entries.where((e) => e.detail == '1 条消息'), hasLength(i));
+      expect(counted.selects, 8);
+      expect(counted.rawReads, 0);
+    }
+  });
+
   test('删除的目标、材料、题目、待办与记忆按类型列出，还原后回到原处', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);
