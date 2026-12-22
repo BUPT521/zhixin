@@ -76,6 +76,7 @@ class _NowPageState extends State<NowPage>
         TabAwareState<NowPage>,
         FailureReporting<NowPage>,
         WidgetsBindingObserver {
+  Timer? _reviewClock;
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
@@ -111,6 +112,13 @@ class _NowPageState extends State<NowPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _reviewClock = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted &&
+          isTabActive &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _retry();
+      }
+    });
   }
 
   @override
@@ -124,6 +132,7 @@ class _NowPageState extends State<NowPage>
 
   @override
   void dispose() {
+    _reviewClock?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _input.dispose();
     _inputFocus.dispose();
@@ -135,7 +144,7 @@ class _NowPageState extends State<NowPage>
   /// 回到前台时重算一次问候：跨过时段之后句子跟着换。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+    if (state == AppLifecycleState.resumed && mounted && isTabActive) _retry();
   }
 
   Stream<NowHome> _createStream() =>

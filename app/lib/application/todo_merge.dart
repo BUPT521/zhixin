@@ -5,13 +5,14 @@
 ///
 /// 1. 未完成的人工待办按开始日期升序排，没有开始日期的排在后面，同一时刻按
 ///    编号倒序；到期复习题排在人工待办之后，按下次复习时间升序。
-/// 2. 同一道题只出现一次：人工待办已经关联这道题时，这一行保留人工待办的
+/// 2. 同一道题只生成一条临时复习行，人工待办分别保留：人工待办已经关联这道题时，这一行保留人工待办的
 ///    标题与开始日期，到期题不再生成临时行；临时行没有持久化待办。
 /// 3. 确认完成只改持久化的待办行；临时行在题目页作答确认之后自然消失。
 library;
 
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
+import '../domain/rules/time_format.dart';
 
 /// 首屏待办的一行：一条人工待办、一道到期复习题，或两者合成的一行。
 class TodoRow {
@@ -54,6 +55,7 @@ List<TodoRow> mergeTodoRows({
   required List<PlanItem> items,
   required List<Question> dueQuestions,
   int? limit,
+  DateTime? today,
 }) {
   if (limit != null && limit <= 0) return const [];
   final dueById = <String, Question>{};
@@ -65,9 +67,7 @@ List<TodoRow> mergeTodoRows({
   for (final item in orderedTodoItems(items)) {
     final questionId = item.questionId;
     if (questionId != null) {
-      // 同一道题只保留一条人工待办：重复关联时后写的那条按编号倒序先出现，
-      // 其余跳过，避免首屏出现两行一模一样的复习待办。
-      if (!covered.add(questionId)) continue;
+      covered.add(questionId);
     }
     rows.add(TodoRow(item: item, question: dueById[questionId]));
     if (limit != null && rows.length >= limit) return rows;
@@ -75,7 +75,8 @@ List<TodoRow> mergeTodoRows({
   final pending = [
     for (final question in dueById.values)
       if (!covered.contains(question.id)) question,
-  ]..sort(_byDue);
+  ];
+  _sortDue(pending, today);
   for (final question in pending) {
     rows.add(TodoRow(question: question));
     if (limit != null && rows.length >= limit) return rows;
@@ -95,9 +96,41 @@ List<PlanItem> orderedTodoItems(List<PlanItem> items) {
 }
 
 /// 到期复习题的固定顺序：下次复习时间升序，同一时刻按编号。
-List<Question> orderedDueQuestions(List<Question> questions) {
-  final items = [...questions]..sort(_byDue);
+List<Question> orderedDueQuestions(
+  List<Question> questions, {
+  DateTime? today,
+}) {
+  final items = [...questions];
+  _sortDue(items, today);
   return items;
+}
+
+void _sortDue(List<Question> questions, DateTime? today) {
+  if (today == null) {
+    questions.sort(_byDue);
+    return;
+  }
+  final from = formatDate(today);
+  final through = formatDate(DateTime(today.year, today.month, today.day + 3));
+  final urgent = {
+    for (final q in questions)
+      if (q.tags.any((tag) {
+        final date = tag.targetDate;
+        return tag.active &&
+            date != null &&
+            date.compareTo(from) >= 0 &&
+            date.compareTo(through) <= 0;
+      }))
+        q.id,
+  };
+  questions.sort((left, right) {
+    final a = urgent.contains(left.id), b = urgent.contains(right.id);
+    return a == b
+        ? _byDue(left, right)
+        : a
+        ? -1
+        : 1;
+  });
 }
 
 int _byStart(PlanItem left, PlanItem right) {

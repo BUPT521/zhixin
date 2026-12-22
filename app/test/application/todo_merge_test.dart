@@ -22,6 +22,27 @@ Question question(String id, {String stem = '一道题', DateTime? dueAt}) =>
 
 /// 对话首屏待办区块的判定：人工待办与到期复习题按 `question_id` 去重。
 void main() {
+  test('任一标签在三天内截止时优先复习，过期和第四天的标签不提前', () {
+    final today = DateTime(2026, 12, 30);
+    Question tagged(String id, int hour, List<String> dates) => Question(
+      id: id,
+      nextReviewAt: DateTime(2026, 12, 29, hour),
+      tags: [
+        for (final date in dates) Tag(id: date, title: date, targetDate: date),
+      ],
+    );
+    final rows = mergeTodoRows(
+      items: [],
+      today: today,
+      dueQuestions: [
+        tagged('one', 1, ['2027-01-03']),
+        tagged('two', 2, ['2026-12-29']),
+        tagged('three', 3, ['2027-01-10', '2027-01-02']),
+        tagged('four', 4, ['2026-12-30']),
+      ],
+    );
+    expect(rows.map((r) => r.questionId), ['three', 'four', 'one', 'two']);
+  });
   test('同一道题既有人工待办又到期时只出一行，保留持久化待办', () {
     final due = DateTime.utc(2026, 12, 20, 9);
     final rows = mergeTodoRows(
@@ -38,7 +59,7 @@ void main() {
     expect(rows.single.temporaryDue, isFalse);
   });
 
-  test('同一道题有两条人工待办时只留排序靠前的那一条', () {
+  test('同一道题的两条人工待办独立可见，不再重复生成临时行', () {
     final rows = mergeTodoRows(
       items: [
         item('item-late', questionId: 'q-1', startAt: DateTime(2026, 12, 25)),
@@ -47,8 +68,7 @@ void main() {
       dueQuestions: [question('q-1')],
     );
 
-    expect(rows, hasLength(1));
-    expect(rows.single.item!.id, 'item-early');
+    expect(rows.map((row) => row.item!.id), ['item-early', 'item-late']);
   });
 
   test('没有人工待办的到期题生成临时行，排在人工待办之后', () {

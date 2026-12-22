@@ -310,14 +310,23 @@ class ContextService {
     final (open, due) = await (openFuture, dueFuture).wait;
     return NowActivity(
       todoItems: orderedTodoItems(open),
-      dueQuestions: orderedDueQuestions(due),
+      today: runtime.policy.naturalDate(now),
+      dueQuestions: orderedDueQuestions(
+        due,
+        today: runtime.policy.naturalDate(now),
+      ),
     );
   }
 }
 
 /// 对话首屏待办区块的两类来源：未完成的人工待办与到期复习题目。
 class NowActivity {
-  const NowActivity({this.todoItems = const [], this.dueQuestions = const []});
+  final DateTime? today;
+  const NowActivity({
+    this.today,
+    this.todoItems = const [],
+    this.dueQuestions = const [],
+  });
 
   /// 未完成的待办，按开始日期升序、没有开始日期的排在后面。
   final List<PlanItem> todoItems;
@@ -327,7 +336,7 @@ class NowActivity {
 
   /// 首屏待办区块的行：人工待办与到期题按 `question_id` 去重。
   List<TodoRow> get todoRows =>
-      mergeTodoRows(items: todoItems, dueQuestions: dueQuestions);
+      mergeTodoRows(items: todoItems, dueQuestions: dueQuestions, today: today);
 
   int get dueQuestionCount => dueQuestions.length;
   bool get isEmpty => todoItems.isEmpty && dueQuestions.isEmpty;
