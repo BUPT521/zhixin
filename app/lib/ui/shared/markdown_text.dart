@@ -63,10 +63,10 @@ class _MarkdownScrollBehavior extends MaterialScrollBehavior {
         existing?.controller == details.controller) {
       return content;
     }
-    // 滚动条按约定画在视口里侧，横向会压在表格最后一行上，看着像浮在内容
-    // 中间；挪到外框下沿之外，才落在表格最底下。
+    // 提示条紧贴内容下沿。继承屏幕底部安全区会让它上移到正文中间。
     return RawScrollbar(
       controller: details.controller,
+      padding: EdgeInsets.zero,
       thumbVisibility: true,
       interactive: false,
       thickness: _markdownScrollbarThickness,

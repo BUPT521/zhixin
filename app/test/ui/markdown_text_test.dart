@@ -464,23 +464,31 @@ void main() {
     );
   });
 
-  testWidgets('横向提示条画在表格外框下沿之外', (tester) async {
+  testWidgets('有底部安全区时横向提示条仍紧贴表格下沿', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 480));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(app(wideBlocks['表格']!, scrollable: true));
-    await tester.pumpAndSettle();
-    final bar = tester.widget<RawScrollbar>(
-      find.descendant(
-        of: find.byWidgetPredicate(
-          (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+    final boundaryKey = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundaryKey,
+        child: app(
+          wideBlocks['表格']!,
+          scrollable: true,
+          mediaQuery: const MediaQueryData(
+            padding: EdgeInsets.only(bottom: 24),
+            viewPadding: EdgeInsets.only(bottom: 24),
+          ),
         ),
-        matching: find.byType(RawScrollbar),
       ),
     );
-    // 视口里侧的条压在表格最后一行上；条子的上沿对齐视口下沿，整条落在视口
-    // 之外，看起来接在表格最底下，而不是浮在最后一行中间。
-    expect(bar.thickness, greaterThan(0));
-    expect(bar.crossAxisMargin, -bar.thickness!);
+    await tester.pumpAndSettle();
+    final table = tester.getRect(find.byType(Table));
+    final raster = await _raster(tester, boundaryKey);
+    final x = table.left + 8;
+    expect(
+      _distance(raster.at(x, table.bottom + 1), raster.at(x, table.bottom + 8)),
+      greaterThan(30),
+    );
   });
 
   testWidgets('深色表格的表头底色收进外框圆角里', (tester) async {
