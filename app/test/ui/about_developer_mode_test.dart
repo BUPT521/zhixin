@@ -88,14 +88,8 @@ void main() {
     for (var tap = 0; tap < 7; tap++) {
       await tapVersion(tester);
     }
-    // 写入设备文件在真异步区里完成，等它落盘再核对。
-    for (var round = 0; round < 10; round++) {
-      await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-    }
-    expect(find.text('已开启开发者模式，可以在设置页底部进入'), findsOneWidget);
+    // 写入设备文件在真异步区里完成，轮询提示文本避免并发下固定等待偶发失败。
+    await waitFor(tester, find.text('已开启开发者模式，可以在设置页底部进入'));
     bool? enabled;
     await tester.runAsync(() async {
       enabled = await scope!.accountServices.account.developerMode();
@@ -104,6 +98,7 @@ void main() {
 
     // 已经解锁之后连点不再重复解锁，也不再数次数；先把前面几条提示收起来。
     await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 1));
     for (var tap = 0; tap < 4; tap++) {
       await tapVersion(tester);
     }
