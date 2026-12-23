@@ -235,6 +235,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('自由窗口缩到提示宽度再拉宽，保留工作区与未发送的提问', (tester) async {
+    await openApp(tester);
+    await tester.enterText(editableFields().first, '还没写完的提问');
+    await tester.pump();
+    tester.view.physicalSize = const Size(220, 363);
+    await tester.pumpAndSettle();
+    expect(find.text('窗口太窄'), findsOneWidget);
+    expect(find.byType(ZhixinBottomBar), findsNothing);
+    expect(scope!.mounted, isTrue);
+
+    await resize(tester, phone);
+    expect(find.text('还没写完的提问'), findsOneWidget);
+    expect(find.byType(ZhixinBottomBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('横屏侧栏宽度和新建入口', (tester) async {
     setSafeArea(tester, const FakeViewPadding(left: 36, top: 24, bottom: 24));
     await openApp(tester, size: const Size(844, 360));
