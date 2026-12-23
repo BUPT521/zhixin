@@ -60,6 +60,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   /// 这一页装上之后是否已经读过一次登录态；重建之后新的 State 会再读一次。
   bool _loginStateChecked = false;
+  bool _registerMode = false;
 
   /// 外观这一步点选之后的选中态：滑块与色块的对勾立刻跟着换，控制器等这两下
   /// 动效走完才换主题；为空时按控制器当前的值显示。
@@ -581,7 +582,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       padding: theme.space.scrollInsets(
         context,
         top: theme.space.section,
-        bottom: theme.space.section,
+        bottom: theme.space.section + 72,
         includeTop: false,
         includeBottom: true,
       ),
@@ -613,7 +614,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         alignment: Alignment.centerLeft,
         child: ZhixinMark(size: 44),
       ),
-      title: '登录',
+      title: _registerMode ? '注册' : '登录',
       // 登录的好处只讲一次：标题下面这一句交代哪些功能要登录，页面上不再另起
       // 一张附注卡重复同一件事，表单与它之间因此只有一处留白。
       description:
@@ -625,6 +626,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
         AccountLoginForm(
           identifier: _identifier,
           onForgotPassword: _openForgotPassword,
+          onModeChanged: (register) {
+            if (_registerMode == register) return;
+            setState(() => _registerMode = register);
+          },
           // 两份文件在表单底部以文字链出现，点开走应用内文档页；文档正文从
           // 服务端读取，应用不再自己保存一份。
           onOpenTerms: () => openUserTerms(context),

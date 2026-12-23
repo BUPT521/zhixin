@@ -17,6 +17,7 @@ import '../../domain/models/material.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/search.dart';
 import '../../domain/models/study.dart';
+import '../../domain/rules/text.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import 'navigation.dart';
@@ -921,7 +922,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final title = record?.displayTitle ?? message?.title ?? '一次讨论';
     final at = record?.lastMessageAt ?? record?.updatedAt ?? message?.createdAt;
     final lastMessage = (record?.preview?.trim().isNotEmpty ?? false)
-        ? record!.preview!.trim()
+        ? plainSummary(record!.preview!.trim(), max: 120)
         : (message?.snippet ?? '');
     final meta = [
       if (at != null) _dayText(at),

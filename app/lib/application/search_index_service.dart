@@ -228,6 +228,7 @@ class SearchIndexService {
     _client = client;
     _canSend = canSend;
     final existing = _storeHandle.store;
+    final pendingOpen = _storeHandle.opening;
     if (existing != null && existing.spec.indexKey != nextModel) {
       _storeHandle.store = null;
       // 旧查询可能永不返回，关闭不能再排到查询后面。新模型仍需等旧句柄释放。
@@ -237,6 +238,19 @@ class SearchIndexService {
           .catchError((Object error, StackTrace stack) {
             _recordQueryFailure('关闭旧索引失败', error, stack);
           });
+    } else if (pendingOpen != null && pendingOpen.specKey != nextModel) {
+      _storeHandle.opening = null;
+      final previousRetiring = _retiring;
+      _retiring = Future<void>(() async {
+        await previousRetiring;
+        await _storeHandle.waitForWrites();
+        try {
+          final opened = await pendingOpen.future;
+          if (opened.spec.indexKey != nextModel) await opened.close();
+        } catch (_) {
+          // 过期打开失败时没有需要关闭的句柄。
+        }
+      });
     }
     if (previousModel != nextModel) _lastRefresh = null;
   }
@@ -1072,7 +1086,11 @@ class SearchIndexService {
 
   void _forgetClosedStore(Object error) {
     if (error is! VectorStoreClosedException) return;
+    final old = _storeHandle.store;
     _storeHandle.store = null;
+    if (old != null) {
+      unawaited(old.close().catchError((Object _) {}));
+    }
   }
 
   Future<

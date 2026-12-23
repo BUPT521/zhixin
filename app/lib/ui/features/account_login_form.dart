@@ -38,6 +38,7 @@ class AccountLoginForm extends StatefulWidget {
     this.ensureConsent,
     this.onOpenTerms,
     this.onOpenPrivacy,
+    this.onModeChanged,
   });
 
   /// 邮箱输入框的控制器；账号页的“忘记密码”也要用同一个邮箱，所以由页面
@@ -67,6 +68,9 @@ class AccountLoginForm extends StatefulWidget {
   /// 打开《用户须知》与《隐私政策》；两个都提供时表单底部才显示同意说明。
   final VoidCallback? onOpenTerms;
   final VoidCallback? onOpenPrivacy;
+
+  /// 登录与注册形态切换时回调，参数为真表示当前是注册形态。
+  final ValueChanged<bool>? onModeChanged;
 
   @override
   State<AccountLoginForm> createState() => _AccountLoginFormState();
@@ -228,6 +232,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
       _confirmation.clear();
       _clearSentCode();
     });
+    widget.onModeChanged?.call(_register);
   }
 
   /// 在密码登录与验证码登录之间切换：邮箱与密码留着，验证码与上一次的说明清掉，

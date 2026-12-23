@@ -146,8 +146,10 @@ class NowSearchPill extends StatelessWidget {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       // 图标 20 加间隔 8 之外还放得下整句说明时写全，
-                      // 否则只写“查找”。
-                      final roomy = constraints.maxWidth >= 184;
+                      // 否则只写“查找”；按当前文字缩放比例换算所需宽度，避免大字号截字。
+                      final textScale =
+                          MediaQuery.textScalerOf(context).scale(14) / 14;
+                      final roomy = constraints.maxWidth >= 216 * textScale;
                       return Row(
                         children: [
                           Icon(
@@ -161,7 +163,7 @@ class NowSearchPill extends StatelessWidget {
                               roomy ? '查找讨论、材料、题目与记忆' : '查找',
                               maxLines: 1,
                               softWrap: false,
-                              overflow: TextOverflow.fade,
+                              overflow: TextOverflow.ellipsis,
                               style: style,
                             ),
                           ),

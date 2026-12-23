@@ -351,7 +351,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         SectionHeading(
           title: '整库快照',
           first: true,
-          subtitle: '备份包含提交历史、命名版本与附件；上传新的一份时服务端只保留最近几份。',
+          subtitle: '备份包含当前学习数据与附件，未加密；上传新的一份时服务端只保留最近几份。',
           action: backups.isEmpty
               ? null
               : SectionLink(
@@ -414,7 +414,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           ),
         SizedBox(height: theme.space.md),
         Text(
-          '下载恢复会先预检包内 HEAD、历史与附件，再让你确认；恢复失败或中途退出时会退回恢复前的数据。',
+          '下载恢复会先预检包内清单、数据与附件，再让你确认；恢复失败或中途退出时会退回恢复前的数据。',
           style: theme.text.bodySmall,
         ),
       ],

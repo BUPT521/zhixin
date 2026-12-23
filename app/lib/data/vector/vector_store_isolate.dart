@@ -23,11 +23,15 @@ class IsolateVectorStore implements VectorStore {
 
   final String _path;
   static final _draining = <IsolateVectorStore>{};
+  static final _opening = <String, Future<void>>{};
   bool _timedOut = false;
 
   // 同一路径的另一位调用方可能已经开始关闭。正常关闭时共享退出通知，
   // 只有超时且仍未退出的线程才会阻止再次打开或替换目录。
   static Future<void> waitForRelease(String path) async {
+    while (_opening.containsKey(path)) {
+      await _opening[path];
+    }
     final pending = _draining.where((store) => store._path == path).toList();
     for (final store in pending) {
       if (store._timedOut) {
@@ -76,7 +80,12 @@ class IsolateVectorStore implements VectorStore {
     String? logDirectory,
     void Function(String reason)? onRebuild,
   }) => runWithRealAsync(() async {
-    await waitForRelease(path);
+    while (_opening.containsKey(path) ||
+        _draining.any((store) => store._path == path)) {
+      await waitForRelease(path);
+    }
+    final openGate = Completer<void>();
+    _opening[path] = openGate.future;
     final responses = ReceivePort();
     final control = ReceivePort();
     final store = IsolateVectorStore._(spec, path);
@@ -144,6 +153,9 @@ class IsolateVectorStore implements VectorStore {
       responses.close();
       isolate?.kill(priority: Isolate.beforeNextEvent);
       rethrow;
+    } finally {
+      if (identical(_opening[path], openGate.future)) _opening.remove(path);
+      if (!openGate.isCompleted) openGate.complete();
     }
   });
 
@@ -604,7 +616,11 @@ Object? _runOperation(VectorIndex index, VectorRequest request) =>
     };
 
 String _describeSpawnMessage(Object? message, String fallback) {
-  if (message is Map && message['error'] != null) return '${message['error']}';
+  if (message is Map && message['error'] != null) {
+    final text = '${message['error']}';
+    const prefix = '向量索引操作失败：';
+    return text.startsWith(prefix) ? text.substring(prefix.length) : text;
+  }
   if (message is List && message.isNotEmpty) return '${message.first}';
   return fallback;
 }

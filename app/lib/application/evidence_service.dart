@@ -241,8 +241,13 @@ class EvidenceService {
 
     await loadLiteral();
     // 关键词与语义候选由索引一次给出，条数受 maxHits 限制，不再分批翻页。
+    // 带下划线或符号的未加引号查询仍优先按字面匹配（避免 `a_b` 混入 `a_bc`）；
+    // 只有字面查询一条也没命中时才回退到全文索引，兼顾 `Corrected_Marker` 这类
+    // 被连写进更长标识符里的词项。
     final service = index;
-    if (includeIndex && !shape.literal && service != null) {
+    if (includeIndex &&
+        service != null &&
+        (!shape.literal || (hits.isEmpty && !shape.quoted))) {
       final result = await service.search(
         shape.text,
         scope: scope,

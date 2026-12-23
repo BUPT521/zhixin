@@ -173,102 +173,110 @@ class QuestionCard extends StatelessWidget {
     final hasMenu = onCreateItem != null;
     return _CardSurface(
       margin: margin,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: colors.primarySoft,
-                  borderRadius: theme.radius.inline,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      FLucideIcons.circleCheck,
-                      size: 13,
-                      color: colors.primary,
-                    ),
-                    SizedBox(width: theme.space.tight),
-                    Text(
-                      '题目',
-                      style: theme.text.caption.copyWith(
-                        fontWeight: FontWeight.w600,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onAnswer,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.primarySoft,
+                    borderRadius: theme.radius.inline,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        FLucideIcons.circleCheck,
+                        size: 13,
                         color: colors.primary,
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const Spacer(),
-              ZhixinMasteryTicks(
-                mastery: mastery,
-                compact: true,
-                width: 8,
-                height: 6,
-                gap: 3,
-              ),
-              SizedBox(width: theme.space.tight),
-              Text(
-                label,
-                style: theme.text.bodySmall.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: theme.space.xs),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  stem,
-                  maxLines: stemMaxLines,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.text.bodyLarge.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: colors.onSurface,
+                      SizedBox(width: theme.space.tight),
+                      Text(
+                        '题目',
+                        style: theme.text.caption.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              if (imagePaths.isNotEmpty) ...[
-                SizedBox(width: theme.space.sm),
-                _QuestionCardFigure(
-                  path: imagePaths.first,
-                  moreCount: imagePaths.length - 1,
+                const Spacer(),
+                ZhixinMasteryTicks(
+                  mastery: mastery,
+                  compact: true,
+                  width: 8,
+                  height: 6,
+                  gap: 3,
+                ),
+                SizedBox(width: theme.space.tight),
+                Text(
+                  label,
+                  style: theme.text.bodySmall.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ],
-            ],
-          ),
-          SizedBox(height: theme.space.sm),
-          Row(
-            children: [
-              forui.FButton(
-                variant: forui.FButtonVariant.secondary,
-                mainAxisSize: MainAxisSize.min,
-                onPress: onAnswer,
-                child: Text(answerLabel),
-              ),
-              const Spacer(),
-              if (hasMenu)
-                moreMenu(
-                  label: '题目操作',
-                  items: [
-                    ZhixinMenuItem(
-                      label: '新建待办',
-                      enabled: onCreateItem != null,
-                      onSelected: onCreateItem,
+            ),
+            SizedBox(height: theme.space.xs),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    stem,
+                    maxLines: stemMaxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.bodyLarge.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: colors.onSurface,
                     ),
-                  ],
+                  ),
                 ),
-            ],
-          ),
-        ],
+                if (imagePaths.isNotEmpty) ...[
+                  SizedBox(width: theme.space.sm),
+                  _QuestionCardFigure(
+                    path: imagePaths.first,
+                    moreCount: imagePaths.length - 1,
+                  ),
+                ],
+              ],
+            ),
+            SizedBox(height: theme.space.sm),
+            Row(
+              children: [
+                forui.FButton(
+                  variant: forui.FButtonVariant.secondary,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onAnswer,
+                  child: Text(answerLabel),
+                ),
+                const Spacer(),
+                if (hasMenu)
+                  moreMenu(
+                    label: '题目操作',
+                    items: [
+                      ZhixinMenuItem(
+                        label: '新建待办',
+                        enabled: onCreateItem != null,
+                        onSelected: onCreateItem,
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

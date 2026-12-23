@@ -2186,7 +2186,9 @@ class _RecordsPageState extends State<RecordsPage>
   Widget _discussionRow(ZhixinTheme theme, ConversationRecord record) {
     final title = _discussionTitle(record);
     final preview = ((record.preview ?? record.lastUserMessage) ?? '').trim();
-    final previewLine = preview.split('\n').first.trim();
+    final previewLine = preview.isEmpty
+        ? ''
+        : plainSummary(preview.split('\n').first.trim(), max: 120);
     final generating = DiscussionActivity.isGenerating(record.id);
     final meta = [
       if (generating) '正在生成回答',

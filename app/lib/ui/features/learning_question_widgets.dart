@@ -255,9 +255,14 @@ class QuizQuestionCard extends StatelessWidget {
                       : () => onRemoveTag!(tag),
                 ),
               for (final proposal in suggestedTagProposals)
-                if (proposal.pending) ...[
-                  for (final tag in proposal.tags)
-                    if (!question.tags.any((t) => t.title == tag))
+                if (proposal.pending)
+                  if (proposal.tags
+                          .where(
+                            (tag) => !question.tags.any((t) => t.title == tag),
+                          )
+                          .toList(growable: false)
+                      case final visibleTags when visibleTags.isNotEmpty) ...[
+                    for (final tag in visibleTags)
                       _SuggestedTagCapsule(
                         label: tag,
                         enabled:
@@ -266,36 +271,42 @@ class QuizQuestionCard extends StatelessWidget {
                             ? null
                             : () => onAcceptSuggestedTags!(proposal),
                       ),
-                  if (onDismissSuggestedTags != null)
-                    Semantics(
-                      button: true,
-                      label: '忽略建议标签',
-                      child: GestureDetector(
-                        key: const ValueKey('learning-tag-proposal-dismiss'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: tagActionsEnabled
-                            ? () => onDismissSuggestedTags!(proposal)
-                            : null,
-                        child: PressFeedback.dim(
-                          enabled: tagActionsEnabled,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 5,
-                            ),
-                            child: Text(
-                              '忽略',
-                              style: theme.text.labelSmall.copyWith(
-                                color: theme.colors.onSurfaceVariant,
+                    if (onDismissSuggestedTags != null)
+                      Semantics(
+                        button: true,
+                        label: '忽略建议标签',
+                        child: GestureDetector(
+                          key: const ValueKey('learning-tag-proposal-dismiss'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: tagActionsEnabled
+                              ? () => onDismissSuggestedTags!(proposal)
+                              : null,
+                          child: PressFeedback.dim(
+                            enabled: tagActionsEnabled,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 5,
+                              ),
+                              child: Text(
+                                '忽略',
+                                style: theme.text.labelSmall.copyWith(
+                                  color: theme.colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
               if (question.tags.isEmpty &&
-                  !suggestedTagProposals.any((p) => p.pending))
+                  !suggestedTagProposals.any(
+                    (p) =>
+                        p.pending &&
+                        p.tags.any(
+                          (tag) => !question.tags.any((t) => t.title == tag),
+                        ),
+                  ))
                 Text('未加标签', style: _noteStyle(theme)),
               if (onEditTags != null)
                 GestureDetector(
