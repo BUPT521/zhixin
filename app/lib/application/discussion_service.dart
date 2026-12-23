@@ -35,6 +35,7 @@ import 'buddy_actions.dart';
 import 'buddy_answer.dart';
 import 'context_service.dart';
 import 'material_service.dart' show MaterialService;
+import 'memory_recall.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
@@ -690,7 +691,7 @@ class DiscussionService {
         outcome = outcome.copyWith(text: '图片已保存在本次讨论中。请重新选择可读取的图片，或输入文字继续。');
       }
     } else if (run.usable && run.answer != null) {
-      // 题图归属由 `propose_question.image_indices` 按本轮消息图片列表解析，
+      // 题图归属由 `propose_questions.items[].image_indices` 按本轮消息图片列表解析，
       // 不再把本轮全部图片盲目复制到每道提案上。
       proposals = run.answer!.questionProposals;
       citations = await verifiedAnswerCitations(materials, facts, run.answer!);
@@ -700,7 +701,7 @@ class DiscussionService {
       run.usable ? run.answer!.memories : const <MemoryDraft>[],
     );
     skipped.addAll(cards.skipped);
-    var assistantMessage = await transactions.run((txn) async {
+    final assistantMessage = await transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       return conversations.append(
         conversationId,
@@ -736,20 +737,7 @@ class DiscussionService {
       );
     });
 
-    final saved = await saveUserMemories(
-      assistantMessage: assistantMessage,
-      outcome: outcome,
-      cards: cards.cards,
-      transactions: transactions,
-      memories: memories,
-      receipts: receipts,
-      conversations: conversations,
-      runtime: runtime,
-      requestEpoch: requestEpoch,
-      skipped: skipped,
-    );
-    assistantMessage = saved.message;
-    outcome = saved.outcome;
+    // 模型发起的记忆写入一律保留在待确认卡片，不再按 source 自动落库（ADR-0166）。
     return ChatResult(
       userMessage: userMessage,
       assistantMessage: assistantMessage,
@@ -1459,13 +1447,22 @@ class DiscussionService {
 
   Future<List<MemoryItemView>> memoryItemsFromMessages(
     List<ChatMessage> messages,
-  ) => memoryItemsInMessages(messages, receipts.statesForIds);
+  ) {
+    final recall = MemoryRecallService(memories);
+    return memoryItemsInMessages(
+      messages,
+      receipts.statesForIds,
+      similarLookup: (content) =>
+          recall.search(now: runtime.policy.now, query: content, limit: 3),
+    );
+  }
 
   Future<AcceptedMemory> acceptMemoryItem({
     required String conversationId,
     required String messageId,
     required String itemId,
     String? editedContent,
+    String? mergeTargetId,
   }) async {
     return transactions.run((txn) async {
       final record = await conversations.byId(conversationId, transaction: txn);
@@ -1494,6 +1491,23 @@ class DiscussionService {
         }
         effectiveDraft = item.copyWith(content: trimmed);
       }
+      if (mergeTargetId != null) {
+        final target = await memories.byId(mergeTargetId, transaction: txn);
+        if (target == null || !target.active) {
+          throw const UserFailure('要合并的记忆已经不存在');
+        }
+        effectiveDraft = MemoryDraft(
+          id: item.id,
+          action: MemoryCardAction.update,
+          targetId: target.id,
+          previousContent: target.content,
+          previous: MemoryDraftSnapshot.of(target),
+          isPinned: item.isPinned || target.isPinned,
+          content: effectiveDraft.content,
+          validUntil: item.validUntil ?? target.validUntil,
+          source: item.source,
+        );
+      }
 
       return confirmMemoryDraft(
         transaction: txn,
@@ -1507,7 +1521,9 @@ class DiscussionService {
           messageId,
           itemId,
           status: status,
-          content: editedContent == null ? null : effectiveDraft.content,
+          content: editedContent == null && mergeTargetId == null
+              ? null
+              : effectiveDraft.content,
           receiptId: receiptId,
           transaction: txn,
         ),

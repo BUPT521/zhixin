@@ -1,4 +1,5 @@
 import '../domain/models/action_receipt.dart' show ReceiptState;
+import '../domain/models/memory.dart' show Memory;
 import '../domain/models/memory_draft.dart';
 import 'buddy_actions.dart';
 
@@ -8,11 +9,15 @@ class MemoryItemView {
     required String this.messageId,
     required this.draft,
     this.receiptState = ReceiptState.active,
+    this.similarMemories = const [],
   });
 
   final String? messageId;
   final MemoryDraft draft;
   final ReceiptState receiptState;
+
+  /// 服务层为待确认新增记忆命中的相似旧记忆，供确认条提供合并入口。
+  final List<Memory> similarMemories;
 
   String get itemId => draft.id;
   String? get receiptId => draft.receiptId;

@@ -20,43 +20,47 @@
 
 ## tool.get_attempts.question_id
 
-目标题目的编号
+目标题目的编号；在题目页上下文中可省略并默认查询当前题目
 
 ## tool.get_attempts.limit
 
 最多返回几条（1 到 10，默认 5）
 
-## tool.propose_question
+## tool.propose_questions
 
-从当前讨论中提取一道独立题目卡片，方便用户收编进题库并进入间隔复习队列。
+从当前讨论中一次提取一道或多道独立题目卡片，方便用户收编进题库并进入间隔复习队列。
 
-## tool.propose_question.stem
+## tool.propose_questions.items
+
+本轮识别出的独立题目列表
+
+## tool.propose_questions.stem
 
 完整清晰的题干文本
 
-## tool.propose_question.reference_solution
+## tool.propose_questions.reference_solution
 
 可选参考解法摘要，供日后对照使用
 
-## tool.propose_question.suggested_tags
+## tool.propose_questions.suggested_tags
 
 建议归类的标签名（优先复用上下文里列出的既有标签）
 
-## tool.propose_question.material_id
+## tool.propose_questions.material_id
 
 若题目出自某份材料，填写对应的材料编号
 
-## tool.propose_question.page_no
+## tool.propose_questions.page_no
 
 题目在材料中的页码（从 1 开始）
 
-## tool.propose_question.image_indices
+## tool.propose_questions.image_indices
 
 这道题对应的本轮用户图片索引（从 0 开始，对应用户消息图片顺序）；没有对应图片时省略或传空数组
 
 ## tool.grade_attempt
 
-对本轮上下文中的当前作答给出结构化批改结论、依据、错行号、首个出错点与掌握度建议。
+对本轮上下文中的当前作答给出结构化批改结论、错行号、首个出错点、简短依据与掌握度建议；完整讲解写在回答正文中。
 
 ## tool.grade_attempt.model_result
 
@@ -64,7 +68,7 @@
 
 ## tool.grade_attempt.model_basis
 
-支持该批改结论的具体推理或对照依据
+可选的简短对照依据（不超过 120 字，不要复述完整讲解）
 
 ## tool.grade_attempt.error_line
 
@@ -73,10 +77,6 @@
 ## tool.grade_attempt.first_error_point
 
 若有错漏，指出第一步出错位置
-
-## tool.grade_attempt.feedback
-
-给学生的简明纠错反馈与下轮重点
 
 ## tool.grade_attempt.suggested_mastery
 
@@ -94,37 +94,41 @@
 
 材料页中的逐字连续摘录
 
-## tool.manage_memory
+## tool.search_memories
 
-统一管理长期记忆：action 为 search（按关键词或编号查找不在提示词里的记忆）、add（新增扁平记忆）、update（按本轮编号修改）、delete（按本轮编号删除）。用户明确交代的事项或偏好用 source="user"，你的归纳建议用 source="inferred"。记录称呼、语气等风格偏好时忠实转述用户要求，不添加用户没有说过的“优先于其他称呼或人格”等效力。
+按关键词或编号在未删除且未过期的全局长期记忆中查找不在提示词里的条目；记忆只作偏好参考，不可作为教材引文。
 
-## tool.manage_memory.action
+## tool.search_memories.query
 
-操作类型：search、add、update 或 delete
+检索关键词
 
-## tool.manage_memory.memory_id
+## tool.search_memories.id
 
-记忆编号（如 m1），用于 update、delete 或按编号 search
+记忆编号（如 m1 或主键）
 
-## tool.manage_memory.query
+## tool.update_memory
 
-当 action=search 时的检索关键词
+提议新增（add）、修改（edit）或删除（remove）一条长期记忆；全部操作均生成待确认草案，由用户核对后才落库。记录称呼、语气等风格偏好时忠实转述用户要求，不添加用户没有说过的“优先于其他称呼或人格”等效力。
 
-## tool.manage_memory.content
+## tool.update_memory.op
 
-记忆正文（不超过 {{limit}} 字），用于 add 或 update
+操作类型：add、edit 或 remove
 
-## tool.manage_memory.is_pinned
+## tool.update_memory.id
+
+记忆编号（如 m1），用于 edit 或 remove
+
+## tool.update_memory.content
+
+记忆正文（不超过 {{limit}} 字），用于 add 或 edit
+
+## tool.update_memory.is_pinned
 
 常驻标志：确需每轮稳定带入的重要偏好或约束设为 true
 
-## tool.manage_memory.valid_until
+## tool.update_memory.valid_until
 
 明确有效期截止时间，使用带 Z 的 UTC ISO-8601（例如 2027-01-01T00:00:00Z，与提示词里的当前时间同一格式），长期有效填 null
-
-## tool.manage_memory.source
-
-user 表示用户明确说出，inferred 表示根据交互推断的建议卡片
 
 ## tool.submit_probe
 

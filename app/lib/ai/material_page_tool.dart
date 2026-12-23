@@ -33,7 +33,8 @@ AgentTool materialPageReader(
     providedSources: providedSources,
     pageLookup: pageLookup,
   );
-  return AgentTool(
+  return QueryTool(
+    serialGroup: 'material_read',
     schema: LlmTool(
       name: readMaterialPageTool,
       description: PromptText.instance['tool.read_material_page'],
@@ -115,7 +116,6 @@ class _MaterialReader {
       return const AgentToolResult.error('page_unavailable', '这页材料不在本轮检索结果中');
     }
     final activeHit = hit;
-    _recordProvided(activeHit);
     final reads = _reads.putIfAbsent(key, () => []);
     var size = math.min(_chunkSize, budget.remaining);
     var index = 0;
@@ -206,6 +206,7 @@ class _MaterialReader {
     final result = resultFor(count, content, id);
     reads.insert(index, (id: id, start: offset, end: end, hasMore: hasMore));
     budget.remaining -= count;
+    _recordProvided(activeHit);
     return result;
   }
 

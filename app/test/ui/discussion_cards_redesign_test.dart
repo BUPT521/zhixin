@@ -13,6 +13,7 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart' show Citation;
+import 'package:zhixin/domain/models/memory.dart' show Memory;
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
@@ -530,6 +531,53 @@ void main() {
       expect(find.byType(ReceiptStrip), findsOneWidget);
       expect(find.textContaining('已记下：'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('题目资产卡遵守 ADR-0165 单一外壳，且紧凑记忆条支持相似合并入口', (tester) async {
+      Memory? mergedTarget;
+      await tester.pumpWidget(
+        wrap(
+          Column(
+            children: [
+              QuestionCard(
+                stem: '求极限 lim(x→0) sin(x)/x',
+                mastery: QuestionMastery.basic,
+                onAnswer: () {},
+              ),
+              MemoryCard(
+                item: const MemoryItemView.message(
+                  messageId: 'msg-1',
+                  draft: MemoryDraft(id: 'm1', content: '本周晚上只有半小时'),
+                  similarMemories: [
+                    Memory(id: 'old-1', content: '本周晚上只有半小时，周末照旧'),
+                  ],
+                ),
+                onAccept: () {},
+                onDismiss: () {},
+                onUndo: () {},
+                onMerge: (target) => mergedTarget = target,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final decorated = tester.widget<DecoratedBox>(
+        find
+            .descendant(
+              of: find.byType(QuestionCard),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      expect(
+        decorated.decoration,
+        tester.element(find.byType(QuestionCard)).zhixin.cardDecoration,
+      );
+      expect(find.byKey(const ValueKey('memory-similar-hint')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('memory-merge-button')));
+      expect(mergedTarget?.id, 'old-1');
+      await tester.pump(const Duration(milliseconds: 150));
     });
   });
 }

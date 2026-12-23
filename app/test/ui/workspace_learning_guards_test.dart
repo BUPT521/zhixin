@@ -91,7 +91,15 @@ void main() {
       expect(message.content, '原题讲解');
       expect(message.payload!.citations.single.verified, isTrue);
       expect(message.payload!.encode(), isNot(contains('next_steps')));
-      final receipt = first.memoryItems.single.receiptId!;
+      // ADR-0166：即使模型草案带 source=user 也不再静默落库，用户确认后才写入。
+      expect(first.memoryItems.single.pending, isTrue);
+      expect(await scope!.testing.memories.list(), isEmpty);
+      final acceptedMemory = await scope!.chat.discussion.acceptMemoryItem(
+        conversationId: threadId,
+        messageId: message.id,
+        itemId: first.memoryItems.single.itemId,
+      );
+      final receipt = acceptedMemory.change!.receiptId;
       expect(await scope!.testing.receipts.byId(receipt), isNotNull);
       final memory = (await scope!.testing.memories.list()).single;
       for (var i = 0; i < 2; i++) {

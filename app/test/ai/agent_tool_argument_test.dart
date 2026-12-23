@@ -31,7 +31,7 @@ void main() {
     )?
     execute,
   ]) {
-    return AgentTool(
+    return EmitTool(
       schema: schema,
       execute:
           execute ??

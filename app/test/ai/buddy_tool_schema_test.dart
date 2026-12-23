@@ -122,14 +122,16 @@ void main() {
   final contracts = <_Contract>[
     _Contract(
       mode: BuddyMode.chat,
-      toolName: manageMemoryTool,
+      toolName: searchMemoriesTool,
       memories: const [memory],
-      arguments: {
-        'action': 'add',
-        'content': '喜欢先看例子',
-        'is_pinned': true,
-        'source': 'user',
-      },
+      arguments: {'query': '例子'},
+      signature: (_) => '已查',
+    ),
+    _Contract(
+      mode: BuddyMode.chat,
+      toolName: updateMemoryTool,
+      memories: const [memory],
+      arguments: {'op': 'add', 'content': '喜欢先看例子', 'is_pinned': true},
       userMessage: '记住：喜欢先看例子',
       signature: (reply) => [
         for (final draft in reply.memories)
@@ -139,11 +141,15 @@ void main() {
     ),
     _Contract(
       mode: BuddyMode.chat,
-      toolName: proposeQuestionTool,
+      toolName: proposeQuestionsTool,
       arguments: {
-        'stem': '求极限 lim(x->0) sin(x)/x',
-        'reference_solution': '用等价无穷小得到 1',
-        'suggested_tags': ['极限'],
+        'items': [
+          {
+            'stem': '求极限 lim(x->0) sin(x)/x',
+            'reference_solution': '用等价无穷小得到 1',
+            'suggested_tags': ['极限'],
+          },
+        ],
       },
       signature: (reply) => [
         for (final draft in reply.questionProposals)
@@ -214,8 +220,9 @@ void main() {
 
   test('工具说明来自提示词资源', () {
     const promptKeys = {
-      manageMemoryTool: 'tool.manage_memory',
-      proposeQuestionTool: 'tool.propose_question',
+      searchMemoriesTool: 'tool.search_memories',
+      updateMemoryTool: 'tool.update_memory',
+      proposeQuestionsTool: 'tool.propose_questions',
       gradeAttemptTool: 'tool.grade_attempt',
       getAttemptsTool: 'tool.get_attempts',
       proposeCitationsTool: 'tool.propose_citations',
@@ -292,10 +299,11 @@ void main() {
       final declared = {
         for (final tool in _tools(mode).registry.schemas) tool.name,
       };
-      expect(declared.contains(manageMemoryTool), capabilities.memories);
+      expect(declared.contains(searchMemoriesTool), capabilities.memories);
+      expect(declared.contains(updateMemoryTool), capabilities.memories);
       expect(declared.contains(proposeCitationsTool), capabilities.citations);
       expect(
-        declared.contains(proposeQuestionTool),
+        declared.contains(proposeQuestionsTool),
         capabilities.proposeQuestion,
       );
       expect(declared.contains(gradeAttemptTool), capabilities.gradeAttempt);
@@ -303,7 +311,7 @@ void main() {
     }
   });
 
-  test('批改工具自动绑定当前作答编号，不暴露 attempt_id 且支持 error_line', () async {
+  test('批改工具不暴露 attempt_id 与 feedback，model_basis 可选且限 120 字', () async {
     final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
     final tools = _tools(BuddyMode.grade);
     final schema = tools.registry.schemas.singleWhere(
@@ -311,18 +319,16 @@ void main() {
     );
     final props = schema.parameters['properties']! as Map;
     expect(props.containsKey('attempt_id'), isFalse);
+    expect(props.containsKey('feedback'), isFalse);
     expect(props.containsKey('error_line'), isTrue);
+    expect(schema.parameters['required'], ['model_result']);
 
     final accepted = await tools.registry.execute(
       tools.registry.prepare([
         LlmToolCall(
           id: 'contract-error-line',
           name: gradeAttemptTool,
-          arguments: jsonEncode({
-            'model_result': 'wrong',
-            'model_basis': '移项之后符号应当相反',
-            'error_line': 2,
-          }),
+          arguments: jsonEncode({'model_result': 'wrong', 'error_line': 2}),
         ),
       ], budget),
       budget,
@@ -332,5 +338,51 @@ void main() {
     final grade = tools.finish('回答正文').gradeResult;
     expect(grade?.attemptId, 'attempt-1');
     expect(grade?.errorLine, 2);
+    expect(grade?.modelBasis, isEmpty);
+
+    final tooLong = await tools.registry.execute(
+      tools.registry.prepare([
+        LlmToolCall(
+          id: 'contract-long-basis',
+          name: gradeAttemptTool,
+          arguments: jsonEncode({
+            'model_result': 'wrong',
+            'model_basis': '据' * (gradeBasisMaxChars + 1),
+          }),
+        ),
+      ], budget),
+      budget,
+      extraResultTokens: 0,
+    );
+    expect(tooLong.outcomes.single.result.errorCode, 'invalid_args');
+  });
+
+  test('update_memory 不暴露 source 参数且 get_attempts 可省略当前题编号', () async {
+    final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+    final tools = _tools(BuddyMode.chat);
+    final memorySchema = tools.registry.schemas.singleWhere(
+      (tool) => tool.name == updateMemoryTool,
+    );
+    expect(
+      (memorySchema.parameters['properties']! as Map).containsKey('source'),
+      isFalse,
+    );
+
+    final attemptsResult = await tools.registry.execute(
+      tools.registry.prepare([
+        LlmToolCall(
+          id: 'contract-default-q',
+          name: getAttemptsTool,
+          arguments: jsonEncode({'limit': 1}),
+        ),
+      ], budget),
+      budget,
+      extraResultTokens: 0,
+    );
+    expect(attemptsResult.outcomes.single.result.errorCode, isNull);
+    expect(
+      (attemptsResult.outcomes.single.result.content as Map)['question_id'],
+      'q-1',
+    );
   });
 }

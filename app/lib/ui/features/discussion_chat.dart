@@ -17,6 +17,7 @@ import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
+import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart' show Question;
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
@@ -1209,6 +1210,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void Function(MemoryItemView item)? get onEditMemory =>
       (item) => _c.editMemory(_state.context, item);
+
+  @override
+  void Function(MemoryItemView item, Memory target)? get onMergeMemory =>
+      (item, target) => _c.mergeMemory(_state.context, item, target);
 
   @override
   Map<String, String> get materialTitles => _c.materialTitles;

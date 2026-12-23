@@ -7,6 +7,7 @@ import '../../application/memory_view.dart';
 import '../../application/learning_service.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/material.dart' show MaterialSourceKind;
+import '../../domain/models/memory.dart' show Memory;
 import '../shared/buddy_flows.dart';
 import 'discussion_cards.dart';
 import 'discussion_stream.dart';
@@ -529,6 +530,39 @@ class DiscussionCardActions {
         messageId: messageId,
         itemId: item.itemId,
         editedContent: edited,
+      ),
+      scope: 'discussion',
+      showNotice: showNotice,
+    );
+  }
+
+  /// 命中相似旧记忆时先让用户核对合并后的正文，再按修改写入并保留撤销回执。
+  Future<void> mergeMemory(
+    BuildContext context, {
+    required String conversationId,
+    required MemoryItemView item,
+    required Memory target,
+  }) async {
+    final messageId = item.messageId;
+    if (messageId == null) return;
+    final edited = await showZhixinDialog<String>(
+      context: context,
+      builder: (_) => MemoryContentEditorDialog(
+        initialContent: item.draft.content,
+        title: '合并到已有记忆',
+        subtitle: '将替换：${target.content}',
+        confirmLabel: '保存合并',
+      ),
+    );
+    if (edited == null || !context.mounted) return;
+    await acceptMemoryCard(
+      context: context,
+      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: messageId,
+        itemId: item.itemId,
+        editedContent: edited,
+        mergeTargetId: target.id,
       ),
       scope: 'discussion',
       showNotice: showNotice,

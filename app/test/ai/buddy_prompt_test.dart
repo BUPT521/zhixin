@@ -91,16 +91,19 @@ void main() {
       mode: BuddyMode.chat,
       userMessage: '记住：本周晚上只有半小时',
       calls: [
-        call(manageMemoryTool, {
-          'action': 'add',
+        call(updateMemoryTool, {
+          'op': 'add',
           'content': '本周晚上只有半小时',
           'is_pinned': true,
           'valid_until': null,
-          'source': 'user',
         }),
-        call(proposeQuestionTool, {
-          'stem': '已知数列极限，证明收敛',
-          'suggested_tags': ['数列极限'],
+        call(proposeQuestionsTool, {
+          'items': [
+            {
+              'stem': '已知数列极限，证明收敛',
+              'suggested_tags': ['数列极限'],
+            },
+          ],
         }),
         call(proposeCitationsTool, {
           'citations': [
@@ -113,7 +116,7 @@ void main() {
     expect(reply.text, '先检查这一步。');
     expect(reply.memories.single.content, '本周晚上只有半小时');
     expect(reply.memories.single.isPinned, isTrue);
-    expect(reply.memories.single.source, MemorySource.user);
+    expect(reply.memories.single.source, MemorySource.inferred);
     expect(reply.questionProposals.single.stem, '已知数列极限，证明收敛');
     expect(reply.citations.single.pageNo, 3);
   });
@@ -213,8 +216,9 @@ void main() {
     expect(
       _tools(BuddyMode.chat).registry.schemas.map((tool) => tool.name),
       containsAll([
-        manageMemoryTool,
-        proposeQuestionTool,
+        searchMemoriesTool,
+        updateMemoryTool,
+        proposeQuestionsTool,
         proposeCitationsTool,
         getAttemptsTool,
       ]),
@@ -225,7 +229,12 @@ void main() {
     );
     expect(
       _tools(BuddyMode.hint).registry.schemas.map((tool) => tool.name),
-      containsAll([manageMemoryTool, proposeCitationsTool, getAttemptsTool]),
+      containsAll([
+        searchMemoriesTool,
+        updateMemoryTool,
+        proposeCitationsTool,
+        getAttemptsTool,
+      ]),
     );
     expect(
       _tools(
@@ -334,8 +343,10 @@ void main() {
         tools.registry.prepare([
           LlmToolCall(
             id: 'call-proposal',
-            name: proposeQuestionTool,
-            arguments: jsonEncode(arguments),
+            name: proposeQuestionsTool,
+            arguments: jsonEncode({
+              'items': [arguments],
+            }),
           ),
         ], budget),
         budget,
@@ -366,9 +377,9 @@ void main() {
     expect(paired.pageNo, 3);
   });
 
-  test('propose_question 按 image_indices 绑定本轮图片且缺省不盲挂', () async {
+  test('propose_questions 按 image_indices 绑定本轮图片且批量保留合法项', () async {
     Future<(AgentToolResult, BuddyReply?)> run(
-      Map<String, Object?> arguments, {
+      List<Map<String, Object?>> items, {
       List<String> turnImages = const ['hash-0', 'hash-1'],
     }) async {
       final tools = BuddyTurnTools(
@@ -383,8 +394,8 @@ void main() {
         tools.registry.prepare([
           LlmToolCall(
             id: 'call-proposal-images',
-            name: proposeQuestionTool,
-            arguments: jsonEncode(arguments),
+            name: proposeQuestionsTool,
+            arguments: jsonEncode({'items': items}),
           ),
         ], budget),
         budget,
@@ -394,34 +405,56 @@ void main() {
       return (result, result.errorCode == null ? tools.finish('题目提案') : null);
     }
 
-    final (omittedResult, omittedReply) = await run({'stem': '缺省图片的题'});
+    final (omittedResult, omittedReply) = await run([
+      {'stem': '缺省图片的题'},
+    ]);
     expect(omittedResult.errorCode, isNull);
     expect(omittedReply!.questionProposals.single.imageHashes, isEmpty);
 
-    final (selectedResult, selectedReply) = await run({
-      'stem': '第二张图的题',
-      'image_indices': [1, 1],
-    });
+    final (selectedResult, selectedReply) = await run([
+      {
+        'stem': '第二张图的题',
+        'image_indices': [1, 1],
+      },
+    ]);
     expect(selectedResult.errorCode, isNull);
     expect(selectedReply!.questionProposals.single.imageHashes, ['hash-1']);
 
-    final (emptyResult, emptyReply) = await run({
-      'stem': '无图题',
-      'image_indices': <int>[],
-    });
+    final (emptyResult, emptyReply) = await run([
+      {'stem': '无图题', 'image_indices': <int>[]},
+    ]);
     expect(emptyResult.errorCode, isNull);
     expect(emptyReply!.questionProposals.single.imageHashes, isEmpty);
 
-    final (outOfRangeResult, _) = await run({
-      'stem': '越界题',
-      'image_indices': [2],
-    });
+    final (partialResult, partialReply) = await run([
+      {
+        'stem': '越界题',
+        'image_indices': [2],
+      },
+      {
+        'stem': '合法题',
+        'image_indices': [0],
+      },
+    ]);
+    expect(partialResult.errorCode, isNull);
+    expect(partialReply!.questionProposals, hasLength(1));
+    expect(partialReply.questionProposals.single.stem, '合法题');
+    expect(partialReply.questionProposals.single.imageHashes, ['hash-0']);
+
+    final (outOfRangeResult, _) = await run([
+      {
+        'stem': '越界题',
+        'image_indices': [2],
+      },
+    ]);
     expect(outOfRangeResult.errorCode, 'invalid_args');
 
-    final (noImagesResult, _) = await run({
-      'stem': '本轮无图却指定索引',
-      'image_indices': [0],
-    }, turnImages: const []);
+    final (noImagesResult, _) = await run([
+      {
+        'stem': '本轮无图却指定索引',
+        'image_indices': [0],
+      },
+    ], turnImages: const []);
     expect(noImagesResult.errorCode, 'invalid_args');
 
     final prompt = buildBuddyPrompt(
@@ -463,10 +496,9 @@ void main() {
   test('模型给出的有效期必须在将来且不超过十年', () async {
     final expired = await _exec(
       _tools(BuddyMode.chat),
-      call(manageMemoryTool, {
-        'action': 'add',
+      call(updateMemoryTool, {
+        'op': 'add',
         'content': '这条已经过期',
-        'source': 'inferred',
         'valid_until': '2020-01-01 00:00:00',
       }),
     );
@@ -474,10 +506,9 @@ void main() {
 
     final tooFar = await _exec(
       _tools(BuddyMode.chat),
-      call(manageMemoryTool, {
-        'action': 'add',
+      call(updateMemoryTool, {
+        'op': 'add',
         'content': '这条太远了',
-        'source': 'inferred',
         'valid_until': '9999-01-01 00:00:00',
       }),
     );
@@ -485,10 +516,9 @@ void main() {
 
     final accepted = await _exec(
       _tools(BuddyMode.chat),
-      call(manageMemoryTool, {
-        'action': 'add',
+      call(updateMemoryTool, {
+        'op': 'add',
         'content': '本周晚上只有半小时',
-        'source': 'inferred',
         'valid_until': '2026-11-20 00:00:00',
       }),
     );
@@ -507,12 +537,7 @@ void main() {
       mode: BuddyMode.chat,
       memories: memories,
       calls: [
-        call(manageMemoryTool, {
-          'action': 'update',
-          'memory_id': 'm1',
-          'content': '改后的一条',
-          'source': 'inferred',
-        }),
+        call(updateMemoryTool, {'op': 'edit', 'id': 'm1', 'content': '改后的一条'}),
       ],
     );
     expect(edited.memories.single.action, MemoryCardAction.update);
@@ -524,17 +549,8 @@ void main() {
       mode: BuddyMode.chat,
       memories: memories,
       calls: [
-        call(manageMemoryTool, {
-          'action': 'update',
-          'memory_id': 'm2',
-          'content': '看不到的条目',
-          'source': 'inferred',
-        }),
-        call(manageMemoryTool, {
-          'action': 'delete',
-          'memory_id': 'm3',
-          'source': 'inferred',
-        }),
+        call(updateMemoryTool, {'op': 'edit', 'id': 'm2', 'content': '看不到的条目'}),
+        call(updateMemoryTool, {'op': 'remove', 'id': 'm3'}),
       ],
     );
     expect(unseen.memories, isEmpty, reason: '没有看过的编号不能改也不能删');
@@ -553,11 +569,10 @@ void main() {
       mode: BuddyMode.chat,
       memories: [memory],
       calls: [
-        call(manageMemoryTool, {
-          'action': 'update',
-          'memory_id': 'm1',
+        call(updateMemoryTool, {
+          'op': 'edit',
+          'id': 'm1',
           'content': '改后的一条',
-          'source': 'inferred',
           ...fields,
         }),
       ],
@@ -577,40 +592,29 @@ void main() {
     expect(cleared.memories.single.previous!.validUntil, DateTime.utc(2030));
   });
 
-  test('写入前先返回没看过的相似候选，第二次新增才暂存', () async {
+  test('新增记忆直接暂存，不再经工具层回传相似候选多跑一轮', () async {
     const existing = Memory(id: 'memory-1', content: '喜欢先看例子，再看定义');
+    var searched = 0;
     final tools = BuddyTurnTools(
       BuddyContext(
         now: DateTime(2026, 11, 6),
         memories: const [],
-        memorySearch: (query, limit) async => const [existing],
+        memorySearch: (query, limit) async {
+          searched++;
+          return const [existing];
+        },
       ),
     );
-    final first = await _runOn(
+    final reply = await _runOn(
       tools,
       text: '好。',
       calls: [
-        call(manageMemoryTool, {
-          'action': 'add',
-          'content': '喜欢先看例子',
-          'source': 'inferred',
-        }),
+        call(updateMemoryTool, {'op': 'add', 'content': '喜欢先看例子'}),
       ],
     );
-    expect(first.memories, isEmpty, reason: '有没看过的相似条目时先不写入');
-
-    final second = await _runOn(
-      tools,
-      text: '好。',
-      calls: [
-        call(manageMemoryTool, {
-          'action': 'add',
-          'content': '喜欢先看例子',
-          'source': 'inferred',
-        }),
-      ],
-    );
-    expect(second.memories.single.content, '喜欢先看例子');
+    expect(searched, 0);
+    expect(reply.memories.single.content, '喜欢先看例子');
+    expect(reply.memories.single.source, MemorySource.inferred);
   });
 
   test('主动搜索按字数预算截断，读到的编号可以接着改', () async {
@@ -629,7 +633,7 @@ void main() {
     );
     final searched = await _exec(
       tools,
-      call(manageMemoryTool, {'action': 'search', 'query': '长'}),
+      call(searchMemoriesTool, {'query': '长'}),
     );
     expect(searched.errorCode, isNull);
     final body = searched.content as Map;
@@ -643,54 +647,11 @@ void main() {
       tools,
       text: '好。',
       calls: [
-        call(manageMemoryTool, {
-          'action': 'update',
-          'memory_id': code,
-          'content': '改后的做法',
-          'source': 'inferred',
-        }),
+        call(updateMemoryTool, {'op': 'edit', 'id': code, 'content': '改后的做法'}),
       ],
     );
     expect(updated.memories.single.action, MemoryCardAction.update);
     expect(updated.memories.single.targetId, 'memory-0');
-  });
-
-  test('相似候选占用读取预算，只为返回的条目编号', () async {
-    final candidates = [
-      for (var index = 0; index < 3; index++)
-        Memory(id: 'candidate-$index', content: '长' * 1500),
-    ];
-    final tools = BuddyTurnTools(
-      BuddyContext(
-        now: DateTime(2026, 11, 6),
-        memorySearch: (query, limit) async => candidates,
-      ),
-    );
-    final first = await _exec(
-      tools,
-      call(manageMemoryTool, {
-        'action': 'add',
-        'content': '新的做法',
-        'source': 'inferred',
-      }),
-    );
-    expect(first.errorCode, isNull);
-    final body = first.content as Map;
-    final listed = body['candidates'] as List;
-    expect(listed, hasLength(2), reason: '4000 字预算放不下三条 1500 字的候选');
-    expect(body['note'], isNotNull);
-    expect(body['budget_left'], 1000);
-    expect(
-      [for (final item in listed) (item as Map)['id']],
-      ['m1', 'm2'],
-      reason: '只为真正返回的候选编号',
-    );
-
-    final next = await _exec(
-      tools,
-      call(manageMemoryTool, {'action': 'search', 'query': '长'}),
-    );
-    expect(next.errorCode, 'read_limit');
   });
 
   test('读取预算恰好用完时条目仍返回，下一次读取被拒绝', () async {
@@ -701,19 +662,13 @@ void main() {
         memorySearch: (query, limit) async => [exact],
       ),
     );
-    final first = await _exec(
-      tools,
-      call(manageMemoryTool, {'action': 'search', 'query': '字'}),
-    );
+    final first = await _exec(tools, call(searchMemoriesTool, {'query': '字'}));
     expect(first.errorCode, isNull);
     final body = first.content as Map;
     expect(body['results'] as List, hasLength(1));
     expect(body['budget_left'], 0);
 
-    final again = await _exec(
-      tools,
-      call(manageMemoryTool, {'action': 'search', 'query': '字'}),
-    );
+    final again = await _exec(tools, call(searchMemoriesTool, {'query': '字'}));
     expect(again.errorCode, 'read_limit');
   });
 
@@ -725,15 +680,12 @@ void main() {
         memorySearch: (query, limit) async => [memory],
       ),
     );
-    final first = await _exec(
-      tools,
-      call(manageMemoryTool, {'action': 'search', 'query': '例子'}),
-    );
+    final first = await _exec(tools, call(searchMemoriesTool, {'query': '例子'}));
     expect(first.madeProgress, isTrue);
 
     final repeated = await _exec(
       tools,
-      call(manageMemoryTool, {'action': 'search', 'query': '例子'}),
+      call(searchMemoriesTool, {'query': '例子'}),
     );
     expect(repeated.madeProgress, isFalse);
     expect(repeated.errorCode, isNull);

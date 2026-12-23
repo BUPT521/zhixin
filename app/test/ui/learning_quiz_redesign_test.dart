@@ -458,6 +458,8 @@ void main() {
     expect(find.textContaining('方法对了，最后一步代入上下限时出错'), findsWidgets);
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.text('第 3 行有误'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-error-line-jump')));
+    await settle(tester);
     expect(find.text('错在哪'), findsOneWidget);
     expect(find.text('第 3 行代入上下限时出错'), findsOneWidget);
     expect(find.text('依据'), findsOneWidget);

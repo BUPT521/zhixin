@@ -86,7 +86,7 @@ class AgentLoop {
         final calls = tools.prepare(reply.toolCalls, budget);
         final canFinishWithText =
             reply.text.trim().isNotEmpty &&
-            !calls.any((entry) => entry.tool?.continuesAfterText ?? false);
+            !calls.any((entry) => entry.tool is QueryTool);
         final assistant = transcript.assistantFor(reply, calls);
         var nextRemaining = remaining - contextBudget.messageTokens(assistant);
         final extra =

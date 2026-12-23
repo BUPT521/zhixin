@@ -12,6 +12,7 @@ import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
+import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart' show Question;
 import '../shared/copy.dart';
 import 'discussion_cards.dart';
@@ -272,6 +273,9 @@ abstract class BuddyTimelineAdapter {
 
   /// 编辑超长记忆后再记下；为空时超长记忆按钮禁用。
   void Function(MemoryItemView item)? get onEditMemory => null;
+
+  /// 命中相似旧记忆时合并到已有条目；为空时不显示合并入口。
+  void Function(MemoryItemView item, Memory target)? get onMergeMemory => null;
 
   /// 从一条题目提案移除误挂的照片；为空时不显示移除入口。
   void Function(PendingQuestionProposal proposal, String imageHash)?
@@ -635,6 +639,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
           onEdit: adapter.onEditMemory == null
               ? null
               : () => adapter.onEditMemory!(item),
+          onMerge: adapter.onMergeMemory == null
+              ? null
+              : (target) => adapter.onMergeMemory!(item, target),
         ),
       ),
       BuddyUnsupportedProposalEntry(:final proposal) => UnsupportedProposalCard(

@@ -750,12 +750,13 @@ void main() {
     expect(find.text('已收进题库'), findsOneWidget);
     expect(find.byType(ReceiptStrip), findsOneWidget);
 
-    // 重进讨论：已收入的那条不再出现在提案卡，另一条仍在原位等待确认。
+    // 重进讨论：已收入的那条保留为紧凑资产行，另一条仍在原位等待确认。
     navigator.pop();
     await settle(tester);
     await reopen();
     expect(find.byType(QuestionProposalCard), findsOneWidget);
-    expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
+    expect(find.text('识别出 2 道题'), findsOneWidget);
+    expect(find.text('已收编 1 道，余 1 道待确认'), findsOneWidget);
     expect(find.text('《习题集》第 2 页'), findsOneWidget);
     expect(find.text('《习题集》第 1 页'), findsNothing);
 

@@ -1,9 +1,5 @@
-// AgentLoop 方案 §2.1 末行“需复验”的同一步正文与新增记忆场景。
-//
-// 循环在执行工具之前判断本步能否随正文结束；`manage_memory` 允许正文先出现，因此
-// 新增请求只换回相似候选时，本步不能当成已经完成，必须带着“没有写入”的结果回到
-// 模型继续核对。用例覆盖两条路径：候选存在时循环继续且不生成记忆卡；候选不存在、
-// 草案真的暂存之后，才允许用本步正文结束并带出一张记忆卡。
+// ADR-0166：`update_memory` 是 EmitTool，不再在工具层回传相似候选多跑一次模型
+// 往返；候选查重迁移到应用服务与确认条，工具调用后同一步有正文即可直接结束。
 
 import 'dart:async';
 import 'dart:convert';
@@ -16,7 +12,6 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/ai/llm_context_budget.dart';
 import 'package:zhixin/domain/models/memory.dart';
 
-/// 记忆正文与相似候选的正文不同，工具才会把候选交回模型；相同正文被当成重复。
 const _draft = '本周晚上只有半小时';
 
 Future<AgentTurn> _run(BuddyTurnTools tools, _ScriptedClient client) =>
@@ -33,71 +28,82 @@ LlmReply _addReply(String text) => LlmReply(
   toolCalls: [
     LlmToolCall(
       id: 'call_memory',
-      name: manageMemoryTool,
-      arguments: jsonEncode({
-        'action': 'add',
-        'content': _draft,
-        'source': 'user',
-      }),
+      name: updateMemoryTool,
+      arguments: jsonEncode({'op': 'add', 'content': _draft}),
     ),
   ],
 );
 
-/// 读回模型在下一轮看到的工具结果：外层是 `AgentToolResult.encoded` 的包装。
-Map<String, Object?> _toolResult(List<LlmMessage> messages) {
-  final message = messages.lastWhere((entry) => entry.toolCallId != null);
-  final wrapper = jsonDecode(message.content) as Map;
-  return (wrapper['result'] as Map).cast<String, Object?>();
-}
-
 void main() {
-  test('新增请求只换回相似候选时，循环继续核对且不生成记忆卡', () async {
+  test('存在相似记忆时 update_memory 仍直接暂存草案，同一步正文可直接收束', () async {
+    var searchCalled = 0;
     final tools = BuddyTurnTools(
       BuddyContext(
         now: DateTime(2026, 12, 21),
-        memorySearch: (query, limit) async => const [
-          Memory(id: 'memory-1', content: '本周晚上只有半小时，周末照旧'),
-        ],
+        memorySearch: (query, limit) async {
+          searchCalled++;
+          return const [Memory(id: 'memory-1', content: '本周晚上只有半小时，周末照旧')];
+        },
       ),
     );
-    final client = _ScriptedClient([
-      _addReply('已经记下：本周晚上只有半小时。'),
-      const LlmReply(text: '已经有一条“本周晚上只有半小时”，要合并还是另记一条？'),
-    ]);
+    final client = _ScriptedClient([_addReply('我帮你整理成一条记忆建议，确认后再记下。')]);
 
     final turn = await _run(tools, client);
 
-    expect(client.requests, hasLength(2), reason: '候选还没确认时不能随同一步正文结束回答');
-    final result = _toolResult(client.requests.last);
-    expect(result['saved'], isFalse, reason: '候选存在时本次没有写入');
-    expect(result['candidates'], isNotEmpty);
-    expect(
-      turn.text,
-      endsWith('已经有一条“本周晚上只有半小时”，要合并还是另记一条？'),
-      reason: '继续之后的核对结果才是本轮结论',
-    );
-    expect(
-      tools.finish(turn.text).memories,
-      isEmpty,
-      reason: '没有实际写入就不生成记忆卡，界面不会显示“已记下”',
-    );
-  });
-
-  test('候选不存在时直接暂存草案，本步正文可以结束回答', () async {
-    final tools = BuddyTurnTools(
-      BuddyContext(
-        now: DateTime(2026, 12, 21),
-        memorySearch: (query, limit) async => const [],
-      ),
-    );
-    final client = _ScriptedClient([_addReply('已经记下：本周晚上只有半小时。')]);
-
-    final turn = await _run(tools, client);
-
-    expect(client.requests, hasLength(1), reason: '写入之后本步正文已经完整');
+    expect(client.requests, hasLength(1));
+    expect(searchCalled, 0);
     final reply = tools.finish(turn.text);
     expect(reply.memories, hasLength(1));
     expect(reply.memories.single.content, _draft);
+    expect(reply.memories.single.source, MemorySource.inferred);
+  });
+
+  test('不同 serialGroup 的只读查询并行执行并按原调用顺序回填', () async {
+    final sourceStarted = Completer<void>();
+    final memoryStarted = Completer<void>();
+    final releaseBoth = Completer<void>();
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 12, 21),
+        sourceSearch: (query, limit) async {
+          if (!sourceStarted.isCompleted) sourceStarted.complete();
+          await releaseBoth.future;
+          return const [];
+        },
+        memorySearch: (query, limit) async {
+          if (!memoryStarted.isCompleted) memoryStarted.complete();
+          await releaseBoth.future;
+          return const [Memory(id: 'm-1', content: '喜欢先看例子')];
+        },
+      ),
+    );
+    final budget = LlmRequestBudget(timeout: const Duration(seconds: 5));
+    final prepared = tools.registry.prepare([
+      LlmToolCall(
+        id: 'call_sources',
+        name: searchSourcesTool,
+        arguments: jsonEncode({'query': '极限'}),
+      ),
+      LlmToolCall(
+        id: 'call_memories',
+        name: searchMemoriesTool,
+        arguments: jsonEncode({'query': '例子'}),
+      ),
+    ], budget);
+
+    final future = tools.registry.execute(
+      prepared,
+      budget,
+      extraResultTokens: 0,
+    );
+    await Future.wait([sourceStarted.future, memoryStarted.future]);
+    releaseBoth.complete();
+    final batch = await future;
+
+    expect(batch.outcomes, hasLength(2));
+    expect(batch.outcomes[0].message.toolCallId, 'call_sources');
+    expect(batch.outcomes[1].message.toolCallId, 'call_memories');
+    expect(batch.outcomes[1].message.content, contains('喜欢先看例子'));
   });
 }
 

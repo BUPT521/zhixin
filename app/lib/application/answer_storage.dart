@@ -1,21 +1,12 @@
-import '../data/db/write_transactions.dart';
-import '../data/repository/action_receipt_repository.dart';
-import '../data/repository/conversation_repository.dart';
 import '../data/repository/material_repository.dart';
-import '../data/repository/memory_repository.dart';
 import '../domain/models/action_receipt.dart' show ReceiptState;
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
-import '../domain/models/zhixin_link.dart';
+import '../domain/models/memory.dart' show Memory;
 import '../domain/rules/content_identity.dart';
-import '../domain/rules/notices.dart';
-import 'answer_outcome.dart';
-import 'answer_pipeline.dart';
-import 'buddy_actions.dart';
 import 'memory_view.dart';
-import 'service_runtime.dart';
 
 Future<List<Citation>> verifiedAnswerCitations(
   MaterialRepository materials,
@@ -105,11 +96,13 @@ String _normalize(String text) => text.replaceAll(RegExp(r'\s+'), '').trim();
 /// 并携带回执状态（有效可撤销、已过期隐藏撤销、已撤销标明已撤销）。
 ///
 /// 讨论与作答共用这一条规则，没有带回执编号的已记下条目或没有卡片时不读回执表。
+/// 当提供 [similarLookup] 时，为待确认的新增记忆附带相似旧记忆候选（ADR-0166）。
 Future<List<MemoryItemView>> memoryItemsInMessages(
   List<ChatMessage> messages,
   Future<Map<String, ReceiptState>> Function(Iterable<String> ids)
-  receiptStates,
-) async {
+  receiptStates, {
+  Future<List<Memory>> Function(String content)? similarLookup,
+}) async {
   final stored = <({String messageId, MemoryDraft draft})>[];
   for (final message in messages) {
     if (message.role != MessageRole.assistant) continue;
@@ -143,83 +136,25 @@ Future<List<MemoryItemView>> memoryItemsInMessages(
         ),
       );
     } else if (item.status == MemoryCardStatus.pending) {
+      var similar = const <Memory>[];
+      if (similarLookup != null &&
+          item.action == MemoryCardAction.add &&
+          !item.tooLong &&
+          item.content.trim().isNotEmpty) {
+        final candidates = await similarLookup(item.content);
+        similar = [
+          for (final memory in candidates)
+            if (memory.content.trim() != item.content.trim()) memory,
+        ].take(3).toList(growable: false);
+      }
       result.add(
-        MemoryItemView.message(messageId: entry.messageId, draft: item),
+        MemoryItemView.message(
+          messageId: entry.messageId,
+          draft: item,
+          similarMemories: similar,
+        ),
       );
     }
   }
   return result;
-}
-
-Future<({ChatMessage message, AnswerOutcome outcome})> saveUserMemories({
-  required ChatMessage assistantMessage,
-  required AnswerOutcome outcome,
-  required List<MemoryDraft> cards,
-  required WriteTransactions transactions,
-  required MemoryRepository memories,
-  required ActionReceiptRepository receipts,
-  required ConversationRepository conversations,
-  required ServiceRuntime runtime,
-  required int requestEpoch,
-  required List<MemorySkip> skipped,
-}) async {
-  final conversationId = assistantMessage.conversationId;
-  final userMemoryDrafts = cards
-      .where((card) => card.source == MemorySource.user && !card.tooLong)
-      .toList();
-  if (userMemoryDrafts.isNotEmpty) {
-    try {
-      final refreshed = await transactions.run((txn) async {
-        ensureAnswerEpoch(runtime, requestEpoch);
-        final applied = await applyMemoryDrafts(
-          transactions: transactions,
-          memories: memories,
-          receipts: receipts,
-          drafts: userMemoryDrafts,
-          link: ZhixinLink.conversation(
-            conversationId,
-            messageId: assistantMessage.id,
-          ),
-          transaction: txn,
-          clock: runtime.policy.clock,
-        );
-        skipped.addAll(applied.skipped);
-        final byDraft = Map<MemoryDraft, AppliedChange>.identity();
-        for (final change in applied.changes) {
-          final draft = change.draft;
-          if (draft != null) byDraft[draft] = change;
-        }
-        for (final entry in userMemoryDrafts) {
-          final change = byDraft[entry];
-          await conversations.updatePayload(
-            assistantMessage.id,
-            (payload) =>
-                payload.memoryItemStatus(
-                  entry.id,
-                  change == null
-                      ? MemoryCardStatus.dismissed
-                      : MemoryCardStatus.accepted,
-                  receiptId: change?.receiptId,
-                ) ??
-                payload,
-            transaction: txn,
-          );
-        }
-        return conversations.messageById(assistantMessage.id, transaction: txn);
-      });
-      if (refreshed != null) assistantMessage = refreshed;
-    } catch (_) {
-      ensureAnswerEpoch(runtime, requestEpoch);
-      outcome = outcome.copyWith(
-        notices: [...outcome.notices, Notice.memorySaveFailed],
-      );
-      final persisted = await conversations.updatePayload(
-        assistantMessage.id,
-        (payload) => payload.withNotice(Notice.memorySaveFailed),
-      );
-      if (persisted != null) assistantMessage = persisted;
-    }
-  }
-
-  return (message: assistantMessage, outcome: outcome);
 }

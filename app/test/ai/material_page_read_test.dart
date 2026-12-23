@@ -173,6 +173,34 @@ void main() {
     expect(readBudget.remaining, 1000 - neighbor.content.runes.length);
   });
 
+  test('读取因预算上限或偏移越界失败时不登记 providedSources', () async {
+    final provided = <CitationSource>[];
+    final exhausted = AgentToolSet([
+      materialPageReader(
+        {page.pageKey: page},
+        readBudget: AgentReadBudget(0),
+        providedSources: provided,
+      ),
+    ]);
+    final limitResult = await readPage(exhausted, {
+      'material_id': 'mat-1',
+      'page_no': 1,
+    });
+    expect(limitResult.errorCode, 'read_limit');
+    expect(provided, isEmpty);
+
+    final outOfRange = AgentToolSet([
+      materialPageReader({page.pageKey: page}, providedSources: provided),
+    ]);
+    final rangeResult = await readPage(outOfRange, {
+      'material_id': 'mat-1',
+      'page_no': 1,
+      'offset': 500,
+    });
+    expect(rangeResult.errorCode, 'offset_out_of_range');
+    expect(provided, isEmpty);
+  });
+
   test('补搜没有字面命中时按检索给出的偏移截取摘录', () async {
     // 语义命中只给出大致位置：查询词不在正文里，摘要也对不上，只剩位置可用。
     final content = '甲' * 300 + '乙' * 100;

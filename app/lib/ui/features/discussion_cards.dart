@@ -14,7 +14,7 @@ import '../../application/memory_view.dart';
 import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
-import '../../domain/models/memory.dart' show formatMemoryValidUntil;
+import '../../domain/models/memory.dart' show Memory, formatMemoryValidUntil;
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show Question, QuestionMastery;
 import '../shared/image_preview.dart';
@@ -27,42 +27,21 @@ import '../shared/workspace_widgets.dart';
 EdgeInsets discussionCardMargin(ZhixinTheme theme) =>
     EdgeInsets.fromLTRB(theme.space.page, 12, theme.space.page, 0);
 
-/// 卡片外壳：取全应用共用的 [ZhixinTheme.cardDecoration]，不叠玻璃。
+/// 卡片外壳：取全应用共用的 [ZhixinTheme.cardDecoration]，不画描边也不画投影（ADR-0165）。
 class _CardSurface extends StatelessWidget {
-  const _CardSurface({
-    required this.child,
-    this.margin,
-    this.padding,
-    this.asset = false,
-  });
+  const _CardSurface({required this.child, this.margin, this.padding});
 
   final Widget child;
   final EdgeInsetsGeometry? margin;
   final EdgeInsetsGeometry? padding;
 
-  /// 为真时使用已拥有学习资产的淡主色底面与边线，与待决草案区分。
-  final bool asset;
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final colors = theme.colors;
-    final decoration = asset
-        ? ShapeDecoration(
-            color: Color.alphaBlend(
-              colors.primarySoft.withValues(alpha: 0.35),
-              colors.card,
-            ),
-            shape: RoundedSuperellipseBorder(
-              borderRadius: theme.radius.card,
-              side: BorderSide(color: colors.primary.withValues(alpha: 0.24)),
-            ),
-          )
-        : theme.cardDecoration;
     return Padding(
       padding: margin ?? discussionCardMargin(theme),
       child: DecoratedBox(
-        decoration: decoration,
+        decoration: theme.cardDecoration,
         child: Padding(
           padding:
               padding ??
@@ -194,20 +173,35 @@ class QuestionCard extends StatelessWidget {
     final hasMenu = onCreateItem != null;
     return _CardSurface(
       margin: margin,
-      asset: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(FLucideIcons.circleCheck, size: 13, color: colors.primary),
-              SizedBox(width: theme.space.tight),
-              Text(
-                '题目',
-                style: theme.text.caption.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colors.primary,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colors.primarySoft,
+                  borderRadius: theme.radius.inline,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      FLucideIcons.circleCheck,
+                      size: 13,
+                      color: colors.primary,
+                    ),
+                    SizedBox(width: theme.space.tight),
+                    Text(
+                      '题目',
+                      style: theme.text.caption.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const Spacer(),
@@ -348,6 +342,7 @@ class MemoryCard extends StatelessWidget {
     required this.onDismiss,
     required this.onUndo,
     this.onEdit,
+    this.onMerge,
   });
 
   final MemoryItemView item;
@@ -357,6 +352,9 @@ class MemoryCard extends StatelessWidget {
 
   /// 超长时弹出编辑对话框删减后再记下；为空且超长时主按钮禁用。
   final VoidCallback? onEdit;
+
+  /// 命中相似旧记忆时点击合并到已有条目。
+  final ValueChanged<Memory>? onMerge;
 
   @override
   Widget build(BuildContext context) {
@@ -423,6 +421,7 @@ class MemoryCard extends StatelessWidget {
         if (draft.isPinned) '常驻',
         if (valid != '长期有效') valid,
       ];
+      final similar = item.similarMemories.firstOrNull;
       return _CardSurface(
         padding: EdgeInsets.symmetric(horizontal: theme.space.md, vertical: 10),
         child: Wrap(
@@ -449,11 +448,24 @@ class MemoryCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                  if (similar != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '相似记忆：${similar.content}',
+                      key: const ValueKey('memory-similar-hint'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.caption.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              spacing: theme.space.xs,
+              runSpacing: theme.space.xs,
               children: [
                 forui.FButton(
                   variant: forui.FButtonVariant.primary,
@@ -462,7 +474,15 @@ class MemoryCard extends StatelessWidget {
                   onPress: onAccept,
                   child: Text(acceptLabel),
                 ),
-                SizedBox(width: theme.space.xs),
+                if (similar != null && onMerge != null)
+                  forui.FButton(
+                    key: const ValueKey('memory-merge-button'),
+                    variant: forui.FButtonVariant.secondary,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => onMerge!(similar),
+                    child: const Text('合并到已有记忆'),
+                  ),
                 forui.FButton(
                   variant: forui.FButtonVariant.ghost,
                   size: forui.FButtonSizeVariant.sm,
@@ -539,11 +559,20 @@ class MemoryCard extends StatelessWidget {
   }
 }
 
-/// 编辑超长或待修改的记忆正文；未超过字数上限且非空时才可保存。
+/// 编辑超长或待合并的记忆正文；未超过字数上限且非空时才可保存。
 class MemoryContentEditorDialog extends StatefulWidget {
-  const MemoryContentEditorDialog({super.key, required this.initialContent});
+  const MemoryContentEditorDialog({
+    super.key,
+    required this.initialContent,
+    this.title = '编辑记忆',
+    this.subtitle,
+    this.confirmLabel = '保存并记下',
+  });
 
   final String initialContent;
+  final String title;
+  final String? subtitle;
+  final String confirmLabel;
 
   @override
   State<MemoryContentEditorDialog> createState() =>
@@ -583,11 +612,21 @@ class _MemoryContentEditorDialogState extends State<MemoryContentEditorDialog> {
     final length = _length;
     final overLimit = length > memoryContentLimit;
     return ZhixinDialogLayout(
-      title: const Text('编辑记忆'),
+      title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.subtitle case final subtitle?
+              when subtitle.trim().isNotEmpty) ...[
+            Text(
+              subtitle,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+            SizedBox(height: theme.space.xs),
+          ],
           forui.FTextField(
             key: const ValueKey('memory-edit-field'),
             control: .managed(controller: _controller),
@@ -613,7 +652,7 @@ class _MemoryContentEditorDialogState extends State<MemoryContentEditorDialog> {
         cancelZhixinButton(context),
         confirmZhixinButton(
           context,
-          label: '保存并记下',
+          label: widget.confirmLabel,
           onPress: _canSave ? _submit : null,
         ),
       ],
@@ -889,11 +928,22 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
     final theme = context.zhixin;
     final proposals = widget.proposals;
     final count = proposals.length;
+    final acceptedCount = widget.acceptedRows.length;
+    final totalCount = acceptedCount + count;
     final single = count == 1;
     final fromPhoto =
         proposals.isNotEmpty &&
         proposals.every((proposal) => proposal.draft.imageHashes.isNotEmpty);
-    final title = fromPhoto ? '从照片里识别出 $count 道题' : '识别出 $count 道题';
+    final title = acceptedCount > 0
+        ? '识别出 $totalCount 道题'
+        : fromPhoto
+        ? '从照片里识别出 $count 道题'
+        : '识别出 $count 道题';
+    final hint = acceptedCount > 0
+        ? '已收编 $acceptedCount 道，余 $count 道待确认'
+        : single
+        ? '确认后收进题库'
+        : '勾选后收进题库';
     final picked = single
         ? 1
         : proposals
@@ -901,7 +951,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
               .length;
     return ProposalCard(
       title: title,
-      hint: single ? '确认后收进题库' : '勾选后收进题库',
+      hint: hint,
       actions: [
         forui.FButton(
           variant: forui.FButtonVariant.primary,

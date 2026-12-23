@@ -24,6 +24,7 @@ import 'answer_pipeline.dart';
 import 'answer_storage.dart';
 import 'buddy_actions.dart';
 import 'context_service.dart';
+import 'memory_recall.dart';
 import 'memory_view.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
@@ -707,7 +708,7 @@ class LearningService {
       final citations = effectiveDelivery && capabilities.citations
           ? await verifiedAnswerCitations(context.materials, facts, run.answer!)
           : null;
-      final message = await transactions.run((txn) async {
+      await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
         final current = await questions.byId(questionId, transaction: txn);
         final target = await attempts.byId(storedAttempt.id, transaction: txn);
@@ -813,19 +814,7 @@ class LearningService {
           transaction: txn,
         );
       });
-      final saved = await saveUserMemories(
-        assistantMessage: message,
-        outcome: outcome,
-        cards: cards.cards,
-        transactions: transactions,
-        memories: memories,
-        receipts: receipts,
-        conversations: conversations,
-        runtime: runtime,
-        requestEpoch: requestEpoch,
-        skipped: skipped,
-      );
-      outcome = saved.outcome;
+      // 模型发起的记忆写入一律保留在待确认卡片，不再按 source 自动落库（ADR-0166）。
     }
 
     final refreshed = await attempts.byId(storedAttempt.id);
@@ -1298,7 +1287,15 @@ class LearningService {
 
   Future<List<MemoryItemView>> _memoryItemsFromMessages(
     List<ChatMessage> messages,
-  ) => memoryItemsInMessages(messages, receipts.statesForIds);
+  ) {
+    final recall = MemoryRecallService(memories);
+    return memoryItemsInMessages(
+      messages,
+      receipts.statesForIds,
+      similarLookup: (content) =>
+          recall.search(now: runtime.policy.now, query: content, limit: 3),
+    );
+  }
 }
 
 class CaptureCancelled implements Exception {

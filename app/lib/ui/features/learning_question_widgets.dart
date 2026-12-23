@@ -1209,7 +1209,7 @@ class QuizReceiptBar extends StatelessWidget {
 
 /// 批改视图：模型判定与依据、我的作答、错在哪、参考解法、历次作答、可直接改判
 /// 的对错、掌握度建议与手动改档、下次复习日期。
-class QuizCorrectionView extends StatelessWidget {
+class QuizCorrectionView extends StatefulWidget {
   const QuizCorrectionView({
     super.key,
     required this.form,
@@ -1248,8 +1248,42 @@ class QuizCorrectionView extends StatelessWidget {
   final Widget? notice;
 
   @override
+  State<QuizCorrectionView> createState() => _QuizCorrectionViewState();
+}
+
+class _QuizCorrectionViewState extends State<QuizCorrectionView> {
+  final GlobalKey _errorLineKey = GlobalKey();
+
+  void _scrollToErrorLine() {
+    final target = _errorLineKey.currentContext;
+    if (target == null) return;
+    Scrollable.ensureVisible(
+      target,
+      alignment: 0.25,
+      duration: context.reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final form = widget.form;
+    final verdict = widget.verdict;
+    final manualMastery = widget.manualMastery;
+    final plan = widget.plan;
+    final now = widget.now;
+    final confirmed = widget.confirmed;
+    final applied = widget.applied;
+    final enabled = widget.enabled;
+    final onSelectVerdict = widget.onSelectVerdict;
+    final onSelectMastery = widget.onSelectMastery;
+    final onClearMasteryOverride = widget.onClearMasteryOverride;
+    final onContinueEditing = widget.onContinueEditing;
+    final gradingBody = widget.gradingBody;
+    final gradeActions = widget.gradeActions;
+    final notice = widget.notice;
     final result = form.modelResult;
     final hasVerdict =
         form.graded && result != null && result != AttemptModelResult.unknown;
@@ -1275,7 +1309,7 @@ class QuizCorrectionView extends StatelessWidget {
               Expanded(child: Text('正在批改这次的作答…', style: theme.text.bodyMedium)),
             ],
           ),
-          if (gradingBody != null) ...[const SizedBox(height: 8), gradingBody!],
+          if (gradingBody != null) ...[const SizedBox(height: 8), gradingBody],
         ] else if (hasVerdict) ...[
           Text(
             verdictLabel(result),
@@ -1299,7 +1333,7 @@ class QuizCorrectionView extends StatelessWidget {
           ],
           if (gradeActions != null) ...[
             const SizedBox(height: 8),
-            gradeActions!,
+            gradeActions,
           ],
         ] else ...[
           Text('这次没有模型批改，对错自己判，参考解法照常可看。', style: _noteStyle(theme)),
@@ -1309,17 +1343,50 @@ class QuizCorrectionView extends StatelessWidget {
           children: [
             Expanded(child: Text('我的作答', style: theme.text.sectionTitle)),
             if (errorIndex != null)
-              Text(
-                '第 ${errorIndex + 1} 行有误',
-                style: theme.text.labelMedium.copyWith(
-                  color: theme.colors.attention,
-                  fontWeight: FontWeight.w600,
+              Semantics(
+                button: true,
+                label: '定位到第 ${errorIndex + 1} 行有误',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  key: const ValueKey('learning-error-line-jump'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _scrollToErrorLine,
+                  child: PressFeedback.dim(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '第 ${errorIndex + 1} 行有误',
+                            style: theme.text.labelMedium.copyWith(
+                              color: theme.colors.attention,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            FLucideIcons.locateFixed,
+                            size: 13,
+                            color: theme.colors.attention,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
           ],
         ),
         const SizedBox(height: 8),
-        _AnswerLines(lines: lines, errorIndex: errorIndex),
+        _AnswerLines(
+          lines: lines,
+          errorIndex: errorIndex,
+          errorLineKey: _errorLineKey,
+        ),
         if (form.images.isNotEmpty) ...[
           const SizedBox(height: 8),
           QuizAttemptImages(hashes: form.images),
@@ -1520,10 +1587,11 @@ class QuizCorrectionView extends StatelessWidget {
 }
 
 class _AnswerLines extends StatelessWidget {
-  const _AnswerLines({required this.lines, this.errorIndex});
+  const _AnswerLines({required this.lines, this.errorIndex, this.errorLineKey});
 
   final List<String> lines;
   final int? errorIndex;
+  final GlobalKey? errorLineKey;
 
   @override
   Widget build(BuildContext context) {
@@ -1536,39 +1604,42 @@ class _AnswerLines extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < lines.length; i++)
-            Container(
-              key: ValueKey('learning-answer-line-${i + 1}'),
-              margin: const EdgeInsets.symmetric(vertical: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              decoration: error == i
-                  ? BoxDecoration(
-                      color: theme.colors.attentionContainer,
-                      borderRadius: theme.radius.inline,
-                    )
-                  : null,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 22,
-                    child: Text(
-                      '${i + 1}',
-                      style: theme.text.figureSmall.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: error == i
-                            ? theme.colors.onAttentionContainer
-                            : theme.colors.onSurfaceVariant,
+            KeyedSubtree(
+              key: error == i ? errorLineKey : null,
+              child: Container(
+                key: ValueKey('learning-answer-line-${i + 1}'),
+                margin: const EdgeInsets.symmetric(vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                decoration: error == i
+                    ? BoxDecoration(
+                        color: theme.colors.attentionContainer,
+                        borderRadius: theme.radius.inline,
+                      )
+                    : null,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 22,
+                      child: Text(
+                        '${i + 1}',
+                        style: theme.text.figureSmall.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: error == i
+                              ? theme.colors.onAttentionContainer
+                              : theme.colors.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      lines[i].isEmpty ? ' ' : lines[i],
-                      style: theme.text.bodyLarge.copyWith(height: 1.55),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        lines[i].isEmpty ? ' ' : lines[i],
+                        style: theme.text.bodyLarge.copyWith(height: 1.55),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
         ],

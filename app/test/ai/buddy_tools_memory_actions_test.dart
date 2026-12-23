@@ -9,8 +9,8 @@ import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 
-/// `manage_memory` 按编号读写的完整路径与作答历史：编号只在读到之后才可用，
-/// 读到的内容占用同一份读取预算，超过预算的条目留在本机。
+/// `search_memories` 与 `update_memory` 按编号读写的完整路径与作答历史：
+/// 编号只在读到之后才可用，读到的内容占用同一份读取预算，写入统一为待确认。
 void main() {
   BuddyTurnTools tools({
     List<Memory> memories = const [],
@@ -98,10 +98,7 @@ void main() {
       ],
       onMemoryRead: (memory) => read.add(memory.id),
     );
-    final result = await invoke(turn, manageMemoryTool, {
-      'action': 'search',
-      'memory_id': 'm1',
-    });
+    final result = await invoke(turn, searchMemoriesTool, {'id': 'm1'});
     expect(result.errorCode, isNull);
     expect(result.madeProgress, isFalse);
     expect(result.continuesTurn, isTrue);
@@ -122,9 +119,8 @@ void main() {
       memoryLookup: (id) async => id == 'memory-hidden' ? hidden : null,
       onMemoryRead: (memory) => read.add(memory.id),
     );
-    final searched = await invoke(turn, manageMemoryTool, {
-      'action': 'search',
-      'memory_id': 'memory-hidden',
+    final searched = await invoke(turn, searchMemoriesTool, {
+      'id': 'memory-hidden',
     });
     expect(searched.errorCode, isNull);
     expect(searched.madeProgress, isTrue);
@@ -133,9 +129,9 @@ void main() {
     expect((results.single as Map)['id'], 'm2', reason: '编号按本轮读到的顺序给');
     expect(read, ['memory-hidden'], reason: '补读到的记忆要回报给应用层展开');
 
-    final updated = await invoke(turn, manageMemoryTool, {
-      'action': 'update',
-      'memory_id': 'm2',
+    final updated = await invoke(turn, updateMemoryTool, {
+      'op': 'edit',
+      'id': 'm2',
       'content': '每周三晚上练半小时，只看例题',
     });
     expect(updated.errorCode, isNull);
@@ -149,23 +145,21 @@ void main() {
   test('按编号读不到这条记忆时按没有找到返回，查库出错也一样', () async {
     final missing = await invoke(
       tools(memoryLookup: (id) async => null),
-      manageMemoryTool,
-      {'action': 'search', 'memory_id': 'memory-9'},
+      searchMemoriesTool,
+      {'id': 'memory-9'},
     );
     expect(missing.errorCode, 'memory_not_found');
     expect(missing.content, '没有找到这条记忆');
 
-    // 没有接入查库时只有提示词里带编号的条目可读，其余编号按没找到处理。
-    final noLookup = await invoke(tools(), manageMemoryTool, {
-      'action': 'search',
-      'memory_id': 'memory-9',
+    final noLookup = await invoke(tools(), searchMemoriesTool, {
+      'id': 'memory-9',
     });
     expect(noLookup.errorCode, 'memory_not_found');
 
     final broken = await invoke(
       tools(memoryLookup: (id) async => throw const FormatException('数据库不可用')),
-      manageMemoryTool,
-      {'action': 'search', 'memory_id': 'memory-9'},
+      searchMemoriesTool,
+      {'id': 'memory-9'},
     );
     expect(broken.errorCode, 'memory_not_found');
   });
@@ -176,9 +170,8 @@ void main() {
       content: '长' * (memoryReadBudgetChars + 1),
     );
     final turn = tools(memoryLookup: (id) async => tooLong);
-    final result = await invoke(turn, manageMemoryTool, {
-      'action': 'search',
-      'memory_id': 'memory-long',
+    final result = await invoke(turn, searchMemoriesTool, {
+      'id': 'memory-long',
     });
     expect(result.errorCode, 'read_limit');
     expect(result.content, '本轮记忆读取已达上限，请根据已有内容回答');
@@ -188,18 +181,18 @@ void main() {
     final turn = tools(
       memories: const [Memory(id: 'memory-1', content: '原来的一条')],
     );
-    final malformed = await invoke(turn, manageMemoryTool, {
-      'action': 'update',
-      'memory_id': 'm1',
+    final malformed = await invoke(turn, updateMemoryTool, {
+      'op': 'edit',
+      'id': 'm1',
       'content': '改后的一条',
       'valid_until': '不是日期',
     });
     expect(malformed.errorCode, 'invalid_args');
     expect(malformed.content, 'valid_until 应为有效日期或 null');
 
-    final expired = await invoke(turn, manageMemoryTool, {
-      'action': 'update',
-      'memory_id': 'm1',
+    final expired = await invoke(turn, updateMemoryTool, {
+      'op': 'edit',
+      'id': 'm1',
       'content': '改后的一条',
       'valid_until': '2020-01-01 00:00:00',
     });
@@ -208,7 +201,7 @@ void main() {
     expect(turn.finish('好。').memories, isEmpty);
   });
 
-  test('删除本轮看过的记忆时带上原内容、原有效期与来源', () async {
+  test('删除本轮看过的记忆时带上原内容与原有效期，统一为待确认来源', () async {
     final turn = tools(
       memories: [
         Memory(
@@ -219,10 +212,9 @@ void main() {
         ),
       ],
     );
-    final result = await invoke(turn, manageMemoryTool, {
-      'action': 'delete',
-      'memory_id': 'm1',
-      'source': 'user',
+    final result = await invoke(turn, updateMemoryTool, {
+      'op': 'remove',
+      'id': 'm1',
     });
     expect(result.errorCode, isNull);
     expect(result.madeProgress, isTrue);
@@ -234,7 +226,7 @@ void main() {
     expect(draft.previousContent, '原来的一条');
     expect(draft.isPinned, isTrue);
     expect(draft.validUntil, DateTime.utc(2030));
-    expect(draft.source, MemorySource.user);
+    expect(draft.source, MemorySource.inferred);
   });
 
   test('删除没看过的编号按未读拒绝，删除已经过期的记忆按不可用拒绝', () async {
@@ -242,11 +234,11 @@ void main() {
       tools(
         memories: const [Memory(id: 'memory-1', content: '先看例子')],
       ),
-      manageMemoryTool,
-      {'action': 'delete', 'memory_id': 'm2'},
+      updateMemoryTool,
+      {'op': 'remove', 'id': 'm2'},
     );
     expect(unseen.errorCode, 'memory_not_seen');
-    expect(unseen.content, contains('manage_memory(action="search")'));
+    expect(unseen.content, contains('search_memories'));
 
     final expiredTurn = tools(
       memories: [
@@ -257,9 +249,9 @@ void main() {
         ),
       ],
     );
-    final expired = await invoke(expiredTurn, manageMemoryTool, {
-      'action': 'delete',
-      'memory_id': 'm1',
+    final expired = await invoke(expiredTurn, updateMemoryTool, {
+      'op': 'remove',
+      'id': 'm1',
     });
     expect(expired.errorCode, 'memory_unavailable');
     expect(expired.content, '这条记忆已经删除或过期');

@@ -8,11 +8,13 @@ import 'llm_context_budget.dart';
 typedef ToolArguments = Map<String, Object?>;
 
 /// 工具的参数声明与实现共用一份定义，只有声明会发送给模型。
-class AgentTool {
+///
+/// 工具按运行时职责分为只读查询 [QueryTool] 与结构化暂存 [EmitTool] 两类
+/// （ADR-0166），取代此前 `continuesAfterText` 与动态 `continuesTurn` 的混用。
+sealed class AgentTool {
   const AgentTool({
     required this.schema,
     required this.execute,
-    this.continuesAfterText = true,
     this.partialList,
   });
 
@@ -24,7 +26,7 @@ class AgentTool {
   execute;
 
   /// 为真时即使本步模型已经输出正文，也把工具结果交回模型继续下一轮推理。
-  final bool continuesAfterText;
+  bool get continuesAfterText;
 
   /// 可选提案允许保留同一批中合格的条目。完整方案使用默认的整批校验。
   final String? partialList;
@@ -65,6 +67,35 @@ class AgentTool {
     if (continuesAfterText) progress?.report(AnswerPhase.reading);
     return await execute(arguments, resultTokens);
   }
+}
+
+/// 纯只读查询工具：结果必须回传模型继续推理；同批不同 [serialGroup] 的查询
+/// 可并行执行，返回时按原调用顺序回填并统一扣减上下文空间。
+final class QueryTool extends AgentTool {
+  const QueryTool({
+    required super.schema,
+    required super.execute,
+    this.serialGroup,
+    super.partialList,
+  });
+
+  /// 共享同一份读取预算或编号序列的串行分组；为空时可与同批任何查询并行。
+  final Object? serialGroup;
+
+  @override
+  bool get continuesAfterText => true;
+}
+
+/// 结构化产出工具：只暂存本轮草案，不要求回传结果；同一步已有正文时可直接收束。
+final class EmitTool extends AgentTool {
+  const EmitTool({
+    required super.schema,
+    required super.execute,
+    super.partialList,
+  });
+
+  @override
+  bool get continuesAfterText => false;
 }
 
 class AgentToolResult {
@@ -192,20 +223,62 @@ class AgentToolSet {
     LlmRequestBudget budget, {
     required int extraResultTokens,
   }) async {
-    final outcomes = <AgentToolOutcome>[];
-    for (final entry in calls) {
-      budget.check();
-      final result = await _execute(
-        entry,
-        _reservedPayloadTokens + extraResultTokens,
-        budget.cancelToken?.progress,
-      );
-      final message = result.messageFor(entry.call.id);
-      extraResultTokens +=
-          _reservedPayloadTokens - estimateLlmTextTokens(message.content);
-      outcomes.add((result: result, message: message));
+    final results = List<AgentToolResult?>.filled(calls.length, null);
+    final lanes = <List<int>>[];
+    final grouped = <Object, List<int>>{};
+    final sequential = <int>[];
+    for (var i = 0; i < calls.length; i++) {
+      final entry = calls[i];
+      final tool = entry.tool;
+      if (tool is QueryTool && !entry.conflict && entry.arguments != null) {
+        final group = tool.serialGroup;
+        if (group == null) {
+          lanes.add([i]);
+        } else {
+          grouped
+              .putIfAbsent(group, () {
+                final lane = <int>[];
+                lanes.add(lane);
+                return lane;
+              })
+              .add(i);
+        }
+      } else {
+        sequential.add(i);
+      }
+    }
+    if (sequential.isNotEmpty) lanes.add(sequential);
+
+    Future<void> runLane(List<int> indices) async {
+      var laneExtra = extraResultTokens;
+      for (final i in indices) {
+        budget.check();
+        final entry = calls[i];
+        final result = await _execute(
+          entry,
+          _reservedPayloadTokens + laneExtra,
+          budget.cancelToken?.progress,
+        );
+        results[i] = result;
+        final encoded = result.messageFor(entry.call.id).content;
+        laneExtra += _reservedPayloadTokens - estimateLlmTextTokens(encoded);
+      }
+    }
+
+    budget.check();
+    if (lanes.length == 1) {
+      await runLane(lanes.single);
+    } else {
+      await Future.wait([for (final lane in lanes) runLane(lane)]);
     }
     budget.check();
+    final outcomes = <AgentToolOutcome>[
+      for (var i = 0; i < calls.length; i++)
+        (
+          result: results[i]!,
+          message: results[i]!.messageFor(calls[i].call.id),
+        ),
+    ];
     return AgentToolBatch(outcomes);
   }
 

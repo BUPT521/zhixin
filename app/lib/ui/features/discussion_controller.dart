@@ -10,6 +10,7 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/conversation.dart';
+import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart' show Question;
 import '../../domain/models/study.dart';
 import '../../domain/rules/notices.dart';
@@ -1006,6 +1007,21 @@ class DiscussionController extends ChangeNotifier {
     final id = _conversationId;
     if (id == null) return;
     await cards.editAndAcceptMemory(context, conversationId: id, item: item);
+  }
+
+  Future<void> mergeMemory(
+    BuildContext context,
+    MemoryItemView item,
+    Memory target,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.mergeMemory(
+      context,
+      conversationId: id,
+      item: item,
+      target: target,
+    );
   }
 
   Future<void> dismissMemory(BuildContext context, MemoryItemView item) async {

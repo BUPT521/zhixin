@@ -24,7 +24,8 @@ AgentTool searchSourcesReader(
     providedSources: providedSources,
     pages: pages,
   );
-  return AgentTool(
+  return QueryTool(
+    serialGroup: 'material_read',
     schema: LlmTool(
       name: searchSourcesTool,
       description: PromptText.instance['tool.search_sources'],

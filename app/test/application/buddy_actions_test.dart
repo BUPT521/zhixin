@@ -582,21 +582,16 @@ void main() {
     final tools = BuddyTurnTools(context);
     final staged = await _execTool(
       tools,
-      _toolCall(manageMemoryTool, {
-        'action': 'update',
-        'memory_id': 'm2',
+      _toolCall(updateMemoryTool, {
+        'op': 'edit',
+        'id': 'm2',
         'content': '改后的乙',
-        'source': 'inferred',
       }),
     );
     expect(staged.errorCode, isNull);
     final unseen = await _execTool(
       tools,
-      _toolCall(manageMemoryTool, {
-        'action': 'delete',
-        'memory_id': 'm4',
-        'source': 'inferred',
-      }),
+      _toolCall(updateMemoryTool, {'op': 'remove', 'id': 'm4'}),
     );
     expect(unseen.errorCode, 'memory_not_seen', reason: '本轮没有展示的编号不能改删');
 

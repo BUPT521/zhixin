@@ -16,6 +16,7 @@ import '../../application/learning_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/chat_message.dart';
+import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/notices.dart';
@@ -1821,6 +1822,7 @@ class _LearningPageState extends State<LearningPage>
                 onDismiss: () => unawaited(_dismissMemory(item)),
                 onUndo: () => unawaited(_undoMemory(item)),
                 onEdit: () => unawaited(_editAndAcceptMemory(item)),
+                onMerge: (target) => unawaited(_mergeMemory(item, target)),
               ),
             ),
           );
@@ -2300,6 +2302,37 @@ class _LearningPageState extends State<LearningPage>
         messageId: messageId,
         itemId: item.itemId,
         editedContent: edited,
+      ),
+      scope: 'learning',
+      showNotice: (notice) => setState(() => _failure = notice),
+    );
+  }
+
+  Future<void> _mergeMemory(MemoryItemView item, Memory target) async {
+    final messageId = item.messageId;
+    final convId = _recentMessages
+        .where((m) => m.id == messageId)
+        .firstOrNull
+        ?.conversationId;
+    if (convId == null || messageId == null || messageId.isEmpty) return;
+    final edited = await showZhixinDialog<String>(
+      context: context,
+      builder: (_) => MemoryContentEditorDialog(
+        initialContent: item.draft.content,
+        title: '合并到已有记忆',
+        subtitle: '将替换：${target.content}',
+        confirmLabel: '保存合并',
+      ),
+    );
+    if (edited == null || !mounted) return;
+    await acceptMemoryCard(
+      context: context,
+      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
+        conversationId: convId,
+        messageId: messageId,
+        itemId: item.itemId,
+        editedContent: edited,
+        mergeTargetId: target.id,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),

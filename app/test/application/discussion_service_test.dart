@@ -826,7 +826,10 @@ void main() {
     expect(afterRetry, hasLength(3));
     expect(afterRetry[1].interrupted, isTrue);
     expect(afterRetry.last.content, '完整回答');
-    expect((await h.memories.list()).single.content, memory.content);
+    expect(await h.memories.list(), isEmpty);
+    final retryItems = await h.service.memoryItemsFromMessages(afterRetry);
+    expect(retryItems.single.pending, isTrue);
+    expect(retryItems.single.draft.content, memory.content);
   });
 
   test('中断之后重试接续上一轮读到的材料页，并读取当前原文', () async {
@@ -1464,10 +1467,10 @@ void main() {
     expect(await h.memories.list(), isEmpty);
   });
 
-  test('用户明确说的记忆先写入，卡片可以撤销', () async {
+  test('即使草案带 source=user 也不自动落库，全部写入需用户确认', () async {
     final h = _Harness(
       reply: const BuddyReply(
-        text: '记住了',
+        text: '我整理成记忆建议了',
         memories: [
           MemoryDraft(
             isPinned: true,
@@ -1482,7 +1485,19 @@ void main() {
 
     final result = await h.service.reply(text: '我喜欢先看例子');
     final conversationId = result.userMessage.conversationId;
-    // 模型声称“用户明说”时直接写进库，不必再点确认；记忆内容就是用户说的那句。
+    expect(await h.memories.list(), isEmpty);
+
+    var items = await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    );
+    expect(items.single.pending, isTrue);
+
+    final accepted = await h.service.acceptMemoryItem(
+      conversationId: conversationId,
+      messageId: items.single.messageId!,
+      itemId: items.single.itemId,
+    );
+    expect(accepted.applied, isTrue);
     final written = await h.memories.activeForContext(
       now: DateTime(2026, 11, 6, 20, 30),
     );
@@ -1490,11 +1505,10 @@ void main() {
     expect(written.single.isPinned, isTrue);
     expect(written.single.link?.kind, ZhixinLinkKind.conversation);
 
-    final items = await h.service.memoryItemsFromMessages(
+    items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
     expect(items.single.applied, isTrue);
-    expect(items.single.draft.source, MemorySource.user);
     expect(items.single.receiptId, isNotNull);
 
     await h.undo.undoReceipt(items.single.receiptId!);
@@ -1507,44 +1521,45 @@ void main() {
     expect(after.single.canUndo, isFalse);
   });
 
-  test('用户明确说出的多条记忆一次写入，各自附带回执并可逐条撤销', () async {
+  test('待确认新增记忆命中相似旧条目时可合并更新并撤销', () async {
     final h = _Harness(
       reply: const BuddyReply(
-        text: '记住了',
-        memories: [
-          MemoryDraft(
-            isPinned: true,
-            content: '喜欢先看例子',
-            source: MemorySource.user,
-          ),
-          MemoryDraft(content: '能独立列出条件', source: MemorySource.user),
-        ],
+        text: '建议记下',
+        memories: [MemoryDraft(content: '本周晚上只有半小时')],
       ),
     );
     await h.open();
     addTearDown(h.db.close);
+    final existingId = await h.memories.create(
+      content: '本周晚上只有半小时，周末照旧',
+      isPinned: true,
+    );
 
-    final result = await h.service.reply(text: '我喜欢先看例子，也能独立列出条件');
+    final result = await h.service.reply(text: '记住：本周晚上只有半小时');
     final conversationId = result.userMessage.conversationId;
     final items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
-    expect(items, hasLength(2));
-    expect(items.map((item) => item.draft.content).toSet(), {
-      '喜欢先看例子',
-      '能独立列出条件',
-    });
+    expect(items.single.pending, isTrue);
+    expect(items.single.similarMemories.map((m) => m.id), [existingId]);
 
-    final saved = await h.memories.list();
-    expect(saved, hasLength(2));
-    expect(items.every((item) => item.applied), isTrue);
-    for (final item in items) {
-      await h.undo.undoReceipt(item.receiptId!);
-    }
-    expect(await h.memories.list(), isEmpty);
+    final merged = await h.service.acceptMemoryItem(
+      conversationId: conversationId,
+      messageId: items.single.messageId!,
+      itemId: items.single.itemId,
+      editedContent: '本周晚上只有半小时，周末多练题',
+      mergeTargetId: existingId,
+    );
+    expect(merged.applied, isTrue);
+    expect(await h.memories.list(), hasLength(1));
+    expect((await h.memories.byId(existingId))!.content, '本周晚上只有半小时，周末多练题');
+    expect((await h.memories.byId(existingId))!.isPinned, isTrue);
+
+    await h.undo.undoReceipt(merged.change!.receiptId);
+    expect((await h.memories.byId(existingId))!.content, '本周晚上只有半小时，周末照旧');
   });
 
-  test('记忆写入失败时回答照常保存，卡片留作待确认', () async {
+  test('记忆写入失败时回答照常保存，确认失败后卡片留作待确认', () async {
     final h = _Harness(
       reply: const BuddyReply(
         text: '记住了',
@@ -1568,27 +1583,28 @@ void main() {
 
     final result = await h.service.reply(text: '我喜欢先看例子');
     final conversationId = result.userMessage.conversationId;
-    expect(result.notices, contains(Notice.memorySaveFailed));
     expect(result.assistantMessage.content, '记住了');
     final messages = await h.service.history(conversationId);
     expect(messages, hasLength(2));
-    expect(messages.last.content, '记住了');
-    expect(
-      messages.last.payload?.notices,
-      contains(Notice.memorySaveFailed),
-      reason: '失败说明随消息落库，重新打开讨论仍能看到',
-    );
-    expect(
-      result.assistantMessage.payload?.notices,
-      contains(Notice.memorySaveFailed),
-    );
     expect(
       await h.memories.activeForContext(now: DateTime(2026, 11, 6, 20, 30)),
       isEmpty,
     );
     var items = await h.service.memoryItemsFromMessages(messages);
     expect(items.single.pending, isTrue);
-    expect(items.single.draft.source, MemorySource.user);
+
+    await expectLater(
+      () => h.service.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: items.single.messageId!,
+        itemId: items.single.itemId,
+      ),
+      throwsA(anything),
+    );
+    items = await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    );
+    expect(items.single.pending, isTrue);
 
     // 去掉故障后，用户可以在卡片上重试；这一次写入成功，卡片改为已记下。
     await h.db.execute('DROP TRIGGER fail_memory_insert');

@@ -24,7 +24,7 @@
 
 ## system.rule.grade_mode
 
-当前为正式批改轮次：请核对作答、找出首个出错位置并说明依据，并通过 grade_attempt 工具记录结论、错误点与掌握度建议，最终掌握度仍以用户确认提交为准。
+当前为正式批改轮次：请核对作答、找出首个出错位置并说明依据，并通过 grade_attempt 工具记录结论、错行号 error_line、错误点、简短依据（不超过 120 字，不要复述完整讲解）与掌握度建议，最终掌握度仍以用户确认提交为准。
 
 ## system.rule.length
 
@@ -36,11 +36,11 @@
 
 ## system.rule.tools
 
-数据写入或提案工具（manage_memory、propose_question、grade_attempt、propose_citations）只做结构化暂存，整轮必须输出清晰完整的中文正文。
+数据写入或提案工具（update_memory、propose_questions、grade_attempt、propose_citations）只做结构化暂存，整轮必须输出清晰完整的中文正文。
 
 ## system.rule.memories
 
-长期记忆是扁平自由文本条目（带 m1 这类本轮编号），通过 manage_memory 工具按需检索（search）、新增（add）、修改（update）或删除（delete）。只能修改或删除本轮提示词或 search 返回过的编号；没有需要记下的内容时不要调用。
+长期记忆是扁平自由文本条目（带 m1 这类本轮编号）。需要查找不在提示词里的记忆时调用 search_memories；需要提议新增（add）、修改（edit）或删除（remove）时调用 update_memory，全部写入均生成待确认草案供用户核对。只能修改或删除本轮提示词或 search_memories 返回过的编号；没有需要记下的内容时不要调用。
 
 ## system.rule.memory_use
 
@@ -60,7 +60,7 @@
 
 ## system.rule.propose_question
 
-当用户在讨论中拍题或输入了一道适合收编复习的独立题目时，可以调用 propose_question 建议将其加入题库卡片，由用户决定是否收编。寒暄、闲聊、泛泛的概念提问以及对当前已关联题目的追问不要调用 propose_question。
+当用户在讨论中拍题或输入了一道或多道适合收编复习的独立题目时，可以调用 propose_questions 在 items 数组中一次建议加入题库卡片，由用户决定是否收编。寒暄、闲聊、泛泛的概念提问以及对当前已关联题目的追问不要调用 propose_questions。
 
 ## system.rule.memory_scope
 
@@ -92,7 +92,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.turn_images
 
-本轮用户消息附带 {{count}} 张图片（索引 0 至 {{max_index}}）。调用 propose_question 时请用 image_indices 指明每道题对应的图片；无关或纯文字题可省略。
+本轮用户消息附带 {{count}} 张图片（索引 0 至 {{max_index}}）。调用 propose_questions 时请在对应题目的 image_indices 中指明图片索引；无关或纯文字题可省略。
 
 ## system.goal
 

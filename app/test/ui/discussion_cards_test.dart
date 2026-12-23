@@ -418,7 +418,8 @@ void main() {
       ),
     );
 
-    expect(find.text('确认后收进题库'), findsOneWidget);
+    expect(find.text('识别出 3 道题'), findsOneWidget);
+    expect(find.text('已收编 2 道，余 1 道待确认'), findsOneWidget);
     expect(find.bySemanticsLabel('选择题目：已知数列极限，证明收敛'), findsNothing);
     expect(find.text('已收进题库'), findsOneWidget);
     expect(find.text('题目已删除'), findsOneWidget);
@@ -608,5 +609,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(linked, 1);
     await tester.pump(const Duration(milliseconds: 150));
+  });
+
+  testWidgets('多题提案部分收编时标题汇总总数并提示剩余待确认题数', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        QuestionProposalCard(
+          proposals: [proposal(proposalId: 'q2', stem: '待确认题')],
+          acceptedRows: const [AcceptedProposalAsset(stem: '已收编题')],
+          onAccept: (_) async {},
+        ),
+      ),
+    );
+    expect(find.text('识别出 2 道题'), findsOneWidget);
+    expect(find.text('已收编 1 道，余 1 道待确认'), findsOneWidget);
+    expect(find.text('题目已删除'), findsOneWidget);
   });
 }
