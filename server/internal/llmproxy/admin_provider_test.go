@@ -119,6 +119,8 @@ func TestAdminCreateProviderValidation(t *testing.T) {
 		{"协议不支持", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", Protocol: apiProtocolPtr("grpc")}, http.StatusBadRequest},
 		{"key 带空格", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", ApiKey: strPtr("sk-a b")}, http.StatusBadRequest},
 		{"key 带换行", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", ApiKey: strPtr("sk-a\nb")}, http.StatusBadRequest},
+		{"key 含控制符", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", ApiKey: strPtr("a\x00b")}, http.StatusBadRequest},
+		{"key 过长", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", ApiKey: strPtr(strings.Repeat("a", 513))}, http.StatusBadRequest},
 		{"名称过长", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", Name: &longName}, http.StatusBadRequest},
 		{"备注过长", api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", Note: &longNote}, http.StatusBadRequest},
 		{"请求体有未知字段", map[string]any{"id": "p", "base_url": "https://api.example.com/v1", "bogus": 1}, http.StatusBadRequest},
@@ -133,6 +135,29 @@ func TestAdminCreateProviderValidation(t *testing.T) {
 		rec := adminCall(t, api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1", ApiKey: strPtr("sk-x")}, noBox.CreateProvider)
 		adminProblem(t, rec, http.StatusServiceUnavailable, httpx.CodeUnavailable)
 	})
+}
+
+func TestAdminProviderBaseURL(t *testing.T) {
+	env := newAdminTestServer(t, baseConfig(), nil)
+	const host = "https://api.example.com"
+	for _, base := range []string{
+		"https://:443", host + ":", host + ":0", host + ":65536",
+		host + "/v1?", host + "/v1#", host + "/a b", host + "/a\\b",
+		host + strings.Repeat("/", 513-len(host)),
+		host + "/v1/models", host + "/v1/responses/", host + "/v1/embeddings",
+		host + "/proxy/v1/chat/completions", host + "/api/v1" + dashScopeEmbeddingPath,
+	} {
+		t.Run(base, func(t *testing.T) {
+			in := api.AdminProviderInput{Id: strPtr("gateway"), BaseUrl: base}
+			adminProblem(t, adminCall(t, in, env.admin.CreateProvider), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		})
+	}
+	const gateway = "http://[::1]:8080/custom/models"
+	in := api.AdminProviderInput{Id: strPtr("gateway"), BaseUrl: gateway + "/", ApiKey: strPtr(strings.Repeat("x", 508) + "测试字符")}
+	got := adminResponse[api.AdminProvider](t, adminCall(t, in, env.admin.CreateProvider), http.StatusCreated)
+	if got.BaseUrl != gateway || got.KeyHint == nil || *got.KeyHint != "测试字符" {
+		t.Fatalf("自定义网关路径与密钥末四位应完整保留：%+v", got)
+	}
 }
 
 func apiProtocolPtr(p ProviderProtocol) *api.ProviderProtocol {
@@ -187,6 +212,12 @@ func TestAdminUpdateProvider(t *testing.T) {
 	}
 
 	// 传空字符串表示清除 key。
+	adminProblem(t, adminCall(t, api.AdminProviderInput{BaseUrl: moved.BaseUrl, ApiKey: strPtr(" \t ")},
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+	stored, err = env.catalog.Provider(context.Background(), "up")
+	if err != nil || stored.APIKeySealed == "" {
+		t.Fatalf("纯空白输入不能误清除密钥：%v", err)
+	}
 	rec = adminCall(t, api.AdminProviderInput{BaseUrl: "https://new.example.com/v1", ApiKey: strPtr("")},
 		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") })
 	cleared := adminResponse[api.AdminProvider](t, rec, http.StatusOK)

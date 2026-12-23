@@ -176,7 +176,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">上游来源</h1>
-          <p class="hint">配置模型来源的接口协议、地址和密钥。密钥在服务端加密保存，列表仅展示末四位。</p>
+          <p class="hint">配置接口与密钥，测试连接后为对外模型添加路由。百炼原生协议需先配置嵌入路由。</p>
         </div>
         <div class="panel-actions">
           <button id="refresh-providers" type="button" class="ghost">刷新</button>
@@ -184,14 +184,28 @@
         </div>
       </div>
       <dl id="provider-kpis" class="kpi-grid kpi-4" aria-live="polite"></dl>
-      <div class="list-surface">
-        <div class="scroll">
-          <table class="grid providers">
-            <thead><tr><th scope="col">来源</th><th scope="col">基础地址</th><th scope="col">密钥</th><th scope="col">健康状态</th><th scope="col" class="ops-head">操作</th></tr></thead>
-            <tbody id="providers"></tbody>
-          </table>
+      <div class="toolbar">
+        <div class="search-field">
+          <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+          <input id="provider-search" type="search" placeholder="搜索来源、地址、备注或模型…" aria-label="搜索来源" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
         </div>
+        <select id="provider-protocol" aria-label="接口协议">
+          <option value="all">全部协议</option>
+          <option value="openai">OpenAI 兼容</option>
+          <option value="dashscope">百炼原生</option>
+        </select>
+        <select id="provider-status" aria-label="筛选来源">
+          <option value="all">全部来源</option>
+          <option value="enabled">已启用</option>
+          <option value="disabled">已停用</option>
+          <option value="attention">需关注</option>
+          <option value="unused">未关联模型</option>
+          <option value="keyless">未设密钥</option>
+        </select>
+        <span id="provider-count" class="filter-count" aria-live="polite"></span>
       </div>
+      <div id="providers" class="model-cards"></div>
     </section>
 
     <section id="tab-accounts" class="panel" role="tabpanel" aria-labelledby="nav-accounts" hidden>
@@ -542,55 +556,55 @@
     </header>
     <div class="dialog-body">
       <section class="form-section">
-        <h3>基本信息</h3>
-        <div class="field-grid-2">
-          <label>编号
-            <input name="id" required maxlength="32" pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="例如 deepseek" autocomplete="off">
-            <span class="field-hint" id="provider-id-hint">用于路由引用；小写字母、数字、- 或 _，保存后不能修改</span>
-          </label>
-          <label>名称
-            <input name="name" maxlength="64" placeholder="例如 深度求索">
-            <span class="field-hint">显示用，可以留空，默认与编号相同</span>
-          </label>
+        <h3>来源信息</h3>
+        <label>编号
+          <input name="id" required maxlength="32" pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="例如 primary_cn" autocomplete="off" spellcheck="false">
+          <span class="field-hint" id="provider-id-hint">小写字母或数字开头，可含 - 和 _，保存后不可修改。</span>
+        </label>
+        <label>显示名称
+          <input name="name" maxlength="64" placeholder="留空使用编号">
+        </label>
+        <label>备注
+          <input name="note" maxlength="200" placeholder="用途或额度说明（可选）">
+        </label>
+        <div class="provider-summary">
+          <strong id="provider-impact"></strong>
+          <span id="provider-references"></span>
         </div>
       </section>
       <section class="form-section">
         <h3>连接设置</h3>
-        <label>基础地址
-          <input name="base_url" required maxlength="512" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
-          <span class="field-hint">OpenAI 兼容来源一般以 /v1 结尾；百炼原生来源以 /api/v1 结尾。不要带具体接口路径</span>
-        </label>
         <label>接口协议
           <select name="protocol">
             <option value="openai">OpenAI 兼容（聊天、嵌入）</option>
-            <option value="dashscope">百炼原生文本向量（只用于嵌入）</option>
+            <option value="dashscope">百炼原生文本向量（仅嵌入）</option>
           </select>
-          <span class="field-hint">百炼原生协议会把查询与文档的用途传给模型；已有路由引用时不能修改协议</span>
         </label>
-        <label>API key
-          <input name="api_key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" placeholder="sk-…">
-          <span class="field-hint" id="provider-key-hint">没有 key 时留空；保存后会加密，不再明文显示。</span>
+        <div class="field-col">
+          <div class="provider-field-row">
+            <label for="provider-base">基础地址</label>
+            <button type="button" class="link" id="provider-example">填入示例</button>
+          </div>
+          <input id="provider-base" name="base_url" required maxlength="512" inputmode="url" autocomplete="off" spellcheck="false" aria-describedby="provider-preview">
+          <div id="provider-preview" class="provider-summary"></div>
+        </div>
+        <label>API 密钥
+          <input name="api_key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false" placeholder="无需鉴权时可留空">
+          <span class="field-hint" id="provider-key-hint"></span>
         </label>
-        <label class="switch" id="provider-clear-key-row" hidden>
+        <label class="check" id="provider-clear-key-row" hidden>
           <input name="clear_key" type="checkbox">
-          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          <span class="switch-text">清除已保存的 key（自建服务不需要 key 时）</span>
-        </label>
-        <label class="switch">
-          <input name="enabled" type="checkbox" checked>
-          <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-          <span class="switch-text">启用这个来源</span>
-        </label>
-      </section>
-      <section class="form-section">
-        <label>备注
-          <input name="note" maxlength="200" placeholder="例如 主用聊天来源">
-          <span class="field-hint">可选，例如用途、负责人或额度说明</span>
+          清除已保存的密钥
         </label>
       </section>
       <p class="form-error inline-notice is-error" id="provider-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
+      <label class="switch">
+        <input name="enabled" type="checkbox" checked>
+        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+        <span class="switch-text">启用来源</span>
+      </label>
       <button type="button" class="ghost" data-close="provider-dialog">取消</button>
       <button type="submit" id="provider-save" class="primary">保存</button>
     </footer>

@@ -372,10 +372,11 @@ func sessionUnit(session string, rt liveRoute) float64 {
 }
 
 func keyHint(key string) string {
-	if len(key) <= 4 {
+	chars := []rune(key)
+	if len(chars) <= 4 {
 		return ""
 	}
-	return key[len(key)-4:]
+	return string(chars[len(chars)-4:])
 }
 
 // routeNames 是错误信息里列出的模型名，只含可用的指定种类。

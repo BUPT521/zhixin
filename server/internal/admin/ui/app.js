@@ -2,7 +2,7 @@ import {
   $, state, el, svgIcon, zhixinMark, clearError, showError, settleConfirm,
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
-import { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention } from './catalog.js';
+import { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
 import { loadRetention, resetRetention } from './retention.js';
@@ -214,6 +214,7 @@ function logout(msg) {
   state.providers = [];
   state.models = [];
   state.upstreamNames.clear();
+  resetProviderFilters();
   updateGlobalHealth();
   settleConfirm(false);
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
@@ -252,7 +253,7 @@ function updateGlobalHealth() {
   const totalModels = state.models.length;
   const availableModels = state.models.filter((m) => m.available).length;
   const attentionModels = state.models.filter(modelNeedsAttention).length;
-  const badProviders = state.providers.filter((p) => p.enabled && p.health?.state && p.health.state !== 'ok').length;
+  const badProviders = state.providers.filter(providerNeedsAttention).length;
 
   modelBadge.textContent = String(attentionModels);
   modelBadge.hidden = attentionModels === 0;
@@ -282,8 +283,9 @@ $('#header-health').addEventListener('click', () => {
   if (attentionModels > 0) {
     selectTab($('#nav-models'));
     focusAttentionModels();
-  } else if (state.providers.some((p) => p.enabled && p.health?.state && p.health.state !== 'ok')) {
+  } else if (state.providers.some(providerNeedsAttention)) {
     selectTab($('#nav-providers'));
+    resetProviderFilters('attention');
   } else {
     selectTab($('#nav-models'));
   }
@@ -357,7 +359,7 @@ function syncMobileBar(tabName) {
 function renderMobileSheet() {
   const currentTab = tabs.find((item) => item.getAttribute('aria-selected') === 'true')?.dataset.tab || 'models';
   const attentionModels = state.models.filter(modelNeedsAttention).length;
-  const badProviders = state.providers.filter((p) => p.enabled && p.health?.state && p.health.state !== 'ok').length;
+  const badProviders = state.providers.filter(providerNeedsAttention).length;
   const counts = { models: attentionModels, providers: badProviders };
 
   mobileSheetList.replaceChildren(...SHEET_GROUPS.map((group) =>

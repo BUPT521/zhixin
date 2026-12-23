@@ -3,10 +3,20 @@ import {
   formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave,
 } from './shared.js';
 
+function sameProviderConfig(before, after) {
+  return before && after && before.updated_at === after.updated_at &&
+    before.base_url === after.base_url && before.protocol === after.protocol;
+}
+
 async function loadCatalog() {
   const token = state.token;
   const [p, m] = await Promise.all([api('GET', '/providers'), api('GET', '/models')]);
   if (token !== state.token) return;
+  for (const id of state.upstreamNames.keys()) {
+    const before = state.providers.find((item) => item.id === id);
+    const after = p.data.find((item) => item.id === id);
+    if (!sameProviderConfig(before, after)) state.upstreamNames.delete(id);
+  }
   state.providers = p.data;
   state.models = m.data;
   renderProviders();
@@ -48,173 +58,248 @@ function providerLabel(id) {
 
 function providerOption(provider) {
   const name = provider.name && provider.name !== provider.id ? `${provider.name}（${provider.id}）` : provider.id;
-  return provider.enabled ? name : name + '（已停用）';
+  return name + (provider.protocol === 'dashscope' ? '（百炼原生，仅嵌入）' : '') + (provider.enabled ? '' : '（已停用）');
+}
+
+function providerNeedsAttention(p) {
+  return Boolean(p.enabled && p.health?.state && p.health.state !== 'ok');
+}
+
+function resetProviderFilters(status = 'all') {
+  $('#provider-status').value = status;
+  $('#provider-protocol').value = 'all';
+  $('#provider-search').value = '';
+  $('#provider-search').dispatchEvent(new Event('input'));
 }
 
 function renderProviders() {
-  const total = state.providers.length;
-  const enabled = state.providers.filter((p) => p.enabled).length;
-  const healthy = state.providers.filter((p) => p.enabled && (!p.health?.state || p.health.state === 'ok')).length;
-  const issues = state.providers.filter((p) => !p.has_key || (p.enabled && p.health?.state && p.health.state !== 'ok')).length;
-
+  const sources = state.providers;
+  const linked = new Map(sources.map((p) => [p.id, new Map()]));
+  for (const model of state.models) {
+    for (const route of model.routes) {
+      const models = linked.get(route.provider_id);
+      if (!models) continue;
+      if (!models.has(model)) models.set(model, []);
+      models.get(model).push(route);
+    }
+  }
+  const matches = {
+    all: () => true,
+    enabled: (p) => p.enabled,
+    disabled: (p) => !p.enabled,
+    attention: providerNeedsAttention,
+    unused: (p) => !linked.get(p.id).size,
+    keyless: (p) => !p.has_key,
+  };
+  const count = (key) => sources.filter(matches[key]).length;
+  const issues = count('attention');
   $('#provider-kpis').replaceChildren(
-    kpiCard({ label: '来源总数', value: String(total), subs: [`${enabled} 个已启用`] }),
-    kpiCard({ label: '健康可用', value: String(healthy), tone: healthy > 0 ? 'ok' : '', subs: [enabled ? `启用占比 ${routeShare(healthy / enabled)}` : '尚未启用来源'] }),
-    kpiCard({ label: '密钥已配置', value: String(state.providers.filter((p) => p.has_key).length), subs: [`${total - state.providers.filter((p) => p.has_key).length} 个未设置`] }),
-    kpiCard({ label: '异常或缺失密钥', value: String(issues), tone: issues > 0 ? 'warn' : '', subs: [issues > 0 ? '建议检查或测试连接' : '全部状态正常'] }),
+    kpiCard({ label: '来源总数', value: sources.length, subs: [`${count('disabled')} 个已停用`] }),
+    kpiCard({ label: '已启用', value: count('enabled'), subs: [`${sources.filter((p) => p.enabled && p.has_key).length} 个已配置密钥`] }),
+    kpiCard({ label: '未关联模型', value: count('unused'), subs: [`${sources.length - count('unused')} 个已配置路由`] }),
+    kpiCard({ label: '需关注', value: issues, tone: issues ? 'warn' : '', subs: ['启用中的异常来源'] }),
   );
 
-  const body = $('#providers');
-  body.replaceChildren();
-  if (!total) {
-    body.append(el('tr', {}, el('td', { colspan: 5, class: 'empty' }, '还没有上游来源。点击右上角“新增来源”，配置接口协议、地址和密钥。')));
+  const query = $('#provider-search').value.trim().toLowerCase();
+  const protocol = $('#provider-protocol').value;
+  const status = $('#provider-status').value;
+  const shown = sources.filter((p) => {
+    if (!matches[status](p) || (protocol !== 'all' && (p.protocol || 'openai') !== protocol)) return false;
+    const names = [...linked.get(p.id)].flatMap(([m, routes]) => [m.name, ...routes.map((r) => r.upstream_model)]);
+    return [p.name, p.id, p.base_url, p.note, ...names].join(' ').toLowerCase().includes(query);
+  });
+  $('#provider-count').textContent = `显示 ${shown.length} / ${sources.length} 个来源`;
+  const list = $('#providers');
+  if (!shown.length) {
+    const empty = !sources.length;
+    list.replaceChildren(emptyCard({
+      icon: 'sources',
+      title: empty ? '还没有上游来源' : '没有匹配的来源',
+      desc: empty ? '先填写接口协议与基础地址。保存后，密钥仅显示末四位。' : '请尝试其他关键词或调整筛选条件。',
+      action: el('button', { type: 'button', class: 'ghost', onclick: () => empty ? editProvider(null) : resetProviderFilters() },
+        empty ? '新增来源' : '清空筛选'),
+    }));
     return;
   }
-
-  for (const p of state.providers) {
-    const health = p.health || {};
-    const title = p.name && p.name !== p.id ? p.name : p.id;
-    const details = [];
-    let badge = '正常';
-    let tone = 'ok';
-    if (!p.enabled) {
-      badge = '已停用';
-      tone = 'off';
-    } else if (health.state === 'key_error') {
-      badge = '密钥异常';
-      tone = 'key_error';
-    } else if (['cooling', 'probe_ready', 'probing'].includes(health.state)) {
-      badge = routeState[health.state];
-      tone = 'cooling';
-    }
-    if (p.enabled) {
-      if (health.consecutive_failures) details.push(`连续失败 ${health.consecutive_failures} 次`);
-      if (health.cooling_until) details.push('冷却到 ' + clock(health.cooling_until));
-      if (health.last_error) details.push('最近错误：' + health.last_error);
-      if (!health.last_error && health.last_success_at) details.push('最近成功 ' + moment(health.last_success_at));
-    }
-
-    body.append(el('tr', {},
-      el('td', { class: 'source-cell', 'data-label': '来源' },
-        el('div', { class: 'source-name' }, title),
-        el('div', { class: 'account-id-row' }, copyChip(p.id)),
-        el('div', { class: 'sub' }, p.protocol === 'dashscope' ? '百炼原生文本向量' : 'OpenAI 兼容'),
-        p.note ? el('div', { class: 'sub' }, p.note) : null,
-      ),
-      el('td', { class: 'mono url', 'data-label': '基础地址' }, p.base_url),
-      el('td', { 'data-label': '密钥' },
-        p.has_key
-          ? el('div', {}, el('span', { class: 'mono' }, '••••' + (p.key_hint || '')), el('div', { class: 'sub' }, '已加密'))
-          : el('span', { class: 'badge warn' }, '未设置'),
-      ),
-      el('td', { 'data-label': '健康状态' },
-        el('span', { class: 'badge ' + tone }, badge),
-        details.map((text) => el('div', { class: 'sub status-detail', title: health.last_error_at || '' }, text)),
-      ),
-      el('td', { class: 'ops', 'data-label': '操作' }, el('div', { class: 'row-actions' },
-        el('button', { type: 'button', class: 'link', 'aria-label': `测试来源 ${p.id}`, onclick: () => testProvider(p) }, '测试'),
-        el('button', { type: 'button', class: 'link', 'aria-label': `编辑来源 ${p.id}`, onclick: () => editProvider(p) }, '编辑'),
-        el('button', { type: 'button', class: 'danger', 'aria-label': `删除来源 ${p.id}`, onclick: () => deleteProvider(p) }, '删除'),
-      )),
-    ));
-  }
+  const expanded = new Set([...list.querySelectorAll('details[open]')].map((item) => item.dataset.provider));
+  list.replaceChildren(...shown.map((p) => providerCard(p, linked.get(p.id), expanded.has(p.id))));
 }
 
+function providerCard(p, models, open) {
+  const h = p.health || {};
+  const attention = providerNeedsAttention(p);
+  const badge = !p.enabled ? '已停用' : attention ? routeState[h.state] || '异常' : '已启用';
+  const tone = !p.enabled ? 'off' : attention ? h.state === 'key_error' ? 'bad' : 'warn' : 'ok';
+  const routes = [...models.values()].flat();
+  const status = [];
+  if (h.consecutive_failures) status.push(`连续失败 ${h.consecutive_failures} 次`);
+  if (h.cooling_until) status.push('冷却至 ' + clock(h.cooling_until));
+  if (h.last_success_at) status.push('最近成功 ' + moment(h.last_success_at));
+  const action = (label, callback, cls = 'link') => el('button', {
+    type: 'button', class: cls, 'aria-label': `${label} · ${p.id}`, onclick: callback,
+  }, label);
+  const refs = models.size ? el('details', { 'data-provider': p.id, open },
+    el('summary', {}, `${models.size} 个模型 · ${routes.length} 条路由`),
+    [...models].map(([m, rows]) => el('div', { class: 'provider-model' },
+      el('button', { type: 'button', class: 'link', onclick: () => editModel(m) }, m.name),
+      el('span', { class: 'sub' }, kindName[m.kind], m.enabled ? '' : ' · 模型停用'),
+      el('div', {}, rows.map((r) => el('div', { class: 'sub mono' },
+        r.upstream_model, ' · ', routeState[r.state] || r.state))),
+    )),
+  ) : el('span', { class: 'sub' }, '未关联模型');
+  return el('article', { class: 'model-card provider-card' + (attention ? ' is-attention' : '') },
+    el('div', { class: 'provider-head' },
+      el('div', { class: 'provider-identity' },
+        p.name && p.name !== p.id ? el('strong', {}, p.name) : copyChip(p.id),
+        el('span', { class: 'badge ' + tone }, badge),
+        p.name && p.name !== p.id ? copyChip(p.id) : null,
+      ),
+      el('div', { class: 'provider-actions' },
+        action('测试连接', () => testProvider(p), 'ghost'),
+        action('编辑', () => editProvider(p)),
+        action('删除', () => deleteProvider(p, models), 'danger'),
+      ),
+    ),
+    el('div', { class: 'provider-endpoint' },
+      el('span', { class: 'tag' }, p.protocol === 'dashscope' ? '百炼原生 · 文本向量' : 'OpenAI 兼容'),
+      copyChip(p.base_url),
+      el('span', { class: 'sub' }, p.has_key ? '密钥 ••••' + (p.key_hint || '') : '未设密钥'),
+    ),
+    p.note ? el('div', { class: 'sub' }, p.note) : null,
+    status.length ? el('div', { class: 'sub' }, status.join(' · ')) : null,
+    h.last_error ? el('div', { class: 'sub provider-failure' },
+      '最近错误', h.last_error_at ? '（' + moment(h.last_error_at) + '）' : '', '：', h.last_error) : null,
+    el('div', { class: 'provider-links' }, refs,
+      action('新增模型', () => editModel(null, { source: p }))),
+  );
+}
+
+$('#provider-search').addEventListener('input', renderProviders);
+$('#provider-status').addEventListener('change', renderProviders);
+$('#provider-protocol').addEventListener('change', renderProviders);
 $('#add-provider').addEventListener('click', () => editProvider(null));
 $('#refresh-providers').addEventListener('click', refresh);
 
 let editingProvider = null;
+const providerForm = $('#provider-form');
+const providerExamples = {
+  openai: 'https://api.openai.com/v1',
+  dashscope: 'https://dashscope.aliyuncs.com/api/v1',
+};
+const dashEmbeddingPath = '/services/embeddings/text-embedding/text-embedding';
+
+function referencedModels(p) {
+  return p ? state.models.filter((m) => m.routes.some((r) => r.provider_id === p.id)) : [];
+}
 
 function editProvider(p) {
   editingProvider = p;
-  const form = $('#provider-form');
-  const f = form.elements;
-  form.reset();
-  f.id.value = p ? p.id : '';
+  const f = providerForm.elements;
+  const models = referencedModels(p);
+  providerForm.reset();
+  f.id.value = p?.id || '';
   f.id.readOnly = Boolean(p);
-  f.name.value = p ? p.name : '';
-  f.base_url.value = p ? p.base_url : '';
-  f.protocol.value = p ? (p.protocol || 'openai') : 'openai';
+  f.name.value = p?.name || '';
+  f.base_url.value = p?.base_url || '';
+  f.protocol.value = p?.protocol || 'openai';
+  f.protocol.disabled = models.length > 0;
   f.api_key.value = '';
-  f.api_key.disabled = false;
-  f.clear_key.checked = false;
-  f.clear_key.closest('label').hidden = !(p && p.has_key);
-  f.enabled.checked = p ? p.enabled : true;
-  f.note.value = p ? p.note : '';
-  $('#provider-title').textContent = p ? '编辑来源 ' + p.id : '新增来源';
-  $('#provider-desc').textContent = p ? '修改保存之后立即生效，用到这个来源的路由会重新读取。' : '密钥加密保存在服务端，保存之后只显示末四位。';
-  $('#provider-id-hint').textContent = p ? '编号保存后不能修改；换地址要同时重新填写 key' : '用于路由引用；小写字母、数字、- 或 _，保存后不能修改，也不能与已有编号重复';
-  updateProviderKeyHint();
-  clearError('provider-error');
+  $('#provider-clear-key-row').hidden = !p?.has_key;
+  f.enabled.checked = p?.enabled ?? true;
+  f.note.value = p?.note || '';
+  $('#provider-title').textContent = p ? '编辑来源' : '新增来源';
+  $('#provider-desc').textContent = p ? '保存后立即生效，关联路由将使用新配置。' : '填写接口与密钥后保存，再为模型配置路由。';
+  $('#provider-impact').textContent = models.length ? `已关联 ${models.length} 个模型` : '尚未关联模型';
+  $('#provider-references').textContent = models.length
+    ? models.map((m) => m.name).join('、') + '。如需切换协议，请先移除相关路由。'
+    : '只有模型路由引用此来源后，才会向它转发模型请求。';
+  updateProviderForm();
   $('#provider-dialog').showModal();
-  markClean(form);
+  providerForm.querySelector('.dialog-body').scrollTop = 0;
+  markClean(providerForm);
   (p ? f.name : f.id).focus();
 }
 
-function normalizeBaseURL(value) {
+function providerAddress(value) {
   const raw = value.trim();
-  if (!raw) return null;
+  if (!raw) return value ? { error: '请填写基础地址。' } : {};
   try {
     const url = new URL(raw);
-    if (!['http:', 'https:'].includes(url.protocol) || !url.host || url.username || url.password || url.search || url.hash) return null;
-    return url.toString().replace(/\/+$/, '');
+    if (!/^https?:\/\/[^/]/i.test(raw) || /[\s\\?#]/.test(raw) || !url.hostname ||
+        /@|:$/.test(raw.split('/')[2]) || url.port === '0') throw new Error();
+    const base = url.href.replace(/\/+$/, '');
+    const path = decodeURIComponent(url.pathname).replace(/\/+$/, '');
+    if (/\/v1\/(models|chat\/completions|responses|embeddings)$/.test(path) || path.endsWith(dashEmbeddingPath)) {
+      return { error: '请去掉具体接口路径，服务端会自动添加。' };
+    }
+    if (base.length > 512) return { error: '地址编码后不能超过 512 个字符。' };
+    return { base };
   } catch {
-    return null;
+    return { error: '请填写完整的 HTTP 或 HTTPS 地址，检查端口并去掉账号、空格、查询参数和片段。' };
   }
 }
 
-function updateProviderKeyHint() {
-  const form = $('#provider-form');
-  const f = form.elements;
+function updateProviderForm() {
+  clearError('provider-error');
+  const f = providerForm.elements;
   const p = editingProvider;
+  const dash = f.protocol.value === 'dashscope';
+  const { base, error } = providerAddress(f.base_url.value);
+  const preview = $('#provider-preview');
+  f.id.setCustomValidity(!p && state.providers.some((item) => item.id === f.id.value) ? '编号已存在，请更换编号。' : '');
+  f.base_url.placeholder = providerExamples[f.protocol.value];
+  f.base_url.setCustomValidity(error || '');
+  $('#provider-example').hidden = Boolean(f.base_url.value.trim());
+  preview.classList.toggle('warn', Boolean(error || base?.startsWith('http:')));
+  if (!base) {
+    preview.textContent = error || (dash ? '填写百炼原生地址，通常以 /api/v1 结尾。' : '一般以 /v1 结尾。聊天需要支持 Responses 接口。');
+  } else {
+    const paths = dash ? [dashEmbeddingPath] : ['/models', '/responses', '/embeddings'];
+    preview.replaceChildren(
+      el('strong', {}, '请求地址预览'),
+      ...paths.map((path) => el('span', { class: 'mono' }, base + path)),
+    );
+    if (base.startsWith('http:')) preview.append(el('span', {}, 'HTTP 明文传输，生产环境请使用 HTTPS。'));
+  }
+
   const hint = $('#provider-key-hint');
-  hint.classList.remove('warn');
-  if (!p || !p.has_key) {
-    hint.textContent = '没有 key 时留空；保存后会加密，不再明文显示。';
-    return;
-  }
-  if (f.clear_key.checked) {
-    hint.textContent = '保存后会清除已保存的 key。';
-    return;
-  }
-  const base = normalizeBaseURL(f.base_url.value);
-  if (base && base !== p.base_url) {
-    hint.textContent = '基础地址改过了，保存时必须重新填写 key。';
-    hint.classList.add('warn');
-    return;
-  }
-  hint.textContent = `已保存末四位 ${p.key_hint || ''}；留空表示不修改。`;
+  const changed = p?.has_key && base && base !== p.base_url;
+  f.api_key.disabled = f.clear_key.checked;
+  f.api_key.required = Boolean(changed && !f.clear_key.checked);
+  if (f.clear_key.checked) f.api_key.placeholder = '不使用密钥';
+  else if (changed) f.api_key.placeholder = '请重新填写密钥';
+  else f.api_key.placeholder = p?.has_key ? '留空保留原密钥' : '无需鉴权时可留空';
+  hint.classList.toggle('warn', f.clear_key.checked || Boolean(changed && !f.api_key.value.trim()));
+  if (f.clear_key.checked) hint.textContent = '保存后会删除密钥，后续请求不带密钥。';
+  else if (changed) hint.textContent = '地址已变更。请重新填写密钥，或明确清除原密钥。';
+  else if (p?.has_key) hint.textContent = `现有密钥 ••••${p.key_hint || ''}，填写新密钥后将替换。`;
+  else hint.textContent = '密钥加密保存，保存后只显示末四位。';
 }
 
-$('#provider-form').elements.base_url.addEventListener('input', updateProviderKeyHint);
-$('#provider-form').elements.clear_key.addEventListener('change', (event) => {
-  const key = $('#provider-form').elements.api_key;
-  key.disabled = event.target.checked;
-  if (event.target.checked) key.value = '';
-  updateProviderKeyHint();
+$('#provider-example').addEventListener('click', () => {
+  const f = providerForm.elements;
+  f.base_url.value = providerExamples[f.protocol.value];
+  updateProviderForm();
+  f.base_url.focus();
 });
-$('#provider-form').addEventListener('input', () => clearError('provider-error'));
+providerForm.addEventListener('input', updateProviderForm);
+$('#provider-dialog').addEventListener('close', () => {
+  providerForm.elements.api_key.value = '';
+});
 
-$('#provider-form').addEventListener('submit', async (event) => {
+providerForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const form = event.target;
-  const f = form.elements;
-  const base = normalizeBaseURL(f.base_url.value);
-  if (!base) {
-    showError('provider-error', '基础地址要写成完整的 http 或 https 地址，不带查询串与片段。', f.base_url);
+  const f = providerForm.elements;
+  const p = editingProvider;
+  const { base } = providerAddress(f.base_url.value);
+  if (!base) return;
+  const key = f.clear_key.checked ? '' : f.api_key.value.trim();
+  if (!f.clear_key.checked && ((f.api_key.value && !key) || /[\s\p{Cc}]/u.test(key))) {
+    showError('provider-error', '密钥不能全为空白，也不能包含空格、换行或控制字符。', f.api_key);
     return;
   }
-  if (/\/(chat\/completions|responses|embeddings)$/.test(base)) {
-    showError('provider-error', '基础地址不要带 /responses 或 /embeddings，服务端会自己拼上。', f.base_url);
-    return;
-  }
-  const key = f.api_key.value.trim();
-  if (key && /\s/.test(key)) {
-    showError('provider-error', 'API key 不能包含空格或换行。', f.api_key);
-    return;
-  }
-  if (editingProvider && editingProvider.has_key && base !== editingProvider.base_url && !key && !f.clear_key.checked) {
-    showError('provider-error', '基础地址改过了，请重新填写 API key。', f.api_key);
+  if (p?.has_key && base !== p.base_url && !key && !f.clear_key.checked) {
+    showError('provider-error', '地址已变更，请重新填写密钥或清除原密钥。', f.api_key);
     return;
   }
   const body = {
@@ -227,7 +312,22 @@ $('#provider-form').addEventListener('submit', async (event) => {
   if (key) body.api_key = key;
   else if (f.clear_key.checked) body.api_key = '';
   const id = f.id.value.trim();
-  const editing = Boolean(editingProvider);
+  const editing = Boolean(p);
+  const changes = [];
+  if (p && p.base_url !== base) changes.push('更换请求地址');
+  if (p?.enabled && !body.enabled) changes.push('停用来源');
+  if (f.clear_key.checked) changes.push('清除密钥');
+  else if (p?.has_key && key) changes.push('替换密钥');
+  if (changes.length) {
+    const count = referencedModels(p).length;
+    const ok = await askConfirm({
+      title: '确认修改来源？',
+      message: `${id} 将立即${changes.join('、')}。${count ? '影响 ' + count + ' 个关联模型。' : ''}请核对请求地址 ${base}。`,
+      ok: '确认保存',
+      danger: true,
+    });
+    if (!ok || !$('#provider-dialog').open) return;
+  }
   await runSave($('#provider-save'), async () => {
     try {
       if (editing) await api('PUT', '/providers/' + encodeURIComponent(id), body);
@@ -240,13 +340,21 @@ $('#provider-form').addEventListener('submit', async (event) => {
       throw err;
     }
     state.upstreamNames.delete(id);
+    if (!editing) resetProviderFilters();
+    closeProbe();
     $('#provider-dialog').close();
     toast(editing ? '已保存，路由立即生效' : `已新增来源 ${id}`);
     refresh();
   }, 'provider-error');
 });
 
-async function deleteProvider(p) {
+async function deleteProvider(p, models) {
+  if (models.size) {
+    const refs = [...document.querySelectorAll('#providers details')].find((item) => item.dataset.provider === p.id);
+    if (refs) refs.open = true;
+    toast(`请先移除 ${models.size} 个模型对该来源的路由引用。`, { error: true });
+    return;
+  }
   const ok = await askConfirm({
     title: '删除这个来源？',
     message: `删除 ${p.id} 之后无法恢复。还有模型路由指向它时，服务端会拒绝删除并列出相关模型。`,
@@ -262,28 +370,89 @@ async function deleteProvider(p) {
   } catch (err) { toast(err.message, { error: true }); }
 }
 
+function probeModels(p, names) {
+  const search = el('input', { type: 'search', placeholder: '搜索上游模型名', 'aria-label': '搜索上游模型名' });
+  const count = el('span', { class: 'sub' });
+  const list = el('div', { class: 'probe-models' });
+  const render = () => {
+    const query = search.value.trim().toLowerCase();
+    const matches = names.filter((name) => name.toLowerCase().includes(query));
+    count.textContent = `${matches.length} / ${names.length} 个模型`;
+    list.replaceChildren(...matches.map((name) =>
+      el('div', { class: 'probe-model-row' }, copyChip(name),
+        [...name].length > 128 ? el('span', { class: 'sub' }, '名称超过 128 字')
+          : el('button', { class: 'ghost sm', type: 'button', 'aria-label': `用 ${name} 新增模型`,
+            onclick: () => editModel(null, { source: p, upstream: name }) }, '新增模型'),
+      )));
+    if (!matches.length) list.append(el('p', { class: 'hint' }, '没有匹配的模型，请更换关键词。'));
+    list.scrollTop = 0;
+  };
+  search.addEventListener('input', render);
+  render();
+  return el('div', { class: 'probe-browser' },
+    el('div', { class: 'probe-summary' }, search, count),
+    list,
+    el('p', { class: 'hint' }, (names.length === 500 ? '仅返回前 500 项。' : '') +
+      '点击名称复制。读取列表无法验证模型调用权限，请在配置路由后单独测试模型。'),
+  );
+}
+
+function probeError(result) {
+  const hint = {
+    401: '请核对来源密钥及其有效期。',
+    403: '请核对密钥权限和上游访问限制。',
+    404: '请核对基础地址、协议和接口路径。',
+    429: '上游限制了请求，请检查额度或稍后重试。',
+  }[result.status];
+  return hint || result.error || '没有收到有效的测试结果，请稍后重试。';
+}
+
+let pendingProviderProbe;
 async function testProvider(p) {
-  const target = p.protocol === 'dashscope'
-    ? `${p.base_url}/services/embeddings/text-embedding/text-embedding`
-    : `${p.base_url}/models`;
-  const signal = beginProbe(`测试来源 ${p.id}（${target}）`);
+  if (pendingProviderProbe?.id === p.id && !pendingProviderProbe.signal.aborted) return;
+  const native = p.protocol === 'dashscope';
+  const title = `测试来源 ${p.id}`;
+  const target = el('div', { class: 'sub mono' }, native
+    ? `POST ${p.base_url}${dashEmbeddingPath}`
+    : `GET ${p.base_url}/models`);
+  const signal = beginProbe(title, target);
+  pendingProviderProbe = { id: p.id, signal };
+  document.addEventListener('admin:catalog-updated', () => {
+    const current = state.providers.find((item) => item.id === p.id);
+    if (!sameProviderConfig(p, current)) {
+      state.upstreamNames.delete(p.id);
+      closeProbe();
+    }
+  }, { signal });
+  const retry = el('button', { type: 'button', class: 'ghost sm', onclick: () => testProvider(p) }, '重新测试');
   try {
     const r = await api('POST', '/providers/' + encodeURIComponent(p.id) + '/test', null, signal);
     if (signal.aborted) return;
-    const names = r.models || [];
-    if (r.ok) state.upstreamNames.set(p.id, names);
-    showProbe(`测试来源 ${p.id}`,
+    const names = [...new Set(r.models || [])];
+    if (r.ok && !native) state.upstreamNames.set(p.id, names);
+    else state.upstreamNames.delete(p.id);
+    const needsRoute = native && !r.ok && !r.status &&
+      !state.models.some((m) => m.kind === 'embedding' && m.routes.some((route) => route.provider_id === p.id));
+    showProbe(title, target,
       el('div', { class: 'probe-summary' },
-        el('span', { class: 'badge ' + (r.ok ? 'ok' : 'bad') }, r.ok ? '连接正常' : '不可用'),
-        el('span', { class: 'tag' }, `耗时 ${r.latency_ms} ms`),
+        el('span', { class: 'badge ' + (r.ok ? 'ok' : 'bad') }, r.ok ? (native ? '向量响应正常' : '列表读取成功') : '测试失败'),
+        r.latency_ms || r.status ? el('span', { class: 'tag' }, `耗时 ${r.latency_ms} ms`) : null,
         r.status ? el('span', { class: 'tag' }, `HTTP ${r.status}`) : null,
+        retry,
       ),
-      r.error ? el('p', { class: 'form-error' }, r.error) : null,
-      names.length ? el('p', { class: 'sub' }, `上游列出 ${names.length} 个模型（编辑模型路由时可直接选填）：`) : null,
-      names.length ? el('div', { class: 'chips mono' }, names.map((n) => el('span', {}, n))) : null,
+      !r.ok ? el('p', { class: 'form-error' }, needsRoute && r.error?.includes('configure an embedding route')
+        ? '百炼原生协议需要先配置嵌入路由，才能发送测试请求。' : probeError(r)) : null,
+      r.ok && names.length ? probeModels(p, names) : null,
+      r.ok && !native && !names.length ? el('p', { class: 'hint' }, '来源没有列出模型，可以手动填写上游模型名。') : null,
+      needsRoute || (r.ok && !names.length) ? el('div', {}, el('button', {
+        type: 'button', class: 'ghost sm', onclick: () => editModel(null, { source: p }),
+      }, native ? '新增嵌入模型' : '手动新增模型')) : null,
     );
   } catch (err) {
-    if (!signal.aborted) showProbe('测试失败', el('p', { class: 'form-error' }, err.message));
+    if (!signal.aborted) showProbe(title, target, el('div', { class: 'probe-summary' },
+      el('p', { class: 'form-error' }, err.status ? err.message : '测试请求未完成，请检查后台连接后重试。'), retry));
+  } finally {
+    if (pendingProviderProbe?.signal === signal) pendingProviderProbe = null;
   }
 }
 
@@ -689,13 +858,14 @@ function addRouteRow(route, group) {
     spellcheck: 'false',
     'aria-label': '来源侧模型名',
   });
+  const discover = el('button', { type: 'button', class: 'ghost sm', 'aria-label': '读取这个来源的模型列表' }, '读取列表');
   const refreshSuggestions = () => {
+    discover.hidden = state.providers.find((p) => p.id === select.value)?.protocol === 'dashscope';
     datalist.replaceChildren(...(state.upstreamNames.get(select.value) || []).map((name) => el('option', { value: name })));
   };
   select.addEventListener('change', refreshSuggestions);
   refreshSuggestions();
 
-  const discover = el('button', { type: 'button', class: 'ghost sm', 'aria-label': '读取这个来源的模型列表' }, '读取列表');
   discover.addEventListener('click', async () => {
     const provider = select.value;
     if (!provider) return;
@@ -938,7 +1108,7 @@ function renderRoutePreview() {
 
 let editingModel = null;
 
-function editModel(m, { copy = false } = {}) {
+function editModel(m, { copy = false, source, upstream = '' } = {}) {
   if (!state.providers.length) { toast('请先新增至少一个上游来源', { error: true }); return; }
   editingModel = m && !copy ? m : null;
   const form = $('#model-form');
@@ -946,7 +1116,7 @@ function editModel(m, { copy = false } = {}) {
   form.reset();
   f.name.value = m && !copy ? m.name : '';
   f.name.readOnly = Boolean(editingModel);
-  f.kind.value = m ? m.kind : 'chat';
+  f.kind.value = m ? m.kind : source?.protocol === 'dashscope' ? 'embedding' : 'chat';
   syncSegmented(f.kind);
   f.dimensions.value = m && m.dimensions ? String(m.dimensions) : '';
   f.enabled.checked = m ? m.enabled : true;
@@ -957,7 +1127,10 @@ function editModel(m, { copy = false } = {}) {
     : m ? '路由整体保存，保存后立即生效。'
         : '对外模型是客户端请求时使用的名字，路由决定请求发到哪个来源。';
   $('#route-rows').replaceChildren();
-  const routes = m?.routes.length ? m.routes : [{ priority: 0 }];
+  if (source) $('#model-desc').textContent = source.protocol === 'dashscope'
+    ? '已选百炼原生来源，请填写上游模型名、向量维度和单价。'
+    : '已预填来源，请核对模型种类、上游模型名和单价。';
+  const routes = m?.routes.length ? m.routes : [{ priority: 0, provider_id: source?.id, upstream_model: upstream }];
   const groups = new Map(routeGroups(routes).map(([priority]) => [priority, addRouteGroup(priority)]));
   for (const route of routes) addRouteRow(route, groups.get(route.priority));
   updateRouteControls();
@@ -1000,8 +1173,19 @@ $('#model-form').addEventListener('submit', async (event) => {
     return;
   }
   const routes = [];
+  let firstProtocol;
   for (const row of rows) {
     const route = readRouteRow(row);
+    const protocol = state.providers.find((p) => p.id === route.provider_id)?.protocol || 'openai';
+    firstProtocol ??= protocol;
+    if (kind === 'chat' && protocol === 'dashscope') {
+      showError('model-error', '百炼原生协议仅支持嵌入，请为聊天模型选择 OpenAI 兼容来源。', row.querySelector('[name="provider_id"]'));
+      return;
+    }
+    if (kind === 'embedding' && protocol !== firstProtocol) {
+      showError('model-error', '同一嵌入模型的所有路由须使用相同的来源协议。', row.querySelector('[name="provider_id"]'));
+      return;
+    }
     if (!route.upstream_model) {
       showError('model-error', '请填写每一条路由的来源侧模型名。', row.querySelector('[name="upstream_model"]'));
       return;
@@ -1121,10 +1305,10 @@ async function testModel(m, route) {
 }
 
 let probeRequest;
-function beginProbe(title) {
+function beginProbe(title, target) {
   probeRequest?.abort();
   probeRequest = new AbortController();
-  showProbe(title, el('p', { class: 'hint' }, '请求中…'));
+  showProbe(title, target, el('p', { class: 'hint' }, '请求中…'));
   window.scrollTo({ top: 0, behavior: 'smooth' });
   return probeRequest.signal;
 }
@@ -1138,8 +1322,9 @@ function showProbe(title, ...nodes) {
 function closeProbe() {
   probeRequest?.abort();
   $('#probe').hidden = true;
+  $('#probe-body').replaceChildren();
 }
 
 $('#probe-close').addEventListener('click', closeProbe);
 
-export { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention };
+export { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters };

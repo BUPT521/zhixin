@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -162,13 +164,30 @@ func (a *Admin) ListProviders(w http.ResponseWriter, r *http.Request) {
 
 // validBaseURL 要求绝对的 http 或 https 地址，不带用户名、查询串与片段；
 // 返回去掉末尾斜杠的形式，请求时直接拼接 /responses 或 /embeddings。
-func validBaseURL(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", false
+func validBaseURL(raw string) (string, string) {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || strings.ContainsAny(raw, "?#\\") || strings.ContainsFunc(raw, unicode.IsSpace) {
+		return "", "base_url: want an absolute http or https URL without credentials, query or fragment"
 	}
-	return strings.TrimRight(u.String(), "/"), true
+	if u.Port() != "" || strings.HasSuffix(u.Host, ":") {
+		if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return "", "base_url: port must be between 1 and 65535"
+		}
+	}
+	base := strings.TrimRight(u.String(), "/")
+	if utf8.RuneCountInString(raw) > 512 || len(base) > 512 {
+		return "", "base_url: at most 512 characters"
+	}
+	// 只拦截常见的完整接口路径，允许自定义网关使用其他前缀。
+	path := strings.TrimRight(u.Path, "/")
+	for _, endpoint := range []string{"/v1/models", "/v1/responses", "/v1/embeddings", "/v1/chat/completions", dashScopeEmbeddingPath} {
+		if strings.HasSuffix(path, endpoint) {
+			return "", "base_url: enter the base URL without the endpoint path"
+		}
+	}
+	return base, ""
 }
 
 // CreateProvider 新建一个来源。编号已经存在时返回 409，不覆盖原来源：重复填写
@@ -222,9 +241,9 @@ func (a *Admin) PutProvider(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, in api.AdminProviderInput, rec ProviderRecord, created bool) {
-	base, ok := validBaseURL(in.BaseUrl)
-	if !ok {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "base_url: want an absolute http or https URL without query")
+	base, detail := validBaseURL(in.BaseUrl)
+	if detail != "" {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
 		return
 	}
 	if a.proxy.cfg.RestrictProviders {
@@ -275,8 +294,12 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 	rec.Enabled = httpx.Deref(in.Enabled, true)
 	if in.ApiKey != nil {
 		key := strings.TrimSpace(*in.ApiKey)
-		if strings.ContainsAny(key, " \t\r\n") {
-			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "api_key must not contain whitespace")
+		if utf8.RuneCountInString(key) > 512 {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "api_key: at most 512 characters")
+			return
+		}
+		if (key == "" && *in.ApiKey != "") || strings.ContainsFunc(key, unicode.IsSpace) || strings.ContainsFunc(key, unicode.IsControl) {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "api_key must not contain whitespace or control characters")
 			return
 		}
 		if key != "" && a.box == nil {
