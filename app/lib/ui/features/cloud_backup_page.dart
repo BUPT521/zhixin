@@ -77,7 +77,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({String? completedAction}) async {
     final scope = AppScope.of(context);
     var signedIn = false;
     try {
@@ -109,6 +109,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         // 才退回未登录状态。
         if (signedIn) _signedIn = true;
         _loading = false;
+        // 上传或删除后的刷新也可能失败，旧列表不能代表操作后的云端状态。
+        _backups = null;
         _retry = _retryList;
         _notice = describeFailure(
           context,
@@ -116,8 +118,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '读取云端备份',
           kind: 'cloud_backup_list',
-          kept: '本机记录与云端备份没有改动',
-          next: '可以检查网络与服务地址后重试',
+          kept: completedAction ?? '本机记录没有改动',
+          next: '点“重试”重新读取备份列表',
         );
       });
     }
@@ -167,7 +169,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         '已上传备份：${formatBytes(backup.size)}'
         '${backup.createdAt == null ? '' : '，${shortTime(backup.createdAt!)}'}',
       );
-      await _load();
+      await _load(completedAction: '备份已上传，无需重复上传');
     } catch (error, stack) {
       if (!mounted) return;
       _fail(
@@ -178,7 +180,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '上传云端备份',
           kind: 'cloud_backup_upload',
           kept: '本机数据与已有备份没有改动',
-          next: retryNetwork,
+          next: '点“重试”重新上传当前数据',
         ),
         retry: _upload,
       );
@@ -227,7 +229,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '从云端备份恢复',
           kind: 'cloud_backup_restore',
           kept: '当前数据保留',
-          next: '可以重新选择另一份备份',
+          next: '可以重试下载或选择另一份备份',
         ),
         retry: () => _restore(backup),
       );
@@ -256,7 +258,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       await AppScope.of(context).accountServices.backups
           .delete(backup.id, password: password);
       _report('已删除这份云端备份');
-      await _load();
+      await _load(completedAction: '这份备份已删除');
     } catch (error, stack) {
       if (!mounted) return;
       _fail(
@@ -289,7 +291,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       await AppScope.of(context).accountServices.backups
           .deleteAll(password: password);
       _report('已删除全部云端备份');
-      await _load();
+      await _load(completedAction: '全部备份已删除');
     } catch (error, stack) {
       if (!mounted) return;
       _fail(
@@ -300,7 +302,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '删除全部云端备份',
           kind: 'cloud_backup_delete_all',
           kept: '云端备份没有改动',
-          next: retryNetwork,
+          next: '重试时需重新输入密码',
         ),
         retry: _deleteAll,
       );
@@ -408,22 +410,35 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             ),
           ),
         ),
-        SectionHeading(
-          title: '云端备份',
-          subtitle: backups.isEmpty
-              ? '服务端还没有这个账号的备份。'
-              : '新的在前，共 ${backups.length} 份。',
-        ),
-        if (backups.isEmpty)
-          const EmptyCard(
-            icon: FLucideIcons.cloud,
-            title: '还没有云端备份',
-            description: '上传之后这里会按时间列出，可以下载恢复或删除。',
+        if (_backups == null)
+          SectionHeading(
+            title: '云端备份',
+            subtitle: '暂时无法显示备份列表。',
+            action: _retry == _retryList
+                ? null
+                : SectionLink(
+                    label: '重新读取',
+                    onPressed: _busy ? null : _retryList,
+                  ),
           )
-        else
-          GroupCard(
-            children: [for (final backup in backups) _backupRow(backup)],
+        else ...[
+          SectionHeading(
+            title: '云端备份',
+            subtitle: backups.isEmpty
+                ? '服务端还没有这个账号的备份。'
+                : '新的在前，共 ${backups.length} 份。',
           ),
+          if (backups.isEmpty)
+            const EmptyCard(
+              icon: FLucideIcons.cloud,
+              title: '还没有云端备份',
+              description: '上传之后这里会按时间列出，可以下载恢复或删除。',
+            )
+          else
+            GroupCard(
+              children: [for (final backup in backups) _backupRow(backup)],
+            ),
+        ],
         SizedBox(height: theme.space.md),
         Text(
           '下载恢复会先预检包内清单、数据与附件，再让你确认；恢复失败或中途退出时会退回恢复前的数据。',

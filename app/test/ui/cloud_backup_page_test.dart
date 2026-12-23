@@ -160,18 +160,37 @@ void main() {
   testWidgets('列表读取失败后重试成功，旧的失败说明收起', (tester) async {
     server.backupListFailures = 1;
     await openPage(tester);
-    await pumpUntil(tester, find.textContaining('可以检查网络与服务地址后重试'));
+    await pumpUntil(tester, find.textContaining('点“重试”重新读取备份列表'));
     expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
+    expect(find.text('暂时无法显示备份列表。'), findsOneWidget);
+    expect(find.text('还没有云端备份'), findsNothing);
+    expect(find.text('服务端还没有这个账号的备份。'), findsNothing);
 
+    await pumpUntil(tester, find.text('重试').hitTestable());
     await tester.tap(find.text('重试'));
-    await pumpUntilGone(tester, find.textContaining('可以检查网络与服务地址后重试'));
+    await pumpUntilGone(tester, find.textContaining('点“重试”重新读取备份列表'));
 
     expect(
-      find.textContaining('可以检查网络与服务地址后重试'),
+      find.textContaining('点“重试”重新读取备份列表'),
       findsNothing,
       reason: '重试成功之后旧的失败说明不再留在页面上',
     );
     expect(find.text('还没有云端备份'), findsOneWidget);
+  });
+
+  testWidgets('上传成功后列表读取失败，重试只刷新列表，不会重复上传', (tester) async {
+    await openPage(tester);
+    server.backupListFailures = 1;
+    await tester.tap(find.text('上传当前数据'));
+    await pumpUntil(tester, find.textContaining('备份已上传，无需重复上传'));
+    expect(find.text('还没有云端备份'), findsNothing);
+    expect(server.backups[server.userIdOf(email)], hasLength(1));
+
+    await pumpUntil(tester, find.text('重试').hitTestable());
+    await tester.tap(find.text('重试'));
+    await pumpUntil(tester, find.textContaining('共 1 份'));
+    expect(find.text('暂时无法显示备份列表。'), findsNothing);
+    expect(server.backups[server.userIdOf(email)], hasLength(1));
   });
 
   testWidgets('上传失败时页面说明本机数据与已有备份没有改动，列表仍为空', (tester) async {
@@ -183,7 +202,7 @@ void main() {
     await pumpUntil(tester, find.textContaining('本机数据与已有备份没有改动'));
 
     expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
-    expect(find.textContaining('可以检查网络后重试'), findsOneWidget);
+    expect(find.textContaining('点“重试”重新上传当前数据'), findsOneWidget);
     expect(find.text('还没有云端备份'), findsOneWidget);
     expect(
       server.backups[server.userIdOf(email)] ?? const <FakeBackup>[],
@@ -191,6 +210,7 @@ void main() {
       reason: '上传失败不能在服务端留下半份备份',
     );
 
+    await pumpUntil(tester, find.text('重试').hitTestable());
     await tester.tap(find.text('重试'));
     await pumpUntil(tester, find.textContaining('已上传备份'));
     expect(server.backups[server.userIdOf(email)], hasLength(1));
@@ -229,7 +249,7 @@ void main() {
     await pumpUntil(tester, find.textContaining('当前数据保留'));
 
     expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
-    expect(find.textContaining('可以重新选择另一份备份'), findsOneWidget);
+    expect(find.textContaining('可以重试下载或选择另一份备份'), findsOneWidget);
     expect(server.backups[userId], hasLength(1), reason: '下载失败不能误删服务端那份备份');
     // 失败之后列表仍然列出这份备份，用户可以再试一次。
     expect(
@@ -239,6 +259,7 @@ void main() {
       findsOneWidget,
     );
 
+    await pumpUntil(tester, find.text('重试').hitTestable());
     await tester.tap(find.text('重试'));
     await pumpUntil(tester, find.text('确认整库恢复？'));
     expect(find.textContaining('当前数据保留'), findsNothing);
