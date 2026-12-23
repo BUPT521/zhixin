@@ -206,27 +206,40 @@ func TestStreamBindsRouteAfterFirstOutput(t *testing.T) {
 // TestStreamPreludeTimeoutSwitches 核对只发开场事件、迟迟没有正文的来源在首字
 // 时限之后被换掉：等待从发起请求时开始算，响应头早到也不延长它。
 func TestStreamPreludeTimeoutSwitches(t *testing.T) {
+	// 只计主来源等待取消的时间，鉴权和备用来源返回正文不占首字时限。
+	canceled := make(chan time.Duration, 1)
 	primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, sseEvent(`{"type":"response.created"}`))
 		w.(http.Flusher).Flush()
 		select {
 		case <-r.Context().Done():
+			canceled <- time.Since(start)
 		case <-time.After(800 * time.Millisecond):
+			// 若代理等到正文才结束主请求，不能靠主来源自行断流触发备用。
+			fmt.Fprint(w, sseEvent(`{"type":"response.output_text.delta","delta":"迟"}`))
 		}
 	})
-	env, _, backupHits := newPreludeTestServer(t, 100*time.Millisecond, primary, streamReply("备"))
+	env, primaryHits, backupHits := newPreludeTestServer(t, 100*time.Millisecond, primary, streamReply("备"))
 	token := signIn(t, env.authSvc, "prelude-timeout@b.cn")
 
-	start := time.Now()
 	resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token,
 		bytes.NewReader(chatBody(true)), roundBudgetHeaders(5000))
 	body := testutil.ReadBody(t, resp)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "备") {
 		t.Fatalf("首字时限之后应换到备用来源，得到 %d %q", resp.StatusCode, body)
 	}
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Fatalf("首字时限之后应立即换路，实际用了 %v", elapsed)
+	if primaryHits.Load() != 1 {
+		t.Fatalf("主来源应被调用一次，实际 %d 次", primaryHits.Load())
+	}
+	select {
+	case elapsed := <-canceled:
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("主来源等待取消用了 %v", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("未收到主来源请求的取消通知")
 	}
 	if backupHits.Load() != 1 {
 		t.Fatalf("备用来源应被调用一次，实际 %d 次", backupHits.Load())
