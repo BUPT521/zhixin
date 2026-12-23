@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -17,6 +18,31 @@ void main() {
 
   String filePath(String name) => p.join(directory.path, 'nested', name);
 
+  void expectNoTemporaryFiles() {
+    expect(
+      directory
+          .listSync(recursive: true)
+          .where((entry) => entry.path.endsWith(AtomicFile.temporarySuffix)),
+      isEmpty,
+    );
+  }
+
+  test('多个引擎并发写空间标签时各自改名，最终文件是某一次完整写入', () async {
+    final path = filePath('space_label');
+    final labels = [for (var i = 0; i < 4; i++) '账号空间 $i' * 100];
+    await Future.wait([
+      for (final label in labels)
+        Isolate.run(() async {
+          final file = AtomicFile(path);
+          for (var i = 0; i < 6; i++) {
+            await file.writeText(label);
+          }
+        }),
+    ]);
+    expect(labels, contains(await AtomicFile(path).readText()));
+    expectNoTemporaryFiles();
+  });
+
   test('异步读写走同一个入口，临时文件用同一种后缀', () async {
     final file = AtomicFile(filePath('settings'));
     expect(await file.readText(), isNull);
@@ -25,10 +51,7 @@ void main() {
     expect(await file.readText(), 'first');
     await file.writeText('second');
     expect(await file.readText(), 'second');
-    expect(
-      File('${file.path}${AtomicFile.temporarySuffix}').existsSync(),
-      isFalse,
-    );
+    expectNoTemporaryFiles();
   });
 
   test('同步读写给不等异步的调用方使用，失败时按没有这个文件处理', () async {
@@ -37,10 +60,7 @@ void main() {
 
     file.writeTextSync('record');
     expect(file.readTextSync(), 'record');
-    expect(
-      File('${file.path}${AtomicFile.temporarySuffix}').existsSync(),
-      isFalse,
-    );
+    expectNoTemporaryFiles();
 
     // 内容不是合法文本时按读不出来处理，由调用方给兜底值。
     File(file.path).writeAsBytesSync([255, 255]);
@@ -52,10 +72,7 @@ void main() {
     final file = AtomicFile(filePath('attachment'));
     await file.writeBytes([1, 2, 3]);
     expect(await File(file.path).readAsBytes(), [1, 2, 3]);
-    expect(
-      File('${file.path}${AtomicFile.temporarySuffix}').existsSync(),
-      isFalse,
-    );
+    expectNoTemporaryFiles();
 
     // 写入失败时同样不留半份临时文件。
     final blocked = AtomicFile(filePath('blocked'));
@@ -64,10 +81,7 @@ void main() {
       blocked.writeBytes([4, 5]),
       throwsA(isA<FileSystemException>()),
     );
-    expect(
-      File('${blocked.path}${AtomicFile.temporarySuffix}').existsSync(),
-      isFalse,
-    );
+    expectNoTemporaryFiles();
   });
 
   test('JSON 对象文件复用同一份读取与原子替换', () async {
@@ -81,9 +95,6 @@ void main() {
 
     await File(file.path).writeAsString('不是 JSON');
     expect(await file.read(), isEmpty);
-    expect(
-      File('${file.path}${AtomicFile.temporarySuffix}').existsSync(),
-      isFalse,
-    );
+    expectNoTemporaryFiles();
   });
 }

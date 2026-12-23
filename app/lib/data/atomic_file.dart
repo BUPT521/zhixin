@@ -4,14 +4,16 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../domain/rules/uuid_v7.dart';
+
 /// 一个小文件的读写：先写临时文件再改名，同一路径上的写入排队。
 ///
 /// 改名保证读到的要么是上一次的完整内容，要么是这一次的完整内容，不会读到写了一半
 /// 的内容；写入失败时删掉半份临时文件，下一次写入重新生成。
 ///
-/// 排队按路径共享，两个实例指向同一个文件时也排进同一条队列。不做这一层时，两次
-/// 写入会共用同一个临时文件，Windows 上先完成的 rename 移走临时文件之后，后到的
-/// rename 会报“另一个程序正在使用此文件”。
+/// 同一 isolate 内的异步写入按路径排队。覆盖安装后系统恢复页面和用户启动可能
+/// 同时运行两个引擎，不共享队列，所以每次写入都在目标目录使用独立的临时文件。
+/// 跨引擎以最后完成的改名为准，不保证读改写的先后顺序。
 ///
 /// 读取分同步与异步两个入口，异常一律按“没有这个文件”处理，由调用方给出兜底值：
 /// 外观偏好、诊断开关、引导状态与崩溃记录都只存几个字节，读法不各自再写一遍。
@@ -29,7 +31,8 @@ class AtomicFile {
 
   String get _queueKey => p.normalize(p.absolute(path));
 
-  String get _temporaryPath => '$path$temporarySuffix';
+  File _temporaryFile() =>
+      File(p.join(p.dirname(path), '${newUuidV7()}$temporarySuffix'));
 
   /// 读全文；文件不存在、读不出来或内容不是合法文本时返回空。
   Future<String?> readText() async {
@@ -68,7 +71,7 @@ class AtomicFile {
   void writeTextSync(String text) {
     final file = File(path);
     file.parent.createSync(recursive: true);
-    final temporary = File(_temporaryPath);
+    final temporary = _temporaryFile();
     try {
       temporary.writeAsStringSync(text, flush: true);
       temporary.renameSync(file.path);
@@ -101,14 +104,34 @@ class AtomicFile {
     });
   }
 
+  // Windows 上另一引擎刚替换目标时，旧句柄可能还没释放。只重试改名，
+  // 不重写临时内容，也不先删除仍能读取的目标文件。
+  Future<void> _publish(File temporary) async {
+    const delays = [10, 30, 90];
+    for (var attempt = 0; ; attempt++) {
+      try {
+        await temporary.rename(path);
+        return;
+      } on FileSystemException catch (error) {
+        final code = error.osError?.errorCode;
+        if (!Platform.isWindows ||
+            (code != 5 && code != 32) ||
+            attempt == delays.length) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: delays[attempt]));
+      }
+    }
+  }
+
   /// 已经排队时用这个替换内容，不要在外面再排一次队。
   Future<void> _replace(String text) async {
     final file = File(path);
     await file.parent.create(recursive: true);
-    final temporary = File(_temporaryPath);
+    final temporary = _temporaryFile();
     try {
       await temporary.writeAsString(text, flush: true);
-      await temporary.rename(file.path);
+      await _publish(temporary);
     } catch (_) {
       // 失败时不留半份临时文件，下一次写入会重新生成。
       if (await temporary.exists()) {
@@ -122,10 +145,10 @@ class AtomicFile {
   Future<void> _replaceBytes(List<int> bytes) async {
     final file = File(path);
     await file.parent.create(recursive: true);
-    final temporary = File(_temporaryPath);
+    final temporary = _temporaryFile();
     try {
       await temporary.writeAsBytes(bytes, flush: true);
-      await temporary.rename(file.path);
+      await _publish(temporary);
     } catch (_) {
       // 失败时不留半份临时文件，下一次写入会重新生成。
       if (await temporary.exists()) {
