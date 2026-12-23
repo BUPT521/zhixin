@@ -33,11 +33,7 @@ enum LlmFailure {
 }
 
 /// 按名称读回失败类型；认不出的返回空，界面不显示未知失败。
-///
-/// 旧版本把额度用完存成 `rateLimited`，读回时按额度用完处理，重新打开讨论时
-/// 仍然显示当时的说明。
 LlmFailure? llmFailureFromName(String? name) {
-  if (name == 'rateLimited') return LlmFailure.quotaExhausted;
   for (final failure in LlmFailure.values) {
     if (failure.name == name) return failure;
   }

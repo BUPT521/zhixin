@@ -608,6 +608,10 @@ class ServerClient {
     return ServerQuota.fromJson(json);
   }
 
+  /// 云端 PDF 精细解析默认等待 150 秒，略高于服务端默认 2 分钟上游超时，
+  /// 让服务端在超时或失败时正常返回结果并完成结算，而不是客户端提前在 30 秒断开。
+  static const Duration pdfParseTimeout = Duration(seconds: 150);
+
   /// 云端精细解析已上传 PDF 的指定页范围并计入共享积分。
   Future<ServerPdfParseResult> parsePdf(
     String accessToken, {
@@ -621,6 +625,7 @@ class ServerClient {
       accessToken: accessToken,
       headers: const {'X-Zhixin-PDF-Reuse': '1'},
       body: {'sha256': sha256, 'page_from': pageFrom, 'page_to': pageTo},
+      timeout: pdfParseTimeout,
     );
     return ServerPdfParseResult.fromJson(json);
   }
@@ -875,6 +880,7 @@ class ServerClient {
     Uint8List? bodyBytes,
     Map<String, String> headers = const {},
     Map<String, String>? query,
+    Duration? timeout,
   }) async {
     final response = await _raw(
       method,
@@ -884,6 +890,7 @@ class ServerClient {
       bodyBytes: bodyBytes,
       headers: headers,
       query: query,
+      timeout: timeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _problem(response);
@@ -904,6 +911,7 @@ class ServerClient {
     Uint8List? bodyBytes,
     Map<String, String> headers = const {},
     Map<String, String>? query,
+    Duration? timeout,
   }) async {
     final response = await _raw(
       method,
@@ -913,6 +921,7 @@ class ServerClient {
       bodyBytes: bodyBytes,
       headers: headers,
       query: query,
+      timeout: timeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _problem(response);
@@ -930,6 +939,7 @@ class ServerClient {
     Uint8List? bodyBytes,
     Map<String, String> headers = const {},
     Map<String, String>? query,
+    Duration? timeout,
   }) async {
     final serverOrigin = Uri.parse(baseUrl).origin;
     var currentMethod = method;
@@ -950,7 +960,7 @@ class ServerClient {
       }
       // 不交给 http 自动跟随：带令牌的请求只在同源跳转上继续，跨域一律当作失败。
       request.followRedirects = false;
-      final response = await _sendRequest(request);
+      final response = await _sendRequest(request, timeout: timeout);
       final location = response.headers['location'];
       final isRedirect = const {
         301,
@@ -987,10 +997,14 @@ class ServerClient {
     }
   }
 
-  Future<http.Response> _sendRequest(http.Request request) async {
+  Future<http.Response> _sendRequest(
+    http.Request request, {
+    Duration? timeout,
+  }) async {
+    final limit = timeout ?? this.timeout;
     try {
-      final streamed = await _http.send(request).timeout(timeout);
-      return await http.Response.fromStream(streamed).timeout(timeout);
+      final streamed = await _http.send(request).timeout(limit);
+      return await http.Response.fromStream(streamed).timeout(limit);
     } on TimeoutException catch (_) {
       throw const ServerProblem.offline('请求超时');
     } on SocketException catch (error) {

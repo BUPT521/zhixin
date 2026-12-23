@@ -5,8 +5,7 @@ import '../atomic_file.dart';
 /// 同步状态所属的账号与服务实例；换账号或换实例时据此清掉不属于当前身份的旧状态。
 ///
 /// 同步位置与世代随库保存在当前空间的 `revision_cursor` 表里，这里只记录状态
-/// 属于哪个账号与实例（ADR-0056）。旧版本写下的同步时间、摘要比对与旧协议标记
-/// 已经不再保留，读回时忽略。
+/// 属于哪个账号与实例（ADR-0056）。
 class SyncState {
   const SyncState({required this.userId, required this.serverOrigin});
 

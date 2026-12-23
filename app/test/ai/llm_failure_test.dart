@@ -343,8 +343,8 @@ void main() {
     expect(requests, 1);
   });
 
-  test('旧消息里存成 rateLimited 的失败读回额度用完', () {
-    expect(llmFailureFromName('rateLimited'), LlmFailure.quotaExhausted);
+  test('按名称读回失败类型，未收录的名称返回空', () {
+    expect(llmFailureFromName('rateLimited'), isNull);
     expect(llmFailureFromName('quotaExhausted'), LlmFailure.quotaExhausted);
     expect(llmFailureFromName('busy'), LlmFailure.busy);
     expect(llmFailureFromName('unknownName'), isNull);

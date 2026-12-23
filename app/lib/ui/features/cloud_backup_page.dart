@@ -21,9 +21,9 @@ import '../design/zhixin_menu.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 云端备份：列出这个账号在服务端保存的整库备份，上传当前版本库，下载后恢复到本机。
+/// 云端备份：列出这个账号在服务端保存的整库备份，上传当前学习数据，下载后恢复到本机。
 ///
-/// 服务端每份备份是“备份版本库”生成的 zip，保留最近若干份；恢复走本机已有的
+/// 服务端每份备份是“备份数据”生成的 zip，保留最近若干份；恢复走本机已有的
 /// 预检、确认与失败回滚流程，下载的字节与文件包一样先校验再替换（ADR-0008 第一步）。
 class CloudBackupPage extends StatefulWidget {
   const CloudBackupPage({super.key});
@@ -146,7 +146,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     });
   }
 
-  /// 上传前先做一次完整性检查：上传的字节与“备份版本库”生成的是同一份快照，
+  /// 上传前先做一次完整性检查：上传的字节与“备份数据”生成的是同一份快照，
   /// 发现不一致时先说明，再由用户决定是否继续（方案 3.10）。
   Future<void> _upload() async {
     if (_busy) return;
@@ -372,7 +372,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                 AnimatedLabel(
                   _busy
                       ? '正在处理，请稍候…'
-                      : '把当前这台设备的版本库上传到云端，'
+                      : '把当前这台设备的学习数据上传到云端，'
                             '换手机或重装之后登录即可下载恢复。',
                   maxLines: 4,
                   alignment: Alignment.centerLeft,
@@ -388,7 +388,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                     onPress: _busy ? null : _upload,
                     prefix: const Icon(FLucideIcons.cloudUpload),
                     child: AnimatedLabel(
-                      backups.isEmpty ? '上传当前版本库' : '再上传一份备份',
+                      backups.isEmpty ? '上传当前数据' : '再上传一份备份',
                     ),
                   ),
                 ),

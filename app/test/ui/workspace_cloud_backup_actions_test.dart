@@ -116,7 +116,7 @@ void main() {
     expect(find.widgetWithText(forui.FButton, '去登录'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget, reason: '未登录说明旁边也给一次重新读取');
     expect(find.textContaining('云端备份按账号保存'), findsOneWidget);
-    expect(find.text('上传当前版本库'), findsNothing, reason: '未登录不显示上传入口');
+    expect(find.text('上传当前数据'), findsNothing, reason: '未登录不显示上传入口');
 
     await tester.tap(find.widgetWithText(forui.FButton, '去登录'));
     await waitFor(tester, find.byType(AccountPage));

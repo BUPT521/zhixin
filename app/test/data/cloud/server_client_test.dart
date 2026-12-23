@@ -1207,6 +1207,38 @@ void main() {
       expect(message({}), contains('学校邮箱'));
     });
   });
+
+  test('parsePdf 使用独立长超时，不受默认 30 秒限制', () async {
+    expect(
+      ServerClient.pdfParseTimeout,
+      greaterThan(const Duration(minutes: 2)),
+    );
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      timeout: const Duration(milliseconds: 20),
+      httpClient: MockClient((request) async {
+        expect(request.url.path, '/v1/materials/pdf/parse');
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        return http.Response(
+          jsonEncode({
+            'pages': [
+              {'page_no': 1, 'content': '精细正文'},
+            ],
+            'cost_points': 1,
+          }),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      }),
+    );
+    final result = await client.parsePdf(
+      'tok',
+      sha256: 'a' * 64,
+      pageFrom: 1,
+      pageTo: 1,
+    );
+    expect(result.pages.single.content, '精细正文');
+  });
 }
 
 String _sha256Of(List<int> bytes) => sha256.convert(bytes).toString();

@@ -77,6 +77,9 @@ class _AccountPageState extends State<AccountPage> {
   /// 登录卡与找回密码卡之间的切换；验证码发出之后在同一个位置继续输入。
   bool _showReset = false;
 
+  /// 登录表单当前是否处于注册形态，用于同步顶栏标题。
+  bool _registerMode = false;
+
   /// 八类流程共用的操作状态：谁在跑、验证码属于哪一次流程、重发还要等多久。
   ///
   /// 状态与顺序都在应用层（[AccountActions]），页面只读 [AccountActionState] 决定
@@ -222,6 +225,7 @@ class _AccountPageState extends State<AccountPage> {
     if (AppScope.of(context).managesSpaces) return;
     _actions.clearCode();
     _showReset = false;
+    _registerMode = false;
     final identifier = _identifier.text.trim();
     _report(
       '${register ? '注册并登录' : '登录'}成功：${result.displayLabel.isEmpty ? identifier : result.displayLabel}；'
@@ -332,6 +336,7 @@ class _AccountPageState extends State<AccountPage> {
       _newPassword.clear();
       _resetCode.clear();
       _showReset = false;
+      _registerMode = false;
     }
     return result;
   });
@@ -505,7 +510,9 @@ class _AccountPageState extends State<AccountPage> {
   /// 从引导直接打开时标题跟着卡片走；正常从“我的”进来，未登录时标题就是“登录”，
   /// 登录之后才是账号与云同步；未登录时切到找回密码，标题也跟着换。
   String get _title {
-    if (!_isSignedIn) return _showReset ? '找回密码' : '登录';
+    if (!_isSignedIn) {
+      return _showReset ? '找回密码' : (_registerMode ? '注册' : '登录');
+    }
     return '账号与云同步';
   }
 

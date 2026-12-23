@@ -33,8 +33,7 @@ class LlmConfig {
   /// 更大只会让请求超出模型与服务端的实际能力。小于 1 的值按 1 处理。
   static const int maxContextWindowTokens = defaultContextWindowTokens;
 
-  /// 把上下文上限夹在允许的区间里；读取保存的配置与复制配置时都走这里，
-  /// 旧版本写入的过大值不会继续放大请求。
+  /// 把上下文上限夹在允许的区间里，避免发出超出模型窗口能力的请求。
   static int clampContextWindow(int tokens) =>
       math.min(math.max(tokens, 1), maxContextWindowTokens);
 

@@ -176,10 +176,10 @@ void main() {
 
   testWidgets('上传失败时页面说明本机数据与已有备份没有改动，列表仍为空', (tester) async {
     await openPage(tester);
-    expect(find.text('上传当前版本库'), findsOneWidget);
+    expect(find.text('上传当前数据'), findsOneWidget);
     server.backupUploadFailures = 1;
 
-    await tester.tap(find.text('上传当前版本库'));
+    await tester.tap(find.text('上传当前数据'));
     await pumpUntil(tester, find.textContaining('本机数据与已有备份没有改动'));
 
     expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
@@ -194,7 +194,7 @@ void main() {
 
   testWidgets('删除成功后页面与服务端一起清空', (tester) async {
     await openPage(tester);
-    await tester.tap(find.text('上传当前版本库'));
+    await tester.tap(find.text('上传当前数据'));
     await pumpUntil(tester, find.textContaining('已上传备份'));
     final userId = server.userIdOf(email);
     expect(server.backups[userId], hasLength(1));
@@ -212,7 +212,7 @@ void main() {
 
   testWidgets('下载失败时页面说明当前数据保留，服务端备份还在', (tester) async {
     await openPage(tester);
-    await tester.tap(find.text('上传当前版本库'));
+    await tester.tap(find.text('上传当前数据'));
     await pumpUntil(tester, find.textContaining('已上传备份'));
     final userId = server.userIdOf(email);
     expect(server.backups[userId], hasLength(1));

@@ -285,7 +285,7 @@ abstract class BuddyTimelineAdapter {
   void dismissMemory(MemoryItemView item);
   void undoMemory(MemoryItemView item);
 
-  /// 旧版本回答里的下一步建议只读展示，不再提供接受或暂缓。
+  /// 提案操作回调；只读时间线适配器无需覆写。
   void acceptProposal(PendingQuestionProposal proposal) {}
   void deferProposal(PendingQuestionProposal proposal) {}
   void editProposalStem(PendingQuestionProposal proposal) {}

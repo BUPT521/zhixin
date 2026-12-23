@@ -280,7 +280,7 @@ void main() {
     expect(savedAnswerNoticeText(saved), contains('积分不足，可以在账号页购买积分'));
   });
 
-  test('旧消息里存成 rateLimited 的失败按额度用完读回', () {
+  test('未收录的 failureName 不再映射到额度用完', () {
     final message = ChatMessage(
       id: 'msg-1',
       conversationId: 'conv-1',
@@ -294,8 +294,7 @@ void main() {
       ),
     );
     final saved = savedAnswerStatus(message);
-    expect(saved.failure, LlmFailure.quotaExhausted);
-    expect(savedAnswerNoticeText(saved), contains('模型服务今天的额度已经用完'));
+    expect(saved.failure, isNull);
   });
 
   test('本地兜底中模型不可用的消息需要登录入口', () {

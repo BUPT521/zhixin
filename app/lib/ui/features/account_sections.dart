@@ -133,6 +133,10 @@ extension _AccountSections on _AccountPageState {
   Widget _loginForm(BuildContext context) => AccountLoginForm(
     identifier: _identifier,
     onSignedIn: _signedIn,
+    onModeChanged: (register) {
+      if (_registerMode == register) return;
+      _update(() => _registerMode = register);
+    },
     onOpenTerms: () => openUserTerms(context),
     onOpenPrivacy: () => openPrivacyPolicy(context),
     onForgotPassword: () {

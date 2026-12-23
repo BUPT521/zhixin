@@ -28,8 +28,7 @@ enum EmbeddingProvider {
 
   final String value;
 
-  /// 不认识的取值按知新服务处理：旧版本保存过的自填接口配置读到时也落到这一
-  /// 来源，用户重新选择模型与可发送范围之后才继续发送原文。
+  /// 按持久化取值解析嵌入来源；缺失或不认识的取值落回知新服务。
   static EmbeddingProvider fromValue(Object? value) {
     for (final provider in values) {
       if (provider.value == value) return provider;
