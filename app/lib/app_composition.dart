@@ -376,6 +376,8 @@ class AppComposition {
     conversations: _conversations,
     queries: ContinueQueries(_db),
     activity: _context.loadActivity,
+    upcoming: () =>
+        _context.loadActivity(dueWithin: ContinueService.deskHorizon),
     runtime: _runtime,
   );
 

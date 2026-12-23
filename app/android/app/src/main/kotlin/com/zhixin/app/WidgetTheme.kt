@@ -1,7 +1,5 @@
 package com.zhixin.app
 
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
 import android.widget.RemoteViews
@@ -22,9 +20,7 @@ internal object WidgetTheme {
         val state = "${accent(context)}|${night(context)}"
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString("state", null) == state) return
-        val manager = AppWidgetManager.getInstance(context) ?: return
-        val ids = manager.getAppWidgetIds(ComponentName(context, CameraWidget::class.java))
-        if (ids.isNotEmpty()) CameraWidget().onUpdate(context, manager, ids)
+        ActionWidget.refreshAll(context)
         prefs.edit().putString("state", state).apply()
     }
 

@@ -2,7 +2,7 @@
     <item>
         <shape>
             <solid android:color="@color/widget_primary_orange" />
-            <corners android:radius="17dp" />
+            <corners android:radius="22dp" />
         </shape>
     </item>
 </ripple>

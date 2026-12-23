@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ai/llm_client.dart';
 import '../../app_scope.dart';
+import '../../application/continue_service.dart';
 import '../../domain/models/conversation.dart';
 import 'capture_entry.dart';
 import 'navigation.dart';
@@ -31,6 +32,7 @@ class StudySurface {
   bool get _current => context.mounted && identical(this, _active);
   int get _epoch => scope.study.continueLast.dataEpoch;
   int _sequence = 0;
+  StreamSubscription<DeskCounts>? _desk;
   _Tracking? _tracking;
 
   void attach() {
@@ -41,9 +43,20 @@ class StudySurface {
       if (call.method == 'ready') unawaited(_take());
     });
     unawaited(_take());
+    // 桌面小组件只收到数量与到期时刻；读取失败时保留上一次的数字。
+    _desk = scope.study.continueLast.watchDesk().listen(
+      (counts) => unawaited(
+        _invoke<void>('desk', {
+          'todo': counts.todo,
+          'due': [for (final at in counts.dueAt) at.millisecondsSinceEpoch],
+        }),
+      ),
+      onError: (Object _) {},
+    );
   }
 
   void dispose() {
+    unawaited(_desk?.cancel());
     scope.dataVersion.removeListener(_invalidate);
     if (_active != this) return;
     _invalidate();
@@ -225,7 +238,14 @@ class StudySurface {
           unawaited(
             openNewDiscussion(context, initialImages: [photo], autoSend: false),
           );
-        case 'next':
+        case 'review' when data.activity.dueQuestions.isNotEmpty:
+          final question = data.activity.dueQuestions.first;
+          final item = data.activity.todoItems
+              .where((item) => item.questionId == question.id)
+              .firstOrNull;
+          unawaited(openLearning(context, question.id, planItemId: item?.id));
+        // 按下时题目可能已经在别处复习完，改按“接下来”处理。
+        case 'next' || 'review':
           final row = data.activity.todoRows.firstOrNull;
           if (row == null) return unavailable('当前没有待办');
           final questionId = row.questionId;
