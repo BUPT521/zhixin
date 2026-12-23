@@ -423,7 +423,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('纯文字讨论没有关联题时，题目卡按这段提问收题并去作答', (tester) async {
+    testWidgets('普通讨论不自动生成题目占位卡，点用户消息下“收入题库”后建题并去作答', (tester) async {
       await openApp(tester, size: const Size(390, 1400));
       late String conversationId;
       await tester.runAsync(() async {
@@ -438,22 +438,15 @@ void main() {
       });
       await openConversation(tester, conversationId: conversationId);
 
-      expect(find.byType(QuestionCard), findsOneWidget);
-      expect(find.text('第 8 题求条件概率'), findsWidgets);
-      expect(find.text('去作答'), findsOneWidget);
-      // 占位卡还没收进题库：写“未收入题库”，不画掌握度四格，也不写“未掌握”。
-      expect(find.text('未收入题库'), findsOneWidget);
-      expect(find.text('未掌握'), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byType(QuestionCard),
-          matching: find.byType(ZhixinMasteryTicks),
-        ),
-        findsNothing,
-      );
+      // 没有关联题也没有模型提案时，消息流不自动画题目占位卡。
+      expect(find.byType(QuestionCard), findsNothing);
+      expect(find.text('未收入题库'), findsNothing);
+      expect(find.text('去作答'), findsNothing);
+      expect(find.text('第 8 题求条件概率'), findsOneWidget);
+      expect(find.text('收入题库'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('去作答'));
-      await tester.tap(find.text('去作答'));
+      await tester.ensureVisible(find.text('收入题库'));
+      await tester.tap(find.text('收入题库'));
       await settle(tester);
       expect(find.byType(LearningPage), findsOneWidget);
       final page = tester.widget<LearningPage>(find.byType(LearningPage));
@@ -466,7 +459,7 @@ void main() {
       expect(questions.single.stem, '第 8 题求条件概率');
       expect(questions.single.conversationId, conversationId);
 
-      // 返回讨论：占位卡换成关联题目卡，不再重复出现另一个“去作答”。
+      // 返回讨论：已入库的题以关联题目卡呈现，带掌握度刻度与“去作答”。
       await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
       await settle(tester);
       expect(find.byType(DiscussionPage), findsOneWidget);

@@ -21,6 +21,7 @@ import '../shared/image_preview.dart';
 import '../shared/markdown_text.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/workspace_widgets.dart';
+import 'discussion_cards.dart' show ProposalCard;
 import 'learning_question_parts.dart';
 import 'source_panes.dart';
 import 'navigation.dart';
@@ -1056,6 +1057,9 @@ class QuizReceiptBar extends StatelessWidget {
 }
 
 /// 批改给出的建议标签（清单 B21）：采用后加到题目，忽略后不再提示。
+///
+/// 复用讨论页提案卡 [ProposalCard] 的外壳，保证两页卡片的标题、间距与底部
+/// 右对齐操作一致。
 class QuizTagProposalCard extends StatelessWidget {
   const QuizTagProposalCard({
     super.key,
@@ -1074,67 +1078,43 @@ class QuizTagProposalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final accepted = proposal.accepted;
-    return Container(
+    return ProposalCard(
       key: const ValueKey('learning-tag-proposal'),
+      title: '建议标签',
+      hint: accepted ? '已采用' : null,
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-      decoration: theme.cardDecoration,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(FLucideIcons.tag, size: 16, color: theme.colors.primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '建议标签',
-                  style: theme.text.labelLarge.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              if (accepted) Text('已采用', style: _noteStyle(theme)),
-            ],
+      actions: [
+        if (!accepted && (onAccept != null || onDismiss != null)) ...[
+          forui.FButton(
+            key: const ValueKey('learning-tag-proposal-accept'),
+            variant: forui.FButtonVariant.primary,
+            size: forui.FButtonSizeVariant.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPress: enabled ? onAccept : null,
+            child: const Text('采用'),
           ),
-          const SizedBox(height: 6),
-          Text(
-            accepted ? '这些标签已经加到题目上。' : '批改建议给这道题加上这些标签。',
-            style: _noteStyle(theme),
+          forui.FButton(
+            key: const ValueKey('learning-tag-proposal-dismiss'),
+            variant: forui.FButtonVariant.ghost,
+            size: forui.FButtonSizeVariant.sm,
+            mainAxisSize: MainAxisSize.min,
+            onPress: enabled ? onDismiss : null,
+            child: const Text('忽略'),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [for (final tag in proposal.tags) _TagChip(label: tag)],
-          ),
-          if (!accepted && (onAccept != null || onDismiss != null)) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                forui.FButton(
-                  key: const ValueKey('learning-tag-proposal-accept'),
-                  variant: forui.FButtonVariant.primary,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: enabled ? onAccept : null,
-                  child: const Text('采用'),
-                ),
-                forui.FButton(
-                  key: const ValueKey('learning-tag-proposal-dismiss'),
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: enabled ? onDismiss : null,
-                  child: const Text('忽略'),
-                ),
-              ],
-            ),
-          ],
         ],
-      ),
+      ],
+      children: [
+        Text(
+          accepted ? '这些标签已经加到题目上。' : '批改建议给这道题加上这些标签。',
+          style: _noteStyle(theme),
+        ),
+        SizedBox(height: theme.space.xs),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [for (final tag in proposal.tags) _TagChip(label: tag)],
+        ),
+      ],
     );
   }
 }

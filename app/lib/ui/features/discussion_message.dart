@@ -32,7 +32,9 @@ class DiscussionMessage extends StatelessWidget {
     required this.imagePath,
     this.onOpenCitation,
     this.onSaveAsNote,
+    this.onAddToQuestion,
     this.noteSaved = false,
+    this.questionSaved = false,
     this.highlighted = false,
     this.searchActive = false,
     this.justSettled = false,
@@ -50,7 +52,9 @@ class DiscussionMessage extends StatelessWidget {
   }) : message = _liveMessage,
        onOpenCitation = null,
        onSaveAsNote = null,
+       onAddToQuestion = null,
        noteSaved = false,
+       questionSaved = false,
        highlighted = false,
        searchActive = false,
        justSettled = false,
@@ -70,8 +74,14 @@ class DiscussionMessage extends StatelessWidget {
   /// 把这条消息转存成笔记；为空时消息下方不显示入口。
   final ValueChanged<ChatMessage>? onSaveAsNote;
 
+  /// 把这条用户消息收入题库并进入作答；为空时消息下方不显示入口。
+  final ValueChanged<ChatMessage>? onAddToQuestion;
+
   /// 这条消息的转存笔记是否仍然有效：回执撤销之后按钮恢复成“转存为笔记”。
   final bool noteSaved;
+
+  /// 这条用户消息是否已经收入题库：按钮改为“已收入”提示。
+  final bool questionSaved;
 
   /// 生成中的正文与阶段；为空表示这是一条已经保存的消息。
   final LiveReply? live;
@@ -150,18 +160,37 @@ class DiscussionMessage extends StatelessWidget {
     final Widget body;
     if (message.role != MessageRole.assistant) {
       final saveNote = onSaveAsNote;
+      final addToQuestion = onAddToQuestion;
+      final canCopy = message.isUser && message.content.trim().isNotEmpty;
+      final canAddQuestion =
+          addToQuestion != null &&
+          message.isUser &&
+          (message.content.trim().isNotEmpty || message.hasImages);
+      final canSaveNote = saveNote != null && message.isUser;
+      final actions = <Widget>[
+        if (canCopy)
+          _CopyReplyButton(
+            text: message.content,
+            semanticLabel: '复制消息',
+            toastMessage: '已复制消息',
+          ),
+        if (canAddQuestion)
+          _AddToQuestionButton(
+            saved: questionSaved,
+            onTap: () => addToQuestion(message),
+          ),
+        if (canSaveNote)
+          _SaveNoteButton(saved: noteSaved, onTap: () => saveNote(message)),
+      ];
       body = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           _UserBubble(isUser: message.isUser, child: content),
-          if (saveNote != null)
+          if (actions.isNotEmpty)
             Padding(
               padding: EdgeInsets.only(bottom: theme.space.md),
-              child: _SaveNoteButton(
-                saved: noteSaved,
-                onTap: () => saveNote(message),
-              ),
+              child: Wrap(spacing: 2, children: actions),
             ),
         ],
       );
@@ -303,9 +332,15 @@ class _AssistantReply extends StatelessWidget {
 }
 
 class _CopyReplyButton extends StatefulWidget {
-  const _CopyReplyButton({required this.text});
+  const _CopyReplyButton({
+    required this.text,
+    this.semanticLabel = '复制回答',
+    this.toastMessage = '已复制回答',
+  });
 
   final String text;
+  final String semanticLabel;
+  final String toastMessage;
 
   @override
   State<_CopyReplyButton> createState() => _CopyReplyButtonState();
@@ -319,7 +354,7 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
     ZhixinHaptics.selection();
     if (!mounted) return;
     setState(() => _copied = true);
-    showToast(context, '已复制回答');
+    showToast(context, widget.toastMessage);
     await Future<void>.delayed(const Duration(seconds: 2));
     if (mounted) setState(() => _copied = false);
   }
@@ -330,7 +365,7 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
     final colors = theme.colors;
     return Semantics(
       button: true,
-      label: '复制回答',
+      label: widget.semanticLabel,
       onTap: _copy,
       excludeSemantics: true,
       child: PressFeedback.scale(
@@ -365,6 +400,56 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
                       color: _copied ? colors.primary : colors.onSurfaceVariant,
                     ),
                     child: Text(_copied ? '已复制' : '复制'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// “收入题库”的小按钮：让用户主动把某条用户消息连同图片收进题库并去作答。
+class _AddToQuestionButton extends StatelessWidget {
+  const _AddToQuestionButton({this.saved = false, required this.onTap});
+
+  final bool saved;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final foreground = saved ? colors.primary : colors.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      label: saved ? '已收入题库' : '收入题库',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: PressFeedback.scale(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: onTap,
+            borderRadius: theme.radius.inline,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    saved ? FLucideIcons.check : FLucideIcons.bookPlus,
+                    size: 14,
+                    color: foreground,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    saved ? '已收入' : '收入题库',
+                    style: theme.text.labelMedium.copyWith(color: foreground),
                   ),
                 ],
               ),
@@ -577,21 +662,23 @@ class _CitationStripState extends State<CitationStrip> {
                 ),
               ),
             ),
+            if (!citation.verified)
+              Padding(
+                padding: EdgeInsets.fromLTRB(12, 0, 12, _open ? 6 : 8),
+                child: Text(
+                  '这段引文与材料原文对不上，标为待核实；可以打开原文逐字对照。',
+                  key: const ValueKey('citation-unverified-note'),
+                  style: theme.text.caption.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
             if (_open)
               Padding(
                 padding: EdgeInsets.fromLTRB(12, 0, 12, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!citation.verified) ...[
-                      Text(
-                        '这段引文与材料原文对不上，标为待核实；可以打开原文逐字对照。',
-                        style: theme.text.bodySmall.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      SizedBox(height: theme.space.xs),
-                    ],
                     SelectionArea(
                       child: Text(citation.quote, style: quoteStyle),
                     ),

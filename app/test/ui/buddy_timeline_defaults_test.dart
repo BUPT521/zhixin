@@ -84,6 +84,7 @@ void main() {
       ),
     );
     expect(adapter.onSaveAsNote, isNull);
+    expect(adapter.onAddToQuestion, isNull);
     expect(adapter.isNoteSaved(message()), isFalse);
 
     adapter.acceptProposal(one);
@@ -93,7 +94,6 @@ void main() {
     await adapter.acceptProposals([one]);
     adapter.openQuestion(const Question(id: 'q1', stem: '求极限'));
     adapter.createItemForQuestion(const Question(id: 'q2', stem: '求导数'));
-    adapter.answerPrompt('求级数和');
     adapter.undoChange(change);
     expect(adapter.imagePath('hash-1'), 'hash-1');
   });
@@ -145,10 +145,6 @@ void main() {
     expect(
       BuddyQuestionEntry(const Question(id: 'q1', stem: '求极限')).identity,
       'question:q1',
-    );
-    expect(
-      BuddyPromptQuestionEntry(messageId: 'm1', stem: '求极限').identity,
-      'ask:m1',
     );
     expect(
       BuddyChangesEntry(const [

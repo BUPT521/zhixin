@@ -170,9 +170,44 @@ class ChatMessagePayload {
     return copyWith(questionProposals: items);
   }
 
+  /// 从一条尚未处理的题目提案里移除误挂的题图；已收入或已暂缓的提案不改。
+  ChatMessagePayload? removeQuestionProposalImage(
+    String proposalId,
+    String imageHash, {
+    String? stem,
+  }) {
+    final trimmedStem = (stem ?? '').trim();
+    final items = <ChatQuestionProposal>[];
+    var found = false;
+    for (final item in questionProposals) {
+      final matches = proposalId.isNotEmpty
+          ? item.id == proposalId
+          : item.stem == trimmedStem;
+      if (!matches ||
+          item.acceptedQuestionId != null ||
+          item.deferred ||
+          !item.imageHashes.contains(imageHash)) {
+        items.add(item);
+        continue;
+      }
+      found = true;
+      items.add(
+        item.copyWith(
+          imageHashes: [
+            for (final hash in item.imageHashes)
+              if (hash != imageHash) hash,
+          ],
+        ),
+      );
+    }
+    if (!found) return null;
+    return copyWith(questionProposals: items);
+  }
+
   ChatMessagePayload? memoryItemStatus(
     String itemId,
     MemoryCardStatus status, {
+    String? content,
     String? receiptId,
   }) {
     final items = <MemoryDraft>[];
@@ -185,6 +220,7 @@ class ChatMessagePayload {
       found = true;
       items.add(
         item.copyWith(
+          content: content,
           status: status,
           receiptId: receiptId,
           clearReceiptId: receiptId == null,
@@ -750,12 +786,13 @@ class ChatQuestionProposal {
 
   ChatQuestionProposal copyWith({
     String? stem,
+    List<String>? imageHashes,
     bool? deferred,
     String? acceptedQuestionId,
   }) => ChatQuestionProposal(
     extras: extras,
     id: id,
-    imageHashes: imageHashes,
+    imageHashes: imageHashes ?? this.imageHashes,
     pageNo: pageNo,
     materialId: materialId,
     stem: stem ?? this.stem,

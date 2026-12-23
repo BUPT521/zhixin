@@ -258,7 +258,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
   });
 
-  testWidgets('题目提案合在一张提案卡里逐题勾选，写明题干、页码、题图、标签与参考解法', (tester) async {
+  testWidgets('题目提案合在一张提案卡里逐题勾选，写明题干、页码、题图、标签与默认折叠的参考解法', (tester) async {
     List<PendingQuestionProposal>? accepted;
     await tester.pumpWidget(
       wrap(
@@ -274,19 +274,26 @@ void main() {
               imageHashes: const [],
             ),
           ],
+          materialTitles: const {'material-1': '高数讲义'},
           onAccept: (picked) async => accepted = picked,
         ),
       ),
     );
 
     expect(find.byType(ProposalCard), findsOneWidget);
-    expect(find.text('从照片里识别出 2 道题'), findsOneWidget);
+    // 只有部分提案带图时，不再把整张卡片标为从照片识别。
+    expect(find.text('识别出 2 道题'), findsOneWidget);
     expect(find.text('勾选后收进题库'), findsOneWidget);
     expect(find.text('已知数列极限，证明收敛'), findsOneWidget);
     expect(find.text('求极限'), findsOneWidget);
-    expect(find.text('第 12 页 · 含 2 张题图'), findsOneWidget);
+    expect(find.text('《高数讲义》第 12 页 · 含 2 张题图'), findsOneWidget);
     expect(find.text('标签：数列极限、单调有界'), findsOneWidget);
-    expect(find.text('参考解法：先判断单调有界，再取极限。'), findsOneWidget);
+    // 参考解法默认折叠，点按后展开。
+    expect(find.text('参考解法'), findsOneWidget);
+    expect(find.text('先判断单调有界，再取极限。'), findsNothing);
+    await tester.tap(find.text('参考解法'));
+    await tester.pump();
+    expect(find.text('先判断单调有界，再取极限。'), findsOneWidget);
 
     // 取消第二道题：只收被勾选的那一道。
     await tester.tap(find.text('求极限'));
@@ -296,6 +303,29 @@ void main() {
     await tester.pump();
     expect(accepted?.map((item) => item.proposalId), ['q2']);
     await tester.pump(const Duration(milliseconds: 150));
+  });
+
+  testWidgets('题目提案卡在提供 imagePath 时显示缩略图并支持移除误挂照片', (tester) async {
+    final removed = <(String, String)>[];
+    await tester.pumpWidget(
+      wrap(
+        QuestionProposalCard(
+          proposals: [
+            proposal(proposalId: 'q1', imageHashes: const ['h1', 'h2']),
+          ],
+          imagePath: (hash) => '/missing/$hash.png',
+          onRemoveImage: (item, hash) => removed.add((item.proposalId, hash)),
+          onAccept: (_) async {},
+        ),
+      ),
+    );
+
+    expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
+    expect(find.bySemanticsLabel('查看提案题图'), findsNWidgets(2));
+    expect(find.bySemanticsLabel('移除误挂题图'), findsNWidgets(2));
+    await tester.tap(find.bySemanticsLabel('移除误挂题图').first);
+    await tester.pump();
+    expect(removed, [('q1', 'h1')]);
   });
 
   testWidgets('没有页码、题图与标签的提案不显示空的出处行', (tester) async {
@@ -366,7 +396,7 @@ void main() {
     expect(button.onPress, isNull);
   });
 
-  testWidgets('超过写入长度的记忆写明未保存，卡片仍可记下或忽略', (tester) async {
+  testWidgets('超过写入长度的记忆提示编辑删减，未提供编辑入口时按钮禁用', (tester) async {
     await tester.pumpWidget(
       wrap(
         MemoryCard(
@@ -378,13 +408,87 @@ void main() {
       ),
     );
 
-    expect(find.text('记忆内容超过 2000 字，未保存。'), findsOneWidget);
+    expect(find.text('记忆内容超过 2000 字，请编辑删减后再记下。'), findsOneWidget);
     expect(find.text('建议记住'), findsOneWidget);
     expect(find.text('待确认'), findsOneWidget);
-    expect(find.text('记下'), findsOneWidget);
+    expect(find.text('编辑后记下'), findsOneWidget);
+    expect(
+      tester
+          .widget<forui.FButton>(find.widgetWithText(forui.FButton, '编辑后记下'))
+          .onPress,
+      isNull,
+    );
     expect(find.text('不记'), findsOneWidget);
     expect(find.text('已记下'), findsNothing);
     expect(tester.takeException(), isNull);
+
+    var edited = 0;
+    await tester.pumpWidget(
+      wrap(
+        MemoryCard(
+          item: memory(content: '记' * 2001),
+          onAccept: () {},
+          onEdit: () => edited++,
+          onDismiss: () {},
+          onUndo: () {},
+        ),
+      ),
+    );
+    await tester.ensureVisible(find.text('编辑后记下'));
+    await tester.tap(find.text('编辑后记下'));
+    expect(edited, 1);
+    await tester.pump(const Duration(milliseconds: 150));
+  });
+
+  testWidgets('记忆修改态展示常驻与有效期变化，删除态与回执取同一字段', (tester) async {
+    final updateItem = MemoryItemView.message(
+      messageId: 'msg-1',
+      draft: MemoryDraft(
+        id: 'm-upd',
+        action: MemoryCardAction.update,
+        isPinned: true,
+        content: '新版内容',
+        previousContent: '旧版内容',
+        validUntil: DateTime(2026, 12, 31),
+        previous: const MemoryDraftSnapshot(content: '旧版内容', isPinned: false),
+      ),
+    );
+    await tester.pumpWidget(
+      wrap(
+        MemoryCard(
+          item: updateItem,
+          onAccept: () {},
+          onDismiss: () {},
+          onUndo: () {},
+        ),
+      ),
+    );
+    expect(find.text('原文：旧版内容'), findsOneWidget);
+    expect(
+      find.text('常驻：否 → 是 · 对话中整理 · 有效期：长期有效 → 有效至 2026-12-31'),
+      findsOneWidget,
+    );
+
+    final deleteItem = MemoryItemView.message(
+      messageId: 'msg-1',
+      draft: const MemoryDraft(
+        id: 'm-del',
+        action: MemoryCardAction.delete,
+        content: '草案内容',
+        previousContent: '原记忆正文',
+      ),
+    );
+    await tester.pumpWidget(
+      wrap(
+        MemoryCard(
+          item: deleteItem,
+          onAccept: () {},
+          onDismiss: () {},
+          onUndo: () {},
+        ),
+      ),
+    );
+    expect(find.text('将删除：原记忆正文'), findsOneWidget);
   });
 
   testWidgets('窄屏与放大文字下记忆卡不溢出', (tester) async {

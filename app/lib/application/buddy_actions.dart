@@ -17,12 +17,16 @@ class AppliedChange {
     required this.text,
     this.draft,
     this.memoryId,
+    this.messageId,
   });
 
   final String receiptId;
   final String text;
   final MemoryDraft? draft;
   final String? memoryId;
+
+  /// 这条回执所属的助手消息主键；为空时按讨论末尾兜底挂载。
+  final String? messageId;
 }
 
 /// 一条记忆没有写入的原因。

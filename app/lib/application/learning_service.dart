@@ -501,6 +501,7 @@ class LearningService {
     required String stem,
     String? goalId,
     String? conversationId,
+    String? originMessageId,
     String? materialId,
     int? pageNo,
     String referenceSolution = '',
@@ -541,6 +542,7 @@ class LearningService {
         final questionId = await questions.create(
           goalId: goalId,
           conversationId: conversationId,
+          originMessageId: originMessageId,
           materialId: materialId,
           pageNo: pageNo,
           stem: text,

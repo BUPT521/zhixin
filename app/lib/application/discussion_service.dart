@@ -115,6 +115,7 @@ class ConversationView {
     this.proposals = const [],
     this.memoryItems = const [],
     this.changes = const [],
+    this.materialTitles = const {},
     this.threadQuestion,
     this.threadOrigin,
     this.threadOriginMissing = false,
@@ -128,6 +129,9 @@ class ConversationView {
   final List<PendingQuestionProposal> proposals;
   final List<MemoryItemView> memoryItems;
   final List<AppliedChange> changes;
+
+  /// 提案引用到的材料主键到标题的映射；材料已删除或读不到时省略。
+  final Map<String, String> materialTitles;
 
   /// 这条讨论是某次作答的求助线程时，对应的题目；自由讨论为空。
   final Question? threadQuestion;
@@ -256,15 +260,35 @@ class DiscussionService {
         }
       }
     }
+    final proposals = pendingQuestionProposals(messages);
+    final materialTitles = <String, String>{};
+    final recordMaterialId = record?.materialId;
+    final recordMaterialTitle = record?.materialTitle?.trim() ?? '';
+    if (recordMaterialId != null && recordMaterialTitle.isNotEmpty) {
+      materialTitles[recordMaterialId] = recordMaterialTitle;
+    }
+    final proposalMaterialIds = {
+      for (final proposal in proposals)
+        if (proposal.draft.materialId != null &&
+            proposal.draft.materialId!.isNotEmpty &&
+            !materialTitles.containsKey(proposal.draft.materialId!))
+          proposal.draft.materialId!,
+    };
+    for (final materialId in proposalMaterialIds) {
+      final material = await materials.byId(materialId);
+      final title = material?.title.trim() ?? '';
+      if (title.isNotEmpty) materialTitles[materialId] = title;
+    }
     return ConversationView(
       record: record,
       goals: goals,
       messages: messages,
       hasOlder: page.hasOlder,
       questions: linkedQuestions,
-      proposals: pendingQuestionProposals(messages),
+      proposals: proposals,
       memoryItems: memoryItems,
       changes: changes,
+      materialTitles: materialTitles,
       threadQuestion: threadQuestion,
       threadOrigin: threadOrigin,
       threadOriginMissing: threadOriginMissing,
@@ -736,13 +760,19 @@ class DiscussionService {
     String messageId,
     String itemId, {
     required MemoryCardStatus status,
+    String? content,
     String? receiptId,
     WriteTransaction? transaction,
   }) async {
     await conversations.updatePayload(
       messageId,
       (payload) =>
-          payload.memoryItemStatus(itemId, status, receiptId: receiptId) ??
+          payload.memoryItemStatus(
+            itemId,
+            status,
+            content: content,
+            receiptId: receiptId,
+          ) ??
           payload,
       transaction: transaction,
     );
@@ -1105,6 +1135,41 @@ class DiscussionService {
     );
   }
 
+  /// 从一条尚未处理的题目提案里移除误挂的题图；原消息图片保持不变。
+  Future<void> removeQuestionProposalImage({
+    required String conversationId,
+    required String messageId,
+    required String proposalId,
+    required String imageHash,
+    String stem = '',
+  }) async {
+    final message = await conversations.messageById(messageId);
+    if (message == null ||
+        message.conversationId != conversationId ||
+        message.role != MessageRole.assistant) {
+      throw const UserFailure('未找到这条题目提案');
+    }
+    final saved = _matchQuestionProposal(
+      message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
+      proposalId,
+      stem,
+    );
+    if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
+    if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+    if (saved.deferred) throw const UserFailure('这道题已暂缓，不能再改题图');
+    if (!saved.imageHashes.contains(imageHash)) return;
+    await conversations.updatePayload(
+      messageId,
+      (current) =>
+          current.removeQuestionProposalImage(
+            proposalId,
+            imageHash,
+            stem: stem,
+          ) ??
+          current,
+    );
+  }
+
   /// 按提案编号找原消息里的提案；没有编号的旧提案按题干匹配，歧义时返回空。
   static ChatQuestionProposal? _matchQuestionProposal(
     List<ChatQuestionProposal> items,
@@ -1401,6 +1466,7 @@ class DiscussionService {
     required String conversationId,
     required String messageId,
     required String itemId,
+    String? editedContent,
   }) async {
     return transactions.run((txn) async {
       final record = await conversations.byId(conversationId, transaction: txn);
@@ -1420,19 +1486,29 @@ class DiscussionService {
       if (item.status != MemoryCardStatus.pending) {
         throw const UserFailure('这条记忆已经处理');
       }
+      var effectiveDraft = item;
+      if (editedContent != null) {
+        final trimmed = editedContent.trim();
+        if (trimmed.isEmpty) throw const UserFailure('记忆内容不能为空');
+        if (trimmed.runes.length > memoryContentLimit) {
+          throw const UserFailure('记忆内容超过 $memoryContentLimit 字，请删减后再记下');
+        }
+        effectiveDraft = item.copyWith(content: trimmed);
+      }
 
       return confirmMemoryDraft(
         transaction: txn,
         transactions: transactions,
         memories: memories,
         receipts: receipts,
-        draft: item,
+        draft: effectiveDraft,
         link: ZhixinLink.conversation(conversationId, messageId: messageId),
         clock: runtime.policy.clock,
         recordStatus: (status, receiptId) => _setMemoryCardStatus(
           messageId,
           itemId,
           status: status,
+          content: editedContent == null ? null : effectiveDraft.content,
           receiptId: receiptId,
           transaction: txn,
         ),
@@ -1464,15 +1540,22 @@ class DiscussionService {
   Future<List<AppliedChange>> changesFromMessages(
     List<ChatMessage> messages,
   ) async {
-    final ops = <ChatOperationReceipt>[
-      for (final message in messages) ...?message.payload?.operations,
+    final ops = <({String messageId, ChatOperationReceipt receipt})>[
+      for (final message in messages)
+        for (final receipt
+            in message.payload?.operations ?? const <ChatOperationReceipt>[])
+          (messageId: message.id, receipt: receipt),
     ];
     if (ops.isEmpty) return const [];
     final activeIds = await _activeReceiptIds();
     return [
-      for (final receipt in ops)
-        if (activeIds.contains(receipt.receiptId))
-          AppliedChange(receiptId: receipt.receiptId, text: receipt.text),
+      for (final entry in ops)
+        if (activeIds.contains(entry.receipt.receiptId))
+          AppliedChange(
+            receiptId: entry.receipt.receiptId,
+            text: entry.receipt.text,
+            messageId: entry.messageId,
+          ),
     ];
   }
 

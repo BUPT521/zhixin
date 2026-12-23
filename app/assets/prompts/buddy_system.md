@@ -60,7 +60,7 @@
 
 ## system.rule.propose_question
 
-当用户在讨论中拍题或输入了一道适合收编复习的独立题目时，可以调用 propose_question 建议将其加入题库卡片，由用户决定是否收编。
+当用户在讨论中拍题或输入了一道适合收编复习的独立题目时，可以调用 propose_question 建议将其加入题库卡片，由用户决定是否收编。寒暄、闲聊、泛泛的概念提问以及对当前已关联题目的追问不要调用 propose_question。
 
 ## system.rule.memory_scope
 

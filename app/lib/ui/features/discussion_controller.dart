@@ -185,6 +185,7 @@ class DiscussionController extends ChangeNotifier {
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
   List<Question> get questions => _view?.questions ?? const [];
   List<AppliedChange> get changes => _view?.changes ?? const [];
+  Map<String, String> get materialTitles => _view?.materialTitles ?? const {};
 
   /// 这条讨论是某次作答的求助线程时对应的题目；自由讨论为空。
   Question? get threadQuestion => _view?.threadQuestion;
@@ -734,13 +735,20 @@ class DiscussionController extends ChangeNotifier {
     BuildContext context, {
     String? planItemId,
     String? stem,
+    ChatMessage? message,
   }) async {
     final id = _conversationId;
     if (id == null) return;
     _failure = null;
     _result = null;
     _notify();
-    await cards.startAnswering(context, id, planItemId: planItemId, stem: stem);
+    await cards.startAnswering(
+      context,
+      id,
+      planItemId: planItemId,
+      stem: stem,
+      message: message,
+    );
   }
 
   Future<void> chooseGoal(BuildContext context) async {
@@ -852,16 +860,97 @@ class DiscussionController extends ChangeNotifier {
     await cards.saveAsNote(context, conversationId: id, message: message);
   }
 
-  Future<void> acceptProposal(
+  Future<ProposalAcceptOutcome> acceptProposal(
     BuildContext context,
-    PendingQuestionProposal proposal,
-  ) async {
+    PendingQuestionProposal proposal, {
+    bool notify = true,
+  }) async {
     final id = _conversationId;
-    if (id == null) return;
-    await cards.acceptQuestionProposal(
+    if (id == null) {
+      return const ProposalAcceptOutcome(ProposalAcceptStatus.cancelled);
+    }
+    return cards.acceptQuestionProposal(
       context,
       conversationId: id,
       proposal: proposal,
+      notify: notify,
+    );
+  }
+
+  /// 批量收入题目提案：中途取消或失败立即停下，并在结束后合并提示一次。
+  Future<void> acceptProposals(
+    BuildContext context,
+    List<PendingQuestionProposal> proposals,
+  ) async {
+    final id = _conversationId;
+    if (id == null || proposals.isEmpty) return;
+    if (proposals.length == 1) {
+      await acceptProposal(context, proposals.first);
+      return;
+    }
+    var added = 0;
+    var appended = 0;
+    var stoppedStatus = ProposalAcceptStatus.accepted;
+    String? lastQuestionId;
+    for (final proposal in proposals) {
+      if (_disposed || !context.mounted) {
+        stoppedStatus = ProposalAcceptStatus.cancelled;
+        break;
+      }
+      final outcome = await cards.acceptQuestionProposal(
+        context,
+        conversationId: id,
+        proposal: proposal,
+        notify: false,
+      );
+      if (outcome.status == ProposalAcceptStatus.accepted) {
+        added++;
+        lastQuestionId = outcome.questionId;
+      } else if (outcome.status == ProposalAcceptStatus.appended) {
+        appended++;
+        lastQuestionId = outcome.questionId;
+      } else {
+        stoppedStatus = outcome.status;
+        break;
+      }
+    }
+    if (_disposed || !context.mounted) return;
+    final total = added + appended;
+    if (stoppedStatus == ProposalAcceptStatus.failed && total == 0) return;
+    if (total == 0) return;
+    final summary = stoppedStatus == ProposalAcceptStatus.cancelled
+        ? '已处理 $total 道题，其余未继续'
+        : stoppedStatus == ProposalAcceptStatus.failed
+        ? '已处理 $total 道题，后续因失败停止'
+        : appended == 0
+        ? '已收入 $added 道题'
+        : added == 0
+        ? '已追加 $appended 道题'
+        : '已处理 $total 道题（新增 $added 道、追加 $appended 道）';
+    if (lastQuestionId != null) {
+      showActionToast(
+        context,
+        summary,
+        label: '查看题目',
+        onPressed: () => openLearning(context, lastQuestionId!),
+      );
+    } else {
+      showToast(context, summary);
+    }
+  }
+
+  Future<void> removeProposalImage(
+    BuildContext context,
+    PendingQuestionProposal proposal,
+    String imageHash,
+  ) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.removeQuestionProposalImage(
+      context,
+      conversationId: id,
+      proposal: proposal,
+      imageHash: imageHash,
     );
   }
 
@@ -911,6 +1000,12 @@ class DiscussionController extends ChangeNotifier {
     final id = _conversationId;
     if (id == null) return;
     await cards.acceptMemory(context, conversationId: id, item: item);
+  }
+
+  Future<void> editMemory(BuildContext context, MemoryItemView item) async {
+    final id = _conversationId;
+    if (id == null) return;
+    await cards.editAndAcceptMemory(context, conversationId: id, item: item);
   }
 
   Future<void> dismissMemory(BuildContext context, MemoryItemView item) async {

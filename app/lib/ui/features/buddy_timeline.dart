@@ -166,27 +166,6 @@ class BuddyQuestionEntry extends BuddyTimelineEntry {
   Object get identity => 'question:${question.id}';
 }
 
-/// 纯文字讨论还没有关联题目时，按最近一次提问开始作答的题目卡。
-///
-/// 点“去作答”之后才把这次提问收进题库并进入题目页；收进来以后由
-/// [BuddyQuestionEntry] 取代这张占位卡。
-class BuddyPromptQuestionEntry extends BuddyTimelineEntry {
-  const BuddyPromptQuestionEntry({
-    required this.messageId,
-    required this.stem,
-    this.imageHashes = const [],
-  });
-
-  final String messageId;
-  final String stem;
-
-  /// 最近一次提问带的题图；纯文字提问为空。
-  final List<String> imageHashes;
-
-  @override
-  Object get identity => 'ask:$messageId';
-}
-
 /// 本次回答实际写入的改动，每条都可以单独撤销。
 class BuddyChangesEntry extends BuddyTimelineEntry {
   const BuddyChangesEntry(this.changes);
@@ -262,8 +241,24 @@ abstract class BuddyTimelineAdapter {
   /// 把一条消息转存成笔记；为空时消息下方不显示这个入口，学习页不实现。
   ValueChanged<ChatMessage>? get onSaveAsNote => null;
 
+  /// 把一条用户消息收入题库并进入作答；为空时消息下方不显示这个入口，学习页不实现。
+  ValueChanged<ChatMessage>? get onAddToQuestion => null;
+
   /// 这条消息的转存笔记是否仍然有效；回执撤销之后按钮恢复成“转存为笔记”。
   bool isNoteSaved(ChatMessage message) => false;
+
+  /// 这条用户消息是否已经收入题库。
+  bool isQuestionSaved(ChatMessage message) => false;
+
+  /// 提案引用到的材料主键到标题的映射。
+  Map<String, String> get materialTitles => const {};
+
+  /// 编辑超长记忆后再记下；为空时超长记忆按钮禁用。
+  void Function(MemoryItemView item)? get onEditMemory => null;
+
+  /// 从一条题目提案移除误挂的照片；为空时不显示移除入口。
+  void Function(PendingQuestionProposal proposal, String imageHash)?
+  get onRemoveProposalImage => null;
 
   void acceptMemory(MemoryItemView item);
   void dismissMemory(MemoryItemView item);
@@ -289,9 +284,6 @@ abstract class BuddyTimelineAdapter {
 
   /// 题目卡菜单：以这道题新建一条待办。
   void createItemForQuestion(Question question) {}
-
-  /// 纯文字讨论的占位题目卡：沿用最近一次提问收进题库并进入题目页。
-  void answerPrompt(String stem) {}
 
   void undoChange(AppliedChange change) {}
 }
@@ -591,7 +583,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
           progressive: progressive,
           onOpenCitation: adapter.openCitation,
           onSaveAsNote: adapter.onSaveAsNote,
+          onAddToQuestion: adapter.onAddToQuestion,
           noteSaved: adapter.isNoteSaved(message),
+          questionSaved: adapter.isQuestionSaved(message),
         ),
       ),
       BuddyStreamingEntry(
@@ -621,6 +615,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
           onAccept: () => adapter.acceptMemory(item),
           onDismiss: () => adapter.dismissMemory(item),
           onUndo: () => adapter.undoMemory(item),
+          onEdit: adapter.onEditMemory == null
+              ? null
+              : () => adapter.onEditMemory!(item),
         ),
       ),
       BuddyUnsupportedProposalEntry(:final proposal) => UnsupportedProposalCard(
@@ -631,6 +628,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
       ),
       BuddyProposalEntry(:final proposal) => QuestionProposalCard(
         proposals: [proposal],
+        imagePath: adapter.imagePath,
+        materialTitles: adapter.materialTitles,
+        onRemoveImage: adapter.onRemoveProposalImage,
         onAccept: adapter.acceptProposals,
         onEditStem: adapter.editProposalStem,
         onDefer: adapter.deferProposal,
@@ -638,6 +638,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
       ),
       BuddyProposalGroupEntry(:final proposals) => QuestionProposalCard(
         proposals: proposals,
+        imagePath: adapter.imagePath,
+        materialTitles: adapter.materialTitles,
+        onRemoveImage: adapter.onRemoveProposalImage,
         onAccept: adapter.acceptProposals,
         onEditStem: adapter.editProposalStem,
         onDefer: adapter.deferProposal,
@@ -651,13 +654,6 @@ class BuddyTimelineEntryView extends StatelessWidget {
         ],
         onAnswer: () => adapter.openQuestion(question),
         onCreateItem: () => adapter.createItemForQuestion(question),
-      ),
-      BuddyPromptQuestionEntry(:final stem, :final imageHashes) => QuestionCard(
-        stem: stem,
-        mastery: null,
-        stemMaxLines: 2,
-        imagePaths: [for (final hash in imageHashes) adapter.imagePath(hash)],
-        onAnswer: () => adapter.answerPrompt(stem),
       ),
       BuddyChangesEntry(:final changes) => ChangeReceiptCard(
         changes: changes,

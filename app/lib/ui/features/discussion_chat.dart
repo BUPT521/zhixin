@@ -914,72 +914,97 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
             message.id,
     };
     final notice = _state._replyNotice();
-    // 题目卡：已经关联到这条讨论的题目一张卡；还没有关联题目时，用最近一次
-    // 提问生成占位卡，点“去作答”沿用原先的开始作答流程把提问收进题库。
-    final questionEntries = <BuddyTimelineEntry>[
-      for (final question in _c.questions) BuddyQuestionEntry(question),
-    ];
-    if (questionEntries.isEmpty &&
-        _c.proposals.isEmpty &&
-        !_c.reply.streaming &&
-        !_c.reply.sending) {
-      final record = _c.record;
-      final lastUser = _c.messages.reversed
-          .where(
-            (message) =>
-                message.role == MessageRole.user &&
-                message.content.trim().isNotEmpty,
-          )
-          .firstOrNull;
-      if (record != null && lastUser != null) {
-        final savedStem = record.lastUserMessage?.trim() ?? '';
-        final stem = savedStem.isNotEmpty ? savedStem : lastUser.content.trim();
-        if (stem.isNotEmpty) {
-          questionEntries.add(
-            BuddyPromptQuestionEntry(
-              messageId: lastUser.id,
-              stem: stem,
-              imageHashes: lastUser.imageHashes,
-            ),
-          );
-        }
-      }
-    }
-    // 同一条回答里识别出的题目合在一张提案卡里，逐题勾选。
+    final visibleMessageIds = <String>{
+      for (final message in _c.messages)
+        if (!hiddenAssistantIds.contains(message.id)) message.id,
+    };
+    // 各类由消息产出的卡片都尽量挂在原消息下方；没有消息归属或原消息不在当前
+    // 已加载列表里的条目，继续兜底排在时间线末尾，避免旧数据丢失。
     final proposalGroups = <String, List<PendingQuestionProposal>>{};
+    final orphanProposals = <PendingQuestionProposal>[];
     for (final proposal in _c.proposals) {
       if (hiddenAssistantIds.contains(proposal.messageId)) continue;
-      proposalGroups.putIfAbsent(proposal.messageId, () => []).add(proposal);
+      if (visibleMessageIds.contains(proposal.messageId)) {
+        proposalGroups.putIfAbsent(proposal.messageId, () => []).add(proposal);
+      } else {
+        orphanProposals.add(proposal);
+      }
+    }
+    final memoryByMessage = <String, List<MemoryItemView>>{};
+    final orphanMemories = <MemoryItemView>[];
+    for (final item in _c.memoryItems) {
+      final messageId = item.messageId;
+      if (messageId != null && hiddenAssistantIds.contains(messageId)) continue;
+      if (messageId != null && visibleMessageIds.contains(messageId)) {
+        memoryByMessage.putIfAbsent(messageId, () => []).add(item);
+      } else {
+        orphanMemories.add(item);
+      }
+    }
+    final questionsByMessage = <String, List<Question>>{};
+    final orphanQuestions = <Question>[];
+    for (final question in _c.questions) {
+      final originMessageId = question.originMessageId;
+      if (originMessageId != null &&
+          hiddenAssistantIds.contains(originMessageId)) {
+        continue;
+      }
+      if (originMessageId != null &&
+          visibleMessageIds.contains(originMessageId)) {
+        questionsByMessage.putIfAbsent(originMessageId, () => []).add(question);
+      } else {
+        orphanQuestions.add(question);
+      }
+    }
+    final changesByMessage = <String, List<AppliedChange>>{};
+    final orphanChanges = <AppliedChange>[];
+    if (hiddenAssistantIds.isEmpty) {
+      for (final change in _c.changes) {
+        final messageId = change.messageId;
+        if (messageId != null && visibleMessageIds.contains(messageId)) {
+          changesByMessage.putIfAbsent(messageId, () => []).add(change);
+        } else {
+          orphanChanges.add(change);
+        }
+      }
     }
     return [
       for (final message in _c.messages) ...[
         if (!hiddenAssistantIds.contains(message.id) && !_blankAnswer(message))
           BuddyMessageEntry(message: message),
-        // 本版本不认识种类或状态的提案按只读灰卡挂在原消息下方（清单 A2）。
-        if (message.role == MessageRole.assistant &&
-            !hiddenAssistantIds.contains(message.id))
-          for (final (index, proposal)
-              in (message.payload?.unsupportedProposals ??
-                      const <ChatProposal>[])
-                  .indexed)
-            BuddyUnsupportedProposalEntry(
-              messageId: message.id,
-              index: index,
-              proposal: proposal,
-            ),
-        // 批改消息里的建议标签提案在题目页采用或忽略；讨论页只给只读卡片，
-        // 从讨论页打开求助线程时也能看到这条建议（清单 B21）。
-        if (message.role == MessageRole.assistant &&
-            !hiddenAssistantIds.contains(message.id))
-          for (final (index, proposal)
-              in (message.payload?.tagProposals ?? const <ChatProposal>[])
-                  .indexed)
-            if (proposal.statusKnown && tagProposalNames(proposal).isNotEmpty)
-              BuddyTagProposalEntry(
+        if (!hiddenAssistantIds.contains(message.id)) ...[
+          // 本版本不认识种类或状态的提案按只读灰卡挂在原消息下方（清单 A2）。
+          if (message.role == MessageRole.assistant)
+            for (final (index, proposal)
+                in (message.payload?.unsupportedProposals ??
+                        const <ChatProposal>[])
+                    .indexed)
+              BuddyUnsupportedProposalEntry(
                 messageId: message.id,
                 index: index,
                 proposal: proposal,
               ),
+          // 批改消息里的建议标签提案在题目页采用或忽略；讨论页只给只读卡片，
+          // 从讨论页打开求助线程时也能看到这条建议（清单 B21）。
+          if (message.role == MessageRole.assistant)
+            for (final (index, proposal)
+                in (message.payload?.tagProposals ?? const <ChatProposal>[])
+                    .indexed)
+              if (proposal.statusKnown && tagProposalNames(proposal).isNotEmpty)
+                BuddyTagProposalEntry(
+                  messageId: message.id,
+                  index: index,
+                  proposal: proposal,
+                ),
+          if (memoryByMessage[message.id] case final items?)
+            for (final item in items) BuddyMemoryEntry(item),
+          if (proposalGroups[message.id] case final group?)
+            BuddyProposalGroupEntry(group),
+          if (questionsByMessage[message.id] case final qs?)
+            for (final question in qs) BuddyQuestionEntry(question),
+          if (changesByMessage[message.id] case final changes?)
+            BuddyChangesEntry(changes),
+        ],
       ],
       if (streaming)
         BuddyStreamingEntry(
@@ -988,13 +1013,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
           settling: _c.reply.settling,
           fadeBudget: _c.reply.fadeBudget,
         ),
-      for (final item in _c.memoryItems)
-        if (!hiddenAssistantIds.contains(item.messageId))
-          BuddyMemoryEntry(item),
-      for (final group in proposalGroups.values) BuddyProposalGroupEntry(group),
-      ...questionEntries,
-      if (_c.changes.isNotEmpty && hiddenAssistantIds.isEmpty)
-        BuddyChangesEntry(_c.changes),
+      for (final item in orphanMemories) BuddyMemoryEntry(item),
+      if (orphanProposals.isNotEmpty) BuddyProposalGroupEntry(orphanProposals),
+      for (final question in orphanQuestions) BuddyQuestionEntry(question),
+      if (orphanChanges.isNotEmpty) BuddyChangesEntry(orphanChanges),
       ?notice,
     ];
   }
@@ -1121,17 +1143,21 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   }
 
   @override
-  void answerPrompt(String stem) {
-    _c.startAnswering(
-      _state.context,
-      planItemId: _state.widget.planItemId,
-      stem: stem,
-    );
-  }
-
-  @override
   void acceptMemory(MemoryItemView item) =>
       _c.acceptMemory(_state.context, item);
+
+  @override
+  void Function(MemoryItemView item)? get onEditMemory =>
+      (item) => _c.editMemory(_state.context, item);
+
+  @override
+  Map<String, String> get materialTitles => _c.materialTitles;
+
+  @override
+  void Function(PendingQuestionProposal proposal, String imageHash)?
+  get onRemoveProposalImage =>
+      (proposal, hash) =>
+          _c.removeProposalImage(_state.context, proposal, hash);
 
   @override
   void dismissMemory(MemoryItemView item) =>
@@ -1145,11 +1171,23 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       (message) => _c.saveAsNote(_state.context, message);
 
   @override
+  ValueChanged<ChatMessage>? get onAddToQuestion =>
+      (message) => _c.startAnswering(
+        _state.context,
+        planItemId: _state.widget.planItemId,
+        message: message,
+      );
+
+  @override
   bool isNoteSaved(ChatMessage message) {
     final receiptId = message.payload?.noteReceiptId;
     if (receiptId == null) return false;
     return _c.changes.any((change) => change.receiptId == receiptId);
   }
+
+  @override
+  bool isQuestionSaved(ChatMessage message) =>
+      _c.questions.any((question) => question.originMessageId == message.id);
 
   @override
   void acceptProposal(PendingQuestionProposal proposal) =>
@@ -1168,11 +1206,8 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       _c.editProposalStem(_state.context, proposal);
 
   @override
-  Future<void> acceptProposals(List<PendingQuestionProposal> proposals) async {
-    for (final proposal in proposals) {
-      await _c.acceptProposal(_state.context, proposal);
-    }
-  }
+  Future<void> acceptProposals(List<PendingQuestionProposal> proposals) =>
+      _c.acceptProposals(_state.context, proposals);
 
   @override
   void undoChange(AppliedChange change) =>

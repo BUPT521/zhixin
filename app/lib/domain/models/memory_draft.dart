@@ -55,12 +55,13 @@ class MemoryDraft {
   ]);
 
   MemoryDraft copyWith({
+    String? content,
     MemoryCardStatus? status,
     String? receiptId,
     bool clearReceiptId = false,
   }) => MemoryDraft(
     extras: extras,
-    content: content,
+    content: content ?? this.content,
     isPinned: isPinned,
     validUntil: validUntil,
     source: source,

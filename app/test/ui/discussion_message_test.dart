@@ -178,6 +178,8 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       colors.attention,
     );
     final quote = find.text('概率只在所给事件中重新计算。');
+    // 待核实说明在收起态直接露出，避免收起时忽略。
+    expect(find.textContaining('与材料原文对不上'), findsOneWidget);
     // 收起时不建引文正文，展开之后才放进树里。
     expect(quote, findsNothing);
 
@@ -548,5 +550,43 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     for (final fade in fades) {
       expect(fade.opacity.value, 1);
     }
+  });
+
+  testWidgets('用户消息显示复制与已收入反馈，未知角色不显示转存为笔记', (tester) async {
+    await tester.pumpWidget(
+      app(
+        Column(
+          children: [
+            DiscussionMessage(
+              message: const ChatMessage(
+                id: 'u1',
+                conversationId: 'c1',
+                role: MessageRole.user,
+                content: '求解这道极限题',
+              ),
+              imagePath: (path) => path,
+              onSaveAsNote: (_) {},
+              onAddToQuestion: (_) {},
+              questionSaved: true,
+            ),
+            DiscussionMessage(
+              message: const ChatMessage(
+                id: 'x1',
+                conversationId: 'c1',
+                role: MessageRole.unknown,
+                content: '系统说明',
+              ),
+              imagePath: (path) => path,
+              onSaveAsNote: (_) {},
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.bySemanticsLabel('复制消息'), findsOneWidget);
+    expect(find.text('已收入'), findsOneWidget);
+    expect(find.text('转存为笔记'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -1026,9 +1026,9 @@ void main() {
       ),
     );
     await settle(tester);
-    await tester.ensureVisible(find.text('去作答'));
+    await tester.ensureVisible(find.text('收入题库'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('去作答'));
+    await tester.tap(find.text('收入题库'));
     await settle(tester);
     final opened = tester.widget<LearningPage>(find.byType(LearningPage));
     expect(opened.fromDiscussion, isTrue);

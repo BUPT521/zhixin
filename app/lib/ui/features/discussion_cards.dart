@@ -12,6 +12,7 @@ import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
+import '../../domain/models/memory.dart' show formatMemoryValidUntil;
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show QuestionMastery;
 import '../shared/image_preview.dart';
@@ -124,7 +125,7 @@ class ProposalCard extends StatelessWidget {
 /// 题目卡：题干摘要、掌握度四格与文字、进入整页作答的入口。
 ///
 /// 讨论里已关联到这条记录的题目一张卡；纯文字讨论还没有题目时，同一张卡用
-/// “按这段提问作答”的入口承接原先顶栏的开始作答，点按后才把提问收进题库。
+/// 讨论页里的一张题目卡：对应已经关联到这条讨论的独立题目。
 class QuestionCard extends StatelessWidget {
   const QuestionCard({
     super.key,
@@ -140,12 +141,10 @@ class QuestionCard extends StatelessWidget {
 
   final String stem;
 
-  /// 题目的掌握度；为空表示这还只是一段提问、没有收进题库（占位卡），右上角
-  /// 写“未收入题库”，不画掌握度四格——还没收的题谈不上“未掌握”。
-  final QuestionMastery? mastery;
+  /// 题目的掌握度，按四档刻度与文字展示。
+  final QuestionMastery mastery;
 
-  /// 题干最多显示几行。占位卡的题干就是正上方用户自己发的那条消息，只留两行
-  /// 让人认出是哪一段，不再把同一段话整段重复一遍。
+  /// 题干最多显示几行。
   final int stemMaxLines;
   final VoidCallback onAnswer;
 
@@ -163,9 +162,7 @@ class QuestionCard extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     final mastery = this.mastery;
-    final label = mastery == null
-        ? '未收入题库'
-        : mastery == QuestionMastery.unknown
+    final label = mastery == QuestionMastery.unknown
         ? QuestionMastery.unmastered.label
         : mastery.label;
     final hasMenu = onCreateItem != null;
@@ -185,16 +182,14 @@ class QuestionCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (mastery != null) ...[
-                ZhixinMasteryTicks(
-                  mastery: mastery,
-                  compact: true,
-                  width: 8,
-                  height: 6,
-                  gap: 3,
-                ),
-                SizedBox(width: theme.space.tight),
-              ],
+              ZhixinMasteryTicks(
+                mastery: mastery,
+                compact: true,
+                width: 8,
+                height: 6,
+                gap: 3,
+              ),
+              SizedBox(width: theme.space.tight),
               Text(
                 label,
                 style: theme.text.bodySmall.copyWith(
@@ -323,12 +318,16 @@ class MemoryCard extends StatelessWidget {
     required this.onAccept,
     required this.onDismiss,
     required this.onUndo,
+    this.onEdit,
   });
 
   final MemoryItemView item;
   final VoidCallback onAccept;
   final VoidCallback onDismiss;
   final VoidCallback onUndo;
+
+  /// 超长时弹出编辑对话框删减后再记下；为空且超长时主按钮禁用。
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -351,16 +350,38 @@ class MemoryCard extends StatelessWidget {
     // 来源用领域标签：卡片与记忆页对同一条记忆说同一个词。
     final source = draft.source == MemorySource.user ? '你说的' : '对话中整理';
     final valid = draft.validLabel;
+    final previous = draft.previous;
+    final pinnedChanged =
+        action == MemoryCardAction.update &&
+        previous != null &&
+        previous.isPinned != draft.isPinned;
+    final previousValid = previous == null
+        ? null
+        : formatMemoryValidUntil(previous.validUntil);
+    final validChanged =
+        action == MemoryCardAction.update &&
+        previousValid != null &&
+        previousValid != valid;
+    final metaParts = <String>[
+      if (pinnedChanged)
+        '常驻：${previous.isPinned ? '是' : '否'} → ${draft.isPinned ? '是' : '否'}'
+      else if (draft.isPinned)
+        '常驻',
+      source,
+      if (validChanged) '有效期：$previousValid → $valid' else valid,
+    ];
     final title = switch (action) {
       MemoryCardAction.add => '建议记住',
       MemoryCardAction.update => '建议修改记忆',
       MemoryCardAction.delete => '建议删除记忆',
     };
-    final acceptLabel = switch (action) {
-      MemoryCardAction.add => '记下',
-      MemoryCardAction.update => '保存修改',
-      MemoryCardAction.delete => '删除',
-    };
+    final acceptLabel = draft.tooLong
+        ? '编辑后记下'
+        : switch (action) {
+            MemoryCardAction.add => '记下',
+            MemoryCardAction.update => '保存修改',
+            MemoryCardAction.delete => '删除',
+          };
     final dismissLabel = switch (action) {
       MemoryCardAction.add => '不记',
       MemoryCardAction.update => '不改',
@@ -375,7 +396,7 @@ class MemoryCard extends StatelessWidget {
               ? forui.FButtonVariant.destructive
               : forui.FButtonVariant.primary,
           mainAxisSize: MainAxisSize.min,
-          onPress: onAccept,
+          onPress: draft.tooLong ? onEdit : onAccept,
           child: Text(acceptLabel),
         ),
         forui.FButton(
@@ -386,10 +407,10 @@ class MemoryCard extends StatelessWidget {
         ),
       ],
       children: [
-        // 修改与删除都带上原文：用户要在卡片上看出改的是哪一条、删的是什么。
+        // 修改与删除都带上原文：与回执取同一个字段，前后展示一致。
         if (action == MemoryCardAction.delete)
           Text(
-            '将删除：${draft.content}',
+            '将删除：${draft.previousContent ?? draft.content}',
             key: const ValueKey('memory-card-target'),
             style: theme.text.bodyMedium,
           )
@@ -409,19 +430,102 @@ class MemoryCard extends StatelessWidget {
         ],
         if (draft.tooLong) ...[
           SizedBox(height: theme.space.xs),
-          // 超长不截半句，也不悄悄丢卡片：写明没有保存，用户可以删减后再点“记下”。
+          // 超长不截半句，也不悄悄丢卡片：写明需要编辑删减后再记下。
           Text(
-            '记忆内容超过 $memoryContentLimit 字，未保存。',
+            '记忆内容超过 $memoryContentLimit 字，请编辑删减后再记下。',
             key: const ValueKey('memory-card-too-long'),
             style: theme.text.bodySmall.copyWith(color: theme.colors.error),
           ),
         ],
         SizedBox(height: theme.space.xs),
         Text(
-          '${draft.isPinned ? '常驻 · ' : ''}$source · $valid',
+          metaParts.join(' · '),
+          key: const ValueKey('memory-card-meta'),
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 编辑超长或待修改的记忆正文；未超过字数上限且非空时才可保存。
+class MemoryContentEditorDialog extends StatefulWidget {
+  const MemoryContentEditorDialog({super.key, required this.initialContent});
+
+  final String initialContent;
+
+  @override
+  State<MemoryContentEditorDialog> createState() =>
+      _MemoryContentEditorDialogState();
+}
+
+class _MemoryContentEditorDialogState extends State<MemoryContentEditorDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialContent);
+    _controller.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() => setState(() {});
+
+  int get _length => _controller.text.trim().runes.length;
+  bool get _canSave => _length > 0 && _length <= memoryContentLimit;
+
+  void _submit() {
+    if (!_canSave) return;
+    Navigator.of(context).pop(_controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final length = _length;
+    final overLimit = length > memoryContentLimit;
+    return ZhixinDialogLayout(
+      title: const Text('编辑记忆'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          forui.FTextField(
+            key: const ValueKey('memory-edit-field'),
+            control: .managed(controller: _controller),
+            minLines: 4,
+            maxLines: 8,
+            label: const Text('记忆内容'),
+            hint: '删减到 $memoryContentLimit 字以内后再保存',
+          ),
+          SizedBox(height: theme.space.xs),
+          Text(
+            '当前 $length / $memoryContentLimit 字',
+            key: const ValueKey('memory-edit-counter'),
+            textAlign: TextAlign.end,
+            style: theme.text.caption.copyWith(
+              color: overLimit
+                  ? theme.colors.error
+                  : theme.colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(
+          context,
+          label: '保存并记下',
+          onPress: _canSave ? _submit : null,
         ),
       ],
     );
@@ -548,6 +652,9 @@ class QuestionProposalCard extends StatefulWidget {
     this.onEditStem,
     this.onDefer,
     this.onAppend,
+    this.imagePath,
+    this.materialTitles = const {},
+    this.onRemoveImage,
   });
 
   final List<PendingQuestionProposal> proposals;
@@ -563,6 +670,16 @@ class QuestionProposalCard extends StatefulWidget {
 
   /// 把某一题提案追加到已有题目（只新增本次作答）；为空时不显示入口。
   final ValueChanged<PendingQuestionProposal>? onAppend;
+
+  /// 把题图哈希解析为本机路径；为空时不渲染缩略图、改写文字数量提示。
+  final String Function(String hash)? imagePath;
+
+  /// 材料主键到标题的映射，用于在出处行展示对应材料名。
+  final Map<String, String> materialTitles;
+
+  /// 从某一道提案上移除误挂的照片；为空时不显示移除按钮。
+  final void Function(PendingQuestionProposal proposal, String imageHash)?
+  onRemoveImage;
 
   @override
   State<QuestionProposalCard> createState() => _QuestionProposalCardState();
@@ -626,9 +743,9 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
     final theme = context.zhixin;
     final proposals = widget.proposals;
     final count = proposals.length;
-    final fromPhoto = proposals.any(
-      (proposal) => proposal.draft.imageHashes.isNotEmpty,
-    );
+    final fromPhoto =
+        proposals.isNotEmpty &&
+        proposals.every((proposal) => proposal.draft.imageHashes.isNotEmpty);
     final title = fromPhoto ? '从照片里识别出 $count 道题' : '识别出 $count 道题';
     final picked = proposals
         .where((proposal) => _selected.contains(_keyOf(proposal)))
@@ -658,6 +775,11 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
             selected: _selected.contains(_keyOf(proposal)),
             enabled: !_submitting,
             onChanged: (value) => _toggle(proposal, value),
+            imagePath: widget.imagePath,
+            materialTitle: widget.materialTitles[proposal.draft.materialId],
+            onRemoveImage: widget.onRemoveImage == null
+                ? null
+                : (hash) => widget.onRemoveImage!(proposal, hash),
             onEditStem: widget.onEditStem == null
                 ? null
                 : () => widget.onEditStem!(proposal),
@@ -684,7 +806,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
   }
 }
 
-/// 提案卡里的一道题：勾选框与题干、页码、题图、标签与参考解法。
+/// 提案卡里的一道题：勾选框与题干、出处、题图、标签与默认折叠的参考解法。
 class _ProposalQuestionRow extends StatelessWidget {
   const _ProposalQuestionRow({
     super.key,
@@ -692,6 +814,9 @@ class _ProposalQuestionRow extends StatelessWidget {
     required this.selected,
     required this.enabled,
     required this.onChanged,
+    this.imagePath,
+    this.materialTitle,
+    this.onRemoveImage,
     this.onEditStem,
     this.onDefer,
     this.onAppend,
@@ -701,6 +826,9 @@ class _ProposalQuestionRow extends StatelessWidget {
   final bool selected;
   final bool enabled;
   final ValueChanged<bool> onChanged;
+  final String Function(String hash)? imagePath;
+  final String? materialTitle;
+  final ValueChanged<String>? onRemoveImage;
   final VoidCallback? onEditStem;
   final VoidCallback? onDefer;
   final VoidCallback? onAppend;
@@ -712,12 +840,20 @@ class _ProposalQuestionRow extends StatelessWidget {
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
-    final origin = [
-      if (draft.pageNo != null) '第 ${draft.pageNo} 页',
-      if (draft.imageHashes.isNotEmpty) '含 ${draft.imageHashes.length} 张题图',
+    final title = materialTitle?.trim() ?? '';
+    final source = [
+      if (title.isNotEmpty && draft.pageNo != null)
+        '《$title》第 ${draft.pageNo} 页'
+      else if (title.isNotEmpty)
+        '《$title》'
+      else if (draft.pageNo != null)
+        '第 ${draft.pageNo} 页',
+      if (imagePath == null && draft.imageHashes.isNotEmpty)
+        '含 ${draft.imageHashes.length} 张题图',
     ].join(' · ');
     final stem = draft.stem.trim().isEmpty ? '未命名题目' : draft.stem.trim();
     final hasMenu = onEditStem != null || onDefer != null || onAppend != null;
+    final resolver = imagePath;
     return Padding(
       padding: EdgeInsets.symmetric(vertical: theme.space.sm),
       child: Row(
@@ -733,43 +869,58 @@ class _ProposalQuestionRow extends StatelessWidget {
           ),
           SizedBox(width: theme.space.sm),
           Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: enabled ? () => onChanged(!selected) : null,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    stem,
-                    key: const ValueKey('question-proposal-stem'),
-                    style: theme.text.bodyMedium.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: theme.colors.onSurface,
-                    ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: enabled ? () => onChanged(!selected) : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        stem,
+                        key: const ValueKey('question-proposal-stem'),
+                        style: theme.text.bodyMedium.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: theme.colors.onSurface,
+                        ),
+                      ),
+                      if (source.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(source, style: muted),
+                      ],
+                      if (draft.suggestedTags.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '标签：${draft.suggestedTags.join('、')}',
+                          style: muted,
+                        ),
+                      ],
+                    ],
                   ),
-                  if (origin.isNotEmpty) ...[
-                    SizedBox(height: 2),
-                    Text(
-                      // 材料名称由讨论页另行显示；这里只说明这道题在第几页、带几张图。
-                      origin,
-                      style: muted,
-                    ),
-                  ],
-                  if (draft.suggestedTags.isNotEmpty) ...[
-                    SizedBox(height: 2),
-                    Text('标签：${draft.suggestedTags.join('、')}', style: muted),
-                  ],
-                  if (draft.referenceSolution.isNotEmpty) ...[
-                    SizedBox(height: 2),
-                    Text(
-                      '参考解法：${draft.referenceSolution}',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: muted,
-                    ),
-                  ],
+                ),
+                if (resolver != null && draft.imageHashes.isNotEmpty) ...[
+                  SizedBox(height: theme.space.xs),
+                  Wrap(
+                    spacing: theme.space.xs,
+                    runSpacing: theme.space.xs,
+                    children: [
+                      for (final hash in draft.imageHashes)
+                        _ProposalImageTile(
+                          path: resolver(hash),
+                          onRemove: onRemoveImage == null || !enabled
+                              ? null
+                              : () => onRemoveImage!(hash),
+                        ),
+                    ],
+                  ),
                 ],
-              ),
+                if (draft.referenceSolution.isNotEmpty) ...[
+                  SizedBox(height: theme.space.xs),
+                  _FoldedReferenceSolution(text: draft.referenceSolution),
+                ],
+              ],
             ),
           ),
           // 改题干、追加到已有题目与暂缓都是逐题的低频操作，收进行尾一个更多
@@ -805,6 +956,115 @@ class _ProposalQuestionRow extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// 提案行内的题图缩略图：点按预览大图，右上角可移除误挂的照片。
+class _ProposalImageTile extends StatelessWidget {
+  const _ProposalImageTile({required this.path, this.onRemove});
+
+  final String path;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final remove = onRemove;
+    const width = 64.0;
+    const height = 50.0;
+    return SizedBox(
+      width: width + (remove == null ? 0 : 12),
+      height: height + (remove == null ? 0 : 12),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: Semantics(
+              button: true,
+              image: true,
+              label: '查看提案题图',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => showImagePreview(context, path),
+                child: PressFeedback.scale(
+                  child: ImageThumbnail(
+                    path: path,
+                    width: width,
+                    height: height,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (remove != null)
+            Positioned(
+              top: -8,
+              right: -8,
+              child: ThumbnailRemoveButton(label: '移除误挂题图', onPressed: remove),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 提案卡里的参考解法默认折叠，避免还没做题就被剧透。
+class _FoldedReferenceSolution extends StatefulWidget {
+  const _FoldedReferenceSolution({required this.text});
+
+  final String text;
+
+  @override
+  State<_FoldedReferenceSolution> createState() =>
+      _FoldedReferenceSolutionState();
+}
+
+class _FoldedReferenceSolutionState extends State<_FoldedReferenceSolution> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final muted = theme.text.bodySmall.copyWith(
+      color: theme.colors.onSurfaceVariant,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          expanded: _open,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _open = !_open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _open ? '收起参考解法' : '参考解法',
+                    style: muted.copyWith(
+                      color: theme.colors.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_open) ...[
+          const SizedBox(height: 2),
+          Text(
+            widget.text,
+            key: const ValueKey('question-proposal-solution'),
+            style: muted,
+          ),
+        ],
+      ],
     );
   }
 }

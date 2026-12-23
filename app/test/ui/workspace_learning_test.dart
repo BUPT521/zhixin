@@ -746,7 +746,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('连续点开始作答只建立一份草稿', (tester) async {
+  testWidgets('连续点收入题库只建立一份草稿', (tester) async {
     await openApp(tester);
     final id = (await tester.runAsync(() async {
       final result = await scope!.chat.discussion.reply(text: '第 8 题求条件概率');
@@ -754,8 +754,7 @@ void main() {
     }))!;
     await pushLearning(tester, DiscussionPage(conversationId: id));
 
-    // 纯文字讨论在消息流末尾给一张占位题目卡，按钮是“去作答”。
-    final button = find.text('去作答').last;
+    final button = find.text('收入题库').last;
     await tester.ensureVisible(button);
     await tester.pumpAndSettle();
     await tester.tap(button);

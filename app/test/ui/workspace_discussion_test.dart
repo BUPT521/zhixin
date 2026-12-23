@@ -598,7 +598,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('讨论里从题目卡去作答，题目沿用这段提问', (tester) async {
+  testWidgets('讨论里点用户消息下的收入题库，题目沿用这段提问', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final conversationId = await tester.runAsync(() async {
       final result = await scope!.chat.discussion.reply(text: '第 8 题求条件概率');
@@ -616,13 +616,14 @@ void main() {
     );
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    // 顶栏不再有开始/继续作答，入口在消息流的题目卡上。
+    // 顶栏不再有开始/继续作答，没有关联题也不再自动出现占位题目卡。
     expect(find.text('开始作答'), findsNothing);
     expect(find.text('继续作答'), findsNothing);
-    expect(find.byType(QuestionCard), findsOneWidget);
+    expect(find.byType(QuestionCard), findsNothing);
+    expect(find.text('收入题库'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('去作答'));
-    await tester.tap(find.text('去作答'));
+    await tester.ensureVisible(find.text('收入题库'));
+    await tester.tap(find.text('收入题库'));
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
 
@@ -640,7 +641,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
-    // 回来之后占位卡换成已关联的题目卡，仍可继续去作答。
+    // 回来之后显示已关联的题目卡，仍可继续去作答。
     expect(find.text('继续作答'), findsNothing);
     expect(find.byType(QuestionCard), findsOneWidget);
     expect(find.text('未掌握'), findsOneWidget);
@@ -715,9 +716,10 @@ void main() {
     await reopen();
     // 同一条回答里的两道题合在一张提案卡里，逐题勾选。
     expect(find.byType(QuestionProposalCard), findsOneWidget);
-    expect(find.text('从照片里识别出 2 道题'), findsOneWidget);
-    expect(find.text('第 1 页'), findsOneWidget);
-    expect(find.text('第 2 页 · 含 1 张题图'), findsOneWidget);
+    expect(find.text('识别出 2 道题'), findsOneWidget);
+    expect(find.text('《习题集》第 1 页'), findsOneWidget);
+    expect(find.text('《习题集》第 2 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('查看提案题图'), findsOneWidget);
 
     // 取消第二道题，只收第 1 页的那一道；连点“收进题库”只提交一次。
     await tester.tap(find.text('求极限').last);
@@ -754,8 +756,8 @@ void main() {
     await reopen();
     expect(find.byType(QuestionProposalCard), findsOneWidget);
     expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
-    expect(find.text('第 2 页 · 含 1 张题图'), findsOneWidget);
-    expect(find.text('第 1 页'), findsNothing);
+    expect(find.text('《习题集》第 2 页'), findsOneWidget);
+    expect(find.text('《习题集》第 1 页'), findsNothing);
 
     await tester.tap(find.text('收进题库'));
     await tester.tap(find.text('收进题库'));

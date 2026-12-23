@@ -18,6 +18,20 @@ import '../shared/undo_feedback.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
 
+/// 一条题目提案的处理结果；批量收入时据此决定是否继续处理下一题并汇总提示。
+enum ProposalAcceptStatus { accepted, appended, cancelled, failed }
+
+class ProposalAcceptOutcome {
+  const ProposalAcceptOutcome(this.status, {this.questionId});
+
+  final ProposalAcceptStatus status;
+  final String? questionId;
+
+  bool get succeeded =>
+      status == ProposalAcceptStatus.accepted ||
+      status == ProposalAcceptStatus.appended;
+}
+
 /// 讨论页的卡片操作：开始作答、转存为笔记、记忆卡片与改动回执。
 ///
 /// 页面原来把这些流程与 State 的 setState 写在一起，建议、记忆与回执各自拼
@@ -45,12 +59,14 @@ class DiscussionCardActions {
   /// 正在转存的消息：连点“转存为笔记”时只发出一次写入。
   final Set<String> _savingNotes = {};
 
-  /// 从这条讨论开始作答：以当时最后一条用户消息为原题，作答挂在这条记录上。
+  /// 从这条讨论开始作答：指定 [message] 时按那条消息的文字与图片建题，否则以
+  /// 当时最后一条用户消息为原题。
   Future<void> startAnswering(
     BuildContext context,
     String conversationId, {
     String? planItemId,
     String? stem,
+    ChatMessage? message,
   }) async {
     if (stream.answering) return;
     stream.answering = true;
@@ -62,20 +78,49 @@ class DiscussionCardActions {
         if (context.mounted) showNotice('未找到这条讨论');
         return;
       }
-      final prompt = stem?.trim() ?? '';
-      final text = prompt.isNotEmpty
-          ? prompt
-          : (record.lastUserMessage ?? record.displayTitle);
-      final message = await scope.chat.learning.conversations.lastUserMessage(
-        conversationId,
-      );
+      final String text;
+      final List<String> imagePaths;
+      if (message != null) {
+        final existing = await scope.chat.learning.questions.ofConversation(
+          conversationId,
+        );
+        final already = existing
+            .where((question) => question.originMessageId == message.id)
+            .firstOrNull;
+        if (!context.mounted) return;
+        if (already != null) {
+          showActionToast(
+            context,
+            '这条消息已收入题库',
+            label: '去查看',
+            onPressed: () => openLearning(
+              context,
+              already.id,
+              planItemId: planItemId,
+              fromDiscussion: true,
+            ),
+          );
+          return;
+        }
+        text = message.content.trim();
+        imagePaths = message.imageHashes;
+      } else {
+        final prompt = stem?.trim() ?? '';
+        text = prompt.isNotEmpty
+            ? prompt
+            : (record.lastUserMessage ?? record.displayTitle);
+        final lastMessage = await scope.chat.learning.conversations
+            .lastUserMessage(conversationId);
+        imagePaths = lastMessage?.imageHashes ?? const [];
+      }
       final questionId = await scope.chat.learning.capture(
         stem: text,
-        imagePaths: message?.imageHashes ?? const [],
+        imagePaths: imagePaths,
         chooseDuplicate: (matches) =>
             chooseDuplicateQuestion(context, matches, text),
         goalId: record.goalId,
         conversationId: conversationId,
+        originMessageId: message?.id,
         materialId: record.materialId,
       );
       if (!context.mounted) return;
@@ -203,20 +248,25 @@ class DiscussionCardActions {
   }
 
   /// 把一条题目提案收入题库：提案编号、材料、页码与题图都按记录里的字段写入。
-  Future<void> acceptQuestionProposal(
+  Future<ProposalAcceptOutcome> acceptQuestionProposal(
     BuildContext context, {
     required String conversationId,
     required PendingQuestionProposal proposal,
+    bool notify = true,
   }) async {
     final key = '${proposal.messageId}:${proposal.proposalId}';
-    if (!_acceptingProposals.add(key)) return;
+    if (!_acceptingProposals.add(key)) {
+      return const ProposalAcceptOutcome(ProposalAcceptStatus.cancelled);
+    }
     try {
       final chat = AppScope.of(context).chat;
       final matches = await chat.learning.duplicateCandidates(
         proposal.draft.stem,
         proposal.draft.imageHashes,
       );
-      if (!context.mounted) return;
+      if (!context.mounted) {
+        return const ProposalAcceptOutcome(ProposalAcceptStatus.cancelled);
+      }
       final choice = matches.isEmpty
           ? ''
           : await chooseDuplicateQuestion(
@@ -224,7 +274,9 @@ class DiscussionCardActions {
               matches,
               proposal.draft.stem,
             );
-      if (choice == null || !context.mounted) return;
+      if (choice == null || !context.mounted) {
+        return const ProposalAcceptOutcome(ProposalAcceptStatus.cancelled);
+      }
       if (choice.isNotEmpty) {
         await chat.discussion.appendQuestionProposal(
           conversationId: conversationId,
@@ -233,7 +285,7 @@ class DiscussionCardActions {
           stem: proposal.draft.stem,
           questionId: choice,
         );
-        if (context.mounted) {
+        if (notify && context.mounted) {
           showActionToast(
             context,
             '已追加到原题',
@@ -241,7 +293,10 @@ class DiscussionCardActions {
             onPressed: () => openLearning(context, choice),
           );
         }
-        return;
+        return ProposalAcceptOutcome(
+          ProposalAcceptStatus.appended,
+          questionId: choice,
+        );
       }
       final questionId = await chat.discussion.acceptQuestionProposal(
         conversationId: conversationId,
@@ -250,12 +305,52 @@ class DiscussionCardActions {
         // 没有编号的旧提案只能按题干匹配；同题干多页时用例层会拒绝歧义。
         proposalId: proposal.proposalId.isEmpty ? null : proposal.proposalId,
       );
-      if (!context.mounted) return;
-      showActionToast(
-        context,
-        '已收入题库',
-        label: '查看题目',
-        onPressed: () => openLearning(context, questionId),
+      if (notify && context.mounted) {
+        showActionToast(
+          context,
+          '已收入题库',
+          label: '查看题目',
+          onPressed: () => openLearning(context, questionId),
+        );
+      }
+      return ProposalAcceptOutcome(
+        ProposalAcceptStatus.accepted,
+        questionId: questionId,
+      );
+    } catch (error, stack) {
+      if (context.mounted) {
+        showNotice(
+          describeFailure(
+            context,
+            error,
+            stack,
+            action: '收入这道题',
+            kind: 'discussion_accept_question',
+            kept: '提案还在讨论里',
+            next: retryNext,
+          ),
+        );
+      }
+      return const ProposalAcceptOutcome(ProposalAcceptStatus.failed);
+    } finally {
+      _acceptingProposals.remove(key);
+    }
+  }
+
+  /// 从一条题目提案里移除误挂的照片；原讨论消息图片不受影响。
+  Future<void> removeQuestionProposalImage(
+    BuildContext context, {
+    required String conversationId,
+    required PendingQuestionProposal proposal,
+    required String imageHash,
+  }) async {
+    try {
+      await AppScope.of(context).chat.discussion.removeQuestionProposalImage(
+        conversationId: conversationId,
+        messageId: proposal.messageId,
+        proposalId: proposal.proposalId,
+        imageHash: imageHash,
+        stem: proposal.draft.stem,
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -264,14 +359,12 @@ class DiscussionCardActions {
           context,
           error,
           stack,
-          action: '收入这道题',
-          kind: 'discussion_accept_question',
-          kept: '提案还在讨论里',
+          action: '移除提案题图',
+          kind: 'discussion_remove_proposal_image',
+          kept: '提案和原图还在讨论里',
           next: retryNext,
         ),
       );
-    } finally {
-      _acceptingProposals.remove(key);
     }
   }
 
@@ -409,6 +502,33 @@ class DiscussionCardActions {
         conversationId: conversationId,
         messageId: messageId,
         itemId: item.itemId,
+      ),
+      scope: 'discussion',
+      showNotice: showNotice,
+    );
+  }
+
+  /// 记忆卡片超长时先弹出编辑框删减正文，确认后再写入并更新原卡片内容。
+  Future<void> editAndAcceptMemory(
+    BuildContext context, {
+    required String conversationId,
+    required MemoryItemView item,
+  }) async {
+    final messageId = item.messageId;
+    if (messageId == null) return;
+    final edited = await showZhixinDialog<String>(
+      context: context,
+      builder: (_) =>
+          MemoryContentEditorDialog(initialContent: item.draft.content),
+    );
+    if (edited == null || !context.mounted) return;
+    await acceptMemoryCard(
+      context: context,
+      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: messageId,
+        itemId: item.itemId,
+        editedContent: edited,
       ),
       scope: 'discussion',
       showNotice: showNotice,

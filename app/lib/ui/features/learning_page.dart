@@ -38,7 +38,7 @@ import 'capture_entry.dart'
         deleteTemporaryCapture,
         kAnswerImageLimit,
         pickCaptureWithinLimit;
-import 'discussion_cards.dart' show MemoryCard;
+import 'discussion_cards.dart' show MemoryCard, MemoryContentEditorDialog;
 import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'navigation.dart';
@@ -1812,6 +1812,7 @@ class _LearningPageState extends State<LearningPage>
                 onAccept: () => unawaited(_acceptMemory(item)),
                 onDismiss: () => unawaited(_dismissMemory(item)),
                 onUndo: () => unawaited(_undoMemory(item)),
+                onEdit: () => unawaited(_editAndAcceptMemory(item)),
               ),
             ),
           );
@@ -2274,6 +2275,32 @@ class _LearningPageState extends State<LearningPage>
         conversationId: convId,
         messageId: messageId,
         itemId: item.itemId,
+      ),
+      scope: 'learning',
+      showNotice: (notice) => setState(() => _failure = notice),
+    );
+  }
+
+  Future<void> _editAndAcceptMemory(MemoryItemView item) async {
+    final messageId = item.messageId;
+    final convId = _recentMessages
+        .where((m) => m.id == messageId)
+        .firstOrNull
+        ?.conversationId;
+    if (convId == null || messageId == null || messageId.isEmpty) return;
+    final edited = await showZhixinDialog<String>(
+      context: context,
+      builder: (_) =>
+          MemoryContentEditorDialog(initialContent: item.draft.content),
+    );
+    if (edited == null || !mounted) return;
+    await acceptMemoryCard(
+      context: context,
+      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
+        conversationId: convId,
+        messageId: messageId,
+        itemId: item.itemId,
+        editedContent: edited,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),
