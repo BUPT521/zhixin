@@ -242,28 +242,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('键盘起落时输入条在原停靠位与键盘上沿之间，不沉底再跳回', (tester) async {
+  testWidgets('键盘起落时输入条平滑衔接停靠位与键盘上沿，不骤停也不沉底', (tester) async {
     const screenHeight = 924.0;
     await openApp(tester, size: const Size(424, screenHeight));
     addTearDown(tester.view.resetViewInsets);
     final composer = find.byType(ComposerFrame);
     final resting = tester.getRect(composer);
-    final restingBottom = resting.bottom;
+    final restingDistance = screenHeight - resting.bottom;
 
-    double expectedBottom(double keyboard) {
-      final riding = screenHeight - keyboard - 8;
-      return riding < restingBottom ? riding : restingBottom;
-    }
+    double expectedBottom(double keyboard) =>
+        screenHeight -
+        smoothComposerBottom(
+          keyboardHeight: keyboard,
+          restingBottom: restingDistance,
+          gap: 8,
+        );
 
-    // 键盘抬起：先停在原位，等键盘上沿进入八点间距之后才随它上升；任何一步都不往下沉。
+    // 键盘抬起：先停在原位，在交界过渡带内平滑加速贴近键盘上沿，不低于原位。
+    double? previousBottom;
+    double? previousStep;
+    var maxStepJump = 0.0;
     for (final keyboard in const [
+      0.0,
       20.0,
       40.0,
       60.0,
       80.0,
-      90.0,
-      96.0,
+      100.0,
       120.0,
+      140.0,
+      160.0,
       200.0,
       364.0,
     ]) {
@@ -273,34 +281,90 @@ void main() {
       expect(
         bottom,
         closeTo(expectedBottom(keyboard), 0.5),
-        reason: '键盘抬到 $keyboard 时输入条底边不得低于原位，也不得离键盘超过必要间距',
+        reason: '键盘抬到 $keyboard 时输入条底边应符合平滑衔接曲线',
       );
-      expect(bottom, lessThanOrEqualTo(restingBottom + 0.01));
+      expect(bottom, lessThanOrEqualTo(resting.bottom + 0.01));
+      expect(bottom, lessThanOrEqualTo(screenHeight - keyboard - 8 + 0.01));
+      if (keyboard >= 160.0) {
+        expect(
+          bottom,
+          closeTo(screenHeight - keyboard - 8, 0.5),
+          reason: '键盘完全越过过渡带后应精确贴合键盘上沿 8 点间距',
+        );
+      }
+      if (previousBottom != null && keyboard <= 160.0) {
+        final step = previousBottom - bottom;
+        if (previousStep != null) {
+          maxStepJump = (step - previousStep).abs() > maxStepJump
+              ? (step - previousStep).abs()
+              : maxStepJump;
+        }
+        previousStep = step;
+      }
+      previousBottom = bottom;
     }
+    // 等步长推进（每 20 点）时相邻两段位移差平稳，没有折角处的速度跳变。
+    expect(maxStepJump, lessThan(8.0));
 
-    // 键盘落下：到原位就停住，直到键盘完全收起都留在原位。
+    // 键盘落下：先贴着键盘回落，进入过渡带后减速停稳在原停靠位。
     for (final keyboard in const [
       300.0,
       240.0,
       160.0,
       120.0,
       100.0,
-      96.0,
+      80.0,
       60.0,
+      40.0,
       20.0,
       0.0,
     ]) {
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
       await tester.pump();
+      final bottom = tester.getRect(composer).bottom;
       expect(
-        tester.getRect(composer).bottom,
+        bottom,
         closeTo(expectedBottom(keyboard), 0.5),
-        reason: '键盘落到 $keyboard 时输入条不得继续下沉，也不得在收起后跳起',
+        reason: '键盘落到 $keyboard 时输入条应平稳减速回到原停靠位',
       );
+      expect(bottom, lessThanOrEqualTo(resting.bottom + 0.01));
     }
 
     expect(tester.getRect(composer), resting);
+    // 合成层平移后静息位点击命中仍落在绘制位置上，可正常聚焦输入。
+    await tester.tap(find.byKey(const ValueKey('now-composer-input')));
+    await tester.pump();
+    final inputFocus = tester
+        .widget<forui.FTextField>(
+          find.byKey(const ValueKey('now-composer-input')),
+        )
+        .focusNode;
+    expect(inputFocus?.hasFocus, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  test('smoothComposerBottom 在减少动态效果或无过渡空间时退回分段取大值', () {
+    expect(
+      smoothComposerBottom(
+        keyboardHeight: 77,
+        restingBottom: 85,
+        gap: 8,
+        reduceMotion: true,
+      ),
+      85,
+    );
+    expect(
+      smoothComposerBottom(keyboardHeight: 77, restingBottom: 8, gap: 8),
+      85,
+    );
+    // 过渡带中点高于停靠位与键盘上沿，但额外留白不超过四分之三个过渡半宽。
+    final midpoint = smoothComposerBottom(
+      keyboardHeight: 77,
+      restingBottom: 85,
+      gap: 8,
+    );
+    expect(midpoint, greaterThan(85));
+    expect(midpoint - 85, closeTo(12, 0.01));
   });
 
   testWidgets('首页短提示避让底部输入条，切到其余栏目时回到仅避让底栏', (tester) async {

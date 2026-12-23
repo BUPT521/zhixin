@@ -313,50 +313,49 @@ class _NowPageState extends State<NowPage>
           _homeBody(context, theme, home, bounded: bounded, loading: loading),
     );
     final composer = _floatingComposer(context, theme, bounded: bounded);
+    final header = DialogueHeader(onSearch: _openSearch);
+    Widget buildPage(Widget? currentHeader) => ColoredBox(
+      color: theme.colors.surface,
+      // 平板横屏按两栏排，放宽到 [dashboardMaxWidth]，不在 720 里挤两栏、
+      // 两边各空出两百多点。
+      child: PageWidthScope(
+        maxWidth: dashboardMaxWidth,
+        child: TabScaffold(
+          primaryScrollController: _scroll,
+          header: currentHeader,
+          child: PageWidth(
+            // 矮窗口按输入区实际高度分配剩余空间，滚动和点击都止于输入区上沿。
+            child: bounded
+                ? SafeArea(
+                    bottom: false,
+                    child: Column(
+                      children: [
+                        Expanded(child: content),
+                        composer,
+                      ],
+                    ),
+                  )
+                : Stack(
+                    children: [
+                      Positioned.fill(child: content),
+                      Positioned.fill(child: composer),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+    // 常规竖屏与平板下顶栏不会随键盘高度显隐，跳过 LayoutBuilder，避免键盘
+    // 起落的每一帧都重建整页骨架、玻璃搜索胶囊与滚动容器。
+    if (!bounded) return buildPage(header);
     return LayoutBuilder(
       builder: (context, constraints) {
         // 横屏键盘弹起后可能只剩一行输入区，优先保留编辑和发送操作。
         final hideHeader =
-            bounded &&
             constraints.maxHeight < MediaQuery.sizeOf(context).height &&
             constraints.maxHeight - MediaQuery.paddingOf(context).vertical <
                 150;
-        return ColoredBox(
-          color: theme.colors.surface,
-          // 平板横屏按两栏排，放宽到 [dashboardMaxWidth]，不在 720 里挤两栏、
-          // 两边各空出两百多点。
-          child: PageWidthScope(
-            maxWidth: dashboardMaxWidth,
-            child: TabScaffold(
-              primaryScrollController: _scroll,
-              header: hideHeader ? null : DialogueHeader(onSearch: _openSearch),
-              child: PageWidth(
-                // 矮窗口按输入区实际高度分配剩余空间，滚动和点击都止于输入区上沿。
-                child: bounded
-                    ? SafeArea(
-                        bottom: false,
-                        child: Column(
-                          children: [
-                            Expanded(child: content),
-                            composer,
-                          ],
-                        ),
-                      )
-                    : Stack(
-                        children: [
-                          Positioned.fill(child: content),
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: composer,
-                          ),
-                        ],
-                      ),
-              ),
-            ),
-          ),
-        );
+        return buildPage(hideHeader ? null : header);
       },
     );
   }
@@ -623,8 +622,8 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，键盘进入它的停靠范围后贴着
-  /// 键盘上沿升起，收起时回到停靠位就停住。
+  /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，随键盘进入过渡区后平滑
+  /// 贴合键盘上沿升降，落回停靠位时减速停稳。
   Widget _floatingComposer(
     BuildContext context,
     ZhixinTheme theme, {
@@ -633,6 +632,7 @@ class _NowPageState extends State<NowPage>
     return _KeyboardRidingComposer(
       activeTab: widget.activeTab,
       tabIndex: widget.tabIndex,
+      bounded: bounded,
       onHeightChanged: _composerClearance.report,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -666,21 +666,52 @@ class _NowPageState extends State<NowPage>
   }
 }
 
+/// 输入条在停靠位与“贴合键盘上沿”之间过渡的半宽，避免速度突变。
+const double _keyboardBlendRadius = 64.0;
+
+/// 计算输入条底边离屏幕底边的目标距离。
+///
+/// 在停靠位与 `keyboardHeight + gap` 的交界附近以二阶连续曲线衔接，让位移速度与
+/// 加速度都在两端平滑归零：升起时温和起步，回落时先减速再落稳在停靠位；两端之外
+/// 精确停在 [restingBottom] 或 `keyboardHeight + gap`，任何时候都不低于停靠位，
+/// 也不侵入键盘上方的最小间距。系统开启“减少动态效果”时退回直接分段取大值。
+@visibleForTesting
+double smoothComposerBottom({
+  required double keyboardHeight,
+  required double restingBottom,
+  required double gap,
+  bool reduceMotion = false,
+}) {
+  final hard = math.max(restingBottom, keyboardHeight + gap);
+  if (reduceMotion) return hard;
+  final blend = math.min(restingBottom - gap, _keyboardBlendRadius);
+  if (blend <= 0) return hard;
+  final offset = (keyboardHeight + gap) - restingBottom;
+  if (offset <= -blend) return restingBottom;
+  if (offset >= blend) return keyboardHeight + gap;
+  final t = (offset + blend) / (2 * blend);
+  return restingBottom + blend * t * t * t * (2 - t);
+}
+
 /// 首屏输入条在键盘起落时的纵向定位。
 ///
-/// 输入条底边以静息时的停靠位为上限向键盘靠拢：键盘上沿还低于停靠位时留在原位，
-/// 进入最小间距后贴着键盘上沿一起升降。这样键盘抬起时不会先把输入条拉到
-/// 下半屏，收起时也在回到原位后就停住，不会沉到屏幕底边再跳回停靠位。
+/// 纵向位置由 [smoothComposerBottom] 决定；常规悬浮布局（[bounded] 为假）
+/// 在 [RepaintBoundary] 内通过 `Transform.translate` 跟随合成层移动，不逐帧
+/// 修改外边距触发布局重排与阴影重绘。外层 `Align` 铺满容器，保证变换后的点击
+/// 命中仍落在输入条绘制位置上；矮窗口列布局（[bounded] 为真）仍用内边距占位，
+/// 确保上方滚动区不会落到输入条下面。
 class _KeyboardRidingComposer extends StatelessWidget {
   const _KeyboardRidingComposer({
     required this.activeTab,
     required this.tabIndex,
+    required this.bounded,
     required this.onHeightChanged,
     required this.child,
   });
 
   final ValueListenable<int> activeTab;
   final int tabIndex;
+  final bool bounded;
   final ValueChanged<double> onHeightChanged;
   final Widget child;
 
@@ -691,25 +722,49 @@ class _KeyboardRidingComposer extends StatelessWidget {
     final keyboardHeight = scope?.height ?? media.viewInsets.bottom;
     final restingBottom = scope?.restingBottom ?? media.padding.bottom;
     final gap = context.zhixin.space.sm;
-    final bottomInset = math.max(restingBottom - keyboardHeight, gap);
+    final targetBottom = smoothComposerBottom(
+      keyboardHeight: keyboardHeight,
+      restingBottom: restingBottom,
+      gap: gap,
+      reduceMotion: context.reduceMotion,
+    );
     final extraAboveSafe = math.max(
       0.0,
-      (keyboardHeight + bottomInset) -
-          math.max(media.viewPadding.bottom, keyboardHeight),
+      targetBottom - math.max(media.viewPadding.bottom, keyboardHeight),
     );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(nowPageInset, 0, nowPageInset, bottomInset),
-      child: ValueListenableBuilder<int>(
-        valueListenable: activeTab,
-        builder: (context, active, child) => ZhixinToastClearance(
-          active: active == tabIndex,
-          ridesAboveKeyboard: true,
-          includesBottomPadding: false,
-          extraClearanceAboveSafe: extraAboveSafe,
-          onHeightChanged: onHeightChanged,
-          child: child!,
+    final tracked = ValueListenableBuilder<int>(
+      valueListenable: activeTab,
+      builder: (context, active, child) => ZhixinToastClearance(
+        active: active == tabIndex,
+        ridesAboveKeyboard: true,
+        includesBottomPadding: false,
+        extraClearanceAboveSafe: extraAboveSafe,
+        onHeightChanged: onHeightChanged,
+        child: child!,
+      ),
+      child: child,
+    );
+    if (bounded) {
+      final bottomInset = math.max(0.0, targetBottom - keyboardHeight);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          nowPageInset,
+          0,
+          nowPageInset,
+          bottomInset,
         ),
-        child: child,
+        child: tracked,
+      );
+    }
+    final liftAboveGap = math.max(0.0, targetBottom - (keyboardHeight + gap));
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: Transform.translate(
+        offset: Offset(0, -liftAboveGap),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(nowPageInset, 0, nowPageInset, gap),
+          child: RepaintBoundary(child: tracked),
+        ),
       ),
     );
   }
