@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -59,25 +60,30 @@ func TestOpenGateForwardsStreamAtFullSpeed(t *testing.T) {
 		return bytes.NewReader(raw)
 	}
 
-	start := time.Now()
-	appResp := env.c.Do(http.MethodPost, "/v1/llm/responses", token, body(), nil)
-	appElapsed := time.Since(start)
-	_ = testutil.ReadBody(t, appResp)
-	if appResp.StatusCode != http.StatusOK {
-		t.Fatalf("app stream: %d", appResp.StatusCode)
-	}
-
-	start = time.Now()
-	openResp := env.c.Do(http.MethodPost, "/v1/open/responses", apiKey, body(), nil)
-	openElapsed := time.Since(start)
-	if openResp.StatusCode != http.StatusOK {
-		data := testutil.ReadBody(t, openResp)
-		t.Fatalf("open stream: %d %s", openResp.StatusCode, data)
-	}
-	_ = testutil.ReadBody(t, openResp)
-
-	if diff := appElapsed - openElapsed; diff < 150*time.Millisecond {
-		t.Fatalf("应用门应当比开放门多出摊开正文的等待（应用 %v，开放 %v）", appElapsed, openElapsed)
+	// 两次请求的鉴权、数据库和调度耗时各不相同。固定代理时钟让六个增量
+	// 属于同一次突发。每段 20 字按每秒 240 字计算，第三次等待耗尽 200 ms
+	// 的预算。这里核对两扇门各自的等待次数，等待时长由 TestStreamTiming 核对。
+	now := time.Now()
+	env.proxy.now = func() time.Time { return now }
+	var logs bytes.Buffer
+	env.proxy.log = slog.New(slog.NewJSONHandler(&logs, nil))
+	for _, tc := range []struct {
+		path, credential string
+		wantWaits        int
+	}{
+		{"/v1/llm/responses", token, 3},
+		{"/v1/open/responses", apiKey, 0},
+	} {
+		logs.Reset()
+		resp := env.c.Do(http.MethodPost, tc.path, tc.credential, body(), nil)
+		data := testutil.ReadBody(t, resp)
+		if resp.StatusCode != http.StatusOK || bytes.Count(data, []byte("字")) != 120 || !bytes.Contains(data, []byte("response.completed")) {
+			t.Fatalf("%s: %d %s", tc.path, resp.StatusCode, data)
+		}
+		rows := readStreamStats(t, logs.Bytes())
+		if len(rows) != 1 || rows[0].Result != "completed" || rows[0].Runes != 120 || rows[0].Waits.Count != tc.wantWaits {
+			t.Fatalf("%s 应等待 %d 次，实际统计：%+v", tc.path, tc.wantWaits, rows)
+		}
 	}
 }
 

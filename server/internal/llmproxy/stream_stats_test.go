@@ -55,27 +55,34 @@ func TestStreamStatsFailover(t *testing.T) {
 			t.Fatal("sensitive stream data in log")
 		}
 	}
-	type record struct {
-		Provider, Result string
-		Gaps             durationBuckets
-		Overflows        int
-		Runes            int    `json:"text_runes"`
-		Tail             *int64 `json:"tail_us"`
-	}
-	var rows []record
-	for line := range bytes.Lines(logs.Bytes()) {
-		var r record
-		if err := json.Unmarshal(line, &r); err != nil {
-			t.Fatal(err)
-		}
-		if r.Result != "" {
-			rows = append(rows, r)
-		}
-	}
+	rows := readStreamStats(t, logs.Bytes())
 	if len(rows) != 2 || rows[0].Provider != "primary" || rows[0].Result != "prelude_limit" || rows[0].Overflows != 1 || rows[0].Tail != nil ||
 		rows[1].Provider != "backup" || rows[1].Result != "completed" || rows[1].Gaps.Count != 1 || rows[1].Runes != 2 || rows[1].Tail == nil || rows[1].Overflows != 0 {
 		t.Fatalf("unexpected stream stats: %+v", rows)
 	}
+}
+
+type streamStatRecord struct {
+	Msg, Provider, Result string
+	Gaps, Waits           durationBuckets
+	Overflows             int
+	Runes                 int    `json:"text_runes"`
+	Tail                  *int64 `json:"tail_us"`
+}
+
+func readStreamStats(t *testing.T, logs []byte) []streamStatRecord {
+	t.Helper()
+	var rows []streamStatRecord
+	for line := range bytes.Lines(logs) {
+		var r streamStatRecord
+		if err := json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Msg == "stream_stats" {
+			rows = append(rows, r)
+		}
+	}
+	return rows
 }
 
 func TestStreamStatsReasoningCompaction(t *testing.T) {
