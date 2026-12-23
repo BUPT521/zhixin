@@ -8,10 +8,10 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 8
+const legalTextVersion = 9
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
-const legalUpdatedAt = "2026-12-21"
+const legalUpdatedAt = "2026-12-23"
 
 // TestEmbeddedDocuments 守住正文本身：两份文档都编进了可执行文件，标题与开头
 // 一级标题一致，更新日期与版本号是写死的值而不是 Dart 里的变量。
@@ -92,6 +92,13 @@ func TestEmbeddedDocuments(t *testing.T) {
 		!strings.Contains(privacy.Markdown, "撤销回执保存 72 小时") {
 		t.Fatal("隐私政策没有写明回收站 14 天与撤销回执 72 小时")
 	}
+	if !strings.Contains(privacy.Markdown, "配置生命周期与存储容量") ||
+		!strings.Contains(privacy.Markdown, "不能按账号追溯") {
+		t.Fatal("隐私政策没有写明共享解析结果的长期保留依据与不可按账号追溯")
+	}
+	if !strings.Contains(terms.Markdown, "不会随来源账号删除") {
+		t.Fatal("用户须知没有写明共享解析结果不会随来源账号删除")
+	}
 	// 批次 5 之后作答图片随同步上传，对象关联由 link 表达。
 	if !strings.Contains(privacy.Markdown, "作答图片") ||
 		!strings.Contains(privacy.Markdown, "对象之间的关联（`link`）") {
@@ -132,6 +139,10 @@ func TestLegalTextDropsRemovedConcepts(t *testing.T) {
 			"学习时长",
 			"专注计时",
 			"第 7 版",
+			"第 8 版",
+			"7 天内",
+			"级联删除缓存",
+			"PDF 精细解析缓存",
 			"DeepSeek 等",
 			".zhixin.enc",
 		} {

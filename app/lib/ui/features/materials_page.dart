@@ -474,7 +474,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       context: context,
       title: '精细解析第 ${page.pageNo} 页',
       content: Text(
-        '将上传原 PDF。持有相同文件的账号可在 7 天内复用本页识别结果，命中免费，新识别成功的页扣积分。'
+        '将上传原 PDF。持有相同文件的账号可复用本页已生成的识别结果，命中免费，新识别成功的页扣积分。'
         '未登录、未联网、积分不足或解析失败时，当前的轻量正文不会被改动。',
       ),
       confirmLabel: '开始精细解析',
@@ -1665,7 +1665,7 @@ class _RangeDialogState extends State<_RangeDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            '上传原 PDF，逐页更新正文。持有相同文件的账号可在 7 天内复用识别结果，命中免费，新识别成功的页扣积分。关闭窗口后继续，取消时会处理完已发出的这一页。',
+            '上传原 PDF，逐页更新正文。持有相同文件的账号可复用已生成的识别结果，命中免费，新识别成功的页扣积分。关闭窗口后继续，取消时会处理完已发出的这一页。',
           ),
           const SizedBox(height: 12),
           if (!job.running) ...[

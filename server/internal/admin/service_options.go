@@ -8,7 +8,7 @@ var serviceOptions = []serviceOption{
 	{"PDF_PARSER_URL", "HTTP 适配器地址", "PDF 与 OCR", "live", "url"},
 	{"PDF_PARSER_KEY", "HTTP 适配器密钥", "PDF 与 OCR", "live", "secret"},
 	{"PADDLEOCR_ACCESS_TOKEN", "PaddleOCR 访问令牌", "PDF 与 OCR", "live", "secret"},
-	{"PDF_PARSER_PROFILE", "缓存版本（off 关闭复用）", "PDF 与 OCR", "live", "text"},
+	{"PDF_PARSER_PROFILE", "解析配置标识（off 关闭复用）", "PDF 与 OCR", "live", "text"},
 	{"PDF_PARSER_PAGE_MICRO_YUAN", "每页单价（微元）", "PDF 与 OCR", "live", "number"},
 	{"PDF_PARSER_TIMEOUT", "解析超时", "PDF 与 OCR", "live", "duration"},
 	{"LLM_DAILY_FREE_POINTS", "每日免费积分", "模型与积分", "restart", "number"},

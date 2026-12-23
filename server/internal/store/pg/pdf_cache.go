@@ -31,7 +31,7 @@ func (b *BlobStore) ReadPDFPages(ctx context.Context, sha, profile string, first
 	return pages, nil
 }
 
-func (b *BlobStore) SavePDFPages(ctx context.Context, user, sha, profile string, pages []llmproxy.CachedPDFPage) error {
+func (b *BlobStore) SavePDFPages(ctx context.Context, sha, profile string, pages []llmproxy.CachedPDFPage) error {
 	tx, err := b.store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -43,13 +43,9 @@ func (b *BlobStore) SavePDFPages(ctx context.Context, user, sha, profile string,
 		if err != nil {
 			return err
 		}
-		if err = q.SavePDFPage(ctx, db.SavePDFPageParams{OwnerID: user, Sha256: sha, Profile: profile, PageNo: int32(page.Number), Payload: payload}); err != nil {
+		if err = q.SavePDFPage(ctx, db.SavePDFPageParams{Sha256: sha, Profile: profile, PageNo: int32(page.Number), Payload: payload}); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
-}
-
-func (b *BlobStore) PrunePDFPages(ctx context.Context) error {
-	return b.store.q.PrunePDFPages(ctx)
 }

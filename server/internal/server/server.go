@@ -468,17 +468,6 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		startBG(func() { feedbackSvc.PruneLoop(ctx, log) })
 		startBG(func() { backupSvc.ReconcileLoop(ctx, log) })
 		startBG(func() { blobSvc.ReconcileLoop(ctx, log) })
-		if cache, ok := st.Blobs.(llmproxy.PDFPageCache); ok {
-			startBG(func() {
-				periodic.Run(ctx, time.Hour, func() {
-					runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-					defer cancel()
-					if err := cache.PrunePDFPages(runCtx); err != nil {
-						log.Error("prune expired PDF pages", "error", err)
-					}
-				})
-			})
-		}
 		// 附件索引行在、对象存储里没有字节的行按对象存在性核对并删行释放配额；
 		// 与对象对账共用同一个总开关（Z10）。
 		if cfg.ReconcileEnabled {

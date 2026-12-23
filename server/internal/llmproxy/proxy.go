@@ -132,7 +132,7 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 	return p
 }
 
-// UpdatePDF 只更新解析参数，每个请求沿用开始时的解析器、缓存版本和价格。
+// UpdatePDF 只更新解析参数，每个请求沿用开始时的解析器、共享配置哈希和价格。
 func (p *Proxy) UpdatePDF(cfg config.LLMConfig) {
 	p.pdfMu.Lock()
 	defer p.pdfMu.Unlock()
@@ -149,6 +149,21 @@ func (p *Proxy) UpdatePDF(cfg config.LLMConfig) {
 			apiClient = p.publicClient
 		}
 		p.hostedPDFParser = newPaddleOCRHostedParser(cfg.PaddleOCRToken, apiClient, cfg.PDFParserTimeout)
+	}
+	if p.log != nil {
+		spec := p.pdfProfileSpec()
+		attrs := []any{
+			"profile_hash", spec.hash,
+			"provider", spec.provider,
+			"pdf_parser_profile", spec.profile,
+		}
+		if spec.model != "" {
+			attrs = append(attrs, "model", spec.model)
+		}
+		if spec.url != "" {
+			attrs = append(attrs, "url", spec.url)
+		}
+		p.log.Info("pdf parser profile configured", attrs...)
 	}
 }
 

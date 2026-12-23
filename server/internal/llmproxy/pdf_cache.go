@@ -10,7 +10,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/api"
 )
 
-// 共享数据只来自解析器。账号附件地址、用户更正和讨论信息不能进入缓存。
+// 共享解析结果只来自解析器输出；账号附件地址、用户更正和讨论信息不能进入共享表。
 type CachedPDFPage struct {
 	Number  int    `json:"-"`
 	Content string `json:"content"`
@@ -20,13 +20,12 @@ type CachedPDFPage struct {
 
 type PDFPageCache interface {
 	ReadPDFPages(ctx context.Context, sha, profile string, first, last int) ([]CachedPDFPage, error)
-	SavePDFPages(ctx context.Context, user, sha, profile string, pages []CachedPDFPage) error
-	PrunePDFPages(ctx context.Context) error
+	SavePDFPages(ctx context.Context, sha, profile string, pages []CachedPDFPage) error
 }
 
 var ErrPDFRangeTooLarge = errors.New("PDF range too large")
 
-// 每个请求都要独立核对持有权、写入页图和结算，等待者只重读缓存。
+// 每个请求都要独立核对持有权、写入页图和结算，等待者只重读共享解析结果。
 func (p *Proxy) lockPDF(ctx context.Context, sha string) (func(), error) {
 	for {
 		ready := make(chan struct{})
@@ -42,20 +41,44 @@ func (p *Proxy) lockPDF(ctx context.Context, sha string) (func(), error) {
 	}
 }
 
-func (p *Proxy) pdfProfile() string {
+type pdfProfileSpec struct {
+	hash     string
+	provider string
+	url      string
+	profile  string
+	model    string
+}
+
+func (p *Proxy) pdfProfileSpec() pdfProfileSpec {
 	provider := p.cfg.PDFParserProvider
 	if provider == "" && p.hostedPDFParser != nil {
 		provider = "paddleocr"
 	}
-	key := "pdf-page-v1\x00" + provider + "\x00" + p.cfg.PDFParserURL + "\x00" + p.cfg.PDFParserProfile
+	// paddleocr 模式不读取 PDFParserURL，置空避免残留环境变量污染哈希（ADR-0167）。
+	parserURL := p.cfg.PDFParserURL
+	if provider == "paddleocr" {
+		parserURL = ""
+	}
+	spec := pdfProfileSpec{
+		provider: provider,
+		url:      parserURL,
+		profile:  p.cfg.PDFParserProfile,
+	}
+	key := "pdf-page-v1\x00" + provider + "\x00" + parserURL + "\x00" + p.cfg.PDFParserProfile
 	if provider == "paddleocr" {
 		model := paddleOCRModel
 		if p.hostedPDFParser != nil && p.hostedPDFParser.model != "" {
 			model = p.hostedPDFParser.model
 		}
+		spec.model = model
 		key += "\x00" + model
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	spec.hash = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	return spec
+}
+
+func (p *Proxy) pdfProfile() string {
+	return p.pdfProfileSpec().hash
 }
 
 type pdfRange struct{ first, last int }
