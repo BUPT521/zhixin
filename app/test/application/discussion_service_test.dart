@@ -25,6 +25,7 @@ import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/study.dart';
@@ -1022,11 +1023,15 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final image = File('${dir.path}/photo.jpg');
     await image.writeAsBytes([1, 2, 3, 4, 5]);
+    final hash = AssetStore.hashBytes(await image.readAsBytes());
 
     final h = _Harness(
-      reply: const BuddyReply(
+      reply: BuddyReply(
         text: '这道题要先列出已知条件',
-        questionProposals: [QuestionProposalDraft(stem: '图片题目')],
+        questionProposals: [
+          QuestionProposalDraft(stem: '指定题图题目', imageHashes: [hash]),
+          const QuestionProposalDraft(stem: '未指定题图题目'),
+        ],
       ),
       config: const LlmConfig(apiKey: 'test', allowImages: true),
     );
@@ -1039,7 +1044,6 @@ void main() {
     expect(h.ai.calls, 1);
     expect(h.ai.images, hasLength(1));
     expect(result.userMessage.content, isEmpty);
-    final hash = AssetStore.hashBytes(await image.readAsBytes());
     expect(result.userMessage.imageHashes, [hash]);
 
     final record = await h.service.byId(id);
@@ -1048,13 +1052,10 @@ void main() {
 
     final messages = await h.service.history(id);
     expect(messages.first.hasImages, isTrue);
-    expect(
-      DiscussionService.pendingQuestionProposals(messages)
-          .single
-          .draft
-          .imageHashes,
-      [hash],
-    );
+    final pending = DiscussionService.pendingQuestionProposals(messages);
+    expect(pending, hasLength(2));
+    expect(pending.first.draft.imageHashes, [hash]);
+    expect(pending.last.draft.imageHashes, isEmpty);
   });
 
   test('V1：模型未开启图片输入时先存图，不调用模型', () async {
@@ -1412,7 +1413,9 @@ void main() {
     items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
-    expect(items, isEmpty);
+    expect(items, hasLength(1));
+    expect(items.single.receiptState, ReceiptState.reverted);
+    expect(items.single.canUndo, isFalse);
   });
 
   test('超过写入长度的记忆保留卡片，确认时说明未保存', () async {
@@ -1499,7 +1502,9 @@ void main() {
     final after = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
     );
-    expect(after, isEmpty);
+    expect(after, hasLength(1));
+    expect(after.single.receiptState, ReceiptState.reverted);
+    expect(after.single.canUndo, isFalse);
   });
 
   test('用户明确说出的多条记忆一次写入，各自附带回执并可逐条撤销', () async {

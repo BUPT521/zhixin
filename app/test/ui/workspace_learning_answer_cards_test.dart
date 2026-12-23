@@ -7,9 +7,9 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
+import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/result.dart';
-import 'package:zhixin/ui/features/discussion_cards.dart' show ProposalCard;
 import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
@@ -103,13 +103,21 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!;
     expect(loaded.memoryItems, hasLength(2), reason: '求助返回的记忆建议要存进消息');
-    // 记忆建议排在提示下面，滚动到卡片再操作。
+    // 记忆建议排在提示下面，滚动到紧凑条再操作。
     final list = find.byKey(const ValueKey('learning-scroll'));
-    for (var i = 0; i < 20 && find.text('建议记住').evaluate().isEmpty; i++) {
+    for (
+      var i = 0;
+      i < 20 &&
+          find.byKey(const ValueKey('memory-compact-strip')).evaluate().isEmpty;
+      i++
+    ) {
       await tester.drag(list, const Offset(0, -300));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('建议记住'), findsNWidgets(2));
+    expect(
+      find.byKey(const ValueKey('memory-compact-strip')),
+      findsNWidgets(2),
+    );
 
     // 记下第一条：卡片换成回执行，记忆里出现这一条。
     await tester.ensureVisible(find.text('记下').first);
@@ -119,18 +127,20 @@ void main() {
     var rows = (await tester.runAsync(() => scope!.testing.memories.list()))!;
     expect(rows.map((row) => row.content), ['第 8 题在放缩处卡住']);
 
-    // 撤销之后记忆撤回，已记下的卡片不再显示。
+    // 撤销之后记忆撤回，历史事实行保留并标明“已撤销”，撤销按钮收起。
     await tester.tap(find.text('撤销'));
-    await waitForGone(tester, find.text('已记下：第 8 题在放缩处卡住'));
+    await waitFor(tester, find.byKey(const ValueKey('receipt-strip-reverted')));
     await settle(tester);
     rows = (await tester.runAsync(() => scope!.testing.memories.list()))!;
     expect(rows, isEmpty);
-    expect(find.text('已记下：第 8 题在放缩处卡住'), findsNothing);
+    expect(find.text('已记下：第 8 题在放缩处卡住'), findsOneWidget);
+    expect(find.text('已撤销'), findsOneWidget);
+    expect(find.text('撤销'), findsNothing);
 
-    // 不记只收起这一张卡片，不写入记忆。
+    // 不记只收起这一条紧凑条，不写入记忆。
     final secondCard = find.ancestor(
       of: find.text('本周晚上只有半小时'),
-      matching: find.byType(ProposalCard),
+      matching: find.byKey(const ValueKey('memory-compact-strip')),
     );
     await tester.ensureVisible(secondCard);
     await tester.pumpAndSettle();
@@ -142,7 +152,9 @@ void main() {
     final afterDismiss = (await tester.runAsync(
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!;
-    expect(afterDismiss.memoryItems, isEmpty);
+    expect(afterDismiss.memoryItems, hasLength(1));
+    expect(afterDismiss.memoryItems.single.receiptState, ReceiptState.reverted);
+    expect(afterDismiss.memoryItems.single.canUndo, isFalse);
     final statuses = {
       for (final item
           in afterDismiss.recentMessages.single.payload!.memoryItems)

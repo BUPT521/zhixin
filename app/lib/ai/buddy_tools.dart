@@ -1,5 +1,6 @@
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/evidence.dart';
+import '../domain/models/material.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
 import '../domain/rules/text.dart';
@@ -40,6 +41,20 @@ class BuddyTurnTools {
     final pages = {
       for (final hit in context.additionalMaterialHits) hit.pageKey: hit,
     };
+    if (context.material case final material?) {
+      if (context.materialPage case final page?) {
+        pages.putIfAbsent(
+          page.pageKey,
+          () => MaterialHit(
+            materialId: material.id,
+            materialTitle: material.title,
+            pageNo: page.pageNo,
+            content: page.content,
+            label: page.label,
+          ),
+        );
+      }
+    }
     registry = AgentToolSet([
       if (canSearchSources(context))
         searchSourcesReader(
@@ -49,7 +64,12 @@ class BuddyTurnTools {
           pages: pages,
         ),
       if (canReadMaterial(context))
-        materialPageReader(pages, readBudget: budget),
+        materialPageReader(
+          pages,
+          readBudget: budget,
+          providedSources: _providedSources,
+          pageLookup: context.materialPageLookup,
+        ),
       if (capabilities.getAttempts && context.questionAttemptsLookup != null)
         _getAttempts(),
       if (capabilities.proposeQuestion) _proposeQuestion(),
@@ -138,6 +158,21 @@ class BuddyTurnTools {
           for (final item in raw)
             if (item is String && item.trim().isNotEmpty) item.trim(),
       ];
+      final turnImages = _context.currentTurnImageHashes;
+      final imageHashes = <String>[];
+      if (args['image_indices'] case final List rawIndices) {
+        final seen = <int>{};
+        for (final item in rawIndices) {
+          if (item is! int || item < 0 || item >= turnImages.length) {
+            return AgentToolResult.invalid(
+              turnImages.isEmpty
+                  ? '本轮用户消息没有附带图片，image_indices 应省略或为空数组'
+                  : 'image_indices 超出本轮图片范围（0 至 ${turnImages.length - 1}）',
+            );
+          }
+          if (seen.add(item)) imageHashes.add(turnImages[item]);
+        }
+      }
       // 材料与页码必须成对：只给其中一个时退回本轮材料页，避免拼出“另一份
       // 材料的第 N 页”。
       final materialId = _optionalText(args, 'material_id');
@@ -150,6 +185,7 @@ class BuddyTurnTools {
           suggestedTags: tags,
           materialId: paired ? materialId : _context.material?.id,
           pageNo: paired ? pageNo : _context.materialPage?.pageNo,
+          imageHashes: imageHashes,
         ),
       ]);
     },
@@ -160,16 +196,9 @@ class BuddyTurnTools {
     continuesAfterText: false,
     execute: (args, _) {
       if (_gradeResult != null) return _alreadyStaged;
-      final currentAttempt = _context.attempt;
-      final attemptId =
-          _optionalText(args, 'attempt_id') ?? currentAttempt?.id ?? '';
+      final attemptId = _context.attempt?.id ?? '';
       if (attemptId.isEmpty) {
         return const AgentToolResult.invalid('缺少可批改的作答编号');
-      }
-      // 批改对象必须就是本轮上下文里的作答：应用层只会把结论写到当前作答，
-      // 模型点名历史作答时不能按另一个编号生成结论、落到当前这一行。
-      if (currentAttempt != null && attemptId != currentAttempt.id) {
-        return const AgentToolResult.invalid('attempt_id 必须是本轮上下文中的作答编号');
       }
       final result = AttemptModelResult.fromValue(
         args['model_result'] as String?,
@@ -193,6 +222,7 @@ class BuddyTurnTools {
         modelResult: result,
         modelBasis: _optionalText(args, 'model_basis') ?? '',
         firstErrorPoint: _optionalText(args, 'first_error_point'),
+        errorLine: args['error_line'] as int?,
         feedback: _optionalText(args, 'feedback') ?? '',
         suggestedMastery: mastery == QuestionMastery.unknown ? null : mastery,
         suggestedTags: tags,
@@ -583,6 +613,11 @@ LlmTool get _proposeQuestionSchema {
           'minimum': 1,
           'description': text['tool.propose_question.page_no'],
         },
+        'image_indices': {
+          'type': ['array', 'null'],
+          'items': {'type': 'integer', 'minimum': 0},
+          'description': text['tool.propose_question.image_indices'],
+        },
       },
       'required': ['stem'],
       'additionalProperties': false,
@@ -598,10 +633,6 @@ LlmTool get _gradeAttemptSchema {
     parameters: {
       'type': 'object',
       'properties': {
-        'attempt_id': {
-          'type': ['string', 'null'],
-          'description': text['tool.grade_attempt.attempt_id'],
-        },
         'model_result': {
           'type': 'string',
           'enum': ['correct', 'partial', 'wrong', 'uncertain'],
@@ -611,6 +642,11 @@ LlmTool get _gradeAttemptSchema {
           'type': 'string',
           'minLength': 1,
           'description': text['tool.grade_attempt.model_basis'],
+        },
+        'error_line': {
+          'type': ['integer', 'null'],
+          'minimum': 1,
+          'description': text['tool.grade_attempt.error_line'],
         },
         'first_error_point': {
           'type': ['string', 'null'],

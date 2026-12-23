@@ -1,4 +1,5 @@
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
@@ -10,11 +11,12 @@ import '../design/zhixin_ticks.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
+import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/memory.dart' show formatMemoryValidUntil;
 import '../../domain/models/memory_draft.dart';
-import '../../domain/models/question.dart' show QuestionMastery;
+import '../../domain/models/question.dart' show Question, QuestionMastery;
 import '../shared/image_preview.dart';
 import '../shared/workspace_widgets.dart';
 
@@ -27,20 +29,44 @@ EdgeInsets discussionCardMargin(ZhixinTheme theme) =>
 
 /// 卡片外壳：取全应用共用的 [ZhixinTheme.cardDecoration]，不叠玻璃。
 class _CardSurface extends StatelessWidget {
-  const _CardSurface({required this.child, this.margin});
+  const _CardSurface({
+    required this.child,
+    this.margin,
+    this.padding,
+    this.asset = false,
+  });
 
   final Widget child;
   final EdgeInsetsGeometry? margin;
+  final EdgeInsetsGeometry? padding;
+
+  /// 为真时使用已拥有学习资产的淡主色底面与边线，与待决草案区分。
+  final bool asset;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final colors = theme.colors;
+    final decoration = asset
+        ? ShapeDecoration(
+            color: Color.alphaBlend(
+              colors.primarySoft.withValues(alpha: 0.35),
+              colors.card,
+            ),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: theme.radius.card,
+              side: BorderSide(color: colors.primary.withValues(alpha: 0.24)),
+            ),
+          )
+        : theme.cardDecoration;
     return Padding(
       padding: margin ?? discussionCardMargin(theme),
       child: DecoratedBox(
-        decoration: theme.cardDecoration,
+        decoration: decoration,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(theme.space.md, 14, theme.space.md, 14),
+          padding:
+              padding ??
+              EdgeInsets.fromLTRB(theme.space.md, 14, theme.space.md, 14),
           child: child,
         ),
       ),
@@ -168,17 +194,20 @@ class QuestionCard extends StatelessWidget {
     final hasMenu = onCreateItem != null;
     return _CardSurface(
       margin: margin,
+      asset: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
+              Icon(FLucideIcons.circleCheck, size: 13, color: colors.primary),
+              SizedBox(width: theme.space.tight),
               Text(
                 '题目',
                 style: theme.text.caption.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                  color: colors.primary,
                 ),
               ),
               const Spacer(),
@@ -344,7 +373,8 @@ class MemoryCard extends StatelessWidget {
       };
       return ReceiptStrip(
         text: receipt,
-        onUndo: item.receiptId == null ? null : onUndo,
+        state: item.receiptState,
+        onUndo: item.canUndo ? onUndo : null,
       );
     }
     // 来源用领域标签：卡片与记忆页对同一条记忆说同一个词。
@@ -387,6 +417,65 @@ class MemoryCard extends StatelessWidget {
       MemoryCardAction.update => '不改',
       MemoryCardAction.delete => '保留',
     };
+    // 单条新增记忆（非超长）收拢为紧凑确认条，减少聊天流里的卡片堆叠。
+    if (action == MemoryCardAction.add && !draft.tooLong) {
+      final compactMeta = <String>[
+        if (draft.isPinned) '常驻',
+        if (valid != '长期有效') valid,
+      ];
+      return _CardSurface(
+        padding: EdgeInsets.symmetric(horizontal: theme.space.md, vertical: 10),
+        child: Wrap(
+          key: const ValueKey('memory-compact-strip'),
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: theme.space.sm,
+          runSpacing: theme.space.xs,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(draft.content, style: theme.text.bodyMedium),
+                  if (compactMeta.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      compactMeta.join(' · '),
+                      key: const ValueKey('memory-card-meta'),
+                      style: theme.text.caption.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                forui.FButton(
+                  variant: forui.FButtonVariant.primary,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onAccept,
+                  child: Text(acceptLabel),
+                ),
+                SizedBox(width: theme.space.xs),
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onDismiss,
+                  child: Text(dismissLabel),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     return ProposalCard(
       title: title,
       hint: '待确认',
@@ -590,65 +679,116 @@ List<String> tagProposalNames(ChatProposal proposal) {
   return names;
 }
 
-/// 讨论页里的建议标签提案：只读兜底，采用与忽略只在题目页的批改卡片里做。
+/// 讨论页里的建议标签提案：轻量只读行，不再占用独立的提案大卡。
 ///
-/// 批改给出的建议标签由题目页处理；从讨论页打开含批改消息的求助线程时，这里
-/// 只显示建议内容与处理入口说明，不提供采用、忽略按钮，也不写库。
+/// 批改给出的建议标签在题目页的题卡标签栏旁确认；从讨论页打开含批改消息的
+/// 求助线程时，这里只以一行细字说明建议标签与状态，不提供操作按钮。
 class TagProposalCard extends StatelessWidget {
   const TagProposalCard({super.key, required this.proposal});
 
   final ChatProposal proposal;
 
-  static const Map<String, String> _hints = {
-    'pending': '待处理',
-    'accepted': '已采用',
-    'dismissed': '已忽略',
-  };
-
   static const Map<String, String> _notes = {
     'pending': '在题目页确认',
-    'accepted': '已在题目页采用',
-    'dismissed': '已在题目页忽略',
+    'accepted': '已采用',
+    'dismissed': '已忽略',
   };
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final colors = theme.colors;
     final names = tagProposalNames(proposal);
     final known = proposal.statusKnown;
-    return ProposalCard(
-      title: '建议标签',
-      hint: known ? _hints[proposal.status] : '只读',
-      children: [
-        Text(
-          '建议标签：${names.join('、')}',
-          key: const ValueKey('tag-proposal-names'),
-          style: theme.text.bodyMedium,
-        ),
-        SizedBox(height: theme.space.xs),
-        Text(
-          known ? _notes[proposal.status]! : '这条建议标签的状态无法识别，按只读展示。',
-          key: const ValueKey('tag-proposal-note'),
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
+    final muted = theme.text.caption.copyWith(color: colors.onSurfaceVariant);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(theme.space.page, 8, theme.space.page, 0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(FLucideIcons.tag, size: 13, color: colors.onSurfaceVariant),
+          SizedBox(width: theme.space.tight),
+          Expanded(
+            child: Text(
+              '建议标签：${names.join('、')}',
+              key: const ValueKey('tag-proposal-names'),
+              style: muted,
+            ),
           ),
-        ),
-      ],
+          SizedBox(width: theme.space.xs),
+          Text(
+            known ? _notes[proposal.status]! : '只读',
+            key: const ValueKey('tag-proposal-note'),
+            style: muted.copyWith(
+              color: colors.onSurfaceVariant.withValues(alpha: 0.75),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 同一提案卡中已收入题库的那一部分题目；[question] 为空表示原题已被删除。
+class AcceptedProposalAsset {
+  const AcceptedProposalAsset({required this.stem, this.question});
+
+  final String stem;
+  final Question? question;
+}
+
+/// 原题已从题库删除时的只读记录行：保留曾经收编的事实，不静默消失。
+class DeletedQuestionRow extends StatelessWidget {
+  const DeletedQuestionRow({super.key, required this.stem, this.margin});
+
+  final String stem;
+  final EdgeInsetsGeometry? margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return Padding(
+      padding: margin ?? discussionCardMargin(theme),
+      child: Row(
+        children: [
+          Icon(FLucideIcons.fileX, size: 14, color: colors.onSurfaceVariant),
+          SizedBox(width: theme.space.xs),
+          Expanded(
+            child: Text(
+              stem.trim().isEmpty ? '已收编题目' : stem.trim(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.caption.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          SizedBox(width: theme.space.xs),
+          Text(
+            '题目已删除',
+            style: theme.text.caption.copyWith(
+              color: colors.onSurfaceVariant.withValues(alpha: 0.75),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 /// 一条还没有收入题库的题目提案：题干、出处与建议标签一起给用户确认。
 ///
-/// 同一条回答里识别出的题目合在一张提案卡里，标题写识别出的题数，逐题勾选，
-/// 一次“收进题库”只收被勾选的那些。每道题可单独“改题干”“暂缓”或“追加到已有题目”，写入仍由
-/// 讨论页逐条走 [DiscussionCardActions.acceptQuestionProposal]，收入之后提案在
-/// 记录里标记已接受，暂缓的记下暂缓，卡片随之收起，改动回执单独列出。
+/// 同一条回答里识别出的题目合在一张提案卡里：单题直接展示主按钮与可点击编辑
+/// 的题干（不再显示复选框）；多题逐题勾选，部分收入时已收编的题在同一卡内转为
+/// 紧凑资产行，未勾选的保留待决。每道题可单独“改题干”“暂缓”或“追加到已有题目”。
 class QuestionProposalCard extends StatefulWidget {
   const QuestionProposalCard({
     super.key,
     required this.proposals,
     required this.onAccept,
+    this.acceptedRows = const [],
+    this.onOpenAccepted,
     this.onEditStem,
     this.onDefer,
     this.onAppend,
@@ -658,6 +798,12 @@ class QuestionProposalCard extends StatefulWidget {
   });
 
   final List<PendingQuestionProposal> proposals;
+
+  /// 同一条消息里已经收进题库的提案（部分收入时原地保留为紧凑资产行）。
+  final List<AcceptedProposalAsset> acceptedRows;
+
+  /// 点按已收编的紧凑资产行时打开对应题目页。
+  final ValueChanged<Question>? onOpenAccepted;
 
   /// 提交被勾选的题目；返回的 Future 完成前按钮保持等待，连点只提交一次。
   final Future<void> Function(List<PendingQuestionProposal> proposals) onAccept;
@@ -743,16 +889,19 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
     final theme = context.zhixin;
     final proposals = widget.proposals;
     final count = proposals.length;
+    final single = count == 1;
     final fromPhoto =
         proposals.isNotEmpty &&
         proposals.every((proposal) => proposal.draft.imageHashes.isNotEmpty);
     final title = fromPhoto ? '从照片里识别出 $count 道题' : '识别出 $count 道题';
-    final picked = proposals
-        .where((proposal) => _selected.contains(_keyOf(proposal)))
-        .length;
+    final picked = single
+        ? 1
+        : proposals
+              .where((proposal) => _selected.contains(_keyOf(proposal)))
+              .length;
     return ProposalCard(
       title: title,
-      hint: '勾选后收进题库',
+      hint: single ? '确认后收进题库' : '勾选后收进题库',
       actions: [
         forui.FButton(
           variant: forui.FButtonVariant.primary,
@@ -767,12 +916,17 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
         ),
       ],
       children: [
+        for (final accepted in widget.acceptedRows)
+          _AcceptedAssetRow(asset: accepted, onOpen: widget.onOpenAccepted),
+        if (widget.acceptedRows.isNotEmpty && proposals.isNotEmpty)
+          const HairlineDivider(indent: 0, endIndent: 0),
         for (final (index, proposal) in proposals.indexed) ...[
           if (index > 0) const HairlineDivider(indent: 0, endIndent: 0),
           _ProposalQuestionRow(
             key: ValueKey('proposal-question-${_keyOf(proposal)}'),
             proposal: proposal,
-            selected: _selected.contains(_keyOf(proposal)),
+            showCheckbox: !single,
+            selected: single || _selected.contains(_keyOf(proposal)),
             enabled: !_submitting,
             onChanged: (value) => _toggle(proposal, value),
             imagePath: widget.imagePath,
@@ -791,7 +945,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
                 : () => widget.onAppend!(proposal),
           ),
         ],
-        if (picked < count)
+        if (!single && picked < count)
           Padding(
             padding: EdgeInsets.only(top: theme.space.xs),
             child: Text(
@@ -806,11 +960,84 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
   }
 }
 
-/// 提案卡里的一道题：勾选框与题干、出处、题图、标签与默认折叠的参考解法。
+/// 多题部分收编时留在同一提案卡内的紧凑已收编行。
+class _AcceptedAssetRow extends StatelessWidget {
+  const _AcceptedAssetRow({required this.asset, this.onOpen});
+
+  final AcceptedProposalAsset asset;
+  final ValueChanged<Question>? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final question = asset.question;
+    final stem = (question?.displayStem ?? asset.stem).trim();
+    final row = Padding(
+      padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+      child: Row(
+        children: [
+          Icon(
+            question != null ? FLucideIcons.circleCheck : FLucideIcons.fileX,
+            size: 14,
+            color: question != null ? colors.primary : colors.onSurfaceVariant,
+          ),
+          SizedBox(width: theme.space.xs),
+          Expanded(
+            child: Text(
+              stem.isEmpty ? '已收编题目' : stem,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.text.bodySmall.copyWith(
+                color: question != null
+                    ? colors.onSurface
+                    : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          SizedBox(width: theme.space.xs),
+          if (question != null) ...[
+            ZhixinMasteryTicks(
+              mastery: question.mastery,
+              compact: true,
+              width: 6,
+              height: 5,
+              gap: 2,
+            ),
+            SizedBox(width: theme.space.tight),
+            Text(
+              '已收进题库',
+              style: theme.text.caption.copyWith(color: colors.primary),
+            ),
+          ] else
+            Text(
+              '题目已删除',
+              style: theme.text.caption.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+    if (question == null || onOpen == null) return row;
+    return Semantics(
+      button: true,
+      label: '打开已收编题目：$stem',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onOpen!(question),
+        child: PressFeedback.dim(child: row),
+      ),
+    );
+  }
+}
+
+/// 提案卡里的一道题：多题带勾选框，单题隐藏勾选框并支持点题干直接编辑。
 class _ProposalQuestionRow extends StatelessWidget {
   const _ProposalQuestionRow({
     super.key,
     required this.proposal,
+    required this.showCheckbox,
     required this.selected,
     required this.enabled,
     required this.onChanged,
@@ -823,6 +1050,7 @@ class _ProposalQuestionRow extends StatelessWidget {
   });
 
   final PendingQuestionProposal proposal;
+  final bool showCheckbox;
   final bool selected;
   final bool enabled;
   final ValueChanged<bool> onChanged;
@@ -859,32 +1087,56 @@ class _ProposalQuestionRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: ZhixinCheckbox(
-              value: selected,
-              onChange: enabled ? onChanged : null,
-              semanticsLabel: '选择题目：$stem',
+          if (showCheckbox) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: ZhixinCheckbox(
+                value: selected,
+                onChange: enabled ? onChanged : null,
+                semanticsLabel: '选择题目：$stem',
+              ),
             ),
-          ),
-          SizedBox(width: theme.space.sm),
+            SizedBox(width: theme.space.sm),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: enabled ? () => onChanged(!selected) : null,
+                  onTap: !enabled
+                      ? null
+                      : showCheckbox
+                      ? () => onChanged(!selected)
+                      : onEditStem,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        stem,
-                        key: const ValueKey('question-proposal-stem'),
-                        style: theme.text.bodyMedium.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: theme.colors.onSurface,
-                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              stem,
+                              key: const ValueKey('question-proposal-stem'),
+                              style: theme.text.bodyMedium.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: theme.colors.onSurface,
+                              ),
+                            ),
+                          ),
+                          if (!showCheckbox && onEditStem != null) ...[
+                            SizedBox(width: theme.space.tight),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Icon(
+                                FLucideIcons.pencil,
+                                size: 13,
+                                color: theme.colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       if (source.isNotEmpty) ...[
                         const SizedBox(height: 2),
@@ -1124,22 +1376,29 @@ class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
   }
 }
 
-/// 一条回执：左边一行灰字说明写入了什么，右边主色文字“撤销”。
+/// 一条事实回执：左边一行灰字说明写入了什么，右边按回执状态决定动作。
 ///
-/// 撤销仍由页面调用现有用例与 `action_receipt`，这里只负责展示与转发；没有
-/// 回执编号时按钮不可点。
+/// 有效回执显示主色“撤销”，已主动撤销标明“已撤销”，超过保留期或已清理时只保留
+/// 事实文字并隐藏撤销入口。
 class ReceiptStrip extends StatelessWidget {
-  const ReceiptStrip({super.key, required this.text, this.onUndo, this.margin});
+  const ReceiptStrip({
+    super.key,
+    required this.text,
+    this.onUndo,
+    this.margin,
+    this.state = ReceiptState.active,
+  });
 
   final String text;
   final VoidCallback? onUndo;
   final EdgeInsetsGeometry? margin;
+  final ReceiptState state;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final enabled = onUndo != null;
+    final enabled = onUndo != null && state == ReceiptState.active;
     return Padding(
       padding: margin ?? discussionCardMargin(theme),
       child: Row(
@@ -1152,28 +1411,39 @@ class ReceiptStrip extends StatelessWidget {
               ),
             ),
           ),
-          SizedBox(width: theme.space.xs),
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: onUndo,
-            child: Text(
-              '撤销',
-              style: theme.text.labelLarge.copyWith(
-                color: enabled
-                    ? colors.primary
-                    : colors.onSurfaceVariant.withValues(alpha: 0.45),
+          if (state == ReceiptState.reverted) ...[
+            SizedBox(width: theme.space.xs),
+            Text(
+              '已撤销',
+              key: const ValueKey('receipt-strip-reverted'),
+              style: theme.text.caption.copyWith(
+                color: colors.onSurfaceVariant.withValues(alpha: 0.7),
               ),
             ),
-          ),
+          ] else if (state == ReceiptState.active) ...[
+            SizedBox(width: theme.space.xs),
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              size: forui.FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              onPress: onUndo,
+              child: Text(
+                '撤销',
+                style: theme.text.labelLarge.copyWith(
+                  color: enabled
+                      ? colors.primary
+                      : colors.onSurfaceVariant.withValues(alpha: 0.45),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// 本次回答实际写入的改动，每条一行回执，可以单独撤销。
+/// 本次回答实际写入的改动，每条一行回执；有效期内可以单独撤销。
 class ChangeReceiptCard extends StatelessWidget {
   const ChangeReceiptCard({
     super.key,
@@ -1191,7 +1461,11 @@ class ChangeReceiptCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final change in changes)
-          ReceiptStrip(text: change.text, onUndo: () => onUndo(change)),
+          ReceiptStrip(
+            text: change.text,
+            state: change.receiptState,
+            onUndo: change.canUndo ? () => onUndo(change) : null,
+          ),
       ],
     );
   }

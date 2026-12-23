@@ -144,16 +144,33 @@ class BuddyProposalEntry extends BuddyTimelineEntry {
       '${proposal.draft.contentId}';
 }
 
-/// 同一条回答里识别出的题目提案合在一张提案卡里。
+/// 同一条回答里识别出的题目提案合在一张提案卡里；部分收入时保留已收编的紧凑资产行。
 class BuddyProposalGroupEntry extends BuddyTimelineEntry {
-  const BuddyProposalGroupEntry(this.proposals);
+  const BuddyProposalGroupEntry(this.proposals, {this.acceptedRows = const []});
 
   final List<PendingQuestionProposal> proposals;
+  final List<AcceptedProposalAsset> acceptedRows;
 
   @override
   Object get identity =>
       'proposals:${proposals.first.messageId}:'
       '${proposals.map((proposal) => '${proposal.proposalId}:${proposal.draft.contentId}').join(',')}';
+}
+
+/// 一条曾收进题库但原题事后已被删除的记录行。
+class BuddyDeletedQuestionEntry extends BuddyTimelineEntry {
+  const BuddyDeletedQuestionEntry({
+    required this.messageId,
+    required this.proposalId,
+    required this.stem,
+  });
+
+  final String messageId;
+  final String proposalId;
+  final String stem;
+
+  @override
+  Object get identity => 'deleted-question:$messageId:$proposalId';
 }
 
 /// 一条已经关联到讨论的题目：在消息流里用题目卡呈现，点“去作答”整页进入。
@@ -636,16 +653,20 @@ class BuddyTimelineEntryView extends StatelessWidget {
         onDefer: adapter.deferProposal,
         onAppend: adapter.appendProposal,
       ),
-      BuddyProposalGroupEntry(:final proposals) => QuestionProposalCard(
-        proposals: proposals,
-        imagePath: adapter.imagePath,
-        materialTitles: adapter.materialTitles,
-        onRemoveImage: adapter.onRemoveProposalImage,
-        onAccept: adapter.acceptProposals,
-        onEditStem: adapter.editProposalStem,
-        onDefer: adapter.deferProposal,
-        onAppend: adapter.appendProposal,
-      ),
+      BuddyProposalGroupEntry(:final proposals, :final acceptedRows) =>
+        QuestionProposalCard(
+          proposals: proposals,
+          acceptedRows: acceptedRows,
+          onOpenAccepted: adapter.openQuestion,
+          imagePath: adapter.imagePath,
+          materialTitles: adapter.materialTitles,
+          onRemoveImage: adapter.onRemoveProposalImage,
+          onAccept: adapter.acceptProposals,
+          onEditStem: adapter.editProposalStem,
+          onDefer: adapter.deferProposal,
+          onAppend: adapter.appendProposal,
+        ),
+      BuddyDeletedQuestionEntry(:final stem) => DeletedQuestionRow(stem: stem),
       BuddyQuestionEntry(:final question) => QuestionCard(
         stem: question.displayStem,
         mastery: question.mastery,

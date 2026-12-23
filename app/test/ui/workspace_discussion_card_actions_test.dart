@@ -115,10 +115,11 @@ void main() {
       return id;
     }))!;
     await openConversation(tester, conversationId);
-    expect(find.text('建议记住'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-compact-strip')), findsOneWidget);
+    expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
 
     await tester.tap(find.text('不记'));
-    await waitForGone(tester, find.text('建议记住'));
+    await waitForGone(tester, find.text('讲解概率时先用具体例子。'));
     await settle(tester);
 
     final messages = await tester.runAsync(

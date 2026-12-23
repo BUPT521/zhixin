@@ -160,9 +160,9 @@ void main() {
         answerText: '1',
       ),
       arguments: {
-        'attempt_id': 'attempt-1',
         'model_result': 'correct',
         'model_basis': '依据洛必达法则核对无误',
+        'error_line': null,
         'suggested_mastery': 'mastered',
       },
       signature: (reply) {
@@ -303,42 +303,34 @@ void main() {
     }
   });
 
-  test('批改编号与当前作答不一致时按参数错误拒绝', () async {
+  test('批改工具自动绑定当前作答编号，不暴露 attempt_id 且支持 error_line', () async {
     final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
-    Map<String, Object?> arguments(String attemptId) => {
-      'attempt_id': attemptId,
-      'model_result': 'wrong',
-      'model_basis': '移项之后符号应当相反',
-    };
-
-    final mismatched = _tools(BuddyMode.grade);
-    final rejected = await mismatched.registry.execute(
-      mismatched.registry.prepare([
-        LlmToolCall(
-          id: 'contract-mismatch',
-          name: gradeAttemptTool,
-          arguments: jsonEncode(arguments('attempt-2')),
-        ),
-      ], budget),
-      budget,
-      extraResultTokens: 0,
+    final tools = _tools(BuddyMode.grade);
+    final schema = tools.registry.schemas.singleWhere(
+      (tool) => tool.name == gradeAttemptTool,
     );
-    expect(rejected.outcomes.single.result.errorCode, 'invalid_args');
-    expect(mismatched.finish('回答正文').gradeResult, isNull);
+    final props = schema.parameters['properties']! as Map;
+    expect(props.containsKey('attempt_id'), isFalse);
+    expect(props.containsKey('error_line'), isTrue);
 
-    final matched = _tools(BuddyMode.grade);
-    final accepted = await matched.registry.execute(
-      matched.registry.prepare([
+    final accepted = await tools.registry.execute(
+      tools.registry.prepare([
         LlmToolCall(
-          id: 'contract-match',
+          id: 'contract-error-line',
           name: gradeAttemptTool,
-          arguments: jsonEncode(arguments('attempt-1')),
+          arguments: jsonEncode({
+            'model_result': 'wrong',
+            'model_basis': '移项之后符号应当相反',
+            'error_line': 2,
+          }),
         ),
       ], budget),
       budget,
       extraResultTokens: 0,
     );
     expect(accepted.outcomes.single.result.errorCode, isNull);
-    expect(matched.finish('回答正文').gradeResult?.attemptId, 'attempt-1');
+    final grade = tools.finish('回答正文').gradeResult;
+    expect(grade?.attemptId, 'attempt-1');
+    expect(grade?.errorLine, 2);
   });
 }

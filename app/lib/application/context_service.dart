@@ -259,6 +259,7 @@ class ContextService {
       relatedRecords: related,
       evidence: evidenceHits,
       conversationId: conversationId ?? request.routingSessionId,
+      currentTurnImageHashes: request.currentTurnImageHashes,
       sourceSearch: evidenceService == null
           ? null
           : (query, limit) async {
@@ -280,6 +281,26 @@ class ContextService {
         final memory = await memories.byId(id);
         if (memory == null || !memory.isValidAt(now)) return null;
         return memory;
+      },
+      materialPageLookup: (lookupMaterialId, lookupPageNo) async {
+        if (lookupPageNo < 1) return null;
+        final targetMaterial = await materials.byId(lookupMaterialId);
+        if (targetMaterial == null) return null;
+        if (goalId != null &&
+            lookupMaterialId != materialId &&
+            targetMaterial.goalId != null &&
+            targetMaterial.goalId != goalId) {
+          return null;
+        }
+        final targetPage = await materials.page(lookupMaterialId, lookupPageNo);
+        if (targetPage == null) return null;
+        return MaterialHit(
+          materialId: targetMaterial.id,
+          materialTitle: targetMaterial.title,
+          pageNo: targetPage.pageNo,
+          content: targetPage.content,
+          label: targetPage.label,
+        );
       },
       questionAttemptsLookup: (questionId, {int limit = 5}) =>
           attempts.submittedForQuestion(questionId, limit: limit),
@@ -357,6 +378,7 @@ class ContextRequest {
     this.broughtIdentities = const {},
     this.reusedPageKeys = const [],
     this.includeEarlier = true,
+    this.currentTurnImageHashes = const [],
   });
 
   final Question? question;
@@ -371,6 +393,7 @@ class ContextRequest {
   final Set<String> broughtIdentities;
   final List<(String, int)> reusedPageKeys;
   final bool includeEarlier;
+  final List<String> currentTurnImageHashes;
 }
 
 /// 这次回答可以接着用的材料页：本轮检索列出或工具读取提供的页，去掉记录本身

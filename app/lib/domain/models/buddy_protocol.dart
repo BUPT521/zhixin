@@ -29,6 +29,11 @@ typedef MemorySearch = Future<List<Memory>> Function(String query, int limit);
 
 typedef MemoryLookup = Future<Memory?> Function(String id);
 
+typedef MaterialPageLookup = Future<MaterialHit?> Function(
+  String materialId,
+  int pageNo,
+);
+
 typedef MemoryRead = void Function(Memory memory);
 
 typedef QuestionAttemptsLookup = Future<List<Attempt>> Function(
@@ -66,9 +71,11 @@ class BuddyContext {
     this.sourceSearch,
     this.memorySearch,
     this.memoryLookup,
+    this.materialPageLookup,
     this.onMemoryRead,
     this.questionAttemptsLookup,
     this.conversationId,
+    this.currentTurnImageHashes = const [],
   });
 
   final DateTime now;
@@ -107,9 +114,16 @@ class BuddyContext {
   final SourceSearch? sourceSearch;
   final MemorySearch? memorySearch;
   final MemoryLookup? memoryLookup;
+
+  /// 按材料与页码读取本轮已授权材料的邻页；调用方负责校验软删与标签范围。
+  final MaterialPageLookup? materialPageLookup;
   final MemoryRead? onMemoryRead;
   final QuestionAttemptsLookup? questionAttemptsLookup;
   final String? conversationId;
+
+  /// 本轮用户消息自带的图片哈希列表（按消息顶层 `image_hashes_json` 顺序）。
+  /// 供 `propose_question` 按 `image_indices` 索引归属到具体题目。
+  final List<String> currentTurnImageHashes;
 
   Iterable<MaterialHit> get additionalMaterialHits sync* {
     final included = <(String, int)>{
@@ -155,6 +169,7 @@ class GradeAttemptDraft {
     required this.modelResult,
     this.modelBasis = '',
     this.firstErrorPoint,
+    this.errorLine,
     this.feedback = '',
     this.suggestedMastery,
     this.suggestedTags = const [],
@@ -164,6 +179,9 @@ class GradeAttemptDraft {
   final AttemptModelResult modelResult;
   final String modelBasis;
   final String? firstErrorPoint;
+
+  /// 作答文本中首个出错的行号（从 1 开始）；模型未指定或无法定位时为空。
+  final int? errorLine;
   final String feedback;
   final QuestionMastery? suggestedMastery;
   final List<String> suggestedTags;

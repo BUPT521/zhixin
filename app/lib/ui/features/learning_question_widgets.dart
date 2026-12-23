@@ -21,7 +21,6 @@ import '../shared/image_preview.dart';
 import '../shared/markdown_text.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/workspace_widgets.dart';
-import 'discussion_cards.dart' show ProposalCard;
 import 'learning_question_parts.dart';
 import 'source_panes.dart';
 import 'navigation.dart';
@@ -152,6 +151,10 @@ class QuizQuestionCard extends StatelessWidget {
     this.onOpenDiscussion,
     this.onEditTags,
     this.onRemoveTag,
+    this.suggestedTagProposals = const [],
+    this.onAcceptSuggestedTags,
+    this.onDismissSuggestedTags,
+    this.tagActionsEnabled = true,
   });
 
   final Question question;
@@ -177,6 +180,12 @@ class QuizQuestionCard extends StatelessWidget {
 
   /// 移除单个标签；为空时标签只显示不可移除。
   final ValueChanged<Tag>? onRemoveTag;
+
+  /// 批改给出的建议标签提案；待确认项紧贴标签栏呈现为可点虚线胶囊。
+  final List<SuggestedTagProposal> suggestedTagProposals;
+  final ValueChanged<SuggestedTagProposal>? onAcceptSuggestedTags;
+  final ValueChanged<SuggestedTagProposal>? onDismissSuggestedTags;
+  final bool tagActionsEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -245,7 +254,49 @@ class QuizQuestionCard extends StatelessWidget {
                       ? null
                       : () => onRemoveTag!(tag),
                 ),
-              if (question.tags.isEmpty) Text('未加标签', style: _noteStyle(theme)),
+              for (final proposal in suggestedTagProposals)
+                if (proposal.pending) ...[
+                  for (final tag in proposal.tags)
+                    if (!question.tags.any((t) => t.title == tag))
+                      _SuggestedTagCapsule(
+                        label: tag,
+                        enabled:
+                            tagActionsEnabled && onAcceptSuggestedTags != null,
+                        onTap: onAcceptSuggestedTags == null
+                            ? null
+                            : () => onAcceptSuggestedTags!(proposal),
+                      ),
+                  if (onDismissSuggestedTags != null)
+                    Semantics(
+                      button: true,
+                      label: '忽略建议标签',
+                      child: GestureDetector(
+                        key: const ValueKey('learning-tag-proposal-dismiss'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: tagActionsEnabled
+                            ? () => onDismissSuggestedTags!(proposal)
+                            : null,
+                        child: PressFeedback.dim(
+                          enabled: tagActionsEnabled,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              '忽略',
+                              style: theme.text.labelSmall.copyWith(
+                                color: theme.colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              if (question.tags.isEmpty &&
+                  !suggestedTagProposals.any((p) => p.pending))
+                Text('未加标签', style: _noteStyle(theme)),
               if (onEditTags != null)
                 GestureDetector(
                   key: const ValueKey('learning-add-tag'),
@@ -446,6 +497,106 @@ class _SimilarQuestionRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SuggestedTagCapsule extends StatelessWidget {
+  const _SuggestedTagCapsule({
+    required this.label,
+    required this.enabled,
+    this.onTap,
+  });
+
+  final String label;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      excludeSemantics: true,
+      label: '采用建议标签 $label',
+      child: GestureDetector(
+        key: ValueKey('learning-suggested-tag-$label'),
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: PressFeedback.scale(
+          small: true,
+          enabled: enabled,
+          child: CustomPaint(
+            painter: _DashedCapsulePainter(
+              color: colors.primary.withValues(alpha: enabled ? 0.55 : 0.25),
+              radius: theme.radius.inline,
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: colors.primarySoft.withValues(alpha: 0.35),
+                borderRadius: theme.radius.inline,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    FLucideIcons.plus,
+                    size: 12,
+                    color: enabled ? colors.primary : colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.labelMedium.copyWith(
+                        color: enabled
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedCapsulePainter extends CustomPainter {
+  const _DashedCapsulePainter({required this.color, required this.radius});
+
+  final Color color;
+  final BorderRadius radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    final rrect = radius.toRRect(Offset.zero & size);
+    final path = Path()..addRRect(rrect);
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      const dash = 4.0;
+      const gap = 3.0;
+      while (distance < metric.length) {
+        final end = (distance + dash).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(distance, end), paint);
+        distance += dash + gap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedCapsulePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.radius != radius;
 }
 
 class _TagChip extends StatelessWidget {
@@ -1052,69 +1203,6 @@ class QuizReceiptBar extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// 批改给出的建议标签（清单 B21）：采用后加到题目，忽略后不再提示。
-///
-/// 复用讨论页提案卡 [ProposalCard] 的外壳，保证两页卡片的标题、间距与底部
-/// 右对齐操作一致。
-class QuizTagProposalCard extends StatelessWidget {
-  const QuizTagProposalCard({
-    super.key,
-    required this.proposal,
-    required this.enabled,
-    this.onAccept,
-    this.onDismiss,
-  });
-
-  final SuggestedTagProposal proposal;
-  final bool enabled;
-  final VoidCallback? onAccept;
-  final VoidCallback? onDismiss;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final accepted = proposal.accepted;
-    return ProposalCard(
-      key: const ValueKey('learning-tag-proposal'),
-      title: '建议标签',
-      hint: accepted ? '已采用' : null,
-      margin: const EdgeInsets.only(top: 10),
-      actions: [
-        if (!accepted && (onAccept != null || onDismiss != null)) ...[
-          forui.FButton(
-            key: const ValueKey('learning-tag-proposal-accept'),
-            variant: forui.FButtonVariant.primary,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onAccept : null,
-            child: const Text('采用'),
-          ),
-          forui.FButton(
-            key: const ValueKey('learning-tag-proposal-dismiss'),
-            variant: forui.FButtonVariant.ghost,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onDismiss : null,
-            child: const Text('忽略'),
-          ),
-        ],
-      ],
-      children: [
-        Text(
-          accepted ? '这些标签已经加到题目上。' : '批改建议给这道题加上这些标签。',
-          style: _noteStyle(theme),
-        ),
-        SizedBox(height: theme.space.xs),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [for (final tag in proposal.tags) _TagChip(label: tag)],
-        ),
-      ],
     );
   }
 }

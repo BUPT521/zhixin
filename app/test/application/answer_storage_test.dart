@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/application/answer_storage.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
@@ -68,24 +69,37 @@ void main() {
 
     final active = await memoryItemsInMessages(
       messages,
-      () async => {'receipt-active'},
+      (ids) async => {
+        for (final id in ids)
+          id: id == 'receipt-active'
+              ? ReceiptState.active
+              : ReceiptState.reverted,
+      },
     );
-    expect(active.map((item) => item.draft.id), ['m1', 'm2']);
-    expect(active.first.pending, isTrue);
-    expect(active.last.applied, isTrue);
-    expect(active.last.messageId, 'msg-1');
+    expect(active.map((item) => item.draft.id), ['m1', 'm2', 'm3', 'm4']);
+    expect(active[0].pending, isTrue);
+    expect(active[1].applied, isTrue);
+    expect(active[1].receiptState, ReceiptState.active);
+    expect(active[1].canUndo, isTrue);
+    expect(active[1].messageId, 'msg-1');
+    expect(active[2].receiptState, ReceiptState.reverted);
+    expect(active[2].canUndo, isFalse);
+    expect(active[3].receiptState, ReceiptState.expired);
+    expect(active[3].canUndo, isFalse);
 
-    final afterUndo = await memoryItemsInMessages(
+    final afterExpiry = await memoryItemsInMessages(
       messages,
-      () async => const {},
+      (ids) async => {for (final id in ids) id: ReceiptState.expired},
     );
-    expect(afterUndo.map((item) => item.draft.id), ['m1']);
+    expect(afterExpiry.map((item) => item.draft.id), ['m1', 'm2', 'm3', 'm4']);
+    expect(afterExpiry[1].receiptState, ReceiptState.expired);
+    expect(afterExpiry[1].canUndo, isFalse);
   });
 
   test('没有待确认或已记下的记忆卡时不读回执表', () async {
     final items = await memoryItemsInMessages(
       const [],
-      () async => throw StateError('没有卡片时不应读取回执'),
+      (_) async => throw StateError('没有卡片时不应读取回执'),
     );
     expect(items, isEmpty);
   });

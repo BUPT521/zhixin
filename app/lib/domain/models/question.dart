@@ -46,6 +46,7 @@ class AttemptGrading {
     this.result,
     this.basis,
     this.firstErrorPoint,
+    this.errorLine,
     this.suggestedMastery,
     this.model,
     this.gradedAt,
@@ -56,6 +57,7 @@ class AttemptGrading {
   final AttemptModelResult? result;
   final String? basis;
   final String? firstErrorPoint;
+  final int? errorLine;
   final QuestionMastery? suggestedMastery;
   final String? model;
   final DateTime? gradedAt;
@@ -68,6 +70,7 @@ class AttemptGrading {
     'result',
     'basis',
     'first_error_point',
+    'error_line',
     'suggested_mastery',
     'model',
     'graded_at',
@@ -98,6 +101,10 @@ class AttemptGrading {
       firstErrorPoint: data['first_error_point'] is String
           ? data['first_error_point'] as String
           : null,
+      errorLine: switch (data['error_line']) {
+        final int line when line >= 1 => line,
+        _ => null,
+      },
       suggestedMastery: data['suggested_mastery'] is String
           ? QuestionMastery.fromValue(data['suggested_mastery'] as String)
           : null,
@@ -124,6 +131,7 @@ class AttemptGrading {
       'result': result!.value,
     if (basis != null) 'basis': basis,
     if (firstErrorPoint != null) 'first_error_point': firstErrorPoint,
+    if (errorLine != null) 'error_line': errorLine,
     if (suggestedMastery != null) 'suggested_mastery': suggestedMastery!.value,
     if (model != null) 'model': model,
     if (gradedAt != null) 'graded_at': gradedAt!.toUtc().toIso8601String(),
@@ -134,6 +142,7 @@ class AttemptGrading {
       result == null &&
       basis == null &&
       firstErrorPoint == null &&
+      errorLine == null &&
       suggestedMastery == null &&
       model == null &&
       gradedAt == null &&
@@ -145,6 +154,7 @@ class AttemptGrading {
     result: change.result ?? result,
     basis: change.basis ?? basis,
     firstErrorPoint: change.firstErrorPoint ?? firstErrorPoint,
+    errorLine: change.errorLine ?? errorLine,
     suggestedMastery: change.suggestedMastery ?? suggestedMastery,
     model: change.model ?? model,
     gradedAt: change.gradedAt ?? gradedAt,
@@ -320,6 +330,7 @@ class Attempt {
   AttemptModelResult? get modelResult => grading?.result;
   String? get modelBasis => grading?.basis;
   String? get firstErrorPoint => grading?.firstErrorPoint;
+  int? get errorLine => grading?.errorLine;
   QuestionMastery? get suggestedMastery => grading?.suggestedMastery;
 
   bool get submitted => submittedAt != null;

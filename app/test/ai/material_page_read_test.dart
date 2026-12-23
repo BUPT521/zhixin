@@ -122,6 +122,57 @@ void main() {
     expect(result.content, '本轮上下文不足以继续读取，请根据已有材料回答');
   });
 
+  test('已授权材料的邻页可通过 lookup 补读并登记进 providedSources，越权或非邻页拒绝', () async {
+    final provided = <CitationSource>[];
+    final readBudget = AgentReadBudget(1000);
+    final neighbor = const MaterialHit(
+      materialId: 'mat-1',
+      materialTitle: '概率论讲义',
+      pageNo: 2,
+      content: '第 2 页的定理证明。',
+    );
+    var lookupCalls = 0;
+    final tools = AgentToolSet([
+      materialPageReader(
+        {page.pageKey: page},
+        readBudget: readBudget,
+        providedSources: provided,
+        pageLookup: (materialId, pageNo) async {
+          lookupCalls++;
+          if (materialId == 'mat-1' && pageNo == 2) return neighbor;
+          return null;
+        },
+      ),
+    ]);
+
+    // 未授权的其他材料页不可读，也不会触发 lookup。
+    final otherMaterial = await readPage(tools, {
+      'material_id': 'mat-2',
+      'page_no': 1,
+    });
+    expect(otherMaterial.errorCode, 'page_unavailable');
+    expect(lookupCalls, 0);
+
+    // 跳页（非邻页）不可读，也不会触发 lookup。
+    final farPage = await readPage(tools, {
+      'material_id': 'mat-1',
+      'page_no': 4,
+    });
+    expect(farPage.errorCode, 'page_unavailable');
+    expect(lookupCalls, 0);
+
+    // 邻页（第 2 页）可读，共享预算，并登记进 providedSources。
+    final readNeighbor = await readPage(tools, {
+      'material_id': 'mat-1',
+      'page_no': 2,
+    });
+    expect(readNeighbor.errorCode, isNull);
+    expect(lookupCalls, 1);
+    expect((readNeighbor.content as Map)['content'], neighbor.content);
+    expect(provided.map((source) => source.pageKey), [('mat-1', 2)]);
+    expect(readBudget.remaining, 1000 - neighbor.content.runes.length);
+  });
+
   test('补搜没有字面命中时按检索给出的偏移截取摘录', () async {
     // 语义命中只给出大致位置：查询词不在正文里，摘要也对不上，只剩位置可用。
     final content = '甲' * 300 + '乙' * 100;

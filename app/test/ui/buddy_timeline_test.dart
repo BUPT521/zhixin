@@ -137,8 +137,8 @@ void main() {
     final timeline = FakeTimeline([BuddyMemoryEntry(memory())]);
     await tester.pumpWidget(wrap(BuddyTimeline(adapter: timeline)));
 
-    expect(find.text('建议记住'), findsOneWidget);
-    expect(find.text('待确认'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-compact-strip')), findsOneWidget);
+    expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
 
     await tester.tap(find.text('记下'));
     expect(timeline.accepted, 1);

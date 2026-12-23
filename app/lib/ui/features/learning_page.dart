@@ -849,6 +849,7 @@ class _LearningPageState extends State<LearningPage>
       form.gradeText = '';
       form.gradeFeedback = '';
       form.modelBasis = '';
+      form.errorLine = null;
       form.firstErrorPoint = null;
       form.gradeNotice = null;
       form.gradeStatus = null;
@@ -880,6 +881,7 @@ class _LearningPageState extends State<LearningPage>
         form.modelResult = grade?.modelResult;
         form.modelBasis = (grade?.modelBasis ?? '').trim();
         form.suggestedMastery = grade?.suggestedMastery;
+        form.errorLine = grade?.errorLine;
         form.firstErrorPoint = grade?.firstErrorPoint;
         form.gradeFeedback = feedback;
         form.gradeText = outcome.text.trim().isNotEmpty
@@ -1349,21 +1351,36 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  /// 批改给出的建议标签卡（清单 B21）；已忽略的不显示。
-  List<Widget> _tagProposalCards(BuildContext context, QuestionView view) => [
-    for (final proposal in view.tagProposals)
-      if (proposal.pending || proposal.accepted)
-        QuizTagProposalCard(
-          proposal: proposal,
-          enabled: !_busy,
-          onAccept: proposal.pending
-              ? () => unawaited(_acceptSuggestedTags(proposal))
-              : null,
-          onDismiss: proposal.pending
-              ? () => unawaited(_dismissSuggestedTags(proposal))
-              : null,
-        ),
-  ];
+  /// 批改给出的建议标签紧贴题卡标签栏展示为可点虚线胶囊，不再单独成卡。
+  Widget _questionCardTags(
+    BuildContext context,
+    QuestionView view, {
+    required List<String> images,
+    Attempt? lastAttempt,
+    required bool showReference,
+    bool showLastAttempt = true,
+  }) => QuizQuestionCard(
+    question: view.question,
+    imagePaths: images,
+    originConversationId: _originConversationId,
+    originTitle: _originTitle,
+    originDeleted: view.originDeleted,
+    helpThreadId: view.helpThreadId,
+    onOpenHelpThread: () => unawaited(_openHelpThread()),
+    lastAttempt: lastAttempt,
+    showReference: showReference,
+    showLastAttempt: showLastAttempt,
+    similar: view.similar,
+    onOpenDiscussion: () => unawaited(_openDiscussion()),
+    onEditTags: () => unawaited(_editTags(view.question)),
+    onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
+    suggestedTagProposals: view.tagProposals,
+    onAcceptSuggestedTags: (proposal) =>
+        unawaited(_acceptSuggestedTags(proposal)),
+    onDismissSuggestedTags: (proposal) =>
+        unawaited(_dismissSuggestedTags(proposal)),
+    tagActionsEnabled: !_busy,
+  );
 
   /// 采用建议标签：加标签、写回执，并把提案标为已采用。
   Future<void> _acceptSuggestedTags(SuggestedTagProposal proposal) async {
@@ -1743,20 +1760,12 @@ class _LearningPageState extends State<LearningPage>
           .where((attempt) => attempt.submitted)
           .firstOrNull;
       card.add(
-        QuizQuestionCard(
-          question: view.question,
-          imagePaths: images,
-          originConversationId: _originConversationId,
-          originTitle: _originTitle,
-          originDeleted: view.originDeleted,
-          helpThreadId: view.helpThreadId,
-          onOpenHelpThread: () => unawaited(_openHelpThread()),
+        _questionCardTags(
+          context,
+          view,
+          images: images,
           lastAttempt: lastAttempt,
           showReference: true,
-          similar: view.similar,
-          onOpenDiscussion: () => unawaited(_openDiscussion()),
-          onEditTags: () => unawaited(_editTags(view.question)),
-          onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
         ),
       );
       if (AppScope.of(context).broughtSources.length > 0) {
@@ -1798,7 +1807,6 @@ class _LearningPageState extends State<LearningPage>
           ),
         );
       }
-      work.addAll(_tagProposalCards(context, view));
       study.addAll(_helpCards(context, view));
       final memoryItems = view.memoryItems;
       if (memoryItems.isNotEmpty) {
@@ -1821,24 +1829,15 @@ class _LearningPageState extends State<LearningPage>
       study.add(const SizedBox(height: 16));
     } else {
       card.add(
-        QuizQuestionCard(
-          question: view.question,
-          imagePaths: images,
-          originConversationId: _originConversationId,
-          originTitle: _originTitle,
-          originDeleted: view.originDeleted,
-          helpThreadId: view.helpThreadId,
-          onOpenHelpThread: () => unawaited(_openHelpThread()),
+        _questionCardTags(
+          context,
+          view,
+          images: images,
           showReference: false,
           showLastAttempt: false,
-          similar: view.similar,
-          onOpenDiscussion: () => unawaited(_openDiscussion()),
-          onEditTags: () => unawaited(_editTags(view.question)),
-          onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
         ),
       );
       work.add(_correctionBody(context, view));
-      work.addAll(_tagProposalCards(context, view));
       work.add(const SizedBox(height: 24));
     }
     final bottom = _bottomArea(context, view);

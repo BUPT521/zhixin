@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
 import 'agent_tools.dart';
@@ -11,16 +12,27 @@ import 'search_sources_tool.dart';
 
 const readMaterialPageTool = 'read_material_page';
 
-/// 补读的材料页来自首轮检索或本轮补搜；补搜还没有返回材料页时也登记读取
-/// 工具，模型看到补搜结果后可以继续分段读取原文。
+/// 补读的材料页来自首轮检索、当前材料邻页或本轮补搜；补搜还没有返回材料页时
+/// 也登记读取工具，模型看到补搜结果后可以继续分段读取原文。
 bool canReadMaterial(BuddyContext context) =>
-    context.additionalMaterialHits.isNotEmpty || canSearchSources(context);
+    context.additionalMaterialHits.isNotEmpty ||
+    (context.material != null &&
+        context.materialPage != null &&
+        context.materialPageLookup != null) ||
+    canSearchSources(context);
 
 AgentTool materialPageReader(
   Map<(String, int), MaterialHit> pages, {
   AgentReadBudget? readBudget,
+  List<CitationSource>? providedSources,
+  MaterialPageLookup? pageLookup,
 }) {
-  final reader = _MaterialReader(pages, readBudget ?? AgentReadBudget());
+  final reader = _MaterialReader(
+    pages,
+    readBudget ?? AgentReadBudget(),
+    providedSources: providedSources,
+    pageLookup: pageLookup,
+  );
   return AgentTool(
     schema: LlmTool(
       name: readMaterialPageTool,
@@ -48,27 +60,62 @@ AgentTool materialPageReader(
 
 typedef _ReadRange = ({String id, int start, int end, bool hasMore});
 
-/// 只读本轮已经检索出的材料快照。后续读取不接触数据库或文件。
+/// 读取本轮已检索出的材料页，或经 [pageLookup] 补读同材料的邻页并登记来源。
 class _MaterialReader {
-  _MaterialReader(Map<(String, int), MaterialHit> pages, this.budget)
-    : _pages = pages;
+  _MaterialReader(
+    Map<(String, int), MaterialHit> pages,
+    this.budget, {
+    this.providedSources,
+    this.pageLookup,
+  }) : _pages = pages;
 
   static const _chunkSize = 8000;
   final Map<(String, int), MaterialHit> _pages;
   final AgentReadBudget budget;
+  final List<CitationSource>? providedSources;
+  final MaterialPageLookup? pageLookup;
   final _reads = <(String, int), List<_ReadRange>>{};
 
-  AgentToolResult read(
+  bool _isAdjacentAuthorized(String materialId, int pageNo) =>
+      _pages.containsKey((materialId, pageNo - 1)) ||
+      _pages.containsKey((materialId, pageNo + 1));
+
+  void _recordProvided(MaterialHit hit) {
+    final sources = providedSources;
+    if (sources == null) return;
+    if (sources.any((source) => source.pageKey == hit.pageKey)) return;
+    sources.add(
+      CitationSource(
+        materialId: hit.materialId,
+        pageNo: hit.pageNo,
+        content: hit.content,
+        materialTitle: hit.materialTitle,
+      ),
+    );
+  }
+
+  Future<AgentToolResult> read(
     String materialId,
     int pageNo,
     int offset,
     int resultTokens,
-  ) {
+  ) async {
     final key = (materialId, pageNo);
-    final hit = _pages[key];
+    var hit = _pages[key];
+    if (hit == null &&
+        pageLookup != null &&
+        pageNo >= 1 &&
+        _isAdjacentAuthorized(materialId, pageNo)) {
+      hit = await pageLookup!(materialId, pageNo);
+      if (hit != null) {
+        _pages[key] = hit;
+      }
+    }
     if (hit == null) {
       return const AgentToolResult.error('page_unavailable', '这页材料不在本轮检索结果中');
     }
+    final activeHit = hit;
+    _recordProvided(activeHit);
     final reads = _reads.putIfAbsent(key, () => []);
     var size = math.min(_chunkSize, budget.remaining);
     var index = 0;
@@ -99,7 +146,7 @@ class _MaterialReader {
       return const AgentToolResult.error('read_limit', '本轮材料读取已达上限，请根据已有内容回答');
     }
 
-    final runes = hit.content.runes.skip(offset).take(size + 1).toList();
+    final runes = activeHit.content.runes.skip(offset).take(size + 1).toList();
     if (runes.isEmpty) {
       return const AgentToolResult.error('offset_out_of_range', '该位置没有可读取的原文');
     }
@@ -110,7 +157,7 @@ class _MaterialReader {
       return AgentToolResult({
         'material_id': materialId,
         'page_no': pageNo,
-        'title': hit.materialTitle,
+        'title': activeHit.materialTitle,
         'offset': offset,
         'end_offset': end,
         'content_id': id,

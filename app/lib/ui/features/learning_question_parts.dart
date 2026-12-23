@@ -135,6 +135,7 @@ class CorrectionForm {
   AttemptModelResult? modelResult;
   String modelBasis = '';
   QuestionMastery? suggestedMastery;
+  int? errorLine;
   String? firstErrorPoint;
   String gradeText = '';
   String gradeFeedback = '';
@@ -161,8 +162,14 @@ class CorrectionForm {
 
   List<String> get answerLines => answer.split(RegExp(r'\r?\n'));
 
-  /// 首个错行下标（从 0 起）；批改没有指出可对应的行时为空。
-  int? get errorLineIndex => firstErrorLineIndex(firstErrorPoint, answerLines);
+  /// 首个错行下标（从 0 起）；优先使用结构化 `errorLine`，超出范围或为空时退回文本定位。
+  int? get errorLineIndex {
+    final line = errorLine;
+    if (line != null && line >= 1 && line <= answerLines.length) {
+      return line - 1;
+    }
+    return firstErrorLineIndex(firstErrorPoint, answerLines);
+  }
 
   /// “错在哪”一行：模型的首个出错点优先，其次用纠错反馈补上；与说明重复时不重复。
   String? get wrongWhereText {

@@ -1,6 +1,9 @@
 /// 本地操作撤销回执与待同步队列条目（01 `action_receipt`、`sync_outbox`）。
 library;
 
+/// 回执在界面的有效状态：有效（可撤销）、已主动撤销、已过期或已清理（保留事实文字、隐藏撤销）。
+enum ReceiptState { active, reverted, expired }
+
 /// 一条短周期操作撤销回执；不进入云端同步。
 class ActionReceipt {
   const ActionReceipt({

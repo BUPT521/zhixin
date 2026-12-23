@@ -89,6 +89,28 @@ class ActionReceiptRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
+  /// 批量判定一组回执编号的状态：未撤销且未过期为 active，已撤销为 reverted，
+  /// 超过保留期或已被清理为 expired。
+  Future<Map<String, ReceiptState>> statesForIds(Iterable<String> ids) async {
+    final unique = ids.toSet();
+    if (unique.isEmpty) return const {};
+    final now = _clock();
+    final result = <String, ReceiptState>{};
+    for (final id in unique) {
+      final receipt = await byId(id);
+      if (receipt == null) {
+        result[id] = ReceiptState.expired;
+      } else if (receipt.reverted) {
+        result[id] = ReceiptState.reverted;
+      } else if (receipt.isExpiredAt(now)) {
+        result[id] = ReceiptState.expired;
+      } else {
+        result[id] = ReceiptState.active;
+      }
+    }
+    return result;
+  }
+
   /// 仍然可以撤销、且撤销载荷指向 [table] 中 [rowId] 那一行的回执，按写入时间倒序。
   ///
   /// [actionKind] 给出时只返回这一种操作。载荷先解析成 JSON 再核对 `table` 与

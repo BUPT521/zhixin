@@ -8,6 +8,7 @@ import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/application/buddy_actions.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/memory_view.dart';
+import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -69,7 +70,7 @@ Widget wrap(Widget child) {
 }
 
 void main() {
-  testWidgets('待确认的记忆用提案卡写明类型、来源与有效期，确认与忽略分别回调', (tester) async {
+  testWidgets('待确认的单条新增记忆收拢为紧凑条，写明有效期并回调记下与不记', (tester) async {
     var accepted = 0;
     var dismissed = 0;
     await tester.pumpWidget(
@@ -83,11 +84,10 @@ void main() {
       ),
     );
 
-    expect(find.byType(ProposalCard), findsOneWidget);
-    expect(find.text('建议记住'), findsOneWidget);
-    expect(find.text('待确认'), findsOneWidget);
+    expect(find.byType(ProposalCard), findsNothing);
+    expect(find.byKey(const ValueKey('memory-compact-strip')), findsOneWidget);
     expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
-    expect(find.text('对话中整理 · 有效至 2026-12-31'), findsOneWidget);
+    expect(find.text('有效至 2026-12-31'), findsOneWidget);
     expect(find.text('撤销'), findsNothing);
 
     await tester.tap(find.text('记下'));
@@ -200,7 +200,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('建议标签提案在讨论页显示为只读卡片，说明在题目页确认', (tester) async {
+  testWidgets('回执过期保留事实文字并隐藏撤销，已主动撤销标明已撤销', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        const Column(
+          children: [
+            ReceiptStrip(text: '已记下：喜欢先看例子', state: ReceiptState.expired),
+            ReceiptStrip(text: '已记下：每周五复习高数', state: ReceiptState.reverted),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('已记下：喜欢先看例子'), findsOneWidget);
+    expect(find.text('已记下：每周五复习高数'), findsOneWidget);
+    expect(find.text('已撤销'), findsOneWidget);
+    expect(find.text('撤销'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('建议标签提案在讨论页以轻量只读行展示，说明在题目页确认', (tester) async {
     await tester.pumpWidget(
       wrap(
         const TagProposalCard(
@@ -216,12 +235,10 @@ void main() {
       ),
     );
 
-    expect(find.byType(ProposalCard), findsOneWidget);
-    expect(find.text('建议标签'), findsOneWidget);
-    expect(find.text('待处理'), findsOneWidget);
+    expect(find.byType(ProposalCard), findsNothing);
     expect(find.text('建议标签：概率、条件概率'), findsOneWidget);
     expect(find.text('在题目页确认'), findsOneWidget);
-    // 采用与忽略只在题目页的批改卡片里提供，讨论页这张卡片没有操作按钮。
+    // 采用与忽略只在题目页的题卡标签栏旁提供，讨论页不显示按钮。
     expect(find.byType(forui.FButton), findsNothing);
     expect(find.text('采用'), findsNothing);
     expect(find.text('忽略'), findsNothing);
@@ -378,17 +395,63 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('全部取消勾选时收进题库不可点', (tester) async {
+  testWidgets('单题提案隐藏复选框，点击题干直接触发编辑，部分收编保留资产行', (tester) async {
+    var edited = 0;
+    Question? opened;
+    const saved = Question(
+      id: 'q-saved',
+      stem: '已收编的题干',
+      mastery: QuestionMastery.basic,
+    );
     await tester.pumpWidget(
       wrap(
         QuestionProposalCard(
           proposals: [proposal(proposalId: 'q1')],
+          acceptedRows: const [
+            AcceptedProposalAsset(stem: '已收编的题干', question: saved),
+            AcceptedProposalAsset(stem: '后来删除的题干'),
+          ],
+          onOpenAccepted: (question) => opened = question,
+          onEditStem: (_) => edited++,
+          onAccept: (_) async {},
+        ),
+      ),
+    );
+
+    expect(find.text('确认后收进题库'), findsOneWidget);
+    expect(find.bySemanticsLabel('选择题目：已知数列极限，证明收敛'), findsNothing);
+    expect(find.text('已收进题库'), findsOneWidget);
+    expect(find.text('题目已删除'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('question-proposal-stem')));
+    await tester.pump();
+    expect(edited, 1);
+
+    await tester.tap(find.text('已收编的题干'));
+    await tester.pump();
+    expect(opened?.id, 'q-saved');
+
+    final button = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '收进题库'),
+    );
+    expect(button.onPress, isNotNull);
+  });
+
+  testWidgets('多题全部取消勾选时收进题库不可点', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        QuestionProposalCard(
+          proposals: [
+            proposal(proposalId: 'q1'),
+            proposal(proposalId: 'q2', stem: '求导数'),
+          ],
           onAccept: (_) async {},
         ),
       ),
     );
 
     await tester.tap(find.text('已知数列极限，证明收敛'));
+    await tester.tap(find.text('求导数'));
     await tester.pump();
     final button = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '收进题库'),
@@ -514,7 +577,8 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
-    expect(find.text('建议记住'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-compact-strip')), findsOneWidget);
+    expect(find.text('有效至 2026-12-31'), findsOneWidget);
   });
 
   testWidgets('题目卡显示题干、掌握度四格与文字，去作答回调', (tester) async {

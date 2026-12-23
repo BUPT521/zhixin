@@ -12,7 +12,7 @@
 
 ## tool.read_material_page
 
-当材料摘录不足时，按 material_id 与 page_no 分段读取本轮命中的材料页正文；offset 按 Unicode 字符计数。
+当材料摘录不足时，按 material_id 与 page_no 分段读取本轮命中的材料页正文；也可补读同一份已授权材料的相邻页（上一页或下一页）。offset 按 Unicode 字符计数。
 
 ## tool.get_attempts
 
@@ -50,13 +50,13 @@
 
 题目在材料中的页码（从 1 开始）
 
+## tool.propose_question.image_indices
+
+这道题对应的本轮用户图片索引（从 0 开始，对应用户消息图片顺序）；没有对应图片时省略或传空数组
+
 ## tool.grade_attempt
 
-对已提交的作答给出结构化批改结论、依据、首个出错点与掌握度建议。
-
-## tool.grade_attempt.attempt_id
-
-待批改的作答编号（省略时默认当前上下文中的作答）
+对本轮上下文中的当前作答给出结构化批改结论、依据、错行号、首个出错点与掌握度建议。
 
 ## tool.grade_attempt.model_result
 
@@ -65,6 +65,10 @@
 ## tool.grade_attempt.model_basis
 
 支持该批改结论的具体推理或对照依据
+
+## tool.grade_attempt.error_line
+
+若有错漏，指出作答文本中首个出错的行号（从 1 开始的整数）；无误或无法按行定位时填 null
 
 ## tool.grade_attempt.first_error_point
 

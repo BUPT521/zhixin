@@ -267,8 +267,8 @@ void main() {
     expect(find.text('概率论讲义'), findsOneWidget);
     expect(find.text('第 7 页'), findsOneWidget);
     expect(find.text('参考依据'), findsNothing);
-    expect(find.text('建议记住'), findsOneWidget);
-    expect(find.text('待确认'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-compact-strip')), findsOneWidget);
+    expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
     // 旧版本留下的 next_steps 不再渲染成卡片。
     expect(find.text('下一步建议'), findsNothing);
     expect(find.text('用抽球问题练习条件概率'), findsNothing);
@@ -745,9 +745,9 @@ void main() {
     expect(proposals.last.pageNo, 2);
     expect(proposals.last.imageHashes, [imageHash]);
 
-    // 已收入的那道出现在消息流的题目卡里，另一条仍在提案卡里等待确认。
-    expect(find.byType(QuestionCard), findsOneWidget);
-    expect(find.text('去作答'), findsOneWidget);
+    // 部分收入时，已收入的那道在同一提案卡内转为紧凑资产行，另一条仍在等待确认。
+    expect(find.byType(QuestionProposalCard), findsOneWidget);
+    expect(find.text('已收进题库'), findsOneWidget);
     expect(find.byType(ReceiptStrip), findsOneWidget);
 
     // 重进讨论：已收入的那条不再出现在提案卡，另一条仍在原位等待确认。

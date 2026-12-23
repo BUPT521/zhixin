@@ -6,6 +6,7 @@ import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
+import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -113,7 +114,10 @@ void main() {
       expect(await ai.contexts.last.memoryLookup!(memory.id), isNotNull);
       await scope!.data.undo.undoReceipt(receipt);
       expect(await scope!.testing.memories.list(), isEmpty);
-      expect((await learning.loadQuestion(id)).memoryItems, isEmpty);
+      final afterUndo = (await learning.loadQuestion(id)).memoryItems;
+      expect(afterUndo, hasLength(1));
+      expect(afterUndo.single.receiptState, ReceiptState.reverted);
+      expect(afterUndo.single.canUndo, isFalse);
     });
   });
 

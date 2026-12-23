@@ -125,11 +125,25 @@ void main() {
     expect(edited.referenceSolution, '新解法');
   });
 
-  test('作答按行拆开，错行定位看得懂首个出错点', () {
+  test('作答按行拆开，错行定位优先使用结构化 errorLine，再退回首个出错点', () {
     final split = form(answer: '第一行\n第二行');
     expect(split.answerLines, ['第一行', '第二行']);
     expect(split.errorLineIndex, isNull);
     expect((form()..firstErrorPoint = '第 2 行').errorLineIndex, 1);
+    expect(
+      (form()
+            ..errorLine = 3
+            ..firstErrorPoint = '第 1 行')
+          .errorLineIndex,
+      2,
+    );
+    expect(
+      (form()
+            ..errorLine = 9
+            ..firstErrorPoint = '第 2 行')
+          .errorLineIndex,
+      1,
+    );
   });
 
   test('错行定位认第几行与中文数字，对不上时退回原文包含匹配，再对不上留空', () {

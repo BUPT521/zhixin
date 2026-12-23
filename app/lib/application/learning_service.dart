@@ -757,6 +757,7 @@ class LearningService {
             result: grade.modelResult,
             modelBasis: grade.modelBasis,
             firstErrorPoint: grade.firstErrorPoint,
+            errorLine: grade.errorLine,
             suggestedMastery: grade.suggestedMastery,
             suggestedTags: grade.suggestedTags,
             feedback: grade.feedback,
@@ -1297,10 +1298,7 @@ class LearningService {
 
   Future<List<MemoryItemView>> _memoryItemsFromMessages(
     List<ChatMessage> messages,
-  ) => memoryItemsInMessages(
-    messages,
-    () async => {for (final r in await receipts.active()) r.id},
-  );
+  ) => memoryItemsInMessages(messages, receipts.statesForIds);
 }
 
 class CaptureCancelled implements Exception {

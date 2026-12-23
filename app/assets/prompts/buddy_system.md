@@ -90,6 +90,10 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 当前时间：{{time}}
 
+## system.turn_images
+
+本轮用户消息附带 {{count}} 张图片（索引 0 至 {{max_index}}）。调用 propose_question 时请用 image_indices 指明每道题对应的图片；无关或纯文字题可省略。
+
 ## system.goal
 
 本次标签：{{title}}{{due}}

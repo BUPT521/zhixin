@@ -152,8 +152,12 @@ void main() {
         ),
       );
 
-      expect(find.byType(ProposalCard), findsNWidgets(3));
-      expect(find.text('建议记住'), findsOneWidget);
+      expect(find.byType(ProposalCard), findsNWidgets(2));
+      expect(
+        find.byKey(const ValueKey('memory-compact-strip')),
+        findsOneWidget,
+      );
+      expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
       expect(find.text('需要新版本处理'), findsOneWidget);
       expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
       expect(find.text('记下'), findsOneWidget);
@@ -511,15 +515,18 @@ void main() {
       expect(find.byType(CitationStrip), findsOneWidget);
       expect(find.text('原文已核对'), findsOneWidget);
       expect(find.text('参考依据'), findsNothing);
-      expect(find.byType(ProposalCard), findsOneWidget);
-      expect(find.text('建议记住'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('memory-compact-strip')),
+        findsOneWidget,
+      );
+      expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
       expect(find.byType(ReceiptStrip), findsNothing);
 
-      // 点“记下”之后，记忆提案换成一行回执，用主色撤销。
+      // 点“记下”之后，记忆紧凑条换成一行回执，用主色撤销。
       await tester.ensureVisible(find.text('记下'));
       await tester.tap(find.text('记下'));
       await settle(tester);
-      expect(find.byType(ProposalCard), findsNothing);
+      expect(find.byKey(const ValueKey('memory-compact-strip')), findsNothing);
       expect(find.byType(ReceiptStrip), findsOneWidget);
       expect(find.textContaining('已记下：'), findsOneWidget);
       expect(tester.takeException(), isNull);

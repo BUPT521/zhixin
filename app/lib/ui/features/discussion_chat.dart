@@ -13,6 +13,7 @@ import '../../application/answer_outcome.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
+import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
@@ -21,7 +22,7 @@ import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
 import 'buddy_timeline.dart';
 import '../design/companion_badge.dart';
-import 'discussion_cards.dart' show tagProposalNames;
+import 'discussion_cards.dart' show AcceptedProposalAsset, tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'source_panes.dart';
@@ -941,6 +942,9 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
         orphanMemories.add(item);
       }
     }
+    final questionsById = <String, Question>{
+      for (final question in _c.questions) question.id: question,
+    };
     final questionsByMessage = <String, List<Question>>{};
     final orphanQuestions = <Question>[];
     for (final question in _c.questions) {
@@ -956,6 +960,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
         orphanQuestions.add(question);
       }
     }
+    final consumedQuestionIds = <String>{};
     final changesByMessage = <String, List<AppliedChange>>{};
     final orphanChanges = <AppliedChange>[];
     if (hiddenAssistantIds.isEmpty) {
@@ -984,8 +989,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
                 index: index,
                 proposal: proposal,
               ),
-          // 批改消息里的建议标签提案在题目页采用或忽略；讨论页只给只读卡片，
-          // 从讨论页打开求助线程时也能看到这条建议（清单 B21）。
+          // 批改消息里的建议标签提案在题目页采用或忽略；讨论页只展示轻量只读行。
           if (message.role == MessageRole.assistant)
             for (final (index, proposal)
                 in (message.payload?.tagProposals ?? const <ChatProposal>[])
@@ -998,10 +1002,16 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
                 ),
           if (memoryByMessage[message.id] case final items?)
             for (final item in items) BuddyMemoryEntry(item),
-          if (proposalGroups[message.id] case final group?)
-            BuddyProposalGroupEntry(group),
+          ..._proposalAndAssetEntries(
+            message: message,
+            pending: proposalGroups[message.id] ?? const [],
+            questionsById: questionsById,
+            consumedQuestionIds: consumedQuestionIds,
+          ),
           if (questionsByMessage[message.id] case final qs?)
-            for (final question in qs) BuddyQuestionEntry(question),
+            for (final question in qs)
+              if (consumedQuestionIds.add(question.id))
+                BuddyQuestionEntry(question),
           if (changesByMessage[message.id] case final changes?)
             BuddyChangesEntry(changes),
         ],
@@ -1015,10 +1025,60 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
         ),
       for (final item in orphanMemories) BuddyMemoryEntry(item),
       if (orphanProposals.isNotEmpty) BuddyProposalGroupEntry(orphanProposals),
-      for (final question in orphanQuestions) BuddyQuestionEntry(question),
+      for (final question in orphanQuestions)
+        if (!consumedQuestionIds.contains(question.id))
+          BuddyQuestionEntry(question),
       if (orphanChanges.isNotEmpty) BuddyChangesEntry(orphanChanges),
       ?notice,
     ];
+  }
+
+  /// 提案确认原地演进为资产卡：部分收编时在同一提案卡内保留紧凑资产行，全部
+  /// 收编后在原位置直接替换为题目卡或“题目已删除”记录行。
+  List<BuddyTimelineEntry> _proposalAndAssetEntries({
+    required ChatMessage message,
+    required List<PendingQuestionProposal> pending,
+    required Map<String, Question> questionsById,
+    required Set<String> consumedQuestionIds,
+  }) {
+    final accepted = [
+      for (final proposal in message.payload?.questionProposals ?? const [])
+        if (proposal.acceptedQuestionId != null) proposal,
+    ];
+    if (accepted.isEmpty) {
+      return pending.isEmpty ? const [] : [BuddyProposalGroupEntry(pending)];
+    }
+    if (pending.isNotEmpty) {
+      final rows = <AcceptedProposalAsset>[];
+      for (final proposal in accepted) {
+        final targetId = proposal.acceptedQuestionId!;
+        final question = questionsById[targetId];
+        if (question != null) consumedQuestionIds.add(question.id);
+        rows.add(
+          AcceptedProposalAsset(stem: proposal.stem, question: question),
+        );
+      }
+      return [BuddyProposalGroupEntry(pending, acceptedRows: rows)];
+    }
+    final entries = <BuddyTimelineEntry>[];
+    for (final proposal in accepted) {
+      final targetId = proposal.acceptedQuestionId!;
+      final question = questionsById[targetId];
+      if (question != null) {
+        if (consumedQuestionIds.add(question.id)) {
+          entries.add(BuddyQuestionEntry(question));
+        }
+      } else {
+        entries.add(
+          BuddyDeletedQuestionEntry(
+            messageId: message.id,
+            proposalId: proposal.id,
+            stem: proposal.stem,
+          ),
+        );
+      }
+    }
+    return entries;
   }
 
   /// 模型失败、这次没有正文的回答只保留收尾状态：正文为空，失败说明与重试由
@@ -1182,7 +1242,11 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   bool isNoteSaved(ChatMessage message) {
     final receiptId = message.payload?.noteReceiptId;
     if (receiptId == null) return false;
-    return _c.changes.any((change) => change.receiptId == receiptId);
+    return _c.changes.any(
+      (change) =>
+          change.receiptId == receiptId &&
+          change.receiptState != ReceiptState.reverted,
+    );
   }
 
   @override

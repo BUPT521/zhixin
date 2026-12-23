@@ -1873,7 +1873,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
     await waitForFinder(
       tester,
-      find.byKey(const ValueKey('learning-tag-proposal')),
+      find.byKey(const ValueKey('learning-tag-proposal-dismiss')),
     );
     await settle(tester);
 
@@ -1890,12 +1890,19 @@ void main() {
     final proposalJson = stored.view.recentMessages.last.payload!.encode()!;
     expect(proposalJson, contains('"kind":"tag"'));
     expect(proposalJson, contains('"status":"pending"'));
-    expect(find.text('建议标签'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('learning-suggested-tag-概率')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('learning-suggested-tag-条件概率')),
+      findsOneWidget,
+    );
 
-    // 采用：标签写到题目上，提案标为已采用。
+    // 采用：点击标签栏旁的虚线胶囊，标签写到题目上，提案标为已采用。
     await tapVisible(
       tester,
-      find.byKey(const ValueKey('learning-tag-proposal-accept')),
+      find.byKey(const ValueKey('learning-suggested-tag-概率')),
     );
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
@@ -1908,7 +1915,7 @@ void main() {
     expect(view.tagProposals.single.accepted, isTrue);
     expect(view.tagProposals.single.receiptId, isNotNull);
 
-    // 撤销采用：标签回到采用前，提案按待处理重新出现。
+    // 撤销采用：标签回到采用前，建议标签胶囊重新出现。
     await tapToastUndo(tester);
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, isNot(contains('概率')));
@@ -1917,11 +1924,11 @@ void main() {
     ))!;
     expect(view.tagProposals.single.pending, isTrue);
     expect(
-      find.byKey(const ValueKey('learning-tag-proposal-accept')),
+      find.byKey(const ValueKey('learning-suggested-tag-概率')),
       findsOneWidget,
     );
 
-    // 忽略：只改提案状态，卡片不再显示。
+    // 忽略：只改提案状态，建议胶囊不再显示。
     await tapVisible(
       tester,
       find.byKey(const ValueKey('learning-tag-proposal-dismiss')),
@@ -1931,7 +1938,10 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!;
     expect(view.tagProposals, isEmpty);
-    expect(find.byKey(const ValueKey('learning-tag-proposal')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('learning-tag-proposal-dismiss')),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 

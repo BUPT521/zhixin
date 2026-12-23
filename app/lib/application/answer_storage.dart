@@ -3,6 +3,7 @@ import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/conversation_repository.dart';
 import '../data/repository/material_repository.dart';
 import '../data/repository/memory_repository.dart';
+import '../domain/models/action_receipt.dart' show ReceiptState;
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/evidence.dart';
@@ -100,14 +101,14 @@ Map<(String, int), CitationSource> _citationSources(
 
 String _normalize(String text) => text.replaceAll(RegExp(r'\s+'), '').trim();
 
-/// 从消息里读出仍然有效的记忆卡：已驳回的不出现，已记下的只在回执仍有效时出现。
+/// 从消息里读出应当展示的记忆卡：已驳回与状态不明的不出现，已记下的永久保留
+/// 并携带回执状态（有效可撤销、已过期隐藏撤销、已撤销标明已撤销）。
 ///
-/// 讨论与作答原先各写一遍这段过滤，作答一侧还会把状态不明的卡片当成待确认；
-/// 现在两边共用这一条，状态不明、已驳回或回执已撤销的都不再出现，撤销之后
-/// 两边展示的卡片一致。没有卡片时不读回执表。
+/// 讨论与作答共用这一条规则，没有带回执编号的已记下条目或没有卡片时不读回执表。
 Future<List<MemoryItemView>> memoryItemsInMessages(
   List<ChatMessage> messages,
-  Future<Set<String>> Function() activeReceiptIds,
+  Future<Map<String, ReceiptState>> Function(Iterable<String> ids)
+  receiptStates,
 ) async {
   final stored = <({String messageId, MemoryDraft draft})>[];
   for (final message in messages) {
@@ -118,18 +119,34 @@ Future<List<MemoryItemView>> memoryItemsInMessages(
     }
   }
   if (stored.isEmpty) return const [];
-  final active = await activeReceiptIds();
+  final receiptIds = {
+    for (final entry in stored)
+      if (entry.draft.status == MemoryCardStatus.accepted &&
+          entry.draft.receiptId != null)
+        entry.draft.receiptId!,
+  };
+  final states = receiptIds.isEmpty
+      ? const <String, ReceiptState>{}
+      : await receiptStates(receiptIds);
   final result = <MemoryItemView>[];
   for (final entry in stored) {
     final item = entry.draft;
     if (item.status == MemoryCardStatus.accepted) {
-      if (item.receiptId == null || !active.contains(item.receiptId)) {
-        continue;
-      }
-    } else if (item.status != MemoryCardStatus.pending) {
-      continue;
+      final state = item.receiptId == null
+          ? ReceiptState.expired
+          : (states[item.receiptId!] ?? ReceiptState.expired);
+      result.add(
+        MemoryItemView.message(
+          messageId: entry.messageId,
+          draft: item,
+          receiptState: state,
+        ),
+      );
+    } else if (item.status == MemoryCardStatus.pending) {
+      result.add(
+        MemoryItemView.message(messageId: entry.messageId, draft: item),
+      );
     }
-    result.add(MemoryItemView.message(messageId: entry.messageId, draft: item));
   }
   return result;
 }

@@ -52,14 +52,13 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('批改消息里的建议标签在讨论页只读展示，不提供采用与忽略', (tester) async {
+  testWidgets('批改消息里的建议标签在讨论页以轻量只读行展示，不提供采用与忽略', (tester) async {
     await openTagConversation(tester);
 
     expect(find.byType(TagProposalCard), findsOneWidget);
-    expect(find.text('建议标签'), findsOneWidget);
     expect(find.text('建议标签：概率、条件概率'), findsOneWidget);
     expect(find.text('在题目页确认'), findsOneWidget);
-    // 只读卡片：讨论页不提供采用、忽略与撤销，也不显示需要新版本处理的灰卡。
+    // 讨论页不再展示独立只读说明大卡，也不提供采用、忽略与撤销。
     expect(find.text('采用'), findsNothing);
     expect(find.text('忽略'), findsNothing);
     expect(find.text('撤销'), findsNothing);

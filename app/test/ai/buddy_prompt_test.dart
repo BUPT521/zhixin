@@ -366,6 +366,76 @@ void main() {
     expect(paired.pageNo, 3);
   });
 
+  test('propose_question 按 image_indices 绑定本轮图片且缺省不盲挂', () async {
+    Future<(AgentToolResult, BuddyReply?)> run(
+      Map<String, Object?> arguments, {
+      List<String> turnImages = const ['hash-0', 'hash-1'],
+    }) async {
+      final tools = BuddyTurnTools(
+        BuddyContext(
+          now: DateTime(2026, 11, 6),
+          mode: BuddyMode.chat,
+          currentTurnImageHashes: turnImages,
+        ),
+      );
+      final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+      final batch = await tools.registry.execute(
+        tools.registry.prepare([
+          LlmToolCall(
+            id: 'call-proposal-images',
+            name: proposeQuestionTool,
+            arguments: jsonEncode(arguments),
+          ),
+        ], budget),
+        budget,
+        extraResultTokens: 0,
+      );
+      final result = batch.outcomes.single.result;
+      return (result, result.errorCode == null ? tools.finish('题目提案') : null);
+    }
+
+    final (omittedResult, omittedReply) = await run({'stem': '缺省图片的题'});
+    expect(omittedResult.errorCode, isNull);
+    expect(omittedReply!.questionProposals.single.imageHashes, isEmpty);
+
+    final (selectedResult, selectedReply) = await run({
+      'stem': '第二张图的题',
+      'image_indices': [1, 1],
+    });
+    expect(selectedResult.errorCode, isNull);
+    expect(selectedReply!.questionProposals.single.imageHashes, ['hash-1']);
+
+    final (emptyResult, emptyReply) = await run({
+      'stem': '无图题',
+      'image_indices': <int>[],
+    });
+    expect(emptyResult.errorCode, isNull);
+    expect(emptyReply!.questionProposals.single.imageHashes, isEmpty);
+
+    final (outOfRangeResult, _) = await run({
+      'stem': '越界题',
+      'image_indices': [2],
+    });
+    expect(outOfRangeResult.errorCode, 'invalid_args');
+
+    final (noImagesResult, _) = await run({
+      'stem': '本轮无图却指定索引',
+      'image_indices': [0],
+    }, turnImages: const []);
+    expect(noImagesResult.errorCode, 'invalid_args');
+
+    final prompt = buildBuddyPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        mode: BuddyMode.chat,
+        currentTurnImageHashes: const ['hash-0', 'hash-1'],
+      ),
+    );
+    expect(prompt.instructions, isNot(contains('image_indices')));
+    expect(prompt.turn, contains('2 张图片'));
+    expect(prompt.turn, contains('0 至 1'));
+  });
+
   test('长记忆按总字数预算进入提示词，预算放不下时整条留在本机', () {
     final long = '细' * 1000;
     final fit = buildBuddySystemPrompt(

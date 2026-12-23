@@ -2,6 +2,7 @@ import '../data/db/write_transactions.dart';
 import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
+import '../domain/models/action_receipt.dart' show ReceiptState;
 import '../domain/models/memory.dart';
 import '../domain/models/memory_draft.dart';
 import '../domain/models/zhixin_link.dart';
@@ -18,6 +19,7 @@ class AppliedChange {
     this.draft,
     this.memoryId,
     this.messageId,
+    this.receiptState = ReceiptState.active,
   });
 
   final String receiptId;
@@ -27,6 +29,11 @@ class AppliedChange {
 
   /// 这条回执所属的助手消息主键；为空时按讨论末尾兜底挂载。
   final String? messageId;
+
+  /// 回执状态：有效（可撤销）、已主动撤销或已过期（保留事实文字、隐藏撤销）。
+  final ReceiptState receiptState;
+
+  bool get canUndo => receiptState == ReceiptState.active;
 }
 
 /// 一条记忆没有写入的原因。

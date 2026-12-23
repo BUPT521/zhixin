@@ -14,6 +14,7 @@ import '../data/repository/material_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
+import '../domain/models/action_receipt.dart' show ReceiptState;
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
@@ -238,6 +239,20 @@ class DiscussionService {
           : questionsRepo.ofConversation(id),
     ).wait;
     final messages = mergeOlderMessages(olderMessages, page.messages);
+    // 补齐已采纳提案指向但起源不在本讨论的题目（例如“追加到已有题目”），
+    // 并让已删除的原题能明确显示为“题目已删除”。
+    final resolvedQuestions = <Question>[...linkedQuestions];
+    if (questionsRepo != null) {
+      final knownQuestionIds = {for (final q in resolvedQuestions) q.id};
+      for (final message in messages) {
+        for (final proposal in message.payload?.questionProposals ?? const []) {
+          final targetId = proposal.acceptedQuestionId;
+          if (targetId == null || !knownQuestionIds.add(targetId)) continue;
+          final loaded = await questionsRepo.load(targetId);
+          if (loaded != null) resolvedQuestions.add(loaded);
+        }
+      }
+    }
     final (memoryItems, changes) = await (
       memoryItemsFromMessages(messages),
       changesFromMessages(messages),
@@ -284,7 +299,7 @@ class DiscussionService {
       goals: goals,
       messages: messages,
       hasOlder: page.hasOlder,
-      questions: linkedQuestions,
+      questions: resolvedQuestions,
       proposals: proposals,
       memoryItems: memoryItems,
       changes: changes,
@@ -632,6 +647,7 @@ class DiscussionService {
         query: text,
         broughtIdentities: broughtIdentities,
         reusedPageKeys: reusedPageKeys,
+        currentTurnImageHashes: imageRefs,
       ),
     );
     final earlierImages = imageRefs.isNotEmpty
@@ -674,21 +690,9 @@ class DiscussionService {
         outcome = outcome.copyWith(text: '图片已保存在本次讨论中。请重新选择可读取的图片，或输入文字继续。');
       }
     } else if (run.usable && run.answer != null) {
-      // 工具只返回题干等文字字段。题图取本轮用户消息，避免追问时误带旧照片。
-      proposals = [
-        for (final q in run.answer!.questionProposals)
-          if (q.imageHashes.isNotEmpty || imageRefs.isEmpty)
-            q
-          else
-            QuestionProposalDraft(
-              stem: q.stem,
-              referenceSolution: q.referenceSolution,
-              suggestedTags: q.suggestedTags,
-              materialId: q.materialId,
-              pageNo: q.pageNo,
-              imageHashes: imageRefs,
-            ),
-      ];
+      // 题图归属由 `propose_question.image_indices` 按本轮消息图片列表解析，
+      // 不再把本轮全部图片盲目复制到每道提案上。
+      proposals = run.answer!.questionProposals;
       citations = await verifiedAnswerCitations(materials, facts, run.answer!);
     }
 
@@ -1455,12 +1459,7 @@ class DiscussionService {
 
   Future<List<MemoryItemView>> memoryItemsFromMessages(
     List<ChatMessage> messages,
-  ) => memoryItemsInMessages(messages, _activeReceiptIds);
-
-  Future<Set<String>> _activeReceiptIds() async {
-    final active = await receipts.active();
-    return {for (final item in active) item.id};
-  }
+  ) => memoryItemsInMessages(messages, receipts.statesForIds);
 
   Future<AcceptedMemory> acceptMemoryItem({
     required String conversationId,
@@ -1547,15 +1546,17 @@ class DiscussionService {
           (messageId: message.id, receipt: receipt),
     ];
     if (ops.isEmpty) return const [];
-    final activeIds = await _activeReceiptIds();
+    final states = await receipts.statesForIds(
+      ops.map((entry) => entry.receipt.receiptId),
+    );
     return [
       for (final entry in ops)
-        if (activeIds.contains(entry.receipt.receiptId))
-          AppliedChange(
-            receiptId: entry.receipt.receiptId,
-            text: entry.receipt.text,
-            messageId: entry.messageId,
-          ),
+        AppliedChange(
+          receiptId: entry.receipt.receiptId,
+          text: entry.receipt.text,
+          messageId: entry.messageId,
+          receiptState: states[entry.receipt.receiptId] ?? ReceiptState.expired,
+        ),
     ];
   }
 

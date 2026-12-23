@@ -223,6 +223,7 @@ class AttemptRepository {
     required AttemptModelResult result,
     String? modelBasis,
     String? firstErrorPoint,
+    int? errorLine,
     QuestionMastery? suggestedMastery,
     List<String> suggestedTags = const [],
     String? model,
@@ -238,6 +239,7 @@ class AttemptRepository {
       firstErrorPoint: firstErrorPoint?.trim().isEmpty ?? true
           ? null
           : firstErrorPoint!.trim(),
+      errorLine: errorLine != null && errorLine >= 1 ? errorLine : null,
       suggestedMastery: suggestedMastery,
       suggestedTags: [
         for (final tag in suggestedTags)
