@@ -153,3 +153,13 @@ func TestSweepLoopEnqueuesOldCharges(t *testing.T) {
 		t.Fatalf("pending 流水应按原请求号重试核销: %+v", next)
 	}
 }
+
+func TestRetentionWithoutActiveProduct(t *testing.T) {
+	store := &fakeMaintenance{purchaseBatches: []int64{2}, chargeBatches: []int64{2}, orphanBatches: []int64{2}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	MaintenanceLoop(ctx, store, time.UTC, 0, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if store.reconcileCalls != 0 || store.pruneCalls != 1 || store.orphanDeletes != 1 || len(store.chargeBatches) != 0 {
+		t.Fatalf("disabled product maintenance: %+v", store)
+	}
+}

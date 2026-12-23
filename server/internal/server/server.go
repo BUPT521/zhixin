@@ -203,9 +203,6 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	mux := http.NewServeMux()
 
 	authSvc := auth.NewService(st.Auth, cfg.AccessTTL, cfg.RefreshTTL)
-	// 账号删除只登记一次：调用方提供的清理先删对象与各包数据，auth 再删会话
-	// 与账号行。失败时停在账号行之前，同一个请求可以重试。
-	authSvc.SetAccountDataDeleter(st.DeleteAccount)
 	// Argon2 并发受内存预算约束；会话数有上限；重放事件只记 user_id、session_id
 	// 与 request_id，不含令牌。
 	authSvc.SetPasswordBudget(cfg.Argon2MemoryBudgetMiB)
@@ -334,7 +331,16 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	}); ok {
 		blobSvc.SetAccountChecker(checker.HasAnyUser)
 	}
+	blobUploads := blobs.NewUploadManager(st.Blobs, blobSvc, cfg.UploadTempBudgetBytes, log)
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
+	blobHandler.SetUploads(blobUploads)
+	authSvc.SetAccountDataDeleter(func(ctx context.Context, userID string) error {
+		blobUploads.PurgeUser(userID)
+		if st.DeleteAccount == nil {
+			return nil
+		}
+		return st.DeleteAccount(ctx, userID)
+	})
 
 	// 云端清除编排备份、提交序列、附件与遗留对象；清除与写请求的互斥、清除
 	// 期间写请求的 409 由进程内的 cloudOperations 中间件保证（审查 9.3 的 V10）。
@@ -342,6 +348,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 都要独占这个账号的云端写入。
 	purgeSvc := cloudpurge.New(st.Backups, st.Sync, st.Blobs, st.Objects)
 	cloudOps := newCloudOperations(cfg.DatabaseURL != "")
+	purgeHandler := cloudpurge.NewHandler(purgeSvc, log)
 
 	adminGuard := admin.Middleware(admin.Options{Token: cfg.AdminToken, Limiter: adminLimits, ClientHost: clientHost})
 
@@ -387,19 +394,22 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota,
 			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
-		feedback:               feedbackHandler,
-		feedbackAdmin:          admin.NewFeedbackAdmin(st.Feedback, log),
-		release:                release.NewHandler(&release.Document{Manifest: cfg.ReleaseManifest, Releases: cfg.Releases}),
-		retention:              retentionHandler,
-		retentionAdmin:         admin.NewRetentionAdmin(retentionReporter, log),
-		errorsAdmin:            admin.NewErrorsAdmin(glitchTipClient, log),
-		serviceSettings:        st.ServiceSettings,
-		settingsAdmin:          admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
-		cloud:                  cloudpurge.NewHandler(purgeSvc, log).Purge,
+		feedback:        feedbackHandler,
+		feedbackAdmin:   admin.NewFeedbackAdmin(st.Feedback, log),
+		release:         release.NewHandler(&release.Document{Manifest: cfg.ReleaseManifest, Releases: cfg.Releases}),
+		retention:       retentionHandler,
+		retentionAdmin:  admin.NewRetentionAdmin(retentionReporter, log),
+		errorsAdmin:     admin.NewErrorsAdmin(glitchTipClient, log),
+		serviceSettings: st.ServiceSettings,
+		settingsAdmin:   admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
+		cloud: func(w http.ResponseWriter, r *http.Request) {
+			blobUploads.PurgeUser(auth.MustPrincipal(r.Context()).UserID)
+			purgeHandler.Purge(w, r)
+		},
 		schemaVersion:          ClientSchemaVersion,
 		minClientSchemaVersion: MinClientSchemaVersion,
 		backupSchemaVersion:    ClientSchemaVersion,
-		ready:                  st.Ready,
+		ready:                  cachedReadiness(ctx, st.Ready),
 	}
 
 	// 协议页面是公开的纯文本与 HTML，不经过生成的路由与鉴权，直接挂在 mux 上；
@@ -427,9 +437,9 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		Middlewares: []api.MiddlewareFunc{
 			cachePublic,
 			syncConcurrency(cfg.SyncMaxConcurrent),
-			temporaryUploadBudget(cfg.UploadTempBudgetBytes, cfg.MaxBackupBytes, cfg.MaxAttachmentBytes),
+			temporaryUploadBudget(blobUploads.TempBudget(), cfg.MaxBackupBytes, cfg.MaxAttachmentBytes),
 			cloudOps.middleware,
-			uploadLimit(uploadLimits),
+			uploadLimitsByOperation(uploadLimits, newLimiter(16, 64, cfg.RateLimitKeys), newLimiter(0.5, 5, cfg.RateLimitKeys)),
 			func(next http.Handler) http.Handler {
 				account := accountGuard(next)
 				management := adminGuard(next)
@@ -468,6 +478,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		startBG(func() { feedbackSvc.PruneLoop(ctx, log) })
 		startBG(func() { backupSvc.ReconcileLoop(ctx, log) })
 		startBG(func() { blobSvc.ReconcileLoop(ctx, log) })
+		startBG(func() { blobUploads.SweepLoop(ctx) })
 		// 附件索引行在、对象存储里没有字节的行按对象存在性核对并删行释放配额；
 		// 与对象对账共用同一个总开关（Z10）。
 		if cfg.ReconcileEnabled {
@@ -504,6 +515,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		httpx.RequestID,
 		httpx.AccessLogWithObserver(log, st.Metrics),
 		httpx.SecurityHeaders,
+		httpx.Gzip,
 		httpx.Recover(log),
 		httpx.BodyReadTimeout(cfg.BodyIdleTimeout, cfg.BodyTotalTimeout),
 	), waitBG, nil

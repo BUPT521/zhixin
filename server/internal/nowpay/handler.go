@@ -13,6 +13,7 @@ import (
 	"log/slog"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -45,7 +46,7 @@ type Purchase struct {
 }
 
 // PurchaseStore 保存购买入口请求，由 store/pg 实现。同一账号同一幂等键的并发点击由
-// LockPurchase 串行化，因此幂等判断、创单与落库不会交错（ADR-0074）。
+// LockPurchase 在短事务内认领请求号，外部调用按请求号幂等（ADR-0074）。
 type PurchaseStore interface {
 	LatestPurchaseLink(ctx context.Context, userID string, now time.Time) (Purchase, bool, error)
 	PurchaseByClientRequestNo(ctx context.Context, userID, clientRequestNo string) (Purchase, bool, error)
@@ -66,13 +67,15 @@ type BalanceStore interface {
 // Handler 提供查商品与余额、取购买链接、单独查余额三个接口。客户端只负责打开链接
 // 和刷新余额，能不能买、扣了多少都由服务端按即刻收的结果判断。
 type Handler struct {
-	client    *Client
-	purchases PurchaseStore
-	balances  BalanceStore
-	callback  string
-	log       *slog.Logger
-	limit     *httpx.Limiter
-	global    *httpx.Limiter
+	purchaseGroup singleflight.Group
+	purchaseSlots chan struct{}
+	client        *Client
+	purchases     PurchaseStore
+	balances      BalanceStore
+	callback      string
+	log           *slog.Logger
+	limit         *httpx.Limiter
+	global        *httpx.Limiter
 
 	// capability 是商品收费能力的进程内缓存：概览页每次打开都查一次商品没有意义，
 	// 六十秒内复用上一次的结果；购买入口直接查实时状态，不读这份缓存。
@@ -93,7 +96,7 @@ func NewHandler(client *Client, purchases PurchaseStore, balances BalanceStore, 
 		log = slog.Default()
 	}
 	return &Handler{
-		client: client, purchases: purchases, balances: balances, callback: callback, log: log,
+		purchaseSlots: make(chan struct{}, 8), client: client, purchases: purchases, balances: balances, callback: callback, log: log,
 		limit:  httpx.New(0.5, 6, 15*time.Minute, rateKeys),
 		global: httpx.NewGlobal(httpx.Limit{PerSecond: 12, Burst: 24}),
 	}
@@ -229,7 +232,7 @@ func (h *Handler) saveBalance(ctx context.Context, userID string, remaining int6
 
 // Purchase 取一个托管购买页链接。价格与档位由即刻收给出，服务端只按 sku_id 锁定
 // 档位。客户端每次点击生成一个 client_request_no：同一个键重试复用同一张链接，换一次
-// 点击换一个键就会创单。链接复用只检查创单状态与有效期（ADR-0074）。
+// 点击换一个键就会创单。链接复用同时检查原商品、创单状态与有效期（ADR-0074）。
 // 旧客户端不传键时服务端生成一个随机键，行为等同于每次点击都新链接，不报错。
 func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 	principal := auth.MustPrincipal(r.Context())
@@ -260,6 +263,13 @@ func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 	if clientRequestNo == "" {
 		clientRequestNo = newPurchaseID()
 	}
+	select {
+	case h.purchaseSlots <- struct{}{}:
+		defer func() { <-h.purchaseSlots }()
+	default:
+		httpx.TooMany(w, r, 1)
+		return
+	}
 	capability, err := h.client.Charge(r.Context())
 	if err != nil {
 		h.unavailable(w, r, "查询即刻收商品", err)
@@ -283,37 +293,49 @@ func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "the sku is not on sale")
 		return
 	}
-	now := time.Now()
 	request := Purchase{ClientRequestNo: clientRequestNo, SKU: input.SKUID}
-	var purchase Purchase
-	err = h.purchases.LockPurchase(r.Context(), principal.UserID, clientRequestNo, func(ctx context.Context) error {
-		resolved, flowErr := h.purchaseLink(ctx, principal.UserID, request, now)
-		purchase = resolved
-		return flowErr
+	key := fmt.Sprintf("%q/%q/%q", principal.UserID, clientRequestNo, input.SKUID)
+	result, err, _ := h.purchaseGroup.Do(key, func() (any, error) {
+		var purchase Purchase
+		ctx := r.Context()
+		err := h.purchases.LockPurchase(ctx, principal.UserID, clientRequestNo, func(txCtx context.Context) error {
+			var claimErr error
+			purchase, claimErr = h.claimPurchase(txCtx, principal.UserID, request, time.Now())
+			return claimErr
+		})
+		if err != nil || purchase.State == PurchaseReady {
+			return purchase, err
+		}
+		return h.createPurchase(ctx, principal.UserID, purchase)
 	})
+	if errors.Is(err, errPurchaseSKU) {
+		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "client_request_no belongs to a different sku")
+		return
+	}
 	if err != nil {
 		h.unavailable(w, r, "获取即刻收购买链接", err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, linkView(purchase))
+	httpx.WriteJSON(w, http.StatusOK, linkView(result.(Purchase)))
 }
 
-// purchaseLink 在 (账号, 幂等键) 的锁里决定这次点击复用、重试还是新创一个入口，再
-// 调用一次 purchase.create 取链接。调用方必须已经持有这个键的锁，否则同一键的两次
-// 并发点击会各创一张链接。
-func (h *Handler) purchaseLink(ctx context.Context, userID string, request Purchase, now time.Time) (Purchase, error) {
+var errPurchaseSKU = errors.New("purchase SKU conflict")
+
+// claimPurchase 只在短事务内决定复用链接或登记请求号。
+func (h *Handler) claimPurchase(ctx context.Context, userID string, request Purchase, now time.Time) (Purchase, error) {
 	existing, ok, err := h.purchases.PurchaseByClientRequestNo(ctx, userID, request.ClientRequestNo)
 	if err != nil {
 		return Purchase{}, err
 	}
 	purchase := existing
 	switch {
+	case ok && existing.SKU != request.SKU:
+		return Purchase{}, errPurchaseSKU
 	case ok && existing.State == PurchaseReady && existing.URL != "" && existing.ExpiresAt.After(now):
 		return existing, nil
-	case ok && existing.State == PurchaseFailed:
+	case ok && (existing.State == PurchaseFailed || existing.State == PurchaseCreating && !existing.ExpiresAt.After(now)):
 		// 创单失败之后重试沿用行里原有的请求号，用 ReplacePurchaseLink 以同一个号
 		// 回到 creating 再创单；换号会在即刻收侧多出一个创单请求（ADR-0074）。
-		purchase.SKU = request.SKU
 		purchase.State = PurchaseCreating
 		purchase.URL = ""
 		purchase.ExpiresAt = now.Add(creatingTTL)
@@ -337,6 +359,10 @@ func (h *Handler) purchaseLink(ctx context.Context, userID string, request Purch
 			return Purchase{}, fmt.Errorf("保存即刻收创单占位失败: %w", err)
 		}
 	}
+	return purchase, nil
+}
+
+func (h *Handler) createPurchase(ctx context.Context, userID string, purchase Purchase) (Purchase, error) {
 	link, err := h.client.Purchase(ctx, PurchaseRequest{
 		OutRequestNo: purchase.OutRequestNo, Buyer: userID,
 		SKU: purchase.SKU, CallbackURL: h.callback,

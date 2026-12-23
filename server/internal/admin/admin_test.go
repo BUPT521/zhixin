@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"golang.org/x/time/rate"
 
@@ -108,4 +110,32 @@ func TestRegisterUIServesAllAssets(t *testing.T) {
 			t.Errorf("%s: 响应体为空", path)
 		}
 	}
+}
+
+func TestAdminRequestLimitBeforeAuthentication(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := Middleware(Options{Token: "test-token"})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+		call := func(header string) int {
+			r := httptest.NewRequest("GET", "/admin/v1/models", nil)
+			r.Header.Set("Authorization", header)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w.Code
+		}
+		if got := call("test-token"); got != 401 {
+			t.Fatalf("missing Bearer: %d", got)
+		}
+		for range 99 {
+			if got := call(""); got != 401 {
+				t.Fatalf("before limit: %d", got)
+			}
+		}
+		if got := call("Bearer test-token"); got != 429 {
+			t.Fatalf("total limit: %d", got)
+		}
+		time.Sleep(time.Second)
+		if got := call("Bearer test-token"); got != 204 {
+			t.Fatalf("after refill: %d", got)
+		}
+	})
 }

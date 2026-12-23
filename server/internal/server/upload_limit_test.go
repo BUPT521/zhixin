@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"golang.org/x/sync/semaphore"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +18,7 @@ func TestInstanceCapacityIsSharedAndReleased(t *testing.T) {
 		middleware    api.MiddlewareFunc
 		first, second string
 	}{
-		{"backup and attachment", temporaryUploadBudget(8, 6, 3), "POST /v1/backups", "PUT /v1/blobs/{sha256}"},
+		{"backup and attachment", temporaryUploadBudget(semaphore.NewWeighted(8), 6, 3), "POST /v1/backups", "PUT /v1/blobs/{sha256}"},
 		{"sync pull and push", syncConcurrency(1), "GET /v2/sync/pull", "POST /v2/sync/push"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -49,5 +50,31 @@ func TestInstanceCapacityIsSharedAndReleased(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPatchAndRebaselineHaveIndependentLimits(t *testing.T) {
+	low := func(burst int) *httpx.Limiter { return newLimiter(0.0001, burst, 100) }
+	middleware := uploadLimitsByOperation(low(1), low(64), low(1))
+	serve := newCloudOperationsServer(middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })))
+	if code := serve("POST", "/v1/blobs/uploads", "u", true); code != 204 {
+		t.Fatal(code)
+	}
+	for i := range 64 {
+		if code := serve("PATCH", "/v1/blobs/uploads/{upload_id}", "u", true); code != 204 {
+			t.Fatalf("chunk %d: %d", i, code)
+		}
+	}
+	if code := serve("PATCH", "/v1/blobs/uploads/{upload_id}", "u", true); code != 429 {
+		t.Fatal(code)
+	}
+	if code := serve("PATCH", "/v1/blobs/uploads/{upload_id}", "other", true); code != 204 {
+		t.Fatal(code)
+	}
+	if code := serve("POST", "/v2/sync/rebaseline/start", "u", true); code != 204 {
+		t.Fatal(code)
+	}
+	if code := serve("POST", "/v2/sync/rebaseline/{session_id}/commit", "u", true); code != 429 {
+		t.Fatal(code)
 	}
 }

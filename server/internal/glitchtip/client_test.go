@@ -177,3 +177,11 @@ func TestMetaFromHeaderIgnoresResultsFalseNextLink(t *testing.T) {
 		t.Fatalf("results=false 时 NextCursor 应为空，得到 %q", got.NextCursor)
 	}
 }
+
+func TestRejectNonLoopbackHTTP(t *testing.T) {
+	for _, url := range []string{"http://example.test", "http://192.0.2.1", "http://localhost.example.test"} {
+		if _, err := New(url, "test-token", 0); err == nil {
+			t.Errorf("accepted %s", url)
+		}
+	}
+}

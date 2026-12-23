@@ -558,7 +558,7 @@ func TestParsePDFReservesInstanceMemoryBudget(t *testing.T) {
 	}
 
 	// Expand budget and confirm memory is reserved and released cleanly.
-	proxy.mem = newByteBudget(int64(len(pdfBytes) * 2))
+	proxy.mem = newByteBudget(int64(len(pdfBytes)) + paddleOCRMaxResultBytes)
 	parser.out = PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 1, Content: "ok"}}}
 	rec = callPDFTestHandler(t, proxy, map[string]any{"sha256": pdfSHA, "page_from": 1, "page_to": 1})
 	if rec.Code != http.StatusOK {
@@ -613,7 +613,10 @@ func TestPDFProfileDistinguishesProviderAndModel(t *testing.T) {
 		t.Fatal("different PaddleOCR models must not share cache profile")
 	}
 	logged := logBuf.String()
-	for _, want := range []string{baseHTTP.pdfProfile(), paddleA.pdfProfile(), "https://pdf-a.example/parse", paddleOCRModel, "pdf parser profile configured"} {
+	if strings.Contains(logged, "pdf-a.example") {
+		t.Fatal("parser URL must not be logged")
+	}
+	for _, want := range []string{baseHTTP.pdfProfile(), paddleA.pdfProfile(), paddleOCRModel, "pdf parser profile configured"} {
 		if !strings.Contains(logged, want) {
 			t.Fatalf("expected structured log to contain %q, got %s", want, logged)
 		}

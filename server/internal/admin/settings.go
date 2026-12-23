@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/config"
@@ -27,6 +28,7 @@ type EmailDomainApplier interface {
 
 // SettingsAdmin 承载 /admin/v1/settings 处理器，支持热更新注册邮箱域名白名单。
 type SettingsAdmin struct {
+	mu      sync.Mutex
 	store   SettingStore
 	domains EmailDomainApplier
 	maxJSON int64
@@ -38,6 +40,8 @@ func NewSettingsAdmin(store SettingStore, domains EmailDomainApplier, maxJSON in
 }
 
 func (s *SettingsAdmin) Get(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	domains := s.domains.RegisterEmailDomains()
 	if s.store != nil {
 		if raw, ok, err := s.store.GetSetting(r.Context(), SettingRegisterEmailDomains); err != nil {
@@ -74,6 +78,9 @@ func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
 	if len(cleaned) > 0 {
 		encoded = strings.Join(cleaned, ",")
 	}
+	// 同一次保存的持久化和热更新必须保持顺序。
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.store != nil {
 		if err := s.store.SetSetting(r.Context(), SettingRegisterEmailDomains, encoded); err != nil {
 			httpx.WriteInternal(w, r, s.log, err)

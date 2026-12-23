@@ -68,7 +68,7 @@ func TestAuthCodeAttemptsAndDelete(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	if _, err := st.IncrementCodeAttempts(ctx, auth.PurposeVerifyContact, auth.KindEmail, "absent@b.cn"); !errors.Is(err, auth.ErrNotFound) {
+	if _, err := st.IncrementCodeAttempts(ctx, auth.PurposeVerifyContact, auth.KindEmail, "absent@b.cn", "absent"); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("不存在的验证码应返回 ErrNotFound，得到 %v", err)
 	}
 	if err := st.PutCode(ctx, auth.Code{
@@ -78,18 +78,18 @@ func TestAuthCodeAttemptsAndDelete(t *testing.T) {
 		t.Fatalf("put code: %v", err)
 	}
 	for want := 1; want <= 3; want++ {
-		attempts, err := st.IncrementCodeAttempts(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn")
+		attempts, err := st.IncrementCodeAttempts(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn", "hash-retry")
 		if err != nil || attempts != want {
 			t.Fatalf("第 %d 次失败计数应为 %d：%d %v", want, want, attempts, err)
 		}
 	}
-	if err := st.DeleteCode(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn"); err != nil {
+	if err := st.DeleteCode(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn", "hash-retry"); err != nil {
 		t.Fatalf("delete code: %v", err)
 	}
 	if _, err := st.Code(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn"); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("删除之后应查不到：%v", err)
 	}
-	if err := st.DeleteCode(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn"); err != nil {
+	if err := st.DeleteCode(ctx, auth.PurposeVerifyContact, auth.KindEmail, "retry@b.cn", "hash-retry"); err != nil {
 		t.Fatalf("重复删除不应报错：%v", err)
 	}
 }

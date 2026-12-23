@@ -21,12 +21,12 @@ func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuan
 	s.microYuanPerPoint = microYuanPerPoint
 }
 
-// quotaLockKey 返回按自然日与账号隔离的事务级咨询锁键，不同账号之间不再串行。
-func quotaLockKey(day, userID string) string {
-	return "llm_usage:" + day + ":" + userID
+// 购买积分跨日共用，预留、结算与积分核销申请必须使用同一把账号锁。
+func quotaLockKey(userID string) string {
+	return "nowpay:charge:" + userID
 }
 
-// Reserve 在一个事务里完成“比较上限、写入预留”。同一账号同一天的预留与结算用
+// Reserve 在一个事务里完成“比较上限、写入预留”。同一账号跨日的预留与结算用
 // 事务级 advisory lock 串行，避免并发请求各自按旧用量通过；实例免费预算则在提交
 // 前通过单行原子条件更新扣减，不同账号之间互不阻塞。
 //
@@ -59,8 +59,8 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	}
 	// 提交成功之后 Rollback 是空操作；任何失败路径都由这里回滚。
 	defer func() { _ = tx.Rollback(ctx) }()
-	// 锁随事务结束自动释放，按 (day, userID) 隔离，进程崩溃也不会留下锁。
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(day, userID)); err != nil {
+	// 锁随事务结束自动释放，按 userID 隔离，进程崩溃也不会留下锁。
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(userID)); err != nil {
 		return 0, fmt.Errorf("pg: 锁定账号当日额度失败: %w", err)
 	}
 	q := db.New(tx)
@@ -92,7 +92,7 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 		var paid int64
 		var hasPoints, syncing bool
 		if s.nowpay != nil {
-			paid, hasPoints, syncing, err = s.paidMicroYuan(ctx, q, userID, date, paidUsage)
+			paid, hasPoints, syncing, err = s.paidMicroYuan(ctx, q, userID, date, paidUsage, limit)
 			if err != nil {
 				return 0, err
 			}
@@ -122,6 +122,11 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 		instance = llmproxy.InstancePortion(want, freeRemaining, limited)
 	}
 	if want > 0 {
+		if id := llmproxy.ReservationID(ctx); id != "" {
+			if err := q.StartReservation(ctx, db.StartReservationParams{ID: id, UserID: userID, Day: date, Kind: string(kind), ApiKeyID: keyID, ReservedMicroYuan: want}); err != nil {
+				return 0, fmt.Errorf("pg: 登记预留编号失败: %w", err)
+			}
+		}
 		if err := q.AddReservedCostMicroYuan(ctx, db.AddReservedCostMicroYuanParams{
 			UserID: userID, Day: date, Kind: string(kind), ApiKeyID: keyID, ReservedMicroYuan: want,
 		}); err != nil {
@@ -313,14 +318,15 @@ const settlementRetryBatch = 4
 // settleParams 是一次结算需要的全部参数。Settle 与补退共用同一份，避免两处各写
 // 一遍字段清单。
 type settleParams struct {
-	userID   string
-	day      pgtype.Date
-	kind     llmproxy.Kind
-	keyID    string
-	reserved int64
-	actual   int64
-	usage    llmproxy.Usage
-	attempt  llmproxy.SettleAttempt
+	reservationID string
+	userID        string
+	day           pgtype.Date
+	kind          llmproxy.Kind
+	keyID         string
+	reserved      int64
+	actual        int64
+	usage         llmproxy.Usage
+	attempt       llmproxy.SettleAttempt
 }
 
 // settleDay 返回这次结算的自然日，advisory lock 与日志都用它；Date 由 pgDate 解析
@@ -349,7 +355,7 @@ func (s *Store) Settle(ctx context.Context, userID, day string, kind llmproxy.Ki
 		return err
 	}
 	p := settleParams{
-		userID: userID, day: date, kind: kind, keyID: keyID,
+		userID: userID, day: date, kind: kind, keyID: keyID, reservationID: llmproxy.ReservationID(ctx),
 		reserved: reserved, actual: actual, usage: usage, attempt: attempt,
 	}
 	if err := s.settleTx(ctx, p, ""); err != nil {
@@ -368,12 +374,21 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// 实例账本的免费段按“当前用量减这次预留”反推，只依赖同一账号当天的用量，
-	// 因此按 (day, userID) 锁住该账号即可；实例账本差额本身走单行原子 upsert，
+	// 因此按 userID 锁住该账号即可；实例账本差额本身走单行原子 upsert，
 	// 与其他账号并发结算互不阻塞（ADR-0070、ADR-0073）。
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(p.settleDay(), p.userID)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(p.userID)); err != nil {
 		return fmt.Errorf("pg: 锁定账号当日额度失败: %w", err)
 	}
 	q := db.New(tx)
+	if p.reservationID != "" && p.reserved > 0 {
+		removed, err := q.FinishReservation(ctx, db.FinishReservationParams{ID: p.reservationID, UserID: p.userID, Day: p.day, Kind: string(p.kind), ApiKeyID: p.keyID, ReservedMicroYuan: p.reserved})
+		if err != nil {
+			return fmt.Errorf("pg: 结算预留编号失败: %w", err)
+		}
+		if removed == 0 {
+			return nil
+		}
+	}
 	if deleteID != "" {
 		removed, err := q.DeleteSettlementFailure(ctx, deleteID)
 		if err != nil {
@@ -453,7 +468,17 @@ func (s *Store) recordSettlementFailure(ctx context.Context, p settleParams) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.q.AddSettlementFailure(ctx, db.AddSettlementFailureParams{
+	if p.reservationID != "" {
+		// COMMIT 确认丢失时，已删除的编号不会被重新创建，其他在途请求不受影响。
+		marked, err := s.q.MarkReservationFailed(ctx, db.MarkReservationFailedParams{ID: p.reservationID, CostMicroYuan: p.actual})
+		if err != nil {
+			s.log.Error("mark failed settlement", "error", err)
+			return
+		}
+		if marked == 0 {
+			return
+		}
+	} else if err := s.q.AddSettlementFailure(ctx, db.AddSettlementFailureParams{
 		UserID: p.userID, Day: p.day, Kind: string(p.kind), ApiKeyID: p.keyID,
 		ReservedMicroYuan: p.reserved, CostMicroYuan: p.actual,
 	}); err != nil {

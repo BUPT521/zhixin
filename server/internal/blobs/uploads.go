@@ -1,0 +1,452 @@
+package blobs
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/semaphore"
+
+	"github.com/BUPT521/zhixin/server/internal/httpx"
+)
+
+const (
+	// UploadChunkBytes caps each PATCH chunk for resumable attachment uploads (8 MiB).
+	UploadChunkBytes  = 8 << 20
+	uploadSessionTTL  = 30 * time.Minute
+	maxUploadsPerUser = 2
+	maxUploadSessions = 128
+	uploadMaxLifetime = 2 * time.Hour
+	uploadSweepEvery  = time.Minute
+)
+
+var (
+	ErrUploadNotFound  = errors.New("blobs: upload session not found")
+	ErrTooManyUploads  = errors.New("blobs: too many concurrent upload sessions")
+	ErrUploadBusy      = errors.New("blobs: temporary upload storage is busy")
+	ErrHashMismatch    = errors.New("blobs: uploaded body does not match sha256")
+	ErrEmptyChunk      = errors.New("blobs: upload chunk is empty")
+	ErrChunkTooLarge   = errors.New("blobs: upload chunk exceeds limit")
+	ErrInvalidUploadID = errors.New("blobs: invalid upload id")
+)
+
+// OffsetMismatchError reports that the client's Upload-Offset differs from the server's.
+type OffsetMismatchError struct{ Actual int64 }
+
+func (e *OffsetMismatchError) Error() string {
+	return fmt.Sprintf("blobs: upload offset mismatch, server offset is %d", e.Actual)
+}
+
+// UploadInfo describes an active resumable upload session.
+type UploadInfo struct {
+	ID        string    `json:"upload_id"`
+	SHA256    string    `json:"sha256"`
+	Size      int64     `json:"size"`
+	Offset    int64     `json:"offset"`
+	ChunkSize int64     `json:"chunk_size"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type uploadSession struct {
+	mu        sync.Mutex
+	id        string
+	userID    string
+	sha256    string
+	size      int64
+	offset    int64
+	file      *os.File
+	hash      hash.Hash
+	expiresAt time.Time
+	deadline  time.Time
+	closed    bool
+}
+
+// UploadManager coordinates disk-backed resumable attachment uploads in a single instance.
+// Ordinary uploads and staged chunks reserve from the same byte budget.
+type UploadManager struct {
+	store      Store
+	svc        *Service
+	tempBudget *semaphore.Weighted
+	removeFile func(string) error
+	log        *slog.Logger
+	now        func() time.Time
+
+	mu       sync.Mutex
+	sessions map[string]*uploadSession
+}
+
+// NewUploadManager builds a resumable upload manager bounded by budgetBytes of staged disk data.
+func NewUploadManager(store Store, svc *Service, budgetBytes int64, log *slog.Logger) *UploadManager {
+	if budgetBytes <= 0 {
+		budgetBytes = max(svc.MaxBytes(), 1<<30)
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &UploadManager{
+		store:      store,
+		svc:        svc,
+		tempBudget: semaphore.NewWeighted(budgetBytes),
+		removeFile: os.Remove,
+		log:        log,
+		now:        time.Now,
+		sessions:   map[string]*uploadSession{},
+	}
+}
+
+func validUploadID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func newUploadID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (m *UploadManager) nowTime() time.Time {
+	if m.now == nil {
+		return time.Now()
+	}
+	return m.now()
+}
+
+func (s *uploadSession) info() UploadInfo {
+	return UploadInfo{
+		ID:        s.id,
+		SHA256:    s.sha256,
+		Size:      s.size,
+		Offset:    s.offset,
+		ChunkSize: UploadChunkBytes,
+		ExpiresAt: s.expiresAt.UTC(),
+	}
+}
+
+// TempBudget also bounds the regular backup and attachment upload middleware.
+func (m *UploadManager) TempBudget() *semaphore.Weighted { return m.tempBudget }
+
+// Start either confirms the attachment already exists, resumes an active session
+// for the same (userID, sha, size), or creates a new session.
+func (m *UploadManager) Start(ctx context.Context, userID, sha string, size int64) (exists bool, info UploadInfo, err error) {
+	if !httpx.ValidSHA256(sha) || size <= 0 || size > m.svc.MaxBytes() {
+		return false, UploadInfo{}, errors.New("invalid sha256 or size")
+	}
+	existingSize, err := m.store.Stat(ctx, userID, sha)
+	if err == nil {
+		return true, UploadInfo{SHA256: sha, Size: existingSize, Offset: existingSize, ChunkSize: UploadChunkBytes}, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return false, UploadInfo{}, err
+	}
+	if m.svc.accountBytes > 0 {
+		used, err := m.store.Used(ctx, userID)
+		if err != nil {
+			return false, UploadInfo{}, err
+		}
+		if used+size > m.svc.accountBytes {
+			return false, UploadInfo{}, &StorageFullError{Used: used, Limit: m.svc.accountBytes}
+		}
+	}
+
+	m.sweep()
+	now := m.nowTime()
+	m.mu.Lock()
+	var userCount int
+	var existing *uploadSession
+	for _, s := range m.sessions {
+		if s.userID != userID {
+			continue
+		}
+		userCount++
+		if s.sha256 == sha && s.size == size {
+			existing = s
+		}
+	}
+	if existing != nil {
+		m.mu.Unlock()
+		existing.mu.Lock()
+		defer existing.mu.Unlock()
+		if existing.closed || !m.nowTime().Before(existing.expiresAt) {
+			return false, UploadInfo{}, ErrUploadBusy
+		}
+		return false, existing.info(), nil
+	}
+	// Hold the registry lock through creation so duplicate starts never open two files.
+	defer m.mu.Unlock()
+	if userCount >= maxUploadsPerUser {
+		return false, UploadInfo{}, ErrTooManyUploads
+	}
+	if len(m.sessions) >= maxUploadSessions {
+		return false, UploadInfo{}, ErrUploadBusy
+	}
+	file, err := os.CreateTemp("", "zhixin-upload-*")
+	if err != nil {
+		return false, UploadInfo{}, err
+	}
+	session := &uploadSession{
+		id:        newUploadID(),
+		userID:    userID,
+		sha256:    sha,
+		size:      size,
+		file:      file,
+		hash:      sha256.New(),
+		expiresAt: now.Add(uploadSessionTTL),
+		deadline:  now.Add(uploadMaxLifetime),
+	}
+	m.sessions[session.id] = session
+	return false, session.info(), nil
+}
+
+// Get returns the current state of an owned upload session.
+func (m *UploadManager) Get(userID, id string) (UploadInfo, error) {
+	if !validUploadID(id) {
+		return UploadInfo{}, ErrUploadNotFound
+	}
+	m.sweep()
+	m.mu.Lock()
+	s := m.sessions[id]
+	m.mu.Unlock()
+	if s == nil || s.userID != userID {
+		return UploadInfo{}, ErrUploadNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !m.nowTime().Before(s.expiresAt) {
+		return UploadInfo{}, ErrUploadNotFound
+	}
+	return s.info(), nil
+}
+
+// Append writes the next contiguous chunk at offset and commits the attachment once offset == size.
+// Returns (info, completed, err). When completed is true, the session and staged file are removed.
+func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userID, id string, offset int64, body io.ReadCloser, declaredLen int64) (UploadInfo, bool, error) {
+	if !validUploadID(id) {
+		return UploadInfo{}, false, ErrUploadNotFound
+	}
+	m.sweep()
+	m.mu.Lock()
+	s := m.sessions[id]
+	m.mu.Unlock()
+	if s == nil || s.userID != userID {
+		return UploadInfo{}, false, ErrUploadNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !m.nowTime().Before(s.expiresAt) {
+		return UploadInfo{}, false, ErrUploadNotFound
+	}
+	if offset != s.offset {
+		return s.info(), false, &OffsetMismatchError{Actual: s.offset}
+	}
+	remaining := s.size - s.offset
+	if declaredLen > UploadChunkBytes || (declaredLen > 0 && declaredLen > remaining) {
+		return s.info(), false, ErrChunkTooLarge
+	}
+
+	if declaredLen == 0 {
+		return s.info(), false, ErrEmptyChunk
+	}
+	if remaining > 0 {
+		reserve := min(int64(UploadChunkBytes), remaining)
+		if declaredLen > 0 && declaredLen < reserve {
+			reserve = declaredLen
+		}
+		if !m.tempBudget.TryAcquire(reserve) {
+			return s.info(), false, ErrUploadBusy
+		}
+		prevOffset := s.offset
+		hashState, err := s.hash.(encoding.BinaryMarshaler).MarshalBinary()
+		if err != nil {
+			m.tempBudget.Release(reserve)
+			return s.info(), false, err
+		}
+		rollback := func() {
+			if err := s.file.Truncate(prevOffset); err != nil {
+				// Keep the whole reservation until the damaged file is gone.
+				s.offset += reserve
+				m.removeSessionLocked(s)
+				return
+			}
+			m.tempBudget.Release(reserve)
+			if err := s.hash.(encoding.BinaryUnmarshaler).UnmarshalBinary(hashState); err != nil {
+				m.removeSessionLocked(s)
+			}
+		}
+		if _, err := s.file.Seek(prevOffset, io.SeekStart); err != nil {
+			rollback()
+			return s.info(), false, err
+		}
+		limited := http.MaxBytesReader(w, body, reserve)
+		n, copyErr := io.Copy(io.MultiWriter(s.file, s.hash), limited)
+		if copyErr != nil {
+			rollback()
+			var tooLarge *http.MaxBytesError
+			if errors.As(copyErr, &tooLarge) {
+				return s.info(), false, ErrChunkTooLarge
+			}
+			return s.info(), false, fmt.Errorf("%w: %v", httpx.ErrBodyRead, copyErr)
+		}
+		// Adjust staged reservation to the actual bytes written.
+		m.tempBudget.Release(reserve - n)
+		if n == 0 {
+			return s.info(), false, ErrEmptyChunk
+		}
+		s.offset += n
+		now := m.nowTime()
+		if !now.Before(s.expiresAt) {
+			m.removeSessionLocked(s)
+			return UploadInfo{}, false, ErrUploadNotFound
+		}
+		s.expiresAt = now.Add(uploadSessionTTL)
+		if s.expiresAt.After(s.deadline) {
+			s.expiresAt = s.deadline
+		}
+	}
+
+	if s.offset < s.size {
+		return s.info(), false, nil
+	}
+
+	// All bytes received: verify SHA-256 and commit to attachment storage.
+	sum := hex.EncodeToString(s.hash.Sum(nil))
+	if sum != s.sha256 {
+		m.removeSessionLocked(s)
+		return UploadInfo{}, false, ErrHashMismatch
+	}
+	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
+		m.removeSessionLocked(s)
+		return s.info(), false, err
+	}
+	if err := m.svc.Put(ctx, userID, s.sha256, s.size, s.file); err != nil {
+		m.removeSessionLocked(s)
+		return s.info(), false, err
+	}
+	done := s.info()
+	m.removeSessionLocked(s)
+	return done, true, nil
+}
+
+// Delete removes an owned upload session immediately.
+func (m *UploadManager) Delete(userID, id string) error {
+	if !validUploadID(id) {
+		return ErrUploadNotFound
+	}
+	m.mu.Lock()
+	s := m.sessions[id]
+	m.mu.Unlock()
+	if s == nil || s.userID != userID {
+		return ErrUploadNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrUploadNotFound
+	}
+	m.removeSessionLocked(s)
+	return nil
+}
+
+// PurgeUser removes every staged upload owned by userID.
+func (m *UploadManager) PurgeUser(userID string) {
+	m.mu.Lock()
+	var targets []*uploadSession
+	for _, s := range m.sessions {
+		if s.userID == userID {
+			targets = append(targets, s)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range targets {
+		s.mu.Lock()
+		m.removeSessionLocked(s)
+		s.mu.Unlock()
+	}
+}
+
+// CloseAll removes every active staged file on shutdown.
+func (m *UploadManager) CloseAll() {
+	m.mu.Lock()
+	targets := make([]*uploadSession, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		targets = append(targets, s)
+	}
+	m.mu.Unlock()
+	for _, s := range targets {
+		s.mu.Lock()
+		m.removeSessionLocked(s)
+		s.mu.Unlock()
+	}
+}
+
+// SweepLoop removes expired upload sessions until ctx is cancelled, then cleans up all remaining files.
+func (m *UploadManager) SweepLoop(ctx context.Context) {
+	ticker := time.NewTicker(uploadSweepEvery)
+	defer ticker.Stop()
+	defer m.CloseAll()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.sweep()
+		}
+	}
+}
+
+func (m *UploadManager) removeSessionLocked(s *uploadSession) {
+	if s.file == nil {
+		return
+	}
+	if !s.closed {
+		s.closed = true
+		_ = s.file.Close()
+	}
+	if err := m.removeFile(s.file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Keep the slot and the byte reservation until cleanup succeeds.
+		m.log.Warn("could not remove staged upload; will retry")
+		return
+	}
+	s.file = nil
+	m.mu.Lock()
+	delete(m.sessions, s.id)
+	m.mu.Unlock()
+	m.tempBudget.Release(s.offset)
+}
+
+func (m *UploadManager) sweep() {
+	now := m.nowTime()
+	m.mu.Lock()
+	candidates := make([]*uploadSession, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		candidates = append(candidates, s)
+	}
+	m.mu.Unlock()
+	for _, s := range candidates {
+		if !s.mu.TryLock() {
+			continue
+		}
+		if s.closed || !now.Before(s.expiresAt) {
+			m.removeSessionLocked(s)
+		}
+		s.mu.Unlock()
+	}
+}

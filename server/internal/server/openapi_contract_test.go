@@ -75,6 +75,7 @@ func TestOpenAPIContractRoutesRegistered(t *testing.T) {
 			"{id}", "00000000-0000-0000-0000-000000000000",
 			"{session_id}", "00000000-0000-0000-0000-000000000000",
 			"{event_id}", "00000000-0000-0000-0000-000000000000",
+			"{upload_id}", strings.Repeat("a", 32),
 			"{sha256}", strings.Repeat("a", 64),
 			"{name}", "zhixin-chat",
 		)
@@ -205,7 +206,10 @@ func TestOpenAPIContractValidationAndDefaults(t *testing.T) {
 
 	// 4. 流式请求返回 text/event-stream
 	resp = h.do("POST", "/v1/llm/responses", token, strings.NewReader(`{"model":"zhixin-chat","input":[{"role":"user","content":"hello"}],"stream":true}`),
-		map[string]string{"Content-Type": "application/json"})
+		map[string]string{"Content-Type": "application/json", "Accept-Encoding": "gzip"})
+	if resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("SSE headers: %v", resp.Header)
+	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("stream responses status = %d, body = %s", resp.StatusCode, string(body))

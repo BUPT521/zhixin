@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -57,24 +58,18 @@ class _CountingClient extends http.BaseClient {
 
 /// 读取原件字节时切换账号，模拟计费解析前身份发生变化。
 class _SwitchAccountOnRead extends MaterialRepository {
-  _SwitchAccountOnRead(
-    super.database, {
-    required this.bytes,
-    required this.onRead,
-    super.assets,
-  });
+  _SwitchAccountOnRead(super.database, {required this.onRead, super.assets});
 
-  final Uint8List bytes;
   final Future<void> Function() onRead;
   var switched = false;
 
   @override
-  Future<Uint8List?> sourceFileBytes(String materialId) async {
+  Future<File> fileForHash(String hash) async {
     if (!switched) {
       switched = true;
       await onRead();
     }
-    return bytes;
+    return super.fileForHash(hash);
   }
 }
 
@@ -107,7 +102,7 @@ void main() {
     repository = _SwitchAccountOnRead(
       rig.raw,
       assets: rig.assets,
-      bytes: bytes,
+
       onRead: () => account.register(
         identifier: 'second@example.com',
         password: 'password123',

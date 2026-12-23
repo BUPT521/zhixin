@@ -6,14 +6,15 @@ library;
 
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:pdfrx/pdfrx.dart';
 
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
 
-/// 单份 PDF 文件大小上限（32 MiB，与附件上限一致）。
-const int maxPdfBytes = 32 * 1024 * 1024;
+/// 单份 PDF 文件大小上限（512 MiB，与附件上限一致）。
+const int maxPdfBytes = 512 * 1024 * 1024;
 
 bool isPdfFile(String name) =>
     name.trim().toLowerCase().endsWith('.pdf') &&
@@ -64,19 +65,21 @@ class PdfImport {
   );
 
   final String fileName;
-  final Uint8List bytes;
+  final Uint8List? bytes;
   final String hash;
   final String outlineJson;
   final List<MaterialPageDraft> pages;
 
-  /// 解析一份已在内存里的 PDF。
+  /// PDF 优先从暂存文件读取，已有字节的调用方仍可直接传入。
   ///
   /// 调用前要先初始化 PDFium：应用启动时调用 `pdfrxFlutterInitialize`，只跑
   /// Dart 的测试调用 `pdfrxInitialize`。这里的文本提取在原生工作线程执行，
   /// 本函数只保留每页正文并逐页丢弃原始文字与几何对象。
   static Future<PdfImport> read(
     String fileName,
-    Uint8List bytes, {
+    Uint8List? bytes, {
+    File? file,
+    String? hash,
     PdfImportTask? task,
     void Function(int loaded, int total)? onProgress,
   }) async {
@@ -84,16 +87,20 @@ class PdfImport {
     if (!isPdfFile(name)) {
       throw const FormatException('请选择扩展名为 .pdf 的 PDF 文件');
     }
-    if (bytes.isEmpty) {
+    final length = bytes?.length ?? await file!.length();
+    if (length == 0) {
       throw const FormatException('PDF 文件为空');
     }
-    if (bytes.length > maxPdfBytes) {
-      throw const FormatException('PDF 文件超过 32 MB 限制');
+    if (length > maxPdfBytes) {
+      throw const FormatException('PDF 文件超过 512 MB 限制');
     }
     PdfDocument? document;
     try {
-      document = await PdfDocument.openData(bytes, sourceName: name);
+      document = bytes == null
+          ? await PdfDocument.openFile(file!.path)
+          : await PdfDocument.openData(bytes, sourceName: name);
       final total = document.pages.length;
+      if (total > 5000) throw const FormatException('PDF 文件超过 5000 页限制');
       if (total < 1) {
         throw const FormatException('PDF 文件里没有可读取的页面');
       }
@@ -120,7 +127,7 @@ class PdfImport {
       return PdfImport._(
         name,
         bytes,
-        contentHash(bytes),
+        hash ?? contentHash(bytes!),
         outlineJson,
         List.unmodifiable(pages),
       );

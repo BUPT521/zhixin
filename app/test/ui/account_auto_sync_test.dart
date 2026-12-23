@@ -100,7 +100,7 @@ void main() {
 
     expect(find.text('登录方式暂时无法读取'), findsNothing, reason: '登录方式列表不能丢');
     expect(
-      find.text('还没有确认任何登录方式；先确认一种，忘记密码时才能收到重设验证码。'),
+      find.text('邮箱尚未确认，请退出登录，点击“忘记密码”重设密码并确认邮箱。'),
       findsNothing,
       reason: '已确认的登录方式不能因为保存开关退回未确认',
     );

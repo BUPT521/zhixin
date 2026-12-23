@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -180,7 +181,12 @@ func syncWrite(userID string, seq int64, in syncsvc.RowInput) (db.UpsertSyncRowP
 
 func writeSyncBatch(ctx context.Context, q *db.Queries, writes []db.UpsertSyncRowParams) error {
 	// pgx 的 Close 会执行剩余语句，消费响应并返回首个错误。
-	return q.UpsertSyncRow(ctx, writes).Close()
+	err := q.UpsertSyncRow(ctx, writes).Close()
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "sync_row_payload_bytes_check" {
+		return syncsvc.ErrPushTooLarge
+	}
+	return err
 }
 
 // 在持有账号锁的事务内按最终行计量。超限时调用方回滚整个事务，覆盖和删除只计新版本。
@@ -229,6 +235,9 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 		effectiveAfter = 0
 	}
 
+	if maxBytes <= 0 {
+		maxBytes = syncsvc.MaxPullBytes
+	}
 	dbRows, err := q.SyncRowsAfterBounded(ctx, db.SyncRowsAfterBoundedParams{
 		UserID:    userID,
 		AfterSeq:  effectiveAfter,
@@ -245,14 +254,7 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 	}
 
 	out := make([]syncsvc.Row, 0, len(dbRows))
-	const pullDecodeMargin = 4096
-	var cum int64
-	for i, r := range dbRows {
-		est := int64(len(r.Payload) + len(r.TableName) + len(r.RowID) + 128)
-		if maxBytes > 0 && i > 0 && cum+est > maxBytes+pullDecodeMargin {
-			hasMore = true
-			break
-		}
+	for _, r := range dbRows {
 		row := syncsvc.Row{
 			TableName: api.SyncTable(r.TableName),
 			RowID:     r.RowID,
@@ -264,24 +266,24 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 			row.DeletedAt = &d
 		}
 		if len(r.Payload) > 0 {
-			row.Payload = append(json.RawMessage(nil), r.Payload...)
+			row.Payload = json.RawMessage(r.Payload)
 		}
 		out = append(out, row)
-		cum += est
 	}
-	if !hasMore && len(out) > 0 {
-		lastSeq := out[len(out)-1].ServerSeq
-		more, err := q.HasMoreSyncRowsAfter(ctx, db.HasMoreSyncRowsAfterParams{
-			UserID:   userID,
-			AfterSeq: lastSeq,
+	if !hasMore {
+		lastSeq := effectiveAfter
+		if len(out) > 0 {
+			lastSeq = out[len(out)-1].ServerSeq
+		}
+		hasMore, err = q.HasMoreSyncRowsAfter(ctx, db.HasMoreSyncRowsAfterParams{
+			UserID: userID, AfterSeq: lastSeq,
 		})
 		if err != nil {
 			return syncsvc.PullPage{}, err
 		}
-		hasMore = more
-	}
-	if len(out) == 0 && len(dbRows) > 0 {
-		return syncsvc.PullPage{Head: acc.Head, Generation: gen}, syncsvc.ErrPullTooLarge
+		if hasMore && len(out) == 0 && limit > 0 {
+			return syncsvc.PullPage{Head: acc.Head, Generation: gen}, syncsvc.ErrPullTooLarge
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return syncsvc.PullPage{}, err
@@ -431,6 +433,22 @@ func (s *Store) RebaselineStart(ctx context.Context, userID string, expected syn
 	expires, err := pgTime(expiresAt)
 	if err != nil {
 		return syncsvc.RebaselineSession{}, err
+	}
+	// 每个账号最多两个暂存会话，每个会话最多 32 MiB。先删过期会话，
+	// 避免每日清理之前重复占用同一份暂存空间。
+	cutoff, err := pgTime(expiresAt.Add(-syncsvc.RebaselineSessionTTL))
+	if err != nil {
+		return syncsvc.RebaselineSession{}, err
+	}
+	if err := q.ClearExpiredRebaselineForUser(ctx, db.ClearExpiredRebaselineForUserParams{UserID: userID, Cutoff: cutoff}); err != nil {
+		return syncsvc.RebaselineSession{}, err
+	}
+	count, err := q.CountRebaselineSessions(ctx, userID)
+	if err != nil {
+		return syncsvc.RebaselineSession{}, err
+	}
+	if count >= 2 {
+		return syncsvc.RebaselineSession{}, syncsvc.ErrStorageFull
 	}
 	created, err := q.CreateRebaselineSession(ctx, db.CreateRebaselineSessionParams{
 		UserID:             userID,
@@ -669,6 +687,10 @@ func (s *Store) DeleteExpiredRebaselineSessions(ctx context.Context, now time.Ti
 	return s.q.DeleteExpiredRebaselineSessions(ctx, at)
 }
 
+func (s *Store) PruneInactiveSyncDevices(ctx context.Context) error {
+	return s.q.PruneInactiveSyncDevices(ctx)
+}
+
 func (s *Store) Reset(ctx context.Context, userID string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -726,6 +748,11 @@ func (s *Store) UnreferencedAttachmentsBefore(ctx context.Context, before time.T
 const reclaimObjectRemoveTimeout = 5 * time.Second
 
 func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha string, before time.Time) error {
+	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	at, err := pgTime(before)
 	if err != nil {
 		return err

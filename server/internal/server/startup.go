@@ -62,6 +62,10 @@ func prepareStartup(ctx context.Context, cfg config.Config, catalog llmproxy.Cat
 		}
 	}
 
+	if !setup {
+		warnIfTempDirInMemory(log)
+		warnIfTempDirLow(log, cfg.UploadTempBudgetBytes)
+	}
 	key := cfg.SecretKey
 	var box *config.Box
 	if len(key) > 0 {

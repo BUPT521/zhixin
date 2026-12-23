@@ -69,7 +69,12 @@ class _RecordingClient extends http.BaseClient {
         Stream.value(
           utf8.encode(
             jsonEncode({
-              'cost_points': emptyPages.contains(from) ? 0 : 3,
+              'cost_points':
+                  3 *
+                  [
+                    for (var n = from; n <= to; n++)
+                      if (!emptyPages.contains(n)) n,
+                  ].length,
               'pages': [
                 for (var page = from; page <= to; page++)
                   if (!emptyPages.contains(page))
@@ -389,7 +394,9 @@ void main() {
     await restored.run(1, 2);
     expect(restored.pending, isFalse);
     expect(restored.cost, 6);
-    expect(recording.parseRequests.map((r) => r['page_from']), [1, 2]);
+    expect(recording.parseRequests.single['page_from'], 1);
+    expect(recording.parseRequests.single['page_to'], 2);
+    expect(restored.reused, 1);
     expect((await repository.page(materialId, 2))!.content, '精细正文第 2 页');
 
     // 新一轮的首个请求没有正文，后续页仍能完成。再次续取只请求缺页。
@@ -403,7 +410,7 @@ void main() {
     await restored.run(1, 2);
     expect(restored.completed, 2);
     expect(restored.cost, 6);
-    expect(recording.parseRequests.map((r) => r['page_from']), [1, 2, 1, 2, 1]);
+    expect(recording.parseRequests.map((r) => r['page_from']), [1, 1, 1]);
     await expectLater(restored.run(2, 1), throwsA(isA<UserFailure>()));
     await expectLater(restored.run(1, 3), throwsA(isA<UserFailure>()));
   });

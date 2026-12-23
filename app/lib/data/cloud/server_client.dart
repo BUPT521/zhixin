@@ -12,6 +12,20 @@ import '../../domain/models/server_models.dart';
 import '../../domain/rules/package_budget.dart';
 import '../../domain/rules/schema_version.dart';
 
+/// 可传给上传、下载与精细解析请求的取消信号；调用 [cancel] 后会立即中止
+/// 仍在进行的 HTTP 请求，而不是等当前请求超时。
+class RequestCancelToken {
+  final _completer = Completer<void>();
+
+  bool get isCancelled => _completer.isCompleted;
+
+  Future<void> get whenCancelled => _completer.future;
+
+  void cancel() {
+    if (!_completer.isCompleted) _completer.complete();
+  }
+}
+
 /// 创建服务端客户端的工厂类型；生产默认构造 [ServerClient]，测试可注入假服务。
 typedef ServerClientFactory = ServerClient Function(String baseUrl);
 
@@ -442,12 +456,16 @@ class ServerClient {
     required String sha256,
     required int schemaVersion,
     required String deviceName,
+    void Function(int sent, int total)? onProgress,
+    RequestCancelToken? cancelToken,
   }) async {
     final response = await _sendFile(
       'POST',
       '/v1/backups',
       accessToken: accessToken,
       file: file,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
       headers: {
         'Content-Type': 'application/zip',
         'X-Content-SHA256': sha256,
@@ -475,22 +493,32 @@ class ServerClient {
   /// 成功时保留 [target] 并返回字节数与哈希；服务端拒绝、超时、连接中断、写入
   /// 失败或校验值不一致时删掉 [target]，调用方在失败路径上不会拿到半个包。
   /// [maxBytes] 给出本机接收上限时，声明长度或已收字节超过它就在写完整包之前
-  /// 抛 [DataPackageTooLarge]，并删掉已经写出的部分。
+  /// 抛 [DataPackageTooLarge]，并删掉已经写出的部分。服务端支持 `Accept-Ranges`
+  /// 时，传输中途断连会自动按 `Range` 断点续传最多两次。
   Future<BackupDownload> backupDownloadTo(
     String accessToken,
     String id,
     File target, {
     int? maxBytes,
+    void Function(int received, int total)? onProgress,
+    RequestCancelToken? cancelToken,
   }) async {
     final origin = Uri.parse(baseUrl).origin;
     var uri = _uri('/v1/backups/$id');
     try {
       for (var redirects = 0; ; redirects++) {
-        final request = http.Request('GET', uri)..followRedirects = false;
+        if (cancelToken?.isCancelled == true) {
+          throw const ServerProblem.cancelled();
+        }
+        final request = _buildRequest('GET', uri, cancelToken: cancelToken)
+          ..followRedirects = false;
         if (accessToken.trim().isNotEmpty) {
           request.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
         }
-        final response = await _sendStreamedRequest(request);
+        final response = await _sendStreamedRequest(
+          request,
+          cancelToken: cancelToken,
+        );
         final location = response.headers['location'];
         final isRedirect = const {
           301,
@@ -526,7 +554,15 @@ class ServerClient {
             await response.stream.toBytes(),
           );
         }
-        return await _writeDownload(response, target, maxBytes: maxBytes);
+        return await _writeDownloadResumable(
+          uri,
+          accessToken,
+          response,
+          target,
+          maxBytes: maxBytes,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
       }
     } catch (_) {
       await _deleteQuietly(target);
@@ -534,8 +570,16 @@ class ServerClient {
     }
   }
 
-  Future<void> backupDelete(String accessToken, String id) =>
-      _send('DELETE', '/v1/backups/$id', accessToken: accessToken);
+  Future<void> backupDelete(
+    String accessToken,
+    String id, {
+    required String password,
+  }) => _send(
+    'DELETE',
+    '/v1/backups/$id',
+    accessToken: accessToken,
+    body: {'password': password},
+  );
 
   /// 批量查询附件存在性的单批上限，与契约 `/v1/blobs/exists` 的 `maxItems` 一致。
   static const int blobExistsBatchLimit = 1000;
@@ -579,6 +623,51 @@ class ServerClient {
     return existing;
   }
 
+  Future<void> blobDownloadFile(
+    String token,
+    String hash,
+    File target, {
+    void Function(int received, int total)? onProgress,
+    RequestCancelToken? cancelToken,
+  }) async {
+    final uri = _uri('/v1/blobs/$hash');
+    try {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
+      final request = _buildRequest('GET', uri, cancelToken: cancelToken)
+        ..followRedirects = false;
+      request.headers['Authorization'] = 'Bearer $token';
+      final response = await _sendStreamedRequest(
+        request,
+        cancelToken: cancelToken,
+      );
+      if (response.statusCode != 200) {
+        throw _problemFrom(
+          response.statusCode,
+          response.headers,
+          await response.stream.toBytes(),
+        );
+      }
+      final result = await _writeDownloadResumable(
+        uri,
+        token,
+        response,
+        target,
+        maxBytes: dataPackageMaxAttachmentBytes,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+        expectedSha256: hash,
+      );
+      if (result.sha256 != hash) {
+        throw const FormatException('附件校验失败');
+      }
+    } catch (_) {
+      await _deleteQuietly(target);
+      rethrow;
+    }
+  }
+
   Future<Uint8List> blobDownload(String accessToken, String sha256) async {
     final response = await _raw(
       'GET',
@@ -588,6 +677,241 @@ class ServerClient {
     if (response.statusCode != 200) throw _problem(response);
     return response.bodyBytes;
   }
+
+  /// 超过该阈值的附件改走 `/v1/blobs/uploads` 分片续传（每片默认 8 MiB），
+  /// 服务端返回 404/405 时自动回退单次 `PUT`。
+  static const int resumableUploadThreshold = 16 * 1024 * 1024;
+  static const int defaultUploadChunkBytes = 8 * 1024 * 1024;
+
+  Future<void> blobUploadFile(
+    String token,
+    String hash,
+    File file, {
+    void Function(int sent, int total)? onProgress,
+    RequestCancelToken? cancelToken,
+  }) async {
+    final fileSize = await file.length();
+    if (fileSize > resumableUploadThreshold) {
+      final used = await _tryBlobUploadResumable(
+        token,
+        hash,
+        file,
+        fileSize,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
+      if (used) return;
+    }
+    await _blobUploadSingle(
+      token,
+      hash,
+      file,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<void> _blobUploadSingle(
+    String token,
+    String hash,
+    File file, {
+    void Function(int sent, int total)? onProgress,
+    RequestCancelToken? cancelToken,
+  }) async {
+    final response = await _sendFile(
+      'PUT',
+      '/v1/blobs/$hash',
+      accessToken: token,
+      file: file,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      headers: const {'Content-Type': 'application/octet-stream'},
+    );
+    final body = await response.stream.toBytes();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _problemFrom(response.statusCode, response.headers, body);
+    }
+  }
+
+  /// 返回 true 表示已完成分片续传或服务端确认附件已存在；返回 false 表示服务端
+  /// 未实现续传接口（404/405），调用方回退单次 PUT。
+  Future<bool> _tryBlobUploadResumable(
+    String token,
+    String hash,
+    File file,
+    int fileSize, {
+    void Function(int sent, int total)? onProgress,
+    RequestCancelToken? cancelToken,
+  }) async {
+    Map<String, Object?> start;
+    try {
+      start = await _json(
+        'POST',
+        '/v1/blobs/uploads',
+        accessToken: token,
+        body: {'sha256': hash, 'size': fileSize},
+        cancelToken: cancelToken,
+      );
+    } on ServerProblem catch (error) {
+      if (error.status == 404 || error.status == 405) return false;
+      rethrow;
+    }
+    if (start['exists'] == true) {
+      onProgress?.call(fileSize, fileSize);
+      return true;
+    }
+    final uploadId = start['upload_id'];
+    if (uploadId is! String || uploadId.isEmpty) {
+      return false;
+    }
+    var offset = (start['offset'] as num?)?.toInt() ?? 0;
+    if (offset < 0 || offset > fileSize) {
+      throw const FormatException('附件上传偏移量无效');
+    }
+    final chunkSize =
+        ((start['chunk_size'] as num?)?.toInt() ?? defaultUploadChunkBytes)
+            .clamp(64 * 1024, defaultUploadChunkBytes);
+    onProgress?.call(offset, fileSize);
+
+    var retries = 0;
+    while (offset < fileSize) {
+      if (cancelToken?.isCancelled == true) {
+        unawaited(_deleteUploadQuietly(token, uploadId));
+        throw const ServerProblem.cancelled();
+      }
+      final end = (offset + chunkSize).clamp(offset, fileSize);
+      final chunkLength = end - offset;
+      try {
+        final response = await _sendStreamChunk(
+          'PATCH',
+          '/v1/blobs/uploads/$uploadId',
+          accessToken: token,
+          streamFactory: () => file.openRead(offset, end),
+          length: chunkLength,
+          headers: {
+            'Content-Type': 'application/offset+octet-stream',
+            'Upload-Offset': '$offset',
+          },
+          onProgress: (sent) => onProgress?.call(offset + sent, fileSize),
+          cancelToken: cancelToken,
+        );
+        final body = await response.stream.toBytes();
+        if (response.statusCode == 201) {
+          onProgress?.call(fileSize, fileSize);
+          return true;
+        }
+        if (response.statusCode == 204) {
+          if (int.tryParse(response.headers['upload-offset'] ?? '') != end) {
+            throw const FormatException('附件上传偏移量未按分片长度推进');
+          }
+          offset = end;
+          onProgress?.call(offset, fileSize);
+          retries = 0;
+          continue;
+        }
+        if (response.statusCode == 409) {
+          final problem = _problemFrom(
+            response.statusCode,
+            response.headers,
+            body,
+          );
+          final serverOffset =
+              int.tryParse(response.headers['upload-offset'] ?? '') ??
+              (problem.extra['offset'] as num?)?.toInt();
+          if (serverOffset != null &&
+              serverOffset >= 0 &&
+              serverOffset <= fileSize &&
+              retries < 3) {
+            offset = serverOffset;
+            retries++;
+            continue;
+          }
+          throw problem;
+        }
+        final problem = _problemFrom(
+          response.statusCode,
+          response.headers,
+          body,
+        );
+        if (_isTransientStatus(problem.status) && retries < 2) {
+          retries++;
+          await Future<void>.delayed(Duration(milliseconds: 250 * retries));
+          offset = await _syncUploadOffset(
+            token,
+            uploadId,
+            fallback: offset,
+            cancelToken: cancelToken,
+          );
+          continue;
+        }
+        throw problem;
+      } on ServerProblem catch (error) {
+        if (error.isCancelled) {
+          unawaited(_deleteUploadQuietly(token, uploadId));
+          rethrow;
+        }
+        if (error.code == 'offline' && retries < 2) {
+          retries++;
+          await Future<void>.delayed(Duration(milliseconds: 250 * retries));
+          offset = await _syncUploadOffset(
+            token,
+            uploadId,
+            fallback: offset,
+            cancelToken: cancelToken,
+          );
+          continue;
+        }
+        rethrow;
+      }
+    }
+    // All bytes already staged on server (e.g. final commit previously returned 5xx).
+    final response = await _raw(
+      'PATCH',
+      '/v1/blobs/uploads/$uploadId',
+      accessToken: token,
+      headers: {
+        'Content-Type': 'application/offset+octet-stream',
+        'Upload-Offset': '$offset',
+      },
+      bodyBytes: Uint8List(0),
+      cancelToken: cancelToken,
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _problem(response);
+    }
+    onProgress?.call(fileSize, fileSize);
+    return true;
+  }
+
+  Future<int> _syncUploadOffset(
+    String token,
+    String uploadId, {
+    required int fallback,
+    RequestCancelToken? cancelToken,
+  }) async {
+    try {
+      final state = await _json(
+        'GET',
+        '/v1/blobs/uploads/$uploadId',
+        accessToken: token,
+        cancelToken: cancelToken,
+      );
+      return (state['offset'] as num?)?.toInt() ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  Future<void> _deleteUploadQuietly(String token, String uploadId) async {
+    try {
+      await _send('DELETE', '/v1/blobs/uploads/$uploadId', accessToken: token);
+    } catch (_) {
+      // Best-effort cleanup; server sweeps idle sessions after 30 minutes.
+    }
+  }
+
+  static bool _isTransientStatus(int status) =>
+      status == 502 || status == 503 || status == 504;
 
   Future<void> blobUpload(
     String accessToken,
@@ -608,9 +932,9 @@ class ServerClient {
     return ServerQuota.fromJson(json);
   }
 
-  /// 云端 PDF 精细解析默认等待 150 秒，略高于服务端默认 2 分钟上游超时，
-  /// 让服务端在超时或失败时正常返回结果并完成结算，而不是客户端提前在 30 秒断开。
-  static const Duration pdfParseTimeout = Duration(seconds: 150);
+  /// 云端 PDF 精细解析默认等待 12 分钟，高于生产 `ZHIXIN_PDF_PARSER_TIMEOUT=10m`，
+  /// 避免大范围拆成多个分片时客户端提前断开而服务端继续完成并结算。
+  static const Duration pdfParseTimeout = Duration(minutes: 12);
 
   /// 云端精细解析已上传 PDF 的指定页范围并计入共享积分。
   Future<ServerPdfParseResult> parsePdf(
@@ -618,6 +942,7 @@ class ServerClient {
     required String sha256,
     required int pageFrom,
     required int pageTo,
+    RequestCancelToken? cancelToken,
   }) async {
     final json = await _json(
       'POST',
@@ -626,6 +951,7 @@ class ServerClient {
       headers: const {'X-Zhixin-PDF-Reuse': '1'},
       body: {'sha256': sha256, 'page_from': pageFrom, 'page_to': pageTo},
       timeout: pdfParseTimeout,
+      cancelToken: cancelToken,
     );
     return ServerPdfParseResult.fromJson(json);
   }
@@ -881,6 +1207,7 @@ class ServerClient {
     Map<String, String> headers = const {},
     Map<String, String>? query,
     Duration? timeout,
+    RequestCancelToken? cancelToken,
   }) async {
     final response = await _raw(
       method,
@@ -891,6 +1218,7 @@ class ServerClient {
       headers: headers,
       query: query,
       timeout: timeout,
+      cancelToken: cancelToken,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _problem(response);
@@ -912,6 +1240,7 @@ class ServerClient {
     Map<String, String> headers = const {},
     Map<String, String>? query,
     Duration? timeout,
+    RequestCancelToken? cancelToken,
   }) async {
     final response = await _raw(
       method,
@@ -922,6 +1251,7 @@ class ServerClient {
       headers: headers,
       query: query,
       timeout: timeout,
+      cancelToken: cancelToken,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _problem(response);
@@ -930,6 +1260,19 @@ class ServerClient {
 
   /// 一次跳转的上限，与 package:http 的默认值一致。
   static const int _maxRedirects = 5;
+
+  http.Request _buildRequest(
+    String method,
+    Uri uri, {
+    RequestCancelToken? cancelToken,
+  }) {
+    if (cancelToken == null) return http.Request(method, uri);
+    return http.AbortableRequest(
+      method,
+      uri,
+      abortTrigger: cancelToken.whenCancelled,
+    );
+  }
 
   Future<http.Response> _raw(
     String method,
@@ -940,6 +1283,7 @@ class ServerClient {
     Map<String, String> headers = const {},
     Map<String, String>? query,
     Duration? timeout,
+    RequestCancelToken? cancelToken,
   }) async {
     final serverOrigin = Uri.parse(baseUrl).origin;
     var currentMethod = method;
@@ -947,7 +1291,14 @@ class ServerClient {
     var currentBody = body;
     var currentBytes = bodyBytes;
     for (var redirects = 0; ; redirects++) {
-      final request = http.Request(currentMethod, currentUri);
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
+      final request = _buildRequest(
+        currentMethod,
+        currentUri,
+        cancelToken: cancelToken,
+      );
       if (accessToken != null && accessToken.trim().isNotEmpty) {
         request.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
       }
@@ -960,7 +1311,11 @@ class ServerClient {
       }
       // 不交给 http 自动跟随：带令牌的请求只在同源跳转上继续，跨域一律当作失败。
       request.followRedirects = false;
-      final response = await _sendRequest(request, timeout: timeout);
+      final response = await _sendRequest(
+        request,
+        timeout: timeout,
+        cancelToken: cancelToken,
+      );
       final location = response.headers['location'];
       final isRedirect = const {
         301,
@@ -1000,130 +1355,317 @@ class ServerClient {
   Future<http.Response> _sendRequest(
     http.Request request, {
     Duration? timeout,
+    RequestCancelToken? cancelToken,
   }) async {
     final limit = timeout ?? this.timeout;
     try {
       final streamed = await _http.send(request).timeout(limit);
       return await http.Response.fromStream(streamed).timeout(limit);
+    } on http.RequestAbortedException catch (_) {
+      throw const ServerProblem.cancelled();
     } on TimeoutException catch (_) {
       throw const ServerProblem.offline('请求超时');
     } on SocketException catch (error) {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
       throw ServerProblem.offline(error.message);
     } on http.ClientException catch (error) {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
       throw ServerProblem.offline(error.message);
     }
   }
 
   /// 发送一个请求体来自文件的请求。响应头与请求体并行处理：边读文件边发，
-  /// 读文件或发送中断时按 [ServerProblem.offline] 处理。
+  /// 按空闲停滞时限与总时长保护，支持进度回调和主动取消。
   Future<http.StreamedResponse> _sendFile(
     String method,
     String path, {
     String? accessToken,
     required File file,
     Map<String, String> headers = const {},
+    void Function(int sent, int total)? onProgress,
+    RequestCancelToken? cancelToken,
   }) async {
-    final request = http.StreamedRequest(method, _uri(path));
-    request.contentLength = await file.length();
+    final total = await file.length();
+    return _sendStreamChunk(
+      method,
+      path,
+      accessToken: accessToken,
+      streamFactory: file.openRead,
+      length: total,
+      headers: headers,
+      onProgress: onProgress == null ? null : (sent) => onProgress(sent, total),
+      cancelToken: cancelToken,
+    );
+  }
+
+  Future<http.StreamedResponse> _sendStreamChunk(
+    String method,
+    String path, {
+    String? accessToken,
+    required Stream<List<int>> Function() streamFactory,
+    required int length,
+    Map<String, String> headers = const {},
+    void Function(int sent)? onProgress,
+    RequestCancelToken? cancelToken,
+  }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw const ServerProblem.cancelled();
+    }
+    final abortCompleter = Completer<void>();
+    final cancelSub = cancelToken?.whenCancelled.asStream().listen((_) {
+      if (!abortCompleter.isCompleted) abortCompleter.complete();
+    });
+    var sent = 0;
+    var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+    // 由 HTTP 客户端按需读取文件，进度表示交给传输层的字节数。写入空闲由服务端按实际收包时间判断。
+    final request = _FileRequest(
+      method,
+      _uri(path),
+      abortCompleter.future,
+      streamFactory().map((chunk) {
+        if (abortCompleter.isCompleted) throw const ServerProblem.cancelled();
+        sent += chunk.length;
+        final now = DateTime.now();
+        if (sent >= length ||
+            now.difference(lastReport).inMilliseconds >= 100) {
+          lastReport = now;
+          onProgress?.call(sent);
+        }
+        return chunk;
+      }),
+    )..contentLength = length;
     if (accessToken != null && accessToken.trim().isNotEmpty) {
       request.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
     }
     request.headers.addAll(headers);
-    final responseFuture = _sendStreamedRequest(request);
-    Object? writeError;
-    final wrote = file.openRead().pipe(request.sink).catchError((Object error) {
-      writeError = error;
-    });
-    http.StreamedResponse response;
     try {
-      response = await responseFuture;
+      final response = await _sendStreamedRequest(
+        request,
+        totalTimeout: const Duration(minutes: 30),
+        cancelToken: cancelToken,
+      );
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
+      return response;
     } catch (_) {
-      // 服务端没有应答时先关掉请求体：没有听众的流会把文件越攒越多，
-      // 关闭之后上游的写入立即失败，不必把整个文件读完。
-      unawaited(request.sink.close().catchError((Object _) {}));
-      await wrote;
+      if (!abortCompleter.isCompleted) abortCompleter.complete();
       rethrow;
+    } finally {
+      await cancelSub?.cancel();
     }
-    await wrote;
-    if (writeError != null &&
-        response.statusCode >= 200 &&
-        response.statusCode < 300) {
-      throw ServerProblem.offline('上传中断：$writeError');
-    }
-    return response;
   }
 
   Future<http.StreamedResponse> _sendStreamedRequest(
-    http.BaseRequest request,
-  ) async {
+    http.BaseRequest request, {
+    Duration? totalTimeout,
+    RequestCancelToken? cancelToken,
+  }) async {
+    final limit =
+        totalTimeout ??
+        (request.contentLength != null &&
+                request.contentLength! > 32 * 1024 * 1024
+            ? const Duration(minutes: 30)
+            : timeout);
     try {
-      return await _http.send(request).timeout(timeout);
+      return await _http.send(request).timeout(limit);
+    } on http.RequestAbortedException catch (_) {
+      throw const ServerProblem.cancelled();
     } on TimeoutException catch (_) {
       throw const ServerProblem.offline('请求超时');
     } on SocketException catch (error) {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
       throw ServerProblem.offline(error.message);
     } on http.ClientException catch (error) {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
       throw ServerProblem.offline(error.message);
     }
   }
 
-  /// 把响应体写到 [target]，同时算 SHA-256 与字节数。
-  ///
-  /// 声明了 `Content-Length` 或 `X-Content-SHA256` 时逐一核对：两者都是流式下载
-  /// 能拿到的完整性依据，不一致说明传输被截断或被改写。给了 [maxBytes] 时，
-  /// 声明长度或累计字节超过上限立即停下，不把整包收完再判断。
-  Future<BackupDownload> _writeDownload(
-    http.StreamedResponse response,
+  /// 把响应体写到 [target]，同时算 SHA-256 与字节数；服务端声明
+  /// `Accept-Ranges: bytes` 时，传输中途断连会自动发 `Range` 请求续传最多两次。
+  Future<BackupDownload> _writeDownloadResumable(
+    Uri uri,
+    String accessToken,
+    http.StreamedResponse initialResponse,
     File target, {
     int? maxBytes,
+    void Function(int received, int total)? onProgress,
+    RequestCancelToken? cancelToken,
+    String? expectedSha256,
   }) async {
-    final declared = response.headers['x-content-sha256'];
-    final declaredLength = response.contentLength;
-    if (maxBytes != null &&
-        declaredLength != null &&
-        declaredLength > maxBytes) {
-      throw DataPackageTooLarge(declaredLength);
+    var response = initialResponse;
+    var declared = response.headers['x-content-sha256'] ?? expectedSha256;
+    var validator =
+        response.headers['etag'] ??
+        (declared != null && declared.isNotEmpty ? '"$declared"' : null);
+    var supportsRange =
+        (response.headers['accept-ranges']?.toLowerCase().contains('bytes') ??
+            false) &&
+        validator != null;
+    var totalLength = response.contentLength;
+    if (maxBytes != null && totalLength != null && totalLength > maxBytes) {
+      throw DataPackageTooLarge(totalLength);
     }
-    final digest = _DigestSink();
-    final input = sha256.startChunkedConversion(digest);
-    final sink = target.openWrite();
-    var length = 0;
-    try {
-      await for (final chunk in response.stream.timeout(timeout)) {
-        length += chunk.length;
-        if (maxBytes != null && length > maxBytes) {
-          throw DataPackageTooLarge(length);
+    var offset = 0;
+    var resumed = false;
+    var retries = 0;
+    while (true) {
+      final append = response.statusCode == 206 && offset > 0;
+      if (!append) {
+        offset = 0;
+        resumed = false;
+        declared = response.headers['x-content-sha256'] ?? expectedSha256;
+        totalLength = response.contentLength;
+        if (maxBytes != null && totalLength != null && totalLength > maxBytes) {
+          throw DataPackageTooLarge(totalLength);
         }
-        input.add(chunk);
-        sink.add(chunk);
+        validator =
+            response.headers['etag'] ??
+            (declared != null && declared.isNotEmpty ? '"$declared"' : null);
+        supportsRange =
+            (response.headers['accept-ranges']?.toLowerCase().contains(
+                  'bytes',
+                ) ??
+                false) &&
+            validator != null;
       }
-      input.close();
-      await sink.flush();
-    } on TimeoutException {
-      throw const ServerProblem.offline('请求超时');
-    } on SocketException catch (error) {
-      throw ServerProblem.offline(error.message);
-    } on http.ClientException catch (error) {
-      throw ServerProblem.offline(error.message);
-    } finally {
+      final digest = (!append) ? _DigestSink() : null;
+      final input = digest == null
+          ? null
+          : sha256.startChunkedConversion(digest);
+      final sink = target.openWrite(
+        mode: append ? FileMode.append : FileMode.write,
+      );
+      var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+      Object? streamError;
       try {
-        await sink.close();
-      } catch (_) {
-        // 句柄在这里释放，写入错误由上面的分支或调用方的校验处理。
+        await for (final chunk in response.stream.timeout(timeout)) {
+          if (cancelToken?.isCancelled == true) {
+            throw const ServerProblem.cancelled();
+          }
+          offset += chunk.length;
+          if (maxBytes != null && offset > maxBytes) {
+            throw DataPackageTooLarge(offset);
+          }
+          input?.add(chunk);
+          sink.add(chunk);
+          if (onProgress != null) {
+            final now = DateTime.now();
+            if ((totalLength != null && offset >= totalLength) ||
+                now.difference(lastReport).inMilliseconds >= 100) {
+              lastReport = now;
+              onProgress(offset, totalLength ?? -1);
+            }
+          }
+          if (offset % (4 * 1024 * 1024) < chunk.length) {
+            await sink.flush();
+          }
+        }
+        input?.close();
+        await sink.flush();
+      } on ServerProblem catch (_) {
+        rethrow;
+      } on DataPackageTooLarge catch (_) {
+        rethrow;
+      } on http.RequestAbortedException {
+        throw const ServerProblem.cancelled();
+      } on TimeoutException {
+        streamError = const ServerProblem.offline('请求超时');
+      } on SocketException catch (error) {
+        streamError = cancelToken?.isCancelled == true
+            ? const ServerProblem.cancelled()
+            : ServerProblem.offline(error.message);
+      } on http.ClientException catch (error) {
+        streamError = cancelToken?.isCancelled == true
+            ? const ServerProblem.cancelled()
+            : ServerProblem.offline(error.message);
+      } finally {
+        try {
+          await sink.close();
+        } catch (_) {}
       }
+      if (streamError != null) {
+        if (streamError is ServerProblem && streamError.isCancelled) {
+          throw streamError;
+        }
+        if (!supportsRange || offset == 0 || retries >= 2) throw streamError;
+        while (true) {
+          retries++;
+          resumed = true;
+          final resumeReq = _buildRequest('GET', uri, cancelToken: cancelToken)
+            ..followRedirects = false;
+          if (accessToken.trim().isNotEmpty) {
+            resumeReq.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
+          }
+          resumeReq.headers['Range'] = 'bytes=$offset-';
+          resumeReq.headers['If-Range'] = validator!;
+          try {
+            response = await _sendStreamedRequest(
+              resumeReq,
+              cancelToken: cancelToken,
+            );
+          } on ServerProblem catch (error) {
+            if (error.code == 'offline' && retries < 2) continue;
+            rethrow;
+          }
+          if (response.statusCode == 206) {
+            final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+                .firstMatch(response.headers['content-range'] ?? '');
+            final total = int.tryParse(range?.group(3) ?? '');
+            if (total == null ||
+                total <= offset ||
+                (totalLength != null && totalLength != total) ||
+                int.tryParse(range!.group(1)!) != offset ||
+                int.tryParse(range.group(2)!) != total - 1 ||
+                (response.contentLength != null &&
+                    response.contentLength != total - offset) ||
+                response.headers['etag'] != validator) {
+              await response.stream.listen(null).cancel();
+              throw const ServerProblem.offline('下载续传区间不匹配');
+            }
+            totalLength = total;
+            break;
+          }
+          if (response.statusCode == 200) break;
+          if (_isTransientStatus(response.statusCode) && retries < 2) {
+            await response.stream.listen(null).cancel();
+            continue;
+          }
+          throw _problemFrom(
+            response.statusCode,
+            response.headers,
+            await response.stream.toBytes(),
+          );
+        }
+        continue;
+      }
+      if (totalLength != null && totalLength != offset) {
+        throw const ServerProblem.offline('下载不完整：字节数与服务端声明不一致');
+      }
+      final actual = (!resumed && digest != null)
+          ? digest.value.toString()
+          : (await sha256.bind(target.openRead()).first).toString();
+      if (declared != null && declared.isNotEmpty && declared != actual) {
+        throw FormatException(
+          expectedSha256 == null ? '云端备份下载不完整，校验值不一致' : '附件下载不完整，校验值不一致',
+        );
+      }
+      onProgress?.call(offset, totalLength ?? offset);
+      return BackupDownload(
+        length: offset,
+        sha256: actual,
+        declaredSha256: declared,
+      );
     }
-    if (declaredLength != null && declaredLength != length) {
-      throw const ServerProblem.offline('下载不完整：字节数与服务端声明不一致');
-    }
-    final actual = digest.value.toString();
-    if (declared != null && declared.isNotEmpty && declared != actual) {
-      throw const FormatException('云端备份下载不完整，校验值不一致');
-    }
-    return BackupDownload(
-      length: length,
-      sha256: actual,
-      declaredSha256: declared,
-    );
   }
 
   Future<void> _deleteQuietly(File file) async {
@@ -1186,4 +1728,18 @@ class _DigestSink implements Sink<Digest> {
 
   @override
   void close() {}
+}
+
+class _FileRequest extends http.BaseRequest with http.Abortable {
+  _FileRequest(super.method, super.url, this.abortTrigger, this._stream);
+
+  @override
+  final Future<void> abortTrigger;
+  final Stream<List<int>> _stream;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(_stream);
+  }
 }

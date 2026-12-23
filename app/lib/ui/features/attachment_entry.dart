@@ -114,7 +114,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
   final title = _materialTitle(file.name);
   try {
     if (isPdfFile(file.name) && (await file.length() ?? 0) > maxPdfBytes) {
-      throw const FormatException('PDF 文件超过 32 MB 限制');
+      throw const FormatException('PDF 文件超过 512 MB 限制');
     }
     if (isPptxFile(file.name) && (await file.length() ?? 0) > maxPptxBytes) {
       throw const FormatException('PPTX 文件超过 16 MB 上限');
@@ -129,7 +129,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
     } else if (isPdfFile(file.name)) {
       id = (await material.importPdf(
         fileName: file.name,
-        bytes: await file.readAsBytes(),
+        stream: file.readAsByteStream(),
         title: title,
         expectedEpoch: epoch,
       )).materialId;

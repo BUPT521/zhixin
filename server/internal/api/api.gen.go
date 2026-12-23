@@ -1193,6 +1193,23 @@ type BlobExistsResult struct {
 	Existing []string `json:"existing"`
 }
 
+// BlobUploadStartRequest defines model for BlobUploadStartRequest.
+type BlobUploadStartRequest struct {
+	Sha256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// BlobUploadState defines model for BlobUploadState.
+type BlobUploadState struct {
+	ChunkSize int64      `json:"chunk_size"`
+	Exists    bool       `json:"exists"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Offset    int64      `json:"offset"`
+	Sha256    string     `json:"sha256"`
+	Size      int64      `json:"size"`
+	UploadId  *string    `json:"upload_id,omitempty"`
+}
+
 // Credentials defines model for Credentials.
 type Credentials struct {
 	DeviceName *string `json:"device_name,omitempty"`
@@ -1953,6 +1970,28 @@ type PostV1BackupsParams struct {
 	XDeviceName *string `json:"X-Device-Name,omitempty"`
 }
 
+// DeleteV1BackupsIdJSONBody defines body for DeleteV1BackupsId for application/json ContentType.
+type DeleteV1BackupsIdJSONBody struct {
+	Password string `json:"password"`
+}
+
+// GetV1BackupsIdParams defines parameters for GetV1BackupsId.
+type GetV1BackupsIdParams struct {
+	Range   *string `json:"Range,omitempty"`
+	IfRange *string `json:"If-Range,omitempty"`
+}
+
+// PatchV1BlobsUploadsUploadIdParams defines parameters for PatchV1BlobsUploadsUploadId.
+type PatchV1BlobsUploadsUploadIdParams struct {
+	UploadOffset int64 `json:"Upload-Offset"`
+}
+
+// GetV1BlobsSha256Params defines parameters for GetV1BlobsSha256.
+type GetV1BlobsSha256Params struct {
+	Range   *string `json:"Range,omitempty"`
+	IfRange *string `json:"If-Range,omitempty"`
+}
+
 // DeleteV1CloudJSONBody defines body for DeleteV1Cloud for application/json ContentType.
 type DeleteV1CloudJSONBody struct {
 	Password string `json:"password"`
@@ -2199,8 +2238,14 @@ type PostV1AuthRegisterVerificationJSONRequestBody PostV1AuthRegisterVerificatio
 // DeleteV1BackupsJSONRequestBody defines body for DeleteV1Backups for application/json ContentType.
 type DeleteV1BackupsJSONRequestBody DeleteV1BackupsJSONBody
 
+// DeleteV1BackupsIdJSONRequestBody defines body for DeleteV1BackupsId for application/json ContentType.
+type DeleteV1BackupsIdJSONRequestBody DeleteV1BackupsIdJSONBody
+
 // PostV1BlobsExistsJSONRequestBody defines body for PostV1BlobsExists for application/json ContentType.
 type PostV1BlobsExistsJSONRequestBody = BlobExistsRequest
+
+// PostV1BlobsUploadsJSONRequestBody defines body for PostV1BlobsUploads for application/json ContentType.
+type PostV1BlobsUploadsJSONRequestBody = BlobUploadStartRequest
 
 // DeleteV1CloudJSONRequestBody defines body for DeleteV1Cloud for application/json ContentType.
 type DeleteV1CloudJSONRequestBody DeleteV1CloudJSONBody
@@ -2890,18 +2935,30 @@ type ServerInterface interface {
 	// PostV1Backups 上传一份版本库备份 zip，超过保留份数时删最旧的
 	// (POST /v1/backups)
 	PostV1Backups(w http.ResponseWriter, r *http.Request, params PostV1BackupsParams)
-	// DeleteV1BackupsId 删除一份备份
+	// DeleteV1BackupsId 确认当前密码并删除一份备份
 	// (DELETE /v1/backups/{id})
 	DeleteV1BackupsId(w http.ResponseWriter, r *http.Request, id string)
 	// GetV1BackupsId 下载备份；客户端按现有的版本库恢复流程预检
 	// (GET /v1/backups/{id})
-	GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string)
+	GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string, params GetV1BackupsIdParams)
 	// PostV1BlobsExists 批量查询附件是否已上传
 	// (POST /v1/blobs/exists)
 	PostV1BlobsExists(w http.ResponseWriter, r *http.Request)
+	// PostV1BlobsUploads 创建或恢复附件分片续传会话
+	// (POST /v1/blobs/uploads)
+	PostV1BlobsUploads(w http.ResponseWriter, r *http.Request)
+	// DeleteV1BlobsUploadsUploadId 取消附件分片续传会话并清理临时文件
+	// (DELETE /v1/blobs/uploads/{upload_id})
+	DeleteV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string)
+	// GetV1BlobsUploadsUploadId 查询附件分片续传会话的当前偏移量
+	// (GET /v1/blobs/uploads/{upload_id})
+	GetV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string)
+	// PatchV1BlobsUploadsUploadId 追加附件分片，最后一片到达后核对哈希并入库
+	// (PATCH /v1/blobs/uploads/{upload_id})
+	PatchV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string, params PatchV1BlobsUploadsUploadIdParams)
 	// GetV1BlobsSha256 下载附件
 	// (GET /v1/blobs/{sha256})
-	GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string)
+	GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string, params GetV1BlobsSha256Params)
 	// HeadV1BlobsSha256 附件是否已上传
 	// (HEAD /v1/blobs/{sha256})
 	HeadV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string)
@@ -4219,8 +4276,51 @@ func (siw *ServerInterfaceWrapper) GetV1BackupsId(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetV1BackupsIdParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
+		var Range string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Range", valueList[0], &Range, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Range", Err: err})
+			return
+		}
+
+		params.Range = &Range
+
+	}
+
+	// ------------- Optional header parameter "If-Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Range")]; found {
+		var IfRange string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Range", valueList[0], &IfRange, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Range", Err: err})
+			return
+		}
+
+		params.IfRange = &IfRange
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1BackupsId(w, r, id)
+		siw.Handler.GetV1BackupsId(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4235,6 +4335,126 @@ func (siw *ServerInterfaceWrapper) PostV1BlobsExists(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1BlobsExists(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1BlobsUploads operation middleware
+func (siw *ServerInterfaceWrapper) PostV1BlobsUploads(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1BlobsUploads(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteV1BlobsUploadsUploadId operation middleware
+func (siw *ServerInterfaceWrapper) DeleteV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upload_id" -------------
+	var uploadId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upload_id", r.PathValue("upload_id"), &uploadId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upload_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteV1BlobsUploadsUploadId(w, r, uploadId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV1BlobsUploadsUploadId operation middleware
+func (siw *ServerInterfaceWrapper) GetV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upload_id" -------------
+	var uploadId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upload_id", r.PathValue("upload_id"), &uploadId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upload_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1BlobsUploadsUploadId(w, r, uploadId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchV1BlobsUploadsUploadId operation middleware
+func (siw *ServerInterfaceWrapper) PatchV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upload_id" -------------
+	var uploadId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upload_id", r.PathValue("upload_id"), &uploadId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upload_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PatchV1BlobsUploadsUploadIdParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Upload-Offset" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Upload-Offset")]; found {
+		var UploadOffset int64
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Upload-Offset", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Upload-Offset", valueList[0], &UploadOffset, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: "int64"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Upload-Offset", Err: err})
+			return
+		}
+
+		params.UploadOffset = UploadOffset
+
+	} else {
+		err := fmt.Errorf("Header parameter Upload-Offset is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Upload-Offset", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchV1BlobsUploadsUploadId(w, r, uploadId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4259,8 +4479,51 @@ func (siw *ServerInterfaceWrapper) GetV1BlobsSha256(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetV1BlobsSha256Params
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
+		var Range string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Range", valueList[0], &Range, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Range", Err: err})
+			return
+		}
+
+		params.Range = &Range
+
+	}
+
+	// ------------- Optional header parameter "If-Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Range")]; found {
+		var IfRange string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Range", valueList[0], &IfRange, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Range", Err: err})
+			return
+		}
+
+		params.IfRange = &IfRange
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetV1BlobsSha256(w, r, sha256)
+		siw.Handler.GetV1BlobsSha256(w, r, sha256, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5468,6 +5731,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/devices", wrapper.GetV1SyncDevices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/devices", wrapper.PutV1SyncDevices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/exists", wrapper.PostV1BlobsExists)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/uploads", wrapper.PostV1BlobsUploads)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/blobs/uploads/{upload_id}", wrapper.DeleteV1BlobsUploadsUploadId)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/blobs/uploads/{upload_id}", wrapper.GetV1BlobsUploadsUploadId)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/blobs/uploads/{upload_id}", wrapper.PatchV1BlobsUploadsUploadId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.GetV1BlobsSha256)
 	m.HandleFunc(http.MethodHead+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.HeadV1BlobsSha256)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/blobs/{sha256}", wrapper.PutV1BlobsSha256)

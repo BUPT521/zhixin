@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -105,7 +107,13 @@ func (h *paddleOCRHostedParser) ParsePDF(
 		return PdfParsedOutput{}, fmt.Errorf("pdf is %d bytes, exceeding paddleocr upload limit", size)
 	}
 	var src io.ReadSeeker
-	if rs, ok := pdfBytes.(*bytes.Reader); ok {
+	if file, ok := pdfBytes.(*os.File); ok {
+		info, err := file.Stat()
+		if err != nil || info.Size() != size || size <= 0 {
+			return PdfParsedOutput{}, errors.New("invalid PDF subset file")
+		}
+		src = file
+	} else if rs, ok := pdfBytes.(*bytes.Reader); ok {
 		if rs.Size() == 0 {
 			return PdfParsedOutput{}, errors.New("pdf is empty")
 		}
@@ -164,6 +172,13 @@ func (h *paddleOCRHostedParser) parseRange(ctx context.Context, pdf io.Reader, f
 
 func (h *paddleOCRHostedParser) submit(ctx context.Context, pdf io.Reader, first, last int) (string, error) {
 	var body bytes.Buffer
+	if file, ok := pdf.(*os.File); ok {
+		info, err := file.Stat()
+		if err != nil || info.Size() > paddleOCRMaxPDFBytes {
+			return "", errors.New("invalid PDF upload size")
+		}
+		body.Grow(int(info.Size()) + 4096)
+	}
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField("model", h.model); err != nil {
 		return "", err
@@ -227,6 +242,24 @@ func (h *paddleOCRHostedParser) submit(ctx context.Context, pdf io.Reader, first
 	return envelope.Data.JobID, nil
 }
 
+// Retry only idempotent polling and result downloads. Never repeat a paid POST.
+func getPaddle(client *http.Client, req *http.Request) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		resp, err := client.Do(req)
+		if attempt == 2 || (err == nil && resp.StatusCode != 502 && resp.StatusCode != 503 && resp.StatusCode != 504) {
+			return resp, err
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
+		}
+	}
+}
+
 func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string, error) {
 	statusURL := strings.TrimRight(h.jobsURL, "/") + "/" + url.PathEscape(jobID)
 	wait := h.pollEvery
@@ -240,7 +273,7 @@ func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string,
 		}
 		req.Header.Set("Authorization", "Bearer "+h.token)
 		req.Header.Set("Client-Platform", "zhixin-server")
-		resp, err := h.client.Do(req)
+		resp, err := getPaddle(h.client, req)
 		if err != nil {
 			return "", fmt.Errorf("paddleocr status: %w", err)
 		}
@@ -294,9 +327,25 @@ func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string,
 	}
 }
 
+// Only local test adapters may return a plain HTTP result on their own origin.
+func (h *paddleOCRHostedParser) allowResultURL(u *url.URL) bool {
+	if u.User != nil || u.Fragment != "" || u.Hostname() == "" {
+		return false
+	}
+	if h.jobsURL != paddleOCRDefaultJobsURL {
+		jobs, err := url.Parse(h.jobsURL)
+		return err == nil && u.Host == jobs.Host && u.Scheme == jobs.Scheme && (u.Scheme == "https" || (u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()))
+	}
+	if u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	name := strings.ToLower(u.Hostname())
+	return strings.HasSuffix(name, ".bcebos.com") || strings.HasSuffix(name, ".aistudio-app.com") || strings.HasSuffix(name, ".baidubce.com")
+}
+
 func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, want int) ([]string, error) {
 	parsed, err := url.Parse(resultURL)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+	if err != nil || !h.allowResultURL(parsed) {
 		return nil, errors.New("paddleocr result URL is not a valid http(s) URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resultURL, nil)
@@ -304,9 +353,9 @@ func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, wan
 		return nil, err
 	}
 	// 结果地址是对象存储的签名 URL，不能再带上官方 API 的 Bearer 令牌。
-	resp, err := h.downloadClient.Do(req)
+	resp, err := getPaddle(h.downloadClient, req)
 	if err != nil {
-		return nil, fmt.Errorf("download paddleocr result: %w", err)
+		return nil, errors.New("download paddleocr result failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

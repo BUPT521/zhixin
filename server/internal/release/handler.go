@@ -1,7 +1,10 @@
 package release
 
 import (
+	"log/slog"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
@@ -10,7 +13,8 @@ import (
 // Handler 提供 /v1/app/releases。清单在启动时读入并验证，发布新版本之后改文件
 // 并重启服务，与其他部署步骤相同；接口本身没有写入口，也不接受任何参数。
 type Handler struct {
-	document *Document
+	document   *Document
+	warnExpiry sync.Once
 }
 
 // NewHandler 用启动时读好的清单装配接口；没有清单时返回空数组。
@@ -19,6 +23,20 @@ func NewHandler(document *Document) *Handler {
 }
 
 func (h *Handler) Releases(w http.ResponseWriter, r *http.Request) {
+	if h.document != nil && h.document.Manifest != nil {
+		until, err := ParseValidUntil(h.document.Manifest.ValidUntil)
+		left := int(time.Until(until) / time.Second)
+		if err != nil || left < 1 {
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "release manifest expired")
+			return
+		}
+		if left < 7*24*3600 {
+			h.warnExpiry.Do(func() { slog.Warn("release manifest expires within seven days", "valid_until", until) })
+		}
+		if left < 60 {
+			httpx.Cacheable(w, left)
+		}
+	}
 	var entries []Entry
 	if h.document != nil {
 		entries = h.document.Releases

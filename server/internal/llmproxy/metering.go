@@ -65,7 +65,8 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 		}
 		// Reserve 要么拿到完整的 want，要么返回带原因的错误；不再按剩余量截断，
 		// 因此这里不需要退回预留，429 也能说清是哪种额度用完（ADR-0071、ADR-0072）。
-		reserved, err := p.quota.Reserve(r.Context(), userID, day, model.Kind, keyID, want)
+		attemptRequest := r.WithContext(WithReservation(r.Context()))
+		reserved, err := p.quota.Reserve(attemptRequest.Context(), userID, day, model.Kind, keyID, want)
 		if err != nil {
 			return nil, quotaReservationError{cause: err}
 		}
@@ -83,7 +84,7 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 			}
 			// 结算失败不能让回答失败：内容已经交付。预留的补退与待补偿记录由额度
 			// 实现负责，这里只留下一条能对上请求与用量的日志（ADR-0086）。
-			if err := p.settle(r, userID, day, model.Kind, keyID, reserved, actual, result.usage, attempt); err != nil {
+			if err := p.settle(attemptRequest, userID, day, model.Kind, keyID, reserved, actual, result.usage, attempt); err != nil {
 				p.log.Error("settle llm usage",
 					slog.String("request_id", httpx.RequestIDFrom(r.Context())),
 					slog.String("user_id", userID),

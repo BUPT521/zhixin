@@ -13,8 +13,7 @@ import (
 
 // temporaryUploadBudget reserves the maximum spool size before reading each
 // upload and holds it until the handler has removed the temporary file.
-func temporaryUploadBudget(budgetBytes, backupBytes, attachmentBytes int64) api.MiddlewareFunc {
-	budget := semaphore.NewWeighted(budgetBytes)
+func temporaryUploadBudget(budget *semaphore.Weighted, backupBytes, attachmentBytes int64) api.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var size int64
@@ -44,12 +43,20 @@ func temporaryUploadBudget(budgetBytes, backupBytes, attachmentBytes int64) api.
 // 与尾斜杠不会绕开；按账号计则要求鉴权已经先跑过。限流在云端写入互斥之外，
 // 未验证账号的 403 与清除期间的 409 同样消耗额度，因此这两种拒绝不能反复重试。
 func uploadLimit(limiter *httpx.Limiter) api.MiddlewareFunc {
-	if limiter == nil {
-		return func(next http.Handler) http.Handler { return next }
-	}
+	return uploadLimitsByOperation(limiter, limiter, limiter)
+}
+
+func uploadLimitsByOperation(regular, chunks, rebuild *httpx.Limiter) api.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !routepolicy.IsUpload(r.Pattern) {
+			limiter := regular
+			switch r.Pattern {
+			case "PATCH /v1/blobs/uploads/{upload_id}":
+				limiter = chunks
+			case "POST /v2/sync/rebaseline/start", "POST /v2/sync/rebaseline/{session_id}/commit":
+				limiter = rebuild
+			}
+			if limiter == nil || !routepolicy.IsUpload(r.Pattern) {
 				next.ServeHTTP(w, r)
 				return
 			}

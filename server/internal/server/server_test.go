@@ -416,8 +416,8 @@ func TestIdentityVerificationWithoutMailer(t *testing.T) {
 }
 
 // TestLoginWithEmailCode 守住验证码登录的整条路径：未注册的邮箱不发信、发码之后
-// 用邮件里的六位数字换到令牌、同一枚验证码不能再用第二次，旧账号的登录方式在
-// 登录时一并确认（ADR-0106）。
+// 用邮件里的六位数字换到令牌、同一枚验证码不能再用第二次，邮箱尚未验证的旧账号
+// 需要先重设密码（ADR-0106）。
 func TestLoginWithEmailCode(t *testing.T) {
 	h := newHarness(t, nil)
 	const email = "code@bupt.cn"
@@ -453,16 +453,15 @@ func TestLoginWithEmailCode(t *testing.T) {
 		t.Fatalf("同一枚验证码再次登录：%d %+v", status, p)
 	}
 
-	// 旧账号还没有确认过登录方式时，验证码登录把它一并确认。
+	// 旧账号还没有确认过登录方式时，验证码登录要求先重设密码。
 	const oldEmail = "old@bupt.cn"
 	oldToken, _ := h.seedAccount(oldEmail, false)
-	_ = oldToken
 	if status := h.json("POST", "/v1/auth/login/verification", "",
 		map[string]string{"identifier": oldEmail}, nil); status != http.StatusNoContent {
 		t.Fatalf("旧账号发登录验证码：%d", status)
 	}
 	if status := h.json("POST", "/v1/auth/login/code", "",
-		map[string]string{"identifier": oldEmail, "code": h.mail.codeFor(t, oldEmail)}, &tokens); status != http.StatusOK {
+		map[string]string{"identifier": oldEmail, "code": h.mail.codeFor(t, oldEmail)}, &p); status != http.StatusForbidden || p.Code != "password_upgrade_required" {
 		t.Fatalf("旧账号验证码登录：%d", status)
 	}
 	var me struct {
@@ -470,9 +469,9 @@ func TestLoginWithEmailCode(t *testing.T) {
 			Verified bool `json:"verified"`
 		} `json:"identities"`
 	}
-	if status := h.json("GET", "/v1/me", tokens.AccessToken, nil, &me); status != http.StatusOK ||
-		len(me.Identities) != 1 || !me.Identities[0].Verified {
-		t.Fatalf("登录之后登录方式应已确认：%d %+v", status, me)
+	if status := h.json("GET", "/v1/me", oldToken, nil, &me); status != http.StatusOK ||
+		len(me.Identities) != 1 || me.Identities[0].Verified {
+		t.Fatalf("旧会话不得获得验证权限：%d %+v", status, me)
 	}
 }
 
@@ -880,6 +879,7 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	log := logs.Log()
 	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
 	req := httptest.NewRequest(http.MethodDelete, "/v1/backups/abc", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 

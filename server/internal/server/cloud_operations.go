@@ -49,6 +49,10 @@ func (o *cloudOps) middleware(next http.Handler) http.Handler {
 		principal := auth.MustPrincipal(r.Context())
 		// 门槛覆盖全部云端写入，不只是按账号限流的上传：快照登记、命名版本
 		// 与设备名册同样是账号的云端数据（ADR-0038、S11）。
+		if roster && o.requireVerified && !principal.ContactVerified {
+			next.ServeHTTP(w, r.WithContext(syncsvc.SuppressRosterWrite(r.Context())))
+			return
+		}
 		if policy.RequireVerified && o.requireVerified && !principal.ContactVerified {
 			httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeContactUnverified, "verify one of your sign-in identities before writing cloud data")
 			return

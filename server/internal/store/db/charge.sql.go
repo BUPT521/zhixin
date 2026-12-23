@@ -14,16 +14,18 @@ import (
 const deletePendingCharge = `-- name: DeletePendingCharge :exec
 DELETE FROM llm_charge_pending
 WHERE user_id = $1 AND day = $2::date
+  AND chargeable_micro_yuan = $3
 `
 
 type DeletePendingChargeParams struct {
-	UserID string
-	Day    pgtype.Date
+	UserID              string
+	Day                 pgtype.Date
+	ChargeableMicroYuan int64
 }
 
 // 收齐或超过保留期之后删除待办。
 func (q *Queries) DeletePendingCharge(ctx context.Context, arg DeletePendingChargeParams) error {
-	_, err := q.db.Exec(ctx, deletePendingCharge, arg.UserID, arg.Day)
+	_, err := q.db.Exec(ctx, deletePendingCharge, arg.UserID, arg.Day, arg.ChargeableMicroYuan)
 	return err
 }
 

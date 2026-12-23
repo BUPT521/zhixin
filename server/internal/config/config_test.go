@@ -179,7 +179,7 @@ func TestLoadS3(t *testing.T) {
 	if cfg.S3.Referer != "https://zhixin.chensiyuan.work" {
 		t.Fatalf("referer = %q", cfg.S3.Referer)
 	}
-	if cfg.MaxAttachmentBytes != 33554432 {
+	if cfg.MaxAttachmentBytes != 512<<20 || cfg.MaxBackupBytes != 1<<30 {
 		t.Fatalf("attachment limit = %d", cfg.MaxAttachmentBytes)
 	}
 }
@@ -389,8 +389,8 @@ func TestLoadTrustedProxies(t *testing.T) {
 func TestLoadProductionSelfCheck(t *testing.T) {
 	base := map[string]string{
 		"ZHIXIN_DATABASE_URL":     "postgres://example/zhixin",
-		"ZHIXIN_CODE_SECRET":      "code-secret",
-		"ZHIXIN_TELEMETRY_SECRET": "telemetry-secret",
+		"ZHIXIN_CODE_SECRET":      "code-secret-fixture-only-0123456789abcdef01234567",
+		"ZHIXIN_TELEMETRY_SECRET": "telemetry-secret-fixture-only-0123456789abcdef01234567",
 		"ZHIXIN_SMTP_ADDR":        "smtp.example.test:587",
 		"ZHIXIN_SMTP_FROM":        "noreply@example.test",
 		"ZHIXIN_SMTP_USERNAME":    "noreply",
@@ -606,8 +606,8 @@ func TestLoadAdminAndSecretKey(t *testing.T) {
 	}
 	for _, c := range cases {
 		if c.env["ZHIXIN_DATABASE_URL"] != "" {
-			c.env["ZHIXIN_CODE_SECRET"] = "code-secret"
-			c.env["ZHIXIN_TELEMETRY_SECRET"] = "telemetry-secret"
+			c.env["ZHIXIN_CODE_SECRET"] = "code-secret-fixture-only-0123456789abcdef01234567"
+			c.env["ZHIXIN_TELEMETRY_SECRET"] = "telemetry-secret-fixture-only-0123456789abcdef01234567"
 		}
 		cfg, err := Load(env(c.env))
 		switch {
@@ -702,7 +702,7 @@ func TestLoadUploadBudgetAndRequestLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.UploadTempBudgetBytes != 1<<30 || cfg.SyncMaxConcurrent != 4 || cfg.BodyTotalTimeout != 30*time.Minute {
+	if cfg.UploadTempBudgetBytes != 4<<30 || cfg.SyncMaxConcurrent != 4 || cfg.BodyTotalTimeout != 30*time.Minute {
 		t.Fatalf("default upload budget, sync concurrency, body timeout = %d, %d, %v", cfg.UploadTempBudgetBytes, cfg.SyncMaxConcurrent, cfg.BodyTotalTimeout)
 	}
 
@@ -1023,5 +1023,34 @@ func TestLoadDatabasePoolOptions(t *testing.T) {
 		"ZHIXIN_DB_MIN_CONNS": "5",
 	})); err == nil {
 		t.Fatal("expected error when ZHIXIN_DB_MIN_CONNS > ZHIXIN_DB_MAX_CONNS")
+	}
+}
+
+func TestHMACSecretPolicy(t *testing.T) {
+	for _, tc := range []struct{ code, telemetry string }{
+		{"short", "distinct-fixture-012345678901234567890"},
+		{"same-fixture-012345678901234567890", "same-fixture-012345678901234567890"},
+		{"test\u3000fixture-012345678901234567890", "distinct-fixture-012345678901234567890"},
+		{"test fixture-012345678901234567890", "distinct-fixture-012345678901234567890"},
+	} {
+		env := map[string]string{"ZHIXIN_DATABASE_URL": "postgres://private-db", "ZHIXIN_CODE_SECRET": tc.code, "ZHIXIN_TELEMETRY_SECRET": tc.telemetry}
+		if _, err := Load(func(k string) string { return env[k] }); err == nil || !strings.Contains(err.Error(), "ZHIXIN_CODE_SECRET") || strings.Contains(err.Error(), tc.code) {
+			t.Fatalf("invalid secret handling: %v", err)
+		}
+	}
+}
+
+func TestGlitchTipTransportPolicy(t *testing.T) {
+	for _, addr := range []string{"http://example.test", "http://192.0.2.1", "https://example.test", "http://[::1]", "http://127.0.0.1"} {
+		_, _, errs := parseGlitchTipConfig(func(k string) string {
+			if k == "ZHIXIN_GLITCHTIP_URL" {
+				return addr
+			}
+			return "test-token"
+		})
+		wantErr := addr == "http://example.test" || addr == "http://192.0.2.1"
+		if (len(errs) > 0) != wantErr {
+			t.Errorf("%s: %v", addr, errs)
+		}
 	}
 }

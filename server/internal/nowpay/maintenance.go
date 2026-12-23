@@ -161,8 +161,10 @@ func MaintenanceLoop(ctx context.Context, store MaintenanceStore, loc *time.Loca
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maintenanceLimit)
 		defer cancel()
 		now := time.Now().In(loc)
-		reconcile(runCtx, store, now.Format(time.DateOnly), log)
-		reconcileAccounts(runCtx, store, now.AddDate(0, 0, -1).Format(time.DateOnly), microYuanPerPoint, log)
+		if microYuanPerPoint > 0 {
+			reconcile(runCtx, store, now.Format(time.DateOnly), log)
+			reconcileAccounts(runCtx, store, now.AddDate(0, 0, -1).Format(time.DateOnly), microYuanPerPoint, log)
+		}
 		prune(runCtx, store, log)
 	})
 }

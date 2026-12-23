@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 )
@@ -44,7 +45,7 @@ func TestReleasesReturnsManifestAndOptionalFieldsOnlyWhenPresent(t *testing.T) {
 		URL: "https://example.test/b.apk", SHA256: testSHA('b'), Size: 10,
 	}
 	second = key.signEntry(t, second)
-	doc := signManifest(t, key, Manifest{Sequence: 12}, []Entry{first, second})
+	doc := signManifest(t, key, Manifest{Sequence: 12, ValidUntil: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}, []Entry{first, second})
 
 	c := newClient(t, doc)
 	resp := c.Do(http.MethodGet, "/v1/app/releases", "", nil, nil)
@@ -62,7 +63,7 @@ func TestReleasesReturnsManifestAndOptionalFieldsOnlyWhenPresent(t *testing.T) {
 		t.Fatal("响应应带顶层 manifest")
 	}
 	if out.Manifest["key_id"] != key.id || out.Manifest["sequence"] != float64(12) ||
-		out.Manifest["valid_until"] != defaultValidUntil() ||
+		out.Manifest["valid_until"] != doc.Manifest.ValidUntil ||
 		out.Manifest["signature"] != doc.Manifest.Signature ||
 		out.Manifest["ml_dsa_signature"] != doc.Manifest.MLDSASignature {
 		t.Fatalf("manifest 字段不对：%v", out.Manifest)
@@ -91,5 +92,14 @@ func TestReleasesReturnsManifestAndOptionalFieldsOnlyWhenPresent(t *testing.T) {
 	}
 	if secondJSON["sha256"] != second.SHA256 || secondJSON["size"] != float64(10) || secondJSON["signature"] != second.Signature {
 		t.Fatalf("第二条的可选字段不对：%v", secondJSON)
+	}
+}
+
+func TestReleaseManifestExpiresWhileServing(t *testing.T) {
+	doc := &Document{Manifest: &Manifest{ValidUntil: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)}}
+	c := newClient(t, doc)
+	resp := c.Do(http.MethodGet, "/v1/app/releases", "", nil, nil)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expired manifest: %d", resp.StatusCode)
 	}
 }

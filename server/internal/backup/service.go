@@ -108,6 +108,18 @@ func (s *Service) Open(ctx context.Context, userID, id string) (Meta, io.ReadClo
 	return s.store.Open(ctx, userID, id)
 }
 
+// PrepareRange 返回一次查询取得的快照元数据和绑定到该快照的读取方法。
+func (s *Service) PrepareRange(ctx context.Context, userID, id string) (Meta, RangeReader, error) {
+	if !validID(id) {
+		return Meta{}, nil, ErrNotFound
+	}
+	ro, ok := s.store.(RangeOpener)
+	if !ok {
+		return Meta{}, nil, nil
+	}
+	return ro.PrepareRange(ctx, userID, id)
+}
+
 // Delete 删除一份备份。归属校验分两层：这里先拒绝形状不合法的 id，存储层再按
 // (user_id, id) 一起查条件，删到一行才动对象键。
 func (s *Service) Delete(ctx context.Context, userID, id string) error {

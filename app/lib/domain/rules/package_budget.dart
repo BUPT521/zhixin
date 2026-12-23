@@ -4,7 +4,7 @@ import 'byte_size.dart';
 ///
 /// 上传、下载与导入都在把包读进内存之前先看这个上限：超过的文件直接拒绝，
 /// 不读进内存再失败。包内的条目数、单条目大小与压缩比另由解压预算约束。
-const int dataPackageMaxBytes = 256 * 1024 * 1024;
+const int dataPackageMaxBytes = 1024 * 1024 * 1024;
 
 /// 数据包内的条目数上限；目录条目也计入。
 const int dataPackageMaxEntries = 20000;
@@ -13,10 +13,10 @@ const int dataPackageMaxEntries = 20000;
 const int dataPackageMaxDatabaseBytes = 256 * 1024 * 1024;
 
 /// 单个附件解压后的上限，与服务端的 `ZHIXIN_MAX_ATTACHMENT_BYTES` 一致。
-const int dataPackageMaxAttachmentBytes = 32 * 1024 * 1024;
+const int dataPackageMaxAttachmentBytes = 512 * 1024 * 1024;
 
 /// 所有条目解压后的累计大小上限。
-const int dataPackageMaxUncompressedBytes = 512 * 1024 * 1024;
+const int dataPackageMaxUncompressedBytes = 2048 * 1024 * 1024;
 
 /// 累计解压大小与压缩包字节数的比值上限，压缩包字节数为 0 时不判断。
 const int dataPackageMaxCompressionRatio = 100;
@@ -43,7 +43,7 @@ class DataPackageTooLarge implements Exception {
 
 /// 超过上限时给用户看的一句话，[bytes] 是实际大小。
 String dataPackageTooLargeMessage(int bytes) =>
-    '这个数据包约 ${formatBytes(bytes)}，超过本机接收的上限 256 MiB，没有读取。';
+    '这个数据包约 ${formatBytes(bytes)}，超过本机接收的上限 1024 MiB，没有读取。';
 
 /// 上限值的写法：正好是整 MiB 时写成 MiB，其余沿用 [formatBytes]。
 String _formatPackageLimit(int bytes) => bytes % (1024 * 1024) == 0

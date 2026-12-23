@@ -171,6 +171,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
+    expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '获取验证码'), findsOneWidget);
     expect(find.text('邮件里的六位验证码'), findsOneWidget);

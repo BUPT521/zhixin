@@ -20,6 +20,13 @@ class ServerProblem implements Exception {
       extra = const {},
       retryAfterSeconds = null;
 
+  /// 请求被调用方主动取消。
+  const ServerProblem.cancelled([this.detail = '已取消'])
+    : code = 'cancelled',
+      status = 0,
+      extra = const {},
+      retryAfterSeconds = null;
+
   final String code;
   final int status;
   final String detail;
@@ -40,6 +47,7 @@ class ServerProblem implements Exception {
 
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
+  bool get isCancelled => code == 'cancelled';
 
   /// 升级前已有云端数据的账号（服务端迁移 0023 给 `sync_account` 打的
   /// `legacy_baseline` 标记）：推送、拉取与重建都会返回 409，直到用户在一台
@@ -57,10 +65,11 @@ class ServerProblem implements Exception {
 
   /// 给界面看的一句说明；未知错误保持笼统，不把 `detail` 带进界面。
   String get userMessage => switch (code) {
+    'cancelled' => '已取消',
     'offline' => '无法连接服务端，请检查网络与服务地址',
     'unauthorized' => '登录状态已失效，请重新登录',
     'invalid_credentials' => '邮箱或密码不正确',
-    'password_upgrade_required' => '当前密码需要升级，请用邮箱验证码登录后重设密码',
+    'password_upgrade_required' => '请从登录页点击“忘记密码”，用邮箱验证码重设密码',
     'invalid_code' => '验证码不正确或已经过期，可以重新获取',
     'identifier_taken' => '这个邮箱已经注册过，可以直接登录',
     'email_domain_not_allowed' => _emailDomainMessage,

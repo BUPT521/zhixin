@@ -34,6 +34,8 @@ jobs:
     uses: ./.github/workflows/docs-check.yml
 
   build-release:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    environment: signing
     name: 构建 release APK（正式签名）
     needs: [verify, docs]
     runs-on: ubuntu-latest
@@ -94,11 +96,11 @@ jobs:
       # 缺 secret 时直接红，别悄悄出一只 debug 签名的包。
       - name: 检查签名 secrets
         env:
-          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          SIGNING_KEY_BASE64: ${{ secrets.RELEASE_SIGNING_KEY_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.PROD_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.PROD_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PROD_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PROD_RELEASE_KEY_PASSWORD }}
+          SIGNING_KEY_BASE64: ${{ secrets.PROD_RELEASE_SIGNING_KEY_BASE64 }}
           RELEASE_KEY_ID: ${{ vars.RELEASE_KEY_ID }}
           RELEASE_TRUST_JSON: ${{ vars.RELEASE_TRUST_JSON }}
         run: |
@@ -158,10 +160,10 @@ jobs:
 
       - name: 还原 keystore 与 key.properties
         env:
-          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.PROD_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.PROD_RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PROD_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PROD_RELEASE_KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
         run: |
           set -euo pipefail
@@ -257,12 +259,12 @@ jobs:
           RELEASE_KEY_ID: ${{ vars.RELEASE_KEY_ID }}
           RELEASE_SEQUENCE: ${{ github.run_number }}
           RELEASE_MLDSA_PUBLIC_KEY: ${{ vars.RELEASE_MLDSA_PUBLIC_KEY }}
-          RELEASE_MLDSA_SEED: ${{ secrets.RELEASE_MLDSA_SEED }}
+          RELEASE_MLDSA_SEED: ${{ secrets.PROD_RELEASE_MLDSA_SEED }}
           RELEASE_URL: ${{ inputs.url }}
           RELEASE_MIN_VERSION: ${{ inputs.min_version }}
           RELEASE_NOTES: ${{ inputs.notes }}
-          SIGNING_KEY_BASE64: ${{ secrets.RELEASE_SIGNING_KEY_BASE64 }}
-          RELEASE_SIGNING_KEY_BASE64: ${{ secrets.RELEASE_SIGNING_KEY_BASE64 }}
+          SIGNING_KEY_BASE64: ${{ secrets.PROD_RELEASE_SIGNING_KEY_BASE64 }}
+          RELEASE_SIGNING_KEY_BASE64: ${{ secrets.PROD_RELEASE_SIGNING_KEY_BASE64 }}
         run: |
           set -euo pipefail
           if [ -z "$SIGNING_KEY_BASE64" ]; then

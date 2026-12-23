@@ -14,7 +14,6 @@ import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import 'navigation.dart';
 import 'restore_flow.dart';
-import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_menu.dart';
@@ -234,17 +233,17 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   }
 
   Future<void> _delete(ServerBackup backup) async {
-    final confirmed = await confirmZhixin(
-      context: context,
+    final password = await askDestructiveActionPassword(
+      context,
       title: '删除云端备份',
-      content: const Text('删除之后不能再从这份备份恢复；本机记录与其他备份不受影响。'),
+      message: '删除之后不能再从这份备份恢复。本机记录与其他备份不受影响。',
       confirmLabel: '删除',
-      destructive: true,
     );
-    if (!confirmed || !mounted || _busy) return;
+    if (password == null || !mounted || _busy) return;
     setState(() => _busy = true);
     try {
-      await AppScope.of(context).accountServices.backups.delete(backup.id);
+      await AppScope.of(context).accountServices.backups
+          .delete(backup.id, password: password);
       _report('已删除这份云端备份');
       await _load();
     } catch (error, stack) {

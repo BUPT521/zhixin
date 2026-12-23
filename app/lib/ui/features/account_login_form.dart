@@ -684,7 +684,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               runSpacing: theme.space.xs,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (!codeLogin && widget.onForgotPassword != null)
+                if (widget.onForgotPassword != null)
                   forui.FButton(
                     variant: forui.FButtonVariant.ghost,
                     mainAxisSize: MainAxisSize.min,

@@ -54,7 +54,7 @@ func TestAPIKeyListShowsOnlyCurrentAccount(t *testing.T) {
 }
 
 // TestIdentityVerificationConfirm 核对确认登录方式的完整链路：发码、用邮件里的
-// 验证码确认、账号从此视为已验证；同一枚码不能再用第二次，别的账号的登录方式
+// 验证码确认后要求重设密码；同一枚码不能再用第二次，别的账号的登录方式
 // 编号按不存在处理。
 func TestIdentityVerificationConfirm(t *testing.T) {
 	h := newHarness(t, nil)
@@ -66,10 +66,10 @@ func TestIdentityVerificationConfirm(t *testing.T) {
 	}
 	code := h.mail.codeFor(t, "confirm@b.cn")
 	if got := h.json("POST", "/v1/me/identities/"+identityID+"/verification/confirm", token,
-		map[string]string{"code": code}, nil); got != http.StatusNoContent {
+		map[string]string{"code": code}, nil); got != http.StatusForbidden {
 		t.Fatalf("confirm with mailed code: %d", got)
 	}
-	h.identityID(t, token, true)
+	h.identityID(t, token, false)
 
 	// 验证码只能消费一次。
 	var p problem

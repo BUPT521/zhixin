@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -18,19 +19,23 @@ const (
 	existsMaxBodyBytes = 128 << 10
 )
 
-// Handler 提供 /v1/blobs/{sha256} 的上传、下载与存在检查。附件按内容寻址，
-// 路径里的 sha256 就是内容的哈希；handler 核对哈希、协议与单附件大小上限，
-// 读取直接走 Store，账号总量与写入规则由 Service 负责。
+// Handler 提供 /v1/blobs/{sha256} 的上传、下载与存在检查，以及可选的分片续传。
+// 附件按内容寻址，路径里的 sha256 就是内容的哈希；handler 核对哈希、协议与单附件
+// 大小上限，读取直接走 Store，账号总量与写入规则由 Service 负责。
 type Handler struct {
-	store Store
-	svc   *Service
-	log   *slog.Logger
+	store   Store
+	svc     *Service
+	uploads *UploadManager
+	log     *slog.Logger
 }
 
 // NewHandler 组装附件接口。Stat 与 Open 只是取字节与大小，不经过 Service。
 func NewHandler(store Store, svc *Service, log *slog.Logger) *Handler {
 	return &Handler{store: store, svc: svc, log: log}
 }
+
+// SetUploads injects the resumable upload manager for /v1/blobs/uploads endpoints.
+func (h *Handler) SetUploads(uploads *UploadManager) { h.uploads = uploads }
 
 // Exists 批量查询一组附件哈希是否已经存在于当前账号下，供客户端在上传前
 // 一次查清缺失的附件（Z8）。单次最多 1000 个哈希、请求体最多 128 KiB。
@@ -95,6 +100,8 @@ func (h *Handler) Head(w http.ResponseWriter, r *http.Request, sha string) {
 		return
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("ETag", `"`+sha+`"`)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -104,6 +111,50 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string) {
 		return
 	}
 	p := auth.MustPrincipal(r.Context())
+	etag := `"` + sha + `"`
+	if rangeHeader := strings.TrimSpace(r.Header.Get("Range")); rangeHeader != "" {
+		if ro, ok := h.store.(RangeOpener); ok {
+			ifRange := strings.TrimSpace(r.Header.Get("If-Range"))
+			if ifRange == "" || ifRange == etag || ifRange == sha {
+				total, err := h.store.Stat(r.Context(), p.UserID, sha)
+				if errors.Is(err, ErrNotFound) {
+					httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+					return
+				}
+				if err != nil {
+					httpx.WriteInternal(w, r, h.log, err)
+					return
+				}
+				rng, present, valid := httpx.ParseByteRange(rangeHeader, total)
+				if present && !valid {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					return
+				}
+				if present && valid {
+					rc, _, err := ro.OpenRange(r.Context(), p.UserID, sha, rng.Start, rng.End)
+					if errors.Is(err, ErrNotFound) {
+						httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+						return
+					}
+					if err != nil {
+						httpx.WriteInternal(w, r, h.log, err)
+						return
+					}
+					defer rc.Close()
+					w.Header().Set("Content-Type", "application/octet-stream")
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("ETag", etag)
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rng.Start, rng.End, total))
+					w.Header().Set("Content-Length", strconv.FormatInt(rng.Length(), 10))
+					w.Header().Set("X-Content-SHA256", sha)
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = io.Copy(w, rc)
+					return
+				}
+			}
+		}
+	}
 	rc, size, err := h.store.Open(r.Context(), p.UserID, sha)
 	if errors.Is(err, ErrNotFound) {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
@@ -115,6 +166,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string) {
 	}
 	defer rc.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("X-Content-SHA256", sha)
 	w.WriteHeader(http.StatusOK)
@@ -157,4 +210,166 @@ func (h *Handler) Put(w http.ResponseWriter, r *http.Request, sha string) {
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
+}
+
+// StartUpload opens or resumes a chunked attachment upload session.
+func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
+	if h.uploads == nil {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "resumable uploads are not enabled")
+		return
+	}
+	p := auth.MustPrincipal(r.Context())
+	var req api.BlobUploadStartRequest
+	if !httpx.DecodeJSON(w, r, 4096, &req) {
+		return
+	}
+	sha := strings.TrimSpace(req.Sha256)
+	if !httpx.ValidSHA256(sha) {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "sha256 must be 64 lowercase hex characters")
+		return
+	}
+	if req.Size <= 0 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "size must be positive")
+		return
+	}
+	if req.Size > h.svc.MaxBytes() {
+		httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "attachment is too large")
+		return
+	}
+	exists, info, err := h.uploads.Start(r.Context(), p.UserID, sha, req.Size)
+	if err != nil {
+		var full *StorageFullError
+		switch {
+		case errors.As(err, &full):
+			httpx.WriteProblemExtra(w, r, http.StatusRequestEntityTooLarge, httpx.CodeStorageFull,
+				"account attachment storage is full",
+				map[string]any{"used_bytes": full.Used, "limit_bytes": full.Limit})
+		case errors.Is(err, ErrUploadBusy):
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "temporary upload storage is busy")
+		case errors.Is(err, ErrTooManyUploads):
+			httpx.TooMany(w, r, 5)
+		default:
+			httpx.WriteInternal(w, r, h.log, err)
+		}
+		return
+	}
+	if exists {
+		httpx.WriteJSON(w, http.StatusOK, api.BlobUploadState{
+			Exists:    true,
+			Sha256:    info.SHA256,
+			Size:      info.Size,
+			Offset:    info.Offset,
+			ChunkSize: info.ChunkSize,
+		})
+		return
+	}
+	id := info.ID
+	exp := info.ExpiresAt
+	httpx.WriteJSON(w, http.StatusCreated, api.BlobUploadState{
+		Exists:    false,
+		UploadId:  &id,
+		Sha256:    info.SHA256,
+		Size:      info.Size,
+		Offset:    info.Offset,
+		ChunkSize: info.ChunkSize,
+		ExpiresAt: &exp,
+	})
+}
+
+// GetUpload returns the current offset and expiry for an active upload session.
+func (h *Handler) GetUpload(w http.ResponseWriter, r *http.Request, uploadID string) {
+	if h.uploads == nil {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "resumable uploads are not enabled")
+		return
+	}
+	p := auth.MustPrincipal(r.Context())
+	info, err := h.uploads.Get(p.UserID, uploadID)
+	if errors.Is(err, ErrUploadNotFound) {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		return
+	}
+	if err != nil {
+		httpx.WriteInternal(w, r, h.log, err)
+		return
+	}
+	id := info.ID
+	exp := info.ExpiresAt
+	w.Header().Set("Upload-Offset", strconv.FormatInt(info.Offset, 10))
+	httpx.WriteJSON(w, http.StatusOK, api.BlobUploadState{
+		Exists:    false,
+		UploadId:  &id,
+		Sha256:    info.SHA256,
+		Size:      info.Size,
+		Offset:    info.Offset,
+		ChunkSize: info.ChunkSize,
+		ExpiresAt: &exp,
+	})
+}
+
+// PatchUpload appends the next contiguous chunk to an active upload session.
+func (h *Handler) PatchUpload(w http.ResponseWriter, r *http.Request, uploadID string, params api.PatchV1BlobsUploadsUploadIdParams) {
+	if h.uploads == nil {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "resumable uploads are not enabled")
+		return
+	}
+	if params.UploadOffset < 0 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "Upload-Offset must be non-negative")
+		return
+	}
+	p := auth.MustPrincipal(r.Context())
+	info, completed, err := h.uploads.Append(r.Context(), w, p.UserID, uploadID, params.UploadOffset, r.Body, r.ContentLength)
+	if err != nil {
+		var mismatch *OffsetMismatchError
+		var full *StorageFullError
+		switch {
+		case errors.Is(err, ErrUploadNotFound):
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		case errors.As(err, &mismatch):
+			w.Header().Set("Upload-Offset", strconv.FormatInt(mismatch.Actual, 10))
+			httpx.WriteProblemExtra(w, r, http.StatusConflict, httpx.CodeConflict,
+				"upload offset does not match server offset",
+				map[string]any{"offset": mismatch.Actual})
+		case errors.Is(err, ErrEmptyChunk):
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "upload chunk must not be empty")
+		case errors.Is(err, ErrChunkTooLarge):
+			httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "upload chunk exceeds limit")
+		case errors.Is(err, ErrHashMismatch):
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "body does not match the sha256")
+		case errors.Is(err, httpx.ErrBodyRead):
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "could not read chunk")
+		case errors.As(err, &full):
+			httpx.WriteProblemExtra(w, r, http.StatusRequestEntityTooLarge, httpx.CodeStorageFull,
+				"account attachment storage is full",
+				map[string]any{"used_bytes": full.Used, "limit_bytes": full.Limit})
+		case errors.Is(err, ErrUploadBusy):
+			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "temporary upload storage is busy")
+		default:
+			httpx.WriteInternal(w, r, h.log, err)
+		}
+		return
+	}
+	w.Header().Set("Upload-Offset", strconv.FormatInt(info.Offset, 10))
+	if completed {
+		w.WriteHeader(http.StatusCreated)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DeleteUpload cancels an active upload session and deletes its temporary file.
+func (h *Handler) DeleteUpload(w http.ResponseWriter, r *http.Request, uploadID string) {
+	if h.uploads == nil {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "resumable uploads are not enabled")
+		return
+	}
+	p := auth.MustPrincipal(r.Context())
+	if err := h.uploads.Delete(p.UserID, uploadID); err != nil {
+		if errors.Is(err, ErrUploadNotFound) {
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+			return
+		}
+		httpx.WriteInternal(w, r, h.log, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -604,8 +604,8 @@ void main() {
     expect(find.text('概率讲义.pdf'), findsOneWidget);
     expect(find.textContaining('大小 '), findsOneWidget);
     expect(find.textContaining('导入后将在这台设备上解析'), findsOneWidget);
-    // 读取字节并进入确认面板之后，分享缓存里的临时副本即被清理。
-    expect(pdfFile.existsSync(), isFalse);
+    // 确认前保留磁盘副本，避免将整本 PDF 长时间放在内存里。
+    expect(pdfFile.existsSync(), isTrue);
 
     await tester.ensureVisible(find.text('导入为材料'));
     await tester.tap(find.text('导入为材料'));
@@ -618,6 +618,7 @@ void main() {
     expect(materials!.single.sourceKind, MaterialSourceKind.pdf);
     expect(materials.single.pageCount, greaterThan(0));
     expect(materials.single.title, '概率讲义');
+    expect(pdfFile.existsSync(), isFalse);
   });
 
   testWidgets('取消 PDF 导入不写材料并清理分享缓存', (tester) async {

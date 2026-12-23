@@ -15,7 +15,7 @@ VALUES (
 -- 结算失败而继续收到 429。
 -- name: SettlementFailuresByUser :many
 SELECT * FROM llm_settlement_failure
-WHERE user_id = sqlc.arg(user_id)
+WHERE NOT in_flight AND user_id = sqlc.arg(user_id)
 ORDER BY created_at, id
 LIMIT sqlc.arg(max_rows);
 
@@ -23,19 +23,35 @@ LIMIT sqlc.arg(max_rows);
 -- 进程重启之后没人补退的那一批。
 -- name: SettlementFailuresDue :many
 SELECT * FROM llm_settlement_failure
-WHERE created_at < sqlc.arg(before)
+WHERE NOT in_flight AND created_at < sqlc.arg(before)
 ORDER BY created_at, id
 LIMIT sqlc.arg(max_rows);
 
 -- 补退成功后删除记录，与退预留处于同一个事务。
 -- name: DeleteSettlementFailure :execrows
-DELETE FROM llm_settlement_failure WHERE id = sqlc.arg(id);
+DELETE FROM llm_settlement_failure WHERE id = sqlc.arg(id) AND NOT in_flight;
 
 -- 过去几天的在途预留：一次请求不可能跨两天，这些预留既没有结算也没有补退记录
 -- （进程在结算之前退出，或者失败记录也没写进去），清掉之后额度判定不会再被它们
 -- 占住。实例账本按自然日各记各的，不跟着改（ADR-0086）。
 -- name: ClearReservationsBefore :execrows
+WITH expired AS (
+  DELETE FROM llm_settlement_failure WHERE day < sqlc.arg(before)::date
+)
 UPDATE llm_usage
 SET reserved_micro_yuan = 0
 WHERE day < sqlc.arg(before)::date
   AND reserved_micro_yuan <> 0;
+
+-- name: StartReservation :exec
+INSERT INTO llm_settlement_failure (id, user_id, day, kind, api_key_id, reserved_micro_yuan, in_flight)
+VALUES ($1, $2, $3, $4, $5, $6, TRUE);
+
+-- name: FinishReservation :execrows
+DELETE FROM llm_settlement_failure
+WHERE id = $1 AND user_id = $2 AND day = $3 AND kind = $4
+  AND api_key_id = $5 AND reserved_micro_yuan = $6 AND in_flight;
+
+-- name: MarkReservationFailed :execrows
+UPDATE llm_settlement_failure SET in_flight = FALSE, cost_micro_yuan = $2, created_at = now()
+WHERE id = $1 AND in_flight;

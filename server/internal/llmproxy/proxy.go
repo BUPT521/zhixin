@@ -160,9 +160,6 @@ func (p *Proxy) UpdatePDF(cfg config.LLMConfig) {
 		if spec.model != "" {
 			attrs = append(attrs, "model", spec.model)
 		}
-		if spec.url != "" {
-			attrs = append(attrs, "url", spec.url)
-		}
 		p.log.Info("pdf parser profile configured", attrs...)
 	}
 }
@@ -248,6 +245,9 @@ func (p *Proxy) releaseConcurrency(userID string, background bool) {
 // Models answers in the OpenAI list shape so the client's connection test
 // works unchanged; kind and dimensions tell chat and embedding models apart.
 func (p *Proxy) Models(w http.ResponseWriter, r *http.Request) {
+	if id := auth.MustPrincipal(r.Context()).KeyID; id != "" && !p.allowOpen(id, w, r) {
+		return
+	}
 	snap := p.router.current()
 	data := make([]api.Model, 0, len(snap.models))
 	for _, m := range snap.models {
@@ -471,7 +471,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if !allowFields(w, r, fields, lenient, chatFields, clientHintFields) {
 		return
 	}
-	if raw, ok := fields["input"]; !ok || !isJSONArray(raw) {
+	if !normalizeChatInput(fields) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "input must be a list of input items")
 		return
 	}
@@ -933,14 +933,6 @@ func stripClientHints(fields map[string]json.RawMessage) {
 	}
 }
 
-// upstreamErrorSnippet 取来源错误体的开头一小段，只用于日志。来源的拒绝原因
-// 通常写在这里（参数名、类型、越界值），不读出来就只能看到一句 upstream_failed；
-// 长度上限保证来源返回一页 HTML 时也不会把日志撑大。
-func upstreamErrorSnippet(body io.Reader) string {
-	b, _ := io.ReadAll(io.LimitReader(body, 300))
-	return strings.TrimSpace(string(b))
-}
-
 // retryable 报告这个状态码是否换下一个来源再试：限流、服务端错误、key 被拒与
 // 上游账户欠费都可能只是这个来源的问题；400、404、422 这类说明请求本身有问题，
 // 换来源也一样，直接返回给客户端。402 的含义见 httpFailure 与 ADR-0075。
@@ -1051,10 +1043,6 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			continue
 		}
 		if reply.status < 200 || reply.status >= 300 {
-			// 来源的拒绝原因只有来源自己的错误体里才有；不读出来，客户端只能看到
-			// 一句 upstream_failed，排查时无从下手。只取开头一小段，请求内容不进
-			// 日志（ADR-0052 的“请求体与响应体不记录”不因此改变）。
-			snippet := upstreamErrorSnippet(resp.Body)
 			resp.Body.Close()
 			reply.retryAfter = resp.Header.Get("Retry-After")
 			p.log.Warn("模型来源拒绝了请求",
@@ -1062,7 +1050,6 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				slog.String("provider", rt.Provider.ID),
 				slog.String("upstream_model", rt.UpstreamModel),
 				slog.Int("status", reply.status),
-				slog.String("error", snippet),
 			)
 			p.finishAttemptUnbilled(plan, attempt, reply.status, Usage{}, httpFailure(reply.status, reply.retryAfter))
 			if retryable(reply.status) {
@@ -1385,6 +1372,11 @@ func (c cancelOnClose) Close() error {
 // 用完的是哪一种额度：客户端按 reason 决定是引导购买积分还是只说稍后再试。实例预算
 // 是运维口径，不写进给用户的响应（docs/积分规则.md 第 10 条）。
 func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userID, day string, kind Kind, reason QuotaReason) {
+	if pr, ok := auth.PrincipalFrom(r.Context()); ok && pr.KeyID != "" {
+		httpx.WriteProblemExtra(w, r, http.StatusTooManyRequests, httpx.CodeQuotaExceeded,
+			"available points are not enough for this request", map[string]any{"reason": string(QuotaReasonPoints)})
+		return
+	}
 	used, err := p.quota.Used(r.Context(), userID, day, "")
 	if err != nil {
 		httpx.WriteInternal(w, r, p.log, err)

@@ -1838,10 +1838,10 @@ class _RecordsPageState extends State<RecordsPage>
       final size = await picked.length();
       if (!mounted) return;
       if (size != null && size > maxPdfBytes) {
-        showToast(context, 'PDF 文件超过 32 MB 限制');
+        showToast(context, 'PDF 文件超过 512 MB 限制');
         return;
       }
-      final bytes = await picked.readAsBytes();
+
       if (!mounted) return;
       final goals = await scope.study.plan.goals();
       if (!mounted) return;
@@ -1863,7 +1863,7 @@ class _RecordsPageState extends State<RecordsPage>
       setState(() => _importingPdf = true);
       final parsed = await service.importPdf(
         fileName: picked.name,
-        bytes: bytes,
+        stream: picked.readAsByteStream(),
         goalId: choice.goalId,
         expectedEpoch: service.dataEpoch,
         task: task,

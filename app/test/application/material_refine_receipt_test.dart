@@ -206,7 +206,7 @@ void main() {
     final materialId = await createMaterial(repository);
     final job = await openService(repository).pdfJob(materialId);
 
-    // 第一页解析成功但本机写入失败，回执留在本机；任务中断。
+    // 两页已完成结算，第一页写入失败时两份回执都应保留。
     await job.run(1, 2);
     expect(job.completed, 0);
     expect(job.pending, isTrue);
@@ -214,9 +214,10 @@ void main() {
     await job.run(1, 2);
 
     expect(job.pending, isFalse);
-    expect(job.cost, 3, reason: '第一页复用此前已扣费的回执，只有第二页计入本次积分');
-    expect(job.reused, 1);
-    expect(client.parseRequests.map((request) => request['page_from']), [1, 2]);
+    expect(job.cost, 3, reason: '整组只结算一次，续取时不再次计费');
+    expect(job.reused, 2);
+    expect(client.parseRequests.single['page_from'], 1);
+    expect(client.parseRequests.single['page_to'], 2);
     expect((await repository.page(materialId, 1))!.content, '精细正文第 1 页');
     expect((await repository.page(materialId, 2))!.content, '精细正文第 2 页');
   });

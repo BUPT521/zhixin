@@ -1,7 +1,7 @@
 name: 部署服务端
 
 # main 上 server/ 的改动通过与 CI 相同的检查之后，交叉编译 linux/amd64 可执行
-# 文件，用专用部署账号上传、重启并核对 /readyz；核对失败时换回上一份文件。
+# 文件，用专用部署账号上传、重启并核对 /readyz；核对失败时由管理员确认数据库状态后恢复。
 # 取舍与代价见 ADR-0032，服务器上的账号、secrets 与手工步骤见 server/运维手册.md
 # 的「部署与凭据」一节。表结构与 api.env 的变化不在这条流水线里执行。
 on:
@@ -27,6 +27,8 @@ jobs:
     uses: ./.github/workflows/server-verify.yml
 
   deploy:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    environment: production
     name: 构建并部署
     needs: verify
     runs-on: ubuntu-latest
@@ -34,6 +36,11 @@ jobs:
     # （运维手册「自动部署与回滚」有记录），这里留出重试与波动的时间。
     timeout-minutes: 20
     steps:
+      - name: 确认管理员已完成主机权限和环境密钥迁移
+        env:
+          READY: ${{ vars.PRODUCTION_READY }}
+        run: test "$READY" = "true" || { echo "::error::请先完成运维手册 §4.3 的生产切换"; exit 1; }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -54,8 +61,8 @@ jobs:
       # 首次连接时自动信任。两个 secret 为空时这里直接失败，不会带着默认信任部署。
       - name: 准备 SSH
         env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.PROD_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.PROD_DEPLOY_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_KNOWN_HOSTS" ]; then
@@ -80,8 +87,8 @@ jobs:
       - name: 上传并切换
         timeout-minutes: 12
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_HOST: ${{ secrets.PROD_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.PROD_DEPLOY_USER }}
           GIT_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
         run: |
@@ -104,16 +111,42 @@ jobs:
           rm -f "$NAME.gz"
           cp -p zhixin-api zhixin-api.prev
           chmod 0755 "$NAME"
-          # Z12：先跑迁移与结构核对（能直接读取数据库连接配置时在替换二进制前完成），
-          # 失败则立即中止部署并保留线上原文件；若由服务进程读 /etc/zhixin/api.env，
-          # 新进程也会在监听前于咨询锁下完成迁移，不通过则 /readyz 失败并自动回滚。
+          # 后台可热切换托管解析，替换二进制前先核对独立解释器、临时目录与显式上限覆盖。
+          # 只解析允许的配置项，禁止将 EnvironmentFile 当作 shell 程序执行。
           if [ -r /etc/zhixin/api.env ]; then
-            if ! (set -a && . /etc/zhixin/api.env && set +a && "./$NAME" migrate); then
-              echo "::error::数据库迁移或表结构核对失败，已中止部署并保留现有可执行文件"
-              rm -f "$NAME"
-              exit 1
-            fi
+            while IFS='=' read -r key value; do
+              case "$key" in
+                TMPDIR|ZHIXIN_PDF_PYTHON|ZHIXIN_MAX_ATTACHMENT_BYTES|ZHIXIN_MAX_BACKUP_BYTES|ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES|ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES|ZHIXIN_PDF_PARSER_TIMEOUT)
+                  value="${value%$'\r'}"
+                  value="${value%\"}"; value="${value#\"}"
+                  export "$key=$value" ;;
+              esac
+            done < /etc/zhixin/api.env
+          else
+            echo "::warning::部署账号无权读取 api.env，以下为默认值，请由管理员核对实际目录、容量和超时"
           fi
+          for key in ZHIXIN_MAX_ATTACHMENT_BYTES ZHIXIN_MAX_BACKUP_BYTES ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES; do
+            value=${!key:-}
+            if [[ -n $value && ! $value =~ ^[1-9][0-9]{0,17}$ ]]; then
+              echo "::error::$key 必须为正整数字节数"; exit 1
+            fi
+          done
+          attachment=${ZHIXIN_MAX_ATTACHMENT_BYTES:-536870912}
+          backup=${ZHIXIN_MAX_BACKUP_BYTES:-1073741824}
+          account=${ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES:-2147483648}
+          largest=$((attachment > backup ? attachment : backup))
+          budget=${ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES:-$((4*largest))}
+          (( budget >= largest && account >= attachment )) || { echo "::error::上传预算或账号上限过低"; exit 1; }
+          (( attachment >= 536870912 && backup >= 1073741824 )) || echo "::warning::附件或备份上限低于默认值"
+          [[ ${ZHIXIN_PDF_PARSER_TIMEOUT:-2m} = 10m ]] || echo "::warning::请核对解析超时，生产建议 10m"
+          TMP_TARGET="${TMPDIR:-/tmp}"
+          read -r TMP_FS TMP_AVAIL_KB < <(df -PTk "$TMP_TARGET" | awk 'NR==2 {print $2, $5}')
+          [[ $TMP_FS != tmpfs && $TMP_FS != ramfs ]] || echo "::warning::临时目录使用内存盘"
+          # 两个任务各保留原件及拆分页写入上限，另留 1 GiB 余量。
+          need=$(( budget + 2*(536870912+671088640) + 1073741824 ))
+          (( TMP_AVAIL_KB*1024 >= need )) || echo "::warning::临时目录可用空间低于 $need 字节"
+          "${ZHIXIN_PDF_PYTHON:-python3}" -I -c 'import pypdfium2, PIL.Image; pypdfium2.PdfDocument.new().close()'
+          # 数据库迁移只由服务用户在启动时执行，发布账号无需读取数据库凭据。
           mv -f "$NAME" zhixin-api
           sudo /usr/bin/systemctl restart zhixin-api
           ready=0
@@ -125,10 +158,7 @@ jobs:
             sleep 1
           done
           if [ "$ready" != "1" ]; then
-            echo "::error::部署后 /readyz 没有通过，换回上一份可执行文件"
-            mv -f zhixin-api.prev zhixin-api
-            sudo /usr/bin/systemctl restart zhixin-api
-            journalctl -u zhixin-api -n 20 -o cat --no-pager || true
+            echo "::error::部署后 /readyz 未通过，请管理员核对迁移状态后恢复，禁止直接运行旧版本"
             exit 1
           fi
           echo "已切换到 $NAME"
@@ -147,45 +177,3 @@ jobs:
             echo "| 提交 | \`${GITHUB_SHA:0:7}\` |"
             echo "| 就绪 | \`$(cat /tmp/readyz.json)\` |"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # 切换成功之后安装 server/ops 下的备份脚本与 systemd 单元，跑一次备份并核对
-      # 最近一份备份可读；任一步失败这一步非零退出、工作流标红，服务器上
-      # journalctl -u zhixin-backup.service 给出具体原因。首次启用之前要先按
-      # server/运维手册.md §4.3 手工安装一次 /opt/zhixin/ops 与 sudoers 条目。
-      - name: 安装运维单元并验证备份
-        timeout-minutes: 10
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          KEX=$(ssh -Q kex | grep -Ex 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | sort | paste -sd,)
-          test -n "$KEX"
-          SSH_OPTS=(-o "KexAlgorithms=$KEX" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
-          STAGE=/tmp/zhixin-ops-$RUN_ID
-          ssh -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
-            "$DEPLOY_USER@$DEPLOY_HOST" "rm -rf $STAGE && mkdir -p $STAGE"
-          scp -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
-            server/ops/backup-db.sh server/ops/backup-db.service server/ops/backup-db.timer \
-            server/ops/verify-backup.sh server/ops/migrate-legacy-backup.sh \
-            server/ops/backup_crypt.py server/ops/install-ops.sh \
-            "$DEPLOY_USER@$DEPLOY_HOST:$STAGE/"
-          ssh -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
-            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- $STAGE" <<'REMOTE'
-          set -euo pipefail
-          STAGE="$1"
-          cleanup() { rm -rf "$STAGE"; }
-          trap cleanup EXIT
-          # 安装脚本在 root:root 700 的目录里，部署账号不能自己检查 -x；交给 sudo
-          # 执行，失败时提示手工引导的位置。
-          if ! sudo -n /opt/zhixin/ops/install-ops.sh "$STAGE"; then
-            echo "::error::安装运维单元失败；如果服务器上还没有 /opt/zhixin/ops/install-ops.sh，先按运维手册 §4.3 手工引导一次"
-            exit 1
-          fi
-          if ! sudo -n /usr/bin/systemctl start zhixin-backup.service; then
-            echo "::error::备份单元执行失败，登录服务器运行 journalctl -u zhixin-backup.service -n 50 查看原因"
-            exit 1
-          fi
-          sudo -n /opt/zhixin/ops/verify-backup.sh --latest
-          REMOTE

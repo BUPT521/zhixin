@@ -342,10 +342,10 @@ func TestHandlerIdentityVerificationAndPasswordReset(t *testing.T) {
 	codeValue := mail.lastCode(t)
 	if code := c.JSON(http.MethodPost, identityPath+"/confirm", tok.AccessToken, map[string]string{
 		"code": codeValue,
-	}, nil); code != http.StatusNoContent {
+	}, nil); code != http.StatusForbidden {
 		t.Fatalf("confirm code: %d", code)
 	}
-	if code := c.JSON(http.MethodGet, "/v1/me", tok.AccessToken, nil, &me); code != http.StatusOK || !me.Identities[0].Verified {
+	if code := c.JSON(http.MethodGet, "/v1/me", tok.AccessToken, nil, &me); code != http.StatusOK || me.Identities[0].Verified {
 		t.Fatalf("me after verification: %d %+v", code, me)
 	}
 

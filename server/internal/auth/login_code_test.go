@@ -69,28 +69,42 @@ func TestLoginWithCodeFlow(t *testing.T) {
 	}
 }
 
-// TestLoginWithCodeConfirmsIdentity 核对验证码登录顺带确认登录方式：旧账号还没有
-// 确认过任何登录方式时，用验证码登录之后满足托管额度与云端写入的门槛。
-func TestLoginWithCodeConfirmsIdentity(t *testing.T) {
-	ctx := context.Background()
+func TestLegacyIdentityRequiresRecovery(t *testing.T) {
+	ctx := t.Context()
 	s, _, m := newCodeService(t)
-	if _, err := s.signUpUnverified(ctx, "old@example.com", "password1", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RequestLoginVerification(ctx, "old@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	tok, err := s.LoginWithCode(ctx, "old@example.com", m.lastCode(t), "device")
+	const email = "old@example.com"
+	old, err := s.signUpUnverified(ctx, email, "password1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Authenticate(ctx, tok.AccessToken)
-	if err != nil || !p.ContactVerified {
-		t.Fatalf("登录之后应已确认登录方式：%v %+v", err, p)
+	if err := s.RequestLoginVerification(ctx, email); err != nil {
+		t.Fatal(err)
 	}
-	_, identities, err := s.Account(ctx, p)
-	if err != nil || len(identities) != 1 || identities[0].VerifiedAt.IsZero() {
-		t.Fatalf("登录方式未确认：%v %+v", err, identities)
+	if _, err := s.LoginWithCode(ctx, email, m.lastCode(t), "device"); !errors.Is(err, ErrPasswordUpgradeRequired) {
+		t.Fatalf("legacy login: %v", err)
+	}
+	p, err := s.Authenticate(ctx, old.AccessToken)
+	if err != nil || p.ContactVerified {
+		t.Fatalf("unexpected promotion: %v", err)
+	}
+	_, secret, err := s.CreateAPIKey(ctx, p, "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RequestPasswordReset(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResetPassword(ctx, email, m.lastCode(t), "new-password1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, old.AccessToken); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("legacy session: %v", err)
+	}
+	if _, err := s.AuthenticateAPIKey(ctx, secret); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("legacy key: %v", err)
+	}
+	if _, err := s.Login(ctx, email, "password1", ""); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("legacy password: %v", err)
 	}
 }
 
@@ -128,7 +142,7 @@ func TestLoginWithCodeAttemptLimit(t *testing.T) {
 func TestLoginCodeAndOtherCodesCoexist(t *testing.T) {
 	ctx := context.Background()
 	s, _, m := newCodeService(t)
-	if _, err := s.signUpUnverified(ctx, "student@example.com", "password1", ""); err != nil {
+	if _, err := s.signUp(ctx, "student@example.com", "password1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RequestLoginVerification(ctx, "student@example.com"); err != nil {
@@ -184,11 +198,11 @@ func TestLoginWithCodeExpired(t *testing.T) {
 // 于是计数那一步拿到 ErrNotFound。真实的并发提交会在两步之间出现同样的中间状态。
 type consumeBetweenReadAndCount struct{ Store }
 
-func (s consumeBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error) {
-	if err := s.Store.DeleteCode(ctx, purpose, kind, identifier); err != nil {
+func (s consumeBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier, expectedHash string) (int, error) {
+	if err := s.Store.DeleteCode(ctx, purpose, kind, identifier, expectedHash); err != nil {
 		return 0, err
 	}
-	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier)
+	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier, expectedHash)
 }
 
 // TestLoginWithCodeConsumedBetweenReadAndCount 守住读验证码与记输错之间被并发

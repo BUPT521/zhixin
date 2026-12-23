@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
 import '../data/asset_store.dart';
+import '../data/cloud/server_client.dart' show RequestCancelToken;
 import '../data/db/write_transactions.dart';
 import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
@@ -155,6 +156,7 @@ class MaterialService {
       ),
     );
     await job._ready;
+    job._readChapters(material!.outlineJson);
     job._check();
     return job;
   }
@@ -574,7 +576,8 @@ class MaterialService {
   /// 扫描页保留为空正文。精细解析由 [refinePdfPage] 在用户选择某一页后发起。
   Future<({String materialId, int pageCount})> importPdf({
     required String fileName,
-    required Uint8List bytes,
+    Uint8List? bytes,
+    Stream<List<int>>? stream,
     String? title,
     String? goalId,
     int? expectedEpoch,
@@ -583,36 +586,71 @@ class MaterialService {
   }) async {
     final epoch = expectedEpoch ?? runtime.dataEpoch;
     _checkImportEpoch(epoch);
-    final key = (epoch, sha256.convert(bytes).toString());
-    if (!_importing.add(key)) throw const UserFailure('此 PDF 正在导入');
+    if ((stream == null) == (bytes == null)) {
+      throw ArgumentError('请选择一种 PDF 输入方式');
+    }
+    final temp = stream == null
+        ? null
+        : await Directory.systemTemp.createTemp('zhixin-pdf-');
     try {
-      final parsed = await PdfImport.read(
-        fileName,
-        bytes,
-        task: task,
-        onProgress: onProgress,
-      );
-      _checkImportEpoch(epoch);
-      final defaultTitle = title?.trim().isNotEmpty == true
-          ? title!.trim()
-          : fileName.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
-      final materialId = await transactions.run((txn) async {
-        _checkImportEpoch(epoch);
-        return materials.createWithPages(
-          title: defaultTitle,
-          kind: MaterialSourceKind.pdf,
-          sourceRef: fileName,
-          goalId: goalId,
-          outlineJson: parsed.outlineJson,
-          totalPages: parsed.pages.length,
-          pages: parsed.pages,
-          sourceFile: (name: fileName, hash: parsed.hash, bytes: bytes),
-          transaction: txn,
+      File? file;
+      if (stream != null) {
+        file = File(path.join(temp!.path, 'source.pdf'));
+        var length = 0;
+        await stream
+            .map((chunk) {
+              if (task?.isCancelled ?? false) throw const PdfImportCancelled();
+              length += chunk.length;
+              if (length > maxPdfBytes) {
+                throw const FormatException('PDF 文件超过 512 MB 限制');
+              }
+              return chunk;
+            })
+            .pipe(file.openWrite());
+      }
+      final hash = file == null
+          ? sha256.convert(bytes!).toString()
+          : await AssetStore.hashFile(file);
+      final key = (epoch, hash);
+      if (!_importing.add(key)) throw const UserFailure('此 PDF 正在导入');
+      try {
+        final parsed = await PdfImport.read(
+          fileName,
+          bytes,
+          file: file,
+          hash: hash,
+          task: task,
+          onProgress: onProgress,
         );
-      });
-      return (materialId: materialId, pageCount: parsed.pages.length);
+        _checkImportEpoch(epoch);
+        final defaultTitle = title?.trim().isNotEmpty == true
+            ? title!.trim()
+            : fileName.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
+        final materialId = await transactions.run((txn) async {
+          _checkImportEpoch(epoch);
+          return materials.createWithPages(
+            title: defaultTitle,
+            kind: MaterialSourceKind.pdf,
+            sourceRef: fileName,
+            goalId: goalId,
+            outlineJson: parsed.outlineJson,
+            totalPages: parsed.pages.length,
+            pages: parsed.pages,
+            sourceFile: file == null
+                ? (name: fileName, hash: parsed.hash, bytes: bytes!)
+                : null,
+            sourceDisk: file == null
+                ? null
+                : (name: fileName, hash: hash, file: file),
+            transaction: txn,
+          );
+        });
+        return (materialId: materialId, pageCount: parsed.pages.length);
+      } finally {
+        _importing.remove(key);
+      }
     } finally {
-      _importing.remove(key);
+      if (temp != null) await temp.delete(recursive: true);
     }
   }
 
@@ -672,22 +710,26 @@ class MaterialService {
     if (material.sourceKind != MaterialSourceKind.pdf) {
       throw const UserFailure('只有 PDF 材料支持精细解析');
     }
-    final page = await materials.page(materialId, pageNo);
+    final page =
+        job?._original.remove(pageNo) ??
+        await materials.page(materialId, pageNo);
     if (page == null) throw const UserFailure('这一页已经不在');
-    final bytes = job?._bytes ?? await materials.sourceFileBytes(materialId);
-    if (bytes == null) {
+    final hash = material.sourceFileHash;
+    if (hash == null) {
       throw const UserFailure('原始 PDF 文件不在本机，无法精细解析');
     }
-    final hash = job?._bytes == null
-        ? sha256.convert(bytes).toString()
-        : job!._hash;
-    if (job != null) {
-      job._check();
-      if (job._hash != hash) throw const UserFailure("原件已变更");
-      job._bytes = bytes;
+    if (job != null && job._hash != hash) {
+      throw const UserFailure('原件已变更');
     }
-    if (material.sourceFileHash != null && material.sourceFileHash != hash) {
-      throw const UserFailure('原始 PDF 文件校验失败，请重新导入这份材料');
+    final source = job?._source ?? await materials.fileForHash(hash);
+    if (job?._source == null) {
+      if (!await source.exists()) {
+        throw const UserFailure('原始 PDF 文件不在本机，无法精细解析');
+      }
+      if (await AssetStore.hashFile(source) != hash) {
+        throw const UserFailure('原始 PDF 文件校验失败，请重新导入这份材料');
+      }
+      job?._source = source;
     }
     checkCurrent();
     final userId = (await accountService.snapshot()).session?.userId;
@@ -695,34 +737,140 @@ class MaterialService {
       throw const UserFailure('精细解析需要登录、联网并消耗积分');
     }
     checkCurrent();
-    var parsed = await _parseCache.read(userId, hash, pageNo, pageNo);
-    // 命中本机回执说明这一页此前已经结算过，这次只把结果写进材料，不再请求解析。
-    final reusedPoints = parsed?.costPoints;
+    final pending = job?._batch.remove(pageNo);
+    ServerPdfParseResult? parsed = pending;
+    double? reusedPoints;
     if (parsed == null) {
+      final receipt = await _parseCache.readBatchCovering(userId, hash, pageNo);
+      if (receipt != null) {
+        if (receipt.pageFrom == receipt.pageTo) {
+          parsed = receipt.result;
+          reusedPoints = parsed.costPoints;
+        } else if (job != null) {
+          final nonEmpty = <int>{};
+          for (var n = receipt.pageFrom; n <= receipt.pageTo; n++) {
+            if (job._done.contains(n)) continue;
+            final result = ServerPdfParseResult(
+              pages: receipt.result.pages.where((p) => p.pageNo == n).toList(),
+              costPoints: 0,
+            );
+            job._batch[n] = result;
+            if (result.pages.any((p) => p.content.trim().isNotEmpty)) {
+              nonEmpty.add(n);
+            }
+          }
+          job._registerReceipt(receipt.pageFrom, receipt.pageTo, nonEmpty);
+          job._reusedFromDisk.addAll(nonEmpty);
+          job._reusedFromDisk.remove(pageNo);
+          parsed = job._batch.remove(pageNo);
+          reusedPoints = 0;
+        } else {
+          parsed = ServerPdfParseResult(
+            pages: receipt.result.pages
+                .where((p) => p.pageNo == pageNo)
+                .toList(),
+            costPoints: 0,
+          );
+          reusedPoints = 0;
+        }
+      }
+    }
+    if (parsed == null) {
+      var last = pageNo;
+      if (job != null) {
+        final end = job._end(pageNo);
+        while (last < end && !job.cancelling) {
+          final next = last + 1;
+          if (job._done.contains(next) ||
+              job._batch.containsKey(next) ||
+              await _parseCache.readBatchCovering(userId, hash, next) != null) {
+            break;
+          }
+          final original = await materials.page(materialId, next);
+          if (original == null) break;
+          job._original[next] = original;
+          last = next;
+        }
+      }
       parsed = await accountService.call<ServerPdfParseResult>((
         client,
         token,
       ) async {
         checkCurrent();
-        if (job?.cancelling == true) throw const UserFailure('已取消，可继续未完成页');
+        if (job?.cancelling == true) {
+          throw const ServerProblem.cancelled('已取消，可继续未完成页');
+        }
         final existing = job?._uploaded == true
             ? {hash}
             : await client.blobsExist(token, [hash]);
         if (!existing.contains(hash)) {
           checkCurrent();
-          await client.blobUpload(token, hash, bytes);
+          await client.blobUploadFile(
+            token,
+            hash,
+            source,
+            onProgress: job?._setUploadProgress,
+            cancelToken: job?._cancelToken,
+          );
+          job?._setUploadProgress(0, 0);
         }
         checkCurrent();
-        if (job?.cancelling == true) throw const UserFailure('已取消，可继续未完成页');
+        if (job?.cancelling == true) {
+          throw const ServerProblem.cancelled('已取消，可继续未完成页');
+        }
         job?._uploaded = true;
-        return client.parsePdf(
-          token,
-          sha256: hash,
-          pageFrom: pageNo,
-          pageTo: pageNo,
-        );
+        // 服务端因结果超过 64 MiB 或缺页超过 32 段返回 413 时，自动二分缩小批次重试。
+        while (true) {
+          checkCurrent();
+          if (job?.cancelling == true) {
+            throw const ServerProblem.cancelled('已取消，可继续未完成页');
+          }
+          try {
+            return await client.parsePdf(
+              token,
+              sha256: hash,
+              pageFrom: pageNo,
+              pageTo: last,
+              cancelToken: job?._cancelToken,
+            );
+          } on ServerProblem catch (error) {
+            if (error.status == 413 &&
+                error.code == 'payload_too_large' &&
+                last > pageNo) {
+              last = (pageNo + last) ~/ 2;
+              continue;
+            }
+            rethrow;
+          }
+        }
       });
-      if (parsed.pages.any(
+      if (job != null && last > pageNo) {
+        // 服务端按整批结算，单份整批回执只在所有非空页落库后删除一次。
+        job.cost += parsed.costPoints;
+        final nonEmpty = <int>{};
+        final receiptPages = <ServerPdfParsePage>[];
+        for (var n = pageNo; n <= last; n++) {
+          final pageItems = parsed.pages.where((p) => p.pageNo == n).toList();
+          final result = ServerPdfParseResult(pages: pageItems, costPoints: 0);
+          job._batch[n] = result;
+          if (pageItems.any((p) => p.content.trim().isNotEmpty)) {
+            nonEmpty.add(n);
+            receiptPages.addAll(pageItems);
+          }
+        }
+        if (nonEmpty.isNotEmpty) {
+          await _parseCache.write(
+            userId,
+            hash,
+            pageNo,
+            last,
+            ServerPdfParseResult(pages: receiptPages, costPoints: 0),
+          );
+          job._registerReceipt(pageNo, last, nonEmpty);
+        }
+        await job._save();
+        parsed = job._batch.remove(pageNo)!;
+      } else if (parsed.pages.any(
         (p) => p.pageNo == pageNo && p.content.trim().isNotEmpty,
       )) {
         await _parseCache.write(userId, hash, pageNo, pageNo, parsed);
@@ -734,8 +882,11 @@ class MaterialService {
         .firstOrNull;
     final refinedText = refined?.content.trim() ?? '';
     if (refinedText.isEmpty) {
+      if (job != null) {
+        await job._consumeReceipt(userId, hash, pageNo, _parseCache);
+        throw const _EmptyPage();
+      }
       await _parseCache.remove(userId, hash, pageNo, pageNo);
-      if (job != null) throw const _EmptyPage();
     }
     var imageHash = refined?.imageHash?.trim() ?? '';
     Uint8List? imageBytes;
@@ -807,9 +958,15 @@ class MaterialService {
       final updated = await materials.pageById(page.id, transaction: txn);
       return (page: updated ?? current, receiptId: receiptId);
     });
-    final chargedPoints = reusedPoints == null ? parsed.costPoints : 0.0;
-    await job?._success(pageNo, chargedPoints, wasReused: reusedPoints != null);
-    await _parseCache.remove(userId, hash, pageNo, pageNo);
+    final wasReused =
+        reusedPoints != null || (job?._reusedFromDisk.remove(pageNo) ?? false);
+    final chargedPoints = wasReused ? 0.0 : parsed.costPoints;
+    await job?._success(pageNo, chargedPoints, wasReused: wasReused);
+    if (job != null) {
+      await job._consumeReceipt(userId, hash, pageNo, _parseCache);
+    } else {
+      await _parseCache.remove(userId, hash, pageNo, pageNo);
+    }
     return (
       page: result.page,
       chargedPoints: chargedPoints,

@@ -318,7 +318,7 @@ void main() {
       final second = await fixture.backups.upload();
       expect(first.id, isNot(second.id));
 
-      await fixture.backups.delete(first.id);
+      await fixture.backups.delete(first.id, password: 'password123');
 
       final ids = [
         for (final backup in server.backups[fixture.userId]!) backup.meta['id'],
@@ -350,7 +350,7 @@ void main() {
 
       Object? error;
       try {
-        await fixture.backups.delete(uploaded.id);
+        await fixture.backups.delete(uploaded.id, password: 'password123');
       } catch (caught) {
         error = caught;
       }
@@ -367,7 +367,7 @@ void main() {
       );
       expect(await fixture.memoryIds(), ['m1']);
 
-      await fixture.backups.delete(uploaded.id);
+      await fixture.backups.delete(uploaded.id, password: 'password123');
       expect(await fixture.backups.list(), isEmpty);
       expect(server.backups[fixture.userId] ?? const <FakeBackup>[], isEmpty);
     });

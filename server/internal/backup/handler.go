@@ -65,8 +65,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request, params api.Post
 		return
 	}
 
-	// The body goes to a temporary file while its hash is computed: a 256 MB
-	// snapshot must not sit in memory, and the store needs the exact size.
+	// 上传时同步计算摘要和字节数，大文件只写临时文件。
 	tooLarge := fmt.Sprintf("backup exceeds %d bytes", h.svc.MaxBytes())
 	spool, ok := httpx.SpoolVerified(w, r, h.log, httpx.SpoolCheck{
 		Limit:    h.svc.MaxBytes(),
@@ -125,7 +124,38 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) Download(w http.ResponseWriter, r *http.Request, id string) {
 	p := auth.MustPrincipal(r.Context())
-	meta, rc, err := h.svc.Open(r.Context(), p.UserID, id)
+	ctx := r.Context()
+	var meta Meta
+	var openRange RangeReader
+	var rc io.ReadCloser
+	var err error
+	var partial bool
+	var rng httpx.ByteRange
+	if header := strings.TrimSpace(r.Header.Get("Range")); header != "" {
+		meta, openRange, err = h.svc.PrepareRange(ctx, p.UserID, id)
+		if err == nil && openRange != nil {
+			ifRange := strings.TrimSpace(r.Header.Get("If-Range"))
+			if ifRange == "" || ifRange == `"`+meta.SHA256+`"` || ifRange == meta.SHA256 {
+				var valid bool
+				rng, partial, valid = httpx.ParseByteRange(header, meta.Size)
+				if partial && !valid {
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", meta.Size))
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					return
+				}
+			}
+		}
+	}
+	if err == nil {
+		switch {
+		case openRange == nil:
+			meta, rc, err = h.svc.Open(ctx, p.UserID, id)
+		case partial:
+			rc, err = openRange(rng.Start, rng.End)
+		default:
+			rc, err = openRange(0, -1)
+		}
+	}
 	if errors.Is(err, ErrNotFound) {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
@@ -136,9 +166,16 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	defer rc.Close()
 	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("ETag", `"`+meta.SHA256+`"`)
 	w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
 	w.Header().Set("X-Content-SHA256", meta.SHA256)
 	w.Header().Set("X-Schema-Version", strconv.Itoa(meta.SchemaVersion))
+	if partial {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rng.Start, rng.End, meta.Size))
+		w.Header().Set("Content-Length", strconv.FormatInt(rng.Length(), 10))
+		w.WriteHeader(http.StatusPartialContent)
+	}
 	_, _ = io.Copy(w, rc)
 }
 

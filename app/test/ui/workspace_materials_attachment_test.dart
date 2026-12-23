@@ -200,7 +200,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(oversizeId, isNull);
-    expect(toastText('PDF 文件超过 32 MB 限制'), findsOneWidget);
+    expect(toastText('PDF 文件超过 512 MB 限制'), findsOneWidget);
     await clearToasts(tester);
 
     // 打不开文件选择器：说明里写清这次提问没有变动。

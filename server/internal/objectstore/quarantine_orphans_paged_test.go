@@ -153,3 +153,44 @@ func TestQuarantineOrphansByPageReportsCopyError(t *testing.T) {
 		t.Fatalf("复制失败时原对象应保留: %v", err)
 	}
 }
+
+func TestQuarantineRechecksLiveIndexAndObjectVersion(t *testing.T) {
+	for _, mode := range []string{"registered", "replaced", "check failed"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Now().UTC()
+			old := now.Add(-2 * time.Hour)
+			const key = "attachments/orphan"
+			mem := NewMemory()
+			live := map[string]bool{}
+			seedLive(t, mem, live, old, 30)
+			seedObjects(t, mem, old, key)
+			failure := errors.New("live check failed")
+			calls := 0
+			check := func(ctx context.Context, keys []string) (map[string]bool, error) {
+				calls++
+				if calls == 2 {
+					switch mode {
+					case "registered":
+						live[key] = true
+					case "replaced":
+						seedObjects(t, mem, now, key)
+					case "check failed":
+						return nil, failure
+					}
+				}
+				return liveChecker(live)(ctx, keys)
+			}
+			moved, err := QuarantineOrphansByPage(ctx, mem, "attachments/", check, now.Add(-time.Hour), now, nil, 100)
+			if moved != 0 || calls != 2 || errors.Is(err, failure) != (mode == "check failed") {
+				t.Fatalf("moved=%d checks=%d err=%v", moved, calls, err)
+			}
+			if _, err := mem.Stat(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mem.Stat(ctx, QuarantineKey(now.Format("2006-01-02"), key)); !errors.Is(err, ErrNotFound) {
+				t.Fatal("unexpected copy")
+			}
+		})
+	}
+}

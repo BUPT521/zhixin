@@ -23,7 +23,89 @@ class PdfRangeJob {
   final int limit, _epoch, _identity;
   final File _file;
   late final Future<void> _ready = _restore();
-  Uint8List? _bytes;
+  File? _source;
+  final _batch = <int, ServerPdfParseResult>{};
+  final _original = <int, MaterialPage>{};
+  final _chapters = <int>{};
+  final _receiptByPage = <int, (int, int)>{};
+  final _receiptPending = <(int, int), Set<int>>{};
+  final _reusedFromDisk = <int>{};
+  RequestCancelToken? _cancelToken;
+
+  int uploadSent = 0;
+  int uploadTotal = 0;
+
+  void _registerReceipt(int from, int to, Set<int> pages) {
+    final span = (from, to);
+    if (pages.isEmpty) return;
+    _receiptPending[span] = pages;
+    for (final page in pages) {
+      _receiptByPage[page] = span;
+    }
+  }
+
+  Future<void> _consumeReceipt(
+    String userId,
+    String hash,
+    int pageNo,
+    PdfParseCache cache,
+  ) async {
+    final span = _receiptByPage.remove(pageNo);
+    if (span == null) {
+      await cache.remove(userId, hash, pageNo, pageNo);
+      return;
+    }
+    final pendingPages = _receiptPending[span];
+    if (pendingPages == null) {
+      await cache.remove(userId, hash, span.$1, span.$2);
+      return;
+    }
+    pendingPages.remove(pageNo);
+    if (pendingPages.isEmpty) {
+      _receiptPending.remove(span);
+      await cache.remove(userId, hash, span.$1, span.$2);
+    }
+  }
+
+  void _setUploadProgress(int sent, int total) {
+    if (uploadSent == sent && uploadTotal == total) return;
+    uploadSent = sent;
+    uploadTotal = total;
+    _changes.add(null);
+  }
+
+  void _readChapters(String? outline) {
+    if (outline == null || outline.isEmpty) return;
+    void visit(Object? nodes) {
+      if (nodes is! List) return;
+      for (final node in nodes.whereType<Map>()) {
+        final page = node['page'];
+        if (page is int && page > 1 && page <= limit) _chapters.add(page);
+        visit(node['children']);
+      }
+    }
+
+    try {
+      visit(jsonDecode(outline));
+    } on FormatException {
+      /* Ignore damaged outlines. */
+    }
+  }
+
+  int _end(int first) {
+    // At most 32 gaps even when every other page is already cached.
+    var last = (first + 63).clamp(first, to);
+    if (last < to) {
+      for (var n = last + 1; n > first + 32; n--) {
+        if (_chapters.contains(n)) {
+          last = n - 1;
+          break;
+        }
+      }
+    }
+    return last;
+  }
+
   bool _uploaded = false;
   final _done = <int>{};
   int get completed => _done.length;
@@ -96,6 +178,7 @@ class PdfRangeJob {
   void cancel() {
     if (!running) return;
     cancelling = true;
+    _cancelToken?.cancel();
     _changes.add(null);
   }
 
@@ -111,6 +194,9 @@ class PdfRangeJob {
     }
     running = true;
     cancelling = false;
+    _cancelToken = RequestCancelToken();
+    uploadSent = 0;
+    uploadTotal = 0;
     notice = null;
     try {
       _check();
@@ -142,13 +228,21 @@ class PdfRangeJob {
             : '有 ${total - completed} 页未识别出正文，可重试';
       }
     } on ServerProblem catch (e) {
-      notice = e.userMessage;
+      notice = (e.isCancelled || cancelling) ? '已取消，可继续未完成页' : e.userMessage;
     } on UserFailure catch (e) {
       notice = e.message;
     } catch (_) {
-      notice = '解析中断，请检查网络、积分或本机存储后继续';
+      notice = cancelling ? '已取消，可继续未完成页' : '解析中断，请检查网络、积分或本机存储后继续';
     } finally {
-      _bytes = null;
+      _cancelToken = null;
+      uploadSent = 0;
+      uploadTotal = 0;
+      _source = null;
+      _batch.clear();
+      _original.clear();
+      _receiptByPage.clear();
+      _receiptPending.clear();
+      _reusedFromDisk.clear();
       _uploaded = false;
       _service._busy.remove(_id);
       running = false;

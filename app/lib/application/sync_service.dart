@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
@@ -720,31 +720,37 @@ class SyncService {
     final epoch = account.identityEpoch;
     final databaseEpoch = _databaseEpoch();
     final hashes = await AssetStore.currentHashes(database);
-    final fetched = <({String hash, Uint8List bytes})>[];
-    for (final hash in hashes) {
-      if (await assets.verify(database, hash)) continue;
-      final bytes = await account.call((c, t) => c.blobDownload(t, hash));
-      if (sha256.convert(bytes).toString() != hash) {
-        throw const FormatException('附件校验失败');
+    final staging = await Directory.systemTemp.createTemp("zhixin-verify-");
+    try {
+      final fetched = <({String hash, File file})>[];
+      for (final hash in hashes) {
+        if (await assets.verify(database, hash)) continue;
+        final file = File('${staging.path}/$hash');
+        await account.call((c, t) => c.blobDownloadFile(t, hash, file));
+        fetched.add((hash: hash, file: file));
       }
-      fetched.add((hash: hash, bytes: bytes));
-    }
-    if (fetched.isEmpty) return 0;
-    // 下载期间本机库可能已经被整库替换：写回之前按代次复核一次。
-    _checkDatabaseUnchanged(databaseEpoch);
-    await database.transaction((txn) async {
-      if (_closed || account.identityEpoch != epoch) {
-        throw const SyncIdentityChanged();
-      }
+      if (fetched.isEmpty) return 0;
+      // 下载期间本机库可能已经被整库替换：写回之前按代次复核一次。
       _checkDatabaseUnchanged(databaseEpoch);
+      await database.transaction((txn) async {
+        if (_closed || account.identityEpoch != epoch) {
+          throw const SyncIdentityChanged();
+        }
+        _checkDatabaseUnchanged(databaseEpoch);
+        for (final item in fetched) {
+          await assets.putFile(txn, item.hash, item.file);
+        }
+      });
       for (final item in fetched) {
-        await assets.putBytes(txn, item.hash, item.bytes);
+        if (await item.file.length() <= 32 * 1024 * 1024) {
+          await cache.write(item.hash, await item.file.readAsBytes());
+        }
+        await item.file.delete();
       }
-    });
-    for (final item in fetched) {
-      await cache.write(item.hash, item.bytes);
+      return fetched.length;
+    } finally {
+      await staging.delete(recursive: true);
     }
-    return fetched.length;
   }
 
   /// 首推已经排队、云端却已有行时，核对这些行是否都来自本机的这次首推。
@@ -819,6 +825,7 @@ class SyncService {
       return result;
     }
 
+    final staging = await Directory.systemTemp.createTemp("zhixin-sync-");
     try {
       final device = await account.deviceId();
       final state = await request((c, t) => c.syncState(t, deviceId: device));
@@ -883,26 +890,27 @@ class SyncService {
       }
       if (rebuild) _validateRebaseline(rows, state);
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
-      Future<List<({String hash, Uint8List bytes})>> fetchMissing(
+      Future<List<({String hash, File file})>> fetchMissing(
         Set<String> hashes,
       ) async {
-        final fetched = <({String hash, Uint8List bytes})>[];
+        final fetched = <({String hash, File file})>[];
         for (final hash in hashes) {
           if (await assets.verify(database, hash)) continue;
-          final bytes = await request((c, t) => c.blobDownload(t, hash));
-          if (sha256.convert(bytes).toString() != hash) {
-            throw const FormatException('附件校验失败');
-          }
-          fetched.add((hash: hash, bytes: bytes));
+          final file = File('${staging.path}/$hash');
+          await request((c, t) => c.blobDownloadFile(t, hash, file));
+          fetched.add((hash: hash, file: file));
         }
         return fetched;
       }
 
       Future<void> cacheFetched(
-        Iterable<({String hash, Uint8List bytes})> fetched,
+        Iterable<({String hash, File file})> fetched,
       ) async {
         for (final item in fetched) {
-          await cache.write(item.hash, item.bytes);
+          if (await item.file.length() <= 32 * 1024 * 1024) {
+            await cache.write(item.hash, await item.file.readAsBytes());
+          }
+          await item.file.delete();
           downloaded++;
         }
       }
@@ -912,11 +920,11 @@ class SyncService {
       if (!pullOnly && hashes.isNotEmpty) {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
         for (final hash in hashes.difference(existing)) {
-          final bytes = await assets.readBytes(database, hash);
-          if (bytes == null || sha256.convert(bytes).toString() != hash) {
+          final file = await assets.fileFor(database, hash);
+          if (!await assets.verify(database, hash)) {
             throw StateError('本机附件缺失或损坏');
           }
-          await request((c, t) => c.blobUpload(t, hash, bytes));
+          await request((c, t) => c.blobUploadFile(t, hash, file));
           uploaded++;
         }
       }
@@ -1031,7 +1039,7 @@ class SyncService {
                 ? null
                 : (txn) async {
                     for (final item in pageAssets) {
-                      await assets.putBytes(txn, item.hash, item.bytes);
+                      await assets.putFile(txn, item.hash, item.file);
                     }
                   },
           );
@@ -1098,6 +1106,8 @@ class SyncService {
     } catch (e) {
       _error = e.toString();
       rethrow;
+    } finally {
+      await staging.delete(recursive: true);
     }
   }
 }

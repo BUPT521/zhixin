@@ -75,7 +75,7 @@ func (s *Store) appliedPoints(ctx context.Context, userID string, day pgtype.Dat
 
 // deletePendingCharge 删除一条待办；删除失败时返回错误，下一轮补查还会取到它。
 func (s *Store) deletePendingCharge(ctx context.Context, row db.LlmChargePending) error {
-	if err := s.q.DeletePendingCharge(ctx, db.DeletePendingChargeParams{UserID: row.UserID, Day: row.Day}); err != nil {
+	if err := s.q.DeletePendingCharge(ctx, db.DeletePendingChargeParams{UserID: row.UserID, Day: row.Day, ChargeableMicroYuan: row.ChargeableMicroYuan}); err != nil {
 		return fmt.Errorf("pg: 删除待申请的核销用量失败: %w", err)
 	}
 	return nil

@@ -97,7 +97,11 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 		return llmproxy.PointsView{}, err
 	}
 	paidUsage := chargeableMicroYuan(used, limit, limited)
-	budget := pointBudgetFor(paidUsage, ledger.applied, ledger.available(), s.nowpay.MicroYuanPerPoint())
+	available, err := s.availableAcrossDays(ctx, q, userID, date, limit, ledger)
+	if err != nil {
+		return llmproxy.PointsView{}, err
+	}
+	budget := pointBudgetFor(paidUsage, ledger.applied, available, s.nowpay.MicroYuanPerPoint())
 	points.Remaining = budget.Points
 	return points, nil
 }
@@ -105,7 +109,7 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 // paidMicroYuan 返回免费额度之外还能预留的成本微元、是否还有积分可用，以及是否
 // 已安排一次余额刷新。paidUsage 是当天两扇门按购买积分口径累计的成本微元，由
 // 调用方用 SplitCost.Chargeable 算好；余额过期时，这次预留仍按当前副本判断。
-func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, paidUsage int64) (microYuan int64, hasPoints, syncing bool, err error) {
+func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, paidUsage, freeLimit int64) (microYuan int64, hasPoints, syncing bool, err error) {
 	if !s.balanceReady.Load() {
 		return 0, false, false, nil
 	}
@@ -119,9 +123,24 @@ func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string,
 	if !ledger.balanceKnown {
 		return 0, false, syncing, nil
 	}
-	available := ledger.available()
+	available, err := s.availableAcrossDays(ctx, q, userID, date, freeLimit, ledger)
+	if err != nil {
+		return 0, false, false, err
+	}
 	budget := pointBudgetFor(paidUsage, ledger.applied, available, s.nowpay.MicroYuanPerPoint())
 	return budget.MicroYuan, available > 0 || budget.MicroYuan > 0, syncing, nil
+}
+
+func (s *Store) availableAcrossDays(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, freeLimit int64, ledger pointLedger) (int64, error) {
+	available := ledger.available()
+	if available == 0 {
+		return 0, nil
+	}
+	held, err := q.HeldPointsOtherDays(ctx, db.HeldPointsOtherDaysParams{UserID: text(userID), CurrentDay: date, FreeLimit: freeLimit, PerPoint: max(1, s.nowpay.MicroYuanPerPoint())})
+	if err != nil {
+		return 0, fmt.Errorf("pg: 读取跨日占用积分失败: %w", err)
+	}
+	return max(0, available-held), nil
 }
 
 // pointBudget 是一次积分换算的三个结果：展示用的尚未占用整积分、放行用的剩余

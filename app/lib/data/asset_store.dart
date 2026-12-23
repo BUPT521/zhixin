@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'atomic_file.dart';
@@ -152,11 +153,26 @@ class AssetStore {
     return bytes;
   }
 
+  static Future<String> hashFile(File file) async =>
+      (await sha256.bind(file.openRead()).single).toString();
+
+  Future<void> putFile(RawExecutor executor, String hash, File source) async {
+    final target = await fileFor(executor, hash);
+    if (await target.exists() && await hashFile(target) == hash) return;
+    await target.parent.create(recursive: true);
+    final tmp = File('${target.path}.tmp.$pid.${_tempCounter++}');
+    try {
+      await source.copy(tmp.path);
+      if (await hashFile(tmp) != hash) throw StateError('附件校验失败');
+      await tmp.rename(target.path);
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
+    }
+  }
+
   Future<bool> verify(RawExecutor executor, String hash) async {
     try {
-      final bytes = await readBytes(executor, hash);
-      if (bytes == null) return false;
-      return hashBytes(bytes) == hash;
+      return await hashFile(await fileFor(executor, hash)) == hash;
     } catch (_) {
       return false;
     }

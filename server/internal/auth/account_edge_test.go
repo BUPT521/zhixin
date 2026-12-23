@@ -135,11 +135,11 @@ type resendBetweenReadAndCount struct {
 	replacement Code
 }
 
-func (s *resendBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error) {
+func (s *resendBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier, expectedHash string) (int, error) {
 	if err := s.Store.PutCode(ctx, s.replacement); err != nil {
 		return 0, err
 	}
-	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier)
+	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier, expectedHash)
 }
 
 // TestConfirmIdentityVerificationUsesConditionalConsume 核对确认登录方式先条件

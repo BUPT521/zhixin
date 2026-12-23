@@ -8,7 +8,7 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 9
+const legalTextVersion = 10
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
 const legalUpdatedAt = "2026-12-23"
@@ -109,6 +109,11 @@ func TestEmbeddedDocuments(t *testing.T) {
 		t.Fatal("隐私政策没有写明撤销回执按写入前后的快照记录受影响的行与列")
 	}
 
+	for _, want := range []string{"离站加密副本保留 14 天", "每周数据库备份保留 90 天", "每月数据库备份保留 365 天", "隔离满 7 天", "核对删除记录"} {
+		if !strings.Contains(privacy.Markdown, want) {
+			t.Errorf("隐私政策缺少 %q", want)
+		}
+	}
 	// 两份正文的版本号一致，且与 legalTextVersion 同版。
 	wantVersion := fmt.Sprintf("第 %d 版", legalTextVersion)
 	if got := strings.Count(terms.Markdown, wantVersion); got < 2 {
@@ -140,6 +145,7 @@ func TestLegalTextDropsRemovedConcepts(t *testing.T) {
 			"专注计时",
 			"第 7 版",
 			"第 8 版",
+			"第 9 版",
 			"7 天内",
 			"级联删除缓存",
 			"PDF 精细解析缓存",

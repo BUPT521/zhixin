@@ -203,6 +203,7 @@ void main() {
     await tester.tap(find.text('删除这份备份'));
     await settleFrames(tester, scope);
     expect(find.text('删除云端备份'), findsOneWidget, reason: '删除之前要先确认');
+    await tester.enterText(find.byType(EditableText), 'password123');
     await tester.tap(find.widgetWithText(forui.FButton, '删除'));
     await pumpUntil(tester, find.textContaining('已删除这份云端备份'));
     await pumpUntil(tester, find.text('还没有云端备份'));

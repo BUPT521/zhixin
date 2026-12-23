@@ -32,7 +32,7 @@ void main() {
 
     final imported = await service.importPdf(
       fileName: '概率讲义.PDF',
-      bytes: bytes,
+      stream: File('test/fixtures/light_parse_sample.pdf').openRead(),
       expectedEpoch: service.dataEpoch,
     );
 

@@ -567,7 +567,7 @@ func TestPurchaseStopsWhenTheCreatingRowCannotBeStored(t *testing.T) {
 	}{
 		{"insert", &fakePurchases{failCreate: writeErr}},
 		{"replace", &fakePurchases{failReplace: writeErr, byKey: map[string]Purchase{
-			"req-1": {OutRequestNo: "np_old", State: PurchaseFailed},
+			"req-1": {OutRequestNo: "np_old", State: PurchaseFailed, SKU: "S1"},
 		}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -682,5 +682,18 @@ func TestPurchaseConcurrentSameKeyCreatesOneRow(t *testing.T) {
 	}
 	if creates != 1 {
 		t.Fatalf("并发同键应只创一次单，实际 %d 次", creates)
+	}
+}
+
+func TestPurchaseRejectsChangedSKU(t *testing.T) {
+	for _, state := range []string{PurchaseReady, PurchaseCreating, PurchaseFailed} {
+		caller := &fakeCaller{replies: map[string]string{methodCharge: purchaseCapability, methodPurchase: purchaseReply}}
+		purchases := &fakePurchases{byKey: map[string]Purchase{"req": {SKU: "S2", State: state, OutRequestNo: "np_original", URL: "https://example.com/p", ExpiresAt: time.Now().Add(time.Hour)}}}
+		handler := newTestHandler(newTestClient(t, caller), purchases)
+		rec := httptest.NewRecorder()
+		handler.Purchase(rec, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1","client_request_no":"req"}`))
+		if rec.Code != http.StatusConflict || len(caller.calls()) != 1 || purchases.byKey["req"].SKU != "S2" {
+			t.Fatalf("state=%s, code=%d", state, rec.Code)
+		}
 	}
 }

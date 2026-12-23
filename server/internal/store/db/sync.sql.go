@@ -11,8 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createRebaselineSession = `-- name: CreateRebaselineSession :one
+const clearExpiredRebaselineForUser = `-- name: ClearExpiredRebaselineForUser :exec
 
+DELETE FROM sync_rebaseline_session
+WHERE user_id = $1 AND expires_at <= $2
+`
+
+type ClearExpiredRebaselineForUserParams struct {
+	UserID string
+	Cutoff pgtype.Timestamptz
+}
+
+// ---- 两阶段分块重建云端 ----
+// 会话编号由数据库生成；开始时确认的世代与头游标留在会话行上，提交时重新核对。
+func (q *Queries) ClearExpiredRebaselineForUser(ctx context.Context, arg ClearExpiredRebaselineForUserParams) error {
+	_, err := q.db.Exec(ctx, clearExpiredRebaselineForUser, arg.UserID, arg.Cutoff)
+	return err
+}
+
+const countRebaselineSessions = `-- name: CountRebaselineSessions :one
+SELECT count(*)::bigint FROM sync_rebaseline_session WHERE user_id = $1
+`
+
+func (q *Queries) CountRebaselineSessions(ctx context.Context, userID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countRebaselineSessions, userID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const createRebaselineSession = `-- name: CreateRebaselineSession :one
 INSERT INTO sync_rebaseline_session (
   user_id, session_id, expected_generation, expected_head, expires_at
 )
@@ -35,8 +63,6 @@ type CreateRebaselineSessionRow struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
-// ---- 两阶段分块重建云端 ----
-// 会话编号由数据库生成；开始时确认的世代与头游标留在会话行上，提交时重新核对。
 func (q *Queries) CreateRebaselineSession(ctx context.Context, arg CreateRebaselineSessionParams) (CreateRebaselineSessionRow, error) {
 	row := q.db.QueryRow(ctx, createRebaselineSession,
 		arg.UserID,
@@ -289,6 +315,17 @@ func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (LockSyncA
 	return i, err
 }
 
+const pruneInactiveSyncDevices = `-- name: PruneInactiveSyncDevices :exec
+
+DELETE FROM sync_device WHERE last_seen < now() - interval '180 days'
+`
+
+// ---- 设备名册（ADR-0048） ----
+func (q *Queries) PruneInactiveSyncDevices(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, pruneInactiveSyncDevices)
+	return err
+}
+
 const rebaselineStagingStats = `-- name: RebaselineStagingStats :one
 SELECT
   count(*)::bigint AS row_count,
@@ -489,7 +526,7 @@ func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccountRo
 
 const syncRowBytes = `-- name: SyncRowBytes :one
 SELECT COALESCE(
-  sum(COALESCE(pg_column_size(payload), 0)::bigint + octet_length(table_name) + octet_length(row_id) + 128),
+  sum(payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128),
   0
 )::bigint
 FROM sync_row
@@ -507,13 +544,12 @@ const syncRowsAfterBounded = `-- name: SyncRowsAfterBounded :many
 WITH ordered AS (
   SELECT
     table_name, row_id, server_seq, updated_at, deleted_at, payload,
-    row_number() OVER (ORDER BY server_seq) AS rn,
     sum(
       octet_length(table_name)::bigint
       + octet_length(row_id)::bigint
-      + coalesce(pg_column_size(payload)::bigint, 0)
+      + payload_bytes::bigint
       + 128
-    ) OVER (ORDER BY server_seq)::bigint AS cum_bytes
+    ) OVER (ORDER BY server_seq ROWS UNBOUNDED PRECEDING)::bigint AS cum_bytes
   FROM sync_row
   WHERE user_id = $2
     AND server_seq > $3
@@ -522,7 +558,7 @@ WITH ordered AS (
 )
 SELECT table_name, row_id, server_seq, updated_at, deleted_at, payload
 FROM ordered
-WHERE rn = 1 OR cum_bytes <= $1::bigint + 4096
+WHERE cum_bytes <= $1::bigint
 ORDER BY server_seq
 `
 
@@ -542,9 +578,8 @@ type SyncRowsAfterBoundedRow struct {
 	Payload   []byte
 }
 
-// 增量游标分页拉取：REPEATABLE READ 只读事务内调用，按 (user_id, server_seq)
-// 索引顺序取出单页；至少返回第一条超界行，其余按页预算截止，并发重基线与清空不会
-// 夹在两次读取之间。
+// 按合并后 JSON 的字节数分页，超出预算的行及后续行均不传给客户端。
+// 历史超大行保留原文，服务层通过游标后仍有数据识别需要恢复的账号。
 func (q *Queries) SyncRowsAfterBounded(ctx context.Context, arg SyncRowsAfterBoundedParams) ([]SyncRowsAfterBoundedRow, error) {
 	rows, err := q.db.Query(ctx, syncRowsAfterBounded,
 		arg.MaxBytes,
@@ -578,12 +613,15 @@ func (q *Queries) SyncRowsAfterBounded(ctx context.Context, arg SyncRowsAfterBou
 }
 
 const touchSyncDevice = `-- name: TouchSyncDevice :exec
-
 INSERT INTO sync_device (user_id, device_id, synced_seq, schema_version)
-VALUES (
-  $1, $2,
+SELECT $1::text, $2::text,
   least($3::bigint, $4::bigint),
   $5::integer
+WHERE EXISTS (
+  SELECT 1 FROM sync_device WHERE user_id = $1 AND device_id = $2
+) OR (
+  SELECT count(*) < 50 AND count(*) FILTER (WHERE first_seen > now() - interval '1 hour') < 10
+  FROM sync_device WHERE user_id = $1
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint),
@@ -602,7 +640,7 @@ type TouchSyncDeviceParams struct {
 	SchemaVersion int32
 }
 
-// ---- 设备名册（ADR-0048） ----
+// 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台。
 func (q *Queries) TouchSyncDevice(ctx context.Context, arg TouchSyncDeviceParams) error {
 	_, err := q.db.Exec(ctx, touchSyncDevice,
 		arg.UserID,

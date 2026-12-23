@@ -158,6 +158,7 @@ type LlmRoute struct {
 }
 
 type LlmSettlementFailure struct {
+	InFlight          bool
 	ID                string
 	UserID            string
 	Day               pgtype.Date
@@ -294,13 +295,14 @@ type SyncRebaselineStaging struct {
 }
 
 type SyncRow struct {
-	UserID    string
-	TableName string
-	RowID     string
-	ServerSeq int64
-	UpdatedAt pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
-	Payload   []byte
+	UserID       string
+	TableName    string
+	RowID        string
+	ServerSeq    int64
+	UpdatedAt    pgtype.Timestamptz
+	DeletedAt    pgtype.Timestamptz
+	Payload      []byte
+	PayloadBytes int32
 }
 
 type SyncRowAsset struct {

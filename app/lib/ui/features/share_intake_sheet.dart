@@ -334,85 +334,91 @@ Future<bool> _handlePdfShare(
   final materialService = scope.library.material;
   final expectedEpoch = materialService.dataEpoch;
   final importName = _pdfImportName(doc);
-  final Uint8List bytes;
-  final int sizeBytes;
   try {
-    final file = File(doc.path);
-    if (!await file.exists()) {
-      throw const FormatException('无法读取分享的文件，原文件可能已被移走');
+    final int sizeBytes;
+    try {
+      final file = File(doc.path);
+      if (!await file.exists()) {
+        throw const FormatException('无法读取分享的文件，原文件可能已被移走');
+      }
+      sizeBytes = await file.length();
+      if (sizeBytes > maxPdfBytes) {
+        throw const FormatException('PDF 文件超过 512 MB 上限');
+      }
+    } catch (error, stack) {
+      if (!context.mounted) return false;
+      final message = error is FormatException
+          ? error.message
+          : describeFailure(
+              context,
+              error,
+              stack,
+              action: '读取分享的 PDF',
+              kind: 'share_pdf_read',
+              kept: '原有草稿与已有材料均未受影响',
+              next: '可以重新分享或拖入文件再试',
+            );
+      showToast(context, message);
+      return false;
     }
-    sizeBytes = await file.length();
-    if (sizeBytes > maxPdfBytes) {
-      throw const FormatException('PDF 文件超过 32 MB 上限');
-    }
-    bytes = await file.readAsBytes();
-  } catch (error, stack) {
-    await _deleteTempFile(doc.path);
+
     if (!context.mounted) return false;
-    final message = error is FormatException
-        ? error.message
-        : describeFailure(
-            context,
-            error,
-            stack,
-            action: '读取分享的 PDF',
-            kind: 'share_pdf_read',
-            kept: '原有草稿与已有材料均未受影响',
-            next: '可以重新分享或拖入文件再试',
-          );
-    showToast(context, message);
-    return false;
-  }
-  await _deleteTempFile(doc.path);
-  if (!context.mounted) return false;
-  final goals = await loadMaterialGoalChoices(context);
-  if (goals == null || !context.mounted) return false;
-  final selection = await showZhixinDialog<({String title, String? goalId})>(
-    context: context,
-    builder: (context) => _PdfReviewDialog(
-      fileName: doc.name,
-      sizeBytes: sizeBytes,
-      goals: goals,
-    ),
-  );
-  if (selection == null || !context.mounted) return false;
-  final task = PdfImportTask();
-  showActionToast(context, '正在本机解析 PDF…', label: '取消', onPressed: task.cancel);
-  try {
-    final imported = await materialService.importPdf(
-      fileName: importName,
-      bytes: bytes,
-      title: selection.title,
-      goalId: selection.goalId,
-      expectedEpoch: expectedEpoch,
-      task: task,
-    );
-    if (!context.mounted) return true;
-    showToast(context, '已导入 ${imported.pageCount} 页 PDF');
-    // 与 Word 相同：打开材料页后立即结束本次接收，不等用户从新页面返回。
-    unawaited(openMaterial(context, imported.materialId));
-    return true;
-  } on PdfImportCancelled {
-    if (!context.mounted) return false;
-    showToast(context, '已取消 PDF 导入');
-    return false;
-  } catch (error, stack) {
-    if (!context.mounted) return false;
-    final message = switch (error) {
-      UserFailure() => error.message,
-      FormatException() => error.message,
-      _ => describeFailure(
-        context,
-        error,
-        stack,
-        action: '导入 PDF 材料',
-        kind: 'share_pdf_import',
-        kept: '没有写入半份材料，已有材料未受影响',
-        next: '可以重新分享或拖入文件再试',
+    final goals = await loadMaterialGoalChoices(context);
+    if (goals == null || !context.mounted) return false;
+    final selection = await showZhixinDialog<({String title, String? goalId})>(
+      context: context,
+      builder: (context) => _PdfReviewDialog(
+        fileName: doc.name,
+        sizeBytes: sizeBytes,
+        goals: goals,
       ),
-    };
-    showToast(context, message);
-    return false;
+    );
+    if (selection == null || !context.mounted) return false;
+    final task = PdfImportTask();
+    showActionToast(
+      context,
+      '正在本机解析 PDF…',
+      label: '取消',
+      onPressed: task.cancel,
+    );
+    try {
+      final imported = await materialService.importPdf(
+        fileName: importName,
+        stream: File(doc.path).openRead(),
+        title: selection.title,
+        goalId: selection.goalId,
+        expectedEpoch: expectedEpoch,
+        task: task,
+      );
+      if (!context.mounted) return true;
+      showToast(context, '已导入 ${imported.pageCount} 页 PDF');
+      // 与 Word 相同：打开材料页后立即结束本次接收，不等用户从新页面返回。
+      unawaited(openMaterial(context, imported.materialId));
+      return true;
+    } on PdfImportCancelled {
+      if (!context.mounted) return false;
+      showToast(context, '已取消 PDF 导入');
+      return false;
+    } catch (error, stack) {
+      if (!context.mounted) return false;
+      final message = switch (error) {
+        UserFailure() => error.message,
+        FormatException() => error.message,
+        _ => describeFailure(
+          context,
+          error,
+          stack,
+          action: '导入 PDF 材料',
+          kind: 'share_pdf_import',
+          kept: '没有写入半份材料，已有材料未受影响',
+          next: '可以重新分享或拖入文件再试',
+        ),
+      };
+      showToast(context, message);
+      return false;
+    }
+  } finally {
+    await _deleteTempFile(doc.path);
   }
 }
 

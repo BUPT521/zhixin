@@ -40,8 +40,8 @@ func TestLoadBoundaryAndValidationErrors(t *testing.T) {
 		{"pdf timeout too long", map[string]string{"ZHIXIN_PDF_PARSER_TIMEOUT": "61m"}, "ZHIXIN_PDF_PARSER_TIMEOUT"},
 		{"http pdf parser rejected with database URL", map[string]string{
 			"ZHIXIN_DATABASE_URL":     "postgres://example/zhixin",
-			"ZHIXIN_CODE_SECRET":      "cs",
-			"ZHIXIN_TELEMETRY_SECRET": "ts",
+			"ZHIXIN_CODE_SECRET":      "cs-fixture-only-0123456789abcdef01234567",
+			"ZHIXIN_TELEMETRY_SECRET": "ts-fixture-only-0123456789abcdef01234567",
 			"ZHIXIN_PDF_PARSER_URL":   "http://pdf.example.test/parse",
 		}, "ZHIXIN_PDF_PARSER_URL"},
 		{"smtp missing from", map[string]string{"ZHIXIN_SMTP_ADDR": "smtp.example.test:587"}, "ZHIXIN_SMTP_FROM"},
@@ -88,8 +88,8 @@ func TestLoadBoundaryAndValidationErrors(t *testing.T) {
 		}
 
 		values["ZHIXIN_DATABASE_URL"] = "postgres://example/zhixin"
-		values["ZHIXIN_CODE_SECRET"] = "code-secret"
-		values["ZHIXIN_TELEMETRY_SECRET"] = "telemetry-secret"
+		values["ZHIXIN_CODE_SECRET"] = "code-secret-fixture-only-0123456789abcdef01234567"
+		values["ZHIXIN_TELEMETRY_SECRET"] = "telemetry-secret-fixture-only-0123456789abcdef01234567"
 		cfg, err := Load(env(values))
 		if err != nil {
 			t.Fatalf("complete nowpay config failed: %v", err)

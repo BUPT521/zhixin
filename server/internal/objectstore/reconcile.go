@@ -137,6 +137,7 @@ func QuarantineOrphansByPage(
 	total := 0
 	orphanCount := 0
 	candidates := make([]string, 0, ReconcileMaxObjects+1)
+	versions := make(map[string]Object)
 	after := ""
 	for {
 		page, err := store.ListPage(ctx, prefix, after, pageSize)
@@ -159,14 +160,16 @@ func QuarantineOrphansByPage(
 			if err != nil {
 				return 0, err
 			}
-			for _, key := range stale {
-				if live[key] {
+			for _, obj := range page {
+				key := obj.Key
+				if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) || live[key] {
 					continue
 				}
 				// 超过上限之后不再收集键名，但准确累计孤儿总数用于告警日志与比例判断。
 				orphanCount++
 				if len(candidates) <= ReconcileMaxObjects {
 					candidates = append(candidates, key)
+					versions[key] = obj
 				}
 			}
 		}
@@ -193,15 +196,12 @@ func QuarantineOrphansByPage(
 	moved := 0
 	movedKeys := make([]string, 0, len(candidates))
 	for _, key := range candidates {
-		dst := QuarantineKey(date, key)
-		if err := store.Copy(ctx, key, dst); err != nil {
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
+		ok, err := quarantineCurrent(ctx, store, versions[key], date, liveCheck)
+		if err != nil {
 			return moved, err
 		}
-		if err := store.Remove(ctx, key); err != nil {
-			return moved, err
+		if !ok {
+			continue
 		}
 		moved++
 		movedKeys = append(movedKeys, key)
@@ -298,4 +298,51 @@ func sampleKeys(keys []string, limit int) []string {
 		return append([]string(nil), keys...)
 	}
 	return append([]string(nil), keys[:limit]...)
+}
+
+// 从扫描到移动期间上传可能已经完成。持同一把键锁复查索引和版本，
+// 对启用版本控制的 S3 只删除刚才复制的版本。
+func quarantineCurrent(ctx context.Context, store Store, obj Object, date string, liveCheck func(context.Context, []string) (map[string]bool, error)) (bool, error) {
+	key := obj.Key
+	unlock, err := LockKey(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	current, err := liveCheck(ctx, []string{key})
+	if err != nil || current[key] {
+		return false, err
+	}
+	before, err := store.Stat(ctx, key)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !before.ModTime.Equal(obj.ModTime) || before.ETag != obj.ETag {
+		return false, nil
+	}
+	if err := store.Copy(ctx, key, QuarantineKey(date, key)); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	after, err := store.Stat(ctx, key)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if after != before {
+		return false, nil
+	}
+	if s3, ok := store.(*S3); ok && before.VersionID != "" {
+		err = s3.removeVersion(ctx, key, before.VersionID)
+	} else {
+		err = store.Remove(ctx, key)
+	}
+	return err == nil, err
 }

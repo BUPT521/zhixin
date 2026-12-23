@@ -401,7 +401,7 @@ void main() {
     await pumpUntil(tester, find.text('从 PDF 导入'));
     await finishTransition(tester);
     await tester.tap(find.text('从 PDF 导入'));
-    await pumpUntil(tester, find.text('PDF 文件超过 32 MB 限制'));
+    await pumpUntil(tester, find.text('PDF 文件超过 512 MB 限制'));
     expect(find.byType(MaterialDetailPage), findsNothing);
 
     FilePickerPlatform.instance = _FixedFilePicker([

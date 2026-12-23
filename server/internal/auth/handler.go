@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -176,6 +177,8 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := h.svc.Register(r.Context(), in.Identifier, in.Password, in.Code, optional(in.DeviceName))
 	switch {
+	case errors.Is(err, errPasswordBusy):
+		httpx.TooMany(w, r, 1)
 	case errors.Is(err, ErrInvalidInput):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "identifier must be a plain email address and password 8 to 128 characters")
 	case errors.Is(err, ErrInvalidCode):
@@ -267,14 +270,17 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := h.svc.Login(r.Context(), in.Identifier, in.Password, optional(in.DeviceName))
 	switch {
+	case errors.Is(err, errPasswordBusy):
+		refund()
+		httpx.TooMany(w, r, 1)
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "")
 	case errors.Is(err, ErrPasswordUpgradeRequired):
 		// 密码本身正确，但摘要仍是旧参数且已过升级截止：这次不发会话，退掉登录
-		// 失败预算的一枚令牌，客户端据此引导用户用邮箱验证码登录并重设密码。
+		// 失败预算的一枚令牌，客户端据此引导用户通过找回密码重设密码。
 		refund()
 		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired,
-			"the stored password hash predates the legacy password deadline; sign in with an email code and reset the password")
+			"the stored password hash predates the legacy password deadline. Use password recovery to set a new password")
 	case err != nil:
 		refund()
 		httpx.WriteInternal(w, r, h.log, err)
@@ -321,6 +327,8 @@ func (h *Handler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := h.svc.LoginWithCode(r.Context(), in.Identifier, in.Code, optional(in.DeviceName))
 	switch {
+	case errors.Is(err, ErrPasswordUpgradeRequired):
+		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired, "use password recovery to set a new password and verify this email")
 	case errors.Is(err, ErrInvalidCode):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidCode, "the email code is wrong, expired or used too many times")
 	case err != nil:
@@ -370,12 +378,18 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+var identityIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
+
 // RequestIdentityVerification 给账号的某一种登录方式发验证码。已经确认过的直接
 // 返回 204，不重复发送；刚发过的返回 429 并给出建议等待秒数；这种登录方式还没有
 // 接上发送通道时返回 501。
 func (h *Handler) RequestIdentityVerification(w http.ResponseWriter, r *http.Request, identityID string) {
 	p := MustPrincipal(r.Context())
-	if delay := h.codeLimits.Take("identity:" + identityID); delay > 0 {
+	if !identityIDPattern.MatchString(identityID) {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this identity is not on the account")
+		return
+	}
+	if delay := h.codeLimits.Take("identity:" + p.UserID); delay > 0 {
 		httpx.TooMany(w, r, delay)
 		return
 	}
@@ -389,10 +403,14 @@ func (h *Handler) RequestIdentityVerification(w http.ResponseWriter, r *http.Req
 	}
 }
 
-// ConfirmIdentityVerification 校验验证码并把那种登录方式标为已确认。
+// ConfirmIdentityVerification 校验验证码，首次认领旧账号需要重设密码。
 func (h *Handler) ConfirmIdentityVerification(w http.ResponseWriter, r *http.Request, identityID string) {
 	p := MustPrincipal(r.Context())
-	if delay := h.codeLimits.Take("confirm:" + identityID); delay > 0 {
+	if !identityIDPattern.MatchString(identityID) {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this identity is not on the account")
+		return
+	}
+	if delay := h.codeLimits.Take("confirm:" + p.UserID); delay > 0 {
 		httpx.TooMany(w, r, delay)
 		return
 	}
@@ -402,6 +420,8 @@ func (h *Handler) ConfirmIdentityVerification(w http.ResponseWriter, r *http.Req
 	}
 	err := h.svc.ConfirmIdentityVerification(r.Context(), p, identityID, in.Code)
 	switch {
+	case errors.Is(err, ErrPasswordUpgradeRequired):
+		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired, "use password recovery to set a new password and verify this email")
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, ErrNotFound):
@@ -456,6 +476,8 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.svc.ResetPassword(r.Context(), in.Identifier, in.Code, in.NewPassword)
 	switch {
+	case errors.Is(err, errPasswordBusy):
+		httpx.TooMany(w, r, 1)
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, ErrInvalidInput):
@@ -530,6 +552,9 @@ func (h *Handler) confirmPassword(w http.ResponseWriter, r *http.Request, passwo
 		return false
 	}
 	switch err := check(r.Context(), p, password); {
+	case errors.Is(err, errPasswordBusy):
+		refund()
+		httpx.TooMany(w, r, 1)
 	case err == nil:
 		refund()
 		return true
@@ -566,7 +591,7 @@ func (h *Handler) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 // CreateAPIKey 签发一把模型代理密钥。签发是把短期凭据换成永久凭据的一步：只凭
-// 一个访问令牌就能签出不过期的密钥，退出登录与刷新令牌重放都撤不掉它，所以请求
+// 一个访问令牌就能签出不过期的密钥，普通退出登录不会撤销密钥，所以请求
 // 里必须再提交一次当前密码，与删号、清空云端数据共用按账号的失败预算。密码错误
 // 回 401，预算用完回 429，有效密钥达到上限回 409，先撤销旧的再签发。明文只在
 // 这次响应里出现，服务端只留摘要。
@@ -575,11 +600,18 @@ func (h *Handler) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
 		return
 	}
-	if !h.confirmPassword(w, r, in.Password, h.svc.VerifyCurrentPassword) {
+	var expectedHash string
+	if !h.confirmPassword(w, r, in.Password, func(ctx context.Context, p Principal, password string) error {
+		var err error
+		expectedHash, err = h.svc.currentPasswordHash(ctx, p, password)
+		return err
+	}) {
 		return
 	}
-	key, secret, err := h.svc.CreateAPIKey(r.Context(), MustPrincipal(r.Context()), in.Name)
+	key, secret, err := h.svc.createAPIKey(r.Context(), MustPrincipal(r.Context()), in.Name, expectedHash)
 	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "")
 	case errors.Is(err, ErrInvalidInput):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "name must be at most 64 characters")
 	case errors.Is(err, ErrKeyLimit):

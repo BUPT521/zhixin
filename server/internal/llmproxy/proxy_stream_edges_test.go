@@ -67,6 +67,11 @@ func TestResponsesValidationAndBudgetPaths(t *testing.T) {
 		name string
 		body string
 	}{
+		{"不支持的条目", `{"model":"chat","input":[{"type":"item_reference","id":"item"}]}`},
+		{"未绑定的文件", `{"model":"chat","input":[{"role":"user","content":[{"type":"input_file","file_id":"file"}]}]}`},
+		{"未绑定的图片", `{"model":"chat","input":[{"role":"user","content":[{"type":"input_image","file_id":"file"}]}]}`},
+		{"外部图片", `{"model":"chat","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/p.png"}]}]}`},
+		{"工具结果格式", `{"model":"chat","input":[{"type":"function_call_output","call_id":"call","output":[{"type":"input_text","text":42}]}]}`},
 		{"input非数组", `{"model":"chat","input":"hi"}`},
 		{"instructions非字符串", `{"model":"chat","input":[],"instructions":123}`},
 		{"tools非function", `{"model":"chat","input":[],"tools":[{"type":"code"}]}`},
@@ -88,7 +93,7 @@ func TestResponsesValidationAndBudgetPaths(t *testing.T) {
 	pNoCap := newChatUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {}, func(_ *config.LLMConfig, m *ModelRecord) {
 		m.Routes[0].SupportsImages = false
 	}, q)
-	if rec := callResponses(t.Context(), pNoCap, `{"model":"chat","input":[{"role":"user","content":[{"type":"input_image"}]}]}`, RequestOptions{}); rec.Code != http.StatusBadGateway {
+	if rec := callResponses(t.Context(), pNoCap, `{"model":"chat","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`, RequestOptions{}); rec.Code != http.StatusBadGateway {
 		t.Fatalf("缺少图片能力期望 502，得到 %d", rec.Code)
 	}
 
