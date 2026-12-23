@@ -627,7 +627,7 @@ void main() {
     expect(find.byType(OnboardingPage), findsNothing);
   });
 
-  testWidgets('登录成功之后子树重建仍停在外观，此前选的外观保留', (tester) async {
+  testWidgets('登录成功之后子树重建显示已登录，此前选的外观保留', (tester) async {
     final spaces = AppSpaces(
       AppPaths(directory.path, cacheDir: directory.path),
     );
@@ -676,7 +676,7 @@ void main() {
       register: true,
     );
     await tester.tap(find.widgetWithText(forui.FButton, '注册'));
-    await pumpUntil(tester, find.text('选择外观'));
+    await pumpUntil(tester, find.text('账号已登录'));
 
     // 换空间之后的新应用根还在开库，收尾前等它就绪，tearDown 才能关干净。
     scope = tester.state<AppScopeState>(find.byType(AppScope));
@@ -703,99 +703,80 @@ void main() {
     });
   });
 
-  testWidgets('登录成功之后按重建后的登录态到外观，只登录一次', (tester) async {
+  /// 在假服务端建好账号并从引导登录，停在已登录的样子。
+  Future<void> signInFromOnboarding(WidgetTester tester, String email) async {
     final spaces = AppSpaces(
       AppPaths(directory.path, cacheDir: directory.path),
     );
-    const email = 'login-onboarding@example.com';
     await tester.runAsync(() => seedAccountOnServer(email));
     await openApp(tester, spaces: spaces);
     await agreeInConsent(tester);
-
     await enterCredentials(tester, email: email);
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await pumpUntil(tester, find.text('选择外观'));
-
+    await pumpUntil(tester, find.text('账号已登录'));
     // 换空间之后的新应用根还在开库，收尾前等它就绪，tearDown 才能关干净。
     scope = tester.state<AppScopeState>(find.byType(AppScope));
     await waitReady(tester, scope!);
+    await pumpUntil(tester, find.text(email));
     await settle(tester);
+  }
 
-    expect(find.text('登录'), findsNothing, reason: '重建之后不再退回登录页');
-    expect(
-      find.widgetWithText(forui.FButton, '登录'),
-      findsNothing,
-      reason: '外观页没有登录表单',
-    );
-    expect(find.text('账号已登录，选完外观就能开始使用。'), findsOneWidget);
-    expect(server.loginRequests, 1, reason: '登录成功之后没有再次登录');
+  testWidgets('登录之后登录页换成已登录的样子，继续进入外观并可以返回', (tester) async {
+    const email = 'login-onboarding@example.com';
+    await signInFromOnboarding(tester, email);
+
+    expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
+    expect(find.byType(EditableText), findsNothing, reason: '已登录时不再显示表单');
+    expect(find.widgetWithText(forui.FButton, '先在本机用'), findsNothing);
+    expect(find.widgetWithText(forui.FButton, '重新登录'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '继续'));
+    await pumpUntil(tester, find.text('选择外观'));
+    await settle(tester);
+    expect(find.text('账号已登录'), findsNothing, reason: '外观页不再重复登录状态');
     await tester.runAsync(() async {
       final record = await OnboardingStore(directory.path).read();
       expect(record.stage, OnboardingStage.appearance);
+      expect(record.agreed, isTrue);
       expect(record.completed, isFalse, reason: '还要走完外观这一步');
     });
+
+    await tester.tap(find.widgetWithText(forui.FButton, '上一步'));
+    await settle(tester);
+    expect(find.text('账号已登录'), findsOneWidget, reason: '返回看到的仍是已登录');
+    expect(find.text(email), findsOneWidget);
+    expect(server.loginRequests, 1, reason: '全程只登录一次');
   });
 
-  testWidgets('登录成功后外观页不能划回、点回或按返回键回到登录页', (tester) async {
-    final spaces = AppSpaces(
-      AppPaths(directory.path, cacheDir: directory.path),
-    );
-    const email = 'login-stays-signed-in@example.com';
-    await tester.runAsync(() => seedAccountOnServer(email));
-    await openApp(tester, spaces: spaces);
-    await agreeInConsent(tester);
+  testWidgets('已登录时可以放弃重新登录，也可以换成另一个账号', (tester) async {
+    const first = 'first-onboarding@example.com';
+    const second = 'second-onboarding@example.com';
+    await tester.runAsync(() => seedAccountOnServer(second));
+    await signInFromOnboarding(tester, first);
+    final firstSpace = scope!.spaceId;
 
-    await enterCredentials(tester, email: email);
+    await tester.tap(find.widgetWithText(forui.FButton, '重新登录'));
+    await settle(tester);
+    expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '先在本机用'), findsNothing);
+    await tester.tap(find.widgetWithText(forui.FButton, '继续用当前账号'));
+    await settle(tester);
+    expect(find.text(first), findsOneWidget, reason: '放弃之后原账号仍然登录');
+    expect(server.loginRequests, 1);
+
+    await tester.tap(find.widgetWithText(forui.FButton, '重新登录'));
+    await settle(tester);
+    await enterCredentials(tester, email: second);
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await pumpUntil(tester, find.text('选择外观'));
+    await pumpUntil(tester, find.text('账号已登录'));
     scope = tester.state<AppScopeState>(find.byType(AppScope));
     await waitReady(tester, scope!);
     await settle(tester);
 
-    expect(find.text('账号已登录，选完外观就能开始使用。'), findsOneWidget);
-    expect(find.text('上一步'), findsNothing, reason: '已经登录，外观页没有上一步');
-
-    // 右划：登录步骤已经完成，页面不跟手，也不会切回登录表单。
-    final topLeft = tester.getTopLeft(find.byType(TabSlideStack));
-    final swipe = await tester.startGesture(topLeft + const Offset(60, 60));
-    await swipe.moveBy(const Offset(90, 0));
-    await swipe.moveBy(const Offset(90, 0));
-    await tester.pump();
-    expect(find.text('选择外观'), findsOneWidget, reason: '右划途中仍停在外观页');
-    await swipe.up();
-    await settle(tester);
-    expect(find.text('选择外观'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
-    expect(find.text('上一步'), findsNothing);
-
-    // 顶部第一个进度点也只表示登录已完成，点它不会回到登录页。
-    await tester.tap(find.byKey(const ValueKey('onboarding-step-0')));
-    await settle(tester);
-    expect(find.text('选择外观'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
-    expect(find.text('账号已登录，选完外观就能开始使用。'), findsOneWidget);
-
-    // 系统返回键在没有上一步时结束引导进程，不显示未登录的登录表单。
-    final calls = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        calls.add(call.method);
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
-    await tester.binding.handlePopRoute();
-    await settle(tester);
-    expect(calls, contains('SystemNavigator.pop'));
-    expect(find.text('选择外观'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
-    expect(server.loginRequests, 1, reason: '全程只登录一次');
+    expect(find.text('账号已登录'), findsOneWidget);
+    expect(find.text(first), findsNothing);
+    expect(scope!.spaceId, isNot(firstSpace), reason: '两个账号各用自己的空间');
+    expect(server.loginRequests, 2);
   });
 
   testWidgets('忘记密码不再二次询问，直接打开重设表单', (tester) async {

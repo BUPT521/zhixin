@@ -25,9 +25,9 @@ enum OnboardingEntry {
 /// 步骤写进 [OnboardingStore]：登录会在请求途中换空间，等登录返回再记已经来不及，
 /// 重建之后按记下的步骤与当前登录态继续。
 ///
-/// 登录成功之后登录这一步已经完成，不再作为可以返回的上一页：外观页的返回、
-/// 右划与顶部第一个进度点都不再回到登录表单。[signedIn] 为真时外观页是引导的
-/// 第一步，退出应用后下次启动仍从外观继续。
+/// 登录成功之后停在登录这一步，由页面换成已登录的样子，用户确认账号之后再进入
+/// 外观；从外观返回看到的也是已登录的样子，可以在那里重新登录。已经登录时退出
+/// 应用，下次启动从外观继续。
 class OnboardingController extends ChangeNotifier {
   OnboardingController({
     required this.store,
@@ -92,8 +92,7 @@ class OnboardingController extends ChangeNotifier {
 
   OnboardingStage get stage => _stage;
 
-  /// 这台设备当前是否已经登录知新服务。登录成功后，登录步骤不再出现在可返回的
-  /// 步骤里；只在本机使用时保持为假。
+  /// 这台设备当前是否已经登录知新服务；登录这一步据此显示表单或已登录的样子。
   bool get signedIn => _signedIn;
 
   /// 在首页补一次同意：老用户升级或者须知版本变了。
@@ -144,28 +143,24 @@ class OnboardingController extends ChangeNotifier {
     await _enter(OnboardingStage.appearance);
   }
 
-  /// 登录成功：记下已经登录并进入外观这一步。
+  /// 记下当前登录态，不换步骤。
   ///
-  /// 换空间时调用方已经卸载，推进发生在重建之后按登录态检查的这一处；不换空间
-  /// 的装配（测试）里由登录表单的回调调用。
-  Future<void> loginSucceeded() async {
-    final changed = !_signedIn;
-    _signedIn = true;
-    if (_stage == OnboardingStage.login) {
-      await _enter(OnboardingStage.appearance);
-    } else if (changed) {
-      notifyListeners();
-    }
+  /// 登录换空间之后由应用根部调用，重建出来的页面第一帧就是已登录的样子；页面
+  /// 读到账号快照之后再按实际会话核对一次。
+  void updateSignedIn(bool value) {
+    if (_signedIn == value) return;
+    _signedIn = value;
+    notifyListeners();
   }
+
+  /// 已经登录时从登录这一步进入外观。
+  Future<void> continueSignedIn() => _enter(OnboardingStage.appearance);
 
   /// 返回上一步会去的那一步。
   ///
-  /// 只在本机使用时，外观页的上一页是登录页；已经登录时登录步骤已经完成，
-  /// 外观页没有上一页，页面据此隐藏“上一步”并拒绝右划或点回登录。
+  /// 外观页的上一页始终是登录页，登录页没有上一页。
   OnboardingStage? get previousStage =>
-      _stage == OnboardingStage.appearance && !_signedIn
-      ? OnboardingStage.login
-      : null;
+      _stage == OnboardingStage.appearance ? OnboardingStage.login : null;
 
   /// 返回上一步；第一页由页面负责退出应用。
   ///

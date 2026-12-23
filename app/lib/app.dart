@@ -300,8 +300,12 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       _spaceSwitchAdoptLocal = false;
       _spaceSwitchLabel = null;
       await _showSpace(id);
-      // 第一次登录把未登录空间改成账号空间，页面随整棵树重建。引导停在哪一步
-      // 已经写进设备文件，新的页面按登录态把登录这一步补成已完成，这里不直接推。
+      // 登录换空间之后页面随整棵树重建：先把登录态交给引导，新页面第一帧就是
+      // 已登录的样子，不等开库读出会话才从表单换过去。
+      final onboarding = _onboarding;
+      if (mounted && onboarding != null && !onboarding.finished) {
+        onboarding.updateSignedIn(id != AppSpaces.local);
+      }
     } catch (error) {
       final previousDb = spaces.pathsFor(previousId).dbPath;
       // adoptLocal 成功时本机目录已经改名到目标空间；后续步骤失败后本机库

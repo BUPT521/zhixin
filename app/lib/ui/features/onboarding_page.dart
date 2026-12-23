@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../application/account_service.dart';
 import 'account_login_form.dart';
 import '../design/accent_picker.dart';
 import '../shared/failure_feedback.dart';
@@ -24,9 +25,8 @@ import '../design/zhixin_toast.dart';
 /// 可以登录，也可以点“先在本机用”不登录进入外观这一步。
 ///
 /// 当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
-/// 文件；第一次登录换本机空间、整棵界面重建之后，新的页面按登录态把登录这一步
-/// 补成已完成，不会再显示登录表单：外观页只保留“完成”，右划、返回键与第一个
-/// 进度点都不会回到登录页。只在本机使用时外观页仍可返回登录页。
+/// 文件。登录成功之后停在登录这一步，表单换成已登录的样子：显示当前账号，底部
+/// 主操作换成“继续”，也可以点“重新登录”换一个账号。外观页随时可以返回这里。
 ///
 /// 两步常驻在一个页面栈里，左右划动与底栏四栏共用 [TabSlideStack]；划动只触发
 /// 这一步的主操作，写设备文件与写完成标记仍由主操作完成。登录页往前划与“先在
@@ -62,6 +62,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
   bool _loginStateChecked = false;
   bool _registerMode = false;
 
+  /// 当前账号的显示名；还没读到时为空，已登录的样子先不写账号名。
+  String _accountLabel = '';
+
+  /// 已经登录、正在用表单重新登录。
+  bool _relogin = false;
+
+  /// 登录这一步是否显示已登录的样子。
+  bool get _showsAccount => _controller.signedIn && !_relogin;
+
   /// 外观这一步点选之后的选中态：滑块与色块的对勾立刻跟着换，控制器等这两下
   /// 动效走完才换主题；为空时按控制器当前的值显示。
   ThemeMode? _appearanceMode;
@@ -82,7 +91,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     super.didChangeDependencies();
     if (_loginStateChecked) return;
     _loginStateChecked = true;
-    unawaited(_advanceIfSignedIn());
+    unawaited(_loadAccount());
   }
 
   @override
@@ -92,23 +101,50 @@ class _OnboardingPageState extends State<OnboardingPage> {
     super.dispose();
   }
 
-  /// 重建之后按当前登录态决定登录这一步是否已经完成。
+  /// 读一次当前账号，决定登录这一步显示表单还是已登录的样子。
   ///
   /// 登录会在请求途中换本机空间，整棵界面子树重建，登录页在返回之前就已经卸载，
   /// 等不到“登录成功”的返回值；新的应用根装配好之后会话已经写进安全存储，读
-  /// 一次登录态就知道这次登录有没有成功。开库失败或读不到时留在登录页，用户
-  /// 可以再试。
-  Future<void> _advanceIfSignedIn() async {
-    if (!mounted || _controller.stage != OnboardingStage.login) return;
+  /// 一次就能拿到账号名。开库失败或读不到时保持当前的样子，用户可以再试。
+  Future<void> _loadAccount() async {
+    if (!mounted) return;
     final scope = AppScope.of(context);
     try {
       await scope.ready;
       final snapshot = await scope.accountServices.account.snapshot();
-      if (!mounted || !snapshot.signedIn) return;
-      await _controller.loginSucceeded();
+      if (!mounted) return;
+      _showAccount(snapshot);
     } catch (_) {
-      // 读不到登录态只影响自动推进，登录页的表单仍然可用。
+      // 读不到账号只影响显示的账号名，表单与继续按钮仍然可用。
     }
+  }
+
+  void _showAccount(AccountSnapshot snapshot) {
+    setState(() {
+      _accountLabel = snapshot.signedIn ? snapshot.displayLabel : '';
+    });
+    _controller.updateSignedIn(snapshot.signedIn);
+  }
+
+  /// 已登录时重新打开登录表单：新的登录成功之前，原来的账号一直有效。
+  void _startRelogin() {
+    if (_busy) return;
+    _identifier.clear();
+    setState(() {
+      _relogin = true;
+      _registerMode = false;
+      _error = null;
+    });
+  }
+
+  /// 放弃重新登录，回到已登录的样子。
+  void _cancelRelogin() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _relogin = false;
+      _registerMode = false;
+      _error = null;
+    });
   }
 
   Future<void> _run(Future<void> Function() action) async {
@@ -293,12 +329,18 @@ class _OnboardingPageState extends State<OnboardingPage> {
       identifier: _identifier.text.trim(),
     );
     if (!mounted) return;
-    await _advanceIfSignedIn();
+    await _loadAccount();
   }
 
   void _handleBack() {
+    if (_controller.stage == OnboardingStage.login &&
+        _controller.signedIn &&
+        _relogin) {
+      _cancelRelogin();
+      return;
+    }
     if (_controller.previousStage == null) {
-      // 登录页，或者登录成功后的外观页，都没有上一步：返回键退出应用。
+      // 登录页没有上一步：返回键退出应用。
       SystemNavigator.pop();
       return;
     }
@@ -308,12 +350,18 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 这一步能不能往前翻；每一步都有主操作，进行中时不接新的操作。
   bool get _canAdvance => !_busy;
 
-  /// 底部按钮与左划共用的前进一步：登录页是本机模式，外观页完成引导。
+  Future<void> _continueSignedIn() => _run(() async {
+    await _controller.continueSignedIn();
+    if (mounted && _relogin) _cancelRelogin();
+  });
+
+  /// 底部按钮与左划共用的前进一步：登录页按登录态继续或进入本机模式，外观页
+  /// 完成引导。
   Future<void> _advance() async {
     if (!_canAdvance) return;
     switch (_controller.stage) {
       case OnboardingStage.login:
-        await _useLocally();
+        await (_controller.signedIn ? _continueSignedIn() : _useLocally());
       case OnboardingStage.appearance:
         await _finish();
     }
@@ -330,7 +378,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   /// 顶部进度点能不能点：往前与这一步的主操作相同；往回只到实际上一步。
-  /// 登录成功之后外观页没有上一步，第一个进度点只显示已完成，不再可点。
   bool _canGoTo(int index) {
     if (_busy) return false;
     final current = _controller.stage.index;
@@ -514,6 +561,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final stage = _controller.stage;
     final canGoBack = _controller.previousStage != null;
     final forward = switch (stage) {
+      // 已经登录时这一步只剩继续；重新登录途中主操作在表单里，底部给出退路。
+      OnboardingStage.login when _showsAccount => _OnboardingPrimaryPill(
+        label: _busyShown ? '正在保存…' : '继续',
+        onPressed: _busyShown ? null : _continueSignedIn,
+      ),
+      OnboardingStage.login when _controller.signedIn => forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        mainAxisSize: MainAxisSize.min,
+        onPress: _busyShown ? null : _cancelRelogin,
+        child: const Text('继续用当前账号'),
+      ),
       // 登录页的主操作是表单里的登录按钮，“先在本机用”只是底部的次要动作：
       // 不拿玻璃主胶囊，避免一眼看过去最显眼的按钮是“不登录”。
       OnboardingStage.login => forui.FButton(
@@ -606,7 +664,122 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
+  /// 登录这一步：没有登录时是表单，登录之后整页换成账号卡，两者淡入淡出。
   Widget _loginStep(BuildContext context) {
+    final motion = context.zhixin.motion;
+    return AnimatedSwitcher(
+      duration: context.motionOf(motion.page),
+      switchInCurve: motion.enter,
+      switchOutCurve: motion.exit,
+      child: KeyedSubtree(
+        key: ValueKey(_showsAccount),
+        child: _showsAccount ? _signedInStep(context) : _loginForm(context),
+      ),
+    );
+  }
+
+  /// 已登录的样子：居中的完成标记、账号名与“重新登录”，不再出现输入框。
+  Widget _signedInStep(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final error = _controller.stage == OnboardingStage.login ? _error : null;
+    return ListView(
+      padding: theme.space.scrollInsets(
+        context,
+        top: theme.space.section * 2,
+        bottom: theme.space.section + 72,
+        includeTop: false,
+        includeBottom: true,
+      ),
+      children: [
+        Center(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const ZhixinMark(size: 88),
+              Positioned(
+                right: -8,
+                bottom: -8,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colors.surface, width: 3),
+                  ),
+                  child: SizedBox.square(
+                    dimension: 34,
+                    child: Icon(
+                      FLucideIcons.check,
+                      size: 18,
+                      color: colors.onPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: theme.space.section),
+        Text(
+          '账号已登录',
+          textAlign: TextAlign.center,
+          style: theme.text.titleLarge,
+        ),
+        SizedBox(height: theme.space.sm),
+        Text(
+          '模型提示与讲解、云端备份与多设备同步都可以使用，选完外观就能开始。',
+          textAlign: TextAlign.center,
+          style: theme.text.bodyMedium.copyWith(color: colors.onSurfaceVariant),
+        ),
+        SizedBox(height: theme.space.section),
+        forui.FCard(
+          child: Padding(
+            padding: EdgeInsets.all(theme.space.lg),
+            child: Row(
+              children: [
+                Icon(FLucideIcons.circleUser, size: 24, color: colors.primary),
+                SizedBox(width: theme.space.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '当前账号',
+                        style: theme.text.bodySmall.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        _accountLabel.isEmpty ? '知新账号' : _accountLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.text.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: theme.space.sm),
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _startRelogin,
+                  child: const Text('重新登录'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (error != null) ...[
+          SizedBox(height: theme.space.md),
+          InlineNotice(message: error),
+        ],
+      ],
+    );
+  }
+
+  Widget _loginForm(BuildContext context) {
+    final relogin = _controller.signedIn;
     return _page(
       context,
       stage: OnboardingStage.login,
@@ -614,12 +787,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
         alignment: Alignment.centerLeft,
         child: ZhixinMark(size: 44),
       ),
-      title: _registerMode ? '注册' : '登录',
+      title: _registerMode ? '注册' : (relogin ? '重新登录' : '登录'),
       // 登录的好处只讲一次：标题下面这一句交代哪些功能要登录，页面上不再另起
       // 一张附注卡重复同一件事，表单与它之间因此只有一处留白。
-      description:
-          '登录之后才能使用模型提示与讲解、云端备份与多设备同步；不登录也可以'
-          '先记录与本机查看。',
+      description: relogin
+          ? '登录成功之后换成新的账号，在这之前当前账号保持登录。'
+          : '登录之后才能使用模型提示与讲解、云端备份与多设备同步；不登录也可以'
+                '先记录与本机查看。',
       children: [
         // 表单不套卡片：输入框自己就是一块卡片色的面，再包一层白卡只是把同一块
         // 面画两遍；去掉之后这一页从上到下是标记、标题、一句说明与表单本身。
@@ -638,7 +812,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
           // 卸载，收尾交给应用根部，这里不再读已经卸载的界面。
           ensureConsent: _ensureConsent,
           onSignedIn: (snapshot, {required register}) async {
-            await _controller.loginSucceeded();
+            if (!mounted) return;
+            FocusManager.instance.primaryFocus?.unfocus();
+            _relogin = false;
+            _registerMode = false;
+            _showAccount(snapshot);
           },
         ),
       ],
@@ -654,28 +832,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
       title: '选择外观',
       description: '深浅色与主题色点选立即生效；不改也可以直接完成，之后在设置里随时可以改。',
       children: [
-        if (_controller.signedIn) ...[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                FLucideIcons.circleCheck,
-                size: 18,
-                color: theme.colors.primary,
-              ),
-              SizedBox(width: theme.space.sm),
-              Expanded(
-                child: Text(
-                  '账号已登录，选完外观就能开始使用。',
-                  style: theme.text.bodyMedium.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: theme.space.md),
-        ],
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
