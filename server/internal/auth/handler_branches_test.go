@@ -128,7 +128,7 @@ func TestHandlerRateLimitBranches(t *testing.T) {
 	h, _, c := setupBranchHandler(t, st)
 	h.byAddr = drainedLimiter("127.0.0.1")
 	h.refreshLimits = drainedLimiter("address:127.0.0.1")
-	h.codeLimits = drainedLimiter("forgot-address:127.0.0.1", "reset-address:127.0.0.1", "identity:i1", "confirm:i1")
+	h.codeLimits = drainedLimiter("forgot-address:127.0.0.1", "reset-address:127.0.0.1", "identity:u1", "confirm:u1")
 	h.clientHost = func(*http.Request) string { return "127.0.0.1" }
 	st.sessionByAccessHash = func(context.Context, string) (Session, error) {
 		return Session{ID: "s1", UserID: "u1", AccessExpires: time.Now().Add(time.Hour)}, nil
@@ -146,8 +146,8 @@ func TestHandlerRateLimitBranches(t *testing.T) {
 		{"/v1/auth/refresh", "", map[string]string{"refresh_token": "r"}},
 		{"/v1/auth/password/forgot", "", map[string]string{"identifier": "a@b.cn"}},
 		{"/v1/auth/password/reset", "", map[string]string{"identifier": "a@b.cn"}},
-		{"/v1/me/identities/i1/verification", "tok", nil},
-		{"/v1/me/identities/i1/verification/confirm", "tok", map[string]string{"code": "000000"}},
+		{"/v1/me/identities/0123456789abcdef0123456789abcdef/verification", "tok", nil},
+		{"/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]string{"code": "000000"}},
 	} {
 		if code := c.JSON(http.MethodPost, tc.path, tc.tok, tc.body, nil); code != http.StatusTooManyRequests {
 			t.Fatalf("%s = %d, want 429", tc.path, code)
@@ -237,10 +237,10 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	check(http.MethodGet, "/v1/me", "tok", nil, 401)
 	st.userByID = func(context.Context, string) (User, error) { return User{}, dbErr }
 	check(http.MethodGet, "/v1/me", "tok", nil, 500)
-	check(http.MethodPost, "/v1/me/identities/i1/verification/confirm", "tok", map[string]any{"bad": 1}, 400)
-	check(http.MethodPost, "/v1/me/identities/i1/verification/confirm", "tok", map[string]string{"code": "000000"}, 404)
+	check(http.MethodPost, "/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]any{"bad": 1}, 400)
+	check(http.MethodPost, "/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]string{"code": "000000"}, 404)
 	st.identity = func(context.Context, string, string) (Identity, error) { return Identity{}, dbErr }
-	check(http.MethodPost, "/v1/me/identities/i1/verification/confirm", "tok", map[string]string{"code": "000000"}, 500)
+	check(http.MethodPost, "/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]string{"code": "000000"}, 500)
 	st.keysByUser = func(context.Context, string) ([]APIKey, error) { return nil, dbErr }
 	check(http.MethodGet, "/v1/me/api-keys", "tok", nil, 500)
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]any{"bad": 1}, 400)

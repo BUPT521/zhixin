@@ -90,6 +90,11 @@ func (s *Service) MaxBytes() int64 { return s.maxBytes }
 // 413 storage_full，而不是两个都按旧的已用量通过检查、一起把账号写超。保存
 // 失败时回滚预留，配额与索引不会留下一次没写成功的上传。
 func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data io.Reader) error {
+	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if rs, ok := s.store.(ReservationStore); ok {
 		_, gen, err := rs.ReserveWithGeneration(ctx, userID, sha, size, s.accountBytes)
 		if err != nil {

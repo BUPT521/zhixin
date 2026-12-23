@@ -77,7 +77,7 @@ func TestPullPageCursorAndGeneration(t *testing.T) {
 	}
 }
 
-// TestPullPageByteBudget 核对按字节预算分页：单行超过预算时每页只给一行并置
+// TestPullPageByteBudget 核对按字节预算分页：超出预算的首行需要明确报错，提升预算后分页并置
 // HasMore，续页从上一行之后接着给，最后一行之后 HasMore 为 false。
 func TestPullPageByteBudget(t *testing.T) {
 	st := newTestStore(t)
@@ -97,9 +97,12 @@ func TestPullPageByteBudget(t *testing.T) {
 		t.Fatalf("推送大行：%+v %v", pushed, err)
 	}
 
+	if page, err := st.PullPage(ctx, "u1", 0, 1, 10, 1000); !errors.Is(err, syncsvc.ErrPullTooLarge) || len(page.Rows) != 0 {
+		t.Fatalf("over-budget first row: %d, %v", len(page.Rows), err)
+	}
 	after := int64(0)
 	for want := 1; want <= 3; want++ {
-		page, err := st.PullPage(ctx, "u1", after, 1, 10, 1000)
+		page, err := st.PullPage(ctx, "u1", after, 1, 10, 3500)
 		if err != nil || len(page.Rows) != 1 {
 			t.Fatalf("第 %d 页应只给一行：%+v %v", want, page, err)
 		}

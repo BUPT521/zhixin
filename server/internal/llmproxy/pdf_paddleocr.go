@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -326,9 +327,25 @@ func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string,
 	}
 }
 
+// Only local test adapters may return a plain HTTP result on their own origin.
+func (h *paddleOCRHostedParser) allowResultURL(u *url.URL) bool {
+	if u.User != nil || u.Fragment != "" || u.Hostname() == "" {
+		return false
+	}
+	if h.jobsURL != paddleOCRDefaultJobsURL {
+		jobs, err := url.Parse(h.jobsURL)
+		return err == nil && u.Host == jobs.Host && u.Scheme == jobs.Scheme && (u.Scheme == "https" || (u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()))
+	}
+	if u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	name := strings.ToLower(u.Hostname())
+	return strings.HasSuffix(name, ".bcebos.com") || strings.HasSuffix(name, ".aistudio-app.com") || strings.HasSuffix(name, ".baidubce.com")
+}
+
 func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, want int) ([]string, error) {
 	parsed, err := url.Parse(resultURL)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+	if err != nil || !h.allowResultURL(parsed) {
 		return nil, errors.New("paddleocr result URL is not a valid http(s) URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resultURL, nil)
@@ -338,7 +355,7 @@ func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, wan
 	// 结果地址是对象存储的签名 URL，不能再带上官方 API 的 Bearer 令牌。
 	resp, err := getPaddle(h.downloadClient, req)
 	if err != nil {
-		return nil, fmt.Errorf("download paddleocr result: %w", err)
+		return nil, errors.New("download paddleocr result failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

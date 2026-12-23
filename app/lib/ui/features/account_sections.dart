@@ -441,7 +441,7 @@ extension _AccountSections on _AccountPageState {
               Text(
                 snapshot.contactVerified
                     ? '至少一种登录方式已确认，忘记密码时可以收到验证码。'
-                    : '还没有确认任何登录方式；先确认一种，忘记密码时才能收到重设验证码。',
+                    : '邮箱尚未确认，请退出登录，点击“忘记密码”重设密码并确认邮箱。',
                 style: theme.text.bodySmall.copyWith(
                   color: snapshot.contactVerified
                       ? theme.colors.onSurfaceVariant
@@ -470,7 +470,7 @@ extension _AccountSections on _AccountPageState {
                 children: [
                   SectionHeading(
                     title: '确认登录方式',
-                    subtitle: '验证码发到这条登录方式，十分钟内有效；确认之后找回密码才能用。',
+                    subtitle: '重设密码时请另行获取找回验证码，以下验证码仅用于确认登录方式。',
                   ),
                   forui.FCard(
                     child: Padding(

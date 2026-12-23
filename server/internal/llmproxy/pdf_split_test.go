@@ -1,10 +1,27 @@
 package llmproxy
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
 func TestPhysicalSubset(t *testing.T) {
@@ -44,5 +61,256 @@ with pdf.PdfDocument(sys.argv[1]) as doc:
 	}
 	if _, err := os.Stat(source + ".part-3"); !os.IsNotExist(err) {
 		t.Fatal("temporary subset left behind")
+	}
+}
+
+type concurrencyTrackingParser struct {
+	active  atomic.Int32
+	peak    atomic.Int32
+	failNth int32
+	delay   time.Duration
+	started atomic.Int32
+}
+
+func (p *concurrencyTrackingParser) ParsePDF(ctx context.Context, _, _ string, _ io.Reader, _ int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
+	cur := p.active.Add(1)
+	defer p.active.Add(-1)
+	for {
+		prev := p.peak.Load()
+		if cur <= prev || p.peak.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	n := p.started.Add(1)
+	if p.delay > 0 {
+		select {
+		case <-time.After(p.delay):
+		case <-ctx.Done():
+			return PdfParsedOutput{}, ctx.Err()
+		}
+	}
+	if p.failNth > 0 && n == p.failNth {
+		return PdfParsedOutput{}, errors.New("simulated split failure")
+	}
+	pages := make([]api.PdfParsePage, 0, pageTo-pageFrom+1)
+	for pno := pageFrom; pno <= pageTo; pno++ {
+		pages = append(pages, api.PdfParsePage{PageNo: pno, Content: "parsed"})
+	}
+	return PdfParsedOutput{Pages: pages}, nil
+}
+
+func TestParsePDFRangesConcurrencyLimitTwoAndPartialCache(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	scriptDir := t.TempDir()
+	source := filepath.Join(scriptDir, "book.pdf")
+	if err := os.WriteFile(source, []byte("%PDF-1.4\nfake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZHIXIN_PDF_PYTHON", fakePDFWorkerExecutable(t, false))
+
+	parser := &concurrencyTrackingParser{delay: 25 * time.Millisecond, failNth: 2}
+	spans := []pdfRange{{1, 1}, {2, 2}, {3, 3}, {4, 4}}
+	var saved []int
+	err := parsePDFRanges(t.Context(), parser, "u", "hash", source, nil, spans, func(span pdfRange, out PdfParsedOutput) error {
+		saved = append(saved, span.first)
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "simulated split failure") {
+		t.Fatalf("expected simulated failure, got %v", err)
+	}
+	if peak := parser.peak.Load(); peak > 2 {
+		t.Fatalf("expected max concurrency 2, observed %d", peak)
+	}
+	// Sibling span 1 succeeded and must still be saved even though span 2 failed.
+	foundOne := false
+	for _, n := range saved {
+		if n == 1 {
+			foundOne = true
+		}
+	}
+	if !foundOne {
+		t.Fatalf("expected successful sibling span 1 to be cached, saved=%v", saved)
+	}
+}
+
+func TestParsePDFHostedMemoryBudgetScaling(t *testing.T) {
+	// Small PDF reserves 2*size + 64 MiB rather than fixed 100 MiB + 64 MiB.
+	small := int64(2 << 20)
+	if got, want := pdfHostedReserveBytes(small), int64(2*small+paddleOCRMaxResultBytes); got != want {
+		t.Fatalf("small hosted reserve = %d, want %d", got, want)
+	}
+	// 512 MiB textbook caps upload buffers at 2*50 MiB + 64 MiB = 164 MiB.
+	large := int64(maxPDFSourceBytes)
+	if got, want := pdfHostedReserveBytes(large), int64(2*paddleOCRMaxPDFBytes+paddleOCRMaxResultBytes); got != want {
+		t.Fatalf("512 MiB hosted reserve = %d, want %d", got, want)
+	}
+	// Verify >512 MiB attachment is rejected before reserving memory.
+	sha := strings.Repeat("a", 64)
+	cfg := config.LLMConfig{
+		DailyMicroYuan:         12000,
+		MicroYuanPerPoint:      2000,
+		PDFParserPageMicroYuan: 2000,
+		PDFParserProvider:      "paddleocr",
+		PaddleOCRToken:         "tok",
+		MaxInstanceBytes:       512 << 20,
+	}
+	blobs := &statOnlyPDFBlobs{sizes: map[string]int64{sha: maxPDFSourceBytes + 1}}
+	proxy := NewRoutedHandler(cfg, nil, &pdfFakeQuota{limit: 12000}, nil, time.UTC, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	proxy.SetPDFParser(blobs, nil, nil)
+	rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": sha, "page_from": 1, "page_to": 1})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for >512 MiB attachment, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Verify exact 512 MiB size passes the guard and rejects only when memory budget is too tight.
+	blobs.sizes[sha] = maxPDFSourceBytes
+	proxy.mem = newByteBudget(pdfHostedReserveBytes(maxPDFSourceBytes) - 1)
+	rec = callPDFTestHandler(t, proxy, map[string]any{"sha256": sha, "page_from": 1, "page_to": 1})
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when hosted budget is 1 byte short, got %d %s", rec.Code, rec.Body.String())
+	}
+	if proxy.mem.inUse() != 0 {
+		t.Fatalf("expected 0 leaked bytes, got %d", proxy.mem.inUse())
+	}
+}
+
+func TestExtractPDFSanitizesStderrAndParsePDFLogsDiagnostics(t *testing.T) {
+	cleaned := sanitizePDFDiag("ERROR /tmp/zhixin-pdf-999999 Bearer secret-tok token=abc123 boom")
+	for _, forbidden := range []string{"zhixin-pdf-999999", "secret-tok", "abc123"} {
+		if strings.Contains(cleaned, forbidden) {
+			t.Fatalf("sanitized diag leaked %q: %q", forbidden, cleaned)
+		}
+	}
+	if !strings.Contains(cleaned, "<pdf-tmp>") || !strings.Contains(cleaned, "<redacted>") || !strings.Contains(cleaned, "boom") {
+		t.Fatalf("unexpected sanitized diag: %q", cleaned)
+	}
+
+	var logBuf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	pdfBytes := []byte("%PDF-1.4\ndiag-test")
+	sum := sha256.Sum256(pdfBytes)
+	sha := hex.EncodeToString(sum[:])
+	cfg := config.LLMConfig{
+		DailyMicroYuan:         12000,
+		MicroYuanPerPoint:      2000,
+		PDFParserPageMicroYuan: 2000,
+	}
+	proxy := NewRoutedHandler(cfg, nil, &pdfFakeQuota{limit: 12000}, nil, time.UTC, log)
+	proxy.SetPDFParser(&pdfFakeBlobs{files: map[string][]byte{sha: pdfBytes}}, nil, failingPDFParser{err: errors.New("pdfium crash Bearer my-secret")})
+	body, _ := json.Marshal(map[string]any{"sha256": sha, "page_from": 1, "page_to": 1})
+	req := httptest.NewRequest(http.MethodPost, "/v1/materials/pdf/parse", bytes.NewReader(body)).WithContext(
+		auth.WithPrincipal(context.Background(), auth.Principal{UserID: "u1", ContactVerified: true}),
+	)
+	rec := httptest.NewRecorder()
+	proxy.ParsePDF(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "pdfium") || strings.Contains(rec.Body.String(), "my-secret") {
+		t.Fatalf("client response leaked internal diagnostics: %s", rec.Body.String())
+	}
+	logged := logBuf.String()
+	if !strings.Contains(logged, "pdf parse failed") || strings.Contains(logged, "pdfium crash") || strings.Contains(logged, "my-secret") {
+		t.Fatalf("expected sanitized diagnostic log, got: %s", logged)
+	}
+
+	// Verify extractPDF captures and sanitizes worker stderr on failure.
+	t.Setenv("ZHIXIN_PDF_PYTHON", fakePDFWorkerExecutable(t, true))
+	target := filepath.Join(t.TempDir(), "part.pdf")
+	_, err := extractPDF(t.Context(), "source.pdf", target, 1, 2)
+	if err == nil || !strings.Contains(err.Error(), "pdfium oom") || !strings.Contains(err.Error(), "<pdf-tmp>") || strings.Contains(err.Error(), "tok-xyz") {
+		t.Fatalf("expected sanitized stderr from extractPDF, got: %v", err)
+	}
+}
+
+type failingPDFParser struct{ err error }
+
+func (f failingPDFParser) ParsePDF(context.Context, string, string, io.Reader, int64, int, int) (PdfParsedOutput, error) {
+	return PdfParsedOutput{}, f.err
+}
+
+type statOnlyPDFBlobs struct{ sizes map[string]int64 }
+
+func (s *statOnlyPDFBlobs) Stat(_ context.Context, _, sha string) (int64, error) {
+	n, ok := s.sizes[sha]
+	if !ok {
+		return 0, errors.New("not found")
+	}
+	return n, nil
+}
+
+func (s *statOnlyPDFBlobs) Open(context.Context, string, string) (io.ReadCloser, int64, error) {
+	return nil, 0, errors.New("unexpected open")
+}
+
+// fakePDFWorkerExecutable compiles a tiny cross-platform helper executable so
+// extractPDF's multiline -c argument is passed verbatim without shell escaping,
+// and mode works even under extractPDF's stripped environment.
+func fakePDFWorkerExecutable(t *testing.T, failStderr bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.go")
+	bin := filepath.Join(dir, "worker")
+	if os.PathSeparator == '\\' {
+		bin += ".exe"
+	}
+	code := `package main
+import "os"
+func main() {
+	args := os.Args
+	if len(args) < 6 || os.Getenv("TMPDIR")=="" {
+		os.Exit(3)
+	}
+	target := args[len(args)-4]
+	first := args[len(args)-3]
+	if err := os.WriteFile(target, []byte("%PDF-1.4\n"), 0o600); err != nil {
+		os.Exit(4)
+	}
+	_, _ = os.Stdout.WriteString(first + "\n")
+}
+`
+	if failStderr {
+		code = `package main
+import "os"
+func main() {
+	_, _ = os.Stderr.WriteString("pdfium oom at /tmp/zhixin-pdf-42 token=tok-xyz\n")
+	os.Exit(2)
+}
+`
+	}
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake pdf worker: %v\n%s", err, out)
+	}
+	return bin
+}
+
+type cancelSiblingParser struct {
+	started atomic.Int32
+	stopped atomic.Bool
+}
+
+func (p *cancelSiblingParser) ParsePDF(ctx context.Context, _, _ string, _ io.Reader, _ int64, _, _ int) (PdfParsedOutput, error) {
+	if p.started.Add(1) == 2 {
+		return PdfParsedOutput{}, errors.New("first failure")
+	}
+	select {
+	case <-ctx.Done():
+		p.stopped.Store(true)
+		return PdfParsedOutput{}, ctx.Err()
+	case <-time.After(5 * time.Second):
+		return PdfParsedOutput{}, errors.New("waited for sibling cancellation")
+	}
+}
+
+func TestPDFRangeFailureCancelsInFlightSibling(t *testing.T) {
+	t.Setenv("ZHIXIN_PDF_PYTHON", fakePDFWorkerExecutable(t, false))
+	p := &cancelSiblingParser{}
+	source := filepath.Join(t.TempDir(), "book.pdf")
+	err := parsePDFRanges(t.Context(), p, "u", "sha", source, nil, []pdfRange{{1, 1}, {2, 2}}, func(pdfRange, PdfParsedOutput) error { return nil })
+	if err == nil || err.Error() != "first failure" || !p.stopped.Load() {
+		t.Fatalf("err=%v canceled=%v", err, p.stopped.Load())
 	}
 }

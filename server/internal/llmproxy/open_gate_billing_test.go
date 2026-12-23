@@ -33,7 +33,7 @@ func TestOpenGateQuotaExceededReportsPoints(t *testing.T) {
 	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, chat, &p); code != http.StatusTooManyRequests {
 		t.Fatalf("没有购买积分时应回 429，得到 %d", code)
 	}
-	if p.Code != string(httpx.CodeQuotaExceeded) || p.Extra["reason"] != string(QuotaReasonPoints) {
+	if len(p.Extra) != 1 || p.Code != string(httpx.CodeQuotaExceeded) || p.Extra["reason"] != string(QuotaReasonPoints) {
 		t.Fatalf("开放门 429 应写 quota_exceeded 与 points，得到 %+v", p)
 	}
 	// 同一账号走应用门时，原因仍是应用门的口径（免费额度用完且没有积分）。

@@ -115,16 +115,47 @@ func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, Info, error) 
 	return obj, Info{Size: st.Size, ContentType: st.ContentType}, nil
 }
 
+// OpenRange reads an inclusive byte range [start, end] (end < 0 reads to EOF).
+// Info.Size always reports the full object size.
+func (s *S3) OpenRange(ctx context.Context, key string, start, end int64) (io.ReadCloser, Info, error) {
+	if start < 0 || (end >= 0 && end < start) {
+		return nil, Info{}, errors.New("objectstore: invalid byte range")
+	}
+	st, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{})
+	if err != nil {
+		return nil, Info{}, mapNotFound(err)
+	}
+	if start >= st.Size {
+		return nil, Info{Size: st.Size, ContentType: st.ContentType}, errors.New("objectstore: byte range out of bounds")
+	}
+	if end < 0 || end >= st.Size {
+		end = st.Size - 1
+	}
+	opts := minio.GetObjectOptions{}
+	if err := opts.SetRange(start, end); err != nil {
+		return nil, Info{}, err
+	}
+	obj, err := s.client.GetObject(ctx, s.bucket, key, opts)
+	if err != nil {
+		return nil, Info{}, mapNotFound(err)
+	}
+	return obj, Info{Size: st.Size, ContentType: st.ContentType}, nil
+}
+
 func (s *S3) Stat(ctx context.Context, key string) (Info, error) {
 	st, err := s.client.StatObject(ctx, s.bucket, key, minio.StatObjectOptions{})
 	if err != nil {
 		return Info{}, mapNotFound(err)
 	}
-	return Info{Size: st.Size, ContentType: st.ContentType}, nil
+	return Info{Size: st.Size, ContentType: st.ContentType, ModTime: st.LastModified, ETag: st.ETag, VersionID: st.VersionID}, nil
 }
 
 func (s *S3) Remove(ctx context.Context, key string) error {
-	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+	return s.removeVersion(ctx, key, "")
+}
+
+func (s *S3) removeVersion(ctx context.Context, key, version string) error {
+	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{VersionID: version}); err != nil {
 		return fmt.Errorf("objectstore: 删除失败: %w", err)
 	}
 	return nil
@@ -179,7 +210,7 @@ func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
 		if obj.Err != nil {
 			return nil, fmt.Errorf("objectstore: 列出前缀 %q 失败: %w", prefix, obj.Err)
 		}
-		out = append(out, Object{Key: obj.Key, ModTime: obj.LastModified})
+		out = append(out, Object{Key: obj.Key, ModTime: obj.LastModified, ETag: obj.ETag})
 	}
 	return out, nil
 }
@@ -206,7 +237,7 @@ func (s *S3) ListPage(ctx context.Context, prefix, after string, limit int) ([]O
 		if obj.Err != nil {
 			return nil, fmt.Errorf("objectstore: 列出前缀 %q 失败: %w", prefix, obj.Err)
 		}
-		out = append(out, Object{Key: obj.Key, ModTime: obj.LastModified})
+		out = append(out, Object{Key: obj.Key, ModTime: obj.LastModified, ETag: obj.ETag})
 		if len(out) >= limit {
 			cancel()
 			break

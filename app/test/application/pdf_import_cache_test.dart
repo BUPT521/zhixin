@@ -13,6 +13,25 @@ ServerPdfParseResult _receipt(String content) => ServerPdfParseResult(
 );
 
 void main() {
+  test('重叠回执优先返回最窄区间，缓存同时限制总字节数', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_pdf_cache_');
+    addTearDown(() => dir.delete(recursive: true));
+    final cache = PdfParseCache(filesDir: () => dir.path);
+    await cache.write('user', 'hash', 1, 64, _receipt('A'));
+    await cache.write('user', 'hash', 2, 4, _receipt('B'));
+    expect((await cache.readBatchCovering('user', 'hash', 3))!.pageFrom, 2);
+    final size = utf8.encode(jsonEncode(_receipt('A').toJson())).length;
+    final bounded = PdfParseCache(filesDir: () => dir.path, maxBytes: size);
+    await bounded.write('user', 'hash', 7, 8, _receipt('C'));
+    await bounded.write('user', 'hash', 9, 10, _receipt('D' * size));
+    final files = await dir
+        .list(recursive: true)
+        .where((f) => f is File)
+        .toList();
+    expect(files, hasLength(1));
+    expect(await bounded.read('user', 'hash', 9, 10), isNull);
+  });
+
   test('取消的 PDF 导入带一句可以直接显示的取消说明', () {
     expect(const PdfImportCancelled().toString(), '已取消 PDF 导入');
   });
@@ -57,25 +76,55 @@ void main() {
     expect((await cache.read('user-1', 'hash-a', 2, 4))!.costPoints, 3);
   });
 
-  test('一批 64 页的逐页回执全部保留，写入中断后仍可复用', () async {
+  test('一批 64 页只写一份整批回执，读取命中后整批删除且不残留文件', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_pdf_cache_');
     addTearDown(() => dir.delete(recursive: true));
     final cache = PdfParseCache(filesDir: () => dir.path);
+    final batch = ServerPdfParseResult(
+      pages: [
+        for (var pageNo = 1; pageNo <= 64; pageNo++)
+          ServerPdfParsePage(pageNo: pageNo, content: '第 $pageNo 页'),
+      ],
+      costPoints: 0,
+    );
 
-    for (var pageNo = 1; pageNo <= 64; pageNo++) {
-      await cache.write(
-        'user',
-        'hash',
-        pageNo,
-        pageNo,
-        _receipt('第 $pageNo 页'),
-      );
-    }
+    await cache.write('user', 'hash', 1, 64, batch);
 
-    for (var pageNo = 1; pageNo <= 64; pageNo++) {
-      final read = await cache.read('user', 'hash', pageNo, pageNo);
-      expect(read?.pages.single.content, '第 $pageNo 页');
-    }
+    final directory = Directory(p.join(dir.path, 'pdf_parse_cache'));
+    final files = await directory
+        .list()
+        .where((entry) => entry is File && entry.path.endsWith('.json'))
+        .toList();
+    expect(files, hasLength(1));
+    final hit = await cache.readBatchCovering('user', 'hash', 42);
+    expect(hit, isNotNull);
+    expect(hit!.pageFrom, 1);
+    expect(hit.pageTo, 64);
+    expect(
+      hit.result.pages.firstWhere((item) => item.pageNo == 42).content,
+      '第 42 页',
+    );
+    expect(await cache.readBatchCovering('user', 'hash', 65), isNull);
+    expect(await cache.readBatchCovering('other', 'hash', 42), isNull);
+
+    await cache.remove('user', 'hash', 1, 64);
+    expect(await cache.readBatchCovering('user', 'hash', 42), isNull);
+  });
+
+  test('损坏的整批回执会被跳过，不影响其他有效回执读取', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_pdf_cache_');
+    addTearDown(() => dir.delete(recursive: true));
+    final cache = PdfParseCache(filesDir: () => dir.path);
+    final directory = Directory(p.join(dir.path, 'pdf_parse_cache'));
+    await directory.create(recursive: true);
+    await File(p.join(directory.path, 'user_hash_1-10.json'))
+        .writeAsString('{broken');
+    await cache.write('user', 'hash', 11, 12, _receipt('有效'));
+
+    expect(await cache.readBatchCovering('user', 'hash', 5), isNull);
+    final valid = await cache.readBatchCovering('user', 'hash', 11);
+    expect(valid?.pageFrom, 11);
+    expect(valid?.pageTo, 12);
   });
 
   test('回执超过保留份数时删掉最久没写的，最近几份仍然命中', () async {

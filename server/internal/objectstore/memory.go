@@ -76,6 +76,28 @@ func (m *Memory) Open(_ context.Context, key string) (io.ReadCloser, Info, error
 	return io.NopCloser(bytes.NewReader(it.data)), Info{Size: int64(len(it.data))}, nil
 }
 
+// OpenRange reads an inclusive byte range [start, end] (end < 0 reads to EOF).
+// Info.Size always reports the full object size.
+func (m *Memory) OpenRange(_ context.Context, key string, start, end int64) (io.ReadCloser, Info, error) {
+	if start < 0 || (end >= 0 && end < start) {
+		return nil, Info{}, errors.New("objectstore: invalid byte range")
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	it, ok := m.items[key]
+	if !ok {
+		return nil, Info{}, ErrNotFound
+	}
+	total := int64(len(it.data))
+	if start >= total {
+		return nil, Info{Size: total}, errors.New("objectstore: byte range out of bounds")
+	}
+	if end < 0 || end >= total {
+		end = total - 1
+	}
+	return io.NopCloser(bytes.NewReader(it.data[start : end+1])), Info{Size: total}, nil
+}
+
 func (m *Memory) Stat(_ context.Context, key string) (Info, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -83,7 +105,7 @@ func (m *Memory) Stat(_ context.Context, key string) (Info, error) {
 	if !ok {
 		return Info{}, ErrNotFound
 	}
-	return Info{Size: int64(len(it.data))}, nil
+	return Info{Size: int64(len(it.data)), ModTime: it.modTime}, nil
 }
 
 func (m *Memory) Remove(_ context.Context, key string) error {

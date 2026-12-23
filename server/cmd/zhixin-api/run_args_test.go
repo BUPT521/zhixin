@@ -15,8 +15,8 @@ func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, n
 func setProductionEnv(t *testing.T, databaseURL string) {
 	t.Helper()
 	t.Setenv("ZHIXIN_DATABASE_URL", databaseURL)
-	t.Setenv("ZHIXIN_CODE_SECRET", "test-code-secret")
-	t.Setenv("ZHIXIN_TELEMETRY_SECRET", "test-telemetry-secret")
+	t.Setenv("ZHIXIN_CODE_SECRET", "test-code-secret-fixture-only-0123456789abcdef01234567")
+	t.Setenv("ZHIXIN_TELEMETRY_SECRET", "test-telemetry-secret-fixture-only-0123456789abcdef01234567")
 	t.Setenv("ZHIXIN_BLOB_DIR", t.TempDir())
 }
 

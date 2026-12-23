@@ -42,8 +42,7 @@ const (
 
 // CloudWrite defines the protections for a write to an account's cloud data.
 type CloudWrite struct {
-	// Upload 表示这条写入按账号限流并预留临时空间，只有备份、附件与提交推送
-	// 三条真正接收请求体的路由为真。
+	// Upload 表示写入按账号限流，Spool 标明是否需要提前预留整个文件的临时空间。
 	Upload bool
 	// RequireVerified 表示写入前要求账号至少有一种登录方式已经确认。它覆盖全部
 	// 云端写入，比 Upload 更宽：快照登记、命名版本与设备名册不占上传配额，但
@@ -54,13 +53,17 @@ type CloudWrite struct {
 }
 
 var cloudWrites = map[string]CloudWrite{
+	"POST /v1/materials/pdf/parse":                 {RequireVerified: true},
 	"POST /v1/backups":                             {Upload: true, RequireVerified: true, Spool: BackupSpool},
 	"PUT /v1/blobs/{sha256}":                       {Upload: true, RequireVerified: true, Spool: AttachmentSpool},
+	"POST /v1/blobs/uploads":                       {Upload: true, RequireVerified: true},
+	"PATCH /v1/blobs/uploads/{upload_id}":          {Upload: true, RequireVerified: true},
+	"DELETE /v1/blobs/uploads/{upload_id}":         {},
 	"POST /v2/sync/push":                           {Upload: true, RequireVerified: true},
 	"POST /v2/sync/rebaseline":                     {Upload: true, RequireVerified: true},
-	"POST /v2/sync/rebaseline/start":               {RequireVerified: true},
+	"POST /v2/sync/rebaseline/start":               {Upload: true, RequireVerified: true},
 	"POST /v2/sync/rebaseline/{session_id}/chunk":  {Upload: true, RequireVerified: true},
-	"POST /v2/sync/rebaseline/{session_id}/commit": {RequireVerified: true},
+	"POST /v2/sync/rebaseline/{session_id}/commit": {Upload: true, RequireVerified: true},
 	"PUT /v1/sync/devices":                         {RequireVerified: true},
 	"DELETE /v1/backups/{id}":                      {},
 	"DELETE /v1/cloud":                             {Exclusive: true},

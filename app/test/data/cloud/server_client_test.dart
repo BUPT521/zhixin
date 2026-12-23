@@ -620,7 +620,15 @@ void main() {
     expect(downloaded.declaredSha256, sha);
     expect(await target.readAsBytes(), bytes);
 
-    await client.backupDelete(tokens.accessToken, uploaded.id);
+    await expectLater(
+      client.backupDelete(tokens.accessToken, uploaded.id, password: 'invalid'),
+      throwsA(isA<ServerProblem>().having((e) => e.status, 'status', 401)),
+    );
+    await client.backupDelete(
+      tokens.accessToken,
+      uploaded.id,
+      password: 'password123',
+    );
     expect(await client.backupList(tokens.accessToken), isEmpty);
   });
 
@@ -1208,10 +1216,10 @@ void main() {
     });
   });
 
-  test('parsePdf 使用独立长超时，不受默认 30 秒限制', () async {
+  test('parsePdf 使用覆盖生产 10 分钟总超时的独立长超时，支持超时与主动取消', () async {
     expect(
       ServerClient.pdfParseTimeout,
-      greaterThan(const Duration(minutes: 2)),
+      greaterThanOrEqualTo(const Duration(minutes: 12)),
     );
     final client = ServerClient(
       baseUrl: 'http://server.test',
@@ -1238,6 +1246,233 @@ void main() {
       pageTo: 1,
     );
     expect(result.pages.single.content, '精细正文');
+
+    final cancelToken = RequestCancelToken();
+    final cancelClient = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        cancelToken.cancel();
+        if (request is http.Abortable) {
+          await request.abortTrigger;
+          throw http.RequestAbortedException(request.url);
+        }
+        return http.StreamedResponse(Stream.value(utf8.encode('{}')), 200);
+      }),
+    );
+    await expectLater(
+      cancelClient.parsePdf(
+        'tok',
+        sha256: 'a' * 64,
+        pageFrom: 1,
+        pageTo: 1,
+        cancelToken: cancelToken,
+      ),
+      throwsA(
+        isA<ServerProblem>().having((e) => e.isCancelled, 'isCancelled', true),
+      ),
+    );
+  });
+
+  test('blobUploadFile 大文件走分片续传并处理 409 偏移同步、进度回调与 404 回退', () async {
+    final size = ServerClient.resumableUploadThreshold + 1024;
+    final bytes = Uint8List.fromList(List<int>.generate(size, (i) => i % 251));
+    final hash = _sha256Of(bytes);
+    final file = await _tempFile(bytes);
+    addTearDown(() => file.parent.delete(recursive: true));
+
+    final staged = <int>[];
+    var patchCount = 0;
+    final progress = <int>[];
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, bodyStream) async {
+        if (request.method == 'POST' &&
+            request.url.path == '/v1/blobs/uploads') {
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                jsonEncode({
+                  'exists': false,
+                  'upload_id': 'a' * 32,
+                  'sha256': hash,
+                  'size': size,
+                  'offset': 0,
+                  'chunk_size': ServerClient.defaultUploadChunkBytes,
+                }),
+              ),
+            ),
+            201,
+            headers: const {'content-type': 'application/json'},
+          );
+        }
+        if (request.method == 'PATCH') {
+          patchCount++;
+          final chunk = await bodyStream.toBytes();
+          final reqOffset = int.parse(request.headers['upload-offset']!);
+          if (patchCount == 2) {
+            // Simulate offset mismatch once to verify client resyncs cleanly.
+            return http.StreamedResponse(
+              Stream.value(
+                utf8.encode(
+                  jsonEncode({
+                    'code': 'conflict',
+                    'extra': {'offset': staged.length},
+                  }),
+                ),
+              ),
+              409,
+              headers: {
+                'content-type': 'application/json',
+                'upload-offset': '${staged.length}',
+              },
+            );
+          }
+          expect(reqOffset, staged.length);
+          staged.addAll(chunk);
+          final done = staged.length == size;
+          return http.StreamedResponse(
+            const Stream.empty(),
+            done ? 201 : 204,
+            headers: {'upload-offset': '${staged.length}'},
+          );
+        }
+        fail('unexpected ${request.method} ${request.url.path}');
+      }),
+    );
+    await client.blobUploadFile(
+      'tok',
+      hash,
+      file,
+      onProgress: (sent, total) {
+        expect(total, size);
+        progress.add(sent);
+      },
+    );
+    expect(staged.length, size);
+    expect(_sha256Of(staged), hash);
+    expect(progress.last, size);
+
+    // Older server returning 404 on /v1/blobs/uploads falls back to PUT.
+    var sawPut = false;
+    final fallbackClient = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, bodyStream) async {
+        if (request.method == 'POST' &&
+            request.url.path == '/v1/blobs/uploads') {
+          return http.StreamedResponse(
+            Stream.value(utf8.encode(jsonEncode({'code': 'not_found'}))),
+            404,
+            headers: const {'content-type': 'application/json'},
+          );
+        }
+        if (request.method == 'PUT' && request.url.path == '/v1/blobs/$hash') {
+          sawPut = true;
+          final uploaded = await bodyStream.toBytes();
+          expect(uploaded.length, size);
+          return http.StreamedResponse(const Stream.empty(), 201);
+        }
+        fail('unexpected ${request.method} ${request.url.path}');
+      }),
+    );
+    await fallbackClient.blobUploadFile('tok', hash, file);
+    expect(sawPut, isTrue);
+  });
+
+  test('附件续传拒绝总长度、区间或 ETag 变化并清理残留', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_range_invalid_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+    final hash = _sha256Of(Uint8List.fromList([1, 2, 3]));
+    for (final range in ['bytes 1-2/4', 'bytes 1-1/3', 'bytes 1-2/3']) {
+      final client = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: MockClient.streaming((request, _) async {
+          if (request.headers['range'] == null) {
+            return http.StreamedResponse(
+              Stream<List<int>>.multi((controller) {
+                controller.add([1]);
+                controller.addError(const SocketException('dropped'));
+                controller.close();
+              }),
+              200,
+              contentLength: 3,
+              headers: {'accept-ranges': 'bytes', 'etag': '"$hash"'},
+            );
+          }
+          return http.StreamedResponse(
+            Stream.value([2, 3]),
+            206,
+            contentLength: 2,
+            headers: {
+              'content-range': range,
+              'etag': range == 'bytes 1-2/3' ? '"other"' : '"$hash"',
+            },
+          );
+        }),
+      );
+      await expectLater(
+        client.blobDownloadFile('tok', hash, target),
+        throwsA(isA<ServerProblem>()),
+      );
+      expect(await target.exists(), isFalse);
+    }
+  });
+
+  test('blobDownloadFile 在流中断后自动带 Range 续传并核对最终哈希', () async {
+    final payload = Uint8List.fromList(
+      List<int>.generate(1000, (i) => i % 256),
+    );
+    final hash = _sha256Of(payload);
+    final dir = await Directory.systemTemp.createTemp('zhixin_range_dl_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+    var attempts = 0;
+    final progress = <int>[];
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        attempts++;
+        if (attempts == 1) {
+          return http.StreamedResponse(
+            Stream<List<int>>.multi((controller) {
+              controller.add(payload.sublist(0, 400));
+              controller.addError(const SocketException('dropped'));
+              controller.close();
+            }),
+            200,
+            contentLength: payload.length,
+            headers: {
+              'accept-ranges': 'bytes',
+              'etag': '"$hash"',
+              'x-content-sha256': hash,
+            },
+          );
+        }
+        if (attempts == 2) throw const SocketException('retry dropped');
+        expect(request.headers['range'], 'bytes=400-');
+        expect(request.headers['if-range'], '"$hash"');
+        return http.StreamedResponse(
+          Stream.value(payload.sublist(400)),
+          206,
+          contentLength: 600,
+          headers: {
+            'content-range': 'bytes 400-999/1000',
+            'accept-ranges': 'bytes',
+            'etag': '"$hash"',
+            'x-content-sha256': hash,
+          },
+        );
+      }),
+    );
+    await client.blobDownloadFile(
+      'tok',
+      hash,
+      target,
+      onProgress: (received, _) => progress.add(received),
+    );
+    expect(attempts, 3);
+    expect(await target.readAsBytes(), payload);
+    expect(progress.last, payload.length);
   });
 }
 

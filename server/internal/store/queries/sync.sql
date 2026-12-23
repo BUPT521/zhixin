@@ -69,6 +69,13 @@ WHERE user_id = sqlc.arg(user_id);
 -- ---- 两阶段分块重建云端 ----
 
 -- 会话编号由数据库生成；开始时确认的世代与头游标留在会话行上，提交时重新核对。
+-- name: ClearExpiredRebaselineForUser :exec
+DELETE FROM sync_rebaseline_session
+WHERE user_id = sqlc.arg(user_id) AND expires_at <= sqlc.arg(cutoff);
+
+-- name: CountRebaselineSessions :one
+SELECT count(*)::bigint FROM sync_rebaseline_session WHERE user_id = sqlc.arg(user_id);
+
 -- name: CreateRebaselineSession :one
 INSERT INTO sync_rebaseline_session (
   user_id, session_id, expected_generation, expected_head, expires_at
@@ -136,26 +143,24 @@ WHERE user_id = sqlc.arg(user_id);
 
 -- name: SyncRowBytes :one
 SELECT COALESCE(
-  sum(COALESCE(pg_column_size(payload), 0)::bigint + octet_length(table_name) + octet_length(row_id) + 128),
+  sum(payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128),
   0
 )::bigint
 FROM sync_row
 WHERE user_id = sqlc.arg(user_id);
 
--- 增量游标分页拉取：REPEATABLE READ 只读事务内调用，按 (user_id, server_seq)
--- 索引顺序取出单页；至少返回第一条超界行，其余按页预算截止，并发重基线与清空不会
--- 夹在两次读取之间。
+-- 按合并后 JSON 的字节数分页，超出预算的行及后续行均不传给客户端。
+-- 历史超大行保留原文，服务层通过游标后仍有数据识别需要恢复的账号。
 -- name: SyncRowsAfterBounded :many
 WITH ordered AS (
   SELECT
     table_name, row_id, server_seq, updated_at, deleted_at, payload,
-    row_number() OVER (ORDER BY server_seq) AS rn,
     sum(
       octet_length(table_name)::bigint
       + octet_length(row_id)::bigint
-      + coalesce(pg_column_size(payload)::bigint, 0)
+      + payload_bytes::bigint
       + 128
-    ) OVER (ORDER BY server_seq)::bigint AS cum_bytes
+    ) OVER (ORDER BY server_seq ROWS UNBOUNDED PRECEDING)::bigint AS cum_bytes
   FROM sync_row
   WHERE user_id = sqlc.arg(user_id)
     AND server_seq > sqlc.arg(after_seq)
@@ -164,7 +169,7 @@ WITH ordered AS (
 )
 SELECT table_name, row_id, server_seq, updated_at, deleted_at, payload
 FROM ordered
-WHERE rn = 1 OR cum_bytes <= sqlc.arg(max_bytes)::bigint + 4096
+WHERE cum_bytes <= sqlc.arg(max_bytes)::bigint
 ORDER BY server_seq;
 
 -- name: HasMoreSyncRowsAfter :one
@@ -204,12 +209,20 @@ FOR UPDATE OF a;
 
 -- ---- 设备名册（ADR-0048） ----
 
+-- name: PruneInactiveSyncDevices :exec
+DELETE FROM sync_device WHERE last_seen < now() - interval '180 days';
+
+-- 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台。
 -- name: TouchSyncDevice :exec
 INSERT INTO sync_device (user_id, device_id, synced_seq, schema_version)
-VALUES (
-  sqlc.arg(user_id), sqlc.arg(device_id),
+SELECT sqlc.arg(user_id)::text, sqlc.arg(device_id)::text,
   least(sqlc.arg(synced_seq)::bigint, sqlc.arg(head)::bigint),
   sqlc.arg(schema_version)::integer
+WHERE EXISTS (
+  SELECT 1 FROM sync_device WHERE user_id = sqlc.arg(user_id) AND device_id = sqlc.arg(device_id)
+) OR (
+  SELECT count(*) < 50 AND count(*) FILTER (WHERE first_seen > now() - interval '1 hour') < 10
+  FROM sync_device WHERE user_id = sqlc.arg(user_id)
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint),

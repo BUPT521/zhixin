@@ -139,3 +139,21 @@ DO UPDATE SET
   cached_tokens = GREATEST(llm_usage.cached_tokens + sqlc.arg(cached_tokens)::bigint, 0),
   attempts = GREATEST(llm_usage.attempts + sqlc.arg(attempts)::bigint, 0),
   failures = GREATEST(llm_usage.failures + sqlc.arg(failures)::bigint, 0);
+
+-- 跨日未核销部分也占用同一钱包。以整积分为单位逐日向上取整，已申请量由余额账本处理。
+-- name: HeldPointsOtherDays :one
+WITH costs AS (
+  SELECT u.day,
+    SUM(CASE WHEN u.api_key_id <> '' THEN u.reserved_micro_yuan + u.cost_micro_yuan ELSE 0 END)
+    + CASE WHEN sqlc.arg(free_limit)::bigint > 0 THEN GREATEST(0,
+       SUM(CASE WHEN u.api_key_id = '' THEN u.reserved_micro_yuan + u.cost_micro_yuan ELSE 0 END)
+       - sqlc.arg(free_limit)::bigint) ELSE 0 END AS due
+  FROM llm_usage AS u
+  WHERE u.user_id = sqlc.arg(user_id) AND u.day <> sqlc.arg(current_day)::date
+    AND (EXISTS (SELECT 1 FROM llm_charge_pending p WHERE p.user_id = u.user_id AND p.day = u.day)
+      OR EXISTS (SELECT 1 FROM llm_usage r WHERE r.user_id = u.user_id AND r.day = u.day AND r.reserved_micro_yuan > 0))
+  GROUP BY u.day
+)
+SELECT COALESCE(SUM(GREATEST(0, ceil(costs.due / sqlc.arg(per_point)::bigint) - COALESCE(
+  (SELECT SUM(c.points) FROM nowpay_charge c WHERE c.user_id = sqlc.arg(user_id) AND c.day = costs.day AND c.status <> 'failed'),0))),0)::bigint AS held
+FROM costs;

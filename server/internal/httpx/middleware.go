@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -41,14 +42,21 @@ func RequestID(next http.Handler) http.Handler {
 // http.Flusher working, which the streaming model proxy depends on.
 type statusRecorder struct {
 	http.ResponseWriter
-	status  int
-	bytes   int64
-	pattern string
+	status    int
+	bytes     int64
+	pattern   string
+	writeIdle bool
 }
 
 // SetPattern records the route matched by net/http. RecordPattern runs inside
 // the generated wrapper, where r.Pattern is already set on the request.
-func (s *statusRecorder) SetPattern(pattern string) { s.pattern = pattern }
+func (s *statusRecorder) SetPattern(pattern string) {
+	s.pattern = pattern
+	switch pattern {
+	case "GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull":
+		s.writeIdle = true
+	}
+}
 
 // RecordPattern passes the matched route to the access log. The generated
 // wrapper runs after net/http has matched a route, so r.Pattern is already set;
@@ -73,6 +81,25 @@ func (s *statusRecorder) WriteHeader(code int) {
 func (s *statusRecorder) Write(b []byte) (int, error) {
 	if s.status == 0 {
 		s.status = http.StatusOK
+	}
+	if s.writeIdle {
+		// Renew only as bytes reach the transport. Do not limit the total transfer time.
+		rc := http.NewResponseController(s.ResponseWriter)
+		n := 0
+		for len(b) > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(60 * time.Second))
+			k, err := s.ResponseWriter.Write(b[:min(len(b), 64<<10)])
+			n += k
+			s.bytes += int64(k)
+			if err != nil {
+				return n, err
+			}
+			if k == 0 {
+				return n, io.ErrShortWrite
+			}
+			b = b[k:]
+		}
+		return n, nil
 	}
 	n, err := s.ResponseWriter.Write(b)
 	s.bytes += int64(n)
@@ -160,6 +187,9 @@ func Recover(log *slog.Logger) func(http.Handler) http.Handler {
 					)
 					if rec, ok := w.(interface{ HeaderWritten() bool }); ok && rec.HeaderWritten() {
 						return
+					}
+					if pending, ok := w.(interface{ discardPending() }); ok {
+						pending.discardPending()
 					}
 					WriteProblem(w, r, http.StatusInternalServerError, CodeInternal, "")
 				}

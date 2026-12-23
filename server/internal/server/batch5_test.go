@@ -18,7 +18,6 @@ import (
 func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 	h := newHarness(t, map[string]string{
 		"ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES": "950",
-		"ZHIXIN_ATTACHMENT_ORPHAN_GRACE":      "1ns",
 	})
 	token := h.signUp("z11-v2@b.cn")
 
@@ -61,9 +60,10 @@ func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 		t.Fatalf("push material ref: %d %+v", code, pushOut)
 	}
 
-	time.Sleep(5 * time.Millisecond)
+	// 后台清理保持生产宽限期，只有本次手动清理使用未来时间。
+	reclaimAt := time.Now().UTC().Add(h.cfg.AttachmentOrphanGrace + time.Hour)
 	syncSvc := syncsvc.NewService(h.stores.Sync, SyncProtocolVersion, ClientSchemaVersion, MinClientSchemaVersion).
-		SetAttachmentGrace(h.cfg.AttachmentOrphanGrace)
+		SetAttachmentGrace(h.cfg.AttachmentOrphanGrace).SetClock(func() time.Time { return reclaimAt })
 	reclaimed, err := syncSvc.ReclaimExpiredOrphans(context.Background())
 	if err != nil || reclaimed != 1 {
 		t.Fatalf("reclaim unreferenced: err=%v reclaimed=%d", err, reclaimed)

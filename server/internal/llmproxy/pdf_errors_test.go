@@ -198,7 +198,7 @@ func TestParsePDFValidationAndGateErrors(t *testing.T) {
 		if rec := callParsePDF(p, validReq, nil); rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("内存预算不足期望 429，得到 %d", rec.Code)
 		}
-		p.mem = newByteBudget(1 << 20)
+		p.mem = newByteBudget((1 << 20) + paddleOCRMaxResultBytes)
 		blob.openErr = errors.New("open fail")
 		if rec := callParsePDF(p, validReq, nil); rec.Code != http.StatusNotFound {
 			t.Fatalf("Open 失败期望 404，得到 %d", rec.Code)

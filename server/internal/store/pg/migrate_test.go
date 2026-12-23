@@ -44,7 +44,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	}
 	changes := json.RawMessage(`[{"table":"memory","row_key":"k1","op":"insert","after":{}}]`)
 
-	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0024 全链路增量迁移。
+	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0026 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_rebaseline_staging, sync_rebaseline_session, sync_row_asset, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
 		`DROP INDEX IF EXISTS attachment_created_idx`,
@@ -95,6 +95,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 		// 0021 给名册加的版本列也要退回，否则重放迁移时会撞上重复列。
 		`ALTER TABLE sync_device DROP COLUMN IF EXISTS schema_version`,
 		`ALTER TABLE llm_provider DROP COLUMN IF EXISTS protocol`,
+		`ALTER TABLE llm_settlement_failure DROP COLUMN IF EXISTS in_flight`,
 		`ALTER TABLE install_active ALTER COLUMN app_version SET DEFAULT '', ALTER COLUMN app_version SET NOT NULL, ALTER COLUMN platform SET DEFAULT '', ALTER COLUMN platform SET NOT NULL`,
 		`INSERT INTO sync_state (user_id, head, trimmed_through) VALUES ('u-mig', 1, 0)`,
 		`INSERT INTO sync_commit (user_id, seq, uid, kind, device_id, schema_version, actor, action, created_at, changes)
@@ -123,8 +124,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 23 {
-		t.Fatalf("应应用 23 个新迁移（0002 至 0024），实际 %d", ran)
+	if ran != 25 {
+		t.Fatalf("应应用 25 个新迁移（0002 至 0026），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)

@@ -158,7 +158,7 @@ func TestPostgresAuthAndSessions(t *testing.T) {
 	if err != nil || gotCode.CodeHash != "hash-1" || gotCode.UserID != u.ID {
 		t.Fatalf("get code: %v %+v", err, gotCode)
 	}
-	if n, err := st.IncrementCodeAttempts(ctx, auth.PurposeVerifyContact, auth.KindEmail, "a@b.cn"); err != nil || n != 1 {
+	if n, err := st.IncrementCodeAttempts(ctx, auth.PurposeVerifyContact, auth.KindEmail, "a@b.cn", "hash-1"); err != nil || n != 1 {
 		t.Fatalf("increment attempts: %v %d", err, n)
 	}
 	if err := st.SetIdentityVerified(ctx, u.ID, identities[0].ID, now); err != nil {
@@ -172,7 +172,7 @@ func TestPostgresAuthAndSessions(t *testing.T) {
 	if byAccess, err := st.SessionByAccessHash(ctx, "ah"); err != nil || !byAccess.ContactVerified {
 		t.Fatalf("会话上的 ContactVerified 应为真：%+v %v", byAccess, err)
 	}
-	if err := st.DeleteCode(ctx, auth.PurposeVerifyContact, auth.KindEmail, "a@b.cn"); err != nil {
+	if err := st.DeleteCode(ctx, auth.PurposeVerifyContact, auth.KindEmail, "a@b.cn", "hash-1"); err != nil {
 		t.Fatalf("delete code: %v", err)
 	}
 	if _, err := st.Code(ctx, auth.PurposeVerifyContact, auth.KindEmail, "a@b.cn"); err != auth.ErrNotFound {

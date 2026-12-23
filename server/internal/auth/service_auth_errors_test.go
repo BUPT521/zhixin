@@ -163,10 +163,9 @@ func TestServiceLoginWithCodeErrorBranches(t *testing.T) {
 		{"identity_db_err", func() {
 			st.identityByIdentifier = func(context.Context, string, string) (Identity, error) { return Identity{}, dbErr }
 		}, dbErr},
-		{"set_verified_err", func() {
+		{"legacy_identity_requires_recovery", func() {
 			st.identityByIdentifier = func(context.Context, string, string) (Identity, error) { return Identity{ID: "i1", UserID: "u1"}, nil }
-			st.setIdentityVerified = func(context.Context, string, string, time.Time) error { return dbErr }
-		}, dbErr},
+		}, ErrPasswordUpgradeRequired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.prep()

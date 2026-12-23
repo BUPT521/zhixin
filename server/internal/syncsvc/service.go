@@ -42,7 +42,7 @@ func NewService(store Store, syncProtocolVersion, clientSchemaVersion, minClient
 
 func (s *Service) SetMaxPullBytes(n int64) *Service {
 	if n > 0 {
-		s.maxPullBytes = min(max(n, int64(MaxRowBytes)), int64(MaxPullBytes))
+		s.maxPullBytes = min(max(n, int64(MaxRowBytes+512)), int64(MaxPullBytes))
 	}
 	return s
 }
@@ -290,6 +290,11 @@ func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
 // PruneLoop 每天清理超出宽限期的未引用云端附件与过期的重基线暂存会话。
 func (s *Service) PruneLoop(ctx context.Context, log *slog.Logger) {
 	prune := func() {
+		if devices, ok := s.store.(interface{ PruneInactiveSyncDevices(context.Context) error }); ok {
+			if err := devices.PruneInactiveSyncDevices(ctx); err != nil {
+				log.Error("prune inactive devices", slog.String("error", err.Error()))
+			}
+		}
 		if removed, err := s.DeleteExpiredRebaselineSessions(ctx); err != nil {
 			log.Error("delete expired rebaseline sessions", slog.String("error", err.Error()))
 		} else if removed > 0 {

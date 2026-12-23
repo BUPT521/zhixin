@@ -115,6 +115,9 @@ func TestOpenGateRateLimitIsIndependent(t *testing.T) {
 	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, chat, &p); code != http.StatusTooManyRequests || p.Code != string(httpx.CodeRateLimited) {
 		t.Fatalf("用尽令牌的密钥应 429 rate_limited，得到 %d %+v", code, p)
 	}
+	if code := env.c.JSON(http.MethodGet, "/v1/open/models", apiKey, nil, nil); code != http.StatusTooManyRequests {
+		t.Fatalf("open model list bypassed exhausted limiter: %d", code)
+	}
 	// 另一把密钥有自己的桶；应用门不受开放门的桶影响。
 	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", otherKey, chat, nil); code != http.StatusOK {
 		t.Fatalf("另一把密钥不应受影响，得到 %d", code)

@@ -21,11 +21,11 @@ void main() {
     expect(problem.userMessage, '云端附件空间已满：已用 2 KB，上限 5 B');
   });
 
-  test('旧密码摘要过了升级截止时说明改用验证码登录后重设', () {
+  test('旧密码或未验证邮箱需要直接通过找回密码完成重设', () {
     const problem = ServerProblem(
       code: 'password_upgrade_required',
       status: 403,
     );
-    expect(problem.userMessage, '当前密码需要升级，请用邮箱验证码登录后重设密码');
+    expect(problem.userMessage, '请从登录页点击“忘记密码”，用邮箱验证码重设密码');
   });
 }

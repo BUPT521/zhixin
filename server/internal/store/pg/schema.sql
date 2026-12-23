@@ -141,6 +141,8 @@ CREATE TABLE sync_row (
   updated_at  TIMESTAMPTZ NOT NULL,
   deleted_at  TIMESTAMPTZ,
   payload     JSONB,
+  payload_bytes INTEGER GENERATED ALWAYS AS (COALESCE(octet_length(payload::text), 0)) STORED NOT NULL,
+  CHECK (payload_bytes <= 2097152),
   PRIMARY KEY (user_id, table_name, row_id)
 );
 CREATE INDEX idx_sync_row_cursor ON sync_row (user_id, server_seq);
@@ -309,12 +311,9 @@ CREATE TABLE llm_instance_usage (
   cost_micro_yuan BIGINT NOT NULL DEFAULT 0
 );
 
--- 结算失败、等待补退的预留（ADR-0086）。结算在事务里失败时写一行，之后补退预留与
--- 删除这一行在同一个事务里完成。reserved_micro_yuan 只有结算会减，结算失败之后如果没有
--- 这份记录，那笔预留再也没有人退，当天的额度就一直被白占，而 `GET /v1/llm/quota`
--- 只显示已结算用量，用户看到的是“没用多少却一直 429”。下一次请求按账号补退，全局
--- 补查按创建时间兜底；账号删除时随外键级联，账号不在了也不需要把这笔额度退给谁。
+-- 按请求编号记录在途预留及结算失败后待释放的额度，提交确认丢失时只允许原编号释放一次。
 CREATE TABLE llm_settlement_failure (
+  in_flight           BOOLEAN NOT NULL DEFAULT FALSE, -- 在途时不可补退，结算后按预留编号删除
   id                  TEXT PRIMARY KEY DEFAULT replace(gen_random_uuid()::text, '-', ''),
   user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   day                 DATE NOT NULL,                -- ZHIXIN_TIMEZONE 下的自然日
@@ -324,8 +323,7 @@ CREATE TABLE llm_settlement_failure (
   cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,    -- 这次没有记进已结算用量的成本微元
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
--- 行在补退成功时立即删除，这张表正常时是空的，两个索引都不留长期成本：
--- 下一次请求先按账号补退，再判断额度；全局补查按创建时间取最早的一批。
+-- 按账号及创建时间分别检索待补退记录。
 CREATE INDEX llm_settlement_failure_user_idx ON llm_settlement_failure (user_id, created_at);
 CREATE INDEX llm_settlement_failure_created_idx ON llm_settlement_failure (created_at);
 

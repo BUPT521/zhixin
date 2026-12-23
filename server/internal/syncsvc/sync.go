@@ -55,7 +55,7 @@ var (
 	ErrBaselineChanged    = errors.New("sync: baseline changed")
 	ErrGenerationMismatch = errors.New("sync: cloud generation mismatch")
 	ErrPushTooLarge       = errors.New("sync: push exceeds size limit")
-	ErrPullTooLarge       = errors.New("sync: next row exceeds pull page budget")
+	ErrPullTooLarge       = errors.New("sync: next row exceeds pull page budget; confirm and rebuild from a complete local copy")
 	ErrStorageFull        = errors.New("sync: account sync storage limit reached")
 	ErrDeviceNotFound     = errors.New("sync: device is not in the roster")
 	// ErrRebaselineSessionNotFound 与 ErrRebaselineSessionExpired 表示暂存会话不存在、

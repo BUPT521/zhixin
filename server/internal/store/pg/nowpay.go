@@ -162,7 +162,7 @@ func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`,
-		"nowpay:charge:"+charge.UserID); err != nil {
+		quotaLockKey(charge.UserID)); err != nil {
 		return nowpay.Charge{}, false, fmt.Errorf("pg: 锁定账号积分核销失败: %w", err)
 	}
 	q := db.New(tx)
@@ -408,7 +408,7 @@ func (s *Store) LatestPurchaseLink(ctx context.Context, userID string, now time.
 
 // PurchaseByClientRequestNo 按幂等键读一次购买入口。键在账号内唯一，不是全局唯一。
 func (s *Store) PurchaseByClientRequestNo(ctx context.Context, userID, clientRequestNo string) (nowpay.Purchase, bool, error) {
-	row, err := s.q.PurchaseByClientRequestNo(ctx, db.PurchaseByClientRequestNoParams{
+	row, err := s.purchaseQueries(ctx).PurchaseByClientRequestNo(ctx, db.PurchaseByClientRequestNoParams{
 		UserID: text(userID), ClientRequestNo: clientRequestNo,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -431,7 +431,7 @@ func (s *Store) CreatePurchaseLink(ctx context.Context, userID string, purchase 
 	if purchase.URL != "" {
 		url = pgtype.Text{String: purchase.URL, Valid: true}
 	}
-	return s.q.InsertPurchaseLink(ctx, db.InsertPurchaseLinkParams{
+	return s.purchaseQueries(ctx).InsertPurchaseLink(ctx, db.InsertPurchaseLinkParams{
 		OutRequestNo: purchase.OutRequestNo, ClientRequestNo: purchase.ClientRequestNo,
 		UserID: text(userID), SkuID: purchase.SKU,
 		State:       pgtype.Text{String: purchase.State, Valid: purchase.State != ""},
@@ -447,7 +447,7 @@ func (s *Store) ReplacePurchaseLink(ctx context.Context, userID string, purchase
 	if err != nil {
 		return err
 	}
-	updated, err := s.q.ReplacePurchaseLink(ctx, db.ReplacePurchaseLinkParams{
+	updated, err := s.purchaseQueries(ctx).ReplacePurchaseLink(ctx, db.ReplacePurchaseLinkParams{
 		OutRequestNo: purchase.OutRequestNo, SkuID: purchase.SKU,
 		ExpiresAt: expires, UserID: text(userID), ClientRequestNo: purchase.ClientRequestNo,
 	})
@@ -478,30 +478,32 @@ func (s *Store) FailPurchaseLink(ctx context.Context, outRequestNo string) error
 	return s.q.FailPurchaseLink(ctx, outRequestNo)
 }
 
-// LockPurchase 在 (账号, 幂等键) 的会话级 advisory lock 里执行 fn，把同一键的并发点击
-// 串行化。锁在 fn 返回之后释放；fn 里还要调用即时收接口，所以不能改用事务级锁，否则
-// 创单的一次网络往返会占着一个数据库事务。
-func (s *Store) LockPurchase(ctx context.Context, userID, clientRequestNo string, fn func(context.Context) error) error {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("pg: 获取购买入口连接失败: %w", err)
+type purchaseTxKey struct{}
+
+func (s *Store) purchaseQueries(ctx context.Context) *db.Queries {
+	if q, ok := ctx.Value(purchaseTxKey{}).(*db.Queries); ok {
+		return q
 	}
-	defer conn.Release()
+	return s.q
+}
+
+// LockPurchase 限时认领购买入口。回调只用同一事务读写本地占位，返回后才调用网关。
+func (s *Store) LockPurchase(ctx context.Context, userID, clientRequestNo string, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pg: 开始购买入口事务失败: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	key := "nowpay:purchase:" + userID + ":" + clientRequestNo
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, key); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, key); err != nil {
 		return fmt.Errorf("pg: 锁定购买入口失败: %w", err)
 	}
-	defer func() {
-		// 解锁用独立上下文：请求可能已经取消，锁不能跟着连接一起留下。
-		// 解锁失败时直接关闭底层连接，避免 pgxpool 把仍持有会话级锁的连接放回池中。
-		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock(hashtext($1))`, key); err != nil {
-			s.log.Error("unlock the nowpay purchase entry", "user_id", userID, "error", err)
-			_ = conn.Conn().Close(unlockCtx)
-		}
-	}()
-	return fn(ctx)
+	if err := fn(context.WithValue(ctx, purchaseTxKey{}, s.q.WithTx(tx))); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // purchaseFromRow 把购买入口行转成接口类型；user_id 在删号之后为空，这里不返回它。

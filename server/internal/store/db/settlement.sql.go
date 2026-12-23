@@ -47,6 +47,9 @@ func (q *Queries) AddSettlementFailure(ctx context.Context, arg AddSettlementFai
 }
 
 const clearReservationsBefore = `-- name: ClearReservationsBefore :execrows
+WITH expired AS (
+  DELETE FROM llm_settlement_failure WHERE day < $1::date
+)
 UPDATE llm_usage
 SET reserved_micro_yuan = 0
 WHERE day < $1::date
@@ -65,7 +68,7 @@ func (q *Queries) ClearReservationsBefore(ctx context.Context, before pgtype.Dat
 }
 
 const deleteSettlementFailure = `-- name: DeleteSettlementFailure :execrows
-DELETE FROM llm_settlement_failure WHERE id = $1
+DELETE FROM llm_settlement_failure WHERE id = $1 AND NOT in_flight
 `
 
 // 补退成功后删除记录，与退预留处于同一个事务。
@@ -77,9 +80,57 @@ func (q *Queries) DeleteSettlementFailure(ctx context.Context, id string) (int64
 	return result.RowsAffected(), nil
 }
 
+const finishReservation = `-- name: FinishReservation :execrows
+DELETE FROM llm_settlement_failure
+WHERE id = $1 AND user_id = $2 AND day = $3 AND kind = $4
+  AND api_key_id = $5 AND reserved_micro_yuan = $6 AND in_flight
+`
+
+type FinishReservationParams struct {
+	ID                string
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	ReservedMicroYuan int64
+}
+
+func (q *Queries) FinishReservation(ctx context.Context, arg FinishReservationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishReservation,
+		arg.ID,
+		arg.UserID,
+		arg.Day,
+		arg.Kind,
+		arg.ApiKeyID,
+		arg.ReservedMicroYuan,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markReservationFailed = `-- name: MarkReservationFailed :execrows
+UPDATE llm_settlement_failure SET in_flight = FALSE, cost_micro_yuan = $2, created_at = now()
+WHERE id = $1 AND in_flight
+`
+
+type MarkReservationFailedParams struct {
+	ID            string
+	CostMicroYuan int64
+}
+
+func (q *Queries) MarkReservationFailed(ctx context.Context, arg MarkReservationFailedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markReservationFailed, arg.ID, arg.CostMicroYuan)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const settlementFailuresByUser = `-- name: SettlementFailuresByUser :many
-SELECT id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
-WHERE user_id = $1
+SELECT in_flight, id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
+WHERE NOT in_flight AND user_id = $1
 ORDER BY created_at, id
 LIMIT $2
 `
@@ -101,6 +152,7 @@ func (q *Queries) SettlementFailuresByUser(ctx context.Context, arg SettlementFa
 	for rows.Next() {
 		var i LlmSettlementFailure
 		if err := rows.Scan(
+			&i.InFlight,
 			&i.ID,
 			&i.UserID,
 			&i.Day,
@@ -121,8 +173,8 @@ func (q *Queries) SettlementFailuresByUser(ctx context.Context, arg SettlementFa
 }
 
 const settlementFailuresDue = `-- name: SettlementFailuresDue :many
-SELECT id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
-WHERE created_at < $1
+SELECT in_flight, id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
+WHERE NOT in_flight AND created_at < $1
 ORDER BY created_at, id
 LIMIT $2
 `
@@ -144,6 +196,7 @@ func (q *Queries) SettlementFailuresDue(ctx context.Context, arg SettlementFailu
 	for rows.Next() {
 		var i LlmSettlementFailure
 		if err := rows.Scan(
+			&i.InFlight,
 			&i.ID,
 			&i.UserID,
 			&i.Day,
@@ -161,4 +214,30 @@ func (q *Queries) SettlementFailuresDue(ctx context.Context, arg SettlementFailu
 		return nil, err
 	}
 	return items, nil
+}
+
+const startReservation = `-- name: StartReservation :exec
+INSERT INTO llm_settlement_failure (id, user_id, day, kind, api_key_id, reserved_micro_yuan, in_flight)
+VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+`
+
+type StartReservationParams struct {
+	ID                string
+	UserID            string
+	Day               pgtype.Date
+	Kind              string
+	ApiKeyID          string
+	ReservedMicroYuan int64
+}
+
+func (q *Queries) StartReservation(ctx context.Context, arg StartReservationParams) error {
+	_, err := q.db.Exec(ctx, startReservation,
+		arg.ID,
+		arg.UserID,
+		arg.Day,
+		arg.Kind,
+		arg.ApiKeyID,
+		arg.ReservedMicroYuan,
+	)
+	return err
 }

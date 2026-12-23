@@ -100,9 +100,10 @@ source_tables=$(pg psql -At -v ON_ERROR_STOP=1 -d "$db" -c \
 
 tempdb="zhixin_verify_$(date +%Y%m%d%H%M%S)_$$"
 pg createdb "$tempdb" || die "createdb $tempdb failed"
-pg pg_restore --no-owner --no-privileges --exit-on-error -d "$tempdb" "$dump" \
+pg pg_restore --no-owner --no-privileges --exit-on-error -d "$tempdb" < "$dump" \
   || die "pg_restore into $tempdb failed"
 
+sh "$ops/restore-filter.sh" "$db" "$tempdb" || die "deletion reconciliation failed"
 restored_tables=$(pg psql -At -v ON_ERROR_STOP=1 -d "$tempdb" -c \
   "select count(*) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")
 [ "$restored_tables" = "$source_tables" ] \

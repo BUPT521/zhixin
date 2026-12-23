@@ -22,7 +22,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/BUPT521/zhixin/server/internal/glitchtip"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 	"github.com/BUPT521/zhixin/server/internal/payment"
 	"github.com/BUPT521/zhixin/server/internal/release"
@@ -734,6 +736,14 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		if cfg.MailLog {
 			errs = append(errs, errors.New("ZHIXIN_MAIL_LOG must be 0 when ZHIXIN_DATABASE_URL is set: verification codes must not be written to logs"))
 		}
+		for _, s := range []struct{ name, value string }{{"ZHIXIN_CODE_SECRET", cfg.CodeSecret}, {"ZHIXIN_TELEMETRY_SECRET", cfg.TelemetrySecret}} {
+			if s.value != "" && (len(s.value) < 32 || strings.IndexFunc(s.value, unicode.IsSpace) >= 0) {
+				errs = append(errs, fmt.Errorf("%s must contain at least 32 bytes without whitespace", s.name))
+			}
+		}
+		if cfg.CodeSecret != "" && cfg.CodeSecret == cfg.TelemetrySecret {
+			errs = append(errs, errors.New("ZHIXIN_CODE_SECRET and ZHIXIN_TELEMETRY_SECRET must be independent"))
+		}
 		if cfg.CodeSecret == "" {
 			errs = append(errs, errors.New("ZHIXIN_CODE_SECRET is required when ZHIXIN_DATABASE_URL is set: codes would stop working after a restart"))
 		}
@@ -835,9 +845,8 @@ func parseGlitchTipConfig(getenv func(string) string) (string, string, []error) 
 		errs = append(errs, errors.New("ZHIXIN_GLITCHTIP_TOKEN must not contain whitespace"))
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		errs = append(errs, errors.New("ZHIXIN_GLITCHTIP_URL must be an http or https base URL without query or fragment"))
+	if err != nil || !glitchtip.ValidBaseURL(u) {
+		errs = append(errs, errors.New("ZHIXIN_GLITCHTIP_URL must be an HTTPS or loopback HTTP base URL without query or fragment"))
 		return "", "", errs
 	}
 	u.Path = strings.TrimRight(u.Path, "/")

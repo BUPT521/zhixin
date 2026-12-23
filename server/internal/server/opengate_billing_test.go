@@ -19,7 +19,8 @@ type paidOpenQuota struct{ llmproxy.QuotaStore }
 
 func (q paidOpenQuota) Reserve(ctx context.Context, userID, day string, kind llmproxy.Kind, keyID string, want int64) (int64, error) {
 	if keyID != "" {
-		return want, nil
+		// 替身没有在数据库写预留，结算只记实际用量。
+		return 0, nil
 	}
 	return q.QuotaStore.Reserve(ctx, userID, day, kind, keyID, want)
 }

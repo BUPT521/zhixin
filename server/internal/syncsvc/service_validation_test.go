@@ -331,7 +331,7 @@ func TestServicePullUsesPageBudget(t *testing.T) {
 		wantBudget int64
 	}{
 		{"默认预算", func(*Service) {}, DefaultPullBytes},
-		{"小于单行时按单行抬到下限", func(s *Service) { s.SetMaxPullBytes(1) }, MaxRowBytes},
+		{"小于单行时按单行抬到下限", func(s *Service) { s.SetMaxPullBytes(1) }, MaxRowBytes + 512},
 		{"超过上限时按上限", func(s *Service) { s.SetMaxPullBytes(100 << 20) }, MaxPullBytes},
 		{"非正值忽略", func(s *Service) { s.SetMaxPullBytes(0) }, DefaultPullBytes},
 	} {

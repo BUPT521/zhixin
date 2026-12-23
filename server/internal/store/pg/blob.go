@@ -66,6 +66,19 @@ func (b *BlobStore) Open(ctx context.Context, userID, sha string) (io.ReadCloser
 	return rc, info.Size, nil
 }
 
+// OpenRange reads an inclusive byte range [start, end] (end < 0 reads to EOF).
+func (b *BlobStore) OpenRange(ctx context.Context, userID, sha string, start, end int64) (io.ReadCloser, int64, error) {
+	rr, ok := b.store.objects.(objectstore.RangeReader)
+	if !ok {
+		return nil, 0, blobs.ErrNotFound
+	}
+	rc, info, err := rr.OpenRange(ctx, objectstore.AttachmentKey(userID, sha), start, end)
+	if err != nil {
+		return nil, 0, mapObjectErr(err)
+	}
+	return rc, info.Size, nil
+}
+
 // Save 只写字节；索引行由 Reserve 事先建立，失败时调用方用 Release 回滚。
 func (b *BlobStore) Save(ctx context.Context, userID, sha string, size int64, data io.Reader) error {
 	return b.store.objects.Put(ctx, objectstore.AttachmentKey(userID, sha), data, objectstore.Info{

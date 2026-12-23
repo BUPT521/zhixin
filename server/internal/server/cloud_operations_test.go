@@ -30,33 +30,37 @@ func newCloudOperationsServer(handler http.Handler) func(method, path, user stri
 }
 
 func TestCloudOperationsRequireVerificationAndKeepDeletionExclusive(t *testing.T) {
-	started := make(chan struct{})
-	finish := make(chan struct{})
-	done := make(chan int, 1)
-	handler := cloudOperations(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			close(started)
-			<-finish
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	serve := newCloudOperationsServer(handler)
-	if status := serve(http.MethodPut, "/v1/blobs/{sha256}", "user", false); status != http.StatusForbidden {
-		t.Fatalf("unverified upload: %d", status)
-	}
-	go func() { done <- serve(http.MethodPost, "/v1/backups", "user", true) }()
-	<-started
-	deleting := serve(http.MethodDelete, "/v1/cloud", "user", true)
-	otherAccount := serve(http.MethodDelete, "/v1/cloud", "other", true)
-	close(finish)
-	if status := <-done; status != http.StatusNoContent {
-		t.Fatalf("active upload: %d", status)
-	}
-	if deleting != http.StatusConflict || otherAccount != http.StatusNoContent {
-		t.Fatalf("while uploading: same account %d, other account %d", deleting, otherAccount)
-	}
-	if status := serve(http.MethodDelete, "/v1/cloud", "user", true); status != http.StatusNoContent {
-		t.Fatalf("after upload: %d", status)
+	for _, path := range []string{"/v1/backups", "/v1/materials/pdf/parse"} {
+		t.Run(path, func(t *testing.T) {
+			started := make(chan struct{})
+			finish := make(chan struct{})
+			done := make(chan int, 1)
+			handler := cloudOperations(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					close(started)
+					<-finish
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			serve := newCloudOperationsServer(handler)
+			if status := serve(http.MethodPost, path, "user", false); status != http.StatusForbidden {
+				t.Fatalf("unverified upload: %d", status)
+			}
+			go func() { done <- serve(http.MethodPost, path, "user", true) }()
+			<-started
+			deleting := serve(http.MethodDelete, "/v1/cloud", "user", true)
+			otherAccount := serve(http.MethodDelete, "/v1/cloud", "other", true)
+			close(finish)
+			if status := <-done; status != http.StatusNoContent {
+				t.Fatalf("active upload: %d", status)
+			}
+			if deleting != http.StatusConflict || otherAccount != http.StatusNoContent {
+				t.Fatalf("while uploading: same account %d, other account %d", deleting, otherAccount)
+			}
+			if status := serve(http.MethodDelete, "/v1/cloud", "user", true); status != http.StatusNoContent {
+				t.Fatalf("after upload: %d", status)
+			}
+		})
 	}
 }
 
@@ -288,5 +292,24 @@ func TestExclusiveAccountRefusesWhileAWritesInFlight(t *testing.T) {
 	close(block)
 	if err := <-busy; err != nil {
 		t.Fatalf("注销应正常结束：%v", err)
+	}
+}
+
+func TestUnverifiedRosterUpdatesSuppressed(t *testing.T) {
+	handler := cloudOperations(true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if syncsvc.RosterWriteSuppressed(r.Context()) {
+			w.WriteHeader(204)
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	serve := newCloudOperationsServer(handler)
+	for _, path := range []string{"/v2/sync/state", "/v2/sync/pull", "/v1/sync/devices"} {
+		if code := serve("GET", path, "u", false); code != 204 {
+			t.Errorf("unverified %s: %d", path, code)
+		}
+		if code := serve("GET", path, "u", true); code != 200 {
+			t.Errorf("verified %s: %d", path, code)
+		}
 	}
 }

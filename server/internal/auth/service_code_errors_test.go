@@ -158,20 +158,23 @@ func TestServiceIssueCheckCodeAndDeleteBranches(t *testing.T) {
 		})
 	}
 
+	st.code = func(context.Context, string, string, string) (Code, error) {
+		return Code{ExpiresAt: now.Add(time.Minute)}, nil
+	}
 	inc := 0
 	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { inc++; return inc, nil }
-	if err := s.checkCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "12"); !errors.Is(err, ErrInvalidCode) || inc != 1 {
+	if _, err := s.checkCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "12"); !errors.Is(err, ErrInvalidCode) || inc != 1 {
 		t.Fatalf("short code err=%v inc=%d", err, inc)
 	}
 	st.code = func(context.Context, string, string, string) (Code, error) { return Code{}, dbErr }
-	if err := s.checkCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "123456"); !errors.Is(err, dbErr) {
+	if _, err := s.checkCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "123456"); !errors.Is(err, dbErr) {
 		t.Fatalf("checkCode store.Code db err = %v", err)
 	}
 	st.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{ExpiresAt: now.Add(time.Minute)}, nil
 	}
 	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 0, dbErr }
-	if err := s.checkCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "123456"); !errors.Is(err, dbErr) {
+	if _, err := s.checkCode(ctx, PurposeLogin, KindEmail, "a@b.cn", "123456"); !errors.Is(err, dbErr) {
 		t.Fatalf("checkCode IncrementCodeAttempts db err = %v", err)
 	}
 

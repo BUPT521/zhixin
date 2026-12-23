@@ -74,7 +74,7 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 	_, all := specOperations(t)
 	for pattern := range all {
 		method, path, _ := strings.Cut(pattern, " ")
-		cloud := path == "/v1/backups" || strings.HasPrefix(path, "/v1/backups/") ||
+		cloud := path == "/v1/materials/pdf/parse" || path == "/v1/backups" || strings.HasPrefix(path, "/v1/backups/") ||
 			(strings.HasPrefix(path, "/v1/blobs/") && pattern != "POST /v1/blobs/exists") ||
 			strings.HasPrefix(path, "/v1/sync/") || strings.HasPrefix(path, "/v2/sync/") ||
 			path == "/v1/cloud" || pattern == "DELETE /v1/me"
@@ -85,16 +85,23 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 		}
 	}
 	wantUpload := map[string]Spool{
-		"POST /v1/backups":                            BackupSpool,
-		"PUT /v1/blobs/{sha256}":                      AttachmentSpool,
-		"POST /v2/sync/push":                          NoSpool,
-		"POST /v2/sync/rebaseline":                    NoSpool,
-		"POST /v2/sync/rebaseline/{session_id}/chunk": NoSpool,
+		"PATCH /v1/blobs/uploads/{upload_id}":          NoSpool,
+		"POST /v2/sync/rebaseline/start":               NoSpool,
+		"POST /v2/sync/rebaseline/{session_id}/commit": NoSpool,
+		"POST /v1/backups":                             BackupSpool,
+		"PUT /v1/blobs/{sha256}":                       AttachmentSpool,
+		"POST /v1/blobs/uploads":                       NoSpool,
+		"POST /v2/sync/push":                           NoSpool,
+		"POST /v2/sync/rebaseline":                     NoSpool,
+		"POST /v2/sync/rebaseline/{session_id}/chunk":  NoSpool,
 	}
 	// 联系方式验证门槛覆盖全部云端写入，不只是按上传配额的前两条（S11）。
 	wantVerified := map[string]bool{
+		"POST /v1/materials/pdf/parse":                 true,
 		"POST /v1/backups":                             true,
 		"PUT /v1/blobs/{sha256}":                       true,
+		"POST /v1/blobs/uploads":                       true,
+		"PATCH /v1/blobs/uploads/{upload_id}":          true,
 		"POST /v2/sync/push":                           true,
 		"POST /v2/sync/rebaseline":                     true,
 		"POST /v2/sync/rebaseline/start":               true,

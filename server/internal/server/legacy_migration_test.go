@@ -329,8 +329,8 @@ func TestConcurrentPasswordResetKeepsNewHash(t *testing.T) {
 		}
 		resetDone <- result{status: status, body: body}
 	}()
-	// 重设密码的事务阻塞在 UPDATE app_user 上。
-	waitForLockedStatement(t, h, 1, "%UPDATE app_user%")
+	// 重设与登录按同一顺序获取账号行锁。
+	waitForLockedStatement(t, h, 1, "%app_user%FOR NO KEY UPDATE%")
 
 	loginDone := make(chan result, 1)
 	go func() {
@@ -342,8 +342,8 @@ func TestConcurrentPasswordResetKeepsNewHash(t *testing.T) {
 		}
 		loginDone <- result{status: status, body: body}
 	}()
-	// 密码登录的事务阻塞在锁定账号行、核对摘要的步骤上。
-	waitForLockedStatement(t, h, 1, "%app_user%FOR NO KEY UPDATE%")
+	// 等到登录也在同一账号上排队后再放锁。
+	waitForLockedStatement(t, h, 2, "%app_user%FOR NO KEY UPDATE%")
 
 	// 放锁：按等待顺序，重设先提交，登录的摘要核对随后看到新摘要。
 	if err := tx.Rollback(t.Context()); err != nil {

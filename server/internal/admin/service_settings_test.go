@@ -9,7 +9,7 @@ import (
 )
 
 func TestServiceSettings(t *testing.T) {
-	env := map[string]string{"ZHIXIN_PDF_PARSER_URL": "https://old.example.test/parse", "ZHIXIN_PDF_PARSER_KEY": "original-credential", "ZHIXIN_DATABASE_URL": "postgres://private-db", "ZHIXIN_CODE_SECRET": "private-code", "ZHIXIN_TELEMETRY_SECRET": "private-telemetry"}
+	env := map[string]string{"ZHIXIN_PDF_PARSER_URL": "https://old.example.test/parse", "ZHIXIN_PDF_PARSER_KEY": "original-credential", "ZHIXIN_DATABASE_URL": "postgres://private-db", "ZHIXIN_CODE_SECRET": "private-code-fixture-only-0123456789abcdef01234567", "ZHIXIN_TELEMETRY_SECRET": "private-telemetry-fixture-only-0123456789abcdef01234567"}
 	lookup := func(k string) string { return env[k] }
 	base, err := config.Load(lookup)
 	if err != nil {

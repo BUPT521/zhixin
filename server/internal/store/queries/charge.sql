@@ -19,4 +19,5 @@ LIMIT sqlc.arg(max_rows);
 -- 收齐或超过保留期之后删除待办。
 -- name: DeletePendingCharge :exec
 DELETE FROM llm_charge_pending
-WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date;
+WHERE user_id = sqlc.arg(user_id) AND day = sqlc.arg(day)::date
+  AND chargeable_micro_yuan = sqlc.arg(chargeable_micro_yuan);

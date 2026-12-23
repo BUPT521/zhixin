@@ -33,41 +33,43 @@ func (s *Store) Put(ctx context.Context, userID string, m backup.Meta, data io.R
 	}); err != nil {
 		return err
 	}
-	if err := s.q.InsertBackup(ctx, db.InsertBackupParams{
-		ID:            m.ID,
-		UserID:        userID,
-		Sha256:        m.SHA256,
-		Size:          m.Size,
-		SchemaVersion: int32(m.SchemaVersion),
-		DeviceName:    m.DeviceName,
-		CreatedAt:     createdAt,
-	}); err != nil {
-		// 元数据写入失败时脱离已取消的请求 ctx 清理孤儿字节，避免客户端断连留下残留对象。
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if rmErr := s.objects.Remove(cleanupCtx, objectstore.BackupKey(userID, m.ID)); rmErr != nil {
-			s.log.Warn("remove orphan backup object after metadata insert failure",
-				slog.String("user_id", userID), slog.String("backup_id", m.ID), slog.String("error", rmErr.Error()))
+	// 按账号串行登记和裁剪，失败时整笔元数据回滚。提交结果不明时保留
+	// 新对象供对账复核，避免误删实际已提交的备份。
+	var stale []string
+	var committing bool
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		if _, err := q.LockUser(ctx, userID); err != nil {
+			return err
 		}
-		return err
-	}
-	stale, err := s.q.TrimBackups(ctx, db.TrimBackupsParams{
-		UserID: userID,
-		Keep:   int32(keep),
+		if err := q.InsertBackup(ctx, db.InsertBackupParams{
+			ID: m.ID, UserID: userID, Sha256: m.SHA256, Size: m.Size,
+			SchemaVersion: int32(m.SchemaVersion), DeviceName: m.DeviceName, CreatedAt: createdAt,
+		}); err != nil {
+			return err
+		}
+		var trimErr error
+		stale, trimErr = q.TrimBackups(ctx, db.TrimBackupsParams{UserID: userID, Keep: int32(keep)})
+		committing = trimErr == nil
+		return trimErr
 	})
 	if err != nil {
-		// 新备份已提交，保留裁剪失败不应返回 500 诱导客户端重传。
-		s.log.Warn("trim old backups after upload",
-			slog.String("user_id", userID), slog.String("backup_id", m.ID), slog.String("error", err.Error()))
-		return nil
+		if committing {
+			return err
+		}
+		stale = []string{m.ID}
 	}
+	if len(stale) == 0 {
+		return err
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	for _, id := range stale {
-		if rmErr := s.objects.Remove(ctx, objectstore.BackupKey(userID, id)); rmErr != nil {
-			s.log.Warn("remove trimmed backup object",
-				slog.String("user_id", userID), slog.String("backup_id", id), slog.String("error", rmErr.Error()))
+		if rmErr := s.objects.Remove(cleanupCtx, objectstore.BackupKey(userID, id)); rmErr != nil {
+			s.log.Warn("backup object cleanup deferred to reconciliation", slog.String("error", rmErr.Error()))
 		}
 	}
-	return nil
+	return err
 }
 
 // List 按从新到旧返回元数据。
@@ -148,16 +150,22 @@ func (s *Store) FilterLiveKeys(ctx context.Context, keys []string) (map[string]b
 
 // Open 返回元数据与字节流。
 func (s *Store) Open(ctx context.Context, userID, id string) (backup.Meta, io.ReadCloser, error) {
-	row, err := s.q.BackupByID(ctx, db.BackupByIDParams{UserID: userID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return backup.Meta{}, nil, backup.ErrNotFound
-	}
+	meta, err := s.Meta(ctx, userID, id)
 	if err != nil {
 		return backup.Meta{}, nil, err
 	}
 	rc, _, err := s.objects.Open(ctx, objectstore.BackupKey(userID, id))
+	return meta, rc, err
+}
+
+// Meta returns snapshot metadata without opening the object bytes.
+func (s *Store) Meta(ctx context.Context, userID, id string) (backup.Meta, error) {
+	row, err := s.q.BackupByID(ctx, db.BackupByIDParams{UserID: userID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return backup.Meta{}, backup.ErrNotFound
+	}
 	if err != nil {
-		return backup.Meta{}, nil, err
+		return backup.Meta{}, err
 	}
 	return backup.Meta{
 		ID:            row.ID,
@@ -166,7 +174,33 @@ func (s *Store) Open(ctx context.Context, userID, id string) (backup.Meta, io.Re
 		SchemaVersion: int(row.SchemaVersion),
 		DeviceName:    row.DeviceName,
 		CreatedAt:     row.CreatedAt.Time,
-	}, rc, nil
+	}, nil
+}
+
+func (s *Store) PrepareRange(ctx context.Context, userID, id string) (backup.Meta, backup.RangeReader, error) {
+	rr, ok := s.objects.(objectstore.RangeReader)
+	if !ok {
+		return backup.Meta{}, nil, nil
+	}
+	meta, err := s.Meta(ctx, userID, id)
+	if err != nil {
+		return backup.Meta{}, nil, err
+	}
+	key := objectstore.BackupKey(userID, meta.ID)
+	open := func(start, end int64) (io.ReadCloser, error) {
+		var rc io.ReadCloser
+		var err error
+		if start == 0 && end < 0 {
+			rc, _, err = s.objects.Open(ctx, key)
+		} else {
+			rc, _, err = rr.OpenRange(ctx, key, start, end)
+		}
+		if errors.Is(err, objectstore.ErrNotFound) {
+			return nil, backup.ErrNotFound
+		}
+		return rc, err
+	}
+	return meta, open, nil
 }
 
 // Delete 删掉当前账号的一份备份：先按 (user_id, id) 删元数据，删到一行才删除

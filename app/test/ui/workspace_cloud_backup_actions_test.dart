@@ -165,6 +165,7 @@ void main() {
     await openMoreMenu(tester);
     await tester.tap(find.text('删除这份备份'));
     await tester.pump(const Duration(milliseconds: 400));
+    await tester.enterText(find.byType(EditableText), 'password123');
     await tester.tap(find.widgetWithText(forui.FButton, '删除'));
     await waitFor(tester, find.textContaining('云端备份还在'));
     expect(find.textContaining('可以再试一次'), findsOneWidget);

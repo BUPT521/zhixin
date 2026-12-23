@@ -64,3 +64,10 @@ func newID() string {
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
+
+// RangeReader 只能读取经过归属核验的当前快照，结束位置为 -1 时读到文件尾。
+type RangeReader func(start, end int64) (io.ReadCloser, error)
+
+type RangeOpener interface {
+	PrepareRange(ctx context.Context, userID, id string) (Meta, RangeReader, error)
+}

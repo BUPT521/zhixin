@@ -101,6 +101,49 @@ func (d *Dir) Open(_ context.Context, key string) (io.ReadCloser, Info, error) {
 	return f, Info{Size: st.Size()}, nil
 }
 
+// OpenRange reads an inclusive byte range [start, end] (end < 0 reads to EOF).
+// Info.Size always reports the full object size.
+func (d *Dir) OpenRange(_ context.Context, key string, start, end int64) (io.ReadCloser, Info, error) {
+	if start < 0 || (end >= 0 && end < start) {
+		return nil, Info{}, errors.New("objectstore: invalid byte range")
+	}
+	path, err := d.path(key)
+	if err != nil {
+		return nil, Info{}, err
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, Info{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, Info{}, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, Info{}, err
+	}
+	total := st.Size()
+	if start >= total {
+		_ = f.Close()
+		return nil, Info{Size: total}, errors.New("objectstore: byte range out of bounds")
+	}
+	if end < 0 || end >= total {
+		end = total - 1
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, Info{}, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{
+		Reader: io.LimitReader(f, end-start+1),
+		Closer: f,
+	}, Info{Size: total}, nil
+}
+
 func (d *Dir) Stat(_ context.Context, key string) (Info, error) {
 	path, err := d.path(key)
 	if err != nil {
@@ -113,7 +156,7 @@ func (d *Dir) Stat(_ context.Context, key string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	return Info{Size: st.Size()}, nil
+	return Info{Size: st.Size(), ModTime: st.ModTime()}, nil
 }
 
 func (d *Dir) Remove(_ context.Context, key string) error {

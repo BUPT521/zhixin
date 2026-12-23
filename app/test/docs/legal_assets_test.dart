@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/platform/legal_assets.dart';
+import 'package:zhixin/platform/onboarding_store.dart';
 
 /// 客户端随包内置的《用户须知》与《隐私政策》是服务端正文的逐字节副本。
 ///
@@ -30,7 +31,7 @@ void main() {
             '${entry.value}的随包副本与服务端正文不一致；'
             '运行 dart run tool/sync_legal_assets.dart 重新生成',
       );
-      expect(asset.readAsStringSync().trim(), isNotEmpty);
+      expect(asset.readAsStringSync(), contains('第 $kTermsVersion 版'));
     });
   }
 

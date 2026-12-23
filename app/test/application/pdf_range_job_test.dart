@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -195,4 +196,301 @@ void main() {
       expect(job.completed, 0);
     }, dataEpoch: () => epoch);
   });
+
+  test('收到 413 payload_too_large 时自动二分缩小批次重试', () async {
+    final ranges = <(int, int)>[];
+    final rig = await openTestRig();
+    final server = FakeServer();
+    final client = _CallbackParseClient(server.client, (from, to, _) async {
+      ranges.add((from, to));
+      if (to - from + 1 > 2) {
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({'code': 'payload_too_large', 'detail': 'too large'}),
+            ),
+          ),
+          413,
+          headers: const {'content-type': 'application/json'},
+        );
+      }
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'cost_points': 1,
+              'pages': [
+                for (var n = from; n <= to; n++)
+                  {'page_no': n, 'content': '精细第 $n 页'},
+              ],
+            }),
+          ),
+        ),
+        200,
+        headers: const {'content-type': 'application/json'},
+      );
+    });
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
+      syncPreferences: SyncPreferencesStore(filesDir: rig.filesDir),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client),
+    );
+    final repo = MaterialRepository(rig.raw, assets: rig.assets);
+    final service = MaterialService(
+      materials: repo,
+      transactions: rig.transactions,
+      assets: rig.assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => rig.filesDir,
+        dataEpochSource: () => 0,
+      ),
+    );
+    addTearDown(() async {
+      client.close();
+      account.dispose();
+      await rig.close();
+    });
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'split@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    server.blobs[user.session!.userId] = <String, Uint8List>{};
+    final bytes = Uint8List.fromList([9, 8, 7]);
+    final id = await repo.createWithPages(
+      title: 'Split',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'split.pdf',
+      totalPages: 6,
+      pages: [
+        for (var n = 1; n <= 6; n++)
+          (
+            pageNo: n,
+            content: '轻量 $n',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+      ],
+      sourceFile: (
+        name: 'split.pdf',
+        hash: AssetStore.hashBytes(bytes),
+        bytes: bytes,
+      ),
+    );
+    final job = await service.pdfJob(id);
+    await job.run(1, 6);
+
+    expect(job.notice, isNull);
+    expect(job.completed, 6);
+    expect(ranges.first, (1, 6));
+    expect(ranges, contains((1, 3)));
+    expect(ranges, contains((1, 2)));
+  });
+
+  test('接近 64 页上限时优先在章节边界切分批次', () async {
+    final ranges = <(int, int)>[];
+    final rig = await openTestRig();
+    final server = FakeServer();
+    final client = _CallbackParseClient(server.client, (from, to, _) async {
+      ranges.add((from, to));
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'cost_points': 1,
+              'pages': [
+                for (var n = from; n <= to; n++)
+                  {'page_no': n, 'content': '章节正文 $n'},
+              ],
+            }),
+          ),
+        ),
+        200,
+        headers: const {'content-type': 'application/json'},
+      );
+    });
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
+      syncPreferences: SyncPreferencesStore(filesDir: rig.filesDir),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client),
+    );
+    final repo = MaterialRepository(rig.raw, assets: rig.assets);
+    final service = MaterialService(
+      materials: repo,
+      transactions: rig.transactions,
+      assets: rig.assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => rig.filesDir,
+        dataEpochSource: () => 0,
+      ),
+    );
+    addTearDown(() async {
+      client.close();
+      account.dispose();
+      await rig.close();
+    });
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'chapter@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    server.blobs[user.session!.userId] = <String, Uint8List>{};
+    final bytes = Uint8List.fromList([1, 2, 3, 4]);
+    final id = await repo.createWithPages(
+      title: 'Book',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'book.pdf',
+      totalPages: 80,
+      outlineJson: jsonEncode([
+        {'title': '第一章', 'page': 1},
+        {'title': '第二章', 'page': 51},
+      ]),
+      pages: [
+        for (var n = 1; n <= 80; n++)
+          (
+            pageNo: n,
+            content: '轻量 $n',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+      ],
+      sourceFile: (
+        name: 'book.pdf',
+        hash: AssetStore.hashBytes(bytes),
+        bytes: bytes,
+      ),
+    );
+    final job = await service.pdfJob(id);
+    await job.run(1, 80);
+
+    expect(job.notice, isNull);
+    expect(job.completed, 80);
+    expect(ranges, [(1, 50), (51, 80)]);
+  });
+
+  test('取消会立即中止在途解析请求并保留未完成范围', () async {
+    final aborted = Completer<void>();
+    final started = Completer<void>();
+    final rig = await openTestRig();
+    final server = FakeServer();
+    final client = _CallbackParseClient(server.client, (
+      from,
+      to,
+      request,
+    ) async {
+      started.complete();
+      if (request is http.Abortable) {
+        request.abortTrigger?.then((_) {
+          if (!aborted.isCompleted) aborted.complete();
+        });
+        await request.abortTrigger;
+        throw http.RequestAbortedException(request.url);
+      }
+      await Future<void>.delayed(const Duration(seconds: 5));
+      throw StateError('should have aborted');
+    });
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
+      syncPreferences: SyncPreferencesStore(filesDir: rig.filesDir),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client),
+    );
+    final repo = MaterialRepository(rig.raw, assets: rig.assets);
+    final service = MaterialService(
+      materials: repo,
+      transactions: rig.transactions,
+      assets: rig.assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => rig.filesDir,
+        dataEpochSource: () => 0,
+      ),
+    );
+    addTearDown(() async {
+      client.close();
+      account.dispose();
+      await rig.close();
+    });
+    await account.setServerBaseUrl('http://server.test');
+    final user = await account.register(
+      identifier: 'cancel@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    server.blobs[user.session!.userId] = <String, Uint8List>{};
+    final bytes = Uint8List.fromList([5, 6, 7]);
+    final id = await repo.createWithPages(
+      title: 'Cancel',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'cancel.pdf',
+      totalPages: 3,
+      pages: [
+        for (var n = 1; n <= 3; n++)
+          (
+            pageNo: n,
+            content: '轻量 $n',
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+      ],
+      sourceFile: (
+        name: 'cancel.pdf',
+        hash: AssetStore.hashBytes(bytes),
+        bytes: bytes,
+      ),
+    );
+    final job = await service.pdfJob(id);
+    final run = job.run(1, 3);
+    await started.future;
+    job.cancel();
+    await run;
+
+    expect(aborted.isCompleted, isTrue);
+    expect(job.notice, '已取消，可继续未完成页');
+    expect(job.pending, isTrue);
+  });
+}
+
+class _CallbackParseClient extends http.BaseClient {
+  _CallbackParseClient(this._inner, this._onParse);
+
+  final http.Client _inner;
+  final Future<http.StreamedResponse> Function(
+    int from,
+    int to,
+    http.BaseRequest request,
+  )
+  _onParse;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path == '/v1/materials/pdf/parse') {
+      final raw = await request.finalize().toBytes();
+      final decoded = jsonDecode(utf8.decode(raw)) as Map;
+      return _onParse(
+        (decoded['page_from'] as num).toInt(),
+        (decoded['page_to'] as num).toInt(),
+        request,
+      );
+    }
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
 }

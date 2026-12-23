@@ -15,18 +15,32 @@ import (
 
 // 模型代理的接入密钥（ADR-0063）。密钥只在签发那一次以明文出现，这里按摘要读写。
 
-// CreateKey 在一个事务里核对有效密钥上限并写入。同一账号的签发在事务级 advisory
-// lock 上排队：一条 INSERT … SELECT 自己看不到并发事务尚未提交的插入，两个请求
-// 会同时按旧计数通过；锁放在计数之前，后来的请求读到的是前一个事务提交之后的
-// 计数，上限因此守得住。
+// CreateKey 与重设密码、凭据撤销共用账号行锁。签发前复核已验证的密码版本和会话。
 func (s *Store) CreateKey(ctx context.Context, key auth.APIKey, keyHash string, maxActive int) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("pg: 开始签发密钥事务失败: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "api_key:"+key.UserID); err != nil {
-		return fmt.Errorf("pg: 锁定账号的密钥签发失败: %w", err)
+	current, err := db.New(tx).LockUserPassword(ctx, key.UserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.ErrInvalidCredentials
+	}
+	if err != nil {
+		return err
+	}
+	if key.SessionID != "" || key.ExpectedPasswordHash != "" {
+		if key.SessionID == "" || current != key.ExpectedPasswordHash {
+			return auth.ErrInvalidCredentials
+		}
+		var id string
+		err = tx.QueryRow(ctx, "SELECT id FROM session WHERE user_id=$1 AND id=$2 AND access_expires>clock_timestamp() FOR UPDATE", key.UserID, key.SessionID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return auth.ErrInvalidCredentials
+		}
+		if err != nil {
+			return err
+		}
 	}
 	rows, err := db.New(tx).CreateApiKey(ctx, db.CreateApiKeyParams{
 		ID:        key.ID,
@@ -99,7 +113,33 @@ func (s *Store) RevokeKey(ctx context.Context, userID, id string) error {
 }
 
 func (s *Store) RevokeAllKeys(ctx context.Context, userID string) (int64, error) {
-	return s.q.RevokeApiKeysByUser(ctx, userID)
+	return s.revokeUserKeys(ctx, userID, false)
+}
+func (s *Store) RevokeCredentials(ctx context.Context, userID string) (int64, error) {
+	return s.revokeUserKeys(ctx, userID, true)
+}
+func (s *Store) revokeUserKeys(ctx context.Context, userID string, endSessions bool) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	if _, err := q.LockUserPassword(ctx, userID); errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	n, err := q.RevokeApiKeysByUser(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+	if endSessions {
+		if err := q.DeleteUserSessions(ctx, userID); err != nil {
+			return 0, err
+		}
+	}
+	return n, tx.Commit(ctx)
 }
 
 func (s *Store) TouchKey(ctx context.Context, id string) error {

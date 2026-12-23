@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 )
@@ -161,4 +162,42 @@ func TestSettingsAdminPutReportsStoreFailure(t *testing.T) {
 	if domains.calls != 0 {
 		t.Fatalf("写库失败时不应热生效，得到 %d 次", domains.calls)
 	}
+}
+
+type delayedDomains struct {
+	stubDomains
+	ready chan struct{}
+}
+
+func (d *delayedDomains) SetRegisterEmailDomains(v []string) {
+	if v[0] == "first.example" {
+		<-d.ready
+	}
+	d.stubDomains.SetRegisterEmailDomains(v)
+}
+func TestSettingsSerializePersistenceAndApply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &stubSettingStore{}
+		domains := &delayedDomains{ready: make(chan struct{})}
+		a := NewSettingsAdmin(store, domains, 1024, discardLog())
+		put := func(s string) {
+			w := httptest.NewRecorder()
+			a.Put(w, httptest.NewRequest("PUT", "/admin/v1/settings", strings.NewReader(fmt.Sprintf("{\"register_email_domains\":[%q]}", s))))
+			if w.Code != 200 {
+				t.Errorf("save: %d", w.Code)
+			}
+		}
+		go put("first.example")
+		synctest.Wait()
+		if a.mu.TryLock() {
+			a.mu.Unlock()
+			t.Error("settings update lock released before apply")
+		}
+		close(domains.ready)
+		go put("second.example")
+		synctest.Wait()
+		if store.saved != "second.example" || domains.RegisterEmailDomains()[0] != store.saved {
+			t.Fatalf("stored %q, applied %v", store.saved, domains.RegisterEmailDomains())
+		}
+	})
 }

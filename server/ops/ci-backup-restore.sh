@@ -22,6 +22,7 @@ export PGHOST="$pg_host" PGPORT="$pg_port" PGUSER="$pg_user" PGSSLMODE=disable
 ops=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 work=$(mktemp -d)
 srcdb=
+checkdb=
 
 die() {
   echo "ci-backup-restore: $*" >&2
@@ -31,6 +32,9 @@ die() {
 cleanup() {
   rc=$?
   trap - EXIT HUP INT TERM
+  if [ -n "$checkdb" ]; then
+    dropdb --if-exists "$checkdb" >/dev/null 2>&1 || true
+  fi
   if [ -n "$srcdb" ]; then
     psql -q -d postgres -c "DROP DATABASE IF EXISTS $srcdb" >/dev/null 2>&1 || true
   fi
@@ -46,12 +50,43 @@ command -v openssl >/dev/null 2>&1 || die "openssl not found"
 psql -At -d postgres -c 'select 1' >/dev/null 2>&1 \
   || die "cannot connect to PostgreSQL at $pg_host:$pg_port as $pg_user"
 
+python3 -I - "$ops/db-backups-lifecycle.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as et
+rules = et.parse(sys.argv[1]).findall("Rule")
+assert len(rules) == 1
+assert rules[0].findtext("Status") == "Enabled"
+assert rules[0].findtext("Prefix") == "db-backups/"
+assert rules[0].findtext("Expiration/Days") == "14"
+PY
+
 # 1. 临时源库：不建真实业务表，只放核对会用到的那几张与一批数据行。
 srcdb="zhixin_drill_src_$$"
 createdb "$srcdb" || die "createdb $srcdb failed"
 psql -q -v ON_ERROR_STOP=1 -d "$srcdb" <<'SQL'
-create table server_install (id integer primary key, schema_version integer not null);
-insert into server_install values (1, 37);
+create table server_install (id integer primary key, install_id text not null);
+insert into server_install values (1, 'drill');
+create table app_user (id text primary key, password_hash text not null);
+create table session (user_id text);
+create table api_key (user_id text);
+create table auth_code (user_id text);
+create table sync_device (user_id text);
+create table sync_rebaseline_session (user_id text);
+create table sync_account (user_id text primary key references app_user on delete cascade, generation int, legacy_baseline bool default false);
+create table sync_row (user_id text references app_user on delete cascade, table_name text,row_id text,payload jsonb,deleted_at timestamptz);
+create table backup (user_id text references app_user on delete cascade, id text, sha256 text);
+create table attachment (user_id text references app_user on delete cascade, sha256 text);
+create table feedback (id text);
+insert into app_user values ('removed','test'),('cleared','test'),('retained','old');
+insert into session values ('retained');
+insert into api_key values ('retained');
+insert into auth_code values ('retained');
+insert into sync_account (user_id,generation) select id,1 from app_user;
+insert into sync_row select id,'note','a','{}',null from app_user;
+insert into sync_row values ('retained','note','b','{}',null);
+insert into backup values ('cleared','stale','a'),('retained','keep','b');
+insert into attachment values ('cleared','stale'),('retained','keep');
+insert into feedback values ('expired');
 create table schema_migrations (version text primary key, applied_at timestamptz not null default now());
 insert into schema_migrations (version) values ('0001'), ('0002');
 create table llm_provider (id integer primary key, name text not null);
@@ -66,11 +101,11 @@ SQL
 rows=$(psql -At -d "$srcdb" -c 'select count(*) from drill_row')
 [ "$rows" = "500" ] || die "source database has $rows drill rows, expected 500"
 
-# 2. 演练用的密钥、api.env 与 ossutil 替身：上传对象落到 $work/offsite，失败路径由
+# 2. 演练用的密钥、backup.env 与 ossutil 替身：上传对象落到 $work/offsite，失败路径由
 #    ZHIXIN_DRILL_UPLOAD_FAIL=1 触发，不访问任何真实对象存储。
 keyfile="$work/backup.key"
 python3 -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())' > "$keyfile"
-cat > "$work/api.env" <<'EOF'
+cat > "$work/backup.env" <<'EOF'
 ZHIXIN_S3_ACCESS_KEY=drill-access-key
 ZHIXIN_S3_SECRET_KEY=drill-secret-key
 ZHIXIN_S3_ENDPOINT=oss-drill.invalid
@@ -83,6 +118,8 @@ cat > "$work/bin/ossutil" <<EOF
 # 演练用替身：只接受 cp <源文件> oss://<bucket>/<键>，把对象复制到 $work/offsite。
 set -eu
 root='$work/offsite'
+[ "\${OSS_ACCESS_KEY_ID:-}" = drill-access-key ] && [ "\${OSS_ACCESS_KEY_SECRET:-}" = drill-secret-key ] || exit 8
+case "\$*" in *drill-secret-key*|*drill-access-key*|*--access-key*) exit 9 ;; esac
 if [ "\${ZHIXIN_DRILL_UPLOAD_FAIL:-0}" = "1" ]; then
   echo "ossutil: simulated upload failure" >&2
   exit 1
@@ -99,7 +136,7 @@ run_backup() {
     ZHIXIN_DRILL_UPLOAD_FAIL="${1:-0}" \
     ZHIXIN_BACKUP_DIR="$work/backup" \
     ZHIXIN_BACKUP_KEY="$keyfile" \
-    ZHIXIN_API_ENV="$work/api.env" \
+    ZHIXIN_BACKUP_ENV="$work/backup.env" \
     ZHIXIN_OSSUTIL="$work/bin/ossutil" \
     ZHIXIN_DB_NAME="$srcdb" \
     ZHIXIN_GLITCHTIP_DB_NAME="$srcdb" \
@@ -140,6 +177,40 @@ run_verify() {
     ZHIXIN_PG_RUNAS= \
     "$ops/verify-backup.sh" "$1"
 }
+# 备份之后注销、清除、删除单条记录及重设密码，先在独立恢复库检查实际过滤结果。
+psql -X -q -v ON_ERROR_STOP=1 -d "$srcdb" <<'SQL'
+delete from app_user where id='removed';
+update sync_account set generation=2 where user_id='cleared';
+delete from sync_row where user_id='cleared';
+update sync_row set deleted_at=now(),payload=null where row_id='b';
+delete from backup where user_id='cleared';
+delete from attachment where user_id='cleared';
+delete from feedback;
+update app_user set password_hash='new' where id='retained';
+SQL
+drill_target=zhixin_verify_$$
+createdb "$drill_target"
+checkdb=$drill_target
+pg_restore --no-owner --no-privileges --exit-on-error -d "$checkdb" \
+  "$(find "$work/backup" -maxdepth 1 -name 'zhixin-*.dump' | head -n 1)"
+ZHIXIN_PG_RUNAS= sh "$ops/restore-filter.sh" "$srcdb" "$checkdb"
+result=$(psql -X -At -v ON_ERROR_STOP=1 -d "$checkdb" <<'SQL'
+select (select count(*) from app_user)=2 and not exists (select from app_user where id='removed')
+ and (select password_hash from app_user where id='retained')='!reset-required'
+ and (select count(*) from sync_row)=1 and exists (select from sync_row where user_id='retained' and row_id='a')
+ and (select count(*) from backup)=1 and exists (select from backup where id='keep')
+ and (select count(*) from attachment)=1 and exists (select from attachment where sha256='keep')
+ and not exists (select from feedback) and not exists (select from session)
+ and not exists (select from api_key) and not exists (select from auth_code);
+SQL
+)
+[ "$result" = t ] || die "restored database retained deleted data or old credentials"
+psql -X -q -d "$checkdb" -c "update server_install set install_id='wrong-instance'"
+if ZHIXIN_PG_RUNAS= sh "$ops/restore-filter.sh" "$srcdb" "$checkdb" > "$work/mismatch.log" 2>&1; then
+  die "recovery filter accepted a different installation"
+fi
+dropdb "$checkdb"
+checkdb=
 run_verify --latest
 run_verify --full
 

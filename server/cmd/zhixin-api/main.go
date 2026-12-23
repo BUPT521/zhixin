@@ -321,6 +321,9 @@ func run(log *slog.Logger, args []string) error {
 		startAux(func() { nowpay.SweepLoop(ctx, meter, log) })
 		startAux(func() { nowpay.ChargeSweepLoop(ctx, chargePending, log) })
 		startAux(func() { nowpay.MaintenanceLoop(ctx, nowpayMaintenance, cfg.Location, cfg.LLM.MicroYuanPerPoint, log) })
+	} else if !setup {
+		// Retain the deletion schedule even if the product has been disabled.
+		startAux(func() { nowpay.MaintenanceLoop(ctx, pgStore, cfg.Location, 0, log) })
 	}
 	// 结算失败留下的预留每十分钟补退一次、每天清一次两天之前的在途预留；它不依赖
 	// 收款配置，配了数据库就启用（ADR-0086）。

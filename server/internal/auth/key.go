@@ -108,6 +108,10 @@ func (s *Service) keyTouchDue(id string) bool {
 // 的有效密钥上限由存储层在写入时一起判定：先读出全部密钥再在 Go 里计数的话，
 // 并发签发会各自按旧计数通过，上限因此被突破。
 func (s *Service) CreateAPIKey(ctx context.Context, p Principal, name string) (APIKey, string, error) {
+	return s.createAPIKey(ctx, p, name, "")
+}
+
+func (s *Service) createAPIKey(ctx context.Context, p Principal, name, expectedHash string) (APIKey, string, error) {
 	name = strings.TrimSpace(name)
 	if utf8.RuneCountInString(name) > maxKeyNameRunes {
 		return APIKey{}, "", ErrInvalidInput
@@ -117,7 +121,12 @@ func (s *Service) CreateAPIKey(ctx context.Context, p Principal, name string) (A
 		ID: newID(), UserID: p.UserID, Name: name, Prefix: prefix,
 		CreatedAt: s.now(),
 	}
-	if err := s.store.CreateKey(ctx, key, hashToken(token), maxKeysPerUser); err != nil {
+	grant := key
+	if expectedHash != "" {
+		grant.SessionID = p.SessionID
+		grant.ExpectedPasswordHash = expectedHash
+	}
+	if err := s.store.CreateKey(ctx, grant, hashToken(token), maxKeysPerUser); err != nil {
 		return APIKey{}, "", err
 	}
 	return key, token, nil

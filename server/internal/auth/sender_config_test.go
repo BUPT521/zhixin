@@ -127,6 +127,13 @@ func (s *stubStore) DeleteSession(ctx context.Context, id string) error {
 	}
 	return nil
 }
+func (s *stubStore) RevokeCredentials(ctx context.Context, uid string) (int64, error) {
+	n, err := s.RevokeAllKeys(ctx, uid)
+	if err != nil {
+		return 0, err
+	}
+	return n, s.DeleteUserSessions(ctx, uid)
+}
 func (s *stubStore) DeleteUserSessions(ctx context.Context, uid string) error {
 	if s.deleteUserSessions != nil {
 		return s.deleteUserSessions(ctx, uid)
@@ -200,13 +207,13 @@ func (s *stubStore) Code(ctx context.Context, p, k, id string) (Code, error) {
 	}
 	return Code{}, ErrNotFound
 }
-func (s *stubStore) IncrementCodeAttempts(ctx context.Context, p, k, id string) (int, error) {
+func (s *stubStore) IncrementCodeAttempts(ctx context.Context, p, k, id, expectedHash string) (int, error) {
 	if s.incrementCodeAttempts != nil {
 		return s.incrementCodeAttempts(ctx, p, k, id)
 	}
 	return 0, nil
 }
-func (s *stubStore) DeleteCode(ctx context.Context, p, k, id string) error {
+func (s *stubStore) DeleteCode(ctx context.Context, p, k, id, expectedHash string) error {
 	if s.deleteCode != nil {
 		return s.deleteCode(ctx, p, k, id)
 	}

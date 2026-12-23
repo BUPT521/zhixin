@@ -155,10 +155,11 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 托管解析最多同时保留两份 multipart 请求体。
-	reserveBytes := statSize
+	// 托管解析按实际原件与分片上限预留两份上传缓冲，并纳入最多 64 MiB 的 OCR 结果预算，
+	// 避免小文件白占 100 MiB，同时防止大响应绕过实例内存预算。
+	reserveBytes := statSize + paddleOCRMaxResultBytes
 	if hosted {
-		reserveBytes = 2 * paddleOCRMaxPDFBytes
+		reserveBytes = pdfHostedReserveBytes(statSize)
 	}
 	releaseMem, reservedMem := p.mem.reserve(reserveBytes)
 	if !reservedMem {
@@ -211,6 +212,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pages := make(map[int]CachedPDFPage)
+	var total int
 	if reuse {
 		cached, err := p.pdfCache.ReadPDFPages(ctx, sha, profile, in.PageFrom, in.PageTo)
 		if errors.Is(err, ErrPDFRangeTooLarge) {
@@ -224,6 +226,11 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, page := range cached {
 			if page.Number >= in.PageFrom && page.Number <= in.PageTo && strings.TrimSpace(page.Content) != "" {
+				total += pdfPageBytes(page)
+				if total > paddleOCRMaxResultBytes {
+					httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "request a smaller PDF page range")
+					return
+				}
 				pages[page.Number] = page
 			}
 		}
@@ -241,7 +248,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 
 	want := int64(in.PageTo-in.PageFrom+1-len(pages)) * perPage
 	day := p.day()
-	reserved, err := p.quota.Reserve(ctx, pr.UserID, day, KindPDF, pr.KeyID, want)
+	reservation := WithReservation(ctx)
+	reserved, err := p.quota.Reserve(reservation, pr.UserID, day, KindPDF, pr.KeyID, want)
 	if err != nil {
 		if errors.Is(err, ErrQuotaExceeded) {
 			p.writeQuotaExceeded(w, r, pr.UserID, day, KindPDF, quotaReasonOf(err))
@@ -251,7 +259,6 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var fresh []CachedPDFPage
-	var total int
 	parseCtx := ctx
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -259,12 +266,13 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 	}
 	tooLarge := errors.New("PDF results too large")
+	parseStarted := time.Now()
 	parseErr := parsePDFRanges(parseCtx, parser, pr.UserID, sha, source, raw, missing, func(span pdfRange, out PdfParsedOutput) error {
 		before := len(fresh)
 		for _, page := range filterPDFPages(out.Pages, span.first, span.last) {
 			item := parsedPDFPage(page, out.Images)
-			total += len(item.Content) + len(item.Label) + ((len(item.Image)+2)/3)*4
-			if total > 64<<20 {
+			total += pdfPageBytes(item)
+			if total > paddleOCRMaxResultBytes {
 				return tooLarge
 			}
 			pages[item.Number] = item
@@ -276,7 +284,19 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if parseErr != nil {
-		p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
+		p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, 0, true)
+		if p.log != nil {
+			p.log.Warn("pdf parse failed",
+				"request_id", httpx.RequestIDFrom(ctx),
+				"page_from", in.PageFrom,
+				"page_to", in.PageTo,
+				"missing_ranges", len(missing),
+				"hosted", hosted,
+				"duration", time.Since(parseStarted),
+				"client_canceled", ctx.Err() != nil,
+				"error_class", fmt.Sprintf("%T", parseErr),
+			)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -291,7 +311,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actualCost := int64(len(fresh)) * perPage
-	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
+	p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, actualCost, false)
 	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
 		Pages:      p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages),
 		CostPoints: MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),
@@ -364,14 +384,23 @@ func (p *Proxy) filterDownloadablePDFImages(ctx context.Context, userID string, 
 	}
 }
 
-func (p *Proxy) settlePDF(userID, day, keyID string, reserved, actual int64, failed bool) {
+func pdfPageBytes(item CachedPDFPage) int {
+	return len(item.Content) + len(item.Label) + base64.StdEncoding.EncodedLen(len(item.Image))
+}
+
+func pdfHostedReserveBytes(statSize int64) int64 {
+	part := min(max(int64(0), statSize), int64(paddleOCRMaxPDFBytes))
+	return 2*part + paddleOCRMaxResultBytes
+}
+
+func (p *Proxy) settlePDF(reservation context.Context, userID, day, keyID string, reserved, actual int64, failed bool) {
 	outcome := "success"
 	if failed {
 		outcome = "failed"
 	}
 	p.metrics.IncLLMAttempt(string(KindPDF), outcome, true)
 	p.metrics.AddLLMCostMicroYuan(string(KindPDF), actual)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(reservation), 5*time.Second)
 	defer cancel()
 	if err := p.quota.Settle(ctx, userID, day, KindPDF, keyID, reserved, actual, Usage{}, attemptOf(failed)); err != nil {
 		p.log.Error("settle pdf quota failed", "user_id", userID, "error", err)

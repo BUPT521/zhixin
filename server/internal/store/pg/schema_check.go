@@ -413,7 +413,12 @@ func verifyTableConstraints(table string, wantTbl *tableSpec, cons []liveConstra
 	var gotChecks []string
 	for _, c := range cons {
 		if c.conType == "c" {
-			gotChecks = append(gotChecks, c.def)
+			def := c.def
+			// 0026 对历史超限行保留原文，NOT VALID 仍约束所有新写入。
+			if table == "sync_row" && def == "CHECK ((payload_bytes <= 2097152)) NOT VALID" {
+				def = strings.TrimSuffix(def, " NOT VALID")
+			}
+			gotChecks = append(gotChecks, def)
 		}
 	}
 	for _, wantCheck := range wantTbl.checks {

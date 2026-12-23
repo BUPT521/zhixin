@@ -1,0 +1,8 @@
+<LifecycleConfiguration>
+  <Rule>
+    <ID>zhixin-database-backups</ID>
+    <Prefix>db-backups/</Prefix>
+    <Status>Enabled</Status>
+    <Expiration><Days>14</Days></Expiration>
+  </Rule>
+</LifecycleConfiguration>

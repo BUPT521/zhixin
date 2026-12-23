@@ -88,3 +88,8 @@ type ReservationStore interface {
 	ReserveWithGeneration(ctx context.Context, userID, sha string, size, limit int64) (used int64, gen int64, err error)
 	ReleaseGeneration(ctx context.Context, userID, sha string, gen int64) error
 }
+
+// RangeOpener 是可选的字节范围读取能力，用于断点续传下载；返回完整字节数。
+type RangeOpener interface {
+	OpenRange(ctx context.Context, userID, sha string, start, end int64) (io.ReadCloser, int64, error)
+}

@@ -113,21 +113,24 @@ func TestIdentityVerificationFlow(t *testing.T) {
 	if err := s.ConfirmIdentityVerification(ctx, p, id, "000000"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if err := s.ConfirmIdentityVerification(ctx, p, id, code); err != nil {
+	if err := s.ConfirmIdentityVerification(ctx, p, id, code); !errors.Is(err, ErrPasswordUpgradeRequired) {
+		t.Fatalf("legacy confirmation: %v", err)
+	}
+	fresh, err := s.Authenticate(ctx, tok.AccessToken)
+	if err != nil || fresh.ContactVerified {
+		t.Fatalf("old session gained verified access: %v", err)
+	}
+	c.t = c.t.Add(2 * time.Minute)
+	if err := s.RequestPasswordReset(ctx, "student@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	// 确认之后重新鉴权，Principal 上的“至少一种登录方式已确认”为真。
-	fresh, err := s.Authenticate(ctx, tok.AccessToken)
-	if err != nil || !fresh.ContactVerified {
-		t.Fatalf("contact not verified: %v %+v", err, fresh)
+	if err := s.ResetPassword(ctx, "student@example.com", m.lastCode(t), "new-password1"); err != nil {
+		t.Fatal(err)
 	}
-
-	// 已确认的账号不再发信，也不报错。
-	c.t = c.t.Add(2 * time.Minute)
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
 		t.Fatal(err)
 	}
-	if len(m.sent) != 1 {
+	if len(m.sent) != 2 {
 		t.Fatalf("verified identity received another mail: %d", len(m.sent))
 	}
 }
@@ -193,7 +196,7 @@ func TestPasswordResetRevokesSessions(t *testing.T) {
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); err != nil {
+	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); !errors.Is(err, ErrPasswordUpgradeRequired) {
 		t.Fatal(err)
 	}
 
@@ -233,7 +236,7 @@ func TestPasswordResetCodeSingleUse(t *testing.T) {
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); err != nil {
+	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); !errors.Is(err, ErrPasswordUpgradeRequired) {
 		t.Fatal(err)
 	}
 	if err := s.RequestPasswordReset(ctx, "student@example.com"); err != nil {

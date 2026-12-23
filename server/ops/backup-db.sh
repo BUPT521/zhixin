@@ -3,11 +3,11 @@
 #
 # 口径：flock 防重入，上一轮没有结束时直接失败而不排队；加密之后立刻认证解密回读并
 # 与原文件 cmp，再用 pg_restore -l 核对归档目录，两项都通过才上传；上传失败写 stderr
-# 并以非零退出，systemd 记为 failed，部署工作流因此标红。临时文件由 EXIT trap 清理，
+# 并以非零退出，systemd 记为 failed。临时文件由 EXIT trap 清理，
 # 目录与文件权限依赖 umask 077。
 #
 # 默认取生产路径。恢复演练与 CI 可以用下面的环境变量覆盖，含义与默认值见赋值处：
-#   ZHIXIN_BACKUP_DIR  ZHIXIN_BACKUP_KEY  ZHIXIN_API_ENV  ZHIXIN_OSSUTIL
+#   ZHIXIN_BACKUP_DIR  ZHIXIN_BACKUP_KEY  ZHIXIN_BACKUP_ENV  ZHIXIN_OSSUTIL
 #   ZHIXIN_DB_NAME     ZHIXIN_GLITCHTIP_DB_NAME  ZHIXIN_PG_RUNAS  ZHIXIN_BACKUP_LOCK
 # ZHIXIN_PG_RUNAS 默认为 postgres，设成空字符串时按当前账号直接调用 pg_dump，
 # 配合 PGHOST、PGPORT、PGUSER 使用（CI 的 PostgreSQL 服务容器就是这样跑的）。
@@ -16,8 +16,8 @@ umask 077
 
 dir=${ZHIXIN_BACKUP_DIR:-/opt/zhixin/backup}
 key=${ZHIXIN_BACKUP_KEY:-/etc/zhixin/backup.key}
-env_file=${ZHIXIN_API_ENV:-/etc/zhixin/api.env}
-oss=${ZHIXIN_OSSUTIL:-/opt/zhixin/bin/ossutil-2.1.0-linux-amd64/ossutil}
+env_file=${ZHIXIN_BACKUP_ENV:-/etc/zhixin/backup.env}
+oss=${ZHIXIN_OSSUTIL:-/usr/local/bin/ossutil}
 db=${ZHIXIN_DB_NAME:-zhixin}
 glitch_db=${ZHIXIN_GLITCHTIP_DB_NAME-glitchtip}
 lock=${ZHIXIN_BACKUP_LOCK:-/run/zhixin-backup.lock}
@@ -81,7 +81,6 @@ backup_one() {
   saved="$dir/$label-$ts.dump"
   verify="$dir/.$label-$ts.verify.dump"
   toc="$dir/.$label-$ts.toc"
-  osserr="$dir/.$label-$ts.oss.err"
 
   pg pg_dump -Fc "$source" > "$part" || { echo "backup: pg_dump $source failed" >&2; return 1; }
   mv "$part" "$saved"
@@ -89,11 +88,11 @@ backup_one() {
   if [ "$(date +%u)" = "7" ]; then cp -p "$saved" "$dir/weekly-$archive_label$ts.dump"; fi
   if [ "$(date +%d)" = "01" ]; then cp -p "$saved" "$dir/monthly-$archive_label$ts.dump"; fi
 
-  # 保留期限见运维手册 §4.3：每日 14 天、每周 3 个月、每月 12 个月。
+  # 保留期限见运维手册 §4.3：每日 14 天、每周 90 天、每月 365 天。
   # zhixin 使用 [0-9]* 匹配，避免误删 weekly-glitchtip-* 与 monthly-glitchtip-*。
-  find "$dir" -maxdepth 1 -name "$label-*.dump" -mtime +14 -delete
-  find "$dir" -maxdepth 1 -name "weekly-$archive_glob.dump" -mtime +90 -delete
-  find "$dir" -maxdepth 1 -name "monthly-$archive_glob.dump" -mtime +365 -delete
+  find "$dir" -maxdepth 1 -name "$label-*.dump" -mtime +13 -delete
+  find "$dir" -maxdepth 1 -name "weekly-$archive_glob.dump" -mtime +89 -delete
+  find "$dir" -maxdepth 1 -name "monthly-$archive_glob.dump" -mtime +364 -delete
 
   # 加密之后先认证解密回读，再核对归档目录，通过之后才上传。
   python3 -I "$crypt" encrypt "$key" "$saved" "$enc" || { echo "backup: encrypt $saved failed" >&2; return 1; }
@@ -103,20 +102,9 @@ backup_one() {
   grep -q 'TABLE DATA' "$toc" || { echo "backup: archive lists no table data" >&2; return 1; }
   entries=$(grep -c 'TABLE DATA' "$toc" || true)
 
-  if ! "$oss" cp "$enc" "oss://$bk/db-backups/$label-$ts.dump.gcm" \
-    -e "$ep" --region "$rg" --access-key-id "$ak" --access-key-secret "$sk" >/dev/null 2>"$osserr"; then
+  if ! OSS_ACCESS_KEY_ID="$ak" OSS_ACCESS_KEY_SECRET="$sk" "$oss" cp "$enc" "oss://$bk/db-backups/$label-$ts.dump.gcm" \
+    -e "$ep" --region "$rg" >/dev/null 2>&1; then
     echo "backup: upload of db-backups/$label-$ts.dump.gcm failed; local copy $saved kept" >&2
-    if [ -s "$osserr" ]; then
-      AK="$ak" SK="$sk" python3 -c '
-import os, sys
-ak, sk = os.environ.get("AK", ""), os.environ.get("SK", "")
-text = sys.stdin.read()
-for s in (ak, sk):
-    if s:
-        text = text.replace(s, "<redacted>")
-sys.stderr.write(text)
-' < "$osserr" || true
-    fi
     return 1
   fi
 

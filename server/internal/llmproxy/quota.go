@@ -2,9 +2,23 @@ package llmproxy
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"time"
 )
+
+type reservationKey struct{}
+
+// WithReservation identifies one upstream attempt across reserve, settle and compensation.
+// The ID is generated locally, independent of client request and session identifiers.
+func WithReservation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reservationKey{}, rand.Text())
+}
+
+func ReservationID(ctx context.Context) string {
+	id, _ := ctx.Value(reservationKey{}).(string)
+	return id
+}
 
 // Quota tracks tokens used per account, model kind, and local day. The day key is a
 // YYYY-MM-DD string in the configured time zone (ZHIXIN_TIMEZONE).

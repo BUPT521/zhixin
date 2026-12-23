@@ -612,6 +612,12 @@ func (s *Store) ResetPassword(ctx context.Context, reset auth.PasswordReset) err
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
 
+	if _, err := q.LockUserPassword(ctx, reset.UserID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return auth.ErrInvalidCode
+		}
+		return err
+	}
 	used, err := q.DeleteAuthCodeIfMatch(ctx, db.DeleteAuthCodeIfMatchParams{
 		Purpose:    reset.Purpose,
 		Kind:       reset.Kind,
@@ -638,6 +644,10 @@ func (s *Store) ResetPassword(ctx context.Context, reset auth.PasswordReset) err
 	}); err != nil {
 		return err
 	}
+	// 重设时，旧登录码和确认码也必须在新密码生效前作废。
+	if _, err := tx.Exec(ctx, "DELETE FROM auth_code WHERE user_id=$1", reset.UserID); err != nil {
+		return err
+	}
 	if err := q.DeleteUserSessions(ctx, reset.UserID); err != nil {
 		return err
 	}
@@ -658,15 +668,34 @@ func (s *Store) PutCode(ctx context.Context, c auth.Code) error {
 	if err != nil {
 		return err
 	}
-	return s.q.PutAuthCode(ctx, db.PutAuthCodeParams{
-		Purpose:    c.Purpose,
-		Kind:       c.Kind,
-		Identifier: c.Identifier,
-		UserID:     nullableText(c.UserID),
-		CodeHash:   c.CodeHash,
-		ExpiresAt:  expires,
-		CreatedAt:  created,
-	})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if c.ExpectedPasswordHash != "" {
+		current, err := db.New(tx).LockUserPassword(ctx, c.UserID)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && current != c.ExpectedPasswordHash {
+			return auth.ErrInvalidCode
+		}
+		if err != nil {
+			return err
+		}
+	}
+	// 冷却判断与替换共用一条语句，并发请求只有首个成功。
+	tag, err := tx.Exec(ctx, `INSERT INTO auth_code (purpose,kind,identifier,user_id,code_hash,expires_at,created_at,attempts)
+        VALUES($1,$2,$3,$4,$5,$6,$7,0)
+        ON CONFLICT (purpose,kind,identifier) DO UPDATE SET
+          user_id=excluded.user_id, code_hash=excluded.code_hash, expires_at=excluded.expires_at,
+          created_at=excluded.created_at, attempts=0
+        WHERE auth_code.created_at <= $8`, c.Purpose, c.Kind, c.Identifier, nullableText(c.UserID), c.CodeHash, expires, created, c.CreatedAt.Add(-c.Cooldown))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return auth.ErrCodeTooSoon
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) Code(ctx context.Context, purpose, kind, identifier string) (auth.Code, error) {
@@ -692,27 +721,21 @@ func (s *Store) Code(ctx context.Context, purpose, kind, identifier string) (aut
 	}, nil
 }
 
-func (s *Store) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error) {
-	attempts, err := s.q.IncrementAuthCodeAttempts(ctx, db.IncrementAuthCodeAttemptsParams{
-		Purpose:    purpose,
-		Kind:       kind,
-		Identifier: identifier,
-	})
+func (s *Store) IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier, expectedHash string) (int, error) {
+	var attempts int
+	err := s.pool.QueryRow(ctx, "UPDATE auth_code SET attempts=attempts+1 WHERE purpose=$1 AND kind=$2 AND identifier=$3 AND code_hash=$4 RETURNING attempts", purpose, kind, identifier, expectedHash).Scan(&attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, auth.ErrNotFound
 	}
 	if err != nil {
 		return 0, err
 	}
-	return int(attempts), nil
+	return attempts, nil
 }
 
-func (s *Store) DeleteCode(ctx context.Context, purpose, kind, identifier string) error {
-	return s.q.DeleteAuthCode(ctx, db.DeleteAuthCodeParams{
-		Purpose:    purpose,
-		Kind:       kind,
-		Identifier: identifier,
-	})
+func (s *Store) DeleteCode(ctx context.Context, purpose, kind, identifier, expectedHash string) error {
+	_, err := s.pool.Exec(ctx, "DELETE FROM auth_code WHERE purpose=$1 AND kind=$2 AND identifier=$3 AND code_hash=$4", purpose, kind, identifier, expectedHash)
+	return err
 }
 
 // ConsumeCode 只在用途、登录方式、摘要都对上且未过期时删除那一枚验证码，返回是否

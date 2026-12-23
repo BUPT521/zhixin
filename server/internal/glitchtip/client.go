@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -116,6 +117,15 @@ type Client struct {
 	http  *http.Client
 }
 
+// ValidBaseURL 只允许回环地址通过明文 HTTP 传输管理凭据。
+func ValidBaseURL(u *url.URL) bool {
+	if u == nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	addr, _ := netip.ParseAddr(u.Hostname())
+	return u.Scheme == "https" || u.Scheme == "http" && (addr.IsLoopback() || strings.EqualFold(u.Hostname(), "localhost"))
+}
+
 // New 校验基地址与令牌，构造带短超时的客户端。基地址可以带路径前缀。
 func New(baseURL, token string, timeout time.Duration) (*Client, error) {
 	baseURL = strings.TrimSpace(baseURL)
@@ -124,9 +134,8 @@ func New(baseURL, token string, timeout time.Duration) (*Client, error) {
 		return nil, errors.New("glitchtip URL and token are required")
 	}
 	u, err := url.Parse(baseURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("glitchtip URL must be an http or https base URL without query or fragment")
+	if err != nil || !ValidBaseURL(u) {
+		return nil, errors.New("glitchtip URL must be an HTTPS or loopback HTTP base URL without query or fragment")
 	}
 	if strings.ContainsAny(token, " \t\r\n") {
 		return nil, errors.New("glitchtip token contains whitespace")

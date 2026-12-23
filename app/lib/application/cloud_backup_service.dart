@@ -73,8 +73,9 @@ class CloudBackupService {
     }
   }
 
-  Future<void> delete(String id) =>
-      account.call((client, token) => client.backupDelete(token, id));
+  Future<void> delete(String id, {required String password}) => account.call(
+    (client, token) => client.backupDelete(token, id, password: password),
+  );
 
   Future<void> deleteAll({required String password}) => account.call(
     (client, token) => client.deleteAllBackups(token, password: password),

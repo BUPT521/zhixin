@@ -232,6 +232,15 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 		model: m, candidates: p.router.candidates(m, "", capabilities{}), reserve: p.budget(r, userID, day, m),
 		background: background,
 	}
+	// 一次嵌入请求的响应整段留在内存里：各批正文合起来不超过一个响应上限，合并后
+	// 的正文再有同样大小的一份。先从实例预算里预留，占不到时按实例繁忙结束；后台
+	// 批次只能占用没有留给前台的那一份。
+	release, reserved := p.mem.reserveWorkload(p.embedBytes(), background)
+	if !reserved {
+		httpx.TooMany(w, r, 1)
+		return
+	}
+	defer release()
 	res := p.embed(ctx, &plan, fields, inputs)
 	var budgetError quotaReservationError
 	switch {
@@ -312,14 +321,6 @@ type embedResult struct {
 // embed 依次尝试候选路由，返回合并好的响应、需要原样转交的提供方错误，或者
 // 全部失败时的错误。
 func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]json.RawMessage, inputs []string) embedResult {
-	// 一次嵌入请求的响应整段留在内存里：各批正文合起来不超过一个响应上限，合并后
-	// 的正文再有同样大小的一份。先从实例预算里预留，占不到时按实例繁忙结束；后台
-	// 批次只能占用没有留给前台的那一份。
-	release, reserved := p.mem.reserveWorkload(p.embedBytes(), plan.background)
-	if !reserved {
-		return embedResult{err: errInstanceBusy}
-	}
-	defer release()
 	last := embedResult{err: errors.New("no usable route")}
 	estimate := embeddingEstimate(inputs)
 	for _, rt := range plan.candidates {

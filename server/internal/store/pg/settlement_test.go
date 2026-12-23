@@ -2,11 +2,15 @@ package pg
 
 import (
 	"context"
+	"errors"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
+	"github.com/BUPT521/zhixin/server/internal/nowpay"
+	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
 
 // TestPostgresQuotaSettleFailureIsCompensated 核对结算失败之后预留不会一直占着当天
@@ -130,4 +134,122 @@ func settlementFailureRows(t *testing.T, st *Store) int64 {
 		t.Fatalf("查待补偿记录: %v", err)
 	}
 	return rows
+}
+
+func TestReservationCompensationDoesNotReleaseSibling(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "reservation@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	st.SetQuotaLimits(1000, 1000, 1)
+	const day = "2026-12-25"
+	a, b := llmproxy.WithReservation(ctx), llmproxy.WithReservation(ctx)
+	for _, c := range []context.Context{a, b} {
+		if _, err := st.Reserve(c, "u1", day, llmproxy.KindChat, "", 400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle := func(c context.Context) error {
+		return st.Settle(c, "u1", day, llmproxy.KindChat, "", 400, 200, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1})
+	}
+	if err := settle(a); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate lost commit acknowledgement and a repeated finish.
+	date, _ := pgDate(day)
+	st.recordSettlementFailure(ctx, settleParams{reservationID: llmproxy.ReservationID(a), userID: "u1", day: date, kind: llmproxy.KindChat, reserved: 400, actual: 200})
+	if err := settle(a); err != nil {
+		t.Fatal(err)
+	}
+	if got := reservedMicroYuan(t, st, "u1", day); got != 400 {
+		t.Fatalf("sibling reservation = %d", got)
+	}
+	if got, err := st.InstanceUsed(ctx, day); err != nil || got != 600 {
+		t.Fatalf("instance usage %d %v", got, err)
+	}
+	canceled, cancel := context.WithCancel(b)
+	cancel()
+	if err := settle(canceled); err == nil {
+		t.Fatal("canceled settle succeeded")
+	}
+	if got := reservedMicroYuan(t, st, "u1", day); got != 0 {
+		t.Fatalf("sibling not refunded: %d", got)
+	}
+	if got, err := st.InstanceUsed(ctx, day); err != nil || got != 200 {
+		t.Fatalf("instance usage %d %v", got, err)
+	}
+	if n := settlementFailureRows(t, st); n != 0 {
+		t.Fatalf("left %d rows", n)
+	}
+}
+
+func TestPaidReservationsAcrossMidnight(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "midnight@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	enablePaidQuota(t, st)
+	st.SetNowPay(&fakeRecorder{perPoint: 1000, drop: true})
+	st.SetQuotaLimits(100, 0, 1000)
+	if err := st.SaveBalance(ctx, "u1", 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	const today = "2026-12-25"
+	const tomorrow = "2026-12-26"
+	c := llmproxy.WithReservation(ctx)
+	if _, err := st.Reserve(c, "u1", today, llmproxy.KindChat, "key", 100); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if _, err := st.Reserve(llmproxy.WithReservation(ctx), "u1", tomorrow, llmproxy.KindChat, "key", 1); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
+			t.Fatalf("allowed double spend: %v", err)
+		}
+		if view, err := st.Points(ctx, "u1", tomorrow); err != nil || view.Remaining != 0 {
+			t.Fatalf("view=%+v %v", view, err)
+		}
+	}
+	check()
+	if _, err := st.Reserve(llmproxy.WithReservation(ctx), "u1", tomorrow, llmproxy.KindChat, "", 100); err != nil {
+		t.Fatalf("new free quota: %v", err)
+	}
+	if err := st.Settle(c, "u1", today, llmproxy.KindChat, "key", 100, 100, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	date, _ := pgDate(today)
+	previous := db.LlmChargePending{UserID: "u1", Day: date, ChargeableMicroYuan: 99}
+	if err := st.deletePendingCharge(ctx, previous); err != nil {
+		t.Fatal(err)
+	}
+	if n := pendingChargeRows(t, st); n != 1 {
+		t.Fatalf("lost newer charge: %d", n)
+	}
+}
+
+func TestPurchaseClaimWithSingleConnection(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "purchase@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := Open(ctx, os.Getenv("ZHIXIN_TEST_DATABASE_URL"), Options{Objects: st.objects, MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	err = pool.LockPurchase(ctx, "u1", "key", func(txCtx context.Context) error {
+		if _, _, err := pool.PurchaseByClientRequestNo(txCtx, "u1", "key"); err != nil {
+			return err
+		}
+		return pool.CreatePurchaseLink(txCtx, "u1", nowpay.Purchase{OutRequestNo: "out", ClientRequestNo: "key", SKU: "sku", State: nowpay.PurchaseCreating, ExpiresAt: time.Now().Add(time.Hour)})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pool.pool.Stat().AcquiredConns() != 0 {
+		t.Fatal("claim still holds connection")
+	}
 }

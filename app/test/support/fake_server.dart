@@ -961,6 +961,14 @@ class FakeServer {
         backupDownloadFailures--;
         return _problem(503, 'unavailable');
       }
+      if (method == 'DELETE' &&
+          !_userIds.entries.any(
+            (entry) =>
+                entry.value == userId &&
+                _passwords[entry.key] == body['password'],
+          )) {
+        return _problem(401, 'invalid_credentials');
+      }
       if (method == 'DELETE' && backupDeleteFailures > 0) {
         backupDeleteFailures--;
         return _problem(503, 'unavailable');

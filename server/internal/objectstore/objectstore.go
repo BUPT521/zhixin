@@ -18,6 +18,9 @@ import (
 type Info struct {
 	Size        int64
 	ContentType string
+	ModTime     time.Time
+	VersionID   string
+	ETag        string
 }
 
 // Object 是前缀下列出的一个对象：键与写入时间。列目录只服务于备份对账（按
@@ -26,6 +29,7 @@ type Info struct {
 type Object struct {
 	Key     string
 	ModTime time.Time
+	ETag    string
 }
 
 // ErrNotFound 表示键下没有对象。
@@ -135,4 +139,10 @@ type Store interface {
 	ListPage(ctx context.Context, prefix, after string, limit int) ([]Object, error)
 	// Ping 报告存储是否可用，供 /readyz 使用。
 	Ping(ctx context.Context) error
+}
+
+// RangeReader 是可选的字节范围读取能力；start 与 end 都是 0-based 闭区间，
+// end 为负数时读到对象末尾。Info.Size 返回对象完整字节数。
+type RangeReader interface {
+	OpenRange(ctx context.Context, key string, start, end int64) (io.ReadCloser, Info, error)
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
@@ -29,7 +30,7 @@ func (a testAPI) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
 	a.h.Exists(w, r)
 }
 
-func (a testAPI) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha string) {
+func (a testAPI) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha string, _ api.GetV1BlobsSha256Params) {
 	a.h.Get(w, r, sha)
 }
 

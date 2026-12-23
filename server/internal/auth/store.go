@@ -44,7 +44,7 @@ const (
 const (
 	// PurposeVerifyContact 确认某一种登录方式；PurposeResetPassword 用于找回密码，
 	// 顺带确认收到验证码的那种登录方式；PurposeLogin 用于用验证码登录（ADR-0106），
-	// 登录成功同样确认那种登录方式。
+	// 旧账号首次确认邮箱必须通过重设密码撤销旧凭据。
 	PurposeVerifyContact = "verify_contact"
 	PurposeResetPassword = "reset_password"
 	PurposeLogin         = "login"
@@ -52,16 +52,19 @@ const (
 
 // Code is one active verification or password reset code. 验证码按登录方式保存，
 // 不挂在账号上：还没有注册的邮箱或手机号也能先发一枚，所以 UserID 允许为空。
-// Only the HMAC-SHA256 of the six-digit code is stored; the plain code exists
+// Only the issuance ID and HMAC-SHA256 are stored; the plain code exists
 // only in the message sent to the user.
 type Code struct {
-	Purpose    string
-	Kind       string
-	Identifier string
-	UserID     string
-	CodeHash   string
-	ExpiresAt  time.Time
-	CreatedAt  time.Time
+	// 只用于发码时的条件写入。
+	Cooldown             time.Duration
+	ExpectedPasswordHash string `json:"-"`
+	Purpose              string
+	Kind                 string
+	Identifier           string
+	UserID               string
+	CodeHash             string
+	ExpiresAt            time.Time
+	CreatedAt            time.Time
 }
 
 // Session is one signed-in device. Only token hashes are stored.
@@ -86,11 +89,14 @@ type Session struct {
 // 与撤销时辨认。没有有效期：不过期，只能显式撤销。ContactVerified 只在按摘要
 // 鉴权时填充，与访问令牌同一口径（至少一种登录方式确认过）。
 type APIKey struct {
-	ID      string
-	UserID  string
-	Name    string
-	Prefix  string
-	Revoked bool
+	// 仅在签发事务中复核，不写入密钥记录。
+	SessionID            string `json:"-"`
+	ExpectedPasswordHash string `json:"-"`
+	ID                   string
+	UserID               string
+	Name                 string
+	Prefix               string
+	Revoked              bool
 	// RevokedAt 是撤销的时刻，只在存储层用于每日清理，列表与响应不返回。
 	RevokedAt       time.Time
 	LastUsedAt      time.Time
@@ -182,6 +188,8 @@ type Store interface {
 	UsedRefresh(ctx context.Context, tokenHash string) (RefreshUsed, error)
 	DeleteSession(ctx context.Context, id string) error
 	DeleteUserSessions(ctx context.Context, userID string) error
+	// RevokeCredentials 在同一个事务撤销账号的会话和个人密钥。
+	RevokeCredentials(ctx context.Context, userID string) (int64, error)
 
 	// CreateKey 保存一把模型代理密钥，同时核对每个账号的有效密钥上限：达到
 	// maxActive 把时返回 ErrKeyLimit。计数与写入在同一个事务或同一把锁里完成，
@@ -222,8 +230,8 @@ type Store interface {
 	// Code returns ErrNotFound when no code is active.
 	Code(ctx context.Context, purpose, kind, identifier string) (Code, error)
 	// IncrementCodeAttempts adds one failed attempt and returns the new count.
-	IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier string) (int, error)
-	DeleteCode(ctx context.Context, purpose, kind, identifier string) error
+	IncrementCodeAttempts(ctx context.Context, purpose, kind, identifier, expectedHash string) (int, error)
+	DeleteCode(ctx context.Context, purpose, kind, identifier, expectedHash string) error
 	// ConsumeCode 条件消费一枚验证码：只有用途、登录方式、摘要都对上且未过期时
 	// 才删除并返回 true；没有这一枚、摘要对不上或已经过期时返回 false，且不删除。
 	// 校验通过之后由调用方用它完成“先作废再发会话”的收尾，并发请求里只有先到的

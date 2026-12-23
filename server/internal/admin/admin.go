@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
@@ -55,6 +56,8 @@ func IsAdminPath(r *http.Request) bool {
 // 要求 Authorization: Bearer <管理令牌>，凭据无效且来源超限时返回 429。页面本身不含
 // 任何数据，不需要令牌，打开之后由页面向接口出示令牌。
 func Middleware(opt Options) func(http.Handler) http.Handler {
+	// 失败预算只影响错误令牌。另在校验前限制同一来源的总请求，容纳页面的并行加载。
+	requests := httpx.New(20, 100, 15*time.Minute)
 	want := sha256.Sum256([]byte(opt.Token))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,16 +76,20 @@ func Middleware(opt Options) func(http.Handler) http.Handler {
 			if IsAdminRoute(r) {
 				tooMany := func(delay int64) {
 					w.Header().Set("Retry-After", strconv.FormatInt(delay, 10))
-					httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many failed admin attempts")
+					httpx.WriteProblem(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many admin requests")
 				}
 				clientHost := opt.ClientHost
 				if clientHost == nil {
 					clientHost = httpx.RemoteHost
 				}
 				key := "admin:" + clientHost(r)
-				got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if delay := requests.Take(key); delay > 0 {
+					tooMany(delay)
+					return
+				}
+				got, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 				sum := sha256.Sum256([]byte(got))
-				if got == "" || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+				if !bearer || got == "" || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
 					if opt.Limiter != nil {
 						if delay := opt.Limiter.Take(key); delay > 0 {
 							tooMany(delay)

@@ -158,7 +158,19 @@ func (rt routes) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 func (rt routes) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
 	rt.blobs.Exists(w, r)
 }
-func (rt routes) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string) {
+func (rt routes) PostV1BlobsUploads(w http.ResponseWriter, r *http.Request) {
+	rt.blobs.StartUpload(w, r)
+}
+func (rt routes) GetV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string) {
+	rt.blobs.GetUpload(w, r, uploadId)
+}
+func (rt routes) PatchV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string, params api.PatchV1BlobsUploadsUploadIdParams) {
+	rt.blobs.PatchUpload(w, r, uploadId, params)
+}
+func (rt routes) DeleteV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string) {
+	rt.blobs.DeleteUpload(w, r, uploadId)
+}
+func (rt routes) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string, _ api.GetV1BlobsSha256Params) {
 	rt.blobs.Get(w, r, sha256)
 }
 func (rt routes) HeadV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string) {
@@ -177,11 +189,13 @@ func (rt routes) DeleteV1Backups(w http.ResponseWriter, r *http.Request) {
 func (rt routes) PostV1Backups(w http.ResponseWriter, r *http.Request, params api.PostV1BackupsParams) {
 	rt.backups.Upload(w, r, params)
 }
-func (rt routes) GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string) {
+func (rt routes) GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string, _ api.GetV1BackupsIdParams) {
 	rt.backups.Download(w, r, id)
 }
 func (rt routes) DeleteV1BackupsId(w http.ResponseWriter, r *http.Request, id string) {
-	rt.backups.Delete(w, r, id)
+	if rt.auth.ConfirmPassword(w, r) {
+		rt.backups.Delete(w, r, id)
+	}
 }
 
 func (rt routes) GetV1MeModelQuotaPurchases(w http.ResponseWriter, r *http.Request) {

@@ -1708,6 +1708,8 @@ class _RangeDialogState extends State<_RangeDialog> {
               Text(
                 job.cancelling
                     ? '正在取消'
+                    : job.uploadTotal > 0 && job.uploadSent < job.uploadTotal
+                    ? '正在上传原件 ${(job.uploadSent * 100 ~/ job.uploadTotal)}%（${formatBytes(job.uploadSent)} / ${formatBytes(job.uploadTotal)}）'
                     : job.current > 0
                     ? '正在解析第 ${job.current} 页'
                     : '正在准备',

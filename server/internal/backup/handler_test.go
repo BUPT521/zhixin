@@ -43,7 +43,7 @@ func (a testAPI) PostV1Backups(w http.ResponseWriter, r *http.Request, params ap
 	a.h.Upload(w, r, params)
 }
 
-func (a testAPI) GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string) {
+func (a testAPI) GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string, _ api.GetV1BackupsIdParams) {
 	a.h.Download(w, r, id)
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func (h *harness) seedAccount(email string, verified bool) (token, userID string
 	userID = "seed-" + email
 	u := auth.User{ID: userID, PasswordHash: hash, CreatedAt: now}
 	ident := auth.Identity{
-		ID: "seed-identity-" + email, UserID: userID, Kind: auth.KindEmail, Identifier: email,
+		ID: fmt.Sprintf("%x", sha256.Sum256([]byte(email)))[:32], UserID: userID, Kind: auth.KindEmail, Identifier: email,
 		CreatedAt: now,
 	}
 	if verified {
@@ -334,7 +335,7 @@ func TestCrossAccountBackupDeleteLeavesOtherAccount(t *testing.T) {
 		t.Fatalf("owner list: %d %+v", code, list)
 	}
 	id := list.Backups[0].ID
-	if code := h.json("DELETE", "/v1/backups/"+id, other, nil, nil); code != http.StatusNotFound {
+	if code := h.json("DELETE", "/v1/backups/"+id, other, map[string]string{"password": "password1"}, nil); code != http.StatusNotFound {
 		t.Fatalf("别的账号删除应回 404，得到 %d", code)
 	}
 	if resp := h.do("GET", "/v1/backups/"+id, owner, nil, nil); resp.StatusCode != http.StatusOK {
