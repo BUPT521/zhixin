@@ -39,7 +39,6 @@ func TestReleasesReturnsManifestAndOptionalFieldsOnlyWhenPresent(t *testing.T) {
 	first := sampleEntry()
 	first.Size = 0
 	first = key.signEntry(t, first)
-	first.KeyID = key.id
 	second := Entry{
 		Platform: "android-tablet", Version: "0.1.0", Build: 1,
 		URL: "https://example.test/b.apk", SHA256: testSHA('b'), Size: 10,
@@ -87,8 +86,8 @@ func TestReleasesReturnsManifestAndOptionalFieldsOnlyWhenPresent(t *testing.T) {
 	if firstJSON["key_id"] != key.id {
 		t.Fatalf("写了 key_id 的记录应原样下发：%v", firstJSON)
 	}
-	if _, ok := secondJSON["key_id"]; ok {
-		t.Fatalf("没写 key_id 的记录不应出现 key_id：%v", secondJSON)
+	if secondJSON["key_id"] != key.id {
+		t.Fatal("每条记录都必须包含签发密钥编号")
 	}
 	if secondJSON["sha256"] != second.SHA256 || secondJSON["size"] != float64(10) || secondJSON["signature"] != second.Signature {
 		t.Fatalf("第二条的可选字段不对：%v", secondJSON)

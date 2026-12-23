@@ -149,10 +149,6 @@ class ZhixinPasswordField extends StatelessWidget {
 }
 
 /// 六位验证码输入框：数字键盘、最多六位，并支持从邮件里带出一次性验证码。
-///
-/// 找回密码、验证码登录与确认登录方式原先各写一份，只收数字、限六位与一次性
-/// 验证码自动填充这几条完全一样却各写一遍；现在只留这一处，字段标题、错误行与
-/// 左侧邮件图标也同一套，系统从邮件里带出的六位数字直接就能用。
 class ZhixinCodeField extends StatelessWidget {
   const ZhixinCodeField({
     super.key,

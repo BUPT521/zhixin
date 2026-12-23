@@ -1,4 +1,4 @@
-import 'dart:convert' show jsonDecode, jsonEncode;
+import 'dart:convert' show jsonEncode;
 
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
@@ -363,23 +363,6 @@ class QuestionRepository {
     for (final hash in {for (final hash in hashes) hash.trim()})
       if (hash.isNotEmpty) hash,
   ];
-}
-
-/// 解析 `question.tags` 的 JSON 名称数组；损坏或非数组时按空处理。
-///
-/// 42 的投影读取旧列时使用，43 起标签只从 `link` 读取。
-List<String> decodeQuestionTags(String? raw) {
-  if (raw == null || raw.trim().isEmpty) return const [];
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return const [];
-    return [
-      for (final item in decoded)
-        if (item is String && item.trim().isNotEmpty) item.trim(),
-    ];
-  } on FormatException {
-    return const [];
-  }
 }
 
 /// 标签名称的写入规范化：去首尾空白、丢弃空名、去重并稳定排序。

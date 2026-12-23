@@ -164,6 +164,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-1',
         error: const ShareIntakeError(
           code: 'file_too_large',
           message: 'Word 文件超过 16 MB 上限',
@@ -188,6 +190,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-2',
         file: ShareDocument(path: zip.path, name: '资料.zip'),
       ),
     );
@@ -203,7 +207,14 @@ void main() {
   });
 
   testWidgets('关掉确认面板不算导入，材料库里什么也不多', (tester) async {
-    await pumpShareHost(tester, const SharePayload(text: '分屏拖进来的正文'));
+    await pumpShareHost(
+      tester,
+      const SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-3',
+        text: '分屏拖进来的正文',
+      ),
+    );
 
     await receive(tester);
     await pumpUntil(tester, find.text('分享到知新'));
@@ -224,8 +235,9 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
-        file: ShareDocument(path: md.path, name: '分享笔记.md'),
         source: ShareIntakeSource.drag,
+        deliveryId: 'delivery-4',
+        file: ShareDocument(path: md.path, name: '分享笔记.md'),
       ),
     );
 
@@ -256,6 +268,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-5',
         file: ShareDocument(path: long.path, name: '很长的讲义.txt'),
       ),
     );
@@ -289,7 +303,14 @@ void main() {
   });
 
   testWidgets('标题为空时先提示填标题，不写材料也不关闭面板', (tester) async {
-    await pumpShareHost(tester, const SharePayload(text: '一段要存成材料的分享正文'));
+    await pumpShareHost(
+      tester,
+      const SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-6',
+        text: '一段要存成材料的分享正文',
+      ),
+    );
 
     await receive(tester);
     await pumpUntil(tester, find.text('导入为材料'));
@@ -312,6 +333,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-7',
         text: '${List<String>.filled(40, 'A').join()}\n第二行不该出现在标题里',
         imagePaths: [for (final image in images) image.path],
         droppedImageCount: 2,
@@ -339,8 +362,9 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
-        file: ShareDocument(path: docx.path, name: '坏掉的讲义.docx'),
         source: ShareIntakeSource.drag,
+        deliveryId: 'delivery-8',
+        file: ShareDocument(path: docx.path, name: '坏掉的讲义.docx'),
       ),
     );
 
@@ -359,6 +383,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-9',
         file: ShareDocument(path: pptx.path, name: '坏掉的课件.pptx'),
       ),
     );
@@ -377,6 +403,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-10',
         file: ShareDocument(path: missing, name: '已经移走的笔记.txt'),
       ),
     );
@@ -395,6 +423,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-11',
         file: ShareDocument(path: missing, name: '已经移走的讲义.pdf'),
       ),
     );
@@ -413,6 +443,8 @@ void main() {
     await pumpShareHost(
       tester,
       SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'delivery-12',
         file: ShareDocument(
           path: pdf.path,
           name: '公式手册.pdf',

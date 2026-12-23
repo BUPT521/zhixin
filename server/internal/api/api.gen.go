@@ -201,28 +201,27 @@ func (e ModelKind) Valid() bool {
 
 // Defines values for ProblemCode.
 const (
-	ProblemCodeConflict                ProblemCode = "conflict"
-	ProblemCodeContactUnverified       ProblemCode = "contact_unverified"
-	ProblemCodeEmailDomainNotAllowed   ProblemCode = "email_domain_not_allowed"
-	ProblemCodeErrorsNotConfigured     ProblemCode = "errors_not_configured"
-	ProblemCodeIdentifierTaken         ProblemCode = "identifier_taken"
-	ProblemCodeInternal                ProblemCode = "internal"
-	ProblemCodeInvalidCode             ProblemCode = "invalid_code"
-	ProblemCodeInvalidCredentials      ProblemCode = "invalid_credentials"
-	ProblemCodeInvalidRequest          ProblemCode = "invalid_request"
-	ProblemCodeKeyRequired             ProblemCode = "key_required"
-	ProblemCodeKeyScopeDenied          ProblemCode = "key_scope_denied"
-	ProblemCodeModelNotAllowed         ProblemCode = "model_not_allowed"
-	ProblemCodeNotFound                ProblemCode = "not_found"
-	ProblemCodeNotImplemented          ProblemCode = "not_implemented"
-	ProblemCodePasswordUpgradeRequired ProblemCode = "password_upgrade_required"
-	ProblemCodePayloadTooLarge         ProblemCode = "payload_too_large"
-	ProblemCodeQuotaExceeded           ProblemCode = "quota_exceeded"
-	ProblemCodeRateLimited             ProblemCode = "rate_limited"
-	ProblemCodeStorageFull             ProblemCode = "storage_full"
-	ProblemCodeUnauthorized            ProblemCode = "unauthorized"
-	ProblemCodeUnavailable             ProblemCode = "unavailable"
-	ProblemCodeUpstreamFailed          ProblemCode = "upstream_failed"
+	ProblemCodeConflict              ProblemCode = "conflict"
+	ProblemCodeContactUnverified     ProblemCode = "contact_unverified"
+	ProblemCodeEmailDomainNotAllowed ProblemCode = "email_domain_not_allowed"
+	ProblemCodeErrorsNotConfigured   ProblemCode = "errors_not_configured"
+	ProblemCodeIdentifierTaken       ProblemCode = "identifier_taken"
+	ProblemCodeInternal              ProblemCode = "internal"
+	ProblemCodeInvalidCode           ProblemCode = "invalid_code"
+	ProblemCodeInvalidCredentials    ProblemCode = "invalid_credentials"
+	ProblemCodeInvalidRequest        ProblemCode = "invalid_request"
+	ProblemCodeKeyRequired           ProblemCode = "key_required"
+	ProblemCodeKeyScopeDenied        ProblemCode = "key_scope_denied"
+	ProblemCodeModelNotAllowed       ProblemCode = "model_not_allowed"
+	ProblemCodeNotFound              ProblemCode = "not_found"
+	ProblemCodeNotImplemented        ProblemCode = "not_implemented"
+	ProblemCodePayloadTooLarge       ProblemCode = "payload_too_large"
+	ProblemCodeQuotaExceeded         ProblemCode = "quota_exceeded"
+	ProblemCodeRateLimited           ProblemCode = "rate_limited"
+	ProblemCodeStorageFull           ProblemCode = "storage_full"
+	ProblemCodeUnauthorized          ProblemCode = "unauthorized"
+	ProblemCodeUnavailable           ProblemCode = "unavailable"
+	ProblemCodeUpstreamFailed        ProblemCode = "upstream_failed"
 )
 
 // Valid indicates whether the value is a known member of the ProblemCode enum.
@@ -255,8 +254,6 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeNotFound:
 		return true
 	case ProblemCodeNotImplemented:
-		return true
-	case ProblemCodePasswordUpgradeRequired:
 		return true
 	case ProblemCodePayloadTooLarge:
 		return true
@@ -1110,10 +1107,10 @@ type AdminRouteInput struct {
 	Priority    *int   `json:"priority,omitempty"`
 	ProviderId  string `json:"provider_id"`
 
-	// SupportsImages 省略时按支持处理，与加筛选之前的行为一致
+	// SupportsImages 开启后允许带图片的请求
 	SupportsImages *bool `json:"supports_images,omitempty"`
 
-	// SupportsTools 省略时按支持处理，与加筛选之前的行为一致
+	// SupportsTools 开启后允许带工具的请求
 	SupportsTools *bool  `json:"supports_tools,omitempty"`
 	UpstreamModel string `json:"upstream_model"`
 	Weight        *int   `json:"weight,omitempty"`
@@ -1540,23 +1537,13 @@ type QuotaPurchaseProductQuotaUnit string
 
 // Ready defines model for Ready.
 type Ready struct {
-	// BackupSchemaVersion 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159）
-	//
-	// Examples: 43
-	BackupSchemaVersion *int `json:"backup_schema_version,omitempty"`
-
-	// MinClientSchemaVersion 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159）
-	//
-	// Examples: 43
-	MinClientSchemaVersion int `json:"min_client_schema_version"`
-
-	// SchemaVersion 服务端认识的最新客户端库结构版本（ADR-0159）
+	// SchemaVersion 服务端要求的客户端库结构版本
 	//
 	// Examples: 43
 	SchemaVersion int         `json:"schema_version"`
 	Status        ReadyStatus `json:"status"`
 
-	// SyncProtocolVersion 同步协议版本，只在线上协议语义变化时加一（ADR-0125、ADR-0159）
+	// SyncProtocolVersion 同步协议版本，只在线上协议语义变化时加一（ADR-0125）
 	//
 	// Examples: 2
 	SyncProtocolVersion int `json:"sync_protocol_version"`
@@ -1581,9 +1568,8 @@ type Release struct {
 	// Build Android 的 versionCode
 	Build int64 `json:"build"`
 
-	// KeyId 签发这条记录的可信密钥编号。服务端已经用它核对过签名，下发时原样给出；
-	// 留空时客户端按内置可信密钥逐个尝试。
-	KeyId *string `json:"key_id,omitempty"`
+	// KeyId 服务端和客户端均按这个编号选取可信密钥，核对这条记录的签名。
+	KeyId string `json:"key_id"`
 
 	// MinVersion 低于它的客户端在提示里加上建议尽快更新的说明，不阻断使用
 	MinVersion *string `json:"min_version,omitempty"`
@@ -1774,8 +1760,7 @@ type SyncRowInput struct {
 	// DeletedAt 非空表示为软删除墓碑
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 
-	// Payload 业务行 JSON 对象。服务端只要求它是对象，不按表列集合校验键：未知键原样保留，
-	// 缺少可选列允许，旧客户端少列与新客户端多列都能写入；写入胜出时按顶层键合并。
+	// Payload 业务行 JSON 对象。服务端校验传输格式，写入胜出时整行替换。
 	// 软删除墓碑省略或置 null，带 `deleted_at` 时该字段一律丢弃。
 	Payload *json.RawMessage `json:"payload,omitempty"`
 	RowId   string           `json:"row_id"`
@@ -1803,10 +1788,7 @@ type SyncState struct {
 	Generation int64 `json:"generation"`
 	Head       int64 `json:"head"`
 
-	// MinClientSchemaVersion 最低可同步的客户端库结构版本；低于它须升级应用（ADR-0159）
-	MinClientSchemaVersion int `json:"min_client_schema_version"`
-
-	// SchemaVersion 服务端认识的最新客户端库结构版本（ADR-0159）
+	// SchemaVersion 服务端要求的客户端库结构版本
 	SchemaVersion int `json:"schema_version"`
 
 	// SyncProtocolVersion 同步协议版本，只在线上协议语义变化时加一
@@ -1963,7 +1945,7 @@ type DeleteV1BackupsJSONBody struct {
 type PostV1BackupsParams struct {
 	XContentSHA256 string `json:"X-Content-SHA256"`
 
-	// XSchemaVersion 上传方本机库结构版本，须在服务端接受的范围之内（ADR-0159）
+	// XSchemaVersion 上传方本机库结构版本，须与服务端一致
 	XSchemaVersion int `json:"X-Schema-Version"`
 
 	// XDeviceName 设备名，按 percent-encoding 编码 UTF-8 字节后放在头里；服务端解码后保存原文，超过 64 个字符时按字符截断。
@@ -2001,9 +1983,9 @@ type DeleteV1CloudJSONBody struct {
 type PostV1LlmEmbeddingsParams struct {
 	// XZhixinWorkload `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
 	// 这类可以等的后台批次；后台批次在账号并发与实例内存上只能用前台之外的
-	// 剩余容量，占不到时返回 429，由客户端稍后重试。省略时按 `query` 处理。
+	// 剩余容量，占不到时返回 429，由客户端稍后重试。
 	// 这个请求头只影响调度，不改变请求体里 `purpose` 决定的向量用途。
-	XZhixinWorkload *string `json:"X-Zhixin-Workload,omitempty"`
+	XZhixinWorkload string `json:"X-Zhixin-Workload"`
 }
 
 // PostV1LlmResponsesJSONBody defines body for PostV1LlmResponses for application/json ContentType.
@@ -2066,15 +2048,10 @@ type PostV1MeApiKeysJSONBody struct {
 	Password string `json:"password"`
 }
 
-// PostV1MeIdentitiesIdVerificationConfirmJSONBody defines body for PostV1MeIdentitiesIdVerificationConfirm for application/json ContentType.
-type PostV1MeIdentitiesIdVerificationConfirmJSONBody struct {
-	Code string `json:"code"`
-}
-
 // PostV1MeModelQuotaPurchasesJSONBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONBody struct {
 	// ClientRequestNo 客户端每次点击生成的幂等键，建议 UUID；同一个键的重试复用同一张链接
-	ClientRequestNo *string `json:"client_request_no,omitempty"`
+	ClientRequestNo string `json:"client_request_no"`
 
 	// SkuId 取自查商品返回的档位；省略时由用户在购买页选择
 	SkuId *string `json:"sku_id,omitempty"`
@@ -2113,8 +2090,8 @@ type GetV1SyncDevicesParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；只用于记录设备版本分布，缺失时不更新这一列
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // GetV2SyncPullParams defines parameters for GetV2SyncPull.
@@ -2126,8 +2103,8 @@ type GetV2SyncPullParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // PostV2SyncPushParams defines parameters for PostV2SyncPush.
@@ -2135,8 +2112,8 @@ type PostV2SyncPushParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // PostV2SyncRebaselineParams defines parameters for PostV2SyncRebaseline.
@@ -2144,8 +2121,8 @@ type PostV2SyncRebaselineParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // PostV2SyncRebaselineStartParams defines parameters for PostV2SyncRebaselineStart.
@@ -2153,8 +2130,8 @@ type PostV2SyncRebaselineStartParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // PostV2SyncRebaselineSessionIdChunkParams defines parameters for PostV2SyncRebaselineSessionIdChunk.
@@ -2162,8 +2139,8 @@ type PostV2SyncRebaselineSessionIdChunkParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // PostV2SyncRebaselineSessionIdCommitParams defines parameters for PostV2SyncRebaselineSessionIdCommit.
@@ -2171,8 +2148,8 @@ type PostV2SyncRebaselineSessionIdCommitParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // GetV2SyncStateParams defines parameters for GetV2SyncState.
@@ -2180,8 +2157,8 @@ type GetV2SyncStateParams struct {
 	// XDeviceId 设备标识，不超过 64 字符
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
-	// XSchemaVersion 本机库结构版本；缺失按 42 处理（ADR-0159）
-	XSchemaVersion *int `json:"X-Schema-Version,omitempty"`
+	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
 // DeleteAdminV1AccountsIdJSONRequestBody defines body for DeleteAdminV1AccountsId for application/json ContentType.
@@ -2267,9 +2244,6 @@ type DeleteV1MeJSONRequestBody DeleteV1MeJSONBody
 
 // PostV1MeApiKeysJSONRequestBody defines body for PostV1MeApiKeys for application/json ContentType.
 type PostV1MeApiKeysJSONRequestBody PostV1MeApiKeysJSONBody
-
-// PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody defines body for PostV1MeIdentitiesIdVerificationConfirm for application/json ContentType.
-type PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody PostV1MeIdentitiesIdVerificationConfirmJSONBody
 
 // PostV1MeModelQuotaPurchasesJSONRequestBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONRequestBody PostV1MeModelQuotaPurchasesJSONBody
@@ -2893,7 +2867,7 @@ type ServerInterface interface {
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
-	// GetReadyz 依赖可用，并返回服务端接受的结构版本范围与同步协议版本
+	// GetReadyz 依赖可用，并返回服务端接受的结构版本与同步协议版本
 	// (GET /readyz)
 	GetReadyz(w http.ResponseWriter, r *http.Request)
 	// GetV1AppReleases 应用安装包的发布清单
@@ -3004,12 +2978,6 @@ type ServerInterface interface {
 	// DeleteV1MeApiKeysId 撤销一把模型代理密钥，立即失效
 	// (DELETE /v1/me/api-keys/{id})
 	DeleteV1MeApiKeysId(w http.ResponseWriter, r *http.Request, id string)
-	// PostV1MeIdentitiesIdVerification 给某一种登录方式发送验证码
-	// (POST /v1/me/identities/{id}/verification)
-	PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string)
-	// PostV1MeIdentitiesIdVerificationConfirm 用验证码确认某一种登录方式
-	// (POST /v1/me/identities/{id}/verification/confirm)
-	PostV1MeIdentitiesIdVerificationConfirm(w http.ResponseWriter, r *http.Request, id string)
 	// GetV1MeModelQuotaPurchases 即刻收商品收费能力、共享积分余额与折算比例
 	// (GET /v1/me/model-quota-purchases)
 	GetV1MeModelQuotaPurchases(w http.ResponseWriter, r *http.Request)
@@ -4624,7 +4592,7 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 
 	headers := r.Header
 
-	// ------------- Optional header parameter "X-Zhixin-Workload" -------------
+	// ------------- Required header parameter "X-Zhixin-Workload" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Workload")]; found {
 		var XZhixinWorkload string
 		n := len(valueList)
@@ -4633,14 +4601,18 @@ func (siw *ServerInterfaceWrapper) PostV1LlmEmbeddings(w http.ResponseWriter, r 
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Workload", valueList[0], &XZhixinWorkload, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Workload", valueList[0], &XZhixinWorkload, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Workload", Err: err})
 			return
 		}
 
-		params.XZhixinWorkload = &XZhixinWorkload
+		params.XZhixinWorkload = XZhixinWorkload
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Zhixin-Workload is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Zhixin-Workload", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -4852,58 +4824,6 @@ func (siw *ServerInterfaceWrapper) DeleteV1MeApiKeysId(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
-// PostV1MeIdentitiesIdVerification operation middleware
-func (siw *ServerInterfaceWrapper) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1MeIdentitiesIdVerification(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PostV1MeIdentitiesIdVerificationConfirm operation middleware
-func (siw *ServerInterfaceWrapper) PostV1MeIdentitiesIdVerificationConfirm(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1MeIdentitiesIdVerificationConfirm(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetV1MeModelQuotaPurchases operation middleware
 func (siw *ServerInterfaceWrapper) GetV1MeModelQuotaPurchases(w http.ResponseWriter, r *http.Request) {
 
@@ -5018,7 +4938,7 @@ func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *ht
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5027,14 +4947,18 @@ func (siw *ServerInterfaceWrapper) GetV1SyncDevices(w http.ResponseWriter, r *ht
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5173,7 +5097,7 @@ func (siw *ServerInterfaceWrapper) GetV2SyncPull(w http.ResponseWriter, r *http.
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5182,14 +5106,18 @@ func (siw *ServerInterfaceWrapper) GetV2SyncPull(w http.ResponseWriter, r *http.
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5233,7 +5161,7 @@ func (siw *ServerInterfaceWrapper) PostV2SyncPush(w http.ResponseWriter, r *http
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5242,14 +5170,18 @@ func (siw *ServerInterfaceWrapper) PostV2SyncPush(w http.ResponseWriter, r *http
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5293,7 +5225,7 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaseline(w http.ResponseWriter, r
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5302,14 +5234,18 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaseline(w http.ResponseWriter, r
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5353,7 +5289,7 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineStart(w http.ResponseWrit
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5362,14 +5298,18 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineStart(w http.ResponseWrit
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5422,7 +5362,7 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineSessionIdChunk(w http.Res
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5431,14 +5371,18 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineSessionIdChunk(w http.Res
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5491,7 +5435,7 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineSessionIdCommit(w http.Re
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5500,14 +5444,18 @@ func (siw *ServerInterfaceWrapper) PostV2SyncRebaselineSessionIdCommit(w http.Re
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5551,7 +5499,7 @@ func (siw *ServerInterfaceWrapper) GetV2SyncState(w http.ResponseWriter, r *http
 
 	}
 
-	// ------------- Optional header parameter "X-Schema-Version" -------------
+	// ------------- Required header parameter "X-Schema-Version" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
 		var XSchemaVersion int
 		n := len(valueList)
@@ -5560,14 +5508,18 @@ func (siw *ServerInterfaceWrapper) GetV2SyncState(w http.ResponseWriter, r *http
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
 			return
 		}
 
-		params.XSchemaVersion = &XSchemaVersion
+		params.XSchemaVersion = XSchemaVersion
 
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -5714,8 +5666,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/logout", wrapper.PostV1AuthLogout)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me", wrapper.DeleteV1Me)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me", wrapper.GetV1Me)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/identities/{id}/verification", wrapper.PostV1MeIdentitiesIdVerification)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/identities/{id}/verification/confirm", wrapper.PostV1MeIdentitiesIdVerificationConfirm)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/api-keys", wrapper.DeleteV1MeApiKeys)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/api-keys", wrapper.GetV1MeApiKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/api-keys", wrapper.PostV1MeApiKeys)

@@ -8,17 +8,13 @@ import 'package:drift/native.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import '../../domain/rules/schema_version.dart';
-import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
 import '../asset_store.dart';
 import 'drift/app_database.dart';
 import 'drift/drift_raw.dart';
-import 'drift/tables.dart' show syncedTableNames;
 import 'raw_executor.dart';
 import 'root_zone.dart';
-import 'schema_upgrade.dart';
 import 'sqlite_settings.dart';
-import 'sql.dart';
 
 /// 本地 SQLite 库文件名。
 const String zhixinDbFileName = 'zhixin.db';
@@ -26,7 +22,7 @@ const String zhixinDbFileName = 'zhixin.db';
 /// 与库文件同名的附属文件：回滚日志、WAL 与共享内存。
 const List<String> zhixinDbSideFiles = ['-journal', '-wal', '-shm'];
 
-/// 在后台 isolate 中打开（必要时新建或从 v33–v36 无损升级）本地库（Schema 37）。
+/// 在后台 isolate 中创建空库或打开当前版本的本地库。
 Future<RawDatabase> openZhixinDatabase({
   required String path,
   Clock clock = systemClock,
@@ -36,7 +32,6 @@ Future<RawDatabase> _openZhixinDatabase({
   required String path,
   Clock clock = systemClock,
 }) async {
-  await upgradeClientDatabaseIfNeeded(path: path, clock: clock);
   final readyPort = ReceivePort();
   final exitPort = ReceivePort();
   final exitCompleter = Completer<void>();
@@ -78,7 +73,7 @@ Future<RawDatabase> _openZhixinDatabase({
       serialize: false,
     );
     final connection = await driftIsolate.connect(singleClientMode: true);
-    final app = AppDatabase(connection);
+    final app = AppDatabase(connection, clock: clock);
     final worker = _IsolateDbWorker(
       workerPort,
       closedFuture: exitCompleter.future,
@@ -89,8 +84,16 @@ Future<RawDatabase> _openZhixinDatabase({
       onClose: () => exitCompleter.future,
     );
     try {
-      await raw.rawQuery('PRAGMA user_version');
-      await _seedIfNeeded(raw, clock);
+      final schema = await raw.selectGenerated(
+        (db) => db.appMetaValue('schema_version').getSingleOrNull(),
+      );
+      final protocol = await raw.selectGenerated(
+        (db) => db.appMetaValue(syncProtocolVersionMetaKey).getSingleOrNull(),
+      );
+      if (schema != '$zhixinSchemaVersion' ||
+          protocol != '$zhixinSyncProtocolVersion') {
+        throw StateError('本机库的结构或同步协议版本不符，已停止打开并保留原库');
+      }
       return raw;
     } catch (_) {
       await raw.close();
@@ -112,15 +115,7 @@ Future<RawDatabase> _openZhixinDatabase({
 /// 在当前调用者所在的后台 isolate 里直接打开库文件；仅用于恢复预检临时库检查。
 Future<RawDatabase> openZhixinDatabaseInCurrentIsolate({
   required String path,
-  String? assetsDir,
-  Clock clock = systemClock,
 }) async {
-  await upgradeClientDatabaseIfNeeded(
-    path: path,
-    assetsDir: assetsDir,
-    clock: clock,
-    inCurrentIsolate: true,
-  );
   final file = File(path);
   await file.parent.create(recursive: true);
   final app = AppDatabase(
@@ -129,60 +124,10 @@ Future<RawDatabase> openZhixinDatabaseInCurrentIsolate({
   final raw = DriftRawDatabase(app);
   try {
     await raw.rawQuery('PRAGMA user_version');
-    await _seedIfNeeded(raw, clock);
     return raw;
   } catch (_) {
     await raw.close();
     rethrow;
-  }
-}
-
-Future<void> _seedIfNeeded(RawDatabase db, Clock clock) async {
-  final existing = await selectRows(
-    db,
-    'app_meta',
-    where: 'key = ?',
-    whereArgs: ['schema_version'],
-    limit: 1,
-  );
-  final now = formatDateTime(clock());
-  final watermark = await db.rawQuery(
-    "SELECT 1 FROM app_meta WHERE key = 'hlc_last_ms'",
-  );
-  if (watermark.isEmpty) {
-    // 旧库可能保留带时区偏移的时间，先换算成毫秒再比较。
-    final maxima = [
-      for (final table in syncedTableNames)
-        for (final column in ['updated_at', 'deleted_at'])
-          'SELECT max(julianday($column)) AS jd FROM $table',
-    ].join(' UNION ALL ');
-    await db.execute(
-      "INSERT OR IGNORE INTO app_meta (key,value,updated_at) "
-      "SELECT 'hlc_last_ms', CAST(round((max(jd) - 2440587.5) * 86400000) AS INTEGER), ? "
-      "FROM ($maxima) HAVING max(jd) IS NOT NULL",
-      [now],
-    );
-  }
-  if (existing.isEmpty) {
-    await insertRow(db, 'app_meta', {
-      'key': 'schema_version',
-      'value': '$zhixinSchemaVersion',
-      'updated_at': now,
-    }, replace: true);
-  }
-  final existingSync = await selectRows(
-    db,
-    'app_meta',
-    where: 'key = ?',
-    whereArgs: [syncProtocolVersionMetaKey],
-    limit: 1,
-  );
-  if (existingSync.isEmpty) {
-    await insertRow(db, 'app_meta', {
-      'key': syncProtocolVersionMetaKey,
-      'value': '$zhixinSyncProtocolVersion',
-      'updated_at': now,
-    }, replace: true);
   }
 }
 

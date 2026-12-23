@@ -217,14 +217,7 @@ void main() {
     );
   });
 
-  test('旧列里的标签 JSON 按宽容口径解析，规范化去空白、去重并排序', () {
-    expect(decodeQuestionTags(null), isEmpty);
-    expect(decodeQuestionTags(''), isEmpty);
-    expect(decodeQuestionTags('   '), isEmpty);
-    expect(decodeQuestionTags('[" 数学 ", "", 3, "极限"]'), ['数学', '极限']);
-    expect(decodeQuestionTags('{"a": 1}'), isEmpty, reason: '不是数组时按空处理');
-    expect(decodeQuestionTags('["未闭合"'), isEmpty, reason: '损坏的 JSON 按空处理');
-
+  test('标签名称去空白、去重并排序', () {
     expect(normalizeQuestionTags(const <String>[]), isEmpty);
     expect(normalizeQuestionTags([' 极限 ', '', '   ', '导数', '极限']), [
       '导数',

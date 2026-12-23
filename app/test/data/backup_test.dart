@@ -37,7 +37,7 @@ Future<String?> _recordStem(RawDatabase db, String id) async =>
 Future<Uint8List> _packageBytes(String dbPath, List<List<int>> assets) async {
   final entries = <String, List<int>>{
     for (final bytes in assets)
-      assetZipPath(sha256.convert(bytes).toString(), sharded: true): bytes,
+      assetZipPath(sha256.convert(bytes).toString()): bytes,
   };
   final manifest = BackupManifest(
     schemaVersion: zhixinSchemaVersion,
@@ -298,13 +298,13 @@ void main() {
     // 半成品文件也留一个，启动时应当被清掉。
     await File('${dir.path}/incoming.db').copy('$path.incoming');
 
-    await File('${dir.path}/.restore-journal.json').writeAsString(
-      jsonEncode({
-        'stage': 'replacing',
-        'rollback_dir': snapshotDir.path,
-        'started_at': '2026-11-07T00:00:00Z',
-        'manifest_schema_version': zhixinSchemaVersion,
-      }),
+    await RestoreJournal(dir.path).write(
+      RestoreJournalEntry(
+        stage: RestoreStage.replacing,
+        rollbackDir: snapshotDir.path,
+        startedAt: '2026-11-07T00:00:00Z',
+        manifestSchemaVersion: zhixinSchemaVersion,
+      ),
     );
 
     final service = DataPackageService(
@@ -315,7 +315,7 @@ void main() {
     );
     final rolledBack = await service.recoverInterruptedRestore();
     expect(rolledBack, isTrue);
-    expect(await File('${dir.path}/.restore-journal.json').exists(), isFalse);
+    expect(await RestoreJournal(dir.path).read(), isNull);
     expect(await snapshotDir.exists(), isFalse);
     expect(await File('$path.incoming').exists(), isFalse);
 
@@ -344,7 +344,7 @@ void main() {
       schemaVersion: zhixinSchemaVersion,
     );
     expect(await service.recoverInterruptedRestore(), isFalse);
-    expect(await File('${dir.path}/.restore-journal.json').exists(), isFalse);
+    expect(await RestoreJournal(dir.path).read(), isNull);
     expect(await Directory('${dir.path}/.restore-1').exists(), isFalse);
     expect(await File('$path.incoming').exists(), isFalse);
 
@@ -367,7 +367,8 @@ void main() {
     await snapshot.create(recursive: true);
     await File(path).copy('${snapshot.path}/$dbEntryName');
     await Directory('${snapshot.path}/$questionImagesDirName').create();
-    await File('${dir.path}/.restore-journal.json').writeAsString('{');
+    await File('${dir.path}/.restore-journal.00000000000000000001.json')
+        .writeAsString('{');
     await File('$path.incoming').writeAsBytes([1, 2, 3]);
 
     final service = DataPackageService(
@@ -381,7 +382,11 @@ void main() {
       throwsA(isA<BackupException>()),
     );
     expect(await snapshot.exists(), isTrue);
-    expect(await File('${dir.path}/.restore-journal.json').exists(), isTrue);
+    expect(
+      await File('${dir.path}/.restore-journal.00000000000000000001.json')
+          .exists(),
+      isTrue,
+    );
     expect(await File('$path.incoming').exists(), isTrue);
 
     final reopened = await openZhixinDatabase(path: path);
@@ -429,6 +434,35 @@ void main() {
     expect(await image.readAsBytes(), [7, 8, 9]);
     expect(await RestoreJournal(dir.path).read(), isNotNull);
     expect(await Directory(rollbackDir).exists(), isTrue);
+  });
+
+  test('恢复阶段的结构版本不符时保留回滚副本，不执行替换或清理', () async {
+    final dir = await Directory.systemTemp.createTemp(
+      'zhixin_journal_version_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final rollback = await Directory(p.join(dir.path, '.restore-1')).create();
+    final journal = RestoreJournal(dir.path);
+    await journal.write(
+      RestoreJournalEntry(
+        stage: RestoreStage.committed,
+        rollbackDir: rollback.path,
+        startedAt: DateTime.now().toUtc().toIso8601String(),
+        manifestSchemaVersion: zhixinSchemaVersion - 1,
+      ),
+    );
+    final service = DataPackageService(
+      filesDir: dir.path,
+      dbPath: p.join(dir.path, 'zhixin.db'),
+      appVersion: 'test',
+      schemaVersion: zhixinSchemaVersion,
+    );
+    await expectLater(
+      service.recoverInterruptedRestore(),
+      throwsA(isA<BackupException>()),
+    );
+    expect(await journal.read(), isNotNull);
+    expect(await rollback.exists(), isTrue);
   });
 
   test('已提交阶段中断后只清理回滚副本，不回滚新数据', () async {
@@ -520,7 +554,7 @@ void main() {
       isFalse,
       reason: '恢复失败并回滚后也要清理预检暂存目录',
     );
-    expect(await File('${dir.path}/.restore-journal.json').exists(), isFalse);
+    expect(await RestoreJournal(dir.path).read(), isNull);
     expect(await File('$path.incoming').exists(), isFalse);
     final rollbackDirs = await dir
         .list(followLinks: false)
@@ -662,7 +696,7 @@ void main() {
           ),
         ),
       );
-      expect(await File('${dir.path}/.restore-journal.json').exists(), isFalse);
+      expect(await RestoreJournal(dir.path).read(), isNull);
     }
 
     // 包里有 manifest、zhixin.db 与一个附件，共 3 个条目。
@@ -705,7 +739,7 @@ void main() {
     });
     await sourceDb.close();
     final sourceBytes = await File(sourcePath).readAsBytes();
-    final zipPath = assetZipPath(actualHash, sharded: true);
+    final zipPath = assetZipPath(actualHash);
 
     Uint8List packageOf(int schemaVersion, {List<int>? storedAsset}) {
       final manifest = BackupManifest(
@@ -808,10 +842,7 @@ void main() {
     await sourceRaw.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
     final bytes = await sourcePackages.exportPackage();
     final inspection = await sourcePackages.inspectPackage(bytes);
-    expect(
-      inspection.assets.keys,
-      contains(assetZipPath(imageHash, sharded: true)),
-    );
+    expect(inspection.assets.keys, contains(assetZipPath(imageHash)));
 
     final targetDbPath = p.join(targetDir.path, 'zhixin.db');
     final currentDb = await openZhixinDatabase(path: targetDbPath);
@@ -865,9 +896,6 @@ void main() {
     final bytes = await packages.exportPackage();
     final inspection = await packages.inspectPackage(bytes);
     addTearDown(inspection.dispose);
-    expect(
-      inspection.assets.keys,
-      contains(assetZipPath(imageHash, sharded: true)),
-    );
+    expect(inspection.assets.keys, contains(assetZipPath(imageHash)));
   });
 }

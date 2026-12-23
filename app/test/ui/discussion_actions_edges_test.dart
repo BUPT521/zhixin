@@ -87,14 +87,12 @@ class _EdgeDiscussionService extends DiscussionService {
   Future<String> acceptQuestionProposal({
     required String conversationId,
     required String messageId,
-    required QuestionProposalDraft proposal,
-    String? proposalId,
+    required String proposalId,
   }) async {
     if (failAcceptProposal) throw StateError('测试注入：收入题库失败');
     return super.acceptQuestionProposal(
       conversationId: conversationId,
       messageId: messageId,
-      proposal: proposal,
       proposalId: proposalId,
     );
   }
@@ -105,7 +103,6 @@ class _EdgeDiscussionService extends DiscussionService {
     required String messageId,
     required String proposalId,
     required String questionId,
-    String stem = '',
   }) async {
     appendCalls++;
     if (failAppendProposal) throw StateError('测试注入：追加失败');
@@ -117,7 +114,6 @@ class _EdgeDiscussionService extends DiscussionService {
     required String conversationId,
     required String messageId,
     required String proposalId,
-    String? stem,
   }) async {
     if (failDeferProposal) throw StateError('测试注入：暂缓失败');
   }
@@ -128,7 +124,6 @@ class _EdgeDiscussionService extends DiscussionService {
     required String messageId,
     required String proposalId,
     required String newStem,
-    String? stem,
   }) async {
     if (failRenameProposal) throw StateError('测试注入：改题干失败');
   }
@@ -535,10 +530,7 @@ void main() {
     final cases = <(Object, String)>[
       (const LlmException(LlmFailure.notConfigured, '未配置'), '登录知新服务之后再试'),
       (const LlmException(LlmFailure.auth, '鉴权失败'), '请先登录，或者换一个服务端允许的模型名后再试'),
-      (
-        const LlmException(LlmFailure.contactUnverified, '未验证'),
-        '先在账号页确认一种登录方式后再试',
-      ),
+      (const LlmException(LlmFailure.contactUnverified, '未验证'), '请联系服务管理员'),
       (
         const LlmException(
           LlmFailure.quotaExhausted,

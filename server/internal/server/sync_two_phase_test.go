@@ -11,7 +11,7 @@ import (
 
 // TestTwoPhaseRebaselineWritesChunks 核对两阶段重建云端的第二段路由：先开暂存
 // 会话，再分块追加业务行，最后原子提交成新基线并递增世代。分块累计按会话统计，
-// 不属于这个账号的会话编号按 404 处理，空块在 400 停下（ADR-0125、迁移 0022）。
+// 不属于这个账号的会话编号按 404 处理，空块在 400 停下（ADR-0125）。
 func TestTwoPhaseRebaselineWritesChunks(t *testing.T) {
 	h := newHarness(t, nil)
 	token := h.signUp("two-phase@b.cn")
@@ -20,7 +20,7 @@ func TestTwoPhaseRebaselineWritesChunks(t *testing.T) {
 	var push api.SyncPushResult
 	if code := h.json("POST", "/v2/sync/push", token, map[string]any{
 		"generation": 1,
-		"rows":       []map[string]any{syncRowInput("old-1", "升级前的行", now)},
+		"rows":       []map[string]any{syncRowInput("old-1", "重建前的行", now)},
 	}, &push); code != http.StatusOK || push.Head != 1 || push.Generation != 1 {
 		t.Fatalf("initial push: %d %+v", code, push)
 	}
@@ -71,7 +71,7 @@ func TestTwoPhaseRebaselineWritesChunks(t *testing.T) {
 	if commit.Generation != push.Generation+1 || commit.Head != 3 {
 		t.Fatalf("提交之后应是新世代的三行基线：%+v", commit)
 	}
-	// 提交之后按新世代拉取，拿到的是重建后的三行，而不是升级前的那一行。
+	// 提交之后按新世代拉取，拿到的是重建后的三行，而不是重建前的那一行。
 	var pull api.SyncPullPage
 	if code := h.json("GET", "/v2/sync/pull?after_seq=0&generation="+strconv.FormatInt(commit.Generation, 10),
 		token, nil, &pull); code != http.StatusOK || pull.ResetRequired || len(pull.Rows) != 3 {
@@ -87,7 +87,7 @@ func TestTwoPhaseRebaselineWritesChunks(t *testing.T) {
 		}
 	}
 	if rows["old-1"] {
-		t.Fatal("提交之后不应再有升级前的行")
+		t.Fatal("提交之后不应再有重建前的行")
 	}
 	// 会话提交之后不能再用。
 	if code := h.json("POST", base+"/commit", token, nil, &p); code != http.StatusNotFound {

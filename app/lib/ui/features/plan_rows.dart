@@ -1,7 +1,4 @@
 /// 学习库共用的行组件：辅助文字样式与材料进度行。
-///
-/// schema 42 起待办不再有标签、说明与截止日期分组，原先的事项行组件随全部事项
-/// 页一起删除；记录页仍在使用的材料进度行留在这里。
 library;
 
 import 'package:material_ui/material_ui.dart' hide Material;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show GestureBinding;
@@ -19,7 +18,6 @@ import 'platform/app_license.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
 import 'platform/landscape_system_bars.dart';
-import 'platform/legacy_layout.dart';
 import 'platform/onboarding_store.dart';
 import 'platform/pdfium_license.dart';
 import 'platform/prompt_assets.dart';
@@ -55,9 +53,6 @@ Future<void> main() async {
   final paths = await _resolvePaths();
   final crashLog = paths == null ? null : CrashLog(filesDir: paths.filesDir);
   if (crashLog != null) _installErrorHandlers(crashLog);
-  // 0.2.0 的单体布局不再读取，第一次启动时删除；删不掉的条目记进诊断，
-  // 不阻断启动，下次启动再试。
-  if (paths != null) await _deleteLegacyLayout(paths.filesDir, crashLog);
   // 提示词在启动时读一次；读取失败只影响模型回答，本机功能照常可用。
   await _loadPromptText(crashLog);
   final spaces = paths == null ? null : AppSpaces(paths);
@@ -82,29 +77,10 @@ Future<void> main() async {
   CrashLog.consentAllowed = consentCurrent;
   final telemetry = paths == null
       ? null
-      : await _readOrNull(() async {
-          final store = TelemetryStore(filesDir: paths.filesDir);
-          return (
-            enabled: await store.enabled(),
-            seen: await store.noticeSeen(),
-          );
-        });
-  // 老用户升级：没有完成标记，但已经登录、本机库非空或已经看过匿名统计说明，
-  // 只在首页补一次同意。本机库按数据库文件是否已经存在判断，引导本身不读库。
-  final existingUser =
-      spaces != null &&
-      paths != null &&
-      await _looksLikeExistingUser(
-        spaces,
-        spaceId,
-        signedIn: opened?.signedIn ?? false,
-        filesDir: paths.filesDir,
-        noticeSeen: telemetry?.seen ?? false,
-      );
+      : await _readOrNull(TelemetryStore(filesDir: paths.filesDir).enabled);
   // 匿名统计与崩溃上报共用一个开关（ADR-0154 决定 4）：默认关闭，用户同意须知
   // 并主动打开之后才初始化 Sentry、才发出上报请求。
-  final reporting =
-      paths != null && consentCurrent && (telemetry?.enabled ?? false);
+  final reporting = paths != null && consentCurrent && (telemetry ?? false);
   CrashLog.reportEnabled = reporting;
 
   void run() {
@@ -119,9 +95,8 @@ Future<void> main() async {
         spaceId: spaceId,
         onboardingStore: onboardingStore,
         onboardingRecord: onboarding,
-        existingUser: existingUser,
         signedIn: opened?.signedIn ?? false,
-        reportingEnabled: telemetry?.enabled ?? false,
+        reportingEnabled: telemetry ?? false,
       ),
     );
     SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -178,41 +153,6 @@ Future<({String id, bool signedIn})> _openStartupSpace(AppSpaces spaces) async {
         : '${profile.displayLabel} · ${Uri.parse(origin).authority}',
   );
   return (id: id, signedIn: signedIn);
-}
-
-/// 升级前是否已经用过知新。
-///
-/// 引导本身不读数据库：已登录、本机库文件已经存在或已经看过匿名统计说明，都
-/// 说明这台设备以前用过应用，只让用户在首页补一次同意。全新安装时这三项都不成立。
-Future<bool> _looksLikeExistingUser(
-  AppSpaces spaces,
-  String spaceId, {
-  required bool signedIn,
-  required String filesDir,
-  required bool noticeSeen,
-}) async {
-  if (signedIn || noticeSeen) return true;
-  try {
-    return File(spaces.pathsFor(spaceId).dbPath).existsSync();
-  } catch (_) {
-    return false;
-  }
-}
-
-/// 删除 0.2.0 留在应用私有目录根下的学习数据。
-///
-/// 旧布局的库、图片、检索索引、恢复点与临时备份都属于升级前的本机数据，
-/// 0.3.0 不再读取；删除失败只记一条本机诊断，不影响启动与当前空间。
-Future<void> _deleteLegacyLayout(String filesDir, CrashLog? crashLog) async {
-  try {
-    await deleteLegacyLayoutData(
-      filesDir,
-      onFailure: (name, error, stack) =>
-          crashLog?.record(error, stack, kind: 'legacy_layout'),
-    );
-  } catch (error, stack) {
-    crashLog?.record(error, stack, kind: 'legacy_layout');
-  }
 }
 
 /// 崩溃记录与外观都要赶在界面起来之前就位，所以路径在 main 里先解析一次；

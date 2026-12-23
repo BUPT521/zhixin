@@ -332,14 +332,13 @@ void main() {
     final result = await h.service.reply(text: '整理题目');
     final message = result.assistantMessage;
     final id = message.conversationId;
-    Future<String> accept(String? key, {String? conversation}) =>
+    Future<String> accept(String key, {String? conversation}) =>
         h.service.acceptQuestionProposal(
           conversationId: conversation ?? id,
           messageId: message.id,
-          proposal: const QuestionProposalDraft(stem: '求解', pageNo: 99),
           proposalId: key,
         );
-    await expectLater(accept(null), throwsA(isA<UserFailure>()));
+    await expectLater(accept(''), throwsA(isA<UserFailure>()));
     await expectLater(
       accept('q2', conversation: await h.service.createConversation()),
       throwsA(isA<UserFailure>()),
@@ -391,7 +390,6 @@ void main() {
       final id = await h.service.acceptQuestionProposal(
         conversationId: message.conversationId,
         messageId: message.id,
-        proposal: const QuestionProposalDraft(stem: ''),
         proposalId: proposalId,
       );
       final question = (await h.questions.byId(id))!;
@@ -458,7 +456,7 @@ void main() {
     expect(stored.questionProposals.first.deferred, isFalse);
 
     // 暂缓的提案不能再改题干，也不能再收入题库；已收入的也不能再改。
-    final edited = (await pending()).single;
+    expect((await pending()).single.proposalId, 'q1');
     await expectLater(
       h.service.renameQuestionProposalStem(
         conversationId: id,
@@ -472,7 +470,6 @@ void main() {
       h.service.acceptQuestionProposal(
         conversationId: id,
         messageId: message.id,
-        proposal: edited.draft,
         proposalId: 'q2',
       ),
       throwsA(isA<UserFailure>()),
@@ -480,7 +477,6 @@ void main() {
     final qid = await h.service.acceptQuestionProposal(
       conversationId: id,
       messageId: message.id,
-      proposal: edited.draft,
       proposalId: 'q1',
     );
     final question = (await h.questions.byId(qid))!;
@@ -559,7 +555,6 @@ void main() {
       h.service.acceptQuestionProposal(
         conversationId: id,
         messageId: message.id,
-        proposal: const QuestionProposalDraft(stem: '同一道题的另一种写法'),
         proposalId: 'q1',
       ),
       throwsA(isA<UserFailure>()),

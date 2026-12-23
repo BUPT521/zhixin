@@ -104,7 +104,7 @@ function renderProviders() {
   const protocol = $('#provider-protocol').value;
   const status = $('#provider-status').value;
   const shown = sources.filter((p) => {
-    if (!matches[status](p) || (protocol !== 'all' && (p.protocol || 'openai') !== protocol)) return false;
+    if (!matches[status](p) || (protocol !== 'all' && p.protocol !== protocol)) return false;
     const names = [...linked.get(p.id)].flatMap(([m, routes]) => [m.name, ...routes.map((r) => r.upstream_model)]);
     return [p.name, p.id, p.base_url, p.note, ...names].join(' ').toLowerCase().includes(query);
   });
@@ -201,7 +201,7 @@ function editProvider(p) {
   f.id.readOnly = Boolean(p);
   f.name.value = p?.name || '';
   f.base_url.value = p?.base_url || '';
-  f.protocol.value = p?.protocol || 'openai';
+  f.protocol.value = p ? p.protocol : 'openai';
   f.protocol.disabled = models.length > 0;
   f.api_key.value = '';
   $('#provider-clear-key-row').hidden = !p?.has_key;
@@ -703,8 +703,8 @@ function routeInput(m, r) {
     priority: r.priority,
     weight: r.weight,
     enabled: r.enabled,
-    supports_tools: r.supports_tools !== false,
-    supports_images: r.supports_images !== false,
+    supports_tools: r.supports_tools,
+    supports_images: r.supports_images,
   };
   if (r.input_price != null) out.input_price = r.input_price;
   if (m.kind === 'chat') {
@@ -917,8 +917,8 @@ function addRouteRow(route, group) {
   const batchField = el('label', { class: 'route-field emb-only' }, '每批条数（0 不拆）', batch);
 
   const enabled = el('input', { name: 'route_enabled', type: 'checkbox', checked: route.enabled ?? true });
-  const tools = el('input', { name: 'supports_tools', type: 'checkbox', checked: route.supports_tools ?? true });
-  const images = el('input', { name: 'supports_images', type: 'checkbox', checked: route.supports_images ?? true });
+  const tools = el('input', { name: 'supports_tools', type: 'checkbox', checked: route.supports_tools ?? false });
+  const images = el('input', { name: 'supports_images', type: 'checkbox', checked: route.supports_images ?? false });
 
   const row = el('div', { class: 'route-edit', 'data-position': suffix },
     el('div', { class: 'route-grid-top' },
@@ -1176,7 +1176,7 @@ $('#model-form').addEventListener('submit', async (event) => {
   let firstProtocol;
   for (const row of rows) {
     const route = readRouteRow(row);
-    const protocol = state.providers.find((p) => p.id === route.provider_id)?.protocol || 'openai';
+    const protocol = state.providers.find((p) => p.id === route.provider_id)?.protocol;
     firstProtocol ??= protocol;
     if (kind === 'chat' && protocol === 'dashscope') {
       showError('model-error', '百炼原生协议仅支持嵌入，请为聊天模型选择 OpenAI 兼容来源。', row.querySelector('[name="provider_id"]'));

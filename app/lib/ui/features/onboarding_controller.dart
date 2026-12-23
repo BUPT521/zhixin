@@ -9,7 +9,7 @@ enum OnboardingEntry {
   /// 已经完成引导，直接进入首页。
   home,
 
-  /// 首页上补一次同意：老用户升级，或者用户须知版本变了要重新同意。
+  /// 首页上补一次同意：用户须知版本变了要重新同意。
   termsOnly,
 
   /// 完整两步：登录、选择外观。
@@ -41,21 +41,13 @@ class OnboardingController extends ChangeNotifier {
   }
 
   /// 按状态决定走完整引导、在首页补同意还是直接进首页。
-  ///
-  /// [existingUser] 是升级前已经用过应用的判断：没有完成标记，但已经登录、本机
-  /// 库非空或已经看过匿名统计说明时，按老用户处理，在首页上补一次同意。
-  static OnboardingEntry entryFor(
-    OnboardingRecord record, {
-    required bool existingUser,
-  }) {
+  static OnboardingEntry entryFor(OnboardingRecord record) {
     if (record.completed) {
       return record.termsVersion >= kTermsVersion
           ? OnboardingEntry.home
           : OnboardingEntry.termsOnly;
     }
-    // 回答过当前版本、只是没走完引导：接着走，不再问一次。
-    if (record.termsVersion >= kTermsVersion) return OnboardingEntry.full;
-    return existingUser ? OnboardingEntry.termsOnly : OnboardingEntry.full;
+    return OnboardingEntry.full;
   }
 
   /// 重建或重开之后从哪一步继续。
@@ -94,7 +86,7 @@ class OnboardingController extends ChangeNotifier {
   /// 这台设备当前是否已经登录知新服务；登录这一步据此显示表单或已登录的样子。
   bool get signedIn => _signedIn;
 
-  /// 在首页补一次同意：老用户升级或者须知版本变了。
+  /// 在首页补一次同意：须知版本变了。
   bool get termsOnly => entry == OnboardingEntry.termsOnly;
 
   /// 已经走完引导；应用根部据此把首页换回来。

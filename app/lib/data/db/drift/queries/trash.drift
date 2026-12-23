@@ -54,11 +54,6 @@ SELECT id FROM message WHERE conversation_id IN (SELECT value FROM json_each(:id
 discussionsOf:
 SELECT id FROM conversation WHERE attempt_id IN (SELECT value FROM json_each(:ids));
 
-openAttempts:
-SELECT id
-FROM attempt
-WHERE question_id = :questionId AND deleted_at IS NULL;
-
 pendingDeletes:
 SELECT 1 FROM sync_outbox o JOIN json_each(:targets) t
   ON o.table_name = json_extract(t.value, '$[0]') AND o.row_id = json_extract(t.value, '$[1]')
@@ -71,10 +66,6 @@ WITH targets(tbl, key_id) AS (
 SELECT id FROM link WHERE deleted_at IS NULL AND
  ((source_table, source_id) IN (SELECT tbl, key_id FROM targets)
   OR (target_table, target_id) IN (SELECT tbl, key_id FROM targets));
-
-clearManifest:
-DELETE FROM app_meta
-WHERE "key" IN (:firstKey, :secondKey);
 
 purgeAttempt:
 DELETE FROM attempt

@@ -32,10 +32,9 @@ void main() {
     final saved = (await store.read()).valueOrNull!;
     expect(saved.contextWindowTokens, 8192);
     expect(saved.outputTokenLimit, 2048);
-    expect(LlmConfig.fromJson(const {}).contextWindowTokens, 65536);
-    // 上下文上限统一为 65536，读回旧配置时超出上限的值被夹回，复制时同样。
+    expect(() => LlmConfig.fromJson(const {}), throwsFormatException);
     expect(
-      LlmConfig.fromJson(const {'context_window_tokens': '1000000'})
+      LlmConfig.fromJson(const LlmConfig(contextWindowTokens: 1000000).toJson())
           .contextWindowTokens,
       LlmConfig.maxContextWindowTokens,
     );
@@ -95,7 +94,7 @@ void main() {
 
     const blank = LlmConfig(model: '  ');
     expect(blank.isConfigured, isFalse);
-    expect(LlmConfig.fromJson(const {'model': ''}).isConfigured, isFalse);
+    expect(LlmConfig.fromJson(blank.toJson()).isConfigured, isFalse);
   });
 
   test('Keystore 读不出来时返回读取失败，而不是当成没配置', () async {
@@ -111,6 +110,8 @@ void main() {
     final store = LlmConfigStore(secrets);
     expect(await store.read(), isA<Failure<LlmConfig?>>());
 
+    secrets.value = '{"model":"test","api_key":"ignored"}';
+    expect(await store.read(), isA<Failure<LlmConfig?>>());
     secrets.value = '';
     final empty = await store.read();
     expect(empty.isSuccess, isTrue);

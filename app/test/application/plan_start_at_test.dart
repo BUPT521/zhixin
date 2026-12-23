@@ -96,20 +96,15 @@ void main() {
     );
   });
 
-  test('42 的旧数据都是时刻写法，长度不是 10 时照旧按时刻读', () async {
+  test('UTC 零点仍按时刻保存，不转为本地日历日期', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final tasks = TaskRepository(rig.db);
-    await insertRow(rig.db, 'plan_item', {
-      'id': 'item-legacy',
-      'title': '旧版的开始时间',
-      'status': 'todo',
-      'start_at': '2026-11-12T00:00:00.000Z',
-      'created_at': '2026-11-10 09:00:00',
-      'updated_at': '2026-11-10 09:00:00',
-    });
-
-    final saved = (await tasks.byId('item-legacy'))!;
+    final id = await tasks.createItem(
+      title: '定时复习',
+      startAt: DateTime.utc(2026, 11, 12),
+    );
+    final saved = (await tasks.byId(id))!;
     expect(saved.startAt, DateTime.utc(2026, 11, 12));
     expect(saved.startAt!.isUtc, isTrue);
   });

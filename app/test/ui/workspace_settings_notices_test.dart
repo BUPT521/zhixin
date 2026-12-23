@@ -208,10 +208,9 @@ class _UpdateLauncher extends StatelessWidget {
             UpdateCheckService(
               serverBaseUrl: () async => 'http://server.test',
               appVersion: '0.1.1-dev+2',
-              publicKeyPem: '内置公钥',
+              releaseTrustJson: '测试信任清单',
               fetchReleases: (_) async => [_releaseForTest()],
               verifySignature: ({
-                required publicKeyPem,
                 required releaseTrustJson,
                 required release,
               }) async => true,
@@ -225,10 +224,9 @@ class _UpdateLauncher extends StatelessWidget {
             UpdateCheckService(
               serverBaseUrl: () async => 'http://server.test',
               appVersion: '0.1.1-dev+2',
-              publicKeyPem: '内置公钥',
+              releaseTrustJson: '测试信任清单',
               fetchReleases: (_) async => const [],
               verifySignature: ({
-                required publicKeyPem,
                 required releaseTrustJson,
                 required release,
               }) async => true,

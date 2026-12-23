@@ -5,7 +5,7 @@ info:
   description: |
     知新的自建后端。职责与边界见 docs/adr/0008，技术框架见 docs/adr/0009。
     本文件是接口的唯一真相；改动时服务端处理函数与客户端调用放进同一个 push。
-    1.0.0 之前不承诺兼容（ADR-0001），客户端与服务端同时升级。
+    客户端与服务端使用同一结构版本。
 
     所有错误都是 application/problem+json，客户端按 `code` 分支，不解析 `detail`。
 servers:
@@ -43,12 +43,9 @@ paths:
     get:
       tags: [meta]
       security: []
-      summary: 依赖可用，并返回服务端接受的结构版本范围与同步协议版本
+      summary: 依赖可用，并返回服务端接受的结构版本与同步协议版本
       description: |
-        返回库结构版本 `schema_version`、最低可同步的客户端结构版本
-        `min_client_schema_version` 与同步协议版本 `sync_protocol_version`。
-        客户端按两端点在内的范围判断能否同步，越界时提示升级应用或等待服务端更新
-        （ADR-0159）。`backup_schema_version` 与 `schema_version` 同值，只保留一版过渡。
+        返回库结构版本 `schema_version` 与同步协议版本 `sync_protocol_version`。客户端只与同版服务端同步。
       responses:
         "200":
           description: Ready
@@ -148,11 +145,6 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "403":
-          description: "`password_upgrade_required`：密码正确，但账号的密码摘要仍是旧 Argon2id 参数，且已经过了 `ZHIXIN_LEGACY_PASSWORD_DEADLINE` 配置的升级截止时间；客户端引导用户点击“忘记密码”，通过邮箱验证码重设密码"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/auth/login/verification:
     post:
@@ -165,7 +157,7 @@ paths:
         不发信；发注册验证码那一步本来就会答复邮箱是否已经注册，这里不新增可以探测
         的信息。刚发过的返回 429 并给出建议等待秒数，实例没有配置发信时返回 503。
         验证码为六位数字，默认十分钟有效，库里只存 HMAC-SHA256；它只能用于登录，
-        登录成功之后作废。同一条登录方式的发信预算与确认登录方式、找回密码共用。
+        登录成功之后作废。同一条登录方式的发信预算与注册、找回密码共用。
       requestBody:
         required: true
         content:
@@ -195,7 +187,7 @@ paths:
       description: |
         `code` 是 `POST /v1/auth/login/verification` 发到这枚邮箱的六位验证码。验证码
         不对、过期或输错次数过多时返回 400 `invalid_code`，不返回令牌；账号不存在时
-        同样返回 `invalid_code`，不区分两种失败。登录成功之后验证码作废。旧账号的邮箱还没有确认时，须先通过
+        同样返回 `invalid_code`，不区分两种失败。登录成功之后验证码作废。账号的邮箱还没有确认时，须先通过
         密码重设确认邮箱并撤销原有凭据。每台设备一个会话，会话数上限与密码登录相同。
       requestBody:
         required: true
@@ -213,7 +205,7 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "403": { description: "旧账号须先重设密码 password_upgrade_required" }
+        "403": { description: "邮箱未验证，须先重设密码 contact_unverified" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/auth/refresh:
     post:
@@ -338,62 +330,6 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /v1/me/identities/{id}/verification:
-    post:
-      tags: [auth]
-      summary: 给某一种登录方式发送验证码
-      description: |
-        `id` 是 `GET /v1/me` 返回的登录方式编号。已经确认过的直接返回 204，不重复
-        发送；刚发过的返回 429，`Retry-After` 给出建议等待的秒数。这种登录方式还没
-        有接上发送通道时返回 501，发送通道没有配置好时返回 503。验证码为六位数字，
-        默认十分钟有效，库里只存 HMAC-SHA256。
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: 登录方式编号
-          schema: { type: string }
-      responses:
-        "204": { description: 已发送，或这种登录方式已经确认 }
-        "401": { $ref: "#/components/responses/Problem" }
-        "404": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-        "501": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-  /v1/me/identities/{id}/verification/confirm:
-    post:
-      tags: [auth]
-      summary: 用验证码确认某一种登录方式
-      description: |
-        确认之后账号的“至少一种登录方式已验证”成立，托管额度与云端写入随之开放。
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: 登录方式编号
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code]
-              additionalProperties: false
-              properties:
-                code: { type: string, minLength: 6, maxLength: 6, pattern: "^[0-9]{6}$" }
-      responses:
-        "204": { description: 已确认 }
-        "400":
-          description: "`invalid_code`：不存在、已过期、已被换掉或输错次数过多"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "404": { $ref: "#/components/responses/Problem" }
-        "403": { description: "旧账号须先重设密码 password_upgrade_required" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/me/api-keys:
@@ -526,10 +462,7 @@ paths:
       summary: 服务端 Sync v2 账号同步状态、游标上限与重基线世代
       description: |
         返回当前账号的全局行游标 `head`、重基线世代 `generation`、客户端数据结构版本
-        `schema_version`、最低可同步的客户端结构版本 `min_client_schema_version` 与同步
-        协议版本 `sync_protocol_version`。带 `X-Device-Id` 时记入设备名册，并记录这台
-        设备上报的结构版本。`X-Schema-Version` 缺失时按 42 处理，低于下限或高于上限
-        返回 400 `invalid_request`，`extra` 带当前范围（ADR-0159）。
+        `schema_version` 与同步协议版本 `sync_protocol_version`。带 `X-Device-Id` 时记入设备名册。结构版本不一致时返回 400 `invalid_request`，`extra` 带当前结构版本。
       parameters:
         - name: X-Device-Id
           in: header
@@ -537,7 +470,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       responses:
         "200":
@@ -555,10 +489,7 @@ paths:
         `generation` 必须等于云端 `sync_account.generation`（不一致返回 409 `conflict`，
         `extra.reason = "generation_mismatch"` 提示先拉取对齐），并在同一事务内比较时间戳
         `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`。写入胜出且
-        非墓碑时，服务端把 `payload` 按顶层键合并（`jsonb ||`）到已有行：同键以来行为准，
-        来行未携带的旧键与未知键保留，因此旧客户端少列写入不会抹掉新客户端写入的新列；
-        带 `deleted_at` 的行整行写为永久轻量墓碑并清空 `payload`，不合并历史键。单批
-        1 至 200 行。本机结构版本不在服务端接受范围时返回 400，`extra` 带当前范围。
+        非墓碑时，服务端用本次提交的完整 `payload` 替换原行内容。带 `deleted_at` 的行写为永久轻量墓碑并清空 `payload`。单批 1 至 200 行。
       parameters:
         - name: X-Device-Id
           in: header
@@ -566,7 +497,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       requestBody:
         required: true
@@ -605,7 +537,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       responses:
         "200":
@@ -633,7 +566,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       requestBody:
         required: true
@@ -670,7 +604,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       requestBody:
         required: true
@@ -709,7 +644,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       requestBody:
         required: true
@@ -751,7 +687,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；缺失按 42 处理（ADR-0159）
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       responses:
         "200":
@@ -775,8 +712,7 @@ paths:
         按最近出现时间倒序返回名册，最多 50 条。每条带设备标识、用户设置的别名、
         已经应用到的服务端序号与最近出现时间；名册只记录发过同步请求的设备。带
         `X-Device-Id` 时先更新这台设备的名册记录再返回列表，同时记下这台设备上报的
-        库结构版本，供服务端判断能否提高最低版本（ADR-0159）；名册接口本身不做区间
-        校验，只读视图不因版本越界而打不开。
+        库结构版本。结构版本必须与服务端一致。
       parameters:
         - name: X-Device-Id
           in: header
@@ -784,7 +720,8 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: X-Schema-Version
           in: header
-          description: 本机库结构版本；只用于记录设备版本分布，缺失时不更新这一列
+          required: true
+          description: 本机库结构版本须与服务端一致
           schema: { type: integer }
       responses:
         "200":
@@ -1042,7 +979,7 @@ paths:
         - name: X-Schema-Version
           in: header
           required: true
-          description: 上传方本机库结构版本，须在服务端接受的范围之内（ADR-0159）
+          description: 上传方本机库结构版本，须与服务端一致
           schema: { type: integer }
         - name: X-Device-Name
           in: header
@@ -1135,20 +1072,21 @@ paths:
         价格、档位与发放额度由即刻收小程序配置，服务端只按 sku_id 锁定档位，不传价格。
         客户端每次点击生成一个 client_request_no：同一个键重试复用同一张链接，换一次点击
         换一个键就一定创新链接，支付成功之后再点不会打开已经付过的页面。同一个键的并发
-        点击在服务端串行化，只落一行。不传键时服务端生成随机键，行为等同每次点击都新链接，
-        不报错，见 ADR-0074。
+        点击在服务端串行化，只落一行。
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
+              required: [client_request_no]
               properties:
                 sku_id:
                   type: string
                   description: 取自查商品返回的档位；省略时由用户在购买页选择
                 client_request_no:
                   type: string
+                  minLength: 1
                   maxLength: 64
                   description: 客户端每次点击生成的幂等键，建议 UUID；同一个键的重试复用同一张链接
       responses:
@@ -1346,11 +1284,11 @@ paths:
       parameters:
         - name: X-Zhixin-Workload
           in: header
-          required: false
+          required: true
           description: |
             `query` 表示用户正在等待的检索查询，`batch` 表示材料导入、索引重建与补算
             这类可以等的后台批次；后台批次在账号并发与实例内存上只能用前台之外的
-            剩余容量，占不到时返回 429，由客户端稍后重试。省略时按 `query` 处理。
+            剩余容量，占不到时返回 429，由客户端稍后重试。
             这个请求头只影响调度，不改变请求体里 `purpose` 决定的向量用途。
           schema: { type: string }
       requestBody:
@@ -2935,8 +2873,8 @@ components:
         weight: { type: integer, minimum: 1, maximum: 1000, default: 1 }
         max_batch: { type: integer, minimum: 0, maximum: 2048, default: 0 }
         enabled: { type: boolean, default: true }
-        supports_tools: { type: boolean, default: true, description: 省略时按支持处理，与加筛选之前的行为一致 }
-        supports_images: { type: boolean, default: true, description: 省略时按支持处理，与加筛选之前的行为一致 }
+        supports_tools: { type: boolean, description: 开启后允许带工具的请求 }
+        supports_images: { type: boolean, description: 开启后允许带图片的请求 }
         cached_input_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由 }
         input_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 未命中缓存的输入单价，单位微元每百万 token }
         output_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 输出单价，单位微元每百万 token；只用于聊天路由 }
@@ -2992,7 +2930,6 @@ components:
             - invalid_request
             - unauthorized
             - invalid_credentials
-            - password_upgrade_required
             - invalid_code
             - identifier_taken
             - email_domain_not_allowed
@@ -3094,8 +3031,7 @@ components:
         deleted_at: { type: string, format: date-time, nullable: true, description: 非空表示为软删除墓碑 }
         payload:
           description: |
-            业务行 JSON 对象。服务端只要求它是对象，不按表列集合校验键：未知键原样保留，
-            缺少可选列允许，旧客户端少列与新客户端多列都能写入；写入胜出时按顶层键合并。
+            业务行 JSON 对象。服务端校验传输格式，写入胜出时整行替换。
             软删除墓碑省略或置 null，带 `deleted_at` 时该字段一律丢弃。
           nullable: true
           x-go-type: json.RawMessage
@@ -3115,12 +3051,11 @@ components:
           x-go-type: json.RawMessage
     SyncState:
       type: object
-      required: [head, generation, schema_version, min_client_schema_version, sync_protocol_version]
+      required: [head, generation, schema_version, sync_protocol_version]
       properties:
         head: { type: integer, format: int64 }
         generation: { type: integer, format: int64 }
-        schema_version: { type: integer, description: 服务端认识的最新客户端库结构版本（ADR-0159） }
-        min_client_schema_version: { type: integer, description: 最低可同步的客户端库结构版本；低于它须升级应用（ADR-0159） }
+        schema_version: { type: integer, description: 服务端要求的客户端库结构版本 }
         sync_protocol_version: { type: integer, description: 同步协议版本，只在线上协议语义变化时加一 }
         updated_at: { type: string, format: date-time }
     SyncPushRequest:
@@ -3459,16 +3394,14 @@ components:
           items: { $ref: "#/components/schemas/Model" }
     Ready:
       type: object
-      required: [status, schema_version, min_client_schema_version, sync_protocol_version]
+      required: [status, schema_version, sync_protocol_version]
       properties:
         status: { type: string, const: ready }
-        schema_version: { type: integer, examples: [43], description: 服务端认识的最新客户端库结构版本（ADR-0159） }
-        min_client_schema_version: { type: integer, examples: [43], description: 服务端仍接受的最低客户端库结构版本；低于它须升级应用（ADR-0159） }
-        sync_protocol_version: { type: integer, examples: [2], description: 同步协议版本，只在线上协议语义变化时加一（ADR-0125、ADR-0159） }
-        backup_schema_version: { type: integer, examples: [43], description: 旧字段，与 `schema_version` 同值，只保留一版过渡（ADR-0159） }
+        schema_version: { type: integer, examples: [43], description: 服务端要求的客户端库结构版本 }
+        sync_protocol_version: { type: integer, examples: [2], description: 同步协议版本，只在线上协议语义变化时加一（ADR-0125） }
     Release:
       type: object
-      required: [platform, version, build, url, sha256, signature, ml_dsa_signature]
+      required: [platform, version, build, url, sha256, signature, ml_dsa_signature, key_id]
       properties:
         platform: { type: string, examples: [android] }
         version: { type: string, examples: ["0.2.0"] }
@@ -3490,8 +3423,7 @@ components:
         key_id:
           type: string
           description: |
-            签发这条记录的可信密钥编号。服务端已经用它核对过签名，下发时原样给出；
-            留空时客户端按内置可信密钥逐个尝试。
+            服务端和客户端均按这个编号选取可信密钥，核对这条记录的签名。
     ReleaseManifest:
       type: object
       description: 清单外层签名，覆盖整份清单的内容（ADR-0127）；服务端在分发之前已经验证。

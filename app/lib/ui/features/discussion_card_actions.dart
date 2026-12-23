@@ -283,7 +283,6 @@ class DiscussionCardActions {
           conversationId: conversationId,
           messageId: proposal.messageId,
           proposalId: proposal.proposalId,
-          stem: proposal.draft.stem,
           questionId: choice,
         );
         if (notify && context.mounted) {
@@ -302,9 +301,7 @@ class DiscussionCardActions {
       final questionId = await chat.discussion.acceptQuestionProposal(
         conversationId: conversationId,
         messageId: proposal.messageId,
-        proposal: proposal.draft,
-        // 没有编号的旧提案只能按题干匹配；同题干多页时用例层会拒绝歧义。
-        proposalId: proposal.proposalId.isEmpty ? null : proposal.proposalId,
+        proposalId: proposal.proposalId,
       );
       if (notify && context.mounted) {
         showActionToast(
@@ -351,7 +348,6 @@ class DiscussionCardActions {
         messageId: proposal.messageId,
         proposalId: proposal.proposalId,
         imageHash: imageHash,
-        stem: proposal.draft.stem,
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -388,7 +384,6 @@ class DiscussionCardActions {
         conversationId: conversationId,
         messageId: proposal.messageId,
         proposalId: proposal.proposalId,
-        stem: proposal.draft.stem,
         questionId: questionId,
       );
       if (!context.mounted) return;
@@ -427,7 +422,6 @@ class DiscussionCardActions {
         conversationId: conversationId,
         messageId: proposal.messageId,
         proposalId: proposal.proposalId,
-        stem: proposal.draft.stem,
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -466,7 +460,6 @@ class DiscussionCardActions {
         messageId: proposal.messageId,
         proposalId: proposal.proposalId,
         newStem: next,
-        stem: current,
       );
       if (context.mounted) showToast(context, '题干已更新');
     } catch (error, stack) {

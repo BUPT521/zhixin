@@ -235,7 +235,7 @@ void main() {
       await pumpHost(tester, '筛选记录', (context) async {
         await showRecordsSearchFilterSheet(
           context,
-          goals: const [LearningGoal(id: 'g1', title: '概率论期末')],
+          goals: const [Tag(id: 'g1', title: '概率论期末')],
           materials: const [Material(id: 'm1', title: '线性代数讲义')],
           scope: const EvidenceScope.userAll(),
           onSelected: (scope) => picked = scope,
@@ -288,7 +288,7 @@ void main() {
       await pumpHost(tester, '筛选记录', (context) async {
         await showRecordsSearchFilterSheet(
           context,
-          goals: const [LearningGoal(id: 'g1', title: '概率论期末')],
+          goals: const [Tag(id: 'g1', title: '概率论期末')],
           materials: const [],
           scope: const EvidenceScope.userMaterial('m1'),
           onSelected: (scope) => picked = scope,

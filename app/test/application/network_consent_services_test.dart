@@ -35,7 +35,6 @@ import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
-import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:drift/native.dart';
 
@@ -863,16 +862,13 @@ void main() {
     final updates = UpdateCheckService(
       serverBaseUrl: () async => 'http://server.test',
       appVersion: '9.9.9+1',
-      publicKeyPem: '内置公钥',
+      releaseTrustJson: '测试信任清单',
       fetchReleases: (_) async {
         fetches++;
         return const [];
       },
-      verifySignature: ({
-        required publicKeyPem,
-        required releaseTrustJson,
-        required release,
-      }) async => true,
+      verifySignature: ({required releaseTrustJson, required release}) async =>
+          true,
       recordFailure: (_, _, {required kind}) => diagnostics.add(kind),
       networkAllowed: () => allowed,
     );
@@ -896,10 +892,7 @@ void main() {
     await account.setDeveloperMode(true);
     final originalAddress = await account.serverBaseUrl();
     await expectLater(
-      account.configureServerBaseUrl(
-        'http://server.test',
-        schemaVersion: zhixinSyncProtocolVersion,
-      ),
+      account.configureServerBaseUrl('http://server.test'),
       throwsA(isA<AccountConfigException>()),
     );
     expect(recording.paths, isEmpty, reason: '未同意须知时不核对目标实例');
@@ -920,10 +913,7 @@ void main() {
     expect(fetches, 1);
     expect(diagnostics, isEmpty);
 
-    await account.configureServerBaseUrl(
-      'http://server.test',
-      schemaVersion: zhixinSyncProtocolVersion,
-    );
+    await account.configureServerBaseUrl('http://server.test');
     expect(recording.paths, ['GET /readyz']);
     expect(await account.serverBaseUrl(), 'http://server.test');
   });

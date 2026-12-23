@@ -6,13 +6,7 @@ import 'failure_notice.dart';
 import 'sync_service.dart';
 
 /// 账号页上互斥的一次用户操作。
-///
-/// 登录、验证码、重设密码、删号、清云、设备改名与额度购买原先共用页面上的一个
-/// `_busy` 与一个 `_codeSent`：换一类操作会把所有按钮一起禁用，两类验证码又共用
-/// 同一个“已经发出”的标记，确认登录方式的输入框会被重设密码那一次顶掉（A30）。
 enum AccountAction {
-  sendIdentityCode,
-  confirmIdentity,
   sendResetCode,
   resetPassword,
   sync,
@@ -50,18 +44,6 @@ class AccountActionCopy {
 
 /// 按操作取影响说明。
 AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
-  AccountAction.sendIdentityCode => const AccountActionCopy(
-    action: '发送验证码',
-    kind: 'account_identifier_code',
-    kept: '登录状态没有改动',
-    next: '可以检查邮箱与服务地址后重试',
-  ),
-  AccountAction.confirmIdentity => const AccountActionCopy(
-    action: '确认登录方式',
-    kind: 'account_identifier_confirm',
-    kept: '登录状态没有改动',
-    next: '可以重新获取验证码再试',
-  ),
   AccountAction.sendResetCode => const AccountActionCopy(
     action: '发送重设验证码',
     kind: 'account_reset_code',
@@ -117,7 +99,11 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
 /// 与原先的一个布尔值相比，这里写清“谁在跑”与“验证码属于哪一次”，页面据此
 /// 只禁用真正冲突的按钮（A30）。
 class AccountActionState {
-  const AccountActionState({this.running, this.codeSent, this.resendWait = 0});
+  const AccountActionState({
+    this.running,
+    this.codeSent = false,
+    this.resendWait = 0,
+  });
 
   /// 没有操作在跑、没有验证码在等输入、没有冷却。
   static const idle = AccountActionState();
@@ -125,8 +111,8 @@ class AccountActionState {
   /// 正在跑的那一类流程；没有在跑时为空。
   final AccountAction? running;
 
-  /// 验证码已经发出、正在等输入的那一类流程。
-  final AccountAction? codeSent;
+  /// 重设密码的验证码是否已发出。
+  final bool codeSent;
 
   /// 重发倒计时剩余秒数；0 表示现在就可以再发。
   final int resendWait;
@@ -137,18 +123,15 @@ class AccountActionState {
   /// 正在重发冷却里：发送按钮禁用并写出还要等多久。
   bool get cooling => resendWait > 0;
 
-  /// 这一类流程的验证码已经发出，输入框与确认按钮据此出现。
-  bool codeSentFor(AccountAction action) => codeSent == action;
-
   AccountActionState withRunning(AccountAction? action) => AccountActionState(
     running: action,
     codeSent: codeSent,
     resendWait: resendWait,
   );
 
-  AccountActionState withCodeSent(AccountAction? action) => AccountActionState(
+  AccountActionState withCodeSent(bool sent) => AccountActionState(
     running: running,
-    codeSent: action,
+    codeSent: sent,
     resendWait: resendWait,
   );
 
@@ -193,7 +176,7 @@ class AccountActionResult {
   final String message;
   final bool failed;
 
-  /// 成功之后要重读账号摘要：确认登录方式、重设密码、退出、删号与清云都改账号状态。
+  /// 成功之后要重读账号摘要：重设密码、退出、删号与清云都改账号状态。
   final bool reload;
 }
 
@@ -294,34 +277,6 @@ class AccountActions {
 
   // —— 验证码与密码 ——
 
-  /// 给指定登录方式发验证码；发出之后按服务端的冷却时间禁用重发。
-  Future<AccountActionResult> sendIdentityCode({
-    required String identityId,
-    required String identifier,
-  }) async {
-    await account.requestIdentityVerification(identityId);
-    _set(_state.withCodeSent(AccountAction.sendIdentityCode));
-    _startCooldown(resendCooldownSeconds);
-    return AccountActionResult.ok('验证码已经发到 $identifier，十分钟内有效');
-  }
-
-  /// 用六位验证码确认登录方式；确认之后账号摘要要重读。
-  Future<AccountActionResult> confirmIdentity({
-    required String identityId,
-    required String kindLabel,
-    required String code,
-  }) async {
-    if (code.length != 6) {
-      return const AccountActionResult.rejected('填写邮件里的六位验证码');
-    }
-    await account.confirmIdentityVerification(identityId, code);
-    _set(_state.withCodeSent(null).withResendWait(0));
-    return AccountActionResult.ok(
-      '$kindLabel已经确认；忘记密码时可以收到重设验证码',
-      reload: true,
-    );
-  }
-
   /// 向登记的登录方式发重设验证码；账号不存在或还没确认时服务端也返回成功。
   Future<AccountActionResult> sendResetCode({
     required String identifier,
@@ -330,7 +285,7 @@ class AccountActions {
       return const AccountActionResult.rejected('先填写注册用的邮箱');
     }
     await account.requestPasswordReset(identifier);
-    _set(_state.withCodeSent(AccountAction.sendResetCode));
+    _set(_state.withCodeSent(true));
     _startCooldown(resendCooldownSeconds);
     return AccountActionResult.ok('如果这个邮箱注册并验证过，验证码已经发出；十分钟内有效');
   }
@@ -414,7 +369,7 @@ class AccountActions {
   /// 删除账号之前读一次积分余额；读不到按未知处理，不阻塞删除。
   ///
   /// 即刻收按账号标识记余额，删号之后这份积分无人可用；只在已确认登录方式的账号
-  /// 上尝试，旧版实例与未确认登录方式的账号会收到 403，这些情况都按余额未知处理。
+  /// 上尝试，无法核对余额时按未知处理。
   Future<int?> remainingPointsBeforeDelete({
     required bool contactVerified,
   }) async {

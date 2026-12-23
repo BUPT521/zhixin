@@ -9,7 +9,7 @@ import (
 )
 
 // TestClientSchemaVersionMatchesDocs 守住服务端接受的同步协议版本、客户端库结构
-// 版本与 docs/01 开头写明的版本号一致（ADR-0102）。
+// 版本与 docs/01 开头写明的版本号一致。
 func TestClientSchemaVersionMatchesDocs(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "docs", "01-ER数据模型.md")
 	raw, err := os.ReadFile(path)
@@ -37,8 +37,5 @@ func TestClientSchemaVersionMatchesDocs(t *testing.T) {
 	}
 	if documentedSync != SyncProtocolVersion {
 		t.Fatalf("01 同步协议是 v%d，SyncProtocolVersion 是 %d，两边要一起改", documentedSync, SyncProtocolVersion)
-	}
-	if MinClientSchemaVersion <= 0 || MinClientSchemaVersion > ClientSchemaVersion {
-		t.Fatalf("最低结构版本 %d 必须落在 1 至 %d 之间，否则所有同步都会被拒绝", MinClientSchemaVersion, ClientSchemaVersion)
 	}
 }

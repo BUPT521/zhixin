@@ -18,9 +18,11 @@ enum ReferenceIssueKind {
   final String value;
   final String label;
 
-  /// 认不出的类别按关联处理：报告只用于说明，不需要为此拒绝整包。
-  static ReferenceIssueKind fromValue(String? value) =>
-      value == foreignKey.value ? foreignKey : link;
+  static ReferenceIssueKind fromValue(Object? value) => switch (value) {
+    'foreign_key' => foreignKey,
+    'link' => link,
+    _ => throw const FormatException('reference_report 问题类别无效'),
+  };
 }
 
 /// 一处引用问题：哪张表的哪一行缺了引用的对象。
@@ -51,28 +53,28 @@ class ReferenceIssue {
     'detail': detail,
   };
 
-  /// 读取一条报告项；字段不全或类型不对时返回空，报告本身不作为拒绝依据。
-  static ReferenceIssue? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final table = value['table'];
-    final id = value['id'];
-    final detail = value['detail'];
-    if (table is! String || id is! String || detail is! String) return null;
-    return ReferenceIssue(
-      kind: ReferenceIssueKind.fromValue(
-        value['kind'] is String ? value['kind'] as String : null,
-      ),
-      table: table,
-      id: id,
-      detail: detail,
-    );
+  static ReferenceIssue fromJson(Object? value) {
+    if (value case {
+      'kind': final kind,
+      'table': final String table,
+      'id': final String id,
+      'detail': final String detail,
+    }) {
+      return ReferenceIssue(
+        kind: ReferenceIssueKind.fromValue(kind),
+        table: table,
+        id: id,
+        detail: detail,
+      );
+    }
+    throw const FormatException('reference_report 问题明细无效');
   }
 }
 
 /// 一次引用检查的结果；`manifest.json` 的 `reference_report` 只存这一份结构。
 ///
 /// 行数可能很多，报告只列出前 [maxListedIssues] 处，用 [count] 与 [truncated]
-/// 说明实际数量；旧清单没有这个字段时按空报告读取。
+/// 说明实际数量。
 class ReferenceReport {
   const ReferenceReport({
     this.issues = const [],
@@ -80,7 +82,7 @@ class ReferenceReport {
     this.truncated = false,
   });
 
-  /// 没有发现引用问题，也用于旧清单与读取失败时的缺省值。
+  /// 没有发现引用问题。
   static const empty = ReferenceReport();
 
   /// 报告里最多列出的问题数量；只影响说明体积，不改变检查本身。
@@ -127,20 +129,22 @@ class ReferenceReport {
     'truncated': truncated,
   };
 
-  /// 宽容读取清单里的报告：缺字段、类型不对或未知键都按空报告处理。
   static ReferenceReport fromJson(Object? value) {
-    if (value is! Map) return empty;
-    final rawIssues = value['issues'];
-    final issues = <ReferenceIssue>[
-      if (rawIssues is List)
-        for (final raw in rawIssues) ?ReferenceIssue.fromJson(raw),
-    ];
-    final rawTotal = value['total'];
-    final total = rawTotal is int && rawTotal >= issues.length
-        ? rawTotal
-        : issues.length;
-    final truncated = value['truncated'] == true || total > issues.length;
-    if (issues.isEmpty && total == 0) return const ReferenceReport();
-    return ReferenceReport(issues: issues, total: total, truncated: truncated);
+    if (value
+        case {
+          'issues': final List issues,
+          'total': final int total,
+          'truncated': final bool truncated,
+        }
+        when issues.length <= maxListedIssues &&
+            total >= issues.length &&
+            truncated == (total > issues.length)) {
+      return ReferenceReport(
+        issues: [for (final issue in issues) ReferenceIssue.fromJson(issue)],
+        total: total,
+        truncated: truncated,
+      );
+    }
+    throw const FormatException('reference_report 字段缺失或数量不一致');
   }
 }

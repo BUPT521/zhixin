@@ -3,8 +3,7 @@
 #
 # 管理员从独立审核的 root 私有目录直接运行，禁止授权部署身份调用。
 # 做四件事：先校验源文件齐全且语法通过；把脚本装到 /opt/zhixin/ops（root:root 700）；
-# 把单元装成既有的 zhixin-backup.service 与 zhixin-backup.timer（644），沿用旧单元名
-# 让日志与手册里的 systemctl 命令不用改；daemon-reload 之后
+# 安装 zhixin-backup.service 与 zhixin-backup.timer（644），daemon-reload 之后
 # enable --now zhixin-backup.timer。备份口令 /etc/zhixin/backup.key 不在这里创建。
 set -eu
 umask 077
@@ -34,12 +33,12 @@ ops=/opt/zhixin/ops
 backup=/opt/zhixin/backup
 units=/etc/systemd/system
 
-scripts="backup-db.sh restore-filter.sh verify-backup.sh migrate-legacy-backup.sh install-ops.sh"
+scripts="backup-db.sh restore-filter.sh verify-backup.sh install-ops.sh"
 data="backup_crypt.py"
 service='backup-db.service'
 timer='backup-db.timer'
 
-# 1. 校验源文件：八个文件齐全、shell 语法通过、Python 能解析、单元内容对得上名字。
+# 1. 校验源文件：七个文件齐全、shell 语法通过、Python 能解析、单元内容对得上名字。
 for f in $scripts $data $service $timer; do
   trusted_path "$src/$f" || die "untrusted $f"
   [ -f "$src/$f" ] || die "missing $src/$f"

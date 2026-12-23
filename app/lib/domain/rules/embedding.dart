@@ -4,11 +4,7 @@ import 'dart:typed_data';
 
 import '../models/evidence_id.dart';
 
-/// 文本处理版本：切块方式、规范化方式或索引字段改变时递增，旧索引据此失效。
-///
-/// v5 与来源标识改成 `<表名>/<id>` 同一次发布：`source_key` 从材料的坐标写法
-/// 换成页主键，索引里也不再有 `locator_json` 字段；索引键因此变化，旧
-/// collection 不再打开，下次启动按新键整份重建（ADR-0133）。
+/// 索引键包含文本处理版本，切块、规范化或索引字段变化时必须更新。
 const String semanticTextVersion = 'zhixin-text-v5';
 
 /// 一次嵌入使用的模型；模型标识、维度与文本处理版本共同决定索引是否可复用。
@@ -42,13 +38,17 @@ class EmbeddingModelSpec {
     if (value is! Map) return null;
     final id = value['id'];
     final dim = value['dim'];
-    if (id is! String || dim is! int || dim <= 0) return null;
-    return EmbeddingModelSpec(
-      id: id,
-      dim: dim,
-      textVersion: (value['text_version'] as String?) ?? semanticTextVersion,
-      provider: (value['provider'] as String?) ?? 'server',
-    );
+    final provider = value['provider'];
+    if (id is! String ||
+        id.isEmpty ||
+        dim is! int ||
+        dim <= 0 ||
+        value['text_version'] != semanticTextVersion ||
+        provider is! String ||
+        provider.isEmpty) {
+      return null;
+    }
+    return EmbeddingModelSpec(id: id, dim: dim, provider: provider);
   }
 }
 
@@ -65,7 +65,7 @@ const EmbeddingModelSpec textOnlyModelSpec = EmbeddingModelSpec(
 /// 允许写入向量的来源类型：只有材料页、题干与参考解法。
 ///
 /// 讨论消息与已提交作答仍会写入同一个混合 collection 并参与全文检索，但不生成
-/// 向量；这样普通讨论不会持续消耗远程嵌入额度，历史遗留的多余向量由刷新去掉。
+/// 向量，避免普通讨论持续消耗远程嵌入额度。
 const Set<String> semanticVectorSourceKinds = {'material_page', 'question'};
 
 /// 这条来源是否允许写入向量。

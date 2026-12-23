@@ -119,26 +119,17 @@ type Config struct {
 	LoginFailRatePerSecond float64
 	LoginFailBurst         int
 	// RegisterGlobalRatePerSecond 与 RegisterGlobalBurst 是注册的全局上限：
-	// 每个来源地址的桶之外再限制整个实例的注册总量，换地址也不能把未验证的账号
-	// 灌满库（ADR-0037）。设 0 关闭。
+	// 除按来源地址限流外，整个实例共用一个注册额度（ADR-0037）。设 0 关闭。
 	RegisterGlobalRatePerSecond float64
 	RegisterGlobalBurst         int
 	// RegisterEmailDomains 是注册允许的邮箱域名，按 @ 之后的部分精确匹配，
 	// 例如 bupt.cn。为空表示不限制后缀；* 表示不限制（ADR-0085）。
 	RegisterEmailDomains []string
-	// UnverifiedKeepDays 是未确认邮箱的账号保留天数：注册之后超过这么多天仍未
-	// 确认的账号由每日清理删除，释放邮箱与账号行（ADR-0037）。
-	UnverifiedKeepDays int
 	// Argon2MemoryBudgetMiB 是密码哈希同时占用的内存预算；并发上限由它除以
 	// 单次哈希的 64 MiB 算出，注册、登录、重设密码与删号共用这个上限。
 	Argon2MemoryBudgetMiB int
 	// MaxSessionsPerUser 是每个账号保留的会话数上限，新登录超过时删最旧的。
 	MaxSessionsPerUser int
-	// LegacyPasswordDeadline 是旧 Argon2id 参数摘要的最后升级期限
-	// （ZHIXIN_LEGACY_PASSWORD_DEADLINE，RFC3339）；零值表示不设期限。到期之后
-	// 旧摘要的密码登录在密码校验通过后返回 403 password_upgrade_required，
-	// 用户改走邮箱验证码登录并重设密码。
-	LegacyPasswordDeadline time.Time
 	// RateLimitKeys 是每个进程内限流器保留的最大桶数；超过时清理空闲桶或淘汰
 	// 最久未用的键，避免按地址分桶的表无限增长。
 	RateLimitKeys int
@@ -511,7 +502,6 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		RegisterGlobalRatePerSecond: fnum("ZHIXIN_REGISTER_GLOBAL_RATE", "0.05"),
 		RegisterGlobalBurst:         int(num("ZHIXIN_REGISTER_GLOBAL_BURST", "10")),
 		RegisterEmailDomains:        registerEmailDomains,
-		UnverifiedKeepDays:          int(num("ZHIXIN_UNVERIFIED_KEEP_DAYS", "7")),
 		Argon2MemoryBudgetMiB:       int(num("ZHIXIN_ARGON2_MEMORY_BUDGET_MIB", "256")),
 		MaxSessionsPerUser:          int(num("ZHIXIN_MAX_SESSIONS_PER_USER", "20")),
 		RateLimitKeys:               int(num("ZHIXIN_RATE_LIMIT_KEYS", "100000")),
@@ -679,16 +669,6 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 			errs = append(errs, fmt.Errorf("ZHIXIN_SECRET_KEY_PREVIOUS: %w", err))
 		}
 		cfg.SecretKeyPrevious = key
-	}
-	// 旧密码摘要的升级截止时间只接受 RFC3339；空表示不设截止，写错时拒绝启动，
-	// 避免把拼错的时间静默当成“没有截止”。
-	if raw := get("ZHIXIN_LEGACY_PASSWORD_DEADLINE", ""); raw != "" {
-		deadline, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			errs = append(errs, errors.New("ZHIXIN_LEGACY_PASSWORD_DEADLINE: want an RFC3339 timestamp such as 2027-01-01T00:00:00Z"))
-		} else {
-			cfg.LegacyPasswordDeadline = deadline
-		}
 	}
 	if cfg.S3.Configured() {
 		if !cfg.S3.UseSSL && !isLoopbackHost(endpointHost(cfg.S3.Endpoint)) {

@@ -39,7 +39,6 @@ class ZhixinApp extends StatefulWidget {
     this.serverClientFactory,
     this.onboardingStore,
     this.onboardingRecord,
-    this.existingUser = false,
     this.signedIn = false,
     this.reportingEnabled = false,
     this.updates,
@@ -68,9 +67,6 @@ class ZhixinApp extends StatefulWidget {
 
   /// 启动时读到的引导状态；为空按全新安装处理。
   final OnboardingRecord? onboardingRecord;
-
-  /// 升级前是否已经用过知新：已经登录、本机库非空或已经看过匿名统计说明。
-  final bool existingUser;
 
   /// 启动时是否已经登录；中途退出引导之后据此直接到外观这一步。
   final bool signedIn;
@@ -135,10 +131,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       return;
     }
     final record = widget.onboardingRecord ?? const OnboardingRecord();
-    final entry = OnboardingController.entryFor(
-      record,
-      existingUser: widget.existingUser,
-    );
+    final entry = OnboardingController.entryFor(record);
     _networkAllowed = ValueNotifier(record.consentCurrent);
     // 崩溃上报与联网同一条同意口径：未同意当前版本须知之前不发；用户中途
     // 同意后由下面的同步改写，应用根部的状态与这里的开关保持一致。
@@ -190,7 +183,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
 
   /// 同意用户须知之后补一次自动同步调度与索引补算。
   ///
-  /// 应用启动时同意之前的自动同步被跳过；老用户升级到这一版时本机库已经登录
+  /// 应用启动时同意之前的自动同步被跳过；须知更新时本机库已经登录
   /// 并可能积着待推送的提交，同意之后要接着推，不必等下一次启动。
   void _resumeSyncAfterConsent({bool reportActive = false}) {
     final scope = _scopeKey.currentState;
@@ -403,7 +396,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    // 只有完整两步会遮住首页：老用户与须知改版在首页上补同意，首页照常先显示。
+    // 只有完整两步会遮住首页：须知改版在首页上补同意，首页照常先显示。
     final showingOnboarding =
         _onboarding != null &&
         !_onboarding!.finished &&
@@ -550,8 +543,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
   }
 }
 
-/// 应用根部选择的首页：引导没走完时显示引导，走完直接换成现有的首页；老用户
-/// 与须知改版直接显示首页，再在首页上弹一次同意。
+/// 未完成引导时显示引导页，完成后显示首页。须知更新时在首页重新征求同意。
 ///
 /// 不把引导做成压在首页之上的路由：`HomeShell` 的首次说明与更新检查在页面
 /// 一建起来就会安排，做成路由会让它们在用户同意之前先跑。
@@ -689,7 +681,7 @@ class _SpaceRecoveryPageState extends State<_SpaceRecoveryPage> {
 
 /// 首页上的补同意：首页照常显示，首帧之后再弹同意对话框。
 ///
-/// 老用户与须知改版走这一条，首页在同意之前不联网（`networkAllowed` 为假），
+/// 须知改版走这一条，首页在同意之前不联网（`networkAllowed` 为假），
 /// 用户可以选择“同意并继续”或“暂时退出”。
 class _ConsentOnHome extends StatefulWidget {
   const _ConsentOnHome({required this.controller});

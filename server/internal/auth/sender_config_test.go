@@ -19,7 +19,6 @@ type stubStore struct {
 	userByID              func(context.Context, string) (User, error)
 	userByIdentifier      func(context.Context, string, string) (User, error)
 	identities            func(context.Context, string) ([]Identity, error)
-	identity              func(context.Context, string, string) (Identity, error)
 	identityByIdentifier  func(context.Context, string, string) (Identity, error)
 	setIdentityVerified   func(context.Context, string, string, time.Time) error
 	deleteUser            func(context.Context, string) error
@@ -36,7 +35,6 @@ type stubStore struct {
 	revokeAllKeys         func(context.Context, string) (int64, error)
 	pruneRevokedKeys      func(context.Context, time.Time) (int64, error)
 	pruneExpired          func(context.Context, time.Time, time.Time) error
-	pruneUnverified       func(context.Context, time.Time) (int64, error)
 	resetPassword         func(context.Context, PasswordReset) error
 	putCode               func(context.Context, Code) error
 	code                  func(context.Context, string, string, string) (Code, error)
@@ -71,12 +69,6 @@ func (s *stubStore) Identities(ctx context.Context, uid string) ([]Identity, err
 		return s.identities(ctx, uid)
 	}
 	return nil, nil
-}
-func (s *stubStore) Identity(ctx context.Context, uid, iid string) (Identity, error) {
-	if s.identity != nil {
-		return s.identity(ctx, uid, iid)
-	}
-	return Identity{}, ErrNotFound
 }
 func (s *stubStore) IdentityByIdentifier(ctx context.Context, k, id string) (Identity, error) {
 	if s.identityByIdentifier != nil {
@@ -182,12 +174,6 @@ func (s *stubStore) PruneExpired(ctx context.Context, now, usedBefore time.Time)
 		return s.pruneExpired(ctx, now, usedBefore)
 	}
 	return nil
-}
-func (s *stubStore) PruneUnverified(ctx context.Context, before time.Time) (int64, error) {
-	if s.pruneUnverified != nil {
-		return s.pruneUnverified(ctx, before)
-	}
-	return 0, nil
 }
 func (s *stubStore) ResetPassword(ctx context.Context, r PasswordReset) error {
 	if s.resetPassword != nil {
@@ -309,11 +295,6 @@ func TestServiceMailPauseAndConfigHelpers(t *testing.T) {
 	s.SetPasswordBudget(0)
 	if s.globalSendLimits == nil || s.passwords != nil {
 		t.Fatal("unexpected setter state")
-	}
-	deadline := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	s.SetLegacyPasswordDeadline(deadline)
-	if !s.legacyPasswordDeadline.Equal(deadline) {
-		t.Fatal("deadline mismatch")
 	}
 	s.SetRegisterEmailDomains([]string{"bupt.cn", "example.edu"})
 	got := s.RegisterEmailDomains()

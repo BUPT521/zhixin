@@ -131,7 +131,7 @@ class DataPackageService {
             if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
               throw const BackupException('附件哈希格式不正确');
             }
-            final name = assetZipPath(hash, sharded: true);
+            final name = assetZipPath(hash);
             final file = File(
               p.join(root, assetsEntryDir, assetRelativePath(hash)),
             );
@@ -216,7 +216,7 @@ class DataPackageService {
     });
   }
 
-  /// 整包字节的旧入口；预检与界面用例仍按字节取包，生产导出走 [exportPackageTo]。
+  /// 按字节导出供预检与界面用例使用，生产导出走 [exportPackageTo]。
   Future<Uint8List> exportPackage() async {
     final temp = await Directory.systemTemp.createTemp('zhixin_export_bytes_');
     final target = File(p.join(temp.path, 'package.zip'));
@@ -228,7 +228,7 @@ class DataPackageService {
     }
   }
 
-  /// 兼容已经持有整包字节的调用方：先落成临时文件，再走 [inspectPackageFile]。
+  /// 按字节预检时先写入临时文件，再调用 [inspectPackageFile]。
   ///
   /// 生产恢复与基准都走文件路径入口，不再为了预检把包留在内存里。
   Future<RestoreInspection> inspectPackage(Uint8List bytes) async {
@@ -334,7 +334,7 @@ class DataPackageService {
       if (manifest.schemaVersion != schemaVersion) {
         final hint = manifest.schemaVersion > schemaVersion
             ? '请先更新应用再恢复。'
-            : '请用当前版本重新导出。';
+            : '此包无法导入，请保留原件。';
         throw BackupException(
           '数据包是 schema v${manifest.schemaVersion}，当前只接受 v$schemaVersion；$hint',
         );
@@ -353,7 +353,7 @@ class DataPackageService {
         final hash = manifest.assets[entry.key];
         if (hash == null ||
             !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
-            assetZipPath(hash, sharded: true) != entry.key) {
+            assetZipPath(hash) != entry.key) {
           throw const BackupException('附件路径或清单不合法');
         }
         archiveAssets[entry.key] = (
@@ -654,6 +654,9 @@ class DataPackageService {
       return false;
     }
 
+    if (entry.manifestSchemaVersion != schemaVersion) {
+      throw const BackupException('恢复记录的数据库版本与当前版本不符，已保留当前文件与回滚副本。');
+    }
     var rolledBack = false;
     final rollbackDir = _checkedRollbackDir(entry.rollbackDir);
     if (entry.mayHaveReplacedData) {

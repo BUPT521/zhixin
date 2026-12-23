@@ -25,11 +25,11 @@ class PlanService {
   final WriteTransactions transactions;
   final ActionReceiptRepository? receipts;
 
-  Future<List<LearningGoal>> goals() => tasks.goals();
-  Future<List<LearningGoal>> activeGoals() => tasks.activeGoals();
+  Future<List<Tag>> goals() => tasks.goals();
+  Future<List<Tag>> activeGoals() => tasks.activeGoals();
 
   /// 全部活跃标签；多选标签选择器用它列出常用、非常用与未使用标签。
-  Future<List<LearningGoal>> allTags() => tasks.allTags();
+  Future<List<Tag>> allTags() => tasks.allTags();
 
   /// 没有任何活跃关联的标签主键；选择器把它们排在末尾并可删除。
   Future<Set<String>> unusedTagIds() => tasks.unusedTagIds();

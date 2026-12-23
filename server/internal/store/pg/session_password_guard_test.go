@@ -10,8 +10,7 @@ import (
 )
 
 // TestCreateSessionPasswordGuard 核对登录建会话时的密码摘要核对：调用方核对过的
-// 摘要与库里不一致时拒绝建会话，密码在这期间被重设过的那次登录不会留下会话；
-// 需要升级摘要时在同一个事务里换掉账号的密码摘要。
+// 摘要与库里不一致时拒绝建会话，密码在这期间被重设过的那次登录不会留下会话。
 func TestCreateSessionPasswordGuard(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -42,27 +41,11 @@ func TestCreateSessionPasswordGuard(t *testing.T) {
 	if sessions() != 0 {
 		t.Fatalf("被拒绝的登录不应留下会话：%d", sessions())
 	}
-	// 要升级摘要但没有核对过的摘要：拒绝，账号密码与已有会话都不动。
-	upgrade := session("s2")
-	upgrade.PasswordUpgrade = "hash-new"
-	if err := st.CreateSession(ctx, upgrade, 20, ""); !errors.Is(err, auth.ErrInvalidCredentials) {
-		t.Fatalf("没有核对摘要时不应升级密码：%v", err)
-	}
-	if got, err := st.UserByID(ctx, "u1"); err != nil || got.PasswordHash != "hash-old" {
-		t.Fatalf("失败的登录不应改密码：%+v %v", got, err)
-	}
-	if sessions() != 0 {
-		t.Fatalf("被拒绝的登录不应留下会话：%d", sessions())
-	}
-
-	// 摘要对得上并带升级：建会话并换掉密码摘要。
-	upgrade = session("s3")
-	upgrade.PasswordUpgrade = "hash-new"
-	if err := st.CreateSession(ctx, upgrade, 20, "hash-old"); err != nil {
+	if err := st.CreateSession(ctx, session("s3"), 20, "hash-old"); err != nil {
 		t.Fatalf("摘要一致时应建会话：%v", err)
 	}
-	if got, err := st.UserByID(ctx, "u1"); err != nil || got.PasswordHash != "hash-new" {
-		t.Fatalf("密码摘要应升级：%+v %v", got, err)
+	if got, err := st.UserByID(ctx, "u1"); err != nil || got.PasswordHash != "hash-old" {
+		t.Fatalf("建会话不应改写密码摘要：%+v %v", got, err)
 	}
 	got, err := st.SessionByAccessHash(ctx, "s3-access")
 	if err != nil || got.ID != "s3" || got.UserID != "u1" || got.DeviceName != "手机" {

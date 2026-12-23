@@ -62,7 +62,7 @@ func TestUnreferencedAttachmentsReclaimedAfterGrace(t *testing.T) {
 
 	// 后台清理保持生产宽限期，只有本次手动清理使用未来时间。
 	reclaimAt := time.Now().UTC().Add(h.cfg.AttachmentOrphanGrace + time.Hour)
-	syncSvc := syncsvc.NewService(h.stores.Sync, SyncProtocolVersion, ClientSchemaVersion, MinClientSchemaVersion).
+	syncSvc := syncsvc.NewService(h.stores.Sync, SyncProtocolVersion, ClientSchemaVersion).
 		SetAttachmentGrace(h.cfg.AttachmentOrphanGrace).SetClock(func() time.Time { return reclaimAt })
 	reclaimed, err := syncSvc.ReclaimExpiredOrphans(context.Background())
 	if err != nil || reclaimed != 1 {

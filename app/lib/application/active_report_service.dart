@@ -159,11 +159,9 @@ class ActiveReportService {
           disposeProvided: true,
         );
         await store.setLastReport(
-          day: receipt?.day ?? localDay,
+          day: receipt.day,
           dayEndsAtMs:
-              now.millisecondsSinceEpoch +
-              (receipt?.remaining.inMilliseconds ??
-                  _nextLocalMidnightMs(now) - now.millisecondsSinceEpoch),
+              now.millisecondsSinceEpoch + receipt.remaining.inMilliseconds,
         );
         await store.markFeaturesReported(localDay, features);
         return true;
@@ -286,10 +284,4 @@ class ActiveReportService {
     final day = now.day.toString().padLeft(2, '0');
     return '${now.year}-$month-$day';
   }
-
-  static int _nextLocalMidnightMs(DateTime now) =>
-      (now.isUtc
-              ? DateTime.utc(now.year, now.month, now.day + 1)
-              : DateTime(now.year, now.month, now.day + 1))
-          .millisecondsSinceEpoch;
 }

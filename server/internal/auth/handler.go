@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -46,12 +45,9 @@ type Handler struct {
 	// 一律放行。
 	byAddr        *httpx.Limiter
 	refreshLimits *httpx.Limiter
-	// registerGlobal 是整个实例的注册上限，只有一个键：注册在验证登录方式之前就做
-	// argon2 并写账号与会话，按来源地址的桶只挡同一个来源，换地址仍能把未验证
-	// 的账号灌满库，这个桶给实例一个总量（ADR-0037）。为零值时一律放行。
+	// registerGlobal 在按来源地址限流之外限制整个实例的注册总量（ADR-0037）。
 	registerGlobal *httpx.Limiter
-	// codeLimits 限制发送验证码与重设密码的尝试：按登录方式、来源地址与联系方式
-	// 各记一个桶，防止同一账号被反复发信，也防止换账号刷同一个联系方式。
+	// codeLimits 按来源地址限制找回密码与重设密码，找回密码还按登录方式限流。
 	codeLimits *httpx.Limiter
 	// clientHost 取来源地址；直接对端是反向代理时由装配处换成读
 	// X-Forwarded-For 的实现，见 httpx.NewClientHost。
@@ -101,9 +97,7 @@ func (h *Handler) SetLoginFailLimiter(l *httpx.Limiter) {
 }
 
 // SetRegisterGlobalLimiter 装上注册的实例级上限，由 server.New 按配置建好注入。
-// 传 nil 表示关闭。注册接口公开，在登录方式确认之前就要做一次 argon2 并写入账号
-// 与会话；按来源地址的桶只挡同一个来源，换地址仍能把未验证的账号灌满库，所以这
-// 里再给整个实例一个总量，超出时在解码请求体与哈希之前返回 429。
+// 传 nil 表示关闭。超出上限时在解码请求体与哈希之前返回 429。
 func (h *Handler) SetRegisterGlobalLimiter(l *httpx.Limiter) {
 	if l == nil {
 		l = httpx.Disabled()
@@ -166,7 +160,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 按地址的桶放行之后，再消耗实例级的一个名额；超过时在解码请求体与哈希之前
-	// 返回 429，换地址也不能把未验证的账号灌满库。
+	// 返回 429。
 	if delay := h.registerGlobal.Take(registerGlobalKey); delay > 0 {
 		httpx.TooMany(w, r, delay)
 		return
@@ -199,7 +193,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 // RequestRegisterVerification 给还没有注册的邮箱发一枚注册验证码，是注册的第一步。
 // 格式不对或后缀不在允许的域名之内时返回 400，邮箱已经注册过时返回 409，两种情况
-// 都不发信；冷却、收信预算、实例总量与发信暂停的响应与确认登录方式时一致。
+// 都不发信。
 func (h *Handler) RequestRegisterVerification(w http.ResponseWriter, r *http.Request) {
 	if delay := h.byAddr.Take(h.clientHost(r)); delay > 0 {
 		httpx.TooMany(w, r, delay)
@@ -275,12 +269,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		httpx.TooMany(w, r, 1)
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "")
-	case errors.Is(err, ErrPasswordUpgradeRequired):
-		// 密码本身正确，但摘要仍是旧参数且已过升级截止：这次不发会话，退掉登录
-		// 失败预算的一枚令牌，客户端据此引导用户通过找回密码重设密码。
-		refund()
-		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired,
-			"the stored password hash predates the legacy password deadline. Use password recovery to set a new password")
 	case err != nil:
 		refund()
 		httpx.WriteInternal(w, r, h.log, err)
@@ -291,8 +279,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 // RequestLoginVerification 给已经注册的邮箱发一枚登录验证码，是验证码登录的第一步。
-// 邮箱没有注册过时回 404，不发信；格式不对回 400；冷却、收信预算、实例总量与发信
-// 暂停的响应与确认登录方式时一致。
+// 邮箱没有注册过时回 404，不发信，格式不对回 400。
 func (h *Handler) RequestLoginVerification(w http.ResponseWriter, r *http.Request) {
 	if delay := h.byAddr.Take(h.clientHost(r)); delay > 0 {
 		httpx.TooMany(w, r, delay)
@@ -327,8 +314,8 @@ func (h *Handler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := h.svc.LoginWithCode(r.Context(), in.Identifier, in.Code, optional(in.DeviceName))
 	switch {
-	case errors.Is(err, ErrPasswordUpgradeRequired):
-		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired, "use password recovery to set a new password and verify this email")
+	case errors.Is(err, ErrContactUnverified):
+		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeContactUnverified, "use password recovery to set a new password and verify this email")
 	case errors.Is(err, ErrInvalidCode):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidCode, "the email code is wrong, expired or used too many times")
 	case err != nil:
@@ -376,61 +363,6 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-var identityIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
-
-// RequestIdentityVerification 给账号的某一种登录方式发验证码。已经确认过的直接
-// 返回 204，不重复发送；刚发过的返回 429 并给出建议等待秒数；这种登录方式还没有
-// 接上发送通道时返回 501。
-func (h *Handler) RequestIdentityVerification(w http.ResponseWriter, r *http.Request, identityID string) {
-	p := MustPrincipal(r.Context())
-	if !identityIDPattern.MatchString(identityID) {
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this identity is not on the account")
-		return
-	}
-	if delay := h.codeLimits.Take("identity:" + p.UserID); delay > 0 {
-		httpx.TooMany(w, r, delay)
-		return
-	}
-	err := h.svc.RequestIdentityVerification(r.Context(), p, identityID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this identity is not on the account")
-	case h.writeCodeProblem(w, r, err):
-	default:
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-// ConfirmIdentityVerification 校验验证码，首次认领旧账号需要重设密码。
-func (h *Handler) ConfirmIdentityVerification(w http.ResponseWriter, r *http.Request, identityID string) {
-	p := MustPrincipal(r.Context())
-	if !identityIDPattern.MatchString(identityID) {
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this identity is not on the account")
-		return
-	}
-	if delay := h.codeLimits.Take("confirm:" + p.UserID); delay > 0 {
-		httpx.TooMany(w, r, delay)
-		return
-	}
-	var in api.PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody
-	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
-		return
-	}
-	err := h.svc.ConfirmIdentityVerification(r.Context(), p, identityID, in.Code)
-	switch {
-	case errors.Is(err, ErrPasswordUpgradeRequired):
-		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired, "use password recovery to set a new password and verify this email")
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, ErrNotFound):
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this identity is not on the account")
-	case errors.Is(err, ErrInvalidCode), errors.Is(err, ErrInvalidInput):
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidCode, "")
-	default:
-		httpx.WriteInternal(w, r, h.log, err)
-	}
 }
 
 // ForgotPassword 向账号登记的登录方式发送重设验证码。账号不存在时也返回 204。

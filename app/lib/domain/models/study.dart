@@ -32,7 +32,7 @@ class Tag {
   final DateTime? updatedAt;
   final DateTime? deletedAt;
 
-  /// 字段名统一为 `name` 的读取入口；存储列与旧字段名仍是 `title`。
+  /// 标签在存储层的名称。
   String get name => title;
 
   bool get active => deletedAt == null;
@@ -53,9 +53,6 @@ class Tag {
     deletedAt: deletedAt,
   );
 }
-
-/// 旧的领域名保留为别名，调用方逐步改用 [Tag]。
-typedef LearningGoal = Tag;
 
 /// 稳定的标签展示顺序：常用在前，同一组内按名称升序。
 ///

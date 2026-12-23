@@ -288,29 +288,20 @@ func (q *Queries) ListSyncDevices(ctx context.Context, arg ListSyncDevicesParams
 }
 
 const lockSyncAccount = `-- name: LockSyncAccount :one
-SELECT user_id, head, generation, updated_at, legacy_baseline
+SELECT user_id, head, generation, updated_at
 FROM sync_account
 WHERE user_id = $1
 FOR UPDATE
 `
 
-type LockSyncAccountRow struct {
-	UserID         string
-	Head           int64
-	Generation     int32
-	UpdatedAt      pgtype.Timestamptz
-	LegacyBaseline bool
-}
-
-func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (LockSyncAccountRow, error) {
+func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (SyncAccount, error) {
 	row := q.db.QueryRow(ctx, lockSyncAccount, userID)
-	var i LockSyncAccountRow
+	var i SyncAccount
 	err := row.Scan(
 		&i.UserID,
 		&i.Head,
 		&i.Generation,
 		&i.UpdatedAt,
-		&i.LegacyBaseline,
 	)
 	return i, err
 }
@@ -365,7 +356,7 @@ func (q *Queries) RebaselineStagingStats(ctx context.Context, arg RebaselineStag
 
 const rebaselineSyncAccount = `-- name: RebaselineSyncAccount :one
 UPDATE sync_account
-SET head = $1, legacy_baseline = false, generation = sync_account.generation + 1, updated_at = now()
+SET head = $1, generation = sync_account.generation + 1, updated_at = now()
 WHERE user_id = $2
 RETURNING head, generation, updated_at
 `
@@ -493,33 +484,24 @@ func (q *Queries) SetSyncAccountHead(ctx context.Context, arg SetSyncAccountHead
 const syncAccount = `-- name: SyncAccount :one
 
 
-SELECT user_id, head, generation, updated_at, legacy_baseline
+SELECT user_id, head, generation, updated_at
 FROM sync_account
 WHERE user_id = $1
 `
-
-type SyncAccountRow struct {
-	UserID         string
-	Head           int64
-	Generation     int32
-	UpdatedAt      pgtype.Timestamptz
-	LegacyBaseline bool
-}
 
 // 行级游标同步 v2 与设备名册查询（internal/store/schema.sql 的 sync_account、sync_row、
 // sync_device 与 attachment）。
 //
 // 参数一律用 sqlc.arg(名字) 或 sqlc.narg(名字)：同一名字在语句中多次出现也只绑定一次。
 // ---- 账号同步状态与行级 LWW 读写 ----
-func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccountRow, error) {
+func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccount, error) {
 	row := q.db.QueryRow(ctx, syncAccount, userID)
-	var i SyncAccountRow
+	var i SyncAccount
 	err := row.Scan(
 		&i.UserID,
 		&i.Head,
 		&i.Generation,
 		&i.UpdatedAt,
-		&i.LegacyBaseline,
 	)
 	return i, err
 }
@@ -578,8 +560,7 @@ type SyncRowsAfterBoundedRow struct {
 	Payload   []byte
 }
 
-// 按合并后 JSON 的字节数分页，超出预算的行及后续行均不传给客户端。
-// 历史超大行保留原文，服务层通过游标后仍有数据识别需要恢复的账号。
+// 按胜出行 JSON 的字节数分页，超出预算的行及后续行均不传给客户端。
 func (q *Queries) SyncRowsAfterBounded(ctx context.Context, arg SyncRowsAfterBoundedParams) ([]SyncRowsAfterBoundedRow, error) {
 	rows, err := q.db.Query(ctx, syncRowsAfterBounded,
 		arg.MaxBytes,
@@ -625,10 +606,7 @@ WHERE EXISTS (
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint),
-    schema_version = CASE
-      WHEN EXCLUDED.schema_version > 0 THEN EXCLUDED.schema_version
-      ELSE sync_device.schema_version
-    END,
+    schema_version = EXCLUDED.schema_version,
     last_seen = now()
 `
 

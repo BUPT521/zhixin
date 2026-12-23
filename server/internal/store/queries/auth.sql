@@ -73,13 +73,6 @@ FROM user_identity
 WHERE user_id = ANY(sqlc.arg(user_ids)::text[])
 ORDER BY created_at, id;
 
--- 验证接口只认当前账号名下的登录方式：带着别人的编号来请求得到 0 行，调用方
--- 据此回 404，不区分“不存在”与“不属于这个账号”。
--- name: IdentityByID :one
-SELECT id, user_id, kind, identifier, verified_at, created_at
-FROM user_identity
-WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
-
 -- 按登录方式定位账号：登录与找回密码都从这里出发，(kind, identifier) 上有唯一
 -- 约束，所以最多命中一条。
 -- name: IdentityByIdentifier :one
@@ -143,18 +136,6 @@ WHERE expires_at < sqlc.arg(now);
 
 -- name: PruneUsedRefreshTokens :exec
 DELETE FROM session_refresh_used WHERE rotated_at < sqlc.arg(used_before);
-
--- 删除长时间没有任何一种已验证登录方式的账号：注册接口是公开的，没有验证过的
--- 账号不占云盘也不发信，但会一直占着邮箱与账号行（ADR-0037）。只删创建时间早于
--- cutoff 且名下的登录方式都没有确认过的行，会话、验证码、额度与用量随外键级联。
--- name: DeleteUnverifiedUsersBefore :execrows
-DELETE FROM app_user AS doomed
-WHERE doomed.created_at < sqlc.arg(cutoff)
-  AND NOT EXISTS (
-    SELECT 1
-    FROM user_identity AS identity
-    WHERE identity.user_id = doomed.id AND identity.verified_at IS NOT NULL
-  );
 
 -- “已验证”指至少有一种登录方式确认过：托管额度与云端写入按它判断，账号页的
 -- 提示也读同一处（ADR-0038）。
@@ -332,11 +313,6 @@ WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(revoked_before);
 -- name: HasAnyUser :one
 SELECT EXISTS (SELECT 1 FROM app_user)::boolean;
 
--- 建库标记核对（Z10）：随建库或首次迁移写入，对象存储对账前必须看到这一行。
+-- 建库标记核对（Z10）：随建库写入，对象存储对账前必须看到这一行。
 -- name: HasServerInstall :one
 SELECT EXISTS (SELECT 1 FROM server_install WHERE id = 1)::boolean;
-
--- name: EnsureServerInstall :exec
-INSERT INTO server_install (id, install_id)
-VALUES (1, sqlc.arg(install_id))
-ON CONFLICT (id) DO NOTHING;

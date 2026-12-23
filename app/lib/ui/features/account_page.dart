@@ -21,6 +21,7 @@ import 'account_dialogs.dart';
 import 'account_login_form.dart';
 import 'navigation.dart';
 import 'quota_purchase_panel.dart';
+import '../shared/copy.dart' show unverifiedEmailNotice;
 import '../shared/quota_text.dart';
 import 'cloud_sync_prompts.dart';
 import '../shared/failure_feedback.dart';
@@ -61,7 +62,6 @@ class AccountPage extends StatefulWidget {
 
 class _AccountPageState extends State<AccountPage> {
   final _identifier = TextEditingController();
-  final _verifyCode = TextEditingController();
   final _resetCode = TextEditingController();
   final _newPassword = TextEditingController();
 
@@ -80,7 +80,7 @@ class _AccountPageState extends State<AccountPage> {
   /// 登录表单当前是否处于注册形态，用于同步顶栏标题。
   bool _registerMode = false;
 
-  /// 八类流程共用的操作状态：谁在跑、验证码属于哪一次流程、重发还要等多久。
+  /// 账号操作状态，记录正在执行的操作、找回密码的验证码是否发出和重发等待时间。
   ///
   /// 状态与顺序都在应用层（[AccountActions]），页面只读 [AccountActionState] 决定
   /// 按钮可用与输入框是否出现（A30）。
@@ -140,7 +140,6 @@ class _AccountPageState extends State<AccountPage> {
   void dispose() {
     _actions.dispose();
     _identifier.dispose();
-    _verifyCode.dispose();
     _resetCode.dispose();
     _newPassword.dispose();
     _scroll.dispose();
@@ -234,15 +233,6 @@ class _AccountPageState extends State<AccountPage> {
     await _load();
   }
 
-  /// 需要确认的第一条登录方式；都确认过时为 null。
-  AccountIdentity? get _unverifiedIdentity {
-    for (final identity
-        in _snapshot?.profile?.identities ?? const <AccountIdentity>[]) {
-      if (!identity.verified) return identity;
-    }
-    return null;
-  }
-
   /// 一次账号操作的收尾：操作状态、成功说明与统一的失败说明。
   ///
   /// 业务顺序与影响说明都在应用层（[AccountActions]），页面只在这里渲染结果；
@@ -284,38 +274,6 @@ class _AccountPageState extends State<AccountPage> {
     } finally {
       _actions.end();
     }
-  }
-
-  Future<void> _sendVerification() async {
-    if (_state.busy || _state.cooling) return;
-    final identity = _unverifiedIdentity;
-    if (identity == null) {
-      _report('这个账号的登录方式都已经确认过');
-      return;
-    }
-    await _run(
-      AccountAction.sendIdentityCode,
-      () => _actions.sendIdentityCode(
-        identityId: identity.id,
-        identifier: identity.identifier,
-      ),
-    );
-  }
-
-  Future<void> _confirmVerification() async {
-    if (_state.busy) return;
-    final identity = _unverifiedIdentity;
-    if (identity == null) return;
-    final code = _verifyCode.text.trim();
-    await _run(AccountAction.confirmIdentity, () async {
-      final result = await _actions.confirmIdentity(
-        identityId: identity.id,
-        kindLabel: identity.kindLabel,
-        code: code,
-      );
-      if (!result.failed) _verifyCode.clear();
-      return result;
-    });
   }
 
   Future<void> _sendResetCode() => _run(

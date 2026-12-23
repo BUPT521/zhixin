@@ -2,22 +2,10 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/argon2"
 )
-
-func makeLegacyHash(password string) string {
-	salt := make([]byte, argonSaltLen)
-	for i := range salt {
-		salt[i] = byte(i + 1)
-	}
-	key := argon2.IDKey([]byte(password), salt, 2, 19456, 1, argonKeyLen)
-	return "$argon2id$v=19$" + LegacyPasswordParams + "$" + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
-}
 
 func TestServiceRegisterErrorBranches(t *testing.T) {
 	dbErr := errors.New("db failure")
@@ -42,7 +30,7 @@ func TestServiceRegisterErrorBranches(t *testing.T) {
 	base.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{
 			Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeVerifyContact, KindEmail, "a@b.cn", validCode), ExpiresAt: now.Add(time.Minute),
+			CodeHash: s.hashCode(PurposeVerifyContact, KindEmail, "a@b.cn", newID(), validCode), ExpiresAt: now.Add(time.Minute),
 		}, nil
 	}
 	base.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }
@@ -86,7 +74,6 @@ func TestServiceLoginErrorBranches(t *testing.T) {
 	ctx := t.Context()
 	dbErr := errors.New("db failure")
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	legacyHash := makeLegacyHash("password1")
 
 	st := &stubStore{
 		userByIdentifier: func(context.Context, string, string) (User, error) { return User{}, dbErr },
@@ -109,13 +96,6 @@ func TestServiceLoginErrorBranches(t *testing.T) {
 
 	if _, err := s.Login(ctx, "a@b.cn", "password1", ""); !errors.Is(err, dbErr) {
 		t.Fatalf("UserByIdentifier db err = %v", err)
-	}
-	st.userByIdentifier = func(context.Context, string, string) (User, error) {
-		return User{ID: "u1", PasswordHash: legacyHash}, nil
-	}
-	s.SetLegacyPasswordDeadline(now)
-	if _, err := s.Login(ctx, "a@b.cn", "password1", ""); !errors.Is(err, ErrPasswordUpgradeRequired) {
-		t.Fatalf("legacy past deadline err = %v", err)
 	}
 }
 
@@ -140,7 +120,7 @@ func TestServiceLoginWithCodeErrorBranches(t *testing.T) {
 	st.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{
 			Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeLogin, KindEmail, "a@b.cn", validCode), ExpiresAt: now.Add(time.Minute),
+			CodeHash: s.hashCode(PurposeLogin, KindEmail, "a@b.cn", newID(), validCode), ExpiresAt: now.Add(time.Minute),
 		}, nil
 	}
 	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }
@@ -163,9 +143,9 @@ func TestServiceLoginWithCodeErrorBranches(t *testing.T) {
 		{"identity_db_err", func() {
 			st.identityByIdentifier = func(context.Context, string, string) (Identity, error) { return Identity{}, dbErr }
 		}, dbErr},
-		{"legacy_identity_requires_recovery", func() {
+		{"unverified_identity_requires_recovery", func() {
 			st.identityByIdentifier = func(context.Context, string, string) (Identity, error) { return Identity{ID: "i1", UserID: "u1"}, nil }
-		}, ErrPasswordUpgradeRequired},
+		}, ErrContactUnverified},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.prep()

@@ -117,20 +117,20 @@ func TestAdminModelCapabilityFlags(t *testing.T) {
 		t.Fatalf("能力标记应照写入值保存，得到 tools=%v images=%v", tools, images)
 	}
 
-	// 旧后台脚本不带这两个字段：按支持处理。
+	// 未明确声明的能力应关闭。
 	admin("PUT", "/admin/v1/models/caps-chat", map[string]any{
 		"kind": "chat", "routes": []map[string]any{route(nil)},
 	}, nil, http.StatusOK)
-	if tools, images := readFlags(); !tools || !images {
-		t.Fatalf("省略能力标记时应按支持处理，得到 tools=%v images=%v", tools, images)
+	if tools, images := readFlags(); tools || images {
+		t.Fatalf("未声明的能力应关闭，得到 tools=%v images=%v", tools, images)
 	}
 
-	// 只关掉图片能力。
+	// 只启用工具能力。
 	admin("PUT", "/admin/v1/models/caps-chat", map[string]any{
-		"kind": "chat", "routes": []map[string]any{route(map[string]any{"supports_images": false})},
+		"kind": "chat", "routes": []map[string]any{route(map[string]any{"supports_tools": true})},
 	}, nil, http.StatusOK)
 	if tools, images := readFlags(); !tools || images {
-		t.Fatalf("应只关掉图片能力，得到 tools=%v images=%v", tools, images)
+		t.Fatalf("应只启用工具能力，得到 tools=%v images=%v", tools, images)
 	}
 }
 

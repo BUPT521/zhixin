@@ -64,7 +64,7 @@ func TestBackupOpenAndDeleteMissing(t *testing.T) {
 	}
 	body := []byte("zip-b1")
 	if err := st.Put(ctx, "u2", backup.Meta{
-		ID: "b1", SHA256: "sha-b1", Size: int64(len(body)), SchemaVersion: 27,
+		ID: "b1", SHA256: "sha-b1", Size: int64(len(body)), SchemaVersion: 43,
 		CreatedAt: time.Now().UTC(),
 	}, bytes.NewReader(body), 2); err != nil {
 		t.Fatalf("seed backup: %v", err)
@@ -106,7 +106,7 @@ func TestBackupPutReadsBackBytes(t *testing.T) {
 	created := time.Now().UTC().Truncate(time.Microsecond)
 	body := []byte("zip-roundtrip")
 	meta := backup.Meta{
-		ID: "keep", SHA256: "sha-keep", Size: int64(len(body)), SchemaVersion: 27,
+		ID: "keep", SHA256: "sha-keep", Size: int64(len(body)), SchemaVersion: 43,
 		DeviceName: "平板", CreatedAt: created,
 	}
 	if err := st.Put(ctx, "u1", meta, bytes.NewReader(body), 1); err != nil {
@@ -122,13 +122,13 @@ func TestBackupPutReadsBackBytes(t *testing.T) {
 		t.Fatalf("读回的字节应与写入一致：%q %v", data, err)
 	}
 	if stored.ID != "keep" || stored.SHA256 != "sha-keep" || stored.Size != int64(len(body)) ||
-		stored.SchemaVersion != 27 || stored.DeviceName != "平板" || !stored.CreatedAt.Equal(created) {
+		stored.SchemaVersion != 43 || stored.DeviceName != "平板" || !stored.CreatedAt.Equal(created) {
 		t.Fatalf("元数据应原样读回：%+v", stored)
 	}
 
 	// 再传一份新的，只保留一份，旧的那份字节也要删掉。
 	if err := st.Put(ctx, "u1", backup.Meta{
-		ID: "newer", SHA256: "sha-newer", Size: 3, SchemaVersion: 27, CreatedAt: created.Add(time.Minute),
+		ID: "newer", SHA256: "sha-newer", Size: 3, SchemaVersion: 43, CreatedAt: created.Add(time.Minute),
 	}, strings.NewReader("zip"), 1); err != nil {
 		t.Fatalf("put newer: %v", err)
 	}

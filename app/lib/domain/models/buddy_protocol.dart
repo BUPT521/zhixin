@@ -80,8 +80,8 @@ class BuddyContext {
 
   final DateTime now;
   final BuddyPersona? persona;
-  final LearningGoal? goal;
-  final List<LearningGoal> goals;
+  final Tag? goal;
+  final List<Tag> goals;
   final List<String> availableTags;
 
   /// 未完成的待办；为 null 表示这一轮没有读取，与“读取后没有待办”的

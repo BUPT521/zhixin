@@ -1094,7 +1094,7 @@ extension _SearchIndexRefresh on SearchIndexService {
     }
   }
 
-  /// 读回上次刷新保存的来源戳表；旧状态、空串或损坏内容都按没有戳处理。
+  /// 首次刷新或来源戳表损坏时，按业务记录核对所有来源。
   Future<Map<String, String>> _readSourceStamps(
     int generation,
     VectorStore store,

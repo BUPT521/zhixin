@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -130,72 +129,10 @@ func TestRunConfigAndObjectStoreFailures(t *testing.T) {
 	})
 }
 
-// TestRunMigrationAndLegacyCommands 覆盖 migrate、legacy-report 与
-// reencrypt-provider-keys 三个子命令连接真实 PostgreSQL 后的主要分支。
-func TestRunMigrationAndLegacyCommands(t *testing.T) {
+func TestRunReencryptProviderKeys(t *testing.T) {
 	oldKey, newKey := testKey(11), testKey(12)
 	oldKeyB64 := base64.StdEncoding.EncodeToString(oldKey)
 	newKeyB64 := base64.StdEncoding.EncodeToString(newKey)
-
-	t.Run("migrate空库拒绝", func(t *testing.T) {
-		dsn, _ := newSchemaDSN(t, false)
-		setProductionEnv(t, dsn)
-		err := run(quietLog(), []string{"migrate"})
-		if err == nil {
-			t.Fatal("空库执行 migrate 应拒绝")
-		}
-	})
-
-	t.Run("migrate已建表通过", func(t *testing.T) {
-		dsn, _ := newSchemaDSN(t, true)
-		setProductionEnv(t, dsn)
-		var logBuf bytes.Buffer
-		log := newJSONLogger(&logBuf)
-		if err := run(log, []string{"migrate"}); err != nil {
-			t.Fatalf("migrate 应通过：%v", err)
-		}
-		if !strings.Contains(logBuf.String(), "database migration check passed") {
-			t.Fatalf("migrate 成功后应输出通过日志，得到 %s", logBuf.String())
-		}
-	})
-
-	t.Run("migrate结构核对失败", func(t *testing.T) {
-		dsn, pool := newSchemaDSN(t, true)
-		if _, err := pool.Exec(t.Context(), `ALTER TABLE app_user DROP COLUMN password_hash`); err != nil {
-			t.Fatalf("drop column: %v", err)
-		}
-		setProductionEnv(t, dsn)
-		err := run(quietLog(), []string{"migrate"})
-		if err == nil {
-			t.Fatal("结构不一致时 migrate 核对应报错")
-		}
-	})
-
-	t.Run("legacy-report输出统计JSON", func(t *testing.T) {
-		dsn, pool := newSchemaDSN(t, true)
-		if _, err := pool.Exec(t.Context(),
-			`INSERT INTO app_user (id, password_hash) VALUES ('u1', $1)`, legacyHash(t, "pw")); err != nil {
-			t.Fatalf("seed user: %v", err)
-		}
-		if _, err := pool.Exec(t.Context(),
-			`INSERT INTO llm_provider (id, base_url, api_key_sealed, key_hint) VALUES ('p1', 'https://a.test', 'v1:AAAA', '0000')`); err != nil {
-			t.Fatalf("seed provider: %v", err)
-		}
-		setProductionEnv(t, dsn)
-		out, err := captureStdout(t, func() error {
-			return run(quietLog(), []string{"legacy-report"})
-		})
-		if err != nil {
-			t.Fatalf("legacy-report 失败：%v", err)
-		}
-		var report legacyReport
-		if err := json.Unmarshal(out, &report); err != nil {
-			t.Fatalf("decode legacy-report: %v (%s)", err, out)
-		}
-		if report.PasswordHashes.Legacy != 1 || report.ProviderKeys.V1 != 1 {
-			t.Fatalf("统计结果不对：%+v", report)
-		}
-	})
 
 	t.Run("reencrypt-provider-keys缺少主密钥", func(t *testing.T) {
 		dsn, _ := newSchemaDSN(t, true)
@@ -210,7 +147,7 @@ func TestRunMigrationAndLegacyCommands(t *testing.T) {
 	t.Run("reencrypt-provider-keys重加密成功", func(t *testing.T) {
 		dsn, pool := newSchemaDSN(t, true)
 		const baseURL = "https://reenc.test"
-		sealed := legacyV1Seal(t, oldKey, "sk-old", llmproxy.KeyAAD("p1", baseURL))
+		sealed := sealForRotation(t, oldKey, "sk-old", llmproxy.KeyAAD("p1", baseURL))
 		if _, err := pool.Exec(t.Context(),
 			`INSERT INTO llm_provider (id, base_url, api_key_sealed, key_hint) VALUES ('p1', $1, $2, '0000')`,
 			baseURL, sealed); err != nil {
@@ -258,7 +195,7 @@ func setSMTPEnv(t *testing.T) {
 }
 
 // TestRunServerAndSetupStartup 覆盖 configure-models 与主服务在连接数据库之后的
-// 建库、迁移、结构核对、内部监听与端口占用失败路径。
+// 建库、结构核对、内部监听与端口占用失败路径。
 func TestRunServerAndSetupStartup(t *testing.T) {
 	secretKey := base64.StdEncoding.EncodeToString(testKey(21))
 

@@ -16,7 +16,7 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
 
-  /// 按升级投影的口径写入一行坏掉的自定义人格设置。
+  /// 写入一行坏掉的自定义人格设置。
   Future<void> corruptPersonaSetting(WidgetTester tester) async {
     await tester.runAsync(() async {
       await scope!.testing.db.execute(
@@ -90,7 +90,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('升级投影写进 setting 的自定义人格能在风格列表读到', (tester) async {
+  testWidgets('已写进 setting 的自定义人格能在风格列表读到', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
       await scope!.testing.db.execute(

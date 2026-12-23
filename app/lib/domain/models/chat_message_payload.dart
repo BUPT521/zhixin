@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../rules/notices.dart';
 import '../rules/uuid_v5.dart';
+import 'evidence_id.dart';
 import 'json_extras.dart';
 import 'material.dart';
 import 'memory_draft.dart';
@@ -10,8 +11,6 @@ import 'memory_draft.dart';
 class ChatMessagePayload {
   const ChatMessagePayload({
     this.extras = const {},
-    this.questionId,
-    this.attemptId,
     this.fromModel,
     this.stopped = false,
     this.interrupted = false,
@@ -29,12 +28,6 @@ class ChatMessagePayload {
   });
 
   final Map<String, Object?> extras;
-
-  /// 消息聚焦的题目主键；schema 42 起聚焦信息只存在 `structured_json` 里。
-  final String? questionId;
-
-  /// 消息聚焦的作答主键；schema 42 起聚焦信息只存在 `structured_json` 里。
-  final String? attemptId;
   final bool? fromModel;
   final bool stopped;
   final bool interrupted;
@@ -59,8 +52,6 @@ class ChatMessagePayload {
 
   bool get isEmpty =>
       extras.isEmpty &&
-      questionId == null &&
-      attemptId == null &&
       fromModel == null &&
       !stopped &&
       !interrupted &&
@@ -86,28 +77,6 @@ class ChatMessagePayload {
   ChatMessagePayload withNotice(Notice notice) =>
       notices.contains(notice) ? this : copyWith(notices: [...notices, notice]);
 
-  /// 记下本条消息聚焦的题目与作答，其余结构化补充不变。
-  ChatMessagePayload focusedOn({String? questionId, String? attemptId}) =>
-      ChatMessagePayload(
-        extras: extras,
-        questionId: questionId,
-        attemptId: attemptId,
-        fromModel: fromModel,
-        stopped: stopped,
-        interrupted: interrupted,
-        modelFailed: modelFailed,
-        failureName: failureName,
-        quotaReason: quotaReason,
-        notices: notices,
-        memoryItems: memoryItems,
-        citations: citations,
-        questionProposals: questionProposals,
-        operations: operations,
-        usedPages: usedPages,
-        noteMaterialId: noteMaterialId,
-        noteReceiptId: noteReceiptId,
-      );
-
   /// 记下这条消息转存成的笔记与回执，改动回执按同一条路径展示与撤销。
   ChatMessagePayload noteSaved({
     required String materialId,
@@ -126,14 +95,11 @@ class ChatMessagePayload {
   /// 暂缓一条题目提案：只在消息载荷里记下暂缓，消息与提案本身保留。
   ///
   /// 已收入题库的提案不改；找不到对应提案时返回空，由调用方给出“不明确”的说明。
-  ChatMessagePayload? deferQuestionProposal(String proposalId, {String? stem}) {
-    final trimmedStem = (stem ?? '').trim();
+  ChatMessagePayload? deferQuestionProposal(String proposalId) {
     final items = <ChatQuestionProposal>[];
     var found = false;
     for (final item in questionProposals) {
-      final matches = proposalId.isNotEmpty
-          ? item.id == proposalId
-          : item.stem == trimmedStem;
+      final matches = proposalId.isNotEmpty && item.id == proposalId;
       if (!matches || item.acceptedQuestionId != null) {
         items.add(item);
         continue;
@@ -148,17 +114,13 @@ class ChatMessagePayload {
   /// 改写一条尚未处理的题目提案的题干；已收入或已暂缓的提案不改。
   ChatMessagePayload? renameQuestionProposalStem(
     String proposalId,
-    String newStem, {
-    String? stem,
-  }) {
-    final trimmedStem = (stem ?? '').trim();
+    String newStem,
+  ) {
     final nextStem = newStem.trim();
     final items = <ChatQuestionProposal>[];
     var found = false;
     for (final item in questionProposals) {
-      final matches = proposalId.isNotEmpty
-          ? item.id == proposalId
-          : item.stem == trimmedStem;
+      final matches = proposalId.isNotEmpty && item.id == proposalId;
       if (!matches || item.acceptedQuestionId != null || item.deferred) {
         items.add(item);
         continue;
@@ -173,16 +135,12 @@ class ChatMessagePayload {
   /// 从一条尚未处理的题目提案里移除误挂的题图；已收入或已暂缓的提案不改。
   ChatMessagePayload? removeQuestionProposalImage(
     String proposalId,
-    String imageHash, {
-    String? stem,
-  }) {
-    final trimmedStem = (stem ?? '').trim();
+    String imageHash,
+  ) {
     final items = <ChatQuestionProposal>[];
     var found = false;
     for (final item in questionProposals) {
-      final matches = proposalId.isNotEmpty
-          ? item.id == proposalId
-          : item.stem == trimmedStem;
+      final matches = proposalId.isNotEmpty && item.id == proposalId;
       if (!matches ||
           item.acceptedQuestionId != null ||
           item.deferred ||
@@ -307,8 +265,6 @@ class ChatMessagePayload {
     }
     return ChatMessagePayload(
       extras: nextExtras,
-      questionId: questionId,
-      attemptId: attemptId,
       fromModel: fromModel,
       stopped: stopped,
       interrupted: interrupted,
@@ -519,16 +475,22 @@ class ChatMessagePayload {
     for (final key in ['citations', 'used_pages']) {
       if (map[key] case final List values) {
         map[key] = [
-          for (final item in values)
-            if (item is Map)
+          for (final item in values.whereType<Map>())
+            if (item['ref'] case final String ref
+                when EvidenceId.tryParse(ref)?.pageId != null)
               {
                 ...item,
-                if (pages[item['ref']] case final location?)
-                  'material_id': location.$1,
+                'material_id': pages[ref]?.$1,
+                'page_no': pages[ref]?.$2 ?? item['page_no'],
               },
         ];
       }
     }
+    final questions = <Map>[];
+    final memories = <Map>[];
+    final operations = <Map>[];
+    String? noteMaterialId;
+    String? noteReceiptId;
     if (map['proposals'] case final List values) {
       for (final proposal in values.whereType<Map>()) {
         final input = proposal['input'];
@@ -544,29 +506,24 @@ class ChatMessagePayload {
         ].contains(status)) {
           continue;
         }
-        void push(String key, Map data) {
-          map[key] = [if (map[key] case final List previous) ...previous, data];
-        }
 
         switch (proposal['kind']) {
           case 'question':
             if (status == 'dismissed') continue;
             final refs = input['about'];
             final ref = refs is List ? refs.firstOrNull : null;
-            push('question_proposals', {
+            questions.add({
               ...input,
               'id': proposal['id'],
               'deferred': status == 'deferred',
               'accepted_question_id': target,
-              if (pages[ref] case final page?) ...{
-                'material_id': page.$1,
-                'page_no': page.$2,
-              },
-              if (ref is String && ref.startsWith('material/'))
-                'material_id': ref.substring(9),
+              'page_no': pages[ref]?.$2,
+              'material_id': ref is String && ref.startsWith('material/')
+                  ? ref.substring(9)
+                  : pages[ref]?.$1,
             });
           case 'memory':
-            push('memory_items', {
+            memories.add({
               ...input,
               'id': proposal['id'],
               'status': status,
@@ -575,19 +532,15 @@ class ChatMessagePayload {
           case 'note':
           case 'operation':
             if (proposal['kind'] == 'note') {
-              map['note_material_id'] = target;
-              map['note_receipt_id'] = proposal['receipt_id'];
+              noteMaterialId = target is String ? target : null;
+              noteReceiptId = proposal['receipt_id'] as String?;
             }
-            push('operations', {
-              ...input,
-              'receipt_id': proposal['receipt_id'],
-            });
+            operations.add({...input, 'receipt_id': proposal['receipt_id']});
         }
       }
     }
     final rawNotices = map['notices'];
     final rawCitations = map['citations'];
-    final rawQuestions = map['question_proposals'];
     return ChatMessagePayload(
       extras: jsonExtras(map, const {
         'help_kind',
@@ -614,12 +567,6 @@ class ChatMessagePayload {
         'note_material_id',
         'note_receipt_id',
       }),
-      questionId: map['question_id'] is String
-          ? map['question_id'] as String
-          : null,
-      attemptId: map['attempt_id'] is String
-          ? map['attempt_id'] as String
-          : null,
       fromModel: map['model'] is bool ? map['model'] as bool : null,
       stopped: map['stopped'] == true,
       interrupted: map['interrupted'] == true,
@@ -635,38 +582,29 @@ class ChatMessagePayload {
         if (rawNotices is List)
           for (final value in rawNotices) ?noticeFromValue(value?.toString()),
       ],
-      memoryItems: MemoryDraft.decodeList(map['memory_items']),
+      memoryItems: MemoryDraft.decodeList(memories),
       citations: [
         if (rawCitations is List)
           for (final value in rawCitations) Citation.fromJson(value),
       ],
       questionProposals: [
-        if (rawQuestions is List)
-          for (final value in rawQuestions)
-            ?ChatQuestionProposal.fromJson(value),
+        for (final value in questions) ?ChatQuestionProposal.fromJson(value),
       ],
       operations: [
-        if (map['operations'] case final List raw)
-          for (final value in raw)
-            if (value is Map &&
-                value['receipt_id'] is String &&
-                value['text'] is String)
-              ChatOperationReceipt(
-                extras: jsonExtras(value, const {'receipt_id', 'text'}),
-                receiptId: value['receipt_id'] as String,
-                text: value['text'] as String,
-              ),
+        for (final value in operations)
+          if (value['receipt_id'] is String && value['text'] is String)
+            ChatOperationReceipt(
+              extras: jsonExtras(value, const {'receipt_id', 'text'}),
+              receiptId: value['receipt_id'] as String,
+              text: value['text'] as String,
+            ),
       ],
       usedPages: [
         if (map['used_pages'] case final List raw)
           for (final value in raw) ?ChatUsedPage.fromJson(value),
       ],
-      noteMaterialId: map['note_material_id'] is String
-          ? map['note_material_id'] as String
-          : null,
-      noteReceiptId: map['note_receipt_id'] is String
-          ? map['note_receipt_id'] as String
-          : null,
+      noteMaterialId: noteMaterialId,
+      noteReceiptId: noteReceiptId,
     );
   }
 }
@@ -817,6 +755,8 @@ class ChatQuestionProposal {
 
   static ChatQuestionProposal? fromJson(Object? value) {
     if (value is! Map) return null;
+    final id = value['id'];
+    if (id is! String || id.isEmpty) return null;
     final stem = value['stem'];
     if (stem is! String || stem.trim().isEmpty) return null;
     final tags = <String>[];
@@ -844,7 +784,7 @@ class ChatQuestionProposal {
       materialId: value['material_id'] is String
           ? value['material_id'] as String?
           : null,
-      id: value['id'] as String? ?? '',
+      id: id,
       stem: stem.trim(),
       referenceSolution: (value['reference_solution'] as String? ?? '').trim(),
       suggestedTags: tags,
@@ -895,8 +835,7 @@ class ChatUsedPage {
     if (value is! Map) return null;
     final materialId = value['material_id'];
     final pageNo = value['page_no'];
-    final hasMaterial = materialId is String && materialId.isNotEmpty;
-    if ((!hasMaterial && value['ref'] is! String) || pageNo is! int) {
+    if (value['ref'] is! String || pageNo is! int || pageNo < 1) {
       return null;
     }
     return ChatUsedPage(

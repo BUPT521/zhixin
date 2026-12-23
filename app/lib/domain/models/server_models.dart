@@ -36,24 +36,13 @@ class ServerProblem implements Exception {
   final int? retryAfterSeconds;
 
   String? get _schemaIssue {
-    final maximum = extra['schema_version'];
-    final minimum = extra['min_client_schema_version'] ?? maximum;
-    if (maximum is! int || minimum is! int) return null;
-    return ServerSchemaRange(
-      minimum,
-      maximum,
-    ).incompatibility(zhixinSchemaVersion);
+    final version = extra['schema_version'];
+    return version is int ? schemaVersionIssue(version) : null;
   }
 
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
   bool get isCancelled => code == 'cancelled';
-
-  /// 升级前已有云端数据的账号（服务端迁移 0023 给 `sync_account` 打的
-  /// `legacy_baseline` 标记）：推送、拉取与重建都会返回 409，直到用户在一台
-  /// 已经投影到当前结构的设备上确认用本机整库重建云端基线。
-  bool get isLegacyBaseline =>
-      isConflict && extra['reason'] == 'legacy_baseline';
 
   /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
   bool get isGenerationMismatch =>
@@ -69,7 +58,6 @@ class ServerProblem implements Exception {
     'offline' => '无法连接服务端，请检查网络与服务地址',
     'unauthorized' => '登录状态已失效，请重新登录',
     'invalid_credentials' => '邮箱或密码不正确',
-    'password_upgrade_required' => '请从登录页点击“忘记密码”，用邮箱验证码重设密码',
     'invalid_code' => '验证码不正确或已经过期，可以重新获取',
     'identifier_taken' => '这个邮箱已经注册过，可以直接登录',
     'email_domain_not_allowed' => _emailDomainMessage,
@@ -307,7 +295,6 @@ class ServerSyncState {
     required this.generation,
     required this.schemaVersion,
     required this.protocolVersion,
-    this.minClientSchemaVersion,
   });
 
   factory ServerSyncState.fromJson(Map<String, Object?> json) =>
@@ -317,7 +304,6 @@ class ServerSyncState {
         schemaVersion:
             _version(json, 'schema_version') ??
             (throw const FormatException('缺少数据库结构版本')),
-        minClientSchemaVersion: _version(json, 'min_client_schema_version'),
         protocolVersion:
             _version(json, 'sync_protocol_version') ??
             (throw const FormatException('缺少同步协议版本')),
@@ -332,10 +318,6 @@ class ServerSyncState {
   final int generation;
   final int schemaVersion;
   final int protocolVersion;
-  final int? minClientSchemaVersion;
-
-  ServerSchemaRange get schemaRange =>
-      ServerSchemaRange(minClientSchemaVersion ?? schemaVersion, schemaVersion);
 }
 
 int? _version(Map<String, Object?> json, String key) {
@@ -345,18 +327,10 @@ int? _version(Map<String, Object?> json, String key) {
   return value;
 }
 
-class ServerSchemaRange {
-  const ServerSchemaRange(this.minimum, this.maximum);
-
-  final int minimum;
-  final int maximum;
-
-  String? incompatibility(int client) {
-    if (minimum <= 0 || minimum > maximum) return '服务端返回的数据库版本范围无效';
-    if (client < minimum) return '服务端要求数据库版本至少为 v$minimum，请升级应用';
-    if (client > maximum) return '服务端待更新，当前最高支持数据库版本 v$maximum';
-    return null;
-  }
+String? schemaVersionIssue(int server) {
+  if (server > zhixinSchemaVersion) return '服务端要求数据库版本 v$server，请升级应用';
+  if (server < zhixinSchemaVersion) return '服务端待更新，当前使用数据库版本 v$server';
+  return null;
 }
 
 /// 一次 `POST /v2/sync/push` 响应：推送后水位、世代与逐行服务端序号。
@@ -506,40 +480,22 @@ class ServerReady {
   const ServerReady({
     required this.ready,
     required this.schemaVersion,
-    this.backupSchemaVersion,
-    this.minClientSchemaVersion,
-    this.syncProtocolVersion,
+    required this.protocolVersion,
   });
 
   factory ServerReady.fromJson(Map<String, Object?> json) => ServerReady(
     ready: json['status'] == 'ready',
-    schemaVersion: _version(json, 'schema_version') ?? 0,
-    backupSchemaVersion: _version(json, 'backup_schema_version'),
-    minClientSchemaVersion: _version(json, 'min_client_schema_version'),
-    syncProtocolVersion: _version(json, 'sync_protocol_version'),
+    schemaVersion:
+        _version(json, 'schema_version') ??
+        (throw const FormatException('缺少数据库结构版本')),
+    protocolVersion:
+        _version(json, 'sync_protocol_version') ??
+        (throw const FormatException('缺少同步协议版本')),
   );
 
   final bool ready;
   final int schemaVersion;
-  final int? backupSchemaVersion;
-  final int? minClientSchemaVersion;
-  final int? syncProtocolVersion;
-
-  // 旧版 readyz 用 schema_version 表示协议，另报备份结构。
-  int get protocolVersion =>
-      syncProtocolVersion ??
-      (minClientSchemaVersion == null ? schemaVersion : 0);
-
-  ServerSchemaRange? get schemaRange {
-    if (syncProtocolVersion == null && minClientSchemaVersion == null) {
-      final backup = backupSchemaVersion;
-      return backup == null ? null : ServerSchemaRange(backup, backup);
-    }
-    return ServerSchemaRange(
-      minClientSchemaVersion ?? schemaVersion,
-      schemaVersion,
-    );
-  }
+  final int protocolVersion;
 }
 
 /// 账号设备名册里的一台设备（已移除 `snapshot_capable`）。
@@ -665,10 +621,7 @@ enum ServerModelKind {
 
   final String value;
 
-  /// 旧版服务端不带 `kind`，那时只有聊天模型，按聊天处理；不认识的值返回
-  /// null，调用方跳过这一项。
   static ServerModelKind? fromValue(Object? value) {
-    if (value == null) return ServerModelKind.chat;
     for (final kind in values) {
       if (kind.value == value) return kind;
     }
@@ -747,8 +700,7 @@ class ServerRelease {
   final String minVersion;
   final String notes;
 
-  /// 清单条目对应的可信密钥编号（JSON `key_id`）；旧清单与旧服务端没有这一项
-  /// 时为空，客户端按全部有效密钥逐个尝试。
+  /// 清单条目对应的可信密钥编号。
   final String keyId;
 }
 

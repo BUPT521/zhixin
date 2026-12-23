@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/update_check_service.dart';
 import 'package:zhixin/data/cloud/release_verification.dart';
 import 'package:zhixin/domain/models/server_models.dart';
-import 'package:zhixin/platform/release_signing_key.dart' as release_keys;
 
 /// 更新检查的拒绝与接受：版本、https、哈希格式与签名四步，任一不通过都不提示。
 ///
@@ -40,8 +39,7 @@ void main() {
     bool failFetch = false,
     bool signatureValid = true,
     bool useRealSignatureCheck = false,
-    String publicKeyPem = '内置公钥',
-    String trustJson = '',
+    String trustJson = '测试信任清单',
     List<String>? diagnostics,
     String appVersion = '0.1.1-dev+2',
     bool Function()? networkAllowed,
@@ -50,7 +48,6 @@ void main() {
   }) => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
     appVersion: appVersion,
-    publicKeyPem: publicKeyPem,
     releaseTrustJson: trustJson,
     fetchReleases: (_) async {
       onFetch?.call();
@@ -59,11 +56,7 @@ void main() {
     },
     verifySignature: useRealSignatureCheck
         ? verifySignedRelease
-        : ({
-            required publicKeyPem,
-            required releaseTrustJson,
-            required release,
-          }) async {
+        : ({required releaseTrustJson, required release}) async {
             onVerify?.call(releaseTrustJson);
             return signatureValid;
           },
@@ -148,7 +141,7 @@ void main() {
   test('公钥为空而清单带签名时按验签失败处理，不提示', () async {
     final result = await service(
       releases: () => [release()],
-      publicKeyPem: '',
+      trustJson: '',
       useRealSignatureCheck: true,
     ).check();
     expect(result.status, UpdateCheckStatus.failed);
@@ -289,16 +282,7 @@ void main() {
     expect(seen, '{"keys":[]}');
   });
 
-  test('没有配置可信密钥清单时验签函数拿到平台默认值', () async {
-    String? seen;
-    await service(
-      releases: () => [release()],
-      onVerify: (value) => seen = value,
-    ).check();
-    expect(seen, release_keys.releaseTrustJson);
-  });
-
-  test('可信密钥清单通过时验签通过，内置公钥为空也提示更新', () async {
+  test('可信密钥清单验签通过时提示更新', () async {
     final fixture = jsonDecode(
       File('test/data/cloud/release_vector.json').readAsStringSync(),
     ) as Map<String, dynamic>;
@@ -306,7 +290,6 @@ void main() {
     final signed = ServerRelease.fromJson({...entry, 'key_id': 'release-test'});
     final result = await service(
       releases: () => [signed],
-      publicKeyPem: '',
       trustJson: _trustJsonFromFixture(fixture),
       useRealSignatureCheck: true,
       appVersion: '0.1.0+1',
@@ -326,7 +309,6 @@ void main() {
     });
     final result = await service(
       releases: () => [signed],
-      publicKeyPem: '',
       trustJson: _trustJsonFromFixture(fixture),
       useRealSignatureCheck: true,
       appVersion: '0.1.0+1',

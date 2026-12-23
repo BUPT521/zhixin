@@ -3,7 +3,6 @@ import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../domain/models/action_receipt.dart' show ReceiptState;
-import '../domain/models/memory.dart';
 import '../domain/models/memory_draft.dart';
 import '../domain/models/zhixin_link.dart';
 import '../domain/rules/content_identity.dart';
@@ -173,7 +172,7 @@ Future<ApplyResult> applyMemoryDrafts({
               : await memories.byId(targetId, transaction: txn);
           if (target == null ||
               !target.active ||
-              !_targetMatchesDraft(draft, target) ||
+              draft.previous?.matches(target) != true ||
               !touched.add(target.id)) {
             skipped.add(
               MemorySkip(
@@ -235,14 +234,13 @@ Future<ApplyResult> applyMemoryDrafts({
               : await memories.byId(targetId, transaction: txn);
           if (target == null ||
               !target.active ||
-              (draft.previousContent != null &&
-                  draft.previousContent!.trim() != target.content.trim()) ||
+              draft.previous?.matches(target) != true ||
               !touched.add(target.id)) {
             skipped.add(
               MemorySkip(
                 reason: MemorySkipReason.missingTarget,
                 draft: draft,
-                message: '要删除的这条记忆已经不存在，没有改动。',
+                message: '要删除的这条记忆已经不存在或已经改过，没有改动。',
               ),
             );
             continue;
@@ -276,16 +274,6 @@ Future<ApplyResult> applyMemoryDrafts({
 bool _sameValidUntil(DateTime? left, DateTime? right) {
   if (left == null || right == null) return left == right;
   return left.toUtc() == right.toUtc();
-}
-
-/// 建议生成之后目标有没有被改过。
-///
-/// 新卡片带着完整快照；旧卡片只有正文，按正文核对，保持原来的行为。
-bool _targetMatchesDraft(MemoryDraft draft, Memory target) {
-  final previous = draft.previous;
-  if (previous != null) return previous.matches(target);
-  if (draft.previousContent == null) return true;
-  return draft.previousContent!.trim() == target.content.trim();
 }
 
 /// 确认写入一条记忆提案，再更新来源消息卡片状态与回执编号。

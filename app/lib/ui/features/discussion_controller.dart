@@ -1090,7 +1090,7 @@ class DiscussionController extends ChangeNotifier {
       final next = switch (error.failure) {
         LlmFailure.notConfigured => '登录知新服务之后再试',
         LlmFailure.auth => '请先登录，或者换一个服务端允许的模型名后再试',
-        LlmFailure.contactUnverified => '先在账号页确认一种登录方式后再试',
+        LlmFailure.contactUnverified => '请联系服务管理员',
         LlmFailure.quotaExhausted => switch (error.quotaReason) {
           QuotaExhaustedReason.account ||
           QuotaExhaustedReason.points => '可以在账号页购买积分之后继续，也可以等次日恢复',

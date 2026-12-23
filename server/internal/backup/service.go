@@ -17,12 +17,11 @@ import (
 // SchemaVersion and MaxBytes; the handler rejects requests that break them at
 // the HTTP entry, because it must do so before spooling the body.
 type Service struct {
-	store            Store
-	maxBytes         int64
-	keep             int
-	schemaVersion    int
-	minSchemaVersion int
-	now              func() time.Time
+	store         Store
+	maxBytes      int64
+	keep          int
+	schemaVersion int
+	now           func() time.Time
 	// objects 是写字节的同一份对象存储，后台对账用它列出 backups/ 与
 	// 对账只处理 backup 表登记的键；由 NewService 的构造参数给出。
 	objects objectstore.Store
@@ -42,16 +41,13 @@ type Service struct {
 // NewService 组装备份服务。objects 是后台对账列出 backups/ 下对象的那份存储；
 // 装配处必须传入，对账因此没有“没有注入”的降级路径（ADR-0037）。附件前缀的
 // 遗留对象由 blobs 包的对账负责。
-// NewService 组装备份服务。schemaVersion 是服务端认识的最新客户端库结构版本，
-// minSchemaVersion 是仍然接受的最低版本；上传按两者之间的区间放行（ADR-0159）。
-func NewService(store Store, objects objectstore.Store, maxBytes int64, keep, schemaVersion, minSchemaVersion int) *Service {
+func NewService(store Store, objects objectstore.Store, maxBytes int64, keep, schemaVersion int) *Service {
 	return &Service{
 		store:            store,
 		objects:          objects,
 		maxBytes:         maxBytes,
 		keep:             keep,
 		schemaVersion:    schemaVersion,
-		minSchemaVersion: minSchemaVersion,
 		now:              time.Now,
 		reconcileEnabled: true,
 		log:              slog.Default(),
@@ -59,13 +55,6 @@ func NewService(store Store, objects objectstore.Store, maxBytes int64, keep, sc
 }
 
 func (s *Service) SchemaVersion() int { return s.schemaVersion }
-
-func (s *Service) MinSchemaVersion() int { return s.minSchemaVersion }
-
-// AcceptsSchemaVersion 报告上传方上报的库结构版本是否落在服务端接受区间内。
-func (s *Service) AcceptsSchemaVersion(version int) bool {
-	return version >= s.minSchemaVersion && version <= s.schemaVersion
-}
 
 func (s *Service) MaxBytes() int64 { return s.maxBytes }
 

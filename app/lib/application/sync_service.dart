@@ -14,7 +14,6 @@ import '../domain/models/server_models.dart';
 import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
-import 'user_failure.dart';
 
 /// 账号与服务实例共同决定本机隔离空间标识。
 String syncScopeFor(String userId, String origin) =>
@@ -50,7 +49,7 @@ void _checkSyncVersions(ServerSyncState state) {
       client: zhixinSyncProtocolVersion,
     );
   }
-  final issue = state.schemaRange.incompatibility(zhixinSchemaVersion);
+  final issue = schemaVersionIssue(state.schemaVersion);
   if (issue != null) {
     throw SyncSchemaMismatch(
       server: state.schemaVersion,
@@ -85,21 +84,6 @@ class SyncDatabaseReplaced implements Exception {
   String toString() => '本机数据库已经在同步期间被替换，这次同步没有完成';
 }
 
-/// 服务端迁移 0023 给升级前已有云端行的账号打上 `legacy_baseline`：推送、拉取
-/// 与重建请求都会返回 409，直到用户在一台已经投影到当前结构的设备上确认用
-/// 本机整库重建云端基线。客户端不自动重建，也不删除本机记录。
-class SyncLegacyBaseline implements Exception {
-  const SyncLegacyBaseline();
-
-  /// 状态面板与账号区块共用的说明。
-  static const String message =
-      '本账号在升级前已有云端数据，需要在本机确认用本机记录重建云端；'
-      '确认之前不会自动重建，本机记录也不会被删除。';
-
-  @override
-  String toString() => message;
-}
-
 class SyncStatus {
   const SyncStatus({
     required this.signedIn,
@@ -111,7 +95,6 @@ class SyncStatus {
     required this.serverHead,
     required this.needsBootstrap,
     this.baselineNeedsConfirmation = false,
-    this.legacyBaseline = false,
     this.firstPushInterrupted = false,
     this.restoreNeedsConfirmation = false,
     this.lastSyncedAt,
@@ -132,10 +115,6 @@ class SyncStatus {
   final bool needsBootstrap;
 
   final bool baselineNeedsConfirmation;
-
-  /// 云端基线来自升级前的旧结构：服务端在用户确认重建云端之前拒绝这台设备的
-  /// 推送与拉取，账号区块据此展示“重建云端”入口。
-  final bool legacyBaseline;
 
   /// 首次同步已经上传过一批记录，但本机没有留下同步世代：可能是进程中断或
   /// 回执丢失。此后云端已有行不代表数据来自其他设备，仍应继续上传本机记录。
@@ -300,21 +279,6 @@ class SyncService {
     };
   }
 
-  /// 服务端要求先确认重建云端：记下状态并暂停自动同步，避免每一轮都拿同一个
-  /// 409 反复失败。原本开着的自动同步在重建成功后由 [_run] 恢复。
-  Future<void> _pauseAutoSyncForLegacyBaseline() async {
-    _legacyBaseline = true;
-    _cancelSchedule();
-    try {
-      if (await account.autoSync()) {
-        _resumeAutoSyncAfterRebaseline = true;
-        await account.setAutoSync(false);
-      }
-    } catch (_) {
-      // 偏好写不进去也不影响这次状态说明；下次同步仍会重新发现这个标记。
-    }
-  }
-
   /// 连续瞬时失败已经重试的次数；暂停取消定时器时保留，恢复后接着退避。
   int _retryCount = 0;
 
@@ -334,14 +298,6 @@ class SyncService {
   DateTime? _last;
   String? _error;
   bool _pullRequested = false;
-
-  /// 服务端已拒绝这台设备的同步并给出 `legacy_baseline`：在用户确认重建云端
-  /// 之前，推送与拉取都不会成功。
-  bool _legacyBaseline = false;
-
-  /// `legacy_baseline` 打断同步之前自动同步是开着的；重建成功后按这个标记恢复，
-  /// 用户原本关着的开关不会被打开。
-  bool _resumeAutoSyncAfterRebaseline = false;
 
   bool get syncing => _running != null;
   List<SyncRosterDevice> devices = const [];
@@ -395,7 +351,6 @@ class SyncService {
       restoreNeedsConfirmation: await repo.needsRebaseline(),
       baselineNeedsConfirmation:
           cursor.generation == 0 && (count > 0 || await repo.hasLocalRows()),
-      legacyBaseline: _legacyBaseline,
       firstPushInterrupted: firstPushInterrupted,
       lastSyncedAt: lastSyncedAt,
       lastError: _error,
@@ -492,8 +447,6 @@ class SyncService {
     _last = null;
     _error = null;
     _pullRequested = false;
-    _legacyBaseline = false;
-    _resumeAutoSyncAfterRebaseline = false;
   }
 
   Future<void> clearState({bool forgetPosition = false}) async {
@@ -583,18 +536,9 @@ class SyncService {
   Future<SyncResult> confirmRestore(RebaselineConfirmation confirmation) =>
       _start(restore: true, confirmation: confirmation);
 
-  /// 用户确认之后，用本机整库替换云端基线，清除服务端的 `legacy_baseline` 标记。
-  ///
-  /// 只在账号区块或云同步提示里由用户明确点“重建云端”之后调用；重建成功后
-  /// 恢复被这次冲突暂停的自动同步。
-  Future<SyncResult> confirmLegacyRebaseline(
-    RebaselineConfirmation confirmation,
-  ) => _start(legacy: true, confirmation: confirmation);
-
   Future<SyncResult> _start({
     bool confirmed = false,
     bool restore = false,
-    bool legacy = false,
     RebaselineConfirmation? confirmation,
   }) {
     if (!_canUseNetwork) return Future.error(const SyncNetworkDisabled());
@@ -610,7 +554,6 @@ class SyncService {
       confirmed,
       restore,
       confirmation?.state,
-      legacy: legacy,
     ).whenComplete(() => _running = null);
   }
 
@@ -810,9 +753,8 @@ class SyncService {
   Future<SyncResult> _run(
     bool confirmed,
     bool restore,
-    ServerSyncState? expected, {
-    bool legacy = false,
-  }) async {
+    ServerSyncState? expected,
+  ) async {
     final check = _guard();
 
     Future<T> request<T>(Future<T> Function(ServerClient, String) send) async {
@@ -833,8 +775,7 @@ class SyncService {
       if (restore != await repo.needsRebaseline()) {
         throw StateError('恢复后请先确认重建云端');
       }
-      final rebuild = restore || legacy;
-      if (rebuild &&
+      if (restore &&
           (expected == null ||
               expected.head != state.head ||
               expected.generation != state.generation)) {
@@ -845,7 +786,7 @@ class SyncService {
       if (generation < 1 || state.head < 0) {
         throw const FormatException('无效的同步状态');
       }
-      if (!rebuild &&
+      if (!restore &&
           cursor.generation != 0 &&
           (cursor.generation != generation || cursor.lastSeq > state.head)) {
         check();
@@ -858,7 +799,7 @@ class SyncService {
       }
       final baselinePushStarted =
           cursor.generation == 0 && await repo.baselinePushStarted();
-      if (!rebuild && cursor.generation == 0 && await repo.hasLocalRows()) {
+      if (!restore && cursor.generation == 0 && await repo.hasLocalRows()) {
         check();
         // 云端有行且本机从未开始首推时，那些行来自其他设备，不能直接合并；
         // 已经开始首推但游标没落下时，还要核对云端这些行确实来自本机的待推
@@ -873,22 +814,17 @@ class SyncService {
         if (!confirmed) throw StateError('请先确认首次同步');
         await repo.queueBaseline(check);
       }
-      final rows = await repo.snapshot(all: rebuild);
-      if (legacy && rows.isEmpty) {
-        // 升级前的云端行还在，空库重建会把它们全部清掉；先让用户恢复本机
-        // 备份，再在这台设备上确认重建。
-        throw const UserFailure('本机没有可上传的学习记录，不能重建云端；请先恢复本机备份并核对云端内容');
-      }
-      if (!rebuild &&
+      final rows = await repo.snapshot(all: restore);
+      if (!restore &&
           cursor.generation == 0 &&
           rows.isNotEmpty &&
           (!confirmed || (state.head > 0 && !baselinePushStarted))) {
         throw StateError('本机记录已变化，请重新确认首次同步');
       }
-      if (pullOnly && (rebuild || rows.isNotEmpty)) {
+      if (pullOnly && (restore || rows.isNotEmpty)) {
         throw StateError('接收库不能上传数据');
       }
-      if (rebuild) _validateRebaseline(rows, state);
+      if (restore) _validateRebaseline(rows, state);
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
       Future<List<({String hash, File file})>> fetchMissing(
         Set<String> hashes,
@@ -928,7 +864,7 @@ class SyncService {
           uploaded++;
         }
       }
-      if (rebuild) {
+      if (restore) {
         final latest = await request(
           (c, t) => c.syncState(t, deviceId: device),
         );
@@ -1057,18 +993,6 @@ class SyncService {
       _pullRequested = false;
       _retryCount = 0;
       _nextRetryDelay = null;
-      // 重建成功之后服务端已经清掉 legacy_baseline，这里同步清掉本机状态；
-      // 自动同步如果是因为这个标记被暂停的，恢复原来的开关。
-      final resolvedLegacy = _legacyBaseline;
-      _legacyBaseline = false;
-      if (legacy || resolvedLegacy) {
-        final resume = _resumeAutoSyncAfterRebaseline;
-        _resumeAutoSyncAfterRebaseline = false;
-        if (resume) {
-          await account.setAutoSync(true);
-          unawaited(schedule(delay: const Duration(seconds: 1)));
-        }
-      }
       return SyncResult(
         pulledCommits: pulled,
         pushedCommits: pushed,
@@ -1079,12 +1003,6 @@ class SyncService {
       // 整库已经替换：这一次的剩余写入全部放弃，也不覆盖新库上的状态说明。
       rethrow;
     } on ServerProblem catch (e) {
-      if (e.isLegacyBaseline) {
-        check();
-        await _pauseAutoSyncForLegacyBaseline();
-        _error = const SyncLegacyBaseline().toString();
-        throw const SyncLegacyBaseline();
-      }
       if (e.isConflict && e.extra['reason'] == 'baseline_changed') {
         _error = '确认后云端数据已变化，请重新核对';
         throw StateError(_error!);

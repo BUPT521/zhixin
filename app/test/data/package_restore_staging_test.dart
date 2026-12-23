@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/backup/backup_manifest.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
+import 'package:zhixin/data/backup/restore_journal.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/restore_inspection.dart';
@@ -330,10 +331,7 @@ void main() {
       ['恢复前的材料'],
     );
     expect(await File('$targetPath.incoming').exists(), isFalse);
-    expect(
-      await File(p.join(targetDir.path, '.restore-journal.json')).exists(),
-      isFalse,
-    );
+    expect(await RestoreJournal(targetDir.path).read(), isNull);
 
     final databaseInspection = await sourceService.inspectPackageFile(
       exported.package.path,

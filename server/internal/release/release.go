@@ -85,8 +85,8 @@ type Entry struct {
 	MinVersion string `json:"min_version"`
 	// Notes 是这一版的更新说明。
 	Notes string `json:"notes"`
-	// KeyID 是签发这条记录的可信密钥编号；留空表示服务端按可信密钥逐个尝试。
-	KeyID string `json:"key_id,omitempty"`
+	// KeyID 是签发这条记录的可信密钥编号。
+	KeyID string `json:"key_id"`
 }
 
 // Manifest 是清单外层签名，覆盖整份清单的内容，并由服务端在分发之前验证。
@@ -103,8 +103,7 @@ type Manifest struct {
 	MLDSASignature string `json:"ml_dsa_signature"`
 }
 
-// Document 是发布清单文件的完整内容。Manifest 为空表示清单没有外层签名，
-// 旧版单层清单就是这种形状；Releases 为空表示还没有发布过安装包。
+// Document 是发布清单文件的完整内容。
 type Document struct {
 	Manifest *Manifest `json:"manifest,omitempty"`
 	Releases []Entry   `json:"releases"`
@@ -250,7 +249,7 @@ func LoadAt(now time.Time, path, trustPath, statePath string) (*Document, error)
 	if err != nil {
 		return nil, err
 	}
-	// 同一份清单重复加载时状态没有变化，不再重写文件：服务重启、迁移子命令和
+	// 同一份清单重复加载时状态没有变化，不再重写文件：服务重启和
 	// 只读核对都不需要写盘，也少一次权限要求。
 	if !state.equal(next) {
 		if err := writeState(statePath, next); err != nil {
@@ -292,18 +291,11 @@ func VerifyDocument(now time.Time, doc *Document, trust *TrustFile) error {
 	}
 	for i := range doc.Releases {
 		e := doc.Releases[i]
-		keys, err := trust.entryKeys(e.KeyID, now)
+		entryKey, err := trust.keyByID(e.KeyID, now)
 		if err != nil {
 			return err
 		}
-		verified := false
-		for _, candidate := range keys {
-			if verifyEntry(candidate, e) == nil {
-				verified = true
-				break
-			}
-		}
-		if !verified {
+		if verifyEntry(entryKey, e) != nil {
 			return fmt.Errorf("%w: %s 的条目签名验证失败（key_id %q）", ErrManifestUntrusted, e.Platform, e.KeyID)
 		}
 	}
@@ -410,29 +402,6 @@ func (t *TrustFile) keyByID(id string, now time.Time) (*TrustedKey, error) {
 	return nil, fmt.Errorf("%w: key_id %q 不在可信密钥文件里", ErrManifestUntrusted, id)
 }
 
-// entryKeys 返回可以用来验证某条记录的密钥。记录没写 key_id 时逐个尝试全部
-// 当前有效的密钥；写了就只接受那一把。
-func (t *TrustFile) entryKeys(keyID string, now time.Time) ([]*TrustedKey, error) {
-	if keyID != "" {
-		k, err := t.keyByID(keyID, now)
-		if err != nil {
-			return nil, err
-		}
-		return []*TrustedKey{k}, nil
-	}
-	var out []*TrustedKey
-	for i := range t.Keys {
-		k := &t.Keys[i]
-		if k.checkActive(now) == nil {
-			out = append(out, k)
-		}
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%w: 没有当前有效的可信密钥", ErrManifestUntrusted)
-	}
-	return out, nil
-}
-
 // checkActive 判断密钥在 now 是否可用：已到起点、未到终点、未撤销。
 func (k *TrustedKey) checkActive(now time.Time) error {
 	if k.revokedAt != nil && !now.Before(*k.revokedAt) {
@@ -479,7 +448,7 @@ func verifyMLDSA(pub *mldsa.PublicKey, message []byte, signature string) error {
 }
 
 // validateShape 校验清单的形状。先检查每条记录的基础字段，再判断有没有外层
-// 签名：有记录而没有 manifest 的旧清单返回 ErrUnsignedManifest，由配置层记
+// 签名：有记录而没有 manifest 的清单返回 ErrUnsignedManifest，由配置层记
 // 警告并停止下发。错误信息都指出是哪一条或哪个平台。
 func validateShape(doc *Document) error {
 	seen := make(map[string]bool, len(doc.Releases))
@@ -526,9 +495,10 @@ func validateShape(doc *Document) error {
 		if err != nil || len(sig) != ed25519.SignatureSize {
 			return fmt.Errorf("release: %s 的 signature 必须是 %d 字节 Ed25519 签名的 base64", e.Platform, ed25519.SignatureSize)
 		}
+		if e.KeyID == "" {
+			return fmt.Errorf("release: %s 缺少 key_id", e.Platform)
+		}
 	}
-	// 旧版单层清单没有 manifest；有记录时停止下发，而不是当作写错的文件拒绝
-	// 启动，因为服务仍然可以正常提供其他功能。
 	if doc.Manifest == nil {
 		if len(doc.Releases) > 0 {
 			return ErrUnsignedManifest

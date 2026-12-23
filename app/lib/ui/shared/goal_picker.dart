@@ -30,7 +30,7 @@ const goalSelectLabel = '标签（可选）';
 /// 记录页、安排页、两个查找页与材料页原先各写一份，同一个已经删除的标签会读出
 /// “标签已删除”与“已删除的标签”两种说法，材料页还把它当成“无归属”。名称只从
 /// 这里取，页面不再自己拼。
-String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
+String goalNameOf(Iterable<Tag> goals, String? goalId) {
   if (goalId == null) return goalUnassigned;
   for (final goal in goals) {
     if (goal.id == goalId) return goal.title;
@@ -40,7 +40,7 @@ String goalNameOf(Iterable<LearningGoal> goals, String? goalId) {
 
 /// 一条内容在标签胶囊上的写法：正常标签是“标签：名称”，没有归属与已经
 /// 删除各用 [goalNameOf] 给的那一句，不再在前面重复“标签：”。
-String goalTagLabel(Iterable<LearningGoal> goals, String? goalId) {
+String goalTagLabel(Iterable<Tag> goals, String? goalId) {
   final name = goalNameOf(goals, goalId);
   return name == goalUnassigned || name == goalDeleted ? name : '标签：$name';
 }
@@ -79,7 +79,7 @@ Map<GoalChoice, String> goalChoiceOptionsFrom(
 /// 导入与新建表单的默认标签；材料、讨论与题目的改标签入口用 [showTagPicker]。
 Future<GoalChoice?> showGoalChoice(
   BuildContext context, {
-  required List<LearningGoal> goals,
+  required List<Tag> goals,
   String? initialGoalId,
   String title = '选择标签',
   String note = '可选择标签，也可只把内容保存在本机。',

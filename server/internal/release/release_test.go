@@ -82,6 +82,7 @@ func (k *testKey) trustKey() TrustedKey {
 // ML-DSA-65 覆盖 v2 签名输入，与发版工具的做法一致。
 func (k *testKey) signEntry(t *testing.T, e Entry) Entry {
 	t.Helper()
+	e.KeyID = k.id
 	e.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(k.edPriv, []byte(e.SHA256)))
 	sig, err := k.mldsaPriv.Sign(rand.Reader, Payload(e), nil)
 	if err != nil {
@@ -381,7 +382,7 @@ func TestLoadErrorMessageNamesThePlatform(t *testing.T) {
 	}
 }
 
-// TestUnsignedManifestStopsDistribution 守住旧版单层清单的口径：没有 manifest
+// TestUnsignedManifestStopsDistribution 核对外层签名缺失时的行为：没有 manifest
 // 时返回 ErrUnsignedManifest，配置层据此记警告并停止下发，不阻塞启动。
 func TestUnsignedManifestStopsDistribution(t *testing.T) {
 	k := newTestKey(t, "release-2026-12")
@@ -509,7 +510,7 @@ func TestUntrustedManifestRefusesToLoad(t *testing.T) {
 	}
 }
 
-func TestEntryWithoutKeyIDTriesAllValidKeys(t *testing.T) {
+func TestEntryWithoutKeyIDRejected(t *testing.T) {
 	oldKey := newTestKey(t, "release-2026-12")
 	nextKey := newTestKey(t, "release-2027-01")
 	entries := []Entry{nextKey.signEntry(t, sampleEntry())}
@@ -517,15 +518,8 @@ func TestEntryWithoutKeyIDTriesAllValidKeys(t *testing.T) {
 	doc := signManifest(t, oldKey, Manifest{Sequence: 1}, entries)
 
 	trustPath := writeTrustFile(t, oldKey, nextKey)
-	if _, err := LoadAt(baseTime, writeDocument(t, doc), trustPath, statePath(t)); err != nil {
-		t.Fatalf("条目没写 key_id 时应逐把尝试可信密钥：%v", err)
-	}
-
-	// 撤掉签发记录的那把密钥之后，逐把尝试也不能通过。
-	revoked := baseTime.Add(-time.Hour)
-	nextKey.revokedAt = &revoked
-	if _, err := LoadAt(baseTime, writeDocument(t, doc), writeTrustFile(t, oldKey, nextKey), statePath(t)); !errors.Is(err, ErrManifestUntrusted) {
-		t.Fatalf("撤销的密钥不应再能验证记录，得到 %v", err)
+	if _, err := LoadAt(baseTime, writeDocument(t, doc), trustPath, statePath(t)); err == nil {
+		t.Fatal("不应接受缺少 key_id 的条目")
 	}
 }
 

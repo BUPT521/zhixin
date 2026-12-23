@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +6,6 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
-import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
@@ -196,7 +193,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('回答、记忆和建议卡片保留各自的操作', (tester) async {
+  testWidgets('讨论展示回答与引用，记下记忆后可撤销且不创建待办', (tester) async {
     await openApp(tester, size: const Size(390, 900));
     final id = await tester.runAsync(() async {
       final conversation = await scope!.testing.conversations.create(
@@ -207,7 +204,7 @@ void main() {
         role: MessageRole.user,
         content: '为什么条件概率要除以条件事件的概率？',
       );
-      final assistant = await scope!.testing.conversations.append(
+      await scope!.testing.conversations.append(
         conversation,
         role: MessageRole.assistant,
         content:
@@ -234,21 +231,6 @@ void main() {
           ],
         ),
       );
-      // 旧版本回答还带着 next_steps；43 起不再写入也不再展示，这里补一份旧
-      // JSON 验证读取端容忍旧键且界面不出现旧卡片。
-      final legacy = {
-        ...jsonDecode(assistant.payload!.encode()!) as Map<String, Object?>,
-        'next_steps': [
-          {'id': 's1', 'title': '用抽球问题练习条件概率', 'note': '分别写出已知条件与要求的事件。'},
-        ],
-      };
-      await updateRow(
-        scope!.testing.db,
-        'message',
-        {'structured_json': jsonEncode(legacy)},
-        where: 'id = ?',
-        whereArgs: [assistant.id],
-      );
       return conversation;
     });
     final navigator = tester.state<NavigatorState>(
@@ -269,9 +251,6 @@ void main() {
     expect(find.text('参考依据'), findsNothing);
     expect(find.byKey(const ValueKey('memory-compact-strip')), findsOneWidget);
     expect(find.text('讲解概率时先用具体例子。'), findsOneWidget);
-    // 旧版本留下的 next_steps 不再渲染成卡片。
-    expect(find.text('下一步建议'), findsNothing);
-    expect(find.text('用抽球问题练习条件概率'), findsNothing);
     await preview(tester, 'model-cards');
 
     // 点“记下”之后记忆按语义标签写进库，提案卡换成一行回执并给出撤销。
@@ -282,11 +261,6 @@ void main() {
     expect(find.text('待确认'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
 
-    // 旧版本回答里的下一步建议既不展示也不写入：消息改写后按 43 的
-    // proposals 格式重存，旧的 next_steps 不再保留。
-    expect(find.text('保存为学习事项'), findsNothing);
-    expect(find.text('暂缓'), findsNothing);
-    expect(find.text('下一步建议'), findsNothing);
     expect(await tester.runAsync(() => scope!.testing.tasks.items()), isEmpty);
     expect(tester.takeException(), isNull);
   });

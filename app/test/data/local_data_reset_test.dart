@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/data/backup/restore_journal.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/local_data_reset.dart';
 import 'package:zhixin/data/db/sql.dart';
@@ -36,7 +35,7 @@ void main() {
     }
   }
 
-  test('删除库、图片、语义索引与恢复点', () async {
+  test('删除库、图片、语义索引与恢复副本', () async {
     final dbPath = p.join(root.path, 'zhixin.db');
     await writeFile(dbPath);
     await writeFile('$dbPath-wal');
@@ -47,8 +46,6 @@ void main() {
       p.join(root.path, 'vector_index', 'abc123', 'seg_0', 'data'),
     );
     await writeFile(p.join(root.path, 'vector_index', 'abc123.json'));
-    await writeFile(p.join(root.path, 'data_versions', 'old.bin'));
-    await writeFile(p.join(root.path, 'restore_points', 'point.bin'));
     await writeFile(p.join(root.path, '.restore-1700000000000', 'zhixin.db'));
 
     await deleteLocalStudyData(
@@ -66,11 +63,6 @@ void main() {
       isFalse,
     );
     expect(Directory(p.join(root.path, 'vector_index')).existsSync(), isFalse);
-    expect(Directory(p.join(root.path, 'data_versions')).existsSync(), isFalse);
-    expect(
-      Directory(p.join(root.path, 'restore_points')).existsSync(),
-      isFalse,
-    );
     expect(
       Directory(p.join(root.path, '.restore-1700000000000')).existsSync(),
       isFalse,
@@ -141,7 +133,8 @@ void main() {
     final dbPath = p.join(root.path, 'zhixin.db');
     await writeFile(dbPath);
     await writeFile(p.join(root.path, '.restore-1700000000000', 'zhixin.db'));
-    await File(p.join(root.path, RestoreJournal.fileName)).writeAsString('{');
+    await File(p.join(root.path, '.restore-journal.00000000000000000001.json'))
+        .writeAsString('{');
 
     await deleteLocalStudyData(
       filesDir: root.path,
@@ -151,7 +144,8 @@ void main() {
 
     expect(File(dbPath).existsSync(), isFalse);
     expect(
-      File(p.join(root.path, RestoreJournal.fileName)).existsSync(),
+      File(p.join(root.path, '.restore-journal.00000000000000000001.json'))
+          .existsSync(),
       isFalse,
     );
     expect(

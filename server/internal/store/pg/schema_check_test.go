@@ -14,8 +14,8 @@ func TestParseSchemaReadsEveryTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseSchema: %v", err)
 	}
-	if len(spec.tables) != 35 {
-		t.Fatalf("应有 35 张表，实际 %d", len(spec.tables))
+	if len(spec.tables) != 34 {
+		t.Fatalf("应有 34 张表，实际 %d", len(spec.tables))
 	}
 	colNames := func(table string) []string {
 		tbl := spec.tables[table]
@@ -137,6 +137,23 @@ func TestCheckSchemaAcceptsCurrentSchema(t *testing.T) {
 	}
 }
 
+func TestCheckSchemaRejectsUnmarkedDatabaseWithoutWriting(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	if _, err := st.pool.Exec(ctx, "DELETE FROM server_install"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "建库标记") {
+		t.Fatalf("缺少建库标记时应拒绝启动：%v", err)
+	}
+	if err := st.ApplySchema(ctx); err == nil {
+		t.Fatal("已有表时不应重新初始化")
+	}
+	if exists, err := st.HasInstallMarker(ctx); err != nil || exists {
+		t.Fatalf("不应补写建库标记：%v %v", exists, err)
+	}
+}
+
 func TestCheckSchemaRejectsMissingColumn(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -169,13 +186,13 @@ func TestCheckSchemaRejectsExtraRequiredColumn(t *testing.T) {
 	if !strings.Contains(err.Error(), "replaced_access_hash") {
 		t.Fatalf("错误没有指出旧列: %v", err)
 	}
-	// 补默认值之后这一列不再挡住写入，核对放行。
+	// 有默认值的额外列仍然与当前结构不符。
 	if _, err := st.pool.Exec(ctx,
 		`ALTER TABLE session_refresh_used ALTER COLUMN replaced_access_hash SET DEFAULT ''`); err != nil {
 		t.Fatalf("set default: %v", err)
 	}
-	if err := st.CheckSchema(ctx); err != nil {
-		t.Fatalf("有默认值之后 CheckSchema 仍报错: %v", err)
+	if err := st.CheckSchema(ctx); err == nil {
+		t.Fatal("有默认值的额外列应拒绝启动")
 	}
 }
 

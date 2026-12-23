@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../domain/rules/schema_version.dart';
+
 import '../ai/llm_config.dart';
 import '../data/cloud/account_store.dart';
 import '../domain/models/account_models.dart';
@@ -228,11 +230,7 @@ class AccountService {
   /// 先用无凭据请求确认目标实例就绪且支持当前协议与备份结构，再切换服务实例。
   ///
   /// 只有开发者页面可以切换实例，未开启开发者模式时直接拒绝。
-  Future<void> configureServerBaseUrl(
-    String value, {
-    required int schemaVersion,
-    int? backupSchemaVersion,
-  }) async {
+  Future<void> configureServerBaseUrl(String value) async {
     if (!await developerMode()) {
       throw const AccountConfigException('请先开启开发者模式');
     }
@@ -250,20 +248,16 @@ class AccountService {
         address,
         (candidate) async {
           final ready = await candidate.ready();
-          if (!ready.ready || ready.schemaVersion == 0) {
+          if (!ready.ready || ready.schemaVersion <= 0) {
             throw const AccountConfigException('该地址没有可用的知新服务');
           }
-          if (ready.protocolVersion != schemaVersion) {
+          if (ready.protocolVersion != zhixinSyncProtocolVersion) {
             throw AccountConfigException(
-              '该服务支持同步协议 ${ready.protocolVersion}，当前客户端使用 $schemaVersion',
+              '该服务支持同步协议 ${ready.protocolVersion}，当前客户端使用 $zhixinSyncProtocolVersion',
             );
           }
-          if (backupSchemaVersion != null) {
-            final issue = ready.schemaRange?.incompatibility(
-              backupSchemaVersion,
-            );
-            if (issue != null) throw AccountConfigException(issue);
-          }
+          final issue = schemaVersionIssue(ready.schemaVersion);
+          if (issue != null) throw AccountConfigException(issue);
         },
         clientFactory: clientFactory,
         disposeProvided: true,
@@ -494,25 +488,6 @@ class AccountService {
       // 资料是一次额外的核对，失败不影响本机已登录状态。
       return snapshot();
     }
-  }
-
-  /// 给指定的登录方式发验证码；已经确认过的服务端不重复发送。
-  Future<void> requestIdentityVerification(String identityId) => call<void>(
-    (client, token) => client.requestIdentityVerification(token, identityId),
-  );
-
-  /// 用六位验证码确认某一种登录方式，成功之后重新读一次资料。
-  Future<void> confirmIdentityVerification(
-    String identityId,
-    String code,
-  ) async {
-    final epoch = _epoch;
-    await call<void>(
-      (client, token) =>
-          client.confirmIdentityVerification(token, identityId, code),
-    );
-    _ensureIdentityUnchanged(epoch);
-    await refreshAccount();
   }
 
   /// 向账号登记的登录方式发重设验证码；账号不存在或还没确认时服务端也返回成功。

@@ -110,27 +110,26 @@ void main() {
     expect(problem, contains('没有读取'));
   });
 
-  test('单个附件超过上限时拒绝，当前数据包与旧格式备份的前缀都算', () {
-    for (final name in ['assets/a.jpg', 'question_images/a.jpg']) {
-      final problem = smallBudget().problem(
-        packageBytes: 900,
-        entries: [
-          const PackageBudgetEntry(
-            name: 'data.json',
-            uncompressedBytes: 100,
-            isDirectory: false,
-          ),
-          PackageBudgetEntry(
-            name: name,
-            uncompressedBytes: 201,
-            isDirectory: false,
-          ),
-        ],
-      );
-      expect(problem, contains('附件'));
-      expect(problem, contains('单附件上限'));
-      expect(problem, contains('没有读取'), reason: name);
-    }
+  test('单个附件超过上限时拒绝', () {
+    const name = 'assets/a.jpg';
+    final problem = smallBudget().problem(
+      packageBytes: 900,
+      entries: [
+        const PackageBudgetEntry(
+          name: 'data.json',
+          uncompressedBytes: 100,
+          isDirectory: false,
+        ),
+        PackageBudgetEntry(
+          name: name,
+          uncompressedBytes: 201,
+          isDirectory: false,
+        ),
+      ],
+    );
+    expect(problem, contains('附件'));
+    expect(problem, contains('单附件上限'));
+    expect(problem, contains('没有读取'), reason: name);
   });
 
   test('累计解压大小超过上限时拒绝', () {

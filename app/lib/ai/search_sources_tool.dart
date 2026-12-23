@@ -218,7 +218,7 @@ class _SourceReader {
     return (at / normalized.length * text.runes.length).round();
   }
 
-  /// 旧式字面命中只给从 1 开始的 code unit 位置，换算为 read 工具的 rune 偏移。
+  /// 字面检索返回从 1 开始的 code unit 位置，换算为 read 工具的 rune 偏移。
   static int? _offsetAnchor(String text, int? offset) {
     if (offset == null || offset <= 0) return null;
     final end = math.min(offset - 1, text.length);

@@ -326,7 +326,7 @@ class _LearningPageState extends State<LearningPage>
       };
       final recovered = AnswerOutcome(
         text: message.content,
-        fromModel: message.payload?.fromModel ?? true,
+        fromModel: message.payload?.fromModel == true,
         stopped: message.payload?.stopped ?? false,
         interrupted: message.payload?.interrupted ?? false,
         modelFailed: message.payload?.modelFailed ?? false,

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
@@ -321,7 +320,6 @@ class SearchIndexService {
         _storeHandle.store = null;
         await existing.close();
       }
-      _cleanupLegacyDirectories();
       final opener = _openStoreOverride;
       final store = opener != null
           ? await opener(spec)
@@ -347,19 +345,6 @@ class SearchIndexService {
     } finally {
       if (identical(_storeHandle.opening, opening)) {
         _storeHandle.opening = null;
-      }
-    }
-  }
-
-  /// 清理旧版拆分遗留的 `text`、`vector` 与 `memory_index` 目录。
-  void _cleanupLegacyDirectories() {
-    for (final legacy in const ['text', 'vector', 'memory_index']) {
-      final dir = Directory(p.join(indexPath, legacy));
-      if (!dir.existsSync()) continue;
-      try {
-        dir.deleteSync(recursive: true);
-      } on FileSystemException {
-        // 占用或权限问题留到下次打开再清理。
       }
     }
   }

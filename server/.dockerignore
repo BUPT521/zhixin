@@ -10,7 +10,6 @@
 !internal/server/terms.md
 !internal/server/privacy.md
 !internal/store/pg/schema.sql
-!internal/store/pg/migrations/*.sql
 !internal/llmproxy/split_pdf.py
 **/.tmp*/
 **/*_test.go

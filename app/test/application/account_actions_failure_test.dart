@@ -309,20 +309,12 @@ void main() {
     actions.cooldownFrom(StateError('不是服务端拒绝'));
     expect(actions.state.resendWait, 30);
 
-    await actions.sendIdentityCode(
-      identityId:
-          (await account.refreshAccount()).profile!.identities.single.id,
-      identifier: email,
-    );
+    await actions.sendResetCode(identifier: email);
     expect(actions.state.resendWait, AccountActions.resendCooldownSeconds);
 
     actions.clearCooldown();
     expect(actions.state.cooling, isFalse);
-    expect(
-      actions.state.codeSentFor(AccountAction.sendIdentityCode),
-      isTrue,
-      reason: '只清冷却，不清验证码已经发出的标记',
-    );
+    expect(actions.state.codeSent, isTrue, reason: '只清冷却，不清验证码已经发出的标记');
   });
 
   test('重发倒计时到点之后自动放开，长等待不再按秒唤醒页面', () async {
@@ -368,11 +360,7 @@ void main() {
     final sent = await actions.sendResetCode(identifier: email);
     expect(sent.failed, isFalse);
     expect(sent.message, contains('如果这个邮箱注册并验证过'));
-    expect(
-      actions.state.codeSentFor(AccountAction.sendResetCode),
-      isTrue,
-      reason: '重设验证码记在重设流程名下，不顶掉登录验证码的标记',
-    );
+    expect(actions.state.codeSent, isTrue, reason: '重设验证码记在重设流程名下，不顶掉登录验证码的标记');
     expect(actions.state.cooling, isTrue);
     final code = server.codeFor(email, 'reset_password')!;
 
@@ -403,28 +391,15 @@ void main() {
     expect(signedIn.signedIn, isTrue, reason: '新密码可以登录，旧密码不再有效');
   });
 
-  test('确认登录方式的验证码必须是六位，否则只给一句提示', () async {
-    final identityId =
-        (await account.refreshAccount()).profile!.identities.single.id;
-    final rejected = await actions.confirmIdentity(
-      identityId: identityId,
-      kindLabel: '邮箱',
-      code: '123',
-    );
-    expect(rejected.failed, isTrue);
-    expect(rejected.message, '填写邮件里的六位验证码');
-    expect((await account.snapshot()).signedIn, isTrue);
-  });
-
   test('操作状态按三个字段判断相等，并给出可读的状态说明', () {
     const state = AccountActionState(
       running: AccountAction.sync,
-      codeSent: AccountAction.sendResetCode,
+      codeSent: true,
       resendWait: 3,
     );
     const same = AccountActionState(
       running: AccountAction.sync,
-      codeSent: AccountAction.sendResetCode,
+      codeSent: true,
       resendWait: 3,
     );
     expect(state, same);
@@ -434,7 +409,6 @@ void main() {
     expect(state.toString(), contains('resendWait: 3'));
     expect(state.busy, isTrue);
     expect(state.cooling, isTrue);
-    expect(state.codeSentFor(AccountAction.sendIdentityCode), isFalse);
     expect(AccountActionState.idle.toString(), contains('running: null'));
   });
 }

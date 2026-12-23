@@ -16,54 +16,36 @@ import 'package:zhixin/domain/rules/package_budget.dart';
 import '../../support/fake_server.dart';
 
 void main() {
-  test('新版就绪与同步状态按闭区间校验结构，协议单独校验', () {
+  test('就绪状态与同步状态必须分别提供结构和协议版本', () {
     final data = {
       'status': 'ready',
       'head': 0,
       'generation': 1,
-      'schema_version': 45,
-      'min_client_schema_version': 43,
-      'sync_protocol_version': 2,
+      'schema_version': zhixinSchemaVersion,
+      'sync_protocol_version': zhixinSyncProtocolVersion,
     };
-    final ready = ServerReady.fromJson(data);
-    expect(ready.protocolVersion, 2);
     expect(
-      () => ServerReady.fromJson({...data, 'min_client_schema_version': 43.5}),
-      throwsFormatException,
+      ServerReady.fromJson(data).protocolVersion,
+      zhixinSyncProtocolVersion,
     );
-    for (final range in [
-      ready.schemaRange!,
-      ServerSyncState.fromJson(data).schemaRange,
-    ]) {
-      for (final version in [43, 44, 45]) {
-        expect(range.incompatibility(version), isNull);
+    expect(ServerSyncState.fromJson(data).schemaVersion, zhixinSchemaVersion);
+    for (final key in ['schema_version', 'sync_protocol_version']) {
+      for (final invalid in [null, 0, 43.5]) {
+        final bad = {...data, key: invalid};
+        expect(() => ServerReady.fromJson(bad), throwsFormatException);
+        expect(() => ServerSyncState.fromJson(bad), throwsFormatException);
       }
-      expect(range.incompatibility(42), contains('升级应用'));
-      expect(range.incompatibility(46), contains('服务端待更新'));
     }
-    expect(const ServerSchemaRange(45, 43).incompatibility(44), contains('无效'));
-  });
-
-  test('旧版就绪状态按协议与备份结构分别精确匹配', () {
-    final ready = ServerReady.fromJson({
-      'status': 'ready',
-      'schema_version': 2,
-      'backup_schema_version': 42,
-    });
-    expect(ready.protocolVersion, 2);
-    expect(ready.schemaRange!.incompatibility(42), isNull);
-    expect(ready.schemaRange!.incompatibility(41), isNotNull);
-    expect(ready.schemaRange!.incompatibility(43), isNotNull);
+    expect(schemaVersionIssue(zhixinSchemaVersion), isNull);
+    expect(schemaVersionIssue(zhixinSchemaVersion - 1), contains('服务端待更新'));
+    expect(schemaVersionIssue(zhixinSchemaVersion + 1), contains('升级应用'));
   });
 
   test('服务端在握手前拒绝结构版本时提示更新方向', () {
     final problem = ServerProblem(
       code: 'invalid_request',
       status: 400,
-      extra: {
-        'schema_version': zhixinSchemaVersion + 2,
-        'min_client_schema_version': zhixinSchemaVersion + 1,
-      },
+      extra: {'schema_version': zhixinSchemaVersion + 2},
     );
     expect(problem.userMessage, contains('升级应用'));
   });
@@ -905,9 +887,7 @@ void main() {
       code: '123456',
     );
     final userId = tokens.userId;
-    server.commits[userId] = [
-      {'request_id': 'r1', 'seq': 1},
-    ];
+    server.putSyncedTag(userId);
     server.backups[userId] = [
       FakeBackup(
         meta: {'id': 'backup-1', 'sha256': '', 'size': 0},
@@ -920,7 +900,9 @@ void main() {
 
     await client.deleteCloud(tokens.accessToken, password: 'password123');
     expect(server.cloudClearRequests, 1);
-    expect(server.commits[userId], isEmpty);
+    expect(server.v2Rows[userId], isNull);
+    expect(server.v2HeadOf(userId), 0);
+    expect(server.v2GenOf(userId), 2);
     expect(server.backups[userId], isNull);
     expect(server.blobs[userId], isNull);
 
@@ -1028,6 +1010,32 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('登录设备活跃与功能补报拒绝不完整或无效的日期回执', () async {
+    for (final headers in [
+      {'x-zhixin-day': '2026-11-18'},
+      {'x-zhixin-day-remaining-seconds': '5'},
+      {'x-zhixin-day': '2026-02-30', 'x-zhixin-day-remaining-seconds': '5'},
+      {'x-zhixin-day': '2026-11-18', 'x-zhixin-day-remaining-seconds': '-1'},
+      {'x-zhixin-day': '2026-11-18', 'x-zhixin-day-remaining-seconds': '1.5'},
+    ]) {
+      final client = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: MockClient(
+          (_) async => http.Response('', 204, headers: headers),
+        ),
+      );
+      addTearDown(client.dispose);
+      await expectLater(
+        client.reportDevice(installId: 'install-1'),
+        throwsFormatException,
+      );
+      await expectLater(
+        client.reportFeatures(installId: 'install-1', features: ['library']),
+        throwsFormatException,
+      );
+    }
   });
 
   test('登录设备活跃上报走设备接口并带版本、平台与功能位', () async {
@@ -1273,7 +1281,7 @@ void main() {
     );
   });
 
-  test('blobUploadFile 大文件走分片续传并处理 409 偏移同步、进度回调与 404 回退', () async {
+  test('blobUploadFile 大文件走分片续传并处理 409 偏移同步、进度回调，404 时停止上传', () async {
     final size = ServerClient.resumableUploadThreshold + 1024;
     final bytes = Uint8List.fromList(List<int>.generate(size, (i) => i % 251));
     final hash = _sha256Of(bytes);
@@ -1352,9 +1360,9 @@ void main() {
     expect(_sha256Of(staged), hash);
     expect(progress.last, size);
 
-    // Older server returning 404 on /v1/blobs/uploads falls back to PUT.
+    // 分片接口缺失时不再发起整文件上传。
     var sawPut = false;
-    final fallbackClient = ServerClient(
+    final missingClient = ServerClient(
       baseUrl: 'http://server.test',
       httpClient: MockClient.streaming((request, bodyStream) async {
         if (request.method == 'POST' &&
@@ -1374,8 +1382,11 @@ void main() {
         fail('unexpected ${request.method} ${request.url.path}');
       }),
     );
-    await fallbackClient.blobUploadFile('tok', hash, file);
-    expect(sawPut, isTrue);
+    await expectLater(
+      missingClient.blobUploadFile('tok', hash, file),
+      throwsA(isA<ServerProblem>()),
+    );
+    expect(sawPut, isFalse);
   });
 
   test('附件续传拒绝总长度、区间或 ETag 变化并清理残留', () async {

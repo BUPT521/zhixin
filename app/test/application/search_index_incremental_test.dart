@@ -194,17 +194,6 @@ class _CountingRepository extends EvidenceRepository {
   }
 }
 
-/// 模拟升级前留下的索引：条目与版本都在，状态里还没有来源戳表。
-class _StampHidingStore extends DirectVectorStore {
-  _StampHidingStore(super.index);
-
-  bool hideStamps = false;
-
-  @override
-  Future<String?> meta(String key) async =>
-      hideStamps && key == 'source_stamps' ? null : super.meta(key);
-}
-
 /// 记下刷新收尾时传给索引的写入与删除片段数。
 class _RecordingFinishStore extends DirectVectorStore {
   _RecordingFinishStore(super.index);
@@ -1174,37 +1163,7 @@ void main() {
     expect(indexed.hasVector, isFalse);
   });
 
-  test('状态里没有来源戳表时读一次正文补表，版本没变不重写也不分块', () async {
-    late _StampHidingStore store;
-    final r = await _buildRig(
-      storeFor: (index) => store = _StampHidingStore(index),
-    );
-    addTearDown(r.close);
-
-    final first = await r.service.refresh();
-    expect(first.embedded, 4);
-    expect(r.repository.bodySources, 8);
-
-    // 模拟升级前的索引：条目与版本都在，状态里没有来源戳表。
-    store.hideStamps = true;
-    final upgraded = await r.service.refresh();
-    expect(upgraded.failed, 0);
-    expect(upgraded.contentRead, 8, reason: '没有戳表时读一次正文确认版本');
-    expect(upgraded.chunked, 0, reason: '版本一致，不需要重建片段');
-    expect(upgraded.textWritten, 0);
-    expect(upgraded.embedded, 0);
-    expect(upgraded.skipped, 8);
-    expect(r.repository.bodySources, 16);
-    expect(r.index.entryCount, 8);
-
-    store.hideStamps = false;
-    final next = await r.service.refresh();
-    expect(next.contentRead, 0);
-    expect(next.chunked, 0);
-    expect(r.repository.bodySources, 16, reason: '戳表补回之后又只做轻量扫描');
-  });
-
-  test('允许发送全部记录时也不嵌入讨论与作答，并清掉历史遗留向量', () async {
+  test('允许发送全部记录时也只对讨论与作答建立全文索引', () async {
     final client = _FailableClient(
       FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
     );
@@ -1222,52 +1181,15 @@ void main() {
     expect(client.embedded, isNot(contains(_messageLinear)));
     expect(client.embedded, isNot(contains(_answerProbability)));
 
-    // 模拟旧版本遗留：给讨论与作答补上一份向量，版本戳保持不变。
     final stamps = await r.repository.semanticSourceStamps();
-    final legacySources = await r.repository.semanticSourcesFor([
+    final textOnlyKeys = [
       for (final stamp in stamps)
         if (stamp.locator.kind == 'message' || stamp.locator.kind == 'answer')
-          stamp.locator,
-    ]);
-    final messageSource = legacySources.values.firstWhere(
-      (source) => source.content == _messageEntropy,
-    );
-    final answerSource = legacySources.values.firstWhere(
-      (source) => source.locator.kind == 'answer',
-    );
-    final legacy = {
-      messageSource.locator.sourceKey: messageSource,
-      answerSource.locator.sourceKey: answerSource,
-    };
-    for (final source in legacy.values) {
-      r.index.replaceSource(
-        locator: source.locator,
-        sourceVersion: source.sourceVersion,
-        chunks: [source.content],
-        hashes: const ['legacy-hash'],
-        vectors: const [
-          [0, 0, 0, 1],
-        ],
-        previousChunks: 1,
-        createdAt: '2026-12-01 00:00:00',
-      );
-    }
-    final legacyIndexed = r.index.indexedSources([
-      for (final source in legacy.values) source.locator.sourceKey,
-    ]);
-    expect(legacyIndexed.values.every((source) => source.hasVector), isTrue);
-
-    final cleanup = await r.service.refresh();
-    expect(cleanup.failed, 0);
-    expect(cleanup.embedded, 0);
-    expect(cleanup.textWritten, 2);
-    expect(cleanup.contentRead, 2);
-    expect(cleanup.removed, 0, reason: '去掉向量只重写片段，不删除全文条目');
-    final cleared = r.index.indexedSources([
-      for (final source in legacy.values) source.locator.sourceKey,
-    ]);
-    expect(cleared.values.every((source) => !source.hasVector), isTrue);
-    expect(r.index.entryCount, 8, reason: '讨论与作答的全文条目仍在索引里');
+          stamp.locator.sourceKey,
+    ];
+    final indexed = r.index.indexedSources(textOnlyKeys);
+    expect(indexed.keys, unorderedEquals(textOnlyKeys));
+    expect(indexed.values.every((source) => !source.hasVector), isTrue);
 
     final hit = await r.service.search(
       _messageEntropy,
@@ -1275,9 +1197,9 @@ void main() {
     );
     expect(hit.usable, isTrue);
     expect(
-      hit.hits.any((item) => item.identity == messageSource.locator.sourceKey),
+      hit.hits.any((item) => textOnlyKeys.contains(item.identity)),
       isTrue,
-      reason: '去掉向量之后仍能按全文找回讨论',
+      reason: '讨论按全文找回',
     );
   });
 

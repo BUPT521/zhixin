@@ -50,7 +50,7 @@ void main() {
     expect(jsonDecode(payload.encode()!), jsonDecode(raw));
   });
 
-  test('切换聚焦、处理提案和转存笔记时保留各层未知键，已清除的字段不再写回', () {
+  test('处理提案和转存笔记时保留各层未知键，已清除的字段不再写回', () {
     const extra = {
       'future': [1, null],
     };
@@ -79,7 +79,6 @@ void main() {
       }),
     )!;
     final updated = payload
-        .focusedOn(attemptId: 'a')
         .memoryItemStatus('m0', MemoryCardStatus.dismissed)!
         .noteSaved(materialId: 'm', receiptId: 'r', title: '笔记');
     final result = jsonDecode(updated.encode()!) as Map;
@@ -158,7 +157,7 @@ void main() {
     expect(restored.citations.single.pageNo, 7);
   });
 
-  test('额度用完的原因随回答保存，复制路径与旧消息都能读回', () {
+  test('额度原因随回答保存，未提供原因时不输出空字段', () {
     final payload = ChatMessagePayload.decode(
       jsonEncode({
         'model': false,
@@ -173,7 +172,7 @@ void main() {
     // 复制整条补充时，额度原因不能在这一步丢掉。
     expect(payload.copyWith(notices: const []).quotaReason, 'points');
 
-    // 旧消息没有这一项；空值也不写进 JSON。
+    // 额度耗尽但服务没有提供具体原因。
     final noReason = ChatMessagePayload.decode(
       jsonEncode({'model_failed': true, 'model_failure': 'quotaExhausted'}),
     )!;
@@ -182,22 +181,35 @@ void main() {
     expect(const ChatMessagePayload(quotaReason: 'points').isEmpty, isFalse);
   });
 
-  test('读回接续页时丢掉没有材料或页码的条目', () {
+  test('引用、接续页和题目提案只使用页主键还原材料', () {
+    final ref = pageRefFor('mat-1', 2);
+    final rows = [
+      {'ref': ref, 'page_no': 2},
+      {'material_id': 'mat-2', 'page_no': 5},
+      {'ref': 'material_page/mat-2/5', 'page_no': 5},
+    ];
     final payload = ChatMessagePayload.decode(
       jsonEncode({
-        'used_pages': [
-          {'material_id': 'mat-1', 'page_no': 2},
-          {'material_id': '', 'page_no': 3},
-          {'page_no': 4},
-          {'material_id': 'mat-2', 'page_no': 'x'},
+        'used_pages': rows,
+        'citations': rows,
+        'proposals': [
+          {
+            'id': 'q1',
+            'kind': 'question',
+            'status': 'pending',
+            'input': {'stem': '题干', 'material_id': 'mat-2', 'page_no': 5},
+          },
         ],
       }),
+      pages: {ref: ('mat-1', 2)},
     )!;
-    expect(payload.usedPages.single.materialId, 'mat-1');
-    expect(payload.usedPages.single.pageNo, 2);
+    expect(payload.usedPages.single.pageKey, ('mat-1', 2));
+    expect(payload.citations.single.materialId, 'mat-1');
+    expect(payload.questionProposals.single.materialId, isNull);
+    expect(payload.questionProposals.single.pageNo, isNull);
   });
 
-  test('旧消息里的 next_steps、help_kind 与 review_help 读取时容忍，改写后不再输出', () {
+  test('消息丢弃废止字段，保留合法载荷与未知扩展', () {
     final payload = ChatMessagePayload.decode(
       jsonEncode({
         'model': false,
@@ -213,12 +225,10 @@ void main() {
         'future': {'items': <Object?>[]},
       }),
     )!;
-    // 旧键只做容忍：不进 extras、不解析成模型，读出旧消息也不崩。
     expect(payload.fromModel, isFalse);
     expect(payload.extras['future'], {'items': <Object?>[]});
     expect(payload.extras.keys, isNot(contains('next_steps')));
 
-    // 改动一次再写回：死键全部停写，未知键仍然保留。
     final result =
         jsonDecode(payload.copyWith(notices: const []).encode()!) as Map;
     for (final dead in [
@@ -262,8 +272,7 @@ void main() {
     expect(proposal.receiptId, 'r-1');
 
     // 读→改→写：未知 kind、input 与未知键都原样保留，不会被拆掉。
-    final result =
-        jsonDecode(payload.focusedOn(attemptId: 'a').encode()!) as Map;
+    final result = jsonDecode(payload.encode()!) as Map;
     final saved = (result['proposals'] as List).single as Map;
     expect(saved['kind'], 'course_link');
     expect(saved['status'], 'pending');
@@ -281,7 +290,7 @@ void main() {
             'id': 'm-9',
             'kind': 'memory',
             'status': 'archived',
-            'input': {'content': '旧版本写下的一条记忆'},
+            'input': {'content': '已归档的一条记忆'},
           },
         ],
       }),
@@ -292,13 +301,12 @@ void main() {
     expect(proposal.status, 'archived');
     expect(proposal.statusKnown, isFalse);
     expect(proposal.kindKnown, isTrue);
-    expect(proposal.summary, '旧版本写下的一条记忆');
+    expect(proposal.summary, '已归档的一条记忆');
 
-    final result =
-        jsonDecode(payload.focusedOn(attemptId: 'a').encode()!) as Map;
+    final result = jsonDecode(payload.encode()!) as Map;
     final saved = (result['proposals'] as List).single as Map;
     expect(saved['status'], 'archived');
-    expect(saved['input'], {'content': '旧版本写下的一条记忆'});
+    expect(saved['input'], {'content': '已归档的一条记忆'});
   });
 
   test('建议标签提案按 kind=tag、status 写入与处理', () {
@@ -392,7 +400,23 @@ void main() {
       action: MemoryCardAction.update,
       targetId: 'memory-1',
       previousContent: '原来的一条',
+      previous: MemoryDraftSnapshot(content: '原来的一条'),
       content: '改后的一条',
+    );
+    expect(
+      MemoryDraft.fromJson(edited.toJson()..remove('previous_state')),
+      isNull,
+    );
+    expect(
+      MemoryDraft.fromJson({
+        ...edited.toJson(),
+        'previous_state': {'content': '原来的一条'},
+      }),
+      isNull,
+    );
+    expect(
+      MemoryDraft.fromJson({...edited.toJson(), 'action': 'unknown'}),
+      isNull,
     );
     final reread = MemoryDraft.fromJson(edited.toJson())!;
     expect(reread.action, MemoryCardAction.update);
@@ -422,6 +446,7 @@ void main() {
     const removed = MemoryDraft(
       action: MemoryCardAction.delete,
       targetId: 'memory-1',
+      previous: MemoryDraftSnapshot(content: '原来的一条'),
       content: '原来的一条',
     );
     final removedAgain = MemoryDraft.fromJson(removed.toJson())!;
@@ -482,20 +507,7 @@ void main() {
     expect(restored.questionProposals[1].deferred, isFalse);
     expect(restored.questionProposals[2].stem, '第三题');
     expect(jsonDecode(restored.encode()!), jsonDecode(deferred.encode()!));
-
-    // 没有编号的旧提案按题干定位；没有暂缓时不写多余额度。
-    const legacy = ChatMessagePayload(
-      questionProposals: [ChatQuestionProposal(id: '', stem: '旧题')],
-    );
-    final legacyDeferred = legacy.deferQuestionProposal('', stem: '旧题')!;
-    expect(legacyDeferred.questionProposals.single.deferred, isTrue);
-    expect(legacy.encode(), isNot(contains('deferred')));
-    final legacyRenamed = legacy.renameQuestionProposalStem(
-      '',
-      '旧题改写',
-      stem: '旧题',
-    )!;
-    expect(legacyRenamed.questionProposals.single.stem, '旧题改写');
-    expect(legacyRenamed.questionProposals.single.deferred, isFalse);
+    expect(payload.deferQuestionProposal(''), isNull);
+    expect(payload.renameQuestionProposalStem('', '空编号'), isNull);
   });
 }

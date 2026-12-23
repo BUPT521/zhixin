@@ -5,7 +5,6 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../application/sync_service.dart';
-import '../../application/user_failure.dart';
 import '../../platform/data_package_export.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
@@ -27,7 +26,6 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
     return sync.confirmRestore(confirmation);
   }
-  if (info.legacyBaseline) return runLegacyRebaseline(context, sync);
   final cursor = await sync.repo.cursor();
   if (info.baselineNeedsConfirmation || cursor.generation > 0) {
     final confirmation = await sync.prepareRebaseline();
@@ -108,45 +106,7 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     }
   }
   if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
-  try {
-    return await sync.syncNow(confirmBaseline: info.baselineNeedsConfirmation);
-  } on SyncLegacyBaseline {
-    // 第一次同步之前还没有这个状态：服务端在推送或拉取时给出 409，这一次
-    // 就地问要不要重建云端；用户取消时保持原样，下一次点同步会再问。
-    if (!context.mounted) rethrow;
-    return runLegacyRebaseline(context, sync);
-  }
-}
-
-/// 升级前已有云端数据的账号：服务端在推送、拉取与重建请求上返回 409
-/// `legacy_baseline`，直到用户在这台设备上确认用本机整库重建云端基线。
-///
-/// 只有用户明确确认才发送重建请求；取消时云端与本机都保持原样，自动同步仍
-/// 保持暂停，下一次点“立即同步”或账号区块的“重建云端”会再问一次。
-Future<SyncResult?> runLegacyRebaseline(
-  BuildContext context,
-  SyncService sync,
-) async {
-  final epoch = sync.account.identityEpoch;
-  if (!await sync.repo.hasLocalRows()) {
-    throw const UserFailure('本机没有可上传的学习记录，不能重建云端；请先恢复本机备份并核对云端内容');
-  }
-  final confirmation = await sync.prepareRebaseline();
-  if (!context.mounted) return null;
-  if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
-  final confirmed = await confirmZhixin(
-    context: context,
-    title: '以本机记录重建云端',
-    content: Text(
-      '这个账号在升级前已经有云端数据，服务端要求先确认重建云端才能继续同步。'
-      '重建会用这台设备的全部学习记录替换云端现有的 ${confirmation.state.head} 条记录，'
-      '其他设备之后接收新基线。本机记录不会被删除；取消后保持现状，云端旧记录还在。',
-    ),
-    confirmLabel: '重建云端',
-  );
-  if (!confirmed || !context.mounted) return null;
-  if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
-  return sync.confirmLegacyRebaseline(confirmation);
+  return sync.syncNow(confirmBaseline: info.baselineNeedsConfirmation);
 }
 
 String syncResultNotice(SyncResult? result) => result == null

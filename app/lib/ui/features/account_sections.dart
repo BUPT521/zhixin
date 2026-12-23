@@ -4,10 +4,8 @@ extension _AccountSections on _AccountPageState {
   /// 验证码的发送按钮：冷却期间不可点，把还要等多久写在按钮上。
   ///
   /// [expand] 为真时占满一行，作为这一步唯一的主操作；验证码发出之后退为次要
-  /// 的描边按钮，主操作让给后面的确认或重设。
+  /// 的描边按钮，主操作让给后面的重设密码按钮。
   Widget _sendCodeButton({
-    required AccountAction action,
-    required VoidCallback send,
     bool expand = false,
     forui.FButtonVariant variant = forui.FButtonVariant.primary,
   }) {
@@ -15,11 +13,11 @@ extension _AccountSections on _AccountPageState {
     return forui.FButton(
       variant: variant,
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-      onPress: (_state.busy || cooling) ? null : send,
+      onPress: (_state.busy || cooling) ? null : _sendResetCode,
       child: Text(
         cooling
             ? '${waitText(_state.resendWait)}后可重发'
-            : (_state.codeSentFor(action) ? '重新发送' : '发送验证码'),
+            : (_state.codeSent ? '重新发送' : '发送验证码'),
       ),
     );
   }
@@ -162,7 +160,7 @@ extension _AccountSections on _AccountPageState {
   /// 填验证码与新密码。邮箱与登录卡共用同一个输入框控制器。
   Widget _resetForm(BuildContext context) {
     final theme = context.zhixin;
-    final codeSent = _state.codeSentFor(AccountAction.sendResetCode);
+    final codeSent = _state.codeSent;
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
@@ -199,11 +197,7 @@ extension _AccountSections on _AccountPageState {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(height: theme.space.lg),
-                _sendCodeButton(
-                  action: AccountAction.sendResetCode,
-                  send: _sendResetCode,
-                  expand: true,
-                ),
+                _sendCodeButton(expand: true),
               ],
             ),
           ),
@@ -246,11 +240,7 @@ extension _AccountSections on _AccountPageState {
                       ),
                     ),
                     SizedBox(width: theme.space.sm),
-                    _sendCodeButton(
-                      action: AccountAction.sendResetCode,
-                      send: _sendResetCode,
-                      variant: forui.FButtonVariant.outline,
-                    ),
+                    _sendCodeButton(variant: forui.FButtonVariant.outline),
                   ],
                 ),
               ],
@@ -372,8 +362,6 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     final networkAllowed = NetworkAllowedScope.of(context);
     final sync = _sync;
-    // 确认登录方式的卡片用这一份：验证码只对“确认登录方式”那一次流程生效。
-    final codeSent = _state.codeSentFor(AccountAction.sendIdentityCode);
     return [
       if (!networkAllowed) ...[
         if (_notice != null) SizedBox(height: theme.space.md),
@@ -436,18 +424,18 @@ extension _AccountSections on _AccountPageState {
                   ),
                 ),
               if ((snapshot.profile?.identities ?? const []).isEmpty)
-                Text('登录方式暂时无法读取', style: theme.text.bodyMedium),
-              SizedBox(height: theme.space.xs),
-              Text(
-                snapshot.contactVerified
-                    ? '至少一种登录方式已确认，忘记密码时可以收到验证码。'
-                    : '邮箱尚未确认，请退出登录，点击“忘记密码”重设密码并确认邮箱。',
-                style: theme.text.bodySmall.copyWith(
-                  color: snapshot.contactVerified
-                      ? theme.colors.onSurfaceVariant
-                      : theme.colors.error,
+                Text('登录方式暂时无法读取', style: theme.text.bodyMedium)
+              else
+                Text(
+                  snapshot.contactVerified
+                      ? '至少一种登录方式已确认，忘记密码时可以收到验证码。'
+                      : unverifiedEmailNotice,
+                  style: theme.text.bodySmall.copyWith(
+                    color: snapshot.contactVerified
+                        ? theme.colors.onSurfaceVariant
+                        : theme.colors.error,
+                  ),
                 ),
-              ),
               SizedBox(height: theme.space.sm),
               ZhixinSwitch(
                 label: const Text('自动同步'),
@@ -459,84 +447,14 @@ extension _AccountSections on _AccountPageState {
           ),
         ),
       ),
-      // 确认登录方式要等账号数据刷新回来才出现，插进列表时按高度展开，下面的
-      // “同步”一节不会整块跳下去。
-      ExpandReveal(
-        visible: networkAllowed && _unverifiedIdentity != null,
-        child: !networkAllowed || _unverifiedIdentity == null
-            ? const SizedBox.shrink()
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SectionHeading(
-                    title: '确认登录方式',
-                    subtitle: '重设密码时请另行获取找回验证码，以下验证码仅用于确认登录方式。',
-                  ),
-                  forui.FCard(
-                    child: Padding(
-                      padding: EdgeInsets.all(theme.space.lg),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            '${_unverifiedIdentity!.kindLabel} ${_unverifiedIdentity!.identifier}',
-                            style: theme.text.bodyMedium,
-                          ),
-                          if (codeSent) SizedBox(height: theme.space.md),
-                          if (codeSent)
-                            ZhixinCodeField(
-                              controller: _verifyCode,
-                              label: '邮件里的六位验证码',
-                              prefixIcon: null,
-                            ),
-                          SizedBox(height: theme.space.md),
-                          Wrap(
-                            spacing: theme.space.sm,
-                            runSpacing: theme.space.sm,
-                            children: [
-                              _sendCodeButton(
-                                action: AccountAction.sendIdentityCode,
-                                send: _sendVerification,
-                              ),
-                              if (codeSent)
-                                forui.FButton(
-                                  variant: forui.FButtonVariant.outline,
-                                  mainAxisSize: MainAxisSize.min,
-                                  onPress: _state.busy
-                                      ? null
-                                      : _confirmVerification,
-                                  child: const Text('确认验证码'),
-                                ),
-                            ],
-                          ),
-                          if (codeSent) ...[
-                            SizedBox(height: theme.space.sm),
-                            Text(
-                              '没收到先看垃圾邮件；同一条登录方式一分钟内只能发一封，反复重发要等几小时。',
-                              style: theme.text.bodySmall.copyWith(
-                                color: theme.colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-      ),
       SectionHeading(
         title: '同步',
-        subtitle: '服务端保存同一条记录序列的另一份；两台设备同时修改同一字段时后到达的覆盖先到达的。',
+        subtitle: '多台设备修改同一条记录时，以修改时间较晚的整条记录为准。',
         action: StatusTag(
-          sync?.legacyBaseline == true
-              ? '待重建云端'
-              : (sync?.syncing == true
-                    ? '同步中'
-                    : (sync?.lastError == null ? '空闲' : '上次失败')),
-          tone: sync?.legacyBaseline == true || sync?.lastError != null
-              ? TagTone.attention
-              : TagTone.muted,
+          sync?.syncing == true
+              ? '同步中'
+              : (sync?.lastError == null ? '空闲' : '上次失败'),
+          tone: sync?.lastError != null ? TagTone.attention : TagTone.muted,
         ),
       ),
       forui.FCard(
@@ -565,18 +483,7 @@ extension _AccountSections on _AccountPageState {
                   ),
                 ),
               ],
-              if (sync?.legacyBaseline == true) ...[
-                SizedBox(height: theme.space.xs),
-                Text(
-                  '这个账号在升级前已有云端数据，服务端先拦住了推送与拉取。'
-                  '需要在这台设备确认用本机记录重建云端，其他设备之后接收新基线；'
-                  '本机记录不会删除，取消则保持现状。',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (sync?.lastError != null && sync?.legacyBaseline != true) ...[
+              if (sync?.lastError != null) ...[
                 SizedBox(height: theme.space.sm),
                 InlineNotice(
                   message: sync!.lastError!,
@@ -605,18 +512,6 @@ extension _AccountSections on _AccountPageState {
                         : () => openCloudBackup(context),
                     child: const Text('云端备份'),
                   ),
-                  if (sync?.legacyBaseline == true)
-                    forui.FButton(
-                      mainAxisSize: MainAxisSize.min,
-                      onPress:
-                          _state.busy ||
-                              !networkAllowed ||
-                              sync?.syncing == true
-                          ? null
-                          : _rebuildLegacyCloud,
-                      prefix: const Icon(FLucideIcons.cloudUpload),
-                      child: const Text('重建云端'),
-                    ),
                 ],
               ),
             ],
@@ -839,29 +734,15 @@ extension _AccountSections on _AccountPageState {
   String _deviceSeen(DateTime? lastSeen) =>
       lastSeen == null ? '最近出现时间未知' : '最近出现 ${shortTime(lastSeen)}';
 
-  /// 账号区块的“重建云端”入口：复用云同步提示里的确认流程，成功后清掉
-  /// legacy_baseline 状态并刷新页面。
-  Future<void> _rebuildLegacyCloud() => _run(AccountAction.sync, () async {
-    final result = await runLegacyRebaseline(
-      context,
-      AppScope.of(context).accountServices.sync,
-    );
-    if (!mounted || result == null) return null;
-    ZhixinHaptics.medium();
-    return AccountActionResult.ok(syncResultNotice(result), reload: true);
-  });
-
   String _syncSummary(SyncStatus? sync) {
     if (sync == null) return '同步状态暂时无法读取。';
     if (!sync.signedIn) return '还没有登录。';
     final last = sync.lastSyncedAt;
     final lastText = last == null ? '还没有同步过' : '上次同步 ${shortTime(last)}';
     final serverHead = sync.serverHead;
-    final pending = sync.legacyBaseline
-        ? '等待确认重建云端'
-        : (sync.restoreNeedsConfirmation
-              ? '恢复后待对齐'
-              : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条记录'));
+    final pending = sync.restoreNeedsConfirmation
+        ? '恢复后待对齐'
+        : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条记录');
     return '$lastText · 本机游标 ${sync.localHead}'
         '${serverHead == null ? '' : ' · 服务端位置 $serverHead'}'
         ' · 待同步 $pending';

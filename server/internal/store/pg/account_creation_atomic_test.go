@@ -46,8 +46,7 @@ func TestCreateAccountRollsBackOnTakenIdentifier(t *testing.T) {
 }
 
 // TestCreateAccountRecordsVerifiedAt 核对注册时已验证的登录方式：确认时间一并
-// 写入，账号从创建起就满足“至少一种登录方式已验证”，未确认的账号则在
-// PruneUnverified 的清理范围内。
+// 写入，未确认的登录方式没有确认时间。
 func TestCreateAccountRecordsVerifiedAt(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -71,20 +70,5 @@ func TestCreateAccountRecordsVerifiedAt(t *testing.T) {
 	pending, err := st.IdentityByIdentifier(ctx, auth.KindEmail, "pending@b.cn")
 	if err != nil || !pending.VerifiedAt.IsZero() {
 		t.Fatalf("未确认的登录方式没有确认时间：%+v %v", pending, err)
-	}
-
-	// 清理未确认账号：只删创建早于截止时间的那个。
-	if _, err := st.pool.Exec(ctx, `UPDATE app_user SET created_at = now() - interval '40 days' WHERE id IN ('verified', 'pending')`); err != nil {
-		t.Fatalf("backdate accounts: %v", err)
-	}
-	removed, err := st.PruneUnverified(ctx, time.Now().UTC().Add(-30*24*time.Hour))
-	if err != nil || removed != 1 {
-		t.Fatalf("只应清理一个未确认账号：removed=%d err=%v", removed, err)
-	}
-	if _, err := st.UserByID(ctx, "pending"); !errors.Is(err, auth.ErrNotFound) {
-		t.Fatalf("未确认的账号应被清理：%v", err)
-	}
-	if _, err := st.UserByID(ctx, "verified"); err != nil {
-		t.Fatalf("已验证的账号应保留：%v", err)
 	}
 }

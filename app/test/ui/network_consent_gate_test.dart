@@ -63,16 +63,13 @@ void main() {
   UpdateCheckService countingUpdates() => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
     appVersion: '0.3.0+4',
-    publicKeyPem: '内置公钥',
+    releaseTrustJson: '测试信任清单',
     fetchReleases: (_) async {
       updateChecks++;
       return const [];
     },
-    verifySignature: ({
-      required publicKeyPem,
-      required releaseTrustJson,
-      required release,
-    }) async => true,
+    verifySignature: ({required releaseTrustJson, required release}) async =>
+        true,
   );
 
   Future<void> seedSignedInAutoSync() async {

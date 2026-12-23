@@ -1,7 +1,3 @@
-// 找回密码与确认登录方式这两条流程走到成功的那一步：重设密码成功之后清掉验证码
-// 与新密码的输入、回到登录卡，并给出新密码可以登录；确认登录方式的验证码填对之后
-// 输入框清空、这一节收起。
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -19,7 +15,6 @@ void main() {
   late GlobalKey<NavigatorState> navigator;
 
   setUp(() {
-    // 会话与会话里的设备标识写在安全存储里：两条流程都要读得回来。
     useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
@@ -45,11 +40,9 @@ void main() {
   /// 在假服务端建好一个已经确认过邮箱的账号：找回密码因此收得到验证码。
   Future<void> seedVerifiedAccount(
     WidgetTester tester, {
-    String identifier = 'reset@example.com',
-    bool verified = true,
+    required String identifier,
   }) async {
     await tester.runAsync(() async {
-      server.verifyEmailOnRegister = verified;
       final client = ServerClient(
         baseUrl: 'http://server.test',
         httpClient: server.client,
@@ -85,6 +78,18 @@ void main() {
       rounds: 150,
     );
     await tester.pump(const Duration(milliseconds: 300));
+
+    final cooling = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '60 秒后可重发'),
+    );
+    expect(cooling.onPress, isNull, reason: '冷却期间不能重复发送找回密码的验证码');
+    final codeField = tester.widget<forui.FTextField>(
+      find.widgetWithText(forui.FTextField, '邮件里的六位验证码'),
+    );
+    expect(codeField.autofillHints, const [AutofillHints.oneTimeCode]);
+    await tester.pump(const Duration(seconds: 60));
+    await tester.pump();
+    expect(find.widgetWithText(forui.FButton, '重新发送'), findsOneWidget);
 
     final fields = find.byType(EditableText);
     await tester.enterText(
@@ -136,46 +141,6 @@ void main() {
       );
       client.dispose();
     });
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('确认登录方式的验证码填对之后收起这一节并清空输入', (tester) async {
-    const email = 'confirm-ok@example.com';
-    await seedVerifiedAccount(tester, identifier: email, verified: false);
-    await pumpApp(tester);
-    // 模拟还没有确认的旧账号：登录之后账号页出现“确认登录方式”这一节。
-    await tester.runAsync(
-      () => scope!.accountServices.account.login(
-        identifier: email,
-        password: 'password123',
-      ),
-    );
-    await openAccountPage(tester, '确认登录方式');
-
-    final send = find.widgetWithText(forui.FButton, '发送验证码');
-    await tester.ensureVisible(send);
-    await tester.tap(send);
-    await waitFor(
-      tester,
-      find.widgetWithText(forui.FButton, '确认验证码'),
-      rounds: 150,
-    );
-    await tester.pump(const Duration(milliseconds: 300));
-
-    await tester.enterText(
-      find.byType(EditableText).last,
-      server.codeFor(email, 'verify_contact')!,
-    );
-    await tester.tap(find.widgetWithText(forui.FButton, '确认验证码'));
-    await waitForGone(tester, find.text('确认登录方式'), rounds: 150);
-
-    expect(find.text('确认登录方式'), findsNothing, reason: '确认之后这一节收起');
-    expect(
-      find.textContaining('至少一种登录方式已确认'),
-      findsOneWidget,
-      reason: '账号卡换成已经确认的说明',
-    );
-    expect(find.byType(EditableText), findsNothing, reason: '验证码输入框随这一节一起收起');
     expect(tester.takeException(), isNull);
   });
 }

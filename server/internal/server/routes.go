@@ -49,10 +49,8 @@ type routes struct {
 	// “未装配”的降级分支。见 DeleteV1Cloud。
 	cloud func(w http.ResponseWriter, r *http.Request)
 
-	schemaVersion          int
-	minClientSchemaVersion int
-	backupSchemaVersion    int
-	ready                  func(ctx context.Context) error
+	schemaVersion int
+	ready         func(ctx context.Context) error
 }
 
 var _ api.ServerInterface = routes{}
@@ -66,13 +64,10 @@ func (rt routes) GetReadyz(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "a dependency is not reachable")
 		return
 	}
-	backupVer := rt.backupSchemaVersion
 	httpx.WriteJSON(w, http.StatusOK, api.Ready{
-		Status:                 api.ReadyStatusReady,
-		SchemaVersion:          rt.schemaVersion,
-		MinClientSchemaVersion: rt.minClientSchemaVersion,
-		SyncProtocolVersion:    SyncProtocolVersion,
-		BackupSchemaVersion:    &backupVer,
+		Status:              api.ReadyStatusReady,
+		SchemaVersion:       rt.schemaVersion,
+		SyncProtocolVersion: SyncProtocolVersion,
 	})
 }
 
@@ -89,12 +84,6 @@ func (rt routes) PostV1AuthLoginCode(w http.ResponseWriter, r *http.Request) {
 }
 func (rt routes) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request) { rt.auth.Refresh(w, r) }
 func (rt routes) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)  { rt.auth.Logout(w, r) }
-func (rt routes) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string) {
-	rt.auth.RequestIdentityVerification(w, r, id)
-}
-func (rt routes) PostV1MeIdentitiesIdVerificationConfirm(w http.ResponseWriter, r *http.Request, id string) {
-	rt.auth.ConfirmIdentityVerification(w, r, id)
-}
 func (rt routes) PostV1AuthPasswordForgot(w http.ResponseWriter, r *http.Request) {
 	rt.auth.ForgotPassword(w, r)
 }

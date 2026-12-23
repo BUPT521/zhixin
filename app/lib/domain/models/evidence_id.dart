@@ -7,14 +7,9 @@ import '../rules/uuid_v5.dart';
 /// `link.target_table` 相同；材料页用页主键（由材料编号与页码推出的 UUIDv5，
 /// 见 [materialPageId]），其余记录用业务表主键（UUIDv7 文本，ADR-0018），因此
 /// 标识形如 `attempt/<uuid>`、`material_page/<uuid>`。
-///
-/// 升级前的坐标写法 `material_page:<材料 id>:<页码>` 不再解析：本机库在 schema
-/// 43 投影时已按材料编号与页码重算页主键并改写消息 JSON 里的引用，语义索引随
-/// 文本处理版本升代整份重建，没有需要继续读旧串的发布路径。
 class EvidenceId {
   const EvidenceId(this.value);
 
-  /// 材料页：页主键由材料编号与页码推出，调用方不必自己拼。
   factory EvidenceId.materialPage(String materialId, int pageNo) =>
       EvidenceId.page(materialPageId(materialId, pageNo));
 

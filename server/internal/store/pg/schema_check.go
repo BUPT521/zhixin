@@ -249,8 +249,8 @@ type liveConstraint struct {
 	refCols  []string
 }
 
-// CheckSchema 在启动与迁移之后把当前库的表、列类型、可空性、默认值、索引与
-// 约束（主键、唯一、外键、CHECK）同 schema.sql 核对一遍（Z12、ADR-0096、ADR-0102）。
+// CheckSchema 在启动时把当前库的表、列类型、可空性、默认值、索引与
+// 约束（主键、唯一、外键、CHECK）同 schema.sql 核对一遍。
 func (s *Store) CheckSchema(ctx context.Context) error {
 	spec, err := parseSchema(Schema)
 	if err != nil {
@@ -279,7 +279,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		wantTbl := spec.tables[table]
 		cols, ok := liveCols[table]
 		if !ok {
-			return fmt.Errorf("pg: 数据库缺少表 %s，检查迁移或按 schema.sql 补齐表结构之后再启动", table)
+			return fmt.Errorf("pg: 数据库缺少表 %s", table)
 		}
 		if err := verifyTableColumns(table, wantTbl, cols); err != nil {
 			return err
@@ -287,6 +287,19 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 		if err := verifyTableConstraints(table, wantTbl, liveCons[table]); err != nil {
 			return err
 		}
+	}
+
+	for table := range liveCols {
+		if _, ok := spec.tables[table]; !ok {
+			return fmt.Errorf("pg: 数据库存在 schema.sql 以外的表 %s", table)
+		}
+	}
+	installed, err := s.HasInstallMarker(ctx)
+	if err != nil {
+		return fmt.Errorf("pg: 核对建库标记失败: %w", err)
+	}
+	if !installed {
+		return fmt.Errorf("pg: 缺少建库标记")
 	}
 
 	for _, wantIdx := range spec.indexes {
@@ -330,7 +343,7 @@ func verifyTableColumns(table string, wantTbl *tableSpec, live map[string]liveCo
 		wantNames = append(wantNames, wantCol.name)
 		gotCol, ok := live[wantCol.name]
 		if !ok {
-			return fmt.Errorf("pg: 数据库表 %s 缺少列 %s，检查迁移或补齐表结构之后再启动", table, wantCol.name)
+			return fmt.Errorf("pg: 数据库表 %s 缺少列 %s", table, wantCol.name)
 		}
 		if gotCol.dataType != wantCol.dataType {
 			return fmt.Errorf("pg: 数据库表 %s.%s 类型不一致（期望 %s，实际 %s）", table, wantCol.name, wantCol.dataType, gotCol.dataType)
@@ -339,15 +352,12 @@ func verifyTableColumns(table string, wantTbl *tableSpec, live map[string]liveCo
 		if gotNotNull != wantCol.notNull {
 			return fmt.Errorf("pg: 数据库表 %s.%s 可空性不一致（期望 notNull=%v，实际 notNull=%v）", table, wantCol.name, wantCol.notNull, gotNotNull)
 		}
-		if wantCol.hasDefault && !gotCol.hasDefault {
-			return fmt.Errorf("pg: 数据库表 %s.%s 缺少默认值", table, wantCol.name)
+		if wantCol.hasDefault != gotCol.hasDefault {
+			return fmt.Errorf("pg: 数据库表 %s.%s 默认值设置不一致", table, wantCol.name)
 		}
 	}
 	extra := make([]string, 0, len(live))
-	for colName, state := range live {
-		if state.nullable || state.hasDefault {
-			continue
-		}
+	for colName := range live {
 		if slices.Contains(wantNames, colName) {
 			continue
 		}
@@ -356,7 +366,7 @@ func verifyTableColumns(table string, wantTbl *tableSpec, live map[string]liveCo
 	if len(extra) > 0 {
 		sort.Strings(extra)
 		return fmt.Errorf(
-			"pg: 数据库表 %s 的列 %s 不允许空且没有默认值，schema.sql 里已经没有这一列；删除旧列或补默认值之后再启动",
+			"pg: 数据库表 %s 存在 schema.sql 以外的列 %s",
 			table, strings.Join(extra, "、"))
 	}
 	return nil
@@ -413,12 +423,7 @@ func verifyTableConstraints(table string, wantTbl *tableSpec, cons []liveConstra
 	var gotChecks []string
 	for _, c := range cons {
 		if c.conType == "c" {
-			def := c.def
-			// 0026 对历史超限行保留原文，NOT VALID 仍约束所有新写入。
-			if table == "sync_row" && def == "CHECK ((payload_bytes <= 2097152)) NOT VALID" {
-				def = strings.TrimSuffix(def, " NOT VALID")
-			}
-			gotChecks = append(gotChecks, def)
+			gotChecks = append(gotChecks, c.def)
 		}
 	}
 	for _, wantCheck := range wantTbl.checks {

@@ -55,7 +55,7 @@ func (a *Admin) providerView(p *liveProvider) api.AdminProvider {
 		health.State = api.AdminHealthStateKeyError
 	}
 	v := api.AdminProvider{
-		Id: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Protocol: api.ProviderProtocol(normalizeProviderProtocol(p.Protocol)),
+		Id: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Protocol: api.ProviderProtocol(p.Protocol),
 		Enabled: p.Enabled,
 		HasKey:  p.APIKeySealed != "" || p.APIKey != "", Note: p.Note,
 		Health: health,
@@ -260,7 +260,10 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 	}
 	rec.ID = id
 	rec.BaseURL = base
-	protocol := normalizeProviderProtocol(rec.Protocol)
+	protocol := rec.Protocol
+	if created {
+		protocol = ProviderProtocolOpenAI
+	}
 	if in.Protocol != nil {
 		protocol = ProviderProtocol(strings.TrimSpace(string(*in.Protocol)))
 	}
@@ -268,7 +271,7 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "protocol: openai or dashscope")
 		return
 	}
-	if rec.ID != "" && protocol != normalizeProviderProtocol(rec.Protocol) {
+	if !created && protocol != rec.Protocol {
 		models, err := a.catalog.Models(r.Context())
 		if err != nil {
 			httpx.WriteInternal(w, r, a.proxy.log, err)
@@ -652,7 +655,7 @@ func checkModelProviderProtocols(snap *snapshot, rec ModelRecord) string {
 		if !ok {
 			return "routes: provider_id does not exist"
 		}
-		got := normalizeProviderProtocol(p.Protocol)
+		got := p.Protocol
 		if rec.Kind != KindEmbedding && got != ProviderProtocolOpenAI {
 			return "routes: dashscope protocol only applies to embedding models"
 		}
@@ -700,16 +703,14 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 	seen := map[[2]string]bool{}
 	for _, ri := range in.Routes {
 		rt := Route{
-			ProviderID:    strings.TrimSpace(ri.ProviderId),
-			UpstreamModel: strings.TrimSpace(ri.UpstreamModel),
-			Priority:      httpx.Deref(ri.Priority, 0),
-			Weight:        httpx.Deref(ri.Weight, 1),
-			MaxBatch:      httpx.Deref(ri.MaxBatch, 0),
-			Enabled:       httpx.Deref(ri.Enabled, true),
-			// 能力标记省略时按支持处理：旧版后台脚本不发送这两个字段，行为保持
-			// 与加筛选之前一致。
-			SupportsTools:    httpx.Deref(ri.SupportsTools, true),
-			SupportsImages:   httpx.Deref(ri.SupportsImages, true),
+			ProviderID:       strings.TrimSpace(ri.ProviderId),
+			UpstreamModel:    strings.TrimSpace(ri.UpstreamModel),
+			Priority:         httpx.Deref(ri.Priority, 0),
+			Weight:           httpx.Deref(ri.Weight, 1),
+			MaxBatch:         httpx.Deref(ri.MaxBatch, 0),
+			Enabled:          httpx.Deref(ri.Enabled, true),
+			SupportsTools:    httpx.Deref(ri.SupportsTools, false),
+			SupportsImages:   httpx.Deref(ri.SupportsImages, false),
 			CachedInputPrice: cloneInt64(ri.CachedInputPrice),
 			InputPrice:       cloneInt64(ri.InputPrice),
 			OutputPrice:      cloneInt64(ri.OutputPrice),

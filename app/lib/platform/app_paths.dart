@@ -13,15 +13,10 @@ class AppPaths {
   const AppPaths(this.filesDir, {required this.cacheDir});
 
   /// 应用私有目录下的条目名：空间目录、空间指针与各派生目录。
-  ///
-  /// 0.2.0 的单体布局清理按这几个名字认条目，名字只在这里定义一处，
-  /// platform/legacy_layout.dart 不另抄一份。
   static const String spacesDirName = 'spaces';
   static const String activeSpaceFileName = 'active_space';
   static const String spaceLabelFileName = 'space_label';
   static const String vectorIndexDirName = 'vector_index';
-  static const String restorePointsDirName = 'restore_points';
-  static const String dataVersionsDirName = 'data_versions';
 
   final String filesDir;
 

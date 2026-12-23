@@ -10,13 +10,6 @@ enum EmbeddingShareScope {
 
   final String value;
   final String label;
-
-  static EmbeddingShareScope fromValue(String? value) {
-    return EmbeddingShareScope.values.firstWhere(
-      (scope) => scope.value == value,
-      orElse: () => EmbeddingShareScope.off,
-    );
-  }
 }
 
 /// 嵌入来源：登录后走知新服务，或者本机哈希。
@@ -28,13 +21,7 @@ enum EmbeddingProvider {
 
   final String value;
 
-  /// 按持久化取值解析嵌入来源；缺失或不认识的取值落回知新服务。
-  static EmbeddingProvider fromValue(Object? value) {
-    for (final provider in values) {
-      if (provider.value == value) return provider;
-    }
-    return EmbeddingProvider.server;
-  }
+  static EmbeddingProvider fromValue(String value) => values.byName(value);
 }
 
 /// 语义索引的配置。
@@ -83,8 +70,6 @@ class EmbeddingConfig {
   EmbeddingModelSpec get spec => EmbeddingModelSpec(
     id: provider == 'local' ? 'local-hash-v1' : model.trim(),
     dim: dim,
-    // 文本处理版本由当前代码决定；旧配置里保存的版本不能让切片规则升级失效。
-    textVersion: semanticTextVersion,
     provider: provider,
   );
 
@@ -98,21 +83,33 @@ class EmbeddingConfig {
   };
 
   static EmbeddingConfig? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final dim = value['dim'];
-    return EmbeddingConfig(
-      enabled: value['enabled'] == true,
-      provider: EmbeddingProvider.fromValue(value['provider']).value,
-      model: (value['model'] as String?) ?? '',
-      dim: dim is int && dim > 0 ? dim : 1024,
-      shareScope: EmbeddingShareScope.fromValue(
-        value['share_scope'] as String?,
-      ),
-      materialIds: [
-        if (value['material_ids'] is List)
-          for (final id in value['material_ids'] as List)
-            if (id is String && id.isNotEmpty) id,
-      ],
-    );
+    if (value
+        case {
+          'enabled': final bool enabled,
+          'provider': final String provider,
+          'model': final String model,
+          'dim': final int dim,
+          'share_scope': final String scope,
+          'material_ids': final List ids,
+        }
+        when value.length == 6 && dim > 0) {
+      final shareScope = EmbeddingShareScope.values
+          .where((item) => item.value == scope)
+          .firstOrNull;
+      if (shareScope == null ||
+          !EmbeddingProvider.values.any((item) => item.value == provider) ||
+          ids.any((id) => id is! String || id.isEmpty)) {
+        return null;
+      }
+      return EmbeddingConfig(
+        enabled: enabled,
+        provider: provider,
+        model: model,
+        dim: dim,
+        shareScope: shareScope,
+        materialIds: ids.cast<String>(),
+      );
+    }
+    return null;
   }
 }

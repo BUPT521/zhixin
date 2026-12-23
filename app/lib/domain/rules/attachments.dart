@@ -24,9 +24,8 @@ String assetRelativePath(String hash) {
 }
 
 /// 归档包内附件条目的统一正斜杠路径（跨平台兼容 Windows 与 Unix）。
-String assetZipPath(String hash, {bool sharded = false}) {
+String assetZipPath(String hash) {
   final cleaned = hash.trim();
-  if (!sharded) return '$assetsDirName/$cleaned';
   final prefix = cleaned.length >= 2 ? cleaned.substring(0, 2) : '__';
   return '$assetsDirName/$prefix/$cleaned';
 }

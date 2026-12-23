@@ -38,11 +38,8 @@ import (
 const (
 	// SyncProtocolVersion 是服务端 Sync v2 同步协议版本（ADR-0125）。
 	SyncProtocolVersion = 2
-	// ClientSchemaVersion 是本版服务端认识的最新客户端库结构版本（ADR-0102、docs/01）。
-	ClientSchemaVersion = 43
-	// MinClientSchemaVersion 是服务端仍然接受的最低客户端库结构版本（ADR-0159）。
-	// 43 更换了表名和材料页主键，不能与 42 互写。
-	MinClientSchemaVersion = 43
+	// ClientSchemaVersion 是同步和备份要求的客户端结构版本。
+	ClientSchemaVersion = syncsvc.ClientSchemaVersion
 )
 
 // attachmentRowPruneInterval 是核对“附件索引行在、对象存储里没有字节”的周期。
@@ -207,12 +204,6 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 与 request_id，不含令牌。
 	authSvc.SetPasswordBudget(cfg.Argon2MemoryBudgetMiB)
 	authSvc.SetMaxSessions(cfg.MaxSessionsPerUser)
-	// 旧 Argon2id 摘要过了配置的升级截止时间之后不再发放密码登录会话，装配处把
-	// 配置里的截止时间注入服务层；零值表示不设截止。
-	authSvc.SetLegacyPasswordDeadline(cfg.LegacyPasswordDeadline)
-	// 没有任何一种已验证登录方式的账号按保留期删除，由 PruneLoop 的每日清理执行
-	// （ADR-0037）；必须在 PruneLoop 之前设置，因为它在启动时就会先清一次。
-	authSvc.SetUnverifiedKeep(cfg.UnverifiedKeepDays)
 	// 内测期间注册只接受配置的邮箱后缀（ADR-0085）；空清单表示不限制，装配处
 	// 不再额外判断，服务层按清单精确匹配。
 	domains := cfg.RegisterEmailDomains
@@ -247,8 +238,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	codeLimits := newLimiter(cfg.CodeRatePerSecond, cfg.CodeBurst, cfg.RateLimitKeys)
 	feedbackLimits := newLimiter(cfg.FeedbackRatePerSecond, cfg.FeedbackBurst, cfg.RateLimitKeys)
 	telemetryLimits := newLimiter(cfg.TelemetryRatePerSecond, cfg.TelemetryBurst, cfg.RateLimitKeys)
-	// 注册也是公开入口，除按来源地址的桶之外再有一层实例级上限：未确认邮箱的
-	// 账号同样会占着邮箱与账号行（ADR-0037）。
+	// 注册除按来源地址限流外还设有实例级上限（ADR-0037）。
 	registerGlobal := newLimiter(cfg.RegisterGlobalRatePerSecond, cfg.RegisterGlobalBurst, cfg.RateLimitKeys)
 	// 反馈与匿名上报除按地址限流外还有全局写入上限，换地址也刷不满表。
 	feedbackGlobal := newLimiter(cfg.FeedbackGlobalRatePerSecond, cfg.FeedbackGlobalBurst, cfg.RateLimitKeys)
@@ -284,9 +274,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 一律放行的实现（ADR-0037）。
 	authHandler.SetRegisterGlobalLimiter(registerGlobal)
 
-	// 快照登记要核对“这个哈希是这个账号的附件”，查询由附件存储提供：构造时
-	// 必填，不静默接受一个查不到归属的哈希（ADR-0043）。同步只认 SyncProtocolVersion。
-	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, ClientSchemaVersion, MinClientSchemaVersion).
+	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, ClientSchemaVersion).
 		SetMaxPullBytes(cfg.SyncPullMaxBytes).
 		SetAttachmentGrace(cfg.AttachmentOrphanGrace).
 		SetLogger(log)
@@ -298,7 +286,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
 	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
 	// 附件前缀的遗留字节由 blobs 包的对账负责，备份包只管备份。
-	backupSvc := backup.NewService(st.Backups, st.Objects, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion, MinClientSchemaVersion)
+	backupSvc := backup.NewService(st.Backups, st.Objects, cfg.MaxBackupBytes, cfg.BackupsKept, ClientSchemaVersion)
 	backupSvc.SetReconcileInterval(cfg.BackupReconcileInterval)
 	backupSvc.SetReconcileEnabled(cfg.ReconcileEnabled)
 	backupSvc.SetLogger(log)
@@ -406,10 +394,8 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 			blobUploads.PurgeUser(auth.MustPrincipal(r.Context()).UserID)
 			purgeHandler.Purge(w, r)
 		},
-		schemaVersion:          ClientSchemaVersion,
-		minClientSchemaVersion: MinClientSchemaVersion,
-		backupSchemaVersion:    ClientSchemaVersion,
-		ready:                  cachedReadiness(ctx, st.Ready),
+		schemaVersion: ClientSchemaVersion,
+		ready:         cachedReadiness(ctx, st.Ready),
 	}
 
 	// 协议页面是公开的纯文本与 HTML，不经过生成的路由与鉴权，直接挂在 mux 上；

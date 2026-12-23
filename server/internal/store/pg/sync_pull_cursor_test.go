@@ -122,7 +122,7 @@ func TestPullPageByteBudget(t *testing.T) {
 
 // TestPullPageAfterReset 核对重基线之后的拉取：Reset 推进世代并清空行与设备名册，
 // 旧世代客户端带着旧游标来拉时得到 ResetRequired 并从第一行重新开始；旧世代推送
-// 仍按世代不一致拒绝；标成旧基线的账号读写都返回 ErrLegacyBaseline。
+// 仍按世代不一致拒绝。
 func TestPullPageAfterReset(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -172,16 +172,5 @@ func TestPullPageAfterReset(t *testing.T) {
 	// 比服务端新的世代仍然拒绝。
 	if _, err := st.PullPage(ctx, "u1", 0, 3, 10, 0); !errors.Is(err, syncsvc.ErrGenerationMismatch) {
 		t.Fatalf("更新的世代应被拒绝：%v", err)
-	}
-
-	// 标成旧基线的账号：拉取与推送都要求先完成基线迁移。
-	if _, err := st.pool.Exec(ctx, `UPDATE sync_account SET legacy_baseline = true WHERE user_id = 'u1'`); err != nil {
-		t.Fatalf("mark legacy: %v", err)
-	}
-	if _, err := st.PullPage(ctx, "u1", 0, 2, 10, 0); !errors.Is(err, syncsvc.ErrLegacyBaseline) {
-		t.Fatalf("旧基线账号拉取应返回 ErrLegacyBaseline：%v", err)
-	}
-	if _, err := st.Push(ctx, "u1", 2, nil, ""); !errors.Is(err, syncsvc.ErrLegacyBaseline) {
-		t.Fatalf("旧基线账号推送应返回 ErrLegacyBaseline：%v", err)
 	}
 }

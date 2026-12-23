@@ -1139,7 +1139,7 @@ func TestPostgresPurchaseEntriesAreIdempotent(t *testing.T) {
 }
 
 // TestPostgresRefusesToStartWithoutThePurchaseIdempotencyColumns 守住部署顺序：购买
-// 入口缺幂等键的新列时启动直接失败，让自动部署回滚（ADR-0074）。
+// 入口缺少幂等键时拒绝启动（ADR-0074）。
 func TestPostgresRefusesToStartWithoutThePurchaseIdempotencyColumns(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

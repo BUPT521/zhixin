@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -72,6 +73,25 @@ void main() {
     expect(wrongTypes.stage, OnboardingStage.login);
   });
 
+  test('缺少步骤、步骤未知或版本类型错误时不能恢复联网授权', () async {
+    final store = OnboardingStore(directory.path);
+    const consent = {
+      'completed': true,
+      'termsVersion': kTermsVersion,
+      'agreed': true,
+    };
+    for (final data in [
+      consent,
+      {...consent, 'stage': 'unknown'},
+      {...consent, 'stage': 'login', 'termsVersion': kTermsVersion + 0.5},
+    ]) {
+      await File(store.path).writeAsString(jsonEncode(data));
+      final record = await store.read();
+      expect(record.consentCurrent, isFalse);
+      expect(OnboardingController.entryFor(record), OnboardingEntry.full);
+    }
+  });
+
   test('须知版本升级之后在首页补一次同意', () async {
     final store = OnboardingStore(directory.path);
     await store.write(
@@ -87,10 +107,7 @@ void main() {
     expect(record.agreed, isTrue);
     expect(record.consentCurrent, isFalse, reason: '同意的是旧版本');
 
-    expect(
-      OnboardingController.entryFor(record, existingUser: false),
-      OnboardingEntry.termsOnly,
-    );
+    expect(OnboardingController.entryFor(record), OnboardingEntry.termsOnly);
   });
 
   test('完成当前版本的引导之后直接进首页', () async {
@@ -99,27 +116,12 @@ void main() {
       termsVersion: kTermsVersion,
       agreed: true,
     );
-    expect(
-      OnboardingController.entryFor(record, existingUser: false),
-      OnboardingEntry.home,
-    );
-    expect(
-      OnboardingController.entryFor(record, existingUser: true),
-      OnboardingEntry.home,
-      reason: '老用户判断不改变已经完成的状态',
-    );
+    expect(OnboardingController.entryFor(record), OnboardingEntry.home);
   });
 
-  test('老用户没有完成标记时在首页补同意，全新安装走完整引导', () async {
+  test('全新安装走完整引导', () async {
     const fresh = OnboardingRecord();
-    expect(
-      OnboardingController.entryFor(fresh, existingUser: true),
-      OnboardingEntry.termsOnly,
-    );
-    expect(
-      OnboardingController.entryFor(fresh, existingUser: false),
-      OnboardingEntry.full,
-    );
+    expect(OnboardingController.entryFor(fresh), OnboardingEntry.full);
   });
 
   test('先在本机用之前先写盘，重开之后从外观看起', () async {
@@ -145,7 +147,7 @@ void main() {
     final saved = await store.read();
     final reopened = OnboardingController(
       store: store,
-      entry: OnboardingController.entryFor(saved, existingUser: false),
+      entry: OnboardingController.entryFor(saved),
       record: saved,
       signedIn: false,
       reportingEnabled: true,

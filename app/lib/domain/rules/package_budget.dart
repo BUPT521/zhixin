@@ -27,9 +27,6 @@ const String dataPackageDatabaseEntry = 'zhixin.db';
 /// 当前数据包的附件前缀。
 const String dataPackageAssetPrefix = 'assets/';
 
-/// 旧格式备份里题目图片的前缀。
-const String dataPackageImagePrefix = 'question_images/';
-
 /// 超过本机接收上限的数据包。[bytes] 是服务端声明的长度，或者边收边数到的
 /// 字节数；调用方用它给出实际大小，不再继续读取整包。
 class DataPackageTooLarge implements Exception {
@@ -129,7 +126,5 @@ class PackageBudget {
     return null;
   }
 
-  bool _isAttachment(String name) =>
-      name.startsWith(dataPackageAssetPrefix) ||
-      name.startsWith(dataPackageImagePrefix);
+  bool _isAttachment(String name) => name.startsWith(dataPackageAssetPrefix);
 }

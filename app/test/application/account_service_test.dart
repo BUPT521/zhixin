@@ -198,8 +198,8 @@ void main() {
 
     final ready = await defaultAccount.checkServer();
     expect(ready.ready, isTrue);
-    expect(ready.schemaVersion, zhixinSyncProtocolVersion);
-    expect(ready.backupSchemaVersion, zhixinSchemaVersion);
+    expect(ready.protocolVersion, zhixinSyncProtocolVersion);
+    expect(ready.schemaVersion, zhixinSchemaVersion);
 
     await defaultAccount.register(
       identifier: 'default@example.com',
@@ -238,8 +238,8 @@ void main() {
     expect(quota.chatUsedPoints, 0);
   });
 
-  test('旧版服务端不带 kind 时按聊天模型处理，不认识的用途跳过', () {
-    expect(ServerModelKind.fromValue(null), ServerModelKind.chat);
+  test('模型缺少用途或用途未知时跳过', () {
+    expect(ServerModelKind.fromValue(null), isNull);
     expect(ServerModelKind.fromValue('embedding'), ServerModelKind.embedding);
     expect(ServerModelKind.fromValue('rerank'), isNull);
   });
@@ -830,16 +830,14 @@ void main() {
     expect(timers.single.isActive, isFalse, reason: '待执行的重试定时器取消');
   });
 
-  test('清除云端数据一次清空备份、提交序列与附件，账号还在', () async {
+  test('清除云端数据一次清空备份、同步行与附件，账号还在', () async {
     final snapshot = await account.register(
       identifier: 'e@example.com',
       password: 'password123',
       code: '123456',
     );
     final userId = snapshot.session!.userId;
-    server.commits[userId] = [
-      {'request_id': 'r1', 'seq': 1},
-    ];
+    server.putSyncedTag(userId);
     server.backups[userId] = [
       FakeBackup(
         meta: {'id': 'backup-1', 'sha256': '', 'size': 0},
@@ -851,7 +849,9 @@ void main() {
     };
     await account.clearCloudData(password: 'password1');
     expect(server.cloudClearRequests, 1);
-    expect(server.commits[userId], isEmpty);
+    expect(server.v2Rows[userId], isNull);
+    expect(server.v2HeadOf(userId), 0);
+    expect(server.v2GenOf(userId), 2);
     expect(server.backups[userId], isNull);
     expect(server.blobs[userId], isNull);
     expect((await account.snapshot()).signedIn, isTrue);
@@ -887,49 +887,16 @@ void main() {
     expect(await preferences.syncState(), isNull);
   });
 
-  test('注册后登录方式未确认，确认验证码之后状态更新', () async {
-    // 注册验证码已经确认了邮箱，这里模拟内测之前创建、还没有确认的旧账号。
-    server.verifyEmailOnRegister = false;
+  test('注册验证码确认邮箱后直接显示已验证的登录方式', () async {
     final snapshot = await account.register(
       identifier: 'g@example.com',
       password: 'password123',
       code: '123456',
     );
-    expect(snapshot.contactVerified, isFalse);
+    expect(snapshot.contactVerified, isTrue);
     // 登录之后立刻读到了资料，账号页因此能直接列出登录方式。
     expect(snapshot.displayLabel, 'g@example.com');
-    final identityId = snapshot.profile!.identities.single.id;
-
-    await account.requestIdentityVerification(identityId);
-    final code = server.codeFor('g@example.com', 'verify_contact');
-    expect(code, isNotNull);
-    await account.confirmIdentityVerification(identityId, code!);
-
-    final refreshed = await account.refreshAccount();
-    expect(refreshed.contactVerified, isTrue);
   });
-
-  test('验证码错误时服务端返回 invalid_code', () async {
-    server.verifyEmailOnRegister = false;
-    final snapshot = await account.register(
-      identifier: 'h@example.com',
-      password: 'password123',
-      code: '123456',
-    );
-    final identityId = snapshot.profile!.identities.single.id;
-    await account.requestIdentityVerification(identityId);
-    await expectLater(
-      account.confirmIdentityVerification(identityId, '000000'),
-      throwsA(
-        isA<ServerProblem>().having(
-          (error) => error.code,
-          'code',
-          'invalid_code',
-        ),
-      ),
-    );
-  });
-
   test('忘记密码重设之后清掉本机会话，旧密码与旧令牌失效', () async {
     await account.register(
       identifier: 'i@example.com',
@@ -967,12 +934,10 @@ void main() {
       code: '123456',
     );
     final userId = snapshot.session!.userId;
-    server.commits[userId] = [
-      {'request_id': 'r1', 'seq': 1},
-    ];
+    server.putSyncedTag(userId);
     await account.deleteAccount(password: 'password123');
     expect((await account.snapshot()).signedIn, isFalse);
-    expect(server.commits.containsKey(userId), isFalse);
+    expect(server.v2Rows.containsKey(userId), isFalse);
   });
 
   test('删除账号时密码错误只提示密码错误，登录状态与账号保留', () async {

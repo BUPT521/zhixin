@@ -20,29 +20,12 @@ func setProductionEnv(t *testing.T, databaseURL string) {
 	t.Setenv("ZHIXIN_BLOB_DIR", t.TempDir())
 }
 
-// TestIsMigrationCommand 守住只有输出 JSON 统计的存量迁移命令把日志改写到标准
-// 错误。
-func TestIsMigrationCommand(t *testing.T) {
-	for name, want := range map[string]bool{
-		"legacy-report":           true,
-		"reencrypt-provider-keys": true,
-		"migrate":                 false,
-		"configure-models":        false,
-		"":                        false,
-	} {
-		if got := isMigrationCommand(name); got != want {
-			t.Errorf("isMigrationCommand(%q) = %v，应为 %v", name, got, want)
-		}
-	}
-}
-
 // TestRunRejectsExtraArguments 核对带多余参数或未知子命令时只报用法，不读配置。
 func TestRunRejectsExtraArguments(t *testing.T) {
 	t.Setenv("ZHIXIN_DATABASE_URL", "")
 	for _, args := range [][]string{
-		{"migrate", "extra"},
 		{"configure-models", "--all"},
-		{"legacy-report", "x"},
+		{"reencrypt-provider-keys", "x"},
 	} {
 		err := run(quietLog(), args)
 		if err == nil || !strings.Contains(err.Error(), "usage:") {
@@ -95,8 +78,6 @@ func TestRunCommandsStopAtUnparsableDatabaseURL(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"迁移命令", []string{"migrate"}},
-		{"存量统计", []string{"legacy-report"}},
 		{"来源密钥重加密", []string{"reencrypt-provider-keys"}},
 		{"主服务", nil},
 	}

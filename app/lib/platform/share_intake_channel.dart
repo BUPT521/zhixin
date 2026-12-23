@@ -27,8 +27,8 @@ class SharePayload {
     this.text,
     this.imagePaths = const <String>[],
     this.file,
-    this.source = ShareIntakeSource.share,
-    this.deliveryId,
+    required this.source,
+    required this.deliveryId,
     this.droppedImageCount = 0,
     this.error,
   });
@@ -37,7 +37,7 @@ class SharePayload {
   final List<String> imagePaths;
   final ShareDocument? file;
   final ShareIntakeSource source;
-  final String? deliveryId;
+  final String deliveryId;
   final int droppedImageCount;
   final ShareIntakeError? error;
 
@@ -56,9 +56,18 @@ class SharePayload {
       '${source.name}|${file?.path ?? ''}|$trimmedText|${imagePaths.join('\n')}|${error?.code ?? ''}';
 }
 
-/// 从宿主传来的参数里解析一次分享或拖拽负载；全部字段为空时返回 null。
+/// 宿主必须标明来源与投递编号。来源无法识别、编号缺失或没有内容时忽略这次投递。
 SharePayload? parseSharePayload(Object? raw) {
   if (raw is! Map) return null;
+  final source = switch (raw['source']) {
+    'share' => ShareIntakeSource.share,
+    'drag' => ShareIntakeSource.drag,
+    _ => null,
+  };
+  final deliveryId = raw['deliveryId'];
+  if (source == null || deliveryId is! String || deliveryId.trim().isEmpty) {
+    return null;
+  }
   final rawText = raw['text'];
   final text = rawText is String && rawText.trim().isNotEmpty
       ? rawText.trim()
@@ -71,13 +80,6 @@ SharePayload? parseSharePayload(Object? raw) {
   ];
   final file = _parseShareDocument(raw['file']);
   final error = _parseShareError(raw['error']);
-  final source = raw['source'] == 'drag'
-      ? ShareIntakeSource.drag
-      : ShareIntakeSource.share;
-  final rawDeliveryId = raw['deliveryId'];
-  final deliveryId = rawDeliveryId is String && rawDeliveryId.trim().isNotEmpty
-      ? rawDeliveryId.trim()
-      : null;
   final rawDropped = raw['droppedImageCount'];
   final droppedImageCount = rawDropped is int && rawDropped > 0
       ? rawDropped
@@ -87,7 +89,7 @@ SharePayload? parseSharePayload(Object? raw) {
     imagePaths: file == null ? List.unmodifiable(imagePaths) : const <String>[],
     file: file,
     source: source,
-    deliveryId: deliveryId,
+    deliveryId: deliveryId.trim(),
     droppedImageCount: droppedImageCount,
     error: error,
   );
@@ -140,10 +142,7 @@ class ShareIntakeChannel {
 
   void _acceptPayload(SharePayload? payload) {
     if (payload == null) return;
-    final id = payload.deliveryId;
-    if (id != null && !_seenDeliveryIds.add(id)) {
-      return;
-    }
+    if (!_seenDeliveryIds.add(payload.deliveryId)) return;
     if (_seenDeliveryIds.length > 64) {
       _seenDeliveryIds.remove(_seenDeliveryIds.first);
     }

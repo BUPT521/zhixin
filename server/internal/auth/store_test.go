@@ -70,7 +70,7 @@ func TestPostgresResetPasswordIsAtomic(t *testing.T) {
 	if u, err := st.UserByID(ctx, "u1"); err != nil || u.PasswordHash != "new-hash" {
 		t.Fatalf("密码应换成新哈希：%+v %v", u, err)
 	}
-	if got, err := st.Identity(ctx, "u1", ident.ID); err != nil || got.VerifiedAt.IsZero() {
+	if got, err := st.IdentityByIdentifier(ctx, ident.Kind, ident.Identifier); err != nil || got.VerifiedAt.IsZero() {
 		t.Fatalf("收到验证码的登录方式应标为已确认：%+v %v", got, err)
 	}
 	if _, err := st.SessionByAccessHash(ctx, "ah"); !errors.Is(err, ErrNotFound) {

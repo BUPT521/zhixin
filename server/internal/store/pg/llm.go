@@ -202,3 +202,16 @@ func int8Ptr(v pgtype.Int8) *int64 {
 	n := v.Int64
 	return &n
 }
+
+// ReencryptProviderKey 在库里仍是旧密文时把它替换成新密文，返回是否更新了一行。
+// 0 行说明这个来源的密文在这次读取之后被后台改过，调用方应当重新读取再决定，
+// 不能用旧明文覆盖刚保存的新 key。
+func (s *Store) ReencryptProviderKey(ctx context.Context, id, oldSealed, newSealed string) (bool, error) {
+	updated, err := s.q.ReencryptProviderKey(ctx, db.ReencryptProviderKeyParams{
+		NewSealed: newSealed, ID: id, OldSealed: oldSealed,
+	})
+	if err != nil {
+		return false, err
+	}
+	return updated > 0, nil
+}

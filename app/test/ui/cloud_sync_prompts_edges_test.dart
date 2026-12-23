@@ -1,12 +1,11 @@
 // 云端同步确认流程的边界分支：恢复后确认与身份切换、首次同步中断与异机冲突、
-// 世代推进时缺少接收入口、升级前基线空库拦截、以及设备改名键盘提交。
+// 世代推进时缺少接收入口、以及设备改名键盘提交。
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/sync_service.dart';
-import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -28,13 +27,9 @@ class _FakeAccount extends Fake implements AccountService {
 
 class _FakeSyncRepo extends Fake implements SyncRepository {
   ({int lastSeq, int generation}) cursorValue = (lastSeq: 0, generation: 0);
-  bool hasRows = true;
 
   @override
   Future<({int lastSeq, int generation})> cursor() async => cursorValue;
-
-  @override
-  Future<bool> hasLocalRows() async => hasRows;
 }
 
 class _FakeSync extends Fake implements SyncService {
@@ -53,12 +48,9 @@ class _FakeSync extends Fake implements SyncService {
   int? prepareEpoch;
   void Function()? onPrepare;
   bool firstPushMatches = true;
-  Object? syncNowError;
   SyncResult syncNowResult = const SyncResult(pushedCommits: 1);
   SyncResult restoreResult = const SyncResult(pushedCommits: 2);
-  SyncResult legacyResult = const SyncResult(pushedCommits: 3);
   int confirmRestoreCalls = 0;
-  int confirmLegacyCalls = 0;
   int scheduleCalls = 0;
   int syncNowCalls = 0;
   bool? lastConfirmBaseline;
@@ -101,21 +93,9 @@ class _FakeSync extends Fake implements SyncService {
   }
 
   @override
-  Future<SyncResult> confirmLegacyRebaseline(
-    RebaselineConfirmation confirmation,
-  ) async {
-    confirmLegacyCalls++;
-    return legacyResult;
-  }
-
-  @override
   Future<SyncResult> syncNow({bool confirmBaseline = false}) async {
     syncNowCalls++;
     lastConfirmBaseline = confirmBaseline;
-    if (syncNowError case final error?) {
-      syncNowError = null;
-      throw error;
-    }
     return syncNowResult;
   }
 
@@ -132,7 +112,6 @@ SyncStatus _status({
   bool autoSync = true,
   int pendingCommits = 0,
   bool baselineNeedsConfirmation = false,
-  bool legacyBaseline = false,
   bool firstPushInterrupted = false,
   bool restoreNeedsConfirmation = false,
 }) => SyncStatus(
@@ -145,7 +124,6 @@ SyncStatus _status({
   serverHead: 0,
   needsBootstrap: false,
   baselineNeedsConfirmation: baselineNeedsConfirmation,
-  legacyBaseline: legacyBaseline,
   firstPushInterrupted: firstPushInterrupted,
   restoreNeedsConfirmation: restoreNeedsConfirmation,
 );
@@ -339,38 +317,6 @@ void main() {
     expect(sync.syncNowCalls, 1);
     expect(sync.lastConfirmBaseline, isTrue);
     expect(result?.pushedCommits, 1);
-  });
-
-  testWidgets('syncNow 返回旧基线冲突时就地转入重建确认，空库时直接拦截', (tester) async {
-    sync
-      ..nextStatus = _status()
-      ..syncNowError = const SyncLegacyBaseline()
-      ..nextState = const ServerSyncState(
-        head: 6,
-        generation: 1,
-        schemaVersion: 1,
-        protocolVersion: 2,
-      );
-
-    await pumpRunner(
-      tester,
-      (context) async => result = await runCloudSync(context, sync),
-    );
-    expect(find.text('以本机记录重建云端'), findsOneWidget);
-    expect(find.textContaining('替换云端现有的 6 条记录'), findsOneWidget);
-    await tester.tap(dialogButton('重建云端'));
-    await tester.pumpAndSettle();
-    expect(sync.confirmLegacyCalls, 1);
-    expect(result?.pushedCommits, 3);
-
-    // 本机没有可上传记录时直接抛出面向用户的错误，不弹重建确认。
-    sync.syncNowError = const SyncLegacyBaseline();
-    repo.hasRows = false;
-    caught = null;
-    await tester.tap(find.text('触发'));
-    await tester.pumpAndSettle();
-    expect(caught, isA<UserFailure>());
-    expect((caught as UserFailure).message, contains('本机没有可上传的学习记录'));
   });
 
   testWidgets('设备改名支持键盘提交，开启自动同步的空账号标签回退为当前账号', (tester) async {

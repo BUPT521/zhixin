@@ -12,11 +12,9 @@ import (
 
 func TestWritePrometheusFormatAndCardinality(t *testing.T) {
 	reg := New(BuildInfo{
-		GoVersion:              "go1.27.5",
-		SchemaVersion:          42,
-		MinClientSchemaVersion: 42,
-		SyncProtocolVersion:    2,
-		BackupSchemaVersion:    42,
+		GoVersion:           "go1.27.5",
+		SchemaVersion:       42,
+		SyncProtocolVersion: 2,
 	})
 	reg.SetDBStats(func() DBStats {
 		return DBStats{
@@ -45,7 +43,7 @@ func TestWritePrometheusFormatAndCardinality(t *testing.T) {
 	reg.InFlightDec()
 
 	for _, want := range []string{
-		`zhixin_build_info{backup_schema_version="42",go_version="go1.27.5",min_client_schema_version="42",schema_version="42",sync_protocol_version="2"} 1`,
+		`zhixin_build_info{go_version="go1.27.5",schema_version="42",sync_protocol_version="2"} 1`,
 		`zhixin_http_requests_in_flight 1`,
 		`zhixin_http_requests_total{method="GET",route="GET /v1/backups",status="200"} 2`,
 		`zhixin_http_requests_total{method="OTHER",route="unmatched",status="200"} 1`,

@@ -45,13 +45,7 @@ EvidenceHit hitForCandidate(
   StoredVector candidate, {
   required bool semantic,
 }) {
-  final kind = switch (locator.kind) {
-    'material_page' => EvidenceKind.materialPage,
-    'question' => EvidenceKind.question,
-    'answer' || 'attempt' => EvidenceKind.answer,
-    'message' => EvidenceKind.message,
-    _ => EvidenceKind.message,
-  };
+  final kind = EvidenceKind.fromValue(locator.kind);
   return EvidenceHit(
     kind: kind,
     identity: locator.sourceKey,

@@ -32,12 +32,6 @@ func (a testAPI) PostV1AuthRegisterVerification(w http.ResponseWriter, r *http.R
 func (a testAPI) PostV1AuthLogin(w http.ResponseWriter, r *http.Request)   { a.h.Login(w, r) }
 func (a testAPI) PostV1AuthRefresh(w http.ResponseWriter, r *http.Request) { a.h.Refresh(w, r) }
 func (a testAPI) PostV1AuthLogout(w http.ResponseWriter, r *http.Request)  { a.h.Logout(w, r) }
-func (a testAPI) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string) {
-	a.h.RequestIdentityVerification(w, r, id)
-}
-func (a testAPI) PostV1MeIdentitiesIdVerificationConfirm(w http.ResponseWriter, r *http.Request, id string) {
-	a.h.ConfirmIdentityVerification(w, r, id)
-}
 func (a testAPI) PostV1AuthPasswordForgot(w http.ResponseWriter, r *http.Request) {
 	a.h.ForgotPassword(w, r)
 }
@@ -66,7 +60,7 @@ func newTestServer(t *testing.T) *testutil.Client {
 	return c
 }
 
-// handlerMailer 是处理器用例共用的假发信器：注册、确认登录方式与找回密码都往里
+// handlerMailer 是处理器用例共用的假发信器：注册、登录与找回密码都往里
 // 投递，用例从最后一条取出验证码。每个构造函数开头清空，验证码不会串到下一个用例。
 var handlerMailer = &fakeMailer{}
 
@@ -109,7 +103,7 @@ func registerAccount(t *testing.T, c *testutil.Client, email, password string) s
 }
 
 // createUnverifiedAccount 直接在存储里写入一个还没有确认邮箱的账号，供用例覆盖
-// 旧账号的确认登录方式与找回密码流程：新注册的账号创建时已经确认过邮箱。
+// 邮箱未验证时的找回密码流程：新注册的账号创建时已经确认过邮箱。
 func createUnverifiedAccount(t *testing.T, svc *Service, email, password string) {
 	t.Helper()
 	hash, err := HashPassword(password)
@@ -317,10 +311,8 @@ type meIdentities struct {
 	} `json:"identities"`
 }
 
-func TestHandlerIdentityVerificationAndPasswordReset(t *testing.T) {
+func TestHandlerPasswordReset(t *testing.T) {
 	c, mail, svc := newTestServerWithMail(t)
-	// 注册出来的账号创建时就已经确认过邮箱，这里写一个还没有确认的旧账号，覆盖
-	// 确认登录方式与找回密码的流程。
 	createUnverifiedAccount(t, svc, "a@b.cn", "password1")
 	var tok struct {
 		AccessToken string `json:"access_token"`
@@ -334,30 +326,6 @@ func TestHandlerIdentityVerificationAndPasswordReset(t *testing.T) {
 	if code := c.JSON(http.MethodGet, "/v1/me", tok.AccessToken, nil, &me); code != http.StatusOK ||
 		len(me.Identities) != 1 || me.Identities[0].Kind != "email" || me.Identities[0].Verified {
 		t.Fatalf("me before verification: %d %+v", code, me)
-	}
-	identityPath := "/v1/me/identities/" + me.Identities[0].Id + "/verification"
-	if code := c.JSON(http.MethodPost, identityPath, tok.AccessToken, nil, nil); code != http.StatusNoContent {
-		t.Fatalf("request code: %d", code)
-	}
-	codeValue := mail.lastCode(t)
-	if code := c.JSON(http.MethodPost, identityPath+"/confirm", tok.AccessToken, map[string]string{
-		"code": codeValue,
-	}, nil); code != http.StatusForbidden {
-		t.Fatalf("confirm code: %d", code)
-	}
-	if code := c.JSON(http.MethodGet, "/v1/me", tok.AccessToken, nil, &me); code != http.StatusOK || me.Identities[0].Verified {
-		t.Fatalf("me after verification: %d %+v", code, me)
-	}
-
-	var p testutil.Problem
-	if code := c.JSON(http.MethodPost, identityPath+"/confirm", tok.AccessToken, map[string]string{
-		"code": "000000",
-	}, &p); code != http.StatusBadRequest || p.Code != string(httpx.CodeInvalidCode) {
-		t.Fatalf("wrong code: %d %+v", code, p)
-	}
-	// 别的账号名下的登录方式按不存在处理，不带出别人的联系方式。
-	if code := c.JSON(http.MethodPost, "/v1/me/identities/not-mine/verification", tok.AccessToken, nil, &p); code != http.StatusNotFound || p.Code != string(httpx.CodeNotFound) {
-		t.Fatalf("foreign identity: %d %+v", code, p)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/auth/password/forgot", "", map[string]string{
 		"identifier": "nobody@example.com",

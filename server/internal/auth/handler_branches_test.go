@@ -95,7 +95,7 @@ func TestHandlerLoginCodeAndRefreshRoutes(t *testing.T) {
 		t.Fatalf("login code db err = %d", code)
 	}
 	st.code = func(context.Context, string, string, string) (Code, error) {
-		return Code{Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn", CodeHash: svc.hashCode(PurposeLogin, KindEmail, "a@b.cn", loginCode), ExpiresAt: now.Add(time.Minute)}, nil
+		return Code{Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn", CodeHash: svc.hashCode(PurposeLogin, KindEmail, "a@b.cn", newID(), loginCode), ExpiresAt: now.Add(time.Minute)}, nil
 	}
 	var tok map[string]any
 	if code := c.JSON(http.MethodPost, "/v1/auth/login/code", "", map[string]string{"identifier": "a@b.cn", "code": loginCode, "device_name": "phone"}, &tok); code != http.StatusOK || tok["user_id"] != "u1" {
@@ -128,7 +128,7 @@ func TestHandlerRateLimitBranches(t *testing.T) {
 	h, _, c := setupBranchHandler(t, st)
 	h.byAddr = drainedLimiter("127.0.0.1")
 	h.refreshLimits = drainedLimiter("address:127.0.0.1")
-	h.codeLimits = drainedLimiter("forgot-address:127.0.0.1", "reset-address:127.0.0.1", "identity:u1", "confirm:u1")
+	h.codeLimits = drainedLimiter("forgot-address:127.0.0.1", "reset-address:127.0.0.1")
 	h.clientHost = func(*http.Request) string { return "127.0.0.1" }
 	st.sessionByAccessHash = func(context.Context, string) (Session, error) {
 		return Session{ID: "s1", UserID: "u1", AccessExpires: time.Now().Add(time.Hour)}, nil
@@ -146,8 +146,6 @@ func TestHandlerRateLimitBranches(t *testing.T) {
 		{"/v1/auth/refresh", "", map[string]string{"refresh_token": "r"}},
 		{"/v1/auth/password/forgot", "", map[string]string{"identifier": "a@b.cn"}},
 		{"/v1/auth/password/reset", "", map[string]string{"identifier": "a@b.cn"}},
-		{"/v1/me/identities/0123456789abcdef0123456789abcdef/verification", "tok", nil},
-		{"/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]string{"code": "000000"}},
 	} {
 		if code := c.JSON(http.MethodPost, tc.path, tc.tok, tc.body, nil); code != http.StatusTooManyRequests {
 			t.Fatalf("%s = %d, want 429", tc.path, code)
@@ -171,7 +169,10 @@ func TestHandlerRateLimitBranches(t *testing.T) {
 func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	dbErr := errors.New("db down")
-	legacyHash := makeLegacyHash("password1")
+	passwordHash, err := HashPassword("password1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	st := &stubStore{}
 	h, svc, c := setupBranchHandler(t, st)
 	svc.now = func() time.Time { return now }
@@ -202,11 +203,6 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	check(http.MethodPost, "/v1/auth/register/verification", "", map[string]string{"identifier": "a@b.cn"}, 429)
 
 	h.SetLoginFailLimiter(httpx.New(rate.Limit(0), 1, 0))
-	svc.SetLegacyPasswordDeadline(now)
-	st.userByIdentifier = func(context.Context, string, string) (User, error) {
-		return User{ID: "u1", PasswordHash: legacyHash}, nil
-	}
-	check(http.MethodPost, "/v1/auth/login", "", map[string]string{"identifier": "a@b.cn", "password": "password1"}, 403)
 	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, dbErr }
 	check(http.MethodPost, "/v1/auth/login", "", map[string]string{"identifier": "a@b.cn", "password": "password1"}, 500)
 
@@ -237,15 +233,11 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	check(http.MethodGet, "/v1/me", "tok", nil, 401)
 	st.userByID = func(context.Context, string) (User, error) { return User{}, dbErr }
 	check(http.MethodGet, "/v1/me", "tok", nil, 500)
-	check(http.MethodPost, "/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]any{"bad": 1}, 400)
-	check(http.MethodPost, "/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]string{"code": "000000"}, 404)
-	st.identity = func(context.Context, string, string) (Identity, error) { return Identity{}, dbErr }
-	check(http.MethodPost, "/v1/me/identities/0123456789abcdef0123456789abcdef/verification/confirm", "tok", map[string]string{"code": "000000"}, 500)
 	st.keysByUser = func(context.Context, string) ([]APIKey, error) { return nil, dbErr }
 	check(http.MethodGet, "/v1/me/api-keys", "tok", nil, 500)
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]any{"bad": 1}, 400)
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]string{"name": "k", "password": "password1"}, 500)
-	st.userByID = func(context.Context, string) (User, error) { return User{ID: "u1", PasswordHash: legacyHash}, nil }
+	st.userByID = func(context.Context, string) (User, error) { return User{ID: "u1", PasswordHash: passwordHash}, nil }
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]string{"name": strings.Repeat("字", 65), "password": "password1"}, 400)
 	st.createKey = func(context.Context, APIKey, string, int) error { return ErrKeyLimit }
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]string{"name": "k", "password": "password1"}, 409)

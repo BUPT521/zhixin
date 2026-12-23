@@ -35,14 +35,6 @@ const (
 	ProviderProtocolDashScope ProviderProtocol = "dashscope"
 )
 
-// normalizeProviderProtocol 把从旧配置读到的空协议按 OpenAI 兼容处理。
-func normalizeProviderProtocol(protocol ProviderProtocol) ProviderProtocol {
-	if protocol == "" {
-		return ProviderProtocolOpenAI
-	}
-	return protocol
-}
-
 // validProviderProtocol 报告协议是否是当前支持的一种。
 func validProviderProtocol(protocol ProviderProtocol) bool {
 	return protocol == ProviderProtocolOpenAI || protocol == ProviderProtocolDashScope
@@ -73,8 +65,7 @@ type Route struct {
 	// MaxBatch 是嵌入时一次发给来源的最多条数，0 表示不拆分。
 	MaxBatch int
 	// SupportsTools 与 SupportsImages 是管理员按实际调用核对过的能力：请求声明了
-	// tools 时只走支持函数调用的路由，输入里带图片时只走支持视觉的路由。默认按
-	// 支持处理，与加筛选之前的行为一致。
+	// tools 时只走支持函数调用的路由，输入里带图片时只走支持视觉的路由。未声明的能力默认关闭。
 	SupportsTools  bool
 	SupportsImages bool
 	// 路由单价，单位微元每百万 token（1 元 = 1,000,000 微元，ADR-0072）。

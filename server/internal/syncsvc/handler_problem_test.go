@@ -22,7 +22,6 @@ func TestSyncMetricOutcome(t *testing.T) {
 		want string
 	}{
 		{"成功", nil, "ok"},
-		{"旧基线冲突", ErrLegacyBaseline, "conflict"},
 		{"世代错配", ErrGenerationMismatch, "conflict"},
 		{"基线已变化", ErrBaselineChanged, "conflict"},
 		{"存储已满", ErrStorageFull, "storage_full"},
@@ -33,7 +32,7 @@ func TestSyncMetricOutcome(t *testing.T) {
 		{"拉取体积超限", ErrPullTooLarge, "invalid"},
 		{"单块超限", ErrRebaselineChunkTooLarge, "invalid"},
 		{"累计超限", ErrRebaselineTooLarge, "invalid"},
-		{"结构版本越界", ErrSchemaVersionOutOfRange, "invalid"},
+		{"结构版本越界", ErrSchemaMismatch, "invalid"},
 		{"存储故障", errors.New("database is down"), "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -246,7 +245,7 @@ func TestHandlerSetMetricsRecordsSyncCounters(t *testing.T) {
 	}
 	c, h, _ := newStubSyncClient(t, st)
 	reg := metrics.New(metrics.BuildInfo{
-		GoVersion: "go1.27.5", SchemaVersion: 43, MinClientSchemaVersion: 42, SyncProtocolVersion: 2,
+		GoVersion: "go1.27.5", SchemaVersion: 43, SyncProtocolVersion: 2,
 	})
 	if got := h.SetMetrics(reg); got != h {
 		t.Fatal("SetMetrics 应返回同一个处理器便于链式装配")

@@ -10,11 +10,6 @@ import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
 
 /// 讨论页精简顶栏：标题居中，右侧只留更多操作菜单。
-///
-/// 开始作答不再占顶栏：消息流里的题目卡负责进入题目页，顶栏留出位置给标题
-/// 与上下文胶囊。更多菜单只放低频操作：查看原文与查找讨论。原先的
-/// “系统学习”只是打开材料页，与查看原文里的“打开完整材料”是同一个去处，
-/// 名字却像要生成学习计划，已去掉；[onStartStudyPlan] 为兼容旧调用处保留。
 class DiscussionHeader extends StatelessWidget {
   const DiscussionHeader({
     super.key,
@@ -24,10 +19,7 @@ class DiscussionHeader extends StatelessWidget {
     required this.hasMessages,
     required this.sending,
     this.onTrack,
-    this.answering = false,
-    this.onStartAnswering,
     required this.onShowSource,
-    this.onStartStudyPlan,
     this.onOpenSearch,
     this.searchOpen = false,
     this.inlineContext,
@@ -44,13 +36,7 @@ class DiscussionHeader extends StatelessWidget {
   final bool sending;
   final VoidCallback? onTrack;
 
-  /// 兼容旧调用处保留的参数：顶栏已不再显示“开始作答 / 继续作答”，作答入口
-  /// 移到消息流的题目卡上，这两个参数不再参与构建。
-  final bool answering;
-  final VoidCallback? onStartAnswering;
-
   final VoidCallback onShowSource;
-  final VoidCallback? onStartStudyPlan;
   final VoidCallback? onOpenSearch;
   final bool searchOpen;
 

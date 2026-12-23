@@ -7,15 +7,6 @@ import 'package:http/testing.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
-/// 契约里提交类型的合法取值。
-const Set<String> _commitKinds = {
-  'edit',
-  'restore',
-  'undo',
-  'system',
-  'migrate',
-};
-
 /// 测试使用的内存 SecretStore：不碰平台通道。
 class MemorySecretStore implements SecretStore {
   MemorySecretStore([Map<String, String>? initial]) : values = {...?initial};
@@ -34,27 +25,21 @@ class MemorySecretStore implements SecretStore {
 
 /// 进程内的假服务端：只实现客户端接云时会用到的路由，按契约返回 JSON 与 problem。
 ///
-/// 测试用来验证登录、令牌刷新、备份、提交序列与附件的往返；服务端自己的行为
+/// 测试用来验证登录、令牌刷新、备份、同步行与附件的往返；服务端自己的行为
 /// 由 server/ 下的 Go 用例覆盖，这里不重复实现业务规则。
 class FakeServer {
   FakeServer({
-    this.schemaVersion = zhixinSyncProtocolVersion,
-    this.backupSchemaVersion = zhixinSchemaVersion,
+    this.protocolVersion = zhixinSyncProtocolVersion,
+    this.schemaVersion = zhixinSchemaVersion,
   });
 
-  final int schemaVersion;
-  final int backupSchemaVersion;
-  int? minClientSchemaVersion;
+  final int protocolVersion;
+  int schemaVersion;
 
   final Map<String, String> _passwords = {};
   final Map<String, String> _userIds = {};
   // 假服务端每个账号只有一条邮箱登录方式，key 是账号 id。
   final Map<String, String> _identityIds = {};
-  final Set<String> _verified = {};
-
-  /// 注册时是否把这枚邮箱标为已确认。默认与服务端一致：注册验证码已经确认了
-  /// 邮箱。覆盖“确认登录方式”界面的用例把它设为假，模拟还没有确认的旧账号。
-  bool verifyEmailOnRegister = true;
   final Map<String, _FakeCode> _codes = {};
   int _nextUser = 1;
   int _nextCode = 100000;
@@ -88,28 +73,16 @@ class FakeServer {
   /// 附件上传先等这个信号再处理，用来模拟上传途中切换实例或账号。
   Future<void>? delayBlobUpload;
 
-  /// 接下来几次推送（`POST /v1/sync/commits`）返回 503 `unavailable`。
-  ///
-  /// 用例用它模拟“拉取成功、推送失败”：断网、限流与三次 409 之后都可能停在
-  /// 这个状态，下一轮同步不能把被覆盖的旧提交再推一次。
+  /// 接下来几次推送（`POST /v2/sync/push`）返回 503 `unavailable`。
   int pushFailures = 0;
 
-  /// 接下来几次成功推送（200）的响应里去掉 `seqs`，只留 `head`。
-  ///
-  /// 用例用它模拟代理或服务端实现不完整：客户端不能把这批提交记成已推送，
-  /// 否则这些提交再也不会重发（契约要求 `seqs` 与请求逐条对应）。
-  int omitPushSeqs = 0;
-
-  /// 收到 `GET /v1/sync/head` 之前调用的回调。
-  ///
-  /// 用例用它模拟“同步途中用户又写了一次”：拉取已经应用、推送还没开始算，
-  /// 这时写下的提交是同步过程中新产生的本机修改。
+  /// 查询 `GET /v2/sync/state` 之前调用的回调。
   Future<void> Function()? onHead;
 
-  /// 收到 `GET /v1/sync/commits`（拉取）之前调用的回调。
+  /// 收到 `GET /v2/sync/pull`（拉取）之前调用的回调。
   Future<void> Function()? onPull;
 
-  /// 收到 `POST /v1/sync/commits`（推送）之前调用的回调。
+  /// 收到 `POST /v2/sync/push`（推送）之前调用的回调。
   Future<void> Function()? onPush;
 
   /// 收到 `POST /v2/sync/rebaseline`（整库重建）处理之前调用的回调。
@@ -117,17 +90,8 @@ class FakeServer {
   /// 用例用它模拟确认之后、服务端事务之前另一端又写入了一次。
   Future<void> Function()? onRebaseline;
 
-  /// 拉取单页最多返回多少条提交；为空时按请求 `limit` 返回。
+  /// 拉取单页最多返回多少条同步行；为空时按请求 `limit` 返回。
   int? pullPageSize;
-
-  /// 调整 `GET /v1/sync/commits` 返回的 JSON 正文；用例用它模拟两页之间发生
-  /// 压缩后的跳号或空序号响应。
-  Map<String, Object?> Function(
-    String userId,
-    int after,
-    Map<String, Object?> body,
-  )?
-  adjustPullBody;
 
   /// 登录请求先等这个信号再处理，用来模拟登录途中切换实例。
   Future<void>? delayLogin;
@@ -143,19 +107,9 @@ class FakeServer {
   /// 删除账号时密码错误的次数；用例据此确认密码错误没有触发令牌刷新重试。
   int deleteAttempts = 0;
 
-  final Map<String, List<Map<String, Object?>>> commits = {};
   final Map<String, List<FakeBackup>> backups = {};
   final Map<String, Map<String, Uint8List>> blobs = {};
 
-  /// 每个账号已经压缩删除到哪个序号：保留下界等于它加一（ADR-0043）。
-  final Map<String, int> trimmedThrough = {};
-
-  /// 每个账号当前登记的快照指针；没有登记时为空。
-  final Map<String, FakeSnapshot> snapshots = {};
-
-  /// 每个账号提交序列使用的同步协议版本与重置代次（ADR-0102）。
-  final Map<String, int> logProtocolVersions = {};
-  final Map<String, int> logGenerations = {};
   final Map<String, int> v2Generations = {};
   final Map<String, int> v2Heads = {};
   final Map<String, Map<String, Map<String, Object?>>> v2Rows = {};
@@ -163,19 +117,33 @@ class FakeServer {
   int v2GenOf(String userId) => v2Generations[userId] ?? 1;
   int v2HeadOf(String userId) => v2Heads[userId] ?? 0;
 
-  /// 每个账号最新上报的业务附件哈希清单（Z11）。
-  final Map<String, Set<String>> assetManifests = {};
-  int assetManifestSyncs = 0;
+  /// 模拟账号有一条云端同步记录，用于核对清空云端与删除账号。
+  void putSyncedTag(String userId) {
+    const stamp = '2026-12-21T10:00:00.000Z';
+    final seq = v2HeadOf(userId) + 1;
+    v2Heads[userId] = seq;
+    v2Rows.putIfAbsent(userId, () => {})['tag|tag-1'] = {
+      'table_name': 'tag',
+      'row_id': 'tag-1',
+      'server_seq': seq,
+      'updated_at': stamp,
+      'payload': {
+        'id': 'tag-1',
+        'name': '微积分',
+        'target_date': null,
+        'is_pinned': 0,
+        'created_at': stamp,
+        'updated_at': stamp,
+        'deleted_at': null,
+      },
+    };
+  }
 
-  /// 每个账号的设备名册，key 是设备标识；按请求头记录最近出现时间与能力。
+  /// 每个账号的设备名册，按请求头中的设备标识记录最近出现时间。
   final Map<String, Map<String, FakeDevice>> devices = {};
 
-  /// 收到的同步请求头，按到达顺序记录：方法、路径、设备标识与能力声明。
-  ///
-  /// 只记录带 `X-Device-Id` 的请求，用例据此核对四个同步请求都带了两个头。
-  final List<
-    ({String method, String path, String deviceId, List<String> capabilities})
-  >
+  /// 按到达顺序记录带设备标识的同步请求。
+  final List<({String method, String path, String deviceId})>
   syncDeviceHeaders = [];
 
   /// 名册里设备的最近出现时间按这个计数递增，用例里的先后顺序因此确定。
@@ -186,14 +154,12 @@ class FakeServer {
     String userId, {
     required String deviceId,
     String alias = '',
-    List<String> capabilities = const ['snapshot'],
     int syncedSeq = 0,
     String lastSeen = '2026-11-20T10:00:00Z',
   }) {
     devices.putIfAbsent(userId, () => {})[deviceId] = FakeDevice(
       deviceId: deviceId,
       alias: alias,
-      capabilities: capabilities,
       syncedSeq: syncedSeq,
       lastSeen: lastSeen,
     );
@@ -207,21 +173,8 @@ class FakeServer {
     return values.take(50).toList();
   }
 
-  /// 收到的快照登记请求次数，用例据此确认有没有重复登记。
-  int snapshotRegistrations = 0;
-
-  /// 接下来几次快照登记返回 503 `unavailable`，用来验证登记失败只记诊断。
-  int snapshotFailures = 0;
-
   /// 接下来几次读取设备名册返回 503 `unavailable`，用来验证读取失败只记诊断。
   int deviceListFailures = 0;
-
-  /// 打开之后快照登记一律返回 409：模拟服务端已有更新的快照。
-  bool snapshotAlwaysConflicts = false;
-
-  /// head 响应里声明的压缩开关，默认打开：压缩关闭时客户端不上传整库快照
-  /// （ADR-0047）。用例按需关掉它来核对客户端确实没有上传与登记。
-  bool compact = true;
 
   /// 单个附件的上限与单账号附件总量上限；为空时不限制，与契约里的两个环境
   /// 变量对应。超限时分别返回 `payload_too_large` 与 `storage_full`。
@@ -278,37 +231,6 @@ class FakeServer {
   /// 打开之后嵌入请求一律返回 429 quota_exceeded。
   bool embeddingQuotaExceeded = false;
 
-  int headOf(String userId) => commits[userId]?.length ?? 0;
-
-  /// 保留下界：第一条仍然可以拉取的序号，没有压缩过时为 1。
-  int earliestSeqOf(String userId) => (trimmedThrough[userId] ?? 0) + 1;
-
-  /// 账号当前快照指针。
-  FakeSnapshot? snapshotOf(String userId) => snapshots[userId];
-
-  /// 模拟保留期到达之后服务端删掉到 [through] 为止的提交。
-  void compactThrough(String userId, int through) {
-    final current = trimmedThrough[userId] ?? 0;
-    if (through > current) trimmedThrough[userId] = through;
-  }
-
-  /// 直接登记一份快照，不经过接口：用例用它构造“云端已经有一份快照”的前置状态。
-  void putSnapshot(
-    String userId, {
-    required int seq,
-    required Uint8List bytes,
-    String? digest,
-  }) {
-    final hash = _sha256Hex(bytes);
-    blobs.putIfAbsent(userId, () => {})[hash] = bytes;
-    snapshots[userId] = FakeSnapshot(
-      seq: seq,
-      sha256: hash,
-      digest: digest ?? _sha256Hex(Uint8List(0)),
-      createdAt: '2026-11-20T10:00:00Z',
-    );
-  }
-
   /// 按登录方式的值取账号 id；假服务端一个账号只有一条邮箱登录方式。
   String userIdOf(String identifier) => _userIds[identifier]!;
 
@@ -328,7 +250,7 @@ class FakeServer {
       return _json(200, {
         'status': 'ready',
         'schema_version': schemaVersion,
-        'backup_schema_version': backupSchemaVersion,
+        'sync_protocol_version': protocolVersion,
       });
     }
     if (method == 'POST' && path == '/v1/auth/register/verification') {
@@ -371,19 +293,19 @@ class FakeServer {
       final installId = (body['install_id'] as String? ?? '').trim();
       if (installId.length < 16) return _problem(400, 'invalid_request');
       actives.add(body);
-      return http.Response('', 204);
+      return _telemetryReceipt();
     }
     if (method == 'POST' && path == '/v1/telemetry/device') {
       final installId = (body['install_id'] as String? ?? '').trim();
       if (installId.length < 16) return _problem(400, 'invalid_request');
       deviceActives.add(body);
-      return http.Response('', 204);
+      return _telemetryReceipt();
     }
     if (method == 'POST' && path == '/v1/telemetry/features') {
       final installId = (body['install_id'] as String? ?? '').trim();
       if (installId.length < 16) return _problem(400, 'invalid_request');
       telemetryFeatures.add(body);
-      return http.Response('', 204);
+      return _telemetryReceipt();
     }
 
     final token = _bearer(request);
@@ -412,7 +334,7 @@ class FakeServer {
             'id': identityId,
             'kind': 'email',
             'identifier': identifier,
-            'verified': _verified.contains(identityId),
+            'verified': true,
           },
         ],
       });
@@ -420,33 +342,6 @@ class FakeServer {
     if (method == 'GET' && path == '/v1/me/api-keys') {
       // 接口密钥的签发与撤销由服务端 Go 用例覆盖，这里只给界面一个空列表。
       return _json(200, {'keys': <Object?>[]});
-    }
-    if (path.startsWith('/v1/me/identities/')) {
-      final rest = path.substring('/v1/me/identities/'.length);
-      final confirm = rest.endsWith('/verification/confirm');
-      final identityId = confirm
-          ? rest.substring(0, rest.length - '/verification/confirm'.length)
-          : rest.substring(0, rest.length - '/verification'.length);
-      // 只认当前账号名下的登录方式，与服务端一致。
-      if (identityId != _identityIds[userId]) {
-        return _problem(404, 'not_found');
-      }
-      final identifier = _identifierOf(userId);
-      if (confirm) {
-        if (!_takeCode(
-          identifier,
-          'verify_contact',
-          body['code'] as String? ?? '',
-        )) {
-          return _problem(400, 'invalid_code');
-        }
-        _verified.add(identityId);
-        return http.Response('', 204);
-      }
-      if (!_verified.contains(identityId)) {
-        _codes['$identifier|verify_contact'] = _newCode();
-      }
-      return http.Response('', 204);
     }
     if (method == 'DELETE' && path == '/v1/me') {
       final matches = _userIds.entries
@@ -461,15 +356,11 @@ class FakeServer {
       }
       _userIds.removeWhere((_, id) => id == userId);
       _passwords.remove(identifier);
-      _verified.remove(_identityIds.remove(userId));
+      _identityIds.remove(userId);
       _codes.removeWhere((key, _) => key.startsWith('$identifier|'));
-      commits.remove(userId);
       backups.remove(userId);
       blobs.remove(userId);
-      trimmedThrough.remove(userId);
-      snapshots.remove(userId);
       devices.remove(userId);
-      refs.remove(userId);
       v2Rows.remove(userId);
       v2Heads.remove(userId);
       v2Generations.remove(userId);
@@ -485,17 +376,10 @@ class FakeServer {
         cloudClearConflicts--;
         return _problem(409, 'conflict');
       }
-      // 一次清空备份、提交序列、附件与遗留对象，可重复调用；账号保留。
+      // 一次清空备份、同步行、附件与设备名册，可重复调用；账号保留。
       backups.remove(userId);
-      commits[userId] = [];
       blobs.remove(userId);
-      trimmedThrough.remove(userId);
-      snapshots.remove(userId);
       devices.remove(userId);
-      refs.remove(userId);
-      logProtocolVersions.remove(userId);
-      logGenerations.remove(userId);
-      assetManifests.remove(userId);
       v2Rows.remove(userId);
       v2Heads.remove(userId);
       v2Generations[userId] = v2GenOf(userId) + 1;
@@ -507,9 +391,8 @@ class FakeServer {
       return _json(200, {
         'head': v2HeadOf(userId),
         'generation': v2GenOf(userId),
-        'schema_version': backupSchemaVersion,
-        'min_client_schema_version': ?minClientSchemaVersion,
-        'sync_protocol_version': schemaVersion,
+        'schema_version': schemaVersion,
+        'sync_protocol_version': protocolVersion,
       });
     }
     if (method == 'POST' && path == '/v2/sync/push') {
@@ -648,15 +531,6 @@ class FakeServer {
       v2Heads[userId] = seq;
       return _json(200, {'head': seq, 'generation': nextGen});
     }
-    if (method == 'DELETE' && path == '/v1/sync/commits') {
-      commits[userId] = [];
-      trimmedThrough.remove(userId);
-      snapshots.remove(userId);
-      logProtocolVersions.remove(userId);
-      logGenerations[userId] = (logGenerations[userId] ?? 0) + 1;
-      assetManifests.remove(userId);
-      return http.Response('', 204);
-    }
     if (path == '/v1/sync/devices') {
       _touchDevice(userId, request);
       if (method == 'GET') {
@@ -671,159 +545,6 @@ class FakeServer {
       if (method == 'PUT') {
         return _renameDevice(userId, body);
       }
-    }
-    if (path == '/v1/sync/refs') {
-      if (method == 'GET') {
-        final rows = refs[userId] ?? const <String, Map<String, Object?>>{};
-        return _json(200, {
-          'refs': [
-            for (final row in rows.values) {...row},
-          ],
-        });
-      }
-      if (method == 'PUT') {
-        return _putRef(userId, body);
-      }
-    }
-    if (path == '/v1/sync/snapshot') {
-      if (method == 'GET') {
-        return _json(200, _syncHeadBody(userId));
-      }
-      if (method == 'PUT') {
-        _touchDevice(userId, request);
-        return _registerSnapshot(userId, body);
-      }
-    }
-    if (path == '/v1/sync/assets' && method == 'PUT') {
-      _touchDevice(userId, request);
-      return _syncAssetsManifest(userId, body);
-    }
-    if (method == 'GET' && path == '/v1/sync/head') {
-      _touchDevice(userId, request);
-      await onHead?.call();
-      return _json(200, _syncHeadBody(userId));
-    }
-    if (method == 'GET' && path == '/v1/sync/commits') {
-      _touchDevice(userId, request);
-      await onPull?.call();
-      final after =
-          int.tryParse(request.url.queryParameters['after'] ?? '0') ?? 0;
-      final limit =
-          int.tryParse(request.url.queryParameters['limit'] ?? '200') ?? 200;
-      final log = commits[userId] ?? const [];
-      final earliest = earliestSeqOf(userId);
-      if (after + 1 < earliest) {
-        // 客户端要的下一条已经被压缩删掉：按契约返回 410，extra 带上快照。
-        final snapshot = snapshots[userId];
-        return _problem(
-          410,
-          'history_compacted',
-          extra: {
-            'after': after,
-            'earliest_seq': earliest,
-            'head': log.length,
-            if (snapshot != null) ...{
-              'snapshot_seq': snapshot.seq,
-              'snapshot_sha256': snapshot.sha256,
-              'snapshot_digest': snapshot.digest,
-            },
-          },
-        );
-      }
-      _advanceDeviceByPull(userId, request);
-      final effectiveLimit = pullPageSize != null && pullPageSize! < limit
-          ? pullPageSize!
-          : limit;
-      final slice = [
-        for (final commit in log)
-          if ((commit['seq']! as int) > after &&
-              (commit['seq']! as int) >= earliest)
-            commit,
-      ].take(effectiveLimit).toList();
-      final body = <String, Object?>{
-        ..._syncHeadBody(userId),
-        'commits': slice,
-        'has_more':
-            slice.isNotEmpty &&
-            (slice.last['seq']! as int) < (log.last['seq']! as int? ?? 0),
-      };
-      return _json(200, adjustPullBody?.call(userId, after, body) ?? body);
-    }
-    if (method == 'POST' && path == '/v1/sync/commits') {
-      if (onPush != null) await onPush!();
-      _touchDevice(userId, request);
-      if (pushFailures > 0) {
-        pushFailures--;
-        return _problem(503, 'unavailable');
-      }
-      final base = (body['base_seq'] as num?)?.toInt() ?? 0;
-      final incoming = [
-        for (final item in (body['commits'] as List? ?? const []))
-          (item as Map).cast<String, Object?>(),
-      ];
-      // 提交类型是契约的必填字段，取值与客户端一致；缺字段或未知取值按服务端
-      // 的口径返回 400（审查 S23、V18）。
-      for (final commit in incoming) {
-        if (!_commitKinds.contains(commit['kind'])) {
-          return _problem(400, 'invalid_request');
-        }
-      }
-      final currentLogVersion = logProtocolVersions[userId] ?? 0;
-      for (final commit in incoming) {
-        final v = (commit['schema_version'] as num?)?.toInt() ?? 0;
-        if (currentLogVersion != 0 && v != currentLogVersion) {
-          return _problem(
-            409,
-            'conflict',
-            extra: {
-              'reason': 'schema_rebaseline',
-              'log_schema_version': currentLogVersion,
-            },
-          );
-        }
-      }
-      final log = commits.putIfAbsent(userId, () => []);
-      final stored = {
-        for (final commit in log)
-          commit['uid']! as String: commit['seq']! as int,
-      };
-      final fresh = [
-        for (final commit in incoming)
-          if (!stored.containsKey(commit['uid'])) commit,
-      ];
-      final deviceId = (request.headers['x-device-id'] ?? '').trim();
-      if (fresh.isEmpty) {
-        // 整批都是重放：回当前 head 与每条提交原来的序号，位置只按 base 推进。
-        if (deviceId.isNotEmpty) {
-          _advanceDevice(userId, deviceId, base, toHead: false);
-        }
-        return _pushResponse({
-          'head': log.length,
-          'seqs': [for (final commit in incoming) stored[commit['uid']]],
-        });
-      }
-      if (base != log.length) {
-        return _problem(409, 'conflict', extra: {'head': log.length});
-      }
-      final seqs = <int>[];
-      for (final commit in incoming) {
-        final uid = commit['uid']! as String;
-        final known = stored[uid];
-        if (known != null) {
-          seqs.add(known);
-          continue;
-        }
-        final seq = log.length + 1;
-        stored[uid] = seq;
-        log.add({...commit, 'seq': seq});
-        seqs.add(seq);
-        final v = (commit['schema_version'] as num?)?.toInt() ?? 0;
-        if (v > 0) logProtocolVersions[userId] = v;
-      }
-      if (deviceId.isNotEmpty) {
-        _advanceDevice(userId, deviceId, base, toHead: true);
-      }
-      return _pushResponse({'head': log.length, 'seqs': seqs});
     }
     if (path == '/v1/blobs/exists' && method == 'POST') {
       blobExistsRequests++;
@@ -923,14 +644,14 @@ class FakeServer {
         }
         final bytes = Uint8List.fromList(request.bodyBytes);
         final sha = request.headers['x-content-sha256'] ?? '';
-        if (request.headers['x-schema-version'] != '$backupSchemaVersion') {
+        if (request.headers['x-schema-version'] != '$schemaVersion') {
           return _problem(400, 'invalid_request');
         }
         final meta = {
           'id': 'backup-${(_backupSeq++)}',
           'sha256': sha,
           'size': bytes.length,
-          'schema_version': backupSchemaVersion,
+          'schema_version': schemaVersion,
           // 设备名按 UTF-8 百分号编码放在头里，与服务端一样解码后保存。
           'device_name': Uri.decodeComponent(
             request.headers['x-device-name'] ?? '',
@@ -986,7 +707,7 @@ class FakeServer {
           200,
           headers: {
             'x-content-sha256': list[index].meta['sha256']! as String,
-            'x-schema-version': '$backupSchemaVersion',
+            'x-schema-version': '$schemaVersion',
           },
         );
       }
@@ -1049,24 +770,29 @@ class FakeServer {
     return _problem(404, 'not_found');
   }
 
+  http.Response _telemetryReceipt() {
+    final now = DateTime.now().toUtc();
+    final next = DateTime.utc(now.year, now.month, now.day + 1);
+    return http.Response(
+      '',
+      204,
+      headers: {
+        'x-zhixin-day': now.toIso8601String().substring(0, 10),
+        'x-zhixin-day-remaining-seconds': '${next.difference(now).inSeconds}',
+      },
+    );
+  }
+
   int _backupSeq = 1;
 
-  /// 记录一次带设备标识的请求并更新名册：最近出现时间写成服务端当前时间，
-  /// 能力声明整组替换，别名保持不变；没有设备标识的请求不算同步请求。
+  /// 更新名册中的最近出现时间，保留设备别名。
   void _touchDevice(String userId, http.Request request) {
     final deviceId = (request.headers['x-device-id'] ?? '').trim();
     if (deviceId.isEmpty) return;
-    final capabilities = [
-      for (final value in (request.headers['x-sync-capabilities'] ?? '').split(
-        ',',
-      ))
-        if (value.trim().isNotEmpty) value.trim(),
-    ];
     syncDeviceHeaders.add((
       method: request.method,
       path: request.url.path,
       deviceId: deviceId,
-      capabilities: capabilities,
     ));
     final lastSeen = DateTime.utc(
       2026,
@@ -1082,37 +808,11 @@ class FakeServer {
       roster[deviceId] = FakeDevice(
         deviceId: deviceId,
         alias: '',
-        capabilities: capabilities,
         lastSeen: lastSeen,
       );
       return;
     }
-    existing.capabilities = capabilities;
     existing.lastSeen = lastSeen;
-  }
-
-  /// 按请求里的 after 推进设备位置，与真实服务端一致：取较大值、不超过 head。
-  void _advanceDeviceByPull(String userId, http.Request request) {
-    final deviceId = (request.headers['x-device-id'] ?? '').trim();
-    if (deviceId.isEmpty) return;
-    final after =
-        int.tryParse(request.url.queryParameters['after'] ?? '0') ?? 0;
-    _advanceDevice(userId, deviceId, after, toHead: false);
-  }
-
-  /// 推进名册里一台设备的位置：取较大值，不超过当前 head；[toHead] 为真时推到
-  /// 当前 head（确有新提交写入时）。
-  void _advanceDevice(
-    String userId,
-    String deviceId,
-    int base, {
-    required bool toHead,
-  }) {
-    final device = devices[userId]?[deviceId];
-    if (device == null) return;
-    final target = toHead ? headOf(userId) : base;
-    final capped = target > headOf(userId) ? headOf(userId) : target;
-    if (capped > device.syncedSeq) device.syncedSeq = capped;
   }
 
   /// 改别名：只认名册里已有的设备，别名去掉首尾空白后 0–64 字符，空串表示清除。
@@ -1126,92 +826,6 @@ class FakeServer {
     if (device == null) return _problem(404, 'not_found');
     device.alias = alias;
     return _json(200, device.toJson());
-  }
-
-  /// 同步 head、快照查询与拉取响应的公共字段：最新位置、保留下界与快照指针。
-  Map<String, Object?> _syncHeadBody(String userId) {
-    final snapshot = snapshots[userId];
-    return {
-      'head': headOf(userId),
-      'schema_version': schemaVersion,
-      'log_schema_version': logProtocolVersions[userId] ?? 0,
-      'generation': logGenerations[userId] ?? 0,
-      'earliest_seq': earliestSeqOf(userId),
-      'compact': compact,
-      if (snapshot != null) 'snapshot': snapshot.toJson(),
-    };
-  }
-
-  /// 登记快照：校验位置、两个哈希与附件归属，位置比已登记的小时返回 409。
-  http.Response _registerSnapshot(String userId, Map<String, Object?> body) {
-    snapshotRegistrations++;
-    if (snapshotFailures > 0) {
-      snapshotFailures--;
-      return _problem(503, 'unavailable');
-    }
-    final seq = (body['seq'] as num?)?.toInt() ?? 0;
-    final sha = body['sha256'] as String? ?? '';
-    final digest = body['digest'] as String? ?? '';
-    final hex = RegExp(r'^[0-9a-f]{64}$');
-    if (seq < 1 ||
-        seq > headOf(userId) ||
-        !hex.hasMatch(sha) ||
-        !hex.hasMatch(digest)) {
-      return _problem(400, 'invalid_request');
-    }
-    if (!(blobs[userId]?.containsKey(sha) ?? false)) {
-      return _problem(400, 'invalid_request');
-    }
-    final rawHashes = body['asset_hashes'];
-    Set<String>? parsedAssets;
-    if (rawHashes != null) {
-      if (rawHashes is! List) return _problem(400, 'invalid_request');
-      parsedAssets = <String>{};
-      for (final entry in rawHashes) {
-        if (entry is! String || !hex.hasMatch(entry)) {
-          return _problem(400, 'invalid_request');
-        }
-        parsedAssets.add(entry);
-      }
-    }
-    final current = snapshots[userId];
-    if (snapshotAlwaysConflicts || (current != null && seq < current.seq)) {
-      return _problem(
-        409,
-        'conflict',
-        extra: {'snapshot_seq': current?.seq ?? headOf(userId)},
-      );
-    }
-    snapshots[userId] = FakeSnapshot(
-      seq: seq,
-      sha256: sha,
-      digest: digest,
-      createdAt: '2026-11-21T10:00:00Z',
-    );
-    if (parsedAssets != null) assetManifests[userId] = parsedAssets;
-    return _json(200, _syncHeadBody(userId));
-  }
-
-  http.Response _syncAssetsManifest(String userId, Map<String, Object?> body) {
-    assetManifestSyncs++;
-    final seq = (body['seq'] as num?)?.toInt();
-    final rawHashes = body['hashes'];
-    final hex = RegExp(r'^[0-9a-f]{64}$');
-    if (seq == null || seq < 0 || rawHashes is! List) {
-      return _problem(400, 'invalid_request');
-    }
-    if (seq != headOf(userId)) {
-      return _problem(409, 'conflict', extra: {'head': headOf(userId)});
-    }
-    final parsed = <String>{};
-    for (final entry in rawHashes) {
-      if (entry is! String || !hex.hasMatch(entry)) {
-        return _problem(400, 'invalid_request');
-      }
-      parsed.add(entry);
-    }
-    assetManifests[userId] = parsed;
-    return _json(200, _syncHeadBody(userId));
   }
 
   /// 注册的第一步：向还没有注册的邮箱发六位验证码，已经注册过的不再发。
@@ -1249,7 +863,6 @@ class FakeServer {
     _userIds[identifier] = userId;
     _identityIds[userId] = 'identity-$userId';
     // 注册验证码确认的就是这枚邮箱，账号创建时登录方式已经确认。
-    if (verifyEmailOnRegister) _verified.add('identity-$userId');
     return _tokens(userId, body['device_name'] as String? ?? '');
   }
 
@@ -1279,7 +892,7 @@ class FakeServer {
     return http.Response('', 204);
   }
 
-  /// 用验证码登录：验证码对得上才换令牌，用过即作废；登录同时确认登录方式。
+  /// 用验证码登录：验证码对得上才换令牌，用过即作废。
   /// 输错的验证码不消耗那一枚，与真实服务端按次数上限处理一致。
   http.Response _loginWithCode(Map<String, Object?> body) {
     final identifier = (body['identifier'] as String? ?? '')
@@ -1295,57 +908,7 @@ class FakeServer {
       return _problem(400, 'invalid_code');
     }
     _codes.remove('$identifier|login');
-    _verified.add(_identityIds[userId]!);
     return _tokens(userId, body['device_name'] as String? ?? '');
-  }
-
-  /// 命名版本：名字到一行（name、commit_uid、note、updated_at、deleted_at）；按
-  /// 账号分开，墓碑永久保留。
-  final Map<String, Map<String, Map<String, Object?>>> refs = {};
-
-  /// 每个账号当次请求的时间戳计数，用例里的先后顺序因此确定。
-  int _refTicks = 0;
-
-  http.Response _putRef(String userId, Map<String, Object?> body) {
-    final name = (body['name'] as String? ?? '').trim();
-    if (name.isEmpty || name.runes.length > 30) {
-      return _problem(400, 'invalid_request');
-    }
-    final delete = body['delete'] == true;
-    final commitUid = (body['commit_uid'] as String? ?? '').trim();
-    if (!delete && commitUid.isEmpty) return _problem(400, 'invalid_request');
-    final rows = refs.putIfAbsent(userId, () => {});
-    final existing = rows[name];
-    final deletedAt = existing?['deleted_at'] as String?;
-    final now = DateTime.utc(
-      2026,
-      11,
-      22,
-      9,
-    ).add(Duration(seconds: ++_refTicks)).toIso8601String();
-    final sourceUpdatedAt = body['source_updated_at'] as String? ?? now;
-    if (deletedAt != null &&
-        (delete ||
-            !DateTime.parse(sourceUpdatedAt)
-                .isAfter(DateTime.parse(deletedAt)))) {
-      // 比删除时间更早的写入不复活名字：回已存的墓碑。
-      return _json(200, {...existing!});
-    }
-    final live = rows.values.where((row) => row['deleted_at'] == null).length;
-    if (!delete && (existing == null || deletedAt != null) && live >= 200) {
-      return _problem(400, 'invalid_request');
-    }
-    final row = <String, Object?>{
-      'name': name,
-      'commit_uid': delete ? (existing?['commit_uid'] ?? '') : commitUid,
-      'note': delete
-          ? (existing?['note'] ?? '')
-          : (body['note'] as String? ?? ''),
-      'updated_at': now,
-      'deleted_at': delete ? now : null,
-    };
-    rows[name] = row;
-    return _json(200, {...row});
   }
 
   /// 账号的登录方式取值；假服务端一个账号只有一条。
@@ -1422,7 +985,7 @@ class FakeServer {
         .trim()
         .toLowerCase();
     final userId = _userIds[identifier];
-    if (userId != null && _verified.contains(_identityIds[userId])) {
+    if (userId != null) {
       _codes['$identifier|reset_password'] = _newCode();
     }
     return http.Response('', 204);
@@ -1435,7 +998,6 @@ class FakeServer {
     final password = body['new_password'] as String? ?? '';
     final userId = _userIds[identifier];
     if (userId == null ||
-        !_verified.contains(_identityIds[userId]) ||
         password.length < 8 ||
         !_takeCode(
           identifier,
@@ -1492,13 +1054,6 @@ class FakeServer {
     status,
     headers: {'content-type': 'application/json'},
   );
-
-  /// 推送成功的响应；[omitPushSeqs] 置位时去掉 `seqs`，模拟字段缺失的响应。
-  http.Response _pushResponse(Map<String, Object?> body) {
-    if (omitPushSeqs <= 0) return _json(200, body);
-    omitPushSeqs--;
-    return _json(200, {'head': body['head']});
-  }
 
   http.Response _problem(
     int status,
@@ -1558,26 +1113,18 @@ class FakeBackup {
   final Uint8List bytes;
 }
 
-/// 假服务端设备名册里的一台设备：标识、别名、能力声明、已应用位置与最近出现时间。
-///
-/// 契约里能力是布尔字段 `snapshot_capable`，位置是 `synced_seq`；这里保留能力
-/// 名列表只是为了沿用用例里按名字写的断言。
+/// 设备名册中的标识、别名、已应用位置与最近出现时间。
 class FakeDevice {
   FakeDevice({
     required this.deviceId,
     required this.alias,
-    required this.capabilities,
     this.syncedSeq = 0,
     required this.lastSeen,
   });
 
   final String deviceId;
   String alias;
-  List<String> capabilities;
   int syncedSeq;
-
-  /// 是否声明了 snapshot 能力。
-  bool get snapshotCapable => capabilities.contains('snapshot');
 
   /// RFC3339 的 UTC 时间；排序按字符串比较即可。
   String lastSeen;
@@ -1585,31 +1132,8 @@ class FakeDevice {
   Map<String, Object?> toJson() => {
     'device_id': deviceId,
     'alias': alias,
-    'snapshot_capable': snapshotCapable,
     'synced_seq': syncedSeq,
     'last_seen': lastSeen,
-  };
-}
-
-/// 假服务端保存的快照指针：覆盖到的序号、附件哈希、整库摘要与登记时间。
-class FakeSnapshot {
-  const FakeSnapshot({
-    required this.seq,
-    required this.sha256,
-    required this.digest,
-    required this.createdAt,
-  });
-
-  final int seq;
-  final String sha256;
-  final String digest;
-  final String createdAt;
-
-  Map<String, Object?> toJson() => {
-    'seq': seq,
-    'sha256': sha256,
-    'digest': digest,
-    'created_at': createdAt,
   };
 }
 

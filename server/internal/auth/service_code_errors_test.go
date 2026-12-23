@@ -14,7 +14,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
-func TestServiceAccountIdentityAndResetErrorBranches(t *testing.T) {
+func TestServiceAccountAndResetErrorBranches(t *testing.T) {
 	ctx := t.Context()
 	dbErr := errors.New("db failure")
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -36,25 +36,8 @@ func TestServiceAccountIdentityAndResetErrorBranches(t *testing.T) {
 		t.Fatalf("Account Identities db err = %v", err)
 	}
 
-	st.identity = func(context.Context, string, string) (Identity, error) { return Identity{}, dbErr }
-	if err := s.ConfirmIdentityVerification(ctx, Principal{UserID: "u1"}, "i1", "123456"); !errors.Is(err, dbErr) {
-		t.Fatalf("ConfirmIdentityVerification Identity err = %v", err)
-	}
 	s.ConfigureCodes(NewSenders(&fakeMailer{}), []byte("sec"), 10*time.Minute, time.Minute)
-	st.identity = func(context.Context, string, string) (Identity, error) {
-		return Identity{ID: "i1", Kind: KindEmail, Identifier: "a@b.cn"}, nil
-	}
-	st.code = func(context.Context, string, string, string) (Code, error) {
-		return Code{
-			Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeVerifyContact, KindEmail, "a@b.cn", "123456"), ExpiresAt: now.Add(time.Minute),
-		}, nil
-	}
 	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }
-	st.consumeCode = func(context.Context, string, string, string, string, time.Time) (bool, error) { return false, dbErr }
-	if err := s.ConfirmIdentityVerification(ctx, Principal{UserID: "u1"}, "i1", "123456"); !errors.Is(err, dbErr) {
-		t.Fatalf("ConfirmIdentityVerification consumeCode err = %v", err)
-	}
 
 	noMail := NewService(st, time.Hour, 24*time.Hour)
 	if err := noMail.RequestPasswordReset(ctx, "bad"); !errors.Is(err, ErrInvalidInput) {
@@ -87,7 +70,7 @@ func TestServiceAccountIdentityAndResetErrorBranches(t *testing.T) {
 	st.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{
 			Purpose: PurposeResetPassword, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeResetPassword, KindEmail, "a@b.cn", "123456"), ExpiresAt: now.Add(time.Minute),
+			CodeHash: s.hashCode(PurposeResetPassword, KindEmail, "a@b.cn", newID(), "123456"), ExpiresAt: now.Add(time.Minute),
 		}, nil
 	}
 	s.SetPasswordBudget(64)
@@ -102,6 +85,22 @@ func TestServiceAccountIdentityAndResetErrorBranches(t *testing.T) {
 	st.resetPassword = func(context.Context, PasswordReset) error { return ErrInvalidCode }
 	if err := s.ResetPassword(ctx, "a@b.cn", "123456", "password1"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("ResetPassword store ErrInvalidCode err = %v", err)
+	}
+}
+
+func TestCheckCodeRequiresIssuanceID(t *testing.T) {
+	st := &stubStore{}
+	s := NewService(st, time.Hour, 24*time.Hour)
+	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }
+	hash := s.hashCode(PurposeLogin, KindEmail, "a@b.cn", newID(), "123456")
+	_, digest, _ := strings.Cut(hash, ".")
+	for _, malformed := range []string{digest, "." + digest, s.hashCode(PurposeLogin, KindEmail, "a@b.cn", "bad", "123456")} {
+		st.code = func(context.Context, string, string, string) (Code, error) {
+			return Code{CodeHash: malformed, ExpiresAt: s.now().Add(time.Minute)}, nil
+		}
+		if _, err := s.checkCode(t.Context(), PurposeLogin, KindEmail, "a@b.cn", "123456"); !errors.Is(err, ErrInvalidCode) {
+			t.Fatalf("missing or invalid issuance ID: %v", err)
+		}
 	}
 }
 
@@ -221,16 +220,14 @@ func TestServicePasswordBudgetCanceledAndPruneLoop(t *testing.T) {
 		t.Fatalf("verifyPassword err = %v", err)
 	}
 
-	var secBuf, logBuf bytes.Buffer
+	var logBuf bytes.Buffer
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	done := make(chan struct{})
 	st := &stubStore{
 		pruneExpired:     func(context.Context, time.Time, time.Time) error { return errors.New("expired boom") },
-		pruneUnverified:  func(context.Context, time.Time) (int64, error) { return 3, nil },
 		pruneRevokedKeys: func(context.Context, time.Time) (int64, error) { close(done); return 2, nil },
 	}
-	s.SetSecurityLog(slog.New(slog.NewTextHandler(&secBuf, nil)))
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
@@ -247,7 +244,7 @@ func TestServicePasswordBudgetCanceledAndPruneLoop(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("PruneLoop did not exit")
 	}
-	if !strings.Contains(secBuf.String(), "pruned unverified auth users") || !strings.Contains(logBuf.String(), "expired boom") {
-		t.Fatalf("unexpected logs: sec=%q app=%q", secBuf.String(), logBuf.String())
+	if !strings.Contains(logBuf.String(), "pruned revoked api keys") || !strings.Contains(logBuf.String(), "expired boom") {
+		t.Fatalf("unexpected logs: %q", logBuf.String())
 	}
 }

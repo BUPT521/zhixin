@@ -1,7 +1,7 @@
 #!/bin/sh
 # CI 与本地演练：在真实 PostgreSQL 上走一遍备份→加密→回读→解密→恢复，以及上传失败、
-# 重入与旧备份迁移三条支路。本脚本需要能连上的 PostgreSQL（pg_dump、pg_restore、psql、
-# createdb）、openssl 与 python3-cryptography；没有 PostgreSQL 的机器只跑 Python 单测。
+# 重入两条支路。本脚本需要能连上的 PostgreSQL（pg_dump、pg_restore、psql、
+# createdb）与 python3-cryptography；没有 PostgreSQL 的机器只跑 Python 单测。
 #
 # 连接串默认取 ZHIXIN_TEST_DATABASE_URL，没有设置时用
 # postgresql://zhixin_test@localhost:5432/zhixin_test?sslmode=disable。演练新建两个
@@ -46,7 +46,6 @@ trap cleanup EXIT HUP INT TERM
 command -v pg_dump >/dev/null 2>&1 || die "pg_dump not found"
 command -v pg_restore >/dev/null 2>&1 || die "pg_restore not found"
 command -v psql >/dev/null 2>&1 || die "psql not found"
-command -v openssl >/dev/null 2>&1 || die "openssl not found"
 psql -At -d postgres -c 'select 1' >/dev/null 2>&1 \
   || die "cannot connect to PostgreSQL at $pg_host:$pg_port as $pg_user"
 
@@ -72,7 +71,7 @@ create table api_key (user_id text);
 create table auth_code (user_id text);
 create table sync_device (user_id text);
 create table sync_rebaseline_session (user_id text);
-create table sync_account (user_id text primary key references app_user on delete cascade, generation int, legacy_baseline bool default false);
+create table sync_account (user_id text primary key references app_user on delete cascade, generation int, updated_at timestamptz default now());
 create table sync_row (user_id text references app_user on delete cascade, table_name text,row_id text,payload jsonb,deleted_at timestamptz);
 create table backup (user_id text references app_user on delete cascade, id text, sha256 text);
 create table attachment (user_id text references app_user on delete cascade, sha256 text);
@@ -87,8 +86,6 @@ insert into sync_row values ('retained','note','b','{}',null);
 insert into backup values ('cleared','stale','a'),('retained','keep','b');
 insert into attachment values ('cleared','stale'),('retained','keep');
 insert into feedback values ('expired');
-create table schema_migrations (version text primary key, applied_at timestamptz not null default now());
-insert into schema_migrations (version) values ('0001'), ('0002');
 create table llm_provider (id integer primary key, name text not null);
 insert into llm_provider values (1, 'drill-a'), (2, 'drill-b');
 create table llm_model (id integer primary key, name text not null);
@@ -197,6 +194,8 @@ ZHIXIN_PG_RUNAS= sh "$ops/restore-filter.sh" "$srcdb" "$checkdb"
 result=$(psql -X -At -v ON_ERROR_STOP=1 -d "$checkdb" <<'SQL'
 select (select count(*) from app_user)=2 and not exists (select from app_user where id='removed')
  and (select password_hash from app_user where id='retained')='!reset-required'
+ and (select generation from sync_account where user_id='retained')=2
+ and (select generation from sync_account where user_id='cleared')=3
  and (select count(*) from sync_row)=1 and exists (select from sync_row where user_id='retained' and row_id='a')
  and (select count(*) from backup)=1 and exists (select from backup where id='keep')
  and (select count(*) from attachment)=1 and exists (select from attachment where sha256='keep')
@@ -231,31 +230,5 @@ if run_backup > "$work/lock.log" 2> "$work/lock.err"; then
 fi
 grep -q 'another backup run holds' "$work/lock.err" || die "lock contention was not reported"
 wait "$holder"
-
-# 7. 旧备份迁移：把一份旧格式 .dump.enc 解出并重加密，默认保留旧文件；
-#    再迁移第二份并加 --delete-old，旧文件才被删除。
-legacy="$work/legacy"
-mkdir -p "$legacy"
-first=$(find "$work/backup" -maxdepth 1 -type f -name 'zhixin-*.dump' | head -n 1)
-openssl enc -aes-256-cbc -pbkdf2 -salt -in "$first" \
-  -out "$legacy/zhixin-legacy1.dump.enc" -pass "file:$keyfile"
-run_migrate() {
-  env \
-    ZHIXIN_BACKUP_DIR="$legacy" \
-    ZHIXIN_BACKUP_KEY="$keyfile" \
-    "$ops/migrate-legacy-backup.sh" "$@"
-}
-run_migrate
-[ -f "$legacy/zhixin-legacy1.dump.gcm" ] || die "legacy backup was not re-encrypted"
-[ -f "$legacy/zhixin-legacy1.dump.enc" ] || die "old file was deleted without --delete-old"
-python3 -I "$ops/backup_crypt.py" decrypt "$keyfile" \
-  "$legacy/zhixin-legacy1.dump.gcm" "$work/readback.dump"
-cmp -s "$first" "$work/readback.dump" || die "migrated backup differs from the original dump"
-
-openssl enc -aes-256-cbc -pbkdf2 -salt -in "$first" \
-  -out "$legacy/zhixin-legacy2.dump.enc" -pass "file:$keyfile"
-run_migrate --delete-old
-[ -f "$legacy/zhixin-legacy2.dump.gcm" ] || die "legacy backup with --delete-old was not re-encrypted"
-[ ! -e "$legacy/zhixin-legacy2.dump.enc" ] || die "--delete-old did not remove the old file"
 
 echo "backup/encrypt/decrypt/restore drill passed on $pg_host:$pg_port ($srcdb)"

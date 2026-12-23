@@ -17,25 +17,28 @@ import '../support/test_db.dart';
 /// 语义索引配置的入口：保存一次同时写入存储并换掉嵌入来源，页面不再分别调用
 /// 数据层与 `AppScopeState`。
 void main() {
-  test('旧配置里保存的文本处理版本不会阻止按当前版本重建索引', () {
-    final restored = EmbeddingConfig.fromJson({
-      'enabled': true,
-      'provider': 'server',
-      'model': 'zhixin-embedding-v2',
-      'dim': 1024,
-      'share_scope': 'off',
-      'text_version': 'zhixin-text-v2',
-    })!;
-    expect(restored.spec.textVersion, semanticTextVersion);
-    expect(
-      restored.spec.indexKey,
-      const EmbeddingModelSpec(
-        id: 'zhixin-embedding-v2',
-        dim: 1024,
-        provider: 'server',
-      ).indexKey,
-    );
-    expect(restored.toJson().containsKey('text_version'), isFalse);
+  test('配置缺项、包含额外字段或来源无效时不启用嵌入', () {
+    final saved = const EmbeddingConfig(
+      enabled: true,
+      provider: 'server',
+      model: 'zhixin-embedding',
+      shareScope: EmbeddingShareScope.all,
+    ).toJson();
+    for (final invalid in [
+      for (final key in saved.keys) {...saved}..remove(key),
+      {...saved, 'provider': 'remote'},
+      {...saved, 'share_scope': 'unknown'},
+      {...saved, 'dim': 0},
+      {
+        ...saved,
+        'material_ids': ['a', 1],
+      },
+      {...saved, 'text_version': 'unknown'},
+    ]) {
+      final config = EmbeddingConfig.fromJson(invalid);
+      expect(config, isNull);
+      expect(embeddingRuntime(config).client, isNull);
+    }
   });
 
   test('保存配置时写入存储并应用，停用后索引按未配置处理', () async {
@@ -94,24 +97,6 @@ void main() {
     expect(restored.provider, 'server');
     expect(restored.model, 'zhixin-embedding');
     expect(restored.shareScope, EmbeddingShareScope.all);
-    // 不认识的来源按知新服务处理，旧版本写下的自填接口配置也落到这一来源；
-    // 地址与 key 不再保存，读出来自然丢掉。
-    expect(
-      EmbeddingConfig.fromJson({'provider': 'unknown'})!.provider,
-      'server',
-    );
-    final legacy = EmbeddingConfig.fromJson({
-      'enabled': true,
-      'provider': 'remote',
-      'base_url': 'https://embed.example.com/v1',
-      'api_key': 'sk-legacy',
-      'model': 'zhixin-embedding',
-      'dim': 4,
-    })!;
-    expect(legacy.provider, 'server');
-    expect(legacy.toJson().containsKey('base_url'), isFalse);
-    expect(legacy.toJson().containsKey('api_key'), isFalse);
-
     // 测试装配没有给账号服务时，知新服务按不可用处理，不会退回别的地址。
     expect(embeddingRuntime(config).client, isNull);
 

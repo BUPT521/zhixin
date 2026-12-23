@@ -287,7 +287,7 @@ func TestReclaimRespectsRenewedReservationAndSerializesWithRenew(t *testing.T) {
 	}
 }
 
-func TestSyncRowAssetMigrationAndPartialUpdates(t *testing.T) {
+func TestSyncRowAssetsFollowReplacement(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "assets@b.cn"); err != nil {
@@ -299,19 +299,12 @@ func TestSyncRowAssetMigrationAndPartialUpdates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`DROP TRIGGER sync_row_assets_after_write ON sync_row;
- DROP TABLE sync_row_asset;
- DROP INDEX attachment_created_idx;
- DELETE FROM schema_migrations WHERE version IN (19,20)`)
 	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	exec(`INSERT INTO sync_row(user_id,table_name,row_id,server_seq,updated_at,deleted_at,payload)
  VALUES ('u1','material_page','p',1,now(),NULL,jsonb_build_object(
  'image_hash',$1::text,'future_hashes_json',$2::text,'extra_hashes_json',jsonb_build_array($1::text,42),
  'bad_hashes_json','[invalid','nested',jsonb_build_object('preview_hash',$3::text))),
  ('u1','question','q',2,now(),now(),jsonb_build_object('image_hash',$3::text))`, a, `["`+b+`","`+b+`"]`, c)
-	if n, err := st.Migrate(ctx); err != nil || n != 2 {
-		t.Fatalf("migrate %d: %v", n, err)
-	}
 	check := func(want string) {
 		t.Helper()
 		var got string
@@ -330,7 +323,7 @@ func TestSyncRowAssetMigrationAndPartialUpdates(t *testing.T) {
 		}
 	}
 	update(3, `{"title":"edit"}`)
-	check(a + "," + b)
+	check("")
 	update(4, `{"image_hash":null,"extra_hashes_json":[],"future_hashes_json":["`+c+`"]}`)
 	check(c)
 	exec("DELETE FROM sync_row WHERE user_id='u1'")

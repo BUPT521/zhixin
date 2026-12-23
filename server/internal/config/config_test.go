@@ -294,9 +294,6 @@ func TestLoadDefaultsForHardening(t *testing.T) {
 	if cfg.RegisterGlobalRatePerSecond <= 0 || cfg.RegisterGlobalBurst != 10 {
 		t.Fatalf("注册的全局上限默认应开启：%v/%d", cfg.RegisterGlobalRatePerSecond, cfg.RegisterGlobalBurst)
 	}
-	if cfg.UnverifiedKeepDays != 7 {
-		t.Fatalf("未验证账号默认保留 7 天，得到 %d", cfg.UnverifiedKeepDays)
-	}
 	if cfg.BackupReconcileInterval != 24*time.Hour {
 		t.Fatalf("对象存储对账默认每天一次，得到 %v", cfg.BackupReconcileInterval)
 	}
@@ -621,31 +618,6 @@ func TestLoadAdminAndSecretKey(t *testing.T) {
 	}
 }
 
-// 旧密码摘要的升级截止时间来自环境变量，只接受 RFC3339；空值表示不设截止，
-// 写错时拒绝启动。
-func TestLoadLegacyPasswordDeadline(t *testing.T) {
-	cfg, err := Load(env(map[string]string{"ZHIXIN_LEGACY_PASSWORD_DEADLINE": "2027-01-01T00:00:00Z"}))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if want := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC); !cfg.LegacyPasswordDeadline.Equal(want) {
-		t.Fatalf("截止时间应为 %v，得到 %v", want, cfg.LegacyPasswordDeadline)
-	}
-	cfg, err = Load(env(nil))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if !cfg.LegacyPasswordDeadline.IsZero() {
-		t.Fatalf("未配置时不应设截止：%v", cfg.LegacyPasswordDeadline)
-	}
-	for _, raw := range []string{"2027-01-01", "2027-13-01T00:00:00Z", "tomorrow"} {
-		if _, err := Load(env(map[string]string{"ZHIXIN_LEGACY_PASSWORD_DEADLINE": raw})); err == nil ||
-			!strings.Contains(err.Error(), "ZHIXIN_LEGACY_PASSWORD_DEADLINE") {
-			t.Fatalf("%q: want ZHIXIN_LEGACY_PASSWORD_DEADLINE error, got %v", raw, err)
-		}
-	}
-}
-
 // 即刻收的商品 ID 从「即刻收」小程序复制，形态固定；回调地址写错时启动就该拒绝，
 // 而不是等到第一次购买才报错。
 func TestParseNowPay(t *testing.T) {
@@ -759,7 +731,7 @@ func TestRemoteStorageAndMailRequireTLS(t *testing.T) {
 
 func TestUnsignedReleaseDoesNotBlockStartupOrReachClients(t *testing.T) {
 	keys := newReleaseTestKeys(t, "release-2026-12", time.Now())
-	body := `{"releases":[{"platform":"android","version":"0.5.0","build":2,"url":"https://example.test/app.apk","sha256":"` + strings.Repeat("0", 64) + `","signature":"` + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)) + `"}]}`
+	body := `{"releases":[{"key_id":"release-2026-12","platform":"android","version":"0.5.0","build":2,"url":"https://example.test/app.apk","sha256":"` + strings.Repeat("0", 64) + `","signature":"` + base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)) + `"}]}`
 	path := filepath.Join(t.TempDir(), "releases.json")
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
@@ -770,7 +742,7 @@ func TestUnsignedReleaseDoesNotBlockStartupOrReachClients(t *testing.T) {
 		"ZHIXIN_RELEASE_STATE_FILE": filepath.Join(t.TempDir(), "state.json"),
 	}))
 	if err != nil || len(cfg.Releases) != 0 || cfg.ReleaseManifest != nil {
-		t.Fatalf("没有 manifest 的旧清单应记警告并停止下发：%v / %+v", err, cfg.Releases)
+		t.Fatalf("没有 manifest 的清单应记警告并停止下发：%v / %+v", err, cfg.Releases)
 	}
 }
 

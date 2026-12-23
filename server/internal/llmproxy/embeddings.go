@@ -12,7 +12,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -89,14 +88,6 @@ func parseEmbeddingEncodingFormat(raw json.RawMessage) (string, error) {
 	return format, nil
 }
 
-// backgroundWorkload 报告这次请求是不是可以等的后台批次：客户端用请求头
-// X-Zhixin-Workload: batch 标明材料导入、索引重建与补算，其余取值与缺省都按前台
-// 处理，旧客户端因此不受限制。后台批次只能用没有留给前台的那部分并发名额与
-// 内存，占不到时返回 429，由客户端稍后重试。
-func backgroundWorkload(workload *string) bool {
-	return workload != nil && strings.EqualFold(strings.TrimSpace(*workload), "batch")
-}
-
 // parseEmbedding 把提供方返回的一条向量解成浮点数。OpenAI 兼容接口默认返回浮点
 // 数组，请求带 encoding_format=base64 时返回小端序 FP32 的 base64；两种都要能读，
 // 因为客户端可以自己指定编码格式。
@@ -136,8 +127,7 @@ func parseEmbedding(raw json.RawMessage) ([]float32, error) {
 // embeddingOptions 区分两扇门的嵌入请求（ADR-0156 决定 3）：应用门要求 purpose
 // 并保留后台批次头，开放门按标准 OpenAI 形状处理。
 type embeddingOptions struct {
-	// workload 是应用门的 X-Zhixin-Workload，开放门没有这个扩展。
-	workload *string
+	background bool
 	// requirePurpose 为真表示应用门：purpose 必填；开放门省略时按 document 处理。
 	requirePurpose bool
 	// standard 为真表示开放门：429 只按购买积分口径回答。
@@ -148,7 +138,11 @@ type embeddingOptions struct {
 // max_batch 时拆成几批并发发给同一个来源，再按原顺序合并。一批失败时整次请求
 // 换下一个来源重做，所以同一次请求的向量总是来自同一个来源。
 func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.PostV1LlmEmbeddingsParams) {
-	p.embeddings(w, r, embeddingOptions{workload: params.XZhixinWorkload, requirePurpose: true})
+	if params.XZhixinWorkload != "batch" && params.XZhixinWorkload != "query" {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "X-Zhixin-Workload must be query or batch")
+		return
+	}
+	p.embeddings(w, r, embeddingOptions{background: params.XZhixinWorkload == "batch", requirePurpose: true})
 }
 
 // OpenEmbeddings 是开放门的嵌入入口（ADR-0156 决定 3）：只接受模型代理密钥，
@@ -162,7 +156,7 @@ func (p *Proxy) OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
 
 func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddingOptions) {
 	userID := auth.MustPrincipal(r.Context()).UserID
-	background := backgroundWorkload(opts.workload)
+	background := opts.background
 	done, ok := p.beginRequest(w, r, userID, background)
 	if !ok {
 		return
@@ -520,7 +514,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 
 	var merged []json.RawMessage
 	dims := 0
-	protocol := normalizeProviderProtocol(rt.Provider.Protocol)
+	protocol := rt.Provider.Protocol
 	encodingFormat, _ := parseEmbeddingEncodingFormat(fields["encoding_format"])
 	for i, o := range outs {
 		vecs, err := parseEmbedChunkByProtocol(protocol, o.resp.body, len(chunks[i]), m.Dimensions)
@@ -559,7 +553,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 
 func (p *Proxy) embedChunk(ctx context.Context, rt liveRoute, modelDimensions int, fields map[string]json.RawMessage, chunk []string, allowance *chunkAllowance) chunkOut {
 	estimate := embeddingEstimate(chunk)
-	protocol := normalizeProviderProtocol(rt.Provider.Protocol)
+	protocol := rt.Provider.Protocol
 	path := "/embeddings"
 	var body []byte
 	var err error
@@ -661,7 +655,7 @@ func buildDashScopeEmbeddingRequest(model string, purpose EmbeddingPurpose, dime
 // parseEmbedChunkByProtocol 按来源协议解析一批嵌入响应。两种协议内部都归一成
 // OpenAI 形状的浮点数组，后续的合并、响应渲染与缓存写入因此共用一套逻辑。
 func parseEmbedChunkByProtocol(protocol ProviderProtocol, body []byte, want, dims int) ([]json.RawMessage, error) {
-	switch normalizeProviderProtocol(protocol) {
+	switch protocol {
 	case ProviderProtocolDashScope:
 		return parseDashScopeEmbedChunk(body, want, dims)
 	case ProviderProtocolOpenAI:
@@ -671,9 +665,7 @@ func parseEmbedChunkByProtocol(protocol ProviderProtocol, body []byte, want, dim
 	}
 }
 
-// parseDashScopeEmbedChunk 解析百炼原生文本向量的响应。正式文档给出的 HTTP
-// 响应把 embeddings 放在顶层，部分网关与旧版 SDK 会包在 output 内，两种形状都
-// 接受；每条向量按 index（旧字段名 text_index）对齐，全部省略时按返回顺序。
+// parseDashScopeEmbedChunk 读取百炼及网关返回的 embeddings 或 output.embeddings，按来源提供的 index 或 text_index 对齐。
 func parseDashScopeEmbedChunk(body []byte, want, dims int) ([]json.RawMessage, error) {
 	type item struct {
 		Embedding json.RawMessage `json:"embedding"`

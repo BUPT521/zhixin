@@ -1,7 +1,7 @@
 /// 当前库的结构信息，由 drift 生成代码里的表类派生。
 ///
-/// 建表语句与索引写在 [AppDatabase] 的表类上，由 drift 负责执行；恢复预检、
-/// 版本引擎与文档比对只读这里，不再手写第二份表清单或 DDL 文本。drift 的
+/// 建表语句与索引写在 [AppDatabase] 的表类上，由 drift 负责执行；恢复预检与
+/// 文档比对只读这里，不再手写第二份表清单或 DDL 文本。drift 的
 /// `allTables` 与 `allSchemaEntities` 是实例成员，[schemaProbe] 复用 [schemaMetadata]
 /// 这一个不打开连接的实例来读取它们，避免为了拿结构信息多开一个数据库。
 library;

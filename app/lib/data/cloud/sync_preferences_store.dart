@@ -9,11 +9,6 @@ import '../atomic_file.dart';
 class SyncState {
   const SyncState({required this.userId, required this.serverOrigin});
 
-  factory SyncState.fromJson(Map<String, Object?> json) => SyncState(
-    userId: json['user_id'] as String? ?? '',
-    serverOrigin: json['server_origin'] as String? ?? '',
-  );
-
   final String userId;
 
   /// 游标所属服务实例的来源（协议、主机与端口）。
@@ -72,11 +67,11 @@ class SyncPreferencesStore {
   Future<SyncState?> syncState() async {
     final raw = await _read();
     final state = raw['sync_state'];
-    if (state is! Map) return null;
-    final decoded = SyncState.fromJson(state.cast<String, Object?>());
-    return decoded.userId.isEmpty || decoded.serverOrigin.isEmpty
-        ? null
-        : decoded;
+    if (state case {'user_id': String userId, 'server_origin': String origin}
+        when state.length == 2 && userId.isNotEmpty && origin.isNotEmpty) {
+      return SyncState(userId: userId, serverOrigin: origin);
+    }
+    return null;
   }
 
   Future<void> saveSyncState(SyncState state) => _mutate((raw) {

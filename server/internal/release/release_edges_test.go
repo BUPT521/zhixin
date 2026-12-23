@@ -42,13 +42,13 @@ func TestVerifyDocumentEdgeCases(t *testing.T) {
 		t.Fatalf("unknown entry key_id: got %v, want ErrManifestUntrusted", err)
 	}
 
-	// entryKeys with empty keyID and no active keys.
+	// The requested key exists but has expired.
 	expiredTrust := &TrustFile{Keys: []TrustedKey{{
 		ID:        "old",
 		notBefore: baseTime.Add(-2 * time.Hour),
 		notAfter:  baseTime.Add(-time.Hour),
 	}}}
-	if _, err := expiredTrust.entryKeys("", baseTime); !errors.Is(err, ErrManifestUntrusted) {
+	if _, err := expiredTrust.keyByID("old", baseTime); !errors.Is(err, ErrManifestUntrusted) {
 		t.Fatalf("no active keys: got %v, want ErrManifestUntrusted", err)
 	}
 

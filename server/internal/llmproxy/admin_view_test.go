@@ -134,7 +134,7 @@ func TestAdminProviderViewShowsKeyState(t *testing.T) {
 	snap := env.proxy.router.build([]ProviderRecord{
 		{ID: "broken", Name: "broken", BaseURL: "https://broken.example.com/v1", Enabled: true,
 			APIKeySealed: "not-a-sealed-box", KeyHint: "abcd", UpdatedAt: time.Now()},
-		{ID: "plain", Name: "plain", BaseURL: "https://plain.example.com/v1", Enabled: false},
+		{ID: "plain", Name: "plain", Protocol: ProviderProtocolOpenAI, BaseURL: "https://plain.example.com/v1", Enabled: false},
 	}, nil)
 
 	broken := env.admin.providerView(snap.byID["broken"])
@@ -150,7 +150,7 @@ func TestAdminProviderViewShowsKeyState(t *testing.T) {
 		t.Fatalf("没有 key 与更新时间的来源不该带这两个字段：%+v", plain)
 	}
 	if plain.Protocol != api.Openai {
-		t.Fatalf("空协议应显示为 openai：%+v", plain)
+		t.Fatalf("应显示已配置的 openai 协议：%+v", plain)
 	}
 }
 

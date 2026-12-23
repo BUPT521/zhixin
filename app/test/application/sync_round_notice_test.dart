@@ -128,6 +128,7 @@ void main() {
           'id': 'remote',
           'name': '另一端新增的目标',
           'target_date': null,
+          'is_pinned': 0,
           'created_at': stamp,
           'updated_at': stamp,
           'deleted_at': null,

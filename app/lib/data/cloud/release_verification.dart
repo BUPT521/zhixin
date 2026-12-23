@@ -2,12 +2,7 @@
 ///
 /// 签名对象是安装包 SHA-256 的小写十六进制字符串本身（64 个 ASCII 字节），
 /// 不是安装包内容；清单里的 `signature` 是 64 字节 Ed25519 签名的 base64。
-/// 公钥来自构建参数里的可信密钥清单，见 `platform/release_signing_key.dart`；
-/// 没有配置清单时退回单把 Ed25519 公钥（PEM）。
-///
-/// 1.0.0 起客户端只验 Ed25519（ADR-0154 决定 6、复审 4.8）：服务端继续双签，
-/// 清单与可信密钥里的 ML-DSA-65 字段读到也忽略，已装的 0.x 客户端继续按双签
-/// 拒收或接受更新不受影响。
+/// 只使用构建时配置的可信密钥清单中的 Ed25519 公钥。
 library;
 
 import 'dart:convert';
@@ -97,9 +92,6 @@ class ReleaseTrustKey {
 }
 
 /// 解析可信密钥清单；为空、不是 JSON 或结构不对时返回空列表。
-///
-/// 调用方在配置了清单却解析不出任何密钥时直接拒绝验签，不退回单密钥，避免配置
-/// 写错时悄悄接受旧密钥。重复的密钥编号只保留第一条。
 List<ReleaseTrustKey> parseReleaseTrustKeys(String json) {
   final text = json.trim();
   if (text.isEmpty) return const [];
@@ -123,24 +115,6 @@ List<ReleaseTrustKey> parseReleaseTrustKeys(String json) {
     keys.add(key);
   }
   return keys;
-}
-
-/// 用内置公钥核对清单签名；公钥为空、格式不对或签名不匹配时都返回 false。
-///
-/// [sha256Hex] 是清单里的哈希，[signatureBase64] 是清单里的签名。验签失败一律
-/// 按不提示更新处理，调用方不区分具体原因。
-Future<bool> verifyReleaseSignature({
-  required String publicKeyPem,
-  required String sha256Hex,
-  required String signatureBase64,
-}) async {
-  final publicKeyBytes = _ed25519PublicKeyBytes(publicKeyPem);
-  if (publicKeyBytes == null) return false;
-  return _verifyEd25519Signature(
-    publicKeyBytes: publicKeyBytes,
-    sha256Hex: sha256Hex,
-    signatureBase64: signatureBase64,
-  );
 }
 
 /// 用原始 32 字节 Ed25519 公钥核对清单签名。
@@ -169,40 +143,6 @@ Future<bool> _verifyEd25519Signature({
   }
 }
 
-/// 从 PEM 里取出 32 字节 Ed25519 公钥；只接受 SPKI 结构或裸 32 字节 base64。
-///
-/// Ed25519 的 SubjectPublicKeyInfo 前缀固定，长度 44 字节；PEM 的换行与首尾
-/// 标签在这里去掉，交给 base64 解码。
-List<int>? _ed25519PublicKeyBytes(String pem) {
-  final body = pem
-      .replaceAll('-----BEGIN PUBLIC KEY-----', '')
-      .replaceAll('-----END PUBLIC KEY-----', '')
-      .replaceAll(RegExp(r'\s'), '');
-  if (body.isEmpty) return null;
-  final der = _base64Bytes(body);
-  if (der == null) return null;
-  if (der.length == _ed25519PublicKeyLength) return der;
-  const prefix = <int>[
-    0x30,
-    0x2a,
-    0x30,
-    0x05,
-    0x06,
-    0x03,
-    0x2b,
-    0x65,
-    0x70,
-    0x03,
-    0x21,
-    0x00,
-  ];
-  if (der.length != 44) return null;
-  for (var i = 0; i < prefix.length; i++) {
-    if (der[i] != prefix[i]) return null;
-  }
-  return der.sublist(prefix.length);
-}
-
 Uint8List? _base64Bytes(Object? value) {
   if (value is! String) return null;
   try {
@@ -219,44 +159,27 @@ DateTime? _parseTrustTime(Object? value) {
 
 /// 核对一条发布记录：Ed25519 通过才返回 true。
 ///
-/// [releaseTrustJson] 非空时只使用清单里的密钥：按 [ServerRelease.keyId] 选择
-/// 一把，为空时按顺序尝试全部在有效期内的密钥；找不到或密钥已过期、未生效、
-/// 已撤销时一律返回 false，不退回单密钥。清单为空时退回 [publicKeyPem] 的
-/// 单密钥实现，旧构建与现有调用不受影响。
+/// 只使用清单中编号匹配且在有效期内的密钥。
 ///
 /// 清单里的 `ml_dsa_signature` 不再参与验签；服务端仍双签，读到该字段直接忽略。
 ///
 /// [now] 只供测试注入固定时刻，生产路径使用当前时间。
 Future<bool> verifySignedRelease({
-  required String publicKeyPem,
   required ServerRelease release,
-  String releaseTrustJson = '',
+  required String releaseTrustJson,
   DateTime? now,
 }) async {
-  if (releaseTrustJson.trim().isNotEmpty) {
-    final keys = parseReleaseTrustKeys(releaseTrustJson);
-    if (keys.isEmpty) return false;
-    final instant = (now ?? DateTime.now()).toUtc();
-    final keyId = release.keyId.trim();
-    if (keyId.isNotEmpty) {
-      for (final key in keys) {
-        if (key.id != keyId) continue;
-        if (!key.usableAt(instant)) return false;
-        return _verifyWithTrustKey(release, key);
-      }
-      return false;
-    }
-    for (final key in keys) {
-      if (!key.usableAt(instant)) continue;
-      if (await _verifyWithTrustKey(release, key)) return true;
-    }
-    return false;
+  final keys = parseReleaseTrustKeys(releaseTrustJson);
+  if (keys.isEmpty) return false;
+  final instant = (now ?? DateTime.now()).toUtc();
+  final keyId = release.keyId.trim();
+  if (keyId.isEmpty) return false;
+  for (final key in keys) {
+    if (key.id != keyId) continue;
+    if (!key.usableAt(instant)) return false;
+    return _verifyWithTrustKey(release, key);
   }
-  return verifyReleaseSignature(
-    publicKeyPem: publicKeyPem,
-    sha256Hex: release.sha256,
-    signatureBase64: release.signature,
-  );
+  return false;
 }
 
 /// 用一把可信密钥核对记录：Ed25519 签名通过才算通过。

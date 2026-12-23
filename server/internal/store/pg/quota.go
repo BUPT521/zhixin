@@ -153,31 +153,6 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	return want, nil
 }
 
-// CheckQuotaSchema 在启动时核对成本与预留列，以及结算失败的补偿表；缺列或
-// 缺表时由自动部署回滚到上一份可执行文件。
-func (s *Store) CheckQuotaSchema(ctx context.Context) error {
-	var installed bool
-	err := s.pool.QueryRow(ctx, `SELECT count(*) = 2
-		FROM information_schema.columns
-		WHERE table_schema = current_schema() AND table_name = 'llm_usage'
-		  AND column_name IN ('cost_micro_yuan', 'reserved_micro_yuan')`).Scan(&installed)
-	if err != nil {
-		return fmt.Errorf("pg: 检查 llm_usage 结构失败: %w", err)
-	}
-	if !installed {
-		return errors.New("pg: llm_usage 缺少成本或预留列，执行 0004 迁移之后再启动")
-	}
-	var settlementTable bool
-	err = s.pool.QueryRow(ctx, `SELECT to_regclass('llm_settlement_failure') IS NOT NULL`).Scan(&settlementTable)
-	if err != nil {
-		return fmt.Errorf("pg: 检查结算失败表失败: %w", err)
-	}
-	if !settlementTable {
-		return errors.New("pg: 缺少 llm_settlement_failure 表，按运维手册建表之后再启动")
-	}
-	return nil
-}
-
 // accountLimit 返回账号当天的额度：覆盖值优先，其次配置的默认值；都没有时 ok 为
 // false，表示不限额度。
 func (s *Store) accountLimit(ctx context.Context, q *db.Queries, userID string) (int64, bool, error) {

@@ -82,7 +82,7 @@ func TestEmbeddingsKeepResponseBudgetThroughWrite(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/llm/embeddings", strings.NewReader(`{"model":"emb","purpose":"query","input":"hi"}`))
 	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: "u1"}))
 	w := &budgetWriter{header: http.Header{}, mem: p.mem}
-	p.Embeddings(w, req, api.PostV1LlmEmbeddingsParams{})
+	p.Embeddings(w, req, api.PostV1LlmEmbeddingsParams{XZhixinWorkload: "query"})
 	if w.status != 200 || w.used < p.embedBytes() || p.mem.inUse() != 0 {
 		t.Fatalf("status=%d held=%d after=%d", w.status, w.used, p.mem.inUse())
 	}

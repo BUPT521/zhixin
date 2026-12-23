@@ -3,7 +3,6 @@ package pg
 import (
 	"bytes"
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -49,10 +48,6 @@ func TestOpenAndPoolOptionsGuards(t *testing.T) {
 	if _, ok := cfg.ConnConfig.RuntimeParams["lock_timeout"]; ok {
 		t.Fatal("0 超时不应写入 RuntimeParams")
 	}
-	var nilLogStore Store
-	if nilLogStore.logger() != slog.Default() {
-		t.Fatal("s.log 为 nil 时 logger() 应回退到 slog.Default()")
-	}
 	if got := mapObjectErr(objectstore.ErrNotFound); !errors.Is(got, blobs.ErrNotFound) {
 		t.Fatalf("mapObjectErr(ErrNotFound) 应返回 blobs.ErrNotFound，得到 %v", got)
 	}
@@ -62,9 +57,9 @@ func TestOpenAndPoolOptionsGuards(t *testing.T) {
 	}
 }
 
-// TestStoreBackupBlobRetentionAndMigrateGuards 覆盖 store.go、backup.go、blob.go、
-// retention.go 与 migrate.go 的时间参数保护、对象删除隔离与重复建表错误。
-func TestStoreBackupBlobRetentionAndMigrateGuards(t *testing.T) {
+// TestStoreBackupBlobRetentionAndSchemaGuards 覆盖 store.go、backup.go、blob.go、
+// retention.go 与 schema.go 的时间参数保护、对象删除隔离与重复建表错误。
+func TestStoreBackupBlobRetentionAndSchemaGuards(t *testing.T) {
 	st := newTestStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -85,9 +80,6 @@ func TestStoreBackupBlobRetentionAndMigrateGuards(t *testing.T) {
 	}
 	if err := st.PruneExpired(ctx, now, time.Time{}); err == nil {
 		t.Fatal("零值 usedBefore PruneExpired 应报错")
-	}
-	if _, err := st.PruneUnverified(ctx, time.Time{}); err == nil {
-		t.Fatal("零值 before PruneUnverified 应报错")
 	}
 	if err := st.ResetPassword(ctx, auth.PasswordReset{UserID: "u1"}); err == nil {
 		t.Fatal("零值 Now ResetPassword 应报错")
@@ -155,11 +147,8 @@ func TestStoreBackupBlobRetentionAndMigrateGuards(t *testing.T) {
 		t.Fatal("非法日期 MarkUserActive 应报错")
 	}
 
-	// migrate.go: 已建表的库再次 ApplySchema 应报错；重复 Migrate 应幂等返回 0。
+	// schema.go: 已建表的库再次 ApplySchema 应报错。
 	if err := st.ApplySchema(ctx); err == nil || !strings.Contains(err.Error(), "建表失败") {
 		t.Fatalf("重复 ApplySchema 应报错，得到 %v", err)
-	}
-	if ran, err := st.Migrate(ctx); err != nil || ran != 0 {
-		t.Fatalf("已最新的库重复 Migrate 应返回 (0, nil)，得到 %d %v", ran, err)
 	}
 }

@@ -26,7 +26,7 @@ class RecordActions {
   final BuildContext context;
 
   /// 改归属时列出的标签。
-  final List<LearningGoal> goals;
+  final List<Tag> goals;
 
   /// 写入成功之后的回调；记录页由订阅带回重读，查找页据此按当前条件重查。
   final VoidCallback? onChanged;

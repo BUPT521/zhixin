@@ -43,7 +43,7 @@ const personaItemPrefix = 'persona.item.';
 /// 由人格标识拼出设置键。
 String personaItemKey(String id) => '$personaItemPrefix$id';
 
-/// 设置键里人格标识的允许写法：与升级投影时的过滤条件一致（B15 第 12 条），
+/// 设置键里人格标识的允许写法。
 /// 读到不符合这个写法的键按坏数据处理，不当作人格展示。
 final RegExp _personaItemIdPattern = RegExp(r'^[a-z0-9_-]{1,115}$');
 

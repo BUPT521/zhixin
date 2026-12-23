@@ -15,21 +15,13 @@ func rawPayload(s string) *json.RawMessage {
 	return &raw
 }
 
-// TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys 固化服务端载荷校验口径：
-// 服务端不按各表列集合校验载荷键，只要求非墓碑行带一个 JSON 对象。因此旧客户端
-// 只带老列、新客户端多带新列、未来版本新增未知键都能通过，未知键原样保留，供更新
-// 版本的客户端读取（ADR-0154 决定 5 的服务端部分）。
-func TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys(t *testing.T) {
+func TestValidateRowInputPreservesPayload(t *testing.T) {
 	now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name    string
 		payload string
 	}{
-		{"旧客户端的完整老列", `{"id":"g1","created_at":"2026-12-20T08:00:00.000Z","updated_at":"2026-12-20T08:00:00.000Z","title":"线代"}`},
-		{"新客户端多带新列", `{"id":"g1","created_at":"2026-12-20T08:00:00.000Z","updated_at":"2026-12-20T08:00:00.000Z","title":"线代","tags":"[\"特征值\"]","origin_link":null}`},
-		{"未来版本未知键", `{"id":"g1","scene":"homework","future_column":{"nested":true,"list":[1,2]}}`},
-		{"只带主键的少列载荷", `{"id":"g1"}`},
-		{"空对象", `{}`},
+		{"普通业务行", `{"id":"g1","created_at":"2026-12-20T08:00:00.000Z","updated_at":"2026-12-20T08:00:00.000Z","title":"线代"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,7 +34,6 @@ func TestValidateRowInputAcceptsPartialAndUnknownPayloadKeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("载荷应通过校验：%v", err)
 			}
-			// 未知键不能被丢弃、重排或改写，否则新客户端写入的列会在服务端消失。
 			if string(got.Payload) != tc.payload {
 				t.Fatalf("载荷应原样保留，得到 %s", got.Payload)
 			}

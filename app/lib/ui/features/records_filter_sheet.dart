@@ -52,7 +52,7 @@ Future<void> showRecordsMasterySheet(
   if (picked != null) onSelected(picked.value);
 }
 
-/// 标签筛选面板：选项来自当前已读题目的标签名称（schema 42 起是字符串数组）。
+/// 标签筛选面板：选项来自当前已读题目的标签名称。
 Future<void> showRecordsTagSheet(
   BuildContext context, {
   required List<String> tags,

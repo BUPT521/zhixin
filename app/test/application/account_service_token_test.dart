@@ -19,7 +19,6 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
 import 'package:zhixin/domain/models/quota_purchase.dart';
 import 'package:zhixin/domain/models/server_models.dart';
-import 'package:zhixin/domain/rules/schema_version.dart';
 
 import '../support/fake_server.dart';
 
@@ -233,10 +232,7 @@ void main() {
   test('切换服务地址前核对就绪状态，协议不同与版本不兼容都不保存', () async {
     final account = build();
     await expectLater(
-      account.configureServerBaseUrl(
-        'http://other.test',
-        schemaVersion: zhixinSyncProtocolVersion,
-      ),
+      account.configureServerBaseUrl('http://other.test'),
       throwsA(
         isA<AccountConfigException>().having(
           (error) => error.message,
@@ -253,20 +249,14 @@ void main() {
 
     await account.setDeveloperMode(true);
     await expectLater(
-      account.configureServerBaseUrl(
-        'http://other.test?trace=1',
-        schemaVersion: zhixinSyncProtocolVersion,
-      ),
+      account.configureServerBaseUrl('http://other.test?trace=1'),
       throwsA(isA<FormatException>()),
     );
 
-    final mismatch = build(server: FakeServer(schemaVersion: 99));
+    final mismatch = build(server: FakeServer(protocolVersion: 99));
     await mismatch.setDeveloperMode(true);
     await expectLater(
-      mismatch.configureServerBaseUrl(
-        'http://other.test',
-        schemaVersion: zhixinSyncProtocolVersion,
-      ),
+      mismatch.configureServerBaseUrl('http://other.test'),
       throwsA(
         isA<AccountConfigException>().having(
           (error) => error.message,
@@ -277,14 +267,10 @@ void main() {
     );
     expect(await mismatch.serverBaseUrl(), defaultServerBaseUrl);
 
-    final oldSchema = build(server: FakeServer(backupSchemaVersion: 100));
+    final oldSchema = build(server: FakeServer(schemaVersion: 100));
     await oldSchema.setDeveloperMode(true);
     await expectLater(
-      oldSchema.configureServerBaseUrl(
-        'http://other.test',
-        schemaVersion: zhixinSyncProtocolVersion,
-        backupSchemaVersion: zhixinSchemaVersion,
-      ),
+      oldSchema.configureServerBaseUrl('http://other.test'),
       throwsA(
         isA<AccountConfigException>().having(
           (error) => error.message,
@@ -301,10 +287,7 @@ void main() {
     );
     await offline.setDeveloperMode(true);
     await expectLater(
-      offline.configureServerBaseUrl(
-        'http://other.test',
-        schemaVersion: zhixinSyncProtocolVersion,
-      ),
+      offline.configureServerBaseUrl('http://other.test'),
       throwsA(
         isA<AccountConfigException>().having(
           (error) => error.message,
@@ -316,15 +299,15 @@ void main() {
 
     final notReady = build(
       client: MockClient(
-        (_) async => http.Response('{"status":"starting"}', 200),
+        (_) async => http.Response(
+          '{"status":"starting","schema_version":43,"sync_protocol_version":2}',
+          200,
+        ),
       ),
     );
     await notReady.setDeveloperMode(true);
     await expectLater(
-      notReady.configureServerBaseUrl(
-        'http://other.test',
-        schemaVersion: zhixinSyncProtocolVersion,
-      ),
+      notReady.configureServerBaseUrl('http://other.test'),
       throwsA(
         isA<AccountConfigException>().having(
           (error) => error.message,
@@ -336,10 +319,7 @@ void main() {
 
     final switched = build();
     await switched.setDeveloperMode(true);
-    await switched.configureServerBaseUrl(
-      'http://other.test',
-      schemaVersion: zhixinSyncProtocolVersion,
-    );
+    await switched.configureServerBaseUrl('http://other.test');
     expect(await switched.serverBaseUrl(), 'http://other.test');
   });
 

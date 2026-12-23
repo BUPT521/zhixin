@@ -233,7 +233,6 @@ func (h *Handler) saveBalance(ctx context.Context, userID string, remaining int6
 // Purchase 取一个托管购买页链接。价格与档位由即刻收给出，服务端只按 sku_id 锁定
 // 档位。客户端每次点击生成一个 client_request_no：同一个键重试复用同一张链接，换一次
 // 点击换一个键就会创单。链接复用同时检查原商品、创单状态与有效期（ADR-0074）。
-// 旧客户端不传键时服务端生成一个随机键，行为等同于每次点击都新链接，不报错。
 func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 	principal := auth.MustPrincipal(r.Context())
 	if h.client == nil || h.purchases == nil {
@@ -255,13 +254,10 @@ func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientRequestNo := strings.TrimSpace(input.ClientRequestNo)
-	if len(clientRequestNo) > 64 {
+	if clientRequestNo == "" || len(clientRequestNo) > 64 {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
-			"client_request_no must be at most 64 characters")
+			"client_request_no must contain 1 to 64 bytes")
 		return
-	}
-	if clientRequestNo == "" {
-		clientRequestNo = newPurchaseID()
 	}
 	select {
 	case h.purchaseSlots <- struct{}{}:

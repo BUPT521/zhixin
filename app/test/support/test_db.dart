@@ -7,25 +7,14 @@ import 'package:zhixin/data/db/drift/app_database.dart';
 import 'package:zhixin/data/db/drift/drift_raw.dart';
 import 'package:zhixin/data/db/guarded_database.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
-import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
-import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 /// 每个用例在 Dart VM 上按当前表结构创建独立的 drift 内存库。
 Future<RawDatabase> openTestDb() async {
-  final app = AppDatabase.memory();
+  final app = AppDatabase.memory(clock: () => DateTime.utc(2026, 11, 10, 2));
   final raw = DriftRawDatabase(app);
-  await insertRow(raw, 'app_meta', {
-    'key': 'schema_version',
-    'value': '$zhixinSchemaVersion',
-    'updated_at': '2026-11-10T02:00:00.000Z',
-  }, replace: true);
-  await insertRow(raw, 'app_meta', {
-    'key': syncProtocolVersionMetaKey,
-    'value': '$zhixinSyncProtocolVersion',
-    'updated_at': '2026-11-10T02:00:00.000Z',
-  }, replace: true);
+  await raw.rawQuery('PRAGMA user_version');
   return raw;
 }
 

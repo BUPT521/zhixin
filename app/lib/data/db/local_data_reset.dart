@@ -39,13 +39,12 @@ class LocalDataResetFailure implements Exception {
 /// 删除本机全部学习数据。
 ///
 /// 调用前须先关闭数据库与 zvec 向量索引句柄；删除范围包括主库及 WAL/SHM、
-/// 恢复替换用的临时文件、附件目录与图片缓存、zvec 单集合索引目录、旧版遗留
-/// 目录、恢复阶段记录与未完成恢复目录。
+/// 恢复替换用的临时文件、附件目录与图片缓存、zvec 单集合索引目录、恢复阶段记录
+/// 与未完成恢复目录。
 ///
 /// 删除按尽力而为：某一项失败不影响其余对象，全部尝试完之后再抛出
 /// [LocalDataResetFailure]；调用方必须保证随后重新打开空库，不能让连接停在空。
-/// 主库、附件与恢复副本的删除失败会进入异常，派生索引与旧版遗留目录删不掉只
-/// 影响磁盘占用，按旧口径跳过。
+/// 主库、附件与恢复副本的删除失败会进入异常，派生索引的删除失败只影响磁盘占用。
 Future<void> deleteLocalStudyData({
   required String filesDir,
   required String dbPath,
@@ -77,14 +76,6 @@ Future<void> deleteLocalStudyData({
     }
   }
 
-  Future<void> removeQuietly(String path, {bool directory = false}) async {
-    try {
-      await delete(path, directory: directory);
-    } catch (_) {
-      // 派生目录与旧版遗留目录删不掉时只影响磁盘占用，不阻断其余清理。
-    }
-  }
-
   await remove('主库', dbPath);
   for (final suffix in zhixinDbSideFiles) {
     await remove('数据库旁文件', '$dbPath$suffix');
@@ -98,19 +89,11 @@ Future<void> deleteLocalStudyData({
   );
   await remove('附件目录', p.join(filesDir, assetsDirName), directory: true);
 
-  await removeQuietly(vectorIndex.path, directory: true);
-  // 一并清理历史 beta 版本可能残留的旧目录（memory_index、data_versions、restore_points）。
-  for (final legacyName in const [
-    'memory_index',
-    'data_versions',
-    'restore_points',
-  ]) {
-    await removeQuietly(p.join(filesDir, legacyName), directory: true);
+  try {
+    await delete(vectorIndex.path, directory: true);
+  } catch (_) {
+    // 派生索引可以重建，清理失败不会影响其他数据。
   }
-  await removeQuietly(
-    p.join(p.dirname(vectorIndex.path), 'memory_index'),
-    directory: true,
-  );
 
   // 阶段记录必须删掉：记录损坏或写不进去时如果留下，下一次启动会按旧阶段回滚
   // 一份已经清掉的数据。

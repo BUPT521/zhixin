@@ -1159,28 +1159,27 @@ void _runZvecOnlyTests(String? skip) {
       expect(index.entryCount, 1);
     }, skip: skip);
 
-    test('旧状态文件里的已处理提交编号仍能读，重写时不再带它', () {
-      // 迁移之前的状态文件里有 `commit_id`：同一版本内产生的旧文件要能继续读，
-      // 多出来的键被忽略；已处理到的提交编号改记在 `revision_cursor` 的非阻塞
-      // 位置，所以任意一次状态写入都按当前字段重写（方案 3.12）。
-      writeAndClose();
-      final stateFile = File(_statePath(root, _spec));
-      final legacy =
-          jsonDecode(stateFile.readAsStringSync()) as Map<String, Object?>;
-      legacy['commit_id'] = '12';
-      stateFile.writeAsStringSync(jsonEncode(legacy));
-
-      final reopened = openZvec();
-      addTearDown(reopened.close);
-      expect(reopened.sourceCount, 1);
-      expect(reopened.meta('built_at'), _builtAt);
-      expect(() => reopened.meta('commit_id'), throwsArgumentError);
-
-      reopened.setMeta('epoch', '3');
-      final rewritten =
-          jsonDecode(stateFile.readAsStringSync()) as Map<String, Object?>;
-      expect(rewritten.containsKey('commit_id'), isFalse);
-      expect(rewritten['epoch'], '3');
+    test('索引状态多出提交编号或缺少代次时隔离缓存并通知重建', () {
+      for (final extra in [true, false]) {
+        writeAndClose();
+        final file = File(_statePath(root, _spec));
+        final state =
+            jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+        if (extra) {
+          state['commit_id'] = '12';
+        } else {
+          state.remove('epoch');
+        }
+        file.writeAsStringSync(jsonEncode(state));
+        final reasons = <String>[];
+        final reopened = openZvec(onRebuild: reasons.add);
+        try {
+          expect(reasons.single, contains('状态文件'));
+          expect(reopened.entryCount, 0);
+        } finally {
+          reopened.close();
+        }
+      }
     }, skip: skip);
 
     test('小批量刷新累计到阈值才整理，刷盘与整理耗时分开返回', () {

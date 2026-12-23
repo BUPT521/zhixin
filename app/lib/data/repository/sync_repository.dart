@@ -501,11 +501,8 @@ class SyncRepository {
           final ms = requiredDateTime(time).millisecondsSinceEpoch;
           if (ms > latestMs) latestMs = ms;
         }
-        // 本机不认识的表整行跳过但仍推进游标：1.0.0 之后真正做到“只加不改”，
-        // 旧客户端不会因为新表或已删表的远端行整页失败。
         if (!syncedTableNames.contains(row.tableName)) {
-          seq = row.serverSeq;
-          continue;
+          throw FormatException('未知同步表：${row.tableName}');
         }
         final pending = await txn.executor.selectGenerated(
           (db) => db.pendingOutboxEntry(row.tableName, row.rowId).get(),
@@ -519,7 +516,7 @@ class SyncRepository {
           _validatePayload(row, columns);
         }
         try {
-          await _apply(txn, row, columns);
+          await _apply(txn, row);
         } catch (error, stack) {
           // 唯一键、CHECK 等约束错误只影响这一行：记下原因后跳过，游标照常
           // 推进；缺列、类型错误与坏载荷在进入这里之前已经整页拒绝。
@@ -627,22 +624,21 @@ class SyncRepository {
     }
   }
 
-  // 必需列必须存在且类型正确；未知键与带默认值的缺列按宽容读取处理（ADR-0154）。
+  // 同步写入完整业务行，字段与本机表逐一核对。
   void _validatePayload(SyncRowData row, List<Map<String, Object?>> columns) {
     final data = row.payload;
     if (data == null) {
       throw const FormatException('同步行缺少业务载荷');
     }
+    if (data.length != columns.length) {
+      throw FormatException('同步字段与本机版本不符：${row.tableName}');
+    }
     for (final column in columns) {
       final name = column['name'] as String;
-      final value = data[name];
-      final hasDefault = column['dflt_value'] != null;
       if (!data.containsKey(name)) {
-        if (column['notnull'] == 1 && !hasDefault) {
-          throw FormatException('同步行缺少必需字段：${row.tableName}.$name');
-        }
-        continue;
+        throw FormatException('同步行缺少字段：${row.tableName}.$name');
       }
+      final value = data[name];
       final valid = value == null
           ? column['notnull'] == 0
           : switch (column['type']) {
@@ -660,11 +656,7 @@ class SyncRepository {
     }
   }
 
-  Future<void> _apply(
-    WriteTransaction txn,
-    SyncRowData row,
-    List<Map<String, Object?>> columns,
-  ) async {
+  Future<void> _apply(WriteTransaction txn, SyncRowData row) async {
     final table = quoteSqlName(row.tableName);
     final updatedAt = formatDateTime(requiredDateTime(row.updatedAt));
     if (row.isDeleted) {
@@ -681,10 +673,8 @@ class SyncRepository {
           data['deleted_at'] != null) {
         throw const FormatException('同步行缺少主键或创建时间');
       }
-      final known = {for (final column in columns) column['name'] as String};
       final fields = {
-        for (final entry in data.entries)
-          if (known.contains(entry.key)) entry.key: entry.value,
+        ...data,
         'created_at': formatDateTime(
           requiredDateTime(data['created_at'] as String),
         ),

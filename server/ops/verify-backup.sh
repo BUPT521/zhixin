@@ -109,14 +109,9 @@ restored_tables=$(pg psql -At -v ON_ERROR_STOP=1 -d "$tempdb" -c \
 [ "$restored_tables" = "$source_tables" ] \
   || die "table count mismatch: $db has $source_tables, restored database has $restored_tables"
 
-# 这几张表只在后台改配置或执行迁移时变化，日常写入不会让核对忽真忽假；
+# 这几张表只在建库或后台修改配置时变化，日常写入不会让核对忽真忽假；
 # 恢复出来的库有一张对不上就说明备份不完整，直接失败。
-for table in server_install schema_migrations llm_provider llm_model llm_route; do
-  exists=$(pg psql -At -v ON_ERROR_STOP=1 -d "$db" -c "select to_regclass('public.$table') is not null")
-  if [ "$exists" != "t" ]; then
-    echo "verify-backup: skip $table (absent in $db)"
-    continue
-  fi
+for table in server_install llm_provider llm_model llm_route; do
   want=$(pg psql -At -v ON_ERROR_STOP=1 -d "$db" -c "select count(*) from $table")
   got=$(pg psql -At -v ON_ERROR_STOP=1 -d "$tempdb" -c "select count(*) from $table")
   [ "$want" = "$got" ] || die "row count mismatch on $table: $db has $want, restored has $got"

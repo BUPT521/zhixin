@@ -136,7 +136,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   bool _semanticEmptyIndex = false;
   bool _semanticAttempted = false;
 
-  List<LearningGoal> _goals = const [];
+  List<Tag> _goals = const [];
   List<Material> _materials = const [];
 
   /// 题目行要带掌握度与下次复习日期，只读一次题目与标签，再按编号取用。

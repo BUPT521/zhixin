@@ -179,7 +179,7 @@ func TestAdminTestModelAndHelpers(t *testing.T) {
 
 	price := int64(100)
 	admin, cat := newProbeAdmin(t, []ProviderRecord{
-		{ID: "p1", BaseURL: srv.URL, Enabled: true},
+		{ID: "p1", BaseURL: srv.URL, Protocol: ProviderProtocolOpenAI, Enabled: true},
 	}, []ModelRecord{
 		{
 			Name: "chat", Kind: KindChat, Enabled: true,
