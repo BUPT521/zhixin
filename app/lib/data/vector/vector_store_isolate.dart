@@ -91,6 +91,7 @@ class IsolateVectorStore implements VectorStore {
     final store = IsolateVectorStore._(spec, path);
     final ready = Completer<void>();
     String? rebuiltReason;
+    SendPort? exitListener;
 
     final responsesSubscription = responses.listen((message) {
       if (!ready.isCompleted) {
@@ -98,6 +99,13 @@ class IsolateVectorStore implements VectorStore {
           final commands = message['commands'];
           if (commands is SendPort) {
             store._commands = commands;
+            // Android 重建任务时，旧引擎可能来不及执行 dispose。界面退出后
+            // 仍让后台线程按队列关库，否则同进程的新引擎一直拿不到索引锁。
+            Isolate.current.addOnExitListener(
+              commands,
+              response: const CloseRequest(0).encode(),
+            );
+            exitListener = commands;
             rebuiltReason = message['rebuilt'] as String?;
             ready.complete();
             return;
@@ -121,6 +129,8 @@ class IsolateVectorStore implements VectorStore {
       store._failPending(const VectorStoreFailure('后台索引线程已经退出'));
       store._closed = true;
       if (message != null) return;
+      final listener = exitListener;
+      if (listener != null) Isolate.current.removeOnExitListener(listener);
       _draining.remove(store);
       if (!store._exited.isCompleted) store._exited.complete();
       control.close();
@@ -147,6 +157,8 @@ class IsolateVectorStore implements VectorStore {
       if (rebuilt != null && rebuilt.isNotEmpty) onRebuild?.call(rebuilt);
       return store;
     } catch (_) {
+      final listener = exitListener;
+      if (listener != null) Isolate.current.removeOnExitListener(listener);
       await responsesSubscription.cancel();
       await controlSubscription.cancel();
       control.close();

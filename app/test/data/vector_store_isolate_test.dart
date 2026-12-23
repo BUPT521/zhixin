@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/vector/embedding_codec.dart';
@@ -73,6 +74,27 @@ void main() {
 
   /// 索引根目录：`filesDir/vector_index/` 这一层，不是 collection 本身。
   String indexPath() => '${directory.path}/vector_index';
+
+  test('界面线程直接退出后新界面能重开索引并读回内容', () async {
+    final path = indexPath();
+    await Isolate.run(() async {
+      final store = await IsolateVectorStore.open(path: path, spec: _spec);
+      await _replace(
+        store,
+        chunks: ['原文'],
+        vectors: [
+          [1, 0, 0, 0],
+        ],
+      );
+      // 模拟引擎直接退出，没有机会主动 close。
+    });
+    final reopened = await IsolateVectorStore.open(path: path, spec: _spec);
+    try {
+      expect(await reopened.entryCount(), 1);
+    } finally {
+      await reopened.close();
+    }
+  }, skip: skip);
 
   test('在途查询不返回时关闭有时限，线程退出前不可复用目录', () async {
     final store = await IsolateVectorStore.open(path: indexPath(), spec: _spec);

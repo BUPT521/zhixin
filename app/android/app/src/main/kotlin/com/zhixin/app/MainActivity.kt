@@ -177,6 +177,14 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/startup")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "isFinishing") {
+                    result.success(isFinishing || isDestroyed)
+                } else {
+                    result.notImplemented()
+                }
+            }
         studySurface.attach(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/data_package")
             .setMethodCallHandler { call, result ->

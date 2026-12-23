@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/scheduler.dart' show Priority, SchedulerBinding;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -55,6 +56,15 @@ Future<void> main() async {
   if (crashLog != null) _installErrorHandlers(crashLog);
   // 提示词在启动时读一次；读取失败只影响模型回答，本机功能照常可用。
   await _loadPromptText(crashLog);
+  // 覆盖安装后系统和用户可能相继打开应用，已被替换的 Activity 不再
+  // 启动账号同步或打开索引。分屏失焦时 Activity 仍有效，照常启动。
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    const startup = MethodChannel('com.zhixin.app/startup');
+    if (await _readOrNull(() => startup.invokeMethod<bool>('isFinishing')) ==
+        true) {
+      return;
+    }
+  }
   final spaces = paths == null ? null : AppSpaces(paths);
   final opened = spaces == null
       ? null
