@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../application/user_failure.dart';
 import 'failure_feedback.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_toast.dart';
@@ -36,7 +37,7 @@ Future<void> undoCommitWithFeedback(
       action: '撤销这次操作',
       kind: 'undo',
       kept: '原来的内容保持不变',
-      next: retryNext,
+      next: error is UserFailure ? '请查看当前内容后再编辑' : retryNext,
     );
     showToast(context, message);
   }

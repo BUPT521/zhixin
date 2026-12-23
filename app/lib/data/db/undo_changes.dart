@@ -161,13 +161,13 @@ class UndoChanges {
   }
 
   /// 全部校验通过后才逆序恢复。返回冲突对象时事务内尚未执行任何写入。
-  static Future<List<String>> restore(
+  static Future<List<({String table, int? pageNo})>> restore(
     WriteTransaction txn,
     Object? changes,
   ) async {
     if (changes is! List || changes.isEmpty) throw const FormatException();
     final before = <_Key, _Row?>{};
-    final conflicts = <String>[];
+    final conflicts = <({String table, int? pageNo})>[];
     final allowed = {...syncedTableNames, 'link'};
     for (final change in changes) {
       if (change is! _Row) throw const FormatException();
@@ -207,7 +207,11 @@ class UndoChanges {
         txn,
         key,
       )).difference(refs.cast<String>().toSet());
-      if (!unchanged || extra.isNotEmpty) conflicts.add('$table/$id');
+      if (!unchanged || extra.isNotEmpty) {
+        // 更正回执只记录被修改的列，页码优先取自刚才核对的当前行。
+        final page = row?['page_no'] ?? after['page_no'];
+        conflicts.add((table: table, pageNo: page is int ? page : null));
+      }
     }
     if (conflicts.isNotEmpty) return conflicts;
     for (final key in before.keys.toList().reversed) {

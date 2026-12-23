@@ -217,6 +217,41 @@ void main() {
     expect(updatedAfter!.isAfter(updatedBefore!), isTrue);
   });
 
+  test('更正后同步到另一版正文，旧回执提示页码并保留新内容', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final receipts = ActionReceiptRepository(rig.db);
+    final service = _service(rig, receipts: receipts);
+    final id = await service.create(title: '概率论讲义');
+    await service.addPage(materialId: id, pageNo: 3, content: '旧原文');
+    final page = (await service.pages(id)).single;
+    final receipt = await service.correctPage(page: page, corrected: '本机更正');
+    await updateRow(
+      rig.raw,
+      'material_page',
+      {'content': '另一端的新版本'},
+      where: 'id = ?',
+      whereArgs: [page.id],
+    );
+
+    final undo = UndoService(
+      receipts: receipts,
+      transactions: rig.transactions,
+    );
+    await expectLater(
+      undo.undoReceipt(receipt.receiptId!),
+      throwsA(
+        isA<UserFailure>().having(
+          (error) => error.message,
+          '撤销提示',
+          '材料第 3 页已更改或有新的引用，无法撤销',
+        ),
+      ),
+    );
+    expect((await service.pages(id)).single.content, '另一端的新版本');
+    expect((await receipts.byId(receipt.receiptId!))!.reverted, isFalse);
+  });
+
   test('内容没有变化时不写入也不留下撤销回执', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

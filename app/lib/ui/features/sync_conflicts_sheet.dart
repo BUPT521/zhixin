@@ -28,22 +28,6 @@ class _SyncConflictsBody extends StatelessWidget {
 
   final SyncConflictSummary summary;
 
-  static const Map<String, String> _tableLabels = {
-    'tag': '标签',
-    'setting': '设置',
-    'material': '材料',
-    'material_page': '材料页',
-    'question': '题目',
-    'attempt': '作答',
-    'conversation': '讨论',
-    'message': '消息',
-    'plan_item': '待办',
-    'memory': '记忆',
-    'link': '关联',
-  };
-
-  String _tableLabel(String table) => _tableLabels[table] ?? table;
-
   String _recordedAt(String value) {
     final time = DateTime.tryParse(value);
     return time == null ? value : shortTime(time);
@@ -65,7 +49,8 @@ class _SyncConflictsBody extends StatelessWidget {
             for (final conflict in summary.items)
               GroupRow(
                 icon: FLucideIcons.circleAlert,
-                title: _tableLabel(conflict.tableName),
+                title:
+                    syncTableLabels[conflict.tableName] ?? conflict.tableName,
                 subtitleWidget: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

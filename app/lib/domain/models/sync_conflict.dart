@@ -1,6 +1,21 @@
 /// 本机最多保留的隔离记录条数；超出时丢弃最旧的一条并标记截断。
 const int syncConflictLimit = 50;
 
+/// 同步与撤销冲突提示中使用的记录名称。
+const syncTableLabels = {
+  'tag': '标签',
+  'setting': '设置',
+  'material': '材料',
+  'material_page': '材料页',
+  'question': '题目',
+  'attempt': '作答',
+  'conversation': '讨论',
+  'message': '消息',
+  'plan_item': '待办',
+  'memory': '记忆',
+  'link': '关联',
+};
+
 /// 一条因本机约束失败而没有写入的远端行。
 ///
 /// 隔离记录只用于本机查看与按需重试：它不参与同步、不改写本机业务行，也不

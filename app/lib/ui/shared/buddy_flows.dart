@@ -3,6 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../application/user_failure.dart';
 import '../../application/memory_view.dart';
 import 'failure_feedback.dart';
 import '../design/theme.dart';
@@ -153,7 +154,7 @@ Future<void> undoMemoryCard({
         action: '撤销这条记忆',
         kind: '${scope}_memory_undo',
         kept: '这条记忆仍在页面上',
-        next: retryNext,
+        next: error is UserFailure ? '请查看当前内容后再编辑' : retryNext,
       ),
     );
   }

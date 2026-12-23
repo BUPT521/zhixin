@@ -81,7 +81,7 @@ void main() {
 
     await tester.tap(find.text('撤销这条记忆'));
     await waitFor(tester, find.textContaining('这条操作的撤销记录已清理'));
-    expect(probe.notices.single, '这条操作的撤销记录已清理，这条记忆仍在页面上。可以再试一次。');
+    expect(probe.notices.single, '这条操作的撤销记录已清理，这条记忆仍在页面上。请查看当前内容后再编辑。');
     expect(probe.kinds.single, 'now_memory_undo');
     expect(probe.reloads, 0);
 
@@ -108,7 +108,7 @@ void main() {
     await tester.tap(find.text('撤销这次操作'));
     await waitFor(tester, find.textContaining('这条操作的撤销记录已清理，原来的内容保持不变'));
     expect(
-      find.text('这条操作的撤销记录已清理，原来的内容保持不变。可以再试一次。'),
+      find.text('这条操作的撤销记录已清理，原来的内容保持不变。请查看当前内容后再编辑。'),
       findsOneWidget,
       reason: '失败说明落在短提示上',
     );

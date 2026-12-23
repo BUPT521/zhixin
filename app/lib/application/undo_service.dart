@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../data/db/undo_changes.dart';
 import '../data/db/write_transactions.dart';
 import '../data/repository/action_receipt_repository.dart';
+import '../domain/models/sync_conflict.dart';
 import '../domain/rules/time_policy.dart';
 import 'user_failure.dart';
 
@@ -81,7 +82,16 @@ class UndoService {
     try {
       final conflicts = await UndoChanges.restore(txn, payload['changes']);
       if (conflicts.isNotEmpty) {
-        throw UserFailure('以下记录已修改或被引用，无法撤销：${conflicts.join('、')}');
+        final labels = {
+          for (final conflict in conflicts)
+            if (conflict.table == 'material_page' && conflict.pageNo != null)
+              '材料第 ${conflict.pageNo} 页'
+            else
+              syncTableLabels[conflict.table] ?? '相关记录',
+        };
+        final names = labels.take(3).join('、');
+        final subject = labels.length > 3 ? '$names 等记录' : names;
+        throw UserFailure('$subject已更改或有新的引用，无法撤销');
       }
     } on FormatException {
       throw const UserFailure('撤销记录格式无法识别');
