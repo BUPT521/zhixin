@@ -169,6 +169,15 @@ func run(log *slog.Logger, args []string) error {
 		return err
 	}
 	defer pgStore.Close()
+	// 后台清理与周期任务会读取或写入连接池。run 可能因监听失败、内部端口占用或
+	// 停机超时等路径返回；这些返回路径都要先取消 ctx 并等待后台任务退出，再执行
+	// 先登记的 pgStore.Close，避免在途任务使用已经关闭的连接池。
+	var waitBG func(context.Context) error
+	var auxWG sync.WaitGroup
+	defer func() {
+		stop()
+		waitShutdown(waitBG, &auxWG, 10*time.Second, log)
+	}()
 	if cfg.ApplySchema {
 		if err := pgStore.ApplySchema(ctx); err != nil {
 			return err
@@ -250,7 +259,6 @@ func run(log *slog.Logger, args []string) error {
 	}
 
 	var handler http.Handler
-	var waitBG func(context.Context) error
 	if setup {
 		handler, err = server.BuildModelSetup(ctx, cfg, stores, log)
 	} else {
@@ -274,7 +282,6 @@ func run(log *slog.Logger, args []string) error {
 	}()
 	// 核销协程与后台清理循环统一纳入 auxWG，确保停机阶段等待它们退出之后再关闭
 	// 数据库连接池，避免优雅重启时出现对已关闭连接池的在途写入。
-	var auxWG sync.WaitGroup
 	startAux := func(fn func()) {
 		auxWG.Add(1)
 		go func() {
@@ -330,6 +337,9 @@ func run(log *slog.Logger, args []string) error {
 		// minutes. Idle connections are still reaped.
 		IdleTimeout: 120 * time.Second,
 	}
+	// 监听失败、Shutdown 超时或 Serve 意外退出时先关闭剩余连接，再等后台任务；
+	// 保证没有请求处理器在随后关闭连接池时继续使用它。
+	defer func() { _ = srv.Close() }()
 
 	errc := make(chan error, 1)
 	go func() {
@@ -366,7 +376,6 @@ func run(log *slog.Logger, args []string) error {
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	waitShutdown(waitBG, &auxWG, 10*time.Second, log)
 	return nil
 }
 
