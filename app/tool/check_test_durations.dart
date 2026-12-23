@@ -36,6 +36,10 @@ const String _usage = '''
 
 Future<void> main(List<String> args) async {
   final options = _parseOptions(args);
+  if (options == null) {
+    exitCode = 2;
+    return;
+  }
   final eventPath = options.eventPath;
   if (eventPath == null) {
     stderr.writeln(_usage);
@@ -163,7 +167,7 @@ final class _Options {
   final int slowest;
 }
 
-_Options _parseOptions(List<String> args) {
+_Options? _parseOptions(List<String> args) {
   String? eventPath;
   int? fileSeconds;
   int? totalSeconds;
@@ -171,28 +175,43 @@ _Options _parseOptions(List<String> args) {
   var slowest = 10;
   for (var index = 0; index < args.length; index++) {
     final arg = args[index];
-    int? value() {
-      if (index + 1 >= args.length) return null;
-      return int.tryParse(args[++index]);
+    if (!arg.startsWith('--')) {
+      eventPath = arg;
+      continue;
     }
-
     switch (arg) {
       case '--file-seconds':
-        fileSeconds = value();
       case '--total-seconds':
-        totalSeconds = value();
       case '--elapsed-seconds':
-        elapsedSeconds = value();
       case '--slowest':
-        slowest = value() ?? slowest;
-      default:
-        if (arg.startsWith('--')) {
-          stderr.writeln('不认识的选项：$arg');
-          exitCode = 2;
-        } else {
-          eventPath = arg;
+        if (index + 1 >= args.length) {
+          stderr.writeln('选项 $arg 缺少参数值');
+          return null;
         }
+        final raw = args[++index];
+        final value = int.tryParse(raw);
+        if (value == null) {
+          stderr.writeln('选项 $arg 的参数必须是整数：$raw');
+          return null;
+        }
+        switch (arg) {
+          case '--file-seconds':
+            fileSeconds = value;
+          case '--total-seconds':
+            totalSeconds = value;
+          case '--elapsed-seconds':
+            elapsedSeconds = value;
+          case '--slowest':
+            slowest = value;
+        }
+      default:
+        stderr.writeln('不认识的选项：$arg');
+        return null;
     }
+  }
+  if (slowest < 0) {
+    stderr.writeln('--slowest 不能为负数：$slowest');
+    return null;
   }
   return _Options(
     eventPath: eventPath,

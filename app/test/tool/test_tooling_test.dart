@@ -625,8 +625,53 @@ void main() {
       expect(out, isNot(contains('loading')));
     });
 
-    test('未知选项设置退出码 2 并打印提示', () async {
-      final events = writeEvents('unknown_opt.jsonl', [
+    test('未知选项立即以退出码 2 退出，不输出通过也不被用例失败覆写', () async {
+      List<Map<String, Object?>> events({required bool success}) => [
+        {
+          'type': 'suite',
+          'suite': {'id': 1, 'path': '/repo/app/test/one_test.dart'},
+        },
+        {
+          'type': 'testStart',
+          'time': 0,
+          'test': {'id': 1, 'suiteID': 1, 'name': 'one'},
+        },
+        {
+          'type': 'testDone',
+          'time': 100,
+          'testID': 1,
+          'result': success ? 'success' : 'failure',
+          'skipped': false,
+          'hidden': false,
+        },
+        {'type': 'done', 'success': success},
+      ];
+      final passing = writeEvents(
+        'unknown_opt_pass.jsonl',
+        events(success: true),
+      );
+      final failing = writeEvents(
+        'unknown_opt_fail.jsonl',
+        events(success: false),
+      );
+
+      final results = await Future.wait([
+        for (final eventsFile in [passing, failing])
+          _runTool(dartExe, packageConfig, durationsScript, [
+            eventsFile.path,
+            '--unknown-flag',
+          ]),
+      ]);
+      for (final result in results) {
+        expect(result.exitCode, 2);
+        expect(result.stderr, contains('不认识的选项：--unknown-flag'));
+        expect(result.stdout, isNot(contains('时长门禁通过')));
+        expect(result.stdout, isNot(contains('没有通过：')));
+      }
+    });
+
+    test('数值选项缺值、非整数或 --slowest 为负数时以退出码 2 失败', () async {
+      final events = writeEvents('invalid_options.jsonl', [
         {
           'type': 'suite',
           'suite': {'id': 1, 'path': '/repo/app/test/one_test.dart'},
@@ -646,13 +691,25 @@ void main() {
         },
         {'type': 'done', 'success': true},
       ]);
-
-      final result = await _runTool(dartExe, packageConfig, durationsScript, [
-        events.path,
-        '--unknown-flag',
+      final cases = [
+        (args: ['--file-seconds'], message: '选项 --file-seconds 缺少参数值'),
+        (args: ['--slowest', 'abc'], message: '选项 --slowest 的参数必须是整数：abc'),
+        (args: ['--slowest', '-1'], message: '--slowest 不能为负数：-1'),
+      ];
+      final results = await Future.wait([
+        for (final testCase in cases)
+          _runTool(dartExe, packageConfig, durationsScript, [
+            events.path,
+            ...testCase.args,
+          ]),
       ]);
-      expect(result.exitCode, 2);
-      expect(result.stderr, contains('不认识的选项：--unknown-flag'));
+      for (var index = 0; index < cases.length; index++) {
+        final testCase = cases[index];
+        final result = results[index];
+        expect(result.exitCode, 2, reason: 'args=${testCase.args}');
+        expect(result.stderr, contains(testCase.message));
+        expect(result.stdout, isNot(contains('时长门禁通过')));
+      }
     });
   });
 }
