@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -136,15 +137,17 @@ class StudySurface(private val activity: MainActivity) {
     private fun visible() =
         runCatching { notifications.activeNotifications.any { it.id == ID } }.getOrDefault(false)
 
+    // 胶囊里只显示图标与 shortText，标题与短文本都带上“知新”；短文本控制在五个字，
+    // 避免被系统截断。
     private enum class Answer(
-        val icon: Int, val title: String, val shortText: String? = null, val hint: String = "点按返回讨论",
+        val title: String, val shortText: String? = null, val hint: String = "点按返回讨论",
     ) {
-        PREPARING(R.drawable.ic_study, "正在准备回答", "准备中"),
-        THINKING(R.drawable.ic_study, "正在思考", "思考中"),
-        READING(R.drawable.ic_answer_reading, "正在查阅资料", "查阅中"),
-        WRITING(R.drawable.ic_answer_writing, "正在撰写回答", "撰写中"),
-        COMPLETE(R.drawable.ic_answer_complete, "回答已生成", hint = "点按查看回答"),
-        INCOMPLETE(R.drawable.ic_answer_incomplete, "回答未完整生成", hint = "点按查看讨论记录");
+        PREPARING("知新正在准备回答", "知新准备中"),
+        THINKING("知新正在思考", "知新思考中"),
+        READING("知新正在查阅资料", "知新查阅中"),
+        WRITING("知新正在撰写回答", "知新撰写中"),
+        COMPLETE("知新已生成回答", hint = "点按查看回答"),
+        INCOMPLETE("知新未完整生成回答", hint = "点按查看讨论记录");
 
         companion object {
             fun fromPhase(value: String?) = when (value) {
@@ -172,7 +175,9 @@ class StudySurface(private val activity: MainActivity) {
             val promote = ongoing && importance > NotificationManager.IMPORTANCE_MIN && Build.VERSION.SDK_INT >= 36 &&
                 runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
             val notification = NotificationCompat.Builder(activity, CHANNEL)
-                .setSmallIcon(state.icon)
+                .setSmallIcon(R.drawable.ic_notification_mark)
+                // 展开的卡片右侧显示彩色应用图标；系统对实时更新不接受自定义布局。
+                .setLargeIcon(Icon.createWithResource(activity, R.mipmap.ic_launcher))
                 .setColor(when (state) {
                     Answer.COMPLETE -> activity.getColor(R.color.widget_primary_moss)
                     Answer.INCOMPLETE -> activity.getColor(R.color.widget_primary_orange)
