@@ -622,8 +622,8 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，随键盘进入过渡区后平滑
-  /// 贴合键盘上沿升降，落回停靠位时减速停稳。
+  /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，键盘升起时平滑贴合键盘上沿，
+  /// 键盘收起时按自己的节奏落回停靠位。
   Widget _floatingComposer(
     BuildContext context,
     ZhixinTheme theme, {
@@ -693,14 +693,18 @@ double smoothComposerBottom({
   return restingBottom + blend * t * t * t * (2 - t);
 }
 
+/// 键盘收起时输入条自己回落的时长，比系统键盘的收起动画长一些，落位更缓。
+const Duration _composerFallDuration = Duration(milliseconds: 420);
+
 /// 首屏输入条在键盘起落时的纵向定位。
 ///
-/// 纵向位置由 [smoothComposerBottom] 决定；常规悬浮布局（[bounded] 为假）
+/// 键盘升起时位置由 [smoothComposerBottom] 逐帧决定；收起时输入条不逐帧贴着键盘，
+/// 而是从当时的位置按 [_composerFallDuration] 与自己的曲线落回停靠位。常规悬浮布局（[bounded] 为假）
 /// 在 [RepaintBoundary] 内通过 `Transform.translate` 跟随合成层移动，不逐帧
 /// 修改外边距触发布局重排与阴影重绘。外层 `Align` 铺满容器，保证变换后的点击
 /// 命中仍落在输入条绘制位置上；矮窗口列布局（[bounded] 为真）仍用内边距占位，
 /// 确保上方滚动区不会落到输入条下面。
-class _KeyboardRidingComposer extends StatelessWidget {
+class _KeyboardRidingComposer extends StatefulWidget {
   const _KeyboardRidingComposer({
     required this.activeTab,
     required this.tabIndex,
@@ -716,35 +720,101 @@ class _KeyboardRidingComposer extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
+  State<_KeyboardRidingComposer> createState() =>
+      _KeyboardRidingComposerState();
+}
+
+class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
+    with SingleTickerProviderStateMixin {
+  /// 回落的进度：1 表示已经落到目标位置，没有回落在进行。
+  late final AnimationController _fall = AnimationController(
+    vsync: this,
+    duration: _composerFallDuration,
+    value: 1,
+  );
+
+  /// 这次回落开始时输入条底边的位置。
+  double _fallFrom = 0;
+
+  /// 键盘正在下降；上升时清掉，下一次下降重新从当时的位置开始回落。
+  bool _falling = false;
+
+  double _keyboardHeight = 0;
+  double _targetBottom = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     final scope = KeyboardInsetScope.maybeOf(context);
     final media = MediaQuery.of(context);
-    final keyboardHeight = scope?.height ?? media.viewInsets.bottom;
-    final restingBottom = scope?.restingBottom ?? media.padding.bottom;
-    final gap = context.zhixin.space.sm;
-    final targetBottom = smoothComposerBottom(
-      keyboardHeight: keyboardHeight,
-      restingBottom: restingBottom,
-      gap: gap,
+    final previousHeight = _keyboardHeight;
+    final previousBottom = _bottom;
+    _keyboardHeight = scope?.height ?? media.viewInsets.bottom;
+    _targetBottom = smoothComposerBottom(
+      keyboardHeight: _keyboardHeight,
+      restingBottom: scope?.restingBottom ?? media.padding.bottom,
+      gap: context.zhixin.space.sm,
       reduceMotion: context.reduceMotion,
     );
+    if (_keyboardHeight > previousHeight) {
+      _falling = false;
+    } else if (_keyboardHeight < previousHeight && !_falling) {
+      _falling = true;
+      _fallFrom = previousBottom;
+      if (widget.bounded || context.reduceMotion) {
+        _fall.value = 1;
+      } else {
+        _fall.forward(from: 0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _fall.dispose();
+    super.dispose();
+  }
+
+  /// 输入条底边当前的位置：回落期间从起点按自己的曲线走向目标，不低于目标，
+  /// 因此不会落到键盘下面；键盘中途重新升起时由目标位置接管，不跳变。
+  double get _bottom {
+    if (widget.bounded || _fall.isCompleted) return _targetBottom;
+    final progress = const ZhixinMotion().move.transform(_fall.value);
+    return math.max(
+      _targetBottom,
+      _fallFrom + (_targetBottom - _fallFrom) * progress,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _fall,
+    builder: (context, child) => _position(context, child!),
+    child: widget.child,
+  );
+
+  Widget _position(BuildContext context, Widget child) {
+    final media = MediaQuery.of(context);
+    final keyboardHeight = _keyboardHeight;
+    final gap = context.zhixin.space.sm;
+    final targetBottom = _bottom;
     final extraAboveSafe = math.max(
       0.0,
       targetBottom - math.max(media.viewPadding.bottom, keyboardHeight),
     );
     final tracked = ValueListenableBuilder<int>(
-      valueListenable: activeTab,
+      valueListenable: widget.activeTab,
       builder: (context, active, child) => ZhixinToastClearance(
-        active: active == tabIndex,
+        active: active == widget.tabIndex,
         ridesAboveKeyboard: true,
         includesBottomPadding: false,
         extraClearanceAboveSafe: extraAboveSafe,
-        onHeightChanged: onHeightChanged,
+        onHeightChanged: widget.onHeightChanged,
         child: child!,
       ),
       child: child,
     );
-    if (bounded) {
+    if (widget.bounded) {
       final bottomInset = math.max(0.0, targetBottom - keyboardHeight);
       return Padding(
         padding: EdgeInsets.fromLTRB(

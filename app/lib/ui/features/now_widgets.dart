@@ -835,24 +835,23 @@ class NowComposerBar extends StatelessWidget {
             valueListenable: controller,
             builder: (context, value, _) {
               final hasText = value.text.trim().isNotEmpty;
-              return Padding(
-                padding: const EdgeInsets.only(right: 2),
-                child: hasText
-                    ? _ComposerIconButton(
-                        key: const ValueKey('now-composer-send'),
-                        tooltip: '发送',
-                        icon: FLucideIcons.arrowUp,
-                        onPressed: busy ? null : onSend,
-                        filled: true,
-                      )
-                    : _ComposerIconButton(
-                        key: const ValueKey('now-composer-camera'),
-                        tooltip: '拍题',
-                        icon: FLucideIcons.camera,
-                        onPressed: busy ? null : onCamera,
-                        filled: true,
-                      ),
-              );
+              // 44 的圆钮加外框 4 的内边距，圆心正好落在外框右端半圆的圆心上，
+              // 右边不再另外留白，与左侧加号对称。
+              return hasText
+                  ? _ComposerIconButton(
+                      key: const ValueKey('now-composer-send'),
+                      tooltip: '发送',
+                      icon: FLucideIcons.arrowUp,
+                      onPressed: busy ? null : onSend,
+                      filled: true,
+                    )
+                  : _ComposerIconButton(
+                      key: const ValueKey('now-composer-camera'),
+                      tooltip: '拍题',
+                      icon: FLucideIcons.camera,
+                      onPressed: busy ? null : onCamera,
+                      filled: true,
+                    );
             },
           ),
         ],

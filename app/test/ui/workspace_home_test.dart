@@ -306,7 +306,8 @@ void main() {
     // 等步长推进（每 20 点）时相邻两段位移差平稳，没有折角处的速度跳变。
     expect(maxStepJump, lessThan(8.0));
 
-    // 键盘落下：先贴着键盘回落，进入过渡带后减速停稳在原停靠位。
+    // 键盘落下：输入条按自己的节奏回落，落后于键盘但不跳变，也不落到键盘下面。
+    var last = tester.getRect(composer).bottom;
     for (final keyboard in const [
       300.0,
       240.0,
@@ -320,15 +321,35 @@ void main() {
       0.0,
     ]) {
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
       final bottom = tester.getRect(composer).bottom;
-      expect(
-        bottom,
-        closeTo(expectedBottom(keyboard), 0.5),
-        reason: '键盘落到 $keyboard 时输入条应平稳减速回到原停靠位',
-      );
-      expect(bottom, lessThanOrEqualTo(resting.bottom + 0.01));
+      expect(bottom, greaterThanOrEqualTo(last - 0.01), reason: '回落途中不往回弹');
+      expect(bottom, lessThanOrEqualTo(expectedBottom(keyboard) + 0.01));
+      last = bottom;
     }
+    expect(last, lessThan(resting.bottom - 20), reason: '键盘已收完，输入条还在回落');
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final bottom = tester.getRect(composer).bottom;
+      expect(bottom, greaterThanOrEqualTo(last - 0.01));
+      last = bottom;
+    }
+
+    // 回落途中键盘重新升起：位置连续，最后仍贴在键盘上沿。
+    tester.view.viewInsets = const FakeViewPadding(bottom: 364);
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 48));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 364);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(
+      tester.getRect(composer).bottom,
+      closeTo(screenHeight - 364 - 8, 0.5),
+    );
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(tester.getRect(composer), resting);
     // 合成层平移后静息位点击命中仍落在绘制位置上，可正常聚焦输入。
