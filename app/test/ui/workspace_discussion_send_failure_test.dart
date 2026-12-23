@@ -7,6 +7,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
 
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
@@ -132,6 +133,43 @@ void main() {
     );
     expect(records, hasLength(0), reason: '问题没有写进记录');
     expect(find.bySemanticsLabel('发送'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('本页提问还没写进讨论就失败，返回材料仍可编辑原问题', (tester) async {
+    await openApp(tester);
+    await replaceDiscussion(tester, _FailingDiscussion(scope!.chat.discussion));
+    final id = await tester.runAsync(() async {
+      final service = scope!.library.material;
+      final id = await service.create(title: '函数');
+      await service.addPage(materialId: id, pageNo: 1, content: '导数的定义');
+      return id;
+    });
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => MaterialDetailPage(materialId: id!),
+          ),
+        );
+    await waitFor(tester, find.text('就这一页提问'));
+    await settle(tester);
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('material-ask-panel')),
+      matching: find.byType(EditableText),
+    );
+    const question = '这里为什么要取极限？';
+    await tester.enterText(field, question);
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await waitFor(tester, find.textContaining('发送这条消息没有完成'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    expect(tester.widget<EditableText>(field).controller.text, question);
     expect(tester.takeException(), isNull);
   });
 

@@ -101,7 +101,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   final MaterialFindController _find = MaterialFindController();
   final ScrollController _scroll = ScrollController();
 
-  /// 就这一页提问的输入框；展开时聚焦，发送清空并收起。
+  /// 就这一页提问的输入框；展开时聚焦，问题写入讨论后清空并收起。
   late final TextEditingController _askField =
       widget.draft ?? TextEditingController();
   final FocusNode _askFocus = FocusNode();
@@ -363,11 +363,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   /// 发送这一页的问题：进入新建的讨论并自动发出，首条消息带当前材料与页码。
   Future<void> _sendAsk(Material material, int pageNo) async {
-    final text = _askField.text.trim();
+    final draft = _askField.text;
+    final text = draft.trim();
     if (text.isEmpty || !mounted) return;
-    _askField.clear();
     _askFocus.unfocus();
-    if (_askOpen) setState(() => _askOpen = false);
     await openNewDiscussion(
       Navigator.of(context, rootNavigator: true).context,
       initialText: text,
@@ -375,6 +374,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       materialId: material.id,
       pageNo: pageNo,
       planItemId: widget.planItemId,
+      onSubmitted: () {
+        if (!mounted || _askField.text != draft) return;
+        _askField.clear();
+        _collapseAsk();
+      },
     );
   }
 
@@ -902,22 +906,28 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return LayoutBuilder(
-      builder: (context, constraints) => _pageStack(
-        context,
-        theme,
-        material,
-        page,
-        pageNo,
-        total,
-        unit,
-        topInset: topInset,
-        bottomInset: bottomInset,
-        // 滑条排成一行时（横屏、平板）只让出一行玻璃条的高度；手机横屏
-        // 若也让出竖屏的 200，正文只剩一百来点高。
-        scrubReserve: constraints.maxWidth - 24 >= MaterialPageScrubber.rowWidth
+      builder: (context, constraints) {
+        final reserve =
+            constraints.maxWidth - 24 >= MaterialPageScrubber.rowWidth
             ? MaterialPageScrubber.rowReserve
-            : _scrubReserve,
-      ),
+            : _scrubReserve;
+        // 键盘或分屏压缩阅读区后，优先留出页首、两行正文与提问框的高度。
+        // 收起输入条或可用高度恢复之后，仍可用原来的滑条翻页。
+        final available = constraints.maxHeight - topInset - bottomInset;
+        final hideScrubber = _askOpen && available - reserve < 320;
+        return _pageStack(
+          context,
+          theme,
+          material,
+          page,
+          pageNo,
+          total,
+          unit,
+          topInset: topInset,
+          bottomInset: bottomInset,
+          scrubReserve: hideScrubber ? 0 : reserve,
+        );
+      },
     );
   }
 
@@ -972,20 +982,21 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             ],
           ),
         ),
-        Positioned(
-          left: 12,
-          right: 12,
-          bottom: 14 + bottomInset,
-          child: MaterialPageScrubber(
-            totalPages: total,
-            currentPageNo: pageNo,
-            citationVerified: widget.citationVerified,
-            unit: unit,
-            onPreviewPage: _previewPage,
-            onCommitPage: _commitPage,
-            onAsk: _expandAsk,
+        if (scrubReserve > 0)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 14 + bottomInset,
+            child: MaterialPageScrubber(
+              totalPages: total,
+              currentPageNo: pageNo,
+              citationVerified: widget.citationVerified,
+              unit: unit,
+              onPreviewPage: _previewPage,
+              onCommitPage: _commitPage,
+              onAsk: _expandAsk,
+            ),
           ),
-        ),
       ],
     );
   }

@@ -571,6 +571,10 @@ void main() {
     await settle(tester);
     expect(find.text('1 / 3 页'), findsOneWidget);
     expect(find.byKey(const ValueKey('material-ask-panel')), findsNothing);
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.widget<EditableText>(askField).controller.text, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -725,6 +729,40 @@ void main() {
     await pumpUntil(tester, find.text('图片页的文字说明。'));
     expect(find.byType(Image), findsOneWidget);
     expect(find.text('1 / 1 页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏键盘弹起时提问仍看得到原文，收键盘后恢复翻页与草稿', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.view.resetViewInsets);
+    await openApp(tester, size: const Size(360, 740));
+    await pushMaterial(tester, await seedMaterial(tester));
+    await pumpUntil(tester, find.text('就这一页提问'));
+    await tester.tap(find.text('就这一页提问'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final panel = find.byKey(const ValueKey('material-ask-panel'));
+    final slider = find.byKey(const ValueKey('material-page-slider'));
+    final field = find.descendant(
+      of: panel,
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '如何理解导数？');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final body = find.byKey(const ValueKey('material-page-content-1'));
+    final visible = tester.getTopLeft(panel).dy - tester.getTopLeft(body).dy;
+    expect(visible, greaterThanOrEqualTo(2 * 17 * 1.75 * 1.3));
+    expect(tester.getBottomLeft(panel).dy, lessThanOrEqualTo(420));
+    expect(slider, findsNothing);
+    expect(find.text('关于《高等数学讲义》第 1 页'), findsOneWidget);
+    tester.view.resetViewInsets();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(slider, findsOneWidget);
+    expect(find.text('如何理解导数？'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
