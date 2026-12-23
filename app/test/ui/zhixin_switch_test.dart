@@ -96,6 +96,21 @@ void main() {
     expect(_thumbX(tester), closeTo(before, 0.5));
   });
 
+  testWidgets('按住标签行时整行不铺底色', (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        ZhixinSwitch(value: false, onChange: (_) {}, label: const Text('打开')),
+      ),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinSwitch),
+        matching: find.byType(PressFeedback),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('不可更改时不交付新值', (tester) async {
     final requested = <bool>[];
     await tester.pumpWidget(

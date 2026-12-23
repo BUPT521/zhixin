@@ -13,8 +13,8 @@ import 'theme.dart';
 /// 要求减少动态效果时直接到终态。开关比 Material 的默认尺寸小一档（46×28），与
 /// 44 高的按钮排在同一张卡片里不会显得比按钮还厚。
 ///
-/// 传了 [label] 时整行都可以按；只有开关、没有可见标签时用 [semanticsLabel] 给
-/// 读屏一个名称。
+/// 传了 [label] 时整行都可以按，按下时整行不变色；只有开关、没有可见标签时用
+/// [semanticsLabel] 给读屏一个名称。
 class ZhixinSwitch extends StatelessWidget {
   const ZhixinSwitch({
     super.key,
@@ -54,45 +54,39 @@ class ZhixinSwitch extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onChanged == null ? null : () => onChanged(!value),
-        // 点标签行也能切换：整行按下铺一层底色，按开关本身时不点亮，
-        // 由 [SuppressRowHighlight] 把这一根手指撤回去。
-        child: PressFeedback.tint(
-          enabled: onChanged != null,
-          suppressible: true,
-          color: theme.colors.pressed,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    DefaultTextStyle.merge(
-                      style: theme.text.bodyMedium.copyWith(
-                        color: theme.colors.onSurface,
-                      ),
-                      child: label,
+        // 点标签行也能切换；反馈只由开关自己的滑动与触感给出，整行不铺底色。
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DefaultTextStyle.merge(
+                    style: theme.text.bodyMedium.copyWith(
+                      color: theme.colors.onSurface,
                     ),
-                    if (description case final description?) ...[
-                      SizedBox(height: theme.space.xs),
-                      DefaultTextStyle.merge(
-                        style: theme.text.bodySmall.copyWith(
-                          color: theme.colors.onSurfaceVariant,
-                        ),
-                        child: description,
+                    child: label,
+                  ),
+                  if (description case final description?) ...[
+                    SizedBox(height: theme.space.xs),
+                    DefaultTextStyle.merge(
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onSurfaceVariant,
                       ),
-                    ],
+                      child: description,
+                    ),
                   ],
-                ),
+                ],
               ),
-              SizedBox(width: theme.space.sm),
-              ZhixinSwitchControl(
-                value: value,
-                onChange: onChanged,
-                semanticsLabel: semanticsLabel,
-              ),
-            ],
-          ),
+            ),
+            SizedBox(width: theme.space.sm),
+            ZhixinSwitchControl(
+              value: value,
+              onChange: onChanged,
+              semanticsLabel: semanticsLabel,
+            ),
+          ],
         ),
       ),
     );
