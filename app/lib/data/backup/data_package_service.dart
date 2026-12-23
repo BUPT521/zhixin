@@ -78,7 +78,7 @@ class DataPackageService {
   /// 把当前空间导出的 `.zhixin.zip` 直接写到 [path]。
   ///
   /// 附件与库文件按文件流写入压缩包，压缩包本身也边压边落盘，内存里只留一个
-  /// 压缩缓冲区；因此导出 256 MiB 上限的包不再需要先把附件、档案与整包各留
+  /// 压缩缓冲区；因此导出 1 GiB 上限的包不再需要先把附件、档案与整包各留
   /// 一份。哈希核对同样按文件流计算。写入先落在同目录的 `.partial` 上，预算
   /// 通过后才改名，失败时只删半成品。
   Future<void> exportPackageTo(String path) async {
@@ -325,6 +325,10 @@ class DataPackageService {
       final manifestFile = files[manifestEntryName];
       if (manifestFile == null) {
         throw const BackupException('数据包中没有 manifest.json');
+      }
+      // 清单只含版本、摘要和条目元数据，不能按整包预算一次展开到内存。
+      if (manifestFile.size > 16 * 1024 * 1024) {
+        throw const BackupException('数据包清单超过 16 MiB');
       }
       final manifest = _readManifestFile(manifestFile);
       if (manifest.schemaVersion != schemaVersion) {

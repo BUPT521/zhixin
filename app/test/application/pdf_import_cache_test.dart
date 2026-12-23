@@ -57,6 +57,27 @@ void main() {
     expect((await cache.read('user-1', 'hash-a', 2, 4))!.costPoints, 3);
   });
 
+  test('一批 64 页的逐页回执全部保留，写入中断后仍可复用', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_pdf_cache_');
+    addTearDown(() => dir.delete(recursive: true));
+    final cache = PdfParseCache(filesDir: () => dir.path);
+
+    for (var pageNo = 1; pageNo <= 64; pageNo++) {
+      await cache.write(
+        'user',
+        'hash',
+        pageNo,
+        pageNo,
+        _receipt('第 $pageNo 页'),
+      );
+    }
+
+    for (var pageNo = 1; pageNo <= 64; pageNo++) {
+      final read = await cache.read('user', 'hash', pageNo, pageNo);
+      expect(read?.pages.single.content, '第 $pageNo 页');
+    }
+  });
+
   test('回执超过保留份数时删掉最久没写的，最近几份仍然命中', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_pdf_cache_');
     addTearDown(() => dir.delete(recursive: true));

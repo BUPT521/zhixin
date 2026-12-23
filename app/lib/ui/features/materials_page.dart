@@ -1085,6 +1085,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           ),
           if (material.sourceKind == MaterialSourceKind.pdf &&
               page != null) ...[
+            if (_suggestPdfRefinement(page.content))
+              const Text('本页文字较少、含乱码或公式较多。若正文不完整，可选择精细解析。'),
             const SizedBox(height: 8),
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -1665,7 +1667,7 @@ class _RangeDialogState extends State<_RangeDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            '上传原 PDF，逐页更新正文。持有相同文件的账号可复用已生成的识别结果，命中免费，新识别成功的页扣积分。关闭窗口后继续，取消时会处理完已发出的这一页。',
+            '上传原 PDF，逐页更新正文。持有相同文件的账号可复用已生成的识别结果，命中免费，新识别成功的页扣积分。关闭窗口后继续，取消后不再提交下一组，已返回的页面可继续写入。',
           ),
           const SizedBox(height: 12),
           if (!job.running) ...[
@@ -1729,4 +1731,12 @@ class _RangeDialogState extends State<_RangeDialog> {
       ],
     ),
   );
+}
+
+bool _suggestPdfRefinement(String content) {
+  final text = content.trim();
+  if (text.length < 12) return true;
+  final broken = RegExp(r'[�\x00]').allMatches(text).length;
+  if (broken > 0 && broken * 50 >= text.length) return true;
+  return RegExp(r'[∫∑∏√≈≠≤≥∞∂∇±×÷=]').allMatches(text).take(5).length >= 5;
 }

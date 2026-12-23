@@ -76,7 +76,7 @@ class MainActivity : FlutterFragmentActivity() {
 
         private const val MAX_SHARE_IMAGES = 2
         private const val MAX_DOCX_BYTES = 16L * 1024L * 1024L
-        private const val MAX_PDF_BYTES = 32L * 1024L * 1024L
+        private const val MAX_PDF_BYTES = 512L * 1024L * 1024L
         private const val MAX_TEXT_BYTES = 4L * 1024L * 1024L
         private const val MAX_IMAGE_BYTES = 32L * 1024L * 1024L
         private const val STALE_CACHE_MILLIS = 24L * 60L * 60L * 1000L
@@ -513,7 +513,7 @@ class MainActivity : FlutterFragmentActivity() {
                 when (kind) {
                     is IncomingKind.Docx -> "Word 文件超过 16 MB 上限"
                     is IncomingKind.Pptx -> "PPTX 文件超过 16 MB 上限"
-                    is IncomingKind.Pdf -> "PDF 文件超过 32 MB 上限"
+                    is IncomingKind.Pdf -> "PDF 文件超过 512 MB 上限"
                     else -> "文本文件超过 4 MB 上限"
                 }
             val preferredExt =

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,7 @@ const (
 	maxPDFPageImages      = 500
 	maxPDFPageImageBytes  = 8 << 20
 	maxPDFPageImagesBytes = 32 << 20
-	// maxConcurrentPDFParses 约束同时把最高 64 MiB PDF 读入内存的解析并发数。
+	// maxConcurrentPDFParses 约束同时把PDF 落盘与切页的解析并发数。
 	maxConcurrentPDFParses = 2
 	// pdfCacheWriteTimeout 在客户端提前断开时仍给予已计费页结果落盘缓存的时间。
 	pdfCacheWriteTimeout = 10 * time.Second
@@ -139,7 +140,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-	if statSize < 0 || statSize > 64<<20 {
+	if statSize < 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
 		return
 	}
@@ -154,11 +155,10 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 将整份 PDF 读入内存（及托管 OCR 的 multipart 缓冲区）纳入实例级字节预算，
-	// 避免低内存实例在并发解析大文件时触发 OOM。
+	// 托管解析最多同时保留两份 multipart 请求体。
 	reserveBytes := statSize
 	if hosted {
-		reserveBytes = 2 * statSize
+		reserveBytes = 2 * paddleOCRMaxPDFBytes
 	}
 	releaseMem, reservedMem := p.mem.reserve(reserveBytes)
 	if !reservedMem {
@@ -181,9 +181,31 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment could not be opened")
 		return
 	}
-	raw, readErr := io.ReadAll(io.LimitReader(rc, (64<<20)+1))
+	var raw []byte
+	var source string
+	var readErr error
+	hash := sha256.New()
+	var n int64
+	reader := io.LimitReader(rc, statSize+1)
+	if hosted {
+		file, err := os.CreateTemp("", "zhixin-pdf-*")
+		if err != nil {
+			rc.Close()
+			httpx.WriteInternal(w, r, p.log, err)
+			return
+		}
+		source = file.Name()
+		defer os.Remove(source)
+		n, readErr = io.Copy(io.MultiWriter(hash, file), reader)
+		if err := file.Close(); err != nil && readErr == nil {
+			readErr = err
+		}
+	} else {
+		raw, readErr = io.ReadAll(io.TeeReader(reader, hash))
+		n = int64(len(raw))
+	}
 	rc.Close()
-	if readErr != nil || len(raw) > 64<<20 || int64(len(raw)) != size || fmt.Sprintf("%x", sha256.Sum256(raw)) != sha {
+	if readErr != nil || n != size || size != statSize || fmt.Sprintf("%x", hash.Sum(nil)) != sha {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
 		return
 	}
@@ -236,40 +258,37 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		parseCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	for _, span := range missing {
-		out, parseErr := parser.ParsePDF(parseCtx, pr.UserID, sha, bytes.NewReader(raw), size, span.first, span.last)
-		if parseErr != nil {
-			if reuse && len(fresh) > 0 {
-				// 前序不连续页段已成功拿到上游结果：即使后续页段失败按 0 结算，
-				// 也先落共享解析结果表，避免客户端重试时对前序页重复触发付费解析。
-				p.savePDFCache(ctx, sha, profile, fresh)
-			}
-			p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
-			if ctx.Err() != nil {
-				return
-			}
-			if errors.Is(parseErr, errPDFBlobNotFound) {
-				httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment missing")
-				return
-			}
-			httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "cloud pdf parser request failed")
-			return
-		}
+	tooLarge := errors.New("PDF results too large")
+	parseErr := parsePDFRanges(parseCtx, parser, pr.UserID, sha, source, raw, missing, func(span pdfRange, out PdfParsedOutput) error {
+		before := len(fresh)
 		for _, page := range filterPDFPages(out.Pages, span.first, span.last) {
 			item := parsedPDFPage(page, out.Images)
 			total += len(item.Content) + len(item.Label) + ((len(item.Image)+2)/3)*4
 			if total > 64<<20 {
-				p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
-				httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "request a smaller PDF page range")
-				return
+				return tooLarge
 			}
 			pages[item.Number] = item
 			fresh = append(fresh, item)
 		}
-	}
-	if reuse && len(fresh) > 0 {
-		// 上游已完成解析且即将按 actualCost 结算，客户端此刻断开也应尽量写回共享解析结果表。
-		p.savePDFCache(ctx, sha, profile, fresh)
+		if reuse && len(fresh) > before {
+			p.savePDFCache(ctx, sha, profile, fresh[before:])
+		}
+		return nil
+	})
+	if parseErr != nil {
+		p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case errors.Is(parseErr, tooLarge):
+			httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "request a smaller PDF page range")
+		case errors.Is(parseErr, errPDFBlobNotFound):
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment missing")
+		default:
+			httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, "cloud pdf parser request failed")
+		}
+		return
 	}
 	actualCost := int64(len(fresh)) * perPage
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)

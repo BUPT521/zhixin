@@ -579,6 +579,28 @@ class ServerClient {
     return existing;
   }
 
+  Future<void> blobDownloadFile(String token, String hash, File target) async {
+    final request = http.Request('GET', _uri('/v1/blobs/$hash'))
+      ..followRedirects = false;
+    request.headers['Authorization'] = 'Bearer $token';
+    final response = await _sendStreamedRequest(request);
+    if (response.statusCode != 200) {
+      throw _problemFrom(
+        response.statusCode,
+        response.headers,
+        await response.stream.toBytes(),
+      );
+    }
+    final result = await _writeDownload(
+      response,
+      target,
+      maxBytes: 512 * 1024 * 1024,
+    );
+    if (result.sha256 != hash) {
+      throw const FormatException('附件校验失败');
+    }
+  }
+
   Future<Uint8List> blobDownload(String accessToken, String sha256) async {
     final response = await _raw(
       'GET',
@@ -587,6 +609,20 @@ class ServerClient {
     );
     if (response.statusCode != 200) throw _problem(response);
     return response.bodyBytes;
+  }
+
+  Future<void> blobUploadFile(String token, String hash, File file) async {
+    final response = await _sendFile(
+      'PUT',
+      '/v1/blobs/$hash',
+      accessToken: token,
+      file: file,
+      headers: const {'Content-Type': 'application/octet-stream'},
+    );
+    final body = await response.stream.toBytes();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw _problemFrom(response.statusCode, response.headers, body);
+    }
   }
 
   Future<void> blobUpload(
@@ -1057,7 +1093,14 @@ class ServerClient {
     http.BaseRequest request,
   ) async {
     try {
-      return await _http.send(request).timeout(timeout);
+      return await _http
+          .send(request)
+          .timeout(
+            request.contentLength != null &&
+                    request.contentLength! > 32 * 1024 * 1024
+                ? const Duration(minutes: 30)
+                : timeout,
+          );
     } on TimeoutException catch (_) {
       throw const ServerProblem.offline('请求超时');
     } on SocketException catch (error) {
@@ -1096,6 +1139,9 @@ class ServerClient {
         }
         input.add(chunk);
         sink.add(chunk);
+        if (length % (4 * 1024 * 1024) < chunk.length) {
+          await sink.flush();
+        }
       }
       input.close();
       await sink.flush();

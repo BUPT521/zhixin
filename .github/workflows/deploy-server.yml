@@ -104,6 +104,15 @@ jobs:
           rm -f "$NAME.gz"
           cp -p zhixin-api zhixin-api.prev
           chmod 0755 "$NAME"
+          # 后台可热切换托管解析，替换二进制前先核对独立解释器。
+          if ! (
+            if [ -r /etc/zhixin/api.env ]; then . /etc/zhixin/api.env; fi
+            "${ZHIXIN_PDF_PYTHON:-python3}" -I -c 'import pypdfium2, PIL.Image; pypdfium2.PdfDocument.new().close()'
+          ); then
+            echo "::error::缺少 PDF 拆分依赖，已保留原服务。请按运维手册的大文件 PDF 部署检查配置解释器。"
+            rm -f "$NAME"
+            exit 1
+          fi
           # Z12：先跑迁移与结构核对（能直接读取数据库连接配置时在替换二进制前完成），
           # 失败则立即中止部署并保留线上原文件；若由服务进程读 /etc/zhixin/api.env，
           # 新进程也会在监听前于咨询锁下完成迁移，不通过则 /readyz 失败并自动回滚。

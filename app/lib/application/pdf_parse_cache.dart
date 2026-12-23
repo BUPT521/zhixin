@@ -10,8 +10,9 @@ import '../domain/models/server_models.dart';
 /// 精细解析按请求页数计费，同一份文件同一页范围在页图下载失败、本机写入中断
 /// 或重新登录之后重试时不该再次解析。回执按账号、文件哈希和闭区间页范围存放，
 /// 写入成功后即删除；最多保留 [maxEntries] 份，超出时删掉最久未用的。
+/// 一次范围任务会把最多 64 页的整批回执逐页写入，默认保留两批的余量。
 class PdfParseCache {
-  PdfParseCache({required this.filesDir, this.maxEntries = 8});
+  PdfParseCache({required this.filesDir, this.maxEntries = 128});
 
   final String Function() filesDir;
   final int maxEntries;

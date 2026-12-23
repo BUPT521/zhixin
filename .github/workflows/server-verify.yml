@@ -72,8 +72,15 @@ jobs:
           git diff --exit-code -- internal/api
           test -z "$(git status --porcelain -- internal/api)"
 
+      - name: 安装依赖并验证 PDF 分片
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pdf-worker"
+          "$RUNNER_TEMP/pdf-worker/bin/python" -m pip install --only-binary=:all: -r requirements-pdf.txt
+          "$RUNNER_TEMP/pdf-worker/bin/python" -m unittest discover -s internal/llmproxy -p test_split_pdf.py
+
       - run: go test -race ./...
         env:
+          ZHIXIN_PDF_PYTHON: ${{ runner.temp }}/pdf-worker/bin/python
           ZHIXIN_TEST_DATABASE_URL: postgresql://zhixin_test@localhost:${{ job.services.postgres.ports[5432] }}/zhixin_test?sslmode=disable
 
       # Python 单测不依赖 PostgreSQL；备份脚本的 sh -n 由演练脚本与部署工作流覆盖，

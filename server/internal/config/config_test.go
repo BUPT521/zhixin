@@ -179,7 +179,7 @@ func TestLoadS3(t *testing.T) {
 	if cfg.S3.Referer != "https://zhixin.chensiyuan.work" {
 		t.Fatalf("referer = %q", cfg.S3.Referer)
 	}
-	if cfg.MaxAttachmentBytes != 33554432 {
+	if cfg.MaxAttachmentBytes != 512<<20 || cfg.MaxBackupBytes != 1<<30 {
 		t.Fatalf("attachment limit = %d", cfg.MaxAttachmentBytes)
 	}
 }
@@ -702,7 +702,7 @@ func TestLoadUploadBudgetAndRequestLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.UploadTempBudgetBytes != 1<<30 || cfg.SyncMaxConcurrent != 4 || cfg.BodyTotalTimeout != 30*time.Minute {
+	if cfg.UploadTempBudgetBytes != 4<<30 || cfg.SyncMaxConcurrent != 4 || cfg.BodyTotalTimeout != 30*time.Minute {
 		t.Fatalf("default upload budget, sync concurrency, body timeout = %d, %d, %v", cfg.UploadTempBudgetBytes, cfg.SyncMaxConcurrent, cfg.BodyTotalTimeout)
 	}
 

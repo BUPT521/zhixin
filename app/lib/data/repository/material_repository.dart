@@ -1,6 +1,7 @@
 import 'link_repository.dart' as links;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Variable;
@@ -678,10 +679,14 @@ LIMIT ? OFFSET ?
     String? outlineJson,
     int? totalPages,
     ({String name, String hash, Uint8List bytes})? sourceFile,
+    ({String name, String hash, File file})? sourceDisk,
     WriteTransaction? transaction,
   }) async {
     _checkImportedPages(pages);
     Future<String> save(WriteTransaction txn) async {
+      if (sourceDisk != null) {
+        await _assets.putFile(txn.executor, sourceDisk.hash, sourceDisk.file);
+      }
       if (sourceFile != null) {
         await _assets.putBytes(txn.executor, sourceFile.hash, sourceFile.bytes);
       }
@@ -693,8 +698,8 @@ LIMIT ? OFFSET ?
         outlineJson: outlineJson,
         totalPages: totalPages ?? pages.length,
         txn: txn,
-        sourceFileName: sourceFile?.name,
-        sourceFileHash: sourceFile?.hash,
+        sourceFileName: sourceFile?.name ?? sourceDisk?.name,
+        sourceFileHash: sourceFile?.hash ?? sourceDisk?.hash,
       );
       for (final page in pages) {
         await _addPage(
@@ -713,6 +718,8 @@ LIMIT ? OFFSET ?
 
     return _write(transaction, save);
   }
+
+  Future<File> fileForHash(String hash) => _assets.fileFor(_db, hash);
 
   Future<Uint8List?> sourceFileBytes(String materialId) async {
     final hash = await _db.selectGenerated(

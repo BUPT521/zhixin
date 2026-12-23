@@ -129,6 +129,15 @@ Future<void> _withPdfJob(
 }
 
 void main() {
+  test('连续三页一次结算，进度仍按原页码记录', () async {
+    await _withPdfJob((service, job, id) async {
+      await job.run(1, 3);
+      expect(job.notice, isNull);
+      expect(job.completed, 3);
+      expect(job.cost, 1);
+      expect(job.reused, 0);
+    });
+  });
   test('页码范围越界或起止颠倒时不发请求，任务保持未开始', () async {
     await _withPdfJob((service, job, materialId) async {
       await expectLater(job.run(0, 2), throwsA(isA<UserFailure>()));
