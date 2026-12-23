@@ -127,15 +127,13 @@ ShareIntakeError? _parseShareError(Object? raw) {
 
 /// 系统分享与分屏拖拽平台通道：读取冷启动分享，接收运行期的新分享、拖拽负载与拖入悬停状态。
 class ShareIntakeChannel {
-  ShareIntakeChannel({MethodChannel? channel})
+  ShareIntakeChannel({required this.onShare, MethodChannel? channel})
     : _channel = channel ?? const MethodChannel('com.zhixin.app/share_intake');
 
   static const String channelName = 'com.zhixin.app/share_intake';
 
   final MethodChannel _channel;
-  final ValueNotifier<SharePayload?> pending = ValueNotifier<SharePayload?>(
-    null,
-  );
+  final ValueChanged<SharePayload> onShare;
   final ValueNotifier<bool> dragActive = ValueNotifier<bool>(false);
   final Set<String> _seenDeliveryIds = <String>{};
   bool _listening = false;
@@ -146,7 +144,7 @@ class ShareIntakeChannel {
     if (_seenDeliveryIds.length > 64) {
       _seenDeliveryIds.remove(_seenDeliveryIds.first);
     }
-    pending.value = payload;
+    onShare(payload);
   }
 
   /// 绑定通道并读取冷启动尚未处理的分享；未注册原生通道的环境静默忽略。
@@ -173,19 +171,11 @@ class ShareIntakeChannel {
     }
   }
 
-  /// 取出并清空当前等待确认的分享或拖拽内容。
-  SharePayload? takePending() {
-    final current = pending.value;
-    if (current != null) pending.value = null;
-    return current;
-  }
-
   void dispose() {
     if (_listening) {
       _channel.setMethodCallHandler(null);
       _listening = false;
     }
-    pending.dispose();
     dragActive.dispose();
   }
 }

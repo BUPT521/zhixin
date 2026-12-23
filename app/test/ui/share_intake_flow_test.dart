@@ -539,6 +539,39 @@ void main() {
     );
   });
 
+  testWidgets('确认面板打开时连续分享，取消后仍能依次确认其余内容', (tester) async {
+    await pumpShell(tester);
+    await waitFor(tester, find.byType(HomeShell));
+
+    Future<void> share(String text) async {
+      await tester.runAsync(
+        () => emitChannelCall('onShare', {
+          'deliveryId': text,
+          'source': 'share',
+          'text': text,
+        }),
+      );
+    }
+
+    await share('第一段正文');
+    await waitFor(tester, find.text('第一段正文'));
+    await share('第二段正文');
+    await share('第三段正文');
+    await share('第二段正文');
+    for (final text in ['第一段正文', '第二段正文', '第三段正文']) {
+      await waitFor(tester, find.text(text));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('分享到知新'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('分享到知新'), findsNothing);
+    expect(
+      await tester.runAsync(() => scope!.library.material.list()),
+      isEmpty,
+    );
+  });
+
   testWidgets('重复投递与再次拖拽均不重复导入', (tester) async {
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));

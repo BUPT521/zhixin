@@ -64,11 +64,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Timer? _preloadTimer;
 
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
-  final ShareIntakeChannel _shareChannel = ShareIntakeChannel();
+  late final _shareChannel = ShareIntakeChannel(onShare: _enqueueShare);
+  // 确认中的内容仍占队首，重复投递不会覆盖它或后续待确认的分享。
+  final _shares = <String, SharePayload>{};
   StudySurface? _surface;
   bool _handlingShare = false;
-  String? _activeShareFingerprint;
-  Set<String> _activeSharePaths = const <String>{};
   String? _lastAcceptedFingerprint;
   DateTime? _lastAcceptedAt;
   OverlayEntry? _dragOverlay;
@@ -102,7 +102,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _shareChannel.pending.addListener(_onPendingShareChanged);
     _shareChannel.dragActive.addListener(_onDragActiveChanged);
     unawaited(_shareChannel.attach());
   }
@@ -168,7 +167,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _shareChannel.pending.removeListener(_onPendingShareChanged);
+    // 当前面板负责清理自己的临时文件，其余内容不能随空间切换带给下一个账号。
+    for (final payload in _shares.values.skip(_handlingShare ? 1 : 0)) {
+      unawaited(cleanupSharePayloadFiles(payload));
+    }
+    _shares.clear();
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
     _removeDragOverlay();
     _surface?.dispose();
@@ -184,8 +187,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) return;
     // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
     // 上方，看起来就像没有收到分享；返回首页时又会被发现。
-    if (_shareChannel.pending.value == null) return;
-    _onPendingShareChanged();
+    _scheduleShare();
   }
 
   void _onDragActiveChanged() {
@@ -250,63 +252,49 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _dragOverlay = null;
   }
 
-  Set<String> _payloadPaths(SharePayload payload) => {
-    if (payload.file case final doc?) doc.path,
-    ...payload.imagePaths,
-  };
-
-  void _onPendingShareChanged() {
-    final pending = _shareChannel.pending.value;
-    if (!mounted || pending == null) return;
-    if (_handlingShare) {
-      if (pending.contentFingerprint == _activeShareFingerprint) {
-        final dropped = _shareChannel.takePending();
-        if (dropped != null &&
-            _payloadPaths(dropped)
-                .every((path) => !_activeSharePaths.contains(path))) {
-          unawaited(cleanupSharePayloadFiles(dropped));
-        }
-      }
+  void _enqueueShare(SharePayload payload) {
+    if (!mounted) {
+      unawaited(cleanupSharePayloadFiles(payload));
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _shares.putIfAbsent(payload.contentFingerprint, () => payload);
+    _scheduleShare();
+  }
+
+  void _scheduleShare() {
+    if (_handlingShare || _shares.isEmpty) return;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
       if (mounted) unawaited(_consumePendingShare());
     });
+    // 已经在前台且没有动画时，通道回调本身不会触发下一帧。
+    binding.ensureVisualUpdate();
   }
 
   Future<void> _consumePendingShare() async {
-    if (!mounted || _handlingShare) return;
-    // 从其他应用分享过来时，通道消息通常先于 onResume 到达。此时先把内容留在
-    // pending 里，回到前台再弹面板，面板才会盖在当前页上。
+    if (_handlingShare || _shares.isEmpty) return;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
-    final payload = _shareChannel.takePending();
-    if (payload == null) return;
-    final fingerprint = payload.contentFingerprint;
-    final lastAt = _lastAcceptedAt;
-    if (!payload.hasError &&
-        lastAt != null &&
-        _lastAcceptedFingerprint == fingerprint &&
-        DateTime.now().difference(lastAt) < const Duration(seconds: 3)) {
-      await cleanupSharePayloadFiles(payload);
-      return;
-    }
+    final fingerprint = _shares.keys.first;
+    final payload = _shares[fingerprint]!;
     _handlingShare = true;
-    _activeShareFingerprint = fingerprint;
-    _activeSharePaths = _payloadPaths(payload);
     try {
-      final accepted = await handleIncomingShare(context, payload);
-      if (accepted) {
+      final lastAt = _lastAcceptedAt;
+      if (!payload.hasError &&
+          lastAt != null &&
+          _lastAcceptedFingerprint == fingerprint &&
+          DateTime.now().difference(lastAt) < const Duration(seconds: 3)) {
+        await cleanupSharePayloadFiles(payload);
+        return;
+      }
+      if (await handleIncomingShare(context, payload)) {
         _lastAcceptedFingerprint = fingerprint;
         _lastAcceptedAt = DateTime.now();
       }
     } finally {
+      _shares.remove(fingerprint);
       _handlingShare = false;
-      _activeShareFingerprint = null;
-      _activeSharePaths = const <String>{};
-      if (mounted && _shareChannel.pending.value != null) {
-        _onPendingShareChanged();
-      }
+      if (mounted) _scheduleShare();
     }
   }
 
