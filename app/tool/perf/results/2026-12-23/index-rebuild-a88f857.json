@@ -1,0 +1,27 @@
+{
+  "index_rebuild_bench": {
+    "sources": 1500,
+    "chunks_per_source": 3,
+    "dim": 1024,
+    "entries": 4500,
+    "open_ms": 122,
+    "write_ms": 684.129,
+    "write_calls": 47,
+    "written_entries": 4500,
+    "removed_entries": 0,
+    "finish_ms": 1104,
+    "flush_ms": 922,
+    "optimize_ms": 182,
+    "optimized": true,
+    "close_ms": 4,
+    "text_query_median_ms": 1.27,
+    "vector_query_median_ms": 1.978,
+    "hybrid_query_median_ms": 2.651,
+    "queries": 20,
+    "text_hits": 40,
+    "index_mb": 23.69357204437256,
+    "rss_before_mb": 250.578125,
+    "rss_after_mb": 518.83203125,
+    "rss_peak_mb": 537.98046875
+  }
+}
