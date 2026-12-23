@@ -241,8 +241,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		if parseErr != nil {
 			if reuse && len(fresh) > 0 {
 				// 前序不连续页段已成功拿到上游结果：即使后续页段失败按 0 结算，
-				// 也先落缓存，避免客户端重试时对前序页重复触发付费解析。
-				p.savePDFCache(ctx, pr.UserID, sha, profile, fresh)
+				// 也先落共享解析结果表，避免客户端重试时对前序页重复触发付费解析。
+				p.savePDFCache(ctx, sha, profile, fresh)
 			}
 			p.settlePDF(pr.UserID, day, pr.KeyID, reserved, 0, true)
 			if ctx.Err() != nil {
@@ -268,8 +268,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if reuse && len(fresh) > 0 {
-		// 上游已完成解析且即将按 actualCost 结算，客户端此刻断开也应尽量写回缓存。
-		p.savePDFCache(ctx, pr.UserID, sha, profile, fresh)
+		// 上游已完成解析且即将按 actualCost 结算，客户端此刻断开也应尽量写回共享解析结果表。
+		p.savePDFCache(ctx, sha, profile, fresh)
 	}
 	actualCost := int64(len(fresh)) * perPage
 	p.settlePDF(pr.UserID, day, pr.KeyID, reserved, actualCost, false)
@@ -388,11 +388,11 @@ type httpPDFParser struct {
 	timeout time.Duration
 }
 
-func (p *Proxy) savePDFCache(ctx context.Context, userID, sha, profile string, pages []CachedPDFPage) {
+func (p *Proxy) savePDFCache(ctx context.Context, sha, profile string, pages []CachedPDFPage) {
 	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), pdfCacheWriteTimeout)
 	defer cacheCancel()
-	if err := p.pdfCache.SavePDFPages(cacheCtx, userID, sha, profile, pages); err != nil {
-		p.log.Warn("PDF cache write failed", "error", err)
+	if err := p.pdfCache.SavePDFPages(cacheCtx, sha, profile, pages); err != nil {
+		p.log.Warn("PDF shared result write failed", "error", err)
 	}
 }
 

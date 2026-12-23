@@ -512,14 +512,10 @@ CREATE TABLE pdf_page_cache (
   sha256       TEXT NOT NULL,
   profile      TEXT NOT NULL,
   page_no      INTEGER NOT NULL CHECK (page_no BETWEEN 1 AND 5000),
-  owner_id     TEXT NOT NULL,
   payload      BYTEA NOT NULL,
-  expires_at   TIMESTAMPTZ NOT NULL,
-  PRIMARY KEY (sha256, profile, page_no),
-  FOREIGN KEY (owner_id, sha256) REFERENCES attachment(user_id, sha256) ON DELETE CASCADE
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (sha256, profile, page_no)
 );
-CREATE INDEX pdf_page_cache_expiry ON pdf_page_cache (expires_at);
-CREATE INDEX pdf_page_cache_owner ON pdf_page_cache (owner_id, sha256);
 
 -- 模型来源：一个基础地址、接口协议与一把 key，由管理后台维护（ADR-0029、
 -- ADR-0035、ADR-0133）。protocol 为 dashscope 时走百炼原生文本向量接口，只用于

@@ -44,7 +44,7 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	}
 	changes := json.RawMessage(`[{"table":"memory","row_key":"k1","op":"insert","after":{}}]`)
 
-	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0020 全链路增量迁移。
+	// 构造批 5 之前的 schema 34 状态，以覆盖 0002..0024 全链路增量迁移。
 	for _, ddl := range []string{
 		`DROP TABLE IF EXISTS app_setting, sync_rebaseline_staging, sync_rebaseline_session, sync_row_asset, sync_row, sync_account, sync_asset_ref, server_install, schema_migrations`,
 		`DROP INDEX IF EXISTS attachment_created_idx`,
@@ -123,8 +123,8 @@ func TestMigrateFromV34DatabasePreservesDataAndPassesCheckSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if ran != 22 {
-		t.Fatalf("应应用 22 个新迁移（0002 至 0023），实际 %d", ran)
+	if ran != 23 {
+		t.Fatalf("应应用 23 个新迁移（0002 至 0024），实际 %d", ran)
 	}
 	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
@@ -379,5 +379,80 @@ func TestMigrate0015RenamesTelemetryFeatureNamesWithExistingRows(t *testing.T) {
 	if _, err := st.pool.Exec(ctx,
 		`INSERT INTO install_feature_active (install_hash, day, feature) VALUES ('h-mig15', DATE '2026-12-02', 'records')`); err == nil {
 		t.Fatal("迁移之后的约束应拒绝旧功能位名称")
+	}
+}
+
+// TestMigrate0024PreservesSharedPDFPages 验证 0024 把 pdf_page_cache 改成长期共享
+// 表时保留已有结果，删除 owner_id、expires_at 及其索引，并补上 created_at。
+func TestMigrate0024PreservesSharedPDFPages(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+
+	sha := strings.Repeat("b", 64)
+	if _, err := st.pool.Exec(ctx, `INSERT INTO app_user (id, password_hash) VALUES ('u-mig24', 'h')`); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `INSERT INTO attachment (user_id, sha256, size) VALUES ('u-mig24', $1, 10)`, sha); err != nil {
+		t.Fatalf("seed attachment: %v", err)
+	}
+	for _, ddl := range []string{
+		`DELETE FROM schema_migrations WHERE version = 24`,
+		`DROP TABLE pdf_page_cache`,
+		`CREATE TABLE pdf_page_cache (
+			sha256     TEXT NOT NULL,
+			profile    TEXT NOT NULL,
+			page_no    INTEGER NOT NULL CHECK (page_no BETWEEN 1 AND 5000),
+			owner_id   TEXT NOT NULL,
+			payload    BYTEA NOT NULL,
+			expires_at TIMESTAMPTZ NOT NULL,
+			PRIMARY KEY (sha256, profile, page_no),
+			FOREIGN KEY (owner_id, sha256) REFERENCES attachment(user_id, sha256) ON DELETE CASCADE
+		)`,
+		`CREATE INDEX pdf_page_cache_expiry ON pdf_page_cache (expires_at)`,
+		`CREATE INDEX pdf_page_cache_owner ON pdf_page_cache (owner_id, sha256)`,
+	} {
+		if _, err := st.pool.Exec(ctx, ddl); err != nil {
+			t.Fatalf("rollback DDL %q: %v", ddl, err)
+		}
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO pdf_page_cache (sha256, profile, page_no, owner_id, payload, expires_at)
+		 VALUES ($1, 'p1', 3, 'u-mig24', $2, now() - interval '10 days')`,
+		sha, []byte(`{"content":"kept"}`),
+	); err != nil {
+		t.Fatalf("seed pdf_page_cache: %v", err)
+	}
+
+	ran, err := st.Migrate(ctx)
+	if err != nil {
+		t.Fatalf("Migrate 0024: %v", err)
+	}
+	if ran != 1 {
+		t.Fatalf("应只应用 0024，实际 %d", ran)
+	}
+	if err := st.CheckSchema(ctx); err != nil {
+		t.Fatalf("迁移之后 CheckSchema 应通过: %v", err)
+	}
+	if err := st.DeleteUser(ctx, "u-mig24"); err != nil {
+		t.Fatalf("delete owner user: %v", err)
+	}
+	var payload []byte
+	var hasCreatedAt bool
+	if err := st.pool.QueryRow(ctx,
+		`SELECT payload, created_at IS NOT NULL FROM pdf_page_cache WHERE sha256 = $1 AND profile = 'p1' AND page_no = 3`,
+		sha,
+	).Scan(&payload, &hasCreatedAt); err != nil {
+		t.Fatalf("已有共享解析结果应在迁移及删除来源账号后保留: %v", err)
+	}
+	if string(payload) != `{"content":"kept"}` || !hasCreatedAt {
+		t.Fatalf("payload=%q hasCreatedAt=%v", payload, hasCreatedAt)
+	}
+	var oldCols int
+	if err := st.pool.QueryRow(ctx,
+		`SELECT count(*) FROM information_schema.columns
+		 WHERE table_schema = current_schema() AND table_name = 'pdf_page_cache'
+		   AND column_name IN ('owner_id', 'expires_at')`,
+	).Scan(&oldCols); err != nil || oldCols != 0 {
+		t.Fatalf("owner_id 与 expires_at 应已删除: count=%d err=%v", oldCols, err)
 	}
 }

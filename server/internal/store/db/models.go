@@ -218,9 +218,8 @@ type PdfPageCache struct {
 	Sha256    string
 	Profile   string
 	PageNo    int32
-	OwnerID   string
 	Payload   []byte
-	ExpiresAt pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
 }
 
 type SchemaMigration struct {

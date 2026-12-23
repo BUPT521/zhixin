@@ -60,12 +60,10 @@ func (b *stubPDFBlob) ReadPDFPages(context.Context, string, string, int, int) ([
 	return b.cachePages, b.readErrC
 }
 
-func (b *stubPDFBlob) SavePDFPages(_ context.Context, _, _ string, _ string, pages []CachedPDFPage) error {
+func (b *stubPDFBlob) SavePDFPages(_ context.Context, _ string, _ string, pages []CachedPDFPage) error {
 	b.saved = append(b.saved, pages...)
 	return b.saveErr
 }
-
-func (b *stubPDFBlob) PrunePDFPages(context.Context) error { return nil }
 
 type stubImageSink struct{ err error }
 

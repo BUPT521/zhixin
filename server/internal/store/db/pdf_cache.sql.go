@@ -9,19 +9,9 @@ import (
 	"context"
 )
 
-const prunePDFPages = `-- name: PrunePDFPages :exec
-DELETE FROM pdf_page_cache WHERE expires_at <= now()
-`
-
-func (q *Queries) PrunePDFPages(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, prunePDFPages)
-	return err
-}
-
 const readPDFPages = `-- name: ReadPDFPages :many
 SELECT page_no, (CASE WHEN sum(octet_length(payload)) OVER () <= 67108864 THEN payload ELSE NULL END)::bytea AS payload FROM pdf_page_cache
 WHERE sha256 = $1 AND profile = $2 AND page_no BETWEEN $3 AND $4
-  AND expires_at > now()
 ORDER BY page_no
 `
 
@@ -63,18 +53,15 @@ func (q *Queries) ReadPDFPages(ctx context.Context, arg ReadPDFPagesParams) ([]R
 }
 
 const savePDFPage = `-- name: SavePDFPage :exec
-INSERT INTO pdf_page_cache (sha256, profile, page_no, owner_id, payload, expires_at)
-VALUES ($1, $2, $3, $4, $5, now() + interval '7 days')
-ON CONFLICT (sha256, profile, page_no) DO UPDATE
-SET owner_id = EXCLUDED.owner_id, payload = EXCLUDED.payload, expires_at = EXCLUDED.expires_at
-WHERE pdf_page_cache.expires_at <= now()
+INSERT INTO pdf_page_cache (sha256, profile, page_no, payload)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (sha256, profile, page_no) DO NOTHING
 `
 
 type SavePDFPageParams struct {
 	Sha256  string
 	Profile string
 	PageNo  int32
-	OwnerID string
 	Payload []byte
 }
 
@@ -83,7 +70,6 @@ func (q *Queries) SavePDFPage(ctx context.Context, arg SavePDFPageParams) error 
 		arg.Sha256,
 		arg.Profile,
 		arg.PageNo,
-		arg.OwnerID,
 		arg.Payload,
 	)
 	return err

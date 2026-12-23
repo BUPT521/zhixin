@@ -488,7 +488,7 @@ func (b *pdfCancelCacheBlobs) ReadPDFPages(context.Context, string, string, int,
 	return nil, nil
 }
 
-func (b *pdfCancelCacheBlobs) SavePDFPages(ctx context.Context, _, _, _ string, pages []CachedPDFPage) error {
+func (b *pdfCancelCacheBlobs) SavePDFPages(ctx context.Context, _, _ string, pages []CachedPDFPage) error {
 	if err := ctx.Err(); err != nil {
 		b.savedErr = err
 		return err
@@ -496,8 +496,6 @@ func (b *pdfCancelCacheBlobs) SavePDFPages(ctx context.Context, _, _, _ string, 
 	b.saved += len(pages)
 	return nil
 }
-
-func (b *pdfCancelCacheBlobs) PrunePDFPages(context.Context) error { return nil }
 
 type pdfCancelingParser struct {
 	cancel context.CancelFunc
@@ -572,13 +570,26 @@ func TestParsePDFReservesInstanceMemoryBudget(t *testing.T) {
 }
 
 func TestPDFProfileDistinguishesProviderAndModel(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var logBuf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	baseHTTP := NewRoutedHandler(config.LLMConfig{
 		PDFParserProvider: "http",
+		PDFParserURL:      "https://pdf-a.example/parse",
+		PDFParserProfile:  "v1",
+	}, nil, nil, nil, time.UTC, log)
+	otherHTTP := NewRoutedHandler(config.LLMConfig{
+		PDFParserProvider: "http",
+		PDFParserURL:      "https://pdf-b.example/parse",
 		PDFParserProfile:  "v1",
 	}, nil, nil, nil, time.UTC, log)
 	paddleA := NewRoutedHandler(config.LLMConfig{
 		PDFParserProvider: "paddleocr",
+		PaddleOCRToken:    "tok",
+		PDFParserProfile:  "v1",
+	}, nil, nil, nil, time.UTC, log)
+	paddleWithStaleURL := NewRoutedHandler(config.LLMConfig{
+		PDFParserProvider: "paddleocr",
+		PDFParserURL:      "https://stale-env.example/parse",
 		PaddleOCRToken:    "tok",
 		PDFParserProfile:  "v1",
 	}, nil, nil, nil, time.UTC, log)
@@ -592,8 +603,20 @@ func TestPDFProfileDistinguishesProviderAndModel(t *testing.T) {
 	if baseHTTP.pdfProfile() == paddleA.pdfProfile() {
 		t.Fatal("different PDF providers with empty URL must not share cache profile")
 	}
+	if baseHTTP.pdfProfile() == otherHTTP.pdfProfile() {
+		t.Fatal("http PDF provider must include PDFParserURL in cache profile")
+	}
+	if paddleA.pdfProfile() != paddleWithStaleURL.pdfProfile() {
+		t.Fatal("paddleocr provider must ignore unused PDFParserURL in cache profile")
+	}
 	if paddleA.pdfProfile() == paddleB.pdfProfile() {
 		t.Fatal("different PaddleOCR models must not share cache profile")
+	}
+	logged := logBuf.String()
+	for _, want := range []string{baseHTTP.pdfProfile(), paddleA.pdfProfile(), "https://pdf-a.example/parse", paddleOCRModel, "pdf parser profile configured"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("expected structured log to contain %q, got %s", want, logged)
+		}
 	}
 }
 
@@ -613,12 +636,10 @@ func (c *pdfPartialFailCache) ReadPDFPages(_ context.Context, _, _ string, first
 	return out, nil
 }
 
-func (c *pdfPartialFailCache) SavePDFPages(_ context.Context, _, _, _ string, pages []CachedPDFPage) error {
+func (c *pdfPartialFailCache) SavePDFPages(_ context.Context, _, _ string, pages []CachedPDFPage) error {
 	c.saved = append(c.saved, pages...)
 	return nil
 }
-
-func (c *pdfPartialFailCache) PrunePDFPages(context.Context) error { return nil }
 
 type pdfSpanParser struct {
 	calls int
