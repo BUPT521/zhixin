@@ -71,7 +71,7 @@ class IsolateVectorStore implements VectorStore {
   ///
   /// [path] 是这一份 collection 的根目录：文本 collection 用
   /// `filesDir/vector_index/text`，向量 collection 用
-  /// `filesDir/vector_index/vector`。[logDirectory] 给出时把 zvec 的警告日志写进
+  /// `filesDir/vector_index/vector`。[logDirectory] 给出时把 zvec 的错误日志写进
   /// 缓存目录。索引结构损坏被重建时，[onRebuild] 在界面线程收到一次说明，用于
   /// 写本机诊断记录。
   static Future<IsolateVectorStore> open({

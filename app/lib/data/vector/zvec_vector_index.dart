@@ -111,7 +111,7 @@ class ZvecVectorIndex implements VectorIndex {
   /// 打开索引；目录不存在时新建，打不开时按占用或损坏分别处理。
   ///
   /// [rootPath] 是 `filesDir/vector_index/` 这一层目录，不是 collection 本身。
-  /// [logDirectory] 给出时把引擎警告写进这个目录，不传则沿用上一次的日志配置。
+  /// 首次初始化时若指定 [logDirectory]，引擎错误就写入该目录，否则输出到控制台。
   /// [onRebuild] 只在索引结构损坏、改名重建之后调用一次。
   static ZvecVectorIndex open({
     required String rootPath,

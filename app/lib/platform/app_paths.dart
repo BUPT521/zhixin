@@ -34,7 +34,7 @@ class AppPaths {
   /// 语义索引按模型分目录保存；丢失后可以从业务库重建。
   String get vectorIndexPath => p.join(filesDir, vectorIndexDirName);
 
-  /// zvec 引擎的警告日志；不放进数据包，也不随业务数据导出。
+  /// zvec 引擎的错误日志；不放进数据包，也不随业务数据导出。
   String get vectorLogPath => p.join(cacheDir, 'zvec_logs');
 
   String get imagesDir => p.join(filesDir, questionImagesDirName);

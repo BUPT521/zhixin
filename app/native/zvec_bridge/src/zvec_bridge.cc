@@ -58,8 +58,8 @@ struct Api {
   decltype(&zvec_config_data_set_optimize_thread_count)
   config_set_optimize_threads = nullptr;
   decltype(&zvec_config_data_set_log_config) config_set_log_config = nullptr;
+  decltype(&zvec_config_log_create_console) log_create_console = nullptr;
   decltype(&zvec_config_log_create_file) log_create_file = nullptr;
-  decltype(&zvec_config_log_destroy) log_destroy = nullptr;
 
   decltype(&zvec_index_params_create) index_params_create = nullptr;
   decltype(&zvec_index_params_destroy) index_params_destroy = nullptr;
@@ -377,8 +377,8 @@ bool load_api(void* library, std::string* missing) {
   ZB_RESOLVE(config_set_optimize_threads,
              "zvec_config_data_set_optimize_thread_count");
   ZB_RESOLVE(config_set_log_config, "zvec_config_data_set_log_config");
+  ZB_RESOLVE(log_create_console, "zvec_config_log_create_console");
   ZB_RESOLVE(log_create_file, "zvec_config_log_create_file");
-  ZB_RESOLVE(log_destroy, "zvec_config_log_destroy");
 
   ZB_RESOLVE(index_params_create, "zvec_index_params_create");
   ZB_RESOLVE(index_params_destroy, "zvec_index_params_destroy");
@@ -1219,7 +1219,6 @@ int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
   }
 
   int32_t status = ZB_OK;
-  zvec_log_config_t* log_config = nullptr;
   do {
     if (memory_limit_bytes > 0) {
       const zvec_error_code_t code = g_api.config_set_memory_limit(
@@ -1245,22 +1244,27 @@ int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
         break;
       }
     }
+    // 先写正文、后补向量时，zvec 0.9 的缺向量警告包含整条学习记录。
+    // 文件和控制台都只记录错误，不能回退到默认的警告级别。
+    zvec_log_config_t* log_config;
     if (log_directory != nullptr && log_directory[0] != '\0') {
       log_config = g_api.log_create_file(
-          ZVEC_LOG_LEVEL_WARN, log_directory, "zvec",
+          ZVEC_LOG_LEVEL_ERROR, log_directory, "zvec",
           static_cast<uint32_t>(log_file_mb > 0 ? log_file_mb : 129),
           static_cast<uint32_t>(overdue_days > 0 ? overdue_days : 7));
-      if (log_config == nullptr) {
-        status =
-            fail_from_zvec("cannot create file log config", ZVEC_ERROR_UNKNOWN);
-        break;
-      }
-      const zvec_error_code_t code =
-          g_api.config_set_log_config(config, log_config);
-      if (code != ZVEC_OK) {
-        status = fail_from_zvec("cannot set log config", code);
-        break;
-      }
+    } else {
+      log_config = g_api.log_create_console(ZVEC_LOG_LEVEL_ERROR);
+    }
+    if (log_config == nullptr) {
+      status = fail_from_zvec("cannot create log config", ZVEC_ERROR_UNKNOWN);
+      break;
+    }
+    // c_api.h 规定调用后由 config 接管日志配置，初始化失败也不能另行释放。
+    const zvec_error_code_t log_code =
+        g_api.config_set_log_config(config, log_config);
+    if (log_code != ZVEC_OK) {
+      status = fail_from_zvec("cannot set log config", log_code);
+      break;
     }
     const zvec_error_code_t code = g_api.initialize(config);
     if (code != ZVEC_OK && !g_api.is_initialized()) {
@@ -1268,7 +1272,6 @@ int32_t ZB_CALL zb_initialize(int64_t memory_limit_bytes,
     }
   } while (false);
 
-  if (log_config != nullptr) g_api.log_destroy(log_config);
   g_api.config_data_destroy(config);
   return status;
 }
