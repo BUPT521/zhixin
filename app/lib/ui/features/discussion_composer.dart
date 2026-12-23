@@ -14,7 +14,7 @@ class DiscussionComposer extends StatelessWidget {
   const DiscussionComposer({
     super.key,
     required this.controller,
-    this.contextLabel,
+    this.page,
     required this.broughtSourcesCount,
     required this.pickedPhotos,
     required this.pickingPhotos,
@@ -30,7 +30,7 @@ class DiscussionComposer extends StatelessWidget {
 
   /// 材料上下文：从材料页进入或在讨论里选过材料时，在输入行上方写
   /// “关于《材料名》第 N 页”；没有材料上下文时不占位置。
-  final String? contextLabel;
+  final ({String title, int pageNo})? page;
 
   final int broughtSourcesCount;
   final List<XFile> pickedPhotos;
@@ -48,8 +48,7 @@ class DiscussionComposer extends StatelessWidget {
     final colors = theme.colors;
     final hasSources = broughtSourcesCount > 0;
     final hasPhotos = pickedPhotos.isNotEmpty;
-    final contextLabel = this.contextLabel;
-    final hasContext = contextLabel != null && contextLabel.trim().isNotEmpty;
+    final page = this.page;
     final bottomSafe = MediaQuery.paddingOf(context).bottom;
     return SafeArea(
       top: false,
@@ -65,7 +64,7 @@ class DiscussionComposer extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               ExpandReveal(
-                visible: hasContext,
+                visible: page != null,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     theme.space.xs,
@@ -82,15 +81,14 @@ class DiscussionComposer extends StatelessWidget {
                       ),
                       SizedBox(width: theme.space.xs),
                       Expanded(
-                        child: Text(
-                          contextLabel ?? '',
-                          key: const ValueKey('discussion-composer-context'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.text.bodySmall.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
+                        child: page == null
+                            ? const SizedBox.shrink()
+                            : ComposerPageLabel(
+                                key: const ValueKey(
+                                  'discussion-composer-context',
+                                ),
+                                source: page,
+                              ),
                       ),
                     ],
                   ),

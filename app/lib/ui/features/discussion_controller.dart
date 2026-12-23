@@ -152,11 +152,11 @@ class DiscussionController extends ChangeNotifier {
   ///
   /// 只在问题限定到某一页时显示：只有材料名时顶部材料胶囊已经写着同一个名字，
   /// 输入条上方再写一遍只是多占一行。
-  String? get composerContextLabel {
+  ({String title, int pageNo})? get composerPage {
     final title = _materialTitle?.trim();
     final pageNo = _pageNo;
     if (title == null || title.isEmpty || pageNo == null) return null;
-    return '关于《$title》第 $pageNo 页';
+    return (title: title, pageNo: pageNo);
   }
 
   /// 顶部材料胶囊上的名称：已有记录按记录，新讨论按发送前选好的材料。

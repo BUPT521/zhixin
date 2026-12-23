@@ -6,6 +6,44 @@ import 'theme.dart';
 import 'zhixin_glass.dart';
 import 'zhixin_icon_button.dart';
 
+/// 材料页与讨论页共用的提问范围。两行放不下完整标题时先写页码，
+/// 让用户在发送之前仍能核对位置，读屏保留完整材料名。
+class ComposerPageLabel extends StatelessWidget {
+  const ComposerPageLabel({super.key, required this.source});
+
+  final ({String title, int pageNo}) source;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final style = theme.text.bodySmall.copyWith(
+      color: theme.colors.onSurfaceVariant,
+    );
+    final page = '第 ${source.pageNo} 页';
+    final label = '关于《${source.title}》$page';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: label, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 2,
+          ellipsis: '…',
+        )..layout(maxWidth: constraints.maxWidth);
+        final short = painter.didExceedMaxLines;
+        painter.dispose();
+        return Text(
+          short ? '$page · 《${source.title}》' : label,
+          semanticsLabel: label,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+      },
+    );
+  }
+}
+
 /// 提问输入条的外框：支持纯色画布与悬浮液态玻璃胶囊两种表面。
 ///
 /// 首页与讨论页的底部输入条都悬浮在滚动内容上方，现在都用纯色白胶囊：底色是

@@ -975,7 +975,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 MaterialAskComposer(
                   controller: _askField,
                   focusNode: _askFocus,
-                  contextLabel: _askContextLabel(material, pageNo),
+                  source: (title: material.title, pageNo: pageNo),
                   onSend: () => _sendAsk(material, pageNo),
                   onCollapse: _collapseAsk,
                 ),
@@ -1000,9 +1000,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       ],
     );
   }
-
-  String _askContextLabel(Material material, int pageNo) =>
-      '关于《${material.title}》第 $pageNo 页';
 
   /// 一页正文：页首大号页码与核对状态，下面是 17 号正文，不套卡片。
   Widget _pageView(

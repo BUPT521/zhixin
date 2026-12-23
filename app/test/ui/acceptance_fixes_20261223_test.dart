@@ -7,6 +7,7 @@ import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/query_shape.dart';
 import 'package:zhixin/domain/rules/text.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/design/zhixin_toast.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_composer.dart';
@@ -138,6 +139,26 @@ void main() {
     expect(tapped, 1);
   });
 
+  testWidgets('材料标题超过两行时页码优先，读屏仍有完整标题，拉宽后恢复原顺序', (tester) async {
+    const title = '高等数学上册第三章：微分中值定理与导数的应用（课后习题讲解）';
+    const label = '关于《$title》第 127 页';
+    Widget page(double width) => _host(
+      Center(
+        child: SizedBox(
+          width: width,
+          child: const ComposerPageLabel(source: (title: title, pageNo: 127)),
+        ),
+      ),
+      textScale: 1.6,
+    );
+    await tester.pumpWidget(page(168));
+    expect(find.text('第 127 页 · 《$title》'), findsOneWidget);
+    expect(find.bySemanticsLabel(label), findsOneWidget);
+    await tester.pumpWidget(page(720));
+    expect(find.text(label), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('带材料上下文的输入条会通过 ZhixinToastClearance 上报完整高度', (tester) async {
     final controller = TextEditingController();
     addTearDown(controller.dispose);
@@ -156,7 +177,7 @@ void main() {
                 onHeightChanged: clearance.report,
                 child: DiscussionComposer(
                   controller: controller,
-                  contextLabel: '关于《acceptance_notes》第 1 页',
+                  page: (title: 'acceptance_notes', pageNo: 1),
                   broughtSourcesCount: 0,
                   pickedPhotos: const [],
                   pickingPhotos: false,

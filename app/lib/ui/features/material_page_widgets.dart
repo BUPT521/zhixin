@@ -261,7 +261,7 @@ class MaterialAskComposer extends StatelessWidget {
     super.key,
     required this.controller,
     required this.focusNode,
-    required this.contextLabel,
+    required this.source,
     required this.onSend,
     required this.onCollapse,
   });
@@ -270,7 +270,7 @@ class MaterialAskComposer extends StatelessWidget {
   final FocusNode focusNode;
 
   /// 如“关于《高等数学讲义》第 41 页”；翻页后随当前页更新。
-  final String contextLabel;
+  final ({String title, int pageNo}) source;
 
   final VoidCallback onSend;
   final VoidCallback onCollapse;
@@ -311,14 +311,9 @@ class MaterialAskComposer extends StatelessWidget {
                 Icon(FLucideIcons.bookOpen, size: 14, color: colors.primary),
                 SizedBox(width: theme.space.xs),
                 Expanded(
-                  child: Text(
-                    contextLabel,
+                  child: ComposerPageLabel(
                     key: const ValueKey('material-ask-context'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.bodySmall.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    source: source,
                   ),
                 ),
                 forui.FButton(

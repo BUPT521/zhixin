@@ -738,8 +738,8 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                             builder: (context, _) =>
                                                 DiscussionComposer(
                                                   controller: _controller.input,
-                                                  contextLabel: _controller
-                                                      .composerContextLabel,
+                                                  page:
+                                                      _controller.composerPage,
                                                   broughtSourcesCount:
                                                       _controller
                                                           .sources(
