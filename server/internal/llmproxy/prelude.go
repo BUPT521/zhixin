@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -287,11 +288,15 @@ func preludeFailure(data []byte, retryAfter string) (attemptResult, int, healthO
 // prefixed 先返回首个有效输出之前暂存的字节，再接着读上游响应体；关闭时一并
 // 关闭上游，连接与取消照常归还。
 type prefixed struct {
-	head *bytes.Reader
-	body io.ReadCloser
+	head   *bytes.Reader
+	body   io.ReadCloser
+	closed atomic.Bool
 }
 
 func (p *prefixed) Read(b []byte) (int, error) {
+	if p.closed.Load() {
+		return 0, io.EOF
+	}
 	if p.head != nil && p.head.Len() > 0 {
 		return p.head.Read(b)
 	}
@@ -302,10 +307,10 @@ func (p *prefixed) Read(b []byte) (int, error) {
 }
 
 func (p *prefixed) Close() error {
-	if p.body == nil {
+	// 取消请求时必须能并发关闭上游来唤醒阻塞的 Read。body 始终不变，
+	// 只用原子标记保证转发退出与外层清理合计关闭一次。
+	if !p.closed.CompareAndSwap(false, true) || p.body == nil {
 		return nil
 	}
-	err := p.body.Close()
-	p.body = nil
-	return err
+	return p.body.Close()
 }

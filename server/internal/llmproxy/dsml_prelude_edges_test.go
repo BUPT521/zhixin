@@ -12,6 +12,38 @@ import (
 	"time"
 )
 
+func TestPrefixedCloseInterruptsRead(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer writer.Close()
+	stream := &prefixed{head: bytes.NewReader([]byte("a")), body: reader}
+	done := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, stream)
+		done <- err
+	}()
+	// 写入成功说明转发已经读完暂存内容，正在读上游。
+	if _, err := writer.Write([]byte("b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("关闭响应体后转发仍在等待上游")
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := stream.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("关闭后读取：(%d, %v)", n, err)
+	}
+}
+
 func TestDSMLAndStreamEdges(t *testing.T) {
 	dsRoute := liveRoute{
 		Route:    Route{UpstreamModel: "deepseek-chat"},
