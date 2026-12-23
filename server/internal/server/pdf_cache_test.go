@@ -76,8 +76,10 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 	if err := h.stores.Blobs.DeleteUser(t.Context(), aid); err != nil {
 		t.Fatal(err)
 	}
-	// The original owner's entry is gone. The receiving account keeps its copy.
-	parse(b, 1, 1, 429)
+	// 来源账号附件删除后，共享解析结果仍保留，持有原件的接收账号继续免费命中（ADR-0167）。
+	if got := parse(b, 1, 1, 200); got.CostPoints != 0 || len(got.Pages) != 1 || got.Pages[0].Content != "页一" {
+		t.Fatalf("shared result deleted with owner: %+v", got)
+	}
 	if got := parse(b, 2, 2, 200); got.CostPoints != 0 || len(got.Pages) != 1 {
 		t.Fatal(got)
 	}
