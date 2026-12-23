@@ -48,21 +48,24 @@ void main() {
           ),
         );
     await settle(tester);
-    expect(find.text('复制'), findsOneWidget);
+    final reply = find.bySemanticsLabel('复制回答');
+    final copy = find.descendant(of: reply, matching: find.text('复制'));
+    final done = find.descendant(of: reply, matching: find.text('已复制'));
+    expect(copy, findsOneWidget);
 
-    await tester.tap(find.text('复制'));
+    await tester.tap(copy);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(copied, [answer]);
     expect(find.text('已复制回答'), findsOneWidget, reason: '复制之后给一句短提示');
-    expect(find.text('已复制'), findsOneWidget);
-    expect(find.text('复制'), findsNothing);
+    expect(done, findsOneWidget);
+    expect(copy, findsNothing);
 
     // 两秒之后按钮回到可再复制一次的状态。
     await tester.pump(const Duration(seconds: 2));
-    expect(find.text('复制'), findsOneWidget);
-    expect(find.text('已复制'), findsNothing);
+    expect(copy, findsOneWidget);
+    expect(done, findsNothing);
     final stored = await tester.runAsync(
       () => scope!.testing.conversations.messages(conversationId),
     );

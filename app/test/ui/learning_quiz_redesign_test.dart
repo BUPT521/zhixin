@@ -1514,15 +1514,15 @@ void main() {
     expect(find.text('已自动保存'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    final secondImage = find.byKey(const ValueKey('learning-draft-image-1'));
+    await waitForFinder(tester, secondImage);
+    await waitForFinder(tester, find.text('已自动保存'));
     await settle(tester);
     attempt = (await tester.runAsync(
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!.openAttempt!;
     expect(attempt.imageHashes, hasLength(2));
-    expect(
-      find.byKey(const ValueKey('learning-draft-image-1')),
-      findsOneWidget,
-    );
+    expect(secondImage, findsOneWidget);
 
     // 草稿里可以单独移除一张，剩余图片随草稿保存。
     await tester.tap(

@@ -71,10 +71,22 @@ class _ScrollTrackedScaffoldState extends State<_ScrollTrackedScaffold>
       0.0,
       1.0,
     );
+    // 窗口缩放时滚动范围可能在布局中变化，此时等本帧结束再通知顶栏重建。
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      binding.addPostFrameCallback((_) {
+        if (mounted) _updateScrollProgress(next);
+      });
+    } else {
+      _updateScrollProgress(next);
+    }
+    return false;
+  }
+
+  void _updateScrollProgress(double next) {
     if ((next - _scrollProgress.value).abs() > 0.005) {
       _scrollProgress.value = next;
     }
-    return false;
   }
 
   @override
