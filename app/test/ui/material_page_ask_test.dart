@@ -333,7 +333,7 @@ void main() {
     await settle(tester);
     await pumpUntil(tester, find.text('3 / 3 页'));
     expect(find.text('右侧对话草稿'), findsOneWidget);
-    await tester.tap(find.text('就这一页提问'));
+    await tester.tap(find.text('继续提问'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     expect(find.text('左侧提问草稿'), findsOneWidget);
@@ -457,6 +457,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('单页材料没有空滑条，展开提问后让出整个底栏，收起能续写', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(() async {
+      final material = scope!.library.material;
+      final id = await material.create(title: '单页材料');
+      await material.addPage(materialId: id, pageNo: 1, content: '短文正文');
+      return id;
+    });
+    await pushMaterial(tester, id!);
+    await pumpUntil(tester, find.text('短文正文'));
+    expect(find.byKey(const ValueKey('material-page-slider')), findsNothing);
+    final bar = tester.getRect(find.byType(MaterialPageScrubber));
+    final button = tester.getRect(
+      find.byKey(const ValueKey('material-ask-button')),
+    );
+    expect(bar.right - button.right, lessThanOrEqualTo(20));
+    await tester.tap(find.text('就这一页提问'));
+    await settle(tester);
+    expect(find.byType(MaterialPageScrubber), findsNothing);
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('material-ask-panel')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '草稿内容');
+    await tester.tap(find.text('收起'));
+    await settle(tester);
+    await tester.tap(find.text('继续提问'));
+    await settle(tester);
+    expect(tester.widget<EditableText>(field).controller.text, '草稿内容');
+  });
+
   testWidgets('就这一页提问在本页下方展开输入条并聚焦，翻页后上下文跟着更新', (tester) async {
     await openApp(tester);
     final materialId = await seedMaterial(tester);
@@ -482,6 +513,7 @@ void main() {
     expect(find.text('收起'), findsOneWidget);
 
     // 输入条展开期间翻到第 3 页：上下文行改成第 3 页，草稿保留。
+    expect(find.text('就这一页提问'), findsNothing);
     await tester.enterText(askField, '拉格朗日余项里的 ξ 怎么取？');
     await tester.pump();
     await tester.drag(
@@ -498,7 +530,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(const ValueKey('material-ask-panel')), findsNothing);
-    await tester.tap(find.text('就这一页提问'));
+    await tester.tap(find.text('继续提问'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     expect(find.text('拉格朗日余项里的 ξ 怎么取？'), findsOneWidget);

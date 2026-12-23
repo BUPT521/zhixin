@@ -914,7 +914,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         // 键盘或分屏压缩阅读区后，优先留出页首、两行正文与提问框的高度。
         // 收起输入条或可用高度恢复之后，仍可用原来的滑条翻页。
         final available = constraints.maxHeight - topInset - bottomInset;
-        final hideScrubber = _askOpen && available - reserve < 320;
+        final hideScrubber =
+            _askOpen && (total == 1 || available - reserve < 320);
+        // 窄屏单页没有滑条，仍为大字号下折行的页码和提问按钮留出位置。
+        final closedReserve = total == 1 && reserve == _scrubReserve
+            ? _scrubReserve - 48
+            : reserve;
         return _pageStack(
           context,
           theme,
@@ -925,7 +930,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           unit,
           topInset: topInset,
           bottomInset: bottomInset,
-          scrubReserve: hideScrubber ? 0 : reserve,
+          scrubReserve: hideScrubber
+              ? 0
+              : _askOpen
+              ? MaterialPageScrubber.rowReserve
+              : closedReserve,
         );
       },
     );
@@ -994,7 +1003,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               unit: unit,
               onPreviewPage: _previewPage,
               onCommitPage: _commitPage,
-              onAsk: _expandAsk,
+              onAsk: _askOpen ? null : _expandAsk,
+              hasDraft: _askField.text.trim().isNotEmpty,
             ),
           ),
       ],

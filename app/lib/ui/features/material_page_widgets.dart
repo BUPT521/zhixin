@@ -99,7 +99,7 @@ class MaterialPageHeading extends StatelessWidget {
 /// 页码滑条：拖到哪一页就显示哪一页，松手才落一次阅读进度。
 ///
 /// 滑条只负责展示与转发页码；当前页码、写 `last_read_page` 与滚动归位仍由
-/// 材料页处理。只有一页时滑条不可拖，仍显示当前页与提问入口。
+/// 材料页处理。只有一页时省去滑条，仍显示当前页与提问入口。
 class MaterialPageScrubber extends StatelessWidget {
   const MaterialPageScrubber({
     super.key,
@@ -109,6 +109,7 @@ class MaterialPageScrubber extends StatelessWidget {
     required this.onPreviewPage,
     required this.onCommitPage,
     required this.onAsk,
+    this.hasDraft = false,
     this.unit = '页',
   });
 
@@ -123,7 +124,9 @@ class MaterialPageScrubber extends StatelessWidget {
   /// 松手后确认这一页：写阅读进度并把正文滚回页首。
   final ValueChanged<int> onCommitPage;
 
-  final VoidCallback onAsk;
+  /// 输入条已经展开时只保留翻页控件。
+  final VoidCallback? onAsk;
+  final bool hasDraft;
 
   /// 与页首一致：普通材料是“页”，Word 材料是“个片段”。
   final String unit;
@@ -194,7 +197,7 @@ class MaterialPageScrubber extends StatelessWidget {
       size: forui.FButtonSizeVariant.sm,
       mainAxisSize: MainAxisSize.min,
       onPress: onAsk,
-      child: const Text('就这一页提问'),
+      child: Text(hasDraft ? '继续提问' : '就这一页提问'),
     );
     // Slider 需要一个 Material 祖先；材料页正文直接铺在 FScaffold 上，没有
     // Material，这里给滑条这一层补一个透明 Material，不改变玻璃表面。
@@ -204,20 +207,20 @@ class MaterialPageScrubber extends StatelessWidget {
         borderRadius: theme.radius.feature,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            // 横屏与平板上够宽：页码、滑条、核对状态与提问排成一行，玻璃条
-            // 只有一个按钮高；手机竖屏照旧滑条一行、页码与提问一行。
-            if (constraints.maxWidth >= MaterialPageScrubber.rowWidth) {
+            // 输入条展开时只需页码和滑条，窄屏也能排成一行。
+            if (onAsk == null ||
+                constraints.maxWidth >= MaterialPageScrubber.rowWidth) {
               return Padding(
                 padding: const EdgeInsets.fromLTRB(18, 6, 8, 6),
                 child: Row(
                   children: [
                     pageLabel,
-                    Expanded(child: slider),
-                    if (verifiedLabel != null) ...[
+                    if (total > 1) Expanded(child: slider) else const Spacer(),
+                    if (onAsk != null && verifiedLabel != null) ...[
                       verifiedLabel,
                       SizedBox(width: theme.space.sm),
                     ],
-                    ask,
+                    if (onAsk != null) ask,
                   ],
                 ),
               );
@@ -226,9 +229,9 @@ class MaterialPageScrubber extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  slider,
-                  const SizedBox(height: 2),
+                  if (total > 1) ...[slider, const SizedBox(height: 2)],
                   Wrap(
                     alignment: WrapAlignment.spaceBetween,
                     crossAxisAlignment: WrapCrossAlignment.center,
