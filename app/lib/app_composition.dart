@@ -524,9 +524,8 @@ class AppComposition {
             : null,
         onSignedIn: managesSpaces
             ? (session, profile) async {
-                onAccountNotice?.call(
-                  'signed_in:${profile?.displayLabel ?? ''}',
-                );
+                // 登录成功不另外提示；清掉还没显示的“登录已失效”。
+                onAccountNotice?.call('');
                 await spaceCoordinator.changeSpace(
                   syncScopeFor(session.userId, session.serverOrigin),
                   adoptLocal: spaceId == AppSpaces.local,

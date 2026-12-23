@@ -25,8 +25,8 @@ import '../design/zhixin_toast.dart';
 /// 可以登录，也可以点“先在本机用”不登录进入外观这一步。
 ///
 /// 当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
-/// 文件。登录成功之后停在登录这一步，表单换成已登录的样子：显示当前账号，底部
-/// 主操作换成“继续”，也可以点“重新登录”换一个账号。外观页随时可以返回这里。
+/// 文件。登录成功之后自动进入外观；从外观返回时登录这一步是已登录的样子：显示
+/// 当前账号，底部主操作换成“继续”，也可以点“重新登录”换一个账号。
 ///
 /// 两步常驻在一个页面栈里，左右划动与底栏四栏共用 [TabSlideStack]；划动只触发
 /// 这一步的主操作，写设备文件与写完成标记仍由主操作完成。登录页往前划与“先在
@@ -817,6 +817,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
             _relogin = false;
             _registerMode = false;
             _showAccount(snapshot);
+            await _controller.loginSucceeded();
           },
         ),
       ],
