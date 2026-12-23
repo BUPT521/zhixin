@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../application/account_service.dart';
 import '../../application/quota_purchase_controller.dart';
 import '../../domain/models/quota_purchase.dart';
+import '../shared/copy.dart' show unverifiedEmailNotice;
 import '../shared/format.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
@@ -248,8 +249,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     };
     final text = switch (error.kind) {
       QuotaPurchaseFailureKind.conflict => '商品已经下架，或者现在出售的不是积分，暂时不能购买。',
-      QuotaPurchaseFailureKind.contactUnverified =>
-        '请先在账号页确认一种登录方式，确认之后才能购买积分。',
+      QuotaPurchaseFailureKind.contactUnverified => unverifiedEmailNotice,
       QuotaPurchaseFailureKind.offline => '网络不可用，请检查网络后重试。',
       QuotaPurchaseFailureKind.unavailable => '服务端暂时无法查询即刻收商品，请稍后再试。',
       _ => '暂时无法获取购买链接，请稍后重试。',

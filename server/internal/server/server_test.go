@@ -45,7 +45,7 @@ type harness struct {
 	mail   *harnessMailer
 }
 
-// harnessMailer 收下发出的邮件，从正文里取出六位验证码。注册、确认登录方式与找回
+// harnessMailer 收下发出的邮件，从正文里取出六位验证码。注册、登录与找回
 // 密码都经过它，用例用 codeFor 取最近一封发给这个地址的验证码。
 type harnessMailer struct {
 	mu    sync.Mutex
@@ -390,9 +390,9 @@ func TestRegisterRestrictsEmailDomains(t *testing.T) {
 	}
 }
 
-// TestIdentityVerificationWithoutMailer 守住没配发信时的行为：登录与备份照常，
+// TestLoginCodeWithoutMailer 守住没配发信时的行为：登录与备份照常，
 // 验证码接口回 503，找回密码统一回 503。
-func TestIdentityVerificationWithoutMailer(t *testing.T) {
+func TestLoginCodeWithoutMailer(t *testing.T) {
 	h := newHarnessWithoutMail(t, nil)
 	token, _ := h.seedAccount("mail@example.com", false)
 
@@ -408,7 +408,7 @@ func TestIdentityVerificationWithoutMailer(t *testing.T) {
 		t.Fatalf("me: %d %+v", code, me)
 	}
 	var p problem
-	if code := h.json("POST", "/v1/me/identities/"+me.Identities[0].Id+"/verification", token, nil, &p); code != http.StatusServiceUnavailable || p.Code != "unavailable" {
+	if code := h.json("POST", "/v1/auth/login/verification", "", map[string]string{"identifier": "mail@example.com"}, &p); code != http.StatusServiceUnavailable || p.Code != "unavailable" {
 		t.Fatalf("request code without mail: %d %+v", code, p)
 	}
 	if code := h.json("POST", "/v1/auth/password/forgot", "", map[string]string{"identifier": "mail@example.com"}, nil); code != http.StatusServiceUnavailable {

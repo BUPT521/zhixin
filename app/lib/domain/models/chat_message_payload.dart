@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../rules/notices.dart';
 import '../rules/uuid_v5.dart';
+import 'evidence_id.dart';
 import 'json_extras.dart';
 import 'material.dart';
 import 'memory_draft.dart';
@@ -474,12 +475,13 @@ class ChatMessagePayload {
     for (final key in ['citations', 'used_pages']) {
       if (map[key] case final List values) {
         map[key] = [
-          for (final item in values)
-            if (item is Map)
+          for (final item in values.whereType<Map>())
+            if (item['ref'] case final String ref
+                when EvidenceId.tryParse(ref)?.pageId != null)
               {
                 ...item,
-                if (pages[item['ref']] case final location?)
-                  'material_id': location.$1,
+                'material_id': pages[ref]?.$1,
+                'page_no': pages[ref]?.$2 ?? item['page_no'],
               },
         ];
       }
@@ -515,12 +517,10 @@ class ChatMessagePayload {
               'id': proposal['id'],
               'deferred': status == 'deferred',
               'accepted_question_id': target,
-              if (pages[ref] case final page?) ...{
-                'material_id': page.$1,
-                'page_no': page.$2,
-              },
-              if (ref is String && ref.startsWith('material/'))
-                'material_id': ref.substring(9),
+              'page_no': pages[ref]?.$2,
+              'material_id': ref is String && ref.startsWith('material/')
+                  ? ref.substring(9)
+                  : pages[ref]?.$1,
             });
           case 'memory':
             memories.add({
@@ -835,8 +835,7 @@ class ChatUsedPage {
     if (value is! Map) return null;
     final materialId = value['material_id'];
     final pageNo = value['page_no'];
-    final hasMaterial = materialId is String && materialId.isNotEmpty;
-    if ((!hasMaterial && value['ref'] is! String) || pageNo is! int) {
+    if (value['ref'] is! String || pageNo is! int || pageNo < 1) {
       return null;
     }
     return ChatUsedPage(

@@ -46,7 +46,6 @@ var serviceOptions = []serviceOption{
 	{"ACCESS_TTL", "访问令牌有效期", "账号与邮件", "restart", "duration"},
 	{"REFRESH_TTL", "刷新令牌有效期", "账号与邮件", "restart", "duration"},
 	{"MAX_SESSIONS_PER_USER", "每账号会话上限", "账号与邮件", "restart", "number"},
-	{"UNVERIFIED_KEEP_DAYS", "未验证账号保留天数", "账号与邮件", "restart", "number"},
 	{"CODE_TTL", "验证码有效期", "账号与邮件", "restart", "duration"},
 	{"CODE_COOLDOWN", "验证码发送间隔", "账号与邮件", "restart", "duration"},
 	{"SMTP_MAX_CONCURRENT", "邮件发送并发数", "账号与邮件", "restart", "number"},

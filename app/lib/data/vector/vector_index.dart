@@ -263,8 +263,6 @@ abstract interface class VectorIndex {
       'built_at',
       'source_count',
       // 可发送范围签名：范围变化时清空向量集合（ADR-0030 决定第 5 条）。
-      // 已处理到的提交编号不在状态文件里，挪进了 `revision_cursor` 的非阻塞
-      // 位置（方案 3.12），所以这里不再接受 `commit_id`。
       'share_signature',
       // 来源的轻量版本戳表：索引刷新用它判断哪些来源不用再读正文。只由刷新
       // 维护，内容是来源键到戳的 JSON 对象；不改变 zvec 的 collection schema。

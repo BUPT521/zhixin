@@ -27,10 +27,6 @@ typedef PlanOpenStudy = Future<void> Function(
 enum _ItemCommand { study, redo, capture, complete, restore, edit, delete }
 
 /// 对话首屏待办区块的写入动作：新增、改标题与开始时间、勾选完成与删除。
-///
-/// schema 42 起 `plan_item` 只保留题目关联、标题、两态状态与可选开始日期
-/// （ADR-0154 决定 3），归属、说明与截止日期不再存在；首屏只负责排列界面，
-/// 对话框、服务调用与撤销回执都走这里。
 class TodoActions {
   const TodoActions({required this.context});
 
@@ -307,17 +303,6 @@ class PlanActions {
   final PlanOpenStudy openStudy;
   final PlanOpenStudy redo;
   final PlanOpenStudy captureForItem;
-
-  /// 新建一条待办；旧调用点的写法保留，实现走 [TodoActions.add]。
-  static Future<void> createItem(
-    BuildContext context, {
-    String? questionId,
-    String? suggestedTitle,
-  }) => TodoActions.add(
-    context,
-    questionId: questionId,
-    suggestedTitle: suggestedTitle,
-  );
 
   /// 打开一条待办的操作面板，按用户选择跳转或改状态。
   Future<void> openItem(PlanItem item) async {

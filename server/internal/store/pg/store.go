@@ -295,17 +295,6 @@ func (s *Store) Identities(ctx context.Context, userID string) ([]auth.Identity,
 	return identities, nil
 }
 
-func (s *Store) Identity(ctx context.Context, userID, identityID string) (auth.Identity, error) {
-	row, err := s.q.IdentityByID(ctx, db.IdentityByIDParams{ID: identityID, UserID: userID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return auth.Identity{}, auth.ErrNotFound
-	}
-	if err != nil {
-		return auth.Identity{}, err
-	}
-	return identityFromRow(row), nil
-}
-
 func (s *Store) IdentityByIdentifier(ctx context.Context, kind, identifier string) (auth.Identity, error) {
 	row, err := s.q.IdentityByIdentifier(ctx, db.IdentityByIdentifierParams{Kind: kind, Identifier: identifier})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -573,18 +562,6 @@ func (s *Store) PruneExpired(ctx context.Context, now, usedBefore time.Time) err
 		return err
 	}
 	return s.q.PruneUsedRefreshTokens(ctx, cutoff)
-}
-
-// PruneUnverified 删除创建时间早于 before、且没有任何一种已验证登录方式的账号，
-// 返回删除的账号数。登录方式、会话、验证码、重放记录与其余账号数据按 schema 的
-// 外键级联删除；这是每日清理的一部分，注册是公开入口，超过保留期仍未确认的账号
-// 行会一直占着联系方式。
-func (s *Store) PruneUnverified(ctx context.Context, before time.Time) (int64, error) {
-	cutoff, err := pgTime(before)
-	if err != nil {
-		return 0, err
-	}
-	return s.q.DeleteUnverifiedUsersBefore(ctx, cutoff)
 }
 
 // ResetPassword 在一个事务里用掉验证码、换密码、确认那种登录方式、删会话。验证码

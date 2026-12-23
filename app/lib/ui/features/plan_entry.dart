@@ -8,9 +8,7 @@ import 'navigation.dart';
 import 'plan_actions.dart';
 import 'question_capture_button.dart';
 
-/// 从待办直接进入关联的题目（ADR-0121：废除 `study_plan` 入口）。
-///
-/// schema 42 起 `plan_item` 只关联题目，不再关联讨论或材料页。
+/// 从待办直接进入关联的题目（ADR-0154）。
 Future<void> openPlanItem(BuildContext context, PlanItem item) async {
   AppScope.maybeOf(context)?.recordTelemetryFeature('todo');
   if (item.questionId case final questionId?) {

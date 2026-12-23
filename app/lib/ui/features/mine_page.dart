@@ -619,10 +619,10 @@ class _AccountCard extends StatelessWidget {
                   ),
                 ),
               ],
-              if (!account!.contactVerified) ...[
+              if (account!.profile?.contactVerified == false) ...[
                 SizedBox(height: theme.space.md),
                 Text(
-                  '还没有确认任何登录方式；在账号管理里确认之后，忘记密码时才能收到验证码。',
+                  unverifiedEmailNotice,
                   style: theme.text.caption.copyWith(color: theme.colors.error),
                 ),
               ],

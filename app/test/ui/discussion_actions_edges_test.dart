@@ -530,10 +530,7 @@ void main() {
     final cases = <(Object, String)>[
       (const LlmException(LlmFailure.notConfigured, '未配置'), '登录知新服务之后再试'),
       (const LlmException(LlmFailure.auth, '鉴权失败'), '请先登录，或者换一个服务端允许的模型名后再试'),
-      (
-        const LlmException(LlmFailure.contactUnverified, '未验证'),
-        '先在账号页确认一种登录方式后再试',
-      ),
+      (const LlmException(LlmFailure.contactUnverified, '未验证'), '请联系服务管理员'),
       (
         const LlmException(
           LlmFailure.quotaExhausted,

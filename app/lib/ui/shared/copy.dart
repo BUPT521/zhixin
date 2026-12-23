@@ -17,6 +17,9 @@ const tabDialogue = '对话';
 const tabLearning = '学习库';
 const tabMine = '我的';
 
+/// 服务端拒绝未验证邮箱的账号时，提示用户联系服务管理员。
+const unverifiedEmailNotice = '邮箱尚未验证，请联系服务管理员。';
+
 /// 学习库的三个页签（界面重设计方案 4.2 节）。
 ///
 /// 讨论排在第一位：讨论是学习的主要入口；材料包含导入文档与笔记；题目是复习、

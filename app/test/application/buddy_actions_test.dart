@@ -247,8 +247,10 @@ void main() {
       receipts: receipts,
       drafts: [MemoryDraft.fromJson(draft.toJson())!],
     );
+    final snapshot = MemoryDraftSnapshot.of((await memories.byId(id))!);
     final update = MemoryDraft(
       action: MemoryCardAction.update,
+      previous: snapshot,
       targetId: id,
       previousContent: '原文',
       content: '原文',
@@ -263,8 +265,9 @@ void main() {
       MemoryDraft(
         action: MemoryCardAction.delete,
         targetId: id,
-        previousContent: '较早版本',
-        content: '较早版本',
+        previous: snapshot,
+        previousContent: '原文',
+        content: '原文',
       ),
     );
     expect(stale.changes, isEmpty);
@@ -302,6 +305,7 @@ void main() {
         MemoryDraft(
           action: MemoryCardAction.update,
           targetId: id,
+          previous: MemoryDraftSnapshot.of((await memories.byId(id))!),
           isPinned: true,
           content: '改后的一条',
         ),
@@ -326,6 +330,7 @@ void main() {
         MemoryDraft(
           action: MemoryCardAction.delete,
           targetId: id,
+          previous: MemoryDraftSnapshot.of((await memories.byId(id))!),
           content: '原来的一条',
         ),
       ],
@@ -369,6 +374,7 @@ void main() {
         id: 'm1',
         action: MemoryCardAction.update,
         targetId: id,
+        previous: MemoryDraftSnapshot.of((await memories.byId(id))!),
         previousContent: '原来的一条',
         isPinned: true,
         content: '改后的一条',
@@ -384,6 +390,7 @@ void main() {
         id: 'm2',
         action: MemoryCardAction.delete,
         targetId: id,
+        previous: MemoryDraftSnapshot.of((await memories.byId(id))!),
         previousContent: '改后的一条',
         content: '改后的一条',
       ),
@@ -421,6 +428,24 @@ void main() {
     expect(missing.skipped.single.reason, MemorySkipReason.missingTarget);
     expect(missing.skipped.single.keepsCard, isFalse);
 
+    for (final action in [MemoryCardAction.update, MemoryCardAction.delete]) {
+      final invalid = await applyMemoryDrafts(
+        transactions: rig.transactions,
+        memories: memories,
+        receipts: receipts,
+        drafts: [
+          MemoryDraft(
+            action: action,
+            targetId: id,
+            previousContent: '原来的一条',
+            content: '改后的一条',
+          ),
+        ],
+      );
+      expect(invalid.changes, isEmpty);
+      expect(invalid.skipped.single.reason, MemorySkipReason.missingTarget);
+    }
+    expect((await memories.byId(id))!.content, '原来的一条');
     final unchanged = await applyMemoryDrafts(
       transactions: rig.transactions,
       memories: memories,
@@ -429,6 +454,7 @@ void main() {
         MemoryDraft(
           action: MemoryCardAction.update,
           targetId: id,
+          previous: MemoryDraftSnapshot.of((await memories.byId(id))!),
           isPinned: true,
           content: '原来的一条',
         ),

@@ -373,27 +373,6 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
-const deleteUnverifiedUsersBefore = `-- name: DeleteUnverifiedUsersBefore :execrows
-DELETE FROM app_user AS doomed
-WHERE doomed.created_at < $1
-  AND NOT EXISTS (
-    SELECT 1
-    FROM user_identity AS identity
-    WHERE identity.user_id = doomed.id AND identity.verified_at IS NOT NULL
-  )
-`
-
-// 删除长时间没有任何一种已验证登录方式的账号：注册接口是公开的，没有验证过的
-// 账号不占云盘也不发信，但会一直占着邮箱与账号行（ADR-0037）。只删创建时间早于
-// cutoff 且名下的登录方式都没有确认过的行，会话、验证码、额度与用量随外键级联。
-func (q *Queries) DeleteUnverifiedUsersBefore(ctx context.Context, cutoff pgtype.Timestamptz) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUnverifiedUsersBefore, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteUser = `-- name: DeleteUser :execrows
 DELETE FROM app_user
 WHERE id = $1
@@ -509,33 +488,6 @@ func (q *Queries) IdentitiesByUsers(ctx context.Context, userIds []string) ([]Us
 		return nil, err
 	}
 	return items, nil
-}
-
-const identityByID = `-- name: IdentityByID :one
-SELECT id, user_id, kind, identifier, verified_at, created_at
-FROM user_identity
-WHERE id = $1 AND user_id = $2
-`
-
-type IdentityByIDParams struct {
-	ID     string
-	UserID string
-}
-
-// 验证接口只认当前账号名下的登录方式：带着别人的编号来请求得到 0 行，调用方
-// 据此回 404，不区分“不存在”与“不属于这个账号”。
-func (q *Queries) IdentityByID(ctx context.Context, arg IdentityByIDParams) (UserIdentity, error) {
-	row := q.db.QueryRow(ctx, identityByID, arg.ID, arg.UserID)
-	var i UserIdentity
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Kind,
-		&i.Identifier,
-		&i.VerifiedAt,
-		&i.CreatedAt,
-	)
-	return i, err
 }
 
 const identityByIdentifier = `-- name: IdentityByIdentifier :one

@@ -112,8 +112,23 @@ void main() {
     });
   }
 
+  test('没有来源、来源未知或缺少投递编号时忽略分享', () {
+    for (final fields in [
+      {'deliveryId': 'one'},
+      {'deliveryId': 'two', 'source': 'other'},
+      {'source': 'share'},
+      {'source': 'drag', 'deliveryId': ' '},
+    ]) {
+      expect(parseSharePayload({...fields, 'text': '测试内容'}), isNull);
+    }
+  });
+
   testWidgets('冷启动收到文本分享时弹出确认面板并可导入为材料', (tester) async {
-    initialShare = {'text': '泰勒公式带佩亚诺余项展开条件'};
+    initialShare = {
+      'source': 'share',
+      'deliveryId': 'cold-text',
+      'text': '泰勒公式带佩亚诺余项展开条件',
+    };
     await pumpShell(tester);
     await waitFor(tester, find.text('分享到知新'));
 
@@ -137,6 +152,8 @@ void main() {
     final photo = File('${directory.path}${Platform.pathSeparator}shared.jpg');
     photo.writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
     initialShare = {
+      'source': 'share',
+      'deliveryId': 'image-share',
       'text': '帮我看下这一题',
       'imagePaths': [photo.path],
     };
@@ -167,6 +184,8 @@ void main() {
     // 只有空白的正文与不是字符串的图片路径：与原生宿主传来不完整的参数一样，
     // 解析结果为空，界面不弹确认面板，也不让这次失败打断后面的分享。
     initialShare = {
+      'source': 'share',
+      'deliveryId': 'invalid-content',
       'text': '   ',
       'imagePaths': [42],
     };
@@ -186,7 +205,11 @@ void main() {
       await messenger.handlePlatformMessage(
         ShareIntakeChannel.channelName,
         codec.encodeMethodCall(
-          const MethodCall('onShare', {'text': '运行期的一次分享'}),
+          const MethodCall('onShare', {
+            'source': 'share',
+            'deliveryId': 'runtime-share',
+            'text': '运行期的一次分享',
+          }),
         ),
         (_) {},
       );
@@ -200,6 +223,8 @@ void main() {
     // 宿主给的图片路径在实际读取时已经不存在：面板仍要排出来，缩略图用占位图
     // 代替，用户还能把文字带入讨论。
     initialShare = {
+      'source': 'share',
+      'deliveryId': 'missing-image',
       'text': '帮我看下这一题',
       'imagePaths': [
         '${directory.path}${Platform.pathSeparator}missing-share.jpg',
@@ -269,6 +294,7 @@ void main() {
     ]);
     await tester.runAsync(
       () => emitChannelCall('onShare', {
+        'source': 'share',
         'deliveryId': 'detail-share-1',
         'text': '详情页里收到的分享正文',
       }),
@@ -301,7 +327,11 @@ void main() {
   });
 
   testWidgets('纯文本分享带入新讨论时只预填编辑框，不自动发送', (tester) async {
-    initialShare = {'text': '带入讨论但不自动发出的题干'};
+    initialShare = {
+      'source': 'share',
+      'deliveryId': 'discussion-draft',
+      'text': '带入讨论但不自动发出的题干',
+    };
     await pumpShell(tester);
     await waitFor(tester, find.text('分享到知新'));
     await tester.pump(const Duration(milliseconds: 400));
@@ -377,6 +407,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(
       () => emitChannelCall('onShare', {
+        'source': 'share',
         'deliveryId': 'after-docx-import',
         'text': 'Word 保存后仍可立即接收新分享',
       }),
@@ -458,6 +489,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(
       () => emitChannelCall('onShare', {
+        'source': 'share',
         'deliveryId': 'after-md-material-import',
         'text': 'Markdown 保存后仍可立即接收新分享',
       }),
@@ -551,7 +583,11 @@ void main() {
   });
 
   testWidgets('导入材料打开详情页后，再次分享仍立即弹出确认面板', (tester) async {
-    initialShare = {'text': '第一次分享并导入材料'};
+    initialShare = {
+      'source': 'share',
+      'deliveryId': 'while-material-open-1',
+      'text': '第一次分享并导入材料',
+    };
     await pumpShell(tester);
     await waitFor(tester, find.text('分享到知新'));
     await tester.pump(const Duration(milliseconds: 400));
@@ -564,6 +600,7 @@ void main() {
     // 接收流程此时必须已经释放，不能等用户先退出详情页才显示第二次的面板。
     await tester.runAsync(
       () => emitChannelCall('onShare', {
+        'source': 'share',
         'deliveryId': 'while-material-open-2',
         'text': '停留在材料详情页时收到的第二次分享',
       }),

@@ -54,7 +54,7 @@ go tool sqlc generate
 | 表 | 用途 | 关键列与约束 |
 |---|---|---|
 | `user_identity` | 账号的登录方式：邮箱是当前唯一在用的种类 | `user_id` 外键级联删除，`kind` 的 check 约束只允许 `email`，`identifier` 是规范化之后的值，`verified_at` 为空表示还没有确认；`(kind, identifier)` 唯一，一条联系方式只能属于一个账号；`(user_id, created_at)` 支撑账号页按顺序列出 |
-| `auth_code` | 按登录方式保存的验证码，供注册、登录、确认邮箱与找回密码使用 | 主键（用途，kind，identifier），`user_id` 外键可空且删号时级联删除，验证码只存随机版本与 HMAC-SHA256 摘要；用途的 check 约束为 `verify_contact`、`reset_password` 与 `login` |
+| `auth_code` | 按登录方式保存的验证码，供注册、登录与找回密码使用 | 主键（用途，kind，identifier），`user_id` 外键可空且删号时级联删除，验证码只存随机版本与 HMAC-SHA256 摘要；用途的 check 约束为 `verify_contact`、`reset_password` 与 `login` |
 
 嵌入服务仅代理请求，不保存原文与向量，两者也不进入整库备份（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md)）。
 
@@ -129,7 +129,7 @@ server/
 │   ├── store/pg/               ← PostgreSQL 实现与表结构（schema.sql）：账号、会话、同步行与设备名册、动态配置、备份、附件索引、用量、反馈与活跃数据
 │   ├── syncsvc/                ← Sync v2 行级游标同步、重基线、设备名册与未引用附件回收
 │   └── testutil/               ← 各包处理器测试共用的辅助工具
-│       ├── authtest/           ← 注册与确认登录方式的测试辅助
+│       ├── authtest/           ← 注册与登录的测试辅助
 │       └── pgtest/             ← 为业务测试提供独立 PostgreSQL schema 的辅助
 └── Dockerfile
 ```
@@ -203,13 +203,11 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 内测期间注册还受邮箱后缀限制：默认只允许 `bupt.cn`，按 `@` 之后的完整域名精确匹配，其他后缀在发码与注册两步都返回 400 `email_domain_not_allowed` 并在 `extra.allowed_domains` 带出清单。限制只作用于注册，登录、找回密码与已有账号的云端写入照旧。允许的域名清单保存在 `app_setting` 里，运行期间由管理员通过 `GET/PUT /admin/v1/settings` 热更新，保存后立即生效、重启后仍然有效；`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只是 `app_setting` 没有值时的初始默认值，公测开放注册时提交空数组或 `["*"]` 即可，不必重启，取舍见 [ADR-0085](../docs/adr/0085-内测注册限定学校邮箱.md) 与 [ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)。
 
-登录有两种方式：密码与邮箱验证码。`POST /v1/auth/login/verification` 给已经登记过的邮箱发一枚登录验证码，邮箱还没有注册时返回 404 `not_found` 并且不发信；`POST /v1/auth/login/code` 用邮件里的六位数字换一组令牌，验证码不对、过期、输错次数过多或账号不存在都返回 400 `invalid_code`，正确的验证码立即作废。如果该邮箱尚未确认，服务端返回 403 `contact_unverified`，既不签发会话，也不改变原有凭据的权限。登录验证码在 `auth_code` 里与确认登录方式、找回密码各占一行（`purpose` 取 `login`），三种用途的验证码不能互相替代，重新发送只覆盖同一用途的那一枚（[ADR-0106](../docs/adr/0106-登录支持邮箱验证码.md)）。
+登录有两种方式：密码与邮箱验证码。`POST /v1/auth/login/verification` 给已经登记过的邮箱发一枚登录验证码，邮箱还没有注册时返回 404 `not_found` 并且不发信；`POST /v1/auth/login/code` 用邮件里的六位数字换一组令牌，验证码不对、过期、输错次数过多或账号不存在都返回 400 `invalid_code`，正确的验证码立即作废。如果该邮箱尚未确认，服务端返回 403 `contact_unverified`，既不签发会话，也不改变原有凭据的权限。登录验证码在 `auth_code` 里与注册、找回密码的验证码各占一行（`purpose` 取 `login`），三种用途的验证码不能互相替代，重新发送只覆盖同一用途的那一枚（[ADR-0106](../docs/adr/0106-登录支持邮箱验证码.md)）。
 
-注册成功时账号与它的邮箱登录方式一起写入，登录方式的 `verified_at` 就是注册时间，`GET /v1/me` 返回的 `verified` 为 `true`：注册验证码已经证明这枚邮箱由注册者持有，新账号从创建起就满足托管额度与云端写入的门槛。注册接口是公开的，除按来源地址限流外还有实例级上限（`ZHIXIN_REGISTER_GLOBAL_RATE` 与 `ZHIXIN_REGISTER_GLOBAL_BURST`），超限时在解码请求体与哈希之前返回 429，换地址也不能把账号刷满库。如果账号创建时间已超过 `ZHIXIN_UNVERIFIED_KEEP_DAYS`（默认 7 天）且没有任何已验证的登录方式，服务端会在每日清理时删除账号及其登录方式、会话和验证码。
+注册成功时账号与它的邮箱登录方式一起写入，登录方式的 `verified_at` 就是注册时间，`GET /v1/me` 返回的 `verified` 为 `true`：注册验证码已经证明这枚邮箱由注册者持有，新账号从创建起就满足托管额度与云端写入的门槛。注册接口是公开的，除按来源地址限流外还有实例级上限（`ZHIXIN_REGISTER_GLOBAL_RATE` 与 `ZHIXIN_REGISTER_GLOBAL_BURST`），超限时在解码请求体与哈希之前返回 429。
 
-`POST /v1/me/identities/{id}/verification` 给账号的邮箱发送一枚六位验证码。邮箱尚未确认时，`POST /v1/me/identities/{id}/verification/confirm` 消费正确的验证码后返回 403 `contact_unverified`，用户需通过“忘记密码”重设密码。为已确认的邮箱请求发码会直接返回 204，不重复发信。`id` 取自 `GET /v1/me`，必须是 32 位小写十六进制数，格式不符或不属于当前账号的编号返回 404。发送与确认分别按账号限流。
-
-`POST /v1/auth/password/forgot` 向账号登记的登录方式发送重设验证码，尚未确认的联系方式也可找回账号。`POST /v1/auth/password/reset` 锁定账号行，在同一事务中消费找回验证码、确认邮箱、更新密码、作废其余验证码，并撤销全部旧会话与全部模型代理密钥（[ADR-0063](../docs/adr/0063-模型代理接入密钥.md)）。发信按登录方式分发：现在只有邮箱走 SMTP，没有对应发送方的 kind 返回 501 `not_implemented`，发送通道没有配置时返回 503。注册、登录、确认邮箱与找回密码共用按 `kind:identifier` 的令牌桶，每 24 小时补充 4 枚，最多积存 4 枚。
+`POST /v1/auth/password/forgot` 向账号登记的登录方式发送重设验证码，尚未确认的联系方式也可找回账号。`POST /v1/auth/password/reset` 锁定账号行，在同一事务中消费找回验证码、确认邮箱、更新密码、作废其余验证码，并撤销全部旧会话与全部模型代理密钥（[ADR-0063](../docs/adr/0063-模型代理接入密钥.md)）。发信按登录方式分发：现在只有邮箱走 SMTP，没有对应发送方的 kind 返回 501 `not_implemented`，发送通道没有配置时返回 503。注册、登录与找回密码共用按 `kind:identifier` 的令牌桶，每 24 小时补充 4 枚，最多积存 4 枚。
 
 验证码默认十分钟过期，同一种登录方式同一用途一分钟内只能发一次，输错五次即作废。服务端按签发版本核对、计错与消费验证码，避免旧请求误删新发的验证码。库里只保存随机版本与 HMAC-SHA256 摘要，密钥来自 `ZHIXIN_CODE_SECRET`，不保存六位数字本身。发信走 `ZHIXIN_SMTP_*` 配置，正常启动服务时必须配置 SMTP，并保持 `ZHIXIN_MAIL_LOG=0`，避免验证码写入日志。找回密码同时按来源地址与规范化的登录方式限流，重设密码按来源地址限流，参数见下表的 `ZHIXIN_CODE_*`；`POST /v1/auth/register/verification` 与 `POST /v1/auth/login/verification` 这两个公开入口只受 `ZHIXIN_AUTH_*` 的按来源地址桶、收件地址预算与实例发信总量约束，不经过 `ZHIXIN_CODE_*` 的那两个桶。
 
@@ -571,8 +569,8 @@ ORDER BY f.first_day;
 | `ZHIXIN_CODE_SECRET` | 空 | 验证码 HMAC 的密钥，必填，至少 32 字节，不含空白字符，须与匿名统计密钥独立生成并保持固定 |
 | `ZHIXIN_CODE_TTL` | `10m` | 验证码有效期 |
 | `ZHIXIN_CODE_COOLDOWN` | `60s` | 同一账号两次发送验证码的最小间隔 |
-| `ZHIXIN_CODE_RATE` | `0.02` | 确认登录方式、找回密码与重设密码按账号或地址的补充速率（个/秒），设 `0` 关闭；注册发码与登录发码两个公开入口不受这两项约束，见上文“登录方式验证与找回密码” |
-| `ZHIXIN_CODE_BURST` | `1` | 确认登录方式、找回密码与重设密码的桶容量 |
+| `ZHIXIN_CODE_RATE` | `0.02` | 找回密码与重设密码按来源地址的补充速率（个/秒），设 `0` 关闭；注册发码与登录发码两个公开入口不受这两项约束，见上文“登录方式验证与找回密码” |
+| `ZHIXIN_CODE_BURST` | `1` | 找回密码与重设密码的桶容量 |
 | `ZHIXIN_FEEDBACK_RATE` | `0.02` | 应用内反馈按来源地址的补充速率（个/秒），设 `0` 关闭 |
 | `ZHIXIN_FEEDBACK_BURST` | `3` | 应用内反馈的桶容量 |
 | `ZHIXIN_FEEDBACK_GLOBAL_RATE` | `2` | 整个实例的反馈写入补充速率（个/秒），与按地址的桶同时生效 |
@@ -600,9 +598,8 @@ ORDER BY f.first_day;
 | `ZHIXIN_BACKUPS_KEPT` | `5` | 每个账号保留的备份份数 |
 | `ZHIXIN_BACKUP_RECONCILE_INTERVAL` | `24h` | 备份与附件对象对账的周期：在库非空时列出 `backups/` 与 `attachments/` 下的对象，将超过一小时且无元数据行的遗留对象按每前缀最多 100 个且不超过 5% 的上限移入 `quarantine/`，并在满 7 天后清理；设 `0` 表示只在启动时对账一次 |
 | `ZHIXIN_RECONCILE_ENABLED` | `1` | 对象存储对账总开关（涵盖备份与附件两个前缀，包含启动那一次）；设为 `0` 时完全关闭对账，不再启动对账任务 |
-| `ZHIXIN_REGISTER_GLOBAL_RATE` | `0.05` | 注册的实例级上限（个/秒），与按来源地址的桶同时生效，换地址也不能把未验证账号灌满库 |
+| `ZHIXIN_REGISTER_GLOBAL_RATE` | `0.05` | 注册的实例级上限（个/秒），与按来源地址的桶同时生效 |
 | `ZHIXIN_REGISTER_GLOBAL_BURST` | `10` | 注册实例级上限的桶容量 |
-| `ZHIXIN_UNVERIFIED_KEEP_DAYS` | `7` | 没有任何已验证登录方式的账号保留天数，超过之后由每日清理删除，释放联系方式与账号行 |
 | `ZHIXIN_LLM_DAILY_FREE_POINTS` | `40` | 聊天、嵌入与云端 PDF 解析共用的账号每日免费积分。账号未设置覆盖值时使用这个值，额度判定时乘积分面值折成成本微元；按账号调整的取值为 1 到 1,000,000 |
 | `ZHIXIN_LLM_MAX_REQUEST_BYTES` | `8388608` | 代理请求体上限，图片以 base64 内联 |
 | `ZHIXIN_LLM_MAX_INSTANCE_BYTES` | `536870912` | 整个实例同时在途的托管请求可占用的内存，按字节计；输出上限放大到 32768 token 之后从 256 MiB 提到 512 MiB（[ADR-0055](../docs/adr/0055-模型调用协议与上限统一.md)） |
@@ -696,7 +693,7 @@ go test -race ./...
 
 CI 使用临时 PostgreSQL 17 容器。开发者运行全量测试前需要将 `ZHIXIN_TEST_DATABASE_URL` 设为独立测试库的 PostgreSQL URL，测试账号须有建表和创建 schema 的权限。业务测试在独立的 schema 中建表，用例结束后自动清理。`internal/store/pg` 的数据库测试会删除并重建当前 schema 的业务表，测试连接严禁指向开发库或生产库。未设置测试连接时，依赖 PostgreSQL 的用例会跳过，单元测试通过不能说明业务集成测试通过。生成代码与源文件一起提交，本地漏了重新生成时编译与测试仍可能通过，推上去却会在生成核对上失败。
 
-端到端测试在 [server_test.go](internal/server/server_test.go)，用 `httptest` 起完整的处理链，覆盖注册登录、令牌作废、没有配置发信时的登录方式验证行为、备份的哈希校验与保留份数、附件的上传下载与哈希校验、账号之间的隔离、附件大小上限与账号总量配额、删除账号时清理数据、`DELETE /v1/cloud` 的清除与清除期间的 409，以及模型代理的转发、key 替换、用量记录、未验证登录方式的 403、账号并发上限、额度拒绝与按账号调整，访问日志只记录路由、状态、字节数与耗时，查询串、请求头与请求体都不进日志（`TestAccessLogOmitsQueryHeadersAndBody`）；更新检查与反馈也在这里核对公开访问、清单内容与限流，匿名活跃上报核对公开访问与幂等。两台设备的同步走查在 [sync_walkthrough_test.go](internal/server/sync_walkthrough_test.go)，按[同步协议](#同步协议)的顺序走完基线推送、时间戳 LWW 冲突收敛、永久墓碑同步、附件哈希共享与云端重基线，`go test ./internal/server -run TestTwoDeviceSyncWalkthrough -v` 会打印每一步的结果；[batch5_test.go](internal/server/batch5_test.go) 覆盖未引用附件在宽限期后的回收与重基线的世代错配。Sync v2 的服务与处理器用例在 [service_test.go](internal/syncsvc/service_test.go)、[handler_test.go](internal/syncsvc/handler_test.go)、[attachments_test.go](internal/syncsvc/attachments_test.go) 与 [rebaseline_chunk_test.go](internal/syncsvc/rebaseline_chunk_test.go)；PostgreSQL 侧的 LWW、游标分页、重基线、分块暂存与附件回收在 [store/pg](internal/store/pg/sync_contract_test.go) 的契约用例与 [rebaseline_test.go](internal/store/pg/sync_rebaseline_test.go)、[reclaim_test.go](internal/store/pg/reclaim_test.go)、[sync_replace_test.go](internal/store/pg/sync_replace_test.go)。云端 PDF 解析的计费与失败结算、`/admin/v1/settings` 的热更新在 [pdf_and_settings_test.go](internal/server/pdf_and_settings_test.go)，契约与版本护栏在 [openapi_contract_test.go](internal/server/openapi_contract_test.go) 与 [schema_version_test.go](internal/server/schema_version_test.go)。验证码与找回密码的流程在 [codes_test.go](internal/auth/codes_test.go) 用进程内发信实现覆盖，[feedback](internal/feedback/handler_test.go) 包覆盖反馈的字段边界、限流、全局写入上限、保留期清理与存储故障，[release](internal/release/release_test.go) 包覆盖清单的读取、强制 https 与 sha256、用真实 Ed25519 与 ML-DSA-65 密钥生成的签名验证、可信密钥有效期与撤销、外层签名输入、序号与构建号的回放判断、状态文件写回以及不合法输入，[signrelease](cmd/signrelease/main_test.go) 包覆盖发版工具的签名、配对核对、篡改拒绝与序号、有效期错误，[retention](internal/retention/service_test.go) 包覆盖安装标识校验、哈希与密钥、按天去重、全局写入上限与保留期清理，[report_test.go](internal/retention/report_test.go) 另核对后台留存视图的日期补零、队列分组与越界天数；PostgreSQL 存储用例覆盖验证码、登录方式与已验证时间、`feedback` 表、两张活跃表、额度覆盖行与附件索引的读写。[objectstore](internal/objectstore/objectstore_test.go) 与 [blobs](internal/blobs/blobs_test.go) 另有单元测试，覆盖本地目录与内存两种实现的对象读写、前缀清理与长度校验；S3 另按本节的本地联调记录验证。P2 加固的用例跟着改动分布在各自包里：路由用量日志在 [llmproxy](internal/llmproxy/usage_log_test.go)，清除云端数据在 [cloudpurge](internal/cloudpurge/cloudpurge_test.go)，遗留对象对账在 [blobs](internal/blobs/reconcile_test.go) 与 [objectstore](internal/objectstore/objectstore_test.go)，刷新事务与未验证账号保留期在 [auth](internal/auth/hardening_test.go) 与 [store/pg](internal/store/pg/refresh_atomic_test.go)；接入层的注册上限与启动清理在 [p2_hardening_test.go](internal/server/p2_hardening_test.go)。
+端到端测试在 [server_test.go](internal/server/server_test.go)，用 `httptest` 起完整的处理链，覆盖注册登录、令牌作废、没有配置发信时的登录方式验证行为、备份的哈希校验与保留份数、附件的上传下载与哈希校验、账号之间的隔离、附件大小上限与账号总量配额、删除账号时清理数据、`DELETE /v1/cloud` 的清除与清除期间的 409，以及模型代理的转发、key 替换、用量记录、未验证登录方式的 403、账号并发上限、额度拒绝与按账号调整，访问日志只记录路由、状态、字节数与耗时，查询串、请求头与请求体都不进日志（`TestAccessLogOmitsQueryHeadersAndBody`）；更新检查与反馈也在这里核对公开访问、清单内容与限流，匿名活跃上报核对公开访问与幂等。两台设备的同步走查在 [sync_walkthrough_test.go](internal/server/sync_walkthrough_test.go)，按[同步协议](#同步协议)的顺序走完基线推送、时间戳 LWW 冲突收敛、永久墓碑同步、附件哈希共享与云端重基线，`go test ./internal/server -run TestTwoDeviceSyncWalkthrough -v` 会打印每一步的结果；[batch5_test.go](internal/server/batch5_test.go) 覆盖未引用附件在宽限期后的回收与重基线的世代错配。Sync v2 的服务与处理器用例在 [service_test.go](internal/syncsvc/service_test.go)、[handler_test.go](internal/syncsvc/handler_test.go)、[attachments_test.go](internal/syncsvc/attachments_test.go) 与 [rebaseline_chunk_test.go](internal/syncsvc/rebaseline_chunk_test.go)；PostgreSQL 侧的 LWW、游标分页、重基线、分块暂存与附件回收在 [store/pg](internal/store/pg/sync_contract_test.go) 的契约用例与 [rebaseline_test.go](internal/store/pg/sync_rebaseline_test.go)、[reclaim_test.go](internal/store/pg/reclaim_test.go)、[sync_replace_test.go](internal/store/pg/sync_replace_test.go)。云端 PDF 解析的计费与失败结算、`/admin/v1/settings` 的热更新在 [pdf_and_settings_test.go](internal/server/pdf_and_settings_test.go)，契约与版本护栏在 [openapi_contract_test.go](internal/server/openapi_contract_test.go) 与 [schema_version_test.go](internal/server/schema_version_test.go)。验证码与找回密码的流程在 [codes_test.go](internal/auth/codes_test.go) 用进程内发信实现覆盖，[feedback](internal/feedback/handler_test.go) 包覆盖反馈的字段边界、限流、全局写入上限、保留期清理与存储故障，[release](internal/release/release_test.go) 包覆盖清单的读取、强制 https 与 sha256、用真实 Ed25519 与 ML-DSA-65 密钥生成的签名验证、可信密钥有效期与撤销、外层签名输入、序号与构建号的回放判断、状态文件写回以及不合法输入，[signrelease](cmd/signrelease/main_test.go) 包覆盖发版工具的签名、配对核对、篡改拒绝与序号、有效期错误，[retention](internal/retention/service_test.go) 包覆盖安装标识校验、哈希与密钥、按天去重、全局写入上限与保留期清理，[report_test.go](internal/retention/report_test.go) 另核对后台留存视图的日期补零、队列分组与越界天数；PostgreSQL 存储用例覆盖验证码、登录方式与已验证时间、`feedback` 表、两张活跃表、额度覆盖行与附件索引的读写。[objectstore](internal/objectstore/objectstore_test.go) 与 [blobs](internal/blobs/blobs_test.go) 另有单元测试，覆盖本地目录与内存两种实现的对象读写、前缀清理与长度校验；S3 另按本节的本地联调记录验证。P2 加固的用例跟着改动分布在各自包里：路由用量日志在 [llmproxy](internal/llmproxy/usage_log_test.go)，清除云端数据在 [cloudpurge](internal/cloudpurge/cloudpurge_test.go)，遗留对象对账在 [blobs](internal/blobs/reconcile_test.go) 与 [objectstore](internal/objectstore/objectstore_test.go)，刷新事务在 [auth](internal/auth/hardening_test.go) 与 [store/pg](internal/store/pg/refresh_atomic_test.go)；接入层的注册上限在 [p2_hardening_test.go](internal/server/p2_hardening_test.go)。
 
 模型路由测试覆盖来源优先级、权重与冷却、失败后换来源、嵌入拆批及合并和按用途计量。PostgreSQL 存储用例另覆盖来源、模型与路由的配置读写。
 

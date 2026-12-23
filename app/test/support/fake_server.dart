@@ -40,11 +40,6 @@ class FakeServer {
   final Map<String, String> _userIds = {};
   // 假服务端每个账号只有一条邮箱登录方式，key 是账号 id。
   final Map<String, String> _identityIds = {};
-  final Set<String> _verified = {};
-
-  /// 注册时是否把这枚邮箱标为已确认。默认与服务端一致：注册验证码已经确认了
-  /// 邮箱。覆盖“确认登录方式”界面的用例把它设为假，模拟还没有确认的旧账号。
-  bool verifyEmailOnRegister = true;
   final Map<String, _FakeCode> _codes = {};
   int _nextUser = 1;
   int _nextCode = 100000;
@@ -339,7 +334,7 @@ class FakeServer {
             'id': identityId,
             'kind': 'email',
             'identifier': identifier,
-            'verified': _verified.contains(identityId),
+            'verified': true,
           },
         ],
       });
@@ -347,33 +342,6 @@ class FakeServer {
     if (method == 'GET' && path == '/v1/me/api-keys') {
       // 接口密钥的签发与撤销由服务端 Go 用例覆盖，这里只给界面一个空列表。
       return _json(200, {'keys': <Object?>[]});
-    }
-    if (path.startsWith('/v1/me/identities/')) {
-      final rest = path.substring('/v1/me/identities/'.length);
-      final confirm = rest.endsWith('/verification/confirm');
-      final identityId = confirm
-          ? rest.substring(0, rest.length - '/verification/confirm'.length)
-          : rest.substring(0, rest.length - '/verification'.length);
-      // 只认当前账号名下的登录方式，与服务端一致。
-      if (identityId != _identityIds[userId]) {
-        return _problem(404, 'not_found');
-      }
-      final identifier = _identifierOf(userId);
-      if (confirm) {
-        if (!_takeCode(
-          identifier,
-          'verify_contact',
-          body['code'] as String? ?? '',
-        )) {
-          return _problem(400, 'invalid_code');
-        }
-        _verified.add(identityId);
-        return http.Response('', 204);
-      }
-      if (!_verified.contains(identityId)) {
-        _codes['$identifier|verify_contact'] = _newCode();
-      }
-      return http.Response('', 204);
     }
     if (method == 'DELETE' && path == '/v1/me') {
       final matches = _userIds.entries
@@ -388,7 +356,7 @@ class FakeServer {
       }
       _userIds.removeWhere((_, id) => id == userId);
       _passwords.remove(identifier);
-      _verified.remove(_identityIds.remove(userId));
+      _identityIds.remove(userId);
       _codes.removeWhere((key, _) => key.startsWith('$identifier|'));
       backups.remove(userId);
       blobs.remove(userId);
@@ -895,7 +863,6 @@ class FakeServer {
     _userIds[identifier] = userId;
     _identityIds[userId] = 'identity-$userId';
     // 注册验证码确认的就是这枚邮箱，账号创建时登录方式已经确认。
-    if (verifyEmailOnRegister) _verified.add('identity-$userId');
     return _tokens(userId, body['device_name'] as String? ?? '');
   }
 
@@ -925,7 +892,7 @@ class FakeServer {
     return http.Response('', 204);
   }
 
-  /// 用验证码登录：验证码对得上才换令牌，用过即作废；登录同时确认登录方式。
+  /// 用验证码登录：验证码对得上才换令牌，用过即作废。
   /// 输错的验证码不消耗那一枚，与真实服务端按次数上限处理一致。
   http.Response _loginWithCode(Map<String, Object?> body) {
     final identifier = (body['identifier'] as String? ?? '')
@@ -941,7 +908,6 @@ class FakeServer {
       return _problem(400, 'invalid_code');
     }
     _codes.remove('$identifier|login');
-    _verified.add(_identityIds[userId]!);
     return _tokens(userId, body['device_name'] as String? ?? '');
   }
 
@@ -1019,7 +985,7 @@ class FakeServer {
         .trim()
         .toLowerCase();
     final userId = _userIds[identifier];
-    if (userId != null && _verified.contains(_identityIds[userId])) {
+    if (userId != null) {
       _codes['$identifier|reset_password'] = _newCode();
     }
     return http.Response('', 204);
@@ -1032,7 +998,6 @@ class FakeServer {
     final password = body['new_password'] as String? ?? '';
     final userId = _userIds[identifier];
     if (userId == null ||
-        !_verified.contains(_identityIds[userId]) ||
         password.length < 8 ||
         !_takeCode(
           identifier,

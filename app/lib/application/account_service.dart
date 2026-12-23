@@ -490,25 +490,6 @@ class AccountService {
     }
   }
 
-  /// 给指定的登录方式发验证码；已经确认过的服务端不重复发送。
-  Future<void> requestIdentityVerification(String identityId) => call<void>(
-    (client, token) => client.requestIdentityVerification(token, identityId),
-  );
-
-  /// 用六位验证码确认某一种登录方式，成功之后重新读一次资料。
-  Future<void> confirmIdentityVerification(
-    String identityId,
-    String code,
-  ) async {
-    final epoch = _epoch;
-    await call<void>(
-      (client, token) =>
-          client.confirmIdentityVerification(token, identityId, code),
-    );
-    _ensureIdentityUnchanged(epoch);
-    await refreshAccount();
-  }
-
   /// 向账号登记的登录方式发重设验证码；账号不存在或还没确认时服务端也返回成功。
   Future<void> requestPasswordReset(String identifier) async {
     final client = await _requireClient();

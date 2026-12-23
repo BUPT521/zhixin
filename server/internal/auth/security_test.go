@@ -3,14 +3,9 @@ package auth
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
 func TestPasswordResetInvalidatesLoginCodeAndPendingGrants(t *testing.T) {
@@ -123,25 +118,6 @@ func TestCodeVersionProtectsReplacementAndCooldown(t *testing.T) {
 	}
 	if count, err := st.IncrementCodeAttempts(ctx, c.Purpose, c.Kind, c.Identifier, c.CodeHash); err != nil || count != 1 {
 		t.Fatalf("replacement attempts %d: %v", count, err)
-	}
-}
-
-func TestIdentityLimitUsesAccount(t *testing.T) {
-	h := &Handler{codeLimits: httpx.New(1, 1, time.Minute), svc: NewService(&stubStore{}, time.Hour, time.Hour)}
-	for _, id := range []string{strings.Repeat("a", 4096), "not-an-id", strings.Repeat("b", 32), strings.Repeat("c", 32)} {
-		r := httptest.NewRequest("POST", "/", nil)
-		r = r.WithContext(WithPrincipal(r.Context(), Principal{UserID: "u"}))
-		w := httptest.NewRecorder()
-		h.RequestIdentityVerification(w, r, id)
-		if len(id) != 32 && h.codeLimits.Len() != 0 {
-			t.Fatal("invalid id added a rate limit key")
-		}
-		if id[0] == 'c' && w.Code != http.StatusTooManyRequests {
-			t.Fatalf("different identity, same account: %d", w.Code)
-		}
-	}
-	if h.codeLimits.Len() != 1 {
-		t.Fatalf("unexpected buckets: %d", h.codeLimits.Len())
 	}
 }
 

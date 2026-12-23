@@ -124,9 +124,6 @@ func TestPostgresAuthAndSessions(t *testing.T) {
 	if err != nil || len(identities) != 1 || identities[0].Identifier != "a@b.cn" || !identities[0].VerifiedAt.IsZero() {
 		t.Fatalf("identities: %v %+v", err, identities)
 	}
-	if _, err := st.Identity(ctx, "u2", identities[0].ID); !errors.Is(err, auth.ErrNotFound) {
-		t.Fatalf("别的账号读不到这条登录方式，得到 %v", err)
-	}
 	if _, err := st.UserByID(ctx, "missing"); err != auth.ErrNotFound {
 		t.Fatalf("未知账号应返回 ErrNotFound，得到 %v", err)
 	}
@@ -164,7 +161,7 @@ func TestPostgresAuthAndSessions(t *testing.T) {
 	if err := st.SetIdentityVerified(ctx, u.ID, identities[0].ID, now); err != nil {
 		t.Fatalf("set verified: %v", err)
 	}
-	verified, err := st.Identity(ctx, u.ID, identities[0].ID)
+	verified, err := st.IdentityByIdentifier(ctx, identities[0].Kind, identities[0].Identifier)
 	if err != nil || verified.VerifiedAt.IsZero() {
 		t.Fatalf("verified identity: %v %+v", err, verified)
 	}
@@ -304,7 +301,7 @@ func TestPostgresResetPassword(t *testing.T) {
 	if got, err := st.UserByID(ctx, u.ID); err != nil || got.PasswordHash != "new-hash" {
 		t.Fatalf("密码应换成新哈希：%+v %v", got, err)
 	}
-	if got, err := st.Identity(ctx, u.ID, identities[0].ID); err != nil || got.VerifiedAt.IsZero() {
+	if got, err := st.IdentityByIdentifier(ctx, identities[0].Kind, identities[0].Identifier); err != nil || got.VerifiedAt.IsZero() {
 		t.Fatalf("收到验证码的登录方式应标为已确认：%+v %v", got, err)
 	}
 	if _, err := st.SessionByAccessHash(ctx, "ah1"); !errors.Is(err, auth.ErrNotFound) {

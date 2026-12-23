@@ -128,7 +128,7 @@ func TestDeleteAccountByIDEndsSessionsAndKeysBeforeCleanup(t *testing.T) {
 }
 
 // resendBetweenReadAndCount 在读完验证码、记这一次输错之前把这一枚换成新发的一枚，
-// 模拟“确认登录方式”与“重新发码”并发。真实时序里两个请求各走一遍读写，
+// 模拟“注册”与“重新发码”并发。真实时序里两个请求各走一遍读写，
 // 中间状态与这里的替换相同。
 type resendBetweenReadAndCount struct {
 	Store
@@ -142,21 +142,13 @@ func (s *resendBetweenReadAndCount) IncrementCodeAttempts(ctx context.Context, p
 	return s.Store.IncrementCodeAttempts(ctx, purpose, kind, identifier, expectedHash)
 }
 
-// TestConfirmIdentityVerificationUsesConditionalConsume 核对确认登录方式先条件
-// 消费再确认：读完验证码之后被重新发码覆盖时，旧的验证码不能再确认成功，也不能
-// 删掉用户刚收到的新那一枚。
-func TestConfirmIdentityVerificationUsesConditionalConsume(t *testing.T) {
+func TestRegisterUsesConditionalConsume(t *testing.T) {
 	ctx := context.Background()
 	st := OpenTestStore(t)
 	s := NewService(st, time.Hour, 24*time.Hour)
 	m := &fakeMailer{}
 	s.ConfigureCodes(NewSenders(m), []byte("test-secret"), 10*time.Minute, time.Minute)
-	tok, err := s.signUpUnverified(ctx, "old@example.com", "password1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := Principal{UserID: tok.UserID}
-	if err := s.RequestIdentityVerification(ctx, p, identityID(t, s, p)); err != nil {
+	if err := s.RequestRegisterVerification(ctx, "old@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	oldCode := m.lastCode(t)
@@ -165,12 +157,12 @@ func TestConfirmIdentityVerificationUsesConditionalConsume(t *testing.T) {
 	now := s.now()
 	wrapped.replacement = Code{
 		Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "old@example.com",
-		UserID: tok.UserID, CodeHash: s.hashCode(PurposeVerifyContact, KindEmail, "old@example.com", "222222"),
+		CodeHash:  s.hashCode(PurposeVerifyContact, KindEmail, "old@example.com", newID(), "222222"),
 		ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now,
 	}
 	s.store = wrapped
 
-	if err := s.ConfirmIdentityVerification(ctx, p, identityID(t, s, p), oldCode); !errors.Is(err, ErrInvalidCode) {
+	if _, err := s.Register(ctx, "old@example.com", "password1", oldCode, ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("被重新发码覆盖之后旧验证码应按无效结束，得到 %v", err)
 	}
 	fresh, err := st.Code(ctx, PurposeVerifyContact, KindEmail, "old@example.com")

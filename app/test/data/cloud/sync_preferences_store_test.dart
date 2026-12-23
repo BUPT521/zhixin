@@ -52,24 +52,18 @@ void main() {
     expect(await store.syncState(), isNull);
   });
 
-  test('旧版本写下的同步时间、摘要与旧协议标记读回时忽略', () async {
+  test('带有额外协议标记的同步状态不能作为当前账号的同步凭据', () async {
     await File(store.path).parent.create(recursive: true);
     await File(store.path).writeAsString(
       jsonEncode({
         'sync_state': {
           'user_id': 'user-1',
           'server_origin': 'https://example.com',
-          'synced_at': '2026-11-21T08:30:00.000Z',
-          'digest_mismatch': true,
-          'different_tables': ['memory'],
           'protocol_rebaseline': true,
-          'log_generation': 7,
         },
       }),
     );
-    final state = await store.syncState();
-    expect(state?.userId, 'user-1');
-    expect(state?.serverOrigin, 'https://example.com');
+    expect(await store.syncState(), isNull);
   });
 
   test('缺少账号或实例来源的同步状态按没有状态处理', () async {

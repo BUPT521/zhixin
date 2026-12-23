@@ -422,6 +422,7 @@ class BuddyTurnTools {
         action: MemoryCardAction.delete,
         targetId: target.id,
         previousContent: target.content,
+        previous: MemoryDraftSnapshot.of(target),
         isPinned: target.isPinned,
         content: target.content,
         validUntil: target.validUntil,

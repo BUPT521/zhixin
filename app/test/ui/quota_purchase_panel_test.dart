@@ -309,7 +309,7 @@ void main() {
     await tester.tap(purchaseButton());
     await tester.pump();
     await tester.pump();
-    expect(find.textContaining('确认一种登录方式'), findsOneWidget);
+    expect(find.textContaining('邮箱尚未验证，请联系服务管理员'), findsOneWidget);
     await settle(tester);
   });
 

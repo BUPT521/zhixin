@@ -279,8 +279,7 @@ class RemoteEmbeddingClient extends EmbeddingClient {
       return EmbeddingSourceUnavailable(problem.userMessage);
     }
     if (code == 'contact_unverified') {
-      // 托管额度要求先确认一种登录方式；这条说明比“凭据被拒”更接近用户要做的事。
-      return const EmbeddingSourceUnavailable('知新服务要求先确认一种登录方式，暂时不能使用托管嵌入');
+      return const EmbeddingSourceUnavailable('邮箱尚未验证，暂时不能使用托管嵌入，请联系服务管理员');
     }
     return switch (status) {
       401 || 403 => EmbeddingSourceUnavailable('嵌入服务拒绝了凭据（$status）'),

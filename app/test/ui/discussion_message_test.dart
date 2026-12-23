@@ -10,12 +10,25 @@ import 'package:path/path.dart' as p;
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart' show Citation;
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/shared/image_preview.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
+
+ChatMessagePayload _answerWithCitations(List<Citation> citations) =>
+    ChatMessagePayload.decode(
+      ChatMessagePayload(citations: citations).encode(),
+      pages: {
+        for (final citation in citations)
+          EvidenceId.materialPage(citation.materialId, citation.pageNo).value: (
+            citation.materialId,
+            citation.pageNo,
+          ),
+      },
+    )!;
 
 void main() {
   Widget app(Widget body) => MaterialApp(
@@ -140,16 +153,22 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
               conversationId: 'conv-1',
               role: MessageRole.assistant,
               content: '下面两条材料的核对结果不同。',
-              payload: ChatMessagePayload.decode('''
-{
-  "citations": [
-    {"material_id": "mat-1", "material_title": "概率论", "page_no": 7,
-     "quote": "概率只在所给事件中重新计算。", "verified": true},
-    {"material_id": "mat-2", "material_title": "习题", "page_no": 9,
-     "quote": "还未核对的引文。", "verified": false}
-  ]
-}
-'''),
+              payload: _answerWithCitations(const [
+                Citation(
+                  materialId: 'mat-1',
+                  materialTitle: '概率论',
+                  pageNo: 7,
+                  quote: '概率只在所给事件中重新计算。',
+                  verified: true,
+                ),
+                Citation(
+                  materialId: 'mat-2',
+                  materialTitle: '习题',
+                  pageNo: 9,
+                  quote: '还未核对的引文。',
+                  verified: false,
+                ),
+              ]),
             ),
             imagePath: (path) => path,
           ),
@@ -444,14 +463,15 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
               conversationId: 'conv-1',
               role: MessageRole.assistant,
               content: '查看依据。',
-              payload: ChatMessagePayload.decode('''
-{
-  "citations": [
-    {"material_id": "mat-1", "material_title": "概率论", "page_no": 7,
-     "quote": "条件概率公式。", "verified": true}
-  ]
-}
-'''),
+              payload: _answerWithCitations(const [
+                Citation(
+                  materialId: 'mat-1',
+                  materialTitle: '概率论',
+                  pageNo: 7,
+                  quote: '条件概率公式。',
+                  verified: true,
+                ),
+              ]),
             ),
             imagePath: (path) => path,
             onOpenCitation: (citation) => opened = citation,
@@ -502,14 +522,15 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
               conversationId: 'conv-1',
               role: MessageRole.assistant,
               content: '整理好的正文结论。',
-              payload: ChatMessagePayload.decode('''
-{
-  "citations": [
-    {"material_id": "mat-1", "material_title": "概率论", "page_no": 2,
-     "quote": "定义如下。", "verified": true}
-  ]
-}
-'''),
+              payload: _answerWithCitations(const [
+                Citation(
+                  materialId: 'mat-1',
+                  materialTitle: '概率论',
+                  pageNo: 2,
+                  quote: '定义如下。',
+                  verified: true,
+                ),
+              ]),
             ),
             imagePath: (path) => path,
           ),

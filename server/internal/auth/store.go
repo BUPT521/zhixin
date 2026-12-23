@@ -42,9 +42,7 @@ const (
 
 // Code purposes. The values are also the auth_code.purpose check constraint.
 const (
-	// PurposeVerifyContact 确认某一种登录方式；PurposeResetPassword 用于找回密码，
-	// 顺带确认收到验证码的那种登录方式；PurposeLogin 用于用验证码登录（ADR-0106），
-	// 账号首次确认邮箱必须通过重设密码撤销旧凭据。
+	// 注册、找回密码与验证码登录分别签发和消费验证码（ADR-0105、ADR-0106）。
 	PurposeVerifyContact = "verify_contact"
 	PurposeResetPassword = "reset_password"
 	PurposeLogin         = "login"
@@ -150,9 +148,6 @@ type Store interface {
 	ListAccounts(ctx context.Context, query string, limit, offset int) ([]AccountRecord, int, error)
 	// Identities 按创建顺序列出账号的登录方式。
 	Identities(ctx context.Context, userID string) ([]Identity, error)
-	// Identity 只认这个账号名下的登录方式；编号不存在或属于别的账号时返回
-	// ErrNotFound。
-	Identity(ctx context.Context, userID, identityID string) (Identity, error)
 	// IdentityByIdentifier 按 (kind, identifier) 找登录方式，用于找回密码时定位
 	// 收到验证码的那条联系方式；没有登记时返回 ErrNotFound。
 	IdentityByIdentifier(ctx context.Context, kind, identifier string) (Identity, error)
@@ -213,10 +208,6 @@ type Store interface {
 	// PruneExpired 删除刷新令牌已过期的会话与已过期的验证码；仍在有效期内的
 	// 行不受影响。过期数据留在库里不影响正确性，清理只控制表的大小。
 	PruneExpired(ctx context.Context, now, usedBefore time.Time) error
-	// PruneUnverified 删除 before 之前创建、且没有任何一种已验证登录方式的账号，
-	// 返回删除的账号数。账号的登录方式、会话、验证码与重放记录一并删除，与
-	// schema 的 ON DELETE CASCADE 一致；保留期内注册的账号与已确认的账号不受影响。
-	PruneUnverified(ctx context.Context, before time.Time) (int64, error)
 
 	// ResetPassword 在一个事务里用掉验证码、换密码、确认那种登录方式并删除该
 	// 账号的全部会话，四步要么一起成功，要么都不发生。验证码要同时匹配用途、

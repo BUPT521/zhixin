@@ -1,13 +1,9 @@
-import 'dart:convert';
-
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/data/db/sql.dart';
-import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
@@ -121,61 +117,6 @@ void main() {
       find.widgetWithText(forui.FButton, '保存'),
     );
     expect(filled.onPress, isNotNull);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('旧的下一步建议不再写成待办，讨论里也没有立即开始', (tester) async {
-    await openApp(tester);
-    final id = await tester.runAsync(() async {
-      final conversation = await scope!.testing.conversations.create(
-        title: '再练一次',
-      );
-      await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.user,
-        content: '第 8 题又做错了，怎么办',
-      );
-      final assistant = await scope!.testing.conversations.append(
-        conversation,
-        role: MessageRole.assistant,
-        content: '先收下这条安排，再自己独立做一遍。',
-      );
-      // 旧记录里还有 next_steps；43 起不再写入也不再展示，这里落一份旧 JSON
-      // 验证界面不出旧卡片。
-      await updateRow(
-        scope!.testing.db,
-        'message',
-        {
-          'structured_json': jsonEncode({
-            'next_steps': [
-              {'id': 's1', 'title': '再独立做一遍第 8 题', 'note': '合上笔记重新做一遍。'},
-            ],
-          }),
-        },
-        where: 'id = ?',
-        whereArgs: [assistant.id],
-      );
-      return conversation;
-    });
-    final navigator = tester.state<NavigatorState>(
-      find.byType(Navigator).first,
-    );
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => DiscussionPage(conversationId: id),
-      ),
-    );
-    await settle(tester);
-
-    // 下一步建议已随 43 停写停显示：旧记录不再出现卡片、标题或“立即开始”，
-    // 也不生成待办。
-    expect(find.text('下一步建议'), findsNothing);
-    expect(find.text('旧版本记录'), findsNothing);
-    expect(find.text('再独立做一遍第 8 题'), findsNothing);
-    expect(find.text('立即开始'), findsNothing);
-    expect(find.text('暂缓'), findsNothing);
-    final stored = await tester.runAsync(() => scope!.testing.tasks.items());
-    expect(stored, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

@@ -1185,6 +1185,9 @@ void main() {
           id: 'msg-${index + 1}',
           conversationId: 'conv-1',
           role: index.isEven ? MessageRole.user : MessageRole.assistant,
+          payload: index.isOdd
+              ? const ChatMessagePayload(fromModel: true)
+              : null,
           content: '第 $index 条消息',
         ),
     ];
@@ -1221,6 +1224,7 @@ void main() {
       id: 'msg-b',
       conversationId: 'conv-1',
       role: MessageRole.assistant,
+      payload: ChatMessagePayload(fromModel: true),
       content: '收到',
     );
 
@@ -1257,6 +1261,9 @@ void main() {
           id: 'msg-${index + 1}',
           conversationId: 'conv-1',
           role: index.isEven ? MessageRole.user : MessageRole.assistant,
+          payload: index.isOdd
+              ? const ChatMessagePayload(fromModel: true)
+              : null,
           content: '$index $long',
         ),
     ];
@@ -1396,15 +1403,10 @@ void main() {
       message('msg-2', MessageRole.assistant, '本地兜底的一段话', model: false),
       message('msg-3', MessageRole.user, '第二问'),
       message('msg-4', MessageRole.assistant, '模型回答', model: true),
+      message('msg-5', MessageRole.assistant, '来源不明的回答'),
     ]);
 
     expect(history.map((item) => item.id), ['msg-1', 'msg-3', 'msg-4']);
-    // 旧记录的助手消息没有来源标记，仍然作为历史保留。
-    final legacy = selectBuddyHistory([
-      message('msg-1', MessageRole.user, '第一问'),
-      message('msg-2', MessageRole.assistant, '旧回答'),
-    ]);
-    expect(legacy.map((item) => item.id), ['msg-1', 'msg-2']);
   });
 
   test('普通请求续接失败时保留上一轮正文，不依赖预览回调', () async {

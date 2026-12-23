@@ -2048,11 +2048,6 @@ type PostV1MeApiKeysJSONBody struct {
 	Password string `json:"password"`
 }
 
-// PostV1MeIdentitiesIdVerificationConfirmJSONBody defines body for PostV1MeIdentitiesIdVerificationConfirm for application/json ContentType.
-type PostV1MeIdentitiesIdVerificationConfirmJSONBody struct {
-	Code string `json:"code"`
-}
-
 // PostV1MeModelQuotaPurchasesJSONBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONBody struct {
 	// ClientRequestNo 客户端每次点击生成的幂等键，建议 UUID；同一个键的重试复用同一张链接
@@ -2249,9 +2244,6 @@ type DeleteV1MeJSONRequestBody DeleteV1MeJSONBody
 
 // PostV1MeApiKeysJSONRequestBody defines body for PostV1MeApiKeys for application/json ContentType.
 type PostV1MeApiKeysJSONRequestBody PostV1MeApiKeysJSONBody
-
-// PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody defines body for PostV1MeIdentitiesIdVerificationConfirm for application/json ContentType.
-type PostV1MeIdentitiesIdVerificationConfirmJSONRequestBody PostV1MeIdentitiesIdVerificationConfirmJSONBody
 
 // PostV1MeModelQuotaPurchasesJSONRequestBody defines body for PostV1MeModelQuotaPurchases for application/json ContentType.
 type PostV1MeModelQuotaPurchasesJSONRequestBody PostV1MeModelQuotaPurchasesJSONBody
@@ -2986,12 +2978,6 @@ type ServerInterface interface {
 	// DeleteV1MeApiKeysId 撤销一把模型代理密钥，立即失效
 	// (DELETE /v1/me/api-keys/{id})
 	DeleteV1MeApiKeysId(w http.ResponseWriter, r *http.Request, id string)
-	// PostV1MeIdentitiesIdVerification 给某一种登录方式发送验证码
-	// (POST /v1/me/identities/{id}/verification)
-	PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request, id string)
-	// PostV1MeIdentitiesIdVerificationConfirm 用验证码确认某一种登录方式
-	// (POST /v1/me/identities/{id}/verification/confirm)
-	PostV1MeIdentitiesIdVerificationConfirm(w http.ResponseWriter, r *http.Request, id string)
 	// GetV1MeModelQuotaPurchases 即刻收商品收费能力、共享积分余额与折算比例
 	// (GET /v1/me/model-quota-purchases)
 	GetV1MeModelQuotaPurchases(w http.ResponseWriter, r *http.Request)
@@ -4838,58 +4824,6 @@ func (siw *ServerInterfaceWrapper) DeleteV1MeApiKeysId(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
-// PostV1MeIdentitiesIdVerification operation middleware
-func (siw *ServerInterfaceWrapper) PostV1MeIdentitiesIdVerification(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1MeIdentitiesIdVerification(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// PostV1MeIdentitiesIdVerificationConfirm operation middleware
-func (siw *ServerInterfaceWrapper) PostV1MeIdentitiesIdVerificationConfirm(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostV1MeIdentitiesIdVerificationConfirm(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetV1MeModelQuotaPurchases operation middleware
 func (siw *ServerInterfaceWrapper) GetV1MeModelQuotaPurchases(w http.ResponseWriter, r *http.Request) {
 
@@ -5732,8 +5666,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/logout", wrapper.PostV1AuthLogout)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me", wrapper.DeleteV1Me)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me", wrapper.GetV1Me)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/identities/{id}/verification", wrapper.PostV1MeIdentitiesIdVerification)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/identities/{id}/verification/confirm", wrapper.PostV1MeIdentitiesIdVerificationConfirm)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/api-keys", wrapper.DeleteV1MeApiKeys)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/api-keys", wrapper.GetV1MeApiKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/api-keys", wrapper.PostV1MeApiKeys)

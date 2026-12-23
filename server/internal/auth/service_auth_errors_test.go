@@ -30,7 +30,7 @@ func TestServiceRegisterErrorBranches(t *testing.T) {
 	base.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{
 			Purpose: PurposeVerifyContact, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeVerifyContact, KindEmail, "a@b.cn", validCode), ExpiresAt: now.Add(time.Minute),
+			CodeHash: s.hashCode(PurposeVerifyContact, KindEmail, "a@b.cn", newID(), validCode), ExpiresAt: now.Add(time.Minute),
 		}, nil
 	}
 	base.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }
@@ -120,7 +120,7 @@ func TestServiceLoginWithCodeErrorBranches(t *testing.T) {
 	st.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{
 			Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeLogin, KindEmail, "a@b.cn", validCode), ExpiresAt: now.Add(time.Minute),
+			CodeHash: s.hashCode(PurposeLogin, KindEmail, "a@b.cn", newID(), validCode), ExpiresAt: now.Add(time.Minute),
 		}, nil
 	}
 	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }

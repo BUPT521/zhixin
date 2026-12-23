@@ -99,11 +99,7 @@ void main() {
     await waitForAutoSync(tester, value: false);
 
     expect(find.text('登录方式暂时无法读取'), findsNothing, reason: '登录方式列表不能丢');
-    expect(
-      find.text('邮箱尚未确认，请退出登录，点击“忘记密码”重设密码并确认邮箱。'),
-      findsNothing,
-      reason: '已确认的登录方式不能因为保存开关退回未确认',
-    );
+    expect(find.text('已确认'), findsOneWidget, reason: '已确认的登录方式不能因为保存开关退回未确认');
     expect(find.textContaining(email), findsOneWidget);
     expect(find.byType(QuotaPurchasePanel), findsOneWidget, reason: '额度入口仍在');
     expect(tester.takeException(), isNull);

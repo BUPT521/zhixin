@@ -157,7 +157,7 @@ paths:
         不发信；发注册验证码那一步本来就会答复邮箱是否已经注册，这里不新增可以探测
         的信息。刚发过的返回 429 并给出建议等待秒数，实例没有配置发信时返回 503。
         验证码为六位数字，默认十分钟有效，库里只存 HMAC-SHA256；它只能用于登录，
-        登录成功之后作废。同一条登录方式的发信预算与确认登录方式、找回密码共用。
+        登录成功之后作废。同一条登录方式的发信预算与注册、找回密码共用。
       requestBody:
         required: true
         content:
@@ -330,62 +330,6 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-
-  /v1/me/identities/{id}/verification:
-    post:
-      tags: [auth]
-      summary: 给某一种登录方式发送验证码
-      description: |
-        `id` 是 `GET /v1/me` 返回的登录方式编号。已经确认过的直接返回 204，不重复
-        发送；刚发过的返回 429，`Retry-After` 给出建议等待的秒数。这种登录方式还没
-        有接上发送通道时返回 501，发送通道没有配置好时返回 503。验证码为六位数字，
-        默认十分钟有效，库里只存 HMAC-SHA256。
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: 登录方式编号
-          schema: { type: string }
-      responses:
-        "204": { description: 已发送，或这种登录方式已经确认 }
-        "401": { $ref: "#/components/responses/Problem" }
-        "404": { $ref: "#/components/responses/Problem" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-        "501": { $ref: "#/components/responses/Problem" }
-        "503": { $ref: "#/components/responses/Problem" }
-  /v1/me/identities/{id}/verification/confirm:
-    post:
-      tags: [auth]
-      summary: 用验证码确认某一种登录方式
-      description: |
-        确认之后账号的“至少一种登录方式已验证”成立，托管额度与云端写入随之开放。
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: 登录方式编号
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code]
-              additionalProperties: false
-              properties:
-                code: { type: string, minLength: 6, maxLength: 6, pattern: "^[0-9]{6}$" }
-      responses:
-        "204": { description: 已确认 }
-        "400":
-          description: "`invalid_code`：不存在、已过期、已被换掉或输错次数过多"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "401": { $ref: "#/components/responses/Problem" }
-        "404": { $ref: "#/components/responses/Problem" }
-        "403": { description: "邮箱未验证，须先重设密码 contact_unverified" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/me/api-keys:

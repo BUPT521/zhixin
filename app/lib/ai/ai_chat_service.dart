@@ -56,7 +56,7 @@ List<ChatMessage> selectBuddyHistory(
       return false;
     }
     if (message.role == MessageRole.assistant &&
-        (message.payload?.fromModel == false ||
+        (message.payload?.fromModel != true ||
             message.stopped ||
             message.interrupted ||
             message.truncated)) {

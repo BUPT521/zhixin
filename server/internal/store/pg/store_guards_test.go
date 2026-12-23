@@ -81,9 +81,6 @@ func TestStoreBackupBlobRetentionAndSchemaGuards(t *testing.T) {
 	if err := st.PruneExpired(ctx, now, time.Time{}); err == nil {
 		t.Fatal("零值 usedBefore PruneExpired 应报错")
 	}
-	if _, err := st.PruneUnverified(ctx, time.Time{}); err == nil {
-		t.Fatal("零值 before PruneUnverified 应报错")
-	}
 	if err := st.ResetPassword(ctx, auth.PasswordReset{UserID: "u1"}); err == nil {
 		t.Fatal("零值 Now ResetPassword 应报错")
 	}

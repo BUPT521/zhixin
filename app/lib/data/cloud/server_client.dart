@@ -277,28 +277,6 @@ class ServerClient {
         body: {'password': password},
       );
 
-  /// 给指定的登录方式发验证码；已经确认过的服务端返回 204，不重复发送。
-  Future<void> requestIdentityVerification(
-    String accessToken,
-    String identityId,
-  ) => _send(
-    'POST',
-    '/v1/me/identities/$identityId/verification',
-    accessToken: accessToken,
-  );
-
-  /// 用六位验证码确认指定的登录方式。
-  Future<void> confirmIdentityVerification(
-    String accessToken,
-    String identityId,
-    String code,
-  ) => _send(
-    'POST',
-    '/v1/me/identities/$identityId/verification/confirm',
-    accessToken: accessToken,
-    body: {'code': code},
-  );
-
   /// 向账号登记的登录方式发送重设验证码；账号不存在时服务端同样返回 204。
   Future<void> requestPasswordReset(String identifier) => _send(
     'POST',

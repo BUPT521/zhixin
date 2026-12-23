@@ -1146,11 +1146,6 @@ class ZvecVectorIndex implements VectorIndex {
 
 /// 状态文件的内容：模型键、维度、文本处理版本、数据代次、刷新统计与可发送
 /// 范围签名。
-///
-/// “已处理到的提交编号”不再写在这里：它挪进 `revision_cursor` 的非阻塞位置
-/// （`IndexCursorNames.search`，方案 3.12）。同一版本内产生的旧状态文件仍然
-/// 能读，多出来的 `commit_id` 键在解析时被忽略，下一次刷新按读取位置从 `HEAD`
-/// 附近接着读；旧状态文件里没有新的键，也不会因此重建索引。
 class _IndexState {
   _IndexState({
     required this.modelKey,
@@ -1175,7 +1170,21 @@ class _IndexState {
   static _IndexState? parse(String raw) {
     try {
       final value = jsonDecode(raw);
-      if (value is! Map) return null;
+      if (value is! Map<String, Object?>) return null;
+      const requiredKeys = {
+        'model_key',
+        'dim',
+        'text_version',
+        'epoch',
+        'built_at',
+        'source_count',
+        'share_signature',
+      };
+      const allowedKeys = {...requiredKeys, 'source_stamps', 'pending_changes'};
+      if (!value.keys.every(allowedKeys.contains) ||
+          !requiredKeys.every(value.containsKey)) {
+        return null;
+      }
       final modelKey = value['model_key'];
       final dim = value['dim'];
       final textVersion = value['text_version'];
@@ -1186,24 +1195,22 @@ class _IndexState {
       final shareSignature = value['share_signature'];
       final rawPending = value['pending_changes'];
       final rawStamps = value['source_stamps'];
-      final sourceStamps = <String, String>{};
-      if (rawStamps is Map) {
-        for (final entry in rawStamps.entries) {
-          if (entry.key is String && entry.value is String) {
-            sourceStamps[entry.key as String] = entry.value as String;
-          }
-        }
+      if (rawPending != null && (rawPending is! int || rawPending < 0)) {
+        return null;
       }
+      final sourceStamps = rawStamps == null
+          ? <String, String>{}
+          : Map<String, String>.from(rawStamps as Map);
       return _IndexState(
         modelKey: modelKey,
         dim: dim,
         textVersion: textVersion,
-        epoch: '${value['epoch'] ?? '0'}',
-        builtAt: builtAt is String ? builtAt : null,
-        sourceCount: '${value['source_count'] ?? '0'}',
-        shareSignature: shareSignature is String ? shareSignature : null,
+        epoch: value['epoch'] as String,
+        builtAt: builtAt as String?,
+        sourceCount: value['source_count'] as String,
+        shareSignature: shareSignature as String?,
         sourceStamps: sourceStamps,
-        pendingChanges: rawPending is int && rawPending > 0 ? rawPending : 0,
+        pendingChanges: rawPending as int? ?? 0,
       );
     } catch (_) {
       return null;

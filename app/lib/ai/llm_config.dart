@@ -85,15 +85,21 @@ class LlmConfig {
   };
 
   factory LlmConfig.fromJson(Map<String, Object?> json) {
-    final window = int.tryParse(
-      json['context_window_tokens']?.toString() ?? '',
-    );
+    final model = json['model'];
+    final images = json['allow_images'];
+    final tokens = json['context_window_tokens'];
+    final window = tokens is String ? int.tryParse(tokens) : null;
+    if (json.length != 3 ||
+        model is! String ||
+        (images != '0' && images != '1') ||
+        window == null ||
+        window < 1) {
+      throw const FormatException('模型配置格式不正确');
+    }
     return LlmConfig(
-      model: (json['model'] as String?) ?? defaultModel,
-      allowImages: (json['allow_images'] as String?) != '0',
-      contextWindowTokens: window != null && window > 0
-          ? clampContextWindow(window)
-          : defaultContextWindowTokens,
+      model: model,
+      allowImages: images == '1',
+      contextWindowTokens: clampContextWindow(window),
     );
   }
 }

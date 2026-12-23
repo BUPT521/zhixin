@@ -887,49 +887,16 @@ void main() {
     expect(await preferences.syncState(), isNull);
   });
 
-  test('注册后登录方式未确认，确认验证码之后状态更新', () async {
-    // 注册验证码已经确认了邮箱，这里模拟内测之前创建、还没有确认的旧账号。
-    server.verifyEmailOnRegister = false;
+  test('注册验证码确认邮箱后直接显示已验证的登录方式', () async {
     final snapshot = await account.register(
       identifier: 'g@example.com',
       password: 'password123',
       code: '123456',
     );
-    expect(snapshot.contactVerified, isFalse);
+    expect(snapshot.contactVerified, isTrue);
     // 登录之后立刻读到了资料，账号页因此能直接列出登录方式。
     expect(snapshot.displayLabel, 'g@example.com');
-    final identityId = snapshot.profile!.identities.single.id;
-
-    await account.requestIdentityVerification(identityId);
-    final code = server.codeFor('g@example.com', 'verify_contact');
-    expect(code, isNotNull);
-    await account.confirmIdentityVerification(identityId, code!);
-
-    final refreshed = await account.refreshAccount();
-    expect(refreshed.contactVerified, isTrue);
   });
-
-  test('验证码错误时服务端返回 invalid_code', () async {
-    server.verifyEmailOnRegister = false;
-    final snapshot = await account.register(
-      identifier: 'h@example.com',
-      password: 'password123',
-      code: '123456',
-    );
-    final identityId = snapshot.profile!.identities.single.id;
-    await account.requestIdentityVerification(identityId);
-    await expectLater(
-      account.confirmIdentityVerification(identityId, '000000'),
-      throwsA(
-        isA<ServerProblem>().having(
-          (error) => error.code,
-          'code',
-          'invalid_code',
-        ),
-      ),
-    );
-  });
-
   test('忘记密码重设之后清掉本机会话，旧密码与旧令牌失效', () async {
     await account.register(
       identifier: 'i@example.com',

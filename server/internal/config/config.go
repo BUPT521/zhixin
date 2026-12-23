@@ -119,16 +119,12 @@ type Config struct {
 	LoginFailRatePerSecond float64
 	LoginFailBurst         int
 	// RegisterGlobalRatePerSecond 与 RegisterGlobalBurst 是注册的全局上限：
-	// 每个来源地址的桶之外再限制整个实例的注册总量，换地址也不能把未验证的账号
-	// 灌满库（ADR-0037）。设 0 关闭。
+	// 除按来源地址限流外，整个实例共用一个注册额度（ADR-0037）。设 0 关闭。
 	RegisterGlobalRatePerSecond float64
 	RegisterGlobalBurst         int
 	// RegisterEmailDomains 是注册允许的邮箱域名，按 @ 之后的部分精确匹配，
 	// 例如 bupt.cn。为空表示不限制后缀；* 表示不限制（ADR-0085）。
 	RegisterEmailDomains []string
-	// UnverifiedKeepDays 是未确认邮箱的账号保留天数：注册之后超过这么多天仍未
-	// 确认的账号由每日清理删除，释放邮箱与账号行（ADR-0037）。
-	UnverifiedKeepDays int
 	// Argon2MemoryBudgetMiB 是密码哈希同时占用的内存预算；并发上限由它除以
 	// 单次哈希的 64 MiB 算出，注册、登录、重设密码与删号共用这个上限。
 	Argon2MemoryBudgetMiB int
@@ -506,7 +502,6 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		RegisterGlobalRatePerSecond: fnum("ZHIXIN_REGISTER_GLOBAL_RATE", "0.05"),
 		RegisterGlobalBurst:         int(num("ZHIXIN_REGISTER_GLOBAL_BURST", "10")),
 		RegisterEmailDomains:        registerEmailDomains,
-		UnverifiedKeepDays:          int(num("ZHIXIN_UNVERIFIED_KEEP_DAYS", "7")),
 		Argon2MemoryBudgetMiB:       int(num("ZHIXIN_ARGON2_MEMORY_BUDGET_MIB", "256")),
 		MaxSessionsPerUser:          int(num("ZHIXIN_MAX_SESSIONS_PER_USER", "20")),
 		RateLimitKeys:               int(num("ZHIXIN_RATE_LIMIT_KEYS", "100000")),

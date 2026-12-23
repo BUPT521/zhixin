@@ -92,7 +92,7 @@ void main() {
     expect(points, isNot(contains('等次日恢复')));
     expect(points, contains('再点「重试这次回答」。'));
 
-    // 实例预算用完与旧版服务端没有原因时，购买积分不能解决问题，不写购买入口。
+    // 实例预算用完或服务端未提供原因时，购买积分不能解决问题，不写购买入口。
     for (final reason in [QuotaExhaustedReason.instance, null]) {
       final text = quotaText(reason);
       expect(text, contains('模型服务今天的额度已经用完'));
@@ -188,7 +188,7 @@ void main() {
       answerNoticeText(
         outcome(notices: const [Notice.toolsUnavailable], fromModel: true),
       ),
-      '这次回答只含正文：服务端没有接受工具调用，引用、下一步建议与记忆因此都没有。',
+      '这次回答只含正文：服务端没有接受工具调用，因此没有引用或记忆建议。',
     );
   });
 

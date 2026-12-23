@@ -103,11 +103,12 @@ void main() {
       expect(semanticTextVersion, 'zhixin-text-v5');
 
       const current = EmbeddingModelSpec(id: 'zhixin-embedding', dim: 1024);
-      final previous = EmbeddingModelSpec.fromJson({
-        'id': 'zhixin-embedding',
-        'dim': 1024,
-        'text_version': 'zhixin-text-v4',
-      })!;
+      const previous = EmbeddingModelSpec(
+        id: 'zhixin-embedding',
+        dim: 1024,
+        textVersion: 'zhixin-text-v4',
+      );
+      expect(EmbeddingModelSpec.fromJson(previous.toJson()), isNull);
       expect(current.indexKey, 'server:zhixin-embedding|1024|zhixin-text-v5');
       expect(previous.indexKey, 'server:zhixin-embedding|1024|zhixin-text-v4');
       expect(previous.indexKey, isNot(current.indexKey));
@@ -118,14 +119,18 @@ void main() {
       );
     });
 
-    test('保存的设置缺 text_version 时按当前版本读取，旧集合因此不命中', () {
+    test('模型信息必须包含来源和当前文本处理版本', () {
       const spec = EmbeddingModelSpec(id: 'zhixin-embedding', dim: 1024);
-      final restored = EmbeddingModelSpec.fromJson({
-        'id': spec.id,
-        'dim': spec.dim,
-      })!;
-      expect(restored.textVersion, semanticTextVersion);
-      expect(restored.indexKey, spec.indexKey);
+      expect(
+        EmbeddingModelSpec.fromJson(spec.toJson())?.indexKey,
+        spec.indexKey,
+      );
+      for (final field in spec.toJson().keys) {
+        expect(
+          EmbeddingModelSpec.fromJson(spec.toJson()..remove(field)),
+          isNull,
+        );
+      }
     });
   });
 }

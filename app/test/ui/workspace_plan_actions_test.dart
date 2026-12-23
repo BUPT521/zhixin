@@ -84,7 +84,6 @@ void main() {
     await openScope(tester);
     await pushHost(tester, {
       '新增待办': (context) => TodoActions.add(context, suggestedTitle: '整理错题'),
-      '旧写法新建': (context) => PlanActions.createItem(context),
     });
 
     await tester.tap(find.text('新增待办'));
@@ -108,8 +107,7 @@ void main() {
     final stored = await tester.runAsync(() => scope!.testing.tasks.items());
     expect(stored, isEmpty);
 
-    // 旧的调用点仍走同一条新建流程，取消之后同样不写库。
-    await tester.tap(find.text('旧写法新建'));
+    await tester.tap(find.text('新增待办'));
     await tester.pumpAndSettle();
     expect(find.text('新建待办'), findsOneWidget);
     await tester.tap(find.text('取消'));

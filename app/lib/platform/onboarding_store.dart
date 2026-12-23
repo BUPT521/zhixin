@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:convert';
 
 import 'package:path/path.dart' as p;
 
@@ -74,39 +74,38 @@ class OnboardingStore {
 
   AtomicJsonFile get _file => AtomicJsonFile(path);
 
-  /// 读当前状态；文件缺失、内容损坏或字段类型不对时都回到默认值。
+  /// 只有完整的引导记录才能恢复步骤和联网授权。
   Future<OnboardingRecord> read() async {
-    try {
-      final data = await _file.read();
-      return OnboardingRecord(
-        completed: data['completed'] == true,
-        termsVersion: _versionOf(data['termsVersion']),
-        agreed: data['agreed'] == true,
-        stage: _stageOf(data['stage']),
-      );
-    } on FileSystemException {
-      return const OnboardingRecord();
-    } catch (_) {
-      return const OnboardingRecord();
+    final data = await _file.read();
+    if (data
+        case {
+          'completed': final bool completed,
+          'termsVersion': final int version,
+          'agreed': final bool agreed,
+          'stage': final String stage,
+        }
+        when data.length == 4 && version >= 0) {
+      for (final value in OnboardingStage.values) {
+        if (value.name == stage) {
+          return OnboardingRecord(
+            completed: completed,
+            termsVersion: version,
+            agreed: agreed,
+            stage: value,
+          );
+        }
+      }
     }
+    return const OnboardingRecord();
   }
 
-  /// 整份写回：四个字段一起写，读改写走同一条写入队列，两个动作不会互相覆盖。
-  Future<void> write(OnboardingRecord record) => _file.update((data) {
-    data['completed'] = record.completed;
-    data['termsVersion'] = record.termsVersion;
-    data['agreed'] = record.agreed;
-    data['stage'] = record.stage.name;
-  });
-
-  static int _versionOf(Object? value) {
-    if (value is int && value >= 0) return value;
-    if (value is num && value >= 0) return value.toInt();
-    return 0;
-  }
-
-  static OnboardingStage _stageOf(Object? value) => switch (value) {
-    'appearance' => OnboardingStage.appearance,
-    _ => OnboardingStage.login,
-  };
+  /// 四项一起写回，同一路径的写入由 [AtomicFile] 排队。
+  Future<void> write(OnboardingRecord record) => _file.writeText(
+    jsonEncode({
+      'completed': record.completed,
+      'termsVersion': record.termsVersion,
+      'agreed': record.agreed,
+      'stage': record.stage.name,
+    }),
+  );
 }

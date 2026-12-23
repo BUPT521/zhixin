@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/reference_report.dart';
 
-/// 清单中的引用报告必须是对象，报告内部的错误不妨碍显示可用的明细。
+/// 清单必须提供完整的引用报告，报告列出的悬空引用只供说明。
 void main() {
   test('报告按值往返，总数与截断状态保留', () {
     const report = ReferenceReport(
@@ -36,31 +36,38 @@ void main() {
     expect(decoded.toJson(), report.toJson());
   });
 
-  test('缺字段、写坏与未知键都按空报告读取，不抛异常', () {
-    expect(ReferenceReport.fromJson(null).isEmpty, isTrue);
-    expect(ReferenceReport.fromJson('oops').isEmpty, isTrue);
-    expect(ReferenceReport.fromJson({'issues': 'oops'}).isEmpty, isTrue);
-    final partial = ReferenceReport.fromJson({
-      'issues': [
-        {'table': 'link'},
-        {'table': 'link', 'id': 'l-1', 'detail': 'target 端 tag/t-1 不存在'},
-        {'kind': 'unknown_kind', 'table': 'link', 'id': 'l-2', 'detail': 'x'},
-      ],
-      'unknown': true,
+  test('引用报告必须提供明细、总数和截断状态，明细必须声明问题类别', () {
+    final empty = ReferenceReport.empty.toJson();
+    const issue = {
+      'kind': 'link',
+      'table': 'link',
+      'id': 'l-1',
+      'detail': 'target 端 tag/t-1 不存在',
+    };
+    for (final invalid in [
+      null,
+      'oops',
+      for (final key in empty.keys) {...empty}..remove(key),
+      {...empty, 'issues': 'oops'},
+      {...empty, 'total': 5},
+      {...empty, 'truncated': true},
+      for (final malformed in [
+        for (final key in issue.keys) {...issue}..remove(key),
+        {...issue, 'kind': 'unknown'},
+      ])
+        {
+          ...empty,
+          'total': 1,
+          'issues': [malformed],
+        },
+    ]) {
+      expect(() => ReferenceReport.fromJson(invalid), throwsFormatException);
+    }
+    final countsOnly = ReferenceReport.fromJson({
+      ...empty,
+      'total': 5,
+      'truncated': true,
     });
-    expect(partial.issues, hasLength(2), reason: '字段不全的那条跳过');
-    expect(partial.count, 2);
-    expect(partial.issues.first.kind, ReferenceIssueKind.link);
-    expect(
-      partial.issues.last.kind,
-      ReferenceIssueKind.link,
-      reason: '未知类别按关联兜底',
-    );
-
-    // 只记了总数、没列明细的报告照样能读并说明数量。
-    final countsOnly = ReferenceReport.fromJson({'issues': [], 'total': 5});
-    expect(countsOnly.count, 5);
-    expect(countsOnly.truncated, isTrue);
     expect(countsOnly.summary, contains('明细未列出'));
   });
 

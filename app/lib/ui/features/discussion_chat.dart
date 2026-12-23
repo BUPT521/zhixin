@@ -920,8 +920,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       for (final message in _c.messages)
         if (!hiddenAssistantIds.contains(message.id)) message.id,
     };
-    // 各类由消息产出的卡片都尽量挂在原消息下方；没有消息归属或原消息不在当前
-    // 已加载列表里的条目，继续兜底排在时间线末尾，避免旧数据丢失。
+    // 卡片排在原消息下方。没有归属或原消息尚未加载时，卡片排在时间线末尾。
     final proposalGroups = <String, List<PendingQuestionProposal>>{};
     final orphanProposals = <PendingQuestionProposal>[];
     for (final proposal in _c.proposals) {
@@ -1196,7 +1195,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   void createItemForQuestion(Question question) {
-    PlanActions.createItem(
+    TodoActions.add(
       _state.context,
       questionId: question.id,
       suggestedTitle: question.displayStem,

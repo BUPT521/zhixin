@@ -204,9 +204,6 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 与 request_id，不含令牌。
 	authSvc.SetPasswordBudget(cfg.Argon2MemoryBudgetMiB)
 	authSvc.SetMaxSessions(cfg.MaxSessionsPerUser)
-	// 没有任何一种已验证登录方式的账号按保留期删除，由 PruneLoop 的每日清理执行
-	// （ADR-0037）；必须在 PruneLoop 之前设置，因为它在启动时就会先清一次。
-	authSvc.SetUnverifiedKeep(cfg.UnverifiedKeepDays)
 	// 内测期间注册只接受配置的邮箱后缀（ADR-0085）；空清单表示不限制，装配处
 	// 不再额外判断，服务层按清单精确匹配。
 	domains := cfg.RegisterEmailDomains
@@ -241,8 +238,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	codeLimits := newLimiter(cfg.CodeRatePerSecond, cfg.CodeBurst, cfg.RateLimitKeys)
 	feedbackLimits := newLimiter(cfg.FeedbackRatePerSecond, cfg.FeedbackBurst, cfg.RateLimitKeys)
 	telemetryLimits := newLimiter(cfg.TelemetryRatePerSecond, cfg.TelemetryBurst, cfg.RateLimitKeys)
-	// 注册也是公开入口，除按来源地址的桶之外再有一层实例级上限：未确认邮箱的
-	// 账号同样会占着邮箱与账号行（ADR-0037）。
+	// 注册除按来源地址限流外还设有实例级上限（ADR-0037）。
 	registerGlobal := newLimiter(cfg.RegisterGlobalRatePerSecond, cfg.RegisterGlobalBurst, cfg.RateLimitKeys)
 	// 反馈与匿名上报除按地址限流外还有全局写入上限，换地址也刷不满表。
 	feedbackGlobal := newLimiter(cfg.FeedbackGlobalRatePerSecond, cfg.FeedbackGlobalBurst, cfg.RateLimitKeys)
@@ -278,8 +274,6 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 一律放行的实现（ADR-0037）。
 	authHandler.SetRegisterGlobalLimiter(registerGlobal)
 
-	// 快照登记要核对“这个哈希是这个账号的附件”，查询由附件存储提供：构造时
-	// 必填，不静默接受一个查不到归属的哈希（ADR-0043）。同步只认 SyncProtocolVersion。
 	syncSvc := syncsvc.NewService(st.Sync, SyncProtocolVersion, ClientSchemaVersion).
 		SetMaxPullBytes(cfg.SyncPullMaxBytes).
 		SetAttachmentGrace(cfg.AttachmentOrphanGrace).

@@ -97,10 +97,15 @@ class MemoryDraft {
     final status = value['status'];
     final validUntil = value['valid_until'];
     final source = value['source'];
-    final action = value['action'];
+    final action = MemoryCardAction.fromValue(value['action']);
+    if (action == null) return null;
     final targetId = value['target_id'];
     final previousContent = value['previous_content'];
     final previous = MemoryDraftSnapshot.fromJson(value['previous_state']);
+    if (action != MemoryCardAction.add &&
+        (previous == null || targetId is! String || targetId.isEmpty)) {
+      return null;
+    }
     final receiptId = value['receipt_id'];
     final DateTime? parsedUntil;
     try {
@@ -129,7 +134,7 @@ class MemoryDraft {
       source: source == MemorySource.user.value
           ? MemorySource.user
           : MemorySource.inferred,
-      action: MemoryCardAction.fromValue(action is String ? action : null),
+      action: action,
       targetId: targetId is String && targetId.isNotEmpty ? targetId : null,
       previousContent: previousContent is String ? previousContent : null,
       previous: previous,
@@ -183,7 +188,15 @@ class MemoryDraftSnapshot {
   static MemoryDraftSnapshot? fromJson(Object? value) {
     if (value is! Map) return null;
     final content = value['content'];
+    final pinned = value['is_pinned'];
     final validUntil = value['valid_until'];
+    if (content is! String ||
+        content.trim().isEmpty ||
+        pinned is! bool ||
+        !value.containsKey('valid_until') ||
+        (validUntil != null && validUntil is! String)) {
+      return null;
+    }
     final DateTime? parsedUntil;
     try {
       parsedUntil = validUntil is String ? optionalDateTime(validUntil) : null;
@@ -192,8 +205,8 @@ class MemoryDraftSnapshot {
     }
     return MemoryDraftSnapshot(
       extras: jsonExtras(value, const {'content', 'is_pinned', 'valid_until'}),
-      content: content is String ? content : '',
-      isPinned: value['is_pinned'] == true,
+      content: content,
+      isPinned: pinned,
       validUntil: parsedUntil,
     );
   }
@@ -226,10 +239,11 @@ enum MemoryCardAction implements CodedEnum {
   @override
   final String label;
 
-  static MemoryCardAction fromValue(String? value) => switch (value) {
+  static MemoryCardAction? fromValue(Object? value) => switch (value) {
+    null || 'add' => add,
     'update' => update,
     'delete' => delete,
-    _ => add,
+    _ => null,
   };
 }
 

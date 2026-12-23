@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,25 @@ void main() {
     expect(wrongTypes.termsVersion, 0);
     expect(wrongTypes.agreed, isFalse);
     expect(wrongTypes.stage, OnboardingStage.login);
+  });
+
+  test('缺少步骤、步骤未知或版本类型错误时不能恢复联网授权', () async {
+    final store = OnboardingStore(directory.path);
+    const consent = {
+      'completed': true,
+      'termsVersion': kTermsVersion,
+      'agreed': true,
+    };
+    for (final data in [
+      consent,
+      {...consent, 'stage': 'unknown'},
+      {...consent, 'stage': 'login', 'termsVersion': kTermsVersion + 0.5},
+    ]) {
+      await File(store.path).writeAsString(jsonEncode(data));
+      final record = await store.read();
+      expect(record.consentCurrent, isFalse);
+      expect(OnboardingController.entryFor(record), OnboardingEntry.full);
+    }
   });
 
   test('须知版本升级之后在首页补一次同意', () async {

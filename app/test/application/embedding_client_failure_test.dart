@@ -85,7 +85,7 @@ void main() {
         isA<EmbeddingSourceUnavailable>().having(
           (error) => error.message,
           'message',
-          contains('确认一种登录方式'),
+          contains('邮箱尚未验证'),
         ),
       ),
     );

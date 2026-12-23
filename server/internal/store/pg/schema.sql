@@ -39,7 +39,7 @@ CREATE TABLE user_identity (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (kind, identifier)
 );
--- 账号页按账号列出登录方式，每日清理按“有没有已验证的登录方式”筛账号。
+-- 账号页按账号列出登录方式，鉴权时核对是否已有通过验证的登录方式。
 CREATE INDEX user_identity_by_user ON user_identity(user_id, created_at);
 
 -- 验证码按登录方式保存，不挂在账号上：还没有账号的邮箱也能先发一枚。purpose 现在

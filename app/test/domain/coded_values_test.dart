@@ -63,8 +63,7 @@ void main() {
     );
   });
 
-  test('材料来源读旧值 manual 按笔记处理，写端仍只写 note', () {
-    // 清单 B17：42 的 manual 不再写入，读取端遇到它按 note 处理。
+  test('笔记的来源编码为 note，其他写法返回未知类型', () {
     expect(MaterialSourceKind.manual.value, 'note');
     expect(MaterialSourceKind.manual.label, '笔记');
     expect(MaterialSourceKind.fromValue('note'), MaterialSourceKind.manual);

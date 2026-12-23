@@ -100,7 +100,7 @@ String? _sentenceOf(Notice notice, _NoticeContext context) {
     case Notice.imagesUnavailable:
       return _omittedImagesText(context.omittedImages);
     case Notice.toolsUnavailable:
-      return '这次回答只含正文：服务端没有接受工具调用，引用、下一步建议与记忆因此都没有。';
+      return '这次回答只含正文：服务端没有接受工具调用，因此没有引用或记忆建议。';
     case Notice.modelCallFailed:
       return '模型调用失败${_failureSuffix(context.failure)}，这次没有生成回答；'
           '问题与附件已经保存在本机。'
@@ -129,8 +129,7 @@ String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
     switch (failure) {
       LlmFailure.notConfigured => '登录知新服务之后可以点「重试这次回答」。',
       LlmFailure.auth => '请先登录并确认模型名在服务端允许的列表里，改好后再点「重试这次回答」。',
-      LlmFailure.contactUnverified =>
-        '先在账号页确认一种登录方式，确认后才能使用知新服务的托管额度，改好后再点「重试这次回答」。',
+      LlmFailure.contactUnverified => '请联系服务管理员。',
       LlmFailure.offline || LlmFailure.timeout => '检查网络后可以点「重试这次回答」。',
       LlmFailure.busy => '模型服务刚才很忙，等一会儿再点「重试这次回答」。',
       LlmFailure.quotaExhausted => switch (quotaReason) {

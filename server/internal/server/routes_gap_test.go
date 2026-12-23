@@ -53,57 +53,6 @@ func TestAPIKeyListShowsOnlyCurrentAccount(t *testing.T) {
 	}
 }
 
-// TestIdentityVerificationConfirm 核对确认登录方式的完整链路：发码、用邮件里的
-// 验证码确认后要求重设密码；同一枚码不能再用第二次，别的账号的登录方式
-// 编号按不存在处理。
-func TestIdentityVerificationConfirm(t *testing.T) {
-	h := newHarness(t, nil)
-	token, _ := h.seedAccount("confirm@b.cn", false)
-	identityID := h.identityID(t, token, false)
-
-	if code := h.json("POST", "/v1/me/identities/"+identityID+"/verification", token, nil, nil); code != http.StatusNoContent {
-		t.Fatalf("request verification code: %d", code)
-	}
-	code := h.mail.codeFor(t, "confirm@b.cn")
-	if got := h.json("POST", "/v1/me/identities/"+identityID+"/verification/confirm", token,
-		map[string]string{"code": code}, nil); got != http.StatusForbidden {
-		t.Fatalf("confirm with mailed code: %d", got)
-	}
-	h.identityID(t, token, false)
-
-	// 验证码只能消费一次。
-	var p problem
-	if got := h.json("POST", "/v1/me/identities/"+identityID+"/verification/confirm", token,
-		map[string]string{"code": code}, &p); got != http.StatusBadRequest || p.Code != string(httpx.CodeInvalidCode) {
-		t.Fatalf("重复确认应回 400 invalid_code，得到 %d %+v", got, p)
-	}
-
-	// 别的账号拿不到这个登录方式。
-	other := h.signUp("confirm-other@b.cn")
-	if got := h.json("POST", "/v1/me/identities/"+identityID+"/verification/confirm", other,
-		map[string]string{"code": "123456"}, nil); got != http.StatusNotFound {
-		t.Fatalf("别的账号确认应回 404，得到 %d", got)
-	}
-}
-
-// identityID 返回账号的第一个登录方式编号，并核对当前确认状态。
-func (h *harness) identityID(t *testing.T, token string, wantVerified bool) string {
-	t.Helper()
-	var me struct {
-		Identities []struct {
-			Id       string `json:"id"`
-			Verified bool   `json:"verified"`
-		} `json:"identities"`
-	}
-	if code := h.json("GET", "/v1/me", token, nil, &me); code != http.StatusOK || len(me.Identities) != 1 {
-		t.Fatalf("me: %d %+v", code, me)
-	}
-	if me.Identities[0].Verified != wantVerified {
-		t.Fatalf("登录方式确认状态应为 %v：%+v", wantVerified, me.Identities[0])
-	}
-	return me.Identities[0].Id
-}
-
 // TestBlobExistsBatchRoute 核对批量查询附件是否已上传：只返回当前账号已存在的
 // 哈希，未上传的与别的账号的不算；空数组、非法哈希与多余字段在 400 停下。
 func TestBlobExistsBatchRoute(t *testing.T) {

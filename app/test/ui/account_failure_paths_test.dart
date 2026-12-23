@@ -23,7 +23,7 @@ void main() {
   late GlobalKey<NavigatorState> navigator;
 
   setUp(() async {
-    // 会话写在安全存储里：注册、确认登录方式与退出登录都要读得回来。
+    // 会话写在安全存储里：注册与退出登录都要读得回来。
     useFakeSecureStorage();
     server = FakeServer();
     navigator = GlobalKey<NavigatorState>();
@@ -63,11 +63,7 @@ void main() {
   }
 
   /// 在假服务端建好一个账号：注册验证码已经确认了邮箱，找回密码因此收得到验证码。
-  Future<String> registeredAndVerified(
-    WidgetTester tester,
-    String email,
-  ) async {
-    late String identityId;
+  Future<void> registerAccount(WidgetTester tester, String email) async {
     await tester.runAsync(() async {
       final account = scope!.accountServices.account;
       await account.register(
@@ -75,10 +71,7 @@ void main() {
         password: 'password123',
         code: '123456',
       );
-      final snapshot = await account.snapshot();
-      identityId = snapshot.profile!.identities.single.id;
     });
-    return identityId;
   }
 
   testWidgets('登录凭据错误时说明原因并停在登录表单', (tester) async {
@@ -209,53 +202,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('确认登录方式的验证码错误时说明原因并允许重新获取', (tester) async {
-    const email = 'verify-failure@example.com';
-    await pumpApp(tester);
-    // 注册验证码已经确认了邮箱，这里模拟还没有确认的旧账号。
-    server.verifyEmailOnRegister = false;
-    await tester.runAsync(
-      () => scope!.accountServices.account.register(
-        identifier: email,
-        password: 'password123',
-        code: '123456',
-      ),
-    );
-    navigator.currentState!.push(
-      MaterialPageRoute<void>(builder: (_) => const AccountPage()),
-    );
-    await waitFor(tester, find.text('确认登录方式'), rounds: 150);
-
-    final send = find.widgetWithText(forui.FButton, '发送验证码');
-    await tester.ensureVisible(send);
-    await tester.tap(send);
-    await waitFor(
-      tester,
-      find.widgetWithText(forui.FButton, '确认验证码'),
-      rounds: 150,
-    );
-
-    await tester.enterText(find.byType(EditableText).last, '000000');
-    await tester.tap(find.widgetWithText(forui.FButton, '确认验证码'));
-    await waitFor(tester, find.textContaining('验证码不正确或已经过期'), rounds: 150);
-
-    expect(
-      find.textContaining('登录状态没有改动'),
-      findsOneWidget,
-      reason: '验证码错误不影响已登录状态',
-    );
-    expect(
-      find.textContaining('秒后可重发'),
-      findsOneWidget,
-      reason: '验证码发出之后进入冷却，冷却结束可以重新获取',
-    );
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('重设密码被服务端拒绝时说明验证码问题并停在第二步', (tester) async {
     const email = 'reset-rejected@example.com';
     await pumpApp(tester);
-    await registeredAndVerified(tester, email);
+    await registerAccount(tester, email);
     await tester.runAsync(() => scope!.accountServices.account.logout());
     await openAccountPage(tester);
 
