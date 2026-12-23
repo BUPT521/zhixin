@@ -79,6 +79,7 @@ type Proxy struct {
 	scanLimit int64
 
 	// pdfBlobs 与 pdfParser 用于 /v1/materials/pdf/parse 云端 PDF 解析与计费。
+	pdfMu           sync.RWMutex
 	pdfBlobs        PdfBlobReader
 	pdfImages       PdfImageSink
 	pdfParser       PdfParser
@@ -127,6 +128,21 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 		mem:      newByteBudget(cfg.MaxInstanceBytes).withBackgroundShare(cfg.BackgroundInstancePercent),
 		pdfSlots: make(chan struct{}, maxConcurrentPDFParses),
 	}
+	p.UpdatePDF(cfg)
+	return p
+}
+
+// UpdatePDF 只更新解析参数，每个请求沿用开始时的解析器、缓存版本和价格。
+func (p *Proxy) UpdatePDF(cfg config.LLMConfig) {
+	p.pdfMu.Lock()
+	defer p.pdfMu.Unlock()
+	p.cfg.PDFParserProvider = cfg.PDFParserProvider
+	p.cfg.PDFParserURL = cfg.PDFParserURL
+	p.cfg.PDFParserKey = cfg.PDFParserKey
+	p.cfg.PDFParserProfile = cfg.PDFParserProfile
+	p.cfg.PDFParserTimeout = cfg.PDFParserTimeout
+	p.cfg.PDFParserPageMicroYuan = cfg.PDFParserPageMicroYuan
+	p.hostedPDFParser = nil
 	if cfg.PDFParserProvider == "paddleocr" {
 		apiClient := p.client
 		if p.publicClient != nil {
@@ -134,7 +150,6 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 		}
 		p.hostedPDFParser = newPaddleOCRHostedParser(cfg.PaddleOCRToken, apiClient, cfg.PDFParserTimeout)
 	}
-	return p
 }
 
 // dayTime 返回配置时区下的当前时间；自然日只从它取，响应里的 date 与用量

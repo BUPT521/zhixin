@@ -184,11 +184,26 @@ func TestReencryptProviderKeys(t *testing.T) {
 	putProvider(t, f, "p-old-v2", baseOldV2, oldV2)
 	putProvider(t, f, "p-new", baseNew, currentV2)
 	putProvider(t, f, "p-empty", baseEmpty, "")
+	const setting = "service_overrides_v1"
+	oldSettings, err := oldBox.Seal("{}", setting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.DB.SetSetting(t.Context(), setting, oldSettings); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := config.Config{SecretKey: newKey, SecretKeyPrevious: oldKey}
 	var buf bytes.Buffer
 	if err := reencryptProviderKeys(t.Context(), f.DB, cfg, &buf); err != nil {
 		t.Fatalf("reencryptProviderKeys: %v", err)
+	}
+	raw, ok, err := f.DB.GetSetting(t.Context(), setting)
+	if err != nil || !ok {
+		t.Fatal("missing settings", err)
+	}
+	if plain, err := newBox.Open(raw, setting); err != nil || plain != "{}" {
+		t.Fatal("service settings rotation failed", err)
 	}
 	var report reencryptReport
 	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {

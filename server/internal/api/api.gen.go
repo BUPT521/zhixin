@@ -1623,6 +1623,26 @@ type ReleaseManifest struct {
 	ValidUntil string `json:"valid_until"`
 }
 
+// ServiceChanges defines model for ServiceChanges.
+type ServiceChanges struct {
+	Reset  []string          `json:"reset"`
+	Values map[string]string `json:"values"`
+}
+
+// ServiceField defines model for ServiceField.
+type ServiceField struct {
+	Active string `json:"active"`
+	Group  string `json:"group"`
+	Key    string `json:"key"`
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+
+	// Mode live / restart / deployment
+	Mode       string `json:"mode"`
+	Overridden bool   `json:"overridden"`
+	Value      string `json:"value"`
+}
+
 // SyncDevice 账号设备名册里的一台设备（ADR-0048）
 type SyncDevice struct {
 	// Alias 用户设置的别名，空串表示未命名
@@ -2148,6 +2168,9 @@ type PutAdminV1ProvidersIdJSONRequestBody = AdminProviderInput
 
 // PutAdminV1SettingsJSONRequestBody defines body for PutAdminV1Settings for application/json ContentType.
 type PutAdminV1SettingsJSONRequestBody = AdminSettingsInput
+
+// PutAdminV1SettingsServiceJSONRequestBody defines body for PutAdminV1SettingsService for application/json ContentType.
+type PutAdminV1SettingsServiceJSONRequestBody = ServiceChanges
 
 // PostV1AuthLoginJSONRequestBody defines body for PostV1AuthLogin for application/json ContentType.
 type PostV1AuthLoginJSONRequestBody = Credentials
@@ -2816,6 +2839,12 @@ type ServerInterface interface {
 	// PutAdminV1Settings 更新可动态调整的实例运行配置
 	// (PUT /admin/v1/settings)
 	PutAdminV1Settings(w http.ResponseWriter, r *http.Request)
+	// GetAdminV1SettingsService 读取服务配置，凭据仅返回配置状态
+	// (GET /admin/v1/settings/service)
+	GetAdminV1SettingsService(w http.ResponseWriter, r *http.Request)
+	// PutAdminV1SettingsService 更新指定配置，空字符串清除凭据，reset 恢复部署值
+	// (PUT /admin/v1/settings/service)
+	PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request)
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -3829,6 +3858,34 @@ func (siw *ServerInterfaceWrapper) PutAdminV1Settings(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAdminV1Settings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1SettingsService operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1SettingsService(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAdminV1SettingsService operation middleware
+func (siw *ServerInterfaceWrapper) PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAdminV1SettingsService(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5461,6 +5518,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/models/{name}", wrapper.DeleteAdminV1ModelsName)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/models/{name}", wrapper.PutAdminV1ModelsName)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/models/{name}/test", wrapper.PostAdminV1ModelsNameTest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/settings/service", wrapper.GetAdminV1SettingsService)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/settings/service", wrapper.PutAdminV1SettingsService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/settings", wrapper.GetAdminV1Settings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/settings", wrapper.PutAdminV1Settings)
 

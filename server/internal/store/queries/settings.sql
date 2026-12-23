@@ -15,3 +15,7 @@ ON CONFLICT (key) DO UPDATE SET
 -- name: DeleteAppSetting :exec
 DELETE FROM app_setting
 WHERE key = sqlc.arg(key);
+
+-- name: ReencryptServiceSetting :execrows
+UPDATE app_setting SET value = sqlc.arg(new_value), updated_at = now()
+WHERE key = sqlc.arg(key) AND value = sqlc.arg(old_value);

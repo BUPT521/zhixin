@@ -328,7 +328,7 @@ const SHEET_GROUPS = [
       { id: 'retention', label: '留存', icon: 'retention' },
       { id: 'errors', label: '错误上报', icon: 'alertCircle' },
       { id: 'feedback', label: '应用反馈', icon: 'feedback' },
-      { id: 'settings', label: '注册域名', icon: 'shieldCheck' },
+      { id: 'settings', label: '服务设置', icon: 'shieldCheck' },
     ],
   },
 ];

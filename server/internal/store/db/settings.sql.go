@@ -34,6 +34,25 @@ func (q *Queries) GetAppSetting(ctx context.Context, key string) (AppSetting, er
 	return i, err
 }
 
+const reencryptServiceSetting = `-- name: ReencryptServiceSetting :execrows
+UPDATE app_setting SET value = $1, updated_at = now()
+WHERE key = $2 AND value = $3
+`
+
+type ReencryptServiceSettingParams struct {
+	NewValue string
+	Key      string
+	OldValue string
+}
+
+func (q *Queries) ReencryptServiceSetting(ctx context.Context, arg ReencryptServiceSettingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reencryptServiceSetting, arg.NewValue, arg.Key, arg.OldValue)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertAppSetting = `-- name: UpsertAppSetting :exec
 INSERT INTO app_setting (key, value, updated_at)
 VALUES ($1, $2, now())

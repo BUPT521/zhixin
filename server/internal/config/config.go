@@ -370,12 +370,25 @@ type LLMConfig struct {
 const MaxDailyFreePoints = 1000000
 
 func Load(getenv func(string) string) (Config, error) {
+	return load(getenv, nil)
+}
+
+// Preview 使用启动校验规则，跳过会更新本机发布状态文件的清单读取。
+func Preview(getenv func(string) string, resolved map[string]string) (Config, error) {
+	return load(getenv, resolved)
+}
+
+func load(getenv func(string) string, resolved map[string]string) (Config, error) {
 	var errs []error
 	get := func(key, def string) string {
-		if v := strings.TrimSpace(getenv(key)); v != "" {
-			return v
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			v = def
 		}
-		return def
+		if resolved != nil {
+			resolved[key] = v
+		}
+		return v
 	}
 	fnum := func(key, def string) float64 {
 		v := get(key, def)
@@ -771,7 +784,7 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("ZHIXIN_RELEASE_STATE_FILE is required when ZHIXIN_RELEASE_FILE is set"))
 		}
 	}
-	if cfg.ReleaseFile != "" && cfg.ReleaseTrustFile != "" && cfg.ReleaseStateFile != "" {
+	if resolved == nil && cfg.ReleaseFile != "" && cfg.ReleaseTrustFile != "" && cfg.ReleaseStateFile != "" {
 		doc, err := release.Load(cfg.ReleaseFile, cfg.ReleaseTrustFile, cfg.ReleaseStateFile)
 		switch {
 		case errors.Is(err, release.ErrUnsignedManifest):

@@ -38,7 +38,7 @@ go tool sqlc generate
 | `sync_device` | 账号级设备名册：设备标识、用户设置的别名与已经应用到的服务端游标（[ADR-0048](../docs/adr/0048-设备名册与提交来源的别名.md)） | `user_id` 外键级联删除，主键 `(user_id, device_id)`，`alias` 默认空串，`synced_seq` 不超过 `head`，`schema_version` 记录设备最近上报的客户端库结构版本（迁移 `0021_sync_device_schema_version.sql` 新增，`INTEGER NOT NULL DEFAULT 0 CHECK (schema_version >= 0)`，状态查询与拉取写入，推送与重基线只更新同步位置，0 表示尚未上报），`first_seen`、`last_seen`；索引 `sync_device_by_user_seen (user_id, last_seen DESC)` 支撑按最近出现时间倒序列表；Sync v2 不维护快照能力列 |
 | `sync_rebaseline_session` | 两阶段分块重建云端的暂存会话 | `user_id` 外键级联删除，主键 `(user_id, session_id)`，`session_id` 为 UUID，记录 `expected_generation`、`expected_head`、`created_at` 与 `expires_at`；索引 `sync_rebaseline_session_expiry_idx (user_id, expires_at)` 供过期清理 |
 | `sync_rebaseline_staging` | 分块上传、尚未提交的基线行 | 主键 `(user_id, session_id, position)`，`position` 按到达顺序从 1 递增，`table_name`、`row_id`、`updated_at`、可空 `deleted_at` 与 `payload` 与 `sync_row` 同形；复合外键指向会话并级联删除，提交时按 `position` 顺序写入 `sync_row` |
-| `app_setting` | 实例运行时配置：保存无需重启即可生效的管理端设置，当前为注册邮箱域名白名单 `register_email_domains`（[ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)） | `key` 主键，`value` 非空，`updated_at`；启动时这里保存的值覆盖 `ZHIXIN_REGISTER_EMAIL_DOMAINS`，读取失败或存量值无法解析时回退环境变量 |
+| `app_setting` | 实例运行时配置：保存加密的服务配置 `service_overrides_v1` 与注册邮箱域名白名单 `register_email_domains`（[ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)） | `key` 主键，`value` 非空，`updated_at`；启动时优先读取已保存的值，注册域名解析失败时回退环境变量，服务配置解密或校验失败时停止启动 |
 
 2026-11-18 的加固轮次新增了三张表，其中 `user_purge` 已随 schema 32 删除，现在只剩两张：
 
@@ -356,7 +356,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 ## 管理后台
 
-设置 `ZHIXIN_ADMIN_TOKEN`（至少 32 个字符，可以用 `openssl rand -base64 32` 生成）之后，浏览器打开 `<服务地址>/admin/`，输入这个令牌即可管理模型来源与路由，查看用量、留存、错误上报、账号与积分，查看并删除反馈，以及调整注册邮箱域名白名单等实例设置；没有设置时整个 `/admin` 返回 404。页面与脚本编进可执行文件，管理令牌只保存在浏览器标签页的 `sessionStorage` 里。页面上能做的事都对应 `/admin/v1/` 下的接口，契约写在 `openapi.yaml` 的 `admin` 标签下，用 `Authorization: Bearer <管理令牌>` 调用：
+设置 `ZHIXIN_ADMIN_TOKEN`（至少 32 个字符，可以用 `openssl rand -base64 32` 生成）之后，浏览器打开 `<服务地址>/admin/`，输入这个令牌即可管理模型来源与路由，查看用量、留存、错误上报、账号与积分，查看并删除反馈，以及配置 PDF 精细解析、模型预算、同步与备份、限流和注册域名；没有设置时整个 `/admin` 返回 404。页面与脚本编进可执行文件，管理令牌只保存在浏览器标签页的 `sessionStorage` 里。页面上能做的事都对应 `/admin/v1/` 下的接口，契约写在 `openapi.yaml` 的 `admin` 标签下，用 `Authorization: Bearer <管理令牌>` 调用：
 
 | 接口 | 用途 |
 |---|---|
@@ -383,6 +383,8 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 | `DELETE /admin/v1/accounts/{id}/quota` | 删除覆盖行，这个账号回到实例默认免费积分 |
 | `POST /admin/v1/accounts/{id}/points/refresh` | 同步查询一次即刻收的积分余额并覆盖本地副本，返回刷新后的积分视图；实例没有开通收款时返回 409，即刻收不可用时返回 502 |
 | `DELETE /admin/v1/accounts/{id}` | 注销账号；请求体必须带与路径一致的 `user_id`，清理与账号本人删号相同 |
+| `GET /admin/v1/settings/service` | 按组返回配置项的生效值、保存值与生效方式，密钥仅显示配置状态 |
+| `PUT /admin/v1/settings/service` | `values` 提交修改项的字符串值，`reset` 列出恢复部署值的项，两者都要传。键名省略 `ZHIXIN_` 前缀 |
 | `GET /admin/v1/settings` | 读取可热更新的实例设置，当前返回 `register_email_domains`；空数组表示不限制注册邮箱后缀 |
 | `PUT /admin/v1/settings` | 更新 `register_email_domains`，保存后立即生效并写入 `app_setting`；传入 `[]` 或 `["*"]` 表示不限制，清单最多 200 条，域名不合法返回 400 `invalid_request` |
 | `GET /admin/v1/feedback?query=&limit=&offset=` | 按提交时间倒序分页列出反馈；`query` 匹配编号、正文、联系邮箱、版本与平台，列表不带诊断摘要，用 `has_diagnostics` 标明有没有 |
@@ -393,7 +395,11 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 来源卡片列出所有引用该来源的模型，包括已停用的模型和路由。管理员可以展开列表逐一调整路由，移除全部引用后才能切换来源协议或删除来源。
 
-实例设置只有注册邮箱域名白名单一项：`ZHIXIN_REGISTER_EMAIL_DOMAINS` 是启动时的初始值，`PUT /admin/v1/settings` 保存之后写入 `app_setting` 并让 `auth` 服务在内存里立即换用新清单，无需重启，下一次发码与注册就按新清单判断；启动或重启时先读 `app_setting`，只有这里没有值或者存量值无法解析时才回退环境变量。改错之后可以用 `PUT` 提交正确的清单恢复，环境变量里的初始值不会被自动改写。这一项取舍见 [ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)。
+管理后台的“服务设置”页可以按名称或环境变量名查找配置。管理员选择 PaddleOCR 时需要填写访问令牌，选择自托管适配器时应填写不含账号、查询参数和片段的 HTTPS 地址。留空保留原凭据，更换适配器地址时须重新填写密钥，切换或关闭服务会清除原服务的凭据。保存后，新请求使用新的解析服务、单价、缓存版本与超时，正在处理的请求沿用开始时的设置。
+
+模型与积分、请求限流、账号和邮件策略、同步与备份参数在重启后生效，页面在重启前同时显示生效值和保存值。选择“整组恢复为部署值”并保存后，该组重新使用环境变量或默认值。数据库连接、监听地址、存储和支付凭据等部署项只供核对。后台保存的服务配置由 `ZHIXIN_SECRET_KEY` 加密，轮换时 `reencrypt-provider-keys` 同时更新服务配置密文。
+
+`ZHIXIN_REGISTER_EMAIL_DOMAINS` 是启动时的初始值，`PUT /admin/v1/settings` 保存之后写入 `app_setting` 并让 `auth` 服务在内存里立即换用新清单，无需重启，下一次发码与注册就按新清单判断；启动或重启时先读 `app_setting`，只有这里没有值或者存量值无法解析时才回退环境变量。改错之后可以用 `PUT` 提交正确的清单恢复，环境变量里的初始值不会被自动改写。这一项取舍见 [ADR-0122](../docs/adr/0122-移除系统语音识别、下线内存存储并动态化注册域名限制.md)。
 
 来源的 key 用 `ZHIXIN_SECRET_KEY`（32 字节的 base64，`openssl rand -base64 32`）加密入库，附加数据是来源编号与完整地址，后台修改地址的任一部分时都必须重新填写 key。生产后台的来源必须使用公网 HTTPS，连接前解析域名并核对实际连接的地址。启用后台必须配置该密钥，重新启动时需要用当前密钥解密已保存的来源，轮换窗口内配置为 `ZHIXIN_SECRET_KEY_PREVIOUS` 的上一把密钥也可以读取旧密文；主密钥轮换按[运维手册](运维手册.md#418-主密钥轮换与密码摘要截止)的顺序进行，先用 `zhixin-api legacy-report` 查看 v1 与旧密文数量，再用 `zhixin-api reencrypt-provider-keys` 把所有来源密钥重写为当前密钥的 v2 密文，确认没有失败之后才删掉上一把密钥。服务在启动时读取模型目录，只要有一个已保存的来源密钥无法解密，或者没有任何一个启用的模型连到可用来源，服务就会退出。空库首次配置或更换加密密钥后，先按[运维手册](运维手册.md#3-配置)用 `zhixin-api configure-models` 从本机打开后台，录入模型和路由，或重新填写显示为 `key_error` 的来源密钥，再正常启动。服务运行期间，模型与来源的修改仍然在后台保存后立即生效。
 
@@ -524,7 +530,7 @@ ORDER BY f.first_day;
 
 ## 配置
 
-配置主要来自环境变量，运行时有三处例外：发布清单的内容从 `ZHIXIN_RELEASE_FILE` 指向的文件读取，可信发布密钥从 `ZHIXIN_RELEASE_TRUST_FILE` 读取，清单状态由 `ZHIXIN_RELEASE_STATE_FILE` 读写；注册邮箱域名白名单在 `app_setting` 里有值时优先使用后台保存的值，`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只作初始默认值。仓库里不保存任何地址、口令与 key。取值为布尔的配置项只接受 `0` 与 `1`，写其他值（例如 `true`）时按配置错误处理并在启动时报错，不会静默关闭对应的开关。
+服务启动时先校验环境变量，再读取后台保存的配置。发布清单的内容从 `ZHIXIN_RELEASE_FILE` 指向的文件读取，可信发布密钥从 `ZHIXIN_RELEASE_TRUST_FILE` 读取，清单状态由 `ZHIXIN_RELEASE_STATE_FILE` 读写；服务参数与注册邮箱域名白名单在 `app_setting` 里有值时优先使用后台保存的值，`ZHIXIN_REGISTER_EMAIL_DOMAINS` 只作初始默认值。仓库里不保存任何地址、口令与 key。取值为布尔的配置项只接受 `0` 与 `1`，写其他值（例如 `true`）时按配置错误处理并在启动时报错，不会静默关闭对应的开关。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|

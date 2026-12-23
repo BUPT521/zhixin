@@ -66,10 +66,7 @@ func (p *Proxy) SetPDFParser(blobs PdfBlobReader, images PdfImageSink, parser Pd
 	p.pdfBlobs = blobs
 	p.pdfImages = images
 	p.pdfParser = parser
-	p.pdfCache = nil
-	if p.cfg.PDFParserProfile != "off" {
-		p.pdfCache, _ = blobs.(PDFPageCache)
-	}
+	p.pdfCache, _ = blobs.(PDFPageCache)
 }
 
 // ParsePDF 处理 POST /v1/materials/pdf/parse：核对邮箱验证状态、按未命中页数预留积分、
@@ -118,7 +115,14 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	p.pdfMu.RLock()
 	parser := p.effectivePDFParser()
+	hosted := p.pdfParser == nil && p.hostedPDFParser != nil
+	profile := p.pdfProfile()
+	allowReuse := p.cfg.PDFParserProfile != "off"
+	perPage := max(int64(0), p.cfg.PDFParserPageMicroYuan)
+	timeout := p.cfg.PDFParserTimeout
+	p.pdfMu.RUnlock()
 	if p.pdfBlobs == nil || parser == nil {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable,
 			"cloud pdf parser is not configured on this server")
@@ -153,7 +157,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	// 将整份 PDF 读入内存（及托管 OCR 的 multipart 缓冲区）纳入实例级字节预算，
 	// 避免低内存实例在并发解析大文件时触发 OOM。
 	reserveBytes := statSize
-	if p.pdfParser == nil && p.hostedPDFParser != nil {
+	if hosted {
 		reserveBytes = 2 * statSize
 	}
 	releaseMem, reservedMem := p.mem.reserve(reserveBytes)
@@ -163,7 +167,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseMem()
 
-	reuse := p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
+	reuse := allowReuse && p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
 	if reuse {
 		unlock, err := p.lockPDF(ctx, sha)
 		if err != nil {
@@ -183,7 +187,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
 		return
 	}
-	profile := p.pdfProfile()
+
 	pages := make(map[int]CachedPDFPage)
 	if reuse {
 		cached, err := p.pdfCache.ReadPDFPages(ctx, sha, profile, in.PageFrom, in.PageTo)
@@ -212,7 +216,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{Pages: p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages)})
 		return
 	}
-	perPage := max(int64(0), p.cfg.PDFParserPageMicroYuan)
+
 	want := int64(in.PageTo-in.PageFrom+1-len(pages)) * perPage
 	day := p.day()
 	reserved, err := p.quota.Reserve(ctx, pr.UserID, day, KindPDF, pr.KeyID, want)
@@ -227,9 +231,9 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	var fresh []CachedPDFPage
 	var total int
 	parseCtx := ctx
-	if p.cfg.PDFParserTimeout > 0 {
+	if timeout > 0 {
 		var cancel context.CancelFunc
-		parseCtx, cancel = context.WithTimeout(ctx, p.cfg.PDFParserTimeout)
+		parseCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	for _, span := range missing {

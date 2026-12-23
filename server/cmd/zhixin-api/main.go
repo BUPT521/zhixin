@@ -1,4 +1,4 @@
-// Command zhixin-api is the 知新 API backend. Configuration comes only from
+// Command zhixin-api is the 知新 API backend. Configuration comes from app_setting and
 // ZHIXIN_* environment variables; see server/README.md.
 package main
 
@@ -20,6 +20,7 @@ import (
 	"time"
 	_ "time/tzdata" // the container image may not ship zoneinfo
 
+	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/metrics"
@@ -204,6 +205,10 @@ func run(log *slog.Logger, args []string) error {
 		}
 		settlementFailures = pgStore
 	}
+	cfg, serviceSettings, err := admin.LoadServiceSettings(ctx, cfg, pgStore, getenv, log)
+	if err != nil {
+		return fmt.Errorf("load service settings: %w", err)
+	}
 	if cfg.NowPay != nil {
 		nowpayClient, err = nowpay.NewClient(cfg.Alipay, cfg.NowPay.ProductID)
 		if err != nil {
@@ -214,6 +219,7 @@ func run(log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
+	stores.ServiceSettings = serviceSettings
 	if nowpayClient != nil {
 		meter, err = nowpay.NewMeter(nowpayClient, pgStore, cfg.LLM.MicroYuanPerPoint, log)
 		if err != nil {
@@ -536,6 +542,9 @@ func reencryptProviderKeys(ctx context.Context, store *pg.Store, cfg config.Conf
 		}
 		report.Reencrypted++
 	}
+	if err := rotateServiceSettings(ctx, store, current, box); err != nil {
+		return fmt.Errorf("rotate service settings: %w", err)
+	}
 	if err := writeReport(out, report); err != nil {
 		return err
 	}
@@ -628,4 +637,31 @@ func openObjects(cfg config.Config, log *slog.Logger) (objectstore.Store, error)
 	}
 	log.Info("using a local directory for backup and attachment bytes", slog.String("blob_dir", cfg.BlobDir))
 	return objects, nil
+}
+
+func rotateServiceSettings(ctx context.Context, store *pg.Store, current, box *config.Box) error {
+	const key = admin.SettingServiceOverrides
+	raw, ok, err := store.GetSetting(ctx, key)
+	if err != nil || !ok {
+		return err
+	}
+	if _, err = current.Open(raw, key); err == nil {
+		return nil
+	}
+	plain, err := box.Open(raw, key)
+	if err != nil {
+		return err
+	}
+	sealed, err := current.Seal(plain, key)
+	if err != nil {
+		return err
+	}
+	updated, err := store.ReencryptServiceSetting(ctx, raw, sealed)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return errors.New("settings changed during reencryption; rerun the command")
+	}
+	return nil
 }

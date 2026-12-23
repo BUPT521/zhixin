@@ -66,10 +66,11 @@ type Stores struct {
 	Quota    llmproxy.QuotaStore
 	payments *nowpay.Handler
 	// Catalog 保存管理后台配置的模型来源与路由（ADR-0029）。
-	Catalog   llmproxy.Catalog
-	Feedback  feedback.Repository
-	Retention RetentionStore
-	Settings  admin.SettingStore
+	Catalog         llmproxy.Catalog
+	Feedback        feedback.Repository
+	Retention       RetentionStore
+	Settings        admin.SettingStore
+	ServiceSettings *admin.ServiceSettings
 	// Objects 与备份、附件共用同一份对象存储，清除云端数据时按账号前缀兜底
 	// 清理遗留对象。
 	Objects objectstore.Store
@@ -346,6 +347,9 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 
 	llmProxy := llmproxy.NewRoutedHandler(cfg.LLM, startup.router, st.Quota, st.Quota, cfg.Location, log)
 	llmProxy.SetPDFParser(st.Blobs, blobSvc, nil)
+	if st.ServiceSettings != nil {
+		st.ServiceSettings.ApplyPDF = llmProxy.UpdatePDF
+	}
 	llmProxy.SetConcurrencyLimit(cfg.LLM.ConcurrentPerUser)
 	llmProxy.SetOpenLimiter(openLimits)
 	llmProxy.SetMetrics(st.Metrics)
@@ -389,6 +393,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		retention:              retentionHandler,
 		retentionAdmin:         admin.NewRetentionAdmin(retentionReporter, log),
 		errorsAdmin:            admin.NewErrorsAdmin(glitchTipClient, log),
+		serviceSettings:        st.ServiceSettings,
 		settingsAdmin:          admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
 		cloud:                  cloudpurge.NewHandler(purgeSvc, log).Purge,
 		schemaVersion:          ClientSchemaVersion,

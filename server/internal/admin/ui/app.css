@@ -3118,3 +3118,27 @@ dialog.sheet[open] {
 .stack-frame-function { font-weight: 600; overflow-wrap: anywhere; }
 .stack-frame-location { color: var(--muted); overflow-wrap: anywhere; }
 .stack-frame-extra { margin-top: 4px; overflow-wrap: anywhere; }
+
+#service-form, #service-groups { display: grid; gap: 14px; min-width: 0; }
+#service-groups details { display: block; min-width: 0; }
+#service-groups summary { cursor: pointer; font-weight: 600; }
+#service-groups summary span { margin-left: 14px; font-weight: 400; }
+#service-groups details > :not(summary) { margin-top: 16px; }
+#service-groups .form-section { gap: 5px; align-content: start; min-width: 0; }
+#service-groups .hint { overflow-wrap: anywhere; }
+#service-groups input:not([type="checkbox"]), #service-groups select { width: 100%; min-width: 0; }
+#service-groups .pending-value { color: var(--accent); }
+#service-form > .surface-card {
+  position: sticky;
+  top: calc(68px + env(safe-area-inset-top, 0px));
+  z-index: 2;
+  gap: 8px;
+  padding: 14px 20px;
+}
+#service-form .card-head { align-items: center; }
+#service-groups :is(input, select, summary) { scroll-margin-top: 230px; }
+@media (max-height: 620px) {
+  #service-form > .surface-card { position: static; }
+}
+#service-form { scroll-margin-top: 78px; }
+#service-groups .search-hidden { display: none; }

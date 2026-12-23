@@ -671,3 +671,27 @@ func TestParsePDFSavesEarlierSpanOnLaterSpanFailure(t *testing.T) {
 		t.Fatalf("failed parse should still settle 0 and release reservation: used=%d reserved=%d", quota.used, quota.reserved)
 	}
 }
+
+func TestPDFUpdateAppliesToNextRequest(t *testing.T) {
+	data := []byte("%PDF-1.4\nhello")
+	hash := fmt.Sprintf("%x", sha256.Sum256(data))
+	quota := &pdfFakeQuota{limit: 10000}
+	proxy := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 2000}, quota, &pdfFakeBlobs{files: map[string][]byte{hash: data}}, nil, nil)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer example" {
+			t.Error("missing parser authorization")
+		}
+		proxy.UpdatePDF(config.LLMConfig{})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"pages":[{"page_no":1,"content":"result"}]}`)
+	}))
+	defer upstream.Close()
+	proxy.UpdatePDF(config.LLMConfig{PDFParserProvider: "http", PDFParserURL: upstream.URL, PDFParserKey: "example", PDFParserPageMicroYuan: 1200, PDFParserTimeout: 3 * time.Second})
+	body := map[string]any{"sha256": hash, "page_from": 1, "page_to": 1}
+	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 200 || quota.used != 1200 {
+		t.Fatalf("in-flight request: %d %s cost %d", rec.Code, rec.Body.String(), quota.used)
+	}
+	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 503 {
+		t.Fatalf("disabled parser: %d", rec.Code)
+	}
+}

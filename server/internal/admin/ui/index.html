@@ -123,7 +123,7 @@
       </button>
       <button type="button" role="tab" id="nav-settings" data-tab="settings" aria-selected="false" aria-controls="tab-settings" tabindex="-1">
         <span class="tab-icon" data-icon="shieldCheck" aria-hidden="true"></span>
-        <span class="tab-label">注册域名</span>
+        <span class="tab-label">服务设置</span>
       </button>
     </nav>
   </aside>
@@ -458,20 +458,39 @@
     <section id="tab-settings" class="panel" role="tabpanel" aria-labelledby="nav-settings" hidden>
       <div class="panel-head">
         <div class="panel-intro">
-          <h1 class="panel-title">注册域名</h1>
-          <p class="hint">保存后立即用于注册验证码发送和新账号注册，已有账号仍可登录和找回密码。</p>
-          <p id="settings-summary" class="summary" aria-live="polite"></p>
+          <h1 class="panel-title">服务设置</h1>
+          <p class="hint">OCR 与注册域名保存后立即生效。其他业务参数重启服务后生效，部署项仅供核对。</p>
         </div>
-        <div class="panel-actions"><button id="refresh-settings" class="ghost" type="button">刷新</button></div>
       </div>
+      <form id="service-form">
+        <div class="surface-card">
+          <div class="card-head">
+            <div class="search-field">
+              <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+              <input id="service-search" type="search" aria-label="查找服务配置" placeholder="搜索 OCR、积分或环境变量名">
+            </div>
+            <div class="panel-actions">
+              <button id="service-reload" class="ghost" type="button">重新读取</button>
+              <button id="service-save" class="primary" type="submit" disabled>保存服务配置</button>
+            </div>
+          </div>
+          <p class="hint" id="service-count"></p>
+          <p id="service-status" class="status-banner inline-notice" role="status" hidden></p>
+        </div>
+        <div id="service-groups"></div>
+      </form>
       <form id="settings-form" class="surface-card">
+        <div class="card-head">
+          <div><h3>注册域名</h3><p id="settings-summary" class="summary" aria-live="polite"></p></div>
+          <button id="refresh-settings" class="ghost" type="button">刷新域名</button>
+        </div>
         <div class="form-section">
           <label for="register-domains">允许注册的邮箱域名</label>
           <textarea id="register-domains" rows="6" placeholder="bupt.cn" aria-describedby="domains-help" spellcheck="false" autocapitalize="none" disabled></textarea>
           <p id="domains-help" class="hint">每行填写一个完整域名，也可用逗号分隔，最多 200 项。子域名需单独填写。向所有邮箱开放时，请单独填写 *。</p>
         </div>
         <p id="settings-status" class="status-banner inline-notice" role="status" hidden></p>
-        <div class="panel-actions"><button id="save-settings" class="primary" type="submit" disabled>保存设置</button></div>
+        <div class="panel-actions"><button id="save-settings" class="primary" type="submit" disabled>保存注册域名</button></div>
       </form>
     </section>
 

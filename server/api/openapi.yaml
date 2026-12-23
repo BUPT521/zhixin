@@ -2080,6 +2080,33 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /admin/v1/settings/service:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 读取服务配置，凭据仅返回配置状态
+      responses:
+        "200": &serviceSettings
+          description: 服务配置及生效状态
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ServiceField" }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 更新指定配置，空字符串清除凭据，reset 恢复部署值
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceChanges" }
+      responses:
+        "200": *serviceSettings
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
   /admin/v1/settings:
     get:
       tags: [admin]
@@ -3060,6 +3087,29 @@ components:
           type: array
           items: { $ref: "#/components/schemas/PdfParsePage" }
         cost_points: { type: number, format: double }
+    ServiceChanges:
+      type: object
+      additionalProperties: false
+      required: [values, reset]
+      properties:
+        values:
+          type: object
+          additionalProperties: { type: string }
+        reset:
+          type: array
+          items: { type: string }
+    ServiceField:
+      type: object
+      required: [key, label, group, mode, kind, active, value, overridden]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        group: { type: string }
+        mode: { type: string, description: live / restart / deployment }
+        kind: { type: string }
+        active: { type: string }
+        value: { type: string }
+        overridden: { type: boolean }
     AdminSettings:
       type: object
       required: [register_email_domains]

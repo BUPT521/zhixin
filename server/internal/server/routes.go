@@ -41,8 +41,9 @@ type routes struct {
 	// retentionAdmin 是后台的留存视图，只读；与公开的上报接口分开。
 	retentionAdmin *admin.RetentionAdmin
 	// errorsAdmin 是管理后台访问 GlitchTip 的代理，令牌只在服务端使用。
-	errorsAdmin   *admin.ErrorsAdmin
-	settingsAdmin *admin.SettingsAdmin
+	errorsAdmin     *admin.ErrorsAdmin
+	settingsAdmin   *admin.SettingsAdmin
+	serviceSettings *admin.ServiceSettings
 
 	// cloud 清空账号的云端数据；build 装配时必定注入，routes 不再为它保留
 	// “未装配”的降级分支。见 DeleteV1Cloud。
@@ -316,4 +317,11 @@ func (rt routes) PostV1TelemetryDevice(w http.ResponseWriter, r *http.Request) {
 }
 func (rt routes) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request) {
 	rt.retention.Features(w, r)
+}
+
+func (rt routes) GetAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
+	rt.serviceSettings.ServeHTTP(w, r)
+}
+func (rt routes) PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
+	rt.serviceSettings.ServeHTTP(w, r)
 }

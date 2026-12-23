@@ -29,3 +29,8 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 		Value: value,
 	})
 }
+
+func (s *Store) ReencryptServiceSetting(ctx context.Context, oldValue, newValue string) (bool, error) {
+	n, err := s.q.ReencryptServiceSetting(ctx, db.ReencryptServiceSettingParams{Key: admin.SettingServiceOverrides, OldValue: oldValue, NewValue: newValue})
+	return n == 1, err
+}
