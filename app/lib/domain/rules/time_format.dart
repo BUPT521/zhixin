@@ -89,9 +89,17 @@ String shortTime(DateTime time, {DateTime? now}) {
   return '${monthDay(local)} $clock';
 }
 
+/// 备份可能跨年或在同一分钟内生成多份，列表和恢复确认都显示本地日期与秒。
+String backupTimeText(DateTime? time) {
+  if (time == null) return '时间未知';
+  final local = time.toLocal();
+  final clock = ClockTime(local.hour, local.minute).format();
+  return '${formatDate(local)} $clock:${local.second.toString().padLeft(2, '0')}';
+}
+
 /// 可空时刻的说法：没有时间时写“时间未知”，否则按 [shortTime] 写。
 ///
-/// 数据版本页、云端备份、材料页的更正记录与恢复点都按这一句写；各处原先各写
+/// 数据版本页、材料页的更正记录与恢复点都按这一句写；各处原先各写
 /// 一遍“为空写时间未知”的三元，改的时候容易漏掉一处。
 String timeText(DateTime? time, {DateTime? now}) =>
     time == null ? '时间未知' : shortTime(time, now: now);

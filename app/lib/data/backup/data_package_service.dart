@@ -324,7 +324,7 @@ class DataPackageService {
       }
       final manifestFile = files[manifestEntryName];
       if (manifestFile == null) {
-        throw const BackupException('数据包中没有 manifest.json');
+        throw const BackupException('数据包缺少备份清单', detail: '缺少 manifest.json');
       }
       // 清单只含版本、摘要和条目元数据，不能按整包预算一次展开到内存。
       if (manifestFile.size > 16 * 1024 * 1024) {
@@ -342,7 +342,7 @@ class DataPackageService {
 
       final dbFile = files[dbEntryName];
       if (dbFile == null || dbFile.size <= 0) {
-        throw const BackupException('数据包中没有可用的 zhixin.db');
+        throw const BackupException('数据包中没有可用的学习数据库', detail: 'zhixin.db 不可用');
       }
       final archiveAssets =
           <String, ({ArchiveFile file, String sha256, String relativePath})>{};
@@ -769,12 +769,12 @@ class DataPackageService {
   static BackupManifest _readManifestFile(ArchiveFile file) {
     final bytes = file.readBytes();
     if (bytes == null) {
-      throw const BackupException('数据包中没有 manifest.json');
+      throw const BackupException('数据包缺少备份清单', detail: '缺少 manifest.json');
     }
     try {
       return BackupManifest.parse(bytes);
     } on FormatException catch (error) {
-      throw BackupException('manifest.json 不完整，无法读取。', detail: error.message);
+      throw BackupException('备份清单不完整，无法读取。', detail: error.message);
     }
   }
 

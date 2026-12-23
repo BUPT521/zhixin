@@ -9,6 +9,7 @@ import '../design/theme.dart';
 import '../../app_scope.dart';
 import '../../domain/models/server_models.dart';
 import '../../domain/rules/package_budget.dart';
+import '../../domain/rules/time_format.dart' show backupTimeText;
 import 'account_dialogs.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
@@ -200,7 +201,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         context,
         presetPath: package.path,
         origin:
-            '云端备份（${timeText(backup.createdAt)}'
+            '云端备份（${backupTimeText(backup.createdAt)}'
             '${backup.deviceName.isEmpty ? '' : '，${backup.deviceName}'}）',
         onStatus: _setProgress,
       );
@@ -434,11 +435,11 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   /// 一份云端备份：点按或右滑下载并恢复，左滑删除；长按预览给出同样两项动作。
   Widget _backupRow(ServerBackup backup) {
-    final title = timeText(backup.createdAt);
+    final title = backupTimeText(backup.createdAt);
     final subtitle =
         '${formatBytes(backup.size)}'
         '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}'
-        ' · schema ${backup.schemaVersion}';
+        ' · 数据格式 ${backup.schemaVersion}';
     return ZhixinInteractiveRow(
       rowKey: ValueKey('cloud-backup-row-${backup.id}'),
       previewTitle: title,

@@ -9,6 +9,7 @@ import '../../app_scope.dart';
 import '../../domain/models/backup_error.dart';
 import '../../domain/models/restore_inspection.dart';
 import '../../domain/rules/package_budget.dart';
+import '../../domain/rules/time_format.dart' show backupTimeText;
 import '../shared/failure_feedback.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
@@ -155,15 +156,15 @@ Future<String?> runPackageRestore(
           title: '确认整库恢复？',
           sourceLines: [
             '来源：$sourceLabel',
-            '版本：v${inspection.appVersion}（Schema ${inspection.schemaVersion}）',
-            '导出时间：${inspection.exportedAt}',
+            '版本：v${inspection.appVersion}（数据格式 ${inspection.schemaVersion}）',
+            '导出时间：${backupTimeText(DateTime.tryParse(inspection.exportedAt))}',
           ],
           impactLines: [
             '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
-            '恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。',
+            '备份将替换本机当前空间的全部数据。尚未同步的改动和撤销记录不会保留。',
           ],
           reportLines: reportLines,
-          rollbackLine: '若已登录账号，恢复后同步保持暂停并标记为仅本机已恢复；重建云端基线需要你另行确认。',
+          rollbackLine: '若已登录，恢复后会暂停同步。只有另行确认后，本机数据才会替换云端记录。',
         ),
       );
       if (!confirmed) return null;
@@ -282,7 +283,7 @@ Future<_InspectionAttempt> _inspectPlainPackage(
       action: '校验备份包',
       kind: 'backup_inspect',
       kept: '本机当前学习数据未改动',
-      next: allowReselect ? '请选择有效的 .zhixin.zip 备份包' : retryNext,
+      next: allowReselect ? '请选择有效的 .zhixin.zip 备份包' : '请重新下载或选择另一份备份',
     );
     final retry = await _showRejectedPackage(
       context,

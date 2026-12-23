@@ -64,6 +64,22 @@ void main() {
     await waitFor(tester, find.byType(MinePage), rounds: 150);
   }
 
+  testWidgets('恢复后的云端替换需要确认时优先显示恢复状态', (tester) async {
+    await pumpApp(tester);
+    await signInThisDevice(tester);
+    await tester.runAsync(() async {
+      await scope!.testing.db.execute(
+        "INSERT OR REPLACE INTO app_meta(key, value, updated_at) VALUES "
+        "('sync_restore_pending', '1', '2026-12-21T00:00:00.000Z')",
+      );
+    });
+    await openMinePage(tester);
+    await waitFor(tester, find.text('恢复后待对齐'), rounds: 150);
+    expect(find.text('待首次同步'), findsNothing);
+    expect(find.text('还没有同步过'), findsNothing);
+    expect(find.textContaining('需另行确认才能替换云端记录'), findsOneWidget);
+  });
+
   testWidgets('首次同步前我的页显示待首次同步，首次同步完成后回到已同步', (tester) async {
     await pumpApp(tester);
     await signInThisDevice(tester);

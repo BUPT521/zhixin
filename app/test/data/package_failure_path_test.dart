@@ -169,11 +169,7 @@ void main() {
       _service(dir).inspectPackageFile(broken.path),
       throwsA(
         isA<BackupException>()
-            .having(
-              (error) => error.message,
-              'message',
-              'manifest.json 不完整，无法读取。',
-            )
+            .having((error) => error.message, 'message', '备份清单不完整，无法读取。')
             .having(
               (error) => error.detail,
               'detail',

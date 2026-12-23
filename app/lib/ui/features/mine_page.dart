@@ -568,7 +568,15 @@ class _AccountCard extends StatelessWidget {
               ),
             ] else ...[
               SizedBox(height: theme.space.md),
-              _Figure(label: '上次同步', value: _lastSynced()),
+              if (sync?.restoreNeedsConfirmation == true)
+                Text(
+                  '备份已恢复到本机，同步已暂停。点“立即同步”后，需另行确认才能替换云端记录。',
+                  style: theme.text.bodyMedium.copyWith(
+                    color: theme.colors.onSurface,
+                  ),
+                )
+              else
+                _Figure(label: '上次同步', value: _lastSynced()),
               if ((sync?.conflictCount ?? 0) > 0) ...[
                 SizedBox(height: theme.space.sm),
                 Align(
@@ -665,11 +673,11 @@ class _AccountCard extends StatelessWidget {
     if (sync.lastError != null) {
       return const StatusTag('同步失败', tone: TagTone.attention);
     }
-    if (sync.needsBootstrap) {
-      return const StatusTag('待首次同步', tone: TagTone.neutral);
-    }
     if (sync.restoreNeedsConfirmation) {
       return const StatusTag('恢复后待对齐', tone: TagTone.attention);
+    }
+    if (sync.needsBootstrap) {
+      return const StatusTag('待首次同步', tone: TagTone.neutral);
     }
     if (sync.pendingCommits > 0) {
       return StatusTag('待同步 ${sync.pendingCommits} 条', tone: TagTone.neutral);

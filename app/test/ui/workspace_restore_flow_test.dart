@@ -332,16 +332,19 @@ void main() {
 
     expect(find.text('来源：本地备份包'), findsOneWidget);
     expect(find.textContaining('版本：v'), findsOneWidget);
-    expect(find.textContaining('导出时间：'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'导出时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')),
+      findsOneWidget,
+    );
     expect(
       find.text('共包含 $rowCount 条记录与 $assetCount 个附件。'),
       findsOneWidget,
       reason: '确认之前先让用户看清这次要恢复多少内容',
     );
-    expect(find.text('恢复将整库替换本机当前空间，并清空尚未推送的撤销队列。'), findsOneWidget);
+    expect(find.text('备份将替换本机当前空间的全部数据。尚未同步的改动和撤销记录不会保留。'), findsOneWidget);
     expect(find.textContaining('引用检查：外键与关联两端都没有发现问题。'), findsOneWidget);
     expect(
-      find.textContaining('重建云端基线需要你另行确认。'),
+      find.textContaining('只有另行确认后，本机数据才会替换云端记录。'),
       findsOneWidget,
       reason: '确认框要说明恢复之后同步停在哪里',
     );
@@ -461,16 +464,16 @@ void main() {
     await tester.tap(find.text('开始恢复'));
     await pumpUntil(tester, find.text('数据包不能恢复'));
 
-    expect(find.textContaining('数据包中没有 manifest.json'), findsOneWidget);
+    expect(find.textContaining('数据包缺少备份清单'), findsOneWidget);
     expect(
       find.textContaining('本机当前学习数据未改动'),
       findsOneWidget,
       reason: '失败的预检要说明本机数据还在',
     );
     expect(
-      find.textContaining('可以再试一次'),
+      find.textContaining('请重新下载或选择另一份备份'),
       findsOneWidget,
-      reason: '自带路径时不再提供重选，只说明还能再点一次',
+      reason: '云端包校验失败时说明如何取得另一份可用的备份',
     );
     expect(
       find.widgetWithText(forui.FButton, '重新选择'),

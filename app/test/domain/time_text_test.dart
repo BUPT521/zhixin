@@ -5,6 +5,12 @@ import 'package:zhixin/domain/rules/weekdays.dart';
 
 /// 时间文本的解析、格式化与往返：库里的时刻、界面上的读数和文件名共用这一套。
 void main() {
+  test('备份时间按本地日期显示到秒，缺失时不补当前时间', () {
+    final instant = DateTime(2026, 12, 24, 4, 1, 3, 125).toUtc();
+    expect(backupTimeText(instant), '2026-12-24 04:01:03');
+    expect(backupTimeText(null), '时间未知');
+  });
+
   test('时刻按 HH:MM 解析，个位不补零也接受', () {
     expect(ClockTime.parse('09:05').format(), '09:05');
     expect(ClockTime.parse(' 9:5 ').minutesOfDay, 9 * 60 + 5);
