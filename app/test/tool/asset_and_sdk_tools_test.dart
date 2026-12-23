@@ -263,7 +263,7 @@ void main() {
 
     Map<String, String> env() => {'ZVEC_SDK_CACHE': cacheDir.path};
 
-    test('--help 与 -h 打印用法并以 0 退出；未知参数报错', () async {
+    test('--help 与 -h 打印用法并以 0 退出；未知参数或缺值报错并以 64 退出', () async {
       writeManifest({
         'version': '0.9.0',
         'baseUrl': 'http://127.0.0.1:1',
@@ -280,6 +280,12 @@ void main() {
         _runScript(dartExe, packageConfig, stagedScript, [
           '--nope',
         ], environment: env()),
+        _runScript(dartExe, packageConfig, stagedScript, [
+          '--target',
+        ], environment: env()),
+        _runScript(dartExe, packageConfig, stagedScript, [
+          '--output',
+        ], environment: env()),
       ]);
 
       for (final help in results.take(2)) {
@@ -288,8 +294,19 @@ void main() {
       }
 
       final unknown = results[2];
-      expect(unknown.exitCode, isNot(0));
+      expect(unknown.exitCode, 64);
       expect(unknown.stderr, contains('未知参数：--nope'));
+      expect(unknown.stdout, isEmpty);
+
+      final missingTarget = results[3];
+      expect(missingTarget.exitCode, 64);
+      expect(missingTarget.stderr, contains('选项 --target 缺少参数值'));
+      expect(missingTarget.stdout, isEmpty);
+
+      final missingOutput = results[4];
+      expect(missingOutput.exitCode, 64);
+      expect(missingOutput.stderr, contains('选项 --output 缺少参数值'));
+      expect(missingOutput.stdout, isEmpty);
     });
 
     test('--list 列出有效平台并跳过非 Map 条目；未知平台返回退出码 64', () async {

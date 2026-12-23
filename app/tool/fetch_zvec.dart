@@ -23,6 +23,10 @@ import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> args) async {
   final options = _Options.parse(args);
+  if (options == null) {
+    exitCode = 64;
+    return;
+  }
   final manifest = _Manifest.load();
   if (options.list) {
     stdout.writeln('zvec ${manifest.version} 可下载的平台：');
@@ -83,14 +87,26 @@ Future<void> main(List<String> args) async {
 class _Options {
   _Options();
 
-  factory _Options.parse(List<String> args) {
+  static _Options? parse(List<String> args) {
     final options = _Options();
     for (var i = 0; i < args.length; i++) {
+      String? value(String option) {
+        if (i + 1 >= args.length) {
+          stderr.writeln('选项 $option 缺少参数值');
+          return null;
+        }
+        return args[++i];
+      }
+
       switch (args[i]) {
         case '--target':
-          options.target = args[++i];
+          final target = value('--target');
+          if (target == null) return null;
+          options.target = target;
         case '--output':
-          options.output = args[++i];
+          final output = value('--output');
+          if (output == null) return null;
+          options.output = output;
         case '--list':
           options.list = true;
         case '--help' || '-h':
@@ -100,7 +116,8 @@ class _Options {
           );
           exit(0);
         default:
-          throw ArgumentError('未知参数：${args[i]}');
+          stderr.writeln('未知参数：${args[i]}');
+          return null;
       }
     }
     return options;
