@@ -47,6 +47,8 @@ func TestParseSchemaErrorAndEdgeCases(t *testing.T) {
 		sql := `CREATE TABLE t (
 			id TEXT PRIMARY KEY,
 			precheck TEXT,
+			checked TEXT,
+			checksum TEXT,
 			verified INTEGER CHECK (verified >= 0),
 			CHECK (id <> '')
 		);`
@@ -55,8 +57,8 @@ func TestParseSchemaErrorAndEdgeCases(t *testing.T) {
 			t.Fatalf("parseSchema: %v", err)
 		}
 		tbl := spec.tables["t"]
-		if len(tbl.columns) != 3 {
-			t.Fatalf("期望 3 列，实际 %d: %+v", len(tbl.columns), tbl.columns)
+		if len(tbl.columns) != 5 {
+			t.Fatalf("期望 5 列，实际 %d: %+v", len(tbl.columns), tbl.columns)
 		}
 		wantChecks := []string{"verified >= 0", "id <> ''"}
 		if !slices.Equal(tbl.checks, wantChecks) {

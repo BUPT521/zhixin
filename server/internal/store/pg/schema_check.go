@@ -129,8 +129,8 @@ func parseTableBody(tableName, body string) (*tableSpec, error) {
 			continue
 		}
 		upper := strings.ToUpper(clause)
-		if strings.HasPrefix(upper, "CHECK") || strings.HasPrefix(upper, "FOREIGN ") || strings.HasPrefix(upper, "CONSTRAINT ") || strings.HasPrefix(upper, "EXCLUDE ") {
-			if strings.HasPrefix(upper, "CHECK") {
+		if hasKeywordPrefix(upper, "CHECK") || hasKeywordPrefix(upper, "FOREIGN") || hasKeywordPrefix(upper, "CONSTRAINT") || hasKeywordPrefix(upper, "EXCLUDE") {
+			if hasKeywordPrefix(upper, "CHECK") {
 				if expr, ok := extractParenAfterKeyword(clause, 5); ok {
 					tbl.checks = append(tbl.checks, expr)
 				}
@@ -1024,4 +1024,11 @@ func extractAllChecks(rest string) []string {
 
 func isIdentChar(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// hasKeywordPrefix 报告 s 是否由完整的关键字开头，避免把 checked 或 checksum
+// 这类以关键字为前缀的列名当成表级约束。
+func hasKeywordPrefix(s, keyword string) bool {
+	return strings.HasPrefix(s, keyword) &&
+		(len(s) == len(keyword) || !isIdentChar(s[len(keyword)]))
 }
