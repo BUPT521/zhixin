@@ -93,7 +93,7 @@ go tool sqlc generate
 | `schema_migrations` | 编号 SQL 迁移的执行记录（Z12、[ADR-0102](../docs/adr/0102-表结构变化改走升级路径.md)） | `version` 主键，`name` 与 `applied_at`；启动与 `zhixin-api migrate` 在咨询锁下按版本顺序执行未应用迁移 |
 | `server_install` | 实例建库标记（Z10）：随空库建表或首次迁移写入固定单行，避免未初始化或错连的空库执行对象对账 | `id = 1` 主键与检查约束，`install_id` 与 `initialized_at` |
 
-S2 的迁移 `0008_v37_sync_v2.sql` 新建 `sync_account`、`sync_row` 与 `app_setting`，把已有账号从旧世代初始化为新世代并清零游标；删除五张旧同步表与 `sync_device`、`attachment` 上的两个旧列；把 `llm_usage`、`llm_settlement_failure` 与 `llm_route_usage` 的用途约束扩展到 `pdf`（`llm_route_usage` 已由迁移 0016 删除）。2026-12-19 客户端库结构先升到 v38 并增加 PPTX 材料来源，随后按 ADR-0133 升到 v39 并给 `material_page` 增加可空的 `semantic_blocks_json` 列；服务端结构在后续批次继续按编号迁移到 `0023_legacy_baseline.sql`。被删除的表与列逐项列在下面的历史记录里。
+S2 的迁移 `0008_v37_sync_v2.sql` 新建 `sync_account`、`sync_row` 与 `app_setting`，把已有账号从旧世代初始化为新世代并清零游标；删除五张旧同步表与 `sync_device`、`attachment` 上的两个旧列；把 `llm_usage`、`llm_settlement_failure` 与 `llm_route_usage` 的用途约束扩展到 `pdf`（`llm_route_usage` 已由迁移 0016 删除）。2026-12-19 客户端库结构先升到 v38 并增加 PPTX 材料来源，随后按 ADR-0133 升到 v39 并给 `material_page` 增加可空的 `semantic_blocks_json` 列；服务端结构在后续批次继续按编号迁移到 `0024_pdf_page_cache_shared.sql`。被删除的表与列逐项列在下面的历史记录里。
 
 2026-12-18 的迁移 `0009_llm_provider_protocol.sql` 为 `llm_provider` 增加 `protocol` 列，取值为 `openai` 或 `dashscope`，默认 `openai`。已有来源升级之后仍按 OpenAI 兼容协议调用；要使用百炼原生文本向量接口的来源在管理后台显式选择 `dashscope`。这一步不增删表，表结构仍为 33 张。
 
