@@ -81,6 +81,9 @@ Future<void> main(List<String> args) async {
       if (detail.isNotEmpty) {
         stdout.writeln('    ${detail.replaceAll('\n', '\n    ')}');
       }
+      if (failure.location.isNotEmpty) {
+        stdout.writeln('    位置：${failure.location}');
+      }
     }
     problems.add('有 ${failures.length} 个用例没有通过');
   }
@@ -224,10 +227,11 @@ _Options? _parseOptions(List<String> args) {
 
 /// 一份失败用例：名称与错误说明。
 final class _Failure {
-  const _Failure({required this.name, this.detail = ''});
+  const _Failure({required this.name, this.detail = '', this.location = ''});
 
   final String name;
   final String detail;
+  final String location;
 }
 
 /// 一份被跳过的用例：名称、所属用例文件与跳过原因。
@@ -254,6 +258,7 @@ final class _TestReport {
   final Map<int, int> _testSuite = {};
   final Map<int, String> _testName = {};
   final Map<int, String> _testError = {};
+  final Map<int, String> _testLocation = {};
   final Set<int> _failed = {};
   final Map<int, String> _failedTestName = {};
   final Set<int> _skipped = {};
@@ -339,6 +344,9 @@ final class _TestReport {
         final id = (event['testID'] as num?)?.toInt();
         final type = event['messageType'] ?? event['message-type'];
         final message = event['message'] ?? event['text'];
+        if (id != null && message is String && type != 'skip') {
+          _recordLocation(id, message);
+        }
         if (id != null && type == 'skip' && message is String) {
           final reason = message.startsWith('Skip: ')
               ? message.substring('Skip: '.length)
@@ -351,6 +359,8 @@ final class _TestReport {
         final id = (event['testID'] as num?)?.toInt();
         final error = event['error'];
         if (id != null && error is String) {
+          final stack = event['stackTrace'];
+          if (stack is String) _recordLocation(id, stack);
           _testError[id] = error;
           _failedTestName[id] = _testName[id] ?? '用例 $id';
           _failed.add(id);
@@ -359,6 +369,21 @@ final class _TestReport {
         _done = true;
         _success = event['success'] == true;
     }
+  }
+
+  // Flutter 组件测试常把异常栈放在 print 事件，error 只提示查看此前输出。
+  // 只提取当前用例文件的行列，不转发调试输出、绝对路径或其他用例的栈。
+  void _recordLocation(int id, String message) {
+    if (_testLocation.containsKey(id) || !message.contains('_test.dart:')) {
+      return;
+    }
+    final path = suites[_testSuite[id]];
+    if (path == null) return;
+    final file = _displayPath(path);
+    if (!file.startsWith('test/')) return;
+    final match = RegExp(RegExp.escape(file) + r':\d+:\d+')
+        .firstMatch(message.replaceAll('\\', '/'));
+    if (match != null) _testLocation[id] = match[0]!;
   }
 
   /// 每个用例文件从开始装载到最后一个用例结束的毫秒数。
@@ -398,6 +423,7 @@ final class _TestReport {
         _Failure(
           name: _failedTestName[id] ?? '用例 $id',
           detail: _testError[id] ?? '',
+          location: _testLocation[id] ?? '',
         ),
     ];
     if (failures.isEmpty && _done && !_success) {

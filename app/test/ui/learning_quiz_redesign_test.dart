@@ -1460,20 +1460,10 @@ void main() {
   Future<void> tapToastUndo(WidgetTester tester) async {
     final toast = find.byType(forui.FToast);
     final undo = find.descendant(of: toast, matching: find.text('撤销'));
-    expect(undo, findsOneWidget);
-    // 提示条从下方入场；展示时间很短，等它落到屏内再点尾部的“撤销”。
-    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
-    for (var round = 0; round < 40; round++) {
-      if (tester.getRect(toast).bottom <= screen.height) break;
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    final rect = tester.getRect(toast);
-    await tester.tapAt(
-      Offset(
-        (rect.right - 30).clamp(12.0, screen.width - 12),
-        (rect.top + rect.height / 2).clamp(12.0, screen.height - 12),
-      ),
-    );
+    // 提示条从屏幕下方入场，等按钮本身能响应点击后再撤销。
+    await waitForFinder(tester, undo.hitTestable());
+    expect(undo.hitTestable(), findsOneWidget);
+    await tester.tap(undo.hitTestable());
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
   }
@@ -1698,8 +1688,7 @@ void main() {
     await tester.tap(find.byKey(ValueKey('tag-picker-option-$secondTag')));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
-    await settleFrames(tester, scope, rounds: 6);
-    await tester.pump(const Duration(milliseconds: 200));
+    await waitForFinder(tester, find.text('已更新题目标签'));
 
     expect(find.text('已更新题目标签'), findsOneWidget);
     var question = await readQuestion(tester, questionId);
@@ -1707,6 +1696,8 @@ void main() {
 
     // 撤销整组写入：标签回到修改前。
     await tapToastUndo(tester);
+    await waitForFinder(tester, find.text('未加标签'));
+    expect(find.text('未加标签'), findsOneWidget);
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, isEmpty);
 
@@ -1720,22 +1711,22 @@ void main() {
     await tester.tap(find.byKey(ValueKey('tag-picker-option-$firstTag')));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
-    await settle(tester);
-    question = await readQuestion(tester, questionId);
-    expect(question.tagNames, ['概率']);
-
     final removeChip = find.descendant(
       of: find.byKey(const ValueKey('learning-question-card')),
       matching: find.byIcon(FLucideIcons.x),
     );
-    expect(removeChip, findsOneWidget);
+    await waitForFinder(tester, removeChip.hitTestable());
+    expect(removeChip.hitTestable(), findsOneWidget);
+    question = await readQuestion(tester, questionId);
+    expect(question.tagNames, ['概率']);
     await tester.tap(removeChip);
-    await settleFrames(tester, scope, rounds: 6);
-    await tester.pump(const Duration(milliseconds: 200));
+    await waitForFinder(tester, find.text('已移除标签「概率」'));
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, isEmpty);
     expect(find.text('已移除标签「概率」'), findsOneWidget);
     await tapToastUndo(tester);
+    await waitForFinder(tester, removeChip);
+    expect(removeChip, findsOneWidget);
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, ['概率']);
     expect(tester.takeException(), isNull);

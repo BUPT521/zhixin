@@ -465,7 +465,20 @@ void main() {
           'time': 0,
           'test': {'id': 1, 'suiteID': 1, 'name': '断言失败的用例'},
         },
-        {'type': 'error', 'testID': 1, 'error': '第一行\n第二行'},
+        {
+          'type': 'print',
+          'testID': 1,
+          'message':
+              '不要转发的调试信息\n'
+              '#1 helper (file:///repo/app/test/other_test.dart:42:2)\n'
+              '#2 main (file:///repo/app/test/fail_test.dart:123:45)',
+        },
+        {
+          'type': 'error',
+          'testID': 1,
+          'error': '第一行\n第二行',
+          'stackTrace': '#3 main (file:///repo/app/test/fail_test.dart:222:1)',
+        },
         {
           'type': 'testDone',
           'time': 500,
@@ -492,6 +505,11 @@ void main() {
       final failOut = '${failed.stdout}';
       expect(failOut, contains('失败的用例（2 个）：'));
       expect(failOut, contains('  断言失败的用例\n    第一行\n    第二行'));
+      expect(failOut, contains('位置：test/fail_test.dart:123:45'));
+      expect(failOut, isNot(contains('不要转发的调试信息')));
+      expect(failOut, isNot(contains('other_test.dart')));
+      expect(failOut, isNot(contains('/repo/app')));
+      expect(failOut, isNot(contains('222:1')));
       expect(failOut, contains('  用例 99'));
       expect(failOut, contains('没有通过：有 2 个用例没有通过'));
 
