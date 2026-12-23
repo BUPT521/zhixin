@@ -43,9 +43,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   /// 失败时的就地说明；上传、下载与删除的结论走短提示。
   String? _notice;
 
-  /// 这一次显示的是不是列表读取失败；重试成功之后据此收起旧说明，别的失败
-  /// （上传、下载、删除）不受影响。
-  bool _listFailed = false;
+  /// 重试只保存动作与目标备份。删除仍要重新输入密码，恢复仍要预检和确认。
+  VoidCallback? _retry;
   bool _started = false;
 
   /// 页面内容的滚动控制器：交给标题栏接入状态栏点击回顶；首读骨架、未登录
@@ -67,6 +66,16 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     _load();
   }
 
+  Future<void> _retryList() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _load() async {
     final scope = AppScope.of(context);
     var signedIn = false;
@@ -74,25 +83,23 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       final snapshot = await scope.accountServices.account.snapshot();
       if (!snapshot.signedIn) {
         if (!mounted) return;
-        final hadListFailure = _listFailed;
         setState(() {
           _signedIn = false;
           _loading = false;
-          _listFailed = false;
-          if (hadListFailure) _notice = null;
+          _retry = null;
+          _notice = null;
         });
         return;
       }
       signedIn = true;
       final backups = await scope.accountServices.backups.list();
       if (!mounted) return;
-      final hadListFailure = _listFailed;
       setState(() {
         _signedIn = true;
         _backups = backups;
         _loading = false;
-        _listFailed = false;
-        if (hadListFailure) _notice = null;
+        _retry = null;
+        _notice = null;
       });
     } catch (error, stack) {
       if (!mounted) return;
@@ -101,7 +108,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         // 才退回未登录状态。
         if (signedIn) _signedIn = true;
         _loading = false;
-        _listFailed = true;
+        _retry = _retryList;
         _notice = describeFailure(
           context,
           error,
@@ -121,7 +128,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     setState(() {
       _progress = null;
       _notice = null;
-      _listFailed = false;
+      _retry = null;
     });
     showToast(context, message);
   }
@@ -131,17 +138,18 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     if (!mounted) return;
     setState(() {
       _progress = message;
-      _listFailed = false;
+      _notice = null;
+      _retry = null;
     });
   }
 
   /// 失败说明：就地显示，带上可以重试的入口。
-  void _fail(String message) {
+  void _fail(String message, {VoidCallback? retry}) {
     if (!mounted) return;
     setState(() {
       _progress = null;
       _notice = message;
-      _listFailed = false;
+      _retry = retry;
     });
   }
 
@@ -171,6 +179,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '本机数据与已有备份没有改动',
           next: retryNetwork,
         ),
+        retry: _upload,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -219,6 +228,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '当前数据保留',
           next: '可以重新选择另一份备份',
         ),
+        retry: () => _restore(backup),
       );
     } finally {
       if (package != null) {
@@ -258,6 +268,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '云端备份还在',
           next: retryNext,
         ),
+        retry: () => _delete(backup),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -290,6 +301,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           kept: '云端备份没有改动',
           next: retryNetwork,
         ),
+        retry: _deleteAll,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -326,7 +338,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         ),
         InlineNotice(
           message: _notice ?? '还没有登录，云端备份与同步都不可用。',
-          onRetry: _busy ? null : _load,
+          onRetry: _busy ? null : _retryList,
         ),
         Align(
           alignment: Alignment.centerLeft,
@@ -361,7 +373,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         if (_progress != null)
           InlineNotice(message: _progress!, tone: NoticeTone.info),
         if (_notice != null)
-          InlineNotice(message: _notice!, onRetry: _busy ? null : _load),
+          InlineNotice(message: _notice!, onRetry: _busy ? null : _retry),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),

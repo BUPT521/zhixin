@@ -171,6 +171,18 @@ void main() {
     expect(find.textContaining('可以再试一次'), findsOneWidget);
     expect(server.backups[userId()], hasLength(2), reason: '删除失败时两份都还在');
 
+    await waitFor(tester, find.text('重试').hitTestable());
+    await tester.tap(find.text('重试'));
+    await waitFor(tester, find.text('删除云端备份'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      isEmpty,
+    );
+    expect(server.backups[userId()], hasLength(2));
+    await tester.tap(find.text('取消'));
+    await tester.pump(const Duration(milliseconds: 400));
+
     await tester.tap(find.text('全部删除'));
     await waitFor(tester, find.text('删除全部云端备份'));
     await tester.pump(const Duration(milliseconds: 400));

@@ -190,6 +190,11 @@ void main() {
       isEmpty,
       reason: '上传失败不能在服务端留下半份备份',
     );
+
+    await tester.tap(find.text('重试'));
+    await pumpUntil(tester, find.textContaining('已上传备份'));
+    expect(server.backups[server.userIdOf(email)], hasLength(1));
+    expect(find.textContaining('本机数据与已有备份没有改动'), findsNothing);
   });
 
   testWidgets('删除成功后页面与服务端一起清空', (tester) async {
@@ -233,5 +238,10 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    await tester.tap(find.text('重试'));
+    await pumpUntil(tester, find.text('确认整库恢复？'));
+    expect(find.textContaining('当前数据保留'), findsNothing);
+    expect(server.backups[userId], hasLength(1));
   });
 }
