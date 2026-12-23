@@ -41,8 +41,9 @@ func TestDirPutReportsParentThatIsNotADirectory(t *testing.T) {
 	if err := d.Put(t.Context(), "backups/u1/b1.zip", strings.NewReader("zip"), Info{Size: 3}); err == nil {
 		t.Fatal("上级路径是文件时 Put 应失败")
 	}
-	if _, err := d.Stat(t.Context(), "backups/u1/b1.zip"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("写入失败后不应出现对象: %v", err)
+	// 不同系统查询普通文件下的子路径时返回的错误不同，直接核对占位文件。
+	if data, err := os.ReadFile(filepath.Join(root, "backups")); err != nil || string(data) != "file" {
+		t.Fatalf("写入失败后占位文件应保持原样: %q, %v", data, err)
 	}
 }
 
