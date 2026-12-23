@@ -1,4 +1,4 @@
-// 自动同步只在新增本机待推变更时继续排期。
+// 本机提交只在新增待推变更时继续排期，回到页面可以按需拉取。
 //
 // 同步自己写下的游标与回执也会经过提交回调；如果每轮结束都因为这几张表的
 // 提交再排一轮，两端静止时就会每五秒发一次空同步。用例给 SyncService 注入
@@ -129,12 +129,13 @@ void main() {
 
     final rig = await openTestRig();
     addTearDown(rig.close);
+    var now = systemClock();
     final sync = SyncService(
       account: account,
       database: rig.db,
       assets: rig.assets,
       cache: AttachmentCache(filesDir: () => dir.path),
-      clock: systemClock,
+      clock: () => now,
       recordFailure: (_, _, {required kind}) {},
       timerFactory: timerFactory,
     );
@@ -148,6 +149,8 @@ void main() {
     };
 
     // 空库先确认首连，建立世代与游标；这一步不该留下定时器。
+    await sync.refreshIfStale();
+    expect(timers, isEmpty, reason: '不抢启动流程的首轮排期');
     await sync.syncNow(confirmBaseline: true);
     expect(timers, isEmpty);
 
@@ -159,6 +162,9 @@ void main() {
     expect(scheduled, 1);
     expect(timers, hasLength(1));
     expect(timers.single.delay, const Duration(seconds: 5));
+    now = now.add(const Duration(minutes: 1));
+    await sync.refreshIfStale();
+    expect(timers.single.isActive, isTrue, reason: '不挤掉本机写入的延迟推送');
 
     final beforeRound = counting.requests.length;
     timers.single.fire();
@@ -189,6 +195,26 @@ void main() {
     );
     expect(await sync.repo.pendingCount(), 0);
     expect(scheduled, 1);
+
+    final beforeRefresh = timers.length;
+    now = now.add(const Duration(seconds: 29));
+    await sync.refreshIfStale();
+    expect(timers, hasLength(beforeRefresh));
+    now = now.add(const Duration(seconds: 1));
+    await sync.refreshIfStale();
+    await sync.refreshIfStale();
+    expect(timers, hasLength(beforeRefresh + 1));
+    expect(timers.last.delay, Duration.zero);
+    timers.last.fire();
+    await _waitForRound(sync, () => counting.requests.length > afterRound);
+    expect(counting.requests.skip(afterRound), contains('GET /v2/sync/pull'));
+    await sync.refreshIfStale();
+    expect(timers.last.isActive, isFalse);
+
+    await account.setAutoSync(false);
+    now = now.add(const Duration(minutes: 1));
+    await sync.refreshIfStale();
+    expect(timers, hasLength(beforeRefresh + 1), reason: '关闭自动同步后不再排期');
   });
 
   test('同步成功时刻落库，服务重建后仍可显示且重置游标时清除', () async {

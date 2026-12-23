@@ -369,6 +369,30 @@ class SyncService {
           error.status == 429 ||
           error.status >= 500);
 
+  /// 回到前台或打开学习库时，另一台设备可能已有改动。首轮由启动流程安排，
+  /// 已排期的写入与失败重试沿用原定时间，连续切换页面也不重复拉取。
+  Future<void> refreshIfStale() async {
+    final last = _last;
+    if (_closed ||
+        !_canUseNetwork ||
+        _paused > 0 ||
+        syncing ||
+        (last == null && _error == null)) {
+      return;
+    }
+    if (last != null) {
+      final age = clock().difference(last);
+      if (!age.isNegative && age < const Duration(seconds: 30)) return;
+    }
+    _pullRequested = true;
+    if (_timer?.isActive ?? false) return;
+    try {
+      await schedule(delay: Duration.zero);
+    } catch (error, stack) {
+      recordFailure(error, stack, kind: 'sync_schedule');
+    }
+  }
+
   /// 安排一轮自动同步。
   ///
   /// [keepBackoff] 为真时沿用当前的重试档位：暂停结束补排不能把连续瞬时
@@ -413,9 +437,7 @@ class SyncService {
               !info.baselineNeedsConfirmation &&
               (info.pendingCommits > 0 || _last == null || _pullRequested)) {
             // 同步自己写下的游标与回执也会经过提交回调；本机没有新的待推
-            // 变更、上一轮又已完成时再拉一遍只会产生空同步，所以只要启动
-            // 或换由来之后的第一轮、以及冲突重试回退游标之后，仍按计划
-            // 拉取远端。
+            // 变更时，只有首轮、冲突重试或用户回到页面请求更新才拉取远端。
             await syncNow();
           }
           return;

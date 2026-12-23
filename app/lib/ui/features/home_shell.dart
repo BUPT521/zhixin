@@ -185,6 +185,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    _refreshCloud();
     // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
     // 上方，看起来就像没有收到分享；返回首页时又会被发现。
     _scheduleShare();
@@ -319,8 +320,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     await showStartupUpdateCheck(context, updates);
   }
 
+  void _refreshCloud() {
+    final scope = AppScope.of(context);
+    if (scope.networkAllowed) {
+      unawaited(scope.accountServices.sync.refreshIfStale());
+    }
+  }
+
   void _open(int index) {
     if (!mounted) return;
+    if (index == 1) _refreshCloud();
     if (_index.value == index) {
       if (_scrollToTop.scrollActiveToTop()) {
         ZhixinHaptics.selection();
