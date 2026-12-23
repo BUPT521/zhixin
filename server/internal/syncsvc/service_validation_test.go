@@ -207,7 +207,7 @@ func (s *stubStore) orphanCallCount() int {
 }
 
 func newStubService(st Store) *Service {
-	return NewService(st, 2, 43, 42).SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return NewService(st, 2, 43).SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func stubRow(now time.Time) api.SyncRowInput {
@@ -542,6 +542,7 @@ func TestServiceTouchDeviceNormalizesArguments(t *testing.T) {
 	}{
 		{"设备标识为空白", "  ", 0, 43, ErrInvalid},
 		{"设备标识超长", strings.Repeat("d", maxDeviceIDBytes+1), 0, 43, ErrInvalid},
+		{"上报版本过低", "device-1", 0, 42, ErrInvalid},
 		{"上报版本超过服务端上限", "device-1", 0, 44, ErrInvalid},
 	}
 	for _, tc := range cases {
@@ -558,13 +559,13 @@ func TestServiceTouchDeviceNormalizesArguments(t *testing.T) {
 
 	st := &stubStore{}
 	svc := newStubService(st)
-	if err := svc.TouchDevice(context.Background(), "u1", "  device-1  ", -5, -1); err != nil {
-		t.Fatalf("负的位置与版本应归零：%v", err)
+	if err := svc.TouchDevice(context.Background(), "u1", "  device-1  ", -5, 43); err != nil {
+		t.Fatalf("负的位置应归零：%v", err)
 	}
 	if len(st.touches) != 1 {
 		t.Fatalf("应写入一次名册，得到 %d", len(st.touches))
 	}
-	if got := st.touches[0]; got.UserID != "u1" || got.DeviceID != "device-1" || got.Position != 0 || got.SchemaVersion != 0 {
+	if got := st.touches[0]; got.UserID != "u1" || got.DeviceID != "device-1" || got.Position != 0 || got.SchemaVersion != 43 {
 		t.Fatalf("名册参数应规范化：%+v", got)
 	}
 }

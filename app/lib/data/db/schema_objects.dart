@@ -1,10 +1,7 @@
 import 'raw_executor.dart';
 import 'schema.dart';
 
-/// 当前数据库允许出现的对象（schema 42 严格等于 12 张表与 16 个索引）。
-///
-/// S2 移除类 Git 版本引擎后，本地库不再动态创建 `rev_stage_*` 暂存表、
-/// `rev_capture_*` 触发器或任何视图，恢复预检拒绝一切计划外的数据库对象。
+/// 恢复预检只接受当前结构定义的表与索引。
 Set<String> allowedDatabaseTableNames() => {...schemaTableNames()};
 
 Set<String> allowedDatabaseIndexNames() => {...schemaIndexNames()};

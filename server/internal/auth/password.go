@@ -38,20 +38,13 @@ func HashPassword(password string) (string, error) {
 
 var errBadHash = errors.New("auth: malformed password hash")
 
-// LegacyPasswordParams 是旧密码摘要使用的 Argon2id 参数串。项目只接受新参数与
-// 这一套旧参数，校验占用不得超过预算中的单次上限。
-const LegacyPasswordParams = "m=19456,t=2,p=1"
-
 // hashParams 是从 PHC 字符串解析并校验过的参数。
 type hashParams struct {
-	memory  uint32
-	time    uint32
-	threads uint8
-	salt    []byte
-	key     []byte
+	salt []byte
+	key  []byte
 }
 
-// parsePasswordHash 解析 PHC 格式并校验参数范围，任何不合法都返回 errBadHash，
+// parsePasswordHash 解析 PHC 格式并校验现行参数，任何不合法都返回 errBadHash，
 // 调用方据此把它当作凭据错误，不再继续计算。
 func parsePasswordHash(encoded string) (hashParams, error) {
 	if len(encoded) > 128 {
@@ -61,12 +54,7 @@ func parsePasswordHash(encoded string) (hashParams, error) {
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
 		return hashParams{}, errBadHash
 	}
-	mem, iter, threads := uint32(argonMemoryKiB), uint32(argonTime), uint8(argonThreads)
-	switch parts[3] {
-	case LegacyPasswordParams:
-		mem, iter, threads = 19456, 2, 1
-	case fmt.Sprintf("m=%d,t=%d,p=%d", mem, iter, threads):
-	default:
+	if parts[3] != fmt.Sprintf("m=%d,t=%d,p=%d", argonMemoryKiB, argonTime, argonThreads) {
 		return hashParams{}, errBadHash
 	}
 	salt, err := b64.Strict().DecodeString(parts[4])
@@ -77,17 +65,7 @@ func parsePasswordHash(encoded string) (hashParams, error) {
 	if err != nil || len(key) != argonKeyLen || b64.EncodeToString(key) != parts[5] {
 		return hashParams{}, errBadHash
 	}
-	return hashParams{memory: mem, time: iter, threads: threads, salt: salt, key: key}, nil
-}
-
-// IsLegacyPasswordHash 报告摘要是否按旧的 Argon2id 参数（m=19456,t=2,p=1）计算。
-// 格式不合法的摘要不算旧摘要：登录校验会把它当作凭据错误，不会进入升级流程。
-func IsLegacyPasswordHash(encoded string) bool {
-	p, err := parsePasswordHash(encoded)
-	if err != nil {
-		return false
-	}
-	return p.memory == 19456 && p.time == 2 && p.threads == 1
+	return hashParams{salt: salt, key: key}, nil
 }
 
 // VerifyPassword reports whether password matches the encoded hash.
@@ -96,7 +74,7 @@ func VerifyPassword(encoded, password string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	got := argon2.IDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
+	got := argon2.IDKey([]byte(password), p.salt, argonTime, argonMemoryKiB, argonThreads, argonKeyLen)
 	return subtle.ConstantTimeCompare(got, p.key) == 1, nil
 }
 

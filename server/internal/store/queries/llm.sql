@@ -72,3 +72,10 @@ VALUES (
 
 -- name: DeleteLLMModel :execrows
 DELETE FROM llm_model WHERE name = sqlc.arg(name);
+
+-- 主密钥轮换时逐个重加密来源密钥：只有旧密文仍然没被后台改过才替换，并发保存
+-- 的新密文不会被这次重加密覆盖（0 行表示密文已经变了，调用方重新读取后再处理）。
+-- name: ReencryptProviderKey :execrows
+UPDATE llm_provider
+SET api_key_sealed = sqlc.arg(new_sealed)
+WHERE id = sqlc.arg(id) AND api_key_sealed = sqlc.arg(old_sealed);

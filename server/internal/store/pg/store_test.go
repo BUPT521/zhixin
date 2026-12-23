@@ -27,7 +27,7 @@ import (
 
 // dropSchemaTables 是重建测试库之前要删掉的表，与 schema.sql 的表一一对应。
 // 漏一张会让残留的旧表挡住下一次建表，testSchemaTables 在无数据库时也会核对。
-const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_health, llm_route, llm_model, llm_provider, pdf_page_cache, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_rebaseline_staging, sync_rebaseline_session, sync_device, sync_row_asset, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install, schema_migrations CASCADE`
+const dropSchemaTables = `DROP TABLE IF EXISTS nowpay_balance, nowpay_charge, nowpay_purchase, llm_charge_pending, llm_settlement_failure, llm_instance_usage, llm_health, llm_route, llm_model, llm_provider, pdf_page_cache, attachment, session_refresh_used, api_key, llm_quota, install_feature_active, device_active, install_active, user_active, feedback, llm_usage, backup, app_setting, sync_rebaseline_staging, sync_rebaseline_session, sync_device, sync_row_asset, sync_row, sync_account, auth_code, user_identity, session, app_user, server_install CASCADE`
 
 // newTestStore 连一个真实的 PostgreSQL 并整份建表。
 //
@@ -52,7 +52,7 @@ func newTestStoreWith(t *testing.T, objects objectstore.Store) *Store {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(st.Close)
-	// 开发阶段不写迁移：先删后建，保证从当前 schema.sql 起步（ADR-0001）。
+	// 在专用测试库按当前 schema.sql 重新建表。
 	if _, err := st.pool.Exec(ctx, dropSchemaTables); err != nil {
 		t.Fatalf("drop: %v", err)
 	}
@@ -62,7 +62,7 @@ func newTestStoreWith(t *testing.T, objects objectstore.Store) *Store {
 	return st
 }
 
-// TestDropListCoversSchema 核对删表清单与 schema.sql 的表一一对应（35 张）。清单
+// TestDropListCoversSchema 核对删表清单与 schema.sql 的表一一对应（34 张）。清单
 // 多一张是无害的，少一张会让重建后的库里留下旧表，下一次建表在 CI 上失败；这条
 // 用例不需要数据库，改动 schema.sql 时立刻能发现两边漂移。
 func TestDropListCoversSchema(t *testing.T) {
@@ -84,8 +84,8 @@ func TestDropListCoversSchema(t *testing.T) {
 	for _, name := range strings.Split(listed, ",") {
 		got = append(got, strings.TrimSpace(name))
 	}
-	if len(want) != 35 {
-		t.Fatalf("schema.sql 应有 35 张表，实际 %d: %v", len(want), want)
+	if len(want) != 34 {
+		t.Fatalf("schema.sql 应有 34 张表，实际 %d: %v", len(want), want)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("删表清单 %d 张，schema.sql %d 张: %v", len(got), len(want), got)
@@ -471,7 +471,7 @@ func TestPostgresDeleteUserAndObjects(t *testing.T) {
 	}
 	body := []byte("zip-b1")
 	meta := backup.Meta{
-		ID: "b1", SHA256: "sha-b1", Size: int64(len(body)), SchemaVersion: 26,
+		ID: "b1", SHA256: "sha-b1", Size: int64(len(body)), SchemaVersion: 43,
 		DeviceName: "phone", CreatedAt: time.Now().UTC(),
 	}
 	if err := st.Put(ctx, "u1", meta, bytes.NewReader(body), 5); err != nil {
@@ -510,7 +510,7 @@ func TestPostgresClearAccountData(t *testing.T) {
 	put := func(userID, id, body string) {
 		t.Helper()
 		meta := backup.Meta{
-			ID: id, SHA256: "sha-" + id, Size: int64(len(body)), SchemaVersion: 27,
+			ID: id, SHA256: "sha-" + id, Size: int64(len(body)), SchemaVersion: 43,
 			CreatedAt: time.Now().UTC(),
 		}
 		if err := st.Put(ctx, userID, meta, strings.NewReader(body), 5); err != nil {
@@ -584,7 +584,7 @@ func seedBackup(t *testing.T, st *Store, userID, email, id string) {
 	}
 	body := []byte("zip-" + id)
 	meta := backup.Meta{
-		ID: id, SHA256: "sha-" + id, Size: int64(len(body)), SchemaVersion: 27,
+		ID: id, SHA256: "sha-" + id, Size: int64(len(body)), SchemaVersion: 43,
 		CreatedAt: time.Now().UTC(),
 	}
 	if err := st.Put(ctx, userID, meta, bytes.NewReader(body), 5); err != nil {
@@ -885,7 +885,7 @@ func TestPostgresSyncV2SequenceLWWRebaselineAndOrphans(t *testing.T) {
 	}
 
 	// 设备名册更新与改名。
-	if err := st.TouchDevice(ctx, "u1", "d2", 1, 0); err != nil {
+	if err := st.TouchDevice(ctx, "u1", "d2", 1, syncsvc.ClientSchemaVersion); err != nil {
 		t.Fatalf("touch device: %v", err)
 	}
 	renamed, err := st.RenameDevice(ctx, "u1", "d1", "主力机")
@@ -938,7 +938,7 @@ func TestPostgresBackups(t *testing.T) {
 	for _, id := range []string{"b1", "b2", "b3"} {
 		body := []byte("zip-" + id)
 		meta := backup.Meta{
-			ID: id, SHA256: "sha-" + id, Size: int64(len(body)), SchemaVersion: 26,
+			ID: id, SHA256: "sha-" + id, Size: int64(len(body)), SchemaVersion: 43,
 			DeviceName: "phone", CreatedAt: time.Now().UTC().Add(time.Duration(len(id)) * time.Second),
 		}
 		if err := st.Put(ctx, "u1", meta, bytes.NewReader(body), 2); err != nil {
@@ -1278,7 +1278,7 @@ func TestPostgresCatalog(t *testing.T) {
 	if _, err := st.Provider(ctx, "sf"); !errors.Is(err, llmproxy.ErrNotFound) {
 		t.Fatalf("不存在的来源应返回 ErrNotFound，得到 %v", err)
 	}
-	p := llmproxy.ProviderRecord{ID: "sf", Name: "硅基流动", BaseURL: "https://api.siliconflow.cn/v1", Protocol: llmproxy.ProviderProtocolDashScope, APIKeySealed: "v1:xxx", KeyHint: "abcd", Enabled: true, Note: "嵌入", UpdatedAt: now}
+	p := llmproxy.ProviderRecord{ID: "sf", Name: "硅基流动", BaseURL: "https://api.siliconflow.cn/v1", Protocol: llmproxy.ProviderProtocolDashScope, APIKeySealed: "v2:xxx", KeyHint: "abcd", Enabled: true, Note: "嵌入", UpdatedAt: now}
 	if err := st.PutProvider(ctx, p); err != nil {
 		t.Fatalf("put provider: %v", err)
 	}
@@ -1287,7 +1287,7 @@ func TestPostgresCatalog(t *testing.T) {
 		t.Fatalf("update provider: %v", err)
 	}
 	got, err := st.Provider(ctx, "sf")
-	if err != nil || got.Name != "SiliconFlow" || got.Protocol != llmproxy.ProviderProtocolDashScope || got.APIKeySealed != "v1:xxx" || got.KeyHint != "abcd" || !got.UpdatedAt.Equal(now) {
+	if err != nil || got.Name != "SiliconFlow" || got.Protocol != llmproxy.ProviderProtocolDashScope || got.APIKeySealed != "v2:xxx" || got.KeyHint != "abcd" || !got.UpdatedAt.Equal(now) {
 		t.Fatalf("provider round trip: %+v %v", got, err)
 	}
 	if err := st.PutProvider(ctx, llmproxy.ProviderRecord{ID: "ds", BaseURL: "https://api.deepseek.com/v1", Enabled: true, UpdatedAt: now}); err != nil {

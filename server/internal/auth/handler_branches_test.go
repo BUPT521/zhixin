@@ -171,7 +171,10 @@ func TestHandlerRateLimitBranches(t *testing.T) {
 func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	dbErr := errors.New("db down")
-	legacyHash := makeLegacyHash("password1")
+	passwordHash, err := HashPassword("password1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	st := &stubStore{}
 	h, svc, c := setupBranchHandler(t, st)
 	svc.now = func() time.Time { return now }
@@ -202,11 +205,6 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	check(http.MethodPost, "/v1/auth/register/verification", "", map[string]string{"identifier": "a@b.cn"}, 429)
 
 	h.SetLoginFailLimiter(httpx.New(rate.Limit(0), 1, 0))
-	svc.SetLegacyPasswordDeadline(now)
-	st.userByIdentifier = func(context.Context, string, string) (User, error) {
-		return User{ID: "u1", PasswordHash: legacyHash}, nil
-	}
-	check(http.MethodPost, "/v1/auth/login", "", map[string]string{"identifier": "a@b.cn", "password": "password1"}, 403)
 	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, dbErr }
 	check(http.MethodPost, "/v1/auth/login", "", map[string]string{"identifier": "a@b.cn", "password": "password1"}, 500)
 
@@ -245,7 +243,7 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	check(http.MethodGet, "/v1/me/api-keys", "tok", nil, 500)
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]any{"bad": 1}, 400)
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]string{"name": "k", "password": "password1"}, 500)
-	st.userByID = func(context.Context, string) (User, error) { return User{ID: "u1", PasswordHash: legacyHash}, nil }
+	st.userByID = func(context.Context, string) (User, error) { return User{ID: "u1", PasswordHash: passwordHash}, nil }
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]string{"name": strings.Repeat("字", 65), "password": "password1"}, 400)
 	st.createKey = func(context.Context, APIKey, string, int) error { return ErrKeyLimit }
 	check(http.MethodPost, "/v1/me/api-keys", "tok", map[string]string{"name": "k", "password": "password1"}, 409)

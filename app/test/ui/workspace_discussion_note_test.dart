@@ -356,11 +356,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('求助线程只显示本题并给出来源讨论入口，旧消息的题目标识不再挂题卡', (tester) async {
+  testWidgets('求助线程只显示本题并给出来源讨论入口', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     late String originId;
     late String questionId;
-    late String otherQuestionId;
     late String helpId;
     await tester.runAsync(() async {
       originId = await scope!.chat.discussion.createConversation(title: '概率讨论');
@@ -373,7 +372,7 @@ void main() {
         stem: '条件概率怎么算',
         originLink: ZhixinLink.conversation(originId),
       );
-      otherQuestionId = await scope!.testing.questions.create(stem: '无关的题目：求导');
+      await scope!.testing.questions.create(stem: '无关的题目：求导');
       final attempt = await scope!.testing.attempts.ensureOpen(questionId);
       helpId = await scope!.testing.conversations.create(
         title: '条件概率怎么算',
@@ -386,12 +385,10 @@ void main() {
         helpKind: MessageHelpKind.hint,
         attemptId: attempt.id,
       );
-      // 旧版本的求助消息里带着别的题目编号：不再据此挂题卡。
       await scope!.testing.conversations.append(
         helpId,
         role: MessageRole.assistant,
         content: '顺带一提。',
-        questionId: otherQuestionId,
       );
     });
     await openConversation(tester, helpId);

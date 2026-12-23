@@ -177,10 +177,6 @@ void main() {
       sync.confirmRestore(confirmation),
       throwsA(isA<SyncIdentityChanged>()),
     );
-    await expectLater(
-      sync.confirmLegacyRebaseline(confirmation),
-      throwsA(isA<SyncIdentityChanged>()),
-    );
   });
 
   test('没有待确认的恢复时不能直接确认恢复，只拉取库拒绝上传本机记录', () async {
@@ -350,7 +346,6 @@ void main() {
     expect(const SyncNetworkDisabled().toString(), contains('同意'));
     expect(const SyncDatabaseReplaced().toString(), contains('本机数据库'));
     expect(const SyncIdentityChanged().toString(), contains('账号或服务实例'));
-    expect(SyncLegacyBaseline.message, contains('重建云端'));
     expect(
       const SyncSchemaMismatch(server: 3, client: 2).toString(),
       contains('v3'),
@@ -378,7 +373,7 @@ void main() {
   });
 
   test('服务端协议版本与本机不同时，同步与重建都在发数据之前停下', () async {
-    final old = FakeServer(schemaVersion: 99);
+    final old = FakeServer(protocolVersion: 99);
     final oldAccount = AccountService(
       store: AccountStore(MemorySecretStore()),
       devicePreferences: devicePreferences,
@@ -422,7 +417,7 @@ void main() {
       throwsA(isA<SyncSchemaMismatch>()),
     );
     expect((await sync.status()).lastError, contains('v99'));
-    expect(old.commits, isEmpty, reason: '版本对不上时不推送任何记录');
+    expect(old.v2Rows, isEmpty, reason: '版本对不上时不推送任何记录');
   });
 
   test('推送途中云端世代变化时关掉自动同步并说明要重新核对', () async {

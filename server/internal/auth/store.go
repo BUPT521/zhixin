@@ -44,7 +44,7 @@ const (
 const (
 	// PurposeVerifyContact 确认某一种登录方式；PurposeResetPassword 用于找回密码，
 	// 顺带确认收到验证码的那种登录方式；PurposeLogin 用于用验证码登录（ADR-0106），
-	// 旧账号首次确认邮箱必须通过重设密码撤销旧凭据。
+	// 账号首次确认邮箱必须通过重设密码撤销旧凭据。
 	PurposeVerifyContact = "verify_contact"
 	PurposeResetPassword = "reset_password"
 	PurposeLogin         = "login"
@@ -69,16 +69,14 @@ type Code struct {
 
 // Session is one signed-in device. Only token hashes are stored.
 type Session struct {
-	// PasswordUpgrade 仅在创建会话的事务中用于升级已核对的旧密码摘要，不写入会话表。
-	PasswordUpgrade string `json:"-"`
-	ID              string
-	UserID          string
-	DeviceName      string
-	AccessHash      string
-	RefreshHash     string
-	AccessExpires   time.Time
-	RefreshExpires  time.Time
-	CreatedAt       time.Time
+	ID             string
+	UserID         string
+	DeviceName     string
+	AccessHash     string
+	RefreshHash    string
+	AccessExpires  time.Time
+	RefreshExpires time.Time
+	CreatedAt      time.Time
 	// ContactVerified 表示这个账号至少有一种登录方式已经确认；按访问令牌查询
 	// 会话时从 user_identity 算出。
 	ContactVerified bool

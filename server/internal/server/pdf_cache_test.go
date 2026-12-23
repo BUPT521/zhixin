@@ -54,7 +54,7 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 		t.Fatalf("miss: %+v", out)
 	}
 	if code := h.json(http.MethodPost, "/v1/materials/pdf/parse", a, map[string]any{"sha256": sha, "page_from": 1, "page_to": 1}, nil); code != 429 {
-		t.Fatalf("legacy client used cache: %d", code)
+		t.Fatalf("cache used without explicit reuse header: %d", code)
 	}
 	parse(b, 1, 1, 404)
 	if _, err := h.stores.Blobs.Stat(t.Context(), bid, hash); err == nil {

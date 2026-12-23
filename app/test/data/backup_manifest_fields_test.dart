@@ -4,9 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/data/backup/backup_manifest.dart';
 
 /// 清单的必填字段：格式版本之外，整库版本、导出时间、附件数量与附件清单缺一
-/// 不可，数量与清单对不上也不接受。旧清单没有 `format_version` 时按 v1 读取。
+/// 不可，数量与清单对不上也不接受。
 void main() {
   Map<String, Object?> manifest() => {
+    'format_version': 1,
     'schema_version': 43,
     'app_version': 'test',
     'exported_at': '2026-12-21T00:00:00Z',
@@ -19,8 +20,10 @@ void main() {
     },
   };
 
-  test('旧清单缺少整库或附件字段时逐项指出缺哪个字段', () {
+  test('清单缺少整库或附件字段时逐项指出缺哪个字段', () {
     for (final field in [
+      'format_version',
+      'reference_report',
       'schema_version',
       'app_version',
       'exported_at',

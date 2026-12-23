@@ -27,7 +27,7 @@ import '../support/telemetry.dart';
 import 'workspace_support.dart';
 
 /// 首次启动引导的两步流程：登录页作首屏、进入时的同意对话框、退出应用、
-/// 外观、老用户与版本升级。
+/// 外观、版本升级。
 void main() {
   registerWorkspaceTests(disableTelemetry: false);
 
@@ -72,16 +72,13 @@ void main() {
   UpdateCheckService countingUpdates() => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
     appVersion: '0.3.0+4',
-    publicKeyPem: '内置公钥',
+    releaseTrustJson: '测试信任清单',
     fetchReleases: (_) async {
       updateChecks++;
       return const [];
     },
-    verifySignature: ({
-      required publicKeyPem,
-      required releaseTrustJson,
-      required release,
-    }) async => true,
+    verifySignature: ({required releaseTrustJson, required release}) async =>
+        true,
   );
 
   /// 等界面出现某个东西：真实等待让文件与网络完成，假时间让界面重建。
@@ -152,7 +149,6 @@ void main() {
   Future<void> openApp(
     WidgetTester tester, {
     OnboardingRecord record = const OnboardingRecord(),
-    bool existingUser = false,
     bool signedIn = false,
     AppSpaces? spaces,
     String spaceId = AppSpaces.local,
@@ -170,7 +166,6 @@ void main() {
         ZhixinApp(
           onboardingStore: onboardingStore ?? OnboardingStore(directory.path),
           onboardingRecord: record,
-          existingUser: existingUser,
           signedIn: signedIn,
           spaces: spaces,
           spaceId: spaceId,
@@ -563,30 +558,6 @@ void main() {
     await waitForTelemetry(tester, enabled: true);
     expect(server.actives, isEmpty, reason: '引导里同意时不发这次上报');
     expect(server.loginRequests, 0, reason: '同意不等于登录');
-  });
-
-  testWidgets('老用户在首页补同意，同意之后恢复联网', (tester) async {
-    await openApp(tester, existingUser: true);
-    await pumpUntil(tester, find.byType(HomeShell));
-    expect(find.byType(OnboardingPage), findsNothing, reason: '老用户不走登录与外观');
-    await pumpUntil(tester, find.text('用户须知与隐私政策'));
-
-    await tester.tap(find.text('本人已阅读并同意《用户须知》与《隐私政策》'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(forui.FButton, '同意并继续'));
-    await settle(tester);
-    await pumpUntilCondition(
-      tester,
-      () => updateChecks > 0,
-      reason: '同意之后首页补做更新检查',
-    );
-
-    await tester.runAsync(() async {
-      final record = await OnboardingStore(directory.path).read();
-      expect(record.completed, isTrue);
-      expect(record.termsVersion, kTermsVersion);
-      expect(record.agreed, isTrue);
-    });
   });
 
   testWidgets('须知版本升级时在首页补同意', (tester) async {

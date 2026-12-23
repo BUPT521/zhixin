@@ -72,7 +72,7 @@ class ReferenceIssue {
 /// 一次引用检查的结果；`manifest.json` 的 `reference_report` 只存这一份结构。
 ///
 /// 行数可能很多，报告只列出前 [maxListedIssues] 处，用 [count] 与 [truncated]
-/// 说明实际数量；旧清单没有这个字段时按空报告读取。
+/// 说明实际数量。
 class ReferenceReport {
   const ReferenceReport({
     this.issues = const [],
@@ -80,7 +80,7 @@ class ReferenceReport {
     this.truncated = false,
   });
 
-  /// 没有发现引用问题，也用于旧清单与读取失败时的缺省值。
+  /// 没有发现引用问题，也用于报告内容无法读取时的缺省值。
   static const empty = ReferenceReport();
 
   /// 报告里最多列出的问题数量；只影响说明体积，不改变检查本身。

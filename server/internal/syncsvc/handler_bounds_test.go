@@ -41,9 +41,11 @@ func newStubSyncClient(t *testing.T, st Store) (*testutil.Client, *Handler, *stu
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := &stubAuthStore{}
 	authSvc := auth.NewService(store, time.Hour, 24*time.Hour)
-	h := NewHandler(NewService(st, 2, 43, 42), log, 0)
+	h := NewHandler(NewService(st, 2, 43), log, 0)
 	handler := testutil.NewServer(syncAPI{sync: h}, auth.Middleware(authSvc, log), httpx.RecordPattern)
-	return testutil.NewClient(t, handler), h, store
+	c := testutil.NewClient(t, handler)
+	c.SetHeader("X-Schema-Version", "43")
+	return c, h, store
 }
 
 // TestHandlerSyncRoutesRequireBearer 核对同步与设备名册的每条路由都在鉴权之后：
@@ -91,7 +93,7 @@ func TestHandlerSyncRoutesRequireBearer(t *testing.T) {
 
 // TestHandlerSyncBindingAndBounds 核对绑定层与参数边界：请求体不是 JSON、路径
 // 里的会话编号不是 UUID、拉取游标与页大小越界都回 400 invalid_request；版本越界
-// 时这些接口同样先按区间拒绝，不进入请求体解析。
+// 时这些接口同样先拒绝结构版本不符的请求，不进入请求体解析。
 func TestHandlerSyncBindingAndBounds(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	row := map[string]any{"table_name": "tag", "row_id": "g1", "updated_at": now, "payload": map[string]any{"id": "g1"}}
@@ -133,8 +135,8 @@ func TestHandlerSyncBindingAndBounds(t *testing.T) {
 			if resp.StatusCode != http.StatusBadRequest || problem.Code != string(httpx.CodeInvalidRequest) {
 				t.Fatalf("%s（请求头 %v）应回 400 invalid_request：%d %+v", tc.name, header, resp.StatusCode, problem)
 			}
-			if header != nil && problem.Extra["reason"] != "schema_range" {
-				t.Fatalf("%s 在越界版本下应带 schema_range：%+v", tc.name, problem.Extra)
+			if header != nil && problem.Extra["reason"] != "schema_mismatch" {
+				t.Fatalf("%s 在越界版本下应带 schema_mismatch：%+v", tc.name, problem.Extra)
 			}
 		}
 	}
@@ -185,7 +187,7 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 	st.touches = nil
 	var devices api.SyncDeviceList
 	resp = c.Do(http.MethodGet, "/v1/sync/devices", "token", nil,
-		map[string]string{"X-Device-Id": "tablet-1", "X-Schema-Version": "0"})
+		map[string]string{"X-Device-Id": "tablet-1", "X-Schema-Version": "43"})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("设备列表：%d", resp.StatusCode)
 	}
@@ -197,7 +199,7 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 		devices.Devices[0].SyncedSeq != 3 || devices.Devices[1].DeviceId != "tablet-1" {
 		t.Fatalf("设备列表内容不符：%+v", devices.Devices)
 	}
-	if len(st.touches) != 1 || st.touches[0] != (touchCall{UserID: "user-1", DeviceID: "tablet-1", Position: 0, SchemaVersion: 0}) {
+	if len(st.touches) != 1 || st.touches[0] != (touchCall{UserID: "user-1", DeviceID: "tablet-1", Position: 0, SchemaVersion: 43}) {
 		t.Fatalf("设备列表应记录本次请求的设备：%+v", st.touches)
 	}
 	if st.devicesLimit != 50 {
@@ -218,12 +220,12 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &stubStore{pullPage: tc.page}
 			c, _, _ := newStubSyncClient(t, st)
-			resp := c.Do(http.MethodGet, tc.path, "token", nil, map[string]string{"X-Device-Id": "phone-1", "X-Schema-Version": "42"})
+			resp := c.Do(http.MethodGet, tc.path, "token", nil, map[string]string{"X-Device-Id": "phone-1", "X-Schema-Version": "43"})
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("拉取：%d", resp.StatusCode)
 			}
 			_ = resp.Body.Close()
-			if len(st.touches) != 1 || st.touches[0].Position != tc.want || st.touches[0].SchemaVersion != 42 {
+			if len(st.touches) != 1 || st.touches[0].Position != tc.want || st.touches[0].SchemaVersion != 43 {
 				t.Fatalf("拉取应把设备位置记为 %d：%+v", tc.want, st.touches)
 			}
 		})
@@ -255,7 +257,7 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 // 抑制标记放在请求上下文里，recordDevice 看到之后不再触达存储。
 func TestHandlerRosterWriteSuppression(t *testing.T) {
 	st := &stubStore{}
-	h := NewHandler(NewService(st, 2, 43, 42), slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
+	h := NewHandler(NewService(st, 2, 43), slog.New(slog.NewTextHandler(io.Discard, nil)), 0)
 	if RosterWriteSuppressed(context.Background()) {
 		t.Fatal("默认不应抑制名册写入")
 	}
@@ -319,7 +321,7 @@ func TestHandlerRenameDeviceValidation(t *testing.T) {
 // TestHandlerNewHandlerClampsMaxBytes 核对请求体上限的兜底与夹取：非正值取同步
 // 请求的默认上限，超过默认上限时按默认上限算。
 func TestHandlerNewHandlerClampsMaxBytes(t *testing.T) {
-	svc := NewService(&stubStore{}, 2, 43, 42)
+	svc := NewService(&stubStore{}, 2, 43)
 	for _, tc := range []struct {
 		name string
 		in   int64

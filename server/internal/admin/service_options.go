@@ -83,7 +83,6 @@ var serviceOptions = []serviceOption{
 	{"TIMEZONE", "时区", "服务与安全", "deployment", "text"},
 	{"MAX_JSON_BYTES", "JSON上限（字节）", "服务与安全", "deployment", "text"},
 	{"ARGON2_MEMORY_BUDGET_MIB", "密码校验内存（MiB）", "服务与安全", "deployment", "text"},
-	{"LEGACY_PASSWORD_DEADLINE", "旧密码升级截止时间", "服务与安全", "deployment", "text"},
 	{"RATE_LIMIT_KEYS", "限流键上限", "服务与安全", "deployment", "text"},
 	{"ADMIN_RATE", "后台每秒速率", "服务与安全", "deployment", "text"},
 	{"ADMIN_BURST", "后台突发上限", "服务与安全", "deployment", "text"},

@@ -65,8 +65,8 @@ func TestAdminCreateModelDefaultsAndList(t *testing.T) {
 	if route.Priority != 0 || route.Weight != 1 || !route.Enabled {
 		t.Fatalf("优先级、权重与启用状态应取默认值：%+v", route)
 	}
-	if !route.SupportsTools || !route.SupportsImages {
-		t.Fatalf("省略能力标记时按支持处理：%+v", route)
+	if route.SupportsTools || route.SupportsImages {
+		t.Fatalf("未声明的能力应为关闭状态：%+v", route)
 	}
 	if route.InputPrice == nil || *route.InputPrice != 1000 || route.CachedInputPrice == nil || *route.CachedInputPrice != 500 ||
 		route.OutputPrice == nil || *route.OutputPrice != 2000 {
@@ -164,10 +164,10 @@ func TestAdminModelValidation(t *testing.T) {
 		})
 	}
 
-	// 停用的模型允许保留没有单价的旧路由：改配置时不强迫管理员先填价。
+	// 停用的模型允许保留没有单价的路由：改配置时不强迫管理员先填价。
 	disabled := api.AdminModelInput{
-		Kind: api.Chat, Name: strPtr("legacy"), Enabled: boolPtr(false),
-		Routes: []api.AdminRouteInput{{ProviderId: "up", UpstreamModel: "legacy", Enabled: boolPtr(false)}},
+		Kind: api.Chat, Name: strPtr("disabled"), Enabled: boolPtr(false),
+		Routes: []api.AdminRouteInput{{ProviderId: "up", UpstreamModel: "disabled", Enabled: boolPtr(false)}},
 	}
 	created := adminResponse[api.AdminModel](t, adminCall(t, disabled, env.admin.CreateModel), http.StatusCreated)
 	if created.Enabled || created.Available || created.Routes[0].State != api.AdminRouteStateDisabled {

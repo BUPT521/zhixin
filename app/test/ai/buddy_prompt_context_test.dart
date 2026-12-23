@@ -15,15 +15,11 @@ void main() {
     final prompt = promptFor(
       BuddyContext(
         now: DateTime(2026, 11, 6, 9),
-        goal: const LearningGoal(
-          id: 'tag-1',
-          title: '概率论期中',
-          targetDate: '2026-11-20',
-        ),
+        goal: const Tag(id: 'tag-1', title: '概率论期中', targetDate: '2026-11-20'),
         goals: const [
-          LearningGoal(id: 'tag-2', title: '线性代数', targetDate: '2026-12-01'),
-          LearningGoal(id: 'tag-3', title: '日常练习'),
-          LearningGoal(id: 'tag-3', title: '日常练习'),
+          Tag(id: 'tag-2', title: '线性代数', targetDate: '2026-12-01'),
+          Tag(id: 'tag-3', title: '日常练习'),
+          Tag(id: 'tag-3', title: '日常练习'),
         ],
       ),
     );

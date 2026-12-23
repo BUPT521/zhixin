@@ -32,10 +32,9 @@ import (
 )
 
 func main() {
-	// legacy-report 与 reencrypt-provider-keys 把 JSON 统计写到标准输出，日志改
-	// 写标准错误，脚本读到的结果里不会混进日志行。
+	// 密钥轮换的统计写到标准输出，日志单独写到标准错误。
 	logOut := io.Writer(os.Stdout)
-	if len(os.Args) > 1 && isMigrationCommand(os.Args[1]) {
+	if len(os.Args) > 1 && os.Args[1] == "reencrypt-provider-keys" {
 		logOut = os.Stderr
 	}
 	log := slog.New(slog.NewJSONHandler(logOut, nil))
@@ -45,17 +44,12 @@ func main() {
 	}
 }
 
-// isMigrationCommand 报告子命令是否是输出 JSON 统计的存量迁移命令。
-func isMigrationCommand(name string) bool {
-	return name == "legacy-report" || name == "reencrypt-provider-keys"
-}
-
 func run(log *slog.Logger, args []string) error {
-	const usage = "usage: zhixin-api [configure-models|migrate|legacy-report|reencrypt-provider-keys]"
+	const usage = "usage: zhixin-api [configure-models|reencrypt-provider-keys]"
 	var command string
 	if len(args) == 1 {
 		switch args[0] {
-		case "configure-models", "migrate", "legacy-report", "reencrypt-provider-keys":
+		case "configure-models", "reencrypt-provider-keys":
 			command = args[0]
 		default:
 			return errors.New(usage)
@@ -64,10 +58,7 @@ func run(log *slog.Logger, args []string) error {
 		return errors.New(usage)
 	}
 	setup := command == "configure-models"
-	migrateOnly := command == "migrate"
-	// 子命令不对外提供更新检查：迁移、后台装配与存量迁移不需要发布清单，也不该
-	// 因为部署账号没有可信密钥文件或状态文件的读写权限而失败。主服务仍按环境变量
-	// 完整加载并校验清单。
+	// 子命令不对外提供更新检查，不需要读取发布清单。
 	getenv := os.Getenv
 	if command != "" {
 		getenv = func(key string) string {
@@ -84,8 +75,7 @@ func run(log *slog.Logger, args []string) error {
 	if cfg.DatabaseURL == "" {
 		return errors.New("ZHIXIN_DATABASE_URL is required")
 	}
-	// 存量迁移命令只读库或按条件改写来源密钥，不跑迁移核对，也不启动服务。
-	if isMigrationCommand(command) {
+	if command == "reencrypt-provider-keys" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
@@ -95,36 +85,10 @@ func run(log *slog.Logger, args []string) error {
 			return err
 		}
 		defer pgStore.Close()
-		if command == "legacy-report" {
-			return reportLegacy(ctx, pgStore, cfg, os.Stdout)
+		if err := pgStore.CheckSchema(ctx); err != nil {
+			return err
 		}
 		return reencryptProviderKeys(ctx, pgStore, cfg, os.Stdout)
-	}
-	if migrateOnly {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		pgStore, err := pg.Open(ctx, cfg.DatabaseURL, pg.Options{
-			Objects: objectstore.NewMemory(), Log: log,
-		})
-		if err != nil {
-			return err
-		}
-		defer pgStore.Close()
-		applied, err := pgStore.Migrate(ctx)
-		if err != nil {
-			return err
-		}
-		checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		err = pgStore.CheckSchema(checkCtx)
-		if err == nil {
-			err = pgStore.CheckQuotaSchema(checkCtx)
-		}
-		cancel()
-		if err != nil {
-			return err
-		}
-		log.Info("database migration check passed", slog.Int("applied", applied))
-		return nil
 	}
 	if setup {
 		if cfg.AdminToken == "" {
@@ -184,25 +148,13 @@ func run(log *slog.Logger, args []string) error {
 			return err
 		}
 	}
-	// Z12：启动时先在 PostgreSQL 咨询锁下按顺序执行未应用的 SQL 迁移，再把库里的
-	// 表、列类型、可空性、默认值、索引与约束同 schema.sql 核对一遍；迁移或核对
-	// 失败时拒绝启动，由部署流程换回上一份可执行文件（ADR-0096、ADR-0102）。
+	checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
+	err = pgStore.CheckSchema(checkCtx)
+	checkCancel()
+	if err != nil {
+		return err
+	}
 	if !setup {
-		migrateCtx, migrateCancel := context.WithTimeout(ctx, 30*time.Second)
-		if _, err := pgStore.Migrate(migrateCtx); err != nil {
-			migrateCancel()
-			return err
-		}
-		migrateCancel()
-		checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
-		err = pgStore.CheckSchema(checkCtx)
-		if err == nil {
-			err = pgStore.CheckQuotaSchema(checkCtx)
-		}
-		checkCancel()
-		if err != nil {
-			return err
-		}
 		settlementFailures = pgStore
 	}
 	cfg, serviceSettings, err := admin.LoadServiceSettings(ctx, cfg, pgStore, getenv, log)
@@ -242,11 +194,9 @@ func run(log *slog.Logger, args []string) error {
 	var reg *metrics.Registry
 	if !setup {
 		reg = metrics.New(metrics.BuildInfo{
-			GoVersion:              runtime.Version(),
-			SchemaVersion:          server.ClientSchemaVersion,
-			MinClientSchemaVersion: server.MinClientSchemaVersion,
-			SyncProtocolVersion:    server.SyncProtocolVersion,
-			BackupSchemaVersion:    server.ClientSchemaVersion,
+			GoVersion:           runtime.Version(),
+			SchemaVersion:       server.ClientSchemaVersion,
+			SyncProtocolVersion: server.SyncProtocolVersion,
 		})
 		reg.SetDBStats(func() metrics.DBStats {
 			st := pgStore.PoolStats()
@@ -409,57 +359,6 @@ func waitShutdown(waitBG func(context.Context) error, auxWG *sync.WaitGroup, tim
 	}
 }
 
-// legacyReport 是 legacy-report 输出的 JSON 统计。密码摘要按旧参数与当前参数
-// 分开计数，来源密钥按密文版本分开计数；deadline 为空表示没有配置升级截止。
-type legacyReport struct {
-	PasswordHashes              passwordHashReport `json:"password_hashes"`
-	ProviderKeys                providerKeyReport  `json:"provider_keys"`
-	LegacyPasswordDeadline      *string            `json:"legacy_password_deadline"`
-	PreviousSecretKeyConfigured bool               `json:"previous_secret_key_configured"`
-}
-
-type passwordHashReport struct {
-	Legacy  int64 `json:"legacy"`
-	Current int64 `json:"current"`
-	Total   int64 `json:"total"`
-}
-
-type providerKeyReport struct {
-	V1    int64 `json:"v1"`
-	V2    int64 `json:"v2"`
-	Other int64 `json:"other"`
-	Empty int64 `json:"empty"`
-	Total int64 `json:"total"`
-}
-
-// reportLegacy 统计存量密码摘要与来源密钥版本，结果以一行 JSON 写到标准输出。
-// 它不要求配置 ZHIXIN_SECRET_KEY，也不解密任何密文。
-func reportLegacy(ctx context.Context, store *pg.Store, cfg config.Config, out io.Writer) error {
-	hashes, err := store.CountPasswordHashes(ctx)
-	if err != nil {
-		return fmt.Errorf("count password hashes: %w", err)
-	}
-	keys, err := store.CountProviderKeyVersions(ctx)
-	if err != nil {
-		return fmt.Errorf("count provider keys: %w", err)
-	}
-	report := legacyReport{
-		PasswordHashes: passwordHashReport{
-			Legacy: hashes.Legacy, Current: hashes.Current, Total: hashes.Legacy + hashes.Current,
-		},
-		ProviderKeys: providerKeyReport{
-			V1: keys.V1, V2: keys.V2, Other: keys.Other, Empty: keys.Empty,
-			Total: keys.V1 + keys.V2 + keys.Other + keys.Empty,
-		},
-		PreviousSecretKeyConfigured: len(cfg.SecretKeyPrevious) > 0,
-	}
-	if !cfg.LegacyPasswordDeadline.IsZero() {
-		deadline := cfg.LegacyPasswordDeadline.UTC().Format(time.RFC3339)
-		report.LegacyPasswordDeadline = &deadline
-	}
-	return writeReport(out, report)
-}
-
 // reencryptReport 是 reencrypt-provider-keys 输出的 JSON 统计。Failures 只列来源
 // 编号与原因，不含任何明文或密文。
 type reencryptReport struct {
@@ -471,10 +370,8 @@ type reencryptReport struct {
 	Failures       []string `json:"failures,omitempty"`
 }
 
-// reencryptProviderKeys 用当前主密钥逐个重加密来源密钥。当前密钥的 v2 密文保持
-// 不动；v1 密文与只能被上一把密钥解开的 v2 密文用当前密钥重新写一遍，并按 id
-// 与旧密文条件更新，写后从库里读回再用当前密钥解密核对。任何一条失败都继续处理
-// 其余来源，最后输出统计并以非零状态退出。
+// reencryptProviderKeys 只轮换上一把主密钥封装的来源密钥。按来源与密文条件更新，
+// 写后用当前密钥解密核对，最后汇总所有失败。
 func reencryptProviderKeys(ctx context.Context, store *pg.Store, cfg config.Config, out io.Writer) error {
 	if len(cfg.SecretKey) == 0 {
 		return errors.New("ZHIXIN_SECRET_KEY is required for reencrypt-provider-keys")
@@ -499,13 +396,9 @@ func reencryptProviderKeys(ctx context.Context, store *pg.Store, cfg config.Conf
 			continue
 		}
 		aad := llmproxy.KeyAAD(p.ID, p.BaseURL)
-		// 只有当前密钥写出的 v2 密文可以原样保留；v1 即使当前密钥能解开，也要
-		// 转成 v2。
-		if strings.HasPrefix(p.APIKeySealed, "v2:") {
-			if _, err := current.Open(p.APIKeySealed, aad); err == nil {
-				report.AlreadyCurrent++
-				continue
-			}
+		if _, err := current.Open(p.APIKeySealed, aad); err == nil {
+			report.AlreadyCurrent++
+			continue
 		}
 		plain, err := box.Open(p.APIKeySealed, aad)
 		if err != nil {

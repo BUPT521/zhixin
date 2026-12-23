@@ -152,7 +152,7 @@ class SavedAnswerStatus {
   final List<Notice> notices;
   final LlmFailure? failure;
 
-  /// 额度用完的具体原因；旧消息没有这一项时为空，界面按通用额度用完处理。
+  /// 额度用完的具体原因；原因未知时为空，界面按通用额度用完处理。
   final QuotaExhaustedReason? quotaReason;
 
   /// 这次回答因为在设置里补配置就能继续，界面给配置入口而不是重试入口。

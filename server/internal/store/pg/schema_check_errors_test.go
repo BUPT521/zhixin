@@ -171,7 +171,7 @@ func TestCheckSchemaRejectsMissingTableIndexUniquenessAndTrigger(t *testing.T) {
 	}
 	if _, err := st.pool.Exec(ctx, `CREATE INDEX nowpay_purchase_client_request_idx
 		ON nowpay_purchase (user_id, client_request_no)
-		WHERE user_id IS NOT NULL AND client_request_no <> ''`); err != nil {
+		WHERE user_id IS NOT NULL`); err != nil {
 		t.Fatalf("recreate non-unique index: %v", err)
 	}
 	if err := st.CheckSchema(ctx); err == nil || !strings.Contains(err.Error(), "唯一性不一致") {
@@ -182,7 +182,7 @@ func TestCheckSchemaRejectsMissingTableIndexUniquenessAndTrigger(t *testing.T) {
 	}
 	if _, err := st.pool.Exec(ctx, `CREATE UNIQUE INDEX nowpay_purchase_client_request_idx
 		ON nowpay_purchase (user_id, client_request_no)
-		WHERE user_id IS NOT NULL AND client_request_no <> ''`); err != nil {
+		WHERE user_id IS NOT NULL`); err != nil {
 		t.Fatalf("restore unique index: %v", err)
 	}
 

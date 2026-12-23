@@ -1,3 +1,6 @@
+import '../../domain/rules/schema_version.dart';
+import '../../domain/rules/time_format.dart';
+import '../../domain/rules/time_policy.dart';
 import '../db/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/schema.dart';
@@ -21,21 +24,14 @@ Future<Map<String, int>> versionedRowCounts(RawExecutor db) async {
   return counts;
 }
 
-/// 暂存库校验：数据包恢复预检与版本库备份（导出前、恢复前）共用这一套检查。
-///
-/// 只读检查必须在按当前结构打开之前做：打开会重建采集触发器与索引，包带来的
-/// 额外对象会被清理掉，预检就发现不了。打开之后只再核对表、列与版本记录。
-/// 外键与 `link` 两端的悬空引用不算校验失败：拉取追平时外键检查是关着的，
-/// 本机本来就可能带着悬空引用，这类问题只写进恢复报告（清单 B23）。
-/// 这里只负责判断并返回问题，具体抛哪种异常由调用方决定：数据包恢复抛
-/// [BackupException]，版本库备份的发布与预检分别抛 [StateError] 与
-/// [FormatException]。
+/// 先只读检查暂存库，再按当前结构打开并核对表和字段。
+/// 外键与关联的悬空引用由恢复报告说明，不阻断同版恢复。
 class StagedDatabaseValidator {
   const StagedDatabaseValidator({required this.schemaVersion});
 
   final int schemaVersion;
 
-  /// 只读核对版本、对象白名单、物理完整性与外键。
+  /// 只读核对版本、对象白名单与物理完整性。
   Future<StagedValidationProblem?> readOnlyProblem(
     String path, {
     int? manifestSchemaVersion,
@@ -122,9 +118,21 @@ class StagedDatabaseValidator {
       );
     }
 
+    final protocol = await db.rawQuery(
+      'SELECT value FROM app_meta WHERE key = ?',
+      [syncProtocolVersionMetaKey],
+    );
+    if (protocol.isNotEmpty &&
+        protocol.single['value'] != '$zhixinSyncProtocolVersion') {
+      return (category: '版本', detail: '同步协议版本与当前版本不一致');
+    }
     for (final entry in requiredColumns.entries) {
       final info = await db.rawQuery('PRAGMA table_info("${entry.key}")');
       final columns = {for (final row in info) row['name']! as String};
+      final extra = columns.difference(entry.value.toSet());
+      if (extra.isNotEmpty) {
+        return (category: '表结构', detail: '${entry.key} 含有未知字段 ${extra.first}');
+      }
       for (final column in entry.value) {
         if (!columns.contains(column)) {
           return (category: '表结构', detail: '${entry.key} 缺少字段 $column');
@@ -167,6 +175,24 @@ class StagedRestoreValidator {
       if (opened != null) {
         throw BackupException('恢复校验未通过（${opened.category}）：${opened.detail}');
       }
+      // 导出时清除了设备的同步状态。只在通过校验的恢复副本上初始化协议和写入水位，
+      // 防止时钟较慢的设备恢复后写出早于包内最新记录的时间。
+      final now = formatDateTime(systemClock());
+      await db.execute(
+        "INSERT OR IGNORE INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)",
+        [syncProtocolVersionMetaKey, '$zhixinSyncProtocolVersion', now],
+      );
+      final maxima = [
+        for (final table in syncedTableNames)
+          for (final column in ['updated_at', 'deleted_at'])
+            'SELECT max(julianday($column)) AS jd FROM $table',
+      ].join(' UNION ALL ');
+      await db.execute(
+        "INSERT OR REPLACE INTO app_meta (key,value,updated_at) "
+        "SELECT 'hlc_last_ms', CAST(round((max(jd) - 2440587.5) * 86400000) AS INTEGER), ? "
+        "FROM ($maxima) HAVING max(jd) IS NOT NULL",
+        [now],
+      );
       await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
     } finally {
       await db.close();

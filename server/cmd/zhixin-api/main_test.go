@@ -2,10 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"strings"
@@ -14,15 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-
-	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
 )
 
-// 本文件用真实 PostgreSQL 覆盖 legacy-report 与 reencrypt-provider-keys 的统计、
+// 本文件用真实 PostgreSQL 覆盖 reencrypt-provider-keys 的统计、
 // 条件更新与写后核对。未设置 ZHIXIN_TEST_DATABASE_URL 时 pgtest 跳过。
 
 // testKey 生成一把确定的 32 字节主密钥，避免测试随机值难以复现。
@@ -34,36 +27,17 @@ func testKey(fill byte) []byte {
 	return key
 }
 
-// legacyHash 用旧参数生成真实的 Argon2id 摘要。
-func legacyHash(t *testing.T, password string) string {
+func sealForRotation(t *testing.T, key []byte, plaintext, aad string) string {
 	t.Helper()
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		t.Fatalf("salt: %v", err)
-	}
-	key := argon2.IDKey([]byte(password), salt, 2, 19456, 1, 32)
-	return "$argon2id$v=19$m=19456,t=2,p=1$" +
-		base64.RawStdEncoding.EncodeToString(salt) + "$" +
-		base64.RawStdEncoding.EncodeToString(key)
-}
-
-// legacyV1Seal 按 v1 格式（AES-256-GCM，显式 nonce，主密钥不派生）封装密文，
-// 与 config/secretbox.go 的读取格式一致；测试从外部构造旧密文只能按这个格式来。
-func legacyV1Seal(t *testing.T, key []byte, plaintext, aad string) string {
-	t.Helper()
-	block, err := aes.NewCipher(key)
+	box, err := config.New(key)
 	if err != nil {
-		t.Fatalf("aes: %v", err)
+		t.Fatal(err)
 	}
-	aead, err := cipher.NewGCM(block)
+	sealed, err := box.Seal(plaintext, aad)
 	if err != nil {
-		t.Fatalf("gcm: %v", err)
+		t.Fatal(err)
 	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		t.Fatalf("nonce: %v", err)
-	}
-	return "v1:" + base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plaintext), []byte(aad)))
+	return sealed
 }
 
 // putProvider 写入一个来源，返回它所在行的 id 与附加数据。
@@ -87,73 +61,7 @@ func sealedOf(t *testing.T, f pgtest.Fixture, id string) string {
 	return sealed
 }
 
-// TestLegacyReportCounts 核对统计口径：密码摘要按旧/新参数计数，来源密钥按 v1、
-// v2、无法识别与空串计数，截止时间与上一把密钥配置一并输出。
-func TestLegacyReportCounts(t *testing.T) {
-	f := pgtest.New(t)
-	if _, err := f.SQL.Exec(t.Context(),
-		`INSERT INTO app_user (id, password_hash) VALUES ('u1', $1), ('u2', $2), ('u3', $3)`,
-		legacyHash(t, "password1"), legacyHash(t, "password2"), mustHash(t, "password3")); err != nil {
-		t.Fatalf("seed users: %v", err)
-	}
-	putProvider(t, f, "p-v1", "https://a.test", "v1:AAAA")
-	putProvider(t, f, "p-v2", "https://b.test", "v2:BBBB")
-	putProvider(t, f, "p-odd", "https://c.test", "legacy-unprefixed")
-	putProvider(t, f, "p-empty", "https://d.test", "")
-
-	deadline := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	cfg := config.Config{
-		SecretKey:              testKey(1),
-		SecretKeyPrevious:      testKey(2),
-		LegacyPasswordDeadline: deadline,
-	}
-	var buf bytes.Buffer
-	if err := reportLegacy(t.Context(), f.DB, cfg, &buf); err != nil {
-		t.Fatalf("reportLegacy: %v", err)
-	}
-	var report legacyReport
-	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
-		t.Fatalf("decode report: %v (%s)", err, buf.String())
-	}
-	if report.PasswordHashes != (passwordHashReport{Legacy: 2, Current: 1, Total: 3}) {
-		t.Fatalf("密码摘要统计不对：%+v", report.PasswordHashes)
-	}
-	if report.ProviderKeys != (providerKeyReport{V1: 1, V2: 1, Other: 1, Empty: 1, Total: 4}) {
-		t.Fatalf("来源密钥统计不对：%+v", report.ProviderKeys)
-	}
-	if report.LegacyPasswordDeadline == nil || *report.LegacyPasswordDeadline != "2027-01-01T00:00:00Z" {
-		t.Fatalf("截止时间输出不对：%+v", report.LegacyPasswordDeadline)
-	}
-	if !report.PreviousSecretKeyConfigured {
-		t.Fatal("配置了上一把密钥时应输出 true")
-	}
-
-	// 不设截止时间、没有上一把密钥时输出 null 与 false。
-	cfg.LegacyPasswordDeadline = time.Time{}
-	cfg.SecretKeyPrevious = nil
-	buf.Reset()
-	if err := reportLegacy(t.Context(), f.DB, cfg, &buf); err != nil {
-		t.Fatalf("reportLegacy: %v", err)
-	}
-	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
-		t.Fatalf("decode report: %v", err)
-	}
-	if report.LegacyPasswordDeadline != nil || report.PreviousSecretKeyConfigured {
-		t.Fatalf("未配置时应输出 null 与 false：%+v %v", report.LegacyPasswordDeadline, report.PreviousSecretKeyConfigured)
-	}
-}
-
-func mustHash(t *testing.T, password string) string {
-	t.Helper()
-	hash, err := auth.HashPassword(password)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	return hash
-}
-
-// TestReencryptProviderKeys 核对重加密：v1 与上一把密钥写出的 v2 都用当前密钥
-// 重写为 v2，当前密钥的 v2 与空 key 保持不动，写后能用当前密钥解开同一份明文。
+// TestReencryptProviderKeys 验证轮换只重写上一把密钥封装的内容，并核对写入后的明文。
 func TestReencryptProviderKeys(t *testing.T) {
 	f := pgtest.New(t)
 	oldKey, newKey := testKey(1), testKey(2)
@@ -167,7 +75,6 @@ func TestReencryptProviderKeys(t *testing.T) {
 	}
 
 	const (
-		baseV1    = "https://v1.test"
 		baseOldV2 = "https://old-v2.test"
 		baseNew   = "https://new.test"
 		baseEmpty = "https://empty.test"
@@ -180,7 +87,6 @@ func TestReencryptProviderKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seal current v2: %v", err)
 	}
-	putProvider(t, f, "p-v1", baseV1, legacyV1Seal(t, oldKey, "sk-v1", llmproxy.KeyAAD("p-v1", baseV1)))
 	putProvider(t, f, "p-old-v2", baseOldV2, oldV2)
 	putProvider(t, f, "p-new", baseNew, currentV2)
 	putProvider(t, f, "p-empty", baseEmpty, "")
@@ -209,7 +115,7 @@ func TestReencryptProviderKeys(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
 		t.Fatalf("decode report: %v (%s)", err, buf.String())
 	}
-	want := reencryptReport{Scanned: 4, Reencrypted: 2, AlreadyCurrent: 1, Empty: 1}
+	want := reencryptReport{Scanned: 3, Reencrypted: 1, AlreadyCurrent: 1, Empty: 1}
 	if report.Failed != 0 || report.Scanned != want.Scanned || report.Reencrypted != want.Reencrypted ||
 		report.AlreadyCurrent != want.AlreadyCurrent || report.Empty != want.Empty {
 		t.Fatalf("重加密统计不对：%+v", report)
@@ -218,7 +124,6 @@ func TestReencryptProviderKeys(t *testing.T) {
 	for _, c := range []struct {
 		id, base, want string
 	}{
-		{"p-v1", baseV1, "sk-v1"},
 		{"p-old-v2", baseOldV2, "sk-old-v2"},
 		{"p-new", baseNew, "sk-current"},
 	} {
@@ -246,7 +151,7 @@ func TestReencryptProviderKeys(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
 		t.Fatalf("decode report: %v", err)
 	}
-	if report.Reencrypted != 0 || report.AlreadyCurrent != 3 || report.Empty != 1 || report.Failed != 0 {
+	if report.Reencrypted != 0 || report.AlreadyCurrent != 2 || report.Empty != 1 || report.Failed != 0 {
 		t.Fatalf("第二次运行统计不对：%+v", report)
 	}
 }
@@ -278,7 +183,7 @@ func TestReencryptProviderKeysReportsUndecryptable(t *testing.T) {
 	}
 	putProvider(t, f, "p-bad", baseBad, badSealed)
 	const baseGood = "https://good.test"
-	putProvider(t, f, "p-good", baseGood, legacyV1Seal(t, oldKey, "sk-good", llmproxy.KeyAAD("p-good", baseGood)))
+	putProvider(t, f, "p-good", baseGood, sealForRotation(t, oldKey, "sk-good", llmproxy.KeyAAD("p-good", baseGood)))
 
 	cfg := config.Config{SecretKey: newKey, SecretKeyPrevious: oldKey}
 	var buf bytes.Buffer
@@ -312,7 +217,7 @@ func TestReencryptProviderKeysReportsUndecryptable(t *testing.T) {
 func TestCommandsRequireDatabase(t *testing.T) {
 	t.Setenv("ZHIXIN_DATABASE_URL", "")
 	for _, args := range [][]string{
-		nil, {"configure-models"}, {"migrate"}, {"legacy-report"}, {"reencrypt-provider-keys"},
+		nil, {"configure-models"}, {"reencrypt-provider-keys"},
 	} {
 		if err := run(slog.Default(), args); err == nil || err.Error() != "ZHIXIN_DATABASE_URL is required" {
 			t.Fatalf("run(%v): %v", args, err)

@@ -8812,14 +8812,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<String>('id'));
   }
 
-  Selectable<String> openAttempts(String questionId) {
-    return customSelect(
-      'SELECT id FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL',
-      variables: [Variable<String>(questionId)],
-      readsFrom: {this.attempts},
-    ).map((QueryRow row) => row.read<String>('id'));
-  }
-
   Selectable<int> pendingDeletes(String targets) {
     return customSelect(
       'SELECT 1 AS _c0 FROM sync_outbox AS o JOIN json_each(?1) AS t ON o.table_name = json_extract(t.value, \'\$[0]\') AND o.row_id = json_extract(t.value, \'\$[1]\') LIMIT 1',
@@ -8834,15 +8826,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(targets)],
       readsFrom: {this.links},
     ).map((QueryRow row) => row.read<String>('id'));
-  }
-
-  Future<int> clearManifest(String firstKey, String secondKey) {
-    return customUpdate(
-      'DELETE FROM app_meta WHERE "key" IN (?1, ?2)',
-      variables: [Variable<String>(firstKey), Variable<String>(secondKey)],
-      updates: {this.appMeta},
-      updateKind: UpdateKind.delete,
-    );
   }
 
   Future<int> purgeAttempt(String id) {

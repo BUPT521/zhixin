@@ -9,7 +9,7 @@ import 'package:zhixin/data/db/schema.dart'
     show requiredColumns, schemaIndexNames, schemaTableNames;
 
 void main() {
-  test('drift 建出的库覆盖 schema 42 的全部表与必需列', () async {
+  test('drift 建出的库覆盖 schema 43 的全部表与必需列', () async {
     final db = AppDatabase.memory();
     addTearDown(db.close);
 

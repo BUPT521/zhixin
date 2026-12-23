@@ -124,7 +124,7 @@ class ConversationView {
   });
 
   final ConversationRecord? record;
-  final List<LearningGoal> goals;
+  final List<Tag> goals;
   final List<ChatMessage> messages;
   final bool hasOlder;
   final List<Question> questions;
@@ -530,7 +530,6 @@ class DiscussionService {
         return conversations.append(
           conversationId,
           role: MessageRole.user,
-          questionId: questionId,
           attemptId: attemptId,
           content: trimmed,
           imageHashes: ingested.refs,
@@ -580,13 +579,10 @@ class DiscussionService {
     if (userMessage == null) {
       throw const UserFailure('这条讨论还没有可以重新回答的问题');
     }
-    // 43 起聚焦信息以讨论的 attempt_id 为准（B20），消息 JSON 不再写入；
-    // 旧消息里还带着编号时继续兼容。
-    final attemptId = record.attemptId ?? userMessage.attemptId;
-    final questionId =
-        (attemptId == null ? null : await attempts?.byId(attemptId))
-            ?.questionId ??
-        userMessage.questionId;
+    final attemptId = record.attemptId;
+    final questionId = attemptId == null
+        ? null
+        : (await attempts?.byId(attemptId))?.questionId;
     return _answer(
       conversationId: conversationId,
       record: record,
@@ -706,7 +702,6 @@ class DiscussionService {
       return conversations.append(
         conversationId,
         role: MessageRole.assistant,
-        questionId: questionId,
         attemptId: attemptId,
         content: outcome.text,
         payload: ChatMessagePayload(
@@ -884,8 +879,7 @@ class DiscussionService {
   Future<String> acceptQuestionProposal({
     required String conversationId,
     required String messageId,
-    required QuestionProposalDraft proposal,
-    String? proposalId,
+    required String proposalId,
   }) async {
     final qRepo = questions;
     if (qRepo == null) throw const UserFailure('题库服务未启用');
@@ -905,12 +899,7 @@ class DiscussionService {
       }
       final items =
           message.payload?.questionProposals ?? const <ChatQuestionProposal>[];
-      final matches = items.where(
-        (item) => proposalId == null
-            ? item.stem == proposal.stem.trim()
-            : proposalId.isNotEmpty && item.id == proposalId,
-      );
-      final saved = matches.singleOrNull;
+      final saved = _matchQuestionProposal(items, proposalId);
       if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
       if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
       if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
@@ -990,7 +979,6 @@ class DiscussionService {
     required String messageId,
     required String proposalId,
     required String questionId,
-    String stem = '',
   }) async {
     final qRepo = questions;
     final aRepo = attempts;
@@ -1013,7 +1001,7 @@ class DiscussionService {
       }
       final items =
           message.payload?.questionProposals ?? const <ChatQuestionProposal>[];
-      final saved = _matchQuestionProposal(items, proposalId, stem);
+      final saved = _matchQuestionProposal(items, proposalId);
       if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
       if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
       if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
@@ -1068,7 +1056,6 @@ class DiscussionService {
     required String conversationId,
     required String messageId,
     required String proposalId,
-    String stem = '',
   }) async {
     final message = await conversations.messageById(messageId);
     if (message == null ||
@@ -1079,15 +1066,13 @@ class DiscussionService {
     final saved = _matchQuestionProposal(
       message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
       proposalId,
-      stem,
     );
     if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
     if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
     if (saved.deferred) return;
     await conversations.updatePayload(
       messageId,
-      (current) =>
-          current.deferQuestionProposal(proposalId, stem: stem) ?? current,
+      (current) => current.deferQuestionProposal(proposalId) ?? current,
     );
   }
 
@@ -1100,7 +1085,6 @@ class DiscussionService {
     required String messageId,
     required String proposalId,
     required String newStem,
-    String stem = '',
   }) async {
     final trimmed = newStem.trim();
     if (trimmed.isEmpty) throw const UserFailure('题干不能为空');
@@ -1113,7 +1097,6 @@ class DiscussionService {
     final saved = _matchQuestionProposal(
       message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
       proposalId,
-      stem,
     );
     if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
     if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
@@ -1122,8 +1105,7 @@ class DiscussionService {
     await conversations.updatePayload(
       messageId,
       (current) =>
-          current.renameQuestionProposalStem(proposalId, trimmed, stem: stem) ??
-          current,
+          current.renameQuestionProposalStem(proposalId, trimmed) ?? current,
     );
   }
 
@@ -1133,7 +1115,6 @@ class DiscussionService {
     required String messageId,
     required String proposalId,
     required String imageHash,
-    String stem = '',
   }) async {
     final message = await conversations.messageById(messageId);
     if (message == null ||
@@ -1144,7 +1125,6 @@ class DiscussionService {
     final saved = _matchQuestionProposal(
       message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
       proposalId,
-      stem,
     );
     if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
     if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
@@ -1153,30 +1133,16 @@ class DiscussionService {
     await conversations.updatePayload(
       messageId,
       (current) =>
-          current.removeQuestionProposalImage(
-            proposalId,
-            imageHash,
-            stem: stem,
-          ) ??
-          current,
+          current.removeQuestionProposalImage(proposalId, imageHash) ?? current,
     );
   }
 
-  /// 按提案编号找原消息里的提案；没有编号的旧提案按题干匹配，歧义时返回空。
   static ChatQuestionProposal? _matchQuestionProposal(
     List<ChatQuestionProposal> items,
     String proposalId,
-    String stem,
-  ) {
-    final trimmedStem = stem.trim();
-    return items
-        .where(
-          (item) => proposalId.isNotEmpty
-              ? item.id == proposalId
-              : item.stem == trimmedStem,
-        )
-        .singleOrNull;
-  }
+  ) => proposalId.isEmpty
+      ? null
+      : items.where((item) => item.id == proposalId).singleOrNull;
 
   /// 把一条讨论消息转存成笔记（材料）；[targetNoteId] 非空时追加到那份笔记。
   ///

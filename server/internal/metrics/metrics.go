@@ -41,14 +41,10 @@ var llmFirstOutputBuckets = []float64{
 // BuildInfo describes static process metadata exported via zhixin_build_info.
 type BuildInfo struct {
 	GoVersion string
-	// SchemaVersion 是服务端认识的最新客户端库结构版本（ADR-0159）。
+	// SchemaVersion 是服务端要求的客户端库结构版本。
 	SchemaVersion int
-	// MinClientSchemaVersion 是仍然接受的最低客户端库结构版本。
-	MinClientSchemaVersion int
 	// SyncProtocolVersion 是 Sync v2 同步协议版本，与库结构版本分开演进。
 	SyncProtocolVersion int
-	// BackupSchemaVersion 是旧字段，与 SchemaVersion 同值，只保留一版过渡。
-	BackupSchemaVersion int
 }
 
 // DBStats mirrors the PostgreSQL connection pool snapshot exported as metrics.
@@ -405,10 +401,8 @@ func (r *Registry) WritePrometheus(out io.Writer) error {
 	// Build info
 	fmt.Fprintln(bw, "# HELP zhixin_build_info Static build and schema version information.")
 	fmt.Fprintln(bw, "# TYPE zhixin_build_info gauge")
-	fmt.Fprintf(bw, "zhixin_build_info{backup_schema_version=\"%d\",go_version=\"%s\",min_client_schema_version=\"%d\",schema_version=\"%d\",sync_protocol_version=\"%d\"} 1\n",
-		r.build.BackupSchemaVersion,
+	fmt.Fprintf(bw, "zhixin_build_info{go_version=\"%s\",schema_version=\"%d\",sync_protocol_version=\"%d\"} 1\n",
 		escapeLabel(r.build.GoVersion),
-		r.build.MinClientSchemaVersion,
 		r.build.SchemaVersion,
 		r.build.SyncProtocolVersion,
 	)

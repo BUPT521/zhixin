@@ -310,11 +310,6 @@ func TestServiceMailPauseAndConfigHelpers(t *testing.T) {
 	if s.globalSendLimits == nil || s.passwords != nil {
 		t.Fatal("unexpected setter state")
 	}
-	deadline := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	s.SetLegacyPasswordDeadline(deadline)
-	if !s.legacyPasswordDeadline.Equal(deadline) {
-		t.Fatal("deadline mismatch")
-	}
 	s.SetRegisterEmailDomains([]string{"bupt.cn", "example.edu"})
 	got := s.RegisterEmailDomains()
 	got[0] = "mutated.com"

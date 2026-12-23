@@ -40,7 +40,7 @@ func syncMetricOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "ok"
-	case errors.Is(err, ErrLegacyBaseline), errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged):
+	case errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged):
 		return "conflict"
 	case errors.Is(err, ErrStorageFull):
 		return "storage_full"
@@ -48,42 +48,29 @@ func syncMetricOutcome(err error) string {
 		return "not_found"
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrPushTooLarge), errors.Is(err, ErrPullTooLarge),
 		errors.Is(err, ErrRebaselineChunkTooLarge), errors.Is(err, ErrRebaselineTooLarge),
-		errors.Is(err, ErrSchemaVersionOutOfRange):
+		errors.Is(err, ErrSchemaMismatch):
 		return "invalid"
 	default:
 		return "error"
 	}
 }
 
-// clientSchemaVersion 取得本次请求上报的客户端库结构版本；缺失按旧客户端处理，
-// 仍然要求落在服务端当前接受的区间内（ADR-0159）。
-func (h *Handler) clientSchemaVersion(v *int) int {
-	if v == nil {
-		return LegacySchemaVersion
-	}
-	return *v
-}
-
-// writeSchemaRange 在版本越界时返回当前区间，客户端据此提示升级应用或等待
-// 服务端更新。越界请求同样计入同步指标，便于观察升级窗口里的版本分布。
-func (h *Handler) writeSchemaRange(w http.ResponseWriter, r *http.Request, operation string) {
+func (h *Handler) writeSchemaMismatch(w http.ResponseWriter, r *http.Request, operation string) {
 	h.metrics.IncSyncOperation(operation, "invalid")
-	rg := h.svc.SchemaRange()
 	httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
-		fmt.Sprintf("client schema version must be between %d and %d", rg.Min, rg.Max),
+		fmt.Sprintf("client schema version must be %d", h.svc.ClientSchemaVersion()),
 		map[string]any{
-			"resource":                  "sync",
-			"reason":                    "schema_range",
-			"schema_version":            rg.Max,
-			"min_client_schema_version": rg.Min,
+			"resource":       "sync",
+			"reason":         "schema_mismatch",
+			"schema_version": h.svc.ClientSchemaVersion(),
 		})
 }
 
 func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2SyncStateParams) {
 	p := auth.MustPrincipal(r.Context())
-	version := h.clientSchemaVersion(params.XSchemaVersion)
+	version := params.XSchemaVersion
 	if err := h.svc.CheckSchemaVersion(version); err != nil {
-		h.writeSchemaRange(w, r, "state")
+		h.writeSchemaMismatch(w, r, "state")
 		return
 	}
 	state, err := h.svc.State(r.Context(), p.UserID)
@@ -95,11 +82,10 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 		h.recordDevice(r.Context(), p.UserID, deviceID, -1, version)
 	}
 	out := api.SyncState{
-		Head:                   state.Head,
-		Generation:             state.Generation,
-		SchemaVersion:          h.svc.ClientSchemaVersion(),
-		MinClientSchemaVersion: h.svc.MinClientSchemaVersion(),
-		SyncProtocolVersion:    h.svc.SyncProtocolVersion(),
+		Head:                state.Head,
+		Generation:          state.Generation,
+		SchemaVersion:       h.svc.ClientSchemaVersion(),
+		SyncProtocolVersion: h.svc.SyncProtocolVersion(),
 	}
 	if !state.UpdatedAt.IsZero() {
 		at := state.UpdatedAt
@@ -110,8 +96,8 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 
 func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2SyncPushParams) {
 	p := auth.MustPrincipal(r.Context())
-	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r, "push")
+	if err := h.svc.CheckSchemaVersion(params.XSchemaVersion); err != nil {
+		h.writeSchemaMismatch(w, r, "push")
 		return
 	}
 	var in api.PostV2SyncPushJSONRequestBody
@@ -158,9 +144,9 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 
 func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2SyncPullParams) {
 	p := auth.MustPrincipal(r.Context())
-	version := h.clientSchemaVersion(params.XSchemaVersion)
+	version := params.XSchemaVersion
 	if err := h.svc.CheckSchemaVersion(version); err != nil {
-		h.writeSchemaRange(w, r, "pull")
+		h.writeSchemaMismatch(w, r, "pull")
 		return
 	}
 	pos := httpx.Deref(params.AfterSeq, 0)
@@ -218,8 +204,8 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 
 func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {
 	p := auth.MustPrincipal(r.Context())
-	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r, "rebaseline")
+	if err := h.svc.CheckSchemaVersion(params.XSchemaVersion); err != nil {
+		h.writeSchemaMismatch(w, r, "rebaseline")
 		return
 	}
 	var in api.PostV2SyncRebaselineJSONRequestBody
@@ -249,8 +235,8 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 
 func (h *Handler) RebaselineStart(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineStartParams) {
 	p := auth.MustPrincipal(r.Context())
-	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r, "rebaseline_start")
+	if err := h.svc.CheckSchemaVersion(params.XSchemaVersion); err != nil {
+		h.writeSchemaMismatch(w, r, "rebaseline_start")
 		return
 	}
 	var in api.PostV2SyncRebaselineStartJSONRequestBody
@@ -295,8 +281,8 @@ func (h *Handler) RebaselineStart(w http.ResponseWriter, r *http.Request, params
 
 func (h *Handler) RebaselineChunk(w http.ResponseWriter, r *http.Request, sessionID uuid.UUID, params api.PostV2SyncRebaselineSessionIdChunkParams) {
 	p := auth.MustPrincipal(r.Context())
-	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r, "rebaseline_chunk")
+	if err := h.svc.CheckSchemaVersion(params.XSchemaVersion); err != nil {
+		h.writeSchemaMismatch(w, r, "rebaseline_chunk")
 		return
 	}
 	var in api.PostV2SyncRebaselineSessionIdChunkJSONRequestBody
@@ -322,8 +308,8 @@ func (h *Handler) RebaselineChunk(w http.ResponseWriter, r *http.Request, sessio
 
 func (h *Handler) RebaselineCommit(w http.ResponseWriter, r *http.Request, sessionID uuid.UUID, params api.PostV2SyncRebaselineSessionIdCommitParams) {
 	p := auth.MustPrincipal(r.Context())
-	if err := h.svc.CheckSchemaVersion(h.clientSchemaVersion(params.XSchemaVersion)); err != nil {
-		h.writeSchemaRange(w, r, "rebaseline_commit")
+	if err := h.svc.CheckSchemaVersion(params.XSchemaVersion); err != nil {
+		h.writeSchemaMismatch(w, r, "rebaseline_commit")
 		return
 	}
 	deviceID, _ := ValidateDeviceID(params.XDeviceId)
@@ -345,15 +331,12 @@ func (h *Handler) RebaselineCommit(w http.ResponseWriter, r *http.Request, sessi
 
 func (h *Handler) Devices(w http.ResponseWriter, r *http.Request, params api.GetV1SyncDevicesParams) {
 	p := auth.MustPrincipal(r.Context())
+	if err := h.svc.CheckSchemaVersion(params.XSchemaVersion); err != nil {
+		h.writeSchemaMismatch(w, r, "devices")
+		return
+	}
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		// 只打开账号页、还没有同步的设备也会走到这里，把客户端上报的版本记进
-		// 名册；没有上报时保持原值。这里不做区间校验：名册是只读视图，拒绝会让
-		// 账号页打不开。
-		version := 0
-		if params.XSchemaVersion != nil && *params.XSchemaVersion > 0 {
-			version = *params.XSchemaVersion
-		}
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1, version)
+		h.recordDevice(r.Context(), p.UserID, deviceID, -1, params.XSchemaVersion)
 	}
 	devices, err := h.svc.Devices(r.Context(), p.UserID)
 	if err != nil {
@@ -407,8 +390,7 @@ func SuppressRosterWrite(ctx context.Context) context.Context {
 	return context.WithValue(ctx, rosterWriteKey{}, true)
 }
 
-// recordDevice 更新设备名册。schemaVersion 为 0 表示这次请求没有上报结构版本，
-// 名册保留这台设备此前记录的版本。
+// recordDevice 记录通过结构版本校验的设备。
 func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) {
 	if RosterWriteSuppressed(ctx) {
 		return
@@ -431,9 +413,6 @@ func (h *Handler) writeSyncProblem(w http.ResponseWriter, r *http.Request, err e
 	switch {
 	case errors.Is(err, ErrInvalid):
 		status, code, detail = http.StatusBadRequest, httpx.CodeInvalidRequest, invalidDetail
-	case errors.Is(err, ErrLegacyBaseline):
-		status, code, detail = http.StatusConflict, httpx.CodeConflict, "replace legacy baseline from upgraded device first"
-		extra = map[string]any{"reason": "legacy_baseline"}
 	case errors.Is(err, ErrBaselineChanged):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict, "cloud state changed; confirm replacement again"
 		extra = map[string]any{"reason": "baseline_changed"}

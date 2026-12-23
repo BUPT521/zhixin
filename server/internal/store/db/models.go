@@ -223,12 +223,6 @@ type PdfPageCache struct {
 	CreatedAt pgtype.Timestamptz
 }
 
-type SchemaMigration struct {
-	Version   int32
-	Name      string
-	AppliedAt pgtype.Timestamptz
-}
-
 type ServerInstall struct {
 	ID            int32
 	InstallID     string
@@ -257,11 +251,10 @@ type SessionRefreshUsed struct {
 }
 
 type SyncAccount struct {
-	LegacyBaseline bool
-	UserID         string
-	Head           int64
-	Generation     int32
-	UpdatedAt      pgtype.Timestamptz
+	UserID     string
+	Head       int64
+	Generation int32
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type SyncDevice struct {

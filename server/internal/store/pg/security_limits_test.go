@@ -25,7 +25,7 @@ func securityStore(t *testing.T) *Store {
 	return st
 }
 
-func TestMergedPayloadBudgetRollback(t *testing.T) {
+func TestReplacementPayloadBudgetRollback(t *testing.T) {
 	st := securityStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -35,9 +35,9 @@ func TestMergedPayloadBudgetRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	row.UpdatedAt = now.Add(time.Second)
-	row.Payload[2] = 'b'
+	row.Payload = []byte(fmt.Sprintf("{%q:%q}", "b", strings.Repeat("x", syncsvc.MaxRowBytes)))
 	if _, err := st.Push(ctx, "u", 1, []syncsvc.RowInput{row}, ""); !errors.Is(err, syncsvc.ErrPushTooLarge) {
-		t.Fatalf("oversize merge: %v", err)
+		t.Fatalf("oversize replacement: %v", err)
 	}
 	page, err := st.PullPage(ctx, "u", 0, 1, 10, syncsvc.MaxRowBytes)
 	if err != nil || page.Head != 1 || len(page.Rows) != 1 || page.Rows[0].Payload[2] != 'a' {

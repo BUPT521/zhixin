@@ -27,7 +27,7 @@ class TaskRepository {
   ) => transaction == null ? _tx.run(action) : action(transaction);
 
   /// 常用标签按原课程的领域模型返回，界面字段保持不变。
-  static LearningGoal goalFromRow(TagRow row) => LearningGoal(
+  static Tag goalFromRow(TagRow row) => Tag(
     id: row.id,
     title: row.name,
     targetDate: row.targetDate,
@@ -78,18 +78,18 @@ class TaskRepository {
 
   // ---- 常用标签（原课程） ----
 
-  Future<List<LearningGoal>> activeGoals() async {
+  Future<List<Tag>> activeGoals() async {
     final rows = await _db.selectGenerated((db) => db.activeGoals().get());
     return rows.map(goalFromRow).toList(growable: false);
   }
 
-  Future<List<LearningGoal>> goals() async {
+  Future<List<Tag>> goals() async {
     final rows = await _db.selectGenerated((db) => db.goals().get());
     return rows.map(goalFromRow).toList(growable: false);
   }
 
   /// 全部活跃标签，常用在前、名称升序；多选标签选择器与“未使用标签”使用。
-  Future<List<LearningGoal>> allTags() async {
+  Future<List<Tag>> allTags() async {
     final rows = await _db.selectGenerated((db) => db.allActiveTags().get());
 
     return rows.map(goalFromRow).toList(growable: false);
@@ -105,17 +105,14 @@ class TaskRepository {
   /// 最近使用的标签，按更新时间倒序，最多 [limit] 个。
   ///
   /// 模型上下文的 `system.tags_header` 只列这一批，几百个细标签不整份送进去。
-  Future<List<LearningGoal>> recentTags({int limit = 20}) async {
+  Future<List<Tag>> recentTags({int limit = 20}) async {
     if (limit <= 0) return const [];
     final rows = await _db.selectGenerated((db) => db.recentTags(limit).get());
 
     return rows.map(goalFromRow).toList(growable: false);
   }
 
-  Future<LearningGoal?> goalById(
-    String id, {
-    WriteTransaction? transaction,
-  }) async {
+  Future<Tag?> goalById(String id, {WriteTransaction? transaction}) async {
     final executor = writeExecutor(transaction, _db);
     final row = await executor.selectGenerated(
       (db) => db.goalById(id).getSingleOrNull(),
@@ -386,8 +383,7 @@ class TaskRepository {
 }
 
 /// 待办开始时间的读取（清单 B10）：只选日期时是 `YYYY-MM-DD`，读成设备本地
-/// 当天零点；选了时刻时是 UTC 毫秒时刻，按时刻读回。42 的旧数据都是时刻写法，
-/// 长度不是 10 时照旧按时刻处理。
+/// 当天零点，选了时刻时是 UTC 毫秒时刻，按时刻读回。
 DateTime? _planStartAt(String? value) {
   final text = value?.trim();
   if (text == null || text.isEmpty) return null;

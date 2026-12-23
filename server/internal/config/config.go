@@ -134,11 +134,6 @@ type Config struct {
 	Argon2MemoryBudgetMiB int
 	// MaxSessionsPerUser 是每个账号保留的会话数上限，新登录超过时删最旧的。
 	MaxSessionsPerUser int
-	// LegacyPasswordDeadline 是旧 Argon2id 参数摘要的最后升级期限
-	// （ZHIXIN_LEGACY_PASSWORD_DEADLINE，RFC3339）；零值表示不设期限。到期之后
-	// 旧摘要的密码登录在密码校验通过后返回 403 password_upgrade_required，
-	// 用户改走邮箱验证码登录并重设密码。
-	LegacyPasswordDeadline time.Time
 	// RateLimitKeys 是每个进程内限流器保留的最大桶数；超过时清理空闲桶或淘汰
 	// 最久未用的键，避免按地址分桶的表无限增长。
 	RateLimitKeys int
@@ -679,16 +674,6 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 			errs = append(errs, fmt.Errorf("ZHIXIN_SECRET_KEY_PREVIOUS: %w", err))
 		}
 		cfg.SecretKeyPrevious = key
-	}
-	// 旧密码摘要的升级截止时间只接受 RFC3339；空表示不设截止，写错时拒绝启动，
-	// 避免把拼错的时间静默当成“没有截止”。
-	if raw := get("ZHIXIN_LEGACY_PASSWORD_DEADLINE", ""); raw != "" {
-		deadline, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			errs = append(errs, errors.New("ZHIXIN_LEGACY_PASSWORD_DEADLINE: want an RFC3339 timestamp such as 2027-01-01T00:00:00Z"))
-		} else {
-			cfg.LegacyPasswordDeadline = deadline
-		}
 	}
 	if cfg.S3.Configured() {
 		if !cfg.S3.UseSSL && !isLoopbackHost(endpointHost(cfg.S3.Endpoint)) {

@@ -177,8 +177,7 @@ class ActionReceiptRepository {
 
   /// 撤销载荷是否指向 [table] 里编号为 [rowId] 的一行；损坏的载荷不算命中。
   ///
-  /// 回执只认“前后像”（清单 B14）：目标行写在 `changes` 里，旧格式在 43 升级
-  /// 时已经清空，读取端不再兼容。
+  /// 回执在 changes 中记录目标行的前后像。
   static bool _targetsRow(String payload, String table, String rowId) {
     try {
       final decoded = jsonDecode(payload);

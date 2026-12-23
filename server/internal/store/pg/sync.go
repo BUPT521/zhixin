@@ -54,9 +54,6 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 	if err != nil {
 		return syncsvc.PushResult{}, err
 	}
-	if locked.LegacyBaseline {
-		return syncsvc.PushResult{}, syncsvc.ErrLegacyBaseline
-	}
 	if clientGen != int64(locked.Generation) {
 		return syncsvc.PushResult{
 			Head:       locked.Head,
@@ -109,12 +106,11 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 	}
 	if deviceID != "" {
 		if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
-			UserID:    userID,
-			DeviceID:  deviceID,
-			SyncedSeq: 0,
-			Head:      head,
-			// 推送不携带结构版本时保留名册里已有的记录。
-			SchemaVersion: 0,
+			UserID:        userID,
+			DeviceID:      deviceID,
+			SyncedSeq:     0,
+			Head:          head,
+			SchemaVersion: syncsvc.ClientSchemaVersion,
 		}); err != nil {
 			return syncsvc.PushResult{}, err
 		}
@@ -221,9 +217,6 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 	}
 	if err != nil {
 		return syncsvc.PullPage{}, err
-	}
-	if acc.LegacyBaseline {
-		return syncsvc.PullPage{}, syncsvc.ErrLegacyBaseline
 	}
 	gen := int64(acc.Generation)
 	if clientGen > gen {
@@ -388,12 +381,11 @@ func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected
 	}
 	if deviceID != "" {
 		if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
-			UserID:    userID,
-			DeviceID:  deviceID,
-			SyncedSeq: head,
-			Head:      head,
-			// 重建同样不携带结构版本，名册保留这台设备此前上报的值。
-			SchemaVersion: 0,
+			UserID:        userID,
+			DeviceID:      deviceID,
+			SyncedSeq:     head,
+			Head:          head,
+			SchemaVersion: syncsvc.ClientSchemaVersion,
 		}); err != nil {
 			return syncsvc.RebaselineResult{}, err
 		}
@@ -658,7 +650,7 @@ func (s *Store) RebaselineCommit(ctx context.Context, userID, sessionID, deviceI
 			DeviceID:      deviceID,
 			SyncedSeq:     head,
 			Head:          head,
-			SchemaVersion: 0,
+			SchemaVersion: syncsvc.ClientSchemaVersion,
 		}); err != nil {
 			return syncsvc.RebaselineResult{}, err
 		}

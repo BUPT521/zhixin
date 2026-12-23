@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
@@ -517,30 +515,6 @@ void main() {
     expect(recorded.single, contains('关闭旧索引失败'));
   });
 
-  test('旧版目录删不掉时留到下一次打开，刷新本身照常完成', () async {
-    final dir = await Directory.systemTemp.createTemp('zhixin_index_legacy');
-    final legacy = Directory(p.join(dir.path, 'text'));
-    await legacy.create();
-    final blocked = _BlockedDirectory(legacy);
-
-    final r = await _buildRig(indexPath: dir.path);
-    addTearDown(() async {
-      await r.close();
-      if (dir.existsSync()) await dir.delete(recursive: true);
-    });
-
-    // Linux 允许删除已打开的文件，直接模拟旧目录删除失败。
-    final outer = Zone.current;
-    final refreshed = await IOOverrides.runZoned(
-      () => r.service.refresh(),
-      createDirectory: (path) =>
-          path == legacy.path ? blocked : outer.run(() => Directory(path)),
-    );
-    expect(blocked.deleteAttempted, isTrue);
-    expect(refreshed.failed, 0);
-    expect(legacy.existsSync(), isTrue, reason: '占用中的旧目录留到下一次清理');
-  });
-
   test('刷新之后再读规模直接复用已打开的句柄', () async {
     final r = await _buildRig();
     addTearDown(r.close);
@@ -691,20 +665,4 @@ void main() {
       isTrue,
     );
   });
-}
-
-class _BlockedDirectory extends Fake implements Directory {
-  _BlockedDirectory(this.directory);
-
-  final Directory directory;
-  bool deleteAttempted = false;
-
-  @override
-  bool existsSync() => directory.existsSync();
-
-  @override
-  void deleteSync({bool recursive = false}) {
-    deleteAttempted = true;
-    throw FileSystemException('目录被占用', directory.path);
-  }
 }

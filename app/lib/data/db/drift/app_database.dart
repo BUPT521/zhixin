@@ -2,6 +2,8 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 
 import '../../../domain/rules/schema_version.dart';
+import '../../../domain/rules/time_format.dart';
+import '../../../domain/rules/time_policy.dart';
 import '../sqlite_settings.dart';
 import 'tables.dart';
 
@@ -51,15 +53,18 @@ void registerDatabaseCloseHook(Object key, void Function() hook) {
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase(super.executor) {
+  AppDatabase(super.executor, {this.clock = systemClock}) {
     openSites[this] = _callSite();
   }
 
   /// 测试与探针使用；真机由 `NativeDatabase(File)` 打开库文件。
-  AppDatabase.memory()
-    : super(NativeDatabase.memory(setup: configureZhixinSqliteDatabase)) {
-    openSites[this] = _callSite();
-  }
+  AppDatabase.memory({Clock clock = systemClock})
+    : this(
+        NativeDatabase.memory(setup: configureZhixinSqliteDatabase),
+        clock: clock,
+      );
+
+  final Clock clock;
 
   @override
   Future<void> close() async {
@@ -74,12 +79,24 @@ class AppDatabase extends _$AppDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
+      // SQLite 用 0 表示未设版本；只有真正的空库才可以初始化。
+      final objects = await customSelect(
+        "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1",
+      ).get();
+      if (objects.isNotEmpty) {
+        throw StateError('本地数据库没有版本信息，已停止打开并保留原库');
+      }
       await m.createAll();
+      final now = formatDateTime(clock());
+      await saveAppMetadata('schema_version', '$zhixinSchemaVersion', now);
+      await saveAppMetadata(
+        syncProtocolVersionMetaKey,
+        '$zhixinSyncProtocolVersion',
+        now,
+      );
     },
     onUpgrade: (m, from, to) async {
-      // 旧库必须先在 upgradeClientDatabaseIfNeeded 里完成投影升级并保留
-      // 原库；走到这里说明有调用绕过了升级入口，不能改走删表重建。
-      throw StateError('本地数据库结构 v$from 没有经过无损升级入口，已停止打开并保留原库');
+      throw StateError('本地数据库是 v$from，当前只接受 v$to，已停止打开并保留原库');
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');

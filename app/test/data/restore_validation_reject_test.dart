@@ -18,12 +18,6 @@ void main() {
     dir = await Directory.systemTemp.createTemp('zhixin_restore_check_');
     seededPath = p.join(dir.path, 'seeded.db');
     final db = await openZhixinDatabase(path: seededPath);
-    // 预置同步水位：空库首次打开不会写下它，副本再打开时才会去查所有业务表，
-    // 那样缺少表的包会先在打开阶段失败，测不到表结构核对这一支。
-    await db.execute(
-      "INSERT OR REPLACE INTO app_meta (key, value, updated_at) "
-      "VALUES ('hlc_last_ms', '0', '2026-12-20 09:00:00')",
-    );
     await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
     await db.close();
   });
@@ -128,14 +122,28 @@ void main() {
     await expectRejected(path, category: '表结构', detail: '数据库缺少表 question');
   });
 
-  test('库在按当前结构打开时失败，说明是打开阶段失败', () async {
-    final path = copyAs('open-fails.db');
-    // 没有同步水位时，打开会查所有业务表来补算水位，少了 question 就打开失败。
-    tamper(path, (db) {
-      db.execute('DROP TABLE question');
-      db.execute("DELETE FROM app_meta WHERE key = 'hlc_last_ms'");
-    });
-    await expectRejected(path, category: '打开', detail: '打开数据包中的数据库时失败');
+  test('恢复预检拒绝未登记的列', () async {
+    final path = copyAs('extra-column.db');
+    tamper(
+      path,
+      (db) => db.execute('ALTER TABLE question ADD COLUMN extra TEXT'),
+    );
+    await expectRejected(
+      path,
+      category: '表结构',
+      detail: 'question 含有未知字段 extra',
+    );
+  });
+
+  test('恢复预检拒绝其他同步协议版本', () async {
+    final path = copyAs('protocol.db');
+    tamper(
+      path,
+      (db) => db.execute(
+        "UPDATE app_meta SET value = '0' WHERE key = 'sync_protocol_version'",
+      ),
+    );
+    await expectRejected(path, category: '版本', detail: '同步协议版本与当前版本不一致');
   });
 
   test('app_meta 记录的版本与结构版本不一致时拒绝', () async {

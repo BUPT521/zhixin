@@ -1,27 +1,21 @@
 -- 知新 API 后端 · PostgreSQL 表结构（ADR-0009）
 --
--- 新库直接按本文件建表并写入 schema_migrations 与 server_install 标记；已有库通过
--- internal/store/migrations/ 下的编号迁移脚本升级（ADR-0102、Z12）。
+-- 新库一次执行本文件，服务启动时只核对现有结构。
 -- 服务端不解析学习内容：同步行 payload 按客户端提交原样保存。Sync v2 一侧的表是
 -- sync_account（每账号一行：head 与 generation）、sync_row（行级 LWW 结果与永久
 -- 轻量墓碑）、sync_device（设备名册，登记别名、同步位置与设备上报的库结构版本）与
 -- sync_rebaseline_session、sync_rebaseline_staging（两阶段分块重建的暂存会话与
--- 暂存行）；未引用附件的回收按合并后载荷生成的 sync_row_asset 判断。
+-- 暂存行）；未引用附件的回收按胜出行载荷生成的 sync_row_asset 判断。
 
--- 服务端迁移记录（Z12、ADR-0102）：按编号记录已经执行过的 SQL 迁移文件。
-CREATE TABLE schema_migrations (
-  version     INTEGER PRIMARY KEY CHECK (version > 0),
-  name        TEXT NOT NULL,
-  applied_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- 实例建库标记（Z10）：随建库或首次迁移写入一行；对象存储对账开始前核对这一行，
+-- 实例建库标记（Z10）随建库写入，对象存储对账开始前核对这一行，
 -- 避免刚建好的空库或错连的空库在有少量数据时误删共享存储桶里的对象。
 CREATE TABLE server_install (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
   install_id      TEXT NOT NULL,
   initialized_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+INSERT INTO server_install (id, install_id) VALUES (1, gen_random_uuid()::text);
 
 -- 一个账号对应一个人的学习数据，登录凭据与联系方式分开放：密码留在这里，
 -- 登录方式（现在是邮箱）各在 user_identity 占一行（ADR-0038）。
@@ -121,7 +115,6 @@ CREATE INDEX api_key_by_user ON api_key(user_id, created_at DESC);
 -- 初值为 1，每次从整库备份恢复覆盖云端或清除重建时递增 1；updated_at 记录最后推进
 -- 时刻。推送与重基线在同一事务中以 FOR UPDATE 锁住本行串行推进序号。
 CREATE TABLE sync_account (
-  legacy_baseline BOOLEAN NOT NULL DEFAULT false,
   user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
   head        BIGINT NOT NULL DEFAULT 0,
   generation  INTEGER NOT NULL DEFAULT 1,
@@ -129,10 +122,8 @@ CREATE TABLE sync_account (
 );
 
 -- 账号同步业务行与永久轻量软删除墓碑（Sync v2）：同一主键只保留最新一行或墓碑，
--- 拉取按 (user_id, server_seq) 游标分页读取。活跃行写入胜出时按 jsonb || 做顶层
--- 按键合并，同键以来行为准，其余键与未知键保留，结构只加不改；deleted_at 非空时
--- payload 整行置为 NULL，不保存业务正文也不与历史载荷合并。时间戳由客户端 UTC
--- 毫秒 ISO-8601 解析为 TIMESTAMPTZ 比较胜出。
+-- 拉取按 (user_id, server_seq) 游标分页读取。胜出的活跃行替换整份载荷，墓碑的 payload 为 NULL。
+-- 服务端将客户端的 UTC 毫秒时间戳解析为 TIMESTAMPTZ 后比较。
 CREATE TABLE sync_row (
   user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   table_name  TEXT NOT NULL,
@@ -189,7 +180,7 @@ BEGIN
 END;
 $$;
 
--- AFTER 读取 ON CONFLICT 合并后的载荷，旧设备未提交的附件列仍然有效。
+-- AFTER 读取胜出行的完整载荷并重建该行的附件引用。
 CREATE OR REPLACE FUNCTION refresh_sync_row_assets() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -211,14 +202,14 @@ AFTER INSERT OR UPDATE OF payload, deleted_at ON sync_row
 FOR EACH ROW EXECUTE FUNCTION refresh_sync_row_assets();
 
 -- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标、
--- 设备上报的客户端库结构版本（ADR-0159，0 表示尚未上报）与首次、最近出现时间。
+-- 设备上报的客户端库结构版本与首次、最近出现时间。
 -- Sync v2 不再维护快照压缩门槛列。清空云端数据时整表清掉，删号按外键级联。
 CREATE TABLE sync_device (
   user_id     TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   device_id   TEXT NOT NULL,
   alias       TEXT NOT NULL DEFAULT '',
   synced_seq  BIGINT NOT NULL DEFAULT 0,
-  schema_version INTEGER NOT NULL DEFAULT 0 CHECK (schema_version >= 0),
+  schema_version INTEGER NOT NULL CHECK (schema_version > 0),
   first_seen  TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, device_id)
@@ -459,7 +450,7 @@ CREATE INDEX nowpay_charge_retry_idx
 -- 账号删除时解除关联而不删行，留作对账。
 CREATE TABLE nowpay_purchase (
   out_request_no    TEXT PRIMARY KEY,
-  client_request_no TEXT NOT NULL DEFAULT '',
+  client_request_no TEXT NOT NULL CHECK (client_request_no <> ''),
   user_id           TEXT REFERENCES app_user(id) ON DELETE SET NULL,
   sku_id            TEXT NOT NULL DEFAULT '',
   state             TEXT NOT NULL DEFAULT 'ready'
@@ -473,7 +464,7 @@ CREATE INDEX nowpay_purchase_user_created_idx
   ON nowpay_purchase (user_id, created_at DESC) WHERE user_id IS NOT NULL;
 CREATE UNIQUE INDEX nowpay_purchase_client_request_idx
   ON nowpay_purchase (user_id, client_request_no)
-  WHERE user_id IS NOT NULL AND client_request_no <> '';
+  WHERE user_id IS NOT NULL;
 
 -- 即刻收积分余额的本地副本（ADR-0069、ADR-0073）。额度预留按免费额度之外的这份
 -- 余额放行，请求路径上因此不必调用即刻收：查询余额、购买页刷新与每次核销的结果都
@@ -552,13 +543,11 @@ CREATE TABLE llm_route (
   weight          INTEGER NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 1000),
   max_batch       INTEGER NOT NULL DEFAULT 0 CHECK (max_batch BETWEEN 0 AND 2048),
   enabled         BOOLEAN NOT NULL DEFAULT true,
-  -- 能力标记：管理员按实际调用核对过才保留为 true，请求带图片或工具声明时只走
-  -- 具备对应能力的候选。默认按支持处理，与加筛选之前的行为一致。
-  supports_tools  BOOLEAN NOT NULL DEFAULT true,
-  supports_images BOOLEAN NOT NULL DEFAULT true,
+  -- 管理员核对实际调用后才启用对应能力。
+  supports_tools  BOOLEAN NOT NULL DEFAULT false,
+  supports_images BOOLEAN NOT NULL DEFAULT false,
   -- 路由单价，单位微元每百万 token（1 元 = 1000000 微元，ADR-0072）。聊天路由填
   -- input_price、cached_input_price 与 output_price；嵌入路由只填 input_price。
-  -- 第一步允许为空以兼容存量迁移与后台填写，第二步起切换为启动强制校验。
   cached_input_price BIGINT CHECK (cached_input_price >= 0),
   input_price        BIGINT CHECK (input_price >= 0),
   output_price       BIGINT CHECK (output_price >= 0),

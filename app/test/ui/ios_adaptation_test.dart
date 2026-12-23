@@ -2083,10 +2083,7 @@ void main() {
             record: null,
             hasMessages: true,
             sending: false,
-            answering: false,
-            onStartAnswering: () {},
             onShowSource: () {},
-            onStartStudyPlan: () {},
           ),
           child: Builder(
             builder: (context) => ListView(

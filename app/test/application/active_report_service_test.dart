@@ -95,7 +95,7 @@ void main() {
     final client = MockClient((request) async {
       requests++;
       body = (jsonDecode(request.body) as Map).cast<String, Object?>();
-      return http.Response('', 204);
+      return telemetryOk(DateTime(2026, 11, 17 + requests, 9, 30));
     });
     await store.markNoticeSeen();
     await store.setEnabled(true);
@@ -122,7 +122,7 @@ void main() {
     var requests = 0;
     final client = MockClient((request) async {
       requests++;
-      return http.Response('', 204);
+      return telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
 
     await service(client: client).reportIfDue(); // 没看过说明
@@ -142,7 +142,7 @@ void main() {
       requests++;
       return requests == 1
           ? http.Response('{"code":"internal"}', 500)
-          : http.Response('', 204);
+          : telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
     await store.markNoticeSeen();
     await store.setEnabled(true);
@@ -153,7 +153,9 @@ void main() {
   });
 
   test('首次说明的选择写进本机状态', () async {
-    final client = MockClient((request) async => http.Response('', 204));
+    final client = MockClient(
+      (request) async => telemetryOk(DateTime(2026, 11, 18, 9, 30)),
+    );
     await service(client: client).completeNotice(enabled: false);
     expect(await store.enabled(), isFalse);
     expect(await store.noticeSeen(), isTrue);
@@ -168,7 +170,9 @@ void main() {
   });
 
   test('统一开关默认关闭，打开后同时允许匿名统计与崩溃上报', () async {
-    final client = MockClient((request) async => http.Response('', 204));
+    final client = MockClient(
+      (request) async => telemetryOk(DateTime(2026, 11, 18, 9, 30)),
+    );
     final report = service(client: client);
 
     expect(await store.enabled(), isFalse, reason: '内测包与公开包统一默认关闭');
@@ -184,7 +188,9 @@ void main() {
   });
 
   test('写开关失败时崩溃上报标记回到原值', () async {
-    final client = MockClient((request) async => http.Response('', 204));
+    final client = MockClient(
+      (request) async => telemetryOk(DateTime(2026, 11, 18, 9, 30)),
+    );
     final report = service(client: client);
     // 把开关文件的位置占成目录，写入一定失败。
     await Directory(store.path).create(recursive: true);
@@ -212,6 +218,21 @@ void main() {
     final diagnostics = File(p.join(directory.path, CrashLog.fileName));
     expect(await diagnostics.exists(), isTrue);
     expect(await diagnostics.readAsString(), contains('telemetry_report'));
+  });
+
+  test('缺少服务端回执时不按本机日期登记，也不标记功能位已发送', () async {
+    await store.saveNotice(enabled: true);
+    await store.recordFeature('2026-11-18', 'library');
+    var requests = 0;
+    final client = MockClient((request) async {
+      requests++;
+      return http.Response('', 204);
+    });
+    await service(client: client).reportIfDue();
+    expect(requests, 2);
+    expect(await store.lastReportDay(), isNull);
+    expect(await store.lastReportDayEndsAtMs(), isNull);
+    expect(await store.unreportedFeatures('2026-11-18'), {'library'});
   });
 
   test('失败两次之后，下一次触发可以重新上报并记下当天', () async {
@@ -326,7 +347,7 @@ void main() {
     final client = MockClient((request) async {
       paths.add(request.url.path);
       bodies.add((jsonDecode(request.body) as Map).cast<String, Object?>());
-      return http.Response('', 204);
+      return telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
     await store.markNoticeSeen();
     await store.setEnabled(true);
@@ -398,7 +419,7 @@ void main() {
     final paths = <String>[];
     final client = MockClient((request) async {
       paths.add(request.url.path);
-      return http.Response('', 204);
+      return telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
     await store.markNoticeSeen();
     await store.setEnabled(true);
@@ -433,7 +454,7 @@ void main() {
     var requests = 0;
     final client = MockClient((request) async {
       requests++;
-      return http.Response('', 204);
+      return telemetryOk(DateTime(2026, 11, 18, 9, 30));
     });
     final report = service(client: client);
 

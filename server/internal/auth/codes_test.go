@@ -113,8 +113,8 @@ func TestIdentityVerificationFlow(t *testing.T) {
 	if err := s.ConfirmIdentityVerification(ctx, p, id, "000000"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("wrong code: %v", err)
 	}
-	if err := s.ConfirmIdentityVerification(ctx, p, id, code); !errors.Is(err, ErrPasswordUpgradeRequired) {
-		t.Fatalf("legacy confirmation: %v", err)
+	if err := s.ConfirmIdentityVerification(ctx, p, id, code); !errors.Is(err, ErrContactUnverified) {
+		t.Fatalf("unverified confirmation: %v", err)
 	}
 	fresh, err := s.Authenticate(ctx, tok.AccessToken)
 	if err != nil || fresh.ContactVerified {
@@ -196,7 +196,7 @@ func TestPasswordResetRevokesSessions(t *testing.T) {
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); !errors.Is(err, ErrPasswordUpgradeRequired) {
+	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); !errors.Is(err, ErrContactUnverified) {
 		t.Fatal(err)
 	}
 
@@ -236,7 +236,7 @@ func TestPasswordResetCodeSingleUse(t *testing.T) {
 	if err := s.RequestIdentityVerification(ctx, p, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); !errors.Is(err, ErrPasswordUpgradeRequired) {
+	if err := s.ConfirmIdentityVerification(ctx, p, id, m.lastCode(t)); !errors.Is(err, ErrContactUnverified) {
 		t.Fatal(err)
 	}
 	if err := s.RequestPasswordReset(ctx, "student@example.com"); err != nil {

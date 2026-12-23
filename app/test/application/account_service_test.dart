@@ -198,8 +198,8 @@ void main() {
 
     final ready = await defaultAccount.checkServer();
     expect(ready.ready, isTrue);
-    expect(ready.schemaVersion, zhixinSyncProtocolVersion);
-    expect(ready.backupSchemaVersion, zhixinSchemaVersion);
+    expect(ready.protocolVersion, zhixinSyncProtocolVersion);
+    expect(ready.schemaVersion, zhixinSchemaVersion);
 
     await defaultAccount.register(
       identifier: 'default@example.com',
@@ -238,8 +238,8 @@ void main() {
     expect(quota.chatUsedPoints, 0);
   });
 
-  test('旧版服务端不带 kind 时按聊天模型处理，不认识的用途跳过', () {
-    expect(ServerModelKind.fromValue(null), ServerModelKind.chat);
+  test('模型缺少用途或用途未知时跳过', () {
+    expect(ServerModelKind.fromValue(null), isNull);
     expect(ServerModelKind.fromValue('embedding'), ServerModelKind.embedding);
     expect(ServerModelKind.fromValue('rerank'), isNull);
   });
@@ -830,16 +830,14 @@ void main() {
     expect(timers.single.isActive, isFalse, reason: '待执行的重试定时器取消');
   });
 
-  test('清除云端数据一次清空备份、提交序列与附件，账号还在', () async {
+  test('清除云端数据一次清空备份、同步行与附件，账号还在', () async {
     final snapshot = await account.register(
       identifier: 'e@example.com',
       password: 'password123',
       code: '123456',
     );
     final userId = snapshot.session!.userId;
-    server.commits[userId] = [
-      {'request_id': 'r1', 'seq': 1},
-    ];
+    server.putSyncedTag(userId);
     server.backups[userId] = [
       FakeBackup(
         meta: {'id': 'backup-1', 'sha256': '', 'size': 0},
@@ -851,7 +849,9 @@ void main() {
     };
     await account.clearCloudData(password: 'password1');
     expect(server.cloudClearRequests, 1);
-    expect(server.commits[userId], isEmpty);
+    expect(server.v2Rows[userId], isNull);
+    expect(server.v2HeadOf(userId), 0);
+    expect(server.v2GenOf(userId), 2);
     expect(server.backups[userId], isNull);
     expect(server.blobs[userId], isNull);
     expect((await account.snapshot()).signedIn, isTrue);
@@ -967,12 +967,10 @@ void main() {
       code: '123456',
     );
     final userId = snapshot.session!.userId;
-    server.commits[userId] = [
-      {'request_id': 'r1', 'seq': 1},
-    ];
+    server.putSyncedTag(userId);
     await account.deleteAccount(password: 'password123');
     expect((await account.snapshot()).signedIn, isFalse);
-    expect(server.commits.containsKey(userId), isFalse);
+    expect(server.v2Rows.containsKey(userId), isFalse);
   });
 
   test('删除账号时密码错误只提示密码错误，登录状态与账号保留', () async {

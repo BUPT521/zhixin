@@ -74,7 +74,7 @@ class RestoreInspection {
   /// 外键缺失与 `link` 悬空只记在这里，恢复照常进行，不拒绝整包。
   final ReferenceReport referenceReport;
 
-  /// 导出时写进 `manifest.json` 的引用检查结果；旧包没有这个字段时为空。
+  /// 导出时写进 `manifest.json` 的引用检查结果。
   final ReferenceReport manifestReferenceReport;
 
   int get rowCount => expectedRows.values.fold(0, (sum, value) => sum + value);

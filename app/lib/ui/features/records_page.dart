@@ -81,7 +81,7 @@ class RecordsRequest {
 
 /// 学习库：讨论、材料与题目都在这一页，顶部标签筛选条在三个页签间共享。
 ///
-/// 标签筛选只按 [LearningGoal] 归属收窄内容：题目、材料与讨论都按 goal_id 筛，
+/// 标签筛选只按 [Tag] 归属收窄内容：题目、材料与讨论都按 goal_id 筛，
 /// 掌握度、标签与到期只作用于题目。题目与讨论各自订阅一份数据：掌握度筛选
 /// 变化只换题目那条流，讨论不跟着重读。材料另订阅一份材料列表，导入、进度与
 /// 解析状态都在这里呈现。
@@ -209,10 +209,10 @@ class _RecordsPageState extends State<RecordsPage>
   /// 屏幕上正在显示的讨论：第一页在前，继续读取的页去重之后接在后面。
   List<ConversationRecord> get _records => _paged.items;
 
-  List<LearningGoal> get _goals => _view?.goals ?? const <LearningGoal>[];
+  List<Tag> get _goals => _view?.goals ?? const <Tag>[];
 
   /// 筛选条只列进行中且标为常用的标签（清单 B5）；细标签留在选择器里。
-  List<LearningGoal> get _activeGoals => [
+  List<Tag> get _activeGoals => [
     for (final goal in _goals)
       if (goal.active && goal.isPinned) goal,
   ];
@@ -377,7 +377,7 @@ class _RecordsPageState extends State<RecordsPage>
     _notice = null;
     final pendingTitle = _pendingGoalTitle;
     if (pendingTitle != null) {
-      LearningGoal? match;
+      Tag? match;
       for (final goal in view.goals) {
         if (goal.active && goal.title == pendingTitle) match = goal;
       }
@@ -639,7 +639,7 @@ class _RecordsPageState extends State<RecordsPage>
   }
 
   Future<void> _openGoal(String goalId) async {
-    LearningGoal? goal;
+    Tag? goal;
     for (final item in _goals) {
       if (item.id == goalId) {
         goal = item;

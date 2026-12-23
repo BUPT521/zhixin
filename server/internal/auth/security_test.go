@@ -42,6 +42,9 @@ func TestPasswordResetInvalidatesLoginCodeAndPendingGrants(t *testing.T) {
 	if _, err := s.LoginWithCode(ctx, email, code, ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("old login code: %v", err)
 	}
+	if _, err := s.issue(ctx, p.UserID, "device", hash); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("pending login: %v", err)
+	}
 	if _, _, err := s.createAPIKey(ctx, p, "late", hash); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("pending grant: %v", err)
 	}

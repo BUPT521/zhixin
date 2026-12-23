@@ -51,7 +51,6 @@ const (
 
 var (
 	ErrInvalid            = errors.New("sync: invalid request")
-	ErrLegacyBaseline     = errors.New("sync: legacy baseline requires confirmed replacement")
 	ErrBaselineChanged    = errors.New("sync: baseline changed")
 	ErrGenerationMismatch = errors.New("sync: cloud generation mismatch")
 	ErrPushTooLarge       = errors.New("sync: push exceeds size limit")
@@ -66,27 +65,11 @@ var (
 	// 表示累计超过 50000 行或 32 MiB；两者都映射成 413 payload_too_large。
 	ErrRebaselineChunkTooLarge = errors.New("sync: rebaseline chunk exceeds size limit")
 	ErrRebaselineTooLarge      = errors.New("sync: rebaseline exceeds total size limit")
-	// ErrSchemaVersionOutOfRange 表示请求上报的客户端库结构版本不在服务端接受
-	// 的区间内（ADR-0159）。下限高于请求版本时客户端应升级应用，上限低于请求
-	// 版本时客户端应暂停同步并等待服务端更新。
-	ErrSchemaVersionOutOfRange = errors.New("sync: client schema version out of range")
+	ErrSchemaMismatch          = errors.New("sync: client schema version mismatch")
 )
 
-// LegacySchemaVersion 是旧客户端没有上报 X-Schema-Version 时按此版本处理
-// （ADR-0159）。43 之前发出的客户端不带这个请求头；服务端下限仍接受 42 时
-// 它们照常同步。
-const LegacySchemaVersion = 42
-
-// SchemaRange 是服务端接受的客户端库结构版本区间，两端都含。
-type SchemaRange struct {
-	Min int
-	Max int
-}
-
-// Accepts 报告版本是否落在区间内。
-func (r SchemaRange) Accepts(version int) bool {
-	return version >= r.Min && version <= r.Max
-}
+// ClientSchemaVersion 是当前同步及备份结构版本，须与客户端和数据模型一致。
+const ClientSchemaVersion = 43
 
 type State struct {
 	Head       int64
@@ -158,8 +141,7 @@ type Device struct {
 	DeviceID  string
 	Alias     string
 	SyncedSeq int64
-	// SchemaVersion 是这台设备最近上报的客户端库结构版本；0 表示还没有上报过，
-	// 服务端据此判断能否提高 min_client_schema_version（ADR-0159）。
+	// SchemaVersion 是这台设备最近上报的客户端库结构版本。
 	SchemaVersion int
 	LastSeen      time.Time
 }
@@ -203,10 +185,7 @@ func EffectiveTimestamp(updatedAt time.Time, deletedAt *time.Time) time.Time {
 // ValidateRowInput 校验并规范化来自推送或重基线请求的单行数据。
 //
 // 服务端只校验传输层必需字段：表名必须是已知同步表，主键非空且不超过长度上限，
-// 更新时间非零，非墓碑行必须带一个 JSON 对象载荷。载荷按不透明 JSONB 存储，不按
-// 各表列集合校验键，因此未知键原样保留（供更新版本客户端读取）、缺少可选列允许、
-// 只带部分列的旧客户端也能写入；列级的“必需列存在”宽容读取由客户端负责
-// （ADR-0154 决定 5）。墓碑语义优先：删除标记非空时载荷一律丢弃，既不校验也不合并。
+// 更新时间非零，非墓碑行必须带完整 JSON 对象。写入胜出时整行替换，墓碑丢弃载荷。
 func ValidateRowInput(in api.SyncRowInput) (RowInput, error) {
 	return validateRowInputAt(in, time.Now())
 }

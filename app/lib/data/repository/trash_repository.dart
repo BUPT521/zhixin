@@ -67,21 +67,6 @@ class TrashRepository {
     return sameStoredInstant(stored, deletedAt.toUtc().toIso8601String());
   }
 
-  /// 只有旧数据可能仍有未删除的作答。先同步这些删除，再清理子行。
-  Future<bool> deleteOpenAttempts(WriteTransaction txn, String id) async {
-    final ids = await txn.executor.selectGenerated(
-      (db) => db.openAttempts(id).get(),
-    );
-    for (final key in ids) {
-      await txn.writeSynced(
-        'attempt',
-        key,
-        (db) => db.softDeleteAttempt(txn.stamp, key),
-      );
-    }
-    return ids.isNotEmpty;
-  }
-
   /// 先返回最深层的子行，以便按外键依赖顺序删除。
   Future<List<(String, String)>> _descendants(
     WriteTransaction txn,
@@ -162,14 +147,6 @@ class TrashRepository {
         _ => throw StateError('未知的回收站表 $table'),
       },
     );
-    // 结构版本 43 之前的材料与讨论会留下删除清单。
-    if (table == 'material' || table == 'conversation') {
-      final prefix = '${table}_delete';
-      await txn.executor.writeGenerated(
-        (db) => db.clearManifest('$prefix$id', '$prefix:$id'),
-      );
-      txn.touchTable('app_meta');
-    }
     return true;
   }
 }

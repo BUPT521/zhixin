@@ -48,7 +48,7 @@ class ZhixinSheetGoalGroup extends StatelessWidget {
     required this.onSelected,
   });
 
-  final List<LearningGoal> goals;
+  final List<Tag> goals;
 
   /// 当前选中的标签；为空表示全部或无归属，由 [unassignedOnly] 区分。
   final String? goalId;

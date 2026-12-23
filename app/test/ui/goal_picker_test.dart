@@ -4,7 +4,7 @@ import 'package:zhixin/ui/shared/goal_picker.dart';
 
 /// 归属名称与标签只从 `goal_picker.dart` 取，各处对同一门标签的写法一致。
 void main() {
-  const goals = [LearningGoal(id: 'g1', title: '概率论期末')];
+  const goals = [Tag(id: 'g1', title: '概率论期末')];
 
   test('没有归属、正常标签与已删除各有统一说法', () {
     expect(goalNameOf(goals, null), '无归属');

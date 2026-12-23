@@ -107,25 +107,25 @@ func TestProviderListAndQuotaSchemaCheck(t *testing.T) {
 		t.Fatalf("备用源字段不对：%+v", backupSource)
 	}
 
-	if err := st.CheckQuotaSchema(ctx); err != nil {
+	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("现行结构应通过额度核对：%v", err)
 	}
 	if _, err := st.pool.Exec(ctx, `ALTER TABLE llm_usage RENAME COLUMN reserved_micro_yuan TO reserved_micro_yuan_old`); err != nil {
 		t.Fatalf("rollback column: %v", err)
 	}
-	if err := st.CheckQuotaSchema(ctx); err == nil {
+	if err := st.CheckSchema(ctx); err == nil {
 		t.Fatal("缺少预留列时应报错")
 	}
 	if _, err := st.pool.Exec(ctx, `ALTER TABLE llm_usage RENAME COLUMN reserved_micro_yuan_old TO reserved_micro_yuan`); err != nil {
 		t.Fatalf("restore column: %v", err)
 	}
-	if err := st.CheckQuotaSchema(ctx); err != nil {
+	if err := st.CheckSchema(ctx); err != nil {
 		t.Fatalf("恢复之后应再次通过：%v", err)
 	}
 	if _, err := st.pool.Exec(ctx, `DROP TABLE llm_settlement_failure`); err != nil {
 		t.Fatalf("drop settlement table: %v", err)
 	}
-	if err := st.CheckQuotaSchema(ctx); err == nil {
+	if err := st.CheckSchema(ctx); err == nil {
 		t.Fatal("缺少结算失败表时应报错")
 	}
 }

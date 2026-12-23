@@ -1,10 +1,7 @@
 /// 确定性标识：RFC 4122 UUIDv5（SHA-1，命名空间加名字）。
 ///
-/// 与 `uuid_v7.dart` 并列：v7 用在“每次动作生成一个新身份”的地方，v5 用在
-/// “同一对输入永远得到同一个身份”的地方，用来去重。ADR-0053 决定第 4 条的基线
-/// 提交 `uid` 与审查 S17 的 `memory_usage.id` 都是同一思路：编号由对象身份算
-/// 出来，重发或重复汇总得到同一个值，长度固定 36 字符，与业务表主键的形状一
-/// 致。UUIDv5 的底层是 SHA-1，这里只用来去重，不涉及安全。
+/// 对同一名称和命名空间生成相同的主键，用于标签、关联、账号设置与材料页去重。
+/// SHA-1 只参与标识生成，不承担安全校验。
 library;
 
 import 'dart:convert';
@@ -63,19 +60,6 @@ String _format(Uint8List bytes) {
 String normalizeKnowledgeTagName(String raw) =>
     raw.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
-/// 由规范名称生成确定性 UUIDv5 主键，避免多端离线生成同名碎片。
-String knowledgeTagId({required String normalizedName}) =>
-    uuidV5('knowledge_tag:$normalizedName');
-
-/// 由题目与知识点标签生成确定性 UUIDv5 关联主键，多端并发贴同一标签时收敛到同一行。
-String questionTagId({required String questionId, required String tagId}) =>
-    uuidV5('question_tag:$questionId:$tagId');
-
-/// 材料页主键：由材料编号与页码推出，同一页码永远是同一行（01 §5.2，B2）。
-///
-/// 页面在解析、手工更正、追加笔记与跨端投影里都按同一对输入重算主键，六处手写
-/// 的拼接集中到这里之后，页主键只剩这一种算法；证据标识与消息 JSON 的
-/// `material_page/<页主键>` 引用也由它得到。名字沿用投影与升级路径已经使用的
-/// `material_page|<材料编号>|<页码>` 写法，已发布的样本库仍能升级到同一批主键。
+/// 材料页主键由材料编号与页码共同确定，解析、更正、笔记与证据引用共用同一规则。
 String materialPageId(String materialId, int pageNo) =>
     uuidV5('material_page|$materialId|$pageNo');

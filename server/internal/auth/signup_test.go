@@ -13,7 +13,7 @@ func (s *Service) signUp(ctx context.Context, rawIdentifier, password, device st
 }
 
 // signUpUnverified 写入一个还没有确认邮箱的账号并签出令牌，供确认登录方式与找回
-// 密码的用例使用：新注册的账号创建时就已经确认过邮箱，这里覆盖的是旧账号的状态。
+// 密码的用例使用：新注册的账号创建时就已经确认过邮箱，这里构造邮箱尚未验证的账号。
 func (s *Service) signUpUnverified(ctx context.Context, rawIdentifier, password, device string) (Tokens, error) {
 	return s.createTestAccount(ctx, rawIdentifier, password, device, false)
 }

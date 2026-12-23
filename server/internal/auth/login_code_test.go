@@ -69,7 +69,7 @@ func TestLoginWithCodeFlow(t *testing.T) {
 	}
 }
 
-func TestLegacyIdentityRequiresRecovery(t *testing.T) {
+func TestUnverifiedIdentityRequiresRecovery(t *testing.T) {
 	ctx := t.Context()
 	s, _, m := newCodeService(t)
 	const email = "old@example.com"
@@ -80,14 +80,14 @@ func TestLegacyIdentityRequiresRecovery(t *testing.T) {
 	if err := s.RequestLoginVerification(ctx, email); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.LoginWithCode(ctx, email, m.lastCode(t), "device"); !errors.Is(err, ErrPasswordUpgradeRequired) {
-		t.Fatalf("legacy login: %v", err)
+	if _, err := s.LoginWithCode(ctx, email, m.lastCode(t), "device"); !errors.Is(err, ErrContactUnverified) {
+		t.Fatalf("unverified login: %v", err)
 	}
 	p, err := s.Authenticate(ctx, old.AccessToken)
 	if err != nil || p.ContactVerified {
 		t.Fatalf("unexpected promotion: %v", err)
 	}
-	_, secret, err := s.CreateAPIKey(ctx, p, "legacy")
+	_, secret, err := s.CreateAPIKey(ctx, p, "unverified")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +98,13 @@ func TestLegacyIdentityRequiresRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, old.AccessToken); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("legacy session: %v", err)
+		t.Fatalf("unverified session: %v", err)
 	}
 	if _, err := s.AuthenticateAPIKey(ctx, secret); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("legacy key: %v", err)
+		t.Fatalf("unverified key: %v", err)
 	}
 	if _, err := s.Login(ctx, email, "password1", ""); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("legacy password: %v", err)
+		t.Fatalf("unverified password: %v", err)
 	}
 }
 

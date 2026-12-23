@@ -11,7 +11,6 @@ void main() {
     );
     expect(mismatch.isConflict, isTrue);
     expect(mismatch.isGenerationMismatch, isTrue);
-    expect(mismatch.isLegacyBaseline, isFalse);
     expect(mismatch.serverGeneration, 7);
 
     const causedByReason = ServerProblem(
@@ -24,13 +23,6 @@ void main() {
     const conflictOnly = ServerProblem(code: 'conflict', status: 409);
     expect(conflictOnly.isGenerationMismatch, isTrue, reason: '冲突码本身就要先同步');
     expect(conflictOnly.serverGeneration, 0, reason: '没有世代字段时按 0');
-
-    const baseline = ServerProblem(
-      code: 'conflict',
-      status: 409,
-      extra: {'reason': 'legacy_baseline'},
-    );
-    expect(baseline.isLegacyBaseline, isTrue, reason: '重基线冲突要先于世代判断处理');
 
     const notConflict = ServerProblem(code: 'conflict', status: 500);
     expect(

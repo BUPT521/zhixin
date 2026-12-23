@@ -15,7 +15,7 @@ import '../design/zhixin_sheet_options.dart';
 /// 回答时使用的范围由当前讨论决定，这一句写在面板副标题里，不随选项滚动。
 Future<void> showRecordsSearchFilterSheet(
   BuildContext context, {
-  required List<LearningGoal> goals,
+  required List<Tag> goals,
   required List<Material> materials,
   required EvidenceScope scope,
   required ValueChanged<EvidenceScope> onSelected,

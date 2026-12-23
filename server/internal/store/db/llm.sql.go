@@ -251,6 +251,28 @@ func (q *Queries) ListLLMRoutes(ctx context.Context) ([]ListLLMRoutesRow, error)
 	return items, nil
 }
 
+const reencryptProviderKey = `-- name: ReencryptProviderKey :execrows
+UPDATE llm_provider
+SET api_key_sealed = $1
+WHERE id = $2 AND api_key_sealed = $3
+`
+
+type ReencryptProviderKeyParams struct {
+	NewSealed string
+	ID        string
+	OldSealed string
+}
+
+// 主密钥轮换时逐个重加密来源密钥：只有旧密文仍然没被后台改过才替换，并发保存
+// 的新密文不会被这次重加密覆盖（0 行表示密文已经变了，调用方重新读取后再处理）。
+func (q *Queries) ReencryptProviderKey(ctx context.Context, arg ReencryptProviderKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reencryptProviderKey, arg.NewSealed, arg.ID, arg.OldSealed)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertLLMModel = `-- name: UpsertLLMModel :exec
 INSERT INTO llm_model (name, kind, enabled, dimensions, note, updated_at)
 VALUES (

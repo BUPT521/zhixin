@@ -1,8 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/reference_report.dart';
 
-/// 引用报告只是清单里的说明字段：缺省、写坏与未知键都不能让恢复失败，
-/// 这里固定读取与展示的规则（清单 B23）。
+/// 清单中的引用报告必须是对象，报告内部的错误不妨碍显示可用的明细。
 void main() {
   test('报告按值往返，总数与截断状态保留', () {
     const report = ReferenceReport(

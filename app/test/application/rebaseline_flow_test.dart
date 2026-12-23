@@ -61,9 +61,9 @@ class _Rig {
   }
 }
 
-Future<_Rig> _openRig({int maximum = zhixinSchemaVersion}) async {
+Future<_Rig> _openRig({int schemaVersion = zhixinSchemaVersion}) async {
   final dir = await Directory.systemTemp.createTemp('zhixin_rebaseline_');
-  final server = FakeServer(backupSchemaVersion: maximum);
+  final server = FakeServer(schemaVersion: schemaVersion);
   final recording = _RecordingClient(server.client);
   final account = AccountService(
     store: AccountStore(MemorySecretStore()),
@@ -136,16 +136,15 @@ Future<void> _expectPrecheckRejected(_Rig rig, String message) async {
 }
 
 void main() {
-  test('重建前服务端提高结构下限，停止覆盖并保留本机恢复标记', () async {
-    final rig = await _openRig(maximum: zhixinSchemaVersion + 1);
-    rig.server.minClientSchemaVersion = zhixinSchemaVersion;
+  test('重建前服务端变更结构版本，停止覆盖并保留本机恢复标记', () async {
+    final rig = await _openRig();
     await rig.sync.repo.markRestored();
     await rig.insertGoal('local', '本机目标');
     final confirmation = await rig.sync.prepareRebaseline();
     var checks = 0;
     rig.server.onHead = () async {
       if (++checks == 2) {
-        rig.server.minClientSchemaVersion = zhixinSchemaVersion + 1;
+        rig.server.schemaVersion = zhixinSchemaVersion + 1;
       }
     };
     await expectLater(

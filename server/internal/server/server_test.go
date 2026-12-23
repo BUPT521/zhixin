@@ -269,8 +269,11 @@ func (h *harness) do(method, path, token string, body io.Reader, hdr map[string]
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	if strings.HasPrefix(path, "/v2/sync/") {
+	if strings.HasPrefix(path, "/v2/sync/") || path == "/v1/sync/devices" {
 		req.Header.Set("X-Schema-Version", fmt.Sprint(ClientSchemaVersion))
+	}
+	if path == "/v1/llm/embeddings" {
+		req.Header.Set("X-Zhixin-Workload", "query")
 	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -341,12 +344,10 @@ func TestHealthAndUnknownRoute(t *testing.T) {
 		t.Fatalf("healthz %d", code)
 	}
 	var ready struct {
-		SchemaVersion          int `json:"schema_version"`
-		MinClientSchemaVersion int `json:"min_client_schema_version"`
-		SyncProtocolVersion    int `json:"sync_protocol_version"`
+		SchemaVersion       int `json:"schema_version"`
+		SyncProtocolVersion int `json:"sync_protocol_version"`
 	}
 	if h.json("GET", "/readyz", "", nil, &ready); ready.SchemaVersion != ClientSchemaVersion ||
-		ready.MinClientSchemaVersion != MinClientSchemaVersion ||
 		ready.SyncProtocolVersion != SyncProtocolVersion {
 		t.Fatalf("readyz %+v", ready)
 	}
@@ -416,7 +417,7 @@ func TestIdentityVerificationWithoutMailer(t *testing.T) {
 }
 
 // TestLoginWithEmailCode 守住验证码登录的整条路径：未注册的邮箱不发信、发码之后
-// 用邮件里的六位数字换到令牌、同一枚验证码不能再用第二次，邮箱尚未验证的旧账号
+// 用邮件里的六位数字换到令牌、同一枚验证码不能再用第二次，邮箱尚未验证的账号
 // 需要先重设密码（ADR-0106）。
 func TestLoginWithEmailCode(t *testing.T) {
 	h := newHarness(t, nil)
@@ -453,16 +454,16 @@ func TestLoginWithEmailCode(t *testing.T) {
 		t.Fatalf("同一枚验证码再次登录：%d %+v", status, p)
 	}
 
-	// 旧账号还没有确认过登录方式时，验证码登录要求先重设密码。
+	// 账号还没有确认过登录方式时，验证码登录要求先重设密码。
 	const oldEmail = "old@bupt.cn"
 	oldToken, _ := h.seedAccount(oldEmail, false)
 	if status := h.json("POST", "/v1/auth/login/verification", "",
 		map[string]string{"identifier": oldEmail}, nil); status != http.StatusNoContent {
-		t.Fatalf("旧账号发登录验证码：%d", status)
+		t.Fatalf("账号发登录验证码：%d", status)
 	}
 	if status := h.json("POST", "/v1/auth/login/code", "",
-		map[string]string{"identifier": oldEmail, "code": h.mail.codeFor(t, oldEmail)}, &p); status != http.StatusForbidden || p.Code != "password_upgrade_required" {
-		t.Fatalf("旧账号验证码登录：%d", status)
+		map[string]string{"identifier": oldEmail, "code": h.mail.codeFor(t, oldEmail)}, &p); status != http.StatusForbidden || p.Code != "contact_unverified" {
+		t.Fatalf("账号验证码登录：%d", status)
 	}
 	var me struct {
 		Identities []struct {
@@ -916,6 +917,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
 	req := httptest.NewRequest(http.MethodGet, "/v2/sync/pull?since="+marker+"&limit=7", nil)
 	req.Header.Set("Authorization", "Bearer "+marker)
+	req.Header.Set("X-Schema-Version", fmt.Sprint(ClientSchemaVersion))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

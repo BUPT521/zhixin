@@ -28,9 +28,7 @@ void main() {
       );
     });
 
-    test('与投影使用的 uuidV5 名字一致，样本库升级得到同一批主键', () {
-      // schema_upgrade 的 _projectToV43 用 `material_page|<材料>|<页码>` 重算页主键；
-      // 这里把同一条规则写死，防止纯函数与投影各写一套。
+    test('页主键由规定的 UUIDv5 名称生成', () {
       const materialId = '0193f0e2-8c3a-7d1f-9b52-6e2a4f0c8d31';
       for (final pageNo in [1, 2, 7, 120]) {
         expect(
@@ -64,7 +62,7 @@ void main() {
       expect(EvidenceId.tryParse('attempt/a-1')?.kind, 'attempt');
       expect(EvidenceId.tryParse('conversation/c-1')?.kind, 'conversation');
 
-      // 升级前的写法、记忆来源键、表名不认识、编号为空与两段斜杠都不成立。
+      // 不符合对象引用格式的坐标、记忆来源键、表名不认识、编号为空与两段斜杠都不成立。
       expect(EvidenceId.tryParse('material_page:mat-1:7'), isNull);
       expect(EvidenceId.tryParse('memory:mem-1'), isNull);
       expect(EvidenceId.tryParse('unknown/1'), isNull);

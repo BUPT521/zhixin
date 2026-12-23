@@ -122,6 +122,7 @@ func newTestServerWithOpenBalance(t *testing.T, cfg config.LLMConfig, setup func
 		testAPI{p: proxy},
 		auth.Middleware(authSvc, log),
 	))
+	c.SetHeader("X-Zhixin-Workload", "query")
 	return &testEnv{c: c, authSvc: authSvc, quota: quota, catalog: catalog, box: box, proxy: proxy, log: logs}
 }
 
@@ -138,7 +139,7 @@ func putProvider(t *testing.T, c Catalog, box *config.Box, id, url, key string) 
 		t.Fatal(err)
 	}
 	if err := c.PutProvider(context.Background(), ProviderRecord{
-		ID: id, Name: id, BaseURL: url, APIKeySealed: sealed, KeyHint: keyHint(key), Enabled: true, UpdatedAt: time.Now(),
+		ID: id, Name: id, Protocol: ProviderProtocolOpenAI, BaseURL: url, APIKeySealed: sealed, KeyHint: keyHint(key), Enabled: true, UpdatedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}

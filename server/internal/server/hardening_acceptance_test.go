@@ -53,7 +53,7 @@ func (h *harness) register(email string) (token, userID string) {
 }
 
 // seedAccount 直接在测试库里写入一个账号并登录，返回访问令牌与账号编号；
-// verified 决定邮箱登录方式是否已确认。注册需要邮箱验证码，涉及旧账号仍未确认的
+// verified 决定邮箱登录方式是否已确认。注册需要邮箱验证码，涉及账号仍未确认的
 // 用例用这个入口直接造出账号，不必经过注册。
 func (h *harness) seedAccount(email string, verified bool) (token, userID string) {
 	h.t.Helper()

@@ -53,6 +53,7 @@ void main() {
                 'created_at': time,
                 'updated_at': time,
                 'target_date': null,
+                'is_pinned': 0,
                 'deleted_at': null,
               },
       );
@@ -160,7 +161,7 @@ void main() {
     expect(result.single['updated_at'], '2026-12-15T00:00:03.126Z');
   });
 
-  test('旧库缺少水位时从同步行的更新和删除时间初始化', () async {
+  test('同版备份恢复时按最新业务时间初始化写入水位', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_hlc_seed_');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}/db';
@@ -170,17 +171,29 @@ void main() {
         'INSERT INTO tag (id,name,created_at,updated_at,deleted_at) VALUES (?,?,?,?,?)',
         ['a', 'old', time, time, '2026-12-15T08:00:02.999+08:00'],
       );
-      await db.execute("DELETE FROM app_meta WHERE key='hlc_last_ms'");
+      final service = DataPackageService(
+        filesDir: dir.path,
+        dbPath: path,
+        appVersion: 'test',
+        schemaVersion: zhixinSchemaVersion,
+      );
+      final inspection = await service.inspectPackage(
+        await service.exportPackage(),
+      );
+      addTearDown(inspection.dispose);
+      final reopened = await openZhixinDatabase(path: inspection.databasePath);
+      addTearDown(reopened.close);
+      final slow = WriteTransactions(
+        reopened,
+        clock: () => DateTime.parse(time),
+      );
+      expect(
+        await slow.run((txn) async => txn.stamp),
+        '2026-12-15T00:00:03.000Z',
+      );
     } finally {
       await db.close();
     }
-    final reopened = await openZhixinDatabase(path: path);
-    addTearDown(reopened.close);
-    final slow = WriteTransactions(reopened, clock: () => DateTime.parse(time));
-    expect(
-      await slow.run((txn) async => txn.stamp),
-      '2026-12-15T00:00:03.000Z',
-    );
   });
 
   test('拉取正文和墓碑统一写入 UTC 毫秒时间', () async {
@@ -276,14 +289,26 @@ void main() {
     );
     expect(await repo.pendingCount(), 2);
   });
-  test('未知键与可选缺列宽容接受，必需列缺失或类型错误回滚整页和游标', () async {
-    final tolerant = row(1, id: 'a');
-    tolerant.payload!['unknown'] = 'x';
-    tolerant.payload!.remove('target_date');
-    expect(await apply(0, [tolerant]), 1);
+  test('未知表、未知列、缺列或类型错误回滚整页和游标', () async {
+    expect(await apply(0, [row(1)]), 1);
+    await expectLater(
+      apply(1, [
+        const SyncRowData(
+          tableName: 'unknown',
+          rowId: 'x',
+          updatedAt: time,
+          serverSeq: 2,
+        ),
+      ]),
+      throwsFormatException,
+    );
+    expect((await repo.cursor()).lastSeq, 1);
     expect((await repo.rowPayload(table, 'a'))!['name'], 'remote');
 
     for (final mutate in <void Function(Map<String, Object?>)>[
+      (data) => data['unknown'] = 'x',
+      (data) => data.remove('is_pinned'),
+      (data) => data.remove('target_date'),
       (data) => data.remove('name'),
       (data) => data['name'] = 123,
       (data) => data['created_at'] = 'not-a-time',

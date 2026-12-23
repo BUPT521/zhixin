@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/data/backup/backup_manifest.dart';
 import 'package:zhixin/data/backup/data_package_service.dart';
 import 'package:zhixin/data/db/app_database.dart';
 import 'package:zhixin/data/db/sql.dart';
@@ -145,7 +146,7 @@ void main() {
     );
   });
 
-  test('旧包缺少 reference_report 时按空报告读取，包内仍会重查', () async {
+  test('恢复预检拒绝缺少 reference_report 的清单', () async {
     final source = await _tempDir('zhixin_ref_old_src_');
     addTearDown(() async {
       try {
@@ -157,14 +158,15 @@ void main() {
     final sourcePath = await _seedDb(source);
     final bytes = await _service(source, dbPath: sourcePath).exportPackage();
     final unpacked = _unpack(bytes)..manifest.remove('reference_report');
-    final legacy = _pack(unpacked);
-
-    final inspection = await _service(
-      source,
-      dbPath: sourcePath,
-    ).inspectPackage(legacy);
-    addTearDown(inspection.dispose);
-    expect(inspection.manifestReferenceReport.isEmpty, isTrue);
-    expect(inspection.referenceReport.count, 2, reason: '旧包没有导出报告时，包内重查仍然给出结果');
+    await expectLater(
+      _service(source, dbPath: sourcePath).inspectPackage(_pack(unpacked)),
+      throwsA(
+        isA<BackupException>().having(
+          (e) => e.detail,
+          'detail',
+          contains('reference_report'),
+        ),
+      ),
+    );
   });
 }

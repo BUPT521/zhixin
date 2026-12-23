@@ -60,28 +60,29 @@ void main() {
     return hash;
   }
 
-  test('schema 43 起标明完整包格式，旧清单缺省为 1，未知字段不影响读取', () {
-    Map<String, Object?> manifest(int schema) => BackupManifest(
-      schemaVersion: schema,
+  test('数据包清单必须显式标明当前格式版本', () {
+    final manifest = const BackupManifest(
+      schemaVersion: zhixinSchemaVersion,
       appVersion: 'test',
       exportedAt: '2026-12-21T00:00:00Z',
       assetCount: 0,
-      assets: const {},
+      assets: {},
     ).toJson();
-    expect(manifest(42), isNot(contains('format_version')));
-    expect(manifest(43)['format_version'], 1);
-    final legacy = manifest(43)..remove('format_version');
-    legacy['extra'] = true;
-    expect(BackupManifest.fromJson(legacy).toJson(), manifest(43));
+    expect(manifest['format_version'], BackupManifest.currentFormatVersion);
+    expect(BackupManifest.fromJson(manifest).toJson(), manifest);
+    expect(
+      () => BackupManifest.fromJson({...manifest}..remove('format_version')),
+      throwsFormatException,
+    );
     for (final invalid in [null, 0, -1, '1', 1.0, true]) {
       expect(
-        () => BackupManifest.fromJson({...legacy, 'format_version': invalid}),
+        () => BackupManifest.fromJson({...manifest, 'format_version': invalid}),
         throwsFormatException,
       );
     }
   });
 
-  test('清单的引用报告缺省为空，写坏时也只当没有报告', () {
+  test('清单必须含有引用报告对象', () {
     final full = BackupManifest(
       schemaVersion: 43,
       appVersion: 'test',
@@ -92,14 +93,10 @@ void main() {
     expect((full['reference_report'] as Map)['issues'], isEmpty);
     expect((full['reference_report'] as Map)['total'], 0);
 
-    final legacy = {...full}..remove('reference_report');
-    expect(BackupManifest.fromJson(legacy).referenceReport.isEmpty, isTrue);
-    for (final invalid in ['oops', 3, true, <Object?>[]]) {
+    for (final invalid in [null, 'oops', 3, true, <Object?>[]]) {
       expect(
-        BackupManifest.fromJson({...full, 'reference_report': invalid})
-            .referenceReport
-            .isEmpty,
-        isTrue,
+        () => BackupManifest.fromJson({...full, 'reference_report': invalid}),
+        throwsFormatException,
       );
     }
 
@@ -183,7 +180,7 @@ void main() {
     );
     addTearDown(inspection.dispose);
     expect(inspection.assets, hasLength(1));
-    expect(inspection.assets.keys.single, assetZipPath(hash, sharded: true));
+    expect(inspection.assets.keys.single, assetZipPath(hash));
     expect(inspection.databaseByteLength, greaterThan(0));
     expect(inspection.rowCount, greaterThan(0));
     final stagedAsset = File(inspection.assets.values.single.stagedPath);

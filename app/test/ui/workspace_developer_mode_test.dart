@@ -121,7 +121,8 @@ void main() {
       return http.Response(
         jsonEncode({
           'status': status,
-          'schema_version': zhixinSyncProtocolVersion,
+          'schema_version': zhixinSchemaVersion,
+          'sync_protocol_version': zhixinSyncProtocolVersion,
         }),
         200,
       );

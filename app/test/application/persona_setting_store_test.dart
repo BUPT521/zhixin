@@ -44,7 +44,7 @@ Future<int> _outboxCount(RawExecutor db, {String table = 'setting'}) async =>
         )).single['n']!
         as int;
 
-/// 按升级投影的口径写入一行账号级设置：主键由 `setting|<key>` 推出。
+/// 写入一行账号级设置：主键由 `setting|<key>` 推出。
 Future<void> _insertProjectedSetting(
   RawExecutor db,
   String key,
@@ -89,7 +89,7 @@ void main() {
     expect(await _settingRowCount(rig.raw), 0);
   });
 
-  test('新建自定义人格写一行 setting，键、主键与值符合投影口径', () async {
+  test('新建自定义人格写一行 setting，键、主键与值符合账号设置规范', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final catalog = _catalog(rig);
@@ -237,10 +237,9 @@ void main() {
     expect(committed.last, contains('setting'));
   });
 
-  test('投影之后：setting 里已有的人格与启用项运行时可读，读取不新增行', () async {
+  test('setting 里已有的人格与启用项运行时可读，读取不新增行', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
-    // 按 schema_upgrade.dart 的 v42→v43 投影口径直接写入。
     await _insertProjectedSetting(
       rig.raw,
       personaItemKey('accept-captain'),
@@ -264,7 +263,7 @@ void main() {
     expect(catalog.active!.text, _customPersona.text);
     expect(await _settingRowCount(rig.raw), 2, reason: '读取路径不写库');
 
-    // 编辑投影进来的那份人格：未知成员原样保留（A3）。
+    // 编辑已有的人格：未知成员原样保留（A3）。
     await insertRow(rig.raw, 'setting', {
       'id': uuidV5('setting|persona.item.accept-captain'),
       'key': 'persona.item.accept-captain',

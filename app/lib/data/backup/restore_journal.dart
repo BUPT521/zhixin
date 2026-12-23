@@ -88,11 +88,8 @@ class RestoreJournal {
 
   final String filesDir;
 
-  static const String fileName = '.restore-journal.json';
   static const String _versionedPrefix = '.restore-journal.';
   static const String _temporaryPrefix = '.restore-journal.tmp-';
-
-  String get path => p.join(filesDir, fileName);
 
   Future<RestoreJournalEntry?> read() async => (await _latest())?.entry;
 
@@ -191,13 +188,15 @@ class RestoreJournal {
     await for (final entity in directory.list(followLinks: false)) {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
-      if (name == fileName) {
-        files.add(_StoredJournal(0, entity, null));
-        continue;
-      }
       final match = pattern.firstMatch(name);
       if (match != null) {
         files.add(_StoredJournal(int.parse(match.group(1)!), entity, null));
+      } else if (name.startsWith(_versionedPrefix) && name.endsWith('.json')) {
+        // 无法判定恢复阶段时保留回滚副本，只有用户主动清空本机数据才丢弃记录。
+        if (!includeTemporary) {
+          throw RestoreJournalCorruptException(entity.path, '恢复记录文件名无效');
+        }
+        files.add(_StoredJournal(-1, entity, null));
       } else if (includeTemporary && name.startsWith(_temporaryPrefix)) {
         files.add(_StoredJournal(-1, entity, null));
       }

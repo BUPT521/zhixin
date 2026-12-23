@@ -414,7 +414,7 @@ class AccountActions {
   /// 删除账号之前读一次积分余额；读不到按未知处理，不阻塞删除。
   ///
   /// 即刻收按账号标识记余额，删号之后这份积分无人可用；只在已确认登录方式的账号
-  /// 上尝试，旧版实例与未确认登录方式的账号会收到 403，这些情况都按余额未知处理。
+  /// 上尝试，无法核对余额时按未知处理。
   Future<int?> remainingPointsBeforeDelete({
     required bool contactVerified,
   }) async {

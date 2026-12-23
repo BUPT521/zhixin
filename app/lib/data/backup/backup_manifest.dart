@@ -29,13 +29,13 @@ class BackupManifest {
   /// 相对 `filesDir` 的附件路径 → sha256。
   final Map<String, String> assets;
 
-  /// 导出前跑一次 B11 同款引用检查的结果（清单 B23）；旧清单没有这个字段。
+  /// 导出前跑一次 B11 同款引用检查的结果（清单 B23）。
   ///
   /// 报告只作说明：恢复入口不会因为导出时存在悬空引用就拒绝整包。
   final ReferenceReport referenceReport;
 
   Map<String, Object?> toJson() => {
-    if (schemaVersion >= 43) 'format_version': currentFormatVersion,
+    'format_version': currentFormatVersion,
     'schema_version': schemaVersion,
     'app_version': appVersion,
     'exported_at': exportedAt,
@@ -46,13 +46,11 @@ class BackupManifest {
 
   factory BackupManifest.fromJson(Map<String, Object?> json) {
     // 新容器可能没有整库或附件清单，先判断格式再读取完整包的字段。
-    final format = json.containsKey('format_version')
-        ? json['format_version']
-        : 1;
+    final format = json['format_version'];
     if (format is! int || format < 1) {
       throw const FormatException('manifest 的 format_version 必须是正整数');
     }
-    if (format > currentFormatVersion) {
+    if (format != currentFormatVersion) {
       throw BackupException('数据包格式 v$format 超出当前支持范围，请先更新应用再恢复。');
     }
     final schemaVersion = json['schema_version'];
@@ -88,13 +86,17 @@ class BackupManifest {
       throw FormatException('asset_count 与 assets 数量不一致');
     }
 
+    final report = json['reference_report'];
+    if (report is! Map) {
+      throw const FormatException('manifest 缺少有效的 reference_report');
+    }
     return BackupManifest(
       schemaVersion: schemaVersion,
       appVersion: appVersion,
       exportedAt: exportedAt,
       assetCount: assetCount,
       assets: assets,
-      referenceReport: ReferenceReport.fromJson(json['reference_report']),
+      referenceReport: ReferenceReport.fromJson(report),
     );
   }
 

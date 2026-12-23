@@ -53,8 +53,6 @@ func (h *Handler) Releases(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
-// manifestJSON 把清单外层签名转成契约类型。旧客户端忽略这个字段，新客户端可
-// 用它核对清单来自哪一代密钥。
 func manifestJSON(m Manifest) api.ReleaseManifest {
 	return api.ReleaseManifest{
 		KeyId:          m.KeyID,
@@ -69,6 +67,7 @@ func manifestJSON(m Manifest) api.ReleaseManifest {
 // 按字段是否存在决定显示什么，不显示空串。
 func entryJSON(e Entry) api.Release {
 	out := api.Release{
+		KeyId:     e.KeyID,
 		Platform:  e.Platform,
 		Version:   e.Version,
 		Build:     e.Build,
@@ -92,10 +91,6 @@ func entryJSON(e Entry) api.Release {
 	if e.Notes != "" {
 		v := e.Notes
 		out.Notes = &v
-	}
-	if e.KeyID != "" {
-		v := e.KeyID
-		out.KeyId = &v
 	}
 	return out
 }

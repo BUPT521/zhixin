@@ -678,8 +678,7 @@ class ServerClient {
     return response.bodyBytes;
   }
 
-  /// 超过该阈值的附件改走 `/v1/blobs/uploads` 分片续传（每片默认 8 MiB），
-  /// 服务端返回 404/405 时自动回退单次 `PUT`。
+  /// 超过该阈值的附件使用分片续传，每片默认 8 MiB。
   static const int resumableUploadThreshold = 16 * 1024 * 1024;
   static const int defaultUploadChunkBytes = 8 * 1024 * 1024;
 
@@ -692,7 +691,7 @@ class ServerClient {
   }) async {
     final fileSize = await file.length();
     if (fileSize > resumableUploadThreshold) {
-      final used = await _tryBlobUploadResumable(
+      return _blobUploadResumable(
         token,
         hash,
         file,
@@ -700,7 +699,6 @@ class ServerClient {
         onProgress: onProgress,
         cancelToken: cancelToken,
       );
-      if (used) return;
     }
     await _blobUploadSingle(
       token,
@@ -733,9 +731,7 @@ class ServerClient {
     }
   }
 
-  /// 返回 true 表示已完成分片续传或服务端确认附件已存在；返回 false 表示服务端
-  /// 未实现续传接口（404/405），调用方回退单次 PUT。
-  Future<bool> _tryBlobUploadResumable(
+  Future<void> _blobUploadResumable(
     String token,
     String hash,
     File file,
@@ -743,26 +739,20 @@ class ServerClient {
     void Function(int sent, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
-    Map<String, Object?> start;
-    try {
-      start = await _json(
-        'POST',
-        '/v1/blobs/uploads',
-        accessToken: token,
-        body: {'sha256': hash, 'size': fileSize},
-        cancelToken: cancelToken,
-      );
-    } on ServerProblem catch (error) {
-      if (error.status == 404 || error.status == 405) return false;
-      rethrow;
-    }
+    final start = await _json(
+      'POST',
+      '/v1/blobs/uploads',
+      accessToken: token,
+      body: {'sha256': hash, 'size': fileSize},
+      cancelToken: cancelToken,
+    );
     if (start['exists'] == true) {
       onProgress?.call(fileSize, fileSize);
-      return true;
+      return;
     }
     final uploadId = start['upload_id'];
     if (uploadId is! String || uploadId.isEmpty) {
-      return false;
+      throw const FormatException('附件上传缺少会话编号');
     }
     var offset = (start['offset'] as num?)?.toInt() ?? 0;
     if (offset < 0 || offset > fileSize) {
@@ -798,7 +788,7 @@ class ServerClient {
         final body = await response.stream.toBytes();
         if (response.statusCode == 201) {
           onProgress?.call(fileSize, fileSize);
-          return true;
+          return;
         }
         if (response.statusCode == 204) {
           if (int.tryParse(response.headers['upload-offset'] ?? '') != end) {
@@ -880,7 +870,6 @@ class ServerClient {
       throw _problem(response);
     }
     onProgress?.call(fileSize, fileSize);
-    return true;
   }
 
   Future<int> _syncUploadOffset(
@@ -1091,7 +1080,7 @@ class ServerClient {
   /// ADR-0138、ADR-0139）；可选的版本、平台与当天进入过入口的功能位不含学习
   /// 内容。服务端按自然日去重，安装标识由调用方生成并保存在应用私有目录，属于
   /// 统计分析，不进入学习记录与备份。
-  Future<TelemetryReceipt?> reportActive({
+  Future<TelemetryReceipt> reportActive({
     required String installId,
     String appVersion = '',
     String platform = '',
@@ -1106,7 +1095,7 @@ class ServerClient {
 
   /// 登录设备每天上报一次全设备日活与当天功能位：只写 `device_active` 与功能表，
   /// 不写匿名安装活跃或账号活跃，也不与账号关联（ADR-0139）。
-  Future<TelemetryReceipt?> reportDevice({
+  Future<TelemetryReceipt> reportDevice({
     required String installId,
     String appVersion = '',
     String platform = '',
@@ -1119,7 +1108,7 @@ class ServerClient {
     features: features,
   );
 
-  Future<TelemetryReceipt?> _reportInstallActive(
+  Future<TelemetryReceipt> _reportInstallActive(
     String path, {
     required String installId,
     required String appVersion,
@@ -1144,7 +1133,7 @@ class ServerClient {
 
   /// 只上报当天新进入功能入口产生的功能位增量；不写匿名活跃、全设备日活、
   /// 登录活跃或版本、平台，也不会把设备补进日活分母。
-  Future<TelemetryReceipt?> reportFeatures({
+  Future<TelemetryReceipt> reportFeatures({
     required String installId,
     required List<String> features,
   }) async {
@@ -1164,18 +1153,22 @@ class ServerClient {
 
   static final RegExp _telemetryDayPattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 
-  /// 新服务端在成功响应里带自然日与剩余秒数；旧服务端缺少或格式无效时回退到
-  /// 客户端自然日，仍把这次成功记为已上报，等待服务端升级。
-  static TelemetryReceipt? _telemetryReceipt(http.Response response) {
+  /// 只有服务端确认本次写入的自然日及剩余时间后，客户端才记录上报成功。
+  static TelemetryReceipt _telemetryReceipt(http.Response response) {
     final day = response.headers['x-zhixin-day']?.trim();
     final seconds = int.tryParse(
       response.headers['x-zhixin-day-remaining-seconds']?.trim() ?? '',
+      radix: 10,
     );
     if (day == null ||
         !_telemetryDayPattern.hasMatch(day) ||
+        DateTime.tryParse('${day}T00:00:00Z')
+                ?.toIso8601String()
+                .substring(0, 10) !=
+            day ||
         seconds == null ||
         seconds < 0) {
-      return null;
+      throw const FormatException('遥测响应缺少有效的服务端日期或剩余秒数');
     }
     return TelemetryReceipt(
       day: day,

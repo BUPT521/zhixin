@@ -306,7 +306,7 @@ func TestPurchaseRejectsProductsThatAreNotOnSale(t *testing.T) {
 	}}
 	handler := newTestHandler(newTestClient(t, caller), &fakePurchases{})
 	response := httptest.NewRecorder()
-	handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1"}`))
+	handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1","client_request_no":"req-1"}`))
 	if response.Code != http.StatusConflict {
 		t.Fatalf("商品待审核时不能创单，得到 %d", response.Code)
 	}
@@ -324,7 +324,7 @@ func TestPurchaseRejectsProductsThatAreNotSoldInPoints(t *testing.T) {
 			purchases := &fakePurchases{}
 			handler := newTestHandler(newTestClient(t, caller), purchases)
 			response := httptest.NewRecorder()
-			handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1"}`))
+			handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1","client_request_no":"req-1"}`))
 			if response.Code != http.StatusConflict {
 				t.Fatalf("单位不是积分时不能创单，得到 %d", response.Code)
 			}
@@ -341,7 +341,7 @@ func TestPurchaseRejectsUnknownSKU(t *testing.T) {
 	}}
 	handler := newTestHandler(newTestClient(t, caller), &fakePurchases{})
 	response := httptest.NewRecorder()
-	handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S9"}`))
+	handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S9","client_request_no":"req-9"}`))
 	if response.Code != http.StatusConflict {
 		t.Fatalf("不在售的档位不能创单，得到 %d", response.Code)
 	}
@@ -538,9 +538,7 @@ func TestPurchaseReplacesAnExpiredEntry(t *testing.T) {
 	}
 }
 
-// TestPurchaseWithoutClientRequestNoCreatesNewLinks 守住旧客户端：不传幂等键时不报错，
-// 每次点击都按新链接处理（ADR-0074）。
-func TestPurchaseWithoutClientRequestNoCreatesNewLinks(t *testing.T) {
+func TestPurchaseRequiresClientRequestNo(t *testing.T) {
 	caller := &fakeCaller{replies: map[string]string{
 		methodCharge:   purchaseCapability,
 		methodPurchase: purchaseReply,
@@ -549,13 +547,8 @@ func TestPurchaseWithoutClientRequestNoCreatesNewLinks(t *testing.T) {
 	handler := newTestHandler(newTestClient(t, caller), purchases)
 	first := httptest.NewRecorder()
 	handler.Purchase(first, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1"}`))
-	second := httptest.NewRecorder()
-	handler.Purchase(second, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1"}`))
-	if first.Code != http.StatusOK || second.Code != http.StatusOK {
-		t.Fatalf("不传幂等键应照常返回链接，得到 %d 与 %d", first.Code, second.Code)
-	}
-	if a, b := decode[api.QuotaPurchaseLink](t, first), decode[api.QuotaPurchaseLink](t, second); a.OutRequestNo == b.OutRequestNo {
-		t.Fatalf("旧客户端每次点击应是新链接: %s", a.OutRequestNo)
+	if first.Code != http.StatusBadRequest || len(caller.calls()) != 0 {
+		t.Fatalf("缺少幂等键应拒绝创单，得到 %d", first.Code)
 	}
 }
 

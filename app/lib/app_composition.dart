@@ -587,7 +587,6 @@ class AppComposition {
           UpdateCheckService(
             serverBaseUrl: account.serverBaseUrl,
             appVersion: appVersion,
-            publicKeyPem: releasePublicKeyPem,
             releaseTrustJson: releaseTrustJson,
             recordFailure: (error, stack, {required kind}) =>
                 crashLog.record(error, stack, kind: kind),
@@ -972,11 +971,7 @@ class AppComposition {
   Future<bool> modelReady() async => (await account.snapshot()).signedIn;
 
   Future<void> configureServerBaseUrl(String address) =>
-      account.configureServerBaseUrl(
-        address,
-        schemaVersion: zhixinSyncProtocolVersion,
-        backupSchemaVersion: zhixinSchemaVersion,
-      );
+      account.configureServerBaseUrl(address);
 
   Future<void>? _closing;
   bool get closing => _closeRequested;

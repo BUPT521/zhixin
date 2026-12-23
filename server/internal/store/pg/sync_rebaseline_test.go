@@ -124,7 +124,7 @@ FROM sync_row WHERE user_id = $1 ORDER BY server_seq`, "u-staged")
 		t.Fatalf("count asset: %v", err)
 	}
 	if assetCount != 1 {
-		t.Fatalf("提交后应按合并载荷刷新附件引用，得到 %d", assetCount)
+		t.Fatalf("提交后应按胜出行载荷刷新附件引用，得到 %d", assetCount)
 	}
 	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM sync_row_asset WHERE user_id = $1 AND row_id = 'm2'`, "u-staged").Scan(&assetCount); err != nil {
 		t.Fatalf("count tombstone asset: %v", err)

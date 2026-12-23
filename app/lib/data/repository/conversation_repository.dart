@@ -47,7 +47,7 @@ class ConversationRepository {
     content: row.content,
     imageHashes: ChatMessage.decodeHashes(row.imageHashesJson),
     payload: ChatMessagePayload.decode(row.structuredJson, pages: pageRefs),
-    attemptIdOverride: attemptId,
+    attemptId: attemptId,
     createdAt: optionalDateTime(row.createdAt),
     updatedAt: optionalDateTime(row.updatedAt),
     deletedAt: optionalDateTime(row.deletedAt),
@@ -540,13 +540,10 @@ class ConversationRepository {
   }
 
   /// 追加一条消息；正文、图片与结构化补充至少要有一项。
-  ///
-  /// 聚焦的题目与作答不再写消息列，改为写进 `structured_json`（ADR-0155）。
   Future<ChatMessage> append(
     String conversationId, {
     required MessageRole role,
     String content = '',
-    String? questionId,
     String? attemptId,
     MessageHelpKind? helpKind,
     List<String> imageHashes = const [],
@@ -561,10 +558,7 @@ class ConversationRepository {
       for (final hash in imageHashes)
         if (hash.trim().isNotEmpty) hash.trim(),
     ];
-    var stored = payload ?? const ChatMessagePayload();
-    if (questionId != null || attemptId != null) {
-      stored = stored.focusedOn(questionId: questionId, attemptId: attemptId);
-    }
+    final stored = payload ?? const ChatMessagePayload();
     if (text.isEmpty && hashes.isEmpty && stored.isEmpty) {
       throw ArgumentError('消息不能为空');
     }
@@ -597,6 +591,7 @@ class ConversationRepository {
       role: role,
       helpKind: helpKind,
       content: text,
+      attemptId: attemptId,
       imageHashes: hashes,
       payload: stored.isEmpty ? null : stored,
       createdAt: now,

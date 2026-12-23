@@ -68,7 +68,7 @@ void main() {
     expect(MaterialSourceKind.manual.value, 'note');
     expect(MaterialSourceKind.manual.label, '笔记');
     expect(MaterialSourceKind.fromValue('note'), MaterialSourceKind.manual);
-    expect(MaterialSourceKind.fromValue('manual'), MaterialSourceKind.manual);
+    expect(MaterialSourceKind.fromValue('manual'), MaterialSourceKind.unknown);
     expect(MaterialSourceKind.fromValue(null), MaterialSourceKind.unknown);
     expect(MaterialSourceKind.fromValue('pdf'), MaterialSourceKind.pdf);
   });

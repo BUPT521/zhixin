@@ -18,10 +18,7 @@ class GoalDraft {
 ///
 /// 放在共用层：多选标签选择器与学习库都要打开它，设计层与共用层不能反向
 /// 依赖功能层。
-Future<GoalDraft?> showGoalDialog(
-  BuildContext context, {
-  LearningGoal? initial,
-}) {
+Future<GoalDraft?> showGoalDialog(BuildContext context, {Tag? initial}) {
   return showZhixinDialog<GoalDraft>(
     context: context,
     builder: (_) => _GoalDialog(initial: initial),
@@ -31,7 +28,7 @@ Future<GoalDraft?> showGoalDialog(
 class _GoalDialog extends StatefulWidget {
   const _GoalDialog({this.initial});
 
-  final LearningGoal? initial;
+  final Tag? initial;
 
   @override
   State<_GoalDialog> createState() => _GoalDialogState();

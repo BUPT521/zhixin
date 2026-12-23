@@ -249,8 +249,8 @@ void main() {
     final context = BuddyContext(
       now: DateTime(2026, 11, 6, 20),
       goals: const [
-        LearningGoal(id: 'goal-1', title: '概率论期末'),
-        LearningGoal(id: 'goal-2', title: '线性代数作业'),
+        Tag(id: 'goal-1', title: '概率论期末'),
+        Tag(id: 'goal-2', title: '线性代数作业'),
       ],
       memories: const [Memory(id: 'memory-1', content: '放缩方向不确定')],
       mode: BuddyMode.hint,
@@ -286,8 +286,8 @@ void main() {
   test('讨论明确选择目标时，提示里写清归属', () async {
     final context = BuddyContext(
       now: DateTime(2026, 11, 6, 20),
-      goal: const LearningGoal(id: 'goal-1', title: '概率论期末'),
-      goals: const [LearningGoal(id: 'goal-1', title: '概率论期末')],
+      goal: const Tag(id: 'goal-1', title: '概率论期末'),
+      goals: const [Tag(id: 'goal-1', title: '概率论期末')],
     );
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('本次标签：概率论期末'));

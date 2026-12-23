@@ -36,7 +36,7 @@ jobs:
     # （运维手册「自动部署与回滚」有记录），这里留出重试与波动的时间。
     timeout-minutes: 20
     steps:
-      - name: 确认管理员已完成主机权限和环境密钥迁移
+      - name: 确认管理员已配置主机权限和环境密钥
         env:
           READY: ${{ vars.PRODUCTION_READY }}
         run: test "$READY" = "true" || { echo "::error::请先完成运维手册 §4.3 的生产切换"; exit 1; }
@@ -146,7 +146,7 @@ jobs:
           need=$(( budget + 2*(536870912+671088640) + 1073741824 ))
           (( TMP_AVAIL_KB*1024 >= need )) || echo "::warning::临时目录可用空间低于 $need 字节"
           "${ZHIXIN_PDF_PYTHON:-python3}" -I -c 'import pypdfium2, PIL.Image; pypdfium2.PdfDocument.new().close()'
-          # 数据库迁移只由服务用户在启动时执行，发布账号无需读取数据库凭据。
+          # 服务用户启动时核对数据库结构，发布账号无需读取数据库凭据。
           mv -f "$NAME" zhixin-api
           sudo /usr/bin/systemctl restart zhixin-api
           ready=0
@@ -158,7 +158,7 @@ jobs:
             sleep 1
           done
           if [ "$ready" != "1" ]; then
-            echo "::error::部署后 /readyz 未通过，请管理员核对迁移状态后恢复，禁止直接运行旧版本"
+            echo "::error::部署后 /readyz 未通过，请管理员核对当前数据库结构、建库标记和服务配置"
             exit 1
           fi
           echo "已切换到 $NAME"

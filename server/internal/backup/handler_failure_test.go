@@ -48,7 +48,7 @@ func newFailureServer(t *testing.T, st Store) (*testutil.Client, *auth.Service) 
 	store := OpenTestStore(t)
 	authSvc := auth.NewService(store.Auth, time.Hour, 24*time.Hour)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	handler := NewHandler(NewService(st, objectstore.NewMemory(), testMaxBytes, testKept, testSchemaVersion, testSchemaVersion), log)
+	handler := NewHandler(NewService(st, objectstore.NewMemory(), testMaxBytes, testKept, testSchemaVersion), log)
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: handler},
 		auth.Middleware(authSvc, log),

@@ -74,7 +74,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     scenario: 'V3',
     userText: '本课讲义怎么定义矩阵的迹？请引原文',
     context: () {
-      const goal = LearningGoal(id: 'goal-linear', title: '线性代数');
+      const goal = Tag(id: 'goal-linear', title: '线性代数');
       const material = Material(
         id: 'mat-linear',
         title: '线性代数复习讲义',

@@ -1,65 +1,40 @@
-// schema.sql、迁移脚本与 store.go 原先单独成包，服务端只剩 pg 这一处使用方，\n// 表结构与迁移入口随 pg 一起收拢。
 package pg
 
 import (
-	"embed"
+	"context"
+	_ "embed"
+	"errors"
 	"fmt"
-	"io/fs"
-	"sort"
-	"strconv"
-	"strings"
 )
 
-// Schema 是 PostgreSQL 的当前完整表结构；新建库时整份执行，并登记已有迁移与建库标记。
+// Schema 是 PostgreSQL 的完整表结构，建表时一并写入实例标记。
 //
 //go:embed schema.sql
 var Schema string
 
-//go:embed migrations/*.sql
-var migrationFiles embed.FS
-
-// Migration 描述一条按版本号顺序执行的 SQL 迁移。
-type Migration struct {
-	Version int
-	Name    string
-	SQL     string
+// ApplySchema 只初始化没有表的命名空间。建表失败时回滚全部改动。
+func (s *Store) ApplySchema(ctx context.Context) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pg: 开启建表事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var occupied bool
+	if err := tx.QueryRow(ctx,
+		"SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_schema = current_schema())",
+	).Scan(&occupied); err != nil {
+		return fmt.Errorf("pg: 检查空库失败: %w", err)
+	}
+	if occupied {
+		return errors.New("pg: 建表失败，ZHIXIN_APPLY_SCHEMA 只允许用于空库")
+	}
+	if _, err := tx.Exec(ctx, Schema); err != nil {
+		return fmt.Errorf("pg: 建表失败: %w", err)
+	}
+	return tx.Commit(ctx)
 }
 
-// Migrations 按版本号升序返回全部嵌入的 SQL 迁移脚本。
-func Migrations() ([]Migration, error) {
-	entries, err := fs.ReadDir(migrationFiles, "migrations")
-	if err != nil {
-		return nil, fmt.Errorf("store: 读取迁移目录失败: %w", err)
-	}
-	out := make([]Migration, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			continue
-		}
-		base := strings.TrimSuffix(entry.Name(), ".sql")
-		numStr, name, ok := strings.Cut(base, "_")
-		if !ok || name == "" {
-			return nil, fmt.Errorf("store: 迁移文件名 %q 不符合 <版本>_<名称>.sql 约定", entry.Name())
-		}
-		version, err := strconv.Atoi(numStr)
-		if err != nil || version <= 0 {
-			return nil, fmt.Errorf("store: 迁移文件名 %q 的版本号无效", entry.Name())
-		}
-		raw, err := migrationFiles.ReadFile("migrations/" + entry.Name())
-		if err != nil {
-			return nil, fmt.Errorf("store: 读取迁移 %q 失败: %w", entry.Name(), err)
-		}
-		out = append(out, Migration{
-			Version: version,
-			Name:    name,
-			SQL:     string(raw),
-		})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
-	for i := 1; i < len(out); i++ {
-		if out[i].Version == out[i-1].Version {
-			return nil, fmt.Errorf("store: 迁移版本号 %d 重复", out[i].Version)
-		}
-	}
-	return out, nil
+// HasInstallMarker 供启动和对象存储对账核对实例标记。
+func (s *Store) HasInstallMarker(ctx context.Context) (bool, error) {
+	return s.q.HasServerInstall(ctx)
 }

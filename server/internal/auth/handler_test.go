@@ -109,7 +109,7 @@ func registerAccount(t *testing.T, c *testutil.Client, email, password string) s
 }
 
 // createUnverifiedAccount 直接在存储里写入一个还没有确认邮箱的账号，供用例覆盖
-// 旧账号的确认登录方式与找回密码流程：新注册的账号创建时已经确认过邮箱。
+// 账号的确认登录方式与找回密码流程：新注册的账号创建时已经确认过邮箱。
 func createUnverifiedAccount(t *testing.T, svc *Service, email, password string) {
 	t.Helper()
 	hash, err := HashPassword(password)
@@ -319,7 +319,7 @@ type meIdentities struct {
 
 func TestHandlerIdentityVerificationAndPasswordReset(t *testing.T) {
 	c, mail, svc := newTestServerWithMail(t)
-	// 注册出来的账号创建时就已经确认过邮箱，这里写一个还没有确认的旧账号，覆盖
+	// 注册出来的账号创建时就已经确认过邮箱，这里写一个还没有确认的账号，覆盖
 	// 确认登录方式与找回密码的流程。
 	createUnverifiedAccount(t, svc, "a@b.cn", "password1")
 	var tok struct {

@@ -242,7 +242,7 @@ class RecordsView {
     this.tags = const [],
   });
 
-  final List<LearningGoal> goals;
+  final List<Tag> goals;
   final List<ConversationRecord> records;
   final List<Question> questions;
 
@@ -801,7 +801,6 @@ class LearningService {
         return conversations.append(
           convId,
           role: MessageRole.assistant,
-          questionId: questionId,
           attemptId: target.id,
           helpKind: switch (mode) {
             BuddyMode.hint => MessageHelpKind.hint,

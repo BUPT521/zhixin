@@ -21,14 +21,7 @@ var (
 	_ nowpay.BalanceStore  = (*Store)(nil)
 )
 
-// CheckNowPaySchema 确认即刻收的表与购买入口的新列已经建好。建表不在这条流水线里
-// 执行：生产库已有真实交易，改表用可回滚的增量语句，见 server/运维手册.md。
-//
-// 收款依赖购买入口、核销流水与余额副本三张表；缺表、缺列或缺幂等键索引时
-// 拒绝启动，让自动部署回滚到上一份可执行文件。
-//
-// 补查的尝试计数与 abandoned 状态缺任何一项都直接退出（ADR-0089）：缺列时补查写不
-// 进去，缺约束时到上限的流水落不成终态，两种情况下积压仍然会饿死更晚的流水。
+// CheckNowPaySchema 核对购买入口、核销流水、结算待办与余额副本，核对通过后才启用余额写入。
 func (s *Store) CheckNowPaySchema(ctx context.Context) error {
 	var installed, balance, purchaseColumns, purchaseIndex, chargePending, chargeColumns, chargeStatus bool
 	err := s.pool.QueryRow(ctx, `SELECT
@@ -54,27 +47,23 @@ func (s *Store) CheckNowPaySchema(ctx context.Context) error {
 		return errors.New("pg: 即刻收收款需要按 schema.sql 建好 nowpay_charge 与 nowpay_purchase")
 	}
 	if !balance {
-		return errors.New("pg: 缺少 nowpay_balance 表，按运维手册 4.11 建表之后再启动")
+		return errors.New("pg: 缺少 nowpay_balance 表")
 	}
 	if !purchaseColumns || !purchaseIndex {
-		return errors.New("pg: nowpay_purchase 缺 client_request_no、state、updated_at 或幂等键索引，" +
-			"按运维手册 4.11 的增量语句补齐")
+		return errors.New("pg: nowpay_purchase 缺 client_request_no、state、updated_at 或幂等键索引")
 	}
-	// 结算事务会写这张待办，缺表时每一次结算都会失败，所以启动时直接拒绝，由自动
-	// 部署回滚到上一份可执行文件（ADR-0087）。
+	// 结算事务会写这张待办，缺表时每一次结算都会失败，所以启动时直接拒绝（ADR-0087）。
 	if !chargePending {
-		return errors.New("pg: 缺少 llm_charge_pending 表，按运维手册 4.11 建表之后再启动")
+		return errors.New("pg: 缺少 llm_charge_pending 表")
 	}
 	// 认领、尝试计数与轮转时刻是发送与补查的必经步骤，缺列时每一笔核销都发不出去
 	// （ADR-0088、ADR-0089）。
 	if !chargeColumns {
-		return errors.New("pg: nowpay_charge 缺 claimed_at、attempts 或 last_attempt_at 列，" +
-			"按运维手册 4.11 加列之后再启动")
+		return errors.New("pg: nowpay_charge 缺 claimed_at、attempts 或 last_attempt_at 列")
 	}
 	// 状态约束不包含 abandoned 时，补查到上限的流水落不成终态，积压会重新变成死循环。
 	if !chargeStatus {
-		return errors.New("pg: nowpay_charge 的 status 检查约束还没有包含 abandoned，" +
-			"按运维手册 4.11 重建约束之后再启动")
+		return errors.New("pg: nowpay_charge 的 status 检查约束还没有包含 abandoned")
 	}
 	s.balanceReady.Store(true)
 	return nil

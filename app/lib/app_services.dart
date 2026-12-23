@@ -149,7 +149,7 @@ class DataServices {
   Future<RestoreInspection> inspectRestorePackageFile(String path) =>
       packages.inspectPackageFile(path);
 
-  /// 兼容已经持有包字节的预检入口；生产恢复走 [inspectRestorePackageFile]。
+  /// 使用内存中备份包的预检入口；生产恢复走 [inspectRestorePackageFile]。
   Future<RestoreInspection> inspectRestorePackage(Uint8List bytes) =>
       packages.inspectPackage(bytes);
 }

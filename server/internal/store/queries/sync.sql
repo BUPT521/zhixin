@@ -6,7 +6,7 @@
 -- ---- 账号同步状态与行级 LWW 读写 ----
 
 -- name: SyncAccount :one
-SELECT user_id, head, generation, updated_at, legacy_baseline
+SELECT user_id, head, generation, updated_at
 FROM sync_account
 WHERE user_id = sqlc.arg(user_id);
 
@@ -16,7 +16,7 @@ VALUES (sqlc.arg(user_id))
 ON CONFLICT (user_id) DO NOTHING;
 
 -- name: LockSyncAccount :one
-SELECT user_id, head, generation, updated_at, legacy_baseline
+SELECT user_id, head, generation, updated_at
 FROM sync_account
 WHERE user_id = sqlc.arg(user_id)
 FOR UPDATE;
@@ -29,11 +29,7 @@ WHERE user_id = sqlc.arg(user_id)
   AND row_id = sqlc.arg(row_id)
 FOR UPDATE;
 
--- 写入胜出后的落库。活跃行按 jsonb || 做顶层按键合并：同键以来行为准，来行没有的
--- 旧键与未知键保留，因此 schema 42 之后只加不改，旧客户端少列写入不会抹掉新客户端
--- 写入的新列，新客户端多列写入也不会被旧客户端拒绝。墓碑行（deleted_at 非空）整行
--- 置为墓碑并把 payload 置 NULL，不与历史载荷合并，避免旧键值从墓碑里残留或复活。
--- 是否胜出由事务内的 LWW 判定决定，本语句只处理已经胜出的行。
+-- 胜出的行替换完整载荷，墓碑由调用方传入 NULL。
 -- name: UpsertSyncRow :batchexec
 INSERT INTO sync_row (
   user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload
@@ -46,10 +42,7 @@ ON CONFLICT (user_id, table_name, row_id) DO UPDATE SET
   server_seq = EXCLUDED.server_seq,
   updated_at = EXCLUDED.updated_at,
   deleted_at = EXCLUDED.deleted_at,
-  payload = CASE
-    WHEN EXCLUDED.deleted_at IS NOT NULL THEN NULL
-    ELSE COALESCE(sync_row.payload, '{}'::jsonb) || COALESCE(EXCLUDED.payload, '{}'::jsonb)
-  END;
+  payload = EXCLUDED.payload;
 
 -- name: SetSyncAccountHead :exec
 UPDATE sync_account
@@ -58,7 +51,7 @@ WHERE user_id = sqlc.arg(user_id);
 
 -- name: RebaselineSyncAccount :one
 UPDATE sync_account
-SET head = sqlc.arg(head), legacy_baseline = false, generation = sync_account.generation + 1, updated_at = now()
+SET head = sqlc.arg(head), generation = sync_account.generation + 1, updated_at = now()
 WHERE user_id = sqlc.arg(user_id)
 RETURNING head, generation, updated_at;
 
@@ -149,8 +142,7 @@ SELECT COALESCE(
 FROM sync_row
 WHERE user_id = sqlc.arg(user_id);
 
--- 按合并后 JSON 的字节数分页，超出预算的行及后续行均不传给客户端。
--- 历史超大行保留原文，服务层通过游标后仍有数据识别需要恢复的账号。
+-- 按胜出行 JSON 的字节数分页，超出预算的行及后续行均不传给客户端。
 -- name: SyncRowsAfterBounded :many
 WITH ordered AS (
   SELECT
@@ -226,10 +218,7 @@ WHERE EXISTS (
 )
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint),
-    schema_version = CASE
-      WHEN EXCLUDED.schema_version > 0 THEN EXCLUDED.schema_version
-      ELSE sync_device.schema_version
-    END,
+    schema_version = EXCLUDED.schema_version,
     last_seen = now();
 
 -- name: ListSyncDevices :many

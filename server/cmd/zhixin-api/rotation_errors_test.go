@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -12,17 +13,45 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
 )
 
-// TestReportLegacyCountProviderKeysFailure 核对统计来源密钥版本查询失败时返回错误，
-// 且不输出半截 JSON。
-func TestReportLegacyCountProviderKeysFailure(t *testing.T) {
-	f := pgtest.New(t)
-	if _, err := f.SQL.Exec(t.Context(), `DROP TABLE llm_provider CASCADE`); err != nil {
-		t.Fatalf("drop llm_provider: %v", err)
+// failWriter 是个总在写第一个字节时失败的输出，用来覆盖统计写成 JSON 时的
+// 输出错误。
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("broken writer") }
+
+// TestReencryptProviderKeysRejectsUnusableKeys 核对当前密钥与上一把密钥不可用时
+// 在连库之前拒绝执行，也不输出任何统计。
+func TestReencryptProviderKeysRejectsUnusableKeys(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  config.Config
+		want string
+	}{
+		{"当前密钥长度不对", config.Config{SecretKey: []byte("short")}, "ZHIXIN_SECRET_KEY is unusable"},
+		{"上一把密钥长度不对", config.Config{SecretKey: testKey(2), SecretKeyPrevious: []byte("short")},
+			"configured secret keys are unusable"},
 	}
+	for _, tc := range cases {
+		var buf bytes.Buffer
+		err := reencryptProviderKeys(t.Context(), nil, tc.cfg, &buf)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s：应报密钥不可用，得到 %v", tc.name, err)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("%s：失败时不应输出统计：%s", tc.name, buf.String())
+		}
+	}
+}
+
+// TestReencryptProviderKeysReportsListFailure 核对读不到来源清单时返回错误且
+// 不输出统计。
+func TestReencryptProviderKeysReportsListFailure(t *testing.T) {
+	f := pgtest.New(t)
+	f.DB.Close()
 	var buf bytes.Buffer
-	err := reportLegacy(t.Context(), f.DB, config.Config{}, &buf)
-	if err == nil || !strings.Contains(err.Error(), "count provider keys") {
-		t.Fatalf("来源密钥统计查询失败时应返回错误，得到 %v", err)
+	err := reencryptProviderKeys(t.Context(), f.DB, config.Config{SecretKey: testKey(1)}, &buf)
+	if err == nil || !strings.Contains(err.Error(), "list providers") {
+		t.Fatalf("读取来源失败时应返回错误，得到 %v", err)
 	}
 	if buf.Len() != 0 {
 		t.Fatalf("失败时不应输出统计：%s", buf.String())
@@ -120,7 +149,7 @@ func TestReencryptProviderKeysWriteAndVerifyFailures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := pgtest.New(t)
-			orig := legacyV1Seal(t, oldKey, plain, llmproxy.KeyAAD(providerID, baseURL))
+			orig := sealForRotation(t, oldKey, plain, llmproxy.KeyAAD(providerID, baseURL))
 			putProvider(t, f, providerID, baseURL, orig)
 			if _, err := f.SQL.Exec(t.Context(), tc.triggerSQL); err != nil {
 				t.Fatalf("install trigger: %v", err)

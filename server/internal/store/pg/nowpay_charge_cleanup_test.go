@@ -140,7 +140,7 @@ func TestChargeRetentionCleanup(t *testing.T) {
 		{"live", now.Add(time.Hour)},
 	} {
 		if _, err := st.pool.Exec(ctx,
-			`INSERT INTO nowpay_purchase (out_request_no, user_id, expires_at) VALUES ($1, 'u1', $2)`,
+			`INSERT INTO nowpay_purchase (out_request_no, client_request_no, user_id, expires_at) VALUES ($1, $1, 'u1', $2)`,
 			purchase.id, purchase.expires); err != nil {
 			t.Fatalf("seed purchase %s: %v", purchase.id, err)
 		}

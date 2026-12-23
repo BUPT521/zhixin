@@ -275,12 +275,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		httpx.TooMany(w, r, 1)
 	case errors.Is(err, ErrInvalidCredentials):
 		httpx.WriteProblem(w, r, http.StatusUnauthorized, httpx.CodeInvalidCredentials, "")
-	case errors.Is(err, ErrPasswordUpgradeRequired):
-		// 密码本身正确，但摘要仍是旧参数且已过升级截止：这次不发会话，退掉登录
-		// 失败预算的一枚令牌，客户端据此引导用户通过找回密码重设密码。
-		refund()
-		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired,
-			"the stored password hash predates the legacy password deadline. Use password recovery to set a new password")
 	case err != nil:
 		refund()
 		httpx.WriteInternal(w, r, h.log, err)
@@ -327,8 +321,8 @@ func (h *Handler) LoginWithCode(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := h.svc.LoginWithCode(r.Context(), in.Identifier, in.Code, optional(in.DeviceName))
 	switch {
-	case errors.Is(err, ErrPasswordUpgradeRequired):
-		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired, "use password recovery to set a new password and verify this email")
+	case errors.Is(err, ErrContactUnverified):
+		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeContactUnverified, "use password recovery to set a new password and verify this email")
 	case errors.Is(err, ErrInvalidCode):
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidCode, "the email code is wrong, expired or used too many times")
 	case err != nil:
@@ -403,7 +397,7 @@ func (h *Handler) RequestIdentityVerification(w http.ResponseWriter, r *http.Req
 	}
 }
 
-// ConfirmIdentityVerification 校验验证码，首次认领旧账号需要重设密码。
+// ConfirmIdentityVerification 校验验证码，首次认领账号需要重设密码。
 func (h *Handler) ConfirmIdentityVerification(w http.ResponseWriter, r *http.Request, identityID string) {
 	p := MustPrincipal(r.Context())
 	if !identityIDPattern.MatchString(identityID) {
@@ -420,8 +414,8 @@ func (h *Handler) ConfirmIdentityVerification(w http.ResponseWriter, r *http.Req
 	}
 	err := h.svc.ConfirmIdentityVerification(r.Context(), p, identityID, in.Code)
 	switch {
-	case errors.Is(err, ErrPasswordUpgradeRequired):
-		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodePasswordUpgradeRequired, "use password recovery to set a new password and verify this email")
+	case errors.Is(err, ErrContactUnverified):
+		httpx.WriteProblem(w, r, http.StatusForbidden, httpx.CodeContactUnverified, "use password recovery to set a new password and verify this email")
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, ErrNotFound):

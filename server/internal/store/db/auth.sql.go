@@ -418,17 +418,6 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID string) error {
 	return err
 }
 
-const ensureServerInstall = `-- name: EnsureServerInstall :exec
-INSERT INTO server_install (id, install_id)
-VALUES (1, $1)
-ON CONFLICT (id) DO NOTHING
-`
-
-func (q *Queries) EnsureServerInstall(ctx context.Context, installID string) error {
-	_, err := q.db.Exec(ctx, ensureServerInstall, installID)
-	return err
-}
-
 const hasAnyUser = `-- name: HasAnyUser :one
 SELECT EXISTS (SELECT 1 FROM app_user)::boolean
 `
@@ -445,7 +434,7 @@ const hasServerInstall = `-- name: HasServerInstall :one
 SELECT EXISTS (SELECT 1 FROM server_install WHERE id = 1)::boolean
 `
 
-// 建库标记核对（Z10）：随建库或首次迁移写入，对象存储对账前必须看到这一行。
+// 建库标记核对（Z10）：随建库写入，对象存储对账前必须看到这一行。
 func (q *Queries) HasServerInstall(ctx context.Context) (bool, error) {
 	row := q.db.QueryRow(ctx, hasServerInstall)
 	var column_1 bool

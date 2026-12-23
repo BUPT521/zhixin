@@ -62,6 +62,7 @@ void main() {
           'id': 'g1',
           'name': '第一页目标',
           'target_date': null,
+          'is_pinned': 0,
           'created_at': stamp,
           'updated_at': stamp,
           'deleted_at': null,

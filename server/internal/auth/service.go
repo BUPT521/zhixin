@@ -44,10 +44,7 @@ var (
 	// ErrEmailDomainNotAllowed 表示注册用的邮箱后缀不在内测范围内。登录与找回
 	// 密码不受这条限制，已经有账号的其他邮箱仍然可以继续使用。
 	ErrEmailDomainNotAllowed = errors.New("auth: email domain is not allowed")
-	// ErrPasswordUpgradeRequired 表示账号的密码摘要仍是旧 Argon2id 参数，并且已经
-	// 过了配置的升级截止时间；密码本身校验通过，但这次登录不再发放会话，客户端
-	// 需要通过找回密码设置新密码。
-	ErrPasswordUpgradeRequired = errors.New("auth: legacy password hash requires an upgrade before sign-in")
+	ErrContactUnverified     = errors.New("auth: unverified email address")
 )
 
 // Tokens is what the client stores after sign-in.
@@ -105,10 +102,6 @@ type Service struct {
 	// 时间仍未确认的账号由每日清理删除。生产由装配处用配置值调用
 	// SetUnverifiedKeep 覆盖；未装配时的兜底只服务测试。
 	unverifiedKeep time.Duration
-
-	// legacyPasswordDeadline 是旧 Argon2id 摘要的最后升级期限；零值表示不设
-	// 截止，旧摘要的密码登录成功后照常升级并发放会话。
-	legacyPasswordDeadline time.Time
 
 	// registerEmailDomains 是注册允许的邮箱域名，按 @ 之后的部分精确匹配；
 	// 为空表示不限制。支持运行时通过管理端动态调整，由 domainsMu 保护。
@@ -245,13 +238,6 @@ func (s *Service) SetUnverifiedKeep(days int) {
 	if days > 0 {
 		s.unverifiedKeep = time.Duration(days) * 24 * time.Hour
 	}
-}
-
-// SetLegacyPasswordDeadline 设定旧 Argon2id 摘要的最后升级期限，零值表示不设
-// 截止。装配处用配置值调用；到点之后，仍用旧参数摘要的账号在密码校验通过后由
-// Login 返回 ErrPasswordUpgradeRequired，处理器回 403。
-func (s *Service) SetLegacyPasswordDeadline(deadline time.Time) {
-	s.legacyPasswordDeadline = deadline
 }
 
 // SetRegisterEmailDomains 限定注册允许的邮箱域名，按 @ 之后的部分精确匹配；
@@ -540,20 +526,7 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 	if !ok {
 		return Tokens{}, ErrInvalidCredentials
 	}
-	legacy := IsLegacyPasswordHash(u.PasswordHash)
-	// 密码已经核对通过，但摘要仍是旧参数且已过截止时间：不再升级摘要，也不发放
-	// 会话，返回专门的错误让客户端通过找回密码设置新密码。
-	if legacy && !s.legacyPasswordDeadline.IsZero() && !s.now().Before(s.legacyPasswordDeadline) {
-		return Tokens{}, ErrPasswordUpgradeRequired
-	}
-	var upgrade string
-	if legacy {
-		upgrade, err = s.hashPassword(ctx, password)
-		if err != nil {
-			return Tokens{}, err
-		}
-	}
-	tokens, err := s.issueWithUpgrade(ctx, u.ID, device, u.PasswordHash, upgrade)
+	tokens, err := s.issue(ctx, u.ID, device, u.PasswordHash)
 	if errors.Is(err, ErrNotFound) {
 		// 核对密码与写会话之间账号被删掉（另一台设备删号或管理后台注销）：这一次
 		// 已经没有可依附的账号行，按凭据错误结束，避免将 ErrNotFound 误报为服务端故障。
@@ -584,7 +557,7 @@ func (s *Service) RequestLoginVerification(ctx context.Context, rawIdentifier st
 
 // LoginWithCode signs a device in with the six-digit code sent by
 // RequestLoginVerification. 验证码不对、过期或输错次数过多都按 ErrInvalidCode
-// 结束，账号不存在也是同一个答案。验证码立即作废，旧账号需经密码重设确认邮箱。
+// 结束，账号不存在也是同一个答案。验证码立即作废，邮箱未验证时须先重设密码。
 func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device string) (Tokens, error) {
 	kind, identifier, err := signInIdentifier(rawIdentifier)
 	if err != nil {
@@ -612,7 +585,7 @@ func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device
 	if !consumed {
 		return Tokens{}, ErrInvalidCode
 	}
-	// 旧账号的初始密码可能由非邮箱持有人设置，只有重设密码可以完成认领。
+	// 未验证邮箱的初始密码可能由其他人设置，重设密码后才可登录。
 	ident, err := s.store.IdentityByIdentifier(ctx, kind, identifier)
 	if errors.Is(err, ErrNotFound) {
 		return Tokens{}, ErrInvalidCode
@@ -621,7 +594,7 @@ func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device
 		return Tokens{}, err
 	}
 	if ident.VerifiedAt.IsZero() {
-		return Tokens{}, ErrPasswordUpgradeRequired
+		return Tokens{}, ErrContactUnverified
 	}
 	// 传当前密码摘要：验证码校验与写会话之间如果重设了密码，这次登录不留下会话，
 	// 与密码登录的收尾一致。存储按摘要不一致拒绝时同样按验证码失效答复，用户重发
@@ -819,7 +792,7 @@ func (s *Service) RequestIdentityVerification(ctx context.Context, p Principal, 
 	return s.issueCode(ctx, p.UserID, PurposeVerifyContact, ident.Kind, ident.Identifier)
 }
 
-// ConfirmIdentityVerification 校验验证码，未验证的旧账号需要先重设密码。
+// ConfirmIdentityVerification 校验验证码，未验证的账号需要先重设密码。
 // 与验证码登录、注册同序，按版本消费验证码，旧码不会误删新码或直接确认邮箱。
 func (s *Service) ConfirmIdentityVerification(ctx context.Context, p Principal, identityID, code string) error {
 	ident, err := s.store.Identity(ctx, p.UserID, identityID)
@@ -838,7 +811,7 @@ func (s *Service) ConfirmIdentityVerification(ctx context.Context, p Principal, 
 		return ErrInvalidCode
 	}
 	if ident.VerifiedAt.IsZero() {
-		return ErrPasswordUpgradeRequired
+		return ErrContactUnverified
 	}
 	return nil
 }
@@ -1153,22 +1126,17 @@ func (s *Service) deleteAccountStorage(ctx context.Context, userID string) error
 // 密码摘要，存储层在写会话的同一个事务或锁里再核对一次，登录核对密码与写会话
 // 之间如果重设了密码，这次登录不会留下会话。
 func (s *Service) issue(ctx context.Context, userID, device, expectedPasswordHash string) (Tokens, error) {
-	return s.issueWithUpgrade(ctx, userID, device, expectedPasswordHash, "")
-}
-
-func (s *Service) issueWithUpgrade(ctx context.Context, userID, device, expectedPasswordHash, upgrade string) (Tokens, error) {
 	now := s.now()
 	access, refresh := newToken(), newToken()
 	sess := Session{
-		PasswordUpgrade: upgrade,
-		ID:              newID(),
-		UserID:          userID,
-		DeviceName:      cleanDevice(device),
-		AccessHash:      hashToken(access),
-		RefreshHash:     hashToken(refresh),
-		AccessExpires:   now.Add(s.accessTTL),
-		RefreshExpires:  now.Add(s.refreshTTL),
-		CreatedAt:       now,
+		ID:             newID(),
+		UserID:         userID,
+		DeviceName:     cleanDevice(device),
+		AccessHash:     hashToken(access),
+		RefreshHash:    hashToken(refresh),
+		AccessExpires:  now.Add(s.accessTTL),
+		RefreshExpires: now.Add(s.refreshTTL),
+		CreatedAt:      now,
 	}
 	if err := s.store.CreateSession(ctx, sess, s.maxSessions, expectedPasswordHash); err != nil {
 		return Tokens{}, err

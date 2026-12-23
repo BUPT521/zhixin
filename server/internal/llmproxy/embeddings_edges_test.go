@@ -178,7 +178,7 @@ func callEmbeddings(p *Proxy, body string, keyID string, open bool) *httptest.Re
 	if open {
 		p.OpenEmbeddings(rec, r)
 	} else {
-		p.Embeddings(rec, r, api.PostV1LlmEmbeddingsParams{})
+		p.Embeddings(rec, r, api.PostV1LlmEmbeddingsParams{XZhixinWorkload: "query"})
 	}
 	return rec
 }
@@ -293,5 +293,16 @@ func TestEmbeddingsEndpointErrors(t *testing.T) {
 	}, ProviderProtocolOpenAI, 2, 1, 1<<20, q)
 	if rec := callEmbeddings(pBad, `{"model":"emb","purpose":"query","input":"a"}`, "", false); rec.Code != http.StatusBadGateway {
 		t.Fatalf("不可用向量响应期望 502，得到 %d", rec.Code)
+	}
+}
+
+func TestAppEmbeddingsRequiresWorkload(t *testing.T) {
+	for _, value := range []string{"", "other"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/llm/embeddings", nil)
+		new(Proxy).Embeddings(rec, req, api.PostV1LlmEmbeddingsParams{XZhixinWorkload: value})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("workload %q: got %d", value, rec.Code)
+		}
 	}
 }

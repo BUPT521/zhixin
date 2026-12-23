@@ -74,7 +74,7 @@ func TestReconcileReportsDependencyFailures(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := metrics.New(metrics.BuildInfo{})
-			svc := NewService(&keyStore{hasKeys: true}, objectstore.NewMemory(), 1<<20, 2, 34, 34)
+			svc := NewService(&keyStore{hasKeys: true}, objectstore.NewMemory(), 1<<20, 2, 34)
 			svc.SetMetrics(reg)
 			svc.now = func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) }
 			tc.setup(svc)
@@ -110,7 +110,7 @@ func TestReconcileReportsObjectStoreFailures(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			objects := objectstore.NewMemory()
-			svc := NewService(&keyStore{hasKeys: true}, failingObjects{Memory: objects, failPrefix: tc.prefix, err: down}, 1<<20, 2, 34, 34)
+			svc := NewService(&keyStore{hasKeys: true}, failingObjects{Memory: objects, failPrefix: tc.prefix, err: down}, 1<<20, 2, 34)
 			svc.now = func() time.Time { return fixed }
 			svc.SetLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 			svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
@@ -127,7 +127,7 @@ func TestReconcileReportsObjectStoreFailures(t *testing.T) {
 // 之后按间隔重跑，上下文结束后退出；关闭时连启动那一次也不跑由既有用例覆盖。
 func TestReconcileLoopRepeatsUntilContextEnds(t *testing.T) {
 	store := &keyStore{hasKeys: true}
-	svc := NewService(store, objectstore.NewMemory(), 1<<20, 2, 34, 34)
+	svc := NewService(store, objectstore.NewMemory(), 1<<20, 2, 34)
 	svc.SetReconcileInterval(5 * time.Millisecond)
 	svc.SetAccountChecker(func(context.Context) (bool, error) { return true, nil })
 	ctx, cancel := context.WithCancel(t.Context())
@@ -159,7 +159,7 @@ func TestReconcileLoopRepeatsUntilContextEnds(t *testing.T) {
 // 错误，失败必须写进结构化日志等下一轮；间隔为 0 时只跑这一次。
 func TestReconcileLoopLogsFailureOfStartupRun(t *testing.T) {
 	var logs bytes.Buffer
-	svc := NewService(&keyStore{hasKeys: true}, objectstore.NewMemory(), 1<<20, 2, 34, 34)
+	svc := NewService(&keyStore{hasKeys: true}, objectstore.NewMemory(), 1<<20, 2, 34)
 	svc.SetInstallMarkerChecker(func(context.Context) (bool, error) {
 		return false, errors.New("install marker unavailable")
 	})
@@ -175,7 +175,7 @@ func TestReconcileLoopLogsFailureOfStartupRun(t *testing.T) {
 // 供 /metrics 与告警使用。
 func TestReconcileRecordsSuccessMetricsAndDefaultLogger(t *testing.T) {
 	reg := metrics.New(metrics.BuildInfo{})
-	svc := NewService(&keyStore{hasKeys: true}, objectstore.NewMemory(), 1<<20, 2, 34, 34)
+	svc := NewService(&keyStore{hasKeys: true}, objectstore.NewMemory(), 1<<20, 2, 34)
 	svc.SetMetrics(reg)
 	// 注入 nil 之外的路径：构造时就带默认 logger 的服务不再设置，这里直接清空
 	// 验证兜底分支。

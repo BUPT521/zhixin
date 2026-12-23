@@ -29,13 +29,12 @@ const (
 	minInstallRunes = 16
 	maxInstallRunes = 128
 	// MaxFeatures 是一次上报里允许携带的功能项上限；当前白名单只有八项，
-	// 上限用于拒绝旧客户端或异常调用发送的长列表。
+	// 上限用于拒绝异常调用发送的长列表。
 	MaxFeatures = 16
 )
 
 // FeatureNames 是功能使用白名单，顺序同时用于报告输出。客户端与文档必须
-// 使用同一组编号（ADR-0138）；1.0.0 起按 ADR-0154 决定 4 把 records 改名为
-// library、review_plan 改名为 todo，旧编号由迁移脚本换成新值。
+// 使用同一组编号。
 var FeatureNames = []string{
 	"library", "search", "ai_chat", "todo",
 	"materials", "memory", "sync_backup", "import_export",

@@ -38,12 +38,7 @@ enum MaterialSourceKind implements CodedEnum {
   @override
   final String label;
 
-  /// 读取来源类型；42 写下的 `manual` 按 `note` 处理（清单 B17）。
-  ///
-  /// 写端只用 [value]（`note`），枚举名与取值都保持不变；旧值只在读取端兜底，
-  /// 升级时由 42→43 投影一并改写。
   static MaterialSourceKind fromValue(String? value) {
-    if (value == 'manual') return manual;
     return codedValueOr(MaterialSourceKind.values, value, unknown: unknown);
   }
 }

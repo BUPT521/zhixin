@@ -50,7 +50,7 @@ void main() {
     expect(jsonDecode(payload.encode()!), jsonDecode(raw));
   });
 
-  test('切换聚焦、处理提案和转存笔记时保留各层未知键，已清除的字段不再写回', () {
+  test('处理提案和转存笔记时保留各层未知键，已清除的字段不再写回', () {
     const extra = {
       'future': [1, null],
     };
@@ -79,7 +79,6 @@ void main() {
       }),
     )!;
     final updated = payload
-        .focusedOn(attemptId: 'a')
         .memoryItemStatus('m0', MemoryCardStatus.dismissed)!
         .noteSaved(materialId: 'm', receiptId: 'r', title: '笔记');
     final result = jsonDecode(updated.encode()!) as Map;
@@ -262,8 +261,7 @@ void main() {
     expect(proposal.receiptId, 'r-1');
 
     // 读→改→写：未知 kind、input 与未知键都原样保留，不会被拆掉。
-    final result =
-        jsonDecode(payload.focusedOn(attemptId: 'a').encode()!) as Map;
+    final result = jsonDecode(payload.encode()!) as Map;
     final saved = (result['proposals'] as List).single as Map;
     expect(saved['kind'], 'course_link');
     expect(saved['status'], 'pending');
@@ -294,8 +292,7 @@ void main() {
     expect(proposal.kindKnown, isTrue);
     expect(proposal.summary, '旧版本写下的一条记忆');
 
-    final result =
-        jsonDecode(payload.focusedOn(attemptId: 'a').encode()!) as Map;
+    final result = jsonDecode(payload.encode()!) as Map;
     final saved = (result['proposals'] as List).single as Map;
     expect(saved['status'], 'archived');
     expect(saved['input'], {'content': '旧版本写下的一条记忆'});
@@ -482,20 +479,7 @@ void main() {
     expect(restored.questionProposals[1].deferred, isFalse);
     expect(restored.questionProposals[2].stem, '第三题');
     expect(jsonDecode(restored.encode()!), jsonDecode(deferred.encode()!));
-
-    // 没有编号的旧提案按题干定位；没有暂缓时不写多余额度。
-    const legacy = ChatMessagePayload(
-      questionProposals: [ChatQuestionProposal(id: '', stem: '旧题')],
-    );
-    final legacyDeferred = legacy.deferQuestionProposal('', stem: '旧题')!;
-    expect(legacyDeferred.questionProposals.single.deferred, isTrue);
-    expect(legacy.encode(), isNot(contains('deferred')));
-    final legacyRenamed = legacy.renameQuestionProposalStem(
-      '',
-      '旧题改写',
-      stem: '旧题',
-    )!;
-    expect(legacyRenamed.questionProposals.single.stem, '旧题改写');
-    expect(legacyRenamed.questionProposals.single.deferred, isFalse);
+    expect(payload.deferQuestionProposal(''), isNull);
+    expect(payload.renameQuestionProposalStem('', '空编号'), isNull);
   });
 }

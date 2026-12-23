@@ -174,6 +174,7 @@ void main() {
           'created_at': '2026-12-16T00:00:00.000Z',
           'updated_at': '2026-12-16T00:00:00.000Z',
           'target_date': null,
+          'is_pinned': 0,
           'deleted_at': null,
         },
       },

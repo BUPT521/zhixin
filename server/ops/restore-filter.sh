@@ -69,8 +69,14 @@ DELETE FROM public.sync_row r WHERE NOT EXISTS
  OR (r.deleted_at IS NULL AND NOT EXISTS
  (SELECT FROM current_state c WHERE c.kind='row' AND c.owner=r.user_id AND c.item=r.table_name
  AND c.sub=r.row_id AND c.revision=encode(sha256(convert_to(r.payload::text,'UTF8')),'hex')));
--- 旧游标不能直接沿用，须由用户确认重建基线。
-UPDATE public.sync_account SET legacy_baseline=true;
+-- 恢复后的世代必须高于源库与恢复库，避免沿用停写前的游标。
+-- 如果用户在备份之后才首次同步，恢复库还没有该用户的同步状态。
+INSERT INTO public.sync_account AS a (user_id, generation)
+SELECT u.id, coalesce(c.revision::integer, 1) + 1
+FROM public.app_user u LEFT JOIN current_state c ON c.kind='sync' AND c.owner=u.id
+WHERE c.owner IS NOT NULL OR EXISTS (SELECT FROM public.sync_account WHERE user_id=u.id)
+ON CONFLICT (user_id) DO UPDATE
+SET generation=greatest(a.generation+1, excluded.generation), updated_at=now();
 DELETE FROM public.backup b WHERE NOT EXISTS
  (SELECT FROM current_state c WHERE c.kind='backup' AND c.owner=b.user_id AND c.item=b.id AND c.revision=b.sha256);
 DELETE FROM public.attachment a WHERE NOT EXISTS

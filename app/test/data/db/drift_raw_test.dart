@@ -15,7 +15,7 @@ void main() {
     final raw = DriftRawDatabase(app);
 
     final id = await insertRow(raw, 'app_meta', {
-      'key': 'schema_version',
+      'key': 'test_key',
       'value': '26',
       'updated_at': '2026-11-14 10:00:00',
     });
@@ -26,30 +26,46 @@ void main() {
       'app_meta',
       {'value': '27'},
       where: 'key = ?',
-      whereArgs: ['schema_version'],
+      whereArgs: ['test_key'],
     );
     final rows = await selectRows(
       raw,
       'app_meta',
       where: 'key = ?',
-      whereArgs: ['schema_version'],
+      whereArgs: ['test_key'],
     );
     expect(rows.single['value'], '27');
 
     await insertRow(raw, 'app_meta', {
-      'key': 'schema_version',
+      'key': 'test_key',
       'value': '28',
       'updated_at': '2026-11-14 10:00:00',
     }, replace: true);
-    expect((await selectRows(raw, 'app_meta')).single['value'], '28');
+    expect(
+      (await selectRows(
+        raw,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['test_key'],
+      )).single['value'],
+      '28',
+    );
 
     await deleteRows(
       raw,
       'app_meta',
       where: 'key = ?',
-      whereArgs: ['schema_version'],
+      whereArgs: ['test_key'],
     );
-    expect(await selectRows(raw, 'app_meta'), isEmpty);
+    expect(
+      await selectRows(
+        raw,
+        'app_meta',
+        where: 'key = ?',
+        whereArgs: ['test_key'],
+      ),
+      isEmpty,
+    );
   });
 
   test('插入返回新行号，更新与删除返回受影响的行数', () async {
@@ -59,7 +75,7 @@ void main() {
 
     expect(
       await raw.execute(
-        "INSERT INTO app_meta (key, value, updated_at) VALUES ('schema_version', "
+        "INSERT INTO app_meta (key, value, updated_at) VALUES ('test_key', "
         "'26', '2026-11-14 10:00:00')",
       ),
       greaterThan(0),
@@ -67,7 +83,7 @@ void main() {
     // 更新命中一行返回 1，一行都没命中返回 0，而不是上一条插入的行号。
     expect(
       await raw.execute(
-        "UPDATE app_meta SET value = '27' WHERE key = 'schema_version'",
+        "UPDATE app_meta SET value = '27' WHERE key = 'test_key'",
       ),
       1,
     );
@@ -77,10 +93,7 @@ void main() {
     );
     // 删除不存在的行返回 0；删到一行返回 1。
     expect(await raw.execute("DELETE FROM app_meta WHERE key = '没有这一行'"), 0);
-    expect(
-      await raw.execute("DELETE FROM app_meta WHERE key = 'schema_version'"),
-      1,
-    );
+    expect(await raw.execute("DELETE FROM app_meta WHERE key = 'test_key'"), 1);
     // 建表这类语句没有行数概念，返回 0。
     expect(await raw.execute('CREATE TABLE raw_executor_extra (id TEXT)'), 0);
     expect(await raw.execute('DROP TABLE raw_executor_extra'), 0);

@@ -92,7 +92,7 @@ void main() {
 
   testWidgets('单选面板列出无归属与各标签的截止日期，点按交出这一项', (tester) async {
     GoalChoice? choice;
-    var goals = <LearningGoal>[];
+    var goals = <Tag>[];
     await tester.pumpWidget(
       hostButton('选择标签', (context) async {
         choice = await showGoalChoice(
@@ -103,8 +103,8 @@ void main() {
       }),
     );
     goals = [
-      const LearningGoal(id: 'g1', title: '概率论期末', targetDate: '2026-12-31'),
-      const LearningGoal(id: 'g2', title: '极限'),
+      const Tag(id: 'g1', title: '概率论期末', targetDate: '2026-12-31'),
+      const Tag(id: 'g2', title: '极限'),
     ];
 
     await tester.tap(find.text('选择标签'));
@@ -377,7 +377,7 @@ class _FailingPlan extends PlanService {
   Never _fail() => throw StateError('本机读取失败');
 
   @override
-  Future<List<LearningGoal>> allTags() =>
+  Future<List<Tag>> allTags() =>
       failing.contains('allTags') ? _fail() : super.allTags();
 
   @override

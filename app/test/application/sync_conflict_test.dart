@@ -33,6 +33,7 @@ void main() {
       'created_at': time,
       'updated_at': time,
       'target_date': null,
+      'is_pinned': 0,
       'deleted_at': null,
     },
   );

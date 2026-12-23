@@ -166,10 +166,7 @@ class TrashService {
 
   /// 永久清理一条记录：子行物理删除，父行只留下轻量墓碑。
   ///
-  /// 清理分两步，避免删除事实还没有到云端就把行删掉。第一步按软删除为仍在本机
-  /// 的子行补墓碑并登记待推；只要父行或即将物理删除的子行还有待推的删除事实，
-  /// 就等下一次推送确认之后再清理。墓碑确认之后才在同一个事务里删除子行、
-  /// 软删指向这些行的关联并落父行墓碑，这样队列里不会留下推不出去的孤儿。
+  /// 启用同步时，等父行与子行的删除事实都确认后才清理，避免待推记录失去对应的业务行。
   ///
   /// 未启用同步的空间（本机空间，或退出登录后保留的账号空间）没有可确认的对象，
   /// 直接清理，并清掉子行对应的待推条目。
@@ -180,11 +177,6 @@ class TrashService {
     return _transactions.run((txn) async {
       if (!await _trash.current(txn, table, id, entry.deletedAt)) {
         return TrashPurgeResult.stale;
-      }
-      if (syncActive &&
-          entry.kind == TrashKind.question &&
-          await _trash.deleteOpenAttempts(txn, id)) {
-        return TrashPurgeResult.deferred;
       }
       if (!await _trash.clear(txn, table, id, syncActive: syncActive)) {
         return TrashPurgeResult.deferred;

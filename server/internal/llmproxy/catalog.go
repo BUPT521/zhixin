@@ -35,14 +35,6 @@ const (
 	ProviderProtocolDashScope ProviderProtocol = "dashscope"
 )
 
-// normalizeProviderProtocol 把从旧配置读到的空协议按 OpenAI 兼容处理。
-func normalizeProviderProtocol(protocol ProviderProtocol) ProviderProtocol {
-	if protocol == "" {
-		return ProviderProtocolOpenAI
-	}
-	return protocol
-}
-
 // validProviderProtocol 报告协议是否是当前支持的一种。
 func validProviderProtocol(protocol ProviderProtocol) bool {
 	return protocol == ProviderProtocolOpenAI || protocol == ProviderProtocolDashScope

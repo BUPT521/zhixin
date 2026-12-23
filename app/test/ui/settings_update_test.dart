@@ -28,16 +28,13 @@ void main() {
   }) => UpdateCheckService(
     serverBaseUrl: () async => 'http://server.test',
     appVersion: '0.1.1-dev+2',
-    publicKeyPem: '内置公钥',
+    releaseTrustJson: '测试信任清单',
     fetchReleases: (_) async {
       if (failFetch) throw const ServerProblem.offline('测试断网');
       return releases;
     },
-    verifySignature: ({
-      required publicKeyPem,
-      required releaseTrustJson,
-      required release,
-    }) async => signatureValid,
+    verifySignature: ({required releaseTrustJson, required release}) async =>
+        signatureValid,
   );
 
   ServerRelease release({
@@ -109,16 +106,13 @@ void main() {
     final updates = UpdateCheckService(
       serverBaseUrl: () async => 'http://server.test',
       appVersion: '0.1.1-dev+2',
-      publicKeyPem: '内置公钥',
+      releaseTrustJson: '测试信任清单',
       fetchReleases: (_) async {
         fetches++;
         return [release()];
       },
-      verifySignature: ({
-        required publicKeyPem,
-        required releaseTrustJson,
-        required release,
-      }) async => true,
+      verifySignature: ({required releaseTrustJson, required release}) async =>
+          true,
     );
     await pumpSettings(tester, updates, networkAllowed: ValueNotifier(false));
     expect(find.text('同意用户须知之后才能检查更新'), findsOneWidget);

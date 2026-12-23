@@ -22,7 +22,7 @@ func rebaselineCommitPath(sessionID string) string {
 }
 
 func TestHandlerRebaselineChunkedFlow(t *testing.T) {
-	c, authSvc, _, svc := newTestSyncServerWithService(t, 42, 43, true)
+	c, authSvc, _, svc := newTestSyncServerWithService(t, 43, true)
 	tok := authtest.SignUp(t, authSvc, "chunked@b.cn").AccessToken
 	now := time.Now().UTC().Truncate(time.Second)
 	svc.SetClock(func() time.Time { return now })
@@ -95,7 +95,7 @@ func TestHandlerRebaselineChunkedFlow(t *testing.T) {
 }
 
 func TestHandlerRebaselineStartMismatchAndChunkLimits(t *testing.T) {
-	c, authSvc, _, svc := newTestSyncServerWithService(t, 42, 43, true)
+	c, authSvc, _, svc := newTestSyncServerWithService(t, 43, true)
 	tok := authtest.SignUp(t, authSvc, "chunk-limits@b.cn").AccessToken
 	now := time.Now().UTC().Truncate(time.Second)
 	svc.SetClock(func() time.Time { return now })
