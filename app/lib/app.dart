@@ -21,6 +21,7 @@ import 'ui/features/onboarding_controller.dart';
 import 'ui/features/onboarding_page.dart';
 import 'ui/shared/space_switch_guard.dart';
 import 'ui/design/narrow_window_guard.dart';
+import 'ui/design/scroll_behavior.dart';
 import 'ui/design/theme.dart';
 import 'ui/design/theme_preference_controller.dart';
 import 'ui/design/zhixin_toast.dart';
@@ -411,7 +412,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
             key: const ValueKey('space-recovery'),
             title: '知新',
             debugShowCheckedModeBanner: false,
-            scrollBehavior: const _ZhixinScrollBehavior(),
+            scrollBehavior: const ZhixinScrollBehavior(),
             theme: material[Brightness.light],
             darkTheme: material[Brightness.dark],
             themeMode: _themeMode.value,
@@ -458,7 +459,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
           key: ObjectKey(_scopeKey),
           title: '知新',
           debugShowCheckedModeBanner: false,
-          scrollBehavior: const _ZhixinScrollBehavior(),
+          scrollBehavior: const ZhixinScrollBehavior(),
           theme: material[Brightness.light],
           // 深浅色跟随系统，设置页可以把外观固定成浅色或深色；主题色另有
           // 六个选项，深浅两套各有一份主色，其余色值不随主题色改变。
@@ -723,21 +724,4 @@ class _ConsentOnHomeState extends State<_ConsentOnHome> {
 
   @override
   Widget build(BuildContext context) => const HomeShell();
-}
-
-/// 双端滚动行为：iOS / macOS 显式使用橡皮筋弹性回弹（BouncingScrollPhysics），
-/// Android 与其余平台保持系统原生滚动与拉伸越界效果。
-class _ZhixinScrollBehavior extends MaterialScrollBehavior {
-  const _ZhixinScrollBehavior();
-
-  @override
-  ScrollPhysics getScrollPhysics(BuildContext context) {
-    final platform = getPlatform(context);
-    if (platform == TargetPlatform.iOS || platform == TargetPlatform.macOS) {
-      return const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      );
-    }
-    return super.getScrollPhysics(context);
-  }
 }
