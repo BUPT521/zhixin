@@ -627,7 +627,7 @@ void main() {
     expect(find.byType(OnboardingPage), findsNothing);
   });
 
-  testWidgets('登录成功之后子树重建显示已登录，此前选的外观保留', (tester) async {
+  testWidgets('登录成功之后子树重建仍停在外观，此前选的外观保留', (tester) async {
     final spaces = AppSpaces(
       AppPaths(directory.path, cacheDir: directory.path),
     );
@@ -676,7 +676,7 @@ void main() {
       register: true,
     );
     await tester.tap(find.widgetWithText(forui.FButton, '注册'));
-    await pumpUntil(tester, find.text('账号已登录'));
+    await pumpUntil(tester, find.text('选择外观'));
 
     // 换空间之后的新应用根还在开库，收尾前等它就绪，tearDown 才能关干净。
     scope = tester.state<AppScopeState>(find.byType(AppScope));
@@ -703,7 +703,7 @@ void main() {
     });
   });
 
-  /// 在假服务端建好账号并从引导登录，停在已登录的样子。
+  /// 在假服务端建好账号并从引导登录，自动进入外观之后再返回已登录的样子。
   Future<void> signInFromOnboarding(WidgetTester tester, String email) async {
     final spaces = AppSpaces(
       AppPaths(directory.path, cacheDir: directory.path),
@@ -713,15 +713,19 @@ void main() {
     await agreeInConsent(tester);
     await enterCredentials(tester, email: email);
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await pumpUntil(tester, find.text('账号已登录'));
+    await pumpUntil(tester, find.text('选择外观'));
     // 换空间之后的新应用根还在开库，收尾前等它就绪，tearDown 才能关干净。
     scope = tester.state<AppScopeState>(find.byType(AppScope));
     await waitReady(tester, scope!);
+    await settle(tester);
+    expect(find.text('选择外观'), findsOneWidget, reason: '登录成功自动进入外观');
+    expect(find.text('账号已登录'), findsNothing);
+    await tester.tap(find.widgetWithText(forui.FButton, '上一步'));
     await pumpUntil(tester, find.text(email));
     await settle(tester);
   }
 
-  testWidgets('登录之后登录页换成已登录的样子，继续进入外观并可以返回', (tester) async {
+  testWidgets('登录之后自动进入外观，返回登录页是已登录的样子', (tester) async {
     const email = 'login-onboarding@example.com';
     await signInFromOnboarding(tester, email);
 
@@ -768,9 +772,12 @@ void main() {
     await settle(tester);
     await enterCredentials(tester, email: second);
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
-    await pumpUntil(tester, find.text('账号已登录'));
+    await pumpUntil(tester, find.text('选择外观'));
     scope = tester.state<AppScopeState>(find.byType(AppScope));
     await waitReady(tester, scope!);
+    await settle(tester);
+    await tester.tap(find.widgetWithText(forui.FButton, '上一步'));
+    await pumpUntil(tester, find.text(second));
     await settle(tester);
 
     expect(find.text('账号已登录'), findsOneWidget);

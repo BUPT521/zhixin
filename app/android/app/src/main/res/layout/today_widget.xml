@@ -1,0 +1,44 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/study_surface" android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView
+            android:layout_width="20dp" android:layout_height="20dp"
+            android:importantForAccessibility="no" android:src="@drawable/widget_mark" />
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="7dp" android:includeFontPadding="false"
+            android:text="今日" android:textSize="13sp" android:textStyle="bold"
+            android:textColor="@color/widget_ink" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:gravity="center_vertical"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/widget_count"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:includeFontPadding="false" android:maxLines="1" android:text="3"
+            android:textSize="38sp" android:textStyle="bold"
+            android:textColor="@color/widget_ink" />
+        <TextView
+            android:id="@+id/widget_label"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:ellipsize="end" android:includeFontPadding="false"
+            android:maxLines="2" android:text="道题待复习" android:textSize="12sp"
+            android:textColor="@color/widget_muted" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_primary_action"
+        android:layout_width="match_parent" android:layout_height="34dp"
+        android:background="@drawable/study_primary" android:gravity="center"
+        android:maxLines="1" android:text="开始复习" android:textSize="13sp"
+        android:textStyle="bold" android:textColor="@color/widget_on_primary" />
+</LinearLayout>

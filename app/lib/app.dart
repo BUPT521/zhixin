@@ -115,7 +115,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
   /// 联网开关：同意用户须知之后才打开，匿名上报与启动时的更新检查都看它。
   late final ValueNotifier<bool> _networkAllowed;
 
-  /// 换空间之后要在新首页上说的一句；登录成功与会话过期都经过这里。
+  /// 换空间之后要在新首页上说的一句；会话过期经过这里。
   ///
   /// 换空间会连导航栈一起重建，提示不能靠旧页面的上下文显示，因此先放在应用
   /// 根部，新的首页挂上之后读走一次。
@@ -300,11 +300,15 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       _spaceSwitchAdoptLocal = false;
       _spaceSwitchLabel = null;
       await _showSpace(id);
-      // 登录换空间之后页面随整棵树重建：先把登录态交给引导，新页面第一帧就是
-      // 已登录的样子，不等开库读出会话才从表单换过去。
+      // 登录换空间之后页面随整棵树重建，原来的登录表单等不到返回值，由这里推进
+      // 到外观；退出或会话失效回到本机空间时把登录态清掉。
       final onboarding = _onboarding;
       if (mounted && onboarding != null && !onboarding.finished) {
-        onboarding.updateSignedIn(id != AppSpaces.local);
+        if (id == AppSpaces.local) {
+          onboarding.updateSignedIn(false);
+        } else {
+          await onboarding.loginSucceeded();
+        }
       }
     } catch (error) {
       final previousDb = spaces.pathsFor(previousId).dbPath;

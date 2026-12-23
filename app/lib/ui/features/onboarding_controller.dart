@@ -25,9 +25,8 @@ enum OnboardingEntry {
 /// 步骤写进 [OnboardingStore]：登录会在请求途中换空间，等登录返回再记已经来不及，
 /// 重建之后按记下的步骤与当前登录态继续。
 ///
-/// 登录成功之后停在登录这一步，由页面换成已登录的样子，用户确认账号之后再进入
-/// 外观；从外观返回看到的也是已登录的样子，可以在那里重新登录。已经登录时退出
-/// 应用，下次启动从外观继续。
+/// 登录成功之后自动进入外观；从外观返回登录这一步看到的是已登录的样子，可以在
+/// 那里重新登录。已经登录时退出应用，下次启动从外观继续。
 class OnboardingController extends ChangeNotifier {
   OnboardingController({
     required this.store,
@@ -145,12 +144,24 @@ class OnboardingController extends ChangeNotifier {
 
   /// 记下当前登录态，不换步骤。
   ///
-  /// 登录换空间之后由应用根部调用，重建出来的页面第一帧就是已登录的样子；页面
-  /// 读到账号快照之后再按实际会话核对一次。
+  /// 页面读到账号快照之后按实际会话核对一次。
   void updateSignedIn(bool value) {
     if (_signedIn == value) return;
     _signedIn = value;
     notifyListeners();
+  }
+
+  /// 登录成功：记下登录态并进入外观。
+  ///
+  /// 换空间时由应用根部在界面重建之后调用，不换空间时由登录表单的回调调用。
+  /// 步骤写盘失败时停在已登录的样子，用户可以点“继续”再试。
+  Future<void> loginSucceeded() async {
+    updateSignedIn(true);
+    try {
+      await continueSignedIn();
+    } on Exception {
+      // 登录本身已经成功，不能因为步骤没写进去而当成登录失败。
+    }
   }
 
   /// 已经登录时从登录这一步进入外观。

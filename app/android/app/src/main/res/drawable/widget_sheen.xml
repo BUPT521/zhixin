@@ -1,0 +1,9 @@
+<!-- 叠在主题色上的一层斜向高光，主题色换了也不用另配图。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <gradient android:angle="315" android:startColor="#33FFFFFF" android:endColor="#00FFFFFF" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+</layer-list>

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/study_surface.dart';
 
 import 'workspace_support.dart';
@@ -102,6 +103,55 @@ void main() {
     await settle(tester);
     expect(calls.where((call) => call.method == 'finish'), isEmpty);
     expect(find.byType(HomeShell), findsOneWidget);
+  });
+
+  testWidgets('桌面的开始复习直接打开到期题，不被人工待办排在前面', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(title: '看第三章');
+      return scope!.testing.questions.create(
+        stem: '已经到期',
+        nextReviewAt: DateTime.now().toUtc().subtract(const Duration(days: 1)),
+      );
+    });
+    await deliver(tester, 'review');
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      id,
+    );
+  });
+
+  testWidgets('桌面小组件只收到待办数与到期时刻，写入之后随之更新', (tester) async {
+    await openApp(tester);
+    Map<Object?, Object?> desk() =>
+        calls.lastWhere((call) => call.method == 'desk').arguments as Map;
+    expect(desk(), {'todo': 0, 'due': <int>[]});
+
+    final now = DateTime.now().toUtc();
+    final overdue = now.subtract(const Duration(days: 1));
+    final tomorrow = now.add(const Duration(days: 1));
+    await tester.runAsync(() async {
+      final repositories = scope!.testing;
+      await repositories.tasks.createItem(title: '看第三章');
+      final question = await repositories.questions.create(
+        stem: '已经到期',
+        nextReviewAt: overdue,
+      );
+      // 关联了到期题的待办与那道题只算一件事。
+      await repositories.tasks.createItem(title: '重做', questionId: question);
+      await repositories.questions.create(stem: '明天', nextReviewAt: tomorrow);
+      await repositories.questions.create(
+        stem: '超出范围',
+        nextReviewAt: now.add(const Duration(days: 60)),
+      );
+    });
+    await settle(tester);
+    expect(desk().keys, unorderedEquals(['todo', 'due']));
+    expect(desk()['todo'], 1);
+    final due = (desk()['due']! as List).cast<int>();
+    expect(due, hasLength(2));
+    expect(due.first, closeTo(overdue.millisecondsSinceEpoch, 1000));
+    expect(due.last, closeTo(tomorrow.millisecondsSinceEpoch, 1000));
   });
 
   testWidgets('系统未允许实时更新时提示去开启', (tester) async {

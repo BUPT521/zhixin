@@ -24,6 +24,17 @@ class NowHome {
   final bool libraryEmpty;
 }
 
+/// 桌面小组件用的计数：只有数量与到期时刻，不含标题、正文与编号。
+class DeskCounts {
+  const DeskCounts({required this.todo, required this.dueAt});
+
+  /// 没有关联到期题的未完成待办数。
+  final int todo;
+
+  /// 已经到期与 [ContinueService.deskHorizon] 之内将要到期的复习时刻，升序。
+  final List<DateTime> dueAt;
+}
+
 /// 读取对话首屏的最近讨论与待办（ADR-0121、ADR-0154 决定 1）。
 ///
 /// 最近讨论与待办在一次订阅里并行读回；任一相关表写入之后整屏重读一次，
@@ -34,13 +45,15 @@ class ContinueService {
     required Future<NowActivity> Function() activity,
     required ServiceRuntime runtime,
     ContinueQueries? queries,
-  }) => ContinueService._(conversations, activity, runtime, queries);
+    Future<NowActivity> Function()? upcoming,
+  }) => ContinueService._(conversations, activity, runtime, queries, upcoming);
 
   ContinueService._(
     this._conversations,
     this.activity,
     this._runtime,
     this.queries,
+    this._upcoming,
   );
 
   final ConversationRepository _conversations;
@@ -50,6 +63,12 @@ class ContinueService {
 
   /// 首屏待办摘要的读法：未完成的待办与到期复习题。
   final Future<NowActivity> Function() activity;
+
+  /// 与 [activity] 相同，另外带上 [deskHorizon] 之内将要到期的题。
+  final Future<NowActivity> Function()? _upcoming;
+
+  /// 桌面小组件往后看多久：应用一个月没有打开时计数不再增长。
+  static const Duration deskHorizon = Duration(days: 30);
 
   final ServiceRuntime _runtime;
 
@@ -69,6 +88,24 @@ class ContinueService {
         read: () => loadHome(limit: limit),
         visible: visible,
       );
+
+  /// 桌面小组件的计数订阅：题目或待办写入之后重新给出。
+  Stream<DeskCounts> watchDesk() =>
+      _runtime.watch(tables: const {'question', 'plan_item'}, read: _loadDesk);
+
+  Future<DeskCounts> _loadDesk() async {
+    final current = await (_upcoming ?? activity)();
+    final dueIds = {for (final question in current.dueQuestions) question.id};
+    return DeskCounts(
+      // 关联了复习题的待办与那道题算同一件事，与首屏去重一致。
+      todo: current.todoItems
+          .where((item) => !dueIds.contains(item.questionId))
+          .length,
+      dueAt: [
+        for (final question in current.dueQuestions) ?question.nextReviewAt,
+      ]..sort(),
+    );
+  }
 
   /// 读一次首屏摘要：最近讨论、待办与空库判断互不依赖，同时发出。
   Future<NowHome> loadHome({int limit = 3}) async {

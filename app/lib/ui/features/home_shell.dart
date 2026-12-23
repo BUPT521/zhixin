@@ -83,27 +83,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 同意之后再从这里开始，匿名统计说明与更新检查都随这一条走。
   bool _networkChecksStarted = false;
 
-  /// 换空间之后要在新页面上说的一句：登录成功，或会话过期。
+  /// 换空间之后要在新页面上说的一句：会话过期。
   ///
-  /// 登录、退出登录与会话过期都会重建整棵界面，原来的页面在请求返回之前就已
+  /// 会话过期会重建整棵界面，原来的页面在请求返回之前就已
   /// 卸载，提示因此先交给应用根部保存，新的首页挂上之后读走一次。
   void _showPendingAccountNotice() {
     final notice = AppScope.of(context).takeAccountNotice();
-    if (notice.isEmpty) return;
-    if (notice == 'session_expired') {
-      showActionToast(
-        context,
-        '登录已失效，请重新登录',
-        label: '去登录',
-        onPressed: () => unawaited(openAccount(context)),
-      );
-      return;
-    }
-    const prefix = 'signed_in:';
-    final label = notice.startsWith(prefix)
-        ? notice.substring(prefix.length)
-        : '';
-    showToast(context, label.isEmpty ? '已登录' : '已登录：$label');
+    if (notice != 'session_expired') return;
+    showActionToast(
+      context,
+      '登录已失效，请重新登录',
+      label: '去登录',
+      onPressed: () => unawaited(openAccount(context)),
+    );
   }
 
   @override

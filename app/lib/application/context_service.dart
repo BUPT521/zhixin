@@ -322,12 +322,15 @@ class ContextService {
   ///
   /// 两类读取互不依赖，同时发出；结果不在这里合并，首屏与学习库共用
   /// [mergeTodoRows] 与 [orderedTodoItems] 的同一套判定。
-  Future<NowActivity> loadActivity() async {
+  ///
+  /// [dueWithin] 不为零时把这段时间之内将要到期的题也读回来，供桌面小组件自己
+  /// 按时刻计数。
+  Future<NowActivity> loadActivity({Duration dueWithin = Duration.zero}) async {
     final now = runtime.policy.now;
     final openFuture = tasks.items(includeDone: false);
     final dueFuture = questions == null
         ? Future<List<Question>>.value(const <Question>[])
-        : questions!.due(now);
+        : questions!.due(now.add(dueWithin));
     final (open, due) = await (openFuture, dueFuture).wait;
     return NowActivity(
       todoItems: orderedTodoItems(open),
