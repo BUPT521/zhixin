@@ -164,7 +164,15 @@ func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay
 	owed := pointBudgetFor(charge.CostMicroYuan, ledger.applied, -1, perPoint).Due
 	points := owed
 	if ledger.balanceKnown {
-		points = pointBudgetFor(charge.CostMicroYuan, ledger.applied, ledger.available(), perPoint).Due
+		freeLimit, _, err := s.accountLimit(ctx, q, charge.UserID)
+		if err != nil {
+			return nowpay.Charge{}, false, err
+		}
+		available, err := s.availableAcrossDays(ctx, q, charge.UserID, date, freeLimit, ledger)
+		if err != nil {
+			return nowpay.Charge{}, false, err
+		}
+		points = pointBudgetFor(charge.CostMicroYuan, ledger.applied, available, perPoint).Due
 	}
 	if waived := owed - points; waived > 0 {
 		if err := q.InsertWaivedCharge(ctx, db.InsertWaivedChargeParams{

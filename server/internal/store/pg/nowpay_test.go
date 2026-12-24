@@ -765,6 +765,45 @@ func TestPostgresReservePointsKeepsApplyingAfterTheDayTotalExceedsTheCopy(t *tes
 	}
 }
 
+// TestPostgresReservePointsSubtractsHeldPointsOtherDays 守住 ReservePoints 与放行
+// 口径一致，扣除其他记账日仍未申请核销或仍在预留中的积分占用。
+func TestPostgresReservePointsSubtractsHeldPointsOtherDays(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "u1@b.cn"); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	enablePaidQuota(t, st)
+	st.SetNowPay(&fakeRecorder{perPoint: 1000})
+	if err := st.SaveBalance(ctx, "u1", 5, time.Now()); err != nil {
+		t.Fatalf("save balance: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO llm_usage (user_id, day, kind, api_key_id, cost_micro_yuan, reserved_micro_yuan)
+		 VALUES ('u1', '2026-11-25'::date, 'chat', 'k1', 2000, 0)`); err != nil {
+		t.Fatalf("insert usage: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx,
+		`INSERT INTO llm_charge_pending (user_id, day, chargeable_micro_yuan)
+		 VALUES ('u1', '2026-11-25'::date, 2000)`); err != nil {
+		t.Fatalf("insert pending charge: %v", err)
+	}
+	charge, ok, err := st.ReservePoints(ctx, nowpay.Charge{
+		ID: "nc_day2", UserID: "u1", Day: "2026-11-26", CostMicroYuan: 5000,
+	})
+	if err != nil || !ok || charge.Points != 3 {
+		t.Fatalf("扣除前一日占用的两积分后应只申请三积分: %+v %v %v", charge, ok, err)
+	}
+	var waived int64
+	if err := st.pool.QueryRow(ctx,
+		`SELECT COALESCE(sum(points), 0) FROM nowpay_charge WHERE user_id = 'u1' AND day = '2026-11-26'::date AND status = 'waived'`).Scan(&waived); err != nil {
+		t.Fatalf("sum waived: %v", err)
+	}
+	if waived != 2 {
+		t.Fatalf("被跨日占用截断的两积分应写成免扣，得到 %d", waived)
+	}
+}
+
 // TestChargeDeltaCapsTheDifference 守住收口公式：先算当天还没有申请的差额，再按可用
 // 积分截断这个差额，可用积分为负表示副本未知、整额申请差额。公式单独可测，因为
 // PostgreSQL 用例在没有测试库的机器上会跳过，收口这里不能再没有用例（ADR-0073）。

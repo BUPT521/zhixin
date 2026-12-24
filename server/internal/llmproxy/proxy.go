@@ -549,7 +549,9 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "server shutting down")
 			return
 		}
-		budgetExpired := guard != nil && guard.fromBudget && guard.expired.Load()
+		budgetExpired := guard != nil && guard.fromBudget && (guard.expired.Load() ||
+			errors.Is(err, errRoundExpired) ||
+			(errors.Is(err, context.DeadlineExceeded) && !deadline.IsZero() && !p.now().Before(deadline)))
 		if guard == nil && totalFromBudget {
 			budgetExpired = errors.Is(err, context.DeadlineExceeded)
 		}
@@ -988,7 +990,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			return reply, err
 		}
 		if !deadline.IsZero() && !p.now().Before(deadline) {
-			return reply, context.DeadlineExceeded
+			return reply, errRoundExpired
 		}
 		body, err := responsesUpstreamBody(fields, rt, plan.session)
 		if err != nil {
@@ -1015,7 +1017,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				// 本轮总时限的计时器与首字时限的计时器可能同时到点，谁先触发都按
 				// 预算用完结束，不算来源故障，也不让客户端收到 candidates_exhausted。
 				p.finishAttemptStopped(plan, attempt, 0, Usage{}, true, roundBudgetHealth)
-				return reply, context.DeadlineExceeded
+				return reply, errRoundExpired
 			}
 			// 连接都没有建立时上游不可能计费，记 0；已经连上之后超时或被取消
 			// 的尝试按输入估算结算，见 billedTokens。
@@ -1102,7 +1104,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				// 首字时限来自本轮预算时，是这一轮没有时间了，不算来源故障。
 				if !deadline.IsZero() && !p.now().Before(deadline) {
 					p.finishAttemptStopped(plan, attempt, reply.status, Usage{}, true, roundBudgetHealth)
-					return reply, context.DeadlineExceeded
+					return reply, errRoundExpired
 				}
 				p.finishAttemptFailed(plan, attempt, reply.status, Usage{}, 0,
 					healthOutcome{reason: "首个有效输出超时", scope: routeFailure, sourceReached: true})
@@ -1566,6 +1568,15 @@ func (end responseCompletion) outcome() healthOutcome {
 		return healthOutcome{reason: "流式响应提前结束", scope: routeFailure}
 	}
 }
+
+// roundExpiredError 表示本轮时间预算先于服务端总时限用完；它 unwrap 为
+// context.DeadlineExceeded，让 Responses 在守卫计时器尚未触发时也能区分两种超时。
+type roundExpiredError struct{}
+
+func (roundExpiredError) Error() string { return context.DeadlineExceeded.Error() }
+func (roundExpiredError) Unwrap() error { return context.DeadlineExceeded }
+
+var errRoundExpired error = roundExpiredError{}
 
 // errFirstOutputTimeout 表示等待来源首个有效输出（响应头）的时限到了。这个时限
 // 可能取自本轮剩余预算，调用方据此区分来源慢与这一轮没有时间了。
