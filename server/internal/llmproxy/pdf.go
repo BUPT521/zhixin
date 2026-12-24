@@ -140,7 +140,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-	if statSize < 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
+	if statSize <= 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
 		return
 	}
@@ -155,8 +155,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 托管解析按实际原件与分片上限预留两份上传缓冲，并纳入最多 64 MiB 的 OCR 结果预算，
-	// 避免小文件白占 100 MiB，同时防止大响应绕过实例内存预算。
+	// 托管解析最多并发两个任务，按实际原件与分片上限预留两份上传缓冲，并计入两份
+	// 并发拉取结果与一份累计页结果（共 3 × 64 MiB）的 OCR 内存预算，防止大请求绕过实例预算。
 	reserveBytes := statSize + paddleOCRMaxResultBytes
 	if hosted {
 		reserveBytes = pdfHostedReserveBytes(statSize)
@@ -419,7 +419,7 @@ func pdfPageBytes(item CachedPDFPage) int {
 
 func pdfHostedReserveBytes(statSize int64) int64 {
 	part := min(max(int64(0), statSize), int64(paddleOCRMaxPDFBytes))
-	return 2*part + paddleOCRMaxResultBytes
+	return 2*part + 3*paddleOCRMaxResultBytes
 }
 
 func (p *Proxy) settlePDF(reservation context.Context, userID, day, keyID string, reserved, actual int64, failed bool) {

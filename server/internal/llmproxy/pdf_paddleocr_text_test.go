@@ -61,3 +61,12 @@ func TestPaddleOCRReadableTextHandlesUnicodeAndNestedTables(t *testing.T) {
 		t.Fatalf("unexpected output: %q", got)
 	}
 }
+
+func TestPaddleOCRReadableTextContinuesAfterUnclosedTable(t *testing.T) {
+	raw := "前文\n<table border=1><tr><td>未闭合\n<table><tr><td>甲</td><td>乙</td></tr></table>"
+	got := paddleOCRReadableText(raw)
+	want := "前文\n<table border=1><tr><td>未闭合\n\n甲 | 乙"
+	if got != want {
+		t.Fatalf("unclosed table broke later table:\n got: %q\nwant: %q", got, want)
+	}
+}

@@ -52,8 +52,14 @@ func replacePaddleOCRTables(text string) string {
 		}
 		end := findMatchingTableEnd(text, start)
 		if end < 0 {
-			out.WriteString(text[cursor:])
-			return out.String()
+			next := start + len("<table")
+			if findHTMLTagInsensitive(text, next, "</table>", false) < 0 {
+				out.WriteString(text[cursor:])
+				return out.String()
+			}
+			out.WriteString(text[cursor:next])
+			cursor = next
+			continue
 		}
 		if rendered, ok := renderPaddleOCRHTMLTable(text[start:end]); ok {
 			out.WriteString(text[cursor:start])

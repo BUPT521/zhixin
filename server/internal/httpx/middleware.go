@@ -85,6 +85,7 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	if s.writeIdle {
 		// Renew only as bytes reach the transport. Do not limit the total transfer time.
 		rc := http.NewResponseController(s.ResponseWriter)
+		defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
 		n := 0
 		for len(b) > 0 {
 			_ = rc.SetWriteDeadline(time.Now().Add(60 * time.Second))

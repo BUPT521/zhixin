@@ -258,3 +258,52 @@ func TestAdminTestModelAndHelpers(t *testing.T) {
 		t.Fatalf("响应应为合法 JSON: %v", err)
 	}
 }
+
+func TestAdminTestModelReleasesMemoryBudget(t *testing.T) {
+	mode := "chat-ok"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "chat-ok":
+			_, _ = w.Write([]byte(`{"id":"r1","object":"response","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+		case "chat-incomplete":
+			_, _ = w.Write([]byte(`{"id":"r2","object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+		}
+	}))
+	defer srv.Close()
+
+	price := int64(100)
+	admin, _ := newProbeAdmin(t, []ProviderRecord{
+		{ID: "p1", BaseURL: srv.URL, Protocol: ProviderProtocolOpenAI, Enabled: true},
+	}, []ModelRecord{
+		{
+			Name: "chat", Kind: KindChat, Enabled: true,
+			Routes: []Route{{ProviderID: "p1", UpstreamModel: "m-chat", Enabled: true, InputPrice: &price, CachedInputPrice: &price, OutputPrice: &price}},
+		},
+	}, nil)
+	admin.proxy.mem = newByteBudget(admin.proxy.cfg.MaxResponseBytes)
+
+	call := func() api.AdminProbe {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/admin/v1/models/chat/test", nil).WithContext(context.Background())
+		admin.TestModel(rec, req, "chat", api.PostAdminV1ModelsNameTestParams{})
+		return adminResponse[api.AdminProbe](t, rec, http.StatusOK)
+	}
+
+	if probe := call(); !probe.Ok {
+		t.Fatalf("首次探测应成功: %+v", probe)
+	}
+	if inUse := admin.proxy.mem.inUse(); inUse != 0 {
+		t.Fatalf("成功探测后不应泄漏内存预算，剩余 %d", inUse)
+	}
+	mode = "chat-incomplete"
+	if probe := call(); probe.Ok {
+		t.Fatalf("未完成探测应返回 ok=false: %+v", probe)
+	}
+	if inUse := admin.proxy.mem.inUse(); inUse != 0 {
+		t.Fatalf("未完成探测后不应泄漏内存预算，剩余 %d", inUse)
+	}
+	mode = "chat-ok"
+	if probe := call(); !probe.Ok {
+		t.Fatalf("连续第三次探测应仍可获得内存预算: %+v", probe)
+	}
+}
