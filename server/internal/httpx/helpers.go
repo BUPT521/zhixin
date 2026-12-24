@@ -17,10 +17,11 @@ func Deref[T any](value *T, fallback T) T {
 }
 
 // CleanDeviceName 清洗客户端上报的设备名：去掉首尾空白，超过 MaxDeviceNameLength
-// 个字符时按字符截断；不是合法 UTF-8 的输入按空串处理。设备名只用于展示。
+// 个字符时按字符截断。设备名只用于展示，非法 UTF-8 或含 PostgreSQL text
+// 无法存储的 NUL 字符时按空串处理。
 func CleanDeviceName(name string) string {
 	name = strings.TrimSpace(name)
-	if !utf8.ValidString(name) {
+	if !utf8.ValidString(name) || strings.IndexByte(name, 0) >= 0 {
 		return ""
 	}
 	if utf8.RuneCountInString(name) > MaxDeviceNameLength {

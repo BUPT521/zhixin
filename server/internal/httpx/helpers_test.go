@@ -34,6 +34,7 @@ func TestCleanDeviceName(t *testing.T) {
 		{"超长截断", overlong, strings.Repeat("备", MaxDeviceNameLength)},
 		{"空串", "", ""},
 		{"非法 UTF-8 置空", "a\xffb", ""},
+		{"含 NUL 的设备名置空", "手机\x00Pro", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
