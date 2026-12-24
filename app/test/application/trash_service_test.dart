@@ -414,6 +414,37 @@ void main() {
     expect(entries.map((item) => item.id), [keptId]);
   });
 
+  test('回收站打开后原件丢失或等长损坏，讨论与消息都不还原', () async {
+    final clock = MutableTestClock();
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final conversations = ConversationRepository(rig.db, clock: clock.call);
+    final trash = _service(rig, clock);
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final hash = AssetStore.hashBytes(bytes);
+    await rig.assets.putBytes(rig.db, hash, bytes);
+    final id = await conversations.create(title: '图片讨论');
+    final message = await conversations.append(
+      id,
+      role: MessageRole.user,
+      imageHashes: [hash],
+    );
+    await conversations.delete(id);
+    final entry = (await trash.entries()).single;
+    expect(entry.missingAttachments, isEmpty);
+    final original = await rig.assets.fileFor(rig.db, hash);
+    await original.delete();
+    for (final corrupt in [false, true]) {
+      if (corrupt) await original.writeAsBytes([1, 2, 0], flush: true);
+      await expectLater(trash.restore(entry), throwsA(isA<UserFailure>()));
+      expect(await conversations.byId(id), isNull);
+      expect(await conversations.messageById(message.id), isNull);
+    }
+    await rig.assets.putBytes(rig.db, hash, bytes);
+    await trash.restore(entry);
+    expect((await conversations.messages(id)).single.id, message.id);
+  });
+
   test('讨论删除后进回收站，还原时带回这次隐藏的消息', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);

@@ -41,7 +41,8 @@ class TrashEntry {
     required this.detail,
     required this.deletedAt,
     required this.missingAttachments,
-  });
+    Iterable<String> attachmentHashes = const [],
+  }) : _attachmentHashes = attachmentHashes;
 
   final TrashKind kind;
   final String id;
@@ -54,6 +55,7 @@ class TrashEntry {
 
   /// 本机已经找不到的附件哈希；非空时不允许还原（01 第 8.2 节）。
   final List<String> missingAttachments;
+  final Iterable<String> _attachmentHashes;
 
   DateTime get expiresAt => deletedAt.add(trashRetention);
 
@@ -125,6 +127,13 @@ class TrashService {
         '本机缺少这份内容的 ${entry.missingAttachments.length} 个附件，'
         '请先从备份恢复后再还原',
       );
+    }
+    // 列表只检查文件是否存在。用户选择还原后，再在写事务外流式校验这一条的原件。
+    for (final hash
+        in entry._attachmentHashes.where(AssetStore.isHash).toSet()) {
+      if (!await _assets.verify(_db, hash)) {
+        throw const UserFailure('本机附件缺失或损坏，请先从备份恢复后再还原');
+      }
     }
     await _transactions.run((txn) async {
       if (!await _trash.current(
@@ -260,6 +269,7 @@ class TrashService {
           title: stem.isEmpty ? '只有题图' : _firstLine(stem),
           detail: '题目',
           deletedAt: requiredDateTime(row.deletedAt!),
+          attachmentHashes: hashes,
           missingAttachments: await _missing(hashes),
         ),
       );
@@ -291,6 +301,7 @@ class TrashService {
           title: row.title,
           detail: pages.isEmpty ? '材料' : '${pages.length} 页',
           deletedAt: requiredDateTime(row.deletedAt!),
+          attachmentHashes: hashes,
           missingAttachments: await _missing(hashes),
         ),
       );
@@ -330,6 +341,7 @@ class TrashService {
           title: title.isEmpty ? '未命名讨论' : title,
           detail: '${sameDeletion.length} 条消息',
           deletedAt: requiredDateTime(deletedAt),
+          attachmentHashes: hashes,
           missingAttachments: await _missing(hashes),
         ),
       );
