@@ -71,6 +71,39 @@ void main() {
       .controller
       .text;
 
+  testWidgets('新增记忆选日默认明天，跨过零点再保存会保留正文并要求重选', (tester) async {
+    var now = DateTime(2026, 12, 31, 23, 59);
+    await openApp(tester, size: const Size(390, 1600), clock: () => now);
+    await pushMemoryPage(tester);
+    await tester.tap(find.text('添加记忆'));
+    await settle(tester);
+    await tester.enterText(find.byType(EditableText).first, '先复习导数');
+    await tester.tap(find.text('长期有效'));
+    await settle(tester);
+    await tester.tap(find.text('确定'));
+    await settle(tester);
+    expect(find.text('有效至 2027-01-01'), findsOneWidget);
+    now = DateTime(2027, 1, 1);
+    await tester.tap(find.text('保存'));
+    await settle(tester);
+    expect(find.text('有效期要晚于当前时间'), findsOneWidget);
+    expect(find.text('先复习导数'), findsOneWidget);
+    expect(
+      await tester.runAsync(() => scope!.testing.memories.list()),
+      isEmpty,
+    );
+    await tester.tap(find.text('有效至 2027-01-01'));
+    await settle(tester);
+    await tester.tap(find.text('确定'));
+    await settle(tester);
+    expect(find.text('有效期要晚于当前时间'), findsNothing);
+    await tester.tap(find.text('保存'));
+    await waitForReceipt(tester);
+    final saved = await tester.runAsync(() => scope!.testing.memories.list());
+    expect(saved!.single.validUntil!.toLocal(), DateTime(2027, 1, 2));
+    await clearToasts(tester);
+  });
+
   testWidgets('新增记忆先拒空正文，选好有效期后保存到置顶常驻并可撤销', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await pushMemoryPage(tester);

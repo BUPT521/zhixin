@@ -84,13 +84,18 @@ String formatMemoryValidUntil(DateTime? validUntil) {
   return '有效至 ${formatDate(validUntil)}';
 }
 
+DateTime latestMemoryExpiry(DateTime now) {
+  final utc = now.toUtc();
+  return DateTime.utc(utc.year + 10, utc.month, utc.day);
+}
+
 /// 有效期允许的范围：晚于 [now]，且不超过十年后。
 String? memoryValidUntilProblem(DateTime? until, DateTime now) {
   if (until == null) return null;
   final utcUntil = until.toUtc();
   final utcNow = now.toUtc();
   if (!utcUntil.isAfter(utcNow)) return '有效期要晚于当前时间';
-  final maxUntil = DateTime.utc(utcNow.year + 10, utcNow.month, utcNow.day);
+  final maxUntil = latestMemoryExpiry(utcNow);
   if (utcUntil.isAfter(maxUntil)) return '有效期最多到十年后';
   return null;
 }

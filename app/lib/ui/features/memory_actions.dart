@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/memory.dart';
-import '../design/date_time_dialogs.dart';
 import '../shared/failure_feedback.dart';
 import 'memory_dialog.dart';
 import '../design/theme.dart';
@@ -159,15 +158,7 @@ Future<bool> restoreMemory(
     }
   }
   final policy = AppScope.of(context).timePolicy;
-  final now = policy.now.toLocal();
-  // 选日器返回本地零点，今天零点已经过期。
-  final tomorrow = policy.naturalDayRange(now).endExclusive;
-  final picked = await showZhixinDatePicker(
-    context: context,
-    initialDate: tomorrow,
-    firstDate: tomorrow,
-    lastDate: DateTime(now.year + 10, now.month, now.day),
-  );
+  final picked = await pickMemoryExpiry(context);
   if (picked == null || !context.mounted) return false;
   final problem = memoryValidUntilProblem(picked, policy.now);
   if (problem != null) {

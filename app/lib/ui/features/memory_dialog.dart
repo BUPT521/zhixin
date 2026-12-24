@@ -14,6 +14,26 @@ import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
 import '../design/zhixin_switch.dart';
 
+/// 选日器返回本地零点，今天零点已经过期。新建、修改和恢复共用选日范围。
+Future<DateTime?> pickMemoryExpiry(BuildContext context, {DateTime? current}) {
+  final policy = AppScope.of(context).timePolicy;
+  final now = policy.now.toLocal();
+  final first = policy.naturalDayRange(now).endExclusive;
+  final last = DateUtils.dateOnly(latestMemoryExpiry(now).toLocal());
+  final selected = current == null
+      ? null
+      : DateUtils.dateOnly(current.toLocal());
+  return showZhixinDatePicker(
+    context: context,
+    firstDate: first,
+    lastDate: last,
+    initialDate:
+        selected == null || selected.isBefore(first) || selected.isAfter(last)
+        ? first
+        : selected,
+  );
+}
+
 /// 记忆弹窗的结果：保存这一条，或改为编辑一条已有的相似记忆。
 class MemoryDialogResult {
   const MemoryDialogResult.confirm(this.draft) : edit = null;
@@ -48,6 +68,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
   );
   DateTime? _until;
   String? _contentError;
+  String? _untilError;
 
   /// 新建时查到的相似条目；修改时不再提示，避免与正在改的这一条重复。
   List<Memory> _similar = const [];
@@ -88,16 +109,15 @@ class _MemoryDialogState extends State<MemoryDialog> {
   }
 
   Future<void> _pickUntil() async {
-    final now = AppScope.of(context).timePolicy.now;
-    final picked = await showZhixinDatePicker(
-      context: context,
-      initialDate: _until != null && _until!.isBefore(now)
-          ? now
-          : _until ?? now,
-      firstDate: now,
-      lastDate: DateTime(now.year + 10, now.month, now.day),
-    );
-    if (mounted && picked != null) setState(() => _until = picked);
+    final picked = await pickMemoryExpiry(context, current: _until);
+    if (mounted && picked != null) _setUntil(picked);
+  }
+
+  void _setUntil(DateTime? value) {
+    setState(() {
+      _until = value;
+      _untilError = null;
+    });
   }
 
   void _save() {
@@ -111,6 +131,16 @@ class _MemoryDialogState extends State<MemoryDialog> {
     if (content.runes.length > memoryContentLimit) {
       setState(() => _contentError = '一条记忆最多 $memoryContentLimit 字，长内容请拆成几条。');
       return;
+    }
+    if (_until != null && _until != widget.memory?.validUntil) {
+      final problem = memoryValidUntilProblem(
+        _until,
+        AppScope.of(context).timePolicy.now,
+      );
+      if (problem != null) {
+        setState(() => _untilError = problem);
+        return;
+      }
     }
     Navigator.of(context).pop(
       MemoryDialogResult.confirm(
@@ -193,11 +223,10 @@ class _MemoryDialogState extends State<MemoryDialog> {
           // 回显日期，可以改回长期。
           ZhixinDateField(
             label: '有效期',
+            error: _untilError,
             text: _until == null ? '长期有效' : '有效至 ${dateText(_until)}',
             onPressed: _pickUntil,
-            onCleared: _until == null
-                ? null
-                : () => setState(() => _until = null),
+            onCleared: _until == null ? null : () => _setUntil(null),
             clearLabel: '改回长期',
           ),
         ],
