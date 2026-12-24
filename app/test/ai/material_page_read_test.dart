@@ -171,6 +171,83 @@ void main() {
     expect((readNeighbor.content as Map)['content'], neighbor.content);
     expect(provided.map((source) => source.pageKey), [('mat-1', 2)]);
     expect(readBudget.remaining, 1000 - neighbor.content.runes.length);
+
+    // 已经补读到的第 2 页不会成为新的种子页，不能继续链式读取第 3 页。
+    final chained = await readPage(tools, {
+      'material_id': 'mat-1',
+      'page_no': 3,
+    });
+    expect(chained.errorCode, 'page_unavailable');
+    expect(lookupCalls, 1);
+  });
+
+  test('read_material_page 拒绝非正页码和未声明参数', () async {
+    final tools = AgentToolSet([
+      materialPageReader({page.pageKey: page}),
+    ]);
+    final zeroPage = await readPage(tools, {
+      'material_id': 'mat-1',
+      'page_no': 0,
+    });
+    expect(zeroPage.errorCode, 'invalid_args');
+    expect(zeroPage.content, 'page_no 必须大于或等于 1');
+
+    final unknownKey = await readPage(tools, {
+      'material_id': 'mat-1',
+      'page_no': 1,
+      'extra': true,
+    });
+    expect(unknownKey.errorCode, 'invalid_args');
+    expect(unknownKey.content, '不支持参数 extra');
+  });
+
+  test('search_sources 命中的新材料页可补读其相邻页，但仍不链式扩展两跳', () async {
+    final page5 = EvidenceHit(
+      kind: EvidenceKind.materialPage,
+      identity: EvidenceId.materialPage('mat-1', 5).value,
+      title: '《概率论讲义》第 5 页',
+      snippet: '大数定律',
+      matchedText: '大数定律',
+      literal: false,
+      score: Score.clamp(0.6),
+      location: const EvidenceLocation(materialId: 'mat-1', pageNo: 5),
+      sourceVersion: 'v5',
+      materialTitle: '概率论讲义',
+      text: '第 5 页：大数定律。',
+    );
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 12, 20),
+        materialHits: const [page],
+        sourceSearch: (query, limit) async => [page5],
+        materialPageLookup: (materialId, pageNo) async => MaterialHit(
+          materialId: materialId,
+          materialTitle: '概率论讲义',
+          pageNo: pageNo,
+          content: '第 $pageNo 页原文。',
+        ),
+      ),
+    );
+    final budget = LlmRequestBudget(timeout: const Duration(seconds: 2));
+    final searchCalls = tools.registry.prepare([
+      LlmToolCall(
+        id: 'search_1',
+        name: searchSourcesTool,
+        arguments: jsonEncode({'query': '大数定律'}),
+      ),
+    ], budget);
+    await tools.registry.execute(searchCalls, budget, extraResultTokens: 2000);
+
+    final page6 = await readPage(tools.registry, {
+      'material_id': 'mat-1',
+      'page_no': 6,
+    });
+    expect(page6.errorCode, isNull);
+    final page7 = await readPage(tools.registry, {
+      'material_id': 'mat-1',
+      'page_no': 7,
+    });
+    expect(page7.errorCode, 'page_unavailable');
   });
 
   test('读取因预算上限或偏移越界失败时不登记 providedSources', () async {

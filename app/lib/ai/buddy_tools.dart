@@ -55,6 +55,7 @@ class BuddyTurnTools {
         );
       }
     }
+    final seedKeys = pages.keys.toSet();
     registry = AgentToolSet([
       if (canSearchSources(context))
         searchSourcesReader(
@@ -62,6 +63,7 @@ class BuddyTurnTools {
           budget: budget,
           providedSources: _providedSources,
           pages: pages,
+          seedKeys: seedKeys,
         ),
       if (capabilities.memories) _searchMemories(),
       if (canReadMaterial(context))
@@ -70,6 +72,7 @@ class BuddyTurnTools {
           readBudget: budget,
           providedSources: _providedSources,
           pageLookup: context.materialPageLookup,
+          seedKeys: seedKeys,
         ),
       if (capabilities.getAttempts && context.questionAttemptsLookup != null)
         _getAttempts(),
@@ -156,10 +159,12 @@ class BuddyTurnTools {
       final items = (args['items'] as List).cast<ToolArguments>();
       final turnImages = _context.currentTurnImageHashes;
       final drafts = <QuestionProposalDraft>[];
+      var dropped = 0;
       String? firstProblem;
       for (final item in items) {
         final stem = (item['stem'] as String).trim();
         if (stem.isEmpty) {
+          dropped++;
           firstProblem ??= 'stem 不能为空';
           continue;
         }
@@ -183,6 +188,7 @@ class BuddyTurnTools {
           }
         }
         if (imageProblem != null) {
+          dropped++;
           firstProblem ??= imageProblem;
           continue;
         }
@@ -205,7 +211,11 @@ class BuddyTurnTools {
       if (drafts.isEmpty) {
         return AgentToolResult.invalid(firstProblem ?? 'items 不能为空');
       }
-      return _questionProposals.addAll(drafts);
+      final result = _questionProposals.addAll(drafts);
+      if (dropped > 0 && firstProblem != null) {
+        return result.withNote('已忽略 $dropped 条无效项：$firstProblem');
+      }
+      return result;
     },
   );
 
@@ -397,8 +407,8 @@ class BuddyTurnTools {
         targetId: target.id,
         previousContent: target.content,
         previous: MemoryDraftSnapshot.of(target),
-        isPinned: args.containsKey('is_pinned')
-            ? args['is_pinned'] == true
+        isPinned: args['is_pinned'] is bool
+            ? args['is_pinned']! as bool
             : target.isPinned,
         content: content,
         validUntil: validUntil,

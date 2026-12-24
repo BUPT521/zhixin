@@ -67,13 +67,14 @@ class AgentLoop {
           List<LlmMessage>.unmodifiable(transcript.messages),
           allowToolCalls: allowTools,
         );
-        text.commit(reply.text);
         budget.check();
         if (reply.truncated) {
+          text.commit(reply.text);
           throw const LlmException(LlmFailure.truncated, '模型未完成回答');
         }
 
         if (!allowTools || reply.toolCalls.isEmpty) {
+          text.commit(reply.text);
           if (reply.text.trim().isNotEmpty) {
             return AgentTurn.completed(text.committed);
           }
@@ -92,17 +93,24 @@ class AgentLoop {
         final extra =
             nextRemaining - tools.reservedResultTokens(calls, contextBudget);
         if (extra < 0 && !canFinishWithText) {
-          // 本步无法带回完整结果时，沿用已提交的上下文完成正文。
+          // 本步无法带回完整结果时，丢弃本步草稿并沿用已提交的上下文完成正文。
+          text.discardPending();
           closingForContext = true;
           continue;
         }
 
+        text.commit(reply.text);
         final batch = await tools.execute(
           calls,
           budget,
           extraResultTokens: extra,
         );
-        if (canFinishWithText && !batch.continuesTurn) {
+        final shouldRetryError =
+            batch.hasRecoverableError &&
+            extra >= 0 &&
+            !closingForContext &&
+            !stalled;
+        if (canFinishWithText && !batch.continuesTurn && !shouldRetryError) {
           return AgentTurn.completed(text.committed);
         }
 
@@ -110,7 +118,10 @@ class AgentLoop {
         for (final result in results) {
           nextRemaining -= contextBudget.messageTokens(result);
         }
-        if (nextRemaining < 0) throw _contextLimit;
+        if (nextRemaining < 0) {
+          if (canFinishWithText) return AgentTurn.completed(text.committed);
+          throw _contextLimit;
+        }
         transcript.commitStep(assistant, results);
         remaining = nextRemaining;
         if (batch.madeProgress) {
@@ -191,6 +202,11 @@ class _TurnText {
 
   void commit(String text) {
     committed = _join(committed, text);
+    _pending.clear();
+    if (hasVisibleText) _emit(committed);
+  }
+
+  void discardPending() {
     _pending.clear();
     if (hasVisibleText) _emit(committed);
   }
