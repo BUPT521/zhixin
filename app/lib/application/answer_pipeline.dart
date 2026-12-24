@@ -99,6 +99,10 @@ Future<AnswerRun> runAnswer({
   required int requestEpoch,
   required AnswerRequest request,
 }) async {
+  // 组装历史和材料期间发生换库时，旧问题不再发送。
+  ensureAnswerEpoch(runtime, requestEpoch);
+  final onPartial = request.onPartial;
+  var visible = '';
   final run = await askBuddyModel(
     ai: ai,
     filesDir: filesDir,
@@ -110,13 +114,23 @@ Future<AnswerRun> runAnswer({
     requiresImages: request.requiresImages,
     inputMessageId: request.inputMessageId,
     config: request.config,
-    onPartial: request.onPartial,
+    onPartial: onPartial == null
+        ? null
+        : (text) {
+            // 回调给出当前整段可见正文，停止时只保留最后一份。
+            visible = text;
+            onPartial(text);
+          },
     cancelToken: request.cancelToken,
     recordFailure: runtime.recordFailure,
   );
   // 等待模型期间可能发生了整库恢复或清空：迟到的回答不再写回新数据。
   ensureAnswerEpoch(runtime, requestEpoch);
-  final answer = run.answer;
+  // 无工具的普通请求取消时抛出异常，流式请求则返回 stopped。
+  // 两条路径按相同的停止状态保存，保留本轮材料页供重试。
+  final answer = run.cancelled
+      ? BuddyReply(text: visible, stopped: true)
+      : run.answer;
   final outcome = answer == null
       ? AnswerOutcome(
           text: '',
@@ -133,7 +147,7 @@ Future<AnswerRun> runAnswer({
           answer,
           notices: run.notices,
           omittedImages: run.omittedImages,
-          failure: run.failure,
+          failure: run.cancelled ? null : run.failure,
           quotaReason: run.quotaReason,
         );
   return AnswerRun(

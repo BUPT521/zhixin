@@ -227,6 +227,30 @@ void main() {
     expect(truncated.outcome.notices, contains(Notice.answerTruncated));
   });
 
+  test('普通请求抛出取消时按用户停止保存，重试沿用本轮材料页', () async {
+    final result = await runAnswer(
+      ai: _FailingAi(LlmFailure.cancelled),
+      filesDir: () => 'unused',
+      runtime: testRuntime(dataEpoch: () => 0),
+      requestEpoch: 0,
+      request: AnswerRequest(
+        context: contextWithMaterialHit(),
+        prompt: '问题',
+        text: '问题',
+        config: const LlmConfig(apiKey: 'test'),
+      ),
+    );
+
+    expect(result.run.cancelled, isTrue);
+    expect(result.outcome.stopped, isTrue);
+    expect(result.outcome.fromModel, isFalse);
+    expect(result.outcome.modelFailed, isFalse);
+    expect(result.outcome.failure, isNull);
+    expect(result.outcome.notices, [Notice.userStopped]);
+    expect(result.outcome.text, '已停止生成。');
+    expect(result.usedPages.single.pageKey, ('mat-1', 3));
+  });
+
   test('调用失败不写正文，按模型失败记录并留下重试状态', () async {
     final result = await runAnswer(
       ai: _FailingAi(),
@@ -283,6 +307,25 @@ void main() {
     ]);
   });
 
+  test('进入回答流程时数据已经恢复，不发送旧问题与材料', () async {
+    final ai = _FakeAi(const BuddyReply(text: '不应发起请求'));
+    await expectLater(
+      runAnswer(
+        ai: ai,
+        filesDir: () => 'unused',
+        runtime: testRuntime(dataEpoch: () => 1),
+        requestEpoch: 0,
+        request: AnswerRequest(
+          context: contextWithMaterialHit(),
+          prompt: '旧问题',
+          text: '旧问题',
+        ),
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(ai.calls, isEmpty);
+  });
+
   test('等待模型期间数据代次变化时按可预期失败结束', () async {
     final h = _Harness(const BuddyReply(text: '迟到的回答'));
     final pending = runAnswer(
@@ -312,6 +355,10 @@ void main() {
 }
 
 class _FailingAi implements BuddyAi {
+  _FailingAi([this.failure = LlmFailure.offline]);
+
+  final LlmFailure failure;
+
   @override
   Future<Result<LlmConfig?>> config() async => const Success(null);
 
@@ -325,7 +372,7 @@ class _FailingAi implements BuddyAi {
     void Function(String text)? onText,
     LlmCancelToken? cancelToken,
     LlmConfigSnapshot? configSnapshot,
-  }) async => throw const LlmException(LlmFailure.offline, '连接失败');
+  }) async => throw LlmException(failure, failure.name);
 }
 
 class _EpochChangingAi implements BuddyAi {

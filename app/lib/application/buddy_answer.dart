@@ -142,7 +142,7 @@ Future<BuddyAnswerRun> askBuddyModel({
     }
     // 失败一律按调用失败说明：这次没有正文，说明与重试都在界面同一处。配置
     // 读取失败已经有自己的一条说明，不重复加；它的原因也不是“没有登录”。
-    if (!configReadFailed) {
+    if (!configReadFailed && error.failure != LlmFailure.cancelled) {
       notices.add(Notice.modelCallFailed);
     }
     return BuddyAnswerRun(

@@ -107,8 +107,9 @@ void main() {
     // 半句正文已经流式显示在界面上，这时才按停止。
     await waitFor(tester, find.textContaining('写到一半的回答', findRichText: true));
     await tester.tap(find.bySemanticsLabel('停止生成'));
-    await waitFor(tester, find.textContaining('这次没有生成回答'));
+    await waitFor(tester, find.textContaining('已停止生成'));
     await settle(tester);
+    expect(find.textContaining('这次没有生成回答'), findsNothing);
 
     // 停止不算失败：问题留在讨论里，输入区回到可以继续提问的状态。
     expect(find.bySemanticsLabel('停止生成'), findsNothing);
@@ -123,8 +124,9 @@ void main() {
     );
     expect(history, hasLength(2));
     expect(history!.first.content, '这一问生成到一半');
-    expect(history.last.content, isEmpty, reason: '停止的回答不写正文');
-    expect(history.last.payload!.modelFailed, isTrue);
+    expect(history.last.content, '写到一半的回答');
+    expect(history.last.stopped, isTrue);
+    expect(history.last.payload!.modelFailed, isFalse);
 
     // 没有登录时“重试这次回答”先去账号页，不重复发起请求。
     final retry = find.text('重试这次回答');

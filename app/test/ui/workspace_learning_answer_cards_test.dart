@@ -184,7 +184,7 @@ void main() {
     await settle(tester);
 
     expect(find.text('正在生成'), findsNothing);
-    expect(find.textContaining('这次没有生成回答'), findsOneWidget);
+    expect(find.textContaining('这次没有生成回答'), findsNothing);
     expect(find.byKey(const ValueKey('learning-stop-help')), findsNothing);
     final view = (await tester.runAsync(
       () => scope!.chat.learning.loadQuestion(questionId),
@@ -193,8 +193,9 @@ void main() {
     expect(view.openAttempt!.usedHint, isFalse);
     expect(view.openAttempt!.submitted, isFalse);
     final message = view.recentMessages.single;
-    expect(message.payload!.modelFailed, isTrue);
-    expect(message.content, isEmpty);
+    expect(message.payload!.modelFailed, isFalse);
+    expect(message.stopped, isTrue);
+    expect(message.content, '写到一半的提示');
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });

@@ -131,7 +131,8 @@ void main() {
     expect(run.cancelled, isTrue);
     expect(run.answer, isNull);
     expect(run.failure, LlmFailure.cancelled);
-    expect(run.notices, [Notice.modelCallFailed]);
+    expect(run.modelFailed, isFalse);
+    expect(run.notices, isEmpty);
     expect(recorded, isEmpty);
   });
 
