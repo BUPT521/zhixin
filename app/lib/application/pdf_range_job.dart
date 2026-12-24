@@ -29,19 +29,34 @@ class PdfRangeJob {
   final _chapters = <int>{};
   final _receiptByPage = <int, (int, int)>{};
   final _receiptPending = <(int, int), Set<int>>{};
+  final _pendingBatchCosts = <(int, int), double>{};
   final _reusedFromDisk = <int>{};
   RequestCancelToken? _cancelToken;
 
   int uploadSent = 0;
   int uploadTotal = 0;
 
-  void _registerReceipt(int from, int to, Set<int> pages) {
+  void _registerReceipt(
+    int from,
+    int to,
+    Set<int> pages, {
+    double costPoints = 0,
+  }) {
     final span = (from, to);
     if (pages.isEmpty) return;
     _receiptPending[span] = pages;
+    if (costPoints > 0) {
+      _pendingBatchCosts[span] = costPoints;
+    }
     for (final page in pages) {
       _receiptByPage[page] = span;
     }
+  }
+
+  double? _takePendingBatchCost(int pageNo) {
+    final span = _receiptByPage[pageNo];
+    if (span == null) return null;
+    return _pendingBatchCosts.remove(span) ?? 0;
   }
 
   Future<void> _consumeReceipt(
@@ -134,18 +149,52 @@ class PdfRangeJob {
 
   Future<void> _restore() async {
     if (!await _file.exists()) return;
-    final data = jsonDecode(await _file.readAsString()) as Map;
-    from = data['from'] as int;
-    to = data['to'] as int;
-    cost = (data['cost'] as num).toDouble();
-    reused = (data['reused'] as num?)?.toInt() ?? 0;
-    _done.addAll((data['done'] as List).cast<int>());
+    try {
+      final decoded = jsonDecode(await _file.readAsString());
+      if (decoded is! Map) {
+        throw const FormatException('进度文件不是 JSON 对象');
+      }
+      final savedFrom = decoded['from'];
+      final savedTo = decoded['to'];
+      final savedCost = decoded['cost'];
+      final savedReused = decoded['reused'];
+      final savedDone = decoded['done'];
+      if (savedFrom is! int ||
+          savedTo is! int ||
+          savedCost is! num ||
+          (savedReused != null && savedReused is! num) ||
+          savedDone is! List) {
+        throw const FormatException('进度文件字段类型不正确');
+      }
+      from = savedFrom;
+      to = savedTo;
+      cost = savedCost.toDouble();
+      reused = savedReused?.toInt() ?? 0;
+      _done.addAll(savedDone.cast<int>());
+    } on FormatException {
+      await _resetCorruptedProgress();
+      return;
+    } on TypeError {
+      await _resetCorruptedProgress();
+      return;
+    }
     if (from < 1 ||
         to < from ||
         to > limit ||
         _done.any((n) => n < from || n > to)) {
       throw const UserFailure('页码范围已失效，请检查原文件');
     }
+  }
+
+  Future<void> _resetCorruptedProgress() async {
+    from = 0;
+    to = 0;
+    cost = 0;
+    reused = 0;
+    _done.clear();
+    try {
+      if (await _file.exists()) await _file.delete();
+    } catch (_) {}
   }
 
   Future<void> _save() async {
@@ -245,6 +294,7 @@ class PdfRangeJob {
       _original.clear();
       _receiptByPage.clear();
       _receiptPending.clear();
+      _pendingBatchCosts.clear();
       _reusedFromDisk.clear();
       _uploaded = false;
       _service._busy.remove(_id);

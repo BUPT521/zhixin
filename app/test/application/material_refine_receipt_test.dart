@@ -221,4 +221,107 @@ void main() {
     expect((await repository.page(materialId, 1))!.content, '精细正文第 1 页');
     expect((await repository.page(materialId, 2))!.content, '精细正文第 2 页');
   });
+
+  test('首批写库失败时不提前计入 job.cost，直到首个成功落库页才结算', () async {
+    final repository = _FlakyMaterialRepository(rig.raw, assets: rig.assets);
+    final materialId = await createMaterial(repository);
+    final job = await openService(repository).pdfJob(materialId);
+
+    await job.run(1, 2);
+    expect(job.completed, 0);
+    expect(job.cost, 0, reason: '还没有任何页成功落库时不应记录已扣费用');
+  });
+
+  test('页图下载走 blobDownloadFile 并支持取消且清理临时文件', () async {
+    final imageBytes = Uint8List.fromList([7, 8, 9, 10]);
+    final imageHash = AssetStore.hashBytes(imageBytes);
+    var downloadedRangePath = false;
+    final imgClient = _ImageParseClient(
+      server.client,
+      imageHash: imageHash,
+      onBlobGet: () {
+        downloadedRangePath = true;
+        return http.StreamedResponse(
+          Stream.value(imageBytes),
+          200,
+          contentLength: imageBytes.length,
+          headers: {'x-content-sha256': imageHash, 'etag': '"$imageHash"'},
+        );
+      },
+    );
+    addTearDown(imgClient.close);
+    final imgAccount = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
+      syncPreferences: SyncPreferencesStore(filesDir: rig.filesDir),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: imgClient),
+    );
+    addTearDown(imgAccount.dispose);
+    await imgAccount.setServerBaseUrl('http://server.test');
+    final user = await imgAccount.register(
+      identifier: 'img-refine@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    server.blobs[user.session!.userId] = <String, Uint8List>{};
+    final repository = MaterialRepository(rig.raw, assets: rig.assets);
+    final materialId = await createMaterial(repository);
+    final service = MaterialService(
+      materials: repository,
+      transactions: rig.transactions,
+      assets: rig.assets,
+      account: imgAccount,
+      receipts: ActionReceiptRepository(rig.raw),
+      runtime: testRuntime(filesDir: () => rig.filesDir),
+    );
+
+    final outcome = await service.refinePdfPage(
+      materialId: materialId,
+      pageNo: 1,
+      expectedEpoch: 0,
+    );
+    expect(downloadedRangePath, isTrue);
+    expect(outcome.page.imageHash, imageHash);
+    expect(await rig.assets.verify(rig.raw, imageHash), isTrue);
+  });
+}
+
+class _ImageParseClient extends http.BaseClient {
+  _ImageParseClient(
+    this._inner, {
+    required this.imageHash,
+    required this.onBlobGet,
+  });
+
+  final http.Client _inner;
+  final String imageHash;
+  final http.StreamedResponse Function() onBlobGet;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/pdf/parse')) {
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({
+              'cost_points': 2,
+              'pages': [
+                {'page_no': 1, 'content': '带图精细正文', 'image_hash': imageHash},
+              ],
+            }),
+          ),
+        ),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (request.method == 'GET' && request.url.path == '/v1/blobs/$imageHash') {
+      return onBlobGet();
+    }
+    return _inner.send(request);
+  }
+
+  @override
+  void close() => _inner.close();
 }

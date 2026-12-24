@@ -100,6 +100,25 @@ void main() {
     expect(await store.collectGarbage(db, keep: const {}), 1);
     expect(AssetStore.fileInRoot(assetsRoot, hash).existsSync(), isFalse);
     expect(await store.collectOrphanFiles(db), 0);
+
+    // 宽限期内尚未删除的对象不计入 collectGarbage 返回的已删除数。
+    final freshStore = AssetStore(filesDir: dir.path);
+    final freshHash = AssetStore.hashBytes(Uint8List.fromList([1, 2, 3, 4]));
+    await freshStore.putBytes(db, freshHash, Uint8List.fromList([1, 2, 3, 4]));
+    expect(await freshStore.collectGarbage(db, keep: const {}), 0);
+    expect(AssetStore.fileInRoot(assetsRoot, freshHash).existsSync(), isTrue);
+  });
+
+  test('AttachmentCache.write 在长度相同但内容损坏时重写缓存文件', () async {
+    final cache = AttachmentCache(filesDir: () => dir.path);
+    final good = Uint8List.fromList([1, 2, 3, 4]);
+    final hash = AssetStore.hashBytes(good);
+    final target = File(cache.pathFor(hash));
+    await target.parent.create(recursive: true);
+    await target.writeAsBytes([9, 9, 9, 9], flush: true);
+
+    await cache.write(hash, good);
+    expect(await target.readAsBytes(), good);
   });
 
   test('没有指定数据目录时附件目录落在库文件旁边', () async {

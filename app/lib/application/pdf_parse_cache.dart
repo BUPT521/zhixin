@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../data/atomic_file.dart';
 import '../domain/models/server_models.dart';
 
 /// 一次整批回执记录：对应 `pdf_parse_cache/` 里的单个 JSON 文件。
@@ -127,12 +128,9 @@ class PdfParseCache {
       final directory = _directory;
       await directory.create(recursive: true);
       final file = _file(account, hash, pageFrom, pageTo);
-      final temp = File('${file.path}.tmp');
       final bytes = utf8.encode(jsonEncode(result.toJson()));
       if (bytes.length > maxBytes) return;
-      await temp.writeAsBytes(bytes, flush: true);
-      if (await file.exists()) await file.delete();
-      await temp.rename(file.path);
+      await AtomicFile(file.path).writeBytes(bytes);
       await _prune();
     } catch (_) {
       // 缓存写不进去只影响下次是否重新解析，不阻断本次导入。

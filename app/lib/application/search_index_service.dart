@@ -235,12 +235,16 @@ class SearchIndexService {
     if (existing != null && existing.spec.indexKey != nextModel) {
       _storeHandle.store = null;
       // 旧查询可能永不返回，关闭不能再排到查询后面。新模型仍需等旧句柄释放。
-      _retiring = _storeHandle
-          .waitForWrites()
-          .then((_) => existing.close())
-          .catchError((Object error, StackTrace stack) {
-            _recordQueryFailure('关闭旧索引失败', error, stack);
-          });
+      final previousRetiring = _retiring;
+      _retiring = Future<void>(() async {
+        await previousRetiring;
+        await _storeHandle.waitForWrites();
+        try {
+          await existing.close();
+        } catch (error, stack) {
+          _recordQueryFailure('关闭旧索引失败', error, stack);
+        }
+      });
     } else if (pendingOpen != null && pendingOpen.specKey != nextModel) {
       _storeHandle.opening = null;
       final previousRetiring = _retiring;
