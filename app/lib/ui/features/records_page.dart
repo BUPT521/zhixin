@@ -675,7 +675,9 @@ class _RecordsPageState extends State<RecordsPage>
         builder: (sheet) => ZhixinSheetList(
           children: [
             for (final tag in tags)
-              ZhixinSheetOption(
+              // 日期与各档题数都要完整显示，不使用只保留两行的选项说明。
+              GroupRow(
+                chevron: false,
                 title: tag.isPinned ? '${tag.title} · 常用' : tag.title,
                 subtitle: [
                   if (tag.targetDate != null) '截止 ${tag.targetDate}',

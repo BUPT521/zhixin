@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -415,6 +416,32 @@ void main() {
     await pumpUntil(tester, chip);
     expect(chip, findsOneWidget);
     await clearToasts(tester);
+  });
+
+  testWidgets('窄屏大字下标签的截止日期与四档掌握度题数全部显示', (tester) async {
+    await openApp(tester, size: const Size(320, 1000), clock: () => fixedNow);
+    await tester.runAsync(() async {
+      final id = await createGoal('高数', targetDate: '2026-12-31');
+      await createQuestion('多重积分', goalId: id);
+    });
+    await openLibrary(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await settle(tester);
+    final manage = find.byKey(const ValueKey('records-manage-tags'));
+    await tester.ensureVisible(manage);
+    await settle(tester);
+    await tester.tap(manage);
+    final stats = find.textContaining('已掌握 0');
+    await pumpUntil(tester, stats);
+    await settle(tester);
+    final paragraph = tester.renderObject<RenderParagraph>(stats);
+    expect(paragraph.text.toPlainText(), contains('截止 2026-12-31'));
+    expect(paragraph.text.toPlainText(), contains('未掌握 1'));
+    expect(paragraph.text.toPlainText(), contains('模糊 0'));
+    expect(paragraph.text.toPlainText(), contains('基本掌握 0'));
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('题库滚动到底后可继续读取第 31 道题', (tester) async {
