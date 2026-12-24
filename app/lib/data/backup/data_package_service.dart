@@ -669,7 +669,7 @@ class DataPackageService {
   /// 预检暂存目录超过这个时长仍留在系统临时目录里，就按残留清掉。
   static const Duration staleStagingAge = Duration(hours: 24);
 
-  /// 启动时清理预检残留的隔离暂存目录。
+  /// 后台维护时清理预检残留的隔离暂存目录。
   ///
   /// 暂存目录位于系统临时目录下，进程被系统回收或 [RestoreInspection.dispose]
   /// 删除失败时会留下来；这里按 [restoreStagingPrefix] 前缀与最后修改时间扫描，
@@ -690,7 +690,7 @@ class DataPackageService {
           await entity.delete(recursive: true);
           removed++;
         } on FileSystemException {
-          // 仍被占用或删除失败时留到下一次启动。
+          // 仍被占用或删除失败时留到下一轮维护。
         }
       }
     } on FileSystemException {

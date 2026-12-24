@@ -610,9 +610,6 @@ class AppComposition {
       );
       await _dataPackages.recoverInterruptedRestore();
       if (closing) return;
-      // 上一次进程被回收时留在系统临时目录里的预检暂存目录，启动时一并清理。
-      await _dataPackages.cleanStaleStagingDirectories();
-      if (closing) return;
       await _open();
       if (closing) return;
       _personas = PersonaCatalog(

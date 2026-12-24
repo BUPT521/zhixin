@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/app_maintenance.dart';
 import 'package:zhixin/domain/models/embedding_config.dart';
+import 'package:zhixin/domain/models/restore_inspection.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
@@ -72,6 +73,33 @@ void main() {
     maintenance.refreshSearchIndexNow();
     maintenance.onCommitted({'tag'}, const {});
     expect(composition.crashLogOrNull, isNull, reason: '关闭之后不应再写诊断记录');
+  });
+
+  test('开库不等待临时目录扫描，后台维护再清理过期的预检目录', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_sweep_');
+    addTearDown(() => dir.delete(recursive: true));
+    final temp = await dir.createTemp('cache_');
+    final stale = await temp.createTemp(restoreStagingPrefix);
+    await disableTelemetryForTests(dir.path);
+    final spaces = AppSpaces(AppPaths(dir.path, cacheDir: temp.path));
+    await spaces.open(AppSpaces.local);
+    final version = ValueNotifier(0);
+    addTearDown(version.dispose);
+    final now = DateTime.now().add(const Duration(days: 2));
+    final composition = AppComposition(
+      clock: () => now,
+      dataVersion: version,
+      networkAllowedSource: () => false,
+      spaces: spaces,
+      spaceId: AppSpaces.local,
+    );
+    addTearDown(composition.close);
+    await IOOverrides.runZoned(() async {
+      await composition.initialize();
+      expect(await stale.exists(), isTrue);
+      await composition.maintenance.maintainAttachments();
+      expect(await stale.exists(), isFalse);
+    }, getSystemTempDirectory: () => temp);
   });
 
   test('联网维护核对存量附件，未登录时不做任何下载', () async {
