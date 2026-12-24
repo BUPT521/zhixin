@@ -48,7 +48,7 @@ $ErrorActionPreference = 'Stop'
 $appDir = Split-Path -Parent $PSScriptRoot
 $rootDir = Split-Path -Parent $appDir
 $localProperties = Join-Path $appDir 'android\local.properties'
-# Gradle 读这个文件，路径由本脚本维护；文件名以 .tmp 结尾，构建系统把它当临时文件。
+# 仅供人查看的构建记录文件，Gradle 不读它。
 $lastBuildFile = Join-Path $appDir 'android\last_build.json'
 $outputDir = Join-Path $rootDir 'build\debug'
 
