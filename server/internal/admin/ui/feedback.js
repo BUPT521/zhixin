@@ -57,9 +57,16 @@ function renderFeedback() {
 
 async function loadFeedback() {
   feedbackRequest?.abort();
+  detailRequest?.abort();
   const controller = new AbortController();
   feedbackRequest = controller;
   const status = $('#feedback-status');
+  $('#feedback-rows').replaceChildren();
+  $('#feedback-summary').textContent = '';
+  $('#feedback-filter-count').textContent = '';
+  $('#feedback-page').textContent = '';
+  $('#feedback-prev').disabled = true;
+  $('#feedback-next').disabled = true;
   setBanner(status, '正在读取反馈…');
   const params = new URLSearchParams({
     limit: String(state.feedbackLimit),
