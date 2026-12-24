@@ -15,6 +15,17 @@ import 'package:zhixin/domain/models/server_models.dart';
 
 import '../support/fake_server.dart';
 
+// 首个上传尚未释放时，等待方读取取消信号，开始同时等待上传完成与用户取消。
+class _WaitingToken extends RequestCancelToken {
+  final waiting = Completer<void>();
+
+  @override
+  Future<void> get whenCancelled {
+    if (!waiting.isCompleted) waiting.complete();
+    return super.whenCancelled;
+  }
+}
+
 void main() {
   late FakeServer server;
   late Directory dir;
@@ -118,9 +129,15 @@ void main() {
     );
     await firstUploadStarted!.future;
 
-    final second = account.ensureBlobUploaded(hash, file);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // 关闭主动预查，只有实际等待过前一个上传才会触发复核。
+    final second = account.ensureBlobUploaded(
+      hash,
+      file,
+      checkExistsFirst: false,
+      beforeSend: () => expect(activeUploads, 0),
+    );
     expect(uploadCalls, 1);
+    expect(existsCalls, 0);
 
     releaseFirstUpload!.complete();
     await Future.wait([first, second]);
@@ -141,10 +158,15 @@ void main() {
     );
     await firstUploadStarted!.future;
 
-    final cancel = RequestCancelToken();
+    final cancel = _WaitingToken();
     final second = account.ensureBlobUploaded(hash, file, cancelToken: cancel);
-    final third = account.ensureBlobUploaded(hash, file);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final third = account.ensureBlobUploaded(
+      hash,
+      file,
+      checkExistsFirst: false,
+    );
+    await cancel.waiting.future;
+    expect(existsCalls, 0);
     cancel.cancel();
 
     await expectLater(
@@ -155,6 +177,8 @@ void main() {
     );
     expect(uploadCalls, 1);
     expect(peakUploads, 1);
+    expect(activeUploads, 1);
+    expect(existsCalls, 0);
 
     releaseFirstUpload!.complete();
     await Future.wait([first, third]);
