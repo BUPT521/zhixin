@@ -5,7 +5,9 @@ import { setImmediate } from 'node:timers/promises';
 // 只模拟列表使用的 DOM 和接口，搜索、翻页与渲染都走后台自己的事件处理器。
 class Element extends EventTarget {
   classList = { toggle() {}, remove() {} };
-  setAttribute() {}
+  setAttribute(name, value) {
+    if (name === 'aria-label') elements.set(value, this);
+  }
   replaceChildren() {}
   append() {}
 }
@@ -58,4 +60,28 @@ test('搜索结果减少后刷新末页，保留筛选词并返回最后一个�
   assert.deepEqual(requests.slice(-2), [['example', 20], ['example', 0]]);
   assert.equal(select('#account-prev').disabled, true);
   assert.equal(select('#account-next').disabled, true);
+});
+
+test('更换搜索条件后旧账号的详情请求失败，不再向新列表报错', async () => {
+  const { openAccountSearch } = await import('./ui/accounts.js');
+  const toast = select('#toast');
+  toast.hidden = true;
+  let rejectDetail;
+  globalThis.fetch = async (path) => {
+    const url = new URL(path, 'https://admin.test');
+    if (url.pathname === '/admin/v1/accounts/first') {
+      return new Promise((_, reject) => { rejectDetail = reject; });
+    }
+    const id = url.searchParams.get('query');
+    return Response.json({ data: [{ id, identities: [], quota: {} }], total: 1 });
+  };
+  openAccountSearch('first');
+  await setImmediate();
+  elements.get('查看 first 的账号详情').dispatchEvent(new Event('click'));
+  openAccountSearch('second');
+  await setImmediate();
+  assert.equal(select('#account-summary').textContent, '搜索“second”，匹配 1 个账号');
+  rejectDetail(new Error('旧账号详情读取失败'));
+  await setImmediate();
+  assert.equal(toast.hidden, true);
 });

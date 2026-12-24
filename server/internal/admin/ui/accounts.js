@@ -91,6 +91,8 @@ function renderAccounts() {
 
 async function loadAccounts() {
   accountRequest?.abort();
+  // 搜索、翻页和刷新都会替换原列表，旧行的迟到详情不应再弹窗或报错。
+  detailRequest?.abort();
   const controller = new AbortController();
   accountRequest = controller;
   const status = $('#account-status');
@@ -246,7 +248,9 @@ async function openQuota(account) {
     markClean(form);
     $('#quota-dialog').showModal();
   } catch (err) {
-    if (!current.signal.aborted) toast(err.message, { error: true });
+    if (!current.signal.aborted && !$('#tab-accounts').hidden) toast(err.message, { error: true });
+  } finally {
+    if (detailRequest === current) detailRequest = null;
   }
 }
 
