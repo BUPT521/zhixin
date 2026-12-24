@@ -526,10 +526,12 @@ class _SuggestedTagCapsule extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     return Semantics(
+      container: true,
       button: true,
       enabled: enabled,
       excludeSemantics: true,
       label: '采用建议标签 $label',
+      onTap: enabled ? onTap : null,
       child: GestureDetector(
         key: ValueKey('learning-suggested-tag-$label'),
         behavior: HitTestBehavior.opaque,
@@ -1341,9 +1343,11 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             Expanded(child: Text('我的作答', style: theme.text.sectionTitle)),
             if (errorIndex != null)
               Semantics(
+                container: true,
                 button: true,
                 label: '定位到第 ${errorIndex + 1} 行有误',
                 excludeSemantics: true,
+                onTap: _scrollToErrorLine,
                 child: GestureDetector(
                   key: const ValueKey('learning-error-line-jump'),
                   behavior: HitTestBehavior.opaque,

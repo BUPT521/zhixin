@@ -458,6 +458,10 @@ void main() {
     expect(find.textContaining('方法对了，最后一步代入上下限时出错'), findsWidgets);
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.text('第 3 行有误'), findsOneWidget);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('定位到第 3 行有误')),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
     await tester.tap(find.byKey(const ValueKey('learning-error-line-jump')));
     await settle(tester);
     expect(find.text('错在哪'), findsOneWidget);
@@ -1915,6 +1919,12 @@ void main() {
     );
 
     // 采用：点击标签栏旁的浅色胶囊，标签写到题目上，提案标为已采用。
+    for (final tag in ['概率', '条件概率']) {
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('采用建议标签 $tag')),
+        isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
+      );
+    }
     await tapVisible(
       tester,
       find.byKey(const ValueKey('learning-suggested-tag-概率')),
