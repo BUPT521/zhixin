@@ -108,7 +108,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets('未登录时说明云端备份不可用，也不显示上传入口', (tester) async {
+  testWidgets('未登录时不显示上传入口，去登录后返回自动读取该账号的备份', (tester) async {
     await openBackups(tester, signedIn: false);
     await waitFor(tester, find.text('需要登录'));
 
@@ -121,6 +121,16 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '去登录'));
     await waitFor(tester, find.byType(AccountPage));
     expect(find.byType(AccountPage), findsOneWidget, reason: '未登录时从这里去账号页登录');
+
+    await waitFor(tester, find.text('忘记密码'));
+    await seedBackups(tester);
+    navigator.currentState!.pop();
+    await waitFor(
+      tester,
+      find.byKey(const ValueKey('cloud-backup-row-seed-0')),
+    );
+    expect(find.text('需要登录'), findsNothing);
+    expect(find.text('再上传一份备份'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

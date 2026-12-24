@@ -68,6 +68,13 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     _load();
   }
 
+  Future<void> _goToLogin() async {
+    if (_busy) return;
+    await openAccount(context);
+    // 登录未触发空间切换时，返回的仍是原来的备份页，需要重读登录状态和列表。
+    if (mounted) await _retryList();
+  }
+
   Future<void> _retryList() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -348,7 +355,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           alignment: Alignment.centerLeft,
           child: forui.FButton(
             mainAxisSize: MainAxisSize.min,
-            onPress: () => openAccount(context),
+            onPress: _busy ? null : _goToLogin,
             child: const Text('去登录'),
           ),
         ),

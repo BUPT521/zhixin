@@ -120,9 +120,6 @@ void main() {
   }
 
   /// 打开应用根并登录：先挂一个空白根页，登录之后再把云端备份页换上去。
-  ///
-  /// 页面只在第一次进入时读列表，先显示未登录状态时不能自己恢复成登录状态，
-  /// 所以登录必须发生在页面挂上去之前。
   Future<void> openPage(WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 900);
     tester.view.devicePixelRatio = 1;
