@@ -7,6 +7,7 @@ import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
@@ -378,6 +379,44 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('保存笔记期间返回不关闭编辑框，写入失败后可以保留正文重试', (tester) async {
+    final navigator = await pumpShell(tester);
+    final material = _RetryCorrectionService(scope!.library.material);
+    _replaceLibrary(material: material);
+    final note = await tester.runAsync(
+      () => material.writeNote(title: '重试保存的笔记', content: '修改前的正文。'),
+    );
+    await pushDetail(tester, navigator, note!.materialId);
+    await pumpUntil(tester, find.text('修改前的正文。'));
+    await openMoreMenu(tester);
+    await tester.tap(find.text('编辑笔记'));
+    final editor = find.byKey(const ValueKey('note-edit-content'));
+    await pumpUntil(tester, editor);
+    await finishTransition(tester);
+    final field = find.descendant(
+      of: editor,
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '保留这段修改。');
+    await tester.tap(find.text('保存'));
+    await tester.pump();
+    await navigator.currentState!.maybePop();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('保存中…'), findsOneWidget);
+    expect(material.attempts, 1);
+
+    material.release.complete();
+    await pumpUntil(tester, find.text('重试保存'));
+    expect(tester.widget<EditableText>(field).controller.text, '保留这段修改。');
+    await tester.tap(find.text('重试保存'));
+    await pumpUntil(tester, find.text('已保存笔记'));
+    await finishTransition(tester);
+    expect(editor, findsNothing);
+    expect(material.attempts, 2);
+    await pumpUntil(tester, find.text('保留这段修改。'));
+    await clearToasts(tester);
+  });
+
   testWidgets('更正记录列出这一页的近期更正，面板里点撤销恢复原文', (tester) async {
     final navigator = await pumpShell(tester);
     late String materialId;
@@ -517,6 +556,33 @@ class _FailingMaterialService extends MaterialService {
   Stream<Material?> watchMaterial(String id) {
     watchMaterialCalls++;
     return Stream<Material?>.error(StateError('测试注入：材料读取失败'));
+  }
+}
+
+class _RetryCorrectionService extends MaterialService {
+  _RetryCorrectionService(MaterialService inner)
+    : super(
+        materials: inner.materials,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+        receipts: inner.receipts,
+        account: inner.account,
+        assets: inner.assets,
+      );
+
+  final release = Completer<void>();
+  int attempts = 0;
+
+  @override
+  Future<WriteResult> correctPage({
+    required MaterialPage page,
+    required String corrected,
+  }) async {
+    if (++attempts == 1) {
+      await release.future;
+      throw StateError('测试注入：第一次写入失败');
+    }
+    return super.correctPage(page: page, corrected: corrected);
   }
 }
 

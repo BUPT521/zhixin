@@ -179,6 +179,7 @@ void main() {
     // 补上内容再保存：弹窗关闭，页面按订阅读到更正后的原文。
     await tester.enterText(field, '更正后的一页原文。');
     await tester.tap(find.text('保存更正'));
+    await pumpUntil(tester, find.textContaining('已更正'));
     // 弹窗退场动画走完才从树上移除。
     await tester.pumpAndSettle();
     expect(find.byType(forui.FDialog), findsNothing);

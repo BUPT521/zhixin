@@ -16,6 +16,7 @@ import '../../application/user_failure.dart';
 import '../../application/material_service.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/server_models.dart' show ServerProblem;
+import '../../domain/models/write_result.dart';
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
@@ -385,92 +386,31 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  Future<void> _correct(Material material, MaterialPage page) async {
-    final scope = AppScope.of(context);
-    final corrected = await showZhixinDialog<String>(
+  Future<void> _editContent(Material material, MaterialPage page) async {
+    final result = await showZhixinDialog<WriteResult>(
       context: context,
-      builder: (_) => _CorrectPageDialog(material: material, page: page),
+      builder: (_) => _EditContentDialog(material: material, page: page),
     );
-    if (corrected == null || !mounted) return;
-    try {
-      final result = await scope.library.material.correctPage(
-        page: page,
-        corrected: corrected,
-      );
-      if (!mounted) return;
-      if (!result.changed) {
-        showToast(context, result.skippedReason ?? '这一页的内容没有变化');
-        return;
-      }
-      final receiptId = result.receiptId;
-      if (receiptId != null) {
-        showActionToast(
-          context,
-          '已更正${material.position(page.pageNo)}',
-          label: '撤销',
-          onPressed: () => _undoCorrection(receiptId),
-        );
-      } else {
-        showToast(context, '已更正${material.position(page.pageNo)}');
-      }
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
+    if (result == null || !mounted) return;
+    final isNote = material.sourceKind == MaterialSourceKind.manual;
+    if (!result.changed) {
+      showToast(
         context,
-        error,
-        stack,
-        action: '保存这一页的更正',
-        kind: 'material_page_correct',
-        kept: '原文仍是修改前的内容',
-        next: retryNext,
+        result.skippedReason ?? (isNote ? '笔记正文没有变化' : '这一页的内容没有变化'),
       );
-      showToast(context, message);
+      return;
     }
-  }
-
-  /// 编辑一条笔记的正文：写 `material_page` 并生成撤销回执。
-  ///
-  /// 笔记只有正文需要改，页码、类型与归属都不动；写入之后由订阅重读。
-  Future<void> _editNote(Material material, MaterialPage page) async {
-    final scope = AppScope.of(context);
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) => _EditNoteDialog(material: material, page: page),
-    );
-    if (edited == null || !mounted) return;
-    try {
-      final result = await scope.library.material.correctPage(
-        page: page,
-        corrected: edited,
-      );
-      if (!mounted) return;
-      if (!result.changed) {
-        showToast(context, result.skippedReason ?? '笔记正文没有变化');
-        return;
-      }
-      final receiptId = result.receiptId;
-      if (receiptId != null) {
-        showActionToast(
-          context,
-          '已保存笔记',
-          label: '撤销',
-          onPressed: () => _undoCorrection(receiptId),
-        );
-      } else {
-        showToast(context, '已保存笔记');
-      }
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '保存笔记正文',
-        kind: 'material_note_edit',
-        kept: '笔记正文仍是修改前的内容',
-        next: retryNext,
-      );
+    final message = isNote ? '已保存笔记' : '已更正${material.position(page.pageNo)}';
+    final receiptId = result.receiptId;
+    if (receiptId == null) {
       showToast(context, message);
+    } else {
+      showActionToast(
+        context,
+        message,
+        label: '撤销',
+        onPressed: () => _undoCorrection(receiptId),
+      );
     }
   }
 
@@ -758,22 +698,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           enabled: !_refiningPage,
           onSelected: () => _showRange(material),
         ),
-      if (isNote)
-        ZhixinMenuItem(
-          label: '编辑笔记',
-          enabled: page != null,
-          onSelected: () {
-            if (page != null) _editNote(material, page);
-          },
-        )
-      else
-        ZhixinMenuItem(
-          label: '更正这一页',
-          enabled: page != null,
-          onSelected: () {
-            if (page != null) _correct(material, page);
-          },
-        ),
+      ZhixinMenuItem(
+        label: isNote ? '编辑笔记' : '更正这一页',
+        enabled: page != null,
+        onSelected: () {
+          if (page != null) _editContent(material, page);
+        },
+      ),
       ZhixinMenuItem(
         label: '更正记录',
         enabled: page != null,
@@ -1506,26 +1437,24 @@ int _totalPages(List<MaterialPage> pages, Material? material) {
   return (start, end);
 }
 
-/// 更正一页原文：保存按钮常驻，内容为空时点按在字段标题旁说明，不关闭对话框。
-class _CorrectPageDialog extends StatefulWidget {
-  const _CorrectPageDialog({required this.material, required this.page});
+/// 笔记和材料页都等正文写入成功后再关闭，失败时保留用户输入。
+class _EditContentDialog extends StatefulWidget {
+  const _EditContentDialog({required this.material, required this.page});
 
   final Material material;
   final MaterialPage page;
 
   @override
-  State<_CorrectPageDialog> createState() => _CorrectPageDialogState();
+  State<_EditContentDialog> createState() => _EditContentDialogState();
 }
 
-class _CorrectPageDialogState extends State<_CorrectPageDialog> {
-  final TextEditingController _content = TextEditingController();
+class _EditContentDialogState extends State<_EditContentDialog> {
+  late final _content = TextEditingController(text: widget.page.content);
   String? _contentError;
+  String? _failure;
+  bool _saving = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _content.text = widget.page.content;
-  }
+  bool get _isNote => widget.material.sourceKind == MaterialSourceKind.manual;
 
   @override
   void dispose() {
@@ -1533,121 +1462,98 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     final content = _content.text.trim();
     if (content.isEmpty) {
-      setState(() => _contentError = '先填写更正后的原文再保存。');
+      setState(() => _contentError = _isNote ? '写一点正文再保存。' : '先填写更正后的原文再保存。');
       return;
     }
-    Navigator.of(context).pop(content);
+    setState(() {
+      _saving = true;
+      _failure = null;
+    });
+    try {
+      final result = await AppScope.of(context).library.material
+          .correctPage(page: widget.page, corrected: content);
+      if (mounted) Navigator.of(context).pop(result);
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: _isNote ? '保存笔记正文' : '保存这一页的更正',
+        kind: _isNote ? 'material_note_edit' : 'material_page_correct',
+        kept: '编辑内容仍在输入框中',
+        next: retryNext,
+      );
+      setState(() {
+        _saving = false;
+        _failure = message;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return ZhixinDialogLayout(
-      title: Text('更正${widget.material.position(widget.page.pageNo)}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('更正内容保存后，后续引用会使用新文字；重新提问可获取更新后的引用。'),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(
-              controller: _content,
-              onChange: (_) {
-                if (_contentError != null) {
-                  setState(() => _contentError = null);
-                }
-              },
+    final saveLabel = _isNote ? '保存' : '保存更正';
+    return PopScope<WriteResult>(
+      canPop: !_saving,
+      child: ZhixinDialogLayout(
+        title: Text(
+          _isNote
+              ? '编辑笔记'
+              : '更正${widget.material.position(widget.page.pageNo)}',
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _isNote
+                  ? '《${widget.material.title}》'
+                  : '更正内容保存后，后续引用会使用新文字；重新提问可获取更新后的引用。',
             ),
-            minLines: 5,
-            maxLines: 12,
-            label: ZhixinFieldLabel('更正内容', error: _contentError),
-            error: fieldErrorMarker(_contentError),
+            SizedBox(height: theme.space.gap),
+            forui.FTextField(
+              key: _isNote ? const ValueKey('note-edit-content') : null,
+              enabled: !_saving,
+              control: .managed(
+                controller: _content,
+                onChange: (_) {
+                  if (_contentError != null) {
+                    setState(() => _contentError = null);
+                  }
+                },
+              ),
+              minLines: _isNote ? 8 : 5,
+              maxLines: _isNote ? 16 : 12,
+              label: ZhixinFieldLabel(
+                _isNote ? '笔记正文' : '更正内容',
+                error: _contentError,
+              ),
+              error: fieldErrorMarker(_contentError),
+            ),
+            if (_failure != null) InlineNotice(message: _failure!),
+          ],
+        ),
+        actions: [
+          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _save,
+            child: Text(
+              _saving
+                  ? '保存中…'
+                  : _failure != null
+                  ? '重试保存'
+                  : saveLabel,
+            ),
           ),
         ],
       ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存更正', onPress: _save),
-      ],
-    );
-  }
-}
-
-/// 编辑笔记正文：预填当前正文，保存按钮常驻，正文为空时在字段标题旁说明。
-///
-/// 与“更正这一页”分开，是因为笔记只有正文一段、没有页码与标题字段；保存之后
-/// 仍写同一张 `material_page` 并生成 72 小时撤销回执。
-class _EditNoteDialog extends StatefulWidget {
-  const _EditNoteDialog({required this.material, required this.page});
-
-  final Material material;
-  final MaterialPage page;
-
-  @override
-  State<_EditNoteDialog> createState() => _EditNoteDialogState();
-}
-
-class _EditNoteDialogState extends State<_EditNoteDialog> {
-  final TextEditingController _content = TextEditingController();
-  String? _contentError;
-
-  @override
-  void initState() {
-    super.initState();
-    _content.text = widget.page.content;
-  }
-
-  @override
-  void dispose() {
-    _content.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final content = _content.text.trim();
-    if (content.isEmpty) {
-      setState(() => _contentError = '写一点正文再保存。');
-      return;
-    }
-    Navigator.of(context).pop(content);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return ZhixinDialogLayout(
-      title: const Text('编辑笔记'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('《${widget.material.title}》'),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            key: const ValueKey('note-edit-content'),
-            control: .managed(
-              controller: _content,
-              onChange: (_) {
-                if (_contentError != null) {
-                  setState(() => _contentError = null);
-                }
-              },
-            ),
-            minLines: 8,
-            maxLines: 16,
-            label: ZhixinFieldLabel('笔记正文', error: _contentError),
-            error: fieldErrorMarker(_contentError),
-          ),
-        ],
-      ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _save),
-      ],
     );
   }
 }
