@@ -11,6 +11,7 @@ import '../data/repository/conversation_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
+import '../domain/models/action_receipt.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
@@ -301,7 +302,9 @@ class LearningService {
       tagProposals: await _tagProposalsOf(threadMessages),
       originConversationId: origin.conversationId,
       originDeleted: origin.deleted,
-      helpThreadId: await _helpThreadOf(recordAttempts),
+      helpThreadId: await conversations.firstHelpThreadId(
+        recordAttempts.map((attempt) => attempt.id),
+      ),
       similar: await _similarOf(loaded),
     );
   }
@@ -310,15 +313,15 @@ class LearningService {
   Future<List<SuggestedTagProposal>> _tagProposalsOf(
     List<ChatMessage> messages,
   ) async {
-    final reverted = <String>{};
-    for (final message in messages) {
-      for (final proposal in message.payload?.tagProposals ?? const []) {
-        final receiptId = proposal.receiptId;
-        if (receiptId == null || reverted.contains(receiptId)) continue;
-        final receipt = await receipts.byId(receiptId);
-        if (receipt?.revertedAt != null) reverted.add(receiptId);
-      }
-    }
+    final states = await receipts.statesForIds([
+      for (final message in messages)
+        for (final proposal in message.payload?.tagProposals ?? const [])
+          if (proposal.receiptId case final String id) id,
+    ]);
+    final reverted = {
+      for (final entry in states.entries)
+        if (entry.value == ReceiptState.reverted) entry.key,
+    };
     return suggestedTagProposals(messages, revertedReceipts: reverted);
   }
 
@@ -340,15 +343,6 @@ class LearningService {
       conversationId: first == null ? null : conversationId,
       deleted: false,
     );
-  }
-
-  /// 最近一次作答的求助线程；尝试按提交时间从新到旧排，取第一条已有的线程。
-  Future<String?> _helpThreadOf(List<Attempt> attempts) async {
-    for (final attempt in attempts) {
-      final thread = await conversations.byAttempt(attempt.id);
-      if (thread != null) return thread.id;
-    }
-    return null;
   }
 
   Stream<QuestionView> watchQuestion(String questionId) => runtime.watch(

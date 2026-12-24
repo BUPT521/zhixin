@@ -96,6 +96,14 @@ WHERE attempt_id = :attemptId AND deleted_at IS NULL
 ORDER BY created_at, id
 LIMIT 1;
 
+firstHelpThreadId:
+SELECT c.id
+FROM json_each(:ids) AS attempts_in_order
+JOIN conversation c ON c.attempt_id = attempts_in_order.value
+WHERE c.deleted_at IS NULL
+ORDER BY attempts_in_order.key, c.created_at, c.id
+LIMIT 1;
+
 insertConversationRecord:
 INSERT INTO conversation
   (id, attempt_id, title, created_at, updated_at, deleted_at)

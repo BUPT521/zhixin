@@ -132,6 +132,15 @@ class ConversationRepository {
     ];
   }
 
+  /// 沿调用方给出的作答顺序，返回首个仍可访问的求助线程编号。
+  Future<String?> firstHelpThreadId(Iterable<String> attemptIds) async {
+    final ids = attemptIds.toList(growable: false);
+    if (ids.isEmpty) return null;
+    return _db.selectGenerated(
+      (db) => db.firstHelpThreadId(jsonEncode(ids)).getSingleOrNull(),
+    );
+  }
+
   /// 某次作答的专属求助线程；还没有时为 `null`。
   Future<ConversationRecord?> byAttempt(
     String attemptId, {

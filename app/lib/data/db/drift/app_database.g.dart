@@ -8662,6 +8662,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.conversations.mapFromRow);
   }
 
+  Selectable<String> firstHelpThreadId(String ids) {
+    return customSelect(
+      'SELECT c.id FROM json_each(?1) AS attempts_in_order JOIN conversation AS c ON c.attempt_id = attempts_in_order.value WHERE c.deleted_at IS NULL ORDER BY attempts_in_order."key", c.created_at, c.id LIMIT 1',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.conversations},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
   Future<int> insertConversationRecord(
     String id,
     String? attemptId,

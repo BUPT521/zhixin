@@ -13,10 +13,12 @@ import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
+import '../support/counting_database.dart';
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
 
@@ -46,6 +48,7 @@ class _Rig {
     required this.attempts,
     required this.conversations,
     required this.tasks,
+    required this.counted,
   });
 
   final TestRig db;
@@ -54,6 +57,7 @@ class _Rig {
   final AttemptRepository attempts;
   final ConversationRepository conversations;
   final TaskRepository tasks;
+  final CountingDatabase counted;
 
   Future<void> close() => db.close();
 }
@@ -63,9 +67,10 @@ Future<_Rig> _buildRig({TimePolicy Function()? policy}) async {
   final runtime = testRuntime(policy: policy);
   final questions = QuestionRepository(rig.db);
   final attempts = AttemptRepository(rig.db);
-  final conversations = ConversationRepository(rig.db);
+  final counted = CountingDatabase(rig.db);
+  final conversations = ConversationRepository(counted);
   final memories = MemoryRepository(rig.db);
-  final receipts = ActionReceiptRepository(rig.db);
+  final receipts = ActionReceiptRepository(counted);
   final tasks = TaskRepository(rig.db);
   final learning = LearningService(
     questions: questions,
@@ -89,6 +94,7 @@ Future<_Rig> _buildRig({TimePolicy Function()? policy}) async {
     cache: rig.cache,
   );
   return _Rig(
+    counted: counted,
     db: rig,
     learning: learning,
     questions: questions,
@@ -99,6 +105,55 @@ Future<_Rig> _buildRig({TimePolicy Function()? policy}) async {
 }
 
 void main() {
+  test('作答与建议标签增加时，最近求助和撤销状态的查询次数不变', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final question = await rig.questions.create(stem: '多次练习');
+    final receipts = rig.learning.receipts;
+    final threads = <String, String>{};
+    int? baseline;
+    for (var i = 1; i <= 8; i++) {
+      final attempt = await rig.attempts.ensureOpen(question);
+      await rig.attempts.submit(attempt.id, answerText: '作答 $i');
+      if (i <= 4) {
+        final thread = await rig.conversations.create(
+          title: '求助 $i',
+          attemptId: attempt.id,
+        );
+        threads[attempt.id] = thread;
+        final receipt = await receipts.create(
+          actionKind: 'accept_tags',
+          summary: '采用标签',
+          undoPayloadJson: '{}',
+        );
+        if (i == 1) await receipts.markReverted(receipt);
+        await rig.conversations.append(
+          thread,
+          role: MessageRole.assistant,
+          content: '建议',
+          payload: const ChatMessagePayload()
+              .addTagProposal(id: attempt.id, tags: ['标签 $i'])
+              .resolveTagProposal(
+                attempt.id,
+                accepted: true,
+                receiptId: receipt,
+              ),
+        );
+      }
+      if (i != 1 && i != 8) continue;
+      rig.counted.selects = 0;
+      final view = await rig.learning.loadQuestion(question);
+      final latest = view.attempts.firstWhere((a) => threads.containsKey(a.id));
+      expect(view.helpThreadId, threads[latest.id]);
+      expect(view.tagProposals, hasLength(threads.length));
+      expect(view.tagProposals.where((p) => p.receiptReverted).single.tags, [
+        '标签 1',
+      ]);
+      baseline ??= rig.counted.selects;
+      expect(rig.counted.selects, baseline);
+    }
+  });
+
   test('删除回执按码位截取题干，保留第 20 位的数学符号', () async {
     final rig = await _buildRig();
     addTearDown(rig.close);
