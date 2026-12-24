@@ -3,11 +3,53 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/data/db/sql.dart';
+import 'package:zhixin/data/db/undo_changes.dart';
+import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 
+import '../support/counting_database.dart';
 import '../support/test_db.dart';
 
+class _SnapshotDatabase extends CountingDatabase {
+  _SnapshotDatabase(super.inner);
+
+  final columns = <Set<String>>[];
+
+  @override
+  Future<List<Map<String, Object?>>> rawQuery(
+    String sql, [
+    List<Object?>? arguments,
+  ]) async {
+    final rows = await super.rawQuery(sql, arguments);
+    for (final row in rows) {
+      if (row['id'] == 'example-tag') columns.add(row.keys.toSet());
+    }
+    return rows;
+  }
+}
+
 void main() {
+  test('只改置顶时，撤销快照的两次查询均不读取标签正文', () async {
+    final db = _SnapshotDatabase(await openTestDb());
+    addTearDown(db.close);
+    final txn = WriteTransaction(
+      db,
+      changedTables: {},
+      now: DateTime.utc(2026),
+    );
+    await txn.insertValues('tag', {'id': 'example-tag', 'name': '示例标签'});
+    final undo = UndoChanges(txn);
+    await undo.capture('tag', 'example-tag', only: {'is_pinned'});
+    await txn.updateValues('tag', 'example-tag', {'is_pinned': 1});
+    final payload = jsonDecode(await undo.encode()) as Map;
+    const expected = {'id', 'updated_at', 'is_pinned'};
+    expect(db.columns, [expected, expected]);
+    expect(await UndoChanges.restore(txn, payload['changes']), isEmpty);
+    final row = (await selectRows(db, 'tag')).single;
+    expect(row['is_pinned'], 0);
+    expect(row['name'], '示例标签');
+  });
+
   test('登记回执默认保留 72 小时', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

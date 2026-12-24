@@ -53,9 +53,15 @@ class UndoChanges {
                 _sameValue(key, a[key], b[key]),
           ));
 
-  Future<_Row?> _read(String table, String id) async => (await selectRows(
+  // 级联删除只需时间列，直接在查询中选列，避免整页正文两次跨隔离区传输。
+  Future<_Row?> _read(
+    String table,
+    String id,
+    Iterable<String>? columns,
+  ) async => (await selectRows(
     _txn.executor,
     table,
+    columns: columns?.toList(growable: false),
     where: 'id = ?',
     whereArgs: [id],
   )).singleOrNull;
@@ -63,7 +69,11 @@ class UndoChanges {
   /// 写前记录一行与它现有的活跃关联。
   Future<void> capture(String table, String id, {Set<String>? only}) async {
     final key = (table, id);
-    _before[key] = _restrict(await _read(table, id), only);
+    _before[key] = await _read(
+      table,
+      id,
+      only == null ? null : {'id', 'updated_at', ...only},
+    );
     for (final row in await selectRows(
       _txn.executor,
       'link',
@@ -72,18 +82,6 @@ class UndoChanges {
     )) {
       _before[('link', row['id'] as String)] = row;
     }
-  }
-
-  /// 只保留受影响的列，级联删除时不必把整页正文塞进回执（B14）。
-  static _Row? _restrict(_Row? row, Set<String>? only) {
-    if (row == null || only == null) return row;
-    return {
-      for (final entry in row.entries)
-        if (entry.key == 'id' ||
-            entry.key == 'updated_at' ||
-            only.contains(entry.key))
-          entry.key: entry.value,
-    };
   }
 
   /// 本次操作新建的行：写后快照有值，前像为空。
@@ -143,10 +141,7 @@ class UndoChanges {
     final changes = <_Row>[];
     for (final entry in _before.entries) {
       final key = entry.key;
-      final after = _restrict(
-        await _read(key.$1, key.$2),
-        entry.value?.keys.toSet(),
-      );
+      final after = await _read(key.$1, key.$2, entry.value?.keys);
       if (_sameRow(entry.value, after)) continue;
       if (after == null) throw StateError('撤销快照缺少写后记录');
       changes.add({
