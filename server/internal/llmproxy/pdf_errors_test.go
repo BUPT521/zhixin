@@ -228,6 +228,9 @@ func TestParsePDFCacheAndParserErrors(t *testing.T) {
 		t.Fatalf("等待锁取消应返回 Canceled，得到 %v", err)
 	}
 	unlock()
+	if _, err := p.lockPDF(cctx, sha); !errors.Is(err, context.Canceled) {
+		t.Fatalf("锁空闲时已取消的请求仍取得解析权，得到 %v", err)
+	}
 
 	// pdfProfile 在 hostedPDFParser 存在时包含 paddleocr 与模型名。
 	p.hostedPDFParser = newPaddleOCRHostedParser("tok", http.DefaultClient, 0)

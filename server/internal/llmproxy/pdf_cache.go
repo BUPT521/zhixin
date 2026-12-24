@@ -28,6 +28,9 @@ var ErrPDFRangeTooLarge = errors.New("PDF range too large")
 // 每个请求都要独立核对持有权、写入页图和结算，等待者只重读共享解析结果。
 func (p *Proxy) lockPDF(ctx context.Context, sha string) (func(), error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		ready := make(chan struct{})
 		active, loaded := p.pdfFlights.LoadOrStore(sha, ready)
 		if !loaded {

@@ -24,6 +24,25 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/config"
 )
 
+func TestParsePDFRangesStopsBeforeNextUnsplitRangeOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var parsed, saved []pdfRange
+	parser := stubPDFParser{fn: func(_ context.Context, first, last int) (PdfParsedOutput, error) {
+		parsed = append(parsed, pdfRange{first, last})
+		cancel()
+		return PdfParsedOutput{}, nil
+	}}
+	spans := []pdfRange{{1, 2}, {4, 5}}
+	err := parsePDFRanges(ctx, parser, "u", "hash", "", nil, spans, func(span pdfRange, _ PdfParsedOutput) error {
+		saved = append(saved, span)
+		return nil
+	}, nil)
+	if !errors.Is(err, context.Canceled) || len(parsed) != 1 || len(saved) != 1 || saved[0] != spans[0] {
+		t.Fatalf("parsed=%v saved=%v err=%v", parsed, saved, err)
+	}
+}
+
 func TestPhysicalSubset(t *testing.T) {
 	python := os.Getenv("ZHIXIN_PDF_PYTHON")
 	if python == "" {

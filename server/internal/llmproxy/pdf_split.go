@@ -149,6 +149,10 @@ func parsePDFRanges(ctx context.Context, parser PdfParser, user, sha, source str
 outer:
 	for _, span := range missing {
 		if source == "" {
+			// 已完成的页仍写入缓存，取消后不再提交下一段。
+			if err := context.Cause(ctx); err != nil {
+				return err
+			}
 			out, err := parser.ParsePDF(ctx, user, sha, bytes.NewReader(raw), int64(len(raw)), span.first, span.last)
 			if err != nil {
 				return err
