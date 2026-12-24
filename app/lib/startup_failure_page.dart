@@ -98,6 +98,12 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
         _status = '诊断信息已复制，可以粘贴到反馈正文里。';
         _statusIsError = false;
       });
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _status = '诊断信息未能复制到剪贴板，请重试。';
+        _statusIsError = true;
+      });
     } finally {
       if (mounted) setState(() => _copying = false);
     }
@@ -144,7 +150,7 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
                     forui.FButton(
                       variant: forui.FButtonVariant.ghost,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _copyDiagnostics,
+                      onPress: _copying ? null : _copyDiagnostics,
                       child: const Text('复制诊断信息'),
                     ),
                   ],
@@ -158,12 +164,15 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
                 ],
                 if (_status != null) ...[
                   const SizedBox(height: 16),
-                  Text(
-                    _status!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: _statusIsError
-                          ? theme.colorScheme.error
-                          : theme.colorScheme.onSurfaceVariant,
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _status!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: _statusIsError
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],

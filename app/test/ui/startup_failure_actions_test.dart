@@ -268,7 +268,9 @@ void main() {
     await tester.pump();
 
     expect(copies, ['版本与错误摘要']);
-    await tester.tap(find.text('复制诊断信息'));
+    final copy = find.widgetWithText(forui.FButton, '复制诊断信息');
+    expect(tester.widget<forui.FButton>(copy).onPress, isNull);
+    await tester.tap(find.text('复制诊断信息'), warnIfMissed: false);
     await tester.pump();
     expect(copies, hasLength(1), reason: '复制尚未完成时再点不应写第二次');
 
@@ -277,6 +279,43 @@ void main() {
     await tester.pump();
     expect(find.text('诊断信息已复制，可以粘贴到反馈正文里。'), findsOneWidget);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('系统拒绝写入剪贴板时读屏可获知失败，重试成功后清除错误', (tester) async {
+    var attempts = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData' && ++attempts == 1) {
+        throw PlatformException(code: 'clipboard_unavailable');
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(_host(networkAllowed: false));
+    await tester.tap(find.text('复制诊断信息'));
+    await tester.pumpAndSettle();
+    final error = find.text('诊断信息未能复制到剪贴板，请重试。');
+    expect(error, findsOneWidget);
+    expect(
+      find.ancestor(
+        of: error,
+        matching: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.liveRegion == true,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('复制诊断信息'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(error, findsNothing);
+    expect(find.text('诊断信息已复制，可以粘贴到反馈正文里。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('重试进行中时重试按钮不可点', (tester) async {
