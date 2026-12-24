@@ -84,7 +84,7 @@ void main() {
     await settle(tester);
     expect(find.text('同步冲突'), findsOneWidget);
     expect(find.textContaining('材料页'), findsOneWidget);
-    expect(find.textContaining('唯一键与本机已有记录重复'), findsOneWidget);
+    expect(find.textContaining('这条记录与本机已有记录重复'), findsOneWidget);
     expect(find.textContaining('本机只保留最近 50 条'), findsOneWidget);
     expect(find.text('忽略全部'), findsOneWidget);
 
@@ -112,7 +112,7 @@ void main() {
     await settle(tester);
     await tester.ensureVisible(find.text('重试全部'));
     await tester.tap(find.text('重试全部'));
-    await waitFor(tester, find.textContaining('已回退同步位置'), rounds: 300);
+    await waitFor(tester, find.textContaining('重新下载冲突记录'), rounds: 300);
     await waitForGone(tester, find.text('1 条同步冲突待处理'), rounds: 300);
     await settle(tester);
     expect(tester.takeException(), isNull);

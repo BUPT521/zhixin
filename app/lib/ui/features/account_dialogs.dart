@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/models/user_format_exception.dart';
 import '../../application/account_service.dart';
 import '../shared/format.dart';
 import '../design/theme.dart';
@@ -65,7 +66,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
         _saving = false;
         _notice = switch (error) {
           AccountConfigException() => error.message,
-          FormatException() => error.message,
+          UserFormatException() => error.message,
           _ => '无法确认该地址运行着兼容的知新服务，请核对地址和服务状态',
         };
       });

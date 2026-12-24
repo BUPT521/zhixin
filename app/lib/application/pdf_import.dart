@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:pdfrx/pdfrx.dart';
 
+import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
 
@@ -85,14 +86,14 @@ class PdfImport {
   }) async {
     final name = fileName.trim();
     if (!isPdfFile(name)) {
-      throw const FormatException('请选择扩展名为 .pdf 的 PDF 文件');
+      throw const UserFormatException('请选择扩展名为 .pdf 的 PDF 文件');
     }
     final length = bytes?.length ?? await file!.length();
     if (length == 0) {
-      throw const FormatException('PDF 文件为空');
+      throw const UserFormatException('PDF 文件为空');
     }
     if (length > maxPdfBytes) {
-      throw const FormatException('PDF 文件超过 512 MB 限制');
+      throw const UserFormatException('PDF 文件超过 512 MB 限制');
     }
     PdfDocument? document;
     try {
@@ -100,9 +101,9 @@ class PdfImport {
           ? await PdfDocument.openFile(file!.path)
           : await PdfDocument.openData(bytes, sourceName: name);
       final total = document.pages.length;
-      if (total > 5000) throw const FormatException('PDF 文件超过 5000 页限制');
+      if (total > 5000) throw const UserFormatException('PDF 文件超过 5000 页限制');
       if (total < 1) {
-        throw const FormatException('PDF 文件里没有可读取的页面');
+        throw const UserFormatException('PDF 文件里没有可读取的页面');
       }
       final outlineJson = await _readOutline(document, total, task);
       final pages = <MaterialPageDraft>[];
@@ -132,9 +133,9 @@ class PdfImport {
         List.unmodifiable(pages),
       );
     } on PdfPasswordException {
-      throw const FormatException('PDF 文件已加密，无法直接导入');
+      throw const UserFormatException('PDF 文件已加密，无法直接导入');
     } on PdfException {
-      throw const FormatException('无法读取 PDF 文件，请确认文件完整且未加密');
+      throw const UserFormatException('无法读取 PDF 文件，请确认文件完整且未加密');
     } finally {
       task?._end();
       await document?.dispose();

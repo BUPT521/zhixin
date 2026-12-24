@@ -304,9 +304,6 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           setState(() => _error = _describe(error, stack, register: register));
           _cooldownFrom(error);
       }
-    } on FormatException catch (error) {
-      if (!mounted) return;
-      setState(() => _error = error.message);
     } catch (error, stack) {
       if (!mounted) return;
       setState(() => _error = _describe(error, stack, register: register));
@@ -391,9 +388,6 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               setState(() => _error = _describe(error, stack, register: false));
             }
         }
-      } on FormatException catch (error) {
-        if (!mounted) return;
-        setState(() => _error = error.message);
       } catch (error, stack) {
         if (!mounted) return;
         setState(() => _error = _describe(error, stack, register: false));
@@ -464,9 +458,6 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             );
           }
       }
-    } on FormatException catch (error) {
-      if (!mounted) return;
-      setState(() => _error = error.message);
     } catch (error, stack) {
       if (!mounted) return;
       setState(() => _error = _describe(error, stack, register: register));

@@ -87,7 +87,7 @@ void main() {
     expect(account, contains('再点「重试这次回答」。'));
 
     final points = quotaText(QuotaExhaustedReason.points);
-    expect(points, contains('积分不足'));
+    expect(points, contains('积分余额不足'));
     expect(points, contains('购买积分'));
     expect(points, isNot(contains('等次日恢复')));
     expect(points, contains('再点「重试这次回答」。'));
@@ -95,8 +95,8 @@ void main() {
     // 实例预算用完或服务端未提供原因时，购买积分不能解决问题，不写购买入口。
     for (final reason in [QuotaExhaustedReason.instance, null]) {
       final text = quotaText(reason);
-      expect(text, contains('模型服务今天的额度已经用完'));
-      expect(text, contains('稍后再点「重试这次回答」。'));
+      expect(text, contains(reason == null ? '今日额度已经用完' : '全站今日免费预算已经用完'));
+      expect(text, contains('请稍后再试'));
       expect(text, isNot(contains('购买积分')));
     }
   });
@@ -132,7 +132,7 @@ void main() {
         failure: LlmFailure.quotaExhausted,
       ),
     );
-    expect(quota, contains('模型服务今天的额度已经用完'));
+    expect(quota, contains('今日额度已经用完'));
   });
 
   test('未知失败不带原因括号，也没有重试以外的说法', () {
@@ -277,7 +277,7 @@ void main() {
     final saved = savedAnswerStatus(message);
     expect(saved.failure, LlmFailure.quotaExhausted);
     expect(saved.quotaReason, QuotaExhaustedReason.points);
-    expect(savedAnswerNoticeText(saved), contains('积分不足，可以在账号页购买积分'));
+    expect(savedAnswerNoticeText(saved), contains('积分余额不足，可以在账号页购买积分'));
   });
 
   test('未收录的 failureName 不再映射到额度用完', () {

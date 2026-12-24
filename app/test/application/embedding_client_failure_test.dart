@@ -56,25 +56,34 @@ void main() {
   });
 
   test('额度用完与未确认登录方式各给一句更接近用户下一步的说明', () async {
-    final quota = _client(
-      MockClient(
-        (_) async => _json(429, {
-          'code': 'quota_exceeded',
-          'extra': {'reason': 'points'},
-        }),
-      ),
-    );
-    await expectLater(
-      quota.embed('条件概率', purpose: EmbeddingPurpose.document),
-      throwsA(
-        isA<EmbeddingSourceUnavailable>().having(
-          (error) => error.message,
-          'message',
-          contains('积分余额不足'),
+    for (final (reason, message, purchase) in [
+      ('points', '购买积分余额不足', true),
+      ('account', '今日免费额度已经用完', true),
+      ('instance', '全站今日免费预算已经用完', false),
+      ('syncing', '积分余额正在同步，请稍后重试', false),
+    ]) {
+      final quota = _client(
+        MockClient(
+          (_) async => _json(429, {
+            'code': 'quota_exceeded',
+            'extra': {'reason': reason},
+          }),
         ),
-      ),
-    );
-    quota.dispose();
+      );
+      addTearDown(quota.dispose);
+      await expectLater(
+        quota.embed('条件概率', purpose: EmbeddingPurpose.document),
+        throwsA(
+          isA<EmbeddingSourceUnavailable>()
+              .having((e) => e.message, 'message', contains(message))
+              .having(
+                (e) => e.canPurchasePoints,
+                'canPurchasePoints',
+                purchase,
+              ),
+        ),
+      );
+    }
 
     final unverified = _client(
       MockClient((_) async => _json(403, {'code': 'contact_unverified'})),

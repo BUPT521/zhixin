@@ -10,6 +10,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
+import '../domain/models/user_format_exception.dart';
+
 const _maxXmlBytes = 4 * 1024 * 1024;
 
 /// 给用户看的 OOXML 容器错误文案；Word 与 PPTX 使用各自的称呼。
@@ -44,14 +46,14 @@ class OoxmlPackage {
           .headers(InputMemoryStream(bytes), verify: true)
           .toList(growable: false);
       if (directory.filePosition < 0) {
-        throw const FormatException('不是 ZIP 容器');
+        throw const UserFormatException('不是 ZIP 容器');
       }
     } catch (_) {
-      throw FormatException(messages.unreadable);
+      throw UserFormatException(messages.unreadable);
     }
     for (final header in headers) {
       if (_parts.containsKey(header.filename)) {
-        throw FormatException(messages.duplicatePart);
+        throw UserFormatException(messages.duplicatePart);
       }
       _parts[header.filename] = header;
     }
@@ -65,7 +67,7 @@ class OoxmlPackage {
     final entry = _parts[name]?.file;
     if (entry == null) return null;
     if (entry.uncompressedSize < 0 || entry.uncompressedSize > _maxXmlBytes) {
-      throw FormatException(messages.xmlTooLarge);
+      throw UserFormatException(messages.xmlTooLarge);
     }
     Uint8List? bytes;
     try {
@@ -74,27 +76,27 @@ class OoxmlPackage {
       final stream = entry.getStream();
       if (stream.length <= _maxXmlBytes) bytes = stream.toUint8List();
     } catch (_) {
-      throw FormatException(messages.unreadable);
+      throw UserFormatException(messages.unreadable);
     }
     if (bytes == null || bytes.length > _maxXmlBytes) {
-      throw FormatException(messages.xmlTooLarge);
+      throw UserFormatException(messages.xmlTooLarge);
     }
     final String text;
     try {
       text = _decodeXml(bytes, messages);
     } on FormatException {
-      throw FormatException(messages.encoding);
+      throw UserFormatException(messages.encoding);
     }
     final XmlDocument document;
     try {
       document = XmlDocument.parse(text);
     } on XmlException {
-      throw FormatException(messages.damagedXml);
+      throw UserFormatException(messages.damagedXml);
     } on FormatException {
-      throw FormatException(messages.damagedXml);
+      throw UserFormatException(messages.damagedXml);
     }
     if (document.children.whereType<XmlDoctype>().isNotEmpty) {
-      throw FormatException(messages.doctype);
+      throw UserFormatException(messages.doctype);
     }
     return document.rootElement;
   }
@@ -174,7 +176,7 @@ String _decodeXml(Uint8List bytes, OoxmlMessages messages) {
       _ => null,
     };
     if (endian != null) {
-      if (bytes.length.isOdd) throw FormatException(messages.encoding);
+      if (bytes.length.isOdd) throw UserFormatException(messages.encoding);
       final view = ByteData.sublistView(bytes);
       final start = bytes[0] >= 0xfe ? 2 : 0;
       return String.fromCharCodes([
@@ -185,6 +187,6 @@ String _decodeXml(Uint8List bytes, OoxmlMessages messages) {
   try {
     return utf8.decode(bytes);
   } on FormatException {
-    throw FormatException(messages.encoding);
+    throw UserFormatException(messages.encoding);
   }
 }

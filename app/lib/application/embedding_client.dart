@@ -19,7 +19,11 @@ class EmbeddingUnavailable implements Exception {
 /// （429）。这时换一段文本重发也只会得到同样的结果，索引更新据此停下本次
 /// 剩余的请求，不再逐条重试。
 class EmbeddingSourceUnavailable extends EmbeddingUnavailable {
-  const EmbeddingSourceUnavailable(super.message);
+  const EmbeddingSourceUnavailable(
+    super.message, {
+    this.canPurchasePoints = false,
+  });
+  final bool canPurchasePoints;
 }
 
 /// 一次嵌入请求要用的接口地址与凭据；由账号服务在每次请求前给出。
@@ -276,7 +280,10 @@ class RemoteEmbeddingClient extends EmbeddingClient {
         status: status,
         extra: extra,
       );
-      return EmbeddingSourceUnavailable(problem.userMessage);
+      return EmbeddingSourceUnavailable(
+        problem.userMessage,
+        canPurchasePoints: problem.canPurchasePoints,
+      );
     }
     if (code == 'contact_unverified') {
       return const EmbeddingSourceUnavailable('邮箱尚未验证，暂时不能使用托管嵌入，请联系服务管理员');

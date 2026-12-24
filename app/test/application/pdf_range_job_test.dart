@@ -23,7 +23,8 @@ import '../support/test_db.dart';
 /// 只接管 `/v1/materials/pdf/parse`：可以返回一次服务端拒绝，也可以回正常结果，
 /// 其余请求仍交给 FakeServer，账号、附件与上传照常工作。
 class _ParseClient extends http.BaseClient {
-  _ParseClient(this._inner, {this.status = 200});
+  _ParseClient(this._inner, {this.status = 200, this.reason});
+  final String? reason;
 
   final http.Client _inner;
   final int status;
@@ -41,6 +42,11 @@ class _ParseClient extends http.BaseClient {
                 {'page_no': 2, 'content': '精细正文第 2 页'},
                 {'page_no': 3, 'content': '精细正文第 3 页'},
               ],
+            }
+          : reason != null
+          ? {
+              'code': 'quota_exceeded',
+              'extra': {'reason': reason},
             }
           : {'code': 'unavailable', 'detail': '上游暂时不可用'};
       return http.StreamedResponse(
@@ -67,10 +73,15 @@ Future<void> _withPdfJob(
   body, {
   int Function()? dataEpoch,
   int parseStatus = 200,
+  String? reason,
 }) async {
   final rig = await openTestRig();
   final server = FakeServer();
-  final parse = _ParseClient(server.client, status: parseStatus);
+  final parse = _ParseClient(
+    server.client,
+    status: parseStatus,
+    reason: reason,
+  );
   final account = AccountService(
     store: AccountStore(MemorySecretStore()),
     devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
@@ -184,6 +195,26 @@ void main() {
       expect(job.to, 3);
     }, parseStatus: 503);
   });
+
+  for (final (reason, message, purchase) in [
+    ('points', '购买积分余额不足', true),
+    ('account', '今日免费额度已经用完', true),
+    ('instance', '全站今日免费预算已经用完', false),
+    ('syncing', '积分余额正在同步，请稍后重试', false),
+  ]) {
+    test('PDF 额度提示与购买入口：$reason', () async {
+      await _withPdfJob(
+        (service, job, materialId) async {
+          await job.run(1, 3);
+          expect(job.notice, contains(message));
+          expect(job.canPurchasePoints, purchase);
+          expect(job.pending, isTrue);
+        },
+        parseStatus: 429,
+        reason: reason,
+      );
+    });
+  }
 
   test('数据代次变化后页码任务作废，说明里要求重新打开材料', () async {
     var epoch = 0;

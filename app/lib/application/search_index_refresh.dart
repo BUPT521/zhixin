@@ -603,6 +603,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         chunked: chunked,
         cleared: cleared ? 1 : 0,
         sourceProblem: sourceDown?.message,
+        canPurchasePoints: sourceDown?.canPurchasePoints ?? false,
       );
       _lastRefresh = result;
       return result;
@@ -1083,6 +1084,7 @@ extension _SearchIndexRefresh on SearchIndexService {
         contentRead: contentRead,
         chunked: chunked,
         sourceProblem: sourceDown?.message,
+        canPurchasePoints: sourceDown?.canPurchasePoints ?? false,
       );
       _lastRefresh = result;
       return result;

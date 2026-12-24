@@ -31,6 +31,7 @@ class IndexResult {
     this.hits = const [],
     this.failure = IndexFailure.none,
     this.embedFailure = IndexFailure.none,
+    this.embeddingProblem,
     this.vectorFailure = IndexFailure.none,
     this.textFailure = IndexFailure.none,
     this.timings = const EvidenceTimings(),
@@ -42,6 +43,7 @@ class IndexResult {
 
   /// 查询向量没有取到时的原因；此时仍由同一集合的全文检索给出关键词结果。
   final IndexFailure embedFailure;
+  final EmbeddingSourceUnavailable? embeddingProblem;
 
   /// 向量子查询失败时的原因；此时仍由全文子查询给出关键词结果。
   final IndexFailure vectorFailure;
@@ -84,6 +86,7 @@ class IndexRefreshResult {
     this.chunked = 0,
     this.cleared = 0,
     this.sourceProblem,
+    this.canPurchasePoints = false,
   });
 
   final int embedded;
@@ -111,6 +114,7 @@ class IndexRefreshResult {
   final int chunked;
   final int cleared;
   final String? sourceProblem;
+  final bool canPurchasePoints;
 }
 
 /// 取消标记：查询开始后界面关闭或用户离开，不再等待嵌入结果。
@@ -449,6 +453,7 @@ class SearchIndexService {
     final embedStarted = Stopwatch()..start();
     List<double>? vector;
     var embedFailure = IndexFailure.none;
+    EmbeddingSourceUnavailable? embeddingProblem;
     Future<({List<StoredVector> hits, Object? error, StackTrace? stack})>?
     vectorResult;
     if (embedding != null && embedding.usesNetwork && !_canUseNetwork) {
@@ -468,6 +473,7 @@ class SearchIndexService {
             ),
           );
         }
+        if (error is EmbeddingSourceUnavailable) embeddingProblem = error;
         embedFailure = error is TimeoutException
             ? IndexFailure.timeout
             : IndexFailure.error;
@@ -636,6 +642,7 @@ class SearchIndexService {
         return IndexResult(
           failure: timedOut ? IndexFailure.timeout : IndexFailure.error,
           embedFailure: embedFailure,
+          embeddingProblem: embeddingProblem,
           vectorFailure: vectorFailure,
           textFailure: textFailure,
           timings: EvidenceTimings(
@@ -674,6 +681,7 @@ class SearchIndexService {
         total: total,
         generation: generation,
         embedFailure: embedFailure,
+        embeddingProblem: embeddingProblem,
         vectorFailure: vectorFailure,
         textFailure: textFailure,
       );
@@ -683,6 +691,7 @@ class SearchIndexService {
             ? IndexFailure.timeout
             : IndexFailure.cancelled,
         embedFailure: embedFailure,
+        embeddingProblem: embeddingProblem,
         timings: EvidenceTimings(
           embedMs: embedMs,
           totalMs: total.elapsedMilliseconds,
@@ -694,6 +703,7 @@ class SearchIndexService {
             ? IndexFailure.error
             : IndexFailure.cancelled,
         embedFailure: embedFailure,
+        embeddingProblem: embeddingProblem,
         timings: EvidenceTimings(
           embedMs: embedMs,
           totalMs: total.elapsedMilliseconds,
@@ -716,6 +726,7 @@ class SearchIndexService {
     required Stopwatch total,
     required int generation,
     required IndexFailure embedFailure,
+    required EmbeddingSourceUnavailable? embeddingProblem,
     required IndexFailure vectorFailure,
     required IndexFailure textFailure,
   }) async {
@@ -766,6 +777,7 @@ class SearchIndexService {
       hits: hits,
       entries: entries,
       embedFailure: embedFailure,
+      embeddingProblem: embeddingProblem,
       vectorFailure: vectorFailure,
       textFailure: textFailure,
       timings: EvidenceTimings(
@@ -813,6 +825,7 @@ class SearchIndexService {
     final embedStarted = Stopwatch()..start();
     List<double>? vector;
     var embedFailure = IndexFailure.none;
+    EmbeddingSourceUnavailable? embeddingProblem;
     if (embedding == null) {
       embedFailure = IndexFailure.notConfigured;
     } else if (embedding.usesNetwork && !_canUseNetwork) {
@@ -832,6 +845,7 @@ class SearchIndexService {
             ),
           );
         }
+        if (error is EmbeddingSourceUnavailable) embeddingProblem = error;
         embedFailure = error is TimeoutException
             ? IndexFailure.timeout
             : IndexFailure.error;
@@ -973,6 +987,7 @@ class SearchIndexService {
       return IndexResult(
         failure: timedOut ? IndexFailure.timeout : IndexFailure.error,
         embedFailure: embedFailure,
+        embeddingProblem: embeddingProblem,
         vectorFailure: vectorFailure,
         textFailure: textFailure,
         timings: EvidenceTimings(
@@ -998,6 +1013,7 @@ class SearchIndexService {
         total: total,
         generation: generation,
         embedFailure: embedFailure,
+        embeddingProblem: embeddingProblem,
         vectorFailure: vectorFailure,
         textFailure: textFailure,
       );

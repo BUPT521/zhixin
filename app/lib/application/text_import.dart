@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/text.dart';
 
@@ -54,12 +55,12 @@ class TextImport {
   ) async {
     final name = fileName.trim();
     if (!isTextFile(name) || _unsafeName.hasMatch(name)) {
-      throw const FormatException('请选择扩展名为 .txt 或 .md 的文本文件');
+      throw const UserFormatException('请选择扩展名为 .txt 或 .md 的文本文件');
     }
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in source) {
       if (buffer.length + chunk.length > maxTextBytes) {
-        throw const FormatException('文本文件超过 4 MB');
+        throw const UserFormatException('文本文件超过 4 MB');
       }
       buffer.add(chunk);
     }
@@ -70,7 +71,7 @@ class TextImport {
 
 TextImport _parseText(String fileName, Uint8List bytes) {
   if (bytes.isEmpty) {
-    throw const FormatException('这个文件是空的');
+    throw const UserFormatException('这个文件是空的');
   }
   // 带 BOM 的 UTF-8 文件按 UTF-8 读时，BOM 会变成正文开头的零宽字符。
   final start =
@@ -85,17 +86,17 @@ TextImport _parseText(String fileName, Uint8List bytes) {
     allowMalformed: true,
   );
   if (decoded.contains('\u0000')) {
-    throw const FormatException('这个文件不是纯文本，换一个文件再试');
+    throw const UserFormatException('这个文件不是纯文本，换一个文件再试');
   }
   final text = decoded.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
   if (text.isEmpty) {
-    throw const FormatException('这个文件里没有可读取的文字');
+    throw const UserFormatException('这个文件里没有可读取的文字');
   }
   final sections = _isMarkdown(fileName)
       ? _markdownSections(text)
       : _plainSections(text);
   if (sections.isEmpty) {
-    throw const FormatException('这个文件里没有可读取的文字');
+    throw const UserFormatException('这个文件里没有可读取的文字');
   }
   var pageNo = 0;
   return TextImport._(fileName, text, [

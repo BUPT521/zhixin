@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../../domain/models/user_format_exception.dart';
 import '../../domain/models/model_api_key.dart';
 import '../../domain/models/quota_purchase.dart';
 import '../../domain/models/server_models.dart';
@@ -83,24 +84,21 @@ class ServerClient {
   /// [requireHttps] 只给测试核对正式包的判定，生产调用不传。
   static String normalizeBaseUrl(String raw, {bool? requireHttps}) {
     var value = raw.trim();
-    if (value.isEmpty) throw const FormatException('服务地址不能为空');
+    if (value.isEmpty) throw const UserFormatException('服务地址不能为空');
     if (!value.contains('://')) value = 'https://$value';
     final uri = Uri.tryParse(value);
     if (uri == null || uri.host.isEmpty) {
-      throw const FormatException('服务地址格式不正确');
+      throw const UserFormatException('服务地址格式不正确');
     }
     if (uri.userInfo.isNotEmpty) {
       // 地址里带用户名或密码会随请求与日志外泄，服务地址只接受不含凭据的地址。
-      throw const FormatException('服务地址不能包含用户名或密码');
+      throw const UserFormatException('服务地址不能包含用户名或密码');
     }
     if (uri.scheme != 'http' && uri.scheme != 'https') {
-      throw const FormatException('服务地址只支持 http 与 https');
+      throw const UserFormatException('服务地址只支持 http 与 https');
     }
     if ((requireHttps ?? serverRequiresHttps) && uri.scheme != 'https') {
-      throw const FormatException(
-        '正式版只接受 https 服务地址；本地联调需要使用 http 时，'
-        '在构建时显式打开不安全地址开关',
-      );
+      throw const UserFormatException('正式版只接受 HTTPS 服务地址，请检查地址开头是否为 https://');
     }
     final normalized = uri.toString().replaceAll(RegExp(r'/+$'), '');
     return normalized;

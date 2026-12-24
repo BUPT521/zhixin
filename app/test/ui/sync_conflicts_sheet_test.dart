@@ -85,8 +85,11 @@ void main() {
     expect(find.widgetWithText(GroupRow, 'future_table'), findsOneWidget);
     expect(find.text('行 $rowId'), findsOneWidget);
     expect(find.text('行 row-2'), findsOneWidget);
-    expect(find.textContaining('唯一键与本机已有记录重复'), findsOneWidget);
-    expect(find.textContaining('本机缺少必填字段'), findsOneWidget);
+    expect(find.textContaining('本机暂时无法保存这条记录'), findsOneWidget);
+    expect(find.textContaining('同步时会从最早的冲突开始'), findsOneWidget);
+    expect(find.textContaining('忽略全部只清空列表'), findsOneWidget);
+    expect(find.textContaining('这条记录与本机已有记录重复'), findsOneWidget);
+    expect(find.textContaining('这条记录缺少必填信息'), findsOneWidget);
     expect(find.text('重试全部'), findsOneWidget);
     expect(find.text('忽略全部'), findsOneWidget);
   });
@@ -109,7 +112,7 @@ void main() {
               tableName: 'tag',
               rowId: 'row-2',
               serverSeq: 2,
-              reason: '外键指向已删除的标签',
+              reason: '引用的记录已不存在',
               recordedAt: recordedAt,
             ),
           ],
@@ -120,7 +123,7 @@ void main() {
     expect(find.textContaining('不是时间'), findsOneWidget);
     // 合法时刻写成今天以内的短时间（今天只写时刻），原样的 ISO 串不再出现。
     final label = shortTime(DateTime.parse(recordedAt));
-    expect(find.textContaining('外键指向已删除的标签 · $label'), findsOneWidget);
+    expect(find.textContaining('本机找不到这条记录关联的内容 · $label'), findsOneWidget);
     expect(find.textContaining(recordedAt), findsNothing);
   });
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
+import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
 import 'ooxml.dart';
@@ -31,12 +32,12 @@ class DocxImport {
   ) async {
     final name = fileName.trim();
     if (!isDocxFile(name) || name.contains(RegExp(r'[/\\\x00-\x1f]'))) {
-      throw const FormatException('请选择扩展名为 .docx 的 Word 文件');
+      throw const UserFormatException('请选择扩展名为 .docx 的 Word 文件');
     }
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in source) {
       if (buffer.length + chunk.length > maxDocxBytes) {
-        throw const FormatException('Word 文件超过 16 MB');
+        throw const UserFormatException('Word 文件超过 16 MB');
       }
       buffer.add(chunk);
     }
@@ -49,7 +50,7 @@ DocxImport _parseDocx(String fileName, Uint8List bytes) {
   final archive = OoxmlPackage(bytes, OoxmlMessages.word);
   final mainPart = archive.mainPartFor('$docxMimeType.main+xml');
   if (mainPart == null) {
-    throw const FormatException('文件中没有可读取的 Word 正文');
+    throw const UserFormatException('文件中没有可读取的 Word 正文');
   }
   final document = archive.xml(mainPart);
   final namespace = document?.namespaceUri;
@@ -58,7 +59,7 @@ DocxImport _parseDocx(String fileName, Uint8List bytes) {
         'http://schemas.openxmlformats.org/wordprocessingml/2006/main',
         'http://purl.oclc.org/ooxml/wordprocessingml/main',
       }.contains(namespace)) {
-    throw const FormatException('文件中没有可读取的 Word 正文');
+    throw const UserFormatException('文件中没有可读取的 Word 正文');
   }
   final body = document!.getElement('body', namespaceUri: namespace);
   final styles = archive.relatedPart(mainPart, 'styles');
@@ -68,7 +69,7 @@ DocxImport _parseDocx(String fileName, Uint8List bytes) {
   );
   final sections = _sections(body, namespace, headings);
   if (sections.isEmpty) {
-    throw const FormatException('文档正文没有可导入的文字');
+    throw const UserFormatException('文档正文没有可导入的文字');
   }
   return DocxImport._(fileName, bytes, contentHash(bytes), sections);
 }
@@ -225,7 +226,7 @@ Iterable<XmlElement> _wordBlocks(XmlElement root, String ns) => _visibleContent(
 );
 
 List<String> _tableRows(XmlElement table, String ns, {int depth = 0}) {
-  if (depth >= 128) throw const FormatException('Word 文件的表格嵌套过深');
+  if (depth >= 128) throw const UserFormatException('Word 文件的表格嵌套过深');
   final rows = <String>[];
   var containsText = false;
   for (final row in _visibleContent(
@@ -311,14 +312,14 @@ String _equationText(XmlElement equation, String wordNs) {
 }
 
 String _linearMath(XmlElement node, String wordNs, String mathNs, int depth) {
-  if (depth >= 128) throw const FormatException('Word 公式嵌套过深');
+  if (depth >= 128) throw const UserFormatException('Word 公式嵌套过深');
   if (_isWordText(node, wordNs)) return _wordText(node);
 
   String render(XmlElement child) =>
       _linearMath(child, wordNs, mathNs, depth + 1);
   String argument(String name) {
     final child = node.getElement(name, namespaceUri: mathNs);
-    if (child == null) throw FormatException('Word 公式缺少 $name');
+    if (child == null) throw UserFormatException('Word 公式缺少 $name');
     return render(child);
   }
 
@@ -384,6 +385,6 @@ String _linearMath(XmlElement node, String wordNs, String mathNs, int depth) {
       return '[${cells.join(', ')}]';
     default:
       // A partial equation can change its meaning, so keep a location marker.
-      throw FormatException('暂不支持的 Word 公式结构 ${node.localName}');
+      throw UserFormatException('暂不支持的 Word 公式结构 ${node.localName}');
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../ai/llm_client.dart';
+import '../../domain/models/server_models.dart' show quotaMessage;
 import '../../app_scope.dart';
 import '../../application/answer_outcome.dart';
 import '../../application/buddy_actions.dart';
@@ -1091,12 +1092,7 @@ class DiscussionController extends ChangeNotifier {
         LlmFailure.notConfigured => '登录知新服务之后再试',
         LlmFailure.auth => '请先登录，或者换一个服务端允许的模型名后再试',
         LlmFailure.contactUnverified => '请联系服务管理员',
-        LlmFailure.quotaExhausted => switch (error.quotaReason) {
-          QuotaExhaustedReason.account ||
-          QuotaExhaustedReason.points => '可以在账号页购买积分之后继续，也可以等次日恢复',
-          QuotaExhaustedReason.syncing => '积分余额正在同步，请稍后重试',
-          QuotaExhaustedReason.instance || null => '额度已经用完，可以稍后再试',
-        },
+        LlmFailure.quotaExhausted => quotaMessage(error.quotaReason?.name),
         _ => '可以点下方重试',
       };
       _failReply(context, '重新回答失败（${error.shortText}）；原来的问题与回答没有改动，$next。');

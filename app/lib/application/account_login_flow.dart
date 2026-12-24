@@ -175,8 +175,8 @@ class AccountLoginFlow {
     try {
       await account.requestRegisterVerification(identifier);
       return AccountCodeSent('验证码已经发到 ${identifier.trim()}，十分钟内有效');
-    } on FormatException catch (error) {
-      return AccountCodeRejected(error.message);
+    } on FormatException {
+      return AccountCodeRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountCodeFailed(error, stack);
     }
@@ -192,8 +192,8 @@ class AccountLoginFlow {
     try {
       await account.requestLoginVerification(identifier);
       return AccountCodeSent('验证码已经发到 ${identifier.trim()}，十分钟内有效');
-    } on FormatException catch (error) {
-      return AccountCodeRejected(error.message);
+    } on FormatException {
+      return AccountCodeRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       if (error is ServerProblem && error.code == 'not_found') {
         return const AccountCodeRejected('这枚邮箱还没有注册，换一个或先注册');
@@ -215,8 +215,8 @@ class AccountLoginFlow {
         code: code.trim(),
       );
       return AccountSignedIn(snapshot);
-    } on FormatException catch (error) {
-      return AccountInputRejected(error.message);
+    } on FormatException {
+      return AccountInputRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountLoginFailed(error, stack);
     }
@@ -245,8 +245,8 @@ class AccountLoginFlow {
             )
           : await account.login(identifier: identifier, password: password);
       return AccountSignedIn(snapshot);
-    } on FormatException catch (error) {
-      return AccountInputRejected(error.message);
+    } on FormatException {
+      return AccountInputRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountLoginFailed(error, stack);
     }

@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/models/user_format_exception.dart';
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../domain/models/material.dart';
@@ -39,7 +40,7 @@ Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(
   }
 }
 
-/// 统一格式化 Word 导入解析与写入失败说明；[FormatException] 直接展示解析原因。
+/// 统一格式化 Word 导入解析与写入失败说明；[UserFormatException] 直接展示解析原因。
 String describeDocxImportFailure(
   BuildContext context,
   Object error,
@@ -47,7 +48,7 @@ String describeDocxImportFailure(
   String kept = '已有材料未受影响',
   String next = '可以重新选择文件后再试',
 }) {
-  if (error is FormatException) return error.message;
+  if (error is UserFormatException) return error.message;
   return describeFailure(
     context,
     error,

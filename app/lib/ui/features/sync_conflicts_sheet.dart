@@ -18,10 +18,18 @@ Future<SyncConflictsAction?> showSyncConflictsSheet(
 }) => showZhixinSheet<SyncConflictsAction>(
   context: context,
   title: '同步冲突',
-  subtitle: '这些远端记录不符合本机约束，同步已经跳过它们继续。本机学习数据没有被改写。',
+  subtitle: '同步已跳过以下云端记录，其他记录继续同步。本机学习数据没有被改写。',
   detents: const [0.6, 0.92],
   builder: (sheetContext) => _SyncConflictsBody(summary: summary),
 );
+
+String _reasonText(String reason) => switch (reason) {
+  '唯一键与本机已有记录重复' => '这条记录与本机已有记录重复',
+  '缺少本机表要求的字段' || '本机缺少必填字段' => '这条记录缺少必填信息',
+  '取值不符合本机表的检查约束' => '部分内容超出允许的范围或格式不正确',
+  '关联的记录在本机不存在' || '引用的记录已不存在' => '本机找不到这条记录关联的内容',
+  _ => '本机暂时无法保存这条记录',
+};
 
 class _SyncConflictsBody extends StatelessWidget {
   const _SyncConflictsBody({required this.summary});
@@ -56,7 +64,7 @@ class _SyncConflictsBody extends StatelessWidget {
                   children: [
                     Text('行 ${conflict.rowId}'),
                     Text(
-                      '${conflict.reason} · '
+                      '${_reasonText(conflict.reason)} · '
                       '${_recordedAt(conflict.recordedAt)}',
                     ),
                   ],
@@ -68,8 +76,8 @@ class _SyncConflictsBody extends StatelessWidget {
         ),
         SizedBox(height: theme.space.md),
         Text(
-          '重试会清空这些记录，并把同步位置回退到最早一条冲突之前；已经同步过的后续记录会重新拉取。'
-          '忽略只清空记录，不改变本机与云端数据。两种操作都不会改写本机学习记录。',
+          '重试全部会清空列表，同步时会从最早的冲突开始重新下载，包括之后已同步的记录。\n'
+          '忽略全部只清空列表，不会重新下载这些记录。两种操作都不会删除本机或云端的学习数据。',
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),

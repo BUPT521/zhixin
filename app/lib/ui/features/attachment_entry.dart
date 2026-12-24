@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/models/user_format_exception.dart';
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../application/material_service.dart';
@@ -114,10 +115,10 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
   final title = _materialTitle(file.name);
   try {
     if (isPdfFile(file.name) && (await file.length() ?? 0) > maxPdfBytes) {
-      throw const FormatException('PDF 文件超过 512 MB 限制');
+      throw const UserFormatException('PDF 文件超过 512 MB 限制');
     }
     if (isPptxFile(file.name) && (await file.length() ?? 0) > maxPptxBytes) {
-      throw const FormatException('PPTX 文件超过 16 MB 上限');
+      throw const UserFormatException('PPTX 文件超过 16 MB 上限');
     }
     final String id;
     if (isDocxFile(file.name)) {
@@ -152,7 +153,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
     return id;
   } catch (error, stack) {
     if (!context.mounted) return null;
-    final message = error is FormatException
+    final message = error is UserFormatException
         ? error.message
         : describeFailure(
             context,

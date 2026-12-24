@@ -131,14 +131,14 @@ void main() {
   });
 
   test('格式错误直接提示，其余失败保留原始错误与调用栈', () async {
-    account.failure = const FormatException('邮箱格式不对，检查一下“@”前后的内容');
+    account.failure = const FormatException('Unexpected token: private');
     account.failureStack = StackTrace.current;
     final rejected = await flow.sendRegisterCode(identifier: 'a@b.cn');
-    expect((rejected as AccountCodeRejected).message, '邮箱格式不对，检查一下“@”前后的内容');
+    expect((rejected as AccountCodeRejected).message, '无法读取服务返回的内容，请稍后重试');
     final loginRejected = await flow.sendLoginCode(identifier: 'a@b.cn');
     expect(
       (loginRejected as AccountCodeRejected).message,
-      '邮箱格式不对，检查一下“@”前后的内容',
+      '无法读取服务返回的内容，请稍后重试',
       reason: '发登录验证码时格式错误同样就地提示',
     );
 
@@ -174,14 +174,14 @@ void main() {
   });
 
   test('用验证码登录的失败同样分成格式错误与意外失败', () async {
-    account.failure = const FormatException('邮箱格式不对');
+    account.failure = const FormatException('Unexpected token: private');
     account.failureStack = StackTrace.current;
     expect(
       (await flow.submitWithCode(
         identifier: 'a@b.cn',
         code: '123456',
       ) as AccountInputRejected).message,
-      '邮箱格式不对',
+      '无法读取服务返回的内容，请稍后重试',
     );
 
     final problem = const ServerProblem(code: 'invalid_code', status: 400);
@@ -234,14 +234,14 @@ void main() {
   });
 
   test('提交时的格式错误就地提示，意外失败保留原始错误与调用栈', () async {
-    account.failure = const FormatException('邮箱格式不对');
+    account.failure = const FormatException('Unexpected token: private');
     account.failureStack = StackTrace.current;
     final rejected = await flow.submit(
       identifier: 'a@b.cn',
       password: 'password123',
       register: false,
     );
-    expect((rejected as AccountInputRejected).message, '邮箱格式不对');
+    expect((rejected as AccountInputRejected).message, '无法读取服务返回的内容，请稍后重试');
 
     final problem = const ServerProblem(code: 'offline', status: 0);
     account.failure = problem;

@@ -14,6 +14,7 @@ import '../../app_scope.dart';
 import '../../application/user_failure.dart';
 import '../../application/material_service.dart';
 import '../../domain/models/material.dart';
+import '../../domain/models/server_models.dart' show ServerProblem;
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
@@ -519,6 +520,17 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       showToast(context, error.message);
     } catch (error, stack) {
       if (!mounted) return;
+      if (error is ServerProblem && error.code == 'quota_exceeded') {
+        showActionToast(
+          context,
+          error.userMessage,
+          label: error.canPurchasePoints ? '购买积分' : '重试',
+          onPressed: () => error.canPurchasePoints
+              ? openAccount(context)
+              : _refinePage(material, page),
+        );
+        return;
+      }
       showFailureToast(
         context,
         error,
@@ -1736,6 +1748,11 @@ class _RangeDialogState extends State<_RangeDialog> {
               const Text('已完成，再次解析时仅对未命中且识别成功的页计费'),
           ],
           if (job.notice != null) Text(job.notice!),
+          if (job.canPurchasePoints)
+            forui.FButton(
+              onPress: () => openAccount(context),
+              child: const Text('购买积分'),
+            ),
         ],
       ),
       actions: [

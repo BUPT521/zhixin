@@ -120,6 +120,7 @@ class PdfRangeJob {
   /// 本次复用此前解析结果的页数；这些页没有再次计费。
   int reused = 0;
   String? notice;
+  bool canPurchasePoints = false;
 
   void _check() {
     final auth = _service.account;
@@ -198,6 +199,7 @@ class PdfRangeJob {
     uploadSent = 0;
     uploadTotal = 0;
     notice = null;
+    canPurchasePoints = false;
     try {
       _check();
       if (!pending || first != from || last != to) {
@@ -228,6 +230,7 @@ class PdfRangeJob {
             : '有 ${total - completed} 页未识别出正文，可重试';
       }
     } on ServerProblem catch (e) {
+      canPurchasePoints = !cancelling && e.canPurchasePoints;
       notice = (e.isCancelled || cancelling) ? '已取消，可继续未完成页' : e.userMessage;
     } on UserFailure catch (e) {
       notice = e.message;

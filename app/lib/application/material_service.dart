@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 
+import '../domain/models/user_format_exception.dart';
 import '../data/asset_store.dart';
 import '../data/cloud/server_client.dart' show RequestCancelToken;
 import '../data/db/write_transactions.dart';
@@ -602,7 +603,7 @@ class MaterialService {
               if (task?.isCancelled ?? false) throw const PdfImportCancelled();
               length += chunk.length;
               if (length > maxPdfBytes) {
-                throw const FormatException('PDF 文件超过 512 MB 限制');
+                throw const UserFormatException('PDF 文件超过 512 MB 限制');
               }
               return chunk;
             })
