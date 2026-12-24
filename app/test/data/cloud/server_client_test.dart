@@ -1382,6 +1382,74 @@ void main() {
     expect(sawPut, isFalse);
   });
 
+  test('附件错误正文停滞时取消接收并返回离线错误', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_blob_timeout_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+    final body = StreamController<List<int>>();
+    addTearDown(body.close);
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      timeout: const Duration(milliseconds: 30),
+      httpClient: MockClient.streaming((request, _) async {
+        body.add(utf8.encode('{"code":'));
+        return http.StreamedResponse(body.stream, 503);
+      }),
+    );
+    await expectLater(
+      client.blobDownloadFile('tok', _sha256Of(Uint8List(1)), target),
+      throwsA(isA<ServerProblem>().having((e) => e.code, 'code', 'offline')),
+    );
+    expect(body.hasListener, isFalse);
+    expect(await target.exists(), isFalse);
+  });
+
+  test('附件续传的错误正文断流时区分离线和主动取消，清理半成品', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_blob_retry_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+    final hash = _sha256Of(Uint8List.fromList([1, 2]));
+    for (final cancel in [false, true]) {
+      final token = RequestCancelToken();
+      var attempts = 0;
+      final client = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: MockClient.streaming((request, _) async {
+          if (++attempts == 1) {
+            return http.StreamedResponse(
+              Stream<List<int>>.multi((controller) {
+                controller.add([1]);
+                controller.addError(const SocketException('dropped'));
+                controller.close();
+              }),
+              200,
+              contentLength: 2,
+              headers: {'accept-ranges': 'bytes', 'etag': '"$hash"'},
+            );
+          }
+          expect(request.headers['range'], 'bytes=1-');
+          if (cancel) token.cancel();
+          return http.StreamedResponse(
+            Stream.error(http.ClientException('dropped')),
+            500,
+          );
+        }),
+      );
+      await expectLater(
+        client.blobDownloadFile('tok', hash, target, cancelToken: token),
+        throwsA(
+          isA<ServerProblem>().having(
+            (e) => e.code,
+            'code',
+            cancel ? 'cancelled' : 'offline',
+          ),
+        ),
+      );
+      expect(attempts, 2);
+      expect(await target.exists(), isFalse);
+    }
+  });
+
   test('附件续传拒绝总长度、区间或 ETag 变化并清理残留', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_range_invalid_');
     addTearDown(() => dir.delete(recursive: true));

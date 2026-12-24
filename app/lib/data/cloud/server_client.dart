@@ -524,11 +524,7 @@ class ServerClient {
         continue;
       }
       if (response.statusCode != 200) {
-        throw _problemFrom(
-          response.statusCode,
-          response.headers,
-          await response.stream.toBytes(),
-        );
+        throw await _downloadProblem(response, cancelToken);
       }
       return (uri: uri, response: response);
     }
@@ -1520,6 +1516,32 @@ class ServerClient {
     }
   }
 
+  // 错误正文同样可能在响应头之后断流，初次请求和续传都要交给同步的离线重试。
+  Future<ServerProblem> _downloadProblem(
+    http.StreamedResponse response,
+    RequestCancelToken? cancelToken,
+  ) async {
+    try {
+      final bytes = await http.ByteStream(response.stream.timeout(timeout))
+          .toBytes();
+      return _problemFrom(response.statusCode, response.headers, bytes);
+    } on http.RequestAbortedException {
+      return const ServerProblem.cancelled();
+    } on TimeoutException {
+      return cancelToken?.isCancelled == true
+          ? const ServerProblem.cancelled()
+          : const ServerProblem.offline('请求超时');
+    } on SocketException catch (error) {
+      return cancelToken?.isCancelled == true
+          ? const ServerProblem.cancelled()
+          : _offlineProblem(error, receivedHeaders: true);
+    } on http.ClientException catch (error) {
+      return cancelToken?.isCancelled == true
+          ? const ServerProblem.cancelled()
+          : _offlineProblem(error, receivedHeaders: true);
+    }
+  }
+
   static String? _strongEtag(String? raw) {
     final trimmed = raw?.trim();
     if (trimmed == null || trimmed.isEmpty || trimmed.startsWith('W/')) {
@@ -1674,11 +1696,7 @@ class ServerClient {
             await response.stream.listen(null).cancel();
             continue;
           }
-          throw _problemFrom(
-            response.statusCode,
-            response.headers,
-            await response.stream.toBytes(),
-          );
+          throw await _downloadProblem(response, cancelToken);
         }
         continue;
       }
