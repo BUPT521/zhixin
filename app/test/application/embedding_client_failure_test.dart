@@ -59,6 +59,7 @@ void main() {
     for (final (reason, message, purchase) in [
       ('points', '购买积分余额不足', true),
       ('account', '今日免费额度已经用完', true),
+      ('provider', '全站今日模型和文档解析预算已用完', false),
       ('instance', '全站今日免费预算已经用完', false),
       ('syncing', '积分余额正在同步，请稍后重试', false),
     ]) {

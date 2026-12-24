@@ -6,6 +6,7 @@ import '../../domain/rules/time_format.dart' show waitText;
 String quotaMessage(Object? reason) => switch (reason) {
   'account' => '今日免费额度已经用完，可以在账号页购买积分之后继续，也可以等次日恢复',
   'points' => '购买积分余额不足，可以在账号页购买积分之后继续',
+  'provider' => '全站今日模型和文档解析预算已用完，请在额度恢复后重试',
   'instance' => '全站今日免费预算已经用完，请稍后再试',
   'syncing' => '积分余额正在同步，请稍后重试',
   _ => '今日额度已经用完，请稍后再试',
@@ -51,6 +52,8 @@ class ServerProblem implements Exception {
 
   bool get isUnauthorized => status == 401;
   bool get isConflict => status == 409;
+  bool get isDailyTransferLimit =>
+      code == 'rate_limited' && extra['reason'] == 'transfer_daily_limit';
   bool get isCancelled => code == 'cancelled';
 
   /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
@@ -101,6 +104,17 @@ class ServerProblem implements Exception {
   /// 用户读不出还剩多久。
   String get _rateLimitedMessage {
     final seconds = retryAfterSeconds;
+    if (isDailyTransferLimit) {
+      final direction = switch (extra['resource']) {
+        'upload' => '上传',
+        'download' => '下载',
+        _ => '传输',
+      };
+      final wait = seconds != null && seconds > 0
+          ? '约 ${waitText(seconds)}后再试'
+          : '额度恢复后再试';
+      return '今日$direction流量额度不足，请$wait';
+    }
     if (seconds == null || seconds <= 0) return '尝试过于频繁，请稍后再试';
     return '尝试过于频繁，请 ${waitText(seconds)}后再试';
   }

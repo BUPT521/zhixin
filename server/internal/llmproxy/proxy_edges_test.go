@@ -27,6 +27,31 @@ type failingQuotaProxy struct {
 	points    PointsView
 }
 
+type providerBudgetQuota struct {
+	failingQuotaProxy
+	limit int64
+}
+
+func (q *providerBudgetQuota) SetProviderBudget(limit int64) { q.limit = limit }
+
+func TestProviderBudgetSharedByAppAndKey(t *testing.T) {
+	q := &providerBudgetQuota{}
+	p := NewRoutedHandler(config.LLMConfig{ProviderDailyMicroYuan: 100}, nil, q, q, time.UTC, slog.Default())
+	if q.limit != 100 {
+		t.Fatalf("limit=%d", q.limit)
+	}
+	for _, key := range []string{"", "key"} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{UserID: "u1", KeyID: key}))
+		rec := httptest.NewRecorder()
+		reason := p.quotaReason(&QuotaExceededError{Reason: QuotaReasonProvider}, key != "")
+		p.writeQuotaExceeded(rec, r, "u1", "2026-12-23", KindChat, reason)
+		if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), `"reason":"provider"`) || strings.Contains(rec.Body.String(), "points") {
+			t.Fatalf("key=%q, status=%d, response=%s", key, rec.Code, rec.Body)
+		}
+	}
+}
+
 func (q failingQuotaProxy) Used(context.Context, string, string, Kind) (int64, error) {
 	return 0, q.usedErr
 }

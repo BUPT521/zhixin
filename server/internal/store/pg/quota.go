@@ -21,6 +21,11 @@ func (s *Store) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuan
 	s.microYuanPerPoint = microYuanPerPoint
 }
 
+// SetProviderBudget 设置免费与付费调用共用的每日总预算，单位为微元。
+func (s *Store) SetProviderBudget(limit int64) {
+	s.providerDailyMicroYuan = limit
+}
+
 // 购买积分跨日共用，预留、结算与积分核销申请必须使用同一把账号锁。
 func quotaLockKey(userID string) string {
 	return "nowpay:charge:" + userID
@@ -28,7 +33,7 @@ func quotaLockKey(userID string) string {
 
 // Reserve 在一个事务里完成“比较上限、写入预留”。同一账号跨日的预留与结算用
 // 事务级 advisory lock 串行，避免并发请求各自按旧用量通过；实例免费预算则在提交
-// 前通过单行原子条件更新扣减，不同账号之间互不阻塞。
+// 前通过单行原子更新扣减，同时检查提供方总预算。
 //
 // 两扇门共用一份额度：应用门（访问令牌，keyID 为空）先占用每日免费额度，超出
 // 部分再用购买积分；开放门（模型代理密钥，keyID 非空）不享免费额度，整额由购买
@@ -134,23 +139,43 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 		}
 	}
 	// 实例账本与账号用量在同一个事务里原子预留：放在最后一步以缩短单行锁持有时间；
-	// 超出实例上限时未受影响，事务由 defer 回滚一并撤销账号预留。实例账本不随账号
+	// 超出上限时由 defer 回滚两项预算与账号预留。实例账本不随账号
 	// 删除，删号因此不会把已经占用的实例预算重新腾出来（ADR-0036）。
-	if instance > 0 {
-		updated, err := q.ReserveInstanceCostMicroYuan(ctx, db.ReserveInstanceCostMicroYuanParams{
-			Day: date, Delta: instance, LimitMicroYuan: s.instanceDailyMicroYuan,
+	var providerUsed int64
+	if want > 0 {
+		totals, err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{
+			Day: date, Delta: instance, ProviderDelta: want,
 		})
 		if err != nil {
 			return 0, fmt.Errorf("pg: 写入实例额度预留失败: %w", err)
 		}
-		if updated == 0 {
+		providerUsed = totals.ProviderMicroYuan
+		if s.providerDailyMicroYuan > 0 && providerUsed > s.providerDailyMicroYuan {
+			return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonProvider}
+		}
+		if instance > 0 && s.instanceDailyMicroYuan > 0 && totals.CostMicroYuan > s.instanceDailyMicroYuan {
 			return 0, &llmproxy.QuotaExceededError{Reason: llmproxy.QuotaReasonInstance}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("pg: 提交额度预留失败: %w", err)
 	}
+	s.warnProviderBudget(day, providerUsed, want)
 	return want, nil
+}
+
+func (s *Store) warnProviderBudget(day string, used, delta int64) {
+	limit := s.providerDailyMicroYuan
+	if limit <= 0 || delta <= 0 {
+		return
+	}
+	for _, percent := range []int64{70, 90, 100} {
+		threshold := limit/100*percent + (limit%100*percent+99)/100
+		if used-delta < threshold && used >= threshold {
+			s.log.Warn("provider_daily_budget", "day", day, "threshold_percent", percent,
+				"used_micro_yuan", used, "limit_micro_yuan", limit)
+		}
+	}
 }
 
 // accountLimit 返回账号当天的额度：覆盖值优先，其次配置的默认值；都没有时 ok 为
@@ -398,10 +423,16 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	}); err != nil {
 		return fmt.Errorf("pg: 结算额度失败: %w", err)
 	}
-	if instanceDelta != 0 {
-		if err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{Day: p.day, Delta: instanceDelta}); err != nil {
+	// 上游实际成本可能超过估算，结算仍要如实入账，下一次预留按余额判断。
+	var providerUsed int64
+	if instanceDelta != 0 || p.actual != p.reserved {
+		totals, err := q.AddInstanceCostMicroYuan(ctx, db.AddInstanceCostMicroYuanParams{
+			Day: p.day, Delta: instanceDelta, ProviderDelta: p.actual - p.reserved,
+		})
+		if err != nil {
 			return fmt.Errorf("pg: 结算实例额度失败: %w", err)
 		}
+		providerUsed = totals.ProviderMicroYuan
 	}
 	// 核销申请另起一步，用量与待办在同一个事务里落库：进程在那一步之前退出、或者
 	// 那一步读失败时，这一行让补查按当天的累计成本重新申请，跨日也不会漏（ADR-0087）。
@@ -424,6 +455,7 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("pg: 提交额度结算失败: %w", err)
 	}
+	s.warnProviderBudget(p.settleDay(), providerUsed, p.actual-p.reserved)
 	// 结算提交之后才申请核销。未确认的核销保留在流水里，下次请求前补查。
 	if s.nowpay != nil {
 		s.chargeNowPay(ctx, p.userID, p.settleDay(), p.day)

@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AccountTransferDay struct {
+	Day       pgtype.Date
+	Direction string
+	UserID    string
+	UsedBytes int64
+}
+
 type ApiKey struct {
 	ID         string
 	UserID     string
@@ -109,8 +116,9 @@ type LlmHealth struct {
 }
 
 type LlmInstanceUsage struct {
-	Day           pgtype.Date
-	CostMicroYuan int64
+	Day               pgtype.Date
+	CostMicroYuan     int64
+	ProviderMicroYuan int64
 }
 
 type LlmModel struct {
@@ -303,6 +311,12 @@ type SyncRowAsset struct {
 	TableName string
 	RowID     string
 	Sha256    string
+}
+
+type TransferDay struct {
+	Day       pgtype.Date
+	Direction string
+	UsedBytes int64
 }
 
 type UserActive struct {

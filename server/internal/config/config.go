@@ -83,6 +83,10 @@ type Config struct {
 	// MaxAccountAttachmentBytes 是一个账号全部附件的总量上限；超过时上传返回
 	// 413 storage_full，并带上已用量与上限。
 	MaxAccountAttachmentBytes int64
+	// 两个方向的日用量分别计入账号和全站，并发数按方向独立计算。
+	TransferUploadBytes, TransferDownloadBytes             int64
+	TransferUploadGlobalBytes, TransferDownloadGlobalBytes int64
+	TransferPerAccount, TransferPerIP, TransferGlobal      int
 	// SyncPullMaxBytes 是一次拉取响应的字节上限：分页按它提前收尾，has_more
 	// 为真，客户端继续拉下一页。
 	SyncPullMaxBytes int64
@@ -277,9 +281,9 @@ type LLMConfig struct {
 	// MicroYuanPerPoint 是一个积分覆盖的成本微元（1 元 = 1000000 微元），即积分的
 	// 面值：额度判定与核销按它把成本折成积分（docs/积分规则.md 第 1 条）。
 	MicroYuanPerPoint int64
-	// InstanceDailyMicroYuan 是整个实例一天的总成本预算（微元）；用尽之后所有账号
-	// 的托管请求都返回 429，防止单个实例的提供方账单失控。
+	// InstanceDailyMicroYuan 只约束免费部分，ProviderDailyMicroYuan 同时约束免费与付费成本。
 	InstanceDailyMicroYuan int64
+	ProviderDailyMicroYuan int64
 	// MaxRequestBytes caps a proxied request body (images are inlined as base64).
 	MaxRequestBytes int64
 	// RequireVerifiedContact 要求账号至少有一种登录方式已经确认才开放托管额度；
@@ -454,35 +458,42 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 	}
 
 	cfg := Config{
-		Addr:                      get("ZHIXIN_ADDR", ":8080"),
-		MetricsAddr:               get("ZHIXIN_METRICS_ADDR", ""),
-		PprofAddr:                 get("ZHIXIN_PPROF_ADDR", ""),
-		DatabaseURL:               get("ZHIXIN_DATABASE_URL", ""),
-		DBMaxConns:                int32(num("ZHIXIN_DB_MAX_CONNS", "16")),
-		DBMinConns:                int32(nonnegNum("ZHIXIN_DB_MIN_CONNS", "2")),
-		DBMaxConnLifetime:         nonnegDur("ZHIXIN_DB_MAX_CONN_LIFETIME", "30m"),
-		DBMaxConnIdleTime:         nonnegDur("ZHIXIN_DB_MAX_CONN_IDLE_TIME", "5m"),
-		DBHealthCheckPeriod:       nonnegDur("ZHIXIN_DB_HEALTH_CHECK_PERIOD", "30s"),
-		DBStatementTimeout:        nonnegDur("ZHIXIN_DB_STATEMENT_TIMEOUT", "30s"),
-		DBLockTimeout:             nonnegDur("ZHIXIN_DB_LOCK_TIMEOUT", "10s"),
-		DBIdleInTxSessionTimeout:  nonnegDur("ZHIXIN_DB_IDLE_TX_TIMEOUT", "60s"),
-		Location:                  loc,
-		AccessTTL:                 dur("ZHIXIN_ACCESS_TTL", "1h"),
-		RefreshTTL:                dur("ZHIXIN_REFRESH_TTL", "720h"),
-		MaxJSONBytes:              num("ZHIXIN_MAX_JSON_BYTES", "1048576"),
-		BodyIdleTimeout:           dur("ZHIXIN_BODY_IDLE_TIMEOUT", "60s"),
-		BodyTotalTimeout:          dur("ZHIXIN_BODY_TOTAL_TIMEOUT", "30m"),
-		MaxBackupBytes:            num("ZHIXIN_MAX_BACKUP_BYTES", "1073741824"),
-		MaxAttachmentBytes:        num("ZHIXIN_MAX_ATTACHMENT_BYTES", "536870912"),
-		MaxAccountAttachmentBytes: num("ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES", "2147483648"),
-		SyncMaxConcurrent:         num("ZHIXIN_SYNC_MAX_CONCURRENT", "4"),
-		SyncPullMaxBytes:          num("ZHIXIN_SYNC_PULL_MAX_BYTES", "4194304"),
-		AttachmentOrphanGrace:     dur("ZHIXIN_ATTACHMENT_ORPHAN_GRACE", "24h"),
-		BackupsKept:               int(num("ZHIXIN_BACKUPS_KEPT", "5")),
-		BackupReconcileInterval:   nonnegDur("ZHIXIN_BACKUP_RECONCILE_INTERVAL", "24h"),
-		ReconcileEnabled:          boolean("ZHIXIN_RECONCILE_ENABLED", "1"),
-		BlobDir:                   get("ZHIXIN_BLOB_DIR", "data/blobs"),
-		ApplySchema:               boolean("ZHIXIN_APPLY_SCHEMA", "0"),
+		Addr:                        get("ZHIXIN_ADDR", ":8080"),
+		MetricsAddr:                 get("ZHIXIN_METRICS_ADDR", ""),
+		PprofAddr:                   get("ZHIXIN_PPROF_ADDR", ""),
+		DatabaseURL:                 get("ZHIXIN_DATABASE_URL", ""),
+		DBMaxConns:                  int32(num("ZHIXIN_DB_MAX_CONNS", "16")),
+		DBMinConns:                  int32(nonnegNum("ZHIXIN_DB_MIN_CONNS", "2")),
+		DBMaxConnLifetime:           nonnegDur("ZHIXIN_DB_MAX_CONN_LIFETIME", "30m"),
+		DBMaxConnIdleTime:           nonnegDur("ZHIXIN_DB_MAX_CONN_IDLE_TIME", "5m"),
+		DBHealthCheckPeriod:         nonnegDur("ZHIXIN_DB_HEALTH_CHECK_PERIOD", "30s"),
+		DBStatementTimeout:          nonnegDur("ZHIXIN_DB_STATEMENT_TIMEOUT", "30s"),
+		DBLockTimeout:               nonnegDur("ZHIXIN_DB_LOCK_TIMEOUT", "10s"),
+		DBIdleInTxSessionTimeout:    nonnegDur("ZHIXIN_DB_IDLE_TX_TIMEOUT", "60s"),
+		Location:                    loc,
+		AccessTTL:                   dur("ZHIXIN_ACCESS_TTL", "1h"),
+		RefreshTTL:                  dur("ZHIXIN_REFRESH_TTL", "720h"),
+		MaxJSONBytes:                num("ZHIXIN_MAX_JSON_BYTES", "1048576"),
+		BodyIdleTimeout:             dur("ZHIXIN_BODY_IDLE_TIMEOUT", "60s"),
+		BodyTotalTimeout:            dur("ZHIXIN_BODY_TOTAL_TIMEOUT", "30m"),
+		MaxBackupBytes:              num("ZHIXIN_MAX_BACKUP_BYTES", "1073741824"),
+		MaxAttachmentBytes:          num("ZHIXIN_MAX_ATTACHMENT_BYTES", "536870912"),
+		TransferUploadBytes:         num("ZHIXIN_DAILY_UPLOAD_BYTES", "3221225472"),
+		TransferDownloadBytes:       num("ZHIXIN_DAILY_DOWNLOAD_BYTES", "5368709120"),
+		TransferUploadGlobalBytes:   num("ZHIXIN_GLOBAL_DAILY_UPLOAD_BYTES", "68719476736"),
+		TransferDownloadGlobalBytes: num("ZHIXIN_GLOBAL_DAILY_DOWNLOAD_BYTES", "25769803776"),
+		TransferPerAccount:          int(num("ZHIXIN_TRANSFER_PER_ACCOUNT", "2")),
+		TransferPerIP:               int(num("ZHIXIN_TRANSFER_PER_IP", "16")),
+		TransferGlobal:              int(num("ZHIXIN_TRANSFER_GLOBAL", "64")),
+		MaxAccountAttachmentBytes:   num("ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES", "2147483648"),
+		SyncMaxConcurrent:           num("ZHIXIN_SYNC_MAX_CONCURRENT", "4"),
+		SyncPullMaxBytes:            num("ZHIXIN_SYNC_PULL_MAX_BYTES", "4194304"),
+		AttachmentOrphanGrace:       dur("ZHIXIN_ATTACHMENT_ORPHAN_GRACE", "24h"),
+		BackupsKept:                 int(num("ZHIXIN_BACKUPS_KEPT", "5")),
+		BackupReconcileInterval:     nonnegDur("ZHIXIN_BACKUP_RECONCILE_INTERVAL", "24h"),
+		ReconcileEnabled:            boolean("ZHIXIN_RECONCILE_ENABLED", "1"),
+		BlobDir:                     get("ZHIXIN_BLOB_DIR", "data/blobs"),
+		ApplySchema:                 boolean("ZHIXIN_APPLY_SCHEMA", "0"),
 		S3: objectstore.S3Config{
 			Endpoint:  get("ZHIXIN_S3_ENDPOINT", ""),
 			Bucket:    get("ZHIXIN_S3_BUCKET", "zhixin"),
@@ -550,6 +561,7 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 			RestrictProviders:         get("ZHIXIN_DATABASE_URL", "") != "",
 			DailyFreePoints:           num("ZHIXIN_LLM_DAILY_FREE_POINTS", "40"),
 			MicroYuanPerPoint:         num("ZHIXIN_MICRO_YUAN_PER_POINT", "2000"),
+			ProviderDailyMicroYuan:    num("ZHIXIN_LLM_PROVIDER_DAILY_MICRO_YUAN", "64000000"),
 			InstanceDailyMicroYuan:    num("ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN", "6400000"),
 			MaxRequestBytes:           num("ZHIXIN_LLM_MAX_REQUEST_BYTES", "8388608"),
 			RequireVerifiedContact:    boolean("ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT", "1"),

@@ -44,6 +44,7 @@ type Store struct {
 	// 不再修改，因此不加锁。
 	dailyMicroYuan         int64
 	instanceDailyMicroYuan int64
+	providerDailyMicroYuan int64
 	// microYuanPerPoint 是积分面值，按账号调整的免费积分乘它折成微元；与核销用的
 	// 面值是同一个配置项，只是没有开通收款时也要用到。
 	microYuanPerPoint int64

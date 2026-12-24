@@ -43,23 +43,33 @@ func (q *Queries) AccountQuotasByUsers(ctx context.Context, userIds []string) ([
 	return items, nil
 }
 
-const addInstanceCostMicroYuan = `-- name: AddInstanceCostMicroYuan :exec
-INSERT INTO llm_instance_usage (day, cost_micro_yuan)
-VALUES ($1::date, GREATEST($2::bigint, 0))
+const addInstanceCostMicroYuan = `-- name: AddInstanceCostMicroYuan :one
+INSERT INTO llm_instance_usage (day, cost_micro_yuan, provider_micro_yuan)
+VALUES ($1::date, GREATEST($2::bigint, 0), GREATEST($3::bigint, 0))
 ON CONFLICT (day)
-DO UPDATE SET cost_micro_yuan = GREATEST(llm_instance_usage.cost_micro_yuan + $2::bigint, 0)
+DO UPDATE SET cost_micro_yuan = GREATEST(llm_instance_usage.cost_micro_yuan + $2::bigint, 0),
+              provider_micro_yuan = GREATEST(llm_instance_usage.provider_micro_yuan + $3::bigint, 0)
+RETURNING cost_micro_yuan, provider_micro_yuan
 `
 
 type AddInstanceCostMicroYuanParams struct {
-	Day   pgtype.Date
-	Delta int64
+	Day           pgtype.Date
+	Delta         int64
+	ProviderDelta int64
 }
 
-// 按差额调整实例当天的账本：预留时记正数，结算时记多退少补。插入与更新两个分支
-// 都把结果限在 0 以上，异常参数也不会留下负用量。
-func (q *Queries) AddInstanceCostMicroYuan(ctx context.Context, arg AddInstanceCostMicroYuanParams) error {
-	_, err := q.db.Exec(ctx, addInstanceCostMicroYuan, arg.Day, arg.Delta)
-	return err
+type AddInstanceCostMicroYuanRow struct {
+	CostMicroYuan     int64
+	ProviderMicroYuan int64
+}
+
+// 预留和结算在同一行调整免费成本和提供方总成本。调用方按返回值检查两项预算，
+// 预留超过任一上限时回滚整个事务，实际结算按差额入账。
+func (q *Queries) AddInstanceCostMicroYuan(ctx context.Context, arg AddInstanceCostMicroYuanParams) (AddInstanceCostMicroYuanRow, error) {
+	row := q.db.QueryRow(ctx, addInstanceCostMicroYuan, arg.Day, arg.Delta, arg.ProviderDelta)
+	var i AddInstanceCostMicroYuanRow
+	err := row.Scan(&i.CostMicroYuan, &i.ProviderMicroYuan)
+	return i, err
 }
 
 const addReservedCostMicroYuan = `-- name: AddReservedCostMicroYuan :exec
@@ -170,33 +180,6 @@ func (q *Queries) LLMQuotaOverride(ctx context.Context, userID string) (pgtype.I
 	var daily_points pgtype.Int8
 	err := row.Scan(&daily_points)
 	return daily_points, err
-}
-
-const reserveInstanceCostMicroYuan = `-- name: ReserveInstanceCostMicroYuan :execrows
-INSERT INTO llm_instance_usage (day, cost_micro_yuan)
-SELECT $1::date, $2::bigint
-WHERE $3::bigint <= 0
-   OR $2::bigint <= $3::bigint
-ON CONFLICT (day)
-DO UPDATE SET cost_micro_yuan = llm_instance_usage.cost_micro_yuan + EXCLUDED.cost_micro_yuan
-WHERE $3::bigint <= 0
-   OR llm_instance_usage.cost_micro_yuan <= $3::bigint - EXCLUDED.cost_micro_yuan
-`
-
-type ReserveInstanceCostMicroYuanParams struct {
-	Day            pgtype.Date
-	Delta          int64
-	LimitMicroYuan int64
-}
-
-// 原子预留实例当日免费预算：仅当预留后不超过 limit（limit <= 0 表示不限制）时写入。
-// 并发的不同账号只在这单行上短时竞争行锁，不再需要按天的全局咨询锁。
-func (q *Queries) ReserveInstanceCostMicroYuan(ctx context.Context, arg ReserveInstanceCostMicroYuanParams) (int64, error) {
-	result, err := q.db.Exec(ctx, reserveInstanceCostMicroYuan, arg.Day, arg.Delta, arg.LimitMicroYuan)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const settleCost = `-- name: SettleCost :exec

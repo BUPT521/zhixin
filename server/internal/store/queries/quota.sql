@@ -88,25 +88,15 @@ SELECT COALESCE(
   0
 )::bigint;
 
--- 原子预留实例当日免费预算：仅当预留后不超过 limit（limit <= 0 表示不限制）时写入。
--- 并发的不同账号只在这单行上短时竞争行锁，不再需要按天的全局咨询锁。
--- name: ReserveInstanceCostMicroYuan :execrows
-INSERT INTO llm_instance_usage (day, cost_micro_yuan)
-SELECT sqlc.arg(day)::date, sqlc.arg(delta)::bigint
-WHERE sqlc.arg(limit_micro_yuan)::bigint <= 0
-   OR sqlc.arg(delta)::bigint <= sqlc.arg(limit_micro_yuan)::bigint
+-- 预留和结算在同一行调整免费成本和提供方总成本。调用方按返回值检查两项预算，
+-- 预留超过任一上限时回滚整个事务，实际结算按差额入账。
+-- name: AddInstanceCostMicroYuan :one
+INSERT INTO llm_instance_usage (day, cost_micro_yuan, provider_micro_yuan)
+VALUES (sqlc.arg(day)::date, GREATEST(sqlc.arg(delta)::bigint, 0), GREATEST(sqlc.arg(provider_delta)::bigint, 0))
 ON CONFLICT (day)
-DO UPDATE SET cost_micro_yuan = llm_instance_usage.cost_micro_yuan + EXCLUDED.cost_micro_yuan
-WHERE sqlc.arg(limit_micro_yuan)::bigint <= 0
-   OR llm_instance_usage.cost_micro_yuan <= sqlc.arg(limit_micro_yuan)::bigint - EXCLUDED.cost_micro_yuan;
-
--- 按差额调整实例当天的账本：预留时记正数，结算时记多退少补。插入与更新两个分支
--- 都把结果限在 0 以上，异常参数也不会留下负用量。
--- name: AddInstanceCostMicroYuan :exec
-INSERT INTO llm_instance_usage (day, cost_micro_yuan)
-VALUES (sqlc.arg(day)::date, GREATEST(sqlc.arg(delta)::bigint, 0))
-ON CONFLICT (day)
-DO UPDATE SET cost_micro_yuan = GREATEST(llm_instance_usage.cost_micro_yuan + sqlc.arg(delta)::bigint, 0);
+DO UPDATE SET cost_micro_yuan = GREATEST(llm_instance_usage.cost_micro_yuan + sqlc.arg(delta)::bigint, 0),
+              provider_micro_yuan = GREATEST(llm_instance_usage.provider_micro_yuan + sqlc.arg(provider_delta)::bigint, 0)
+RETURNING cost_micro_yuan, provider_micro_yuan;
 
 -- 结算一次预留：把 reserved 从在途预留里扣掉，把 actual 记进已结算成本微元。行一定
 -- 已经由 Reserve 写好，这里仍然用 upsert，重复结算或异常顺序都不会写坏数据；插入
