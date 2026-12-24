@@ -9,6 +9,8 @@
 /// 原因，可以打开用户须知；已经填写的内容留在页面上，同意之后可以继续提交。
 library;
 
+import 'dart:async';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -51,6 +53,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
 
   bool _includeDiagnostics = false;
   bool _sending = false;
+  Timer? _cooldown;
 
   /// 最近一次提交没通过时就地说明；[retryable] 为真时给“重试”按钮。
   String? _error;
@@ -78,6 +81,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
 
   @override
   void dispose() {
+    _cooldown?.cancel();
     _content.dispose();
     _contact.dispose();
     _scroll.dispose();
@@ -113,7 +117,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
   }
 
   Future<void> _submit() async {
-    if (_sending) return;
+    if (_sending || _cooldown != null) return;
     if (!NetworkAllowedScope.of(context)) {
       setState(() {
         _error = null;
@@ -161,6 +165,10 @@ class _FeedbackPageState extends State<FeedbackPage> {
       setState(() {
         _error = _problemMessage(error);
         _retryable = error.code == 'offline';
+        final seconds = error.retryAfterSeconds ?? 0;
+        if (error.code == 'rate_limited' && seconds > 0) {
+          _startCooldown(seconds);
+        }
       });
     } catch (error, stack) {
       if (!mounted) return;
@@ -184,12 +192,27 @@ class _FeedbackPageState extends State<FeedbackPage> {
   Future<ServerFeedbackReceipt> _defaultSubmit(FeedbackDraft draft) =>
       AppScope.of(context).accountServices.feedback.submit(draft);
 
+  void _startCooldown(int seconds) {
+    _error = _cooldownMessage(seconds);
+    _cooldown = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final remaining = seconds - timer.tick;
+      setState(() {
+        if (remaining <= 0) {
+          timer.cancel();
+          _cooldown = null;
+          _error = null;
+        } else {
+          _error = _cooldownMessage(remaining);
+        }
+      });
+    });
+  }
+
+  String _cooldownMessage(int seconds) => '提交过于频繁，请 $seconds 秒后再试。已经填写的内容还在';
+
   /// 服务端拒绝时按契约的 `code` 说明；限流带上服务端给的等待秒数。
   String _problemMessage(ServerProblem error) => switch (error.code) {
-    'rate_limited' =>
-      error.retryAfterSeconds == null
-          ? '提交过于频繁，可以稍后再试。已经填写的内容还在'
-          : '提交过于频繁，请 ${error.retryAfterSeconds} 秒后再试。已经填写的内容还在',
+    'rate_limited' => '提交过于频繁，可以稍后再试。已经填写的内容还在',
     'offline' => '无法连接服务端，反馈没有提交。已经填写的内容还在，检查网络后可以重试',
     'invalid_request' => '服务端没有接受这次反馈，请检查正文与联系邮箱',
     'payload_too_large' => '反馈内容超过服务端允许的大小，请精简之后再提交',
@@ -327,7 +350,9 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     ],
                     SizedBox(height: theme.space.md),
                     forui.FButton(
-                      onPress: _sending || !networkAllowed ? null : _submit,
+                      onPress: _sending || _cooldown != null || !networkAllowed
+                          ? null
+                          : _submit,
                       child: Text(
                         _sending
                             ? '正在提交'

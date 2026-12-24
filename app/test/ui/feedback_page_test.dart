@@ -139,15 +139,19 @@ void main() {
     expect(find.textContaining('无法连接服务端'), findsNothing);
   });
 
-  testWidgets('限流时提示稍后再试，并保留已经填写的内容', (tester) async {
-    await pumpPage(
-      tester,
-      (draft) async => throw const ServerProblem(
-        code: 'rate_limited',
-        status: 429,
-        retryAfterSeconds: 30,
-      ),
-    );
+  testWidgets('限流期间保留草稿并禁止重复提交，到期后可以提交修改后的内容', (tester) async {
+    final attempts = <String>[];
+    await pumpPage(tester, (draft) async {
+      attempts.add(draft.content);
+      if (attempts.length == 1) {
+        throw const ServerProblem(
+          code: 'rate_limited',
+          status: 429,
+          retryAfterSeconds: 30,
+        );
+      }
+      return ServerFeedbackReceipt(id: 'feedback-after-limit');
+    });
     await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await fill(tester, content: '提交太快也要保住内容');
@@ -156,8 +160,18 @@ void main() {
 
     expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
     expect(fieldText(tester, contentField()), '提交太快也要保住内容');
-    // 限流不给重试按钮：等一会儿再提交，避免连续请求继续被拒绝。
     expect(find.widgetWithText(forui.FButton, '重试'), findsNothing);
+    final button = find.widgetWithText(forui.FButton, '提交反馈');
+    expect(tester.widget<forui.FButton>(button).onPress, isNull);
+    await fill(tester, content: '等待期间补充的说明');
+    await tester.pump(const Duration(seconds: 29));
+    expect(tester.widget<forui.FButton>(button).onPress, isNull);
+    expect(attempts, ['提交太快也要保住内容']);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.widget<forui.FButton>(button).onPress, isNotNull);
+    await tapSubmit(tester);
+    await waitFor(tester, find.text('回执编号：feedback-after-limit'), rounds: 100);
+    expect(attempts, ['提交太快也要保住内容', '等待期间补充的说明']);
   });
 
   testWidgets('网络失败保留输入并给重试，重试成功后显示回执', (tester) async {
