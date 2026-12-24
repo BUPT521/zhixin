@@ -352,7 +352,6 @@ class AttachmentCache {
         // 读不到时重新落盘覆盖。
       }
     }
-    await Directory(directory()).create(recursive: true);
     await AtomicFile(file.path).writeBytes(bytes);
     return file;
   }
@@ -366,11 +365,9 @@ class AttachmentCache {
     for (final hash in hashes) {
       final file = File(pathFor(hash));
       if (await file.exists()) continue;
+      // readBytes 已核对原件的内容哈希，write 仍检查并发写入的缓存。
       final bytes = await assets.readBytes(executor, hash);
       if (bytes == null) throw StateError('图片附件缺失：$hash');
-      if (AssetStore.hashBytes(bytes) != hash) {
-        throw StateError('图片附件校验失败：$hash');
-      }
       await write(hash, bytes);
     }
   }

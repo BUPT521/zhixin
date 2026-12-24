@@ -201,12 +201,14 @@ void main() {
     await cache.rebuild(db, store);
     expect(await cachedFile.readAsBytes(), bytes);
 
-    // 对象目录里的内容被改坏：重建同样失败，不把坏字节当成图片。
+    // 原件长度相同但内容损坏时，已有缓存仍可用，缺失的缓存不能用坏原件补建。
     final corrupted = AssetStore.fileInRoot(
       p.join(dir.path, assetsDirName),
       hash,
     );
-    await corrupted.writeAsBytes(Uint8List.fromList([0, 0]), flush: true);
+    await corrupted.writeAsBytes(Uint8List(bytes.length), flush: true);
+    await cache.rebuild(db, store);
+    expect(await cachedFile.readAsBytes(), bytes);
     await cachedFile.delete();
     await expectLater(
       cache.rebuild(db, store),
