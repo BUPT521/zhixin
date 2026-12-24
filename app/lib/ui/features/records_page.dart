@@ -762,12 +762,7 @@ class _RecordsPageState extends State<RecordsPage>
           if (!mounted) return;
           final receiptId = result.receiptId;
           if (receiptId == null) return;
-          showActionToast(
-            context,
-            '已修改标签',
-            label: '撤销',
-            onPressed: () => undoCommitWithFeedback(context, receiptId),
-          );
+          showUndoToast(context, '已修改标签', receiptId);
         } catch (error, stack) {
           if (!mounted) return;
           showFailureToast(
@@ -790,11 +785,10 @@ class _RecordsPageState extends State<RecordsPage>
           }
           final receiptId = result.receiptId;
           if (receiptId == null) return;
-          showActionToast(
+          showUndoToast(
             context,
             current.isPinned ? '已取消常用' : '已设为常用',
-            label: '撤销',
-            onPressed: () => undoCommitWithFeedback(context, receiptId),
+            receiptId,
           );
         } catch (error, stack) {
           if (!mounted) return;
@@ -823,12 +817,7 @@ class _RecordsPageState extends State<RecordsPage>
           if (_goalId == goal.id) _selectGoal(null);
           final receiptId = result.receiptId;
           if (receiptId == null) return;
-          showActionToast(
-            context,
-            '已删除标签',
-            label: '撤销',
-            onPressed: () => undoCommitWithFeedback(context, receiptId),
-          );
+          showUndoToast(context, '已删除标签', receiptId);
         } catch (error, stack) {
           if (!mounted) return;
           showFailureToast(
@@ -1531,12 +1520,7 @@ class _RecordsPageState extends State<RecordsPage>
         showToast(context, result.skippedReason ?? '已更新题目标签');
         return;
       }
-      showActionToast(
-        context,
-        '已更新题目标签',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
+      showUndoToast(context, '已更新题目标签', receiptId);
     } catch (error, stack) {
       if (!mounted) return;
       showFailureToast(
@@ -2410,12 +2394,7 @@ class _RecordsPageState extends State<RecordsPage>
       if (!mounted) return;
       final receiptId = result.receiptId;
       if (receiptId != null) {
-        showActionToast(
-          context,
-          '已把题目移入回收站',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, receiptId),
-        );
+        showUndoToast(context, '已把题目移入回收站', receiptId);
       } else {
         showToast(context, result.skippedReason ?? '这道题已经删除');
       }

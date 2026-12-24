@@ -73,12 +73,7 @@ Future<void> openSaveQuestionAsNote(
       showToast(context, '已存为笔记，可在学习库 → 材料查看');
       return;
     }
-    showActionToast(
-      context,
-      '已存为笔记，可在学习库 → 材料查看',
-      label: '撤销',
-      onPressed: () => undoCommitWithFeedback(context, receiptId),
-    );
+    showUndoToast(context, '已存为笔记，可在学习库 → 材料查看', receiptId);
   } catch (error, stack) {
     if (!context.mounted) return;
     showToast(

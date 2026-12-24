@@ -199,6 +199,38 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('修改记忆后立即返回，记忆页卸载后仍能通过提示条撤销', (tester) async {
+    await openApp(tester, size: const Size(390, 1600));
+    await seedMemory(tester, id: 'memory-1', content: '先给提示');
+    await pushMemoryPage(tester);
+    final page = tester.element(find.byType(MemoryPage));
+    await tester.longPress(find.text('先给提示'));
+    await settle(tester);
+    await tester.tap(find.text('修改'));
+    await settle(tester);
+    await tester.enterText(find.byType(EditableText).first, '先给完整解答');
+    await tester.tap(find.text('保存'));
+    await waitForReceipt(tester);
+    expect(find.text('已修改这条记忆'), findsOneWidget);
+    final updated = await tester.runAsync(
+      () => scope!.testing.memories.byId('memory-1'),
+    );
+    expect(updated!.content, '先给完整解答');
+
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settleFrames(tester, scope, rounds: 8);
+    expect(page.mounted, isFalse);
+    expect(undoButton(), findsOneWidget);
+    await tester.tap(undoButton());
+    await waitForReceipt(tester);
+    expect(tester.takeException(), isNull);
+    final restored = await tester.runAsync(
+      () => scope!.testing.memories.byId('memory-1'),
+    );
+    expect(restored!.content, '先给提示');
+    await clearToasts(tester);
+  });
+
   testWidgets('删除记忆要先确认，确认之后可用提示条撤销', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await seedMemory(tester, id: 'memory-1', content: '要删掉的记忆');

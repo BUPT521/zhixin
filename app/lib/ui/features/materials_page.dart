@@ -576,12 +576,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       if (!mounted) return;
       final receiptId = result.receiptId;
       if (receiptId != null) {
-        showActionToast(
-          context,
-          '已把材料移入回收站',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, receiptId),
-        );
+        showUndoToast(context, '已把材料移入回收站', receiptId);
       } else {
         showToast(context, result.skippedReason ?? '这份材料已经删除');
       }

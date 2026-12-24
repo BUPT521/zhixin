@@ -195,21 +195,15 @@ class DiscussionCardActions {
       );
       if (!context.mounted) return;
       if (note.created) {
-        showActionToast(
-          context,
-          '已转存为笔记，可在学习库 → 材料查看',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, note.receiptId),
-        );
+        showUndoToast(context, '已转存为笔记，可在学习库 → 材料查看', note.receiptId);
         return;
       }
       if (note.appended) {
         final title = note.title.trim();
-        showActionToast(
+        showUndoToast(
           context,
           title.isEmpty ? '已追加到笔记' : '已追加到笔记《$title》',
-          label: '撤销',
-          onPressed: () => undoCommitWithFeedback(context, note.receiptId),
+          note.receiptId,
         );
         return;
       }

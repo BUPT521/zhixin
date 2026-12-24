@@ -112,12 +112,7 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
       showToast(context, '已更新材料标签');
       return;
     }
-    showActionToast(
-      context,
-      '已更新材料标签',
-      label: '撤销',
-      onPressed: () => undoCommitWithFeedback(context, receiptId),
-    );
+    showUndoToast(context, '已更新材料标签', receiptId);
   } catch (error, stack) {
     if (!context.mounted) return;
     showToast(

@@ -1215,26 +1215,6 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  // 提示条比题目页存活更久。返回后仍可撤销，但不能将旧回执交给新空间。
-  static void _showQuestionUndo(
-    BuildContext context,
-    String message,
-    String receiptId,
-  ) {
-    final host = Navigator.of(context).context;
-    final scope = AppScope.of(context);
-    showActionToast(
-      context,
-      message,
-      label: '撤销',
-      onPressed: () {
-        final target = context.mounted ? context : host;
-        if (!target.mounted || AppScope.maybeOf(target) != scope) return;
-        undoCommitWithFeedback(target, receiptId);
-      },
-    );
-  }
-
   Future<void> _editQuestion() async {
     if (_busy) return;
     final learning = AppScope.of(context).chat.learning;
@@ -1288,7 +1268,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, update.skippedReason ?? '题目已更新');
         return;
       }
-      _showQuestionUndo(context, '题目已更新', receiptId);
+      showUndoToast(context, '题目已更新', receiptId);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1330,7 +1310,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, '已更新题目标签');
         return;
       }
-      _showQuestionUndo(context, '已更新题目标签', receiptId);
+      showUndoToast(context, '已更新题目标签', receiptId);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1360,7 +1340,7 @@ class _LearningPageState extends State<LearningPage>
       if (!mounted) return;
       final receiptId = result.receiptId;
       if (receiptId == null) return;
-      _showQuestionUndo(context, '已移除标签「${tag.title}」', receiptId);
+      showUndoToast(context, '已移除标签「${tag.title}」', receiptId);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1429,7 +1409,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, '已采用建议标签');
         return;
       }
-      _showQuestionUndo(context, '已采用建议标签', receiptId);
+      showUndoToast(context, '已采用建议标签', receiptId);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1535,7 +1515,7 @@ class _LearningPageState extends State<LearningPage>
       final receiptId = result.receiptId;
       if (!toastContext.mounted) return;
       if (receiptId != null) {
-        _showQuestionUndo(toastContext, '已把题目移入回收站', receiptId);
+        showUndoToast(toastContext, '已把题目移入回收站', receiptId);
       } else {
         showToast(toastContext, result.skippedReason ?? '这道题已经删除');
       }
@@ -1704,7 +1684,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, result.skippedReason ?? '已更新掌握度');
         return;
       }
-      _showQuestionUndo(context, '已更新掌握度', id);
+      showUndoToast(context, '已更新掌握度', id);
     } catch (error, stack) {
       if (mounted) {
         showToast(

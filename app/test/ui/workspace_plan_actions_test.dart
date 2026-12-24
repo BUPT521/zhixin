@@ -169,6 +169,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('修改待办后立即返回，原页面卸载后仍能从提示条撤销', (tester) async {
+    await openScope(tester);
+    final id = (await tester.runAsync(
+      () => scope!.testing.tasks.createItem(title: '原待办名称'),
+    ))!;
+    final saved = (await readItem(tester, id))!;
+    await pushHost(tester, {
+      '编辑待办': (context) => TodoActions(context: context).edit(saved),
+    });
+    final page = tester.element(find.byType(_ActionsHost));
+    await tester.tap(find.text('编辑待办'));
+    await tester.pumpAndSettle();
+    await tester.enterText(titleField(), '新的待办名称');
+    await tester.tap(find.text('保存'));
+    await waitFor(tester, find.text('已修改待办'));
+    await tester.pumpAndSettle();
+    expect((await readItem(tester, id))!.title, '新的待办名称');
+
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(page.mounted, isFalse);
+    final undo = find
+        .descendant(of: find.byType(forui.FToast), matching: find.text('撤销'))
+        .hitTestable();
+    expect(undo, findsOneWidget);
+    await tester.tap(undo);
+    await settlePlan(tester);
+    expect((await readItem(tester, id))!.title, '原待办名称');
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
   testWidgets('修改待办名称保留关联题目和空开始时间，支持撤销', (tester) async {
     await openScope(tester);
     final questionId = (await tester.runAsync(

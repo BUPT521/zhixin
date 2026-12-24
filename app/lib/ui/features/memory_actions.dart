@@ -207,12 +207,7 @@ void showMemoryReceipt(
     showToast(context, message);
     return;
   }
-  showActionToast(
-    context,
-    message,
-    label: '撤销',
-    onPressed: () => undoCommitWithFeedback(context, receiptId, reload: reload),
-  );
+  showUndoToast(context, message, receiptId, reload: reload);
 }
 
 /// 一条记忆：左滑恢复或修改，右滑删除，长按预览与行尾菜单给出同样三条动作。

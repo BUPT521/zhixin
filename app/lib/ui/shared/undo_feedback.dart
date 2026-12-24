@@ -6,6 +6,43 @@ import 'failure_feedback.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_toast.dart';
 
+/// 提示条可能比发起操作的页面存活更久。页面退出后仍能撤销，但不再刷新旧页面。
+void showUndoToast(
+  BuildContext context,
+  String message,
+  String receiptId, {
+  Future<void> Function()? reload,
+  VoidCallback? onUndone,
+}) {
+  final host = Navigator.of(context).context;
+  final scope = AppScope.of(context);
+  final epoch = scope.study.continueLast.dataEpoch;
+  bool inSameSpace(BuildContext target) =>
+      target.mounted &&
+      AppScope.maybeOf(target) == scope &&
+      scope.study.continueLast.dataEpoch == epoch;
+
+  showActionToast(
+    context,
+    message,
+    label: '撤销',
+    onPressed: () {
+      final target = context.mounted ? context : host;
+      if (!inSameSpace(target)) return;
+      undoCommitWithFeedback(
+        target,
+        receiptId,
+        onUndone: () {
+          if (onUndone != null && inSameSpace(context)) onUndone();
+        },
+        reload: () async {
+          if (reload != null && inSameSpace(context)) await reload();
+        },
+      );
+    },
+  );
+}
+
 /// 撤销一条提交：读出撤销结果、提示用户，必要时再让调用方重读自己的列表。
 ///
 /// 安排、讨论、记忆与材料页原先各写一遍这段流程，提示文字与刷新时机容易分叉。

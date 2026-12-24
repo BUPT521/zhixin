@@ -75,12 +75,7 @@ class TodoActions {
     }
     final receiptId = result.receiptId;
     if (receiptId == null) return;
-    showActionToast(
-      context,
-      '已修改待办',
-      label: '撤销',
-      onPressed: () => undoCommitWithFeedback(context, receiptId),
-    );
+    showUndoToast(context, '已修改待办', receiptId);
   }
 
   /// 删除一条待办；关联题目与作答保留，提示条提供撤销。
@@ -98,12 +93,7 @@ class TodoActions {
       if (!context.mounted) return;
       final receiptId = result.receiptId;
       if (receiptId == null) return;
-      showActionToast(
-        context,
-        '已删除待办',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
+      showUndoToast(context, '已删除待办', receiptId);
     } catch (error, stack) {
       if (!context.mounted) return;
       showFailureToast(
@@ -140,12 +130,7 @@ class TodoActions {
         showToast(context, message);
         return;
       }
-      showActionToast(
-        context,
-        message,
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
+      showUndoToast(context, message, receiptId);
     } catch (error, stack) {
       if (!context.mounted) return;
       showFailureToast(

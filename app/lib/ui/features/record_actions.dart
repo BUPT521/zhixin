@@ -139,25 +139,7 @@ class RecordActions {
     if (receiptId == null) {
       showToast(context, message);
     } else {
-      // 提示条在查找页退出后仍可点击。撤销只能在原空间执行，原页还在时再重查。
-      final host = Navigator.of(context).context;
-      final scope = AppScope.of(context);
-      showActionToast(
-        context,
-        message,
-        label: '撤销',
-        onPressed: () {
-          final target = context.mounted ? context : host;
-          if (!target.mounted || AppScope.maybeOf(target) != scope) return;
-          undoCommitWithFeedback(
-            target,
-            receiptId,
-            onUndone: () {
-              if (context.mounted) onChanged?.call();
-            },
-          );
-        },
-      );
+      showUndoToast(context, message, receiptId, onUndone: onChanged);
     }
     onChanged?.call();
   }
