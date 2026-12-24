@@ -250,7 +250,7 @@ class _NowPageState extends State<NowPage>
         initialText: text,
         initialDocumentId: imported,
         onSubmitted: () {
-          if (mounted) _input.clear();
+          if (mounted && _input.text == text) _input.clear();
         },
       );
     } finally {
@@ -291,7 +291,7 @@ class _NowPageState extends State<NowPage>
       initialImages: photos,
       autoSend: autoSend,
       onSubmitted: () {
-        if (mounted) _input.clear();
+        if (mounted && _input.text == text) _input.clear();
       },
     );
     if (mounted) setState(() => _opening = false);

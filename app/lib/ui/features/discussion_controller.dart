@@ -39,7 +39,7 @@ import '../design/zhixin_toast.dart';
 /// 控制器中，视图层只负责渲染与滚动协调。
 class DiscussionController extends ChangeNotifier {
   DiscussionController({
-    required this.onSubmitted,
+    required this._onSubmitted,
     required this.isNearBottom,
     required this.reduceMotion,
     required this.currentScrollOffset,
@@ -50,7 +50,7 @@ class DiscussionController extends ChangeNotifier {
     required this.onRevealSearchHit,
   });
 
-  final VoidCallback? onSubmitted;
+  VoidCallback? _onSubmitted;
   final bool Function() isNearBottom;
   final bool Function() reduceMotion;
   final double Function() currentScrollOffset;
@@ -626,14 +626,16 @@ class DiscussionController extends ChangeNotifier {
       DiscussionActivity.begin(generatingId!);
       if (!_disposed && context.mounted) {
         unawaited(StudySurface.track(context, generatingId!, cancel));
+        _showUserMessage(message);
+        // 只清除本轮提交的内容，保留等待写入期间新输入的问题。
+        if (input.text == submittedDraft) input.clear();
+        attachments.clear();
+        _notifyComposer();
       }
-      _showUserMessage(message);
-      // 问题已经写进记录之后，输入区里的文字与图片随发送清空；回答还在生成时
-      // 用户可以先写下一条。这里按提交时的草稿判断，避免清掉等待期间新写的内容。
-      if (input.text == submittedDraft) input.clear();
-      attachments.clear();
-      _notifyComposer();
-      onSubmitted?.call();
+      // 首条问题可能在离开讨论后才写入，仍需通知原入口，后续追问不再清空它的草稿。
+      final submitted = _onSubmitted;
+      _onSubmitted = null;
+      submitted?.call();
     }
 
     final picks = attachments.picked;

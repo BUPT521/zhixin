@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
@@ -35,6 +37,8 @@ class _FailingDiscussion extends DiscussionService {
 
   /// 已经写入记录的问题由这个开关决定：真时先落库再失败，假时一进就失败。
   bool saveBeforeFailing = false;
+  Completer<void>? beforeWrite;
+  int notified = 0;
 
   @override
   Future<ChatResult> reply({
@@ -54,6 +58,7 @@ class _FailingDiscussion extends DiscussionService {
     LlmCancelToken? cancelToken,
   }) async {
     if (!saveBeforeFailing) throw StateError('测试注入：发送没有完成');
+    if (beforeWrite case final gate?) await gate.future;
     final id = conversationId ?? await conversations.create(title: text.trim());
     final message = await conversations.append(
       id,
@@ -61,6 +66,7 @@ class _FailingDiscussion extends DiscussionService {
       content: text.trim(),
     );
     onUserMessage?.call(message);
+    notified++;
     throw StateError('测试注入：回答没有完成');
   }
 }
@@ -90,13 +96,17 @@ void main() {
     );
   }
 
-  Future<void> openNewDiscussion(WidgetTester tester) async {
+  Future<void> openNewDiscussion(
+    WidgetTester tester, {
+    VoidCallback? onSubmitted,
+  }) async {
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,
     );
     navigator.push(
       MaterialPageRoute<void>(
-        builder: (_) => const DiscussionPage(startNew: true),
+        builder: (_) =>
+            DiscussionPage(startNew: true, onSubmitted: onSubmitted),
       ),
     );
     await settle(tester);
@@ -108,6 +118,58 @@ void main() {
       (widget) => widget is EditableText && !widget.readOnly,
     ),
   );
+
+  for (final edited in [false, true]) {
+    testWidgets('首条消息在返回后才落库，首页${edited ? '保留新问题' : '清除已发送的问题'}', (
+      tester,
+    ) async {
+      await openApp(tester);
+      final gate = Completer<void>();
+      final fake = _FailingDiscussion(scope!.chat.discussion)
+        ..saveBeforeFailing = true
+        ..beforeWrite = gate;
+      await replaceDiscussion(tester, fake);
+      final field = find.descendant(
+        of: find.byKey(const ValueKey('now-composer-input')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(field, '准备发送的问题');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+      await waitFor(tester, find.byType(DiscussionPage));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+      await settle(tester);
+      expect(find.byType(DiscussionPage), findsNothing);
+      expect(tester.widget<EditableText>(field).controller.text, '准备发送的问题');
+      if (edited) await tester.enterText(field, '接下来想问的内容');
+      gate.complete();
+      await settle(tester);
+      expect(fake.notified, 1, reason: '讨论页已退出，写入回调仍须正常完成');
+      expect(
+        tester.widget<EditableText>(field).controller.text,
+        edited ? '接下来想问的内容' : '',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('首条消息写入后只通知入口一次，追问不再清空入口草稿', (tester) async {
+    await openApp(tester);
+    final fake = _FailingDiscussion(scope!.chat.discussion)
+      ..saveBeforeFailing = true;
+    await replaceDiscussion(tester, fake);
+    var submitted = 0;
+    await openNewDiscussion(tester, onSubmitted: () => submitted++);
+    for (final text in ['首条问题', '继续追问']) {
+      await tester.enterText(composerField(), text);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+      await settle(tester);
+      expect(submitted, 1);
+    }
+    expect(fake.notified, 2);
+  });
 
   testWidgets('问题没有写进记录就失败时保留输入，提示里不提供重试这次回答', (tester) async {
     await openApp(tester);
