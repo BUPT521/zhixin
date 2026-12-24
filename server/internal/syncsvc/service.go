@@ -249,6 +249,9 @@ func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
 				continue
 			}
 			if err := s.store.ReclaimUnreferencedAttachment(ctx, item.UserID, item.SHA256, cutoff); err != nil {
+				if canceled := ctx.Err(); canceled != nil {
+					return total, canceled
+				}
 				failed[key] = true
 				s.log.Warn("cannot reclaim unreferenced attachment",
 					slog.String("user_id", item.UserID),
@@ -264,7 +267,8 @@ func (s *Service) ReclaimExpiredOrphans(ctx context.Context) (int, error) {
 			break
 		}
 	}
-	return total, nil
+	// 最后一项处理期间也可能取消，此时不会再进入下一轮检查。
+	return total, ctx.Err()
 }
 
 // PruneLoop 每天清理超出宽限期的未引用云端附件与过期的重基线暂存会话。

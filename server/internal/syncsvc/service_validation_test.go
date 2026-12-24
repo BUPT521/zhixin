@@ -696,6 +696,36 @@ func TestServiceReclaimExpiredOrphansFollowsGraceAndStops(t *testing.T) {
 	}
 }
 
+func TestServiceReclaimExpiredOrphansCanceledOnLastItem(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"最后一项已完成", nil, 2},
+		{"最后一项因取消失败", context.Canceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			st := &stubStore{orphans: []OrphanedAttachment{
+				{UserID: "u1", SHA256: strings.Repeat("a", 64)},
+				{UserID: "u1", SHA256: strings.Repeat("b", 64)},
+			}}
+			st.onReclaim = func() {
+				if st.reclaimCount() == 1 {
+					cancel()
+					st.reclaimErr = tc.err
+				}
+			}
+			got, err := newStubService(st).ReclaimExpiredOrphans(ctx)
+			if !errors.Is(err, context.Canceled) || got != tc.want {
+				t.Fatalf("应返回已回收 %d 条与 context.Canceled，得到 %d %v", tc.want, got, err)
+			}
+		})
+	}
+}
+
 // TestServicePruneLoopRunsImmediatelyAndStops 核对每日清理启动时先跑一次，删除
 // 过期暂存会话；上下文结束之后循环退出。
 func TestServicePruneLoopRunsImmediatelyAndStops(t *testing.T) {
