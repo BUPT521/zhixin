@@ -228,12 +228,20 @@ class _ContextPill extends StatelessWidget {
     final colors = theme.colors;
     final bg = active ? colors.primarySoft : colors.surfaceContainerHigh;
     final fg = active ? colors.primary : colors.onSurfaceVariant;
+    final activate = onTap == null
+        ? null
+        : () {
+            ZhixinHaptics.selection();
+            onTap!();
+          };
 
     return Semantics(
+      container: true,
       button: true,
       selected: active,
       enabled: onTap != null,
       label: label,
+      onTap: activate,
       excludeSemantics: true,
       child: PressFeedback.scale(
         enabled: onTap != null,
@@ -242,12 +250,7 @@ class _ContextPill extends StatelessWidget {
           child: InkWell(
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
-            onTap: onTap == null
-                ? null
-                : () {
-                    ZhixinHaptics.selection();
-                    onTap!();
-                  },
+            onTap: activate,
             borderRadius: theme.radius.pill,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),

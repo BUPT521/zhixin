@@ -1,5 +1,7 @@
+import 'package:flutter/rendering.dart' show SemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/features/discussion_header.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/material_picker.dart';
 
@@ -47,6 +49,33 @@ void main() {
     await tester.tap(find.text('第 $pageNo 页'));
     await settle(tester);
   }
+
+  testWidgets('读屏可以激活标签与材料入口，发送时两者都不提供点击动作', (tester) async {
+    final actions = <String>[];
+    Widget bar(bool sending) => pageHost(
+      DiscussionContextBar(
+        tags: const [],
+        materialLabel: null,
+        sending: sending,
+        onChooseGoal: () => actions.add('标签'),
+        onChooseMaterial: () => actions.add('材料'),
+      ),
+      scaffold: true,
+    );
+    await tester.pumpWidget(bar(false));
+    await tester.pumpAndSettle();
+    tester.semantics.tap(find.semantics.byLabel('选择标签'));
+    tester.semantics.tap(find.semantics.byLabel('选择材料'));
+    await tester.pump();
+    expect(actions, ['标签', '材料']);
+
+    await tester.pumpWidget(bar(true));
+    await tester.pumpAndSettle();
+    for (final label in ['选择标签', '选择材料']) {
+      final node = tester.getSemantics(find.bySemanticsLabel(label));
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+    }
+  });
 
   testWidgets('新讨论发送前先选材料，输入条写清关于哪份材料的哪一页', (tester) async {
     await openApp(tester, size: const Size(390, 1000));
