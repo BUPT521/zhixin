@@ -85,15 +85,7 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 			// 结算失败不能让回答失败：内容已经交付。预留的补退与待补偿记录由额度
 			// 实现负责，这里只留下一条能对上请求与用量的日志（ADR-0086）。
 			if err := p.settle(attemptRequest, userID, day, model.Kind, keyID, reserved, actual, result.usage, attempt); err != nil {
-				p.log.Error("settle llm usage",
-					slog.String("request_id", httpx.RequestIDFrom(r.Context())),
-					slog.String("user_id", userID),
-					slog.String("day", day),
-					slog.String("kind", string(model.Kind)),
-					slog.String("api_key_id", keyID),
-					slog.Int64("reserved_micro_yuan", reserved),
-					slog.Int64("cost_micro_yuan", actual),
-					slog.String("error", err.Error()))
+				p.logSettlementFailure(attemptRequest.Context(), userID, day, model.Kind, keyID, reserved, actual, err)
 			}
 			if result.notSent {
 				return
@@ -204,6 +196,20 @@ func estimatedTokens(estimate Usage, result attemptResult) int64 {
 		return 0
 	}
 	return estimate.Input + result.outputEstimate
+}
+
+// 同一请求可能换来源重试，预留编号用于区分各次结算。只记录密钥编号，不记录凭据或正文。
+func (p *Proxy) logSettlementFailure(ctx context.Context, userID, day string, kind Kind, keyID string, reserved, actual int64, err error) {
+	p.log.Error("settle llm usage",
+		slog.String("request_id", httpx.RequestIDFrom(ctx)),
+		slog.String("reservation_id", ReservationID(ctx)),
+		slog.String("user_id", userID),
+		slog.String("day", day),
+		slog.String("kind", string(kind)),
+		slog.String("api_key_id", keyID),
+		slog.Int64("reserved_micro_yuan", reserved),
+		slog.Int64("cost_micro_yuan", actual),
+		slog.String("error", err.Error()))
 }
 
 // settle 即使客户端断开也结算本次预留。reserved 与 actual 都以微元计，

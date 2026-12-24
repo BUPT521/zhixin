@@ -444,7 +444,7 @@ func (p *Proxy) settlePDF(reservation context.Context, userID, day, keyID string
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(reservation), 5*time.Second)
 	defer cancel()
 	if err := p.quota.Settle(ctx, userID, day, KindPDF, keyID, reserved, actual, Usage{}, attemptOf(failed)); err != nil {
-		p.log.Error("settle pdf quota failed", "user_id", userID, "error", err)
+		p.logSettlementFailure(reservation, userID, day, KindPDF, keyID, reserved, actual, err)
 	}
 }
 
