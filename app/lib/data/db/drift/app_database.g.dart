@@ -7608,6 +7608,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<String> openItemIdsForQuestion(String questionId) {
+    return customSelect(
+      'SELECT DISTINCT i.id FROM link AS l JOIN plan_item AS i ON i.id = l.source_id WHERE l.source_table = \'plan_item\' AND l.kind = \'about\' AND l.target_table = \'question\' AND l.target_id = ?1 AND l.deleted_at IS NULL AND i.deleted_at IS NULL AND i.status = \'todo\' ORDER BY i.id',
+      variables: [Variable<String>(questionId)],
+      readsFrom: {this.planItems, this.links},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
   Selectable<PlanItemRow> itemById(String id) {
     return customSelect(
       'SELECT * FROM plan_item WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',

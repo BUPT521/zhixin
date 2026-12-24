@@ -339,21 +339,24 @@ class TaskRepository {
     return open.firstOrNull;
   }
 
-  /// 一条待办通过 `about` 关联的题目与材料。
-  ///
-  /// 作答自动完成待办之前用它判断：关联多道题或同时关联材料的待办不随其中
-  /// 一道题自动完成（清单 B22）。
-  Future<({List<String> questions, int materials})> linksOf(
-    String id, {
+  /// 作答只完成单独关联本题的待办。先取候选编号，再批量核对仍有效的题目和材料。
+  Future<List<String>> todosForSingleQuestion(
+    String questionId, {
     WriteTransaction? transaction,
   }) async {
     final executor = writeExecutor(transaction, _db);
-    final related = await links.relations(executor, 'plan_item', [id]);
-    final item = related[id];
-    return (
-      questions: item?.questions ?? const <String>[],
-      materials: item?.materials.length ?? 0,
+    final ids = await executor.selectGenerated(
+      (db) => db.openItemIdsForQuestion(questionId).get(),
     );
+    final related = await links.relations(executor, 'plan_item', ids);
+    return [
+      for (final id in ids)
+        if (related[id] case final item?)
+          if (item.questions.length == 1 &&
+              item.questions.single == questionId &&
+              item.materials.isEmpty)
+            id,
+    ];
   }
 
   /// 未完成与已完成混排时的固定顺序：待办在前、没有开始时间的在后、开始时间

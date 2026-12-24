@@ -2,6 +2,14 @@
 
 import '../tables.dart';
 
+openItemIdsForQuestion:
+SELECT DISTINCT i.id
+FROM link l JOIN plan_item i ON i.id = l.source_id
+WHERE l.source_table = 'plan_item' AND l.kind = 'about'
+  AND l.target_table = 'question' AND l.target_id = :questionId
+  AND l.deleted_at IS NULL AND i.deleted_at IS NULL AND i.status = 'todo'
+ORDER BY i.id;
+
 itemById:
 SELECT * FROM plan_item WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 

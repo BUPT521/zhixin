@@ -832,7 +832,7 @@ class LearningService {
   /// [isCorrect] 是用户在批改视图里确认或改判的对错结论，为空表示未判定；
   /// [masteryOverride] 是用户手动点选的掌握度，传入时按 `manualMasteryOverride`
   /// 计算调度。两者与作答一起写进同一次提交与同一张回执，撤销时整组恢复；同一
-  /// 道题已到期的复习待办在确认后一并标记完成，撤销时回到未完成。
+  /// 道题单独关联的待办在确认后一并标记完成，撤销时回到未完成。
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
@@ -883,7 +883,10 @@ class LearningService {
               now: now,
             );
 
-      final todoIds = await _linkedTodoIds(question.id, transaction: txn);
+      final todoIds = await tasks.todosForSingleQuestion(
+        question.id,
+        transaction: txn,
+      );
       final undo = UndoChanges(txn);
       await undo.capture(
         'question',
@@ -935,28 +938,6 @@ class LearningService {
       );
       return txn.result();
     });
-  }
-
-  /// 这道题还没完成的待办；首屏待办与题目页确认靠 `plan_item.question_id` 联动。
-  Future<List<String>> _linkedTodoIds(
-    String questionId, {
-    WriteTransaction? transaction,
-  }) async {
-    final items = await tasks.items(
-      includeDone: false,
-      transaction: transaction,
-    );
-    final result = <String>[];
-    for (final item in items) {
-      // 读不到的状态按“待办”展示，但不能被自动勾选完成（清单 A2）。
-      if (!item.open) continue;
-      if (item.questionId != questionId) continue;
-      final linked = await tasks.linksOf(item.id, transaction: transaction);
-      // 关联多道题的待办只完成本次这一道题时不能整条勾掉（B22）。
-      if (linked.questions.length != 1 || linked.materials > 0) continue;
-      result.add(item.id);
-    }
-    return result;
   }
 
   /// 用户手动标定题目掌握度；达到 `mastered` 时清空 `nextReviewAt` 退出每日队列。

@@ -1,10 +1,59 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/data/repository/link_repository.dart' as links;
+import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/study.dart';
 
+import '../support/counting_database.dart';
 import '../support/test_db.dart';
 
 void main() {
+  test('确认作答只批量读取单题待办，跳过多题、材料、已完成和已删待办', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db);
+    final question = await questions.create(stem: '求导');
+    final other = await questions.create(stem: '求积分');
+    final material = await MaterialRepository(rig.db).create(title: '讲义');
+    final tasks = TaskRepository(rig.db);
+    final singles = [
+      for (var i = 0; i < 5; i++)
+        await tasks.createItem(title: '复习 $i', questionId: question),
+    ];
+    await tasks.createItem(title: '其他', questionId: other);
+    await tasks.createItem(
+      title: '已完成',
+      questionId: question,
+      status: PlanItemStatus.done,
+    );
+    await tasks.deleteItem(
+      await tasks.createItem(title: '删除', questionId: question),
+    );
+    final multi = await tasks.createItem(title: '两题', questionId: question);
+    final mixed = await tasks.createItem(title: '题目和材料', questionId: question);
+    await rig.transactions.run((txn) async {
+      await links.putLink(txn, 'about', 'plan_item', multi, 'question', other);
+      await links.putLink(
+        txn,
+        'about',
+        'plan_item',
+        mixed,
+        'material',
+        material,
+      );
+    });
+    final counted = CountingDatabase(rig.db);
+    final reader = TaskRepository(counted);
+    expect(
+      await reader.todosForSingleQuestion(question),
+      unorderedEquals(singles),
+    );
+    expect(counted.selects, 2);
+    expect(await reader.todosForSingleQuestion('missing'), isEmpty);
+    expect(counted.selects, 3, reason: '无候选时无需查询关联');
+  });
+
   test('同一事务重复改动同一行只写一次待推队列，未命中更新不入队', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
