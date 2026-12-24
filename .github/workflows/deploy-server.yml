@@ -2,8 +2,8 @@ name: 部署服务端
 
 # main 上 server/ 的改动通过与 CI 相同的检查之后，交叉编译 linux/amd64 可执行
 # 文件，用专用部署账号上传、重启并核对 /readyz；核对失败时由管理员确认数据库状态后恢复。
-# 取舍与代价见 ADR-0032，服务器上的账号、secrets 与手工步骤见 server/运维手册.md
-# 的「部署与凭据」一节。表结构与 api.env 的变化不在这条流水线里执行。
+# 取舍与代价见 ADR-0032，服务器上的账号、secrets 与手工步骤见 server/README.md
+# 的「部署与凭据」一节，详细操作见 server/运维手册.md。表结构与 api.env 的变化不在这条流水线里执行。
 on:
   push:
     branches: [main]
@@ -39,7 +39,7 @@ jobs:
       - name: 确认管理员已配置主机权限和环境密钥
         env:
           READY: ${{ vars.PRODUCTION_READY }}
-        run: test "$READY" = "true" || { echo "::error::请先完成运维手册 §4.3 的生产切换"; exit 1; }
+        run: test "$READY" = "true" || { echo "::error::请先完成运维手册 §4.9 的生产切换"; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -57,7 +57,7 @@ jobs:
           # 压缩之后是 7 MB 左右，见 server/运维手册.md 的「自动部署与回滚」。
           gzip -9 -k zhixin-api
 
-      # 私钥只放在 DEPLOY_SSH_KEY；主机指纹固定成 known_hosts，不依赖 Runner
+      # 私钥只放在 PROD_DEPLOY_SSH_KEY；主机指纹固定成 PROD_DEPLOY_KNOWN_HOSTS，不依赖 Runner
       # 首次连接时自动信任。两个 secret 为空时这里直接失败，不会带着默认信任部署。
       - name: 准备 SSH
         env:
@@ -66,7 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_KNOWN_HOSTS" ]; then
-            echo "::error::缺少 DEPLOY_SSH_KEY 或 DEPLOY_KNOWN_HOSTS，配置方法见 server/运维手册.md 的「部署与凭据」一节"
+            echo "::error::缺少 PROD_DEPLOY_SSH_KEY 或 PROD_DEPLOY_KNOWN_HOSTS，配置方法见 server/README.md 的「部署与凭据」一节"
             exit 1
           fi
           install -d -m 700 ~/.ssh
@@ -76,7 +76,8 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       # 远端只做四件事：备份当前文件、换上新文件、重启、轮询 /readyz。轮询不
-      # 通过就换回备份并重启，工作流标红；成功后 Runner 再核对一次公网入口。
+      # 通过时不自动回退，工作流标红并保留 zhixin-api.prev 备份，由管理员确认
+      # 数据库结构与服务配置后再决定是否手工回退；成功后 Runner 再核对一次公网入口。
       #
       # 上传与切换都带上连接超时和保活参数：链路卡住时在十几秒内报错结束，失败
       # 时线上仍是切换前的那一份文件。上传的是 gzip 之后的文件，2026-11-26 的
