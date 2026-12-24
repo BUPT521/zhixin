@@ -54,4 +54,15 @@ void main() {
     expect(ranked.single.sharedTags, isEmpty);
     expect(ranked.single.reason, '题干相近');
   });
+
+  test('题干规范化忽略英文字母大小写', () {
+    expect(normalizedQuestionStem('Find X!'), 'findx');
+    expect(
+      stemSimilarity(
+        normalizedQuestionStem('Find X'),
+        normalizedQuestionStem('find x'),
+      ),
+      1,
+    );
+  });
 }

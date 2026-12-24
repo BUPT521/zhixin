@@ -116,7 +116,8 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
   lines
     ..add('')
     ..add(text.format('system.time', {'time': formatDateTime(context.now)}));
-  if (context.currentTurnImageHashes.isNotEmpty) {
+  if (capabilities.proposeQuestion &&
+      context.currentTurnImageHashes.isNotEmpty) {
     lines.add(
       text.format('system.turn_images', {
         'count': '${context.currentTurnImageHashes.length}',

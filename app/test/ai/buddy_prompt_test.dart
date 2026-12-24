@@ -582,6 +582,10 @@ void main() {
     expect(kept.memories.single.isPinned, isTrue);
     expect(kept.memories.single.validUntil, DateTime.utc(2030));
 
+    final keptOnNullPin = await update(const {'is_pinned': null});
+    expect(keptOnNullPin.memories.single.isPinned, isTrue);
+    expect(keptOnNullPin.memories.single.validUntil, DateTime.utc(2030));
+
     final cleared = await update(const {
       'is_pinned': false,
       'valid_until': null,
@@ -590,6 +594,45 @@ void main() {
     expect(cleared.memories.single.validUntil, isNull);
     expect(cleared.memories.single.previous!.isPinned, isTrue);
     expect(cleared.memories.single.previous!.validUntil, DateTime.utc(2030));
+  });
+
+  test('propose_questions 忽略无效图片索引时返回数量与首个原因', () async {
+    final tools = _tools(BuddyMode.chat);
+    final result = await _exec(
+      tools,
+      call(proposeQuestionsTool, {
+        'items': [
+          {'stem': '有效题干'},
+          {
+            'stem': '带坏索引的题干',
+            'image_indices': [0],
+          },
+        ],
+      }),
+    );
+    expect(result.errorCode, isNull);
+    expect(result.content, contains('已忽略 1 条无效项'));
+    expect(result.content, contains('image_indices'));
+    expect(tools.finish('好。').questionProposals, hasLength(1));
+  });
+
+  test('system.turn_images 仅在开放 propose_question 的模式下输出', () {
+    final chatPrompt = buildBuddySystemPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        mode: BuddyMode.chat,
+        currentTurnImageHashes: const ['hash-1'],
+      ),
+    );
+    final gradePrompt = buildBuddySystemPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        mode: BuddyMode.grade,
+        currentTurnImageHashes: const ['hash-1'],
+      ),
+    );
+    expect(chatPrompt, contains('image_indices'));
+    expect(gradePrompt, isNot(contains('image_indices')));
   });
 
   test('新增记忆直接暂存，不再经工具层回传相似候选多跑一轮', () async {

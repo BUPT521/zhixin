@@ -92,10 +92,11 @@ class MemoryService {
     final now = runtime.policy.now;
     final memories = await repository.list();
     final scored = <(int, Memory)>[];
+    final minScore = wanted.length <= 1 ? 1 : 2;
     for (final memory in memories) {
       if (!memory.isValidAt(now)) continue;
       final score = bigrams(memory.content).toSet().intersection(wanted).length;
-      if (score >= 2) scored.add((score, memory));
+      if (score >= minScore) scored.add((score, memory));
     }
     scored.sort((left, right) => right.$1.compareTo(left.$1));
     return [for (final entry in scored.take(limit)) entry.$2];

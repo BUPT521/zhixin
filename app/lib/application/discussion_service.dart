@@ -1502,20 +1502,26 @@ class DiscussionService {
     required String messageId,
     required String itemId,
   }) async {
-    final message = await conversations.messageById(messageId);
-    if (message == null || message.conversationId != conversationId) {
-      throw const UserFailure('未找到这条记忆');
-    }
-    final item = message.payload?.memoryItem(itemId);
-    if (item == null) throw const UserFailure('未找到这条记忆');
-    if (item.status != MemoryCardStatus.pending) {
-      throw const UserFailure('这条记忆已经处理');
-    }
-    await _setMemoryCardStatus(
-      messageId,
-      itemId,
-      status: MemoryCardStatus.dismissed,
-    );
+    await transactions.run((txn) async {
+      final message = await conversations.messageById(
+        messageId,
+        transaction: txn,
+      );
+      if (message == null || message.conversationId != conversationId) {
+        throw const UserFailure('未找到这条记忆');
+      }
+      final item = message.payload?.memoryItem(itemId);
+      if (item == null) throw const UserFailure('未找到这条记忆');
+      if (item.status != MemoryCardStatus.pending) {
+        throw const UserFailure('这条记忆已经处理');
+      }
+      await _setMemoryCardStatus(
+        messageId,
+        itemId,
+        status: MemoryCardStatus.dismissed,
+        transaction: txn,
+      );
+    });
   }
 
   Future<List<AppliedChange>> changesFromMessages(

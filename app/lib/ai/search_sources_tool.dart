@@ -17,12 +17,14 @@ AgentTool searchSourcesReader(
   required AgentReadBudget budget,
   required List<CitationSource> providedSources,
   required Map<(String, int), MaterialHit> pages,
+  Set<(String, int)>? seedKeys,
 }) {
   final reader = _SourceReader(
     search: search,
     budget: budget,
     providedSources: providedSources,
     pages: pages,
+    seedKeys: seedKeys,
   );
   return QueryTool(
     serialGroup: 'material_read',
@@ -39,6 +41,7 @@ AgentTool searchSourcesReader(
           },
         },
         'required': ['query'],
+        'additionalProperties': false,
       },
     ),
     execute: (args, resultTokens) =>
@@ -52,6 +55,7 @@ class _SourceReader {
     required this.budget,
     required this.providedSources,
     required this.pages,
+    this.seedKeys,
   });
 
   static const int maxResults = 5;
@@ -63,6 +67,7 @@ class _SourceReader {
 
   /// 补搜到的材料页加进本轮可补读的页，模型可以继续用材料读取工具分段读原文。
   final Map<(String, int), MaterialHit> pages;
+  final Set<(String, int)>? seedKeys;
 
   /// 每条来源本轮已经返回过的摘录范围；同一段再次命中不算新进展。
   final _seen = <String, List<({int start, int end})>>{};
@@ -107,8 +112,9 @@ class _SourceReader {
           materialId != null &&
           pageNo != null) {
         final materialTitle = hit.materialTitle ?? '材料';
+        final key = (materialId, pageNo);
         pages.putIfAbsent(
-          (materialId, pageNo),
+          key,
           () => MaterialHit(
             materialId: materialId,
             materialTitle: materialTitle,
@@ -116,15 +122,18 @@ class _SourceReader {
             content: hit.text,
           ),
         );
-        providedSources.add(
-          CitationSource(
-            materialId: materialId,
-            pageNo: pageNo,
-            content: hit.text,
-            materialTitle: materialTitle,
-            sourceVersion: hit.sourceVersion,
-          ),
-        );
+        seedKeys?.add(key);
+        if (!providedSources.any((source) => source.pageKey == key)) {
+          providedSources.add(
+            CitationSource(
+              materialId: materialId,
+              pageNo: pageNo,
+              content: hit.text,
+              materialTitle: materialTitle,
+              sourceVersion: hit.sourceVersion,
+            ),
+          );
+        }
         results.last['material_id'] = materialId;
         results.last['page_no'] = pageNo;
       }

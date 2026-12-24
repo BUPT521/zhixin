@@ -1702,6 +1702,44 @@ void main() {
     );
   });
 
+  test('已记下的记忆卡不能再被点不记覆盖', () async {
+    final h = _Harness(
+      reply: const BuddyReply(
+        text: '可以记下',
+        memories: [
+          MemoryDraft(content: '先列已知条件', source: MemorySource.inferred),
+        ],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+
+    final result = await h.service.reply(text: '记住先列已知条件');
+    final conversationId = result.userMessage.conversationId;
+    final item = (await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    )).single;
+    await h.service.acceptMemoryItem(
+      conversationId: conversationId,
+      messageId: item.messageId!,
+      itemId: item.itemId,
+    );
+
+    await expectLater(
+      h.service.dismissMemoryItem(
+        conversationId: conversationId,
+        messageId: item.messageId!,
+        itemId: item.itemId,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    final after = (await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    )).single;
+    expect(after.applied, isTrue);
+    expect(after.draft.receiptId, isNotNull);
+  });
+
   test('V2：创建多个目标互不归档，关联讨论各自保留', () async {
     final h = _Harness();
     await h.open();

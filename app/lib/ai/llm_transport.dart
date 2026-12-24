@@ -593,7 +593,7 @@ String? problemCodeOf(String body) {
 }
 
 /// 读 `application/problem+json` 里的 `extra.reason`，用来区分额度用完的原因：
-/// `account`、`points`、`instance` 与余额副本同步中的 `syncing`；没有这项时返回 null。
+/// `account`、`points`、`instance`、`provider` 与余额副本同步中的 `syncing`；没有这项时返回 null。
 String? problemReasonOf(String body) {
   final text = body.trim();
   if (text.isEmpty || !text.startsWith('{')) return null;

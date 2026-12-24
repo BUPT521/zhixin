@@ -42,7 +42,9 @@ const Set<String> _stemPlaceholders = {'', '图片题目', '图片题', '拍照�
 
 /// 去除空白与标点后的题干；只剩占位说明或空串时返回空串。
 String normalizedQuestionStem(String stem) {
-  final text = stem.replaceAll(RegExp(r'[\s\p{P}]', unicode: true), '');
+  final text = stem
+      .replaceAll(RegExp(r'[\s\p{P}]', unicode: true), '')
+      .toLowerCase();
   return _stemPlaceholders.contains(text) ? '' : text;
 }
 

@@ -124,11 +124,11 @@
 
 ## tool.update_memory.is_pinned
 
-常驻标志：确需每轮稳定带入的重要偏好或约束设为 true
+常驻标志：确需每轮稳定带入的重要偏好或约束设为 true；edit 时省略或填 null 表示保留原值，设为 false 表示取消常驻
 
 ## tool.update_memory.valid_until
 
-明确有效期截止时间，使用带 Z 的 UTC ISO-8601（例如 2027-01-01T00:00:00Z，与提示词里的当前时间同一格式），长期有效填 null
+明确有效期截止时间，使用带 Z 的 UTC ISO-8601（例如 2027-01-01T00:00:00Z，与提示词里的当前时间同一格式）；add 时长期有效填 null，edit 时省略表示保留原值、填 null 表示清除有效期改为长期有效
 
 ## tool.submit_probe
 

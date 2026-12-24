@@ -29,7 +29,10 @@ Future<List<Citation>> verifiedAnswerCitations(
         _normalize(page.content) != _normalize(source.content)) {
       continue;
     }
-    final verified = _normalize(page.content).contains(_normalize(draft.quote));
+    final normalizedQuote = _normalize(draft.quote);
+    final verified =
+        normalizedQuote.isNotEmpty &&
+        _normalize(page.content).contains(normalizedQuote);
     result.add(
       Citation(
         materialId: draft.materialId,

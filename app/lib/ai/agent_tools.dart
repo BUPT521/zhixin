@@ -62,7 +62,14 @@ sealed class AgentTool {
       if (valid.isEmpty) {
         return AgentToolResult.invalid(firstProblem ?? '$field 不能为空');
       }
+      final droppedCount = items.length - valid.length;
       arguments = {...arguments, field: valid};
+      if (continuesAfterText) progress?.report(AnswerPhase.reading);
+      final result = await execute(arguments, resultTokens);
+      if (droppedCount > 0 && result.errorCode == null) {
+        return result.withNote('已忽略 $droppedCount 条无效项：$firstProblem');
+      }
+      return result;
     }
     if (continuesAfterText) progress?.report(AnswerPhase.reading);
     return await execute(arguments, resultTokens);
@@ -122,6 +129,18 @@ class AgentToolResult {
   /// 工具执行结果要求继续回传模型推理（例如检索或重复候选确认）。
   final bool continuesTurn;
 
+  /// 在成功结果的文本说明末尾附加提示，保持原有的进度与续接标记。
+  AgentToolResult withNote(String note) {
+    final text = note.trim();
+    if (text.isEmpty || errorCode != null) return this;
+    final body = content;
+    if (body is! String) return this;
+    final nextContent = '$body（$text）';
+    return madeProgress
+        ? AgentToolResult(nextContent, continuesTurn: continuesTurn)
+        : AgentToolResult.unchanged(nextContent, continuesTurn: continuesTurn);
+  }
+
   String get encoded => jsonEncode({
     if (errorCode case final code?) ...{
       'code': code,
@@ -151,6 +170,13 @@ class AgentToolBatch {
 
   bool get madeProgress => outcomes.any((entry) => entry.result.madeProgress);
   bool get continuesTurn => outcomes.any((entry) => entry.result.continuesTurn);
+
+  /// 批次内出现可由模型修正或重试的工具错误（排除未开放工具）时为真。
+  bool get hasRecoverableError => outcomes.any(
+    (entry) =>
+        entry.result.errorCode != null &&
+        entry.result.errorCode != 'tool_unavailable',
+  );
 }
 
 /// 一轮回答可用的工具。声明与执行使用同一份注册表，批次按模型顺序完成。
@@ -249,8 +275,8 @@ class AgentToolSet {
     }
     if (sequential.isNotEmpty) lanes.add(sequential);
 
-    Future<void> runLane(List<int> indices) async {
-      var laneExtra = extraResultTokens;
+    Future<void> runLane(List<int> indices, int initialExtra) async {
+      var laneExtra = initialExtra;
       for (final i in indices) {
         budget.check();
         final entry = calls[i];
@@ -266,10 +292,14 @@ class AgentToolSet {
     }
 
     budget.check();
+    if (lanes.isEmpty) return const AgentToolBatch([]);
     if (lanes.length == 1) {
-      await runLane(lanes.single);
+      await runLane(lanes.single, extraResultTokens);
     } else {
-      await Future.wait([for (final lane in lanes) runLane(lane)]);
+      final perLane = extraResultTokens > 0
+          ? extraResultTokens ~/ lanes.length
+          : extraResultTokens;
+      await Future.wait([for (final lane in lanes) runLane(lane, perLane)]);
     }
     budget.check();
     final outcomes = <AgentToolOutcome>[
@@ -386,6 +416,14 @@ String? _validateArguments(
   if (value is Map<String, Object?>) {
     final properties = schema['properties'] as Map;
     final required = schema['required'] as List? ?? const [];
+    if (schema['additionalProperties'] == false) {
+      for (final key in value.keys) {
+        if (!properties.containsKey(key)) {
+          final field = path.isEmpty ? key : '$path.$key';
+          return '不支持参数 $field';
+        }
+      }
+    }
     for (final entry in properties.entries) {
       final key = entry.key as String;
       final field = path.isEmpty ? key : '$path.$key';

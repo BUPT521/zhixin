@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zhixin/domain/rules/time_condition.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 void main() {
@@ -66,5 +67,14 @@ void main() {
       policyAt(crossMonth).naturalWeekRange(crossMonth).start,
       DateTime(2026, 11, 30),
     );
+  });
+
+  test('TimeCondition.parse 将 UTC 当前时刻换成本地自然日计算边界', () {
+    final utc = DateTime.utc(2026, 11, 15, 20, 30);
+    final local = utc.toLocal();
+    final expectedStart = DateTime(local.year, local.month, local.day);
+    final parsed = TimeCondition.parse('今天做了什么', utc)!;
+    expect(parsed.from, expectedStart);
+    expect(parsed.to, expectedStart.add(const Duration(days: 1)));
   });
 }

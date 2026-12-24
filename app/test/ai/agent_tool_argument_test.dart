@@ -58,6 +58,16 @@ void main() {
     return batch.outcomes.single.result;
   }
 
+  test('空批次有额外结果预算时直接返回空结果', () async {
+    final batch = await AgentToolSet(const []).execute(
+      const [],
+      LlmRequestBudget(timeout: const Duration(seconds: 5)),
+      extraResultTokens: 100,
+    );
+    expect(batch.outcomes, isEmpty);
+    expect(batch.madeProgress, isFalse);
+  });
+
   test('工具名称不合规或重名时拒绝注册', () {
     expect(
       () => AgentToolSet([
@@ -257,5 +267,117 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('additionalProperties 为 false 时拒绝未声明的参数', () async {
+    final tools = AgentToolSet([
+      tool(
+        LlmTool(
+          name: 'write_note',
+          description: '写一条笔记',
+          parameters: const {
+            'type': 'object',
+            'properties': {
+              'title': {'type': 'string'},
+            },
+            'required': ['title'],
+            'additionalProperties': false,
+          },
+        ),
+      ),
+    ]);
+    final result = await invoke(tools, const {
+      'title': '极限',
+      'extra_key': 'unexpected',
+    });
+    expect(result.errorCode, 'invalid_args');
+    expect(result.content, '不支持参数 extra_key');
+  });
+
+  test('并发 QueryTool 车道平分 extraResultTokens，避免各自占满剩余预算', () async {
+    final seenBudgets = <String, int>{};
+    final startedA = Completer<void>();
+    final startedB = Completer<void>();
+    final release = Completer<void>();
+    QueryTool queryTool(String name, Completer<void> started) => QueryTool(
+      schema: LlmTool(
+        name: name,
+        description: name,
+        parameters: const {'type': 'object', 'properties': <String, Object?>{}},
+      ),
+      execute: (arguments, resultTokens) async {
+        seenBudgets[name] = resultTokens;
+        started.complete();
+        await release.future;
+        return const AgentToolResult('ok');
+      },
+    );
+    final tools = AgentToolSet([
+      queryTool('query_a', startedA),
+      queryTool('query_b', startedB),
+    ]);
+    final budget = LlmRequestBudget(timeout: const Duration(seconds: 5));
+    final prepared = tools.prepare([
+      LlmToolCall(id: 'call_a', name: 'query_a', arguments: '{}'),
+      LlmToolCall(id: 'call_b', name: 'query_b', arguments: '{}'),
+    ], budget);
+    final run = tools.execute(prepared, budget, extraResultTokens: 1001);
+    await Future.wait([startedA.future, startedB.future]);
+    release.complete();
+    await run;
+
+    // 96 是每个结果预留的包装空间；两路平分 1001 后各得 500。
+    expect(seenBudgets['query_a'], 96 + 500);
+    expect(seenBudgets['query_b'], 96 + 500);
+  });
+
+  test('partialList 忽略无效条目时在返回消息中写明数量与首个原因', () async {
+    final tools = AgentToolSet([
+      EmitTool(
+        partialList: 'items',
+        schema: LlmTool(
+          name: 'add_items',
+          description: '添加条目',
+          parameters: const {
+            'type': 'object',
+            'properties': {
+              'items': {
+                'type': 'array',
+                'minItems': 1,
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'text': {'type': 'string', 'minLength': 1},
+                  },
+                  'required': ['text'],
+                  'additionalProperties': false,
+                },
+              },
+            },
+            'required': ['items'],
+            'additionalProperties': false,
+          },
+        ),
+        execute: (arguments, _) => const AgentToolResult('已暂存提案'),
+      ),
+    ]);
+    final budget = LlmRequestBudget(timeout: const Duration(seconds: 5));
+    final prepared = tools.prepare([
+      LlmToolCall(
+        id: 'call_1',
+        name: 'add_items',
+        arguments: jsonEncode({
+          'items': [
+            {'text': '有效项'},
+            {'text': '  '},
+            {'extra': 1},
+          ],
+        }),
+      ),
+    ], budget);
+    final batch = await tools.execute(prepared, budget, extraResultTokens: 0);
+    final result = batch.outcomes.single.result;
+    expect(result.errorCode, isNull);
+    expect(result.content, '已暂存提案（已忽略 2 条无效项：items[1].text 不能为空）');
   });
 }

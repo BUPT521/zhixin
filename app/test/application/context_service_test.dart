@@ -608,4 +608,102 @@ void main() {
     expect(prompt, contains('细标签 24'));
     expect(prompt, isNot(contains('细标签 0\n')));
   });
+
+  test('get_attempts 按取证范围鉴权，拒绝跨标签与无关题目的作答查询', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final questions = QuestionRepository(db);
+    final attempts = AttemptRepository(db);
+    final conversations = ConversationRepository(db);
+    final now = DateTime(2026, 11, 7, 20);
+    final policy = TimePolicy(clock: () => now);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: attempts,
+      questions: questions,
+      memories: MemoryRepository(db),
+      conversations: conversations,
+      materials: MaterialRepository(db),
+      runtime: testRuntime(policy: () => policy),
+      evidence: EvidenceService(repository: EvidenceRepository(db)),
+    );
+
+    final goalA = await tasks.createGoal(title: '概率论');
+    final goalB = await tasks.createGoal(title: '线性代数');
+    final qA = await questions.create(goalId: goalA, stem: '概率题');
+    final qB = await questions.create(goalId: goalB, stem: '线代题');
+    final qUnassigned = await questions.create(stem: '无归属题');
+    for (final qId in [qA, qB, qUnassigned]) {
+      final attempt = await attempts.ensureOpen(qId);
+      await attempts.submit(attempt.id, answerText: '答-$qId', isCorrect: true);
+    }
+    final questionA = (await questions.byId(qA))!;
+
+    final scoped = await service.load(
+      ContextRequest(goalId: goalA, question: questionA),
+    );
+    expect(await scoped.questionAttemptsLookup!(qA), hasLength(1));
+    expect(await scoped.questionAttemptsLookup!(qUnassigned), hasLength(1));
+    expect(await scoped.questionAttemptsLookup!(qB), isEmpty);
+
+    final brought = await service.load(
+      ContextRequest(
+        goalId: goalA,
+        question: questionA,
+        broughtIdentities: {EvidenceId.question(qB).value},
+      ),
+    );
+    expect(await brought.questionAttemptsLookup!(qB), hasLength(1));
+
+    final untagged = await service.load(const ContextRequest());
+    expect(await untagged.questionAttemptsLookup!(qB), isEmpty);
+  });
+
+  test('无归属求助的 materialPageLookup 不放行带标签材料的相邻页', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final materials = MaterialRepository(db);
+    final now = DateTime(2026, 11, 7, 20);
+    final policy = TimePolicy(clock: () => now);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: AttemptRepository(db),
+      memories: MemoryRepository(db),
+      conversations: ConversationRepository(db),
+      materials: materials,
+      runtime: testRuntime(policy: () => policy),
+      evidence: EvidenceService(repository: EvidenceRepository(db)),
+    );
+
+    final goalB = await tasks.createGoal(title: '线性代数');
+    final taggedMat = await materials.create(title: '线代讲义', goalId: goalB);
+    await materials.addPage(materialId: taggedMat, pageNo: 1, content: '第 1 页');
+    await materials.addPage(materialId: taggedMat, pageNo: 2, content: '第 2 页');
+    final untaggedMat = await materials.create(title: '散页笔记');
+    await materials.addPage(
+      materialId: untaggedMat,
+      pageNo: 1,
+      content: '散页第 1 页',
+    );
+    await materials.addPage(
+      materialId: untaggedMat,
+      pageNo: 2,
+      content: '散页第 2 页',
+    );
+
+    final untaggedChat = await service.load(
+      ContextRequest(
+        broughtIdentities: {EvidenceId.materialPage(taggedMat, 1).value},
+      ),
+    );
+    expect(await untaggedChat.materialPageLookup!(taggedMat, 2), isNull);
+    expect(await untaggedChat.materialPageLookup!(untaggedMat, 2), isNotNull);
+
+    final attachedChat = await service.load(
+      ContextRequest(materialId: taggedMat, pageNo: 1),
+    );
+    expect(await attachedChat.materialPageLookup!(taggedMat, 2), isNotNull);
+  });
 }

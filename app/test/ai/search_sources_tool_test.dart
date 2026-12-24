@@ -259,6 +259,32 @@ void main() {
     expect(reply.providedSources.single.materialTitle, '概率论讲义');
   });
 
+  test('同一材料页被多次补搜命中时 providedSources 按 pageKey 去重', () async {
+    final content =
+        '${'无关前文。' * 300}条件概率的定义在第一段。${'过渡内容。' * 120}'
+        '贝叶斯公式给出后验概率。${'结尾。' * 80}';
+    final tools = BuddyTurnTools(
+      _context((query, limit) async => [_page(1, content)]),
+    );
+    await _run(tools, '条件概率');
+    await _run(tools, '贝叶斯公式 后验概率', id: 'call_2');
+
+    final reply = tools.finish('依据两段摘录回答。');
+    expect(reply.providedSources.map((source) => source.pageKey), [
+      ('mat-1', 1),
+    ]);
+  });
+
+  test('search_sources 拒绝未声明的参数', () async {
+    final tools = BuddyTurnTools(_context((query, limit) async => const []));
+    final result = await _invoke(tools, searchSourcesTool, {
+      'query': '条件概率',
+      'extra': 1,
+    });
+    expect(result.errorCode, 'invalid_args');
+    expect(result.content, '不支持参数 extra');
+  });
+
   test('补搜取决于检索服务是否可用', () {
     final hit = _page(1, '条件概率的定义。');
     expect(

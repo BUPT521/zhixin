@@ -11,8 +11,10 @@ import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/evidence.dart';
+import '../domain/models/evidence_id.dart';
 import '../domain/models/material.dart';
 import '../domain/models/question.dart';
+import '../domain/models/score.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/plan_intent.dart';
 import 'evidence_service.dart';
@@ -286,8 +288,7 @@ class ContextService {
         if (lookupPageNo < 1) return null;
         final targetMaterial = await materials.byId(lookupMaterialId);
         if (targetMaterial == null) return null;
-        if (goalId != null &&
-            lookupMaterialId != materialId &&
+        if (lookupMaterialId != materialId &&
             targetMaterial.goalId != null &&
             targetMaterial.goalId != goalId) {
           return null;
@@ -302,9 +303,63 @@ class ContextService {
           label: targetPage.label,
         );
       },
-      questionAttemptsLookup: (questionId, {int limit = 5}) =>
-          attempts.submittedForQuestion(questionId, limit: limit),
+      questionAttemptsLookup: (targetQuestionId, {int limit = 5}) async {
+        final id = targetQuestionId.trim();
+        if (id.isEmpty) return const [];
+        final allowed = await _canReadQuestionAttempts(
+          id,
+          currentQuestionId: question?.id ?? attempt?.questionId,
+          goalId: goalId,
+          conversationId: conversationId,
+          broughtIdentities: broughtIdentities,
+          scope: answerScope,
+        );
+        if (!allowed) return const [];
+        return attempts.submittedForQuestion(id, limit: limit);
+      },
     );
+  }
+
+  /// 校验 `get_attempts` 是否允许读取目标题目：放行当前题、本轮带入题，以及
+  /// 满足 [EvidenceScopeRule]（同标签/无归属或当前讨论出处）的题目。
+  Future<bool> _canReadQuestionAttempts(
+    String targetQuestionId, {
+    required String? currentQuestionId,
+    required String? goalId,
+    required String? conversationId,
+    required Set<String> broughtIdentities,
+    required EvidenceScope scope,
+  }) async {
+    if (targetQuestionId == currentQuestionId) return true;
+    final evidenceService = evidence;
+    if (evidenceService != null) {
+      return evidenceService.repository.inScope(
+        EvidenceHit(
+          kind: EvidenceKind.question,
+          identity: EvidenceId.question(targetQuestionId).value,
+          title: '',
+          snippet: '',
+          matchedText: '',
+          literal: false,
+          score: Score.one,
+          location: EvidenceLocation(questionId: targetQuestionId),
+        ),
+        scope,
+      );
+    }
+    if (broughtIdentities.contains(
+      EvidenceId.question(targetQuestionId).value,
+    )) {
+      return true;
+    }
+    final questionRepo = questions;
+    if (questionRepo == null) return false;
+    final target = await questionRepo.byId(targetQuestionId);
+    if (target == null || target.deleted) return false;
+    if (goalId != null) {
+      return target.goalId == null || target.goalId == goalId;
+    }
+    return conversationId != null && target.conversationId == conversationId;
   }
 
   /// 最近使用的标签名称，供模型在提案与批改时沿用已有写法。

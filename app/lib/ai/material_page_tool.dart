@@ -26,12 +26,14 @@ AgentTool materialPageReader(
   AgentReadBudget? readBudget,
   List<CitationSource>? providedSources,
   MaterialPageLookup? pageLookup,
+  Set<(String, int)>? seedKeys,
 }) {
   final reader = _MaterialReader(
     pages,
     readBudget ?? AgentReadBudget(),
     providedSources: providedSources,
     pageLookup: pageLookup,
+    seedKeys: seedKeys ?? pages.keys.toSet(),
   );
   return QueryTool(
     serialGroup: 'material_read',
@@ -42,10 +44,11 @@ AgentTool materialPageReader(
         'type': 'object',
         'properties': {
           'material_id': {'type': 'string'},
-          'page_no': {'type': 'integer'},
+          'page_no': {'type': 'integer', 'minimum': 1},
           'offset': {'type': 'integer', 'minimum': 0},
         },
         'required': ['material_id', 'page_no'],
+        'additionalProperties': false,
       },
     ),
     execute: (args, resultTokens) {
@@ -68,18 +71,22 @@ class _MaterialReader {
     this.budget, {
     this.providedSources,
     this.pageLookup,
+    required this._seedKeys,
   }) : _pages = pages;
 
   static const _chunkSize = 8000;
   final Map<(String, int), MaterialHit> _pages;
+
+  /// 本轮初始授权或经补搜命中的页；邻页补读只围绕这些页展开，避免链式翻遍整本书。
+  final Set<(String, int)> _seedKeys;
   final AgentReadBudget budget;
   final List<CitationSource>? providedSources;
   final MaterialPageLookup? pageLookup;
   final _reads = <(String, int), List<_ReadRange>>{};
 
   bool _isAdjacentAuthorized(String materialId, int pageNo) =>
-      _pages.containsKey((materialId, pageNo - 1)) ||
-      _pages.containsKey((materialId, pageNo + 1));
+      _seedKeys.contains((materialId, pageNo - 1)) ||
+      _seedKeys.contains((materialId, pageNo + 1));
 
   void _recordProvided(MaterialHit hit) {
     final sources = providedSources;

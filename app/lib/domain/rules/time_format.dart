@@ -64,7 +64,7 @@ String monthDay(DateTime time) {
 
 /// 计时读数：一小时以内写 `MM:SS`，超过一小时写 `H:MM:SS`。
 ///
-/// 专注计时胶囊、计时面板与通知文案共用同一句，避免各处自己补零。
+/// 计时面板与通知文案共用同一句，避免各处自己补零。
 String clockDuration(Duration elapsed) {
   final total = elapsed.inSeconds < 0 ? 0 : elapsed.inSeconds;
   String two(int value) => value.toString().padLeft(2, '0');

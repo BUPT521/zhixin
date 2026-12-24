@@ -2,9 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/diagnostics.dart';
 import 'package:zhixin/domain/models/json_extras.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/memory_draft.dart';
 import 'package:zhixin/domain/models/model_api_key.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 
 /// 模型层的只读值对象：JSON 读回时保留未知键，缺字段与坏类型有固定兜底。
 void main() {
@@ -192,5 +196,25 @@ void main() {
     expect(summary.launches, 3);
     expect(summary.latest, same(newest));
     expect(summary.latest!.kind, 'framework');
+  });
+
+  test('批改与记忆草案时间戳统一按毫秒精度序列化与比较', () {
+    final withMicros = DateTime.utc(2026, 12, 22, 10, 20, 30, 456, 789);
+    final grading = AttemptGrading(gradedAt: withMicros);
+    expect(grading.toJson()['graded_at'], formatDateTime(withMicros));
+
+    final draft = MemoryDraft(content: '测试', validUntil: withMicros);
+    final roundTripped = MemoryDraft.fromJson(draft.toJson())!;
+    expect(draft.contentId, roundTripped.contentId);
+
+    final snapshot = MemoryDraftSnapshot.fromJson(
+      MemoryDraftSnapshot.of(
+        Memory(id: 'm1', content: '测试', validUntil: withMicros),
+      ).toJson(),
+    )!;
+    expect(
+      snapshot.matches(Memory(id: 'm1', content: '测试', validUntil: withMicros)),
+      isTrue,
+    );
   });
 }
