@@ -169,12 +169,18 @@ void main() {
     expect(calls, [1]);
     expect(index, 1);
 
-    // 焦点跟到第二栏之后再按上方向键：退回第一栏。
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
+    expect(outlineOf(1).focused, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(calls, [1, 2]);
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('side-rail-2'))),
+      isSemantics(label: '安排', isSelected: true, isFocused: true),
+    );
+
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
-    expect(calls, [1, 0], reason: '从第二栏往上回到第一栏');
+    expect(calls, [1, 2, 1], reason: '从第三栏往上回到第二栏');
 
     // 焦点还在第二栏：回车激活交出这一栏，空格同样激活。
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -187,6 +193,12 @@ void main() {
     // 第一栏的焦点描边已经收掉，只剩当前聚焦的那一栏。
     expect(outlineOf(0).focused, isFalse);
     expect(outlineOf(1).focused, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(calls, [1, 2, 1, 1, 1, 0]);
+    expect(outlineOf(0).focused, isTrue);
   });
 
   testWidgets('开关没有可见标签时用读屏名称，并从语义上直接切换', (tester) async {

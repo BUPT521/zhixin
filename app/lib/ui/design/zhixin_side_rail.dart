@@ -57,6 +57,19 @@ class ZhixinSideRail extends StatelessWidget {
   final ValueChanged<int> onChange;
   final VoidCallback? onCreate;
 
+  void _step(int from, int delta) {
+    final next = from + delta;
+    if (next < 0 || next >= items.length) return;
+    // 焦点和选中项一起移动，下一次方向键从新栏目继续。
+    final focus = FocusManager.instance.primaryFocus;
+    if (delta > 0) {
+      focus?.nextFocus();
+    } else {
+      focus?.previousFocus();
+    }
+    onChange(next);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -141,27 +154,23 @@ class ZhixinSideRail extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                Column(
-                                  children: [
-                                    for (final (i, item) in items.indexed)
-                                      SizedBox(
-                                        height: _slotHeight,
-                                        width: double.infinity,
-                                        child: _RailSlot(
-                                          key: ValueKey('side-rail-$i'),
-                                          item: item,
-                                          selected: i == index,
-                                          onTap: () => onChange(i),
-                                          onStep: (delta) {
-                                            final next = (i + delta).clamp(
-                                              0,
-                                              count - 1,
-                                            );
-                                            if (next != i) onChange(next);
-                                          },
+                                FocusTraversalGroup(
+                                  child: Column(
+                                    children: [
+                                      for (final (i, item) in items.indexed)
+                                        SizedBox(
+                                          height: _slotHeight,
+                                          width: double.infinity,
+                                          child: _RailSlot(
+                                            key: ValueKey('side-rail-$i'),
+                                            item: item,
+                                            selected: i == index,
+                                            onTap: () => onChange(i),
+                                            onStep: (delta) => _step(i, delta),
+                                          ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),
@@ -206,6 +215,7 @@ class _RailSlot extends StatefulWidget {
 }
 
 class _RailSlotState extends State<_RailSlot> {
+  bool _focused = false;
   bool _focusHighlight = false;
 
   @override
@@ -220,9 +230,12 @@ class _RailSlotState extends State<_RailSlot> {
       selected: widget.selected,
       inMutuallyExclusiveGroup: true,
       label: widget.item.label,
+      focusable: true,
+      focused: _focused,
       excludeSemantics: true,
       onTap: widget.onTap,
       child: FocusableActionDetector(
+        includeFocusSemantics: false,
         mouseCursor: SystemMouseCursors.click,
         shortcuts: const {
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
@@ -243,6 +256,9 @@ class _RailSlotState extends State<_RailSlot> {
               return null;
             },
           ),
+        },
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
         },
         onShowFocusHighlight: (show) {
           if (_focusHighlight != show) setState(() => _focusHighlight = show);
