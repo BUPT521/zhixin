@@ -90,11 +90,10 @@ class _DeveloperPageState extends State<DeveloperPage> {
   }
 
   /// 读本机保存的模型配置、账号与语义索引的规模。
-  Future<void> _load(AppScopeState scope) async {
+  Future<void> _load(AppScopeState scope, {bool reloadConfig = true}) async {
     try {
-      final read = await scope.settings.edit.config();
-      final config = read.valueOrNull;
-      final configFailure = read.failureOrNull;
+      final read = reloadConfig ? await scope.settings.edit.config() : null;
+      final configFailure = read?.failureOrNull;
       final account = await scope.accountServices.account.snapshot();
       final embedding = await _readEmbeddingSummary(scope);
       if (!mounted) return;
@@ -103,7 +102,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
       if (!mounted) return;
       setState(() {
         _account = account;
-        _form.apply(config);
+        if (read != null) _form.apply(read.valueOrNull);
         _embeddingUsable = embedding.usable;
         _embeddingSources = embedding.sources;
         _loading = false;
@@ -218,6 +217,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
       if (!mounted) return;
       _report(SettingsArea.model, error.userMessage, failed: true);
       await _openAccount();
+      if (mounted && _signedIn) _notices.clear(SettingsArea.model);
     } catch (error, stack) {
       if (!mounted) return;
       _report(
@@ -327,12 +327,12 @@ class _DeveloperPageState extends State<DeveloperPage> {
     }
   }
 
-  /// 打开账号页；返回之后重新读登录状态，模型是否可用跟着变。
+  /// 从账号页返回后刷新登录状态，保留尚未成功保存的模型配置。
   Future<void> _openAccount() async {
     final scope = AppScope.of(context);
     await openAccount(context);
     if (!mounted) return;
-    await _load(scope);
+    await _load(scope, reloadConfig: false);
   }
 
   /// 关闭开发者模式：入口从设置页收起，已经保存的配置继续生效。
@@ -615,17 +615,19 @@ class _DeveloperPageState extends State<DeveloperPage> {
         : LlmConfig.defaultContextWindowTokens;
   }
 
-  /// 上下文上限的几个档位：默认值、常见的长上下文档，以及表单里已经填着的值。
+  /// 只提供表单允许保存的档位，保留已保存的自定义上限。
   Map<int, String> get _windowOptions {
     final input = int.tryParse(_form.contextWindow.text.trim());
+    const smaller = LlmConfig.defaultContextWindowTokens ~/ 2;
     return {
       LlmConfig.defaultContextWindowTokens:
           '${LlmConfig.defaultContextWindowTokens}（默认）',
-      131072: '131072',
+      smaller: '$smaller',
       if (input != null &&
           input > 0 &&
+          input <= LlmConfig.maxContextWindowTokens &&
           input != LlmConfig.defaultContextWindowTokens &&
-          input != 131072)
+          input != smaller)
         input: '$input',
     };
   }
@@ -644,6 +646,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             forui.FTextField(
+              enabled: !_busy,
               control: .managed(controller: _form.model),
               label: const Text('模型名'),
               description: Text('留空使用 ${LlmConfig.defaultModel}；所选模型需要支持工具调用。'),
@@ -688,7 +691,9 @@ class _DeveloperPageState extends State<DeveloperPage> {
               label: const Text('允许上传题目图片'),
               description: const Text('请求提示、讲解或读图时发送当前图片。'),
               value: _form.allowImages,
-              onChange: (value) => setState(() => _form.setAllowImages(value)),
+              onChange: _busy
+                  ? null
+                  : (value) => setState(() => _form.setAllowImages(value)),
             ),
             if (!_signedIn) ...[
               SizedBox(height: theme.space.sm),

@@ -201,7 +201,7 @@ void main() {
       find.descendant(of: window, matching: find.byType(EditableText)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('131072').last);
+    await tester.tap(find.text('32768').last);
     await tester.pumpAndSettle();
     expect(
       tester
@@ -210,7 +210,7 @@ void main() {
           )
           .controller
           .text,
-      '131072',
+      '32768',
     );
     await tester.tap(
       find.descendant(of: window, matching: find.byType(EditableText)),
@@ -245,6 +245,16 @@ void main() {
 
     await scrollTo(tester, modelField());
     await tester.enterText(modelField(), 'zhixin-chat-preview');
+    await tester.tap(find.text('允许上传题目图片'));
+    await tester.pumpAndSettle();
+    final window = find.byType(ZhixinSelect<int>);
+    await tester.tap(
+      find.descendant(of: window, matching: find.byType(EditableText)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('32768').last);
+    await tester.pumpAndSettle();
+    await scrollTo(tester, find.widgetWithText(forui.FButton, '保存'));
     await tester.tap(find.widgetWithText(forui.FButton, '保存'));
     await settle(tester);
 
@@ -255,8 +265,46 @@ void main() {
     await settle(tester);
     expect(find.byType(DeveloperPage), findsOneWidget);
 
+    await scrollTo(tester, modelField());
+    expect(
+      tester.widget<EditableText>(modelField()).controller.text,
+      'zhixin-chat-preview',
+    );
+    expect(tester.widget<ZhixinSelect<int>>(window).value, 32768);
+    final imagesSwitch = find.ancestor(
+      of: find.text('允许上传题目图片'),
+      matching: find.byType(ZhixinSwitch),
+    );
+    expect(tester.widget<ZhixinSwitch>(imagesSwitch).value, isFalse);
+    expect(storedConfig(), isNull);
     await scrollTo(tester, find.textContaining('还没有登录，登录后可以使用'));
     expect(find.textContaining('还没有登录，登录后可以使用云端备份、同步与知新服务'), findsOneWidget);
+  });
+
+  testWidgets('登录后回到模型配置仍需主动保存，重试写入登录前的草稿', (tester) async {
+    await openDeveloper(tester);
+    await scrollTo(tester, modelField());
+    await tester.enterText(modelField(), 'zhixin-chat-preview');
+    final save = find.widgetWithText(forui.FButton, '保存');
+    await tester.tap(save);
+    await waitFor(tester, find.byType(AccountPage));
+    await settle(tester);
+    await tester.runAsync(
+      () => scope!.accountServices.account.register(
+        identifier: 'developer@example.com',
+        password: 'password123',
+        code: '123456',
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await scrollTo(tester, save);
+    expect(storedConfig(), isNull);
+    expect(find.textContaining('还没有登录，登录后可以使用'), findsNothing);
+    await tester.tap(save);
+    await waitFor(tester, find.textContaining('模型配置已保存'));
+    expect(storedConfig()?['model'], 'zhixin-chat-preview');
+    await clearToasts(tester);
   });
 
   testWidgets('保存失败时说明留在模型一栏，已经保存的配置没有被替换', (tester) async {
