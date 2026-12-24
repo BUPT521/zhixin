@@ -211,17 +211,19 @@ class AccountActions {
 
   AccountActionState _state = AccountActionState.idle;
   Timer? _ticker;
+  bool _disposed = false;
 
   AccountActionState get state => _state;
 
   void dispose() {
+    _disposed = true;
     _ticker?.cancel();
     _ticker = null;
     onChanged = null;
   }
 
   void _set(AccountActionState next) {
-    if (next == _state) return;
+    if (_disposed || next == _state) return;
     _state = next;
     onChanged?.call();
   }
@@ -261,6 +263,8 @@ class AccountActions {
       return;
     }
     _set(_state.withResendWait(seconds));
+    // 发码请求可能在离开账号页之后才完成，不能重新启动已取消的倒计时。
+    if (_disposed) return;
     // 收信预算用完时要等几个小时，按秒刷新只会白白唤醒页面，长等待按半分钟走。
     final step = seconds > 120 ? 30 : 1;
     _ticker = Timer.periodic(Duration(seconds: step), (timer) {

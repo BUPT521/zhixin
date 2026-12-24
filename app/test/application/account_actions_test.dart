@@ -1,5 +1,6 @@
 // 账号页的操作状态、顺序与影响说明只有一份（审查条目 A30）。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +72,29 @@ void main() {
     expect(actions.state.codeSent, isTrue);
     expect(actions.state.cooling, isTrue);
     expect(actions.state.resendWait, AccountActions.resendCooldownSeconds);
+  });
+
+  test('发码途中离开账号页，成功回包不再启动重发倒计时', () async {
+    final timers = <Timer>[];
+    final result = await runZoned(
+      () {
+        final pending = actions.sendResetCode(identifier: email);
+        actions.dispose();
+        return pending;
+      },
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createPeriodicTimer(zone, duration, callback);
+          timers.add(timer);
+          return timer;
+        },
+      ),
+    );
+    expect(timers.where((timer) => timer.isActive), isEmpty);
+    expect(result.failed, isFalse);
+    expect(server.codeFor(email, 'reset_password'), isNotNull);
+    expect(actions.state.codeSent, isFalse);
+    expect(actions.state.cooling, isFalse);
   });
 
   test('切换登录与找回密码时分别清掉冷却与验证码标记，操作状态随之复位', () async {
