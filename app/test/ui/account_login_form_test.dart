@@ -178,6 +178,32 @@ void main() {
     expect(find.text('两次输入的密码不一致'), findsNothing, reason: '切回登录之后上一条注册的说明不再成立');
   });
 
+  testWidgets('修改注册密码使其与确认密码一致时立即清除不一致提示', (tester) async {
+    final identifier = TextEditingController(text: 'student@example.com');
+    addTearDown(identifier.dispose);
+    await tester.pumpWidget(_host(AccountLoginForm(identifier: identifier)));
+    await tester.pumpAndSettle();
+    await _openRegister(tester);
+
+    final fields = find.byType(EditableText);
+    final mismatch = find.text('两次输入的密码不一致');
+    await tester.enterText(fields.at(2), 'password123');
+    await tester.enterText(fields.at(3), 'password124');
+    await tester.tap(find.widgetWithText(forui.FButton, '注册'));
+    await tester.pumpAndSettle();
+    expect(mismatch, findsOneWidget);
+
+    await tester.enterText(fields.at(2), 'password12');
+    await tester.pumpAndSettle();
+    expect(mismatch, findsOneWidget);
+    await tester.enterText(fields.at(2), 'password124');
+    await tester.pumpAndSettle();
+    expect(mismatch, findsNothing);
+    await tester.tap(find.widgetWithText(forui.FButton, '注册'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('先点“获取验证码”'), findsOneWidget);
+  });
+
   testWidgets('注册没有填验证码时在提交之前说明写在验证码一栏', (tester) async {
     final identifier = TextEditingController(text: 'student@bupt.cn');
     addTearDown(identifier.dispose);

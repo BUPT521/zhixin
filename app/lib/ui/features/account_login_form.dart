@@ -593,10 +593,14 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 ],
                 textInputAction: register ? .next : .done,
                 enabled: !busy,
-                onChanged: (_) {
-                  if (_passwordError != null || _error != null) {
+                onChanged: (value) {
+                  // 两次密码不一致时，用户也可以改第一栏来纠正。
+                  final matched =
+                      _confirmationError != null && value == _confirmation.text;
+                  if (_passwordError != null || _error != null || matched) {
                     setState(() {
                       _passwordError = null;
+                      if (matched) _confirmationError = null;
                       _error = null;
                     });
                   }
