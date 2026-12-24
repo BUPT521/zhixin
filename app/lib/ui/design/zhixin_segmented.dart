@@ -49,6 +49,8 @@ class ZhixinSegmented<T> extends StatefulWidget {
 
 class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     with TickerProviderStateMixin {
+  (int, double, TextScaler)? _scrollLayout;
+
   int get _selectedIndex =>
       widget.segments.indexWhere((s) => s.value == widget.selected);
 
@@ -109,6 +111,11 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
             );
         final index = _selectedIndex;
         final continuous = fits && index >= 0;
+        final layout = fits
+            ? null
+            : (index, constraints.maxWidth, MediaQuery.textScalerOf(context));
+        final reveal = layout != _scrollLayout;
+        _scrollLayout = layout;
 
         final children = [
           for (final (i, segment) in widget.segments.indexed)
@@ -119,6 +126,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
               index: i,
               expand: fits,
               continuous: continuous,
+              reveal: reveal && i == index,
             ),
         ];
         final row = Row(
@@ -288,6 +296,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     required int index,
     required bool expand,
     required bool continuous,
+    required bool reveal,
   }) {
     final isSelected = segment.value == widget.selected;
     final activeColor = theme.colors.primary;
@@ -410,7 +419,22 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
               ),
       ),
     );
-    return expand ? Expanded(child: child) : child;
+    if (expand) return Expanded(child: child);
+    return Builder(
+      builder: (context) {
+        // 仅选中项或布局变化时定位，保留手动滚动位置，也不滚动外层页面。
+        if (reveal) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!context.mounted) return;
+            final target = context.findRenderObject();
+            if (target == null || !target.attached) return;
+            Scrollable.of(context).position
+                .ensureVisible(target, alignment: 0.5);
+          });
+        }
+        return child;
+      },
+    );
   }
 }
 

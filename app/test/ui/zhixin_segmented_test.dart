@@ -17,6 +17,49 @@ double _scaleOf(WidgetTester tester, Finder finder) => tester
     .value;
 
 void main() {
+  testWidgets('窄屏首次显示和外部切换时选中项可见，普通重建保留手动滚动', (tester) async {
+    Future<void> show(int selected, double width) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: zhixinTheme,
+          home: forui.FTheme(
+            data: zhixinForuiTheme,
+            child: Scaffold(
+              body: SizedBox(
+                width: width,
+                child: ZhixinSegmented<int>(
+                  segments: const [
+                    ZhixinSegment(value: 0, label: '最近讨论'),
+                    ZhixinSegment(value: 1, label: '学习材料'),
+                    ZhixinSegment(value: 2, label: '待复习题目'),
+                  ],
+                  selected: selected,
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(2, 150);
+    expect(find.text('待复习题目').hitTestable(), findsOneWidget);
+    await show(0, 150);
+    expect(find.text('最近讨论').hitTestable(), findsOneWidget);
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(-300, 0),
+    );
+    await tester.pumpAndSettle();
+    await show(0, 150);
+    expect(find.text('待复习题目').hitTestable(), findsOneWidget);
+    await show(2, 580);
+    await show(2, 130);
+    expect(find.text('待复习题目').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('按下未选中的页签时收缩，选中的一项按下不收缩', (tester) async {
     var selected = '学习记录';
     await tester.pumpWidget(
