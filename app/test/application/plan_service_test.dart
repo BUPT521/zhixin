@@ -84,7 +84,8 @@ void main() {
     final tasks = TaskRepository(rig.db);
     final questions = QuestionRepository(rig.db);
     final policy = TimePolicy(clock: () => DateTime.utc(2026, 11, 10, 10));
-    final service = _service(rig, policy: policy);
+    final receipts = ActionReceiptRepository(rig.db);
+    final service = _service(rig, policy: policy, receipts: receipts);
 
     final item = await tasks.createItem(
       title: '旧标题',
@@ -104,6 +105,21 @@ void main() {
     expect(saved.title, '新标题');
     expect(saved.questionId, questionId);
     expect(saved.startAt, startAt);
+    final same = await service.updateItem(
+      id: item,
+      title: '新标题',
+      startAt: startAt,
+    );
+    expect(same.changed, isFalse);
+    expect(await receipts.active(), hasLength(1));
+    await UndoService(
+      receipts: receipts,
+      transactions: rig.transactions,
+    ).undoReceipt(edited.receiptId!);
+    final restored = (await tasks.byId(item))!;
+    expect(restored.title, '旧标题');
+    expect(restored.questionId, isNull);
+    expect(restored.startAt, DateTime.utc(2026, 11, 12));
   });
 
   test('删除事项后从安排里消失，撤销删除把它放回来', () async {

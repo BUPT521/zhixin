@@ -169,10 +169,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('修改待办把名称写回，没有开始时间的保持空', (tester) async {
+  testWidgets('修改待办名称保留关联题目和空开始时间，支持撤销', (tester) async {
     await openScope(tester);
+    final questionId = (await tester.runAsync(
+      () => scope!.testing.questions.create(stem: '求条件概率'),
+    ))!;
     final id = (await tester.runAsync(
-      () => scope!.testing.tasks.createItem(title: '旧名称'),
+      () =>
+          scope!.testing.tasks.createItem(title: '旧名称', questionId: questionId),
     ))!;
     final saved = await readItem(tester, id);
     await pushHost(tester, {
@@ -189,7 +193,15 @@ void main() {
     final updated = await readItem(tester, id);
     expect(updated!.title, '整理第三章');
     expect(updated.startAt, isNull);
+    expect(updated.questionId, questionId);
     expect(find.text('修改待办'), findsNothing);
+    expect(find.text('已修改待办'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await settlePlan(tester);
+    final restored = (await readItem(tester, id))!;
+    expect(restored.title, '旧名称');
+    expect(restored.questionId, questionId);
+    await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
 

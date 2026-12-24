@@ -169,11 +169,25 @@ class PlanService {
     return transactions.run((txn) async {
       final current = await tasks.byId(id, transaction: txn);
       if (current == null) return const WriteResult.skipped('这条待办已不存在');
+      final target = questionId == current.questionId ? null : questionId;
+      if (current.title == title.trim() &&
+          current.startAt == startAt &&
+          target == null) {
+        return const WriteResult.skipped('待办没有变化');
+      }
+      final undo = UndoChanges(txn);
+      await undo.capture('plan_item', id, only: {'title', 'start_at'});
       await tasks.updateItem(
         id,
         title: title,
-        questionId: questionId,
+        questionId: target,
         startAt: startAt,
+        transaction: txn,
+      );
+      await receipts?.create(
+        actionKind: 'edit_plan_item',
+        summary: '修改待办：${title.trim()}',
+        undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
       return txn.result();

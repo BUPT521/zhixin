@@ -282,9 +282,12 @@ class TaskRepository {
         id,
       ),
     );
-    await links.replaceLinks(txn, 'plan_item', id, 'about', {
-      if (questionId != null) ('question', questionId),
-    });
+    // 名称和时间编辑不涉及关联，保留已有的题目、材料等全部目标。
+    if (questionId != null) {
+      await links.replaceLinks(txn, 'plan_item', id, 'about', {
+        ('question', questionId),
+      });
+    }
   });
 
   Future<void> linkQuestion(
