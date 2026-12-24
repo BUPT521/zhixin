@@ -487,8 +487,8 @@ void main() {
     expect(const AccountConfigException('请先开启开发者模式').toString(), '请先开启开发者模式');
   });
 
-  test('DNS 失败、503 与 500 清除新建刷新标识，超过 45 秒仍保留 30 天会话', () async {
-    for (final mode in ['dns', '503', '500']) {
+  test('DNS 失败或轮换前限流时清除新建刷新标识，超过 45 秒仍可恢复会话', () async {
+    for (final mode in ['dns', '429']) {
       final server = FakeServer();
       final backend = server.client;
       addTearDown(backend.close);
@@ -502,8 +502,8 @@ void main() {
               throw const SocketException('Failed host lookup: server.test');
             }
             return http.Response(
-              jsonEncode({'code': mode == '503' ? 'unavailable' : 'internal'}),
-              mode == '503' ? 503 : 500,
+              jsonEncode({'code': 'rate_limited'}),
+              429,
               headers: {'content-type': 'application/problem+json'},
             );
           }
@@ -589,47 +589,52 @@ void main() {
     expect((await service.store.read())!.refreshRequestId, isNull);
   });
 
-  test('502 与先出现不确定失败后的 DNS 失败仍保留刷新标识', () async {
-    // 502 可能发生在反向代理已转发轮换之后，必须保留标识。
-    final server = FakeServer();
-    final backend = server.client;
-    addTearDown(backend.close);
-    var step = 0;
-    final client = MockClient((request) async {
-      if (request.url.path == '/v1/auth/refresh') {
-        step++;
-        if (step == 1) {
-          return http.Response('Bad Gateway', 502);
+  for (final status in [500, 502, 503, 504]) {
+    test('令牌已轮换但客户端收到 $status，窗口内仍能按原标识恢复', () async {
+      final server = FakeServer();
+      final backend = server.client;
+      addTearDown(backend.close);
+      var loseResponse = true;
+      final client = MockClient((request) async {
+        final forwarded = http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = request.bodyBytes;
+        final response = await http.Response.fromStream(
+          await backend.send(forwarded),
+        );
+        if (loseResponse && request.url.path == '/v1/auth/refresh') {
+          expect(response.statusCode, 200);
+          loseResponse = false;
+          return http.Response('Upstream error', status);
         }
-      }
-      final forwarded = http.Request(request.method, request.url)
-        ..headers.addAll(request.headers)
-        ..bodyBytes = request.bodyBytes;
-      return http.Response.fromStream(await backend.send(forwarded));
+        return response;
+      });
+      addTearDown(client.close);
+      var clock = DateTime.now();
+      final service = build(client: client, now: () => clock);
+      await service.setServerBaseUrl('http://server.test');
+      await service.register(
+        identifier: email,
+        password: password,
+        code: '123456',
+      );
+      clock = clock.add(const Duration(hours: 2));
+      await expectLater(
+        service.quota(),
+        throwsA(isA<ServerProblem>().having((e) => e.status, 'status', status)),
+      );
+      final first = server.refreshRequests.single;
+      expect(first.requestId, isNotEmpty);
+      expect((await service.store.read())!.refreshRequestId, first.requestId);
+      clock = clock.add(const Duration(seconds: 10));
+      expect((await service.quota()).freePoints, 40);
+      expect(server.refreshRequests, [first, first]);
+      expect((await service.store.read())!.refreshRequestId, isNull);
     });
-    addTearDown(client.close);
+  }
 
+  test('先出现不确定失败后，重试遇到 DNS 失败仍保留刷新标识', () async {
     var clock = DateTime.now();
-    final store = AccountStore(MemorySecretStore());
-    final service = AccountService(
-      store: store,
-      devicePreferences: devicePreferences,
-      syncPreferences: syncPreferences,
-      now: () => clock,
-      clientFactory: (baseUrl) =>
-          ServerClient(baseUrl: baseUrl, httpClient: client),
-    );
-    services.add(service);
-    await service.setServerBaseUrl('http://server.test');
-    await service.register(
-      identifier: 'bad-gateway@example.com',
-      password: password,
-      code: '123456',
-    );
-    clock = clock.add(const Duration(hours: 2));
-    await expectLater(service.quota(), throwsA(isA<ServerProblem>()));
-    expect((await store.read())!.refreshRequestId, isNotNull);
-
     // 已有挂起标识时，即便重试遭遇 DNS 失败也不得清除。
     final dnsServer = FakeServer();
     final dnsBackend = dnsServer.client;
@@ -660,6 +665,7 @@ void main() {
           ServerClient(baseUrl: baseUrl, httpClient: dnsClient),
     );
     services.add(dnsService);
+    await dnsService.setServerBaseUrl('http://server.test');
     await dnsService.register(
       identifier: 'mixed-refresh@example.com',
       password: password,

@@ -1009,7 +1009,6 @@ class AccountService {
         );
       }
 
-      var sawAmbiguousAttempt = !pending.created;
       ServerTokens tokens;
       try {
         final firstTimeout = attemptTimeout();
@@ -1020,11 +1019,10 @@ class AccountService {
         tokens = await attempt(firstTimeout!);
       } on ServerProblem catch (error) {
         if (error.isUnauthorized) rethrow;
-        if (!sawAmbiguousAttempt && _isNonRotatingRefreshError(error)) {
+        if (pending.created && _isNonRotatingRefreshError(error)) {
           await _clearPendingRefresh(epoch, current, pending.requestId);
           rethrow;
         }
-        sawAmbiguousAttempt = true;
         if (error.code != 'offline') rethrow;
         final retryTimeout = attemptTimeout();
         if (retryTimeout == Duration.zero) rethrow;
@@ -1060,10 +1058,13 @@ class AccountService {
 
   /// 确认本次失败没有在服务端轮换刷新令牌：请求尚未发出，或服务端在轮换前拒绝。
   ///
-  /// 502/504 等反向代理错误仍按不确定处理，保留刷新标识以避免误触发盗用撤销。
+  /// 服务端提交轮换后，数据库回执或代理转发仍可能失败。任何 5xx 都不能证明
+  /// 旧令牌尚未使用，窗口内重试必须保留原标识（ADR-0028）。
   static bool _isNonRotatingRefreshError(ServerProblem error) {
-    if (error.code == 'offline') return error.extra['unsent'] == true;
-    return const {400, 403, 429, 500, 503}.contains(error.status);
+    if (error.status == 0) {
+      return error.code == 'offline' && error.extra['unsent'] == true;
+    }
+    return const {400, 403, 429}.contains(error.status);
   }
 
   Future<void> _clearPendingRefresh(
