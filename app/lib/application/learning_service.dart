@@ -19,6 +19,7 @@ import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
 import '../domain/rules/read_visibility.dart';
+import '../domain/rules/text.dart';
 import 'answer_outcome.dart';
 import 'answer_pipeline.dart';
 import 'answer_storage.dart';
@@ -974,9 +975,7 @@ class LearningService {
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) return const WriteResult.skipped('这道题已经不在');
       final stem = question.stem.trim();
-      final label = stem.isEmpty
-          ? '图片题'
-          : (stem.length > 20 ? '${stem.substring(0, 20)}…' : stem);
+      final label = stem.isEmpty ? '图片题' : truncateCodePoints(stem, 20);
       final undo = UndoChanges(txn);
       await undo.captureTree('question', questionId, only: {'deleted_at'});
       await questions.delete(questionId, transaction: txn);

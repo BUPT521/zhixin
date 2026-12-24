@@ -99,6 +99,16 @@ Future<_Rig> _buildRig({TimePolicy Function()? policy}) async {
 }
 
 void main() {
+  test('删除回执按码位截取题干，保留第 20 位的数学符号', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final prefix = '题' * 19;
+    final id = await rig.questions.create(stem: '$prefix𝑥²');
+    await rig.learning.deleteQuestion(id);
+    final receipt = (await rig.learning.receipts.active()).single;
+    expect(receipt.summary, '删除题目：$prefix𝑥…');
+  });
+
   test('记录筛选条件只在设置了某一项时生效，复制时保留其余条件', () {
     const none = RecordsFilter.none;
     expect(none.isActive, isFalse);

@@ -13,6 +13,7 @@ import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../data/repository/trash_repository.dart';
 import '../domain/rules/attachments.dart';
+import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
 import 'user_failure.dart';
@@ -390,7 +391,7 @@ class TrashService {
 
 String _firstLine(String text) {
   final trimmed = text.trim();
-  final index = trimmed.indexOf('\n');
+  final index = trimmed.indexOf(RegExp(r'[\r\n]'));
   final line = index < 0 ? trimmed : trimmed.substring(0, index);
-  return line.length > 40 ? '${line.substring(0, 40)}…' : line;
+  return truncateCodePoints(line, 40);
 }

@@ -125,6 +125,18 @@ Future<List<Map<String, Object?>>> _orphanOutbox(TestRig rig) async {
 }
 
 void main() {
+  test('题目标题按码位截取首行，保留边界处的数学符号', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final prefix = '题' * 39;
+    final id = await questions.create(stem: '$prefix𝑥\r\n第二行');
+    await questions.delete(id);
+    final entry = (await _service(rig, clock).entries()).single;
+    expect(entry.title, '$prefix𝑥');
+  });
+
   test('旧条目不能清理已还原的题目，也不能还原或清理第二次删除的题目', () async {
     final clock = MutableTestClock();
     final rig = await openTestRig(clock: clock.call);
