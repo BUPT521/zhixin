@@ -14,10 +14,14 @@ void main() {
   testWidgets('回答下的复制把正文写进剪贴板，按钮短暂显示已复制再恢复', (tester) async {
     await openApp(tester, size: const Size(390, 900));
     final copied = <String>[];
+    var attempts = 0;
     final messenger = tester.binding.defaultBinaryMessenger;
     // 剪贴板是平台能力，用例只关心写进去的正文，因此在这里接住调用。
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') {
+        if (++attempts == 1) {
+          throw PlatformException(code: 'clipboard_unavailable');
+        }
         copied.add(call.arguments['text'] as String);
       }
       return null;
@@ -52,6 +56,13 @@ void main() {
     final copy = find.descendant(of: reply, matching: find.text('复制'));
     final done = find.descendant(of: reply, matching: find.text('已复制'));
     expect(copy, findsOneWidget);
+
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(find.text('复制失败，请重试'), findsOneWidget);
+    expect(done, findsNothing);
+    expect(copied, isEmpty);
+    await clearToasts(tester);
 
     await tester.tap(copy);
     await tester.pump();

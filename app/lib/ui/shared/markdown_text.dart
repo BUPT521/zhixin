@@ -484,6 +484,27 @@ class MarkdownText extends StatelessWidget {
     );
   }
 
+  Future<void> _copyFromSheet(
+    BuildContext context,
+    BuildContext sheet,
+    String text,
+    String success,
+  ) async {
+    final route = ModalRoute.of(sheet);
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      if (sheet.mounted && route?.isCurrent == true) {
+        _notice(sheet, '复制失败，请重试');
+      }
+      return;
+    }
+    // 系统写入期间用户可能已经关闭面板，不能再退出上一个页面。
+    if (!sheet.mounted || route?.isCurrent != true) return;
+    Navigator.of(sheet).pop();
+    if (context.mounted) _notice(context, success);
+  }
+
   Future<void> _showSourceTagSheet(
     BuildContext context,
     String id,
@@ -528,13 +549,12 @@ class MarkdownText extends StatelessWidget {
                   Expanded(
                     child: forui.FButton(
                       variant: forui.FButtonVariant.secondary,
-                      onPress: () async {
-                        await Clipboard.setData(ClipboardData(text: trimmed));
-                        if (sheetContext.mounted) {
-                          Navigator.of(sheetContext).pop();
-                        }
-                        if (context.mounted) _notice(context, '已复制链接');
-                      },
+                      onPress: () => _copyFromSheet(
+                        context,
+                        sheetContext,
+                        trimmed,
+                        '已复制链接',
+                      ),
                       child: const Text('复制链接'),
                     ),
                   ),
@@ -609,11 +629,8 @@ class MarkdownText extends StatelessWidget {
               SizedBox(height: theme.space.md),
               forui.FButton(
                 variant: forui.FButtonVariant.secondary,
-                onPress: () async {
-                  await Clipboard.setData(ClipboardData(text: text));
-                  if (sheetContext.mounted) Navigator.of(sheetContext).pop();
-                  if (context.mounted) _notice(context, '已复制脚注内容');
-                },
+                onPress: () =>
+                    _copyFromSheet(context, sheetContext, text, '已复制脚注内容'),
                 child: const Text('复制内容'),
               ),
             ],
@@ -697,13 +714,12 @@ class MarkdownText extends StatelessWidget {
                 children: [
                   Expanded(
                     child: forui.FButton(
-                      onPress: () async {
-                        await Clipboard.setData(ClipboardData(text: source));
-                        if (sheetContext.mounted) {
-                          Navigator.of(sheetContext).pop();
-                        }
-                        if (context.mounted) _notice(context, '已复制 LaTeX');
-                      },
+                      onPress: () => _copyFromSheet(
+                        context,
+                        sheetContext,
+                        source,
+                        '已复制 LaTeX',
+                      ),
                       child: const Text('复制 LaTeX'),
                     ),
                   ),
@@ -712,13 +728,12 @@ class MarkdownText extends StatelessWidget {
                     Expanded(
                       child: forui.FButton(
                         variant: forui.FButtonVariant.secondary,
-                        onPress: () async {
-                          await Clipboard.setData(ClipboardData(text: tapped));
-                          if (sheetContext.mounted) {
-                            Navigator.of(sheetContext).pop();
-                          }
-                          if (context.mounted) _notice(context, '已复制选中部分');
-                        },
+                        onPress: () => _copyFromSheet(
+                          context,
+                          sheetContext,
+                          tapped,
+                          '已复制选中部分',
+                        ),
                         child: const Text('复制部分'),
                       ),
                     ),

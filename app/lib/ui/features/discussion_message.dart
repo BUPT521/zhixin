@@ -348,11 +348,24 @@ class _CopyReplyButton extends StatefulWidget {
 
 class _CopyReplyButtonState extends State<_CopyReplyButton> {
   bool _copied = false;
+  bool _copying = false;
 
   Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: widget.text));
-    ZhixinHaptics.selection();
+    if (_copying) return;
+    _copying = true;
+    try {
+      await Clipboard.setData(ClipboardData(text: widget.text));
+    } catch (_) {
+      if (mounted) {
+        setState(() => _copied = false);
+        showToast(context, '复制失败，请重试');
+      }
+      return;
+    } finally {
+      _copying = false;
+    }
     if (!mounted) return;
+    ZhixinHaptics.selection();
     setState(() => _copied = true);
     showToast(context, widget.toastMessage);
     await Future<void>.delayed(const Duration(seconds: 2));

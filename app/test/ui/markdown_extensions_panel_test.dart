@@ -167,9 +167,13 @@ void main() {
 
   testWidgets('引用面板复制链接后关闭并提示，打开链接交给系统', (tester) async {
     final copied = <String>[];
+    var attempts = 0;
     var launched = <String>[];
     _messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') {
+        if (++attempts == 1) {
+          throw PlatformException(code: 'clipboard_unavailable');
+        }
         copied.add(call.arguments['text'] as String);
       }
       return null;
@@ -191,6 +195,11 @@ void main() {
 
     await tester.tap(_sourceTag(1));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('复制链接'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制失败，请重试'), findsOneWidget);
+    expect(find.text('引用 [1]'), findsOneWidget);
+    expect(copied, isEmpty);
     await tester.tap(find.text('复制链接'));
     await tester.pumpAndSettle();
     expect(copied, ['https://example.com/doc']);
