@@ -500,6 +500,7 @@ class _NowPageState extends State<NowPage>
           action: NowTextLink(
             key: const ValueKey('now-todo-add'),
             label: '添加',
+            semanticsLabel: '添加待办',
             onPressed: () => unawaited(TodoActions.add(context)),
           ),
         ),
@@ -580,6 +581,7 @@ class _NowPageState extends State<NowPage>
           action: NowTextLink(
             key: const ValueKey('now-recent-all'),
             label: '全部',
+            semanticsLabel: '查看全部讨论',
             onPressed: widget.onOpenDiscussions,
           ),
         ),

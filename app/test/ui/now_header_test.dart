@@ -20,6 +20,12 @@ void main() {
 
     expect(find.byType(NowPage), findsOneWidget);
     expect(find.byKey(const ValueKey('now-search')), findsOneWidget);
+    for (final label in ['查找讨论、材料、题目与记忆', '添加内容', '拍题']) {
+      expect(
+        tester.getSemantics(find.bySemanticsLabel(label)),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+    }
     expect(find.text(tabDialogue), findsWidgets);
     expect(find.text('知新'), findsNothing);
     expect(find.byKey(const ValueKey('now-persona-avatar')), findsNothing);

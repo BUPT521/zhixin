@@ -127,8 +127,10 @@ class NowSearchPill extends StatelessWidget {
     final colors = theme.colors;
     final style = theme.text.control.copyWith(color: colors.onSurfaceVariant);
     return Semantics(
+      container: true,
       button: true,
       label: '查找讨论、材料、题目与记忆',
+      onTap: onPressed,
       excludeSemantics: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: maxWidth),
@@ -220,18 +222,26 @@ class NowSectionHeader extends StatelessWidget {
 
 /// 区块标题右侧的文字入口，例如“添加”；可点区域高 44。
 class NowTextLink extends StatelessWidget {
-  const NowTextLink({super.key, required this.label, required this.onPressed});
+  const NowTextLink({
+    super.key,
+    required this.label,
+    required this.semanticsLabel,
+    required this.onPressed,
+  });
 
   final String label;
+  final String semanticsLabel;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return Semantics(
+      container: true,
       button: true,
       enabled: onPressed != null,
-      label: label,
+      label: semanticsLabel,
+      onTap: onPressed,
       excludeSemantics: true,
       child: forui.FTappable.static(
         onPress: onPressed,
@@ -906,9 +916,11 @@ class _ComposerIconButton extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     return Semantics(
+      container: true,
       button: true,
       enabled: onPressed != null,
       label: tooltip,
+      onTap: onPressed,
       excludeSemantics: true,
       child: PressFeedback.scale(
         enabled: onPressed != null,

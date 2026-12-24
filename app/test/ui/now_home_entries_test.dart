@@ -243,6 +243,11 @@ void main() {
     expect(find.byKey(const ValueKey('now-todo-add')), findsOneWidget);
     // 没有讨论时最近讨论整节不出现。
     expect(find.byKey(const ValueKey('now-recent-section')), findsNothing);
+    tester.semantics.tap(find.semantics.byLabel('添加待办'));
+    await settle(tester);
+    expect(find.text('新建待办'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -292,6 +297,10 @@ void main() {
     await settle(tester);
 
     expect(find.byKey(const ValueKey('now-recent-section')), findsOneWidget);
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('查看全部讨论')),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
     await tester.tap(find.byKey(const ValueKey('now-recent-all')));
     await settle(tester);
 
