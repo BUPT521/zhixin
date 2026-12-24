@@ -65,7 +65,7 @@ Future<void> showDiscussionSourceSheet(
                     title: '当前页还没有原文',
                     description: '补充原文后，可以在这里查看这一页。',
                     action: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
                       onPress: openFull,
                       child: const Text('打开完整材料'),
@@ -77,7 +77,7 @@ Future<void> showDiscussionSourceSheet(
                   Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
                       onPress: openFull,
                       child: const Text('打开完整材料'),

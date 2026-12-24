@@ -57,7 +57,7 @@ class _Palette {
   Color get onError => neutral.onError;
 
   /// 代码块与分段轨道、标签底共用 [_NeutralPalette.raised]；表单输入框与选择框
-  /// 另取更贴近卡片的 [_NeutralPalette.field]。
+  /// 另取更深一档的 [_NeutralPalette.field]。
   Color get code => neutral.raised;
 }
 

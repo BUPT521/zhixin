@@ -715,7 +715,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
         if (_hasTextContent) ...[
           SizedBox(height: theme.space.sm),
           forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.max,
             onPress: _saving ? null : _saveMaterial,
             prefix: _saving

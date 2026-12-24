@@ -89,7 +89,7 @@ class _SyncConflictsBody extends StatelessWidget {
             forui.FButton(
               key: const ValueKey('sync-conflicts-ignore'),
               mainAxisSize: MainAxisSize.min,
-              variant: forui.FButtonVariant.outline,
+              variant: forui.FButtonVariant.secondary,
               onPress: () =>
                   Navigator.of(context).pop(SyncConflictsAction.ignore),
               child: const Text('忽略全部'),

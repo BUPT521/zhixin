@@ -43,6 +43,7 @@ import 'library_detail_pane.dart';
 import '../shared/tab_aware_state.dart';
 import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart';
+import '../design/zhixin_chip.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_list_actions.dart';
@@ -1090,7 +1091,7 @@ class _RecordsPageState extends State<RecordsPage>
         // 切回来不再整棵重建、不再重读。首次进入某页签时才把它建出来。
         child: Column(
           children: [
-            _goalBar(theme),
+            _goalBar(),
             Expanded(
               child: TabSlideStack(
                 index: switch (_tab) {
@@ -1117,124 +1118,101 @@ class _RecordsPageState extends State<RecordsPage>
   /// 标签筛选条：全部标签、各标签与新建；横向可滑。
   ///
   /// 点未选中的标签＝筛选三个页签；点已选中的标签或长按任一标签＝打开标签操作面板。
-  Widget _goalBar(ZhixinTheme theme) {
+  Widget _goalBar() {
     final active = _activeGoals;
     final compact = _compactViewport;
-    return SizedBox(
-      height: compact ? 38 : 52,
-      child: ListView(
-        key: const ValueKey('records-goal-bar'),
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(
-          horizontal: theme.space.page,
-          vertical: compact ? 0 : 4,
+    return ZhixinChipBar(
+      key: const ValueKey('records-goal-bar'),
+      children: [
+        ZhixinChip(
+          key: const ValueKey('records-goal-chip-all'),
+          label: '全部标签',
+          selected: _goalId == null,
+          exclusive: true,
+          dense: compact,
+          onPressed: () => _selectGoal(null),
         ),
-        children: [
-          _GoalChip(
-            key: const ValueKey('records-goal-chip-all'),
-            label: '全部标签',
-            selected: _goalId == null,
+        for (final goal in active)
+          ZhixinChip(
+            key: ValueKey('records-goal-chip-${goal.id}'),
+            label: goal.title,
+            selected: _goalId == goal.id,
+            exclusive: true,
             dense: compact,
-            onTap: () => _selectGoal(null),
+            semanticsLabel: _goalId == goal.id
+                ? '${goal.title}，再点打开标签操作'
+                : null,
+            onPressed: () {
+              if (_goalId == goal.id) {
+                unawaited(_openGoal(goal.id));
+              } else {
+                _selectGoal(goal.id);
+              }
+            },
+            onLongPress: () => _openGoal(goal.id),
           ),
-          for (final goal in active) ...[
-            const SizedBox(width: 8),
-            _GoalChip(
-              key: ValueKey('records-goal-chip-${goal.id}'),
-              label: goal.title,
-              selected: _goalId == goal.id,
-              dense: compact,
-              onTap: () {
-                if (_goalId == goal.id) {
-                  unawaited(_openGoal(goal.id));
-                } else {
-                  _selectGoal(goal.id);
-                }
-              },
-              onLongPress: () => _openGoal(goal.id),
-            ),
-          ],
-          const SizedBox(width: 8),
-          _GoalChip(
-            key: const ValueKey('records-goal-chip-add'),
-            label: '新建标签',
-            icon: FLucideIcons.plus,
-            dense: compact,
-            onTap: _addGoal,
-          ),
-          // 高度不足时不再单独占一行放题目筛选，接在标签条后面横向滑动可达。
-          if (compact && _tab == RecordsTab.questions) ...[
-            const SizedBox(width: 12),
-            ..._questionFilters(theme, dense: true),
-          ],
-          const SizedBox(width: 8),
-          _GoalChip(
-            key: const ValueKey('records-manage-tags'),
-            label: '管理标签与掌握度',
-            dense: compact,
-            onTap: _manageTags,
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _questionFilters(ZhixinTheme theme, {bool dense = false}) {
-    return [
-      _FilterTrigger(
-        key: const ValueKey('records-filter-tag'),
-        label: _tagId ?? '标签',
-        active: _tagId != null,
-        dense: dense,
-        onTap: _openTagSheet,
-      ),
-      SizedBox(width: theme.space.lg),
-      _FilterTrigger(
-        key: const ValueKey('records-filter-mastery'),
-        label: _mastery?.label ?? '掌握度',
-        active: _mastery != null,
-        dense: dense,
-        onTap: _openMasterySheet,
-      ),
-      SizedBox(width: theme.space.lg),
-      _FilterTrigger(
-        key: const ValueKey('records-filter-due'),
-        label: _due?.label ?? '到期',
-        active: _due != null,
-        dense: dense,
-        onTap: _openDueSheet,
-      ),
-      if (_hasInlineFilter) ...[
-        SizedBox(width: theme.space.lg),
-        Center(
-          child: _TextAction(
-            key: const ValueKey('records-filter-clear'),
-            label: '清除',
-            dense: dense,
-            onTap: _clearInlineFilters,
-          ),
+        ZhixinChip(
+          key: const ValueKey('records-goal-chip-add'),
+          label: '新建标签',
+          icon: FLucideIcons.plus,
+          dense: compact,
+          onPressed: _addGoal,
+        ),
+        // 高度不足时不再单独占一行放题目筛选，接在标签条后面横向滑动可达。
+        if (compact && _tab == RecordsTab.questions)
+          ..._questionFilters(dense: true),
+        ZhixinChip(
+          key: const ValueKey('records-manage-tags'),
+          label: '管理标签与掌握度',
+          dense: compact,
+          onPressed: _manageTags,
         ),
       ],
-    ];
-  }
-
-  /// 题目页签的行内筛选入口：标签、掌握度与到期。
-  Widget _questionFilterRow(ZhixinTheme theme) {
-    return SizedBox(
-      height: 44,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-        children: _questionFilters(theme),
-      ),
     );
   }
+
+  /// 题目页签特有的筛选：标签、掌握度与到期，筛过之后末尾多一枚“清除”。
+  List<Widget> _questionFilters({bool dense = false}) => [
+    ZhixinChip(
+      key: const ValueKey('records-filter-tag'),
+      label: _tagId ?? '标签',
+      selected: _tagId != null,
+      menu: true,
+      dense: dense,
+      onPressed: _openTagSheet,
+    ),
+    ZhixinChip(
+      key: const ValueKey('records-filter-mastery'),
+      label: _mastery?.label ?? '掌握度',
+      selected: _mastery != null,
+      menu: true,
+      dense: dense,
+      onPressed: _openMasterySheet,
+    ),
+    ZhixinChip(
+      key: const ValueKey('records-filter-due'),
+      label: _due?.label ?? '到期',
+      selected: _due != null,
+      menu: true,
+      dense: dense,
+      onPressed: _openDueSheet,
+    ),
+    if (_hasInlineFilter)
+      ZhixinChip(
+        key: const ValueKey('records-filter-clear'),
+        label: '清除',
+        icon: FLucideIcons.x,
+        semanticsLabel: '清除题目筛选',
+        dense: dense,
+        onPressed: _clearInlineFilters,
+      ),
+  ];
 
   /// 题目页签：行内筛选、首读失败说明与题目列表。
   Widget _questionsTab(ZhixinTheme theme) {
     return Column(
       children: [
-        if (!_compactViewport) _questionFilterRow(theme),
+        if (!_compactViewport) ZhixinChipBar(children: _questionFilters()),
         _noticeLine(theme, _notice, _reloadQuestions),
         Expanded(
           child: LiveView<RecordsView>(
@@ -2371,174 +2349,6 @@ class _RecordsPageState extends State<RecordsPage>
         kept: '这道题还在题库里',
       );
     }
-  }
-}
-
-/// 标签胶囊：选中的一项与全应用其他选中态同用主色浅底配主色文字，其余用页面底色
-/// 与描边；长按打开标签操作面板。
-class _GoalChip extends StatelessWidget {
-  const _GoalChip({
-    super.key,
-    required this.label,
-    this.selected = false,
-    this.icon,
-    this.dense = false,
-    required this.onTap,
-    this.onLongPress,
-  });
-
-  final String label;
-  final bool selected;
-  final IconData? icon;
-  final bool dense;
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final foreground = selected ? theme.colors.primary : theme.colors.onSurface;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: selected ? '$label，已选中，再点打开标签操作' : label,
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: PressFeedback.scale(
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: dense ? 2 : 6),
-            child: Container(
-              constraints: BoxConstraints(minHeight: dense ? 34 : 36),
-              padding: EdgeInsets.symmetric(horizontal: icon == null ? 16 : 10),
-              decoration: ShapeDecoration(
-                color: selected
-                    ? theme.colors.primarySoft
-                    : theme.colors.surface,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: theme.radius.pill,
-                  side: selected
-                      ? BorderSide.none
-                      : BorderSide(color: theme.colors.outlineVariant),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon, size: 16, color: foreground),
-                    const SizedBox(width: 4),
-                  ],
-                  Text(
-                    label,
-                    style: theme.text.labelLarge.copyWith(
-                      color: foreground,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 题目页签的行内筛选入口：文字加下拉箭头，选中之后换成主色。
-class _FilterTrigger extends StatelessWidget {
-  const _FilterTrigger({
-    super.key,
-    required this.label,
-    required this.active,
-    this.dense = false,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool active;
-  final bool dense;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final color = active ? theme.colors.primary : theme.colors.onSurfaceVariant;
-    return Semantics(
-      button: true,
-      label: '$label，点开筛选',
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: PressFeedback.dim(
-          child: SizedBox(
-            height: dense ? 38 : 44,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  style: theme.text.caption.copyWith(
-                    height: 1.43,
-                    color: color,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-                const SizedBox(width: 2),
-                Icon(FLucideIcons.chevronDown, size: 14, color: color),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 行内的文字动作，例如清除筛选。
-class _TextAction extends StatelessWidget {
-  const _TextAction({
-    super.key,
-    required this.label,
-    required this.onTap,
-    this.dense = false,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final bool dense;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return Semantics(
-      button: true,
-      label: label,
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: PressFeedback.dim(
-          child: SizedBox(
-            height: dense ? 38 : 44,
-            child: Center(
-              child: Text(
-                label,
-                style: theme.text.caption.copyWith(
-                  height: 1.43,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colors.primary,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
 

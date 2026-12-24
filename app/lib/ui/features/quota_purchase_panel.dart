@@ -499,7 +499,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                     child: Padding(
                       padding: EdgeInsets.only(top: theme.space.sm),
                       child: forui.FButton(
-                        variant: forui.FButtonVariant.outline,
+                        variant: forui.FButtonVariant.secondary,
                         size: forui.FButtonSizeVariant.sm,
                         mainAxisSize: MainAxisSize.min,
                         onPress: enabled ? _openLatest : null,

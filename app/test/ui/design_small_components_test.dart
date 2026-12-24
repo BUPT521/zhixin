@@ -4,10 +4,10 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/companion_badge.dart';
-import 'package:zhixin/ui/design/filter_condition_line.dart';
 import 'package:zhixin/ui/design/keyboard_inset.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_checkbox.dart';
+import 'package:zhixin/ui/design/zhixin_chip.dart';
 
 /// 几个小组件的行为：勾选框的标签与禁用、新讨论光环在减少动态效果与高对比度
 /// 下的退让、键盘高度通知只在数值变化时发出，以及筛选条件行的清除入口。
@@ -215,21 +215,59 @@ void main() {
     expect(seen, isNull);
   });
 
-  testWidgets('筛选条件行写明当前条件，点清除只回传一次', (tester) async {
-    var cleared = 0;
-    const text = '标签：数学 · 只看未掌握';
+  testWidgets('筛选胶囊的可点区域高 48，相邻两枚之间没有空隙', (tester) async {
+    final taps = <String>[];
     await tester.pumpWidget(
-      host(FilterConditionLine(text: text, onClear: () => cleared++)),
+      host(
+        ZhixinChipBar(
+          children: [
+            ZhixinChip(label: '标签', onPressed: () => taps.add('标签')),
+            ZhixinChip(
+              label: '掌握度',
+              menu: true,
+              selected: true,
+              onPressed: () => taps.add('掌握度'),
+            ),
+          ],
+        ),
+      ),
     );
 
-    expect(find.text(text), findsOneWidget);
-    expect(find.byIcon(FLucideIcons.listFilter), findsOneWidget);
-    final label = tester.widget<Text>(find.text(text));
-    expect(label.maxLines, 2, reason: '条件再长也只占两行');
-    expect(label.overflow, TextOverflow.ellipsis);
+    final first = tester.getRect(find.byType(ZhixinChip).first);
+    final second = tester.getRect(find.byType(ZhixinChip).last);
+    expect(first.height, 48);
+    expect(first.right, second.left);
+    expect(find.byIcon(FLucideIcons.chevronDown), findsOneWidget);
 
-    await tester.tap(find.text('清除'));
+    // 可见的胶囊只有 36 高：点在它外面的上沿与两枚之间也算点中。
+    await tester.tapAt(first.topCenter + const Offset(0, 1));
+    await tester.tapAt(second.centerLeft + const Offset(1, 0));
     await tester.pumpAndSettle();
-    expect(cleared, 1);
+    expect(taps, ['标签', '掌握度']);
+  });
+
+  testWidgets('筛选胶囊的长标签截断，切换选中时宽度不变', (tester) async {
+    Future<double> widthOf({required bool selected}) async {
+      await tester.pumpWidget(
+        host(
+          ZhixinChipBar(
+            children: [
+              ZhixinChip(
+                label: '一份名字特别长的概率论与数理统计期末复习讲义第三版修订',
+                selected: selected,
+                onPressed: () {},
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester.getSize(find.byType(ZhixinChip)).width;
+    }
+
+    final idle = await widthOf(selected: false);
+    expect(idle, lessThanOrEqualTo(260));
+    expect(await widthOf(selected: true), idle);
+    expect(tester.takeException(), isNull);
   });
 }

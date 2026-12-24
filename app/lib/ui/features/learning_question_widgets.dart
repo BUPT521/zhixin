@@ -181,7 +181,7 @@ class QuizQuestionCard extends StatelessWidget {
   /// 移除单个标签；为空时标签只显示不可移除。
   final ValueChanged<Tag>? onRemoveTag;
 
-  /// 批改给出的建议标签提案；待确认项紧贴标签栏呈现为可点虚线胶囊。
+  /// 批改给出的建议标签提案；待确认项紧贴标签栏呈现为可点的浅色胶囊。
   final List<SuggestedTagProposal> suggestedTagProposals;
   final ValueChanged<SuggestedTagProposal>? onAcceptSuggestedTags;
   final ValueChanged<SuggestedTagProposal>? onDismissSuggestedTags;
@@ -480,8 +480,8 @@ class _SimilarQuestionRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: ShapeDecoration(
-        // 题卡里再套的一块面：取表单面，与外层卡片同色时看不出一条的边界。
-        color: theme.colors.field,
+        // 题卡里再套的一块面：取控件面，与外层卡片同色时看不出一条的边界。
+        color: theme.colors.surfaceContainerHigh,
         shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
       ),
       child: Column(
@@ -537,77 +537,38 @@ class _SuggestedTagCapsule extends StatelessWidget {
         child: PressFeedback.scale(
           small: true,
           enabled: enabled,
-          child: CustomPaint(
-            painter: _DashedCapsulePainter(
-              color: colors.primary.withValues(alpha: enabled ? 0.55 : 0.25),
-              radius: theme.radius.inline,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: colors.primarySoft,
+              borderRadius: theme.radius.inline,
             ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: colors.primarySoft.withValues(alpha: 0.35),
-                borderRadius: theme.radius.inline,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    FLucideIcons.plus,
-                    size: 12,
-                    color: enabled ? colors.primary : colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 3),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.labelMedium.copyWith(
-                        color: enabled
-                            ? colors.primary
-                            : colors.onSurfaceVariant,
-                      ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  FLucideIcons.plus,
+                  size: 12,
+                  color: enabled ? colors.primary : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.labelMedium.copyWith(
+                      color: enabled ? colors.primary : colors.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
-}
-
-class _DashedCapsulePainter extends CustomPainter {
-  const _DashedCapsulePainter({required this.color, required this.radius});
-
-  final Color color;
-  final BorderRadius radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-    final rrect = radius.toRRect(Offset.zero & size);
-    final path = Path()..addRRect(rrect);
-    for (final metric in path.computeMetrics()) {
-      var distance = 0.0;
-      const dash = 4.0;
-      const gap = 3.0;
-      while (distance < metric.length) {
-        final end = (distance + dash).clamp(0.0, metric.length);
-        canvas.drawPath(metric.extractPath(distance, end), paint);
-        distance += dash + gap;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedCapsulePainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.radius != radius;
 }
 
 class _TagChip extends StatelessWidget {
@@ -1005,10 +966,9 @@ class QuizSymbolBar extends StatelessWidget {
                   height: 48,
                   alignment: Alignment.center,
                   decoration: ShapeDecoration(
-                    color: theme.colors.card,
+                    color: theme.colors.primarySoft,
                     shape: RoundedSuperellipseBorder(
                       borderRadius: theme.radius.control,
-                      side: BorderSide(color: theme.colors.outlineVariant),
                     ),
                   ),
                   child: Text(
@@ -1016,6 +976,7 @@ class QuizSymbolBar extends StatelessWidget {
                     style: theme.text.bodyLarge.copyWith(
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
+                      color: theme.colors.primary,
                     ),
                   ),
                 ),

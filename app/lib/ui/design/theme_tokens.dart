@@ -6,7 +6,7 @@ part of 'theme.dart';
 /// 它们不变，页面与卡片因此保持中性：浅色是灰白画布配纯白卡片，深色是纯黑画布配近黑卡片。
 ///
 /// 表面分五档：画布 [paper]、卡片 [card]、控件面 [raised]、表单面 [field] 与
-/// 选中面 [selectedSurface]。输入框、选择框与日期格单取比控件面更贴近卡片的
+/// 选中面 [selectedSurface]。输入框与选择框单取比控件面更深一档的
 /// [field]；分段轨道、标签底、代码块与骨架条共用 [raised]。描边只留发丝线
 /// [border] 与控件轮廓 [inputBorder] 两档。
 class _NeutralPalette {
@@ -39,7 +39,7 @@ class _NeutralPalette {
   /// 卡片、输入框与导航栏的底色。
   final Color card;
 
-  /// 容器描边：对话框、空心按钮、分隔线、表格与玻璃轮廓。
+  /// 容器描边：对话框、分隔线、表格与玻璃轮廓。
   final Color border;
 
   /// 控件轮廓：开关关闭时的轨道、Material 的 outline 与玻璃的焦点边。
@@ -51,10 +51,10 @@ class _NeutralPalette {
   /// 卡片上托出来，不再用来填满表单。
   final Color raised;
 
-  /// 表单面：输入框、选择框与日期格的填充面。
+  /// 表单面：输入框与选择框的填充面。
   ///
-  /// 取值落在 [card] 与 [raised] 之间：浅色下只是白卡上的一层淡灰，深色下
-  /// 只比卡片略亮，读得清是一块可输入的面，又不与分段轨道、标签底一样重。
+  /// 与 [card] 的明度差比 [raised] 再大一档，弹窗的磨砂卡片上不画描边也看得清
+  /// 边界；次要文字压在上面仍有 4.5∶1（ADR-0171）。
   /// 输入框聚焦不换底色，这一档就是它唯一的样子。
   final Color field;
 
@@ -77,7 +77,7 @@ const _NeutralPalette _lightNeutral = _NeutralPalette(
   border: Color(0xFFD5D8DE),
   inputBorder: Color(0xFFC2C6CD),
   raised: Color(0xFFE9EBEF),
-  field: Color(0xFFF3F4F6),
+  field: Color(0xFFE0E3E9),
   selectedSurface: Color(0xFFFFFFFF),
   error: Color(0xFFBA1A1A),
   onError: Color(0xFFFFFFFF),
@@ -92,7 +92,7 @@ const _NeutralPalette _darkNeutral = _NeutralPalette(
   border: Color(0xFF383A3E),
   inputBorder: Color(0xFF4E5057),
   raised: Color(0xFF26272A),
-  field: Color(0xFF202123),
+  field: Color(0xFF303136),
   selectedSurface: Color(0xFF343539),
   error: Color(0xFFFFB4AB),
   onError: Color(0xFF690005),
@@ -338,10 +338,9 @@ class ZhixinColors {
   /// 标签底、分段轨道、未选中的筛选胶囊、代码块、骨架条与图片占位共用的控件面。
   final Color surfaceContainerHigh;
 
-  /// 输入框、选择框与日期格的填充面，比 [surfaceContainerHigh] 更贴近卡片。
+  /// 输入框与选择框的填充面，与卡片的明度差比 [surfaceContainerHigh] 大一档。
   ///
-  /// 表单直接排在页面底色上时由调用方改用卡片色，不在这里另设一档；嵌在卡片里
-  /// 的输入框、选择框与日期格统一取这一档，浅色下是一层淡灰，深色下只比卡片略亮。
+  /// 表单直接排在页面底色上时由调用方改用卡片色，不在这里另设一档。
   final Color field;
 
   /// 首读骨架里灰条的颜色：在卡片色上叠一成正文色。

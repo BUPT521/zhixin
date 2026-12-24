@@ -109,7 +109,7 @@ void main() {
     // 只选筛选、不输关键词：空态换成可清除筛选的那一张卡。
     await selectOption(tester, '仅置顶常驻');
     expect(find.text('没有找到符合条件的记忆'), findsOneWidget);
-    expect(find.text('当前筛选：仅置顶常驻'), findsOneWidget);
+    expect(find.text('仅置顶常驻'), findsOneWidget);
     expect(find.textContaining('可以换一个关键词，或清除筛选后查看'), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsNothing);
 
@@ -117,7 +117,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '清除筛选'));
     await settle(tester);
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.text('当前筛选：仅置顶常驻'), findsNothing);
+    expect(find.text('仅置顶常驻'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -145,8 +145,8 @@ void main() {
 
     await tester.tap(find.widgetWithText(forui.FButton, '清除筛选'));
     await settle(tester);
-    // 只清筛选、保留关键词：条件行消失，说明回到“换一个关键词”。
-    expect(find.text('当前筛选：仅置顶常驻'), findsNothing);
+    // 只清筛选、保留关键词：胶囊回到未选中，说明回到“换一个关键词”。
+    expect(find.text('仅置顶常驻'), findsNothing);
     expect(find.text('可以换一个关键词再试。'), findsOneWidget);
     expect(searchFieldText(tester), '泰勒展开');
     expect(tester.takeException(), isNull);

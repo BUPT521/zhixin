@@ -205,7 +205,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                     ),
                     forui.FButton(
                       mainAxisSize: MainAxisSize.min,
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       onPress: _busy ? null : _refresh,
                       child: const Text('刷新列表'),
                     ),
@@ -326,7 +326,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
               alignment: Alignment.centerLeft,
               child: forui.FButton(
                 mainAxisSize: MainAxisSize.min,
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 onPress: () => _copyAddress(chatUrl),
                 child: const Text('复制对话地址'),
               ),

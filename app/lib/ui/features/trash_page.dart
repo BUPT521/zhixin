@@ -7,6 +7,7 @@ import '../../application/trash_service.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../design/theme.dart';
+import '../design/zhixin_chip.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
@@ -175,7 +176,7 @@ class _TrashPageState extends State<TrashPage> {
                 children: [
                   _intro(theme),
                   SizedBox(height: theme.space.sm),
-                  _filters(theme),
+                  _filters(),
                   SizedBox(height: theme.space.sm),
                   if (_notice != null)
                     InlineNotice(message: _notice!, onRetry: _load),
@@ -210,27 +211,17 @@ class _TrashPageState extends State<TrashPage> {
     ),
   );
 
-  Widget _filters(ZhixinTheme theme) => Wrap(
-    spacing: theme.space.tight,
-    runSpacing: theme.space.tight,
+  Widget _filters() => Wrap(
     children: [
-      _filterButton(theme, null),
-      for (final kind in TrashKind.values) _filterButton(theme, kind),
+      for (final kind in <TrashKind?>[null, ...TrashKind.values])
+        ZhixinChip(
+          label: kind?.label ?? '全部',
+          selected: _filter == kind,
+          exclusive: true,
+          onPressed: () => setState(() => _filter = kind),
+        ),
     ],
   );
-
-  Widget _filterButton(ZhixinTheme theme, TrashKind? kind) {
-    final selected = _filter == kind;
-    return forui.FButton(
-      variant: selected
-          ? forui.FButtonVariant.primary
-          : forui.FButtonVariant.outline,
-      size: forui.FButtonSizeVariant.sm,
-      mainAxisSize: MainAxisSize.min,
-      onPress: () => setState(() => _filter = kind),
-      child: Text(kind?.label ?? '全部'),
-    );
-  }
 
   Widget _entryCard(ZhixinTheme theme, TrashEntry entry) {
     final muted = theme.text.bodySmall.copyWith(
@@ -276,7 +267,7 @@ class _TrashPageState extends State<TrashPage> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 forui.FButton(
-                  variant: forui.FButtonVariant.outline,
+                  variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
                   onPress: _busy ? null : () => _purge(entry),
                   child: const Text('提前清理'),

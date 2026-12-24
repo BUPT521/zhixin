@@ -14,7 +14,7 @@ import 'package:zhixin/ui/design/zhixin_header.dart';
 const _lightPaper = Color(0xFFF0F1F2);
 const _lightCard = Color(0xFFFFFFFF);
 const _lightRaised = Color(0xFFE9EBEF);
-const _lightField = Color(0xFFF3F4F6);
+const _lightField = Color(0xFFE0E3E9);
 const _lightBorder = Color(0xFFD5D8DE);
 const _lightInputBorder = Color(0xFFC2C6CD);
 const _lightInk = Color(0xFF111111);
@@ -41,7 +41,7 @@ const _darkInk = Color(0xFFECECEE);
 const _darkMuted = Color(0xFF9D9DA5);
 const _darkCard = Color(0xFF1A1A1A);
 const _darkRaised = Color(0xFF26272A);
-const _darkField = Color(0xFF202123);
+const _darkField = Color(0xFF303136);
 const _darkSelected = Color(0xFF343539);
 const _darkBorder = Color(0xFF383A3E);
 const _darkInputBorder = Color(0xFF4E5057);
@@ -233,8 +233,8 @@ void main() {
     ]) {
       expect(_neutral(color), isTrue, reason: '$color 不该带色相');
     }
-    // 分段轨道、标签底、代码块与骨架条共用控件面；输入框与选择框另取比控件面
-    // 更贴近卡片的表单面，浅色下是白卡上的一层淡灰，深色下只比卡片略亮。
+    // 分段轨道、标签底、代码块与骨架条共用控件面；输入框与选择框另取与卡片差别
+    // 更大的表单面。
     expect(light.surfaceContainerHigh, _lightRaised);
     expect(dark.surfaceContainerHigh, _darkRaised);
     expect(light.field, _lightField);
@@ -253,7 +253,7 @@ void main() {
     expect(zhixinDarkTheme.colorScheme.surfaceContainerLowest, _darkRaised);
     expect(light.surfaceSelected, _lightCard);
     expect(dark.surfaceSelected, _darkSelected);
-    // 表单面比控件面更靠近卡片：浅色下更亮，深色下更暗，但两套里都与卡片不同。
+    // 表单面离卡片比控件面更远：浅色下更暗，深色下更亮，不画描边也看得清边界。
     for (final (colors, cardLuminance) in [
       (light, _lightCard.computeLuminance()),
       (dark, _darkCard.computeLuminance()),
@@ -263,8 +263,8 @@ void main() {
       expect(fieldLuminance, isNot(cardLuminance));
       expect(
         (fieldLuminance - cardLuminance).abs(),
-        lessThan((raisedLuminance - cardLuminance).abs()),
-        reason: '表单面应当比控件面更贴近卡片',
+        greaterThan((raisedLuminance - cardLuminance).abs()),
+        reason: '表单面与卡片的明度差应当比控件面更大',
       );
     }
     // 分段的选中底色在深浅两套里都比轨道亮一档：深色下不会出现一块比轨道
@@ -274,8 +274,7 @@ void main() {
         colors.surfaceSelected.computeLuminance(),
         greaterThan(colors.surfaceContainerHigh.computeLuminance()),
       );
-      // 次要文字压在控件面上也要保持正文级别对比度；描边压在卡片与控件面上
-      // 都看得出边界，控件轮廓比发丝线再深一档。
+      // 表单不画常规描边，靠填充色与卡片的对比区分边界。次要文字仍需达到正文对比度。
       expect(
         _contrast(colors.onSurfaceVariant, colors.field),
         greaterThanOrEqualTo(4.5),
@@ -284,10 +283,7 @@ void main() {
         _contrast(colors.outlineVariant, colors.card),
         greaterThanOrEqualTo(1.4),
       );
-      expect(
-        _contrast(colors.outlineVariant, colors.field),
-        greaterThanOrEqualTo(1.2),
-      );
+      expect(_contrast(colors.field, colors.card), greaterThanOrEqualTo(1.2));
       expect(_contrast(colors.outline, colors.card), greaterThanOrEqualTo(1.7));
       expect(
         colors.outline.computeLuminance(),
@@ -576,7 +572,7 @@ void main() {
           .color,
       zhixin.colors.primary,
     );
-    // 输入框是一块填充面：任何状态都只看见这一块面，聚焦不换底色也不画描边，
+    // 输入框是一块填充面：描边与填充同色，聚焦不换底色也不换描边，
     // 只有校验错误与禁用改颜色；容器描边与控件描边仍是两档颜色。
     final field = zhixinForuiTheme.textFieldStyles.md;
     expect(
@@ -670,11 +666,11 @@ void main() {
     }
   });
 
-  test('卡片沿用空心按钮的平面样式和中性按下底色', () {
+  test('卡片与文字按钮共用平面样式和中性按下底色', () {
     for (final theme in [zhixinForuiTheme, zhixinDarkForuiTheme]) {
       final colors = theme.extension<ZhixinTheme>().colors;
       final button = theme.buttonStyles
-          .resolve({forui.FButtonVariant.outline})
+          .resolve({forui.FButtonVariant.ghost})
           .resolve({forui.FButtonSizeVariant.md});
       final decoration = button.decoration.base as ShapeDecoration;
       expect(
@@ -694,7 +690,7 @@ void main() {
             forui.FTappableVariant.pressed,
           }).color,
           button.decoration.resolve({forui.FTappableVariant.pressed}).color,
-          reason: '列表项与空心按钮共用同一层按下蒙层',
+          reason: '列表项与文字按钮共用同一层按下蒙层',
         );
         expect(
           tile.contentDecoration.resolve({

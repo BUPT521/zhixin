@@ -14,7 +14,7 @@ import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import '../support/ui_harness.dart';
 
 /// 查找结果区与面板外壳：骨架、入口、空态、失败与分页底行各占哪个位置，以及
-/// 筛选条件行与附带控件同时出现时的排布。
+/// 筛选胶囊与附带控件同时出现时的排布。
 Widget _host(Widget child) => pageHost(Scaffold(body: child), scaffold: true);
 
 Widget _row(BuildContext context, String item, int index) =>
@@ -540,16 +540,14 @@ void main() {
           ),
         ),
       );
-      expect(find.textContaining('当前筛选：'), findsNothing);
+      expect(find.byKey(const ValueKey('search-filter-clear')), findsNothing);
       // 搜索框与结果区都还在，只是中间这一行按空值收起。
       expect(find.byKey(const ValueKey('memory-search-field')), findsOneWidget);
       expect(find.text('没有找到'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('筛选条件行与附带控件同时出现时上下排开，点筛选先收起键盘', (tester) async {
-      // 范围条与顶栏都排这一行动作，只有范围条真的可切换（select 非空）时才
-      // 不重复给筛选入口；挂单独面板时要把 select 一并给出。
+    testWidgets('筛选胶囊与附带控件同时出现时上下排开，点筛选先收起键盘', (tester) async {
       final input = SearchInput(text: '泰勒', select: (_) {});
       addTearDown(input.dispose);
       var opened = 0;
@@ -580,14 +578,14 @@ void main() {
         ),
       );
 
-      final condition = find.text('当前筛选：仅置顶常驻');
+      final condition = find.text('仅置顶常驻');
       final extra = find.text('按意思找');
       expect(condition, findsOneWidget);
       expect(extra, findsOneWidget);
       expect(
         tester.getTopLeft(condition).dy,
         lessThan(tester.getTopLeft(extra).dy),
-        reason: '条件行在上，附带控件接着往下排',
+        reason: '筛选胶囊在上，附带控件接着往下排',
       );
 
       input.focus.requestFocus();
@@ -599,6 +597,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened, 1);
       expect(input.focus.hasFocus, isFalse, reason: '打开筛选之前先收起键盘');
+      await tester.tap(find.byKey(const ValueKey('search-filter-clear')));
+      await tester.pumpAndSettle();
+      expect(cleared, 1);
       expect(tester.takeException(), isNull);
     });
   });

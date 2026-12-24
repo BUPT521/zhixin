@@ -844,7 +844,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         title: '未找到这份材料',
         description: '它可能已经被删除，可以返回材料列表重新选择。',
         action: forui.FButton(
-          variant: forui.FButtonVariant.outline,
+          variant: forui.FButtonVariant.secondary,
           mainAxisSize: MainAxisSize.min,
           onPress: () => Navigator.maybePop(context),
           child: const Text('返回'),
@@ -1112,7 +1112,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: forui.FButton(
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 mainAxisSize: MainAxisSize.min,
                 onPress: _refiningPage
                     ? null
@@ -1126,7 +1126,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: forui.FButton(
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 mainAxisSize: MainAxisSize.min,
                 onPress: () => addMaterialPage(context, material),
                 prefix: const Icon(FLucideIcons.filePlus),

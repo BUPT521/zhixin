@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'failure_feedback.dart';
 import '../design/theme.dart';
+import '../design/zhixin_chip.dart';
 import 'workspace_widgets.dart';
 
 enum SearchRange {
@@ -124,7 +125,7 @@ class SearchPageFrame extends StatelessWidget {
     required this.onCleared,
     required this.scroll,
     required this.results,
-    this.actions = const [],
+    this.filters = const [],
     this.controls,
     this.busy = false,
     this.banner,
@@ -133,8 +134,8 @@ class SearchPageFrame extends StatelessWidget {
 
   final SearchRange range;
 
-  /// 范围条右侧的动作，例如各范围的筛选入口。
-  final List<Widget> actions;
+  /// 当前范围特有的筛选胶囊，排在范围胶囊下面一行；为空时不留这一行。
+  final List<Widget> filters;
 
   /// 搜索框的标识；用例按它定位输入框，各范围各自保留自己的键。
   final Key searchFieldKey;
@@ -175,7 +176,6 @@ class SearchPageFrame extends StatelessWidget {
         searchFieldKey: searchFieldKey,
         input: input,
         hint: hint,
-        actions: actions,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
         onCleared: onCleared,
@@ -186,8 +186,10 @@ class SearchPageFrame extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _RangeBar(range: range, input: input, actions: actions),
-            // 条件行与“按意思找”的状态行随筛选出现，按高度展开，结果区不整块下沉。
+            if (input.select case final select?)
+              _RangeBar(range: range, onSelect: select),
+            if (filters.isNotEmpty) ZhixinChipBar(children: filters),
+            // “按意思找”与它的状态行随查询出现，按高度展开，结果区不整块下沉。
             ExpandReveal(
               visible: controls != null,
               animateOnInit: true,
@@ -220,7 +222,6 @@ class _SearchTopBar extends StatelessWidget {
     required this.searchFieldKey,
     required this.input,
     required this.hint,
-    required this.actions,
     required this.onChanged,
     required this.onSubmitted,
     required this.onCleared,
@@ -230,7 +231,6 @@ class _SearchTopBar extends StatelessWidget {
   final Key searchFieldKey;
   final SearchInput input;
   final String hint;
-  final List<Widget> actions;
   final ValueChanged<String> onChanged;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onCleared;
@@ -267,13 +267,7 @@ class _SearchTopBar extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 4),
-                for (final action in actions)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: action,
-                  ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 8),
                 forui.FButton(
                   key: const ValueKey('search-cancel'),
                   variant: forui.FButtonVariant.ghost,
@@ -291,170 +285,28 @@ class _SearchTopBar extends StatelessWidget {
   }
 }
 
-/// 范围胶囊条：全部、题目、材料、讨论、记忆，横向可滑。
-///
-/// 筛选入口放在顶栏搜索框与“取消”之间；单独挂载面板（没有范围胶囊）时仍把
-/// 入口排在这一行，供不带查找页的用例使用。
+/// 范围胶囊条：全部、讨论、材料、题目、记忆，横向可滑。
 class _RangeBar extends StatelessWidget {
-  const _RangeBar({
-    required this.range,
-    required this.input,
-    required this.actions,
-  });
+  const _RangeBar({required this.range, required this.onSelect});
 
   final SearchRange range;
-  final SearchInput input;
-  final List<Widget> actions;
+  final ValueChanged<SearchRange> onSelect;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final select = input.select;
-    if (select == null) {
-      // 单独挂载面板时没有范围胶囊，筛选入口仍要留在这一行。
-      if (actions.isEmpty) return const SizedBox.shrink();
-      return Padding(
-        padding: EdgeInsets.only(top: theme.space.xs, bottom: theme.space.xs),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            for (final action in actions)
-              Padding(padding: const EdgeInsets.only(left: 4), child: action),
-            SizedBox(width: theme.space.page - 8),
-          ],
+  Widget build(BuildContext context) => ZhixinChipBar(
+    children: [
+      for (final item in SearchRange.values)
+        ZhixinChip(
+          key: ValueKey('search-range-${item.name}'),
+          label: item.label,
+          selected: item == range,
+          exclusive: true,
+          onPressed: () {
+            if (item != range) onSelect(item);
+          },
         ),
-      );
-    }
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.xs, bottom: theme.space.xs),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.only(
-                left: theme.space.page,
-                right: theme.space.page - 8,
-              ),
-              child: Row(
-                children: [
-                  for (final item in SearchRange.values) ...[
-                    if (item != SearchRange.values.first)
-                      const SizedBox(width: 8),
-                    _RangeChip(
-                      range: item,
-                      selected: item == range,
-                      onPressed: () {
-                        if (item != range) select(item);
-                      },
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 查找范围条右侧的筛选入口：圆形按钮，筛过之后亮主色底与前景色图标。
-///
-/// 它不在 [ZhixinHeader] 的胶囊里，所以不复用需要 FHeader 祖先的顶栏动作；
-/// 尺寸、读屏标签与激活态和顶栏动作一致。
-class SearchFilterButton extends StatelessWidget {
-  const SearchFilterButton({
-    super.key,
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final background = active
-        ? theme.colors.primary
-        : theme.colors.surfaceContainerHigh;
-    final foreground = active
-        ? theme.colors.onPrimary
-        : theme.colors.onSurfaceVariant;
-    return forui.FTappable.static(
-      onPress: onPressed,
-      behavior: HitTestBehavior.opaque,
-      semanticsLabel: tooltip,
-      child: AnimatedContainer(
-        duration: context.motionOf(theme.motion.fast),
-        width: 44,
-        height: 44,
-        decoration: ShapeDecoration(
-          color: background,
-          shape: const CircleBorder(),
-        ),
-        child: Icon(icon, size: 20, color: foreground),
-      ),
-    );
-  }
-}
-
-class _RangeChip extends StatelessWidget {
-  const _RangeChip({
-    required this.range,
-    required this.selected,
-    required this.onPressed,
-  });
-
-  final SearchRange range;
-  final bool selected;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    // 选中项与讨论顶栏、专注计时和题目选项同一套选中态：主色浅底配主色文字；
-    // 未选中取高一档的中性表面与次要文字。深浅两套外观都从当前主题色派生。
-    final background = selected
-        ? colors.primarySoft
-        : colors.surfaceContainerHigh;
-    final foreground = selected ? colors.primary : colors.onSurfaceVariant;
-    return forui.FTappable.static(
-      key: ValueKey('search-range-${range.name}'),
-      selected: selected,
-      semanticsInMutuallyExclusiveGroup: true,
-      behavior: HitTestBehavior.opaque,
-      onPress: onPressed,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: AnimatedContainer(
-          duration: context.motionOf(theme.motion.fast),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          alignment: Alignment.center,
-          decoration: ShapeDecoration(
-            color: background,
-            shape: RoundedSuperellipseBorder(borderRadius: theme.radius.pill),
-          ),
-          child: Text(
-            range.label,
-            maxLines: 1,
-            style: theme.text.caption.copyWith(
-              height: 1.43,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: foreground,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+    ],
+  );
 }
 
 const searchFailureText = '查找没有完成，可以再试一次。';

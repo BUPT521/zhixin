@@ -652,7 +652,7 @@ class _SpaceRecoveryPageState extends State<_SpaceRecoveryPage> {
                   if (widget.targetSpaceId != AppSpaces.local) ...[
                     SizedBox(height: theme.space.sm),
                     forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       onPress: widget.busy
                           ? null
                           : () => unawaited(widget.onOpenLocal()),
@@ -662,7 +662,7 @@ class _SpaceRecoveryPageState extends State<_SpaceRecoveryPage> {
                   for (final space in candidates) ...[
                     SizedBox(height: theme.space.sm),
                     forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       onPress: widget.busy
                           ? null
                           : () => unawaited(widget.onSelectSpace(space.id)),

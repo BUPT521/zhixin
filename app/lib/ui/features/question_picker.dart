@@ -150,7 +150,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
                     title: '没有找到匹配的题目',
                     description: '可以换题干里的几个字再试。',
                     action: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
                       onPress: () {
                         _query.clear();

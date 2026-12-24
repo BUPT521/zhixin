@@ -488,7 +488,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('memory-filter-pinned-only')));
     await settle(tester);
-    await pumpUntil(tester, find.textContaining('当前筛选：仅置顶常驻'));
+    await pumpUntil(tester, find.text('仅置顶常驻'));
     await pumpUntilGone(tester, find.text('另一条泰勒相关记忆'));
     expect(find.text('泰勒展开先看一个反例'), findsOneWidget);
 
@@ -498,7 +498,7 @@ void main() {
     expect(find.text('另一条泰勒相关记忆'), findsNothing);
 
     await tapRange(tester, SearchRange.memory);
-    await pumpUntil(tester, find.textContaining('当前筛选：仅置顶常驻'));
+    await pumpUntil(tester, find.text('仅置顶常驻'));
     await pumpUntil(tester, find.text('泰勒展开先看一个反例'));
     expect(find.text('泰勒展开先看一个反例'), findsOneWidget);
     expect(find.text('另一条泰勒相关记忆'), findsNothing);

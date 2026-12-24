@@ -70,7 +70,7 @@ class EmptyCard extends StatelessWidget {
   });
 
   /// 筛选之后一条都不剩时的空态卡：说法与其他空态卡一样，另给一枚“清除筛选”
-  /// 描边小按钮，用户不必回到筛选面板里逐项改回来。
+  /// 浅色小按钮，用户不必回到筛选面板里逐项改回来。
   ///
   /// 列表、查找结果与详情页的整块空态都套这张卡；浮层与对话流里不套卡，仍用
   /// [EmptyState]。
@@ -88,7 +88,7 @@ class EmptyCard extends StatelessWidget {
          title: title,
          description: description,
          action: forui.FButton(
-           variant: forui.FButtonVariant.outline,
+           variant: forui.FButtonVariant.secondary,
            size: forui.FButtonSizeVariant.sm,
            mainAxisSize: MainAxisSize.min,
            onPress: onClear,
@@ -311,7 +311,7 @@ class LoadMoreFooter extends StatelessWidget {
               maintainAnimation: true,
               maintainState: true,
               child: forui.FButton(
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 size: forui.FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
                 onPress: shown ? null : onPressed,

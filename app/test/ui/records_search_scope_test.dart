@@ -5,6 +5,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:zhixin/ui/design/zhixin_chip.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -178,10 +179,10 @@ void main() {
     await pumpUntil(tester, find.text('矩阵的秩的方法是什么'));
 
     bool filterActive() => tester
-        .widget<SearchFilterButton>(
+        .widget<ZhixinChip>(
           find.byKey(const ValueKey('records-search-filter-entry')),
         )
-        .active;
+        .selected;
 
     // 面板按当前的标签与材料生成，默认落在本机全部记录。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
@@ -201,10 +202,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
 
-    // 选标签之后面板收起，条件写成一行，结果只留下这门标签的题目。
+    // 选标签之后面板收起，条件写在筛选胶囊上，结果只留下这门标签的题目。
     await tester.tap(find.text('线性代数作业').last);
     await waitSheetClosed(tester);
-    await pumpUntil(tester, find.textContaining('当前筛选：标签：线性代数作业'));
+    await pumpUntil(tester, find.text('标签：线性代数作业'));
     expect(filterActive(), isTrue);
     await pumpUntil(tester, find.text('矩阵的秩的方法是什么'));
     expect(find.text('条件概率的方法是什么'), findsNothing);
@@ -212,13 +213,16 @@ void main() {
     // 题目行带掌握度四格与文字。
     expect(find.text('模糊'), findsOneWidget);
 
-    // 回到本机全部记录：条件行收起，两道题重新出现。
+    // 回到本机全部记录：胶囊回到未选中，两道题重新出现。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('本机全部记录'));
     // 等面板收起再切范围：面板还在退场时会挡住范围胶囊。
     await waitSheetClosed(tester);
-    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
+    await pumpUntilGone(
+      tester,
+      find.byKey(const ValueKey('search-filter-clear')),
+    );
     expect(filterActive(), isFalse);
     await pumpUntil(tester, find.text('条件概率的方法是什么'));
 
@@ -240,7 +244,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('线性代数作业').last);
     await waitSheetClosed(tester);
-    await pumpUntil(tester, find.textContaining('当前筛选：标签：线性代数作业'));
+    await pumpUntil(tester, find.text('标签：线性代数作业'));
     expect(filterActive(), isTrue);
     await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
     expect(find.text('概率论讲义 · 第 1 页'), findsNothing);
@@ -250,7 +254,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('概率论讲义').last);
     await waitSheetClosed(tester);
-    await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
+    await pumpUntil(tester, find.text('材料：概率论讲义'));
     await pumpUntil(tester, find.text('概率论讲义 · 第 1 页'));
     expect(find.text('线性代数讲义 · 第 2 页'), findsNothing);
     expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
@@ -259,7 +263,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('本机全部记录'));
     await waitSheetClosed(tester);
-    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
+    await pumpUntilGone(
+      tester,
+      find.byKey(const ValueKey('search-filter-clear')),
+    );
     expect(filterActive(), isFalse);
     await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
     expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
@@ -328,7 +335,7 @@ void main() {
 
     // 在题目范围选一门标签；切到“全部”后，题目与材料两组都沿用这个范围。
     await chooseScope(ValueKey('records-search-filter-goal-${goals!.goalA}'));
-    await pumpUntil(tester, find.textContaining('当前筛选：标签：甲目标'));
+    await pumpUntil(tester, find.text('标签：甲目标'));
     await pumpUntilGone(tester, find.text('乙目标的题'));
     await tapRange(SearchRange.all);
     await pumpUntil(tester, find.text('题目 · 1'));
@@ -340,7 +347,7 @@ void main() {
 
     // 再切到材料范围：关键词与标签筛选都还在，不是从头查本机全部记录。
     await tapRange(SearchRange.materials);
-    await pumpUntil(tester, find.textContaining('当前筛选：标签：甲目标'));
+    await pumpUntil(tester, find.text('标签：甲目标'));
     await pumpUntil(tester, find.textContaining('题在甲材料里'));
     expect(find.textContaining('题在乙材料里'), findsNothing);
     expect(
@@ -353,12 +360,15 @@ void main() {
 
     // 清除查找范围后回到本机全部记录；切回题目范围时条件保持为全部。
     await chooseScope(const ValueKey('records-search-filter-scope-all'));
-    await pumpUntilGone(tester, find.textContaining('当前筛选：'));
+    await pumpUntilGone(
+      tester,
+      find.byKey(const ValueKey('search-filter-clear')),
+    );
     await pumpUntil(tester, find.textContaining('题在乙材料里'));
     await tapRange(SearchRange.questions);
     await pumpUntil(tester, find.text('甲目标的题'));
     await pumpUntil(tester, find.text('乙目标的题'));
-    expect(find.textContaining('当前筛选：'), findsNothing);
+    expect(find.byKey(const ValueKey('search-filter-clear')), findsNothing);
     // 等“全部”里其余分组的后台检索收尾，清掉超时定时器。
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(seconds: 5));

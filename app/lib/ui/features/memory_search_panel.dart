@@ -25,7 +25,7 @@ import '../design/zhixin_menu.dart';
 
 /// 记忆查找：按正文、置顶常驻与删除状态筛选，只查本机。
 ///
-/// 结果沿用记忆页的修改、删除与恢复入口；外框、预览状态与筛选条件行由
+/// 结果沿用记忆页的修改、删除与恢复入口；外框、预览状态与筛选胶囊由
 /// [SearchPanelShell] 统一渲染。
 class MemorySearchPanel extends StatefulWidget {
   const MemorySearchPanel({super.key, this.input, this.preview, this.filter});
@@ -216,7 +216,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       range: SearchRange.memory,
       searchFieldKey: const ValueKey('memory-search-field'),
       filterButtonKey: const ValueKey('memory-search-filter-entry'),
-      filterTooltip: '筛选记忆',
+      filterLabel: '置顶与状态',
       input: _input,
       hint: '搜索记忆正文',
       scroll: _scroll,
@@ -260,7 +260,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
               : '可以换一个关键词再试。',
           action: _filtersActive
               ? forui.FButton(
-                  variant: forui.FButtonVariant.outline,
+                  variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
                   onPress: _clearFilters,

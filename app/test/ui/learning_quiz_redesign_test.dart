@@ -1893,7 +1893,7 @@ void main() {
       findsOneWidget,
     );
 
-    // 采用：点击标签栏旁的虚线胶囊，标签写到题目上，提案标为已采用。
+    // 采用：点击标签栏旁的浅色胶囊，标签写到题目上，提案标为已采用。
     await tapVisible(
       tester,
       find.byKey(const ValueKey('learning-suggested-tag-概率')),

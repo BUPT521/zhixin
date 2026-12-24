@@ -267,34 +267,8 @@ forui.FButtonStyles _buttonStyles(
     ),
   );
 
-  // 空心按钮与文字按钮按下或悬停时叠同一层 [ZhixinColors.pressed] 蒙层，从下面的
-  // 卡片、画布或玻璃透出；Forui 默认取次要按钮的浅底，深色外观下那是一块暗蓝。
-  // 选中态才铺实心的控件面，悬停与键盘聚焦不另画颜色。
-  forui.FButtonSizeStyles outlineSizes() => forui.FButtonSizeStyles.inherit(
-    typography: typography,
-    style: style,
-    touch: true,
-    decoration: (radius) => .from(
-      ShapeDecoration(
-        shape: RoundedSuperellipseBorder(
-          side: BorderSide(color: colors.border, width: style.borderWidth),
-          borderRadius: radius,
-        ),
-        color: colors.card,
-      ),
-      variants: {
-        [.hovered, .pressed]: .shapeDelta(color: pressed),
-        [.disabled]: .shapeDelta(color: colors.disable(colors.card)),
-        [.selected]: .shapeDelta(color: colors.muted),
-        [.selected.and(.disabled)]: .shapeDelta(
-          color: colors.disable(colors.muted),
-        ),
-      },
-    ),
-    foregroundColor: colors.secondaryForeground,
-    disabledForegroundColor: colors.disable(colors.secondaryForeground),
-  );
-
+  // 文字按钮按下或悬停时叠一层 [ZhixinColors.pressed] 蒙层，从下面的卡片、画布或
+  // 玻璃透出。选中态才铺实心的控件面，悬停与键盘聚焦不另画颜色。
   forui.FButtonSizeStyles ghostSizes() => forui.FButtonSizeStyles.inherit(
     typography: typography,
     style: style,
@@ -321,7 +295,8 @@ forui.FButtonStyles _buttonStyles(
         [forui.FButtonVariant.primary]: sizes(base.primary),
         [forui.FButtonVariant.secondary]: sizes(base.secondary),
         [forui.FButtonVariant.destructive]: sizes(base.destructive),
-        [forui.FButtonVariant.outline]: sizes(outlineSizes()),
+        // 应用里不用描边按钮；Forui 内部取到这一档时也画成浅色按钮。
+        [forui.FButtonVariant.outline]: sizes(base.secondary),
         [forui.FButtonVariant.ghost]: sizes(
           ghostSizes(),
           color: colors.primary,
@@ -333,8 +308,8 @@ forui.FButtonStyles _buttonStyles(
 
 /// Forui 输入框的默认样式：一块填充面，圆角 [ZhixinRadius.field]。
 ///
-/// 填充面取比所在卡片暗一档的 [ZhixinColors.field]（深色下比卡片亮一档），描边
-/// 与底面同色，深浅两套外观都看不出边。聚焦不换底色也不画描边：文字光标、选区
+/// 填充面取 [ZhixinColors.field]，浅色下比卡片暗、深色下比卡片亮，靠明度差看清
+/// 边界，不画描边（ADR-0171）。聚焦不换底色：文字光标、选区
 /// 与键盘已经说明了正在输入哪一格，控件不再用另一种底色重复一遍。只有校验错误
 /// 与禁用两个状态改变颜色，[forui.FTextFieldVariant.focused] 与静息态同色。
 /// 形状与搜索框共用同一档胶囊圆角，高度取 [ZhixinSpace.fieldHeight]：单行输入
@@ -374,7 +349,6 @@ forui.FTextFieldSizeStyles _textFieldStyles(
       },
     ),
     border: forui.FVariants(
-      // 未聚焦、聚焦与静息态都只看见这一块面：描边取填充面同色。
       border(fieldFill),
       variants: {
         [forui.FTextFieldVariant.error]: border(colors.error),
@@ -505,7 +479,7 @@ forui.FTileStyles _tileStyles(
   );
 }
 
-/// 可点卡片沿用空心按钮的中性按下底色，两个组件都通过平面与描边区分边界。
+/// 可点卡片与文字按钮共用同一层中性按下底色。
 ///
 /// 列表项的样式在 Forui 里默认把弹跳关掉（`FItemStyle.inherit` 取 `motion: none`），
 /// 所以这里除了底色还要把 [ZhixinMotion] 的按下奏奏补回去，列表项才与按钮同一种手感。
@@ -646,7 +620,7 @@ SystemUiOverlayStyle zhixinSystemOverlayStyle(Brightness brightness) {
 ///
 /// 卡片、列表与输入框都靠填充色分层：浅色是白卡压在灰白画布上，深色是近黑
 /// 卡片压在纯黑画布上，两套外观同一种做法，不靠描边区分。[_Palette.border]
-/// 留给对话框、空心按钮、短提示、分隔线与玻璃轮廓，[inputBorder] 留给开关
+/// 留给对话框、短提示、分隔线与玻璃轮廓，[inputBorder] 留给开关
 /// 关闭时的轨道与 Material 的 outline，见 [ZhixinColors.outline] 与
 /// [ZhixinColors.outlineVariant]。
 forui.FColors _foruiColors(forui.FColors base, _Palette palette) {

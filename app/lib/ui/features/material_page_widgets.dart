@@ -156,7 +156,8 @@ class MaterialPageScrubber extends StatelessWidget {
       data: SliderThemeData(
         trackHeight: 4,
         activeTrackColor: colors.primary,
-        inactiveTrackColor: colors.primarySoft,
+        // 滑条压在玻璃上，主色浅底与玻璃分不开；未走过的一段取控件轮廓色。
+        inactiveTrackColor: colors.outline,
         overlayColor: colors.primary.withValues(alpha: 0.12),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
         thumbShape: _ScrubThumbShape(
@@ -166,7 +167,7 @@ class MaterialPageScrubber extends StatelessWidget {
         trackShape: const RoundedRectSliderTrackShape(),
         showValueIndicator: ShowValueIndicator.never,
         disabledActiveTrackColor: colors.primary.withValues(alpha: 0.45),
-        disabledInactiveTrackColor: colors.primarySoft,
+        disabledInactiveTrackColor: colors.outline,
       ),
       child: Slider(
         key: const ValueKey('material-page-slider'),

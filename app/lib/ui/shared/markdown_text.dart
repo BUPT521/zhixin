@@ -527,7 +527,7 @@ class MarkdownText extends StatelessWidget {
                 children: [
                   Expanded(
                     child: forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       onPress: () async {
                         await Clipboard.setData(ClipboardData(text: trimmed));
                         if (sheetContext.mounted) {
@@ -608,7 +608,7 @@ class MarkdownText extends StatelessWidget {
               ),
               SizedBox(height: theme.space.md),
               forui.FButton(
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 onPress: () async {
                   await Clipboard.setData(ClipboardData(text: text));
                   if (sheetContext.mounted) Navigator.of(sheetContext).pop();
@@ -711,7 +711,7 @@ class MarkdownText extends StatelessWidget {
                     SizedBox(width: theme.space.sm),
                     Expanded(
                       child: forui.FButton(
-                        variant: forui.FButtonVariant.outline,
+                        variant: forui.FButtonVariant.secondary,
                         onPress: () async {
                           await Clipboard.setData(ClipboardData(text: tapped));
                           if (sheetContext.mounted) {
@@ -728,7 +728,7 @@ class MarkdownText extends StatelessWidget {
               if (openableHref) ...[
                 SizedBox(height: theme.space.sm),
                 forui.FButton(
-                  variant: forui.FButtonVariant.outline,
+                  variant: forui.FButtonVariant.secondary,
                   onPress: () async {
                     Navigator.of(sheetContext).pop();
                     await _openLink(context, href!);

@@ -208,10 +208,10 @@ void main() {
     // 选中的标签胶囊与全应用选中态一致：主色浅底配主色文字。
     ShapeDecoration chipDecoration(String key) =>
         tester
-                .widget<Container>(
+                .widget<AnimatedContainer>(
                   find.descendant(
                     of: find.byKey(ValueKey(key)),
-                    matching: find.byType(Container),
+                    matching: find.byType(AnimatedContainer),
                   ),
                 )
                 .decoration!
@@ -223,7 +223,7 @@ void main() {
     expect(chipDecoration('records-goal-chip-all').color, colors.primarySoft);
     expect(
       chipDecoration('records-goal-chip-${seeded.goalB}').color,
-      colors.surface,
+      colors.surfaceContainerHigh,
     );
 
     // 选第一门标签：三个页签同时按这门标签收窄。

@@ -216,7 +216,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           InlineNotice(message: problem),
           SizedBox(height: theme.space.sm),
           forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.max,
             onPress: _resetToBuiltins,
             child: const Text('重置为内置人格'),
@@ -274,7 +274,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
         ),
         SizedBox(height: theme.space.md),
         forui.FButton(
-          variant: forui.FButtonVariant.outline,
+          variant: forui.FButtonVariant.secondary,
           mainAxisSize: MainAxisSize.max,
           onPress: () => _addOrEdit(),
           prefix: const Icon(FLucideIcons.plus),
@@ -461,7 +461,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: forui.FButton(
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 size: forui.FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
                 onPress: _parseRawText,

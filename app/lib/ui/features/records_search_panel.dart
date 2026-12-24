@@ -156,7 +156,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     _searchState.addListener(_onSearchStateChanged);
     _scopeFilter.addListener(_onScopeChanged);
     if (widget.preview != null) return;
-    // 输入框在页面推入的过渡结束后再取焦点。过渡期间用户先点了标题栏的筛选，
+    // 输入框在页面推入的过渡结束后再取焦点。过渡期间用户先点了筛选胶囊，
     // 面板已经打开，这时再弹键盘会盖住面板，所以跳过这一次聚焦。
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => focusSearchAfterTransition(
@@ -698,7 +698,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       range: widget.range,
       searchFieldKey: _searchFieldKey,
       filterButtonKey: const ValueKey('records-search-filter-entry'),
-      filterTooltip: '筛选查找范围',
+      filterLabel: '标签或材料',
       input: _input,
       hint: _hint,
       scroll: _scroll,
@@ -728,7 +728,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               : (hasQuery ? '可以换一段原句，或换几个关键词再试。' : null),
           action: scoped
               ? forui.FButton(
-                  variant: forui.FButtonVariant.outline,
+                  variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
                   onPress: _resetScope,
@@ -736,7 +736,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                 )
               : (hasQuery
                     ? forui.FButton(
-                        variant: forui.FButtonVariant.outline,
+                        variant: forui.FButtonVariant.secondary,
                         size: forui.FButtonSizeVariant.sm,
                         mainAxisSize: MainAxisSize.min,
                         onPress: _clearSearch,
@@ -808,7 +808,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         forui.FButton(
-          variant: forui.FButtonVariant.outline,
+          variant: forui.FButtonVariant.secondary,
           size: forui.FButtonSizeVariant.sm,
           mainAxisSize: MainAxisSize.min,
           onPress: configured && !_semanticLoading ? _searchByMeaning : null,

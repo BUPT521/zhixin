@@ -253,7 +253,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
                 Expanded(
                   child: forui.FButton(
                     key: const ValueKey('question-crop-retake'),
-                    variant: forui.FButtonVariant.outline,
+                    variant: forui.FButtonVariant.secondary,
                     mainAxisSize: MainAxisSize.min,
                     onPress: _saving || _bytes == null ? null : _retake,
                     prefix: const Icon(FLucideIcons.camera),

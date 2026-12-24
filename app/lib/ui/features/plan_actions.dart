@@ -250,7 +250,7 @@ class TodoActions {
                       child: const Text('恢复待办'),
                     ),
                   forui.FButton(
-                    variant: forui.FButtonVariant.outline,
+                    variant: forui.FButtonVariant.secondary,
                     mainAxisSize: MainAxisSize.min,
                     onPress: () =>
                         Navigator.pop(sheetContext, _ItemCommand.edit),
@@ -377,7 +377,7 @@ class PlanActions {
         ];
         final maintenance = <Widget>[
           forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.min,
             onPress: () => Navigator.pop(sheetContext, _ItemCommand.edit),
             child: const Text('编辑待办'),

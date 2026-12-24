@@ -3,6 +3,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/trash_service.dart';
+import 'package:zhixin/ui/design/zhixin_chip.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/ui/features/trash_page.dart';
@@ -81,20 +82,20 @@ void main() {
     expect(find.text('待删待办'), findsOneWidget);
 
     // 按“材料”筛：待办那一行不出现。
-    await tester.tap(find.widgetWithText(forui.FButton, '材料'));
+    await tester.tap(find.widgetWithText(ZhixinChip, '材料'));
     await settle(tester);
     expect(find.text('待删讲义'), findsOneWidget);
     expect(find.text('待删待办'), findsNothing);
 
     // 筛“记忆”时一条都没有，说明换一个类型看看。
-    await tester.tap(find.widgetWithText(forui.FButton, '记忆'));
+    await tester.tap(find.widgetWithText(ZhixinChip, '记忆'));
     await settle(tester);
     expect(find.text('没有这一类内容'), findsOneWidget);
     expect(find.text('换一个类型看看，或返回继续学习。'), findsOneWidget);
     expect(find.text('待删讲义'), findsNothing);
 
     // 回到“全部”时两条都在。
-    await tester.tap(find.widgetWithText(forui.FButton, '全部'));
+    await tester.tap(find.widgetWithText(ZhixinChip, '全部'));
     await settle(tester);
     expect(find.text('待删讲义'), findsOneWidget);
     expect(find.text('待删待办'), findsOneWidget);

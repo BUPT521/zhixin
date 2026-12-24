@@ -136,7 +136,7 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
                     ),
                     if (widget.networkAllowed)
                       forui.FButton(
-                        variant: forui.FButtonVariant.outline,
+                        variant: forui.FButtonVariant.secondary,
                         mainAxisSize: MainAxisSize.min,
                         onPress: _sending ? null : _sendFeedback,
                         child: Text(_sending ? '正在提交' : '发送诊断反馈'),

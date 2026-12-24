@@ -314,7 +314,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                         margin: EdgeInsets.zero,
                         actions: [
                           forui.FButton(
-                            variant: forui.FButtonVariant.outline,
+                            variant: forui.FButtonVariant.secondary,
                             size: forui.FButtonSizeVariant.sm,
                             mainAxisSize: MainAxisSize.min,
                             onPress: () => openUserTerms(context),

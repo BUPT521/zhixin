@@ -1,7 +1,7 @@
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
-import '../design/filter_condition_line.dart';
+import '../design/zhixin_chip.dart';
 import 'search_page_frame.dart';
 import 'search_results_view.dart';
 import 'search_state.dart';
@@ -24,7 +24,7 @@ void publishSearchPreview<T>(
   );
 }
 
-/// 查找面板的共用外壳：单范围渲染页头、搜索框、筛选条件行与结果区，分组预览只画结果区。
+/// 查找面板的共用外壳：单范围渲染页头、搜索框、筛选胶囊与结果区，分组预览只画结果区。
 class SearchPanelShell<T> extends StatelessWidget {
   const SearchPanelShell({
     super.key,
@@ -44,7 +44,7 @@ class SearchPanelShell<T> extends StatelessWidget {
     this.notice,
     this.onRetry,
     this.filterButtonKey,
-    this.filterTooltip = '筛选',
+    this.filterLabel = '筛选',
     this.filtersActive = false,
     this.filterSummary = '',
     this.onOpenFilter,
@@ -75,7 +75,9 @@ class SearchPanelShell<T> extends StatelessWidget {
   final String? notice;
   final VoidCallback? onRetry;
   final Key? filterButtonKey;
-  final String filterTooltip;
+
+  /// 筛选胶囊没有选条件时的文字；选过之后换成 [filterSummary]。
+  final String filterLabel;
   final bool filtersActive;
   final String filterSummary;
   final Future<void> Function()? onOpenFilter;
@@ -117,31 +119,28 @@ class SearchPanelShell<T> extends StatelessWidget {
     final results = _buildResults();
     if (preview != null) return results;
     final clear = onClearFilter;
-    final controls = filtersActive && filterSummary.isNotEmpty && clear != null
-        ? FilterConditionLine(text: '当前筛选：$filterSummary', onClear: clear)
-        : null;
-    final combinedControls = switch ((controls, extraControls)) {
-      (final Widget a, final Widget b) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [a, const SizedBox(height: 8), b],
-      ),
-      (final Widget a, null) => a,
-      (null, final Widget b) => b,
-      (null, null) => null,
-    };
     return SearchPageFrame(
       range: range,
-      actions: onOpenFilter == null
-          ? const []
-          : [
-              SearchFilterButton(
-                key: filterButtonKey,
-                icon: FLucideIcons.listFilter,
-                tooltip: filterTooltip,
-                active: filtersActive,
-                onPressed: _openFilter,
-              ),
-            ],
+      filters: [
+        if (onOpenFilter != null)
+          ZhixinChip(
+            key: filterButtonKey,
+            label: filtersActive && filterSummary.isNotEmpty
+                ? filterSummary
+                : filterLabel,
+            selected: filtersActive,
+            menu: true,
+            onPressed: _openFilter,
+          ),
+        if (filtersActive && clear != null)
+          ZhixinChip(
+            key: const ValueKey('search-filter-clear'),
+            label: '清除',
+            icon: FLucideIcons.x,
+            semanticsLabel: '清除筛选',
+            onPressed: clear,
+          ),
+      ],
       searchFieldKey: searchFieldKey,
       input: input,
       hint: hint,
@@ -149,7 +148,7 @@ class SearchPanelShell<T> extends StatelessWidget {
       onSubmitted: onSubmitted,
       onCleared: onCleared,
       scroll: scroll,
-      controls: combinedControls,
+      controls: extraControls,
       busy: busy ?? (state.isLoading && state.page != null),
       banner: banner,
       results: results,

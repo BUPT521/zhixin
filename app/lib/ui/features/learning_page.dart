@@ -1361,7 +1361,7 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  /// 批改给出的建议标签紧贴题卡标签栏展示为可点虚线胶囊，不再单独成卡。
+  /// 批改给出的建议标签紧贴题卡标签栏展示为可点的浅色胶囊，不再单独成卡。
   Widget _questionCardTags(
     BuildContext context,
     QuestionView view, {
@@ -1967,7 +1967,7 @@ class _LearningPageState extends State<LearningPage>
         if (retry != null)
           quizButton(
             label: _failureRetryLabel ?? '重试',
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             onPress: retry,
           ),
       ],
@@ -1987,7 +1987,7 @@ class _LearningPageState extends State<LearningPage>
           quizButton(
             key: const ValueKey('learning-retry-confirm'),
             label: _failureRetryLabel ?? '重试确认',
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             onPress: retry,
           ),
       ],
@@ -2221,14 +2221,14 @@ class _LearningPageState extends State<LearningPage>
     final hint = quizButton(
       key: const ValueKey('learning-hint-button'),
       label: '要提示',
-      variant: forui.FButtonVariant.outline,
+      variant: forui.FButtonVariant.secondary,
       onPress: busy ? null : () => unawaited(_onHintButton()),
       expand: true,
     );
     final explain = quizButton(
       key: const ValueKey('learning-explain-button'),
       label: '查看完整讲解',
-      variant: forui.FButtonVariant.outline,
+      variant: forui.FButtonVariant.secondary,
       onPress: busy ? null : () => unawaited(_requestFullExplanation()),
       expand: true,
     );

@@ -4,7 +4,7 @@ extension _AccountSections on _AccountPageState {
   /// 验证码的发送按钮：冷却期间不可点，把还要等多久写在按钮上。
   ///
   /// [expand] 为真时占满一行，作为这一步唯一的主操作；验证码发出之后退为次要
-  /// 的描边按钮，主操作让给后面的重设密码按钮。
+  /// 的浅色按钮，主操作让给后面的重设密码按钮。
   Widget _sendCodeButton({
     bool expand = false,
     forui.FButtonVariant variant = forui.FButtonVariant.primary,
@@ -241,7 +241,7 @@ extension _AccountSections on _AccountPageState {
                       ),
                     ),
                     SizedBox(width: theme.space.sm),
-                    _sendCodeButton(variant: forui.FButtonVariant.outline),
+                    _sendCodeButton(variant: forui.FButtonVariant.secondary),
                   ],
                 ),
               ],
@@ -497,7 +497,7 @@ extension _AccountSections on _AccountPageState {
                     child: const Text('立即同步'),
                   ),
                   forui.FButton(
-                    variant: forui.FButtonVariant.outline,
+                    variant: forui.FButtonVariant.secondary,
                     mainAxisSize: MainAxisSize.min,
                     onPress: _state.busy || !networkAllowed
                         ? null
@@ -716,7 +716,7 @@ extension _AccountSections on _AccountPageState {
           ),
           SizedBox(width: theme.space.sm),
           forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             size: forui.FButtonSizeVariant.sm,
             mainAxisSize: MainAxisSize.min,
             onPress: _state.busy || !networkAllowed

@@ -384,7 +384,7 @@ class ZhixinDueDateField extends StatelessWidget {
   );
 }
 
-/// 表单里选日期的一行：上方是字段标题，下面是带日历图标的 outline 小按钮，
+/// 表单里选日期的一行：上方是字段标题，下面是带日历图标的浅色小按钮，
 /// 右侧可以再放一个清除动作；校验问题写在按钮下方。
 ///
 /// 新建标签、新建事项与记忆的有效期原先各写一套日期按钮，标题、图标与按钮
@@ -428,7 +428,7 @@ class ZhixinDateField extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             size: forui.FButtonSizeVariant.sm,
             mainAxisSize: MainAxisSize.min,
             onPress: onPressed,

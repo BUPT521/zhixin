@@ -446,7 +446,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
           title: '没有找到匹配的材料',
           description: '可以换一个标题、来源或页标签再试。',
           action: forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.min,
             onPress: _clear,
             child: const Text('清除查询'),

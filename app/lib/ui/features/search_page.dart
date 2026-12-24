@@ -219,7 +219,7 @@ class _SearchPageState extends State<SearchPage> {
                 message: '没有找到‘$_query’',
                 description: '可以换一个关键词，或用更短的字词再试。',
                 action: forui.FButton(
-                  variant: forui.FButtonVariant.outline,
+                  variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
                   onPress: _clearQuery,

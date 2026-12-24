@@ -58,7 +58,7 @@ class ModelRecoveryButtons extends StatelessWidget {
       children: [
         if (showSignIn)
           forui.FButton(
-            variant: forui.FButtonVariant.outline,
+            variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.min,
             onPress: enabled ? onSignIn : null,
             prefix: const Icon(FLucideIcons.logIn),
@@ -67,9 +67,7 @@ class ModelRecoveryButtons extends StatelessWidget {
         // 未登录时登录是前置动作，重试仍留在同一行：登录完成回来直接点它，
         // 不必重新找入口；两次动作都失败时说明还是同一条。
         forui.FButton(
-          variant: showSignIn
-              ? forui.FButtonVariant.outline
-              : forui.FButtonVariant.secondary,
+          variant: forui.FButtonVariant.secondary,
           mainAxisSize: MainAxisSize.min,
           onPress: enabled ? onPrimary : null,
           prefix: const Icon(FLucideIcons.refreshCw),

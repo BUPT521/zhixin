@@ -367,7 +367,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
               ),
               forui.FButton(
                 key: const ValueKey('camera-open-settings'),
-                variant: forui.FButtonVariant.outline,
+                variant: forui.FButtonVariant.secondary,
                 mainAxisSize: MainAxisSize.min,
                 onPress: _openSystemSettings,
                 child: const Text('打开系统设置'),
