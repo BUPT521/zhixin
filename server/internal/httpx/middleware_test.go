@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -119,4 +120,57 @@ func TestAccessLogWithObserverForwardsPattern(t *testing.T) {
 	if obs.method != http.MethodPost || obs.route != "POST /v1/backups/{id}" || obs.status != http.StatusCreated || obs.bytes != 2 {
 		t.Fatalf("unexpected observation: %+v", obs)
 	}
+}
+
+type recordingDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+	writeErr  error
+	chunks    int
+}
+
+func (w *recordingDeadlineWriter) SetWriteDeadline(t time.Time) error {
+	w.deadlines = append(w.deadlines, t)
+	return nil
+}
+
+func (w *recordingDeadlineWriter) Write(b []byte) (int, error) {
+	w.chunks++
+	if w.writeErr != nil {
+		return 0, w.writeErr
+	}
+	return w.ResponseRecorder.Write(b)
+}
+
+func TestStatusRecorderKeepsDeadlineForFinalFlush(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		dw := &recordingDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+		rec := &statusRecorder{ResponseWriter: dw}
+		rec.SetPattern("GET /v1/blobs/{sha256}")
+
+		payload := bytes.Repeat([]byte("a"), (64<<10)+10)
+		n, err := rec.Write(payload)
+		if err != nil || n != len(payload) {
+			t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len(payload))
+		}
+		if dw.chunks != 2 || len(dw.deadlines) != 2 {
+			t.Fatalf("chunks=%d deadlines=%d, want 2 and 2", dw.chunks, len(dw.deadlines))
+		}
+		if dw.deadlines[0].IsZero() || dw.deadlines[1].IsZero() {
+			t.Fatalf("expected active write deadlines before chunks, got %+v", dw.deadlines)
+		}
+	})
+
+	t.Run("error", func(t *testing.T) {
+		dw := &recordingDeadlineWriter{ResponseRecorder: httptest.NewRecorder(), writeErr: errors.New("broken pipe")}
+		rec := &statusRecorder{ResponseWriter: dw}
+		rec.SetPattern("GET /v2/sync/pull")
+
+		if _, err := rec.Write([]byte("chunk")); err == nil {
+			t.Fatal("expected write error")
+		}
+		if len(dw.deadlines) != 1 || dw.deadlines[0].IsZero() {
+			t.Fatalf("expected deadline to remain active on error, got %+v", dw.deadlines)
+		}
+	})
 }

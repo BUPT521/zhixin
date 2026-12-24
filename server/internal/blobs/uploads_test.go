@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -204,4 +205,59 @@ func TestResumableUploadMismatchHashAndCancel(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("get after delete = %d", resp.StatusCode)
 	}
+}
+
+func TestUploadManagerStartRetriesClosedOrExpiredSession(t *testing.T) {
+	for _, action := range []string{"delete", "expire"} {
+		t.Run(action, func(t *testing.T) {
+			m, st := smallUploads(t, 32)
+			now := time.Now()
+			m.now = func() time.Time { return now }
+			first := startSmall(t, m, "u", "data")
+			st.statFn = func(context.Context, string, string) (int64, error) {
+				st.statFn = nil
+				if action == "expire" {
+					now = first.ExpiresAt
+				} else if err := m.Delete("u", first.ID); err != nil {
+					t.Fatal(err)
+				}
+				return 0, ErrNotFound
+			}
+			next := startSmall(t, m, "u", "data")
+			if next.ID == "" || next.ID == first.ID || len(m.sessions) != 1 {
+				t.Fatalf("expected one replacement session, got %+v", next)
+			}
+		})
+	}
+}
+
+func TestUploadManagerStartDuringCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, st := smallUploads(t, 32)
+		first := startSmall(t, m, "u", "data")
+		done := make(chan struct{})
+		started := false
+		st.statFn = func(context.Context, string, string) (int64, error) {
+			if started {
+				return first.Size, nil
+			}
+			started = true
+			// The initial lookup sees no file. Let the final chunk reach
+			// storage before Start uses that lookup to choose a session.
+			go func() {
+				defer close(done)
+				if _, complete, err := sendPart(t, m, "u", first, "data", first.Size); err != nil || !complete {
+					t.Errorf("commit: complete=%v err=%v", complete, err)
+				}
+			}()
+			synctest.Wait()
+			return 0, ErrNotFound
+		}
+
+		exists, info, err := m.Start(t.Context(), "u", first.SHA256, first.Size)
+		<-done
+		if err != nil || !exists || info.Offset != first.Size || len(m.sessions) != 0 {
+			t.Fatalf("expected committed attachment, got exists=%v info=%+v sessions=%d err=%v", exists, info, len(m.sessions), err)
+		}
+	})
 }

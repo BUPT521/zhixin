@@ -84,6 +84,7 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	}
 	if s.writeIdle {
 		// Renew only as bytes reach the transport. Do not limit the total transfer time.
+		// net/http flushes buffered bytes after the handler returns and then clears the deadline.
 		rc := http.NewResponseController(s.ResponseWriter)
 		n := 0
 		for len(b) > 0 {

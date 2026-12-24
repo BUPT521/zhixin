@@ -2,13 +2,17 @@ package llmproxy
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -304,5 +308,72 @@ func TestAppEmbeddingsRequiresWorkload(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("workload %q: got %d", value, rec.Code)
 		}
+	}
+}
+
+func TestEmbedOnceMarksUnbilledOnTooLargeAndNonRetryable4xx(t *testing.T) {
+	run := func(name string, maxResp, wantTokens int64, handler http.HandlerFunc) embedResult {
+		t.Helper()
+		p := newEmbedUnitProxy(t, handler, ProviderProtocolOpenAI, 2, 1, maxResp, &stubPDFQuota{})
+		m, _ := p.router.current().model("emb")
+		rt := m.Live[0]
+		res, _ := p.embedOnce(t.Context(), m, rt, map[string]json.RawMessage{}, []string{"a", "b"}, 1)
+		if res.usage.usage.Total() != wantTokens {
+			t.Fatalf("%s: expected %d upstream tokens, got %+v", name, wantTokens, res.usage.usage)
+		}
+		if !res.usage.unbilled {
+			t.Fatalf("%s: expected unbilled=true when request fails without delivering vectors, got usage=%+v err=%v status=%d",
+				name, res.usage, res.err, res.status)
+		}
+		return res
+	}
+
+	var calls atomic.Int32
+	run("chunk too large after billed chunk", 120, 10, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,2]}],"usage":{"total_tokens":10}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[` + strings.Repeat("1,", 100) + `1]}],"usage":{"total_tokens":10}}`))
+	})
+
+	calls.Store(0)
+	run("non-retryable 400 after billed chunk", 1<<20, 10, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,2]}],"usage":{"total_tokens":10}}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	})
+
+	chunkBody := `{"data":[{"index":0,"embedding":[1,2]}],"usage":{"total_tokens":10}}`
+	// 两批正文合计恰好读满额度，模型名和标准响应字段只在合并后才使正文超限。
+	merged := run("merged response too large", int64(2*len(chunkBody)), 20, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(chunkBody))
+	})
+	if !errors.Is(merged.err, errResponseTooLarge) || merged.status != http.StatusOK || len(merged.body) != 0 {
+		t.Fatalf("合并超限应保留上游成功状态并拒绝返回向量，得到 %+v", merged)
+	}
+}
+
+func TestParseEmbedChunkValidatesBase64Dimensions(t *testing.T) {
+	encode := func(vals ...float32) string {
+		buf := make([]byte, len(vals)*4)
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
+		}
+		return base64.StdEncoding.EncodeToString(buf)
+	}
+	okBody := `{"data":[{"index":0,"embedding":"` + encode(1, 2) + `"}]}`
+	if _, err := parseEmbedChunk([]byte(okBody), 1, 2); err != nil {
+		t.Fatalf("valid 2-dim base64 should pass: %v", err)
+	}
+	wrongDim := `{"data":[{"index":0,"embedding":"` + encode(1) + `"}]}`
+	if _, err := parseEmbedChunk([]byte(wrongDim), 1, 2); !errors.Is(err, errBadUpstream) {
+		t.Fatalf("1-dim base64 for 2-dim model should fail, got %v", err)
+	}
+	notVector := `{"data":[{"index":0,"embedding":"!!!invalid!!!"}]}`
+	if _, err := parseEmbedChunk([]byte(notVector), 1, 2); !errors.Is(err, errBadUpstream) {
+		t.Fatalf("invalid base64 for dimensioned model should fail, got %v", err)
 	}
 }

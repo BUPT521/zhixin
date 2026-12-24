@@ -690,3 +690,65 @@ func TestPurchaseRejectsChangedSKU(t *testing.T) {
 		}
 	}
 }
+
+type blockingPurchaseCaller struct {
+	started chan struct{}
+	release chan struct{}
+	inner   *fakeCaller
+	once    sync.Once
+}
+
+func (c *blockingPurchaseCaller) Call(ctx context.Context, method string, biz map[string]any) ([]byte, error) {
+	if method == methodPurchase {
+		c.once.Do(func() { close(c.started) })
+		select {
+		case <-c.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c.inner.Call(ctx, method, biz)
+}
+
+func TestPurchaseCoalescedCallerSurvivesFirstCallerCancel(t *testing.T) {
+	caller := &blockingPurchaseCaller{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		inner: &fakeCaller{replies: map[string]string{
+			methodCharge:   purchaseCapability,
+			methodPurchase: purchaseReply,
+		}},
+	}
+	handler := newTestHandler(newTestClient(t, caller), &fakePurchases{})
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	req1 := request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1","client_request_no":"req-cancel"}`)
+	req1 = req1.WithContext(auth.WithPrincipal(ctx1, auth.Principal{UserID: "user_1", ContactVerified: true}))
+	req2 := request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1","client_request_no":"req-cancel"}`)
+
+	rec1 := httptest.NewRecorder()
+	rec2 := httptest.NewRecorder()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		handler.Purchase(rec1, req1)
+	}()
+	<-caller.started
+	go func() {
+		defer wg.Done()
+		handler.Purchase(rec2, req2)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel1()
+	time.Sleep(20 * time.Millisecond)
+	close(caller.release)
+	wg.Wait()
+
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("coalesced caller should succeed after first caller cancels, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	if link := decode[api.QuotaPurchaseLink](t, rec2); link.PurchaseUrl == "" {
+		t.Fatalf("expected purchase link, got %+v", link)
+	}
+}

@@ -478,6 +478,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	// 生成一遍再撞同一个上限，还会把这条路由记成故障、让别的请求跟着冷却。
 	for _, o := range outs {
 		if errors.Is(o.err, errResponseTooLarge) {
+			res.usage.unbilled = true
 			res.err, res.status = o.err, o.resp.status
 			return res, false
 		}
@@ -500,6 +501,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	}
 	for _, o := range outs {
 		if o.err == nil && o.resp.status >= 300 {
+			res.usage.unbilled = true
 			res.passthrough, res.status = &o.resp, o.resp.status
 			return res, false
 		}
@@ -532,6 +534,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 			for j := range vecs {
 				vecs[j], err = encodeEmbeddingBase64(vecs[j])
 				if err != nil {
+					res.usage.unbilled = true
 					res.err, res.status = err, o.resp.status
 					return res, true
 				}
@@ -543,6 +546,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	body := renderEmbeddings(m.Name, merged, res.usage.usage.Total())
 	if p.cfg.MaxResponseBytes > 0 && int64(len(body)) > p.cfg.MaxResponseBytes {
 		// 合并没有改变向量本身，限制是服务端设的，换来源不会让正文变小。
+		res.usage.unbilled = true
 		res.err = errResponseTooLarge
 		return res, false
 	}
@@ -853,7 +857,16 @@ func parseEmbedChunk(body []byte, want, dims int) ([]json.RawMessage, error) {
 			return nil, fmt.Errorf("%w: missing embedding", errBadUpstream)
 		}
 		if dims > 0 {
-			if n := arrayLen(v); n >= 0 && n != dims {
+			n := arrayLen(v)
+			if n < 0 {
+				var b64 string
+				if json.Unmarshal(v, &b64) == nil {
+					if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil && len(decoded)%4 == 0 {
+						n = len(decoded) / 4
+					}
+				}
+			}
+			if n != dims {
 				return nil, fmt.Errorf("%w: got %d dimensions, configured %d", errBadUpstream, n, dims)
 			}
 		}

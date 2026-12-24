@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
+	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
 
 const (
@@ -150,57 +151,81 @@ func (m *UploadManager) Start(ctx context.Context, userID, sha string, size int6
 	if !httpx.ValidSHA256(sha) || size <= 0 || size > m.svc.MaxBytes() {
 		return false, UploadInfo{}, errors.New("invalid sha256 or size")
 	}
+	m.sweep()
+	for attempt := 0; attempt < 3; attempt++ {
+		session, storedSize, err := m.findOrCreate(ctx, userID, sha, size)
+		if err != nil {
+			return false, UploadInfo{}, err
+		}
+		if session == nil {
+			return true, UploadInfo{SHA256: sha, Size: storedSize, Offset: storedSize, ChunkSize: UploadChunkBytes}, nil
+		}
+
+		// Append holds the session lock while committing under the object key.
+		// Release the key in findOrCreate before waiting for the session here.
+		session.mu.Lock()
+		if !session.closed && m.nowTime().Before(session.expiresAt) {
+			info := session.info()
+			session.mu.Unlock()
+			return false, info, nil
+		}
+		m.removeSessionLocked(session)
+		stuck := session.file != nil
+		session.mu.Unlock()
+		if stuck {
+			return false, UploadInfo{}, ErrUploadBusy
+		}
+	}
+	return false, UploadInfo{}, ErrUploadBusy
+}
+
+// findOrCreate shares Service.Put's key lock so a completed upload cannot disappear
+// from the registry between a negative Stat and the creation of a new session.
+func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, size int64) (*uploadSession, int64, error) {
+	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlock()
 	existingSize, err := m.store.Stat(ctx, userID, sha)
 	if err == nil {
-		return true, UploadInfo{SHA256: sha, Size: existingSize, Offset: existingSize, ChunkSize: UploadChunkBytes}, nil
+		return nil, existingSize, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return false, UploadInfo{}, err
+		return nil, 0, err
 	}
 	if m.svc.accountBytes > 0 {
 		used, err := m.store.Used(ctx, userID)
 		if err != nil {
-			return false, UploadInfo{}, err
+			return nil, 0, err
 		}
 		if used+size > m.svc.accountBytes {
-			return false, UploadInfo{}, &StorageFullError{Used: used, Limit: m.svc.accountBytes}
+			return nil, 0, &StorageFullError{Used: used, Limit: m.svc.accountBytes}
 		}
 	}
 
-	m.sweep()
 	now := m.nowTime()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	var userCount int
-	var existing *uploadSession
 	for _, s := range m.sessions {
 		if s.userID != userID {
 			continue
 		}
 		userCount++
 		if s.sha256 == sha && s.size == size {
-			existing = s
+			return s, 0, nil
 		}
 	}
-	if existing != nil {
-		m.mu.Unlock()
-		existing.mu.Lock()
-		defer existing.mu.Unlock()
-		if existing.closed || !m.nowTime().Before(existing.expiresAt) {
-			return false, UploadInfo{}, ErrUploadBusy
-		}
-		return false, existing.info(), nil
-	}
-	// Hold the registry lock through creation so duplicate starts never open two files.
-	defer m.mu.Unlock()
 	if userCount >= maxUploadsPerUser {
-		return false, UploadInfo{}, ErrTooManyUploads
+		return nil, 0, ErrTooManyUploads
 	}
 	if len(m.sessions) >= maxUploadSessions {
-		return false, UploadInfo{}, ErrUploadBusy
+		return nil, 0, ErrUploadBusy
 	}
 	file, err := os.CreateTemp("", "zhixin-upload-*")
 	if err != nil {
-		return false, UploadInfo{}, err
+		return nil, 0, err
 	}
 	session := &uploadSession{
 		id:        newUploadID(),
@@ -213,7 +238,7 @@ func (m *UploadManager) Start(ctx context.Context, userID, sha string, size int6
 		deadline:  now.Add(uploadMaxLifetime),
 	}
 	m.sessions[session.id] = session
-	return false, session.info(), nil
+	return session, 0, nil
 }
 
 // Get returns the current state of an owned upload session.

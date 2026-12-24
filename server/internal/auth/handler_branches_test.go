@@ -278,3 +278,38 @@ func TestVerificationAcceptedBeforeLookup(t *testing.T) {
 		t.Fatalf("lookups=%d slots=%d", lookups, len(h.codeSlots))
 	}
 }
+
+func TestHandlerWaitBlocksUntilVerificationTasksFinish(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	st := &stubStore{userByIdentifier: func(context.Context, string, string) (User, error) {
+		close(started)
+		<-release
+		return User{}, ErrNotFound
+	}}
+	h, _, _ := setupBranchHandler(t, st)
+	h.launch = func(task func()) { go task() }
+	rec := httptest.NewRecorder()
+	h.RequestLoginVerification(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"identifier":"a@example.com"}`)))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	<-started
+
+	waited := make(chan struct{})
+	go func() {
+		h.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("Wait returned while verification task was still running")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-waited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wait did not return after verification task completed")
+	}
+}

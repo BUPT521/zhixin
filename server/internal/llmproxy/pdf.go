@@ -140,7 +140,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-	if statSize < 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
+	if statSize <= 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
 		return
 	}
@@ -155,11 +155,16 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 托管解析按实际原件与分片上限预留两份上传缓冲，并纳入最多 64 MiB 的 OCR 结果预算，
-	// 避免小文件白占 100 MiB，同时防止大响应绕过实例内存预算。
+	reuse := allowReuse && p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
+	// 托管原件写入临时文件。复用时先为累计页结果预留内存，确认缺页后才需要上传与拉取缓冲。
 	reserveBytes := statSize + paddleOCRMaxResultBytes
+	var parseBytes int64
 	if hosted {
 		reserveBytes = pdfHostedReserveBytes(statSize)
+		if reuse {
+			parseBytes = reserveBytes - paddleOCRMaxResultBytes
+			reserveBytes = paddleOCRMaxResultBytes
+		}
 	}
 	releaseMem, reservedMem := p.mem.reserve(reserveBytes)
 	if !reservedMem {
@@ -168,7 +173,6 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseMem()
 
-	reuse := allowReuse && p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
 	if reuse {
 		unlock, err := p.lockPDF(ctx, sha)
 		if err != nil {
@@ -247,6 +251,14 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if parseBytes > 0 {
+		releaseParse, ok := p.mem.reserve(parseBytes)
+		if !ok {
+			httpx.TooMany(w, r, 5)
+			return
+		}
+		defer releaseParse()
+	}
 	want := int64(in.PageTo-in.PageFrom+1-len(pages)) * perPage
 	day := p.day()
 	reservation := WithReservation(ctx)
@@ -419,7 +431,7 @@ func pdfPageBytes(item CachedPDFPage) int {
 
 func pdfHostedReserveBytes(statSize int64) int64 {
 	part := min(max(int64(0), statSize), int64(paddleOCRMaxPDFBytes))
-	return 2*part + paddleOCRMaxResultBytes
+	return 2*part + 3*paddleOCRMaxResultBytes
 }
 
 func (p *Proxy) settlePDF(reservation context.Context, userID, day, keyID string, reserved, actual int64, failed bool) {

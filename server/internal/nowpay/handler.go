@@ -30,6 +30,9 @@ const (
 	PurchaseFailed   = "failed"
 )
 
+// purchaseOperationTimeout 限制单次合并购买入口的后台认领与创单耗时，避免首个调用方断开时取消并发等待方。
+const purchaseOperationTimeout = 30 * time.Second
+
 // creatingTTL 是 creating 行的占位有效期。创单成功之后换成即刻收给出的真实有效期；
 // 超过它还是 creating，说明上一次创单中断了，下一次点击按同一个幂等键重新创单。
 const creatingTTL = 15 * time.Minute
@@ -293,7 +296,8 @@ func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 	key := fmt.Sprintf("%q/%q/%q", principal.UserID, clientRequestNo, input.SKUID)
 	result, err, _ := h.purchaseGroup.Do(key, func() (any, error) {
 		var purchase Purchase
-		ctx := r.Context()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), purchaseOperationTimeout)
+		defer cancel()
 		err := h.purchases.LockPurchase(ctx, principal.UserID, clientRequestNo, func(txCtx context.Context) error {
 			var claimErr error
 			purchase, claimErr = h.claimPurchase(txCtx, principal.UserID, request, time.Now())

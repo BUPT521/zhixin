@@ -411,3 +411,26 @@ func TestDSMLOpenGateUsesSameAdapter(t *testing.T) {
 		t.Fatalf("开放门应拿到改写后的标准 function_call 输出项：%s", data)
 	}
 }
+
+func TestDSMLMayRewriteAvoidsNormalUnicodeEscapes(t *testing.T) {
+	a := testDSML("")
+	for _, body := range []string{
+		`{"text":"\u003c\u4e2d\u6587\u003e"}`,
+		`{"text":"甲｜乙\u003c"}`,
+		`{"text":"plain DSML without bar"}`,
+	} {
+		if a.mayRewrite([]byte(body)) {
+			t.Fatalf("mayRewrite should be false for %s", body)
+		}
+	}
+	for _, body := range []string{
+		`{"text":"前｜DSML｜后"}`,
+		`{"text":"\uff5cDSML\uff5c"}`,
+		`{"text":"｜\u0044SML｜"}`,
+		`{"text":"\uFF5C\u0044\u0053\u004d\u004c\uFF5C"}`,
+	} {
+		if !a.mayRewrite([]byte(body)) {
+			t.Fatalf("mayRewrite should be true for %s", body)
+		}
+	}
+}

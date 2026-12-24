@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/testutil"
 )
@@ -85,5 +90,55 @@ func TestEmbeddingsHeaderTimeoutUsesRouteFailure(t *testing.T) {
 	}
 	if view.failures != 1 {
 		t.Fatalf("应记一次路由失败，得到 %d", view.failures)
+	}
+}
+
+func TestResponsesReportsRoundExpiredBeforeGuardTimer(t *testing.T) {
+	if !errors.Is(errRoundExpired, context.DeadlineExceeded) {
+		t.Fatalf("errRoundExpired must unwrap to context.DeadlineExceeded")
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	price := int64(100)
+	cat := &failingReloadCatalog{
+		providers: []ProviderRecord{{ID: "p1", BaseURL: "http://127.0.0.1:1", Protocol: ProviderProtocolOpenAI, Enabled: true}},
+		models: []ModelRecord{{
+			Name: "chat", Kind: KindChat, Enabled: true,
+			Routes: []Route{{ProviderID: "p1", UpstreamModel: "m1", Enabled: true, InputPrice: &price, CachedInputPrice: &price, OutputPrice: &price}},
+		}},
+	}
+	r := NewRouter(cat, nil, log)
+	if err := r.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := baseConfig()
+	cfg.StreamTotalTimeout = 10 * time.Second
+	cfg.FirstOutputTimeout = 10 * time.Second
+	cfg.MicroYuanPerPoint = 100
+	p := NewRoutedHandler(cfg, r, &stubPDFQuota{}, nil, time.UTC, log)
+
+	base := time.Now()
+	var calls atomic.Int32
+	p.now = func() time.Time {
+		if calls.Add(1) <= 4 {
+			// roundDeadline, day, Responses initial check, and newStreamGuard all see 5s remaining (< StreamTotalTimeout).
+			return base
+		}
+		// dispatch sees the round deadline already elapsed before guard's 5s timer fires.
+		return base.Add(6 * time.Second)
+	}
+
+	budgetMs := int64(5000)
+	req := httptest.NewRequest(http.MethodPost, "/v1/llm/responses",
+		strings.NewReader(`{"model":"chat","input":[{"type":"message","role":"user","content":"hi"}],"stream":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: "u1"}))
+	rec := httptest.NewRecorder()
+	p.Responses(rec, req, RequestOptions{RoundBudgetMs: &budgetMs})
+
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, want 504: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "this round's time budget is used up") {
+		t.Fatalf("expected round budget expiry message, got %s", rec.Body.String())
 	}
 }

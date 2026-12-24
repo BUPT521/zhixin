@@ -502,6 +502,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		done := make(chan struct{})
 		go func() {
 			bg.Wait()
+			authHandler.Wait()
 			close(done)
 		}()
 		select {

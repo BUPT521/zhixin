@@ -361,7 +361,42 @@ func (a *dsmlAdapter) response(body []byte) []byte {
 }
 
 func (a *dsmlAdapter) mayRewrite(body []byte) bool {
-	return a != nil && (bytes.Contains(body, []byte("DSML")) || bytes.Contains(body, []byte("\\u")))
+	if a == nil {
+		return false
+	}
+	hasBar := bytes.Contains(body, []byte("｜")) || containsFoldASCII(body, `\uff5c`)
+	if !hasBar {
+		return false
+	}
+	return bytes.Contains(body, []byte("DSML")) ||
+		containsFoldASCII(body, `\u0044`) ||
+		containsFoldASCII(body, `\u0053`) ||
+		containsFoldASCII(body, `\u004d`) ||
+		containsFoldASCII(body, `\u004c`)
+}
+
+func containsFoldASCII(body []byte, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	for i := 0; i+n <= len(body); i++ {
+		if body[i] != lowerNeedle[0] {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			c := body[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 // responseLimited 返回清理后的响应体，并把改写后的字节数限制在上限内。

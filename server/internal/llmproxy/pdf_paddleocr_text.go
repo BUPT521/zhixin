@@ -42,6 +42,10 @@ func paddleOCRReadableText(text string) string {
 }
 
 func replacePaddleOCRTables(text string) string {
+	ends := paddleOCRTableEnds(text)
+	if len(ends) == 0 {
+		return text
+	}
 	var out strings.Builder
 	cursor := 0
 	for {
@@ -50,10 +54,12 @@ func replacePaddleOCRTables(text string) string {
 			out.WriteString(text[cursor:])
 			return out.String()
 		}
-		end := findMatchingTableEnd(text, start)
-		if end < 0 {
-			out.WriteString(text[cursor:])
-			return out.String()
+		end, closed := ends[start]
+		if !closed {
+			next := start + len("<table")
+			out.WriteString(text[cursor:next])
+			cursor = next
+			continue
 		}
 		if rendered, ok := renderPaddleOCRHTMLTable(text[start:end]); ok {
 			out.WriteString(text[cursor:start])
@@ -88,27 +94,30 @@ func findHTMLTagInsensitive(text string, from int, tag string, needBoundary bool
 	return -1
 }
 
-func findMatchingTableEnd(text string, start int) int {
-	depth := 1
-	pos := start + len("<table")
-	for pos < len(text) {
-		nextOpen := findHTMLTagInsensitive(text, pos, "<table", true)
-		nextClose := findHTMLTagInsensitive(text, pos, "</table>", false)
-		if nextClose < 0 {
-			return -1
+// 起止标签的搜索位置各自只向前移动。每个闭标签匹配最近的未闭合起始标签，
+// 即使外层表格残缺，也能保留内层完整表格的范围，无需从每个起点重扫余文。
+func paddleOCRTableEnds(text string) map[int]int {
+	next := findHTMLTagInsensitive(text, 0, "<table", true)
+	if next < 0 {
+		return nil
+	}
+	ends := make(map[int]int)
+	var starts []int
+	for pos := next + len("<table"); ; {
+		closeAt := findHTMLTagInsensitive(text, pos, "</table>", false)
+		if closeAt < 0 {
+			return ends
 		}
-		if nextOpen >= 0 && nextOpen < nextClose {
-			depth++
-			pos = nextOpen + len("<table")
-			continue
+		for next >= 0 && next < closeAt {
+			starts = append(starts, next)
+			next = findHTMLTagInsensitive(text, next+len("<table"), "<table", true)
 		}
-		depth--
-		pos = nextClose + len("</table>")
-		if depth == 0 {
-			return pos
+		pos = closeAt + len("</table>")
+		if n := len(starts); n > 0 {
+			ends[starts[n-1]] = pos
+			starts = starts[:n-1]
 		}
 	}
-	return -1
 }
 
 func asciiEqualFold(a, b string) bool {

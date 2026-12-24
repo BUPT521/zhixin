@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -59,5 +60,35 @@ func TestPaddleOCRReadableTextHandlesUnicodeAndNestedTables(t *testing.T) {
 	got := paddleOCRReadableText(raw)
 	if !strings.Contains(got, "外") || !strings.Contains(got, "İİİ") || strings.Contains(got, "</table>") {
 		t.Fatalf("unexpected output: %q", got)
+	}
+}
+
+func TestPaddleOCRReadableTextContinuesAfterUnclosedTable(t *testing.T) {
+	raw := "前文\n<table border=1><tr><td>未闭合\n<table><tr><td>甲</td><td>乙</td></tr></table>"
+	got := paddleOCRReadableText(raw)
+	want := "前文\n<table border=1><tr><td>未闭合\n\n甲 | 乙"
+	if got != want {
+		t.Fatalf("unclosed table broke later table:\n got: %q\nwant: %q", got, want)
+	}
+}
+
+func TestPaddleOCRManyUnclosedTablesKeepLaterSiblings(t *testing.T) {
+	prefix := "İ</table>" + strings.Repeat("<TABLE class=x>正文", 256)
+	raw := prefix + "<table><tr><td>甲</td></tr></TABLE>中间<table><tr><td>乙</td></tr></table><table>尾"
+	want := prefix + "\n甲\n中间\n乙\n<table>尾"
+	if got := replacePaddleOCRTables(raw); got != want {
+		t.Fatalf("未闭合标签后的表格或正文丢失：%q", got)
+	}
+}
+
+func BenchmarkPaddleOCRUnclosedTables(b *testing.B) {
+	for _, n := range []int{64, 128, 256, 512} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			raw := strings.Repeat("<table>", n) + "<table><tr><td>甲</td></tr></table>"
+			b.SetBytes(int64(len(raw)))
+			for b.Loop() {
+				replacePaddleOCRTables(raw)
+			}
+		})
 	}
 }

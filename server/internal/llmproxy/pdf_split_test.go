@@ -133,18 +133,60 @@ func TestParsePDFRangesConcurrencyLimitTwoAndPartialCache(t *testing.T) {
 	}
 }
 
+func TestParsePDFHostedCacheHitOnlyReservesResults(t *testing.T) {
+	raw := []byte("%PDF-1.4\nshared-page")
+	sum := sha256.Sum256(raw)
+	req := api.PdfParseRequest{Sha256: hex.EncodeToString(sum[:]), PageFrom: 1, PageTo: 1}
+	blob := &stubPDFBlob{raw: raw, cachePages: []CachedPDFPage{{Number: 1, Content: "cached page"}}}
+	quota := &pdfFakeQuota{limit: 12000}
+	proxy := newPDFTestProxy(config.LLMConfig{
+		PDFParserProvider:      "paddleocr",
+		PaddleOCRToken:         "tok",
+		PDFParserPageMicroYuan: 2000,
+		MaxInstanceBytes:       paddleOCRMaxResultBytes,
+	}, quota, blob, nil, nil)
+	headers := map[string]string{"X-Zhixin-PDF-Reuse": "1"}
+	rec := callParsePDF(proxy, req, headers)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "cached page") {
+		t.Fatalf("整段命中时一份结果预算应足够，得到 %d %s", rec.Code, rec.Body.String())
+	}
+	if proxy.mem.inUse() != 0 || len(quota.reserves) != 0 {
+		t.Fatal("缓存命中不应占用积分或遗留内存预留")
+	}
+
+	req.PageTo = 2
+	proxy.mem = newByteBudget(pdfHostedReserveBytes(int64(len(raw))) - 1)
+	rec = callParsePDF(proxy, req, headers)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("缺页且解析预算不足时应返回 429，得到 %d %s", rec.Code, rec.Body.String())
+	}
+	if proxy.mem.inUse() != 0 || len(quota.reserves) != 0 {
+		t.Fatal("补足预算失败时应释放缓存预算且不预扣积分")
+	}
+}
+
 func TestParsePDFHostedMemoryBudgetScaling(t *testing.T) {
-	// Small PDF reserves 2*size + 64 MiB rather than fixed 100 MiB + 64 MiB.
+	// Small PDF reserves 2*size + 3*64 MiB for 2 upload buffers, 2 fetch buffers, and accumulated results.
 	small := int64(2 << 20)
-	if got, want := pdfHostedReserveBytes(small), int64(2*small+paddleOCRMaxResultBytes); got != want {
+	if got, want := pdfHostedReserveBytes(small), int64(2*small+3*paddleOCRMaxResultBytes); got != want {
 		t.Fatalf("small hosted reserve = %d, want %d", got, want)
 	}
-	// 512 MiB textbook caps upload buffers at 2*50 MiB + 64 MiB = 164 MiB.
+	// 512 MiB textbook caps upload buffers at 2*50 MiB + 3*64 MiB = 292 MiB.
 	large := int64(maxPDFSourceBytes)
-	if got, want := pdfHostedReserveBytes(large), int64(2*paddleOCRMaxPDFBytes+paddleOCRMaxResultBytes); got != want {
+	if got, want := pdfHostedReserveBytes(large), int64(2*paddleOCRMaxPDFBytes+3*paddleOCRMaxResultBytes); got != want {
 		t.Fatalf("512 MiB hosted reserve = %d, want %d", got, want)
 	}
-	// Verify >512 MiB attachment is rejected before reserving memory.
+	// Two concurrent 50 MiB+ hosted parses cannot both fit in the default 512 MiB budget.
+	budget := newByteBudget(512 << 20)
+	release, ok := budget.reserve(pdfHostedReserveBytes(large))
+	if !ok {
+		t.Fatal("first large hosted PDF should fit in 512 MiB")
+	}
+	if _, ok := budget.reserve(pdfHostedReserveBytes(large)); ok {
+		t.Fatal("second concurrent large hosted PDF must not bypass 512 MiB budget")
+	}
+	release()
+	// Verify >512 MiB and 0-byte attachments are rejected before reserving memory.
 	sha := strings.Repeat("a", 64)
 	cfg := config.LLMConfig{
 		DailyMicroYuan:         12000,
@@ -160,6 +202,11 @@ func TestParsePDFHostedMemoryBudgetScaling(t *testing.T) {
 	rec := callPDFTestHandler(t, proxy, map[string]any{"sha256": sha, "page_from": 1, "page_to": 1})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for >512 MiB attachment, got %d %s", rec.Code, rec.Body.String())
+	}
+	blobs.sizes[sha] = 0
+	rec = callPDFTestHandler(t, proxy, map[string]any{"sha256": sha, "page_from": 1, "page_to": 1})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for 0-byte attachment, got %d %s", rec.Code, rec.Body.String())
 	}
 	// Verify exact 512 MiB size passes the guard and rejects only when memory budget is too tight.
 	blobs.sizes[sha] = maxPDFSourceBytes
