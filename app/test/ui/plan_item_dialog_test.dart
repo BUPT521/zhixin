@@ -133,6 +133,24 @@ void main() {
     expect(result?.startAt?.isUtc, isTrue, reason: '选了时刻按 UTC 毫秒时刻交出');
   });
 
+  testWidgets('只修改待办名称时保留原始开始时刻的秒和毫秒', (tester) async {
+    final startAt = DateTime(2026, 11, 12, 0, 0, 37, 456).toUtc();
+    await tester.pumpWidget(
+      app(
+        initial: PlanItem(id: 'p1', title: '整理错题', startAt: startAt),
+      ),
+    );
+    await tester.tap(find.text('打开待办'));
+    await tester.pumpAndSettle();
+    expect(find.text('00:00'), findsOneWidget);
+    await tester.enterText(titleField(), '整理第三章错题');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(result?.title, '整理第三章错题');
+    expect(result?.startAt, startAt);
+    expect(result?.startAt?.isUtc, isTrue);
+  });
+
   testWidgets('清除开始日期之后时刻跟着清空，保存交出没有开始时间的草稿', (tester) async {
     await tester.pumpWidget(
       app(

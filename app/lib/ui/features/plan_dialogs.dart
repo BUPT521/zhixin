@@ -88,6 +88,27 @@ class _ItemDialogState extends State<ItemDialog> {
     });
   }
 
+  DateTime? _startAt() {
+    final date = _date;
+    final time = _time;
+    if (date == null) return null;
+    if (time == null) return DateUtils.dateOnly(date);
+    // 选择器只显示到分钟。仅改名时保留原始时刻，避免丢失秒和毫秒。
+    final initial = widget.initial?.startAt?.toLocal();
+    if (initial != null &&
+        DateUtils.isSameDay(initial, date) &&
+        TimeOfDay.fromDateTime(initial) == time) {
+      return initial.toUtc();
+    }
+    return DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    ).toUtc();
+  }
+
   /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段标题旁。
   void _save() {
     final title = _title.text.trim();
@@ -95,20 +116,7 @@ class _ItemDialogState extends State<ItemDialog> {
       _titleError = title.isEmpty ? '先写一个待办名称再保存。' : null;
     });
     if (_titleError != null) return;
-    final date = _date;
-    final time = _time;
-    final startAt = date == null
-        ? null
-        : time == null
-        ? DateTime(date.year, date.month, date.day)
-        : DateTime(
-            date.year,
-            date.month,
-            date.day,
-            time.hour,
-            time.minute,
-          ).toUtc();
-    Navigator.of(context).pop(ItemDraft(title: title, startAt: startAt));
+    Navigator.of(context).pop(ItemDraft(title: title, startAt: _startAt()));
   }
 
   @override
