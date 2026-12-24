@@ -103,19 +103,28 @@ class DiscussionComposer extends StatelessWidget {
                     theme.space.xs,
                     theme.space.tight,
                   ),
-                  child: Row(
+                  // 大字号下先让操作换行，避免按钮把来源说明挤成逐字竖排。
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    spacing: theme.space.xs,
                     children: [
-                      Icon(
-                        FLucideIcons.listChecks,
-                        size: 16,
-                        color: colors.primary,
-                      ),
-                      SizedBox(width: theme.space.xs),
-                      Expanded(
-                        child: Text(
-                          '已加入 $broughtSourcesCount 条来源，发送后清除。',
-                          style: theme.text.bodySmall,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            FLucideIcons.listChecks,
+                            size: 16,
+                            color: colors.primary,
+                          ),
+                          SizedBox(width: theme.space.xs),
+                          Flexible(
+                            child: Text(
+                              '已加入 $broughtSourcesCount 条来源，发送后清除。',
+                              style: theme.text.bodySmall,
+                            ),
+                          ),
+                        ],
                       ),
                       forui.FButton(
                         variant: forui.FButtonVariant.ghost,

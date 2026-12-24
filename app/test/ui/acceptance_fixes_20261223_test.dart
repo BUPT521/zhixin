@@ -159,6 +159,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏大字号下来源说明用满行宽，不带入与发送仍可操作', (tester) async {
+    final controller = TextEditingController(text: '这个条件是什么意思？');
+    addTearDown(controller.dispose);
+    var cleared = false;
+    var sent = false;
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 240,
+          child: DiscussionComposer(
+            controller: controller,
+            broughtSourcesCount: 2,
+            pickedPhotos: const [],
+            pickingPhotos: false,
+            sending: false,
+            onClearBroughtSources: () => cleared = true,
+            onPickPhotos: _noop,
+            onRemovePhoto: (_) {},
+            onSend: () => sent = true,
+            onStop: _noop,
+          ),
+        ),
+        textScale: 2,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final description = find.text('已加入 2 条来源，发送后清除。');
+    final clear = find.text('不带入');
+    expect(
+      tester.getTopLeft(clear).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(description).dy),
+    );
+    await tester.tap(clear);
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await tester.pumpAndSettle();
+    expect(cleared, isTrue);
+    expect(sent, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('带材料上下文的输入条会通过 ZhixinToastClearance 上报完整高度', (tester) async {
     final controller = TextEditingController();
     addTearDown(controller.dispose);
