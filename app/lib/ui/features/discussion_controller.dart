@@ -695,9 +695,8 @@ class DiscussionController extends ChangeNotifier {
         retryable: saved,
       );
     } finally {
-      // 临时副本只服务这一次发送：发出之后即使页面已经退出，也要删掉缓存里的
-      // 取图副本；失败时保留它们，用户还能在原页面重试。
-      if (sent) await deleteTemporaryCaptures(picks);
+      // 问题落库后重试回答只读消息中的图片，只有问题尚未写入才需保留取图副本。
+      if (sent || generatingId != null) await deleteTemporaryCaptures(picks);
       _endReply(
         cancel,
         outcome: outcome,

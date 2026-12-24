@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/discussion_service.dart';
@@ -59,6 +63,18 @@ class _FailingDiscussion extends DiscussionService {
   }) async {
     if (!saveBeforeFailing) throw StateError('测试注入：发送没有完成');
     if (beforeWrite case final gate?) await gate.future;
+    if (imagePaths.isNotEmpty) {
+      // 保留真实的图片入库流程，在问题写入后中断回答。
+      return super.reply(
+        conversationId: conversationId,
+        text: text,
+        imagePaths: imagePaths,
+        onUserMessage: (message) {
+          onUserMessage?.call(message);
+          throw StateError('测试注入：图片已保存，回答没有完成');
+        },
+      );
+    }
     final id = conversationId ?? await conversations.create(title: text.trim());
     final message = await conversations.append(
       id,
@@ -99,14 +115,18 @@ void main() {
   Future<void> openNewDiscussion(
     WidgetTester tester, {
     VoidCallback? onSubmitted,
+    List<XFile> images = const [],
   }) async {
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,
     );
     navigator.push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            DiscussionPage(startNew: true, onSubmitted: onSubmitted),
+        builder: (_) => DiscussionPage(
+          startNew: true,
+          onSubmitted: onSubmitted,
+          initialImages: images,
+        ),
       ),
     );
     await settle(tester);
@@ -232,6 +252,40 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(tester.widget<EditableText>(field).controller.text, question);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('图片发送失败时保留草稿，重发写入后即使回答失败也清理取图副本', (tester) async {
+    await openApp(tester, size: const Size(390, 1000));
+    final fake = _FailingDiscussion(scope!.chat.discussion);
+    await replaceDiscussion(tester, fake);
+    final photo = File(p.join(directory.path, 'retry-photo.jpg'));
+    await tester.runAsync(
+      () => photo.writeAsBytes(img.encodeJpg(img.Image(width: 8, height: 8))),
+    );
+    await openNewDiscussion(tester, images: [XFile(photo.path)]);
+    await tester.enterText(composerField(), '看这张图');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await waitFor(tester, find.textContaining('输入的文字和图片还在页面上'));
+    await settle(tester);
+    expect(await tester.runAsync(photo.exists), isTrue);
+    expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
+
+    fake.saveBeforeFailing = true;
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await waitFor(tester, find.textContaining('问题已经保存在这条讨论里'));
+    await settle(tester);
+    expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
+    expect(await tester.runAsync(photo.exists), isFalse);
+    final cached = await tester.runAsync(() async {
+      final record = (await fake.records()).single;
+      final message = (await scope!.testing.conversations.messages(record.id))
+          .single;
+      return File(scope!.paths.resolveImage(message.imageHashes.single))
+          .exists();
+    });
+    expect(cached, isTrue, reason: '清理取图副本不影响已保存的消息图片');
     expect(tester.takeException(), isNull);
   });
 
