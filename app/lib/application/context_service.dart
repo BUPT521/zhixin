@@ -212,11 +212,18 @@ class ContextService {
 
     if (request.reusedPageKeys.isNotEmpty) {
       final reusedHits = <MaterialHit>[];
-      final seenPageKeys = {for (final hit in materialHits) hit.pageKey};
+      final freshHits = {for (final hit in materialHits) hit.pageKey: hit};
+      final seenPageKeys = <(String, int)>{};
       final materialCache = <String, Material?>{};
       for (final key in request.reusedPageKeys) {
         if (reusedHits.length >= maxContextMaterialHits) break;
         if (key == excludePage || !seenPageKeys.add(key)) continue;
+        // 重试时同一页也可能被本轮检索命中，先按上轮顺序保留，避免截断时丢页。
+        final fresh = freshHits.remove(key);
+        if (fresh != null) {
+          reusedHits.add(fresh);
+          continue;
+        }
         final reusedPage = await materials.page(key.$1, key.$2);
         if (reusedPage == null) continue;
         final reusedMaterial = materialCache.containsKey(key.$1)
@@ -239,7 +246,7 @@ class ContextService {
       }
       materialHits = [
         ...reusedHits,
-        ...materialHits,
+        ...freshHits.values,
       ].take(maxContextMaterialHits).toList(growable: false);
     }
 

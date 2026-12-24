@@ -130,6 +130,42 @@ void main() {
     expect(context.materialHits.single.content, '第 2 页原文');
   });
 
+  test('重试接续页与检索结果重合时，优先保留上轮页序再裁剪新命中', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final tasks = TaskRepository(db);
+    final materials = MaterialRepository(db);
+    final service = ContextService(
+      tasks: tasks,
+      attempts: AttemptRepository(db),
+      memories: MemoryRepository(db),
+      conversations: ConversationRepository(db),
+      materials: materials,
+      runtime: testRuntime(),
+      evidence: EvidenceService(repository: EvidenceRepository(db)),
+    );
+    final goal = await tasks.createGoal(title: '代数');
+    final material = await materials.create(title: '讲义', goalId: goal);
+    for (var page = 1; page <= maxContextMaterialHits + 1; page++) {
+      await materials.addPage(
+        materialId: material,
+        pageNo: page,
+        content: page <= 2 ? '矩阵运算例题 $page' : '附录 $page',
+      );
+    }
+    final fresh = await service.load(ContextRequest(goalId: goal, query: '矩阵'));
+    expect(fresh.materialHits, hasLength(2));
+    final reused = [
+      fresh.materialHits.last.pageKey,
+      for (var page = 3; page <= maxContextMaterialHits + 1; page++)
+        (material, page),
+    ];
+    final retried = await service.load(
+      ContextRequest(goalId: goal, query: '矩阵', reusedPageKeys: reused),
+    );
+    expect(retried.materialHits.map((hit) => hit.pageKey), reused);
+  });
+
   test('同一道题答过多次时，每次尝试都进入当前题目的最近作答', () async {
     final db = await openTestDb();
     addTearDown(db.close);
