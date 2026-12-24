@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../app_scope.dart';
 import '../../application/learning_service.dart';
+import 'material_picker.dart';
 import 'question_picker.dart';
 import 'capture_entry.dart';
 import '../shared/failure_feedback.dart';
@@ -59,7 +60,9 @@ Future<void> captureQuestion(
     var reused = false;
     id = await scope.chat.learning.capture(
       stem: draft.stem,
-      referenceSolution: draft.contextText ?? '',
+      materialId: draft.source?.materialId,
+      pageNo: draft.source?.pageNo,
+      referenceSolution: draft.solution,
       imagePaths: paths,
       chooseDuplicate: (matches) async {
         final choice = await chooseDuplicateQuestion(
@@ -123,14 +126,14 @@ Future<void> captureQuestion(
 class _CaptureDraft {
   const _CaptureDraft({
     required this.stem,
-    this.sourceRef,
-    this.contextText,
+    this.source,
+    required this.solution,
     this.photos = const [],
   });
 
   final String stem;
-  final String? sourceRef;
-  final String? contextText;
+  final MaterialSelection? source;
+  final String solution;
   final List<XFile> photos;
 }
 
@@ -143,8 +146,8 @@ class _CaptureSheet extends StatefulWidget {
 
 class _CaptureSheetState extends State<_CaptureSheet> {
   final _stem = TextEditingController();
-  final _source = TextEditingController();
-  final _context = TextEditingController();
+  MaterialSelection? _source;
+  final _solution = TextEditingController();
   final List<XFile> _photos = [];
   bool _submitted = false;
 
@@ -170,9 +173,23 @@ class _CaptureSheetState extends State<_CaptureSheet> {
     if (!_submitted) unawaited(deleteTemporaryCaptures(_photos));
     _stem.removeListener(_onStemChanged);
     _stem.dispose();
-    _source.dispose();
-    _context.dispose();
+    _solution.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickSource() async {
+    if (_picking || _submitted) return;
+    setState(() => _picking = true);
+    try {
+      final selection = await showMaterialPicker(
+        context,
+        initialMaterialId: _source?.materialId,
+        initialPageNo: _source?.pageNo,
+      );
+      if (mounted && selection != null) _source = selection;
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
   }
 
   Future<void> _pick(ImageSource source) async {
@@ -210,8 +227,8 @@ class _CaptureSheetState extends State<_CaptureSheet> {
     Navigator.of(context).pop(
       _CaptureDraft(
         stem: _stem.text.trim(),
-        sourceRef: _source.text.trim().isEmpty ? null : _source.text.trim(),
-        contextText: _context.text.trim().isEmpty ? null : _context.text.trim(),
+        source: _source,
+        solution: _solution.text.trim(),
         photos: List<XFile>.of(_photos),
       ),
     );
@@ -258,7 +275,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
             minLines: 3,
             maxLines: 8,
             label: ZhixinFieldLabel('题目内容（文字或图片）', error: _stemError),
-            hint: '填写关键条件和问题',
+            hint: '填写关键条件和问题，也可注明书名和页码',
             error: fieldErrorMarker(_stemError),
           ),
           if (!_hasText && _photos.isNotEmpty)
@@ -266,23 +283,38 @@ class _CaptureSheetState extends State<_CaptureSheet> {
               padding: EdgeInsets.only(top: theme.space.sm),
               child: Text('保存后可以直接看图作答。', style: theme.text.bodySmall),
             ),
-          // 填写文字或添加图片之后才出现的出处与摘录：补上间距，按高度展开，不再
-          // 让一块表单突然顶出来。
+          // 填写文字或添加图片之后再展开出处与参考解法。
           ExpandReveal(
             visible: _hasText || _photos.isNotEmpty,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(height: theme.space.gap),
-                forui.FTextField(
-                  control: .managed(controller: _source),
-                  label: const Text('出处（可选）'),
-                  hint: '教材第 82 页第 8 题',
+                const ZhixinFieldLabel('出处（可选）'),
+                SizedBox(height: theme.space.sm),
+                if (_source != null) Text(_source!.label),
+                Wrap(
+                  spacing: theme.space.sm,
+                  children: [
+                    forui.FButton(
+                      variant: forui.FButtonVariant.secondary,
+                      onPress: _picking ? null : _pickSource,
+                      child: Text(_source == null ? '选择材料页' : '更换材料页'),
+                    ),
+                    if (_source != null)
+                      forui.FButton(
+                        variant: forui.FButtonVariant.ghost,
+                        onPress: _picking
+                            ? null
+                            : () => setState(() => _source = null),
+                        child: const Text('移除出处'),
+                      ),
+                  ],
                 ),
                 SizedBox(height: theme.space.gap),
                 forui.FTextField(
-                  control: .managed(controller: _context),
-                  label: const Text('材料摘录（可选）'),
+                  control: .managed(controller: _solution),
+                  label: const Text('参考解法（可选）'),
                 ),
               ],
             ),

@@ -80,24 +80,24 @@ void main() {
     expect(find.byType(forui.FDialog), findsOneWidget);
   }
 
-  /// 对话框里的三个字段：题目内容、出处、材料摘录；后两个填了文字才展开。
+  /// 题目内容和参考解法，出处由材料选择器提供。
   Finder fields() => find.descendant(
     of: find.byType(forui.FDialog),
     matching: find.byType(EditableText),
   );
 
-  /// 填好题目内容（以及可选的材料摘录），并等展开的那一块动画走完。
+  /// 填好题目内容和可选的参考解法，等待表单展开。
   Future<void> fill(
     WidgetTester tester, {
     String? stem,
-    String? contextText,
+    String? solution,
   }) async {
     if (stem != null) {
       await tester.enterText(fields().first, stem);
       await tester.pumpAndSettle();
     }
-    if (contextText != null) {
-      await tester.enterText(fields().at(2), contextText);
+    if (solution != null) {
+      await tester.enterText(fields().at(1), solution);
       await tester.pump();
     }
   }
@@ -110,9 +110,27 @@ void main() {
   Future<List<Question>> storedQuestions(WidgetTester tester) async =>
       await tester.runAsync(() => scope!.testing.questions.list()) ?? const [];
 
-  testWidgets('只填题目文字与材料摘录也能保存，保存之后打开学习页', (tester) async {
+  testWidgets('录题时分别保存材料页出处与参考解法，保存之后打开学习页', (tester) async {
     await openCapture(tester);
-    await fill(tester, stem: '求条件概率', contextText: '教材第 82 页第 8 题');
+    final materialId = await tester.runAsync(() async {
+      final id = await scope!.testing.materials.create(title: '概率论讲义');
+      await scope!.testing.materials.addPage(
+        materialId: id,
+        pageNo: 1,
+        content: '条件概率的定义与乘法公式。',
+      );
+      return id;
+    });
+    await fill(tester, stem: '求条件概率', solution: '使用乘法公式');
+    await tester.tap(find.text('选择材料页'));
+    await waitFor(tester, find.text('查找材料'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('概率论讲义'));
+    await waitFor(tester, find.text('《概率论讲义》的哪一页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 1 页'));
+    await waitFor(tester, find.text('《概率论讲义》第 1 页'));
+    await tester.pumpAndSettle();
     await submit(tester);
 
     await pumpUntil(tester, () => opened.isNotEmpty, reason: '保存成功之后应当打开学习页');
@@ -121,7 +139,9 @@ void main() {
     final questions = await storedQuestions(tester);
     expect(questions, hasLength(1));
     expect(questions.single.stem, '求条件概率');
-    expect(questions.single.referenceSolution, '教材第 82 页第 8 题');
+    expect(questions.single.materialId, materialId);
+    expect(questions.single.pageNo, 1);
+    expect(questions.single.referenceSolution, '使用乘法公式');
     expect(questions.single.imageHashes, isEmpty);
     expect(opened.single, questions.single.id);
     expect(find.byType(forui.FDialog), findsNothing);
