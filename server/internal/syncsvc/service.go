@@ -185,8 +185,8 @@ func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64, now time.Tim
 }
 
 func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
-	deviceID = strings.TrimSpace(deviceID)
-	if deviceID == "" || len(deviceID) > maxDeviceIDBytes {
+	deviceID, ok := ValidateDeviceID(&deviceID)
+	if !ok {
 		return ErrInvalid
 	}
 	if position < 0 {
@@ -203,8 +203,8 @@ func (s *Service) Devices(ctx context.Context, userID string) ([]Device, error) 
 }
 
 func (s *Service) RenameDevice(ctx context.Context, userID, deviceID, alias string) (Device, error) {
-	deviceID = strings.TrimSpace(deviceID)
-	if deviceID == "" || len(deviceID) > maxDeviceIDBytes {
+	deviceID, ok := ValidateDeviceID(&deviceID)
+	if !ok {
 		return Device{}, ErrInvalid
 	}
 	cleaned, ok := ValidateAlias(alias)

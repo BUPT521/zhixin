@@ -286,6 +286,7 @@ func TestHandlerRenameDeviceValidation(t *testing.T) {
 		code   httpx.Code
 	}{
 		{"设备标识为空", map[string]any{"device_id": "  ", "alias": "手机"}, nil, http.StatusBadRequest, httpx.CodeInvalidRequest},
+		{"设备标识含 NUL", map[string]any{"device_id": "phone\x001", "alias": "手机"}, nil, http.StatusBadRequest, httpx.CodeInvalidRequest},
 		{"别名超长", map[string]any{"device_id": "phone-1", "alias": strings.Repeat("字", 65)}, nil, http.StatusBadRequest, httpx.CodeInvalidRequest},
 		{"未知设备", map[string]any{"device_id": "phone-1", "alias": "手机"}, ErrDeviceNotFound, http.StatusNotFound, httpx.CodeNotFound},
 		{"存储故障", map[string]any{"device_id": "phone-1", "alias": "手机"}, errors.New("boom"), http.StatusInternalServerError, httpx.CodeInternal},

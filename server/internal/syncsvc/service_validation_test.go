@@ -541,6 +541,7 @@ func TestServiceTouchDeviceNormalizesArguments(t *testing.T) {
 		want    error
 	}{
 		{"设备标识为空白", "  ", 0, 43, ErrInvalid},
+		{"设备标识含 NUL", "phone\x001", 0, 43, ErrInvalid},
 		{"设备标识超长", strings.Repeat("d", maxDeviceIDBytes+1), 0, 43, ErrInvalid},
 		{"上报版本过低", "device-1", 0, 42, ErrInvalid},
 		{"上报版本超过服务端上限", "device-1", 0, 44, ErrInvalid},
@@ -579,6 +580,7 @@ func TestServiceRenameDeviceValidatesAlias(t *testing.T) {
 		alias  string
 	}{
 		{"设备标识为空白", "  ", "手机"},
+		{"设备标识含 NUL", "phone\x001", "手机"},
 		{"设备标识超长", strings.Repeat("d", maxDeviceIDBytes+1), "手机"},
 		{"别名超长", "device-1", strings.Repeat("字", maxAliasRunes+1)},
 		{"别名含 NUL", "device-1", "手\x00机"},
