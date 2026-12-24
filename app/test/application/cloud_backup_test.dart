@@ -181,8 +181,28 @@ void main() {
       final second = await fixture.backups.download(uploaded.id);
 
       expect(first.path, isNot(second.path));
+      expect(await first.readAsBytes(), await second.readAsBytes());
+      await first.delete();
       await second.delete();
       await _expectNoTemporaryFiles(fixture.filesDir);
+    });
+
+    test('只清理过期的云端临时包，保留同前缀的其他文件', () async {
+      final old = clock().subtract(const Duration(days: 2));
+      Future<File> writeOld(String name) async {
+        final file = File(p.join(fixture.filesDir, name));
+        await file.writeAsString('old');
+        await file.setLastModified(old);
+        return file;
+      }
+
+      final stale = await writeOld('cloud_download_123_0123abcd.zip');
+      final partial = await writeOld('cloud_backup_123_0123abcd.zip.partial');
+      final other = await writeOld('cloud_backup_notes.zip');
+      await fixture.backups.upload();
+      expect(await stale.exists(), isFalse);
+      expect(await partial.exists(), isFalse);
+      expect(await other.readAsString(), 'old');
     });
 
     test('下载校验值不一致时拒绝恢复，当前库不变且服务端备份还在', () async {

@@ -96,16 +96,20 @@ class CloudBackupService {
   }
 
   static final Random _random = Random();
+  static final _temporaryName = RegExp(
+    r'^cloud_(backup|download)_\d+_[0-9a-f]{8}\.zip(\.partial)?$',
+  );
 
   Future<void> _sweepTemporaryFiles() async {
     try {
       final directory = Directory(filesDir);
       if (!await directory.exists()) return;
-      await for (final entity in directory.list()) {
+      // 下载返回后，恢复预检可能仍在读取文件。只回收上次异常退出的旧包。
+      final cutoff = clock().subtract(DataPackageService.staleStagingAge);
+      await for (final entity in directory.list(followLinks: false)) {
         if (entity is! File) continue;
-        final name = p.basename(entity.path);
-        if (name.startsWith('cloud_backup_') ||
-            name.startsWith('cloud_download_')) {
+        if (!_temporaryName.hasMatch(p.basename(entity.path))) continue;
+        if ((await entity.stat()).modified.isBefore(cutoff)) {
           await _deleteQuietly(entity);
         }
       }
