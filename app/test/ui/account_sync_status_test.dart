@@ -8,6 +8,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/mine_page.dart';
 import 'package:zhixin/ui/features/study_surface.dart';
@@ -210,5 +211,65 @@ void main() {
     await waitFor(tester, find.text('上次失败'), rounds: 150);
     expect(find.text('同步中'), findsNothing);
     expect(calls.where((c) => c.method == 'clearSync'), hasLength(1));
+  });
+
+  testWidgets('SyncProgressLine 按阶段与 attachmentsOnly 显示字节进度', (tester) async {
+    final controller = StreamController<SyncProgress?>.broadcast(sync: true);
+    addTearDown(controller.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Scaffold(
+            body: SyncProgressLine(
+              attachmentsOnly: true,
+              events: controller.stream,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(FractionallySizedBox), findsNothing);
+
+    // attachmentsOnly 下忽略非附件阶段。
+    controller.add(const SyncProgress(SyncPhase.pulling, records: 3));
+    await tester.pump();
+    expect(find.text('已接收 3 条记录'), findsNothing);
+
+    // 下载带总大小时渲染进度条与记录计数。
+    controller.add(
+      const SyncProgress(
+        SyncPhase.downloading,
+        completed: 1,
+        total: 2,
+        records: 5,
+        bytes: 512,
+        size: 1024,
+      ),
+    );
+    await tester.pump();
+    expect(find.text('已接收 5 条记录'), findsOneWidget);
+    expect(find.textContaining('50%'), findsOneWidget);
+    expect(
+      tester
+          .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
+          .widthFactor,
+      0.5,
+    );
+
+    // 未知总大小时不显示进度条。
+    controller.add(
+      const SyncProgress(SyncPhase.uploading, total: 1, bytes: 2048, size: -1),
+    );
+    await tester.pump();
+    expect(find.text('已接收 5 条记录'), findsNothing);
+    expect(find.byType(FractionallySizedBox), findsNothing);
+
+    // 结束清空。
+    controller.add(null);
+    await tester.pump();
+    expect(find.textContaining('附件上传'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }
