@@ -103,6 +103,64 @@ func TestTransferUploadsShareBudgetAndRejectBeforeCommit(t *testing.T) {
 	}
 }
 
+func TestTransferUnknownLengthChecksEOFBeforeRenewal(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		remaining     string
+		status, calls int
+	}{
+		{"exact window", "", 204, 1},
+		{"more data", "x", 503, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &recordedTransfers{}
+			handler := transferLimits(store, testTransferConfig(), transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Body = http.MaxBytesReader(w, r.Body, 64)
+				if _, err := io.ReadFull(r.Body, make([]byte, 8)); err != nil {
+					t.Fatal(err)
+				}
+				store.err = errors.New("ledger unavailable after first window")
+				n, err := io.Copy(io.Discard, r.Body)
+				if n != 0 {
+					t.Fatal("received unreserved bytes")
+				}
+				if err == nil {
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			req := transferRequest("PATCH /v1/blobs/uploads/{upload_id}", "12345678"+tt.remaining)
+			req.ContentLength = -1
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			if rr.Code != tt.status || store.calls != tt.calls || store.up != 8 {
+				t.Fatalf("status=%d calls=%d upload=%d", rr.Code, store.calls, store.up)
+			}
+		})
+	}
+}
+
+func TestTransferUnknownLengthPreservesNextWindow(t *testing.T) {
+	const window = 1 << 20
+	payload := strings.Repeat("a", window) + "end"
+	for _, limit := range []int64{2 * window, int64(len(payload))} {
+		cfg := testTransferConfig()
+		cfg.UploadBytes, cfg.UploadGlobalBytes = limit, limit
+		store := &recordedTransfers{}
+		handler := transferLimits(store, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != payload {
+				t.Fatalf("received %d bytes, err=%v", len(body), err)
+			}
+		}))
+		req := transferRequest("POST /v1/backups", payload)
+		req.ContentLength = -1
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if store.up != int64(len(payload)) {
+			t.Fatalf("upload=%d", store.up)
+		}
+	}
+}
+
 func TestTransferDownloadRangesSyncAndLookup(t *testing.T) {
 	store := &recordedTransfers{}
 	handler := transferLimits(store, testTransferConfig(), transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

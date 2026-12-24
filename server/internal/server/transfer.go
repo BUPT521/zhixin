@@ -163,9 +163,10 @@ func (b *transferBudget) finish() {
 
 type transferBody struct {
 	io.ReadCloser
-	ctx    context.Context
-	budget *transferBudget
-	size   int64
+	ctx     context.Context
+	budget  *transferBudget
+	size    int64
+	started bool
 }
 
 func (body *transferBody) Read(p []byte) (int, error) {
@@ -180,8 +181,20 @@ func (body *transferBody) Read(p []byte) (int, error) {
 			return 0, io.EOF
 		}
 		window := body.size
+		var n int
+		var err error
 		if window < 0 {
 			window = min(1<<20, b.limit, b.global)
+			// A chunked upload may report EOF only on the read after an
+			// exact window. Probe before renewing, but do not deliver the
+			// byte until its reservation succeeds.
+			if body.started {
+				n, err = body.ReadCloser.Read(p[:1])
+				if n == 0 {
+					return 0, err
+				}
+			}
+			body.started = true
 		}
 		b.err = b.reserve(body.ctx, window)
 		if body.size < 0 && b.err == errTransferLimit {
@@ -189,8 +202,6 @@ func (body *transferBody) Read(p []byte) (int, error) {
 			// can still fit. Never pass unreserved bytes to the handler.
 			// Coalesce small transport reads without masking a truncated body.
 			p = p[:min(len(p), 32<<10)]
-			var n int
-			var err error
 			for n < len(p) && err == nil {
 				var count int
 				count, err = body.ReadCloser.Read(p[n:])
@@ -200,14 +211,13 @@ func (body *transferBody) Read(p []byte) (int, error) {
 				}
 			}
 			b.err = b.reserve(body.ctx, int64(n))
-			if b.err != nil {
-				return 0, b.err
-			}
-			b.unused -= int64(n)
-			return n, err
 		}
 		if b.err != nil {
 			return 0, b.err
+		}
+		if n > 0 || err != nil {
+			b.unused -= int64(n)
+			return n, err
 		}
 		if body.size > 0 {
 			body.size = 0
