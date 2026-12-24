@@ -430,6 +430,13 @@ class ConversationRepository {
     final row = await executor.selectGenerated(
       (db) => db.messageById(messageId).getSingleOrNull(),
     );
+    return _message(row, transaction: transaction);
+  }
+
+  Future<ChatMessage?> _message(
+    MessageRow? row, {
+    WriteTransaction? transaction,
+  }) async {
     if (row == null) return null;
     final pages = await pageRefs([row], transaction: transaction);
     return messageFromRow(row, pageRefs: pages);
@@ -437,20 +444,20 @@ class ConversationRepository {
 
   /// 这条讨论最早的一条用户消息；重答时以它为问题。
   Future<ChatMessage?> firstUserMessage(String conversationId) async {
-    final rows = await messages(conversationId);
-    for (final message in rows) {
-      if (message.isUser) return message;
-    }
-    return null;
+    final row = await _db.selectGenerated(
+      (db) =>
+          db.firstUserMessageOfConversation(conversationId).getSingleOrNull(),
+    );
+    return _message(row);
   }
 
   /// 这条讨论最后一条用户消息。
   Future<ChatMessage?> lastUserMessage(String conversationId) async {
-    final rows = await messages(conversationId);
-    for (final message in rows.reversed) {
-      if (message.isUser) return message;
-    }
-    return null;
+    final row = await _db.selectGenerated(
+      (db) =>
+          db.lastUserMessageOfConversation(conversationId).getSingleOrNull(),
+    );
+    return _message(row);
   }
 
   /// 一道题各次作答求助线程里的消息；自由讨论里提到本题的消息不再汇入。

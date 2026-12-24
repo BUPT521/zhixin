@@ -7,9 +7,47 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 
+import '../support/counting_database.dart';
 import '../support/test_db.dart';
 
 void main() {
+  test('首尾提问按时间和编号定位，不读取其他消息的材料引用', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final counted = CountingDatabase(db);
+    final repo = ConversationRepository(counted);
+    final id = await repo.create();
+    final other = await repo.create();
+    for (final key in ['z', 'c', 'a', 'd', 'b', 'x', 'other']) {
+      final stamp = formatDateTime(
+        DateTime.utc(2026, 1, 1, key == 'z' ? 8 : 9),
+      );
+      await insertRow(db, 'message', {
+        'id': key,
+        'conversation_id': key == 'other' ? other : id,
+        'role': key == 'x' ? 'assistant' : 'user',
+        'content': key,
+        if (key == 'x')
+          'structured_json':
+              '{"source":"material_page/00000000-0000-0000-0000-000000000001"}',
+        'created_at': stamp,
+        'updated_at': stamp,
+      });
+    }
+    await repo.deleteMessage('d');
+    final before = counted.selects;
+    expect((await repo.firstUserMessage(id))?.id, 'z');
+    expect((await repo.lastUserMessage(id))?.id, 'c');
+    expect(counted.selects - before, 2, reason: '不为无关的回答查询页码');
+    await repo.deleteMessage('z');
+    expect((await repo.firstUserMessage(id))?.id, 'a');
+    for (final key in ['a', 'b', 'c']) {
+      await repo.deleteMessage(key);
+    }
+    expect(await repo.firstUserMessage(id), isNull);
+    expect(await repo.lastUserMessage(id), isNull);
+  });
+
   test('同一毫秒内单删的消息不随讨论恢复，其他端只有墓碑时不能恢复空讨论', () async {
     final db = await openTestDb();
     addTearDown(db.close);

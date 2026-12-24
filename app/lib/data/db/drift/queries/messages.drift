@@ -7,6 +7,16 @@ SELECT * FROM message
 WHERE conversation_id = :conversationId AND deleted_at IS NULL
 ORDER BY created_at ASC, id ASC;
 
+firstUserMessageOfConversation:
+SELECT * FROM message
+WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
+ORDER BY created_at ASC, id ASC LIMIT 1;
+
+lastUserMessageOfConversation:
+SELECT * FROM message
+WHERE conversation_id = :conversationId AND deleted_at IS NULL AND role = 'user'
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
 recentMessages(
   REQUIRED :conversationId AS TEXT,
   REQUIRED :rowLimit AS INT OR NULL

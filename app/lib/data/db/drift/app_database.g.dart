@@ -7721,6 +7721,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.messages.mapFromRow);
   }
 
+  Selectable<MessageRow> firstUserMessageOfConversation(String conversationId) {
+    return customSelect(
+      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at ASC, id ASC LIMIT 1',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.messages},
+    ).asyncMap(this.messages.mapFromRow);
+  }
+
+  Selectable<MessageRow> lastUserMessageOfConversation(String conversationId) {
+    return customSelect(
+      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND role = \'user\' ORDER BY created_at DESC, id DESC LIMIT 1',
+      variables: [Variable<String>(conversationId)],
+      readsFrom: {this.messages},
+    ).asyncMap(this.messages.mapFromRow);
+  }
+
   Selectable<MessageRow> recentMessages(String conversationId, int? rowLimit) {
     return customSelect(
       'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT COALESCE(?2, -1)',
