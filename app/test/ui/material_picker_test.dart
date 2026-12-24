@@ -113,8 +113,15 @@ void main() {
     await pumpUntil(tester, find.text('查找材料'));
     expect(pickerTitle('概率论讲义'), findsOneWidget);
     expect(pickerTitle('线性代数讲义'), findsOneWidget);
-    // 候选材料是同一类入口，收在同一张卡片的行里。
-    expect(find.byType(GroupCard), findsOneWidget);
+    // 两个候选共享一组分片卡片。
+    final slices = tester.widgetList<GroupCardSlice>(
+      find.descendant(
+        of: find.byType(MaterialPicker),
+        matching: find.byType(GroupCardSlice),
+      ),
+    );
+    expect(slices.map((slice) => slice.index), [0, 1]);
+    expect(slices.map((slice) => slice.count), everyElement(2));
     expect(
       find.descendant(
         of: find.byType(MaterialPicker),
@@ -228,6 +235,52 @@ void main() {
     expect(tester.widget<EditableText>(pickerField).controller.text, '概率');
     expect(find.textContaining('查找材料没有完成'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('长材料列表按需构建，滚动后搜索仍从首项显示并可翻页', (tester) async {
+    await openApp(tester, size: const Size(390, 844));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 45; i++) {
+        await scope!.testing.materials.create(title: '讲义第$i册');
+      }
+    });
+    final context = tester.element(find.byType(HomeShell));
+    unawaited(showMaterialPicker(context));
+    await pumpUntil(tester, find.byType(MaterialPicker));
+    await tester.pumpAndSettle();
+    final rows = find.descendant(
+      of: find.byType(MaterialPicker),
+      matching: find.byType(GroupCardSlice, skipOffstage: false),
+    );
+    expect(rows.evaluate().length, inExclusiveRange(0, 45));
+    final list = find.descendant(
+      of: find.byType(MaterialPicker),
+      matching: find.byType(ListView),
+    );
+    await tester.drag(list, const Offset(0, -360));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(MaterialPicker),
+        matching: find.byType(EditableText),
+      ),
+      '讲义',
+    );
+    await pumpUntil(tester, find.text('标题命中'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<GroupCardSlice>(rows.first).index, 0);
+    expect(tester.widget<GroupCardSlice>(rows.first).count, kSearchPageSize);
+    for (var i = 0; i < 12; i++) {
+      await tester.drag(list, const Offset(0, -330));
+      await settle(tester);
+      if (tester.widget<GroupCardSlice>(rows.first).count > kSearchPageSize) {
+        break;
+      }
+    }
+    expect(
+      tester.widget<GroupCardSlice>(rows.first).count,
+      greaterThan(kSearchPageSize),
+    );
   });
 
   testWidgets('选好材料之后读取页码失败会给出提示，选择结果为 null', (tester) async {

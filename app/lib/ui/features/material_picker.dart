@@ -383,6 +383,9 @@ class _MaterialPickerState extends State<MaterialPicker> {
     final theme = context.zhixin;
     final searching =
         _appliedQuery.isNotEmpty || _matches.phase != SearchPhase.idle;
+    final matches = searching ? _matches.items : null;
+    final count = matches?.length ?? widget.materials.length;
+    final footer = searching ? _searchFooter() : const <Widget>[];
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -403,24 +406,26 @@ class _MaterialPickerState extends State<MaterialPicker> {
           child: AutoLoadMore(
             enabled: _matches.canLoadMore && !_matches.loadMoreFailed,
             onLoadMore: _loadMore,
-            child: ListView(
+            child: ListView.builder(
+              key: ValueKey(_appliedQuery),
               shrinkWrap: true,
               padding: EdgeInsets.zero,
-              children: searching
-                  ? _searchRows(theme)
-                  : [
-                      // 候选材料是同一类入口：共用一张卡片，行间由卡片画分隔线。
-                      GroupCard(
-                        children: [
-                          for (final material in widget.materials)
-                            _materialRow(
-                              theme,
-                              material,
-                              selected: material.id == widget.initialMaterialId,
-                            ),
-                        ],
-                      ),
-                    ],
+              itemCount: count + footer.length,
+              itemBuilder: (context, index) {
+                if (index >= count) return footer[index - count];
+                final match = matches?[index];
+                final material = match?.material ?? widget.materials[index];
+                return GroupCardSlice(
+                  index: index,
+                  count: count,
+                  child: _materialRow(
+                    theme,
+                    material,
+                    match: match,
+                    selected: material.id == widget.initialMaterialId,
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -429,7 +434,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
   }
 
   /// 首读失败在内容区重试，翻页失败只替换末行。
-  List<Widget> _searchRows(ZhixinTheme theme) {
+  List<Widget> _searchFooter() {
     // 首查失败会清空这一页；这里若仍按“正在查找”占位，失败说明下面会一直挂着
     // 一句永远不会消失的读取中。
     if (_matches.isFailed && !_matches.refreshFailed) {
@@ -462,17 +467,6 @@ class _MaterialPickerState extends State<MaterialPicker> {
       ];
     }
     return [
-      GroupCard(
-        children: [
-          for (final match in page.items)
-            _materialRow(
-              theme,
-              match.material,
-              match: match,
-              selected: match.material.id == widget.initialMaterialId,
-            ),
-        ],
-      ),
       if (_matches.refreshFailed)
         InlineNotice(
           message: _notice ?? searchFailureText,
