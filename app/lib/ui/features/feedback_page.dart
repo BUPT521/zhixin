@@ -130,6 +130,8 @@ class _FeedbackPageState extends State<FeedbackPage> {
       _error = null;
       _retryable = false;
       _sending = _contentError == null && _contactError == null;
+      // 新反馈开始提交后，上一条的成功回执不再代表当前结果。
+      if (_sending) _receipt = null;
     });
     if (!_sending) return;
     final draft = FeedbackDraft(

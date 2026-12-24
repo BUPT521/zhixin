@@ -111,6 +111,34 @@ void main() {
     expect(fieldText(tester, contentField()), isEmpty);
   });
 
+  testWidgets('第二条反馈离线失败时只保留新草稿，重试成功后显示新回执', (tester) async {
+    final sent = <String>[];
+    await pumpPage(tester, (draft) async {
+      sent.add(draft.content);
+      if (sent.length == 2) throw const ServerProblem.offline('测试断网');
+      return ServerFeedbackReceipt(id: 'feedback-${sent.length}');
+    });
+    await waitFor(tester, find.text('提交反馈'), rounds: 100);
+    await fill(tester, content: '第一条反馈');
+    await tapSubmit(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('回执编号：feedback-1'), findsOneWidget);
+
+    await fill(tester, content: '第二条反馈', contact: 'reply@example.com');
+    await tapSubmit(tester);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('无法连接服务端'), findsOneWidget);
+    expect(find.text('反馈已提交'), findsNothing);
+    expect(find.text('回执编号：feedback-1'), findsNothing);
+    expect(fieldText(tester, contentField()), '第二条反馈');
+    expect(fieldText(tester, contactField()), 'reply@example.com');
+
+    await tester.tap(find.widgetWithText(forui.FButton, '重试'));
+    await waitFor(tester, find.text('回执编号：feedback-3'), rounds: 100);
+    expect(sent, ['第一条反馈', '第二条反馈', '第二条反馈']);
+    expect(find.textContaining('无法连接服务端'), findsNothing);
+  });
+
   testWidgets('限流时提示稍后再试，并保留已经填写的内容', (tester) async {
     await pumpPage(
       tester,
