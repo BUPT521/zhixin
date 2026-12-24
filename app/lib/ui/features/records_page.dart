@@ -201,9 +201,6 @@ class _RecordsPageState extends State<RecordsPage>
   bool _importingPaste = false;
   bool _importingPdf = false;
 
-  /// 新建笔记的写入状态：与导入共用材料页签上方的进度线与入口禁用。
-  bool _savingNote = false;
-
   /// 新建标签之后要选中的标签名称；下一次读到标签列表时按名称找到新标签。
   String? _pendingGoalTitle;
 
@@ -1558,11 +1555,7 @@ class _RecordsPageState extends State<RecordsPage>
     return Column(
       children: [
         BusyLine(
-          visible:
-              _importingDocument ||
-              _importingPaste ||
-              _importingPdf ||
-              _savingNote,
+          visible: _importingDocument || _importingPaste || _importingPdf,
         ),
         _noticeLine(theme, _materialsNotice, _reloadMaterials),
         Expanded(
@@ -1781,36 +1774,13 @@ class _RecordsPageState extends State<RecordsPage>
   Future<void> _newNote() async {
     final goals = await _loadGoals();
     if (goals == null || !mounted) return;
-    final draft = await showZhixinDialog<_NoteDraft>(
+    final id = await showZhixinDialog<String>(
       context: context,
       builder: (_) => _NewNoteDialog(goals: goals, initialGoalId: _goalId),
     );
-    if (draft == null || !mounted) return;
-    setState(() => _savingNote = true);
-    try {
-      final id = await AppScope.of(context).library.material.saveAsNote(
-        title: draft.title,
-        content: draft.content,
-        goalId: draft.goalId,
-      );
-      if (!mounted) return;
-      showToast(context, '已保存笔记');
-      await _openMaterial(id);
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '保存这条笔记',
-        kind: 'material_note_save',
-        kept: '笔记没有写入',
-        next: '可以检查标题与正文后重试',
-      );
-      showToast(context, message);
-    } finally {
-      if (mounted) setState(() => _savingNote = false);
-    }
+    if (id == null || !mounted) return;
+    showToast(context, '已保存笔记');
+    await _openMaterial(id);
   }
 
   /// 导入前读一次标签列表；归属选项只在打开对话框时用得到。
@@ -2466,15 +2436,6 @@ class _RecordsPageState extends State<RecordsPage>
 /// 标题栏加号打开的新建方式：新建笔记或导入一份材料。
 enum _MaterialImportChoice { note, paste, word, pdf, pptx, text }
 
-/// 新建笔记时填的一份草稿：标题、正文与可选标签归属。
-class _NoteDraft {
-  const _NoteDraft({required this.title, required this.content, this.goalId});
-
-  final String title;
-  final String content;
-  final String? goalId;
-}
-
 /// 粘贴原文时填的一份材料草稿。
 class _MaterialDraft {
   const _MaterialDraft({
@@ -2669,6 +2630,8 @@ class _NewNoteDialog extends StatefulWidget {
 }
 
 class _NewNoteDialogState extends State<_NewNoteDialog> {
+  bool _saving = false;
+  String? _failure;
   final _title = TextEditingController();
   final _content = TextEditingController();
   GoalChoice _goal = GoalChoice.unassigned;
@@ -2692,69 +2655,108 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     final title = _title.text.trim();
     final content = _content.text.trim();
     setState(() {
       _titleError = title.isEmpty ? '写一个笔记标题再保存。' : null;
       _contentError = content.isEmpty ? '写下笔记正文再保存。' : null;
+      _failure = null;
+      _saving = _titleError == null && _contentError == null;
     });
-    if (_titleError != null || _contentError != null) return;
-    Navigator.of(context)
-        .pop(_NoteDraft(title: title, content: content, goalId: _goal.goalId));
+    if (!_saving) return;
+    try {
+      final id = await AppScope.of(context).library.material
+          .saveAsNote(title: title, content: content, goalId: _goal.goalId);
+      if (mounted) Navigator.of(context).pop(id);
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '保存这条笔记',
+        kind: 'material_note_save',
+        kept: '标题、正文与标签仍在编辑框中',
+        next: retryNext,
+      );
+      setState(() {
+        _saving = false;
+        _failure = message;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return ZhixinDialogLayout(
-      title: const Text('新建笔记'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          forui.FTextField(
-            key: const ValueKey('note-title-field'),
-            control: .managed(
-              controller: _title,
-              onChange: (_) {
-                if (_titleError != null) setState(() => _titleError = null);
-              },
+    return PopScope<String>(
+      canPop: !_saving,
+      child: ZhixinDialogLayout(
+        title: const Text('新建笔记'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            forui.FTextField(
+              key: const ValueKey('note-title-field'),
+              enabled: !_saving,
+              control: .managed(
+                controller: _title,
+                onChange: (_) {
+                  if (_titleError != null) setState(() => _titleError = null);
+                },
+              ),
+              label: ZhixinFieldLabel('笔记标题', error: _titleError),
+              hint: '极值的判别步骤',
+              error: fieldErrorMarker(_titleError),
             ),
-            label: ZhixinFieldLabel('笔记标题', error: _titleError),
-            hint: '极值的判别步骤',
-            error: fieldErrorMarker(_titleError),
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinSelect<GoalChoice>(
-            value: _goal,
-            label: goalSelectLabel,
-            options: goalChoiceOptionsFrom(widget.goals),
-            onChange: (value) =>
-                setState(() => _goal = value ?? GoalChoice.unassigned),
-          ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            key: const ValueKey('note-content-field'),
-            control: .managed(
-              controller: _content,
-              onChange: (_) {
-                if (_contentError != null) {
-                  setState(() => _contentError = null);
-                }
-              },
+            SizedBox(height: theme.space.gap),
+            ZhixinSelect<GoalChoice>(
+              value: _goal,
+              label: goalSelectLabel,
+              options: goalChoiceOptionsFrom(widget.goals),
+              onChange: _saving
+                  ? null
+                  : (value) =>
+                        setState(() => _goal = value ?? GoalChoice.unassigned),
             ),
-            minLines: 6,
-            maxLines: 12,
-            label: ZhixinFieldLabel('笔记正文', error: _contentError),
-            hint: '先写结论，再补步骤或例子。',
-            error: fieldErrorMarker(_contentError),
+            SizedBox(height: theme.space.gap),
+            forui.FTextField(
+              key: const ValueKey('note-content-field'),
+              enabled: !_saving,
+              control: .managed(
+                controller: _content,
+                onChange: (_) {
+                  if (_contentError != null) {
+                    setState(() => _contentError = null);
+                  }
+                },
+              ),
+              minLines: 6,
+              maxLines: 12,
+              label: ZhixinFieldLabel('笔记正文', error: _contentError),
+              hint: '先写结论，再补步骤或例子。',
+              error: fieldErrorMarker(_contentError),
+            ),
+            if (_failure != null) InlineNotice(message: _failure!),
+          ],
+        ),
+        actions: [
+          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _save,
+            child: Text(
+              _saving
+                  ? '保存中…'
+                  : _failure != null
+                  ? '重试保存'
+                  : '保存',
+            ),
           ),
         ],
       ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _save),
-      ],
     );
   }
 }

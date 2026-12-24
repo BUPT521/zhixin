@@ -98,6 +98,47 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('新建笔记写入失败保留标题和正文，重试只生成一份笔记', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    await openMaterialsTab(tester);
+    await tester.tap(find.byKey(const ValueKey('records-add-entry')));
+    await settle(tester);
+    await tester.tap(find.text('新建笔记'));
+    await settle(tester);
+    final fields = editableFields();
+    await tester.enterText(fields.at(0), '分部积分');
+    await tester.enterText(fields.at(1), '先判断哪一项求导后更简单。');
+    await settle(tester);
+    await tester.runAsync(
+      () => scope!.testing.db.execute('''
+      CREATE TRIGGER fail_note_page BEFORE INSERT ON material_page
+      BEGIN
+        SELECT RAISE(ABORT, '模拟正文写入失败');
+      END;
+    '''),
+    );
+    await tester.tap(find.text('保存'));
+    await pumpUntil(tester, find.text('重试保存'));
+    await settle(tester);
+    expect(tester.widget<EditableText>(fields.at(0)).controller.text, '分部积分');
+    expect(
+      tester.widget<EditableText>(fields.at(1)).controller.text,
+      '先判断哪一项求导后更简单。',
+    );
+    expect(find.text('已保存笔记'), findsNothing);
+    await tester.runAsync(
+      () => scope!.testing.db.execute('DROP TRIGGER fail_note_page'),
+    );
+
+    await tester.tap(find.text('重试保存'));
+    await settle(tester);
+    await pumpUntil(tester, find.textContaining('1 / 1 页'));
+    expect(find.text('先判断哪一项求导后更简单。'), findsOneWidget);
+    final notes = await tester.runAsync(() => scope!.library.material.list());
+    expect(notes!.where((item) => item.title == '分部积分'), hasLength(1));
+    await clearToasts(tester);
+  });
+
   testWidgets('编辑笔记正文写 material_page 并给出撤销回执', (tester) async {
     await openApp(tester);
     await tester.runAsync(
