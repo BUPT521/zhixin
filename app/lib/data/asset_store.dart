@@ -341,17 +341,19 @@ class AttachmentCache {
     } catch (_) {}
   }
 
+  static Future<bool> _matches(File file, String hash, {int? length}) async {
+    try {
+      if (!await file.exists()) return false;
+      if (length != null && await file.length() != length) return false;
+      return await AssetStore.hashFile(file) == hash;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   Future<File> write(String hash, Uint8List bytes) async {
     final file = File(pathFor(hash));
-    if (await file.exists() && await file.length() == bytes.length) {
-      try {
-        if (AssetStore.hashBytes(await file.readAsBytes()) == hash) {
-          return file;
-        }
-      } on FileSystemException {
-        // 读不到时重新落盘覆盖。
-      }
-    }
+    if (await _matches(file, hash, length: bytes.length)) return file;
     await AtomicFile(file.path).writeBytes(bytes);
     return file;
   }
@@ -364,11 +366,11 @@ class AttachmentCache {
 
     for (final hash in hashes) {
       final file = File(pathFor(hash));
-      if (await file.exists()) continue;
-      // readBytes 已核对原件的内容哈希，write 仍检查并发写入的缓存。
+      // 同名文件也可能已经损坏。有效缓存无需重新读取原件。
+      if (await _matches(file, hash)) continue;
       final bytes = await assets.readBytes(executor, hash);
       if (bytes == null) throw StateError('图片附件缺失：$hash');
-      await write(hash, bytes);
+      await AtomicFile(file.path).writeBytes(bytes);
     }
   }
 }

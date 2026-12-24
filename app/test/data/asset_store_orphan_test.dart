@@ -173,6 +173,24 @@ void main() {
     expect(cache.protects(cache.pathFor(hash)), isFalse);
   });
 
+  test('缓存重建从有效原件修复截断与等长损坏的图片', () async {
+    final store = AssetStore(filesDir: dir.path);
+    final cache = AttachmentCache(filesDir: () => dir.path);
+    final bytes = Uint8List.fromList([1, 2, 3, 4]);
+    final hash = await seedQuestion(AssetStore.hashBytes(bytes));
+    await store.putBytes(db, hash, bytes);
+    final cached = await cache.write(hash, bytes);
+    for (final damaged in [
+      [1, 2],
+      [1, 2, 3, 0],
+    ]) {
+      await cached.writeAsBytes(damaged, flush: true);
+      await cache.rebuild(db, store);
+      expect(await cached.readAsBytes(), bytes);
+    }
+    expect(await store.verify(db, hash), isTrue);
+  });
+
   test('缓存重建在原件缺失或损坏时报错，不写坏文件', () async {
     final store = AssetStore(filesDir: dir.path);
     final cache = AttachmentCache(
