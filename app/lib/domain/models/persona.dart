@@ -67,8 +67,8 @@ final class Persona {
 /// 这里不做截断：保存入口直接拒绝并把超出的字数告诉用户，提示词构建处只在
 /// 读取到异常数据时用 [truncateCodePoints] 兜底。
 String? validatePersonaText(String text) {
+  if (text.trim().isEmpty) return '人格设定不能为空';
   final length = text.runes.length;
-  if (length == 0) return '人格设定不能为空';
   if (length > personaTextLimit) {
     return '人格设定 $length 字，超出上限 ${length - personaTextLimit} 字'
         '（上限 $personaTextLimit 字）';

@@ -50,7 +50,7 @@ class MemoryDraft {
     targetId,
     isPinned,
     content.trim(),
-    validUntil?.toUtc().toIso8601String(),
+    validUntil == null ? null : formatDateTime(validUntil!),
     source.value,
   ]);
 
@@ -214,7 +214,7 @@ class MemoryDraftSnapshot {
 
 bool _sameValidUntil(DateTime? left, DateTime? right) {
   if (left == null || right == null) return left == right;
-  return left.toUtc() == right.toUtc();
+  return formatDateTime(left) == formatDateTime(right);
 }
 
 enum MemorySource {

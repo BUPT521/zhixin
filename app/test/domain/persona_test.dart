@@ -25,6 +25,7 @@ void main() {
 
   test('人格设定按码位计数，超过上限时说明超出多少字', () {
     expect(validatePersonaText(''), '人格设定不能为空');
+    expect(validatePersonaText('   \n\t '), '人格设定不能为空');
     expect(validatePersonaText('一' * personaTextLimit), isNull);
     expect(
       validatePersonaText('一' * (personaTextLimit + 3)),

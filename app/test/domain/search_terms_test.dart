@@ -13,6 +13,12 @@ void main() {
       expect(searchTerms('矩阵'), ['矩阵']);
     });
 
+    test('常见中文数学术语不被单字虚词拆碎', () {
+      expect(searchTerms('上下界定理'), ['上下界定理']);
+      expect(searchTerms('对称矩阵的特征值'), ['对称矩阵', '特征值']);
+      expect(searchTerms('积分中值定理'), ['积分中值定理']);
+    });
+
     test('按标点切开并去重', () {
       expect(searchTerms('秩，秩。'), ['秩']);
     });

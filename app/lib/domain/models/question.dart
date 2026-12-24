@@ -5,6 +5,7 @@ import 'dart:convert' show jsonDecode;
 
 import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
+import '../rules/time_format.dart';
 import 'chat_message.dart';
 import 'study.dart' show Tag, orderedTags;
 import 'zhixin_link.dart';
@@ -134,7 +135,7 @@ class AttemptGrading {
     if (errorLine != null) 'error_line': errorLine,
     if (suggestedMastery != null) 'suggested_mastery': suggestedMastery!.value,
     if (model != null) 'model': model,
-    if (gradedAt != null) 'graded_at': gradedAt!.toUtc().toIso8601String(),
+    if (gradedAt != null) 'graded_at': formatDateTime(gradedAt!),
     if (suggestedTags.isNotEmpty) 'suggested_tags': suggestedTags,
   };
 
