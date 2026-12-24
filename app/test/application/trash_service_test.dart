@@ -316,6 +316,52 @@ void main() {
     expect(await trash.entries(), isEmpty);
   });
 
+  test('还原题目只核对同次级联删除的作答和求助图片，补齐后可还原', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final attempts = AttemptRepository(rig.db, clock: clock.call);
+    final conversations = ConversationRepository(rig.db, clock: clock.call);
+    final trash = _service(rig, clock);
+    final answer = Uint8List.fromList([1]);
+    final help = Uint8List.fromList([2]);
+    final a = AssetStore.hashBytes(answer);
+    final b = AssetStore.hashBytes(help);
+    final id = await questions.create(stem: '求导');
+    final attempt = await attempts.ensureOpen(id);
+    await attempts.saveDraft(attempt.id, draftText: '求导过程', imageHashes: [a]);
+    final thread = await conversations.create(
+      title: '求助',
+      attemptId: attempt.id,
+    );
+    final old = await conversations.append(
+      thread,
+      role: MessageRole.user,
+      content: '旧图',
+      imageHashes: [
+        AssetStore.hashBytes(Uint8List.fromList([3])),
+      ],
+    );
+    await conversations.deleteMessage(old.id);
+    clock.advance(const Duration(seconds: 1));
+    await conversations.append(
+      thread,
+      role: MessageRole.user,
+      content: '看图',
+      imageHashes: [a, b],
+    );
+    await questions.delete(id);
+
+    final entry = (await trash.entries()).single;
+    expect(entry.missingAttachments, unorderedEquals([a, b]));
+    await expectLater(trash.restore(entry), throwsA(isA<UserFailure>()));
+    await rig.assets.putBytes(rig.db, a, answer);
+    await rig.assets.putBytes(rig.db, b, help);
+    await trash.restore((await trash.entries()).single);
+    expect((await conversations.messages(thread)).single.content, '看图');
+  });
+
   test('题图不在本机时列出缺失附件并拒绝还原', () async {
     final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
     final rig = await openTestRig(clock: clock.call);

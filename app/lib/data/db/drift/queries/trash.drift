@@ -20,6 +20,21 @@ SELECT id, stem, image_hashes_json, deleted_at
 FROM question
 WHERE deleted_at IS NOT NULL;
 
+trashQuestionImages:
+SELECT a.question_id, a.image_hashes_json
+FROM attempt a
+JOIN question q ON q.id = a.question_id AND q.deleted_at = a.deleted_at
+WHERE a.question_id IN (SELECT value FROM json_each(:ids))
+  AND a.image_hashes_json NOT IN ('', '[]')
+UNION ALL
+SELECT a.question_id, m.image_hashes_json
+FROM attempt a
+JOIN question q ON q.id = a.question_id AND q.deleted_at = a.deleted_at
+JOIN conversation c ON c.attempt_id = a.id AND c.deleted_at = q.deleted_at
+JOIN message m ON m.conversation_id = c.id AND m.deleted_at = q.deleted_at
+WHERE a.question_id IN (SELECT value FROM json_each(:ids))
+  AND m.image_hashes_json NOT IN ('', '[]');
+
 trashedMaterials:
 SELECT id, title, source_file_hash, deleted_at
 FROM material

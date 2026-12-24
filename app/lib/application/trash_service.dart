@@ -261,12 +261,20 @@ class TrashService {
     required bool checkAttachments,
   }) async {
     final rows = await _trash.trashedQuestions();
+    final images = checkAttachments && rows.isNotEmpty
+        ? await _trash.trashQuestionImages([for (final row in rows) row.id])
+        : const <String, List<String>>{};
 
     final entries = <TrashEntry>[];
     for (final row in rows) {
       final stem = row.stem.trim();
-      final hashes = decodeStoredAttachmentPaths(row.imageHashesJson);
-      if (stem.isEmpty && hashes.isEmpty) continue;
+      final direct = decodeStoredAttachmentPaths(row.imageHashesJson);
+      if (stem.isEmpty && direct.isEmpty) continue;
+      final hashes = <String>{
+        ...direct,
+        for (final json in images[row.id] ?? const <String>[])
+          ...decodeStoredAttachmentPaths(json),
+      };
       entries.add(
         TrashEntry(
           kind: TrashKind.question,

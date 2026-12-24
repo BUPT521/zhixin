@@ -8797,6 +8797,24 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<TrashQuestionImagesResult> trashQuestionImages(String ids) {
+    return customSelect(
+      'SELECT a.question_id, a.image_hashes_json FROM attempt AS a JOIN question AS q ON q.id = a.question_id AND q.deleted_at = a.deleted_at WHERE a.question_id IN (SELECT value FROM json_each(?1)) AND a.image_hashes_json NOT IN (\'\', \'[]\') UNION ALL SELECT a.question_id, m.image_hashes_json FROM attempt AS a JOIN question AS q ON q.id = a.question_id AND q.deleted_at = a.deleted_at JOIN conversation AS c ON c.attempt_id = a.id AND c.deleted_at = q.deleted_at JOIN message AS m ON m.conversation_id = c.id AND m.deleted_at = q.deleted_at WHERE a.question_id IN (SELECT value FROM json_each(?1)) AND m.image_hashes_json NOT IN (\'\', \'[]\')',
+      variables: [Variable<String>(ids)],
+      readsFrom: {
+        this.attempts,
+        this.questions,
+        this.messages,
+        this.conversations,
+      },
+    ).map(
+      (QueryRow row) => TrashQuestionImagesResult(
+        questionId: row.read<String>('question_id'),
+        imageHashesJson: row.read<String>('image_hashes_json'),
+      ),
+    );
+  }
+
   Selectable<TrashedMaterialsResult> trashedMaterials() {
     return customSelect(
       'SELECT id, title, source_file_hash, deleted_at FROM material WHERE deleted_at IS NOT NULL AND title != \'\'',
@@ -10291,6 +10309,15 @@ class TrashedQuestionsResult {
     required this.stem,
     required this.imageHashesJson,
     this.deletedAt,
+  });
+}
+
+class TrashQuestionImagesResult {
+  final String questionId;
+  final String imageHashesJson;
+  TrashQuestionImagesResult({
+    required this.questionId,
+    required this.imageHashesJson,
   });
 }
 

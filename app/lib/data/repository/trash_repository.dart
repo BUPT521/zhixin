@@ -25,6 +25,19 @@ class TrashRepository {
       _db.selectGenerated((db) => db.trashedMemories().get());
   Future<List<TrashedQuestionsResult>> trashedQuestions() =>
       _db.selectGenerated((db) => db.trashedQuestions().get());
+  Future<Map<String, List<String>>> trashQuestionImages(
+    List<String> ids,
+  ) async {
+    final rows = await _db.selectGenerated(
+      (db) => db.trashQuestionImages(jsonEncode(ids)).get(),
+    );
+    final grouped = <String, List<String>>{};
+    for (final row in rows) {
+      (grouped[row.questionId] ??= []).add(row.imageHashesJson);
+    }
+    return grouped;
+  }
+
   Future<List<TrashedMaterialsResult>> trashedMaterials() =>
       _db.selectGenerated((db) => db.trashedMaterials().get());
   Future<Map<String, List<TrashPagesResult>>> trashPages(
