@@ -5,9 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/data/vector/zvec_bridge.dart';
 
-/// 桥接层的错误口径：原生库路径、内存上限、字段与维度的非法输入都要变成带状态码
-/// 的 [ZvecBridgeException]，不能静默给空结果；进程级开关（加载、初始化、关闭）
-/// 失败之后仍要能重试。
+/// 字段与维度的非法输入要变成带状态码的 [ZvecBridgeException]，不能静默给空结果。
+/// 首次加载与首次初始化的失败重试在各自独立的测试文件中验证。
 ///
 /// 需要真实加载 zvec 0.9.0 的 C 库（`ZVEC_LIBRARY_PATH`），没有时跳过。
 void main() {
@@ -26,31 +25,6 @@ void main() {
     }
   });
 
-  test('原生库路径不对时加载失败并带上引擎说明，换正确路径仍能加载', () {
-    if (reason != null) {
-      markTestSkipped(reason);
-      return;
-    }
-    final missing = p.join(root.path, 'missing', 'zvec_c_api.dll');
-
-    expect(
-      () => ZvecBridge.load(libraryPath: missing),
-      throwsA(
-        isA<ZvecBridgeException>()
-            .having((error) => error.status, 'status', ZvecBridgeStatus.error)
-            .having(
-              (error) => error.message,
-              'message',
-              contains('加载 zvec 原生库'),
-            ),
-      ),
-    );
-    // 失败的加载不能把进程状态留在“已加载”上，随后用正确路径还能成功。
-    ZvecBridge.load();
-    expect(ZvecBridge.isAvailable, isTrue);
-    expect(ZvecBridge.abiVersion, zvecBridgeAbiVersion);
-  });
-
   test('原生库路径按环境变量优先，空值交给平台约定', () {
     if (reason != null) {
       markTestSkipped(reason);
@@ -61,30 +35,6 @@ void main() {
     // 空串表示“没有通过参数指定”，Windows 上退回到可执行文件旁边的约定路径；
     // 测试进程旁边没有这份库，因此得到空。
     expect(ZvecBridge.resolveLibraryPath(override: ''), isNull);
-  });
-
-  test('内存上限低于引擎要求时初始化失败，按正常上限仍能初始化', () {
-    if (reason != null) {
-      markTestSkipped(reason);
-      return;
-    }
-    ZvecBridge.load();
-    expect(
-      () => ZvecBridge.initialize(memoryLimitBytes: 1),
-      throwsA(
-        isA<ZvecBridgeException>()
-            .having((error) => error.status, 'status', ZvecBridgeStatus.error)
-            .having(
-              (error) => error.message,
-              'message',
-              contains('初始化 zvec 引擎'),
-            ),
-      ),
-    );
-    expect(ZvecBridge.isInitialized, isFalse);
-
-    ZvecBridge.initialize(memoryLimitBytes: 256 * 1024 * 1024);
-    expect(ZvecBridge.isInitialized, isTrue);
   });
 
   test('集合选项只在给定时生效，分词参数与 double 字段可以写入并读回', () {
