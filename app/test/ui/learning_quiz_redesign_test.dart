@@ -1970,6 +1970,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('编辑题干后立即返回，题目页卸载后仍能撤销修改', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '修改前的题干'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: id));
+    final page = tester.element(find.byType(LearningPage));
+    await openLearningMenu(tester);
+    await tester.tap(find.text('编辑题目'));
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('question-edit-stem')),
+      matching: find.byType(EditableText),
+    );
+    await waitForFinder(tester, field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '修改后的题干');
+    await tester.tap(find.text('保存'));
+    await waitForFinder(tester, find.text('题目已更新'));
+    await tester.pumpAndSettle();
+    expect((await readQuestion(tester, id)).stem, '修改后的题干');
+
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settleFrames(tester, scope, rounds: 8);
+    expect(page.mounted, isFalse);
+    await tapToastUndo(tester);
+    expect((await readQuestion(tester, id)).stem, '修改前的题干');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('编辑题目写前后像回执并可撤销，题目标签不受影响', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(() async {
