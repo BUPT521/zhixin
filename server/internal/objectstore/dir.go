@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -187,7 +188,7 @@ func (d *Dir) RemovePrefix(_ context.Context, prefix string) error {
 
 // List 按前缀列出对象。前缀按斜杠分段，最后一段可能只是键的开头，所以走前缀
 // 所在的目录、再按完整前缀过滤；前缀目录不存在时返回空切片，不算错误。
-func (d *Dir) List(_ context.Context, prefix string) ([]Object, error) {
+func (d *Dir) List(ctx context.Context, prefix string) ([]Object, error) {
 	if prefix == "" {
 		return nil, errors.New("objectstore: 拒绝列出空前缀")
 	}
@@ -207,6 +208,12 @@ func (d *Dir) List(_ context.Context, prefix string) ([]Object, error) {
 	}
 	out := make([]Object, 0)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -222,15 +229,16 @@ func (d *Dir) List(_ context.Context, prefix string) ([]Object, error) {
 			return nil
 		}
 		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			// 扫描期间对象被移走时仍需继续列举同级的其余对象。
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		out = append(out, Object{Key: key, ModTime: info.ModTime()})
 		return nil
 	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
-	}
 	return out, err
 }
 
@@ -244,6 +252,8 @@ func (d *Dir) ListPage(ctx context.Context, prefix, after string, limit int) ([]
 	if err != nil {
 		return nil, err
 	}
+	// WalkDir 按各层目录名排序，游标比较的是带斜杠的完整键。
+	slices.SortFunc(objects, func(a, b Object) int { return strings.Compare(a.Key, b.Key) })
 	out := make([]Object, 0, min(limit, len(objects)))
 	for _, obj := range objects {
 		if obj.Key <= after {

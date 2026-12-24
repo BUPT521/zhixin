@@ -1,6 +1,7 @@
 package objectstore
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -199,6 +200,33 @@ func TestDirListMatchesPrefixFromAnyDirectory(t *testing.T) {
 		if err != nil || len(objs) != tc.want {
 			t.Fatalf("List(%q) = %+v, %v，期望 %d 个对象", tc.prefix, objs, err, tc.want)
 		}
+	}
+}
+
+func TestDirListPageOrdersByWholeKey(t *testing.T) {
+	d, err := NewDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 目录名 u 排在 u-2 前面，完整键中连字符却在斜杠前面。
+	keys := []string{"backups/u-2/a.zip", "backups/u/a.zip", "backups/u1/a.zip"}
+	for _, key := range keys {
+		if err := d.Put(t.Context(), key, strings.NewReader("x"), Info{Size: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := ""
+	for _, key := range keys {
+		page, err := d.ListPage(t.Context(), "backups/", after, 1)
+		if err != nil || len(page) != 1 || page[0].Key != key {
+			t.Fatalf("游标 %q 后应读到 %q，得到 %+v，错误 %v", after, key, page, err)
+		}
+		after = page[0].Key
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := d.ListPage(ctx, "backups/", "", 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消后仍继续列举，错误 %v", err)
 	}
 }
 
