@@ -728,46 +728,69 @@ class SyncService {
     }
   }
 
+  // 单件损坏或服务端暂时读不到时继续核对其余原件，账号、额度、网络
+  // 或本机写入出错时停止领取新任务。
+  static bool _stopAssetDownloads(Object error) => switch (error) {
+    ServerProblem() =>
+      error.isDailyTransferLimit ||
+          error.isUnauthorized ||
+          error.status == 403 ||
+          error.status == 429 ||
+          error.status == 0,
+    FormatException() => false,
+    _ => true,
+  };
+
   /// 低频核对本机全部附件：只为缺失或损坏的哈希重新下载。
   ///
   /// 常规同步只校验并下载清单内的附件，不再每轮把所有存量文件读一遍
   /// 算哈希；存量核对交给后台维护定时调用这里，网络不可用或未登录时直接跳过。
   Future<int> verifyAssets() async {
-    if (!_canUseNetwork || _closed || syncing) return 0;
+    if (!_canUseNetwork || _closed || _paused > 0 || syncing) return 0;
+    final check = _guard();
     final user = await account.snapshot();
     if (user.session == null) return 0;
-    final epoch = account.identityEpoch;
-    final databaseEpoch = _databaseEpoch();
+    check();
     final hashes = await AssetStore.currentHashes(database);
     hashes.removeAll(await repo.pendingAssets());
     final staging = await Directory.systemTemp.createTemp("zhixin-verify-");
     try {
-      final fetched = <({String hash, File file})>[];
+      var fetched = 0;
+      Object? failure;
+      StackTrace? trace;
       for (final hash in hashes) {
+        check();
+        if (_paused > 0 || syncing) break;
         if (await assets.verify(database, hash)) continue;
+        check();
         final file = File('${staging.path}/$hash');
-        await account.call((c, t) => c.blobDownloadFile(t, hash, file));
-        fetched.add((hash: hash, file: file));
+        try {
+          await account.call((c, t) {
+            check();
+            return c.blobDownloadFile(t, hash, file);
+          });
+        } catch (error, stack) {
+          check();
+          if (_stopAssetDownloads(error)) rethrow;
+          failure ??= error;
+          trace ??= stack;
+          continue;
+        }
+        check();
+        // 每件下载完成就保存，换库与写入原件、缓存共用同一把锁。
+        await database.transaction((txn) async {
+          check();
+          await assets.putFile(txn, hash, file);
+          if (await file.length() <= 32 * 1024 * 1024) {
+            check();
+            await cache.write(hash, await file.readAsBytes());
+          }
+        });
+        await file.delete();
+        fetched++;
       }
-      if (fetched.isEmpty) return 0;
-      // 下载期间本机库可能已经被整库替换：写回之前按代次复核一次。
-      _checkDatabaseUnchanged(databaseEpoch);
-      await database.transaction((txn) async {
-        if (_closed || account.identityEpoch != epoch) {
-          throw const SyncIdentityChanged();
-        }
-        _checkDatabaseUnchanged(databaseEpoch);
-        for (final item in fetched) {
-          await assets.putFile(txn, item.hash, item.file);
-        }
-      });
-      for (final item in fetched) {
-        if (await item.file.length() <= 32 * 1024 * 1024) {
-          await cache.write(item.hash, await item.file.readAsBytes());
-        }
-        await item.file.delete();
-      }
-      return fetched.length;
+      if (failure != null) Error.throwWithStackTrace(failure, trace!);
+      return fetched;
     } finally {
       await staging.delete(recursive: true);
     }
@@ -908,16 +931,7 @@ class SyncService {
           check();
           // 单件下载失败不影响其余附件。账号失效、额度耗尽或本机写入
           // 失败时不再取新任务，等另一项收尾后统一交给原有重试策略。
-          final fatal = switch (error) {
-            ServerProblem() =>
-              error.isDailyTransferLimit ||
-                  error.isUnauthorized ||
-                  error.status == 403 ||
-                  error.status == 429 ||
-                  error.status == 0,
-            FormatException() => false,
-            _ => true,
-          };
+          final fatal = _stopAssetDownloads(error);
           if (failure == null || fatal && !stop) {
             failure = error;
             trace = stack;
