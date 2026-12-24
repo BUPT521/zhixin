@@ -112,6 +112,7 @@ class CloudBackupService {
   );
 
   Future<void> _sweepTemporaryFiles() async {
+    await packages.cleanStaleExportDirectories();
     try {
       final directory = Directory(filesDir);
       if (!await directory.exists()) return;

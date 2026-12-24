@@ -75,6 +75,14 @@ class DataPackageService {
   static Future<Directory> _createDefaultStagingDirectory() =>
       Directory.systemTemp.createTemp(restoreStagingPrefix);
 
+  static const _exportPrefix = '.zhixin_export_';
+  static const _partialName = 'package.partial';
+  static final _exportName = RegExp(
+    '^${RegExp.escape(_exportPrefix)}'
+    r'[a-zA-Z0-9]+$',
+  );
+  static final _activeExports = <String>{};
+
   /// 把当前空间导出的 `.zhixin.zip` 直接写到 [path]。
   ///
   /// 附件与库文件按文件流写入压缩包，压缩包本身也边压边落盘，内存里只留一个
@@ -82,6 +90,19 @@ class DataPackageService {
   /// 一份。哈希核对同样按文件流计算。每次导出在目标目录下独立暂存，
   /// 通过预算检查后才改名替换旧包，失败时只清理本次导出的文件。
   Future<void> exportPackageTo(String path) async {
+    // 在调用方登记目录，后台压缩与维护清理才能看到同一份活动清单。
+    final staging = await File(path).parent.createTemp(_exportPrefix);
+    final key = p.normalize(staging.absolute.path);
+    _activeExports.add(key);
+    try {
+      await _writePackage(path, staging.path);
+    } finally {
+      await _removeExportStage(staging);
+      _activeExports.remove(key);
+    }
+  }
+
+  Future<void> _writePackage(String path, String stagingPath) async {
     final source = dbPath,
         root = filesDir,
         version = appVersion,
@@ -92,7 +113,6 @@ class DataPackageService {
     final limits = budget;
     await Isolate.run(() async {
       final temp = await Directory.systemTemp.createTemp('zhixin_export_');
-      Directory? staging;
       try {
         final copy = p.join(temp.path, dbEntryName);
         final db = sqlite.sqlite3.open(source, mode: sqlite.OpenMode.readOnly);
@@ -163,8 +183,7 @@ class DataPackageService {
           referenceReport: referenceReport,
         );
         final manifestBytes = utf8.encode(jsonEncode(manifest.toJson()));
-        staging = await File(target).parent.createTemp('.zhixin_export_');
-        final partial = File(p.join(staging.path, 'package.partial'));
+        final partial = File(p.join(stagingPath, _partialName));
         final encoder = ZipFileEncoder();
         encoder.create(partial.path);
         try {
@@ -204,7 +223,6 @@ class DataPackageService {
         if (problem != null) throw BackupException(problem);
         await partial.rename(target);
       } finally {
-        if (staging != null) await _deleteQuietly(staging);
         await _deleteQuietly(temp);
       }
     });
@@ -666,10 +684,67 @@ class DataPackageService {
     return rolledBack;
   }
 
-  /// 预检暂存目录超过这个时长仍留在系统临时目录里，就按残留清掉。
+  /// 暂存目录的回收宽限期。
   static const Duration staleStagingAge = Duration(hours: 24);
 
-  /// 后台维护时清理预检残留的隔离暂存目录。
+  /// 只在当前空间内回收中断的云备份导出，不扫描用户选择的本地导出位置。
+  Future<int> cleanStaleExportDirectories() async {
+    final root = Directory(filesDir);
+    final cutoff = clock().subtract(staleStagingAge);
+    var removed = 0;
+    try {
+      if (await FileSystemEntity.type(root.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return 0;
+      }
+      await for (final entry in root.list(followLinks: false)) {
+        if (entry is! Directory ||
+            !_exportName.hasMatch(p.basename(entry.path))) {
+          continue;
+        }
+        if (_activeExports.contains(p.normalize(entry.absolute.path))) continue;
+        if (await _removeExportStage(entry, cutoff: cutoff)) removed++;
+      }
+    } on FileSystemException {
+      // 当前空间不可读时留到下一次维护。
+    }
+    return removed;
+  }
+
+  // 只删除导出器创建的普通文件与空目录，遇到链接或额外内容时保留整个目录。
+  static Future<bool> _removeExportStage(
+    Directory stage, {
+    DateTime? cutoff,
+  }) async {
+    try {
+      if (await FileSystemEntity.type(stage.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return false;
+      }
+      if (cutoff != null && (await stage.stat()).modified.isAfter(cutoff)) {
+        return false;
+      }
+      final entries = await stage.list(followLinks: false).take(2).toList();
+      if (entries.isEmpty && cutoff != null) return false;
+      if (entries.isNotEmpty) {
+        if (entries.length != 1) return false;
+        final file = entries.single;
+        if (file is! File || p.basename(file.path) != _partialName) {
+          return false;
+        }
+        if (cutoff != null && (await file.stat()).modified.isAfter(cutoff)) {
+          return false;
+        }
+        await file.delete();
+      }
+      await stage.delete();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// 后台维护时清理导出与预检残留的隔离暂存目录。
   ///
   /// 暂存目录位于系统临时目录下，进程被系统回收或 [RestoreInspection.dispose]
   /// 删除失败时会留下来；这里按 [restoreStagingPrefix] 前缀与最后修改时间扫描，
@@ -677,10 +752,10 @@ class DataPackageService {
   /// 返回实际删除的数量。[root] 只用于测试，生产传空即扫描系统临时目录。
   Future<int> cleanStaleStagingDirectories({Directory? root}) async {
     final cutoff = clock().subtract(staleStagingAge);
-    var removed = 0;
+    var removed = await cleanStaleExportDirectories();
     try {
       final temp = root ?? Directory.systemTemp;
-      if (!await temp.exists()) return 0;
+      if (!await temp.exists()) return removed;
       await for (final entity in temp.list(followLinks: false)) {
         if (entity is! Directory) continue;
         if (!p.basename(entity.path).startsWith(restoreStagingPrefix)) continue;

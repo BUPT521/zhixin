@@ -394,6 +394,60 @@ void main() {
   });
 
   group('临时文件清理', () {
+    test('上传只回收超过宽限期且仅含导出半成品的暂存目录', () async {
+      final root = Directory(fixture.filesDir);
+      Directory stage() => root.createTempSync('.zhixin_export_');
+      File partial(Directory dir) =>
+          File(p.join(dir.path, 'package.partial'))
+            ..writeAsStringSync('partial');
+      final stale = stage();
+      partial(stale);
+      final other = partial(
+        Directory(p.join(root.path, '.zhixin_export_other-dir'))..createSync(),
+      );
+      final mixed = partial(stage());
+      final extra = File(p.join(mixed.parent.path, 'notes'))..createSync();
+      final empty = stage();
+      final recent = partial(stage());
+      clock.now = DateTime.now().add(const Duration(days: 2));
+      await recent.setLastModified(clock.now);
+
+      await fixture.backups.upload();
+
+      expect(await stale.exists(), isFalse);
+      for (final kept in [other, mixed, extra, empty, recent]) {
+        expect(await kept.exists(), isTrue, reason: kept.path);
+      }
+    });
+
+    test('后台维护不跟随导出目录或半成品的符号链接', () async {
+      final outside = await fixture.home.createTemp();
+      final target = File(p.join(outside.path, 'package.partial'))
+        ..writeAsStringSync('keep');
+      final linkedDir = await Link(
+        p.join(fixture.filesDir, '.zhixin_export_abcdef'),
+      ).create(outside.path);
+      final stage = await Directory(fixture.filesDir)
+          .createTemp('.zhixin_export_');
+      final linkedFile = await Link(p.join(stage.path, 'package.partial'))
+          .create(target.path);
+      clock.now = DateTime.now().add(const Duration(days: 2));
+
+      final stale = Directory(
+        p.join(fixture.filesDir, '.zhixin_export_Abc123Z'),
+      )..createSync();
+      File(p.join(stale.path, 'package.partial')).createSync();
+      expect(
+        await fixture.packages.cleanStaleStagingDirectories(root: fixture.home),
+        1,
+      );
+      expect(await stale.exists(), isFalse);
+
+      expect(await linkedDir.exists(), isTrue);
+      expect(await linkedFile.exists(), isTrue);
+      expect(await target.readAsString(), 'keep');
+    }, skip: Platform.isWindows);
+
     test('保留宽限期内文件，只清理超过 24 小时的残留临时包', () async {
       await fixture.addMemory('m1', '喜欢先看例子');
       final fresh = File(
