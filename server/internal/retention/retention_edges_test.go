@@ -13,6 +13,52 @@ import (
 	"time"
 )
 
+type delayedActivityStore struct {
+	stubStore
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *delayedActivityStore) MarkUserActive(ctx context.Context, userID, day string) error {
+	if day == "2026-11-18" {
+		close(s.started)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.stubStore.MarkUserActive(ctx, userID, day)
+}
+
+func TestLateActivityDoesNotClearNewDay(t *testing.T) {
+	st := &delayedActivityStore{started: make(chan struct{}), release: make(chan struct{})}
+	svc := newTestService(st, "sec")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- svc.RecordUserActive(ctx, "u1") }()
+	select {
+	case <-st.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	svc.now = func() time.Time { return time.Date(2026, 11, 19, 0, 0, 1, 0, time.UTC) }
+	if err := svc.RecordUserActive(ctx, "u2"); err != nil {
+		t.Fatal(err)
+	}
+	close(st.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordUserActive(ctx, "u2"); err != nil {
+		t.Fatal(err)
+	}
+	if st.userCalls != 2 {
+		t.Fatalf("前一天的写入迟到导致新一天重复写库，实际写入 %d 次", st.userCalls)
+	}
+}
+
 // stubStore 是纯内存 Store 替身，可按方法注入错误，避免额外起 PG schema 拖慢单测。
 type stubStore struct {
 	mu                sync.Mutex

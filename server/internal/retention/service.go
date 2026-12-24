@@ -113,8 +113,8 @@ func (s *Service) recordFeatures(ctx context.Context, ping Ping, day string) err
 // RecordUserActive 满足 auth.ActivityRecorder 的接口：同一天同一个账号只在第一次
 // 调用时写库，之后的请求只读一次内存表。写失败不缓存，下一个请求会再试。
 func (s *Service) RecordUserActive(ctx context.Context, userID string) error {
-	day := s.today()
 	s.mu.Lock()
+	day := s.today()
 	if s.lastDay != day {
 		// 自然日切换时清空前一天的去重表，避免已删除或长期离线账号无限堆积。
 		clear(s.lastUserDay)
@@ -129,11 +129,10 @@ func (s *Service) RecordUserActive(ctx context.Context, userID string) error {
 		return err
 	}
 	s.mu.Lock()
-	if s.lastDay != day {
-		clear(s.lastUserDay)
-		s.lastDay = day
+	// 写入跨过零点时，昨天的结果不能清空今天已经登记的账号。
+	if s.lastDay == day {
+		s.lastUserDay[userID] = day
 	}
-	s.lastUserDay[userID] = day
 	s.mu.Unlock()
 	return nil
 }
