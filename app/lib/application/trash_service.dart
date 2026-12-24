@@ -108,14 +108,16 @@ class TrashService {
   final ConversationRepository? _conversations;
 
   /// 当前可以还原的条目，按删除时间从新到旧排列。
-  Future<List<TrashEntry>> entries() async {
+  Future<List<TrashEntry>> entries() => _entries(checkAttachments: true);
+
+  Future<List<TrashEntry>> _entries({required bool checkAttachments}) async {
     final entries = <TrashEntry>[
       ...await _goalEntries(),
       ...await _itemEntries(),
       ...await _memoryEntries(),
-      ...await _questionEntries(),
-      ...await _materialEntries(),
-      ...await _conversationEntries(),
+      ...await _questionEntries(checkAttachments: checkAttachments),
+      ...await _materialEntries(checkAttachments: checkAttachments),
+      ...await _conversationEntries(checkAttachments: checkAttachments),
     ]..sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
     return entries;
   }
@@ -199,7 +201,8 @@ class TrashService {
   Future<int> purgeExpired({DateTime? now}) async {
     final at = now ?? _clock();
     var purged = 0;
-    for (final entry in await entries()) {
+    // 清理只核对删除时间与同步状态，无需逐个访问附件文件。
+    for (final entry in await _entries(checkAttachments: false)) {
       if (!entry.expiredAt(at)) continue;
       if (await purge(entry) == TrashPurgeResult.purged) purged++;
     }
@@ -254,7 +257,9 @@ class TrashService {
     ];
   }
 
-  Future<List<TrashEntry>> _questionEntries() async {
+  Future<List<TrashEntry>> _questionEntries({
+    required bool checkAttachments,
+  }) async {
     final rows = await _trash.trashedQuestions();
 
     final entries = <TrashEntry>[];
@@ -270,14 +275,18 @@ class TrashService {
           detail: '题目',
           deletedAt: requiredDateTime(row.deletedAt!),
           attachmentHashes: hashes,
-          missingAttachments: await _missing(hashes),
+          missingAttachments: checkAttachments
+              ? await _missing(hashes)
+              : const [],
         ),
       );
     }
     return entries;
   }
 
-  Future<List<TrashEntry>> _materialEntries() async {
+  Future<List<TrashEntry>> _materialEntries({
+    required bool checkAttachments,
+  }) async {
     final rows = await _trash.trashedMaterials();
     if (rows.isEmpty) return [];
     final byParent = await _trash.trashPages([
@@ -302,14 +311,18 @@ class TrashService {
           detail: pages.isEmpty ? '材料' : '${pages.length} 页',
           deletedAt: requiredDateTime(row.deletedAt!),
           attachmentHashes: hashes,
-          missingAttachments: await _missing(hashes),
+          missingAttachments: checkAttachments
+              ? await _missing(hashes)
+              : const [],
         ),
       );
     }
     return entries;
   }
 
-  Future<List<TrashEntry>> _conversationEntries() async {
+  Future<List<TrashEntry>> _conversationEntries({
+    required bool checkAttachments,
+  }) async {
     // 求助线程随题目一起进回收站与恢复，不单独列出（B3）；自由讨论的判据是
     // 标题非空，或至少有与讨论同一次删除的消息。
     final rows = await _trash.trashedConversations();
@@ -342,7 +355,9 @@ class TrashService {
           detail: '${sameDeletion.length} 条消息',
           deletedAt: requiredDateTime(deletedAt),
           attachmentHashes: hashes,
-          missingAttachments: await _missing(hashes),
+          missingAttachments: checkAttachments
+              ? await _missing(hashes)
+              : const [],
         ),
       );
     }

@@ -3,12 +3,14 @@
 // 行、待推队列与轻量墓碑的实际状态。
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/trash_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
@@ -23,15 +25,28 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import '../support/counting_database.dart';
 import '../support/test_db.dart';
 
+class _CountingAssets extends AssetStore {
+  _CountingAssets({required super.filesDir});
+
+  int checks = 0;
+
+  @override
+  Future<File> fileFor(RawExecutor executor, String hash) {
+    checks++;
+    return super.fileFor(executor, hash);
+  }
+}
+
 TrashService _service(
   TestRig rig,
   MutableTestClock clock, {
   bool syncActive = true,
+  AssetStore? assets,
 }) => TrashService(
   rig.db,
   rig.transactions,
   ActionReceiptRepository(rig.db, clock: clock.call),
-  rig.assets,
+  assets ?? rig.assets,
   () async => syncActive,
   clock: clock.call,
   tasks: TaskRepository(rig.db, clock: clock.call),
@@ -277,6 +292,27 @@ void main() {
       hasLength(2),
       reason: '材料还原同时还原这次连带隐藏的页',
     );
+    expect(await trash.entries(), isEmpty);
+  });
+
+  test('到期清理不检查附件文件，回收站列表仍显示缺失题图', () async {
+    final clock = MutableTestClock(DateTime.utc(2026, 12, 1, 9));
+    final rig = await openTestRig(clock: clock.call);
+    addTearDown(rig.close);
+    final questions = QuestionRepository(rig.db, clock: clock.call);
+    final assets = _CountingAssets(filesDir: rig.assets.filesDir);
+    final trash = _service(rig, clock, syncActive: false, assets: assets);
+    final hash = AssetStore.hashBytes(Uint8List(1));
+    final id = await questions.create(stem: '看图求解', imageHashes: [hash]);
+    await questions.delete(id);
+
+    expect(await trash.purgeExpired(), 0);
+    expect(assets.checks, 0);
+    expect((await trash.entries()).single.missingAttachments, [hash]);
+    expect(assets.checks, 1);
+    clock.advance(const Duration(days: 15));
+    expect(await trash.purgeExpired(), 1);
+    expect(assets.checks, 1);
     expect(await trash.entries(), isEmpty);
   });
 
