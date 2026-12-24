@@ -97,6 +97,32 @@ func (w *deadlineWriter) Write(p []byte) (int, error) {
 	return 0, os.ErrDeadlineExceeded
 }
 
+type flushDeadlineWriter struct {
+	deadlineWriter
+	deadlines []time.Time
+}
+
+func (w *flushDeadlineWriter) Flush() {
+	w.deadlines = append(w.deadlines, w.deadline)
+}
+
+func TestStreamFinalFlushHasWriteDeadline(t *testing.T) {
+	now := time.Unix(1000, 0)
+	deadline := now.Add(time.Second)
+	p := &Proxy{cfg: config.LLMConfig{StreamWriteTimeout: 5 * time.Second}, now: func() time.Time { return now }}
+	w := &flushDeadlineWriter{}
+	_, end, err, failed := p.copyStreamContext(t.Context(), w, strings.NewReader("data: [DONE]\n\n"), nil, deadline)
+	if failed || end != responseCompleted || !errors.Is(err, io.EOF) {
+		t.Fatalf("end=%v err=%v failed=%v", end, err, failed)
+	}
+	if len(w.deadlines) != 2 || !w.deadlines[0].Equal(deadline) || !w.deadlines[1].Equal(deadline) {
+		t.Fatalf("事件与收尾刷新都应受本轮剩余时间限制，实际期限 %v", w.deadlines)
+	}
+	if !w.deadline.IsZero() {
+		t.Fatalf("收尾后写期限未清除：%v", w.deadline)
+	}
+}
+
 func TestStreamWriteTimeoutReleasesConcurrencyAndDoesNotCoolRoute(t *testing.T) {
 	upstreamClosed := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

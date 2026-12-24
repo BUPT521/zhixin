@@ -2093,7 +2093,8 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 		}
 		if done {
 			<-readerDone
-			if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			// 收尾刷新也可能阻塞，沿用每次事件写入的超时与剩余预算。
+			if err := writeLines(nil); err != nil {
 				return result, end, nil, true
 			}
 			return result, end, readErr, false
