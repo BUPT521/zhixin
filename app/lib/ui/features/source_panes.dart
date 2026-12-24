@@ -38,8 +38,10 @@ class SourcePanesState extends State<SourcePanes> {
   @override
   void didUpdateWidget(SourcePanes oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.materialId != widget.materialId ||
+    final materialChanged = oldWidget.materialId != widget.materialId;
+    if (materialChanged ||
         oldWidget.page != widget.page && widget.page != _page) {
+      if (materialChanged) _draft.clear();
       _id = null;
       _page = null;
       _quote = null;
@@ -52,7 +54,9 @@ class SourcePanesState extends State<SourcePanes> {
 
   bool locate(String id, int page, {String? quote, bool? verified}) {
     if (!_wide) return false;
+    final currentId = _id ?? widget.materialId;
     setState(() {
+      if (currentId != id) _draft.clear();
       _id = id;
       _page = page;
       _quote = quote;

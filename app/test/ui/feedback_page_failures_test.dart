@@ -138,7 +138,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('提交途中撤销同意之后点重试，只说明要先同意，不再发请求', (tester) async {
+  testWidgets('提交途中撤销同意后禁用重试按钮并保留同意提示，不再发请求', (tester) async {
     final allowed = ValueNotifier(true);
     addTearDown(allowed.dispose);
     var attempts = 0;
@@ -153,9 +153,13 @@ void main() {
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 100);
     expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
 
-    // 撤销同意之后，原位置仍显示重试，但再点只会说明要先同意。
+    // 撤销同意之后，即使此前处于可重试状态，提交按钮也必须禁用，避免静默无响应。
     allowed.value = false;
     await tester.pump();
+    final retryButton = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '重试'),
+    );
+    expect(retryButton.onPress, isNull);
     await tester.ensureVisible(find.widgetWithText(forui.FButton, '重试'));
     await tester.tap(find.widgetWithText(forui.FButton, '重试'));
     await tester.pumpAndSettle();

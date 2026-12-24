@@ -260,33 +260,32 @@ void main() {
     expect(rowsBefore, greaterThan(30));
 
     // 只让带游标的续读失败；第一页与已经读出的内容照常。滚到列表底部，
-    // 自动续读在这里失败，底部那枚读取入口留在原地等用户再点一次。
+    // 自动续读在这里失败，列表末尾持久展示错误说明与“重试”。
     final realLearning = scope!.chat.learning;
     replaceServices(learning: _FailingPagingLearningService(realLearning));
     for (var round = 0; round < 12; round++) {
-      if (find.text('读取更早的讨论').evaluate().isNotEmpty &&
-          find.textContaining('读取更多讨论没有完成').evaluate().isNotEmpty) {
+      if (find.textContaining('读取更多讨论没有完成').evaluate().isNotEmpty &&
+          find.widgetWithText(forui.FButton, '重试').evaluate().isNotEmpty) {
         break;
       }
       await tester.drag(list, const Offset(0, -400));
       await settleFrames(tester, scope, rounds: 4);
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.textContaining('读取更多讨论没有完成'), findsWidgets);
-    expect(find.textContaining('已经读出的内容保持不变'), findsWidgets);
+    expect(find.textContaining('读取更多讨论没有完成'), findsOneWidget);
+    expect(find.textContaining('已经读出的内容保持不变'), findsOneWidget);
+    expect(find.text('读取更早的讨论'), findsNothing);
     expect(rowCount(), rowsBefore, reason: '翻页失败不改已经读出的行');
     expect(find.text('分页讨论 01'), findsNothing);
 
-    // 修好之后点底部那枚入口：接着上一次的位置读到最早一条。先收掉提示条，
-    // 它挂在页面底部，会挡住这枚入口。
-    await clearToasts(tester);
-    expect(find.text('读取更早的讨论'), findsOneWidget);
+    // 修好之后点末尾“重试”：接着上一次的位置读到最早一条。
     replaceServices(learning: realLearning);
-    await tester.tap(find.text('读取更早的讨论'));
+    await tester.tap(find.widgetWithText(forui.FButton, '重试'));
     await pumpUntil(tester, find.text('分页讨论 01'));
     // 第二页接在第一页后面：多出一行与它的分隔线，底部那枚入口随之收起。
     expect(rowCount(), rowsBefore + 1, reason: '第二页接在第一页后面');
     expect(find.text('读取更早的讨论'), findsNothing);
+    expect(find.textContaining('读取更多讨论没有完成'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

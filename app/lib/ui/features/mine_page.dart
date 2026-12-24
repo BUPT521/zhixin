@@ -67,9 +67,23 @@ class _MinePageState extends State<MinePage>
   bool? _lastNetworkAllowed;
   bool _syncing = false;
   bool _exportingBackup = false;
+  bool _restoringBackup = false;
 
   /// 账号卡下方失败说明；成功的同步结果走短提示，不留在页面上。
   String? _notice;
+  VoidCallback? _noticeRetry;
+  bool _noticeFromSync = false;
+
+  String? get _visibleNotice {
+    final notice = _notice;
+    if (notice == null) return null;
+    if (_noticeFromSync &&
+        !(_syncing || syncActive) &&
+        syncStatus?.lastError != null) {
+      return null;
+    }
+    return notice;
+  }
 
   final _scroll = ScrollController();
 
@@ -146,6 +160,11 @@ class _MinePageState extends State<MinePage>
         if (!summary.sync.syncing || syncActive) syncStatus = summary.sync;
         _loaded = true;
         _quotaLoading = _quota == null && summary.signedIn && allowNetwork;
+        if (!keepNotice && _noticeRetry == _load) {
+          _notice = null;
+          _noticeRetry = null;
+          _noticeFromSync = false;
+        }
       });
       if (!summary.signedIn || !allowNetwork) {
         return;
@@ -169,6 +188,8 @@ class _MinePageState extends State<MinePage>
       setState(() {
         _loaded = true;
         _quotaLoading = false;
+        _noticeFromSync = false;
+        _noticeRetry = _load;
         _notice = describeFailure(
           context,
           error,
@@ -176,7 +197,7 @@ class _MinePageState extends State<MinePage>
           action: '读取账号状态',
           kind: 'mine_account_load',
           kept: '本机记录与登录状态没有改动',
-          next: '可以切到别的页面再回来重试',
+          next: retryInline,
         );
       });
     }
@@ -196,6 +217,8 @@ class _MinePageState extends State<MinePage>
     setState(() {
       _syncing = true;
       _notice = null;
+      _noticeRetry = null;
+      _noticeFromSync = false;
     });
     try {
       final flow = await runCloudSync(context, services.sync);
@@ -206,6 +229,8 @@ class _MinePageState extends State<MinePage>
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
+        _noticeFromSync = true;
+        _noticeRetry = _syncNow;
         _notice = describeFailure(
           context,
           error,
@@ -225,8 +250,24 @@ class _MinePageState extends State<MinePage>
   /// 打开冲突面板；处理之后重读账号卡，条数与同步位置都以库里的结果为准。
   Future<void> _openSyncConflicts() async {
     final services = AppScope.of(context).accountServices;
-    final summary = await services.sync.conflicts();
-    if (!mounted) return;
+    final summary = await () async {
+      try {
+        return await services.sync.conflicts();
+      } catch (error, stack) {
+        if (!mounted) return null;
+        showFailureToast(
+          context,
+          error,
+          stack,
+          action: '读取同步冲突',
+          kind: 'mine_sync_conflicts_read',
+          kept: '同步冲突记录与本机学习数据没有改动',
+          next: retryNext,
+        );
+        return null;
+      }
+    }();
+    if (!mounted || summary == null) return;
     if (summary.items.isEmpty) {
       await _load(keepNotice: true);
       return;
@@ -300,10 +341,16 @@ class _MinePageState extends State<MinePage>
   }
 
   Future<void> _restoreBackup() async {
+    if (_restoringBackup) return;
     AppScope.of(context).recordTelemetryFeature('import_export');
-    final message = await runPackageRestore(context);
-    if (!mounted || message == null) return;
-    showToast(context, message);
+    setState(() => _restoringBackup = true);
+    try {
+      final message = await runPackageRestore(context);
+      if (!mounted || message == null) return;
+      showToast(context, message);
+    } finally {
+      if (mounted) setState(() => _restoringBackup = false);
+    }
   }
 
   /// 横向窗口分两栏：平板横屏与手机横屏都是，左栏账号与学习数据，右栏其余
@@ -316,7 +363,7 @@ class _MinePageState extends State<MinePage>
   List<Widget> _mineSections(BuildContext context, List<Widget> items) {
     if (!_twoColumns(context)) return items;
     // Account, optional notice, and the learning-data heading and card.
-    final split = (_notice == null ? 1 : 2) + 2;
+    final split = (_visibleNotice == null ? 1 : 2) + 2;
     final right = items.sublist(split);
     // 右栏的第一个节标题与左栏的账号卡顶边对齐，不再留节与节之间的空。
     if (right.firstOrNull case SectionHeading(
@@ -407,10 +454,10 @@ class _MinePageState extends State<MinePage>
                         onConflicts: _openSyncConflicts,
                       ),
               ),
-              if (_notice case final notice?)
+              if (_visibleNotice case final notice?)
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.sm),
-                  child: InlineNotice(message: notice),
+                  child: InlineNotice(message: notice, onRetry: _noticeRetry),
                 ),
               const SectionHeading(title: '学习数据'),
               GroupCard(
@@ -451,7 +498,10 @@ class _MinePageState extends State<MinePage>
                   GroupRow(
                     icon: FLucideIcons.upload,
                     title: '从本地备份恢复',
-                    onPress: _restoreBackup,
+                    suffix: _restoringBackup
+                        ? const forui.FCircularProgress(size: .sm)
+                        : null,
+                    onPress: _restoringBackup ? null : _restoreBackup,
                   ),
                   GroupRow(
                     icon: FLucideIcons.userRound,
@@ -666,14 +716,19 @@ class _AccountCard extends StatelessWidget {
                   style: theme.text.caption.copyWith(color: theme.colors.error),
                 ),
               ],
-              if (!syncing && (sync?.pendingAssets ?? 0) > 0)
+              if (!syncing && (sync?.pendingAssets ?? 0) > 0) ...[
+                SizedBox(height: theme.space.sm),
                 Text(
                   '还有 ${sync!.pendingAssets} 个附件待核对，已接收的记录可以继续使用。',
                   style: theme.text.bodySmall,
                 ),
+              ],
               if (!syncing && sync?.lastError != null) ...[
                 SizedBox(height: theme.space.md),
-                InlineNotice(message: sync!.lastError!),
+                InlineNotice(
+                  message: sync!.lastError!,
+                  onRetry: syncing ? null : onSync,
+                ),
               ],
               SizedBox(height: theme.space.md),
               // 两个按钮按内容取宽并允许换行：窄屏或大字号下并排会挤到

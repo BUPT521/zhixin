@@ -46,12 +46,19 @@ class LibraryPaneController extends ChangeNotifier {
 
   GlobalKey<NavigatorState>? _navigator;
   Completer<void>? _closing;
+  int _showSequence = 0;
 
   /// 等当前页离开的最长时间；超过说明它选择留下（例如退回编辑订正）。
   static const Duration leaveTimeout = Duration(seconds: 2);
 
   Future<void> show(LibraryDetail next) async {
     if (_current == next) return;
+    final sequence = ++_showSequence;
+    final previousClosing = _closing;
+    _closing = null;
+    if (previousClosing != null && !previousClosing.isCompleted) {
+      previousClosing.complete();
+    }
     final navigator = _navigator?.currentState;
     if (_current != null && navigator != null) {
       // 右栏里从详情继续打开的页面先收起，再请详情本身离开。
@@ -60,12 +67,14 @@ class LibraryPaneController extends ChangeNotifier {
       );
       final closing = _closing = Completer<void>();
       await navigator.maybePop();
+      if (sequence != _showSequence) return;
       try {
         await closing.future.timeout(leaveTimeout);
       } on TimeoutException {
-        _closing = null;
+        if (identical(_closing, closing)) _closing = null;
         return;
       }
+      if (sequence != _showSequence) return;
     }
     _current = next;
     notifyListeners();
@@ -73,6 +82,10 @@ class LibraryPaneController extends ChangeNotifier {
 
   /// 不经过页面自己的离开规则直接清空；用于窗口变窄、详情改为整页打开。
   LibraryDetail? take() {
+    _showSequence++;
+    final closing = _closing;
+    _closing = null;
+    if (closing != null && !closing.isCompleted) closing.complete();
     final detail = _current;
     if (detail == null) return null;
     _current = null;
@@ -83,8 +96,9 @@ class LibraryPaneController extends ChangeNotifier {
   void _removed(LibraryDetail detail) {
     if (_current != detail) return;
     _current = null;
-    _closing?.complete();
+    final closing = _closing;
     _closing = null;
+    if (closing != null && !closing.isCompleted) closing.complete();
     notifyListeners();
   }
 }

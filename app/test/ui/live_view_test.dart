@@ -114,4 +114,34 @@ void main() {
     expect(find.text('读取失败，点此重试'), findsNothing, reason: '提示交给页面自己给一次');
     expect(errors, hasLength(1));
   });
+
+  testWidgets('有 initial 初值时首次订阅失败仍保留预读内容，重试失败也保留', (tester) async {
+    var tries = 0;
+    final stream = Stream<int>.multi((s) {
+      if (++tries <= 2) {
+        s.addError('失败 $tries');
+      } else {
+        s.add(99);
+      }
+    });
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: LiveView<int>(
+          stream: stream,
+          initial: 10,
+          builder: (_, data, loading) =>
+              Text(loading ? '等待读取' : '${data ?? 0}'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('10'), findsOneWidget, reason: '保留预读初值');
+    await tester.tap(find.text('读取失败，点此重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('10'), findsOneWidget, reason: '原地重试失败仍保留有效内容');
+    await tester.tap(find.text('读取失败，点此重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('99'), findsOneWidget);
+  });
 }

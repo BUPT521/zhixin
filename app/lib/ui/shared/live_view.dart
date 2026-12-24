@@ -49,6 +49,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
   T? _data;
   bool _received = false;
   bool _streamReceived = false;
+  bool _preserveOnError = false;
   bool _failed = false;
 
   /// 结果序号：两次结果之间又来了新的，前一次就不再回填。
@@ -60,16 +61,18 @@ class _LiveViewState<T> extends State<LiveView<T>> {
     super.initState();
     _data = widget.initial;
     _received = widget.initial != null;
-    _subscribe();
+    _subscribe(preserveOnError: _data != null);
   }
 
   @override
   void didUpdateWidget(covariant LiveView<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.stream, widget.stream)) _subscribe();
+    if (!identical(oldWidget.stream, widget.stream)) {
+      _subscribe(preserveOnError: false);
+    }
   }
 
-  void _subscribe() {
+  void _subscribe({required bool preserveOnError}) {
     final generation = ++_generation;
     final previous = _subscription;
     _subscription = null;
@@ -77,6 +80,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
     final stream = widget.stream;
     _failed = false;
     _streamReceived = false;
+    _preserveOnError = preserveOnError;
     if (stream == null) {
       _data = widget.initial;
       _received = _data != null;
@@ -100,12 +104,15 @@ class _LiveViewState<T> extends State<LiveView<T>> {
       onError: (Object error, StackTrace stack) {
         if (!mounted || generation != _generation) return;
         _latest++;
-        // 换流之后新数据没到就失败，丢掉上一份结果，不能假装新筛选已经有内容。
+        // 换流之后新数据没到就失败，丢掉上一份结果，不能假装新筛选已经有内容；
+        // 有预读初值或重试同一视图时保留当前仍然有效的结果。
         if (!_streamReceived) {
           setState(() {
             _failed = true;
-            _received = false;
-            _data = null;
+            if (!_preserveOnError) {
+              _received = false;
+              _data = null;
+            }
           });
         }
         widget.onError?.call(error, stack);
@@ -147,7 +154,7 @@ class _LiveViewState<T> extends State<LiveView<T>> {
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
                   if (!_failed) return;
-                  setState(_subscribe);
+                  setState(() => _subscribe(preserveOnError: _data != null));
                 },
                 child: const PressFeedback.dim(
                   child: Padding(

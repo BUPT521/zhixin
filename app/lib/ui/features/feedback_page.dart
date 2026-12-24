@@ -325,9 +325,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     ],
                     SizedBox(height: theme.space.md),
                     forui.FButton(
-                      onPress: _sending || (!networkAllowed && !_retryable)
-                          ? null
-                          : _submit,
+                      onPress: _sending || !networkAllowed ? null : _submit,
                       child: Text(
                         _sending
                             ? '正在提交'
