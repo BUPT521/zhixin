@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -38,15 +39,17 @@ class AttachmentColumns {
 
   static Future<AttachmentColumns> discover(RawExecutor db) async {
     final columns = <String, List<String>>{};
-    for (final table in syncedTableNames) {
-      final info = await db.rawQuery(
-        'PRAGMA table_info(${quoteSqlName(table)})',
-      );
-      final names = info
-          .map((row) => row['name'] as String)
-          .where(isReference)
-          .toList();
-      if (names.isNotEmpty) columns[table] = names;
+    // 一次往返读取本机同步表的列，保留清单顺序与表内列顺序。
+    final info = await db.rawQuery(
+      'SELECT t.value AS table_name, c.name '
+      'FROM json_each(?) AS t CROSS JOIN pragma_table_info(t.value) AS c '
+      'ORDER BY t.key, c.cid',
+      [jsonEncode(syncedTableNames.toList(growable: false))],
+    );
+    for (final row in info) {
+      final name = row['name'] as String;
+      if (!isReference(name)) continue;
+      columns.putIfAbsent(row['table_name'] as String, () => []).add(name);
     }
     return AttachmentColumns._(columns);
   }
@@ -156,17 +159,14 @@ class AttachmentStore {
     final root = Directory(p.join(filesDir, questionImagesDirName));
     if (!await root.exists()) return;
     final rootPath = p.normalize(p.absolute(root.path));
-    var referenced = await referencedPaths(executor);
+    Set<String>? referenced;
     final candidates = <String>[];
     await for (final entity in root.list(recursive: true, followLinks: false)) {
       if (entity is! File) continue;
       final path = p.normalize(p.absolute(entity.path));
-      if (!p.isWithin(rootPath, path) ||
-          referenced.contains(path) ||
-          _protected(path)) {
-        continue;
-      }
-      candidates.add(path);
+      if (!p.isWithin(rootPath, path) || _protected(path)) continue;
+      referenced ??= await referencedPaths(executor);
+      if (!referenced.contains(path)) candidates.add(path);
     }
     if (candidates.isEmpty) return;
     // 扫描之后、删除之前再读一次引用，配合调用方持有的数据库共享锁，避免把

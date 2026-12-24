@@ -25,6 +25,22 @@ void main() {
     if (await root.exists()) await root.delete(recursive: true);
   });
 
+  test('空缓存不扫描引用，读取同步表的附件列只查询一次', () async {
+    await Directory('${root.path}/question_images').create();
+    final executor = _LateReferenceExecutor(db, afterFirstScan: () async {});
+    await AttachmentStore(filesDir: root.path).cleanupUnreferenced(executor);
+    expect(executor.queries, 0);
+    final columns = await AttachmentColumns.discover(executor);
+    expect(executor.queries, 1);
+    expect(columns.inPayload('material', {'source_file_hash': 'source'}), [
+      'source',
+    ]);
+    expect(columns.inPayload('question', {'image_hashes_json': '["a","b"]'}), [
+      'a',
+      'b',
+    ]);
+  });
+
   test('启动清理仅删除数据库不再引用的图片', () async {
     const conversationId = 'conv-1';
     await insertRow(db, 'conversation', {
@@ -305,6 +321,7 @@ class _LateReferenceExecutor implements RawExecutor {
   final RawExecutor _inner;
   final Future<void> Function() afterFirstScan;
   int _pageReads = 0;
+  int queries = 0;
 
   @override
   DatabaseConnectionUser? get driftConnection => _inner.driftConnection;
@@ -318,6 +335,7 @@ class _LateReferenceExecutor implements RawExecutor {
     String sql, [
     List<Object?>? arguments,
   ]) async {
+    queries++;
     if (sql.contains('material_page')) {
       _pageReads++;
       if (_pageReads == 2) await afterFirstScan();
