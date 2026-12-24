@@ -489,6 +489,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('编辑题目时保留同步更新的未改字段，主动清空解法仍生效', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final learning = scope!.chat.learning;
+    final questionId = (await tester.runAsync(
+      () => learning.capture(stem: '原题干', referenceSolution: '原解法'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    Future<void> editField(String key, String value) async {
+      await openLearningMenu(tester);
+      await tester.tap(find.text('编辑题目'));
+      final field = find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(EditableText),
+      );
+      await waitFor(tester, field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, value);
+    }
+
+    Future<Question> saveAndRead() async {
+      await tester.tap(find.text('保存'));
+      await waitFor(tester, find.text('题目已更新'));
+      await settle(tester);
+      return (await tester.runAsync(() => learning.loadQuestion(questionId)))!
+          .question;
+    }
+
+    await editField('question-edit-stem', '新题干');
+    await tester.runAsync(
+      () => learning.updateQuestionContent(
+        questionId,
+        stem: '原题干',
+        referenceSolution: '同步后的解法',
+      ),
+    );
+    final updated = await saveAndRead();
+    expect(updated.stem, '新题干');
+    expect(updated.referenceSolution, '同步后的解法');
+
+    await editField('question-edit-solution', '');
+    await tester.runAsync(
+      () => learning.updateQuestionContent(questionId, stem: '同步后的题干'),
+    );
+    final cleared = await saveAndRead();
+    expect(cleared.stem, '同步后的题干');
+    expect(cleared.referenceSolution, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('返回时草稿保存失败会留在学习页', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(() async {

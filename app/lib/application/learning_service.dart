@@ -1036,17 +1036,20 @@ class LearningService {
   /// （清单 B14）。
   Future<WriteResult> updateQuestionContent(
     String questionId, {
-    required String stem,
+    String? stem,
     String? referenceSolution,
     Iterable<String>? tagNames,
   }) {
-    final text = stem.trim();
-    if (text.isEmpty) throw const UserFailure('题干不能为空');
+    final editedStem = stem?.trim();
+    if (editedStem != null && editedStem.isEmpty) {
+      throw const UserFailure('题干不能为空');
+    }
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) throw const UserFailure('未找到这道题');
+      final text = editedStem ?? question.stem.trim();
       final solution = referenceSolution == null
           ? question.referenceSolution
           : referenceSolution.trim();

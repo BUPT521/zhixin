@@ -1252,8 +1252,12 @@ class _LearningPageState extends State<LearningPage>
       // 编辑题目写入前后像回执，提示条上可以撤销（清单 B14）。
       final update = await learning.updateQuestionContent(
         question.id,
-        stem: result.stem,
-        referenceSolution: result.referenceSolution,
+        // 未改动的字段沿用事务读到的最新值，避免旧表单覆盖编辑期间同步的内容。
+        stem: result.stem == question.stem.trim() ? null : result.stem,
+        referenceSolution:
+            result.referenceSolution == question.referenceSolution.trim()
+            ? null
+            : result.referenceSolution,
       );
       if (!mounted) return;
       final receiptId = update.receiptId;
