@@ -321,14 +321,13 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 			return s.info(), false, err
 		}
 		limited := http.MaxBytesReader(w, body, reserve)
-		n, copyErr := io.Copy(io.MultiWriter(s.file, s.hash), limited)
+		n, copyErr := httpx.CopyToSpool(s.file, s.hash, limited)
 		if copyErr != nil {
 			rollback()
-			var tooLarge *http.MaxBytesError
-			if errors.As(copyErr, &tooLarge) {
+			if errors.Is(copyErr, httpx.ErrBodyTooLarge) {
 				return s.info(), false, ErrChunkTooLarge
 			}
-			return s.info(), false, fmt.Errorf("%w: %v", httpx.ErrBodyRead, copyErr)
+			return s.info(), false, copyErr
 		}
 		// Adjust staged reservation to the actual bytes written.
 		m.tempBudget.Release(reserve - n)

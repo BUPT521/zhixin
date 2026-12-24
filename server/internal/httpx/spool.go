@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"net/http"
@@ -37,8 +38,20 @@ type spoolWriter struct{ w io.Writer }
 
 func (s spoolWriter) Write(p []byte) (int, error) {
 	n, err := s.w.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
 	if err != nil {
 		return n, fmt.Errorf("%w: %v", ErrSpoolWrite, err)
+	}
+	return n, nil
+}
+
+// CopyToSpool 让整包和续传分片沿用同一套读写错误分类，分片调用方负责回滚。
+func CopyToSpool(file io.Writer, digest hash.Hash, body io.Reader) (int64, error) {
+	n, err := io.Copy(io.MultiWriter(spoolWriter{file}, digest), body)
+	if err != nil {
+		return n, spoolError(err)
 	}
 	return n, nil
 }
@@ -120,11 +133,11 @@ func SpoolBody(w http.ResponseWriter, r *http.Request, limit int64) (*Spool, err
 		body = http.MaxBytesReader(w, r.Body, limit)
 	}
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(spoolWriter{file}, hash), body)
+	n, err := CopyToSpool(file, hash, body)
 	if err != nil {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
-		return nil, spoolError(err)
+		return nil, err
 	}
 	return &Spool{file: file, Size: n, SHA256: hex.EncodeToString(hash.Sum(nil))}, nil
 }

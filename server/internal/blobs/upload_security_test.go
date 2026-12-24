@@ -226,6 +226,35 @@ func TestConcurrentAttachmentSavesSerialize(t *testing.T) {
 	}
 }
 
+func TestChunkStagingWriteFailureIsServerError(t *testing.T) {
+	m, st := smallUploads(t, 4)
+	info := startSmall(t, m, "u", "abcd")
+	s := m.sessions[info.ID]
+	path := s.file.Name()
+	if err := s.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A read-only handle still supports Seek, so the failure occurs during copy.
+	readOnly, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.file = readOnly
+	h := NewHandler(st, m.svc, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h.SetUploads(m)
+	r := httptest.NewRequest("PATCH", "/", strings.NewReader("abcd"))
+	r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{UserID: "u"}))
+	w := httptest.NewRecorder()
+	h.PatchUpload(w, r, info.ID, api.PatchV1BlobsUploadsUploadIdParams{})
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), path) {
+		t.Fatalf("staging failure: %d %s", w.Code, w.Body.String())
+	}
+	if !m.TempBudget().TryAcquire(4) {
+		t.Fatal("failed write retained temporary storage reservation")
+	}
+	m.TempBudget().Release(4)
+}
+
 func TestChunkHTTPErrorCodes(t *testing.T) {
 	m, st := smallUploads(t, 2)
 	h := NewHandler(st, m.svc, slog.Default())
