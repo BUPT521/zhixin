@@ -307,8 +307,21 @@ class DataPackageService {
     try {
       input = InputFileStream(packagePath);
       final Archive archive;
+      final files = <String, ArchiveFile>{};
       try {
-        archive = ZipDecoder().decodeStream(input);
+        // Archive.files 只保留最后一份同名文件，必须在逐项解码时检查重复。
+        archive = ZipDecoder().decodeStream(
+          input,
+          callback: (file) {
+            if (file.isDirectory) return;
+            if (files.containsKey(file.name)) {
+              throw BackupException('数据包包含重复条目：${file.name}');
+            }
+            files[file.name] = file;
+          },
+        );
+      } on BackupException {
+        rethrow;
       } catch (_) {
         throw const BackupException('这个文件不是知新导出的 zip 数据包');
       }
@@ -324,16 +337,7 @@ class DataPackageService {
       );
       if (problem != null) throw BackupException(problem);
 
-      // 只接受清单、数据库和清单逐项指明的附件条目。重复条目会改掉查找结果，
-      // 目录条目不解出；附件目标路径只由通过校验的内容哈希拼出。
-      final files = <String, ArchiveFile>{};
-      for (final file in archive.files) {
-        if (file.isDirectory) continue;
-        if (files.containsKey(file.name)) {
-          throw BackupException('数据包包含重复条目：${file.name}');
-        }
-        files[file.name] = file;
-      }
+      // 只接受清单、数据库和清单逐项指明的附件条目。
       final manifestFile = files[manifestEntryName];
       if (manifestFile == null) {
         throw const BackupException('数据包缺少备份清单', detail: '缺少 manifest.json');

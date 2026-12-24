@@ -155,6 +155,30 @@ void main() {
     expect(created.single.existsSync(), isFalse);
   });
 
+  test('同名清单即使最后一份有效也拒绝预检', () async {
+    final package = await _exportPackage(dir);
+    final valid = _unpack(await package.readAsBytes());
+    // 直接逐条写入，避免 Archive.addFile 在编码之前就合并同名条目。
+    final output = OutputMemoryStream();
+    final encoder = ZipEncoder()..startEncode(output);
+    encoder.add(ArchiveFile.bytes(manifestEntryName, utf8.encode('{}')));
+    for (final entry in valid.entries.entries) {
+      encoder.add(ArchiveFile.bytes(entry.key, entry.value));
+    }
+    encoder.endEncode();
+
+    await expectLater(
+      _service(dir).inspectPackage(output.getBytes()),
+      throwsA(
+        isA<BackupException>().having(
+          (error) => error.message,
+          'message',
+          '数据包包含重复条目：$manifestEntryName',
+        ),
+      ),
+    );
+  });
+
   test('清单不是对象时说明清单无法读取', () async {
     final broken = File(p.join(dir.path, 'bad-manifest.zip'));
     await broken.writeAsBytes(
