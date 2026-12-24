@@ -140,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).at(0), email);
     await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
-    await waitFor(tester, find.textContaining('验证码已经发到'), rounds: 150);
+    await waitFor(tester, find.textContaining('请查收'), rounds: 150);
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
     await tester.enterText(
@@ -176,7 +176,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).at(0), email);
     await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
-    await waitFor(tester, find.textContaining('验证码已经发到'), rounds: 150);
+    await waitFor(tester, find.textContaining('请查收'), rounds: 150);
     expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '验证码登录形态里输入框一直显示');
 
     // 换成另一个地址：旧地址的验证码已经用不上，提示清掉，已经填进去的数字也清掉；
@@ -187,18 +187,10 @@ void main() {
     );
     await tester.pump();
 
-    expect(
-      find.textContaining('验证码已经发到'),
-      findsNothing,
-      reason: '旧地址的已发送提示不再成立',
-    );
+    expect(find.textContaining('请查收'), findsNothing, reason: '旧地址的已发送提示不再成立');
     expect(find.text('邮件里的六位验证码'), findsOneWidget, reason: '输入框留着，旧地址的数字已经清掉');
     expect(find.byType(EditableText), findsNWidgets(2), reason: '邮箱与验证码两个输入框');
-    expect(
-      find.textContaining('获取验证码（'),
-      findsOneWidget,
-      reason: '冷却期内按钮显示还要等多久，冷却结束可以给新地址再发一枚',
-    );
+    expect(find.text('获取验证码'), findsOneWidget, reason: '旧地址的冷却不阻止给新地址发码');
     expect(tester.takeException(), isNull);
   });
 

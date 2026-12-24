@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -349,41 +347,11 @@ func TestHandlerHelpersAndWriteCodeProblem(t *testing.T) {
 	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, nil)
 	h.SetLoginFailLimiter(nil)
 	h.SetRegisterGlobalLimiter(nil)
-	if h.cooldownSeconds() != 1 {
-		t.Fatalf("cooldownSeconds() = %d, want 1", h.cooldownSeconds())
-	}
-	svc.codeCooldown = 45 * time.Second
-	if h.cooldownSeconds() != 45 || len(identifierKey("  "+strings.Repeat("A", 300)+"  ")) != 254 {
+	if len(identifierKey("  "+strings.Repeat("A", 300)+"  ")) != 254 {
 		t.Fatal("helper bounds check failed")
 	}
 	val := "d1"
 	if optional(nil) != "" || optional(&val) != "d1" {
 		t.Fatal("optional mismatch")
-	}
-	for _, tc := range []struct {
-		name     string
-		err      error
-		wantUsed bool
-		wantCode int
-		wantRA   string
-	}{
-		{"nil", nil, false, http.StatusOK, ""},
-		{"cooldown", ErrCodeTooSoon, true, http.StatusTooManyRequests, "45"},
-		{"send_rate", sendRateError{retryAfter: 12}, true, http.StatusTooManyRequests, "12"},
-		{"instance_rate", instanceSendRateError{retryAfter: 30}, true, http.StatusTooManyRequests, "30"},
-		{"mail_pause", mailPauseError{retryAfter: 60}, true, http.StatusTooManyRequests, "60"},
-		{"unsupported", ErrSenderUnsupported, true, http.StatusNotImplemented, ""},
-		{"unavailable", ErrMailUnavailable, true, http.StatusServiceUnavailable, ""},
-		{"internal", errors.New("boom"), true, http.StatusInternalServerError, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			if got := h.writeCodeProblem(rec, httptest.NewRequest(http.MethodPost, "/", nil), tc.err); got != tc.wantUsed || rec.Code != tc.wantCode {
-				t.Fatalf("writeCodeProblem(%v) = (%v,%d), want (%v,%d)", tc.err, got, rec.Code, tc.wantUsed, tc.wantCode)
-			}
-			if tc.wantRA != "" && rec.Header().Get("Retry-After") != tc.wantRA {
-				t.Fatalf("Retry-After = %q, want %q", rec.Header().Get("Retry-After"), tc.wantRA)
-			}
-		})
 	}
 }

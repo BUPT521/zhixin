@@ -358,9 +358,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText).at(0), email);
       await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
-      await waitFor(tester, find.textContaining('验证码已经发到'));
+      await waitFor(tester, find.textContaining('请查收'));
       expect(
-        find.textContaining('重新发送（'),
+        find.textContaining('秒后重发'),
         findsOneWidget,
         reason: '发出验证码之后按服务端冷却时间禁用重发并显示还要等多久',
       );

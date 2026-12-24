@@ -835,7 +835,7 @@ class FakeServer {
         .toLowerCase();
     if (!identifier.contains('@')) return _problem(400, 'invalid_request');
     if (_passwords.containsKey(identifier)) {
-      return _problem(409, 'identifier_taken');
+      return http.Response('', 204);
     }
     _codes['$identifier|register'] = _newCode();
     return http.Response('', 204);
@@ -846,7 +846,7 @@ class FakeServer {
         .trim()
         .toLowerCase();
     if (_passwords.containsKey(identifier)) {
-      return _problem(409, 'identifier_taken');
+      return _problem(400, 'invalid_code');
     }
     // 先发过码的用例按真实验证码校验；不关心验证码流程的用例直接给六位数字，
     // 假服务端在没有发过码时只核对形状，注册流程本身由登录表单的用例覆盖。
@@ -880,14 +880,13 @@ class FakeServer {
     return _tokens(_userIds[identifier]!, body['device_name'] as String? ?? '');
   }
 
-  /// 验证码登录的第一步：只给已经注册的邮箱发码，没有注册过的回 404，与服务端
-  /// 一致；注册入口本来就会答复邮箱是否已注册。
+  /// 登录发码只向已登记的邮箱投递，受理结果一致。
   http.Response _loginVerification(Map<String, Object?> body) {
     final identifier = (body['identifier'] as String? ?? '')
         .trim()
         .toLowerCase();
     if (!identifier.contains('@')) return _problem(400, 'invalid_request');
-    if (_userIds[identifier] == null) return _problem(404, 'not_found');
+    if (_userIds[identifier] == null) return http.Response('', 204);
     _codes['$identifier|login'] = _newCode();
     return http.Response('', 204);
   }

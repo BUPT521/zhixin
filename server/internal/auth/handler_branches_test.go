@@ -34,7 +34,7 @@ func setupBranchHandler(t *testing.T, st *stubStore) (*Handler, *Service, *testu
 	svc := NewService(st, time.Hour, 24*time.Hour)
 	svc.ConfigureCodes(NewSenders(&fakeMailer{}), []byte("sec"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, nil)
+	h := syncCodeHandler(svc, log, nil)
 	return h, svc, testutil.NewClient(t, testutil.NewServer(branchTestAPI{testAPI: testAPI{h: h}}, Middleware(svc, log)))
 }
 
@@ -70,7 +70,7 @@ func TestHandlerLoginCodeAndRefreshRoutes(t *testing.T) {
 		t.Fatalf("invalid identifier = %d %+v", code, p)
 	}
 	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, ErrNotFound }
-	if code := c.JSON(http.MethodPost, "/v1/auth/login/verification", "", map[string]string{"identifier": "x@b.cn"}, &p); code != http.StatusNotFound {
+	if code := c.JSON(http.MethodPost, "/v1/auth/login/verification", "", map[string]string{"identifier": "x@b.cn"}, &p); code != http.StatusNoContent {
 		t.Fatalf("unknown email = %d", code)
 	}
 	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{ID: "u1", PasswordHash: "h"}, nil }
@@ -79,7 +79,7 @@ func TestHandlerLoginCodeAndRefreshRoutes(t *testing.T) {
 	}
 	loginCode := mail.lastCode(t)
 	st.code = func(context.Context, string, string, string) (Code, error) { return Code{CreatedAt: now}, nil }
-	if code := c.JSON(http.MethodPost, "/v1/auth/login/verification", "", map[string]string{"identifier": "a@b.cn"}, &p); code != http.StatusTooManyRequests {
+	if code := c.JSON(http.MethodPost, "/v1/auth/login/verification", "", map[string]string{"identifier": "a@b.cn"}, &p); code != http.StatusNoContent {
 		t.Fatalf("cooldown = %d", code)
 	}
 
@@ -196,11 +196,11 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	check(http.MethodPost, "/v1/auth/register", "", map[string]any{"bad": 1}, 400)
 	check(http.MethodPost, "/v1/auth/register", "", map[string]string{"identifier": "bad", "password": "password1", "code": "000000"}, 400)
 	check(http.MethodPost, "/v1/auth/register/verification", "", map[string]any{"bad": 1}, 400)
-	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, dbErr }
+	st.code = func(context.Context, string, string, string) (Code, error) { return Code{}, dbErr }
 	check(http.MethodPost, "/v1/auth/register", "", map[string]string{"identifier": "a@b.cn", "password": "password1", "code": "000000"}, 500)
 	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, ErrNotFound }
 	st.code = func(context.Context, string, string, string) (Code, error) { return Code{CreatedAt: now}, nil }
-	check(http.MethodPost, "/v1/auth/register/verification", "", map[string]string{"identifier": "a@b.cn"}, 429)
+	check(http.MethodPost, "/v1/auth/register/verification", "", map[string]string{"identifier": "a@b.cn"}, 204)
 
 	h.SetLoginFailLimiter(httpx.New(rate.Limit(0), 1, 0))
 	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, dbErr }
@@ -215,13 +215,13 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 
 	check(http.MethodPost, "/v1/auth/password/forgot", "", map[string]any{"bad": 1}, 400)
 	check(http.MethodPost, "/v1/auth/password/forgot", "", map[string]string{"identifier": "bad"}, 400)
-	check(http.MethodPost, "/v1/auth/password/forgot", "", map[string]string{"identifier": "a@b.cn"}, 500)
+	check(http.MethodPost, "/v1/auth/password/forgot", "", map[string]string{"identifier": "a@b.cn"}, 204)
 	svc.ConfigureCodes(nil, nil, 0, 0)
 	check(http.MethodPost, "/v1/auth/password/forgot", "", map[string]string{"identifier": "a@b.cn"}, 503)
 	check(http.MethodPost, "/v1/auth/password/reset", "", map[string]any{"bad": 1}, 400)
 	check(http.MethodPost, "/v1/auth/password/reset", "", map[string]string{"identifier": "bad", "code": "000000", "new_password": "password2"}, 400)
 	check(http.MethodPost, "/v1/auth/password/reset", "", map[string]string{"identifier": "a@b.cn", "code": "000000", "new_password": "password2"}, 400)
-	st.identityByIdentifier = func(context.Context, string, string) (Identity, error) { return Identity{}, dbErr }
+	st.code = func(context.Context, string, string, string) (Code, error) { return Code{}, dbErr }
 	check(http.MethodPost, "/v1/auth/password/reset", "", map[string]string{"identifier": "a@b.cn", "code": "000000", "new_password": "password2"}, 500)
 
 	st.sessionByAccessHash = func(context.Context, string) (Session, error) {
@@ -252,5 +252,29 @@ func TestHandlerErrorBranchesAndConfirmPassword(t *testing.T) {
 	req = req.WithContext(WithPrincipal(req.Context(), Principal{UserID: "u1"}))
 	if !h.ConfirmPassword(httptest.NewRecorder(), req) {
 		t.Fatal("ConfirmPassword returned false for matching password")
+	}
+}
+
+func TestVerificationAcceptedBeforeLookup(t *testing.T) {
+	lookups := 0
+	st := &stubStore{userByIdentifier: func(context.Context, string, string) (User, error) {
+		lookups++
+		return User{}, ErrNotFound
+	}}
+	h, _, _ := setupBranchHandler(t, st)
+	var pending []func()
+	h.launch = func(task func()) { pending = append(pending, task) }
+	for _, handle := range []http.HandlerFunc{h.RequestLoginVerification, h.RequestRegisterVerification, h.ForgotPassword} {
+		rec := httptest.NewRecorder()
+		handle(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"identifier":"a@example.com"}`)))
+		if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || rec.Header().Get("Retry-After") != "" || lookups != 0 {
+			t.Fatalf("response before lookup: %d %v lookups=%d", rec.Code, rec.Header(), lookups)
+		}
+	}
+	for _, task := range pending {
+		task()
+	}
+	if lookups != 3 || len(h.codeSlots) != 0 {
+		t.Fatalf("lookups=%d slots=%d", lookups, len(h.codeSlots))
 	}
 }

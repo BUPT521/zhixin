@@ -316,7 +316,7 @@ class AccountService {
     return current.copyWith(autoSync: value);
   }
 
-  /// 向还没有注册的邮箱发注册验证码；注册的第一步。
+  /// 申请注册验证码。受理结果不区分邮箱是否已注册。
   Future<void> requestRegisterVerification(String identifier) async {
     final client = await _requireClient();
     await client.requestRegisterVerification(identifier.trim().toLowerCase());
@@ -358,10 +358,7 @@ class AccountService {
     return _adopt(tokens);
   }
 
-  /// 向已经注册的邮箱发登录验证码；这个邮箱没有注册过时抛出 `not_found`。
-  ///
-  /// 验证码登录的第一步，与密码登录并列：不想在这台设备上输入密码、或者忘了密码
-  /// 但还想先登录时用它。发信预算与注册验证码、找回密码共用。
+  /// 申请登录验证码。受理结果不区分邮箱是否已注册。
   Future<void> requestLoginVerification(String identifier) async {
     final client = await _requireClient();
     await client.requestLoginVerification(identifier.trim().toLowerCase());

@@ -410,13 +410,6 @@ func (s *Service) Register(ctx context.Context, rawIdentifier, password, code, d
 	if !s.emailDomainAllowed(identifier) {
 		return Tokens{}, ErrEmailDomainNotAllowed
 	}
-	// 邮箱已经登记过时直接拒绝，既省一次验证码校验，也让重复注册的答复与发码那一步
-	// 一致；发码那一步已经会拒掉已注册的邮箱，这里兜住两步之间的并发。
-	if _, err := s.store.UserByIdentifier(ctx, kind, identifier); err == nil {
-		return Tokens{}, ErrIdentifierTaken
-	} else if !errors.Is(err, ErrNotFound) {
-		return Tokens{}, err
-	}
 	// 验证码在密码哈希之前校验：输错的注册不占 Argon2 预算，也没有账号会被写。
 	codeHash, err := s.checkCode(ctx, PurposeVerifyContact, kind, identifier, code)
 	if err != nil {
@@ -496,11 +489,7 @@ func (s *Service) Login(ctx context.Context, rawIdentifier, password, device str
 
 var dummyHash, _ = HashPassword("zhixin-dummy-password")
 
-// RequestLoginVerification sends a sign-in code to the account that owns the
-// identifier. 验证码登录的第一步：给登记了这枚邮箱的账号发一枚六位验证码，没有
-// 注册过的登录方式返回 ErrNotFound，不发信也不写验证码。发注册验证码那一步本来
-// 就会答复邮箱是否已经注册，这里不新增可以探测的信息；收信预算与注册、
-// 找回密码共用，同一条登录方式同一用途一分钟内只发一封。
+// RequestLoginVerification 只给已登记的邮箱发登录验证码，查找结果仅供后台任务使用。
 func (s *Service) RequestLoginVerification(ctx context.Context, rawIdentifier string) error {
 	kind, identifier, err := signInIdentifier(rawIdentifier)
 	if err != nil {
@@ -508,7 +497,6 @@ func (s *Service) RequestLoginVerification(ctx context.Context, rawIdentifier st
 	}
 	u, err := s.store.UserByIdentifier(ctx, kind, identifier)
 	if err != nil {
-		// 没有这类登录方式时按 ErrNotFound 返回，交给处理器回 404。
 		return err
 	}
 	return s.issueAccountCode(ctx, u.ID, PurposeLogin, kind, identifier, u.PasswordHash)
@@ -522,14 +510,14 @@ func (s *Service) LoginWithCode(ctx context.Context, rawIdentifier, code, device
 	if err != nil {
 		return Tokens{}, ErrInvalidCode
 	}
+	codeHash, err := s.checkCode(ctx, PurposeLogin, kind, identifier, code)
+	if err != nil {
+		return Tokens{}, err
+	}
 	u, err := s.store.UserByIdentifier(ctx, kind, identifier)
 	if errors.Is(err, ErrNotFound) {
 		return Tokens{}, ErrInvalidCode
 	}
-	if err != nil {
-		return Tokens{}, err
-	}
-	codeHash, err := s.checkCode(ctx, PurposeLogin, kind, identifier, code)
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -777,14 +765,14 @@ func (s *Service) ResetPassword(ctx context.Context, rawIdentifier, code, newPas
 	if err := checkPassword(newPassword); err != nil {
 		return err
 	}
+	codeHash, err := s.checkCode(ctx, PurposeResetPassword, kind, identifier, code)
+	if err != nil {
+		return err
+	}
 	ident, err := s.store.IdentityByIdentifier(ctx, kind, identifier)
 	if errors.Is(err, ErrNotFound) {
 		return ErrInvalidCode
 	}
-	if err != nil {
-		return err
-	}
-	codeHash, err := s.checkCode(ctx, PurposeResetPassword, kind, identifier, code)
 	if err != nil {
 		return err
 	}

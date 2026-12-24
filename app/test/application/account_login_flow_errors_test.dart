@@ -1,7 +1,7 @@
 // 登录与注册流程的错误提示：哪些失败是“输入不合规”，哪些要保留原始错误。
 //
 // 表单只留输入与进行中状态，校验顺序与失败分类都在 AccountLoginFlow 里。发验证码
-// 之前只要求邮箱填对；服务端说这个邮箱还没有注册时换成一句更贴近“去注册”的说明；
+// 之前只要求邮箱填对；发码受理后不判断邮箱是否已注册。
 // 格式错误与意料之外的失败分开：前者直接在表单上提示，后者保留原始错误与调用栈，
 // 由界面写进本机诊断记录之后再显示统一说明。
 
@@ -117,17 +117,16 @@ void main() {
     final loginCode = await flow.sendLoginCode(identifier: 'old@bupt.cn');
     expect(
       (loginCode as AccountCodeSent).message,
-      contains('验证码已经发到 old@bupt.cn'),
+      contains('若 old@bupt.cn 已注册，请查收登录验证码'),
     );
   });
 
-  test('登录验证码遇到还没有注册的邮箱时换成去注册的说明', () async {
-    account.failure = const ServerProblem(code: 'not_found', status: 404);
-    account.failureStack = StackTrace.current;
-
+  test('登录发码受理时不推断邮箱是否已注册', () async {
     final result = await flow.sendLoginCode(identifier: 'nobody@bupt.cn');
-    expect(result, isA<AccountCodeRejected>());
-    expect((result as AccountCodeRejected).message, '这枚邮箱还没有注册，换一个或先注册');
+    expect(
+      (result as AccountCodeSent).message,
+      contains('若 nobody@bupt.cn 已注册'),
+    );
   });
 
   test('格式错误直接提示，其余失败保留原始错误与调用栈', () async {

@@ -1,4 +1,3 @@
-import '../domain/models/server_models.dart';
 import 'account_service.dart';
 
 /// 一次登录或注册的结果：成功、输入不合规，或意外失败。
@@ -174,7 +173,7 @@ class AccountLoginFlow {
     if (problem != null) return AccountCodeRejected(problem);
     try {
       await account.requestRegisterVerification(identifier);
-      return AccountCodeSent('验证码已经发到 ${identifier.trim()}，十分钟内有效');
+      return AccountCodeSent('若 ${identifier.trim()} 尚未注册，请查收注册验证码。已有账号可直接登录。');
     } on FormatException catch (error) {
       return AccountCodeRejected(error.message);
     } catch (error, stack) {
@@ -182,22 +181,16 @@ class AccountLoginFlow {
     }
   }
 
-  /// 验证码登录第一步：向已经注册的邮箱发六位验证码，成功后交给表单进入第二步。
-  ///
-  /// 这个邮箱没有注册过时服务端返回 404，这里换一句“还没有注册”的说明：总体的
-  /// `not_found` 文案说的是云端记录，放在这里会让人以为云端数据丢了。
+  /// 受理后只提示查收，邮箱是否已注册由后台投递任务判断。
   Future<AccountCodeResult> sendLoginCode({required String identifier}) async {
     final problem = loginCodeProblem(identifier: identifier);
     if (problem != null) return AccountCodeRejected(problem);
     try {
       await account.requestLoginVerification(identifier);
-      return AccountCodeSent('验证码已经发到 ${identifier.trim()}，十分钟内有效');
+      return AccountCodeSent('若 ${identifier.trim()} 已注册，请查收登录验证码。新用户请先注册。');
     } on FormatException catch (error) {
       return AccountCodeRejected(error.message);
     } catch (error, stack) {
-      if (error is ServerProblem && error.code == 'not_found') {
-        return const AccountCodeRejected('这枚邮箱还没有注册，换一个或先注册');
-      }
       return AccountCodeFailed(error, stack);
     }
   }

@@ -287,7 +287,7 @@ class AccountActions {
     await account.requestPasswordReset(identifier);
     _set(_state.withCodeSent(true));
     _startCooldown(resendCooldownSeconds);
-    return AccountActionResult.ok('如果这个邮箱注册并验证过，验证码已经发出；十分钟内有效');
+    return AccountActionResult.ok('如果这个邮箱已注册，请查收重设密码的验证码，十分钟内有效。');
   }
 
   /// 用验证码重设密码：成功后本机登录状态被清掉，页面重读账号摘要。

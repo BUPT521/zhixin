@@ -119,7 +119,7 @@ class ServerClient {
     return ServerReady.fromJson(json);
   }
 
-  /// 向还没有注册的邮箱发注册验证码；注册的第一步。
+  /// 申请注册验证码。受理结果不区分邮箱是否已注册。
   Future<void> requestRegisterVerification(String identifier) => _send(
     'POST',
     '/v1/auth/register/verification',
@@ -167,9 +167,7 @@ class ServerClient {
     return ServerTokens.fromJson(json);
   }
 
-  /// 向已经注册的邮箱发一枚登录验证码；验证码登录的第一步。
-  ///
-  /// 这个邮箱没有注册过时服务端返回 404 `not_found`，不发信。
+  /// 申请登录验证码。受理结果不区分邮箱是否已注册。
   Future<void> requestLoginVerification(String identifier) => _send(
     'POST',
     '/v1/auth/login/verification',

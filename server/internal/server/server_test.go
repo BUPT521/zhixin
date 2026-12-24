@@ -66,17 +66,24 @@ func (m *harnessMailer) Send(_ context.Context, to string, message auth.MailMess
 	return nil
 }
 
-// codeFor 返回最近一封发给这个地址的验证码，没有时直接结束用例。
+// 每封邮件只读一次，避免异步登录发信前读到上一封注册验证码。
 func (m *harnessMailer) codeFor(t *testing.T, email string) string {
 	t.Helper()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	code := m.codes[email]
-	if code == "" {
-		t.Fatalf("没有发给 %s 的验证码", email)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		code := m.codes[email]
+		delete(m.codes, email)
+		m.mu.Unlock()
+		if code != "" {
+			return code
+		}
+		time.Sleep(time.Millisecond)
 	}
-	return code
+	t.Fatalf("没有发给 %s 的验证码", email)
+	return ""
 }
+
 func TestProductionStoresRejectsProductWithoutClient(t *testing.T) {
 	cfg := config.Config{NowPay: &config.NowPayConfig{ProductID: "test-product"}}
 	_, err := ProductionStores(t.Context(), cfg, &pg.Store{}, objectstore.NewMemory(), nil, slog.Default())
@@ -426,18 +433,18 @@ func TestLoginWithEmailCode(t *testing.T) {
 
 	var p problem
 	if status := h.json("POST", "/v1/auth/login/verification", "",
-		map[string]string{"identifier": "nobody@bupt.cn"}, &p); status != http.StatusNotFound || p.Code != "not_found" {
+		map[string]string{"identifier": "nobody@bupt.cn"}, &p); status != http.StatusNoContent {
 		t.Fatalf("未注册的邮箱发登录验证码：%d %+v", status, p)
 	}
 	if status := h.json("POST", "/v1/auth/login/verification", "",
 		map[string]string{"identifier": email}, nil); status != http.StatusNoContent {
 		t.Fatalf("发登录验证码：%d", status)
 	}
+	code := h.mail.codeFor(t, email)
 	if status := h.json("POST", "/v1/auth/login/verification", "",
-		map[string]string{"identifier": email}, &p); status != http.StatusTooManyRequests {
+		map[string]string{"identifier": email}, &p); status != http.StatusNoContent {
 		t.Fatalf("冷却期内重发：%d %+v", status, p)
 	}
-	code := h.mail.codeFor(t, email)
 	if status := h.json("POST", "/v1/auth/login/code", "",
 		map[string]string{"identifier": email, "code": "000000"}, &p); status != http.StatusBadRequest || p.Code != "invalid_code" {
 		t.Fatalf("验证码不对：%d %+v", status, p)

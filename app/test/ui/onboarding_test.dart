@@ -208,7 +208,7 @@ void main() {
       await tester.enterText(fields.at(3), password);
       await tester.pump();
       await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
-      await pumpUntil(tester, find.textContaining('验证码已经发到'));
+      await pumpUntil(tester, find.textContaining('请查收'));
       await tester.enterText(
         find.byType(EditableText).at(1),
         server.codeFor(email, 'register')!,

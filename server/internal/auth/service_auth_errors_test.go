@@ -17,8 +17,8 @@ func TestServiceRegisterErrorBranches(t *testing.T) {
 	if err := s.RequestRegisterVerification(ctx, "a@b.cn"); !errors.Is(err, dbErr) {
 		t.Fatalf("RequestRegisterVerification db err = %v", err)
 	}
-	if _, err := s.Register(ctx, "a@b.cn", "password1", "123456", ""); !errors.Is(err, dbErr) {
-		t.Fatalf("Register UserByIdentifier db err = %v", err)
+	if _, err := s.Register(ctx, "a@b.cn", "password1", "123456", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("Register without valid code = %v", err)
 	}
 
 	now := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
@@ -112,11 +112,6 @@ func TestServiceLoginWithCodeErrorBranches(t *testing.T) {
 	if _, err := s.LoginWithCode(ctx, "bad", validCode, ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("bad identifier err = %v", err)
 	}
-	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, dbErr }
-	if _, err := s.LoginWithCode(ctx, "a@b.cn", validCode, ""); !errors.Is(err, dbErr) {
-		t.Fatalf("UserByIdentifier db err = %v", err)
-	}
-	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{ID: "u1", PasswordHash: "h"}, nil }
 	st.code = func(context.Context, string, string, string) (Code, error) {
 		return Code{
 			Purpose: PurposeLogin, Kind: KindEmail, Identifier: "a@b.cn",
@@ -124,6 +119,11 @@ func TestServiceLoginWithCodeErrorBranches(t *testing.T) {
 		}, nil
 	}
 	st.incrementCodeAttempts = func(context.Context, string, string, string) (int, error) { return 1, nil }
+	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{}, dbErr }
+	if _, err := s.LoginWithCode(ctx, "a@b.cn", validCode, ""); !errors.Is(err, dbErr) {
+		t.Fatalf("UserByIdentifier db err = %v", err)
+	}
+	st.userByIdentifier = func(context.Context, string, string) (User, error) { return User{ID: "u1", PasswordHash: "h"}, nil }
 
 	for _, tc := range []struct {
 		name string

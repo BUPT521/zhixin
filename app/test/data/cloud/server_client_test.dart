@@ -346,14 +346,7 @@ void main() {
       code: '123456',
     );
 
-    await expectLater(
-      client.requestLoginVerification('nobody@example.com'),
-      throwsA(
-        isA<ServerProblem>()
-            .having((error) => error.code, 'code', 'not_found')
-            .having((error) => error.userMessage, 'message', isNotEmpty),
-      ),
-    );
+    await client.requestLoginVerification('nobody@example.com');
     expect(server.codeFor('nobody@example.com', 'login'), isNull);
 
     await client.requestLoginVerification('a@example.com');
@@ -414,8 +407,8 @@ void main() {
       ),
       throwsA(
         isA<ServerProblem>()
-            .having((error) => error.code, 'code', 'identifier_taken')
-            .having((error) => error.userMessage, 'message', contains('已经注册')),
+            .having((error) => error.code, 'code', 'invalid_code')
+            .having((error) => error.userMessage, 'message', contains('验证码')),
       ),
     );
     final again = await client.login(

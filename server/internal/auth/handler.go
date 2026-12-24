@@ -56,6 +56,8 @@ type Handler struct {
 	// 扣一个令牌。会话之外还要重输一次密码的操作（删号、清空云端数据、签发
 	// 密钥）共用它，键为 reauthKey 加账号，与登录失败的桶互相不占额度。
 	loginFails *httpx.Limiter
+	codeSlots  chan struct{}
+	launch     func(func())
 }
 
 func NewHandler(
@@ -82,6 +84,8 @@ func NewHandler(
 		byAddr: byAddr, refreshLimits: refreshLimits, codeLimits: codeLimits,
 		clientHost: clientHost, loginFails: httpx.Disabled(),
 		registerGlobal: httpx.Disabled(),
+		codeSlots:      make(chan struct{}, 64),
+		launch:         func(task func()) { go task() },
 	}
 }
 
@@ -122,15 +126,6 @@ func identifierKey(identifier string) string {
 		key = key[:254]
 	}
 	return key
-}
-
-// cooldownSeconds 把发送验证码的冷却写成 Retry-After 的整秒数。
-func (h *Handler) cooldownSeconds() int64 {
-	seconds := int64(h.svc.codeCooldown / time.Second)
-	if seconds < 1 {
-		return 1
-	}
-	return seconds
 }
 
 // tokensJSON 把服务层的令牌结果转成契约类型，响应字段只在这里出现一次。
@@ -191,9 +186,6 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// RequestRegisterVerification 给还没有注册的邮箱发一枚注册验证码，是注册的第一步。
-// 格式不对或后缀不在允许的域名之内时返回 400，邮箱已经注册过时返回 409，两种情况
-// 都不发信。
 func (h *Handler) RequestRegisterVerification(w http.ResponseWriter, r *http.Request) {
 	if delay := h.byAddr.Take(h.clientHost(r)); delay > 0 {
 		httpx.TooMany(w, r, delay)
@@ -203,47 +195,52 @@ func (h *Handler) RequestRegisterVerification(w http.ResponseWriter, r *http.Req
 	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
 		return
 	}
-	err := h.svc.RequestRegisterVerification(r.Context(), in.Identifier)
-	switch {
-	case errors.Is(err, ErrInvalidInput):
+	h.acceptCode(w, r, in.Identifier, PurposeVerifyContact, h.svc.RequestRegisterVerification)
+}
+
+// 三种公开入口只同步检查输入与公共配置。账号查询、冷却和 SMTP 都在受理后执行，
+// 因此邮箱是否登记不会影响响应码、响应头或请求等待时间。
+func (h *Handler) acceptCode(w http.ResponseWriter, r *http.Request, raw, purpose string, send func(context.Context, string) error) {
+	kind, identifier, err := signInIdentifier(raw)
+	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "identifier must be a plain email address")
-	case errors.Is(err, ErrEmailDomainNotAllowed):
+		return
+	}
+	if purpose == PurposeVerifyContact && !h.svc.emailDomainAllowed(identifier) {
 		domains := h.svc.RegisterEmailDomains()
 		httpx.WriteProblemExtra(w, r, http.StatusBadRequest, httpx.CodeEmailDomainNotAllowed,
 			"registration only accepts email addresses ending in "+strings.Join(domains, ", "),
 			map[string]any{"allowed_domains": domains})
-	case errors.Is(err, ErrIdentifierTaken):
-		httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeIdentifierTaken, "")
-	case h.writeCodeProblem(w, r, err):
-	default:
-		w.WriteHeader(http.StatusNoContent)
+		return
 	}
-}
-
-// writeCodeProblem 把发信与验证码流程共用的错误写成响应，返回是否已经写过。
-func (h *Handler) writeCodeProblem(w http.ResponseWriter, r *http.Request, err error) bool {
-	var sendRate sendRateError
-	var instanceRate instanceSendRateError
-	var pause mailPauseError
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, ErrCodeTooSoon):
-		httpx.TooMany(w, r, h.cooldownSeconds())
-	case errors.As(err, &sendRate):
-		httpx.TooMany(w, r, sendRate.retryAfter)
-	case errors.As(err, &instanceRate):
-		httpx.TooMany(w, r, instanceRate.retryAfter)
-	case errors.As(err, &pause):
-		httpx.TooMany(w, r, pause.retryAfter)
-	case errors.Is(err, ErrSenderUnsupported):
-		httpx.WriteProblem(w, r, http.StatusNotImplemented, httpx.CodeNotImplemented, "this identity kind cannot receive a code yet")
-	case errors.Is(err, ErrMailUnavailable):
+	if h.svc.senders == nil || len(h.svc.codeSecret) == 0 || !h.svc.senders.CanSend(kind) {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "mail is not configured")
-	default:
-		httpx.WriteInternal(w, r, h.log, err)
+		return
 	}
-	return true
+	// 限制同时等待数据库与邮件通道的任务数，避免慢通道积压无限个请求。
+	select {
+	case h.codeSlots <- struct{}{}:
+	default:
+		httpx.TooMany(w, r, 1)
+		return
+	}
+	h.launch(func() {
+		defer func() {
+			<-h.codeSlots
+			if recover() != nil {
+				h.log.Error("verification task panicked", "purpose", purpose)
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		err := send(ctx, identifier)
+		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrIdentifierTaken) &&
+			!errors.Is(err, ErrCodeTooSoon) && !errors.As(err, new(sendRateError)) {
+			// SMTP 错误可能带收件地址，日志只记用途与错误类别。
+			h.log.Warn("verification task failed", "purpose", purpose, "mail_unavailable", errors.Is(err, ErrMailUnavailable))
+		}
+	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -278,8 +275,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// RequestLoginVerification 给已经注册的邮箱发一枚登录验证码，是验证码登录的第一步。
-// 邮箱没有注册过时回 404，不发信，格式不对回 400。
 func (h *Handler) RequestLoginVerification(w http.ResponseWriter, r *http.Request) {
 	if delay := h.byAddr.Take(h.clientHost(r)); delay > 0 {
 		httpx.TooMany(w, r, delay)
@@ -289,16 +284,7 @@ func (h *Handler) RequestLoginVerification(w http.ResponseWriter, r *http.Reques
 	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
 		return
 	}
-	err := h.svc.RequestLoginVerification(r.Context(), in.Identifier)
-	switch {
-	case errors.Is(err, ErrInvalidInput):
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "identifier must be a plain email address")
-	case errors.Is(err, ErrNotFound):
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "this email is not registered")
-	case h.writeCodeProblem(w, r, err):
-	default:
-		w.WriteHeader(http.StatusNoContent)
-	}
+	h.acceptCode(w, r, in.Identifier, PurposeLogin, h.svc.RequestLoginVerification)
 }
 
 // LoginWithCode 用邮箱验证码登录。验证码不对、过期、输错次数过多与账号不存在都回
@@ -380,20 +366,7 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		httpx.TooMany(w, r, delay)
 		return
 	}
-	err := h.svc.RequestPasswordReset(r.Context(), in.Identifier)
-	// 服务层把冷却、收件预算、实例总量与发信暂停都当作“已受理”处理并返回
-	// nil，所以这里只剩无效输入与发信不可用两条真实错误；回得不一样就能试出
-	// 邮箱是否注册过，也试出限流的状态。
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, ErrInvalidInput):
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "identifier must be a plain email address")
-	case errors.Is(err, ErrMailUnavailable):
-		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "mail is not configured")
-	default:
-		httpx.WriteInternal(w, r, h.log, err)
-	}
+	h.acceptCode(w, r, in.Identifier, PurposeResetPassword, h.svc.RequestPasswordReset)
 }
 
 // ResetPassword 用验证码重设密码，并作废这个账号的全部会话。

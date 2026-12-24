@@ -56,6 +56,12 @@ func TestServiceAccountAndResetErrorBranches(t *testing.T) {
 	if err := s.ResetPassword(ctx, "a@b.cn", "123456", "short"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("ResetPassword short err = %v", err)
 	}
+	st.code = func(context.Context, string, string, string) (Code, error) {
+		return Code{
+			Purpose: PurposeResetPassword, Kind: KindEmail, Identifier: "a@b.cn",
+			CodeHash: s.hashCode(PurposeResetPassword, KindEmail, "a@b.cn", newID(), "123456"), ExpiresAt: now.Add(time.Minute),
+		}, nil
+	}
 	st.identityByIdentifier = func(context.Context, string, string) (Identity, error) { return Identity{}, ErrNotFound }
 	if err := s.ResetPassword(ctx, "a@b.cn", "123456", "password1"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("ResetPassword missing identity err = %v", err)
@@ -66,12 +72,6 @@ func TestServiceAccountAndResetErrorBranches(t *testing.T) {
 	}
 	st.identityByIdentifier = func(context.Context, string, string) (Identity, error) {
 		return Identity{ID: "i1", UserID: "u1", Kind: KindEmail, Identifier: "a@b.cn"}, nil
-	}
-	st.code = func(context.Context, string, string, string) (Code, error) {
-		return Code{
-			Purpose: PurposeResetPassword, Kind: KindEmail, Identifier: "a@b.cn",
-			CodeHash: s.hashCode(PurposeResetPassword, KindEmail, "a@b.cn", newID(), "123456"), ExpiresAt: now.Add(time.Minute),
-		}, nil
 	}
 	s.SetPasswordBudget(64)
 	_ = s.passwords.Acquire(ctx)

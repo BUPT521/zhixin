@@ -12,6 +12,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/design/theme.dart' show AnimatedLabel;
 import 'package:zhixin/ui/features/account_login_form.dart';
 
 import '../support/fake_server.dart';
@@ -130,24 +131,39 @@ void main() {
 
     await tester.enterText(fields().at(0), 'unregistered@example.com');
     await tapButton(tester, '获取验证码');
-    await waitFor(tester, find.textContaining('这枚邮箱还没有注册'), rounds: 150);
-    expect(find.text('这枚邮箱还没有注册，换一个或先注册'), findsOneWidget);
-    expect(
-      find.byType(EditableText),
-      findsNWidgets(2),
-      reason: '发码失败不收起验证码输入框，换成另一个地址接着发',
-    );
+    await waitFor(tester, find.textContaining('请查收登录验证码'), rounds: 150);
+    expect(server.codeFor('unregistered@example.com', 'login'), isNull);
+    expect(find.text('60 秒后重发'), findsOneWidget);
+
+    await tester.tap(find.text('还没有账号？注册'));
+    await tester.pumpAndSettle();
+    expect(find.text('获取验证码'), findsOneWidget, reason: '注册验证码独立冷却');
+    await tester.tap(find.text('已经有账号？返回登录'));
+    await tester.pumpAndSettle();
+    await tapButton(tester, '用邮箱验证码登录');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('秒后重发'), findsOneWidget);
 
     // 换成已注册的邮箱：这次真的发出去，按钮进入冷却并显示“重新发送”。
     await seedAccount(tester);
     await tester.enterText(fields().at(0), registered);
     await tester.pumpAndSettle();
     await tapButton(tester, '获取验证码');
-    await waitFor(tester, find.textContaining('验证码已经发到'), rounds: 150);
+    await waitFor(tester, find.textContaining('请查收'), rounds: 150);
     expect(
-      find.widgetWithText(forui.FButton, '重新发送（60 秒）'),
+      find.widgetWithText(forui.FButton, '60 秒后重发'),
       findsOneWidget,
       reason: '发出之后按服务端冷却时间禁用重发',
+    );
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('59 秒后重发'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('59 秒后重发'),
+        matching: find.byType(AnimatedLabel),
+      ),
+      findsNothing,
     );
 
     // 填一枚不对的验证码：服务端拒绝，问题写回验证码一栏，不占表单顶部。
@@ -171,7 +187,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('注册时发码断网留在表单上，邮箱已被占用时写回邮箱一栏', (tester) async {
+  testWidgets('注册时发码断网留在表单上，重复注册时无有效验证码只提示验证码错误', (tester) async {
     await seedAccount(tester);
     await pumpForm(tester);
     await tester.tap(find.text('还没有账号？注册'));
@@ -188,14 +204,14 @@ void main() {
       reason: '发码失败之后填过的邮箱还在',
     );
 
-    // 恢复网络之后提交注册：这枚邮箱已经注册过，服务端拒绝写在邮箱一栏。
+    // 恢复网络之后提交注册：已登记的邮箱也先校验验证码。
     client.offline = false;
     await tester.enterText(fields().at(2), 'password123');
     await tester.enterText(fields().at(3), 'password123');
     await tester.enterText(fields().at(1), '123456');
     await tester.pump();
     await tapButton(tester, '注册');
-    await waitFor(tester, find.text('这个邮箱已经注册过，可以直接登录'), rounds: 150);
+    await waitFor(tester, find.text('验证码不正确或已经过期，可以重新获取'), rounds: 150);
     expect(find.widgetWithText(forui.FButton, '注册'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -215,7 +231,7 @@ void main() {
       reason: '限流说明带上服务端给的等待时间',
     );
 
-    final cooling = find.widgetWithText(forui.FButton, '获取验证码（30 秒）');
+    final cooling = find.widgetWithText(forui.FButton, '30 秒后重发');
     expect(cooling, findsOneWidget, reason: '限流之后按钮写出还要等多久');
     expect(
       tester.widget<forui.FButton>(cooling).onPress,

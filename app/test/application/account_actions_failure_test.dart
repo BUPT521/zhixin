@@ -359,7 +359,7 @@ void main() {
 
     final sent = await actions.sendResetCode(identifier: email);
     expect(sent.failed, isFalse);
-    expect(sent.message, contains('如果这个邮箱注册并验证过'));
+    expect(sent.message, contains('如果这个邮箱已注册'));
     expect(actions.state.codeSent, isTrue, reason: '重设验证码记在重设流程名下，不顶掉登录验证码的标记');
     expect(actions.state.cooling, isTrue);
     final code = server.codeFor(email, 'reset_password')!;

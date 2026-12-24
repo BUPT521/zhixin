@@ -44,7 +44,7 @@ func TestRegisterLoginAuthenticate(t *testing.T) {
 
 	reg := registerWithCode(t, s, m, " Student@Example.com ", "password1", "PLK110")
 	// 邮箱已经登记过时，重复注册在验证码校验之前就被拒绝，答复与发码那一步一致。
-	if _, err := s.Register(ctx, "student@example.com", "password2", "000000", ""); !errors.Is(err, ErrIdentifierTaken) {
+	if _, err := s.Register(ctx, "student@example.com", "password2", "000000", ""); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("duplicate identifier: %v", err)
 	}
 	p, err := s.Authenticate(ctx, reg.AccessToken)

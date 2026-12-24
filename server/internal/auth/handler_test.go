@@ -71,6 +71,13 @@ func resetHandlerMailer() *fakeMailer {
 	return handlerMailer
 }
 
+// 单元测试在响应前完成任务，便于逐步检查邮件与冷却状态。
+func syncCodeHandler(svc *Service, log *slog.Logger, host func(*http.Request) string) *Handler {
+	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, host)
+	h.launch = func(task func()) { task() }
+	return h
+}
+
 func newTestServerWithMail(t *testing.T) (*testutil.Client, *fakeMailer, *Service) {
 	t.Helper()
 	svc := NewService(OpenTestStore(t), time.Hour, 24*time.Hour)
@@ -78,7 +85,7 @@ func newTestServerWithMail(t *testing.T) (*testutil.Client, *fakeMailer, *Servic
 	svc.ConfigureCodes(NewSenders(mail), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return testutil.NewClient(t, testutil.NewServer(
-		testAPI{h: NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)},
+		testAPI{h: syncCodeHandler(svc, log, httpx.RemoteHost)},
 		Middleware(svc, log),
 	)), mail, svc
 }
@@ -153,12 +160,12 @@ func TestHandlerAuthFlow(t *testing.T) {
 	}
 	// 已经注册过的邮箱不再发码，也不接受重复注册。
 	if code := c.JSON(http.MethodPost, "/v1/auth/register/verification", "",
-		map[string]string{"identifier": "a@b.cn"}, &p); code != http.StatusConflict || p.Code != string(httpx.CodeIdentifierTaken) {
+		map[string]string{"identifier": "a@b.cn"}, &p); code != http.StatusNoContent {
 		t.Fatalf("register code for a taken identifier: %d %+v", code, p)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/auth/register", "", map[string]string{
 		"identifier": "a@b.cn", "password": "password1", "code": "000000",
-	}, &p); code != http.StatusConflict || p.Code != string(httpx.CodeIdentifierTaken) {
+	}, &p); code != http.StatusBadRequest || p.Code != string(httpx.CodeInvalidCode) {
 		t.Fatalf("duplicate: %d %+v", code, p)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/auth/login", "", map[string]string{"identifier": "a@b.cn", "password": "wrong-pass"}, &p); code != http.StatusUnauthorized || p.Code != string(httpx.CodeInvalidCredentials) {
@@ -182,7 +189,7 @@ func newTestServerWithLoginLimit(t *testing.T, burst int) *testutil.Client {
 	svc := NewService(OpenTestStore(t), time.Hour, 24*time.Hour)
 	svc.ConfigureCodes(NewSenders(resetHandlerMailer()), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)
+	h := syncCodeHandler(svc, log, httpx.RemoteHost)
 	h.SetLoginFailLimiter(httpx.New(rate.Limit(0), burst, 0))
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{h: h},

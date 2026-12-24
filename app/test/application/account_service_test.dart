@@ -750,12 +750,7 @@ void main() {
         ),
       ),
     );
-    await expectLater(
-      account.requestLoginVerification('nobody@example.com'),
-      throwsA(
-        isA<ServerProblem>().having((error) => error.code, 'code', 'not_found'),
-      ),
-    );
+    await account.requestLoginVerification('nobody@example.com');
   });
 
   test('退出登录清掉本机会话，云端数据保留', () async {

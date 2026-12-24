@@ -67,7 +67,7 @@ paths:
         的“至少一种登录方式已验证”门槛。
         `identifier` 是登录方式的值，服务端负责识别种类并规范化；现在只有邮箱能注册
         与登录，手机号与微信的入口还没有接，识别出来之后按 `invalid_request` 拒绝。
-        同一个邮箱已经被别的账号登记时返回 409 `identifier_taken`。内测期间注册只接受
+        仅在验证码有效且建号时发生邮箱冲突时返回 409 `identifier_taken`。内测期间注册只接受
         服务端配置的邮箱后缀，其他后缀返回 400 `email_domain_not_allowed`，`extra.allowed_domains`
         给出允许的域名清单；登录与找回密码不受这条限制，已经注册的账号仍然可以使用。
       requestBody:
@@ -98,11 +98,9 @@ paths:
       security: []
       summary: 向还没有注册的邮箱发送注册验证码
       description: |
-        注册的第一步。`identifier` 的识别、规范化与允许的邮箱后缀同注册：格式不对或
-        不在允许的域名之内时返回 400，同一个邮箱已经注册过时返回 409
-        `identifier_taken`，两种情况都不发信。刚发过的返回 429 并给出建议等待秒数；
-        这种实例没有配置发信时返回 503。验证码为六位数字，默认十分钟有效，库里只存
-        HMAC-SHA256；它只用于注册，注册成功之后作废。
+        注册邮箱须符合允许的域名。仅向尚未注册的邮箱发注册验证码。
+        204 表示已受理，账号查询、冷却检查与发信在后台完成。验证码默认为六位数字，十分钟有效。
+        格式或注册域名不符返回 400，入口限流或任务已满返回 429，未配置发信返回 503。
       requestBody:
         required: true
         content:
@@ -114,15 +112,9 @@ paths:
               properties:
                 identifier: { type: string, maxLength: 254 }
       responses:
-        "204": { description: 已发送 }
+        "204": { description: 已受理 }
         "400": { $ref: "#/components/responses/Problem" }
-        "409":
-          description: "`identifier_taken`：这个邮箱已经注册过"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
-        "501": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/auth/login:
     post:
@@ -152,12 +144,9 @@ paths:
       security: []
       summary: 向已经注册的邮箱发送登录验证码
       description: |
-        验证码登录的第一步：给登记了这枚邮箱的账号发一枚六位验证码，之后用
-        `POST /v1/auth/login/code` 提交。这个邮箱没有注册过时返回 404 `not_found`，
-        不发信；发注册验证码那一步本来就会答复邮箱是否已经注册，这里不新增可以探测
-        的信息。刚发过的返回 429 并给出建议等待秒数，实例没有配置发信时返回 503。
-        验证码为六位数字，默认十分钟有效，库里只存 HMAC-SHA256；它只能用于登录，
-        登录成功之后作废。同一条登录方式的发信预算与注册、找回密码共用。
+        仅向已注册邮箱发登录验证码，收到后通过 `POST /v1/auth/login/code` 登录。
+        204 表示已受理，账号查询、冷却检查与发信在后台完成。验证码默认为六位数字，十分钟有效。
+        格式或注册域名不符返回 400，入口限流或任务已满返回 429，未配置发信返回 503。
       requestBody:
         required: true
         content:
@@ -169,15 +158,9 @@ paths:
               properties:
                 identifier: { type: string, maxLength: 254 }
       responses:
-        "204": { description: 已发送 }
+        "204": { description: 已受理 }
         "400": { $ref: "#/components/responses/Problem" }
-        "404":
-          description: "`not_found`：这枚邮箱还没有注册"
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
-        "501": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/auth/login/code:
     post:
@@ -245,8 +228,8 @@ paths:
       summary: 向账号登记的登录方式发送重设密码验证码
       description: |
         `identifier` 的识别与规范化同注册。这种登录方式尚未确认时，持有它的用户
-        可以凭验证码恢复账号并确认归属；账号不存在时返回 204。发信失败返回 503，
-        这种登录方式还没有接上发送通道时返回 501。
+        可以凭验证码恢复账号并确认归属。204 只表示已受理，账号查询与发信在后台完成。
+        仅接受邮箱，未配置发信返回 503。
       requestBody:
         required: true
         content:
@@ -261,7 +244,6 @@ paths:
         "204": { description: 已受理 }
         "400": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
-        "501": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/auth/password/reset:
     post:

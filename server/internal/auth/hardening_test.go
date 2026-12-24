@@ -105,7 +105,7 @@ func TestHandlerRegisterGlobalBudget(t *testing.T) {
 	mail := resetHandlerMailer()
 	svc.ConfigureCodes(NewSenders(mail), []byte("test-secret"), 10*time.Minute, time.Minute)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := NewHandler(svc, log, testMaxJSON, nil, nil, nil, httpx.RemoteHost)
+	h := syncCodeHandler(svc, log, httpx.RemoteHost)
 	// 全局桶只有一个名额、不补充：第二次注册一定会被挡住。发注册验证码不占这个
 	// 名额，挡住的是写账号那一步。
 	h.SetRegisterGlobalLimiter(httpx.New(rate.Limit(0), 1, 0))
