@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 import '../../application/paged_result.dart';
@@ -47,13 +45,12 @@ class SearchResultsView<T> extends StatelessWidget {
   /// 一条结果的渲染；外面由这里套上细线分隔。
   final Widget Function(BuildContext context, T item, int index) itemBuilder;
 
-  /// 这一次读取失败时的说明；第一页失败时放进结果区，翻页失败时留在列表上方。
+  /// 这一次读取失败时的说明；第一页失败时放进结果区，翻页失败时只替换页尾。
   ///
-  /// 为空时第一页失败只写一句通用说明，翻页失败不另外提示。
+  /// 没有业务说明时显示通用提示。
   final String? notice;
 
-  /// 读取失败时的重试入口：第一页失败与翻页失败两处说明都用它；为空时只显示
-  /// 说明。
+  /// 首读失败的重试入口。翻页失败只重试当前页。
   final VoidCallback? onRetry;
 
   /// 首查骨架的留白；为空时用页面级的左右留白。
@@ -99,9 +96,10 @@ class SearchResultsView<T> extends StatelessWidget {
     }
     return Column(
       children: [
-        // 翻页失败时结果仍在屏幕上，说明放在列表上方；第一页失败的说明进结果区，
-        // 避免整页只剩一条说明和一个空列表。
-        if (notice != null && !state.isFailed)
+        if (notice != null &&
+            !state.isFailed &&
+            !state.loadMoreFailed &&
+            !state.loadingMore)
           Padding(
             padding: EdgeInsets.fromLTRB(
               theme.space.page,
@@ -116,7 +114,7 @@ class SearchResultsView<T> extends StatelessWidget {
           child: FadeIn(
             trigger: (
               state.isLoading && state.page == null,
-              state.isFailed,
+              state.isFailed && !state.refreshFailed,
               state.page == null,
               state.items.isEmpty,
             ),
@@ -131,28 +129,29 @@ class SearchResultsView<T> extends StatelessWidget {
 
   /// “全部”里的一组：组名与条数、至多三条结果、超过时“查看全部”。
   ///
-  /// 没有命中时整组让位，不画空组名；首查失败仍给说明与重试，读取中先摆一行骨架。
+  /// 没有命中时整组让位，不画空组名；首查失败仍给说明与重试，读取超过等待时间才摆一行骨架。
   Widget _preview(
     BuildContext context,
     ZhixinTheme theme,
     SearchPreview group,
   ) {
-    if (state.isFailed) {
+    if (state.isFailed && !state.refreshFailed) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SearchGroupHeading(title: group.range.label),
           InlineNotice(
-            message: notice ?? '搜索失败',
+            message: notice ?? searchFailureText,
             onRetry: onRetry ?? group.open,
           ),
         ],
       );
     }
     if (state.page == null) {
+      if (state.isDebouncing) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.only(top: 12),
-        child: const _SearchSkeleton(rows: 1),
+        child: const DelayedListSkeleton(rows: 1),
       );
     }
     final items = state.items;
@@ -182,16 +181,21 @@ class SearchResultsView<T> extends StatelessWidget {
             itemBuilder(context, items[i], i),
             color: theme.colors.outlineVariant,
           ),
+        if (state.refreshFailed)
+          InlineNotice(
+            message: notice ?? searchFailureText,
+            onRetry: onRetry ?? group.open,
+          ),
       ],
     );
   }
 
   Widget _results(BuildContext context, ZhixinTheme theme) {
-    if (state.isFailed) {
+    if (state.isFailed && !state.refreshFailed) {
       return SingleChildScrollView(
         padding: theme.space.pageInsets(top: theme.space.sm),
         child: InlineNotice(
-          message: notice ?? '查找没有完成，可以再试一次。',
+          message: notice ?? searchFailureText,
           onRetry: onRetry,
         ),
       );
@@ -202,7 +206,7 @@ class SearchResultsView<T> extends StatelessWidget {
         return SingleChildScrollView(
           padding:
               loadingPadding ?? theme.space.pageInsets(top: theme.space.xs),
-          child: const _SearchSkeleton(rows: 3),
+          child: const DelayedListSkeleton(rows: 3),
         );
       }
       // 入口提示仍是整块空态卡；列表没有命中时用一句说明，不再套卡片。
@@ -223,13 +227,13 @@ class SearchResultsView<T> extends StatelessWidget {
     final items = state.items;
     // 结果不足一页时不写“已经到最后一条”，免得刚查完就多一行结束语。
     final showEnd = !state.hasMore && items.length >= kSearchPageSize;
-    final hasFooter = state.hasMore || showEnd;
+    final hasFooter = state.refreshFailed || state.hasMore || showEnd;
     final extras =
         (leading == null ? 0 : 1) +
         (hasFooter ? 1 : 0) +
         (trailing == null ? 0 : 1);
     return AutoLoadMore(
-      enabled: state.canLoadMore,
+      enabled: state.canLoadMore && !state.loadMoreFailed,
       onLoadMore: _loadMore,
       child: ListView.builder(
         controller: controller,
@@ -255,7 +259,18 @@ class SearchResultsView<T> extends StatelessWidget {
           }
           cursor -= items.length;
           if (hasFooter && cursor == 0) {
-            // 自动读下一页由 AutoLoadMore 负责，这一行留给读取失败或不想等时点。
+            if (state.refreshFailed) {
+              return InlineNotice(
+                message: notice ?? searchFailureText,
+                onRetry: onRetry,
+              );
+            }
+            if (state.loadMoreFailed) {
+              return InlineNotice(
+                message: notice ?? searchPageFailureText,
+                onRetry: _loadMore,
+              );
+            }
             return state.hasMore
                 ? LoadMoreFooter(
                     label: '加载更多结果',
@@ -274,37 +289,4 @@ class SearchResultsView<T> extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 快速切换范围时查询往往在几帧内完成，只有慢查询才显示占位。
-class _SearchSkeleton extends StatefulWidget {
-  const _SearchSkeleton({required this.rows});
-  final int rows;
-
-  @override
-  State<_SearchSkeleton> createState() => _SearchSkeletonState();
-}
-
-class _SearchSkeletonState extends State<_SearchSkeleton> {
-  late final Timer _delay;
-  bool _visible = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _delay = Timer(
-      const Duration(milliseconds: 180),
-      () => setState(() => _visible = true),
-    );
-  }
-
-  @override
-  void dispose() {
-    _delay.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      _visible ? ListSkeleton(rows: widget.rows) : const SizedBox.shrink();
 }

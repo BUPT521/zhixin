@@ -8,6 +8,7 @@ import '../../domain/models/material.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_select.dart';
 import '../design/zhixin_toast.dart';
@@ -95,7 +96,7 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
     super.dispose();
   }
 
-  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方，
+  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段标题旁，
   /// 对话框不关闭。
   void _save() {
     final title = _title.text.trim();
@@ -123,8 +124,8 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
               controller: _title,
               onChange: (_) => setState(() => _titleError = null),
             ),
-            label: const Text('材料名称'),
-            error: _titleError == null ? null : Text(_titleError!),
+            label: ZhixinFieldLabel('材料名称', error: _titleError),
+            error: fieldErrorMarker(_titleError),
           ),
           if (widget.goals.isNotEmpty) ...[
             SizedBox(height: theme.space.gap),

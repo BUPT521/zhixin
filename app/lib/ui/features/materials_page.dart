@@ -9,6 +9,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 
 import '../../app_scope.dart';
 import '../../application/user_failure.dart';
@@ -827,8 +828,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     padding: _topInsets(context, theme),
     children: [
       if (_materialNotice != null)
-        InlineNotice(message: _materialNotice!, onRetry: _reload),
-      const ListSkeleton(rows: 3),
+        InlineNotice(message: _materialNotice!, onRetry: _reload)
+      else
+        const DelayedListSkeleton(),
     ],
   );
 
@@ -867,8 +869,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           if (_materialNotice != null)
             InlineNotice(message: _materialNotice!, onRetry: _reload),
           if (_pagesNotice != null)
-            InlineNotice(message: _pagesNotice!, onRetry: _reload),
-          const ListSkeleton(rows: 3),
+            InlineNotice(message: _pagesNotice!, onRetry: _reload)
+          else
+            const DelayedListSkeleton(),
         ],
       );
     }
@@ -1044,7 +1047,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             padding: EdgeInsets.only(bottom: theme.space.sm),
             child: InlineNotice(message: _pagesNotice!, onRetry: _reload),
           ),
-        if (_refiningPage) const BusyLine(),
+        BusyLine(visible: _refiningPage),
         MaterialPageHeading(
           pageNo: pageNo,
           totalPages: total,
@@ -1486,7 +1489,7 @@ int _totalPages(List<MaterialPage> pages, Material? material) {
   return (start, end);
 }
 
-/// 更正一页原文：保存按钮常驻，内容为空时点按在字段下方说明，不关闭对话框。
+/// 更正一页原文：保存按钮常驻，内容为空时点按在字段标题旁说明，不关闭对话框。
 class _CorrectPageDialog extends StatefulWidget {
   const _CorrectPageDialog({required this.material, required this.page});
 
@@ -1544,7 +1547,8 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
             ),
             minLines: 5,
             maxLines: 12,
-            error: _contentError == null ? null : Text(_contentError!),
+            label: ZhixinFieldLabel('更正内容', error: _contentError),
+            error: fieldErrorMarker(_contentError),
           ),
         ],
       ),
@@ -1556,7 +1560,7 @@ class _CorrectPageDialogState extends State<_CorrectPageDialog> {
   }
 }
 
-/// 编辑笔记正文：预填当前正文，保存按钮常驻，正文为空时在字段下方说明。
+/// 编辑笔记正文：预填当前正文，保存按钮常驻，正文为空时在字段标题旁说明。
 ///
 /// 与“更正这一页”分开，是因为笔记只有正文一段、没有页码与标题字段；保存之后
 /// 仍写同一张 `material_page` 并生成 72 小时撤销回执。
@@ -1618,7 +1622,8 @@ class _EditNoteDialogState extends State<_EditNoteDialog> {
             ),
             minLines: 8,
             maxLines: 16,
-            error: _contentError == null ? null : Text(_contentError!),
+            label: ZhixinFieldLabel('笔记正文', error: _contentError),
+            error: fieldErrorMarker(_contentError),
           ),
         ],
       ),
@@ -1695,7 +1700,12 @@ class _RangeDialogState extends State<_RangeDialog> {
                   child: forui.FTextField(
                     label: const Text('起始页'),
                     keyboardType: TextInputType.number,
-                    control: .managed(controller: first),
+                    control: .managed(
+                      controller: first,
+                      onChange: (_) {
+                        if (error != null) setState(() => error = null);
+                      },
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1703,12 +1713,17 @@ class _RangeDialogState extends State<_RangeDialog> {
                   child: forui.FTextField(
                     label: const Text('结束页'),
                     keyboardType: TextInputType.number,
-                    control: .managed(controller: last),
+                    control: .managed(
+                      controller: last,
+                      onChange: (_) {
+                        if (error != null) setState(() => error = null);
+                      },
+                    ),
                   ),
                 ),
               ],
             ),
-            if (error != null) Text(error!),
+            FormMessage(error: error, reserveLine: true),
           ],
           if (job.from > 0) ...[
             const SizedBox(height: 12),

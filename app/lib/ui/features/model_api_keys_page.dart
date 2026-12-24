@@ -192,7 +192,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                 first: true,
               ),
               if (firstLoad)
-                const ListSkeleton(rows: 3)
+                const DelayedListSkeleton(rows: 3)
               else ...[
                 Wrap(
                   spacing: theme.space.sm,
@@ -218,9 +218,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                       ),
                   ],
                 ),
-                SizedBox(height: theme.space.gap),
-                // 读完之后的刷新与撤销在行动作按钮下面给一条细进度条，不占整屏。
-                BusyLine(visible: _busy),
+                BusyLine(visible: _busy, height: theme.space.gap),
                 if (_error case final error?)
                   Padding(
                     padding: EdgeInsets.only(top: theme.space.sm),
@@ -369,7 +367,7 @@ class _IssueKeyDialogState extends State<_IssueKeyDialog> {
     super.dispose();
   }
 
-  /// 保存按钮保持可点，点按之后统一校验；问题写在对应字段下方，对话框不关闭。
+  /// 保存按钮保持可点，点按之后统一校验；问题写在对应字段标题旁，对话框不关闭。
   void _submit() {
     final name = _name.text.trim();
     final password = _password.text;
@@ -396,9 +394,9 @@ class _IssueKeyDialogState extends State<_IssueKeyDialog> {
             controller: _name,
             onChange: (_) => setState(() => _nameError = null),
           ),
-          label: const Text('密钥名称'),
+          label: ZhixinFieldLabel('密钥名称', error: _nameError),
           hint: '例如：本机脚本',
-          error: _nameError == null ? null : Text(_nameError!),
+          error: fieldErrorMarker(_nameError),
         ),
         SizedBox(height: context.zhixin.space.gap),
         ZhixinPasswordField(

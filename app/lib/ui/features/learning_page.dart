@@ -1653,7 +1653,7 @@ class _LearningPageState extends State<LearningPage>
     if (_readError == null) {
       return Padding(
         padding: theme.space.scrollInsets(context),
-        child: const ListSkeleton(rows: 3),
+        child: const DelayedListSkeleton(rows: 3),
       );
     }
     return Padding(

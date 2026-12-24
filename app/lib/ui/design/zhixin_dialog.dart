@@ -58,13 +58,16 @@ Future<T?> showZhixinDialog<T>({
 /// 对话框里的取消按钮：幽灵样式、靠右排在这一组的最前面，点了返回空值。
 ///
 /// 确认框与输入框都用这一份，不再各写一遍 `FButton(variant: ghost)`。
-forui.FButton cancelZhixinButton(BuildContext context, {String label = '取消'}) =>
-    forui.FButton(
-      variant: forui.FButtonVariant.ghost,
-      mainAxisSize: MainAxisSize.min,
-      onPress: () => Navigator.of(context).pop(),
-      child: Text(label),
-    );
+forui.FButton cancelZhixinButton(
+  BuildContext context, {
+  String label = '取消',
+  bool enabled = true,
+}) => forui.FButton(
+  variant: forui.FButtonVariant.ghost,
+  mainAxisSize: MainAxisSize.min,
+  onPress: enabled ? () => Navigator.of(context).pop() : null,
+  child: Text(label),
+);
 
 /// 对话框里的确认按钮：主按钮，排在取消之后，点了返回真值。
 ///

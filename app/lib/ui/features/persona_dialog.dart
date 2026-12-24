@@ -11,6 +11,7 @@ import '../../platform/system_share_channel.dart';
 import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_sheet.dart';
@@ -320,7 +321,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
   final _text = TextEditingController();
   String? _preferredId;
 
-  /// 各字段的校验问题分别写在对应字段下方；[_notice] 只留给标识这类没法挂到
+  /// 各字段的校验问题分别写在对应字段标题旁；[_notice] 只留给标识这类没法挂到
   /// 单个字段上的整份配置问题。
   String? _rawImportError;
   String? _nameError;
@@ -450,11 +451,11 @@ class _PersonaDialogState extends State<_PersonaDialog> {
                 controller: _rawImport,
                 onChange: (_) => setState(() => _rawImportError = null),
               ),
-              label: const Text('粘贴分享文本（可选）'),
+              label: ZhixinFieldLabel('粘贴分享文本（可选）', error: _rawImportError),
               hint: '粘贴别人分享的“知新人格”纯文本，点下方识别即可自动填入。',
               minLines: 2,
               maxLines: 4,
-              error: _rawImportError == null ? null : Text(_rawImportError!),
+              error: fieldErrorMarker(_rawImportError),
             ),
             SizedBox(height: theme.space.xs),
             Align(
@@ -474,9 +475,9 @@ class _PersonaDialogState extends State<_PersonaDialog> {
               controller: _name,
               onChange: (_) => setState(() => _nameError = null),
             ),
-            label: const Text('名称'),
+            label: ZhixinFieldLabel('名称', error: _nameError),
             hint: '例如：严谨审题',
-            error: _nameError == null ? null : Text(_nameError!),
+            error: fieldErrorMarker(_nameError),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
@@ -484,9 +485,9 @@ class _PersonaDialogState extends State<_PersonaDialog> {
               controller: _description,
               onChange: (_) => setState(() => _descriptionError = null),
             ),
-            label: const Text('说明'),
+            label: ZhixinFieldLabel('说明', error: _descriptionError),
             hint: '一句话说明适用场景或风格',
-            error: _descriptionError == null ? null : Text(_descriptionError!),
+            error: fieldErrorMarker(_descriptionError),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
@@ -494,9 +495,9 @@ class _PersonaDialogState extends State<_PersonaDialog> {
               controller: _author,
               onChange: (_) => setState(() => _authorError = null),
             ),
-            label: const Text('作者'),
+            label: ZhixinFieldLabel('作者', error: _authorError),
             hint: '署名或来源',
-            error: _authorError == null ? null : Text(_authorError!),
+            error: fieldErrorMarker(_authorError),
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField.multiline(
@@ -504,11 +505,11 @@ class _PersonaDialogState extends State<_PersonaDialog> {
               controller: _text,
               onChange: (_) => setState(() => _textError = null),
             ),
-            label: const Text('设定文本'),
+            label: ZhixinFieldLabel('设定文本', error: _textError),
             hint: '描述搭子的语气、称呼、讲解方式与篇幅倾向',
             minLines: 4,
             maxLines: 8,
-            error: _textError == null ? null : Text(_textError!),
+            error: fieldErrorMarker(_textError),
           ),
           SizedBox(height: theme.space.xs),
           Text(

@@ -145,12 +145,14 @@ void main() {
     await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
     await fill(tester, content: '断网时也不丢内容');
+    final before = tester.getRect(find.widgetWithText(forui.FButton, '提交反馈'));
     await tapSubmit(tester);
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 100);
 
     expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
     expect(fieldText(tester, contentField()), '断网时也不丢内容');
 
+    expect(tester.getRect(find.widgetWithText(forui.FButton, '重试')), before);
     await tester.tap(find.widgetWithText(forui.FButton, '重试'));
     await waitFor(tester, find.text('反馈已提交'), rounds: 100);
     expect(attempts, 2);

@@ -58,6 +58,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
 
   /// 额度要走网络；读完本机状态先显示，额度回来再补上。
   bool _quotaLoading = false;
+  bool _quotaStale = false;
 
   /// 读取的序号：预读还没回来、切栏又发起了完整读取时，丢掉预读的结果。
   int _loadSequence = 0;
@@ -138,6 +139,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
             previous?.userId != current.userId ||
             !allowNetwork) {
           _quota = null;
+          _quotaStale = false;
         }
         _account = summary.snapshot;
         _sync = summary.sync;
@@ -150,7 +152,8 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       final remaining = await reader.readQuota();
       if (!mounted || sequence != _loadSequence) return;
       setState(() {
-        _quota = remaining;
+        _quotaStale = remaining == null && _quota != null;
+        _quota = remaining ?? _quota;
         _quotaLoading = false;
       });
     } catch (error, stack) {
@@ -383,12 +386,19 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                 playOnInit: false,
                 rise: false,
                 child: !_loaded
-                    ? const ListSkeleton(rows: 1, rowHeight: 228)
+                    ? SizedBox(
+                        height: 228 + theme.space.sm,
+                        child: const DelayedListSkeleton(
+                          rows: 1,
+                          rowHeight: 228,
+                        ),
+                      )
                     : _AccountCard(
                         account: _account,
                         sync: _sync,
                         quota: _quota,
                         quotaLoading: _quotaLoading,
+                        quotaStale: _quotaStale,
                         syncing: _syncing || (_sync?.syncing ?? false),
                         onSignIn: () => _push(openAccount),
                         onManage: () => _push(openAccount),
@@ -497,6 +507,7 @@ class _AccountCard extends StatelessWidget {
     required this.sync,
     required this.quota,
     required this.quotaLoading,
+    required this.quotaStale,
     required this.syncing,
     required this.onSignIn,
     required this.onManage,
@@ -508,6 +519,7 @@ class _AccountCard extends StatelessWidget {
   final SyncStatus? sync;
   final ServerQuota? quota;
   final bool quotaLoading;
+  final bool quotaStale;
   final bool syncing;
   final VoidCallback onSignIn;
   final VoidCallback onManage;
@@ -612,7 +624,7 @@ class _AccountCard extends StatelessWidget {
                   Expanded(
                     child: _Figure(
                       key: const ValueKey('mine-free-quota'),
-                      label: '今日免费额度剩余',
+                      label: quotaStale ? '上次免费额度剩余' : '今日免费额度剩余',
                       value: _freeRemainingText(),
                       large: true,
                     ),
@@ -622,7 +634,7 @@ class _AccountCard extends StatelessWidget {
                     Expanded(
                       child: _Figure(
                         key: const ValueKey('mine-purchase-balance'),
-                        label: '购买余额',
+                        label: quotaStale ? '上次购买余额' : '购买余额',
                         value: _purchaseBalanceText(),
                         large: true,
                       ),

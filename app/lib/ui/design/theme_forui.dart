@@ -365,6 +365,8 @@ forui.FTextFieldSizeStyles _textFieldStyles(
   forui.FTextFieldStyle fixed(forui.FTextFieldStyle field) => field.copyWith(
     // 输入框比按钮高出一档，三种尺寸都取这一档；内边距与文字仍在它里面居中。
     constraints: const BoxConstraints(minHeight: ZhixinSpace.fieldHeight),
+    // 校验说明与标题或已有说明共用一行，错误标记只控制描边。
+    errorPadding: const .value(EdgeInsets.zero),
     color: forui.FVariants(
       fieldFill,
       variants: {

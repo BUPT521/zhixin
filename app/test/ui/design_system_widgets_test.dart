@@ -525,46 +525,111 @@ void main() {
   });
 
   group('忙碌与局部空态', () {
-    testWidgets('忙碌指示是一条细进度条，隐藏时不占位置', (tester) async {
-      await tester.pumpWidget(_host(const BusyLine(visible: false)));
+    testWidgets('分节进度在同一间距内停满最短时间，标题与按钮位置不变', (tester) async {
+      Widget page(bool busy) => _host(
+        Column(
+          children: [
+            const Text('标题'),
+            BusyLine(visible: busy),
+            const Text('提交'),
+          ],
+        ),
+      );
+      await tester.pumpWidget(page(false));
+      final before = tester.getRect(find.text('提交'));
       expect(find.byType(forui.FProgress), findsNothing);
-
-      await tester.pumpWidget(_host(const BusyLine()));
+      await tester.pumpWidget(page(true));
       expect(find.byType(forui.FProgress), findsOneWidget);
-      // 进度条本身循环转动，不能用 pumpAndSettle 等它停。
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(tester.getSize(find.byType(BusyLine)).height, greaterThan(0));
+      expect(tester.getRect(find.text('提交')), before);
+      await tester.pumpWidget(page(false));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(forui.FProgress), findsOneWidget);
+      expect(tester.getRect(find.text('提交')), before);
+      await tester.pump(const ZhixinMotion().loadingHold);
+      expect(find.byType(forui.FProgress), findsNothing);
+      expect(tester.getRect(find.text('提交')), before);
     });
 
-    testWidgets('忙碌指示按高度展开与收起，插进内容区不让下面的内容跳一档', (tester) async {
-      await tester.pumpWidget(_host(const BusyLine()));
-      await tester.pump();
+    testWidgets('分页按钮、等待与恢复等高，等待期间不会重复提交', (tester) async {
+      var calls = 0;
+      Widget page(bool loading) => _host(
+        LoadMoreFooter(
+          label: '读取更多题目',
+          loading: loading,
+          onPressed: () => calls++,
+        ),
+      );
+      final footer = find.byType(LoadMoreFooter);
+      await tester.pumpWidget(page(false));
+      final before = tester.getRect(footer);
+      await tester.pumpWidget(page(true));
+      expect(tester.getRect(footer), before);
+      await tester.tap(
+        find.byType(forui.FCircularProgress),
+        warnIfMissed: false,
+      );
+      expect(calls, 0);
+      await tester.pumpWidget(page(false));
+      await tester.pump(const ZhixinMotion().loadingHold);
+      expect(tester.getRect(footer), before);
+      await tester.tap(find.text('读取更多题目'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+    });
+
+    testWidgets('短错误复用多行说明的高度，读屏只播报当前错误', (tester) async {
+      const helper = '验证码十分钟内有效，未收到时请检查垃圾邮件。';
+      const message = '请输入六位数字';
+      Widget page(String? error) => _host(
+        SizedBox(
+          width: 146,
+          child: Column(
+            children: [
+              FormMessage(error: error, helper: helper),
+              const Text('确认'),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpWidget(page(null));
+      final before = tester.getRect(find.text('确认'));
+      await tester.pumpWidget(page(message));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('确认')), before);
+      expect(find.bySemanticsLabel(helper), findsNothing);
+      expect(find.bySemanticsLabel(message), findsOneWidget);
+    });
+
+    testWidgets('短错误不移动输入框，窄屏大字时长错误完整换行且只读一次', (tester) async {
+      Widget page(String? error, {double scale = 1}) => _host(
+        MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: SizedBox(
+            width: 230,
+            child: forui.FTextField(
+              label: ZhixinFieldLabel('名称', error: error),
+              error: fieldErrorMarker(error),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(page(null));
+      final before = tester.getRect(find.byType(EditableText));
+      await tester.pumpWidget(page('请填写名称'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(EditableText)), before);
+      const long = '这个名称已经使用，请填写其他名称后再保存';
+      await tester.pumpWidget(page(long, scale: 1.8));
+      await tester.pumpAndSettle();
+      expect(find.text(long), findsOneWidget);
       expect(
-        tester.getSize(find.byType(BusyLine)).height,
-        0,
-        reason: '第一帧从零高开始展开',
+        tester.getBottomLeft(find.text(long)).dy,
+        lessThan(tester.getTopLeft(find.byType(EditableText)).dy),
       );
-
-      await tester.pump(const Duration(milliseconds: 250));
-      final open = tester.getSize(find.byType(BusyLine)).height;
-      expect(open, greaterThan(0));
-
-      await tester.pumpWidget(_host(const BusyLine(visible: false)));
-      // 显示还不满最短显示时长：这一刻不收起，指示保持原样。
-      await tester.pump(const Duration(milliseconds: 60));
-      expect(tester.getSize(find.byType(BusyLine)).height, open);
-
-      // 停满之后才开始收起。
-      await tester.pump(
-        const ZhixinMotion().loadingHold - const Duration(milliseconds: 310),
-      );
-      await tester.pump(const Duration(milliseconds: 60));
-      final closing = tester.getSize(find.byType(BusyLine)).height;
-      expect(closing, lessThan(open));
-      expect(closing, greaterThan(0));
-
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(tester.getSize(find.byType(BusyLine)).height, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(page(null));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(EditableText)), before);
     });
 
     testWidgets('状态标签换说法时淡入，标签宽度跟着新文字走', (tester) async {

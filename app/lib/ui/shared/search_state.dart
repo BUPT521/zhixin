@@ -45,6 +45,8 @@ class SearchState<T> extends ChangeNotifier {
   bool _active = false;
   SearchPhase _phase = SearchPhase.idle;
   PagedResult<T>? _page;
+  // 只有查询词、范围和筛选都相同，失败后才允许继续展示旧结果。
+  Object? _pageQuery;
   Object? _error;
   bool _loadingMore = false;
   bool _loadMoreFailed = false;
@@ -81,6 +83,9 @@ class SearchState<T> extends ChangeNotifier {
   /// 第一页读取失败。
   bool get isFailed => _phase == SearchPhase.failed;
 
+  /// 当前条件已有可读结果，刷新失败时不替换列表。
+  bool get refreshFailed => isFailed && items.isNotEmpty;
+
   /// 正在读下一页。
   bool get loadingMore => _loadingMore;
 
@@ -100,7 +105,11 @@ class SearchState<T> extends ChangeNotifier {
 
   /// 条件变化后取第一页：先显示读取中，等 [debounceDuration] 再真正发起，
   /// 连续调用只发最后一条；条件被清空时回到入口状态。
-  void onQueryChanged({required bool active, required SearchPage<T> fetch}) {
+  void onQueryChanged({
+    required bool active,
+    Object? query,
+    required SearchPage<T> fetch,
+  }) {
     _active = active;
     _fetch = fetch;
     _debounce.cancel();
@@ -116,13 +125,14 @@ class SearchState<T> extends ChangeNotifier {
       return;
     }
     _phase = SearchPhase.loading;
-    _debounce(() => refresh(active: active, fetch: fetch));
+    _debounce(() => refresh(active: active, query: query, fetch: fetch));
     _notify();
   }
 
   /// 立即取第一页：用于提交、筛选变化与重试。
   Future<void> refresh({
     required bool active,
+    Object? query,
     required SearchPage<T> fetch,
   }) async {
     _debounce.cancel();
@@ -144,11 +154,12 @@ class SearchState<T> extends ChangeNotifier {
       final page = await fetch(0);
       if (_disposed || !_requests.isCurrent(request)) return;
       _page = page;
+      _pageQuery = query;
       _phase = SearchPhase.ready;
       _notify();
     } catch (error) {
       if (_disposed || !_requests.isCurrent(request)) return;
-      _page = null;
+      if (query == null || query != _pageQuery || items.isEmpty) _page = null;
       _error = error;
       _phase = SearchPhase.failed;
       _notify();
@@ -161,6 +172,7 @@ class SearchState<T> extends ChangeNotifier {
     final fetch = _fetch;
     if (fetch == null || page == null || !canLoadMore) return;
     final request = _requests.start();
+    _error = null;
     _loadingMore = true;
     _loadMoreFailed = false;
     _notify();
@@ -185,6 +197,7 @@ class SearchState<T> extends ChangeNotifier {
     _requests.start();
     _fetch = null;
     _active = false;
+    _pageQuery = null;
     _page = null;
     _error = null;
     _phase = SearchPhase.idle;

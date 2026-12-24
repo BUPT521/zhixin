@@ -71,6 +71,7 @@ class _AccountPageState extends State<AccountPage> {
   AccountSnapshot? _snapshot;
   SyncStatus? _sync;
   ServerQuota? _quota;
+  bool _quotaStale = false;
   List<LocalSpace> _spaces = const [];
   bool _loading = true;
 
@@ -169,11 +170,17 @@ class _AccountPageState extends State<AccountPage> {
       if (!mounted) return;
       _update(() {
         _spaces = spaces;
+        final previous = _snapshot?.session;
+        final current = summary.snapshot.session;
+        final sameAccount =
+            allowNetwork &&
+            current != null &&
+            current.serverOrigin == previous?.serverOrigin &&
+            current.userId == previous?.userId;
+        _quota = summary.quota ?? (sameAccount ? _quota : null);
+        _quotaStale = _quota != null && summary.quota == null;
         _snapshot = summary.snapshot;
         _sync = summary.sync;
-        // 这一次没读到额度时保留上一次的数字：瞬时失败不该把已经读到的额度清空，
-        // 否则页面看起来像额度没了。
-        _quota = summary.quota ?? _quota;
         _localDeviceId = summary.localDeviceId;
         _loading = false;
       });

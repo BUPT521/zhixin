@@ -24,7 +24,9 @@ class InlineNotice extends StatelessWidget {
     this.margin,
     this.tone = NoticeTone.failure,
   });
-  final String message;
+
+  /// 传空时收起，保留组件以便同一位置的长短提示平滑过渡。
+  final String? message;
   final VoidCallback? onRetry;
   final String retryLabel;
   final List<Widget> actions;
@@ -39,69 +41,96 @@ class InlineNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final failed = tone == NoticeTone.failure;
-    final notice = Padding(
-      padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
-      child: DecoratedBox(
-        // 说明块底是卡片色，压在页面上已经分得出来；只有失败态保留一圈错误色
-        // 描边，中性说明不画边。
-        decoration: ShapeDecoration(
-          color: theme.colors.card,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.card,
-            side: failed
-                ? BorderSide(color: theme.colors.error.withValues(alpha: 0.4))
-                : BorderSide.none,
-          ),
-        ),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            theme.space.md,
-            theme.space.md,
-            theme.space.sm,
-            actions.isEmpty ? theme.space.sm : theme.space.md,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (failed) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(
-                        FLucideIcons.circleAlert,
-                        size: 18,
-                        color: theme.colors.error,
-                      ),
-                    ),
-                    SizedBox(width: theme.space.sm),
-                  ],
-                  Expanded(child: Text(message, style: theme.text.bodyMedium)),
-                  if (onRetry != null)
-                    forui.FButton(
-                      variant: forui.FButtonVariant.ghost,
-                      size: forui.FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: onRetry,
-                      child: Text(retryLabel),
-                    ),
-                ],
-              ),
-              if (actions.isNotEmpty)
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Wrap(
-                    spacing: theme.space.sm,
-                    runSpacing: theme.space.xs,
-                    children: actions,
-                  ),
+    final text = message;
+    final notice = text == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
+            child: DecoratedBox(
+              // 说明块底是卡片色，压在页面上已经分得出来；只有失败态保留一圈错误色
+              // 描边，中性说明不画边。
+              decoration: ShapeDecoration(
+                color: theme.colors.card,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: theme.radius.card,
+                  side: failed
+                      ? BorderSide(
+                          color: theme.colors.error.withValues(alpha: 0.4),
+                        )
+                      : BorderSide.none,
                 ),
-            ],
-          ),
-        ),
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  theme.space.md,
+                  theme.space.md,
+                  theme.space.sm,
+                  actions.isEmpty ? theme.space.sm : theme.space.md,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (failed) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Icon(
+                              FLucideIcons.circleAlert,
+                              size: 18,
+                              color: theme.colors.error,
+                            ),
+                          ),
+                          SizedBox(width: theme.space.sm),
+                        ],
+                        Expanded(
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: theme.space.xs,
+                            children: [
+                              Semantics(
+                                liveRegion: failed,
+                                child: Text(text, style: theme.text.bodyMedium),
+                              ),
+                              if (onRetry != null)
+                                forui.FButton(
+                                  variant: forui.FButtonVariant.ghost,
+                                  size: forui.FButtonSizeVariant.sm,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: onRetry,
+                                  child: Text(retryLabel),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (actions.isNotEmpty)
+                      Padding(
+                        padding: EdgeInsets.only(top: theme.space.xs),
+                        child: Wrap(
+                          spacing: theme.space.sm,
+                          runSpacing: theme.space.xs,
+                          children: actions,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+    // 首次出现由 ExpandReveal 控制，内层只处理已显示的说明换行。
+    return ExpandReveal(
+      visible: text != null,
+      animateOnInit: true,
+      child: AnimatedSize(
+        alignment: AlignmentDirectional.topStart,
+        duration: context.motionOf(theme.motion.standard),
+        curve: theme.motion.move,
+        child: notice,
       ),
     );
-    return ExpandReveal(visible: true, animateOnInit: true, child: notice);
   }
 }

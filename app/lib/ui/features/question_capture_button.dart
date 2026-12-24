@@ -3,6 +3,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 
 import 'package:image_picker/image_picker.dart';
 
@@ -115,7 +116,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
   /// 取图与框选是一段异步流程，期间再点一次会同时开两个相机。
   bool _picking = false;
 
-  /// 既没有文字也没有图片就点保存：问题写在题目内容的字段下方。
+  /// 既没有文字也没有图片就点保存：问题写在题目内容的字段标题旁。
   String? _stemError;
 
   @override
@@ -160,7 +161,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
 
   bool get _hasText => _stem.text.trim().isNotEmpty;
 
-  /// 保存按钮保持可点，点按之后统一校验；问题写在字段下方，对话框不关闭。
+  /// 保存按钮保持可点，点按之后统一校验；问题写在字段标题旁，对话框不关闭。
   void _save() {
     if (!_hasText && _photos.isEmpty) {
       setState(() => _stemError = '填写题目文字或添加图片后保存。');
@@ -216,9 +217,9 @@ class _CaptureSheetState extends State<_CaptureSheet> {
             control: .managed(controller: _stem),
             minLines: 3,
             maxLines: 8,
-            label: const Text('题目内容（文字或图片）'),
+            label: ZhixinFieldLabel('题目内容（文字或图片）', error: _stemError),
             hint: '填写关键条件和问题',
-            error: _stemError == null ? null : Text(_stemError!),
+            error: fieldErrorMarker(_stemError),
           ),
           if (!_hasText && _photos.isNotEmpty)
             Padding(

@@ -14,7 +14,7 @@ extension _AccountSections on _AccountPageState {
       variant: variant,
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       onPress: (_state.busy || cooling) ? null : _sendResetCode,
-      child: Text(
+      child: CodeActionLabel(
         cooling
             ? '${waitText(_state.resendWait)}后可重发'
             : (_state.codeSent ? '重新发送' : '发送验证码'),
@@ -26,7 +26,8 @@ extension _AccountSections on _AccountPageState {
   String _modelQuotaText() {
     final quota = _quota;
     if (quota == null) return '额度暂时无法读取';
-    return '今日模型已用 ${groupDigits(quota.usedPoints)} 积分 · '
+    final prefix = _quotaStale ? '上次读取时已用' : '今日模型已用';
+    return '$prefix ${groupDigits(quota.usedPoints)} 积分 · '
         '${freeQuotaText(quota.freePoints)}';
   }
 

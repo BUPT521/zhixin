@@ -8,6 +8,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
@@ -1245,7 +1246,9 @@ class _RecordsPageState extends State<RecordsPage>
               return FadeIn(
                 trigger: (loading, _questionFilter, _due),
                 playOnInit: false,
-                child: loading
+                child: loading && _notice != null
+                    ? const SizedBox.shrink()
+                    : loading
                     ? _skeleton(theme)
                     : questions.isEmpty
                     ? SingleChildScrollView(
@@ -1500,7 +1503,9 @@ class _RecordsPageState extends State<RecordsPage>
               return FadeIn(
                 trigger: (loading, list.isEmpty),
                 playOnInit: false,
-                child: loading
+                child: loading && _materialsNotice != null
+                    ? const SizedBox.shrink()
+                    : loading
                     ? _skeleton(theme)
                     : list.isEmpty
                     ? SingleChildScrollView(
@@ -2053,7 +2058,9 @@ class _RecordsPageState extends State<RecordsPage>
               return FadeIn(
                 trigger: (loading, _goalId),
                 playOnInit: false,
-                child: loading
+                child: loading && _discussionNotice != null
+                    ? const SizedBox.shrink()
+                    : loading
                     ? _skeleton(theme)
                     : records.isEmpty
                     ? SingleChildScrollView(
@@ -2150,7 +2157,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
 
     return AutoLoadMore(
-      enabled: _paged.hasMore && !_paged.loadingMore,
+      enabled: _paged.hasMore && !_paged.loadingMore && !_paged.loadMoreFailed,
       onLoadMore: _loadMore,
       child: ListView.builder(
         key: const ValueKey('records-discussions-list'),
@@ -2303,7 +2310,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 首读占位：与列表行同高的静态骨架，读完原位替换并淡入。
   Widget _skeleton(ZhixinTheme theme) => SingleChildScrollView(
-    child: ListSkeleton(
+    child: DelayedListSkeleton(
       rows: 4,
       padding: theme.space.pageInsets(
         top: theme.space.xs,
@@ -2650,9 +2657,9 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
                 if (_titleError != null) setState(() => _titleError = null);
               },
             ),
-            label: const Text('材料名称'),
+            label: ZhixinFieldLabel('材料名称', error: _titleError),
             hint: '概率论第 12 讲课件',
-            error: _titleError == null ? null : Text(_titleError!),
+            error: fieldErrorMarker(_titleError),
           ),
           SizedBox(height: theme.space.gap),
           ZhixinSelect<MaterialSourceKind>(
@@ -2712,9 +2719,9 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             ),
             minLines: 4,
             maxLines: 10,
-            label: const Text('页面原文'),
+            label: ZhixinFieldLabel('页面原文', error: _contentError),
             hint: '先粘贴当前问题涉及的那一页，其他内容再逐步补充。',
-            error: _contentError == null ? null : Text(_contentError!),
+            error: fieldErrorMarker(_contentError),
           ),
         ],
       ),
@@ -2792,9 +2799,9 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
                 if (_titleError != null) setState(() => _titleError = null);
               },
             ),
-            label: const Text('笔记标题'),
+            label: ZhixinFieldLabel('笔记标题', error: _titleError),
             hint: '极值的判别步骤',
-            error: _titleError == null ? null : Text(_titleError!),
+            error: fieldErrorMarker(_titleError),
           ),
           SizedBox(height: theme.space.gap),
           ZhixinSelect<GoalChoice>(
@@ -2817,9 +2824,9 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
             ),
             minLines: 6,
             maxLines: 12,
-            label: const Text('笔记正文'),
+            label: ZhixinFieldLabel('笔记正文', error: _contentError),
             hint: '先写结论，再补步骤或例子。',
-            error: _contentError == null ? null : Text(_contentError!),
+            error: fieldErrorMarker(_contentError),
           ),
         ],
       ),

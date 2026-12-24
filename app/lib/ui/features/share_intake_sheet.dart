@@ -25,6 +25,7 @@ import '../shared/goal_picker.dart';
 import '../shared/image_preview.dart';
 import 'navigation.dart';
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_select.dart';
@@ -483,6 +484,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
   GoalChoice _goal = GoalChoice.unassigned;
   bool _saving = false;
   String? _error;
+  String? _titleError;
 
   @override
   void dispose() {
@@ -508,7 +510,10 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
     if (_saving || !_hasTextContent) return;
     final title = _title.text.trim();
     if (title.isEmpty) {
-      setState(() => _error = '先填一个材料标题再保存。');
+      setState(() {
+        _error = null;
+        _titleError = '先填一个材料标题再保存。';
+      });
       return;
     }
     setState(() {
@@ -676,9 +681,15 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
         ],
         if (_hasTextContent) ...[
           forui.FTextField(
-            control: .managed(controller: _title),
+            control: .managed(
+              controller: _title,
+              onChange: (_) {
+                if (_titleError != null) setState(() => _titleError = null);
+              },
+            ),
             enabled: !_saving,
-            label: const Text('保存为材料时的标题'),
+            label: ZhixinFieldLabel('保存为材料时的标题', error: _titleError),
+            error: fieldErrorMarker(_titleError),
             hint: '输入材料标题',
           ),
           if (textDoc != null && widget.goals.isNotEmpty) ...[
@@ -694,10 +705,6 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
             ),
           ],
           SizedBox(height: theme.space.md),
-        ],
-        if (_error != null) ...[
-          InlineNotice(message: _error!),
-          SizedBox(height: theme.space.sm),
         ],
         forui.FButton(
           mainAxisSize: MainAxisSize.max,
@@ -717,6 +724,10 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                   )
                 : const Icon(FLucideIcons.bookPlus),
             child: AnimatedLabel(_saving ? '正在保存材料' : '导入为材料'),
+          ),
+          InlineNotice(
+            message: _error,
+            margin: EdgeInsets.only(top: theme.space.sm),
           ),
         ],
       ],
@@ -788,8 +799,8 @@ class _PdfReviewDialogState extends State<_PdfReviewDialog> {
               controller: _title,
               onChange: (_) => setState(() => _titleError = null),
             ),
-            label: const Text('材料名称'),
-            error: _titleError == null ? null : Text(_titleError!),
+            label: ZhixinFieldLabel('材料名称', error: _titleError),
+            error: fieldErrorMarker(_titleError),
           ),
           if (widget.goals.isNotEmpty) ...[
             SizedBox(height: theme.space.gap),

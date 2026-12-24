@@ -58,7 +58,7 @@ class _GoalDialogState extends State<_GoalDialog> {
     super.dispose();
   }
 
-  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方，
+  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段标题旁，
   /// 对话框不关闭。
   void _save() {
     final title = _title.text.trim();
@@ -82,9 +82,9 @@ class _GoalDialogState extends State<_GoalDialog> {
               controller: _title,
               onChange: (_) => setState(() => _titleError = null),
             ),
-            label: const Text('标签名称'),
+            label: ZhixinFieldLabel('标签名称', error: _titleError),
             hint: '期中前过完极限与连续',
-            error: _titleError == null ? null : Text(_titleError!),
+            error: fieldErrorMarker(_titleError),
           ),
           SizedBox(height: theme.space.gap),
           // 截止日期与新建事项、记忆的有效期共用同一套日期字段写法。

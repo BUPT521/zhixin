@@ -530,19 +530,17 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                       ],
                     ),
                   ),
-                if (_purchase.busy)
-                  FadeIn(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        BusyLine(padding: EdgeInsets.only(top: theme.space.sm)),
-                        Text(
-                          _refreshing ? '正在刷新余额…' : '正在与支付宝核对…',
-                          style: theme.text.bodySmall,
-                        ),
-                      ],
-                    ),
+                BusyLine(visible: _purchase.busy),
+                Visibility(
+                  visible: _purchase.busy,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: Text(
+                    _refreshing ? '正在刷新余额…' : '正在与支付宝核对…',
+                    style: theme.text.bodySmall,
                   ),
+                ),
               ],
             ),
           ),

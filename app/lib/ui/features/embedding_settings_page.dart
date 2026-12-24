@@ -482,7 +482,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           builder: (context) => ListView(
             controller: _scroll,
             padding: theme.space.scrollInsets(context),
-            children: const [ListSkeleton(rows: 3, rowHeight: 96)],
+            children: const [DelayedListSkeleton(rows: 3, rowHeight: 96)],
           ),
         ),
       );
@@ -600,8 +600,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                   SizedBox(height: theme.space.sm),
                   InlineNotice(message: _notice!),
                 ],
-                BusyLine(visible: _busy),
-                SizedBox(height: theme.space.md),
+                BusyLine(visible: _busy, height: theme.space.md),
                 Wrap(
                   spacing: theme.space.sm,
                   runSpacing: theme.space.sm,

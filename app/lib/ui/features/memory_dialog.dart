@@ -108,7 +108,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
       return;
     }
     // 写入上限与工具写入、表的 CHECK 使用同一个常量；超过时不截半句，直接
-    // 拒绝并说明怎么办（ADR-0051 决定第 6 条）。字段问题写在内容字段下方。
+    // 拒绝并说明怎么办（ADR-0051 决定第 6 条）。字段问题写在内容字段标题旁。
     if (content.runes.length > memoryContentLimit) {
       setState(() => _contentError = '一条记忆最多 $memoryContentLimit 字，长内容请拆成几条。');
       return;
@@ -144,8 +144,8 @@ class _MemoryDialogState extends State<MemoryDialog> {
             ),
             minLines: 2,
             maxLines: 4,
-            label: const Text('内容'),
-            error: _contentError == null ? null : Text(_contentError!),
+            label: ZhixinFieldLabel('内容', error: _contentError),
+            error: fieldErrorMarker(_contentError),
           ),
           SizedBox(height: theme.space.gap),
           ZhixinSwitch(

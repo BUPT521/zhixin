@@ -23,6 +23,7 @@ import '../../platform/app_info.dart';
 import '../shared/failure_feedback.dart';
 import 'navigation.dart';
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 import '../design/zhixin_switch.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
@@ -53,6 +54,8 @@ class _FeedbackPageState extends State<FeedbackPage> {
 
   /// 最近一次提交没通过时就地说明；[retryable] 为真时给“重试”按钮。
   String? _error;
+  String? _contentError;
+  String? _contactError;
   bool _retryable = false;
 
   /// 成功之后的回执；提交新的一条之前一直显示。
@@ -100,17 +103,11 @@ class _FeedbackPageState extends State<FeedbackPage> {
     return lines.join('\n');
   }
 
-  /// 提交前的本地核对；不合法时返回给用户看的一句话。
-  String? _validate() {
-    final content = _content.text.trim();
-    final length = content.runes.length;
+  String? _validateContent() {
+    final length = _content.text.trim().runes.length;
     if (length == 0) return '请先写反馈内容';
     if (length > feedbackContentLimit) {
       return '反馈内容最多 $feedbackContentLimit 字，请精简之后再提交';
-    }
-    final contact = _contact.text.trim();
-    if (contact.isNotEmpty && !looksLikeEmailAddress(contact)) {
-      return '联系邮箱格式不正确，请检查或留空';
     }
     return null;
   }
@@ -119,24 +116,22 @@ class _FeedbackPageState extends State<FeedbackPage> {
     if (_sending) return;
     if (!NetworkAllowedScope.of(context)) {
       setState(() {
-        _error = '同意《用户须知》与《隐私政策》之后才能提交反馈；已经填写的内容还在';
+        _error = null;
         _retryable = false;
       });
       return;
     }
-    final invalid = _validate();
-    if (invalid != null) {
-      setState(() {
-        _error = invalid;
-        _retryable = false;
-      });
-      return;
-    }
+    final contact = _contact.text.trim();
     setState(() {
-      _sending = true;
+      _contentError = _validateContent();
+      _contactError = contact.isNotEmpty && !looksLikeEmailAddress(contact)
+          ? '联系邮箱格式不正确，请检查或留空'
+          : null;
       _error = null;
       _retryable = false;
+      _sending = _contentError == null && _contactError == null;
     });
+    if (!_sending) return;
     final draft = FeedbackDraft(
       content: _content.text.trim(),
       contact: _contact.text.trim(),
@@ -156,7 +151,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
     } on FeedbackConsentRequired catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = '${error.userMessage}；已经填写的内容还在';
+        _error = '${error.userMessage}。已经填写的内容还在';
         _retryable = false;
       });
     } on ServerProblem catch (error) {
@@ -191,13 +186,13 @@ class _FeedbackPageState extends State<FeedbackPage> {
   String _problemMessage(ServerProblem error) => switch (error.code) {
     'rate_limited' =>
       error.retryAfterSeconds == null
-          ? '提交过于频繁，可以稍后再试；已经填写的内容还在'
-          : '提交过于频繁，请 ${error.retryAfterSeconds} 秒后再试；已经填写的内容还在',
-    'offline' => '无法连接服务端，反馈没有提交；已经填写的内容还在，检查网络后可以重试',
+          ? '提交过于频繁，可以稍后再试。已经填写的内容还在'
+          : '提交过于频繁，请 ${error.retryAfterSeconds} 秒后再试。已经填写的内容还在',
+    'offline' => '无法连接服务端，反馈没有提交。已经填写的内容还在，检查网络后可以重试',
     'invalid_request' => '服务端没有接受这次反馈，请检查正文与联系邮箱',
     'payload_too_large' => '反馈内容超过服务端允许的大小，请精简之后再提交',
-    'unavailable' || 'upstream_failed' => '服务端暂时不可用，反馈没有提交；可以稍后再试',
-    _ => '服务端没有完成这次提交；已经填写的内容还在',
+    'unavailable' || 'upstream_failed' => '服务端暂时不可用，反馈没有提交。可以稍后再试',
+    _ => '服务端没有完成这次提交。已经填写的内容还在',
   };
 
   @override
@@ -234,21 +229,40 @@ class _FeedbackPageState extends State<FeedbackPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     forui.FTextField(
-                      control: .managed(controller: _content),
+                      control: .managed(
+                        controller: _content,
+                        onChange: (_) {
+                          if (_contentError != null) {
+                            setState(() => _contentError = null);
+                          }
+                        },
+                      ),
                       enabled: !_sending,
                       minLines: 5,
                       maxLines: 12,
-                      label: const Text('正文'),
+                      label: ZhixinFieldLabel('正文', error: _contentError),
+                      error: fieldErrorMarker(_contentError),
                       hint: '例如：在题目页按“下一步”没有反应，重开之后仍然一样',
                     ),
                     SizedBox(height: theme.space.gap),
                     forui.FTextField(
-                      control: .managed(controller: _contact),
+                      control: .managed(
+                        controller: _contact,
+                        onChange: (_) {
+                          if (_contactError != null) {
+                            setState(() => _contactError = null);
+                          }
+                        },
+                      ),
                       enabled: !_sending,
                       keyboardType: TextInputType.emailAddress,
                       label: const Text('联系邮箱（可选）'),
                       hint: 'you@example.com',
-                      description: const Text('可以不填；填写时只用于回复这条反馈。'),
+                      description: FormMessage(
+                        error: _contactError,
+                        helper: '可以不填，填写时只用于回复这条反馈。',
+                      ),
+                      error: fieldErrorMarker(_contactError),
                     ),
                     SizedBox(height: theme.space.gap),
                     ZhixinSwitch(
@@ -295,7 +309,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     if (!networkAllowed) ...[
                       SizedBox(height: theme.space.md),
                       InlineNotice(
-                        message: '同意《用户须知》与《隐私政策》之后才能提交反馈；现在可以先写好内容，同意之后再回来提交。',
+                        message: '同意《用户须知》与《隐私政策》之后才能提交反馈。已经填写的内容还在。',
                         tone: NoticeTone.info,
                         margin: EdgeInsets.zero,
                         actions: [
@@ -311,25 +325,25 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     ],
                     SizedBox(height: theme.space.md),
                     forui.FButton(
-                      onPress: _sending || !networkAllowed ? null : _submit,
-                      child: AnimatedLabel(_sending ? '正在提交' : '提交反馈'),
+                      onPress: _sending || (!networkAllowed && !_retryable)
+                          ? null
+                          : _submit,
+                      child: Text(
+                        _sending
+                            ? '正在提交'
+                            : _retryable
+                            ? '重试'
+                            : '提交反馈',
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-            if (_error != null) ...[
-              SizedBox(height: theme.space.sm),
-              InlineNotice(
-                message: _error!,
-                onRetry: _retryable && !_sending ? _submit : null,
-              ),
-            ],
             SizedBox(height: theme.space.md),
-            Text(
-              '反馈由维护者按保留期查看；删除账号不影响已经提交的反馈，'
-              '因为它本来就不属于账号。',
-              style: theme.text.bodySmall,
+            FormMessage(
+              error: _error,
+              helper: '反馈由维护者按保留期查看。反馈不关联账号，删除账号后仍会保留。',
             ),
           ],
         ),

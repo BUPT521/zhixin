@@ -42,6 +42,34 @@ void main() {
     );
   });
 
+  testWidgets('窄屏大字下重试按钮换到下一行，隐藏后提示不再占位', (tester) async {
+    const text = '读取材料没有完成，请检查网络后重试。';
+    Widget page(String? message) => pageHost(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.8)),
+        child: Center(
+          child: SizedBox(
+            width: 220,
+            child: InlineNotice(message: message, onRetry: () {}),
+          ),
+        ),
+      ),
+      scaffold: true,
+    );
+    await tester.pumpWidget(page(null));
+    await tester.pumpWidget(page(text));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('重试')).dy,
+      greaterThan(tester.getBottomLeft(find.text(text)).dy),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(page(null));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(InlineNotice)).height, 0);
+    expect(find.text('重试'), findsNothing);
+  });
+
   testWidgets('失败说明可以同时带重试与动作，两者都能触发', (tester) async {
     var retried = 0;
     var opened = 0;

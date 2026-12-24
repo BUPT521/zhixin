@@ -207,6 +207,9 @@ void main() {
 
       await tester.pumpWidget(view(loading: true));
       final skeleton = find.byType(ListSkeleton);
+      await tester.pump(const Duration(milliseconds: 179));
+      expect(skeleton, findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
       expect(skeleton, findsOneWidget);
       expect(tester.widget<ListSkeleton>(skeleton).rows, 3);
       expect(built, 0, reason: '首读期间不建正文');

@@ -96,7 +96,7 @@ void main() {
       )
       .length;
 
-  testWidgets('首读失败时就地说明并保留骨架，点重试重新订阅之后显示空态', (tester) async {
+  testWidgets('首读失败时就地说明并收起骨架，点重试重新订阅之后显示空态', (tester) async {
     final navigator = await pumpShell(tester);
     // 材料列表的订阅换成由用例控制的一条：先停在首读，再给失败，最后给空列表。
     final controlled = _ControlledMaterialService(scope!.library.material);
@@ -114,6 +114,7 @@ void main() {
     expect(find.textContaining('已有的材料没有改动'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(find.text('还没有材料'), findsNothing);
+    expect(find.byType(ListSkeleton), findsNothing);
     expect(controlled.watchListCalls, 1);
     expect(tester.takeException(), isNull);
 

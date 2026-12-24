@@ -104,7 +104,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
 
   void _onFilterChanged() {
     if (!mounted) return;
-    setState(() {});
+    _matches.clear();
     unawaited(_search());
   }
 
@@ -162,11 +162,21 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   }
 
   Future<void> _search() async {
-    await _matches.refresh(active: true, fetch: _pageFetcher(_queryCondition));
+    final query = _queryCondition;
+    await _matches.refresh(
+      active: true,
+      query: query,
+      fetch: _pageFetcher(query),
+    );
   }
 
   void _onTextChanged(String _) {
-    _matches.onQueryChanged(active: true, fetch: _pageFetcher(_queryCondition));
+    final query = _queryCondition;
+    _matches.onQueryChanged(
+      active: true,
+      query: query,
+      fetch: _pageFetcher(query),
+    );
   }
 
   void _resetFilters() {

@@ -105,7 +105,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     key: (entry) => entry.key,
   );
 
-  /// 最近一次失败时的说明；第一页失败显示在结果区，翻页失败留在列表上方。
+  /// 最近一次失败时的说明；第一页失败显示在结果区，翻页失败留在列表末尾。
   String? _notice;
 
   /// 这一份结果对应的条件；空态标题与翻页都用它，查询条件留在页面上。
@@ -177,7 +177,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 共享的查找范围变了：换条件重取第一页；没有关键词时只更新筛选入口与说明。
   void _onScopeChanged() {
     if (!mounted) return;
-    setState(() {});
+    _searchState.clear();
     final query = _query.text.trim();
     if (query.isNotEmpty) unawaited(_search(query));
   }
@@ -283,6 +283,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     _notice = null;
     _appliedQuery = query;
     _searchState.onQueryChanged(
+      query: (widget.range, _scope, query),
       active: query.isNotEmpty,
       fetch: (offset) => _fetchPage(query, offset),
     );
@@ -305,12 +306,18 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       return;
     }
     await _searchState.refresh(
+      query: (widget.range, _scope, query),
       active: true,
       fetch: (offset) => _fetchPage(query, offset),
     );
   }
 
-  /// 失败说明里的“重试”：清掉语义状态后按当前关键词与筛选范围立即重查。
+  Future<void> _loadMoreResults() async {
+    _notice = null;
+    await _searchState.loadMore();
+  }
+
+  /// 首读失败后按当前关键词与筛选范围立即重查。
   void _retrySearch() {
     _cancelSemantic();
     final query = _query.text.trim();
@@ -332,6 +339,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     String? next,
   }) async {
     final loadingMore = _searchState.loadingMore;
+    final range = widget.range;
+    final scope = _scope;
     try {
       final page = await _fetchEntries(query, offset);
       if (page.items.isNotEmpty) {
@@ -343,7 +352,10 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       }
       return page;
     } catch (error, stack) {
-      if (mounted && query == _appliedQuery) {
+      if (mounted &&
+          query == _appliedQuery &&
+          range == widget.range &&
+          _sameScope(scope, _scope)) {
         _notice = describeSearchFailure(
           context,
           error,
@@ -514,6 +526,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     _appliedQuery = query;
     _notice = null;
     await _searchState.refresh(
+      query: (widget.range, _scope, query),
       active: true,
       fetch: (offset) => _fetchPage(
         query,
@@ -693,6 +706,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       preview: widget.preview,
       notice: _notice,
       onRetry: _retrySearch,
+      onLoadMore: _loadMoreResults,
       onChanged: _onQueryChanged,
       onSubmitted: _search,
       onCleared: () => _search(''),

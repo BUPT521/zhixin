@@ -410,7 +410,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('读不到这份材料时就地说明并保留骨架，点重试重新订阅', (tester) async {
+  testWidgets('读不到这份材料时就地说明并收起骨架，点重试重新订阅', (tester) async {
     final navigator = await pumpShell(tester);
     late String materialId;
     await tester.runAsync(() async {
@@ -422,8 +422,8 @@ void main() {
 
     await pumpUntil(tester, find.textContaining('读取这份材料没有完成'));
     expect(find.textContaining('材料与页面没有改动'), findsOneWidget);
-    // 首读没有结果：仍用骨架占位，不把页面换成另一句结论。
-    expect(find.byType(ListSkeleton), findsOneWidget);
+    expect(find.byType(ListSkeleton), findsNothing);
+    expect(find.text('未找到这份材料'), findsNothing);
     expect(find.text('重试'), findsOneWidget);
     expect(failing.watchMaterialCalls, 1);
 

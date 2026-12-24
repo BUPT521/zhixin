@@ -24,7 +24,7 @@ import '../design/zhixin_form.dart';
 /// 验证码”把六位验证码发到邮箱，再填密码、确认密码与验证码提交；验证码不对或
 /// 过期时服务端不建账号。
 ///
-/// 校验问题写在出问题的字段下方，网络与服务端的问题写在主按钮上方；这两种说明
+/// 校验问题写在出问题的字段标题旁，网络与服务端的问题写在主按钮上方；这两种说明
 /// 不混在一起。发过验证码之后“获取验证码”按服务端的冷却时间禁用并显示还要等
 /// 多久。表单底部用一行小字说明“登录即表示同意”并给出两份文件的入口，两份文件
 /// 由调用方接到服务端的公开页面上，表单不自己打开网页。
@@ -95,7 +95,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
   bool _codeBusy = false;
   bool _codeSent = false;
 
-  /// 网络与服务端的问题，写在主按钮上方；字段的校验问题写在各自字段下方。
+  /// 网络与服务端的问题，写在主按钮上方；字段的校验问题写在各自字段标题旁。
   String? _error;
 
   /// 字段级校验问题：出在哪一栏就写在哪一栏，提交之前不把整张表单的错误堆到一处。
@@ -194,7 +194,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     _codeError = null;
   }
 
-  /// 把一条校验问题写回对应的字段下方。
+  /// 把一条校验问题写回对应的字段标题旁。
   void _applyProblem(AccountLoginProblem problem) {
     switch (problem.field) {
       case AccountLoginField.identifier:
@@ -503,28 +503,14 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           size: forui.FButtonSizeVariant.sm,
           mainAxisSize: MainAxisSize.min,
           onPress: _busy || _codeBusy || seconds > 0 ? null : _sendCode,
-          child: _codeBusy
-              ? const forui.FCircularProgress(size: .sm)
-              : Text(
-                  seconds > 0 ? '$wait后重发' : verb,
-                  style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
+          child: CodeActionLabel(
+            seconds > 0 ? '$wait后重发' : verb,
+            sending: _codeBusy,
+          ),
         ),
       );
     },
   );
-
-  Widget _resize(Widget child) {
-    final motion = context.zhixin.motion;
-    return AnimatedSize(
-      duration: context.motionOf(motion.standard),
-      curve: motion.move,
-      alignment: Alignment.topCenter,
-      child: child,
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -542,29 +528,27 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _resize(
-            forui.FTextField.email(
-              control: .managed(controller: widget.identifier),
-              style: fieldStyle,
-              label: const Text('邮箱'),
-              hint: register ? '内测期间只接受学校邮箱' : 'name@example.com',
-              error: _identifierError == null ? null : Text(_identifierError!),
-              prefixBuilder: (context, style, variants) =>
-                  forui.FTextField.prefixIconBuilder(
-                    context,
-                    style,
-                    variants,
-                    const Icon(FLucideIcons.mail),
-                  ),
-              enabled: !busy,
-              onSubmit: (_) {
-                if (needCode) {
-                  _codeFocus.requestFocus();
-                } else {
-                  _passwordFocus.requestFocus();
-                }
-              },
-            ),
+          forui.FTextField.email(
+            control: .managed(controller: widget.identifier),
+            style: fieldStyle,
+            label: ZhixinFieldLabel('邮箱', error: _identifierError),
+            hint: register ? '内测期间只接受学校邮箱' : 'name@example.com',
+            error: fieldErrorMarker(_identifierError),
+            prefixBuilder: (context, style, variants) =>
+                forui.FTextField.prefixIconBuilder(
+                  context,
+                  style,
+                  variants,
+                  const Icon(FLucideIcons.mail),
+                ),
+            enabled: !busy,
+            onSubmit: (_) {
+              if (needCode) {
+                _codeFocus.requestFocus();
+              } else {
+                _passwordFocus.requestFocus();
+              }
+            },
           ),
           // 验证码一栏跟着登录方式出现，按高度展开：上面的邮箱不动，主按钮与
           // 下面的次要动作一起被推下去，不再一帧跳到位。发码动作收在输入框
@@ -576,28 +560,26 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               children: [
                 Padding(
                   padding: EdgeInsets.only(top: theme.space.gap),
-                  child: _resize(
-                    ZhixinCodeField(
-                      controller: _code,
-                      style: fieldStyle,
-                      focusNode: _codeFocus,
-                      label: '邮件里的六位验证码',
-                      hint: '六位数字',
-                      description: _notice ?? '验证码十分钟内有效，未收到时请检查垃圾邮件。',
-                      errorText: _codeError,
-                      enabled: !busy,
-                      suffix: _codeAction(),
-                      onChanged: (_) {
-                        if (_codeError != null || _error != null) {
-                          setState(() {
-                            _codeError = null;
-                            _error = null;
-                          });
-                        }
-                      },
-                      onSubmitted: (_) =>
-                          register ? _passwordFocus.requestFocus() : _submit(),
-                    ),
+                  child: ZhixinCodeField(
+                    controller: _code,
+                    style: fieldStyle,
+                    focusNode: _codeFocus,
+                    label: '邮件里的六位验证码',
+                    hint: '六位数字',
+                    description: _notice ?? '验证码十分钟内有效，未收到时请检查垃圾邮件。',
+                    errorText: _codeError,
+                    enabled: !busy,
+                    suffix: _codeAction(),
+                    onChanged: (_) {
+                      if (_codeError != null || _error != null) {
+                        setState(() {
+                          _codeError = null;
+                          _error = null;
+                        });
+                      }
+                    },
+                    onSubmitted: (_) =>
+                        register ? _passwordFocus.requestFocus() : _submit(),
                   ),
                 ),
               ],
@@ -608,32 +590,28 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             visible: !codeLogin,
             child: Padding(
               padding: EdgeInsets.only(top: theme.space.gap),
-              child: _resize(
-                ZhixinPasswordField(
-                  controller: _password,
-                  style: fieldStyle,
-                  focusNode: _passwordFocus,
-                  label: '密码',
-                  hint: register ? '至少 8 位' : null,
-                  error: _passwordError,
-                  autofillHints: [
-                    register
-                        ? AutofillHints.newPassword
-                        : AutofillHints.password,
-                  ],
-                  textInputAction: register ? .next : .done,
-                  enabled: !busy,
-                  onChanged: (_) {
-                    if (_passwordError != null || _error != null) {
-                      setState(() {
-                        _passwordError = null;
-                        _error = null;
-                      });
-                    }
-                  },
-                  onSubmitted: (_) =>
-                      register ? _confirmationFocus.requestFocus() : _submit(),
-                ),
+              child: ZhixinPasswordField(
+                controller: _password,
+                style: fieldStyle,
+                focusNode: _passwordFocus,
+                label: '密码',
+                hint: register ? '至少 8 位' : null,
+                error: _passwordError,
+                autofillHints: [
+                  register ? AutofillHints.newPassword : AutofillHints.password,
+                ],
+                textInputAction: register ? .next : .done,
+                enabled: !busy,
+                onChanged: (_) {
+                  if (_passwordError != null || _error != null) {
+                    setState(() {
+                      _passwordError = null;
+                      _error = null;
+                    });
+                  }
+                },
+                onSubmitted: (_) =>
+                    register ? _confirmationFocus.requestFocus() : _submit(),
               ),
             ),
           ),
@@ -642,61 +620,33 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             visible: register,
             child: Padding(
               padding: EdgeInsets.only(top: theme.space.gap),
-              child: _resize(
-                ZhixinPasswordField(
-                  controller: _confirmation,
-                  style: fieldStyle,
-                  focusNode: _confirmationFocus,
-                  label: '确认密码',
-                  hint: '再输入一次',
-                  error: _confirmationError,
-                  autofillHints: const [AutofillHints.newPassword],
-                  textInputAction: .done,
-                  prefixIcon: FLucideIcons.lockKeyhole,
-                  enabled: !busy,
-                  onChanged: (_) {
-                    if (_confirmationError != null || _error != null) {
-                      setState(() {
-                        _confirmationError = null;
-                        _error = null;
-                      });
-                    }
-                  },
-                  onSubmitted: (_) => _submit(),
-                ),
+              child: ZhixinPasswordField(
+                controller: _confirmation,
+                style: fieldStyle,
+                focusNode: _confirmationFocus,
+                label: '确认密码',
+                hint: '再输入一次',
+                error: _confirmationError,
+                autofillHints: const [AutofillHints.newPassword],
+                textInputAction: .done,
+                prefixIcon: FLucideIcons.lockKeyhole,
+                enabled: !busy,
+                onChanged: (_) {
+                  if (_confirmationError != null || _error != null) {
+                    setState(() {
+                      _confirmationError = null;
+                      _error = null;
+                    });
+                  }
+                },
+                onSubmitted: (_) => _submit(),
               ),
             ),
           ),
-          _resize(
-            _error == null
-                ? const SizedBox(width: double.infinity)
-                : Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: EdgeInsets.only(top: theme.space.sm),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            FLucideIcons.circleAlert,
-                            size: 16,
-                            color: theme.colors.error,
-                          ),
-                          SizedBox(width: theme.space.xs),
-                          Expanded(
-                            child: Text(
-                              _error!,
-                              style: theme.text.bodySmall.copyWith(
-                                color: theme.colors.error,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+            child: FormMessage(error: _error, reserveLine: true),
           ),
-          SizedBox(height: theme.space.lg),
           forui.FButton(
             onPress: busy ? null : _submit,
             prefix: _busy

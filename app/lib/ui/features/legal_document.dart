@@ -219,7 +219,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
             ? ListView(
                 controller: _scroll,
                 padding: theme.space.scrollInsets(context, bottom: 48),
-                children: const [ListSkeleton(rows: 4)],
+                children: const [DelayedListSkeleton(rows: 4)],
               )
             : _text == null
             ? _unavailable(context)

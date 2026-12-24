@@ -315,6 +315,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
     _notice = null;
     final query = _appliedQuery;
     _matches.onQueryChanged(
+      query: query,
       active: query.isNotEmpty,
       fetch: _pageFetcher(query),
     );
@@ -352,7 +353,11 @@ class _MaterialPickerState extends State<MaterialPicker> {
     setState(() => _appliedQuery = query);
     _notice = null;
     unawaited(
-      _matches.refresh(active: query.isNotEmpty, fetch: _pageFetcher(query)),
+      _matches.refresh(
+        active: query.isNotEmpty,
+        query: query,
+        fetch: _pageFetcher(query),
+      ),
     );
   }
 
@@ -383,13 +388,13 @@ class _MaterialPickerState extends State<MaterialPicker> {
           onSubmitted: _search,
           onCleared: () => _search(''),
         ),
-        SizedBox(height: theme.space.gap),
-        // 已有结果时换关键词才用线性进度条；首查由下面的骨架占位。
-        if (_matches.isLoading && _matches.page != null) const BusyLine(),
-        if (_notice != null) InlineNotice(message: _notice!),
+        BusyLine(
+          visible: _matches.isLoading && _matches.page != null,
+          height: theme.space.gap,
+        ),
         Flexible(
           child: AutoLoadMore(
-            enabled: _matches.canLoadMore,
+            enabled: _matches.canLoadMore && !_matches.loadMoreFailed,
             onLoadMore: _loadMore,
             child: ListView(
               shrinkWrap: true,
@@ -421,10 +426,18 @@ class _MaterialPickerState extends State<MaterialPicker> {
   List<Widget> _searchRows(ZhixinTheme theme) {
     // 首查失败会清空这一页；这里若仍按“正在查找”占位，失败说明下面会一直挂着
     // 一句永远不会消失的读取中。
-    if (_matches.isFailed) return const [];
+    if (_matches.isFailed && !_matches.refreshFailed) {
+      return [
+        InlineNotice(
+          message: _notice ?? searchFailureText,
+          onRetry: () => _search(_appliedQuery),
+        ),
+      ];
+    }
     final page = _matches.page;
     if (page == null) {
-      return [const ListSkeleton(rows: 3)];
+      if (_matches.isDebouncing) return const [];
+      return [const DelayedListSkeleton()];
     }
     if (page.isEmpty) {
       return [
@@ -453,7 +466,17 @@ class _MaterialPickerState extends State<MaterialPicker> {
             ),
         ],
       ),
-      if (page.hasMore)
+      if (_matches.refreshFailed)
+        InlineNotice(
+          message: _notice ?? searchFailureText,
+          onRetry: () => _search(_appliedQuery),
+        )
+      else if (_matches.loadMoreFailed)
+        InlineNotice(
+          message: _notice ?? searchPageFailureText,
+          onRetry: _loadMore,
+        )
+      else if (page.hasMore)
         LoadMoreFooter(
           label: '加载更多结果',
           loading: _matches.loadingMore,

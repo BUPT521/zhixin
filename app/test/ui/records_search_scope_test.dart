@@ -43,7 +43,7 @@ void main() {
     fail('等待界面出现超时：$finder');
   }
 
-  /// 轮询到目标控件消失；范围切换后旧结果要等本次查找结束才会被替换。
+  /// 轮询到目标控件消失；范围变化时先清除旧结果，新结果到达要单独核对。
   Future<void> pumpUntilGone(
     WidgetTester tester,
     Finder finder, {
@@ -206,7 +206,8 @@ void main() {
     await waitSheetClosed(tester);
     await pumpUntil(tester, find.textContaining('当前筛选：标签：线性代数作业'));
     expect(filterActive(), isTrue);
-    await pumpUntilGone(tester, find.text('条件概率的方法是什么'));
+    await pumpUntil(tester, find.text('矩阵的秩的方法是什么'));
+    expect(find.text('条件概率的方法是什么'), findsNothing);
     expect(find.text('矩阵的秩的方法是什么'), findsOneWidget);
     // 题目行带掌握度四格与文字。
     expect(find.text('模糊'), findsOneWidget);
@@ -241,7 +242,8 @@ void main() {
     await waitSheetClosed(tester);
     await pumpUntil(tester, find.textContaining('当前筛选：标签：线性代数作业'));
     expect(filterActive(), isTrue);
-    await pumpUntilGone(tester, find.text('概率论讲义 · 第 1 页'));
+    await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
+    expect(find.text('概率论讲义 · 第 1 页'), findsNothing);
     expect(find.text('线性代数讲义 · 第 2 页'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
@@ -249,7 +251,8 @@ void main() {
     await tester.tap(find.text('概率论讲义').last);
     await waitSheetClosed(tester);
     await pumpUntil(tester, find.textContaining('当前筛选：材料：概率论讲义'));
-    await pumpUntilGone(tester, find.text('线性代数讲义 · 第 2 页'));
+    await pumpUntil(tester, find.text('概率论讲义 · 第 1 页'));
+    expect(find.text('线性代数讲义 · 第 2 页'), findsNothing);
     expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));

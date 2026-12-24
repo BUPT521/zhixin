@@ -18,6 +18,7 @@ import '../shared/live_view.dart';
 import '../shared/undo_feedback.dart';
 import 'navigation.dart';
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_list_actions.dart';
@@ -574,7 +575,7 @@ class MaterialListState extends State<MaterialList>
         return Column(
           children: [
             _heading(theme, canImport: canImport),
-            if (_importingDocument || _importingPaste) const BusyLine(),
+            BusyLine(visible: _importingDocument || _importingPaste),
             if (_notice != null)
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: theme.space.page),
@@ -584,9 +585,11 @@ class MaterialListState extends State<MaterialList>
               child: FadeIn(
                 trigger: (loading, list.isEmpty),
                 playOnInit: false,
-                child: loading
+                child: loading && _notice != null
+                    ? const SizedBox.shrink()
+                    : loading
                     ? SingleChildScrollView(
-                        child: ListSkeleton(
+                        child: DelayedListSkeleton(
                           rows: 3,
                           padding: theme.space.pageInsets(
                             top: theme.space.xs,
@@ -733,9 +736,9 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
                 if (_titleError != null) setState(() => _titleError = null);
               },
             ),
-            label: const Text('材料名称'),
+            label: ZhixinFieldLabel('材料名称', error: _titleError),
             hint: '概率论第 12 讲课件',
-            error: _titleError == null ? null : Text(_titleError!),
+            error: fieldErrorMarker(_titleError),
           ),
           SizedBox(height: theme.space.gap),
           ZhixinSelect<MaterialSourceKind>(
@@ -795,9 +798,9 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             ),
             minLines: 4,
             maxLines: 10,
-            label: const Text('页面原文'),
+            label: ZhixinFieldLabel('页面原文', error: _contentError),
             hint: '先粘贴当前问题涉及的那一页，其他内容再逐步补充。',
-            error: _contentError == null ? null : Text(_contentError!),
+            error: fieldErrorMarker(_contentError),
           ),
         ],
       ),
@@ -887,9 +890,9 @@ class _PageDialogState extends State<_PageDialog> {
                     },
                   ),
                   keyboardType: TextInputType.number,
-                  label: const Text('页码'),
-                  // 页码错误属于这一项，就写在字段下方，不挪到 InlineNotice。
-                  error: _pageNoError == null ? null : Text(_pageNoError!),
+                  label: ZhixinFieldLabel('页码', error: _pageNoError),
+                  // 页码错误属于这一项，就写在字段标题旁，不挪到 InlineNotice。
+                  error: fieldErrorMarker(_pageNoError),
                 ),
               ),
               SizedBox(width: theme.space.sm),
@@ -913,8 +916,8 @@ class _PageDialogState extends State<_PageDialog> {
             ),
             minLines: 4,
             maxLines: 10,
-            label: const Text('页面原文'),
-            error: _contentError == null ? null : Text(_contentError!),
+            label: ZhixinFieldLabel('页面原文', error: _contentError),
+            error: fieldErrorMarker(_contentError),
           ),
         ],
       ),

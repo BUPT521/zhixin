@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../application/account_service.dart';
 import '../shared/format.dart';
 import '../design/theme.dart';
-import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
 
@@ -35,9 +34,8 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
   late final _address = TextEditingController(text: widget.serverBaseUrl);
   bool _saving = false;
 
-  /// 地址没填属于字段问题，写在字段下方；核对服务失败才用底部的说明块。
+  /// 地址校验与服务核对共用地址下方的说明位。
   String? _addressError;
-  String? _notice;
 
   @override
   void dispose() {
@@ -54,7 +52,6 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
     setState(() {
       _saving = true;
       _addressError = null;
-      _notice = null;
     });
     try {
       await widget.onSave(_address.text);
@@ -63,7 +60,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _notice = switch (error) {
+        _addressError = switch (error) {
           AccountConfigException() => error.message,
           FormatException() => error.message,
           _ => '无法确认该地址运行着兼容的知新服务，请核对地址和服务状态',
@@ -88,23 +85,21 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
             label: const Text('实例地址'),
             keyboardType: TextInputType.url,
             enabled: !_saving,
-            description: const Text('请填写知新实例的 HTTPS 地址。切换实例后需要重新登录。'),
-            error: _addressError == null ? null : Text(_addressError!),
+            description: FormMessage(
+              error: _addressError,
+              helper: '请填写知新实例的 HTTPS 地址。切换实例后需要重新登录。',
+            ),
+            error: fieldErrorMarker(_addressError),
             onSubmit: (_) => _save(),
           ),
-          if (_notice case final notice?)
-            Padding(
-              padding: EdgeInsets.only(top: context.zhixin.space.sm),
-              child: InlineNotice(message: notice),
-            ),
         ],
       ),
       actions: [
-        if (!_saving) cancelZhixinButton(context),
+        cancelZhixinButton(context, enabled: !_saving),
         forui.FButton(
           mainAxisSize: MainAxisSize.min,
           onPress: _saving ? null : _save,
-          child: AnimatedLabel(_saving ? '正在核对实例…' : '保存地址'),
+          child: Text(_saving ? '正在核对' : '保存地址'),
         ),
       ],
     ),

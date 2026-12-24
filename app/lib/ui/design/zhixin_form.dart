@@ -8,19 +8,103 @@ import 'date_time_dialogs.dart';
 import '../shared/format.dart';
 import 'theme.dart';
 
-/// 表单字段的标题与错误行，样式与 [forui.FTextField] 的 label、error 保持一致。
-///
-/// 文本字段直接用 `FTextField` 的 `label` 与 `error`；日期、选择这类没有内建
-/// 标题与错误行的控件用这一层包起来，各表单的字段标题与错误文字因此同一字号、
-/// 同一颜色、同一间距，字段的校验问题都写在字段下方，不另起一条说明。
+/// 字段问题优先使用标题旁的空间。窄屏和放大字体时按实际行数展开。
+class ZhixinFieldLabel extends StatelessWidget {
+  const ZhixinFieldLabel(this.label, {super.key, this.error, this.hint});
+
+  final String label;
+  final String? error;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return AnimatedSize(
+      duration: context.motionOf(theme.motion.standard),
+      curve: theme.motion.move,
+      alignment: AlignmentDirectional.topStart,
+      child: Wrap(
+        spacing: theme.space.sm,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(label, style: theme.text.labelLarge),
+          if (error case final message?)
+            FormMessage(error: message)
+          else if (hint case final hint?)
+            Text(
+              hint,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 错误文字由标题或说明位显示一次，仍让 Forui 绘制错误描边。
+Widget? fieldErrorMarker(String? error) =>
+    error == null ? null : const SizedBox.shrink();
+
+/// 短错误复用原有说明位。需要预留高度时用实际字号量出一行，长文照常换行。
+class FormMessage extends StatelessWidget {
+  const FormMessage({
+    super.key,
+    this.error,
+    this.helper,
+    this.reserveLine = false,
+  });
+
+  final String? error;
+  final String? helper;
+  final bool reserveLine;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final message = error ?? helper;
+    final style = theme.text.bodySmall.copyWith(
+      color: error != null ? theme.colors.error : theme.colors.onSurfaceVariant,
+    );
+    return Semantics(
+      liveRegion: error != null,
+      child: AnimatedSize(
+        duration: context.motionOf(theme.motion.standard),
+        curve: theme.motion.move,
+        alignment: AlignmentDirectional.topStart,
+        child: Stack(
+          alignment: AlignmentDirectional.topStart,
+          children: [
+            // 两行说明换成一行错误时仍保留原来的高度。占位不进入读屏内容。
+            if (helper != null && error != null)
+              ExcludeSemantics(
+                child: Opacity(opacity: 0, child: Text(helper!, style: style)),
+              ),
+            if (message != null)
+              Text(message, style: style)
+            else if (reserveLine)
+              ExcludeSemantics(child: Text(' ', style: style))
+            else
+              const SizedBox.shrink(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 日期与选择控件沿用文本字段的标题和校验说明。
 class ZhixinFormField extends StatelessWidget {
   const ZhixinFormField({
     super.key,
     this.label,
     required this.child,
     this.error,
+    this.hint,
   });
 
+  final String? hint;
   final String? label;
   final Widget child;
   final String? error;
@@ -33,17 +117,11 @@ class ZhixinFormField extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (label case final label?) ...[
-          Text(label, style: theme.text.labelLarge),
+          ZhixinFieldLabel(label, error: error, hint: hint),
           SizedBox(height: theme.space.xs),
         ],
         child,
-        if (error case final error?) ...[
-          SizedBox(height: theme.space.xs),
-          Text(
-            error,
-            style: theme.text.bodySmall.copyWith(color: theme.colors.error),
-          ),
-        ],
+        if (label == null) FormMessage(error: error),
       ],
     );
   }
@@ -101,7 +179,7 @@ class ZhixinPasswordField extends StatelessWidget {
   final String? hint;
   final String? description;
 
-  /// 校验问题写在字段下方，字段本身不显示错误色以外的额外说明。
+  /// 校验问题优先使用已有说明位，没有说明时与标题同行。
   final String? error;
   final FocusNode? focusNode;
   final Iterable<String>? autofillHints;
@@ -128,10 +206,12 @@ class ZhixinPasswordField extends StatelessWidget {
       ),
       style: style,
       focusNode: focusNode,
-      label: Text(label),
+      label: ZhixinFieldLabel(label, error: description == null ? error : null),
       hint: hint,
-      description: description == null ? null : Text(description!),
-      error: error == null ? null : Text(error!),
+      description: description == null
+          ? null
+          : FormMessage(error: error, helper: description),
+      error: fieldErrorMarker(error),
       autofillHints: autofillHints ?? const [AutofillHints.password],
       textInputAction: textInputAction,
       enabled: enabled,
@@ -144,6 +224,39 @@ class ZhixinPasswordField extends StatelessWidget {
             Icon(prefixIcon),
           ),
       onSubmit: onSubmitted,
+    );
+  }
+}
+
+/// 发码、等待与重发共用两位秒数的宽度，文字放大时随按钮字号一起增长。
+class CodeActionLabel extends StatelessWidget {
+  const CodeActionLabel(this.text, {super.key, this.sending = false});
+
+  final String text;
+  final bool sending;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = DefaultTextStyle.of(context).style.fontSize ?? 14;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minWidth: MediaQuery.textScalerOf(context).scale(size) * 5.6,
+      ),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: sending
+            ? Semantics(
+                label: '正在发送验证码',
+                child: const forui.FCircularProgress(size: .sm),
+              )
+            : Text(
+                text,
+                style: const TextStyle(
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+      ),
     );
   }
 }
@@ -176,7 +289,7 @@ class ZhixinCodeField extends StatelessWidget {
   /// 字段下方的常驻说明，例如收不到邮件时先看垃圾邮件；为空时不占一行。
   final String? description;
 
-  /// 校验问题写在字段下方，与其他表单字段同一位置。
+  /// 校验问题与其他表单字段共用说明位。
   final String? errorText;
   final FocusNode? focusNode;
   final bool enabled;
@@ -214,10 +327,15 @@ class ZhixinCodeField extends StatelessWidget {
         FilteringTextInputFormatter.digitsOnly,
         LengthLimitingTextInputFormatter(6),
       ],
-      label: Text(label),
+      label: ZhixinFieldLabel(
+        label,
+        error: description == null ? errorText : null,
+      ),
       hint: hint,
-      description: description == null ? null : Text(description!),
-      error: errorText == null ? null : Text(errorText!),
+      description: description == null
+          ? null
+          : FormMessage(error: errorText, helper: description),
+      error: fieldErrorMarker(errorText),
       enabled: enabled,
       prefixBuilder: prefixIcon == null
           ? null
@@ -277,6 +395,7 @@ class ZhixinDateField extends StatelessWidget {
     required this.onPressed,
     this.onCleared,
     this.clearLabel = '清除',
+    this.hint,
     this.error,
     this.icon = FLucideIcons.calendarDays,
   });
@@ -290,6 +409,7 @@ class ZhixinDateField extends StatelessWidget {
   /// 清除已选日期；为空时不显示清除按钮。
   final VoidCallback? onCleared;
   final String clearLabel;
+  final String? hint;
   final String? error;
   final IconData icon;
 
@@ -298,6 +418,7 @@ class ZhixinDateField extends StatelessWidget {
     final theme = context.zhixin;
     return ZhixinFormField(
       label: label,
+      hint: hint,
       error: error,
       child: Wrap(
         spacing: theme.space.xs,

@@ -114,45 +114,75 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('翻页失败时结果仍在屏幕上，说明与重试留在列表上方', (tester) async {
+    testWidgets('同一条件刷新失败保留结果，切换条件后失败不显示旧结果', (tester) async {
       final state = _state(tester);
       await state.refresh(
         active: true,
+        query: '原条件',
+        fetch: (_) async => const PagedResult<String>(items: ['旧结果']),
+      );
+      await tester.pumpWidget(_host(_view(state)));
+      final original = tester.getRect(find.text('旧结果'));
+      for (final query in ['原条件', '其他条件']) {
+        await state.refresh(
+          active: true,
+          query: query,
+          fetch: (_) async => throw StateError('读取失败'),
+        );
+        await tester.pumpWidget(
+          _host(_view(state, notice: '读取失败', onRetry: () {})),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('读取失败'), findsOneWidget);
+        expect(find.text('重试'), findsOneWidget);
+        expect(find.text('没有找到'), findsNothing);
+        expect(find.byType(ListSkeleton), findsNothing);
+        if (query == '原条件') {
+          expect(tester.getRect(find.text('旧结果')), original);
+        } else {
+          expect(find.text('旧结果'), findsNothing);
+        }
+      }
+    });
+
+    testWidgets('翻页失败只替换列表末尾，重试使用原来的下一页起点', (tester) async {
+      final state = _state(tester);
+      final offsets = <int>[];
+      await state.refresh(
+        active: true,
         fetch: (offset) async {
-          if (offset > 0) throw StateError('下一页读不到');
-          return const PagedResult<String>(
-            items: ['一', '二'],
-            hasMore: true,
-            nextOffset: 2,
+          offsets.add(offset);
+          if (offsets.length == 2) throw StateError('下一页读不到');
+          return PagedResult<String>(
+            items: offset == 0 ? ['一', '二'] : ['三'],
+            hasMore: offset == 0,
+            nextOffset: offset == 0 ? 2 : 3,
           );
         },
       );
       await state.loadMore();
       expect(state.loadMoreFailed, isTrue);
-
-      var retried = 0;
+      const message = '继续读取没有完成，可以重试读取下一页。';
       await tester.pumpWidget(
         _host(
-          _view(
-            state,
-            notice: '继续读取没有完成，可以再点一次“加载更多结果”。',
-            onRetry: () => retried++,
-          ),
+          _view(state, notice: message, onRetry: () => fail('翻页失败不能重查第一页')),
         ),
       );
-      final notice = find.text('继续读取没有完成，可以再点一次“加载更多结果”。');
-      expect(notice, findsOneWidget);
-      expect(find.text('一'), findsOneWidget);
       await tester.pumpAndSettle();
+      expect(offsets, [0, 2], reason: '失败后停止自动翻页');
+      final first = tester.getRect(find.text('一'));
       expect(
-        tester.getTopLeft(notice).dy,
-        lessThan(tester.getTopLeft(find.text('一')).dy),
-        reason: '结果还在，说明只留在列表上方',
+        tester.getTopLeft(find.text(message)).dy,
+        greaterThan(first.bottom),
       );
-
       await tester.tap(find.text('重试'));
       await tester.pumpAndSettle();
-      expect(retried, 1);
+      expect(offsets, [0, 2, 2]);
+      expect(state.error, isNull);
+      await tester.pumpWidget(_host(_view(state)));
+      await tester.pumpAndSettle();
+      expect(find.text('三'), findsOneWidget);
+      expect(tester.getRect(find.text('一')), first);
       expect(tester.takeException(), isNull);
     });
 
@@ -290,7 +320,7 @@ void main() {
           status: SearchPreviewStatus(),
         );
 
-    testWidgets('读失败时组名与重试都留，没给说明就用“搜索失败”', (tester) async {
+    testWidgets('读失败时组名与重试都留，没有说明时与单栏共用措辞', (tester) async {
       final state = _state(tester);
       await state.refresh(
         active: true,
@@ -309,7 +339,7 @@ void main() {
         ),
       );
       expect(find.text('题目'), findsOneWidget);
-      expect(find.text('搜索失败'), findsOneWidget);
+      expect(find.text('查找没有完成，可以再试一次。'), findsOneWidget);
       expect(find.text('重试'), findsOneWidget);
 
       // 没有给重试入口时，说明条上的按钮直接进这一组。

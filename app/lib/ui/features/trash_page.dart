@@ -35,7 +35,7 @@ class _TrashPageState extends State<TrashPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_entries == null && !_loading) _load();
+    if (_entries == null && !_loading && _notice == null) _load();
   }
 
   @override
@@ -45,6 +45,7 @@ class _TrashPageState extends State<TrashPage> {
   }
 
   Future<void> _load() async {
+    if (_loading) return;
     _loading = true;
     try {
       final entries = await AppScope.of(context).data.trash.entries();
@@ -62,7 +63,7 @@ class _TrashPageState extends State<TrashPage> {
           stack,
           action: '读取回收站',
           kind: 'trash_read',
-          kept: '屏幕上已经显示的条目保持不变',
+          kept: _entries == null ? null : '屏幕上已经显示的条目保持不变',
           next: retryInline,
         );
       });
@@ -163,8 +164,9 @@ class _TrashPageState extends State<TrashPage> {
                 padding: theme.space.scrollInsets(context),
                 children: [
                   if (_notice != null)
-                    InlineNotice(message: _notice!, onRetry: _load),
-                  const ListSkeleton(rows: 3),
+                    InlineNotice(message: _notice!, onRetry: _load)
+                  else
+                    const DelayedListSkeleton(),
                 ],
               )
             : ListView(

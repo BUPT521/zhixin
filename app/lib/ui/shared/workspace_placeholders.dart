@@ -176,40 +176,26 @@ class EmptyHint extends StatelessWidget {
   }
 }
 
-/// 一段区域内正在进行的异步操作：操作区上方一条细进度条。
-///
-/// 页面与分节级的等待统一用这一条 `FProgress`，不再在内容区里另摆一个转圈；
-/// 按钮里与列表行尾的等待仍用 `FCircularProgress`，大小跟着所在控件走。上下默认
-/// 留一档间距，紧跟在标题下面的可以传 [padding] 收掉。
-///
-/// 出现与收起按高度展开：它插在表单、标题与列表之间，直接换行会让下面的内容
-/// 整块跳一档；收起按 [ZhixinMotion.loadingHold] 推迟，几十毫秒就结束的操作
-/// 不会只闪一下（ADR-0164）；系统要求减少动态效果时直接到终态。
+/// 进度条复用标题或操作区下方的间距。调用方只切换 [visible]，
+/// 保持下方内容的位置，同时让 [HoldVisible] 能完成最短停留。
 class BusyLine extends StatelessWidget {
-  const BusyLine({super.key, this.visible = true, this.padding});
+  const BusyLine({super.key, required this.visible, this.height});
 
-  /// 为假时不占位置；用于按状态给一行 `if` 之外的写法。
   final bool visible;
-  final EdgeInsetsGeometry? padding;
+  final double? height;
 
   @override
-  Widget build(BuildContext context) {
-    // 进度线出现与消失都按高度展开：它插在内容区上方，直接换行会让下面的标题、
-    // 表单与列表整块跳一下。系统要求减少动态效果时 ExpandReveal 直接到终态。
-    return HoldVisible(
+  Widget build(BuildContext context) => SizedBox(
+    height: height ?? context.zhixin.space.sm,
+    child: HoldVisible(
       visible: visible,
-      builder: (context, shown) => ExpandReveal(
-        visible: shown,
-        animateOnInit: true,
-        child: Padding(
-          padding:
-              padding ??
-              EdgeInsets.symmetric(vertical: context.zhixin.space.sm),
-          child: const forui.FProgress(),
-        ),
-      ),
-    );
-  }
+      builder: (context, shown) => shown
+          ? Center(
+              child: Semantics(label: '正在处理', child: const forui.FProgress()),
+            )
+          : const SizedBox.shrink(),
+    ),
+  );
 }
 
 /// 列表滚到离底部一屏以内时自动读下一页。
@@ -316,15 +302,29 @@ class LoadMoreFooter extends StatelessWidget {
     child: Center(
       child: HoldVisible(
         visible: loading,
-        builder: (context, shown) => shown
-            ? const forui.FCircularProgress(size: .sm)
-            : forui.FButton(
+        builder: (context, shown) => Stack(
+          alignment: Alignment.center,
+          children: [
+            Visibility(
+              visible: !shown,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: forui.FButton(
                 variant: forui.FButtonVariant.outline,
                 size: forui.FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
-                onPress: onPressed,
+                onPress: shown ? null : onPressed,
                 child: Text(label),
               ),
+            ),
+            if (shown)
+              Semantics(
+                label: '正在读取更多内容',
+                child: const forui.FCircularProgress(size: .sm),
+              ),
+          ],
+        ),
       ),
     ),
   );
@@ -332,7 +332,7 @@ class LoadMoreFooter extends StatelessWidget {
 
 /// 没有版面可以占位的等待所用的圈：相机预览与照片解码。
 ///
-/// 页面首读一律用 [ListSkeleton]，读完原位换成内容；应用启动用 [StartupSplash]，
+/// 页面首读使用 [DelayedListSkeleton]，读完原位换成内容；应用启动用 [StartupSplash]，
 /// 只有上面这两处等待的内容还没有形状，才居中转圈。
 ///
 /// 圈定在 [diameter]：Forui 的 `FCircularProgress` 默认取正文字号，手机上只有
@@ -379,6 +379,51 @@ class StartupSplash extends StatelessWidget {
       child: const Center(child: ZhixinMark(size: markHeight)),
     ),
   );
+}
+
+/// 首次读取超过 180 毫秒才显示骨架，结果到达或离开页面立即取消。
+class DelayedListSkeleton extends StatefulWidget {
+  const DelayedListSkeleton({
+    super.key,
+    this.rows = 3,
+    this.rowHeight = 88,
+    this.padding = EdgeInsets.zero,
+  });
+  final int rows;
+  final double rowHeight;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<DelayedListSkeleton> createState() => DelayedListSkeletonState();
+}
+
+class DelayedListSkeletonState extends State<DelayedListSkeleton> {
+  late final Timer _delay;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _delay = Timer(
+      const Duration(milliseconds: 180),
+      () => setState(() => _visible = true),
+    );
+  }
+
+  @override
+  void dispose() {
+    _delay.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _visible
+      ? ListSkeleton(
+          rows: widget.rows,
+          rowHeight: widget.rowHeight,
+          padding: widget.padding,
+        )
+      : const SizedBox.shrink();
 }
 
 /// 首读时的占位骨架：几张与真实卡片同高的静态卡片，读完原位换成内容。

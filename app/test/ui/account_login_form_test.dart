@@ -123,9 +123,13 @@ void main() {
     final fields = find.byType(EditableText);
     await tester.enterText(fields.at(2), 'password123');
     await tester.enterText(fields.at(3), 'password124');
+    await tester.pumpAndSettle();
+    final button = find.widgetWithText(forui.FButton, '注册');
+    final before = tester.getRect(button);
     await tester.tap(find.widgetWithText(forui.FButton, '注册'));
     await tester.pumpAndSettle();
 
+    expect(tester.getRect(button), before);
     expect(
       find.text('两次输入的密码不一致'),
       findsOneWidget,

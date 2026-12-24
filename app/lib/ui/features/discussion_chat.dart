@@ -672,7 +672,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                           trigger: firstLoad,
                                           playOnInit: false,
                                           child: firstLoad
-                                              ? ListSkeleton(
+                                              ? DelayedListSkeleton(
                                                   rows: 3,
                                                   padding: EdgeInsets.all(
                                                     theme.space.page,

@@ -43,6 +43,7 @@ void main() {
       if (request.url.path == '/v1/llm/quota') {
         requests++;
         await quotaGate?.future;
+        if (quota.isEmpty) return http.Response('{}', 503);
         return http.Response(
           jsonEncode(quota),
           200,
@@ -137,6 +138,13 @@ void main() {
     quota['used_points'] = 24;
     quotaGate!.complete();
     await waitFor(tester, find.text('26 积分'), rounds: 300);
+    quota.clear();
+    active.value = 0;
+    active.value = 3;
+    await waitFor(tester, find.text('上次购买余额'), rounds: 300);
+    expect(find.text('26 积分'), findsOneWidget);
+    expect(find.text('1,280 积分'), findsOneWidget);
+    expect(tester.getRect(balance), rect);
   });
 
   testWidgets('账号卡显示账号、同步状态，免费额度剩余与购买余额分开两列', (tester) async {

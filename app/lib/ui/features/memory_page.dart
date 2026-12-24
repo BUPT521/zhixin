@@ -110,7 +110,7 @@ class _MemoryPageState extends State<MemoryPage>
         builder: (context, memories, loading) {
           final entries = loading
               ? <Widget Function(BuildContext)>[
-                  (_) => const ListSkeleton(rows: 3),
+                  if (_notice == null) (_) => const DelayedListSkeleton(),
                 ]
               : _entries(theme, memories!, AppScope.of(context).timePolicy.now);
           final itemCount = (_notice != null ? 1 : 0) + entries.length;

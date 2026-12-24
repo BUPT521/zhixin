@@ -41,7 +41,7 @@ const retryPackage = '可以检查数据包后重试';
 const retryLater = '可以稍后再试';
 
 /// 翻页失败时的下一步：底部那枚按钮仍然在，再点一次即可。
-const retryLoadMore = '可以再点一次“加载更多结果”';
+const retryLoadMore = '可以重试读取下一页';
 
 /// 本地读写失败时给界面看的一句说明。
 ///

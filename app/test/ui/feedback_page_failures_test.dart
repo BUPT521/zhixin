@@ -105,7 +105,7 @@ void main() {
     await submit(tester);
     await waitFor(
       tester,
-      find.text('同意《用户须知》与《隐私政策》之后才能提交反馈；已经填写的内容还在'),
+      find.text('同意《用户须知》与《隐私政策》之后才能提交反馈。已经填写的内容还在'),
       rounds: 100,
     );
     expect(
@@ -118,9 +118,9 @@ void main() {
     await submit(tester);
     await waitFor(tester, find.text('反馈内容超过服务端允许的大小，请精简之后再提交'), rounds: 100);
     await submit(tester);
-    await waitFor(tester, find.text('服务端暂时不可用，反馈没有提交；可以稍后再试'), rounds: 100);
+    await waitFor(tester, find.text('服务端暂时不可用，反馈没有提交。可以稍后再试'), rounds: 100);
 
-    // 未知异常给统一说明，并在说明旁边留一个重试入口。
+    // 未知异常给统一说明，原提交按钮可重试。
     await submit(tester);
     await waitFor(tester, find.textContaining('提交反馈没有完成'), rounds: 100);
     expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
@@ -153,7 +153,7 @@ void main() {
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 100);
     expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
 
-    // 撤销同意之后，说明旁边那个重试还在，但再点只会说明要先同意。
+    // 撤销同意之后，原位置仍显示重试，但再点只会说明要先同意。
     allowed.value = false;
     await tester.pump();
     await tester.ensureVisible(find.widgetWithText(forui.FButton, '重试'));

@@ -51,7 +51,7 @@ final class AccountCodeFailed extends AccountCodeResult {
   final StackTrace stack;
 }
 
-/// 表单里会出错的输入框。校验问题带着它回到对应的字段下方，不再全部堆到
+/// 表单里会出错的输入框。校验问题带着它回到对应的字段，不再全部堆到
 /// 表单底部，用户不用自己读文案猜是哪一栏。
 enum AccountLoginField { identifier, password, confirmation, code }
 

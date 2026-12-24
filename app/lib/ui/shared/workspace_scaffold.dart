@@ -211,7 +211,7 @@ class DetailLoadingView extends StatelessWidget {
     required this.controller,
     required this.builder,
     this.bottom,
-    this.skeleton = const ListSkeleton(rows: 3, rowHeight: 96),
+    this.skeleton = const DelayedListSkeleton(rows: 3, rowHeight: 96),
     this.waitForTransition = false,
   });
 
@@ -232,7 +232,7 @@ class DetailLoadingView extends StatelessWidget {
 
   /// 首读之后等路由推入过渡落定再建正文；没有可等的过渡时只延后一帧。
   ///
-  /// 人格页的首帧建树偏重，过渡期间先摆骨架；其余详情页不打开这一项，
+  /// 人格页的首帧建树偏重，过渡期间沿用首读等待规则；其余详情页不打开这一项，
   /// 读完立刻显示正文。
   final bool waitForTransition;
 

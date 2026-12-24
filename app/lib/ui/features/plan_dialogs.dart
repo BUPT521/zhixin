@@ -88,7 +88,7 @@ class _ItemDialogState extends State<ItemDialog> {
     });
   }
 
-  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段下方。
+  /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段标题旁。
   void _save() {
     final title = _title.text.trim();
     setState(() {
@@ -126,8 +126,8 @@ class _ItemDialogState extends State<ItemDialog> {
               controller: _title,
               onChange: (_) => setState(() => _titleError = null),
             ),
-            label: const Text('待办名称'),
-            error: _titleError == null ? null : Text(_titleError!),
+            label: ZhixinFieldLabel('待办名称', error: _titleError),
+            error: fieldErrorMarker(_titleError),
           ),
           SizedBox(height: theme.space.gap),
           ZhixinDateField(
@@ -148,7 +148,7 @@ class _ItemDialogState extends State<ItemDialog> {
             onCleared: time == null ? null : () => setState(() => _time = null),
             clearLabel: '清除时刻',
             icon: FLucideIcons.clock,
-            error: date == null ? '先选开始日期，再选时刻。' : null,
+            hint: date == null ? '先选开始日期，再选时刻。' : null,
           ),
         ],
       ),

@@ -201,7 +201,7 @@ class SearchPageFrame extends StatelessWidget {
                 child: controls ?? const SizedBox.shrink(),
               ),
             ),
-            if (busy) const BusyLine(),
+            BusyLine(visible: busy),
             ?banner,
             Expanded(child: results),
           ],
@@ -457,12 +457,15 @@ class _RangeChip extends StatelessWidget {
   }
 }
 
+const searchFailureText = '查找没有完成，可以再试一次。';
+const searchPageFailureText = '继续读取查找结果没有完成，已显示的结果仍然保留。';
+
 /// 一次查找失败时的说明：首查与翻页两种说法、诊断类型与保留范围只在这里拼。
 ///
 /// 三页原先各写一份同样的判断，只有入口名称、诊断前缀与保留对象不同：[action]
 /// 是首查没有完成的那一步，[kind] 是首查写进诊断记录的类型，翻页时换成
 /// `[kind]_page`；[kept] 说明屏幕上已经有的内容没有改动。[next] 只用于首查，
-/// 翻页固定为再点一次“加载更多结果”。
+/// 翻页失败时在列表末尾重试同一页。
 String describeSearchFailure(
   BuildContext context,
   Object error,
