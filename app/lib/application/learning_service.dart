@@ -480,21 +480,10 @@ class LearningService {
     }.contains(key);
     final images = hashes.where((hash) => hash.isNotEmpty).toSet();
     if (!compareText && images.isEmpty) return const [];
-    final both = <Question>[],
-        sameText = <Question>[],
-        sameImage = <Question>[];
-    for (final q in await questions.list()) {
-      final textMatch = compareText && normalize(q.stem) == key;
-      final imageMatch = q.imageHashes.any(images.contains);
-      if (textMatch && imageMatch) {
-        both.add(q);
-      } else if (textMatch) {
-        sameText.add(q);
-      } else if (imageMatch) {
-        sameImage.add(q);
-      }
-    }
-    return [...both, ...sameText, ...sameImage];
+    return questions.duplicateCandidates(
+      matchesStem: compareText ? (stem) => normalize(stem) == key : null,
+      imageHashes: images,
+    );
   }
 
   /// 录入一道独立题目，并自动建立初始草稿作答。

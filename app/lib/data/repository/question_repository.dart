@@ -139,6 +139,34 @@ class QuestionRepository {
     return relationsFor(rows.map(fromRow).toList(growable: false));
   }
 
+  /// 只为实际命中的题目读取参考解法、标签与来源。两步查询共用同一段读锁。
+  Future<List<Question>> duplicateCandidates({
+    required bool Function(String)? matchesStem,
+    required Set<String> imageHashes,
+  }) async {
+    final rows = await _db.selectGenerated((db) async {
+      final both = <String>[], sameText = <String>[], sameImage = <String>[];
+      for (final row in await db.questionDuplicateKeys().get()) {
+        final text = matchesStem?.call(row.stem) ?? false;
+        final image =
+            imageHashes.isNotEmpty &&
+            decodeStoredAttachmentPaths(row.imageHashesJson)
+                .any(imageHashes.contains);
+        if (text && image) {
+          both.add(row.id);
+        } else if (text) {
+          sameText.add(row.id);
+        } else if (image) {
+          sameImage.add(row.id);
+        }
+      }
+      final ids = [...both, ...sameText, ...sameImage];
+      if (ids.isEmpty) return const <QuestionRow>[];
+      return db.questionsByCandidateIds(jsonEncode(ids)).get();
+    });
+    return relationsFor(rows.map(fromRow).toList(growable: false));
+  }
+
   Future<List<Question>> ofConversation(String conversationId) async {
     final rows = await _db.selectGenerated(
       (db) => db.questionsOfConversation(conversationId).get(),

@@ -34,6 +34,7 @@ import 'package:zhixin/application/attachment_service.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
+import '../support/counting_database.dart';
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
 import '../support/discussion_helpers.dart';
@@ -260,6 +261,31 @@ void main() {
       isCorrect: true,
     );
     expect((await h.questions.byId(id))!.nextReviewAt, isNull);
+  });
+
+  test('查重未命中只读匹配字段，命中时按优先级补齐解法和标签', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.rig.close);
+    final hash = 'b' * 64;
+    final both = await h.questions.create(
+      stem: '求 x',
+      imageHashes: [hash],
+      referenceSolution: '移项',
+      tags: ['代数'],
+    );
+    final text = await h.questions.create(stem: '求x');
+    final photo = await h.questions.create(stem: '读图', imageHashes: [hash]);
+    final counting = CountingDatabase(h.db);
+    h.questions = QuestionRepository(counting, clock: h.clock);
+    final learning = h.learning;
+    expect(await learning.duplicateCandidates('不匹配', []), isEmpty);
+    expect(counting.selects, 1);
+    expect(counting.rawReads, 0);
+    final matches = await learning.duplicateCandidates('求 x', [hash]);
+    expect(matches.map((q) => q.id), [both, text, photo]);
+    expect(matches.first.referenceSolution, '移项');
+    expect(matches.first.tagNames, ['代数']);
   });
 
   test('查重对照图片和题干，支持另存、复用与取消，忽略回收站和占位文字', () async {

@@ -7352,6 +7352,28 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.questions.mapFromRow);
   }
 
+  Selectable<QuestionDuplicateKeysResult> questionDuplicateKeys() {
+    return customSelect(
+      'SELECT id, stem, image_hashes_json FROM question WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC',
+      variables: [],
+      readsFrom: {this.questions},
+    ).map(
+      (QueryRow row) => QuestionDuplicateKeysResult(
+        id: row.read<String>('id'),
+        stem: row.read<String>('stem'),
+        imageHashesJson: row.read<String>('image_hashes_json'),
+      ),
+    );
+  }
+
+  Selectable<QuestionRow> questionsByCandidateIds(String ids) {
+    return customSelect(
+      'SELECT q.* FROM json_each(?1) AS candidate JOIN question AS q ON q.id = candidate.value WHERE q.deleted_at IS NULL ORDER BY candidate."key"',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.questions},
+    ).asyncMap(this.questions.mapFromRow);
+  }
+
   Selectable<QuestionRow> questionsOfConversation(String conversationId) {
     return customSelect(
       'SELECT q.* FROM question AS q WHERE deleted_at IS NULL AND (EXISTS (SELECT 1 AS _c0 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = ?1) OR id IN (SELECT a.question_id FROM attempt AS a JOIN conversation AS c ON c.attempt_id = a.id WHERE c.id = ?1)) ORDER BY created_at ASC, id ASC',
@@ -9784,6 +9806,17 @@ class ReceiptCandidatesResult {
   final String id;
   final String undoPayloadJson;
   ReceiptCandidatesResult({required this.id, required this.undoPayloadJson});
+}
+
+class QuestionDuplicateKeysResult {
+  final String id;
+  final String stem;
+  final String imageHashesJson;
+  QuestionDuplicateKeysResult({
+    required this.id,
+    required this.stem,
+    required this.imageHashesJson,
+  });
 }
 
 class QuestionMasteryByTagResult {

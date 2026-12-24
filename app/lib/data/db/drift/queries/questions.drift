@@ -5,6 +5,15 @@ import '../tables.dart';
 questionById:
 SELECT * FROM question WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
+-- 查重只比较题干和题图，匹配后再按候选顺序批量读取完整题目。
+questionDuplicateKeys:
+SELECT id, stem, image_hashes_json FROM question
+WHERE deleted_at IS NULL ORDER BY updated_at DESC, id DESC;
+
+questionsByCandidateIds:
+SELECT q.* FROM json_each(:ids) AS candidate JOIN question q ON q.id = candidate.value
+WHERE q.deleted_at IS NULL ORDER BY candidate.key;
+
 -- 讨论里的题目：来源讨论（origin_link 指向本会话）与本次作答的求助线程
 -- （conversation.attempt_id → attempt.question_id）都算这道讨论涉及的题目。
 questionsOfConversation:
