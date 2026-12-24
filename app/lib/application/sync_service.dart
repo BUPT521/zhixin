@@ -948,7 +948,13 @@ class SyncService {
           // 单件下载失败不影响其余附件。账号失效、额度耗尽或本机写入
           // 失败时不再取新任务，等另一项收尾后统一交给原有重试策略。
           final fatal = _stopAssetDownloads(error);
-          if (failure == null || fatal && !stop) {
+          // 多个单件失败时，先到的 404 不能阻止后到的 5xx 触发退避重试。
+          final previous = failure;
+          final needsRetry =
+              previous != null &&
+              isTransientFailure(error) &&
+              !isTransientFailure(previous);
+          if (!stop && (previous == null || fatal || needsRetry)) {
             failure = error;
             trace = stack;
           }

@@ -100,6 +100,35 @@ void main() {
     }
   });
 
+  test('并发下载先遇到缺件再遇到服务中断，仍按瞬时失败重试', () async {
+    await rig.transactions.run((txn) async {
+      for (final hash in blobs.keys) {
+        await txn.executor.writeGenerated(
+          (db) => db.saveAppMetadata('sync_asset_$hash', hash, txn.stamp),
+        );
+      }
+    });
+    final attempts = <String>[];
+    server.onBlobDownload = (hash) async {
+      attempts.add(hash);
+      // 两个下载任务必须先处理完至少一个 404，才能领取第三件。
+      if (attempts.length < 3) {
+        throw const ServerProblem(code: 'not_found', status: 404);
+      }
+      throw const ServerProblem(code: 'unavailable', status: 503);
+    };
+    await expectLater(
+      sync.syncNow(),
+      throwsA(isA<ServerProblem>().having((e) => e.status, 'status', 503)),
+    );
+    expect(attempts, unorderedEquals(blobs.keys));
+    expect(await sync.repo.pendingAssets(), blobs.keys.toSet());
+
+    server.onBlobDownload = null;
+    expect((await sync.syncNow()).downloadedAssets, blobs.length);
+    expect(await sync.repo.pendingAssets(), isEmpty);
+  });
+
   test('单件失败仍保存其余原件，下次核对只补失败的一件', () async {
     final attempts = <String>[];
     server.onBlobDownload = (hash) async => attempts.add(hash);
