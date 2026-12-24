@@ -79,7 +79,11 @@ class _FakeSync extends Fake implements SyncService {
   @override
   Future<RebaselineConfirmation> prepareRebaseline() async {
     onPrepare?.call();
-    return (epoch: prepareEpoch ?? fakeAccount.epoch, state: nextState);
+    return (
+      epoch: prepareEpoch ?? fakeAccount.epoch,
+      databaseEpoch: 0,
+      state: nextState,
+    );
   }
 
   @override

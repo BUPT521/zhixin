@@ -19,7 +19,12 @@ import 'account_service.dart';
 String syncScopeFor(String userId, String origin) =>
     sha256.convert(utf8.encode('$userId|$origin')).toString().substring(0, 32);
 
-typedef RebaselineConfirmation = ({int epoch, ServerSyncState state});
+/// 重建或接收的确认只对当时的账号、本机库和云端状态有效。
+typedef RebaselineConfirmation = ({
+  int epoch,
+  int databaseEpoch,
+  ServerSyncState state,
+});
 
 /// 自动同步所用的延时定时器工厂；默认使用 [Timer]，用例注入可手动触发的实现。
 typedef SyncTimerFactory = Timer Function(
@@ -596,14 +601,17 @@ class SyncService {
   }
 
   Future<RebaselineConfirmation> prepareRebaseline() async {
-    if (!_canUseNetwork) throw const SyncNetworkDisabled();
+    final check = _guard();
+    check();
     final epoch = account.identityEpoch;
-    final state = await account.call((c, t) => c.syncState(t));
-    if (epoch != account.identityEpoch || _closed) {
-      throw const SyncIdentityChanged();
-    }
+    final databaseEpoch = _databaseEpoch();
+    final state = await account.call((c, t) {
+      check();
+      return c.syncState(t);
+    });
+    check();
     _checkSyncVersions(state);
-    return (epoch: epoch, state: state);
+    return (epoch: epoch, databaseEpoch: databaseEpoch, state: state);
   }
 
   Future<SyncResult> syncNow({bool confirmBaseline = false}) =>
@@ -621,6 +629,10 @@ class SyncService {
         _closed ||
         (confirmation != null && confirmation.epoch != account.identityEpoch)) {
       return Future.error(const SyncIdentityChanged());
+    }
+    if (confirmation != null &&
+        confirmation.databaseEpoch != _databaseEpoch()) {
+      return Future.error(const SyncDatabaseReplaced());
     }
     if (_running != null) {
       return Future.error(StateError('已有同步任务正在进行'));

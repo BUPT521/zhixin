@@ -178,6 +178,11 @@ void main() {
       lastSeq: 1,
     ), reason: '换库后记录云端世代与 head');
     expect(await rig.memoryIds(), ['keep'], reason: '以云端整库为准替换本机');
+    // 换库之后不能用同一份确认再次覆盖本机，即使云端状态没有变化。
+    await expectLater(
+      rig.sync.receiveCloud!(confirmation, (_) async => fail('不应再次要求保存备份')),
+      throwsA(isA<SyncDatabaseReplaced>()),
+    );
     // 换库之后门仍可正常服务读取。
     expect(
       await rig.composition.gate

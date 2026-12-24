@@ -1,8 +1,8 @@
 // 换库代次与同步轮（整库恢复、清空、接收云端之后的旧代次作废）。
 //
 // 恢复与清空会关库、换文件再重开，`AppComposition` 用换库代次让旧代次的同步轮与
-// 附件核对放弃写入（`SyncDatabaseReplaced`）。这里用注入的代次源核对三处：
-// 推送回执、拉取页、存量附件核对，都不把旧一轮的结果写进库里。
+// 附件核对放弃写入（`SyncDatabaseReplaced`）。这里用注入的代次源核对重建确认、
+// 推送回执、拉取页与存量附件核对，避免旧一轮的结果写进新库。
 
 import 'dart:convert';
 import 'dart:io';
@@ -114,6 +114,30 @@ Future<_EpochRig> _openRig() async {
 
 void main() {
   const time = '2026-12-15T00:00:00.000Z';
+
+  test('读取云端状态时换库，不能生成跨库的重建确认', () async {
+    final rig = await _openRig();
+    rig.client.beforeSend = (request) {
+      if (request.url.path == '/v2/sync/state') rig.epoch.value++;
+    };
+    await expectLater(
+      rig.sync.prepareRebaseline(),
+      throwsA(isA<SyncDatabaseReplaced>()),
+    );
+  });
+
+  test('同一账号再次换库后，旧确认不能用新库重建云端', () async {
+    final rig = await _openRig();
+    final confirmation = await rig.sync.prepareRebaseline();
+    rig.epoch.value++;
+    rig.client.paths.clear();
+    await expectLater(
+      rig.sync.confirmRestore(confirmation),
+      throwsA(isA<SyncDatabaseReplaced>()),
+    );
+    expect(rig.client.paths, isEmpty);
+    expect((await rig.sync.prepareRebaseline()).databaseEpoch, rig.epoch.value);
+  });
 
   test('推送回执在换库代次变化后不写入，游标与待推保持', () async {
     final rig = await _openRig();

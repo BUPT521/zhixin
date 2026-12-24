@@ -682,13 +682,14 @@ class AppComposition {
     Future<bool> Function(String packagePath) saveBackup,
   ) async {
     final sync = _cloudSync!;
-    final epoch = _operationEpoch;
     void check() {
       if (_closeRequested ||
           !networkAllowed ||
-          sync.account.identityEpoch != confirmation.epoch ||
-          epoch != _operationEpoch) {
+          sync.account.identityEpoch != confirmation.epoch) {
         throw const SyncIdentityChanged();
+      }
+      if (confirmation.databaseEpoch != _operationEpoch) {
+        throw const SyncDatabaseReplaced();
       }
     }
 
