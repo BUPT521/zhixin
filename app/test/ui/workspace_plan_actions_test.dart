@@ -309,7 +309,7 @@ void main() {
     final id = (await tester.runAsync(
       () => scope!.testing.tasks.createItem(
         title: '整理错题',
-        startAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12, 9, 5).toUtc(),
       ),
     ))!;
     item = await readItem(tester, id);
@@ -321,7 +321,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('待办'), findsOneWidget, reason: '面板上的状态标签');
     expect(find.text('整理错题'), findsOneWidget);
-    expect(find.text('开始于 11月12日'), findsOneWidget);
+    expect(find.text('开始于 11月12日 09:05'), findsOneWidget);
     expect(find.text('完成待办'), findsOneWidget);
     expect(find.text('恢复待办'), findsNothing);
 

@@ -56,9 +56,6 @@ String todoStartLabel(DateTime? startAt, DateTime now) {
   final start = startAt.toLocal();
   final current = now.toLocal();
   final days = _calendarDay(start).difference(_calendarDay(current)).inDays;
-  final clock = ClockTime(start.hour, start.minute).format();
-  // 只选日期时仓库返回本地零点，明确选了 00:00 时返回 UTC 时刻。
-  final timed = startAt.isUtc || start.hour != 0 || start.minute != 0;
   final String date;
   if (days == 0) {
     date = '今天';
@@ -71,7 +68,18 @@ String todoStartLabel(DateTime? startAt, DateTime now) {
   } else {
     date = '${start.year}年${monthDay(start)}';
   }
-  return timed ? '$date $clock' : date;
+  return _withStartTime(date, startAt);
+}
+
+/// 待办面板固定显示月日，时刻与首屏的待办行保持一致。
+String todoStartDetail(DateTime startAt) =>
+    _withStartTime(monthDay(startAt), startAt);
+
+String _withStartTime(String date, DateTime startAt) {
+  final start = startAt.toLocal();
+  // 只选日期时仓库返回本地零点，明确选了 00:00 时返回 UTC 时刻。
+  if (!startAt.isUtc && start.hour == 0 && start.minute == 0) return date;
+  return '$date ${ClockTime(start.hour, start.minute).format()}';
 }
 
 /// 到期复习题右侧的说法：今天到期、昨天到期或已过期 N 天。

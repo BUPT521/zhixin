@@ -6,7 +6,7 @@ import '../design/theme.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/study.dart';
-import '../../domain/rules/time_format.dart' show monthDay;
+import 'now_greeting.dart' show todoStartDetail;
 import '../shared/failure_feedback.dart';
 import '../design/haptics.dart';
 import 'plan_dialogs.dart';
@@ -220,7 +220,7 @@ class TodoActions {
                       SizedBox(width: theme.space.sm),
                       Expanded(
                         child: Text(
-                          '开始于 ${monthDay(startAt)}',
+                          '开始于 ${todoStartDetail(startAt)}',
                           style: theme.text.bodyMedium,
                         ),
                       ),
@@ -411,7 +411,7 @@ class PlanActions {
               SizedBox(height: theme.space.sm),
               Text(item.title, style: theme.text.titleLarge),
               if (item.startAt case final startAt?)
-                fact(FLucideIcons.calendar, '开始于 ${monthDay(startAt)}'),
+                fact(FLucideIcons.calendar, '开始于 ${todoStartDetail(startAt)}'),
               SizedBox(height: theme.space.page),
               if (item.questionId != null) ...[
                 forui.FButton(

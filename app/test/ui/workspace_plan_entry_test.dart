@@ -309,7 +309,7 @@ void main() {
     final id = (await tester.runAsync(
       () => scope!.testing.tasks.createItem(
         title: '整理错题',
-        startAt: DateTime(2026, 11, 12),
+        startAt: DateTime(2026, 11, 12).toUtc(),
       ),
     ))!;
     item = await readItem(tester, id);
@@ -324,6 +324,7 @@ void main() {
 
     await tester.tap(find.text('打开面板'));
     await settlePlan(tester);
+    expect(find.text('开始于 11月12日 00:00'), findsOneWidget);
     await tester.tap(find.text('完成待办'));
     await settlePlan(tester);
     expect((await readItem(tester, id))!.status, PlanItemStatus.done);
