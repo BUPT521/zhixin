@@ -65,21 +65,23 @@ class MemoryRepository {
     ];
   }
 
+  /// 已删除列表只保留仍有正文的记忆，回收站清理后的同步墓碑不再展示。
   Future<List<Memory>> list({bool includeDeleted = false}) async {
     final rows = await _db.selectGenerated(
       (db) => db.listMemories(includeDeleted ? 1 : 0).get(),
     );
     return _withLinks([
       for (final row in rows)
-        _fromParts(
-          id: row.id,
-          content: row.content,
-          isPinned: row.isPinned,
-          validUntil: row.validUntil,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-          deletedAt: row.deletedAt,
-        ),
+        if (row.deletedAt == null || row.content.isNotEmpty)
+          _fromParts(
+            id: row.id,
+            content: row.content,
+            isPinned: row.isPinned,
+            validUntil: row.validUntil,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            deletedAt: row.deletedAt,
+          ),
     ]);
   }
 
@@ -196,6 +198,11 @@ class MemoryRepository {
 
   Future<void> restore(String id, {WriteTransaction? transaction}) =>
       _scope(transaction, (txn) async {
+        // 记忆页打开后条目可能已被清理或还原，写入前在同一事务内复核。
+        final deletedAt = await txn.executor.selectGenerated(
+          (db) => db.trashDeletion('memory', id).getSingleOrNull(),
+        );
+        if (deletedAt == null) return;
         await txn.writeSynced(
           'memory',
           id,

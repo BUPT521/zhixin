@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
+import 'package:zhixin/data/repository/trash_repository.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -180,6 +181,26 @@ void main() {
     );
   });
 
+  test('回收站清理后的记忆不再列出，旧页面也不能还原空白记忆', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final service = _service(rig);
+    final memories = MemoryRepository(rig.db);
+    final id = await memories.create(content: '清理前的记忆');
+    await service.delete(id);
+    const deleted = MemorySearchQuery(onlyDeleted: true);
+    final stale = (await service.search(deleted)).items.single;
+    final cleared = await rig.transactions.run(
+      (txn) =>
+          TrashRepository(rig.db).clear(txn, 'memory', id, syncActive: false),
+    );
+    expect(cleared, isTrue);
+    expect((await service.search(deleted)).total, 0);
+    expect((await service.restore(stale.id)).changed, isFalse);
+    expect(await memories.byId(id), isNull);
+    expect(await service.list(includeDeleted: true), isEmpty);
+  });
+
   test('删除之后不能重复删除，恢复让条目回到有效列表', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
@@ -199,6 +220,7 @@ void main() {
     final restored = await service.restore(id);
     expect(restored.changed, isTrue);
     expect((await service.list()).single.deleted, isFalse);
+    expect((await service.restore(id)).changed, isFalse, reason: '重复还原不触发同步写入');
 
     expect(
       (await service.restore('missing-memory')).changed,
