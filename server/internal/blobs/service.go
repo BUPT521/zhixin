@@ -144,6 +144,9 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 	if !ok {
 		return 0, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -166,11 +169,11 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 	if err != nil {
 		return 0, err
 	}
-	if len(rows) == 0 {
-		return 0, nil
-	}
 	missing := make([]AttachmentRow, 0, len(rows))
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		_, err := s.store.Stat(ctx, row.UserID, row.SHA256)
 		switch {
 		case err == nil:
@@ -180,6 +183,9 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 			// 对象存储暂时不可用：这一轮不判断，也不删任何行。
 			return 0, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	if len(missing) == 0 {
 		return 0, nil
@@ -191,8 +197,14 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 	}
 	dropped := 0
 	for _, row := range missing {
+		if err := ctx.Err(); err != nil {
+			return dropped, err
+		}
 		deleted, err := pruner.DropAttachmentRow(ctx, row)
 		if err != nil {
+			if cancelErr := ctx.Err(); cancelErr != nil {
+				return dropped, cancelErr
+			}
 			log.Error("drop attachment row",
 				slog.String("user_id", row.UserID), slog.String("sha256", row.SHA256),
 				slog.String("error", err.Error()))
@@ -205,5 +217,5 @@ func (s *Service) PruneMissingRows(ctx context.Context, log *slog.Logger) (int, 
 	if dropped > 0 {
 		log.Info("pruned attachment rows without bytes", slog.Int("rows", dropped))
 	}
-	return dropped, nil
+	return dropped, ctx.Err()
 }

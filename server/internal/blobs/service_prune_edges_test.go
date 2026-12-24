@@ -30,6 +30,57 @@ func (s keptRowStore) DropAttachmentRow(context.Context, AttachmentRow) (bool, e
 	return false, nil
 }
 
+type cancelPruneStore struct {
+	*pruneStore
+	cancel       context.CancelFunc
+	cancelOnStat bool
+	stats, calls int
+}
+
+func (s *cancelPruneStore) Stat(ctx context.Context, userID, sha string) (int64, error) {
+	s.stats++
+	if s.cancelOnStat {
+		s.cancel()
+	}
+	return s.pruneStore.Stat(ctx, userID, sha)
+}
+
+func TestPruneMissingRowsStopsDuringProbe(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rows, absent := sampleRows(60, 0)
+	store := &cancelPruneStore{
+		pruneStore: &pruneStore{rows: rows, missing: absent},
+		cancel:     cancel, cancelOnStat: true,
+	}
+	dropped, err := NewService(store, 1<<20).PruneMissingRows(ctx, pruneLogger())
+	if !errors.Is(err, context.Canceled) || dropped != 0 || store.stats != 1 || store.calls != 0 {
+		t.Fatalf("首行核对期间取消后仍继续清理，stats=%d calls=%d dropped=%d err=%v", store.stats, store.calls, dropped, err)
+	}
+}
+
+func (s *cancelPruneStore) DropAttachmentRow(ctx context.Context, row AttachmentRow) (bool, error) {
+	s.calls++
+	if s.calls == 2 {
+		s.cancel()
+		return false, ctx.Err()
+	}
+	return s.pruneStore.DropAttachmentRow(ctx, row)
+}
+
+func TestPruneMissingRowsStopsOnCancellation(t *testing.T) {
+	for _, missing := range [][]int{{1, 2}, {1, 2, 3}} {
+		ctx, cancel := context.WithCancel(t.Context())
+		rows, absent := sampleRows(60, missing...)
+		store := &cancelPruneStore{pruneStore: &pruneStore{rows: rows, missing: absent}, cancel: cancel}
+		dropped, err := NewService(store, 1<<20).PruneMissingRows(ctx, pruneLogger())
+		cancel()
+		if !errors.Is(err, context.Canceled) || dropped != 1 || store.calls != 2 {
+			t.Fatalf("缺失 %d 行，第二行取消后应保留首行计数并停止，dropped=%d calls=%d err=%v", len(missing), dropped, store.calls, err)
+		}
+	}
+}
+
 // TestPruneMissingRowsSkippedByStoreAndOptions 核对需要跳过的几种情况：存储不提供
 // 行清理能力、没有待核对的行、建库标记检查失败、领取行失败、没有注入时钟，都返回
 // 零且不删任何行。
