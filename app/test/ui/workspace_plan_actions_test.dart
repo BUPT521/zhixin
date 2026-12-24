@@ -386,16 +386,12 @@ void main() {
     ))!;
     final saved = (await readItem(tester, id))!;
     final current = scope!.services;
+    final failing = {'add', 'update', 'delete', 'status'};
     scope!.testing.replaceServices(
       AppServices(
         chat: current.chat,
         study: StudyServices(
-          plan: _FailingPlan(current.study.plan, {
-            'add',
-            'update',
-            'delete',
-            'status',
-          }),
+          plan: _FailingPlan(current.study.plan, failing),
           continueLast: current.study.continueLast,
         ),
         library: current.library,
@@ -418,12 +414,24 @@ void main() {
     await tester.tap(find.text('保存'));
     await settlePlan(tester);
     expect(find.text('保存待办没有完成，待办没有创建。'), findsOneWidget);
+    expect(tester.widget<EditableText>(titleField()).controller.text, '整理错题');
+    await tester.tap(find.text('取消').last);
+    await settlePlan(tester);
 
     await tester.tap(find.text('编辑待办'));
     await tester.pumpAndSettle();
+    await tester.enterText(titleField(), '保留输入');
     await tester.tap(find.text('保存'));
     await settlePlan(tester);
     expect(find.text('修改待办没有完成，待办保持原来的内容。'), findsOneWidget);
+    expect(tester.widget<EditableText>(titleField()).controller.text, '保留输入');
+    failing.remove('update');
+    await tester.tap(find.text('重试保存'));
+    await settlePlan(tester);
+    expect((await readItem(tester, id))!.title, '保留输入');
+    await tester.tap(find.text('撤销'));
+    await settlePlan(tester);
+    await clearToasts(tester);
 
     await tester.tap(find.text('删除待办'));
     await tester.pumpAndSettle();

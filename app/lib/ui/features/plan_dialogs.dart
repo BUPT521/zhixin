@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/study.dart';
 import '../../domain/models/time_values.dart';
+import '../../domain/models/write_result.dart';
 import '../design/date_time_dialogs.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
 import '../shared/format.dart';
+import '../shared/failure_feedback.dart';
+import '../shared/workspace_widgets.dart' show InlineNotice;
 
 /// 新建或修改一条待办时的草稿：名称、可选的开始日期与开始时刻。
 class ItemDraft {
@@ -23,9 +26,16 @@ class ItemDraft {
   final DateTime? startAt;
 }
 
-/// 新建或修改一条待办；[initial] 非空时按它预填，保存后由调用方整份写入。
+/// 新建或修改一条待办；写入成功后关闭，失败时保留表单。
 class ItemDialog extends StatefulWidget {
-  const ItemDialog({super.key, this.initial, this.suggestedTitle});
+  const ItemDialog({
+    super.key,
+    this.initial,
+    this.suggestedTitle,
+    required this.onSave,
+  });
+
+  final Future<WriteResult> Function(ItemDraft draft) onSave;
 
   /// 要修改的待办；为空表示新建。
   final PlanItem? initial;
@@ -40,6 +50,8 @@ class _ItemDialogState extends State<ItemDialog> {
   DateTime? _date;
   TimeOfDay? _time;
   String? _titleError;
+  String? _failure;
+  bool _saving = false;
 
   bool get _editing => widget.initial != null;
 
@@ -110,13 +122,35 @@ class _ItemDialogState extends State<ItemDialog> {
   }
 
   /// 保存按钮保持可点，点按之后统一校验；名称没写时把问题写在字段标题旁。
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     final title = _title.text.trim();
     setState(() {
       _titleError = title.isEmpty ? '先写一个待办名称再保存。' : null;
+      _saving = _titleError == null;
+      _failure = null;
     });
-    if (_titleError != null) return;
-    Navigator.of(context).pop(ItemDraft(title: title, startAt: _startAt()));
+    if (!_saving) return;
+    try {
+      final result = await widget.onSave(
+        ItemDraft(title: title, startAt: _startAt()),
+      );
+      if (mounted) Navigator.of(context).pop(result);
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: _editing ? '修改待办' : '保存待办',
+        kind: _editing ? 'plan_item_update' : 'plan_item_save',
+        kept: _editing ? '待办保持原来的内容' : '待办没有创建',
+      );
+      setState(() {
+        _saving = false;
+        _failure = message;
+      });
+    }
   }
 
   @override
@@ -124,46 +158,63 @@ class _ItemDialogState extends State<ItemDialog> {
     final theme = context.zhixin;
     final date = _date;
     final time = _time;
-    return ZhixinDialogLayout(
-      title: Text(_editing ? '修改待办' : '新建待办'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          forui.FTextField(
-            control: .managed(
-              controller: _title,
-              onChange: (_) => setState(() => _titleError = null),
+    return PopScope<WriteResult>(
+      canPop: !_saving,
+      child: ZhixinDialogLayout(
+        title: Text(_editing ? '修改待办' : '新建待办'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            forui.FTextField(
+              enabled: !_saving,
+              control: .managed(
+                controller: _title,
+                onChange: (_) => setState(() => _titleError = null),
+              ),
+              label: ZhixinFieldLabel('待办名称', error: _titleError),
+              error: fieldErrorMarker(_titleError),
             ),
-            label: ZhixinFieldLabel('待办名称', error: _titleError),
-            error: fieldErrorMarker(_titleError),
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinDateField(
-            label: '开始日期（可选）',
-            text: date == null ? '选择日期' : dateText(date),
-            onPressed: _pickDate,
-            onCleared: date == null ? null : _clearDate,
-            clearLabel: '清除日期',
-            icon: FLucideIcons.calendarDays,
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinDateField(
-            label: '开始时刻（可选）',
-            text: time == null
-                ? '全天'
-                : ClockTime(time.hour, time.minute).format(),
-            onPressed: date == null ? null : _pickTime,
-            onCleared: time == null ? null : () => setState(() => _time = null),
-            clearLabel: '清除时刻',
-            icon: FLucideIcons.clock,
-            hint: date == null ? '先选开始日期，再选时刻。' : null,
+            SizedBox(height: theme.space.gap),
+            ZhixinDateField(
+              label: '开始日期（可选）',
+              text: date == null ? '选择日期' : dateText(date),
+              onPressed: _saving ? null : _pickDate,
+              onCleared: _saving || date == null ? null : _clearDate,
+              clearLabel: '清除日期',
+              icon: FLucideIcons.calendarDays,
+            ),
+            SizedBox(height: theme.space.gap),
+            ZhixinDateField(
+              label: '开始时刻（可选）',
+              text: time == null
+                  ? '全天'
+                  : ClockTime(time.hour, time.minute).format(),
+              onPressed: _saving || date == null ? null : _pickTime,
+              onCleared: _saving || time == null
+                  ? null
+                  : () => setState(() => _time = null),
+              clearLabel: '清除时刻',
+              icon: FLucideIcons.clock,
+              hint: date == null ? '先选开始日期，再选时刻。' : null,
+            ),
+            if (_failure != null) InlineNotice(message: _failure!),
+          ],
+        ),
+        actions: [
+          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _save,
+            child: Text(
+              _saving
+                  ? '保存中…'
+                  : _failure == null
+                  ? '保存'
+                  : '重试保存',
+            ),
           ),
         ],
       ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _save),
-      ],
     );
   }
 }

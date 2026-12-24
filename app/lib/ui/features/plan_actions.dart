@@ -6,6 +6,7 @@ import '../design/theme.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/study.dart';
+import '../../domain/models/write_result.dart';
 import 'now_greeting.dart' show todoStartDetail;
 import '../shared/failure_feedback.dart';
 import '../design/haptics.dart';
@@ -39,61 +40,47 @@ class TodoActions {
     String? questionId,
     String? suggestedTitle,
   }) async {
-    try {
-      final plan = AppScope.of(context).study.plan;
-      final draft = await showZhixinDialog<ItemDraft>(
-        context: context,
-        builder: (_) => ItemDialog(suggestedTitle: suggestedTitle),
-      );
-      if (draft == null || !context.mounted) return;
-      await plan.addItem(
-        questionId: questionId,
-        title: draft.title,
-        startAt: draft.startAt,
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '保存待办',
-        kind: 'plan_item_save',
-        kept: '待办没有创建',
-      );
-    }
+    final plan = AppScope.of(context).study.plan;
+    await showZhixinDialog<WriteResult>(
+      context: context,
+      builder: (_) => ItemDialog(
+        suggestedTitle: suggestedTitle,
+        onSave: (draft) => plan.addItem(
+          questionId: questionId,
+          title: draft.title,
+          startAt: draft.startAt,
+        ),
+      ),
+    );
   }
 
   /// 修改一条待办的名称与开始时间。
   Future<void> edit(PlanItem item) async {
-    final draft = await showZhixinDialog<ItemDraft>(
+    final plan = AppScope.of(context).study.plan;
+    final result = await showZhixinDialog<WriteResult>(
       context: context,
-      builder: (_) => ItemDialog(initial: item),
+      builder: (_) => ItemDialog(
+        initial: item,
+        onSave: (draft) => plan.updateItem(
+          id: item.id,
+          title: draft.title,
+          startAt: draft.startAt,
+        ),
+      ),
     );
-    if (draft == null || !context.mounted) return;
-    try {
-      final result = await AppScope.of(context).study.plan
-          .updateItem(id: item.id, title: draft.title, startAt: draft.startAt);
-      if (!context.mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId == null) return;
-      showActionToast(
-        context,
-        '已修改待办',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '修改待办',
-        kind: 'plan_item_update',
-        kept: '待办保持原来的内容',
-      );
+    if (result == null || !context.mounted) return;
+    if (!result.changed && result.skippedReason != null) {
+      showToast(context, result.skippedReason!);
+      return;
     }
+    final receiptId = result.receiptId;
+    if (receiptId == null) return;
+    showActionToast(
+      context,
+      '已修改待办',
+      label: '撤销',
+      onPressed: () => undoCommitWithFeedback(context, receiptId),
+    );
   }
 
   /// 删除一条待办；关联题目与作答保留，提示条提供撤销。

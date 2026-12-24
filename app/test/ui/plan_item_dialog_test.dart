@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/features/plan_dialogs.dart';
 
@@ -19,10 +20,16 @@ void main() {
       builder: (context) => Center(
         child: TextButton(
           onPressed: () async {
-            result = await showZhixinDialog<ItemDraft>(
+            await showZhixinDialog<WriteResult>(
               context: context,
-              builder: (_) =>
-                  ItemDialog(initial: initial, suggestedTitle: suggestedTitle),
+              builder: (_) => ItemDialog(
+                initial: initial,
+                suggestedTitle: suggestedTitle,
+                onSave: (draft) async {
+                  result = draft;
+                  return const WriteResult.applied();
+                },
+              ),
             );
           },
           child: const Text('打开待办'),
