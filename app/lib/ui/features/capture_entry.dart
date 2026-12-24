@@ -210,7 +210,16 @@ Future<void> deleteTemporaryCapture(String path) async {
     final target = p.canonicalize(path);
     if (!p.isWithin(temp, target)) return;
     final file = File(target);
-    if (await file.exists()) await file.delete();
+    if (!await file.exists()) return;
+    try {
+      await file.delete();
+    } on FileSystemException catch (error) {
+      // Windows 上缩略图可能仍在读取副本，遇到共享冲突或拒绝访问时短暂重试一次。
+      final code = error.osError?.errorCode;
+      if (!Platform.isWindows || (code != 32 && code != 5)) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await file.delete();
+    }
   } catch (_) {
     // 删不掉只多占一点缓存，不影响已经保存的记录。
   }

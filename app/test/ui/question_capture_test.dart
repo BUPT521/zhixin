@@ -263,9 +263,11 @@ void main() {
       find.byType(CapturePhotoStrip),
     );
     final copy = File(strip.photos.single.path);
+    expect(copy.existsSync(), isTrue);
     await submit(tester);
     await pumpUntil(tester, () => opened.isNotEmpty);
-    expect(copy.existsSync(), isFalse);
+    // 缩略图在对话框退场后才释放，等待文件系统可观察到删除结果。
+    await pumpUntil(tester, () => !copy.existsSync(), reason: '保存后应删除框选副本');
     expect((await storedQuestions(tester)).single.imageHashes, hasLength(1));
     await tester.pumpAndSettle();
   });
