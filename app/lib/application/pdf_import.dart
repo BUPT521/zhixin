@@ -29,7 +29,7 @@ class PdfImportCancelled implements Exception {
   String toString() => '已取消 PDF 导入';
 }
 
-/// 一次 PDF 导入的取消信号；只对当前页的 PDFium 提取生效。
+/// 一次 PDF 导入的取消信号，覆盖暂存、提取与写入前的检查。
 ///
 /// 已经开始的原生提取不能中断，但 PDFium 会丢弃取消后的结果；逐页循环在
 /// 下一页开始前停下并释放文档。
@@ -38,6 +38,10 @@ class PdfImportTask {
   PdfPageRenderCancellationToken? _current;
 
   bool get isCancelled => _cancelled;
+
+  void throwIfCancelled() {
+    if (_cancelled) throw const PdfImportCancelled();
+  }
 
   void cancel() {
     if (_cancelled) return;
@@ -88,7 +92,9 @@ class PdfImport {
     if (!isPdfFile(name)) {
       throw const UserFormatException('请选择扩展名为 .pdf 的 PDF 文件');
     }
+    task?.throwIfCancelled();
     final length = bytes?.length ?? await file!.length();
+    task?.throwIfCancelled();
     if (length == 0) {
       throw const UserFormatException('PDF 文件为空');
     }
@@ -108,12 +114,12 @@ class PdfImport {
       final outlineJson = await _readOutline(document, total, task);
       final pages = <MaterialPageDraft>[];
       for (final page in document.pages) {
-        _throwIfCancelled(task);
+        task?.throwIfCancelled();
         final token = page.createCancellationToken();
         task?._begin(token);
         final raw = await page.loadTextCancellable(token);
         task?._end();
-        _throwIfCancelled(task);
+        task?.throwIfCancelled();
         final content = _plainText(raw?.fullText ?? '');
         pages.add((
           pageNo: page.pageNumber,
@@ -125,6 +131,8 @@ class PdfImport {
         onProgress?.call(pages.length, total);
         // 原始文字和字符几何框在这里就失效，不跨页积累。
       }
+      // 最后一页的进度回调也可以取消，此时不会再进入下一轮检查。
+      task?.throwIfCancelled();
       return PdfImport._(
         name,
         bytes,
@@ -141,10 +149,6 @@ class PdfImport {
       await document?.dispose();
     }
   }
-}
-
-void _throwIfCancelled(PdfImportTask? task) {
-  if (task?.isCancelled ?? false) throw const PdfImportCancelled();
 }
 
 String _plainText(String raw) =>

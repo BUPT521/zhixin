@@ -588,7 +588,7 @@ class MaterialService {
     void Function(int loaded, int total)? onProgress,
   }) async {
     final epoch = expectedEpoch ?? runtime.dataEpoch;
-    _checkImportEpoch(epoch);
+    _checkPdfImport(epoch, task);
     if ((stream == null) == (bytes == null)) {
       throw ArgumentError('请选择一种 PDF 输入方式');
     }
@@ -598,11 +598,12 @@ class MaterialService {
     try {
       File? file;
       if (stream != null) {
+        task?.throwIfCancelled();
         file = File(path.join(temp!.path, 'source.pdf'));
         var length = 0;
         await stream
             .map((chunk) {
-              if (task?.isCancelled ?? false) throw const PdfImportCancelled();
+              task?.throwIfCancelled();
               length += chunk.length;
               if (length > maxPdfBytes) {
                 throw const UserFormatException('PDF 文件超过 512 MB 限制');
@@ -610,6 +611,7 @@ class MaterialService {
               return chunk;
             })
             .pipe(file.openWrite());
+        task?.throwIfCancelled();
       }
       final hash = file == null
           ? sha256.convert(bytes!).toString()
@@ -625,12 +627,12 @@ class MaterialService {
           task: task,
           onProgress: onProgress,
         );
-        _checkImportEpoch(epoch);
+        _checkPdfImport(epoch, task);
         final defaultTitle = title?.trim().isNotEmpty == true
             ? title!.trim()
             : fileName.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
         final materialId = await transactions.run((txn) async {
-          _checkImportEpoch(epoch);
+          _checkPdfImport(epoch, task);
           return materials.createWithPages(
             title: defaultTitle,
             kind: MaterialSourceKind.pdf,
@@ -664,7 +666,8 @@ class MaterialService {
     } catch (_) {}
   }
 
-  void _checkImportEpoch(int epoch) {
+  void _checkPdfImport(int epoch, PdfImportTask? task) {
+    task?.throwIfCancelled();
     if (runtime.dataEpoch != epoch) {
       throw const UserFailure('数据版本已变更，请重新导入材料');
     }
