@@ -42,6 +42,18 @@ void main() {
       expect(snippet, endsWith('…'));
     });
 
+    test('短文本和已有关键词命中的长文本无需重新切片', () {
+      int unexpected() => fail('不应读取语义切片位置');
+      expect(searchSnippet('短文', const [], fallbackAt: unexpected), '短文');
+      final content = '${'甲' * 200}Alpha${'乙' * 400}Beta';
+      final snippet = searchSnippet(content, const [
+        'beta',
+        'alpha',
+      ], fallbackAt: unexpected);
+      expect(snippet, contains('Alpha'));
+      expect(snippet, isNot(contains('Beta')));
+    });
+
     test('没有字面命中时按片段位置取窗口，不退到页首', () {
       // 语义一路命中的是长页里的某一段；不给位置时摘要固定从页首截，给了位置
       // 之后窗口落在命中那一段附近。
@@ -51,7 +63,7 @@ void main() {
         content,
         const ['不存在'],
         limit: 60,
-        fallbackAt: 200,
+        fallbackAt: () => 200,
       );
       expect(around, contains('靶心'));
     });

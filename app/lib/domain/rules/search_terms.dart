@@ -122,20 +122,25 @@ String searchSnippet(
   String content,
   Iterable<String> terms, {
   int limit = 80,
-  int? fallbackAt,
+  int Function()? fallbackAt,
 }) {
   final text = content.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (text.length <= limit) return text;
   var matchAt = -1;
+  late final lower = text.toLowerCase();
   for (final term in terms) {
-    final index = text.toLowerCase().indexOf(term.toLowerCase());
+    final index = lower.indexOf(term.toLowerCase());
+    if (index == 0) {
+      matchAt = 0;
+      break;
+    }
     if (index >= 0 && (matchAt < 0 || index < matchAt)) matchAt = index;
   }
   if (matchAt < 0) {
     // 没有字面命中时按调用方给的原文位置取窗口：语义一路命中的是长页里的某
     // 一段，从页首截一百个字看不出命中的是哪一段。位置按原文长度给出，压缩
     // 空白之后按比例折算到这段文本里。
-    final hint = fallbackAt;
+    final hint = fallbackAt?.call();
     if (hint == null || hint <= 0 || content.isEmpty) {
       return truncateCodePoints(text, limit);
     }

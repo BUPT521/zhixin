@@ -774,9 +774,10 @@ class SearchIndexService {
           fresh.text,
           terms,
           limit: 100,
+          // 只有长正文缺少字面命中时才需要重新切片定位。
           fallbackAt: chunk == null
               ? null
-              : semanticChunkStartOf(
+              : () => semanticChunkStartOf(
                   fresh.text,
                   chunk,
                   semanticBlocks: fresh.semanticBlocks,
