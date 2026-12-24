@@ -264,14 +264,17 @@ class AccountActions {
     // 收信预算用完时要等几个小时，按秒刷新只会白白唤醒页面，长等待按半分钟走。
     final step = seconds > 120 ? 30 : 1;
     _ticker = Timer.periodic(Duration(seconds: step), (timer) {
-      final next = _state.resendWait - step;
+      final next = seconds - timer.tick * step;
       if (next <= 0) {
-        timer.cancel();
-        _ticker = null;
-        _set(_state.withResendWait(0));
-      } else {
-        _set(_state.withResendWait(next));
+        _startCooldown(0);
+        return;
       }
+      // 最后不足半分钟时按余下秒数到期，避免延长服务端要求的等待。
+      if (next < step) {
+        timer.cancel();
+        _ticker = Timer(Duration(seconds: next), () => _startCooldown(0));
+      }
+      _set(_state.withResendWait(next));
     });
   }
 

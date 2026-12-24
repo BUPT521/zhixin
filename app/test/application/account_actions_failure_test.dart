@@ -317,7 +317,7 @@ void main() {
     expect(actions.state.codeSent, isTrue, reason: '只清冷却，不清验证码已经发出的标记');
   });
 
-  test('重发倒计时到点之后自动放开，长等待不再按秒唤醒页面', () async {
+  testWidgets('重发倒计时到点之后自动放开，长等待不再按秒唤醒页面', (tester) async {
     // 短等待按秒递减：2 秒之后按钮可以再发。
     actions.cooldownFrom(
       const ServerProblem(
@@ -327,7 +327,9 @@ void main() {
       ),
     );
     expect(actions.state.resendWait, 2);
-    await Future<void>.delayed(const Duration(milliseconds: 2300));
+    await tester.pump(const Duration(seconds: 1));
+    expect(actions.state.resendWait, 1);
+    await tester.pump(const Duration(seconds: 1));
     expect(actions.state.resendWait, 0);
     expect(actions.state.cooling, isFalse);
 
@@ -336,12 +338,18 @@ void main() {
       const ServerProblem(
         code: 'rate_limited',
         status: 429,
-        retryAfterSeconds: 300,
+        retryAfterSeconds: 121,
       ),
     );
-    expect(actions.state.resendWait, 300);
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    expect(actions.state.resendWait, 300);
+    expect(actions.state.resendWait, 121);
+    await tester.pump(const Duration(seconds: 29));
+    expect(actions.state.resendWait, 121);
+    await tester.pump(const Duration(seconds: 1));
+    expect(actions.state.resendWait, 91);
+    await tester.pump(const Duration(seconds: 90));
+    expect(actions.state.resendWait, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(actions.state.cooling, isFalse);
   });
 
   test('重设密码之前逐项核对邮箱、验证码与密码长度，成功之后本机登录状态一并清掉', () async {
