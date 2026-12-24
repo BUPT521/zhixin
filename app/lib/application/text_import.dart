@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
+import '../domain/rules/markdown_fence.dart';
 import '../domain/rules/text.dart';
 
 /// 单个片段的码位上限；与 Word 导入的分段尺寸取同一个值。
@@ -130,7 +131,14 @@ List<_Section> _markdownSections(String text) {
     }
   }
 
+  MarkdownFence? fence;
   for (final line in text.split('\n')) {
+    if (fence != null) {
+      if (closesFence(line, fence)) fence = null;
+      buffer.writeln(line);
+      continue;
+    }
+    fence = openingFence(line);
     final heading = _headingPattern.firstMatch(line);
     if (heading != null) {
       flush();
@@ -177,18 +185,26 @@ List<_Section> _plainSections(String text) {
 /// 优先在换行处断开；没有换行或换行太靠前时按码位硬切，切点落在代理对中间时
 /// 退一个码元，中文与表情都不会被截成半个字符。
 List<String> _splitLong(String content) {
+  if (content.length <= textSectionLimit) return [content];
   final chunks = <String>[];
-  var rest = content;
-  while (rest.length > textSectionLimit) {
-    var cut = textSectionLimit;
-    final unit = rest.codeUnitAt(cut - 1);
+  final whitespace = RegExp(r'\s+');
+  var start = 0;
+  while (content.length - start > textSectionLimit) {
+    var cut = start + textSectionLimit;
+    final unit = content.codeUnitAt(cut - 1);
     if (unit >= 0xD800 && unit <= 0xDBFF) cut -= 1;
-    final newline = rest.lastIndexOf('\n', cut);
-    final at = newline > cut ~/ 3 ? newline : cut;
-    final chunk = rest.substring(0, at).trim();
+    // 只回查当前片段，不扫描已切过的内容，也不复制整段余文。
+    final earliest = start + (cut - start) ~/ 3;
+    for (var i = cut; i > earliest; i--) {
+      if (content.codeUnitAt(i) == 10) {
+        cut = i;
+        break;
+      }
+    }
+    final chunk = content.substring(start, cut).trim();
     if (chunk.isNotEmpty) chunks.add(chunk);
-    rest = rest.substring(at).trim();
+    start = whitespace.matchAsPrefix(content, cut)?.end ?? cut;
   }
-  if (rest.isNotEmpty) chunks.add(rest);
+  if (start < content.length) chunks.add(content.substring(start));
   return chunks;
 }

@@ -10,6 +10,7 @@ import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart'
     show Material, MaterialType, Theme, ThemeData;
 
+import '../../domain/rules/markdown_fence.dart';
 import 'streaming_reply.dart';
 
 /// 流式正文的可观测计数，供界面用例断言重算范围时读取。
@@ -864,14 +865,14 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   void _collectRawFootnotes(String source, Map<String, int> footnoteNumbers) {
     _footnoteBodies.clear();
     final lines = source.split('\n');
-    ({String marker, int count})? fence;
+    MarkdownFence? fence;
     var i = 0;
     while (i < lines.length) {
       final line = lines[i];
       final unquoted = _unquoteLine(line);
-      final opens = fence == null ? _fenceAt(unquoted) : null;
+      final opens = fence == null ? openingFence(unquoted) : null;
       if (fence != null || opens != null) {
-        if (fence != null && _closesFence(unquoted, fence)) {
+        if (fence != null && closesFence(unquoted, fence)) {
           fence = null;
         } else if (opens != null) {
           fence = opens;
@@ -1994,29 +1995,6 @@ String _wellFormed(String text, int from) {
   return out.toString();
 }
 
-({String marker, int count})? _fenceAt(String line) {
-  final trimmed = line.trimLeft();
-  if (trimmed.length < 3) return null;
-  final ch = trimmed[0];
-  if (ch != '`' && ch != '~') return null;
-  var count = 0;
-  while (count < trimmed.length && trimmed[count] == ch) {
-    count++;
-  }
-  if (count < 3) return null;
-  if (ch == '`' && trimmed.substring(count).contains('`')) return null;
-  return (marker: ch, count: count);
-}
-
-bool _closesFence(String line, ({String marker, int count}) open) {
-  final trimmed = line.trim();
-  if (trimmed.length < open.count) return false;
-  for (var i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] != open.marker) return false;
-  }
-  return true;
-}
-
 String _unquoteLine(String line) {
   var i = 0;
   while (i < line.length) {
@@ -2064,7 +2042,7 @@ int _codeSpanEnd(String source, int openIndex) {
 bool _crossesFence(String body) {
   if (!body.contains('\n')) return false;
   for (final line in body.split('\n').skip(1)) {
-    if (_fenceAt(_unquoteLine(line)) != null) return true;
+    if (openingFence(_unquoteLine(line)) != null) return true;
   }
   return false;
 }
@@ -2075,16 +2053,16 @@ String _rewriteClosedBlockDollarMath(String source) {
   final n = source.length;
   var i = 0;
   var lineStart = true;
-  ({String marker, int count})? fence;
+  MarkdownFence? fence;
   while (i < n) {
     if (lineStart) {
       final lineEnd = source.indexOf('\n', i);
       final end = lineEnd == -1 ? n : lineEnd;
       final line = source.substring(i, end);
       final unquoted = _unquoteLine(line);
-      final opens = fence == null ? _fenceAt(unquoted) : null;
+      final opens = fence == null ? openingFence(unquoted) : null;
       if (fence != null || opens != null) {
-        if (fence != null && _closesFence(unquoted, fence)) {
+        if (fence != null && closesFence(unquoted, fence)) {
           fence = null;
         } else if (opens != null) {
           fence = opens;
@@ -2142,26 +2120,26 @@ String _rewriteClosedBlockDollarMath(String source) {
 int? _partialFenceOpener(String segment) {
   final lineStart = segment.lastIndexOf('\n') + 1;
   final line = segment.substring(lineStart);
-  if (_fenceAt(_unquoteLine(line)) == null) return null;
+  if (openingFence(_unquoteLine(line)) == null) return null;
   final before = lineStart == 0 ? '' : segment.substring(0, lineStart - 1);
   if (before.isNotEmpty && _scanFences(before).hasOpen) return null;
   return lineStart;
 }
 
 ({bool hasOpen, int afterLastClose}) _scanFences(String segment) {
-  ({String marker, int count})? open;
+  MarkdownFence? open;
   var after = 0;
   var offset = 0;
   for (final line in segment.split('\n')) {
     final lineEnd = offset + line.length;
     final unquoted = _unquoteLine(line);
     if (open != null) {
-      if (_closesFence(unquoted, open)) {
+      if (closesFence(unquoted, open)) {
         open = null;
         after = lineEnd < segment.length ? lineEnd + 1 : segment.length;
       }
     } else {
-      open = _fenceAt(unquoted);
+      open = openingFence(unquoted);
     }
     offset = lineEnd + 1;
   }
@@ -2402,7 +2380,7 @@ Map<String, int> _assignFootnoteNumbers(
       : null;
   final input = shielded?.text ?? source;
   final n = input.length;
-  ({String marker, int count})? fence;
+  MarkdownFence? fence;
   var atLineStart = true;
   var i = 0;
   while (i < n) {
@@ -2411,9 +2389,9 @@ Map<String, int> _assignFootnoteNumbers(
       final end = lineEnd == -1 ? n : lineEnd;
       final line = input.substring(i, end);
       final unquoted = _unquoteLine(line);
-      final opens = fence == null ? _fenceAt(unquoted) : null;
+      final opens = fence == null ? openingFence(unquoted) : null;
       if (fence != null || opens != null) {
-        if (fence != null && _closesFence(unquoted, fence)) {
+        if (fence != null && closesFence(unquoted, fence)) {
           fence = null;
         } else if (opens != null) {
           fence = opens;
@@ -2483,7 +2461,7 @@ String _rewriteFootnoteRefs(
   final input = shielded?.text ?? source;
   final buffer = StringBuffer();
   final n = input.length;
-  ({String marker, int count})? fence;
+  MarkdownFence? fence;
   var atLineStart = true;
   var i = 0;
 
@@ -2493,9 +2471,9 @@ String _rewriteFootnoteRefs(
       final end = lineEnd == -1 ? n : lineEnd;
       final line = input.substring(i, end);
       final unquoted = _unquoteLine(line);
-      final opens = fence == null ? _fenceAt(unquoted) : null;
+      final opens = fence == null ? openingFence(unquoted) : null;
       if (fence != null || opens != null) {
-        if (fence != null && _closesFence(unquoted, fence)) {
+        if (fence != null && closesFence(unquoted, fence)) {
           fence = null;
         } else if (opens != null) {
           fence = opens;
@@ -2564,7 +2542,7 @@ final RegExp _dollarShieldPattern = RegExp(
   final entries = <String>[];
   final buffer = StringBuffer();
   final n = source.length;
-  ({String marker, int count})? fence;
+  MarkdownFence? fence;
   var atLineStart = true;
   var i = 0;
 
@@ -2574,9 +2552,9 @@ final RegExp _dollarShieldPattern = RegExp(
       final end = lineEnd == -1 ? n : lineEnd;
       final line = source.substring(i, end);
       final unquoted = _unquoteLine(line);
-      final opens = fence == null ? _fenceAt(unquoted) : null;
+      final opens = fence == null ? openingFence(unquoted) : null;
       if (fence != null || opens != null) {
-        if (fence != null && _closesFence(unquoted, fence)) {
+        if (fence != null && closesFence(unquoted, fence)) {
           fence = null;
         } else if (opens != null) {
           fence = opens;

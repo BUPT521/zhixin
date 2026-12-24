@@ -35,6 +35,17 @@ void main() {
     expect(document.pages.last.content, '正文二');
   });
 
+  test('Markdown 代码围栏中的注释和示例标题保留为原文', () async {
+    const example = '````python\n# 读入数据\n```\n## 示例\n````';
+    const unclosed = '~~~shell\n# 仍是注释\n```\n# 直到末尾';
+    final document = await readText(
+      '代码.md',
+      '# 第一节\n$example\n## 第二节\n$unclosed',
+    );
+    expect(document.pages.map((p) => p.label), ['第一节', '第二节']);
+    expect(document.pages.map((p) => p.content), [example, unclosed]);
+  });
+
   test('第一个标题之前的内容单独成片段，标签为空', () async {
     final document = await readText('notes.md', '开头一段\n\n# 标题\n正文\n');
 
@@ -73,6 +84,17 @@ void main() {
       document.pages.map((page) => page.content).join().replaceAll('\n', ''),
       paragraph.replaceAll('\n', ''),
     );
+  });
+
+  test('超长单行正文换页不丢字，分片后仍优先使用当前片段的换行', () async {
+    final line = 'abc📖' * 40000;
+    final document = await readText('长段落.txt', line);
+    expect(document.pages.map((p) => p.content).join() == line, isTrue);
+    final first = '甲' * textSectionLimit;
+    final second = '乙' * 1200;
+    final last = '丙' * 900;
+    final sections = await readText('段落.md', '$first  $second\n$last');
+    expect(sections.pages.map((p) => p.content), [first, second, last]);
   });
 
   test('切点落在表情中间时退一个码元，不留下半个字符', () async {
