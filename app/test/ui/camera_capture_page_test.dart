@@ -7,12 +7,14 @@
 // 与设备内部错误，不依赖真实摄像头。
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/camera_capture_page.dart';
@@ -406,6 +408,45 @@ void main() {
 
     expect(cameraResult?.path, '/tmp/picked-question.jpg');
     expect(find.byType(CameraCapturePage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('退出相机后才收到相册结果，只清理缓存副本并保留原图', (tester) async {
+    final root = Directory.systemTemp.createTempSync('camera-late-pick-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final cache = Directory(p.join(root.path, 'cache'))..createSync();
+    final original = File(p.join(root.path, 'original.jpg'))
+      ..writeAsBytesSync([1, 2, 3]);
+    final copy = original.copySync(p.join(cache.path, 'picked.jpg'));
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    _messenger.setMockMethodCallHandler(paths, (_) async => cache.path);
+    addTearDown(() => _messenger.setMockMethodCallHandler(paths, null));
+
+    final camera = _FakeCamera()..cameras.clear();
+    camera.install();
+    final picked = Completer<String>();
+    _messenger.setMockMethodCallHandler(
+      _imagePickerChannel,
+      (_) async => picked.future,
+    );
+    await _pumpCameraPage(tester);
+    await tester.tap(find.byKey(const ValueKey('camera-pick-gallery')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('camera-close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CameraCapturePage), findsNothing);
+    picked.complete(copy.path);
+    await tester.pump();
+    for (var i = 0; i < 100 && copy.existsSync(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(copy.existsSync(), isFalse);
+    expect(original.readAsBytesSync(), [1, 2, 3]);
+    expect(cameraResult, isNull);
+    expect(find.text('打开相机'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

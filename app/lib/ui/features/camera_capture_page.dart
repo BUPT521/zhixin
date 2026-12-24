@@ -8,7 +8,12 @@ import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:material_ui/material_ui.dart';
 
 import 'capture_entry.dart'
-    show captureErrorText, openCameraSettings, pickCaptureImage, prepareCamera;
+    show
+        captureErrorText,
+        deleteTemporaryCapture,
+        openCameraSettings,
+        pickCaptureImage,
+        prepareCamera;
 import '../design/haptics.dart';
 import '../design/theme.dart';
 import '../design/zhixin_icon_button.dart';
@@ -216,6 +221,17 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     }
   }
 
+  Future<void> _returnPhoto(XFile photo) async {
+    // 系统返回或关闭相机后，快门和相册仍可能交回文件。退场动画期间页面仍挂载，
+    // 再次 pop 会退出上一页，此时只清理取图组件留在缓存里的副本。
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) {
+      if (mounted && _capturing) setState(() => _capturing = false);
+      await deleteTemporaryCapture(photo.path);
+      return;
+    }
+    Navigator.of(context).pop(photo);
+  }
+
   Future<void> _capture() async {
     final controller = _controller;
     if (controller == null || _capturing || !controller.value.isInitialized) {
@@ -225,8 +241,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     try {
       ZhixinHaptics.light();
       final shot = await controller.takePicture();
-      if (!mounted) return;
-      Navigator.of(context).pop(shot);
+      await _returnPhoto(shot);
     } catch (error) {
       if (!mounted) return;
       setState(() => _capturing = false);
@@ -239,10 +254,9 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     _pickingFromGallery = true;
     try {
       final picked = await pickCaptureImage(ImageSource.gallery);
-      if (!mounted) return;
       if (picked != null) {
-        Navigator.of(context).pop(picked);
-      } else if (_error != null) {
+        await _returnPhoto(picked);
+      } else if (mounted && _error != null) {
         // 取消相册选择时留在这一页，顺手再试一次相机：用户可能刚在系统设置里
         // 放行了权限。
         unawaited(_open(checkOnly: true));
