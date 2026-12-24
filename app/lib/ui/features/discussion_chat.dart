@@ -592,7 +592,6 @@ class _DiscussionChatState extends State<DiscussionChat> {
                     record: _controller.record,
                     hasMessages: _controller.messages.isNotEmpty,
                     sending: _controller.reply.sending,
-                    onTrack: _controller.trackingAction(context),
                     onShowSource: () {
                       final record = _controller.record;
                       if (record != null) {

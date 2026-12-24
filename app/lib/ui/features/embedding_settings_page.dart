@@ -606,13 +606,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                   runSpacing: theme.space.sm,
                   children: [
                     forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
                       onPress: _busy || !configured ? null : _refresh,
                       child: const Text('更新索引'),
                     ),
                     forui.FButton(
-                      variant: forui.FButtonVariant.outline,
+                      variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
                       onPress: _busy || !configured ? null : _probeQuery,
                       child: const Text('测试查询'),

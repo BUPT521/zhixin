@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
@@ -97,8 +99,6 @@ class DiscussionController extends ChangeNotifier {
   DiscussionSearch get search => _search!;
 
   String? _conversationId;
-  String? _trackingId;
-  LlmCancelToken? _trackingRequest;
 
   /// 这次讨论关联的材料与当前页：从材料页进入时带着页码，之后每次继续提问
   /// 都把当前页传给回答，引用才落在正在看的那一页。已有讨论从记录恢复时只有
@@ -116,15 +116,6 @@ class DiscussionController extends ChangeNotifier {
   }
 
   BuildContext? _context;
-
-  VoidCallback? trackingAction(BuildContext context) {
-    final id = _trackingId;
-    final request = _trackingRequest;
-    if (!StudySurface.supported || id == null || request == null) return null;
-    return () {
-      if (_trackingRequest == request) StudySurface.track(context, id, request);
-    };
-  }
 
   Stream<ConversationView>? _stream;
   ConversationView? _view;
@@ -615,8 +606,6 @@ class DiscussionController extends ChangeNotifier {
           ? null
           : outcome?.usable ?? false,
     );
-    _trackingRequest = null;
-    _trackingId = null;
     if (activityId != null) DiscussionActivity.end(activityId);
     reply.end(cancel, retrying: retrying);
     _notify();
@@ -633,9 +622,10 @@ class DiscussionController extends ChangeNotifier {
     String? generatingId;
     void handleUserMessage(ChatMessage message) {
       generatingId = message.conversationId;
-      _trackingId = generatingId;
-      _trackingRequest = cancel;
       DiscussionActivity.begin(generatingId!);
+      if (!_disposed && context.mounted) {
+        unawaited(StudySurface.track(context, generatingId!, cancel));
+      }
       _showUserMessage(message);
       // 问题已经写进记录之后，输入区里的文字与图片随发送清空；回答还在生成时
       // 用户可以先写下一条。这里按提交时的草稿判断，避免清掉等待期间新写的内容。
@@ -1061,10 +1051,8 @@ class DiscussionController extends ChangeNotifier {
       return;
     }
     final cancel = _beginReply(retrying: true);
-    _trackingId = id;
-    _trackingRequest = cancel;
-    _notify();
     DiscussionActivity.begin(id);
+    unawaited(StudySurface.track(context, id, cancel));
     AnswerOutcome? outcome;
     try {
       final result = await AppScope.of(context).chat.discussion.reply(

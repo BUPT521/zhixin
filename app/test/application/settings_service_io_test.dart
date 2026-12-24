@@ -196,6 +196,29 @@ void main() {
     expect(await service.useSystemCamera(), isFalse);
   });
 
+  test('回答进度通知默认开启，写入之后从库里读到的就是新值', () async {
+    final service = build();
+    expect(await service.progressNotification(), isTrue);
+
+    final disabled = await service.setProgressNotification(false);
+    expect(disabled.changed, isTrue);
+    expect(
+      await SettingsRepository(rig.db)
+          .metadata(SettingsService.progressNotificationKey),
+      '0',
+    );
+    expect(await service.progressNotification(), isFalse);
+
+    final enabled = await service.setProgressNotification(true);
+    expect(enabled.changed, isTrue);
+    expect(
+      await SettingsRepository(rig.db)
+          .metadata(SettingsService.progressNotificationKey),
+      '1',
+    );
+    expect(await service.progressNotification(), isTrue);
+  });
+
   test('导出文件名取当前时间口径的自然日', () async {
     final service = build();
     expect(service.exportFileName(), 'zhixin-20261222.zhixin.zip');

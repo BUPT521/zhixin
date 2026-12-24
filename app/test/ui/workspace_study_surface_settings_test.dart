@@ -1,19 +1,26 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
+import 'package:zhixin/ui/design/zhixin_switch.dart';
 import 'package:zhixin/ui/features/home_shell.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/features/settings_page.dart';
 import 'package:zhixin/ui/features/study_surface.dart';
 
 import '../support/app_settle.dart';
+import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
-/// 流体云（学习进度通知）与首页快捷入口的失败与恢复路径。
+/// 流体云（学习进度通知）、设置开关与首页快捷入口的失败与恢复路径。
 void main() {
   registerWorkspaceTests();
 
   String? pending;
   var allowed = true;
+  var channelBlocked = false;
+  var asked = false;
+  var supportsPromotion = true;
   var promoteAllowed = true;
   var settingsOpened = false;
   var promotionOpened = false;
@@ -26,6 +33,9 @@ void main() {
     pending = null;
     calls.clear();
     allowed = true;
+    channelBlocked = false;
+    asked = false;
+    supportsPromotion = true;
     promoteAllowed = true;
     settingsOpened = false;
     promotionOpened = false;
@@ -36,6 +46,15 @@ void main() {
         final key = pending;
         pending = null;
         return key;
+      }
+      if (call.method == 'notificationStatus') {
+        return {
+          'enabled': allowed,
+          'channelBlocked': channelBlocked,
+          'asked': asked,
+          'supportsPromotion': supportsPromotion,
+          'canPromote': promoteAllowed,
+        };
       }
       if (call.method == 'track') {
         if (trackThrows) {
@@ -51,9 +70,9 @@ void main() {
     });
   });
 
-  tearDown(
-    () => messenger.setMockMethodCallHandler(StudySurface.channel, null),
-  );
+  tearDown(() {
+    messenger.setMockMethodCallHandler(StudySurface.channel, null);
+  });
 
   Future<void> deliver(WidgetTester tester, String key) async {
     pending = key;
@@ -65,91 +84,127 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> tapToastAction(WidgetTester tester, String label) async {
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text(label).last);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+  Future<void> openSettingsFromHome(WidgetTester tester) async {
+    Navigator.of(tester.element(find.byType(HomeShell)))
+        .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+    await waitFor(tester, find.text('回答进度通知'), rounds: 300);
+    await tester.pumpAndSettle();
   }
 
-  testWidgets('提示未开启时去设置，没有打开设置就再说明一次', (tester) async {
-    allowed = false;
+  testWidgets('设置里默认开启回答进度通知，关闭后立即撤掉当前提示', (tester) async {
     await openApp(tester);
+    final request = LlmCancelToken();
     await StudySurface.track(
       tester.element(find.byType(HomeShell)),
       'id',
-      LlmCancelToken(),
+      request,
     );
+    expect(calls.where((call) => call.method == 'track'), hasLength(1));
+
+    await openSettingsFromHome(tester);
+    final toggle = find.ancestor(
+      of: find.text('回答进度通知'),
+      matching: find.byType(ZhixinSwitch),
+    );
+    expect(tester.widget<ZhixinSwitch>(toggle).value, isTrue);
+
+    await tester.tap(find.text('回答进度通知'));
+    for (var round = 0; round < 200; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      if (!tester.widget<ZhixinSwitch>(toggle).value) break;
+    }
+    expect(tester.widget<ZhixinSwitch>(toggle).value, isFalse);
+    expect(
+      await tester.runAsync(() => scope!.settings.edit.progressNotification()),
+      isFalse,
+    );
+    expect(
+      calls.where((call) => call.method == 'clear').length,
+      1,
+      reason: '关闭开关后立即撤掉在途进度提示',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android 尚未索取权限时不提示系统通知未开启', (tester) async {
+    allowed = false;
+    asked = false;
+    await openApp(tester);
+    await openSettingsFromHome(tester);
+
+    expect(find.text('系统通知未开启'), findsNothing);
+    expect(find.text('实时更新（流体云）'), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Android 已索取权限但通知未开启时，设置里可跳系统设置且失败时说明', (tester) async {
+    allowed = false;
+    asked = true;
+    await openApp(tester);
+    await openSettingsFromHome(tester);
+
+    expect(find.text('系统通知未开启'), findsOneWidget);
+    await tester.tap(find.text('系统通知未开启'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.textContaining('未开启通知'), findsOneWidget);
-
-    // 点“通知设置”之后系统设置没有打开：说明去哪里看，不说已开启。
-    await tapToastAction(tester, '通知设置');
     expect(
       calls.where((call) => call.method == 'settings').length,
       1,
-      reason: '动作按钮要真的去打开通知设置',
+      reason: '动作行要真的去打开通知设置',
     );
     expect(find.text('请在系统设置中查看知新的通知权限'), findsOneWidget);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('系统不允许实时更新时去开启，没有打开就再说明一次', (tester) async {
+  testWidgets('Android 不允许实时更新时，设置里可跳开启入口且失败时说明', (tester) async {
     promoteAllowed = false;
     await openApp(tester);
-    await StudySurface.track(
-      tester.element(find.byType(HomeShell)),
-      'id',
-      LlmCancelToken(),
-    );
+    await openSettingsFromHome(tester);
+
+    expect(find.text('实时更新（流体云）'), findsOneWidget);
+    await tester.tap(find.text('实时更新（流体云）'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.textContaining('系统还没允许实时更新'), findsOneWidget);
-
-    await tapToastAction(tester, '去开启');
     expect(
       calls.where((call) => call.method == 'promotionSettings').length,
       1,
-      reason: '动作按钮要真的去打开实时活动设置',
+      reason: '动作行要真的去打开实时活动设置',
     );
     expect(find.text('请在系统设置的通知页里打开“流体云显示实时活动”'), findsOneWidget);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('再次跟踪同一次请求只提示已开启，关闭提示即结束跟踪', (tester) async {
+  testWidgets('再次跟踪同一次请求不重复发布也不弹提示', (tester) async {
     await openApp(tester);
     final request = LlmCancelToken();
     final context = tester.element(find.byType(HomeShell));
     await StudySurface.track(context, 'id', request);
-    await tester.pump();
     await StudySurface.track(context, 'id', request);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('已开启本次回答的进度通知'), findsWidgets);
-    expect(find.text('关闭提示'), findsWidgets);
+    expect(find.text('已开启本次回答的进度通知'), findsNothing);
     expect(
       calls.where((call) => call.method == 'track').length,
       1,
       reason: '同一次请求不重复发布通知',
     );
-
-    await tester.tap(find.text('关闭提示').last);
+    StudySurface.finish(request);
     await tester.pump();
     expect(calls.where((call) => call.method == 'clear').length, 1);
-    // 结束之后同一次请求可以重新跟踪，不再只是提示已开启。
+    // 结束之后同一次请求可以重新跟踪。
     await StudySurface.track(context, 'id', request);
     await tester.pump();
     expect(calls.where((call) => call.method == 'track').length, 2);
-    await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('通知通道报错时按未开启说明，不把异常抛到界面', (tester) async {
+  testWidgets('通知通道报错时静默放弃且不弹提示，不把异常抛到界面', (tester) async {
     trackThrows = true;
     await openApp(tester);
     await StudySurface.track(
@@ -160,10 +215,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.textContaining('未开启通知'), findsOneWidget);
-    expect(find.text('通知设置'), findsOneWidget);
+    expect(find.textContaining('未开启通知'), findsNothing);
+    expect(find.text('通知设置'), findsNothing);
     expect(tester.takeException(), isNull);
-    await clearToasts(tester);
   });
 
   testWidgets('下一题在没有待办时说明，有到期题目时打开学习页', (tester) async {

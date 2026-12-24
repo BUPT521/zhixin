@@ -3,6 +3,7 @@ package com.zhixin.app
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
@@ -81,6 +82,28 @@ class StudySurface(private val activity: MainActivity) {
                         } else false
                         result.success(opened)
                     }
+                    "notificationStatus" -> {
+                        val manager = notifications
+                        val enabled = runCatching { manager.areNotificationsEnabled() }.getOrDefault(false)
+                        val channelBlocked = runCatching {
+                            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+                        }.getOrDefault(false)
+                        val asked = Build.VERSION.SDK_INT < 33 ||
+                            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                                .getBoolean(ASKED_PERMISSION, false)
+                        val supportsPromotion = Build.VERSION.SDK_INT >= 36
+                        val canPromote = supportsPromotion &&
+                            runCatching { manager.canPostPromotedNotifications() }.getOrDefault(false)
+                        result.success(
+                            mapOf(
+                                "enabled" to enabled,
+                                "channelBlocked" to channelBlocked,
+                                "asked" to asked,
+                                "supportsPromotion" to supportsPromotion,
+                                "canPromote" to canPromote,
+                            ),
+                        )
+                    }
                     "phase" -> {
                         val next = Answer.fromPhase(call.argument<String>("phase"))
                         if (tracking != null && tracking == call.argument<String>("token") && phase != next) {
@@ -112,11 +135,19 @@ class StudySurface(private val activity: MainActivity) {
                         if (Build.VERSION.SDK_INT >= 33 &&
                             activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                         ) {
+                            val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                            if (prefs.getBoolean(ASKED_PERMISSION, false)) {
+                                clear()
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
                             permissionResult = result
                             try {
                                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                prefs.edit().putBoolean(ASKED_PERMISSION, true).apply()
                             } catch (_: IllegalStateException) {
                                 permissionResult = null
+                                clear()
                                 result.success(false)
                             }
                         } else {
@@ -167,7 +198,7 @@ class StudySurface(private val activity: MainActivity) {
         }
     }
 
-    // 用户每次主动跟踪一项生成任务。系统决定是否提升为实时更新。
+    // 回答进度通知默认启用，系统决定是否提升为实时更新。
     private fun publish(state: Answer = phase): Boolean {
         val token = tracking ?: return false
         return runCatching {
@@ -231,5 +262,7 @@ class StudySurface(private val activity: MainActivity) {
     private companion object {
         const val CHANNEL = "study_generation"
         const val ID = 2071
+        const val PREFS = "study_surface"
+        const val ASKED_PERMISSION = "asked_notification_permission"
     }
 }

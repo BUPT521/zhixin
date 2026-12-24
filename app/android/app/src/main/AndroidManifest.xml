@@ -5,7 +5,7 @@
     <!-- 题目图片改由应用内相机拍摄，按下快门直接进入框选；首次打开相机时申请。 -->
     <uses-permission android:name="android.permission.CAMERA" />
 
-    <!-- 仅在用户主动跟踪本次生成时请求通知权限。 -->
+    <!-- 默认启用回答进度通知，在首次问答时请求通知权限。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- 数据默认留在本机，不开启系统自动备份，避免出现第二份说不清的副本。 -->

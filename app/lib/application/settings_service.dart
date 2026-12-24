@@ -10,11 +10,15 @@ import '../domain/rules/time_policy.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 
-/// 设置页从库里读到的设置项：拍照方式。
+/// 设置页从库里读到的设置项：拍照方式与回答进度通知。
 class SettingsView {
-  const SettingsView({required this.useSystemCamera});
+  const SettingsView({
+    required this.useSystemCamera,
+    required this.progressNotification,
+  });
 
   final bool useSystemCamera;
+  final bool progressNotification;
 }
 
 /// 设置页读写：模型配置、本地导出恢复与数据清空。
@@ -46,6 +50,9 @@ class SettingsService {
   /// 拍照方式的设置键；值为 `'1'` 表示使用系统相机。
   static const String systemCameraKey = 'capture_system_camera';
 
+  /// 回答进度通知的设置键；默认启用，值为 `'0'` 表示关闭。
+  static const String progressNotificationKey = 'answer_progress_notification';
+
   Future<Result<LlmConfig?>> config() => llmStore.read();
 
   Future<void> saveConfig(LlmConfig config) async {
@@ -66,15 +73,32 @@ class SettingsService {
   Future<bool> useSystemCamera() async =>
       await settings.metadata(systemCameraKey) == '1';
 
+  Future<bool> progressNotification() async =>
+      await settings.metadata(progressNotificationKey) != '0';
+
   Stream<SettingsView> watchSettings() => runtime.watch(
     tables: ScreenTables.settings,
-    read: () async => SettingsView(useSystemCamera: await useSystemCamera()),
+    read: () async => SettingsView(
+      useSystemCamera: await useSystemCamera(),
+      progressNotification: await progressNotification(),
+    ),
   );
 
   Future<WriteResult> setUseSystemCamera(bool value) =>
       transactions.run((txn) async {
         await settings.setMetadata(
           systemCameraKey,
+          value ? '1' : '0',
+          runtime.policy.now,
+          transaction: txn,
+        );
+        return txn.result();
+      });
+
+  Future<WriteResult> setProgressNotification(bool value) =>
+      transactions.run((txn) async {
+        await settings.setMetadata(
+          progressNotificationKey,
           value ? '1' : '0',
           runtime.policy.now,
           transaction: txn,

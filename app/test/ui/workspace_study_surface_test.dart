@@ -154,9 +154,13 @@ void main() {
     expect(due.last, closeTo(tomorrow.millisecondsSinceEpoch, 1000));
   });
 
-  testWidgets('系统未允许实时更新时提示去开启', (tester) async {
+  testWidgets('关闭回答进度通知后不再请求发布进度通知，也不弹提示', (tester) async {
     promoteAllowed = false;
     await openApp(tester);
+    await tester.runAsync(
+      () => scope!.settings.edit.setProgressNotification(false),
+    );
+    await settle(tester);
     await StudySurface.track(
       tester.element(find.byType(HomeShell)),
       'id',
@@ -164,9 +168,27 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.textContaining('流体云'), findsOneWidget);
-    expect(find.text('去开启'), findsOneWidget);
-    await clearToasts(tester);
+    expect(calls.where((call) => call.method == 'track'), isEmpty);
+    expect(find.textContaining('流体云'), findsNothing);
+    expect(find.textContaining('已开启本次回答的进度通知'), findsNothing);
+  });
+
+  testWidgets('关闭开关时立即撤掉在途进度通知并停止后续阶段更新', (tester) async {
+    await openApp(tester);
+    final progress = AnswerProgress();
+    final request = LlmCancelToken(progress: progress);
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      'id',
+      request,
+    );
+    expect(calls.where((call) => call.method == 'track'), hasLength(1));
+
+    StudySurface.setEnabled(false);
+    progress.report(AnswerPhase.writing);
+    await settle(tester);
+    expect(calls.where((call) => call.method == 'clear'), hasLength(1));
+    expect(calls.where((call) => call.method == 'phase'), isEmpty);
   });
 
   testWidgets('后台回答中断时更新同一条提示，点击返回原讨论', (tester) async {

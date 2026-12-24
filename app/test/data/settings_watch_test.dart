@@ -42,12 +42,15 @@ void main() {
       ),
     );
     final live = <bool>[];
-    final subscription = service.watchSettings().listen(
-      (view) => live.add(view.useSystemCamera),
-    );
+    final progressLive = <bool>[];
+    final subscription = service.watchSettings().listen((view) {
+      live.add(view.useSystemCamera);
+      progressLive.add(view.progressNotification);
+    });
     addTearDown(subscription.cancel);
     await pumpEventQueue();
     expect(live, [false]);
+    expect(progressLive, [true]);
 
     final saved = await service.setUseSystemCamera(true);
 
@@ -55,5 +58,16 @@ void main() {
     expect(await settings.metadata(SettingsService.systemCameraKey), '1');
     await pumpEventQueue();
     expect(live, [false, true], reason: '已有的设置订阅要在提交后重读');
+    expect(progressLive, [true, true]);
+
+    final toggled = await service.setProgressNotification(false);
+
+    expect(toggled.changed, isTrue, reason: '写入结果不能按空事务跳过');
+    expect(
+      await settings.metadata(SettingsService.progressNotificationKey),
+      '0',
+    );
+    await pumpEventQueue();
+    expect(progressLive, [true, true, false]);
   });
 }

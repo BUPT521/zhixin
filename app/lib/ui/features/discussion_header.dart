@@ -18,7 +18,6 @@ class DiscussionHeader extends StatelessWidget {
     required this.record,
     required this.hasMessages,
     required this.sending,
-    this.onTrack,
     required this.onShowSource,
     this.onOpenSearch,
     this.searchOpen = false,
@@ -34,7 +33,6 @@ class DiscussionHeader extends StatelessWidget {
   final ConversationRecord? record;
   final bool hasMessages;
   final bool sending;
-  final VoidCallback? onTrack;
 
   final VoidCallback onShowSource;
   final VoidCallback? onOpenSearch;
@@ -67,8 +65,6 @@ class DiscussionHeader extends StatelessWidget {
             ),
       showBack: true,
       actions: [
-        if (onTrack != null)
-          ZhixinHeaderButton(label: '跟踪进度', onPressed: onTrack),
         if (menuItems.isNotEmpty) moreMenu(items: menuItems, label: '更多讨论操作'),
       ],
     );
@@ -230,11 +226,8 @@ class _ContextPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final bg = active ? colors.primarySoft : colors.card;
+    final bg = active ? colors.primarySoft : colors.surfaceContainerHigh;
     final fg = active ? colors.primary : colors.onSurfaceVariant;
-    final borderColor = active
-        ? colors.primary.withValues(alpha: 0.28)
-        : colors.outlineVariant;
 
     return PressFeedback.scale(
       enabled: onTap != null,
@@ -259,10 +252,7 @@ class _ContextPill extends StatelessWidget {
             ),
             decoration: ShapeDecoration(
               color: bg,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: theme.radius.pill,
-                side: BorderSide(color: borderColor, width: 0.5),
-              ),
+              shape: RoundedSuperellipseBorder(borderRadius: theme.radius.pill),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,

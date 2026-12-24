@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +19,7 @@ import 'navigation.dart';
 import '../shared/live_view.dart';
 import 'persona_dialog.dart';
 import 'settings_notices.dart';
+import 'study_surface.dart';
 import 'update_notice.dart';
 import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
@@ -37,7 +40,8 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
   /// 每段操作的失败说明与首读失败的说明；呈现交给 [InlineNotice]。
   final SettingsNotices _notices = SettingsNotices();
 
@@ -52,6 +56,7 @@ class _SettingsPageState extends State<SettingsPage> {
   ZhixinAccent _themeAccent = kDefaultAccent;
 
   bool _reporting = false;
+  NotificationStatus? _notificationStatus;
   String? _activeStyleLabel;
 
   /// 手动检查更新进行中：按钮禁用，行尾箭头换成进度指示。
@@ -81,15 +86,31 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _notices.addListener(_onNoticesChanged);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notices.removeListener(_onNoticesChanged);
     _notices.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshNotificationStatus());
+    }
+  }
+
+  Future<void> _refreshNotificationStatus() async {
+    if (!StudySurface.supported) return;
+    final status = await StudySurface.notificationStatus();
+    if (!mounted) return;
+    setState(() => _notificationStatus = status);
   }
 
   void _onNoticesChanged() {
@@ -191,6 +212,7 @@ class _SettingsPageState extends State<SettingsPage> {
       final personas = scope.settings.personas;
       await personas.load();
       final activeStyleLabel = _styleLabel(personas);
+      final notificationStatus = await StudySurface.notificationStatus();
       if (!mounted) return;
       // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
       if (!_prewarmed) await context.afterTransition();
@@ -199,6 +221,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _developerMode = developerMode;
         _reporting = reporting;
         _activeStyleLabel = activeStyleLabel;
+        _notificationStatus = notificationStatus;
         _loading = false;
       });
     } catch (error, stack) {
@@ -358,12 +381,14 @@ class _SettingsPageState extends State<SettingsPage> {
     // 未同意用户须知时应用不联网，更新检查的入口一并停用（02 第 3.1 节）。
     final networkAllowed = NetworkAllowedScope.of(context);
     final systemCamera = settings?.useSystemCamera ?? false;
+    final progressNotification = settings?.progressNotification ?? true;
+    final notificationStatus = _notificationStatus;
     final sections = <WidgetBuilder>[
       if (_notices.loadFailure != null)
         (_) => InlineNotice(message: _notices.loadFailure!, onRetry: _retry),
       (_) => const SectionHeading(
         title: '学习',
-        subtitle: '拍照方式影响拍题与框选的顺序。',
+        subtitle: '拍照方式与回答进度通知。',
         first: true,
       ),
       (_) => forui.FCard(
@@ -406,6 +431,61 @@ class _SettingsPageState extends State<SettingsPage> {
                   _reloadSettings();
                 },
               ),
+              const CardDivider(),
+              ZhixinSwitch(
+                label: const Text('回答进度通知'),
+                description: const Text(
+                  '默认启用，首次提问时请求通知权限；支持实时更新的系统会在状态栏与流体云同步显示生成进度。',
+                ),
+                value: progressNotification,
+                onChange: (value) async {
+                  try {
+                    await AppScope.of(context).settings.edit
+                        .setProgressNotification(value);
+                  } catch (error, stack) {
+                    if (!mounted || !context.mounted) return;
+                    _report(
+                      SettingsArea.learning,
+                      describeFailure(
+                        context,
+                        error,
+                        stack,
+                        action: '保存回答进度通知',
+                        kind: 'settings_progress_notification',
+                        kept: '回答进度通知保持原样',
+                        next: retryReselect,
+                      ),
+                      failed: true,
+                    );
+                    return;
+                  }
+                  StudySurface.setEnabled(value);
+                  if (!mounted) return;
+                  _reloadSettings();
+                  if (value) unawaited(_refreshNotificationStatus());
+                },
+              ),
+              if (progressNotification &&
+                  notificationStatus?.needsSystemSettings == true) ...[
+                const CardDivider(),
+                GroupRow(
+                  icon: FLucideIcons.bellOff,
+                  title: '系统通知未开启',
+                  subtitle: '打开系统通知设置后才能显示回答进度。',
+                  onPress: () =>
+                      unawaited(StudySurface.openNotificationSettings(context)),
+                ),
+              ] else if (progressNotification &&
+                  notificationStatus?.needsPromotionSettings == true) ...[
+                const CardDivider(),
+                GroupRow(
+                  icon: FLucideIcons.bellRing,
+                  title: '实时更新（流体云）',
+                  subtitle: '系统尚未允许实时更新，状态栏与流体云不会显示进度。',
+                  onPress: () =>
+                      unawaited(StudySurface.openPromotionSettings(context)),
+                ),
+              ],
               const CardDivider(),
               GroupRow(
                 icon: FLucideIcons.sparkles,
