@@ -79,6 +79,7 @@ class _NowPageState extends State<NowPage>
         WidgetsBindingObserver {
   Timer? _reviewClock;
   final _input = TextEditingController();
+  int _draftRevision = 0;
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   bool _opening = false;
@@ -112,6 +113,12 @@ class _NowPageState extends State<NowPage>
   @override
   void initState() {
     super.initState();
+    var previousText = _input.text;
+    _input.addListener(() {
+      if (previousText == _input.text) return;
+      previousText = _input.text;
+      _draftRevision++;
+    });
     WidgetsBinding.instance.addObserver(this);
     _reviewClock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted &&
@@ -236,6 +243,17 @@ class _NowPageState extends State<NowPage>
     }
   }
 
+  /// 首条问题可能在用户返回后才写入。删掉再输入相同文字也算新草稿，移动光标不算。
+  ({String text, VoidCallback onSubmitted}) _captureDraft() {
+    final revision = _draftRevision;
+    return (
+      text: _input.text,
+      onSubmitted: () {
+        if (mounted && revision == _draftRevision) _input.clear();
+      },
+    );
+  }
+
   /// 加号里选文件：文件先存成材料并带入这次提问，再带着草稿进入新讨论。
   Future<void> _newDiscussionWithDocument() async {
     if (_opening) return;
@@ -243,15 +261,13 @@ class _NowPageState extends State<NowPage>
     try {
       final imported = await importDocumentAttachment(context);
       if (imported == null || !mounted) return;
-      final text = _input.text;
+      final draft = _captureDraft();
       FocusManager.instance.primaryFocus?.unfocus();
       await openNewDiscussion(
         context,
-        initialText: text,
+        initialText: draft.text,
         initialDocumentId: imported,
-        onSubmitted: () {
-          if (mounted && _input.text == text) _input.clear();
-        },
+        onSubmitted: draft.onSubmitted,
       );
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -266,7 +282,7 @@ class _NowPageState extends State<NowPage>
     bool autoSend = true,
   }) async {
     if (_opening) return;
-    final text = _input.text;
+    final draft = _captureDraft();
     final photos = <XFile>[];
     if (imageSource != null) {
       setState(() => _opening = true);
@@ -287,12 +303,10 @@ class _NowPageState extends State<NowPage>
     FocusManager.instance.primaryFocus?.unfocus();
     await openNewDiscussion(
       context,
-      initialText: text,
+      initialText: draft.text,
       initialImages: photos,
       autoSend: autoSend,
-      onSubmitted: () {
-        if (mounted && _input.text == text) _input.clear();
-      },
+      onSubmitted: draft.onSubmitted,
     );
     if (mounted) setState(() => _opening = false);
   }

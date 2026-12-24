@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -105,6 +107,52 @@ void main() {
     await settle(tester);
     expect(inputFocused(tester), isTrue);
     expect(find.byType(DiscussionPage), findsNothing, reason: '只有空白字符不算一个问题');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('快速提问返回后重新输入相同文字，旧问题落库不清除新草稿', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    const question = '这一步如何推导？';
+    await tester.enterText(composerInput(), question);
+    await tester.pump();
+
+    // 暂停写入，让用户在首条消息保存完成之前返回并重写问题。
+    late Completer<void> release;
+    late Future<void> lock;
+    await tester.runAsync(() async {
+      final entered = Completer<void>();
+      release = Completer<void>();
+      lock = scope!.testing.gate.exclusive(() {
+        entered.complete();
+        return release.future;
+      });
+      await entered.future;
+    });
+    try {
+      await tester.tap(find.byKey(const ValueKey('now-composer-send')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(DiscussionPage), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(DiscussionPage), findsNothing);
+      await tester.enterText(composerInput(), '');
+      await tester.enterText(composerInput(), question);
+    } finally {
+      release.complete();
+      await tester.runAsync(() => lock);
+    }
+    await settle(tester);
+    final messages = await tester.runAsync(() async {
+      final record = (await scope!.chat.discussion.records()).single;
+      return scope!.testing.conversations.messages(record.id);
+    });
+    expect(messages!.first.content, question);
+    expect(
+      tester.widget<EditableText>(composerInput()).controller.text,
+      question,
+    );
     expect(tester.takeException(), isNull);
   });
 
