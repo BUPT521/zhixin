@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/features/account_page.dart';
@@ -94,14 +96,36 @@ void main() {
       findsOneWidget,
     );
 
-    // 故障解除之后重试确认：落库、回执与“完成”都出现，点完成离开学习页。
+    // 故障解除之后重试确认：暂缓写入，期间的两种返回都不能丢弃订正表单。
+    late Completer<void> release;
+    late Future<void> lock;
     await tester.runAsync(() async {
       await scope!.testing.db.execute('DROP TRIGGER fail_attempt_update;');
+      final entered = Completer<void>();
+      release = Completer<void>();
+      lock = scope!.testing.gate.exclusive(() {
+        entered.complete();
+        return release.future;
+      });
+      await entered.future;
     });
-    await tester.ensureVisible(
-      find.byKey(const ValueKey('learning-retry-confirm')),
-    );
-    await tester.tap(find.byKey(const ValueKey('learning-retry-confirm')));
+    try {
+      final retry = find.byKey(const ValueKey('learning-retry-confirm'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pump();
+      expect(find.text('正在确认'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+      await tester.pump();
+      expect(find.text('我的作答'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text('我的作答'), findsOneWidget);
+      expect(find.text('我的草稿'), findsNothing);
+    } finally {
+      release.complete();
+      await tester.runAsync(() => lock);
+    }
     await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
     await settle(tester);
     expect(find.textContaining('记录这次作答没有完成'), findsNothing);

@@ -161,6 +161,7 @@ class _LearningPageState extends State<LearningPage>
 
   /// 提交作答后同一页切换为订正视图；此时草稿锁定，确认后才落库。
   bool _submittedView = false;
+  bool _confirming = false;
   bool _confirmed = false;
   CorrectionForm? _form;
   String? _receiptId;
@@ -1013,6 +1014,7 @@ class _LearningPageState extends State<LearningPage>
       now: now,
     );
     setState(() {
+      _confirming = true;
       _busy = true;
       _failure = null;
       _failureIsHelp = false;
@@ -1032,6 +1034,7 @@ class _LearningPageState extends State<LearningPage>
       if (!mounted) return;
       setState(() {
         _confirmed = true;
+        _confirming = false;
         _receiptId = result.receiptId;
         _appliedTransition = plan.transition;
         _formBeforeConfirm = (verdict: _verdict, manualMastery: _manualMastery);
@@ -1045,6 +1048,7 @@ class _LearningPageState extends State<LearningPage>
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
+        _confirming = false;
         _busy = false;
         _failureIsHelp = false;
         _failure = describeFailure(
@@ -1094,7 +1098,8 @@ class _LearningPageState extends State<LearningPage>
 
   /// 退出订正视图回草稿：不提交、不改掌握度；草稿还留在开放尝试里。
   void _exitCorrection() {
-    if (!_submittedView || _confirmed) return;
+    // 批改可以取消，确认写入不能取消。此时返回草稿会丢失回执或失败后的重试入口。
+    if (!_submittedView || _confirmed || _confirming) return;
     _gradeToken++;
     _cancelToken?.cancel();
     _helpStream.fail();
@@ -1596,8 +1601,8 @@ class _LearningPageState extends State<LearningPage>
   }
 
   bool _canPop(QuestionView? view) {
-    if (view == null) return true;
     if (_submittedView) return _confirmed;
+    if (view == null) return true;
     return !_hasPendingDraft;
   }
 
@@ -2204,7 +2209,7 @@ class _LearningPageState extends State<LearningPage>
     } else {
       bar = quizButton(
         key: const ValueKey('learning-confirm-button'),
-        label: '确认',
+        label: _confirming ? '正在确认' : '确认',
         onPress: _busy || (_form?.grading ?? false)
             ? null
             : () => unawaited(_confirmSubmit()),
