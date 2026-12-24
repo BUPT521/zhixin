@@ -211,7 +211,7 @@ class SearchService {
         kind: MaterialMatchKind.pageContent,
         pageNo: pageNo,
         pageLabel: label,
-        snippet: searchSnippet(content, [query], limit: 80),
+        snippet: searchSnippet(content, [query], literal: true),
       );
     }
     return MaterialMatch(material: material, kind: MaterialMatchKind.title);

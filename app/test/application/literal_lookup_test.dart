@@ -285,6 +285,33 @@ void main() {
     expect(underscore.hits.any((hit) => hit.location.pageNo == 5), isFalse);
   });
 
+  test('近似题号在前时按后面的准确题号排序并截取摘要', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final conversations = ConversationRepository(db);
+    final evidence = EvidenceService(repository: EvidenceRepository(db));
+    final early = await conversations.create(title: '前段命中');
+    final late = await conversations.create(title: '后段命中');
+    await conversations.append(
+      early,
+      role: MessageRole.user,
+      content: '先看例 3-2 的定义。${'甲' * 120}',
+    );
+    final body = '例 3-20 是另一题。${'乙' * 120}例 3-2 的答案。';
+    await conversations.append(late, role: MessageRole.user, content: body);
+
+    final result = await _search(evidence, '例 3-2');
+    expect(result.hits.map((hit) => hit.location.conversationId), [
+      early,
+      late,
+    ]);
+    final hit = result.hits.last;
+    expect(hit.location.offset, body.lastIndexOf('例 3-2') + 1);
+    expect(hit.matchedText, '例 3-2 的答案。');
+    expect(hit.snippet, contains('例 3-2 的答案'));
+    expect(hit.snippet, isNot(contains('例 3-20')));
+  });
+
   test('已提交作答可以按原文找到，未提交草稿不进入结果', () async {
     final rig = await _rig();
     addTearDown(rig.db.close);

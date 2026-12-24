@@ -1612,7 +1612,7 @@ class EvidenceRepository {
           kind: EvidenceKind.materialPage,
           identity: EvidenceId.page(pageId).value,
           title: '《$materialTitle》${materialPosition(pageNo)}',
-          snippet: searchSnippet(content, [text]),
+          snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
           literal: true,
@@ -1697,7 +1697,7 @@ class EvidenceRepository {
           kind: EvidenceKind.message,
           identity: EvidenceId.message(messageId).value,
           title: row.readNullable<String>('title') ?? '一次讨论',
-          snippet: searchSnippet(content, [text]),
+          snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
           literal: true,
@@ -1781,7 +1781,7 @@ class EvidenceRepository {
           kind: EvidenceKind.question,
           identity: EvidenceId.question(id).value,
           title: _questionTitle(stem, imageHashesJson),
-          snippet: searchSnippet(content, [text]),
+          snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
           literal: true,
@@ -1896,7 +1896,7 @@ class EvidenceRepository {
           kind: EvidenceKind.answer,
           identity: EvidenceId.attempt(attemptId).value,
           title: _answerTitle(attemptId),
-          snippet: searchSnippet(content, [text]),
+          snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
           literal: true,
@@ -1939,12 +1939,9 @@ class EvidenceRepository {
   }
 
   static int _literalOffset(String content, String? label, String text) {
-    final lower = content.toLowerCase();
-    final found = lower.indexOf(text.toLowerCase());
+    final found = literalMatchIndex(content, text);
     if (found >= 0) return found + 1;
-    final labelText = (label ?? '').toLowerCase();
-    final labelFound = labelText.indexOf(text.toLowerCase());
-    return labelFound >= 0 ? labelFound + 1 : 0;
+    return label == null ? 0 : literalMatchIndex(label, text) + 1;
   }
 }
 

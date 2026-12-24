@@ -118,18 +118,22 @@ String ftsQuery(String query) {
   return terms.isEmpty ? query.trim() : terms.join(' ');
 }
 
+/// 字面查找的摘要遵循与筛选相同的词尾边界，关键词检索仍按词项定位。
 String searchSnippet(
   String content,
   Iterable<String> terms, {
   int limit = 80,
   int Function()? fallbackAt,
+  bool literal = false,
 }) {
   final text = content.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (text.length <= limit) return text;
   var matchAt = -1;
   late final lower = text.toLowerCase();
   for (final term in terms) {
-    final index = lower.indexOf(term.toLowerCase());
+    final index = literal
+        ? literalMatchIndex(text, term)
+        : lower.indexOf(term.toLowerCase());
     if (index == 0) {
       matchAt = 0;
       break;
