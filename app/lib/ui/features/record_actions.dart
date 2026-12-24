@@ -90,19 +90,7 @@ class RecordActions {
       onChanged?.call();
       return;
     }
-    // 改标签也写一条回执：提示条上的“撤销”把标签恢复成修改前的选择。
-    final receiptId = result.receiptId;
-    if (receiptId == null) {
-      showToast(context, '已更新讨论标签');
-    } else {
-      showActionToast(
-        context,
-        '已更新讨论标签',
-        label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
-      );
-    }
-    onChanged?.call();
+    _showResult('已更新讨论标签', result.receiptId);
   }
 
   /// 清空一条学习记录；消息与作答一起删除，确认之后才写。
@@ -143,19 +131,34 @@ class RecordActions {
       return false;
     }
     if (!context.mounted) return false;
-    // 清空写的是可撤销回执：提示条上的“撤销”把这条记录连同消息从回收站恢复。
-    final receiptId = result.receiptId;
+    _showResult('已清空这条记录', result.receiptId);
+    return true;
+  }
+
+  void _showResult(String message, String? receiptId) {
     if (receiptId == null) {
-      showToast(context, '已清空这条记录');
+      showToast(context, message);
     } else {
+      // 提示条在查找页退出后仍可点击。撤销只能在原空间执行，原页还在时再重查。
+      final host = Navigator.of(context).context;
+      final scope = AppScope.of(context);
       showActionToast(
         context,
-        '已清空这条记录',
+        message,
         label: '撤销',
-        onPressed: () => undoCommitWithFeedback(context, receiptId),
+        onPressed: () {
+          final target = context.mounted ? context : host;
+          if (!target.mounted || AppScope.maybeOf(target) != scope) return;
+          undoCommitWithFeedback(
+            target,
+            receiptId,
+            onUndone: () {
+              if (context.mounted) onChanged?.call();
+            },
+          );
+        },
       );
     }
     onChanged?.call();
-    return true;
   }
 }

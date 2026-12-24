@@ -8,6 +8,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/write_result.dart';
+import 'package:zhixin/ui/features/record_actions.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import '../support/app_settle.dart';
@@ -99,6 +100,61 @@ void main() {
         account: current.account,
       ),
     );
+  }
+
+  for (final leave in [false, true]) {
+    testWidgets(leave ? '退出查找页后仍可撤销清空讨论，不再刷新已退出的页面' : '撤销清空讨论后重新查询当前列表', (
+      tester,
+    ) async {
+      await openApp(tester);
+      final id = (await tester.runAsync(() async {
+        final id = await scope!.chat.discussion.createConversation(
+          title: '撤销清空',
+        );
+        await scope!.testing.conversations.append(
+          id,
+          role: MessageRole.user,
+          content: '保留的消息',
+        );
+        return id;
+      }))!;
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('讨论查找结果')),
+        ),
+      );
+      await settle(tester);
+      final page = tester.element(find.text('讨论查找结果'));
+      var refreshes = 0;
+      final clearing = RecordActions(
+        context: page,
+        goals: const [],
+        onChanged: () => refreshes++,
+      ).clear(conversationId: id, title: '撤销清空');
+      await tester.pumpAndSettle();
+      await tester.tap(dialogButton('清空'));
+      await pumpUntil(tester, undoButton());
+      expect(await clearing, isTrue);
+      expect(refreshes, 1);
+      await tester.pumpAndSettle();
+      if (leave) {
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(page.mounted, isFalse);
+      }
+      await tester.tap(undoButton());
+      await settleFrames(tester, scope, rounds: 8);
+      expect(
+        await tester.runAsync(() => scope!.chat.discussion.byId(id)),
+        isNotNull,
+      );
+      expect(refreshes, leave ? 1 : 2);
+      expect(tester.takeException(), isNull);
+      await clearToasts(tester);
+    });
   }
 
   testWidgets('清空讨论要先确认：取消不动，确认之后提示撤销，撤销把记录恢复', (tester) async {
