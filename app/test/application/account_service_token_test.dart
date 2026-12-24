@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/embedding_client.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
@@ -160,6 +161,36 @@ void main() {
       revoked.embeddingEndpoint(),
       throwsA(isA<EmbeddingSourceUnavailable>()),
     );
+  });
+
+  test('模型配置等待令牌刷新期间撤回联网同意，不交付新令牌，重新同意后复用会话', () async {
+    final server = FakeServer();
+    var clock = DateTime.now();
+    var allowedAgain = false;
+    final account = build(
+      server: server,
+      now: () => clock,
+      // 假服务收到刷新请求时撤回同意，响应仍会正常返回。
+      networkAllowed: () => server.refreshRequests.isEmpty || allowedAgain,
+    );
+    await account.setServerBaseUrl('http://server.test');
+    final initial = await account.register(
+      identifier: email,
+      password: password,
+      code: '123456',
+    );
+    clock = clock.add(const Duration(hours: 2));
+    expect(await account.authorizeModelConfig(const LlmConfig()), isNull);
+    expect(server.refreshRequests, hasLength(1));
+    expect(account.networkAllowed, isFalse);
+
+    // 假服务以真实时间签发令牌，恢复测试时钟再检查是否需要重复刷新。
+    clock = DateTime.now();
+    allowedAgain = true;
+    final prepared = await account.prepareModelConfig(const LlmConfig());
+    expect(prepared.apiKey, isNotEmpty);
+    expect(prepared.apiKey, isNot(initial.session!.accessToken));
+    expect(server.refreshRequests, hasLength(1));
   });
 
   test('刷新令牌被服务端拒绝时清掉本机会话，界面要求重新登录', () async {

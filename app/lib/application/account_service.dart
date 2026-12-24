@@ -725,7 +725,9 @@ class AccountService {
     }
     try {
       final current = await _fresh(session);
-      if (epoch != _epoch ||
+      // 刷新可能已经轮换并保存了令牌，但等待期间撤回联网同意后不能再交给模型。
+      if (!networkAllowed ||
+          epoch != _epoch ||
           _origin != origin ||
           current.serverOrigin != origin) {
         return null;
