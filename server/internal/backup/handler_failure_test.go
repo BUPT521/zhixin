@@ -2,14 +2,18 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -146,6 +150,27 @@ func TestHandlerRejectsMalformedContentHash(t *testing.T) {
 	// 全部被拒之后账号下仍然没有备份。
 	if items := listBackups(t, c, token); len(items) != 0 {
 		t.Fatalf("非法哈希不应留下备份：%+v", items)
+	}
+}
+
+func TestUploadRejectsEmptyBackupBeforeRetention(t *testing.T) {
+	h := NewHandler(NewService(failingStore{}, objectstore.NewMemory(), testMaxBytes, 1, testSchemaVersion), slog.Default())
+	params := api.PostV1BackupsParams{
+		XContentSHA256: fmt.Sprintf("%x", sha256.Sum256(nil)),
+		XSchemaVersion: testSchemaVersion,
+	}
+	for _, length := range []int64{0, -1} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/backups", http.NoBody)
+		req.ContentLength = length
+		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: "u1"}))
+		w := httptest.NewRecorder()
+		h.Upload(w, req, params)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("ContentLength=%d，摘要匹配的空包应在存储前被拒绝，得到 %d", length, w.Code)
+		}
+		if problem := testutil.ReadProblem(t, w.Result()); problem.Code != string(httpx.CodeInvalidRequest) {
+			t.Fatalf("空包应回 invalid_request，得到 %+v", problem)
+		}
 	}
 }
 

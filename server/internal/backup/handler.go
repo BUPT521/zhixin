@@ -73,6 +73,11 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request, params api.Post
 		return
 	}
 	defer spool.Close()
+	// 空包也能通过摘要校验，但无法恢复，登记后还会挤掉旧备份。
+	if spool.Size == 0 {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "backup body must not be empty")
+		return
+	}
 
 	device := ""
 	if params.XDeviceName != nil {
