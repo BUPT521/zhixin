@@ -74,6 +74,7 @@ class _AccountPageState extends State<AccountPage>
   ServerQuota? _quota;
   bool _quotaStale = false;
   List<LocalSpace> _spaces = const [];
+  int _spacesRevision = 0;
   bool _loading = true;
 
   /// 登录卡与找回密码卡之间的切换；验证码发出之后在同一个位置继续输入。
@@ -187,10 +188,11 @@ class _AccountPageState extends State<AccountPage>
         withQuota: allowNetwork,
         allowNetwork: allowNetwork,
       );
+      final revision = _spacesRevision;
       final spaces = await scope.spaces?.list() ?? const <LocalSpace>[];
       if (!mounted) return;
       _update(() {
-        _spaces = spaces;
+        if (revision == _spacesRevision) _spaces = spaces;
         final previous = _snapshot?.session;
         final current = summary.snapshot.session;
         final sameAccount =
@@ -476,15 +478,20 @@ class _AccountPageState extends State<AccountPage>
       destructive: true,
     );
     if (!confirmed || !mounted) return;
-    await _run(
-      AccountAction.deleteLocalSpace,
-      () =>
-          _actions.deleteLocalSpaceById(spaceId: space.id, label: space.label),
-    );
-    // 删掉的是别的空间：当前空间的内容不变，不需要重读；当前空间在应用根里换掉。
-    if (mounted && space.id != scope.spaceId) {
-      unawaited(_load(keepNotice: true));
-    }
+    await _run(AccountAction.deleteLocalSpace, () async {
+      final result = await _actions.deleteLocalSpaceById(
+        spaceId: space.id,
+        label: space.label,
+      );
+      // 删除其他空间不影响当前账号。直接移除该行，避免联网或重算容量失败后仍可点击。
+      if (mounted && !result.failed && space.id != scope.spaceId) {
+        _update(() {
+          _spacesRevision++;
+          _spaces = _spaces.where((item) => item.id != space.id).toList();
+        });
+      }
+      return result;
+    });
   }
 
   /// 改一台设备的别名：输入 0–64 个字符，确定之后保存并刷新列表。

@@ -32,6 +32,18 @@ import 'workspace_support.dart';
 /// 一次换空间请求：退出、删号与清云之后回到本机空间，参数说明是否连数据一起删。
 typedef _SpaceChange = ({String id, bool deleteCurrent});
 
+class _SpaceListWithReadFailure extends AppSpaces {
+  _SpaceListWithReadFailure(super.device);
+
+  bool failRead = false;
+
+  @override
+  Future<List<LocalSpace>> list() async {
+    if (failRead) throw const FileSystemException('无法重新统计本机空间');
+    return super.list();
+  }
+}
+
 void main() {
   registerWorkspaceTests();
 
@@ -191,6 +203,30 @@ void main() {
     }
     expect(current(), value, reason: '自动同步开关要落到 $value');
   }
+
+  testWidgets('删除其他空间后即使无法重新统计容量也立即撤下已删除的入口', (tester) async {
+    final storage = _SpaceListWithReadFailure(spaces.device);
+    spaces = storage;
+    const id = '0123456789abcdef0123456789abcdef';
+    await seedSignedIn(tester);
+    await tester.runAsync(() => storage.open(id, label: '旧空间'));
+    await pumpAccountApp(tester);
+    await openAccountPage(tester);
+    await tapRow(tester, '旧空间');
+    storage.failRead = true;
+    await tester.tap(find.widgetWithText(forui.FButton, '删除本机空间'));
+    await waitFor(tester, find.text('已删除本机空间“旧空间”'));
+    expect(find.text('旧空间'), findsNothing);
+    expect(find.textContaining('（当前）'), findsOneWidget);
+    expect(changes, isEmpty);
+    expect(
+      await tester.runAsync(
+        () => Directory(storage.pathsFor(id).filesDir).exists(),
+      ),
+      isFalse,
+    );
+    await clearToasts(tester);
+  });
 
   testWidgets('本机空间可删，自动同步先关后开要确认，清云与删号要先输密码', (tester) async {
     const otherSpaceId = '0123456789abcdef0123456789abcdef';
