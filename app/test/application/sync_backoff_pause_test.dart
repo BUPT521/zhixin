@@ -16,6 +16,7 @@ import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/data/cloud/sync_preferences_store.dart';
+import 'package:zhixin/domain/models/server_models.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/fake_server.dart';
@@ -63,8 +64,13 @@ Future<_ManualTimer> _waitActive(
 }
 
 void main() {
-  test('连续瞬时失败后暂停再恢复，不会把退避重置回五秒', () async {
-    final server = FakeServer();
+  late FakeServer server;
+  late List<_ManualTimer> timers;
+  late List<Object> failures;
+  late SyncService sync;
+
+  setUp(() async {
+    server = FakeServer();
     final counting = _CountingClient(server.client);
     final dir = await Directory.systemTemp.createTemp('zhixin_backoff_');
     addTearDown(() async {
@@ -88,17 +94,17 @@ void main() {
     );
     await account.setAutoSync(true);
 
-    final timers = <_ManualTimer>[];
+    timers = [];
     Timer timerFactory(Duration delay, void Function() callback) {
       final timer = _ManualTimer(delay, callback);
       timers.add(timer);
       return timer;
     }
 
-    final failures = <Object>[];
+    failures = [];
     final rig = await openTestRig();
     addTearDown(rig.close);
-    final sync = SyncService(
+    sync = SyncService(
       account: account,
       database: rig.db,
       assets: rig.assets,
@@ -117,6 +123,49 @@ void main() {
     await rig.transactions.run(
       (txn) => txn.insertValues('tag', {'id': 'retry', 'name': '重试'}),
     );
+  });
+
+  test('推送已出队但拉取中断时，暂停恢复后仍按原档位拉取', () async {
+    final before = await sync.repo.cursor();
+    var pulls = 0;
+    server.onPull = () async {
+      if (++pulls <= 2) {
+        throw const ServerProblem(code: 'unavailable', status: 503);
+      }
+    };
+    await sync.schedule();
+    _activeTimers(timers).single.fire();
+    final retry = await _waitActive(
+      timers,
+      const Duration(seconds: 5),
+      reason: '推送成功但拉取失败',
+    );
+    expect(await sync.repo.pendingCount(), 0);
+    expect(await sync.repo.pendingAssets(), isEmpty);
+    expect(await sync.repo.cursor(), before);
+    retry.fire();
+    final pending = await _waitActive(
+      timers,
+      const Duration(seconds: 10),
+      reason: '没有待推记录时仍需重试拉取',
+    );
+    await sync.withSyncPaused(() async => expect(pending.isActive, isFalse));
+    final resumed = await _waitActive(
+      timers,
+      const Duration(seconds: 10),
+      reason: '暂停后恢复拉取',
+    );
+    final done = sync.progressEvents.firstWhere((event) => event == null);
+    resumed.fire();
+    await done.timeout(const Duration(seconds: 5));
+    expect(pulls, 3);
+    expect((await sync.repo.cursor()).lastSeq, before.lastSeq + 1);
+    expect((await sync.status()).lastError, isNull);
+    expect(_activeTimers(timers), isEmpty);
+    expect(failures, isEmpty);
+  });
+
+  test('连续瞬时失败后暂停再恢复，不会把退避重置回五秒', () async {
     server.pushFailures = 20;
 
     // 第一次失败之后按五秒重试，第二次按十秒。

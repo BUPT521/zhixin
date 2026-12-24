@@ -466,11 +466,7 @@ class SyncService {
             } catch (_) {
               // 本机再次编辑会使上一轮拉取中止，仍需复查待推记录。
             }
-            if (!valid() ||
-                (await repo.pendingCount() == 0 &&
-                    (await repo.pendingAssets()).isEmpty)) {
-              return;
-            }
+            if (!valid() || !await _hasPendingWork()) return;
             continue;
           }
           if (!await account.autoSync() || !valid()) return;
@@ -483,9 +479,10 @@ class SyncService {
               (info.pendingCommits > 0 ||
                   info.pendingAssets > 0 ||
                   _last == null ||
+                  _nextRetryDelay != null ||
                   _pullRequested)) {
-            // 同步自己写下的游标与回执也会经过提交回调；本机没有新的待推
-            // 变更时，只有首轮、冲突重试或用户回到页面请求更新才拉取远端。
+            // 推送回执可能已经清空待推队列，后续拉取中断仍要按原计划重试。
+            _nextRetryDelay = null;
             await syncNow();
           }
           return;
@@ -567,14 +564,17 @@ class SyncService {
     }
   }
 
-  /// 暂停期间被取消的重试不会自己回来；恢复后还有待推记录时补排一轮。
+  Future<bool> _hasPendingWork() async =>
+      _nextRetryDelay != null ||
+      _pullRequested ||
+      await repo.pendingCount() > 0 ||
+      (await repo.pendingAssets()).isNotEmpty;
+
+  /// 暂停会取消定时器，恢复后补排尚未完成的拉取、推送和附件核对。
   Future<void> _scheduleIfPending() async {
     if (_closed || !_canUseNetwork) return;
     try {
-      if (await repo.pendingCount() == 0 &&
-          (await repo.pendingAssets()).isEmpty) {
-        return;
-      }
+      if (!await _hasPendingWork()) return;
       // 暂停取消的是定时器，不是退避档位：恢复后按当前档位补排。
       await schedule(
         delay: _nextRetryDelay ?? const Duration(seconds: 5),
