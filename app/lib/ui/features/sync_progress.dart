@@ -40,6 +40,9 @@ mixin LiveSyncStatus<T extends StatefulWidget> on State<T> {
   SyncService? _service;
   bool get syncActive => _service?.progress != null;
 
+  /// 新一轮可能来自后台或另一个页面，上一轮手动同步的失败提示不再适用。
+  void onSyncStarted();
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -51,8 +54,10 @@ mixin LiveSyncStatus<T extends StatefulWidget> on State<T> {
         .map((e) => e != null)
         .distinct()
         .listen((active) async {
-          if (!mounted) return;
-          setState(() {});
+          if (!mounted || service != _service) return;
+          setState(() {
+            if (active) onSyncStarted();
+          });
           if (active) return;
           try {
             final latest = await service.status();

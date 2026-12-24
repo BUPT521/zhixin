@@ -135,6 +135,16 @@ void main() {
     await openAccountPage(tester);
     await waitFor(tester, find.text('上次失败'), rounds: 150);
     expect(find.text('上次失败'), findsOneWidget);
+
+    // 从页面外重试成功，两张卡都应清除上次失败的状态，原页不再显示旧的重试提示。
+    await tester.runAsync(() => scope!.accountServices.sync.syncNow());
+    await waitFor(tester, find.text('空闲'), rounds: 150);
+    expect(find.text('上次失败'), findsNothing);
+    navigator.currentState!.pop();
+    await settle(tester);
+    await waitFor(tester, find.text('已同步'), rounds: 150);
+    expect(find.textContaining('已接收的记录仍可使用'), findsNothing);
+    expect(find.text('重试'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

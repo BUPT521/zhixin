@@ -74,6 +74,14 @@ class _MinePageState extends State<MinePage>
   VoidCallback? _noticeRetry;
   bool _noticeFromSync = false;
 
+  @override
+  void onSyncStarted() {
+    if (!_noticeFromSync) return;
+    _notice = null;
+    _noticeRetry = null;
+    _noticeFromSync = false;
+  }
+
   String? get _visibleNotice {
     final notice = _notice;
     if (notice == null) return null;
