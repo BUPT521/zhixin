@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,8 +7,8 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:zhixin/ui/shared/image_preview.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/image_preview.dart';
 
 import '../support/counting_animation.dart';
 
@@ -138,5 +139,107 @@ void main() {
       closeTo(2.5, 1e-9),
       reason: '双击放大停在 2.5 倍，与改动前的终点一致',
     );
+  });
+
+  testWidgets('缩略图重载前清除对应解码尺寸的缓存', (tester) async {
+    final images = StreamController<String>.broadcast(sync: true);
+    addTearDown(images.close);
+    final file = File('thumbnail.png');
+    final thumbnail = ResizeImage(FileImage(file), width: 80);
+    final key = await thumbnail.obtainKey(ImageConfiguration.empty);
+    final cache = PaintingBinding.instance.imageCache;
+    cache.putIfAbsent(
+      key,
+      () => OneFrameImageStreamCompleter(Completer<ImageInfo>().future),
+    );
+    addTearDown(() => cache.evict(key));
+    expect(cache.containsKey(key), isTrue);
+    await tester.pumpWidget(
+      _host(
+        CachedImageFile(
+          path: file.path,
+          images: images.stream,
+          cacheWidth: 80,
+          builder: (_, revision) => Text('第 $revision 次刷新'),
+        ),
+      ),
+    );
+    images.add(file.path);
+    await tester.pumpAndSettle();
+    expect(cache.containsKey(key), isFalse);
+    expect(find.text('第 1 次刷新'), findsOneWidget);
+  });
+
+  testWidgets('缓存写入事件到达后只重新加载匹配路径的图片', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('zhixin-cached-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final target = p.join(dir.path, 'late.png');
+    final other = p.join(dir.path, 'other.png');
+    final images = StreamController<String>.broadcast(sync: true);
+    addTearDown(images.close);
+    final revisions = <int>[];
+    final loaded = Completer<void>();
+
+    await tester.pumpWidget(
+      _host(
+        CachedImageFile(
+          path: target,
+          images: images.stream,
+          builder: (context, revision) {
+            revisions.add(revision);
+            return Image.file(
+              File(target),
+              key: ValueKey('$target#$revision'),
+              width: 120,
+              height: 90,
+              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                if ((frame != null || wasSynchronouslyLoaded) &&
+                    !loaded.isCompleted) {
+                  loaded.complete();
+                }
+                return child;
+              },
+              errorBuilder: (_, _, _) => const ImagePlaceholder(
+                width: 120,
+                height: 90,
+                label: '本机没有这张原图',
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    expect(find.byType(ImagePlaceholder), findsOneWidget);
+    expect(revisions, [0]);
+
+    // 无关路径的缓存事件不触发本图重建或换键。
+    images.add(other);
+    await tester.pump();
+    expect(revisions, [0]);
+
+    // 文件落盘后收到匹配路径事件，重新解析并完成首帧解码。
+    File(target).writeAsBytesSync(
+      img.encodePng(img.Image(width: 8, height: 8)),
+      flush: true,
+    );
+    images.add(target);
+    await tester.pump();
+    for (var i = 0; i < 40 && !loaded.isCompleted; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+    }
+    expect(loaded.isCompleted, isTrue, reason: '缓存写入事件后应完成图片解码并渲染首帧');
+    expect(revisions, [0, 1]);
+    expect(tester.widget<Image>(find.byType(Image)).key, ValueKey('$target#1'));
+    expect(find.byType(ImagePlaceholder), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    PaintingBinding.instance.imageCache.clear();
   });
 }

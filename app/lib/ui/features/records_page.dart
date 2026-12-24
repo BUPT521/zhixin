@@ -189,7 +189,14 @@ class _RecordsPageState extends State<RecordsPage>
   String? _discussionNotice;
   String? _materialsNotice;
 
-  /// 导入进行中的状态：忙碌时禁用导入入口并在材料页签上方画一条进度线。
+  /// 题目与讨论翻页各自的状态：失败说明留在列表末尾，不换掉已读内容。
+  bool _loadingMoreQuestions = false;
+  String? _questionsMoreNotice;
+  int _questionRequest = 0;
+  String? _discussionMoreNotice;
+
+  /// 选文件、读取内容、确认标签期间也不能重复打开菜单，进度线只在写入时显示。
+  bool _importFlowActive = false;
   bool _importingDocument = false;
   bool _importingPaste = false;
   bool _importingPdf = false;
@@ -350,6 +357,10 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 标签、筛选与整库恢复之后重置全部页签：重新订阅第一页并清掉错误说明。
   void _reload() {
+    _questionRequest++;
+    _loadingMoreQuestions = false;
+    _questionsMoreNotice = null;
+    _discussionMoreNotice = null;
     _questionLimit = _pageSize;
     _paged.reset(notify: false);
     setState(() {
@@ -368,11 +379,59 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 掌握度、标签与到期变化只重读题目，讨论与材料保持原来的订阅。
   void _reloadQuestions({bool more = false}) {
-    _questionLimit = more ? _questionLimit + _pageSize : _pageSize;
+    if (more) {
+      unawaited(_loadMoreQuestions());
+      return;
+    }
+    _questionRequest++;
+    _loadingMoreQuestions = false;
+    _questionsMoreNotice = null;
+    _questionLimit = _pageSize;
     setState(() {
       _notice = null;
       _stream = _createQuestionsStream();
     });
+  }
+
+  /// 继续读下一页题目：请求失败时保留已读题目与原订阅，只在末尾提示重试。
+  Future<void> _loadMoreQuestions() async {
+    if (_loadingMoreQuestions || !_moreQuestions) return;
+    final nextLimit = _questionLimit + _pageSize;
+    final request = ++_questionRequest;
+    setState(() {
+      _loadingMoreQuestions = true;
+      _questionsMoreNotice = null;
+    });
+    try {
+      final page = await AppScope.of(context).chat.learning.recordsView(
+        filter: _questionFilter,
+        limit: nextLimit + 1,
+        dueFilter: _due,
+      );
+      if (!mounted || request != _questionRequest) return;
+      setState(() {
+        _questionLimit = nextLimit;
+        _view = page;
+        _loadingMoreQuestions = false;
+        _questionsMoreNotice = null;
+        _stream = _createQuestionsStream();
+      });
+    } catch (error, stack) {
+      if (!mounted || request != _questionRequest) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取更多题目',
+        kind: 'records_questions_more',
+        kept: '当前筛选和已经读出的题目保持不变',
+        next: retryInline,
+      );
+      setState(() {
+        _loadingMoreQuestions = false;
+        _questionsMoreNotice = message;
+      });
+    }
   }
 
   /// 题目一屏到达：更新标签与标签选项，处理新建标签后的选中，再校对当前标签。
@@ -420,6 +479,7 @@ class _RecordsPageState extends State<RecordsPage>
   /// 讨论第一页到达：换掉屏幕上的一屏，上一次的失败说明随之收起。
   void _onDiscussions(RecordsView view) {
     _discussionNotice = null;
+    _discussionMoreNotice = null;
     if (_paged.setFirst(view.records)) unawaited(_reloadOlder());
   }
 
@@ -462,6 +522,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 继续读下一页讨论；筛选条件与排序键不变，不会重复或漏掉记录。
   Future<void> _loadMore() async {
+    _discussionMoreNotice = null;
     await _paged.loadMore((limit, anchor) async {
       // 起点是已经读到的最后一条：按 (updated_at, id) 游标继续，写入与翻页并发
       // 时也不会因为行号移动而跳行。
@@ -478,9 +539,9 @@ class _RecordsPageState extends State<RecordsPage>
       action: '读取更多讨论',
       kind: 'records_discussions_more',
       kept: '已经读出的内容保持不变',
-      next: '可以再点一次继续读取',
+      next: retryInline,
     );
-    showToast(context, message);
+    setState(() => _discussionMoreNotice = message);
   }
 
   /// 切到这一栏时接着订阅；常驻页签的内容不重读。
@@ -1063,7 +1124,15 @@ class _RecordsPageState extends State<RecordsPage>
                 children: [
                   const Text(tabLearning),
                   SizedBox(width: theme.space.lg),
-                  SizedBox(width: 264, child: tabBar),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 220,
+                        maxWidth: 340,
+                      ),
+                      child: tabBar,
+                    ),
+                  ),
                 ],
               )
             : const Text(tabLearning),
@@ -1280,11 +1349,21 @@ class _RecordsPageState extends State<RecordsPage>
                         itemCount: questions.length + (_moreQuestions ? 1 : 0),
                         itemBuilder: (context, index) =>
                             index == questions.length
-                            ? LoadMoreFooter(
-                                label: '读取更多题目',
-                                loading: loading,
-                                onPressed: () => _reloadQuestions(more: true),
-                              )
+                            ? (_questionsMoreNotice != null
+                                  ? Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: theme.space.sm,
+                                      ),
+                                      child: InlineNotice(
+                                        message: _questionsMoreNotice!,
+                                        onRetry: _loadMoreQuestions,
+                                      ),
+                                    )
+                                  : LoadMoreFooter(
+                                      label: '读取更多题目',
+                                      loading: _loadingMoreQuestions,
+                                      onPressed: _loadMoreQuestions,
+                                    ))
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -1606,9 +1685,16 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 点击标题栏加号：新建笔记、粘贴原文，或从 Word、PDF、PPT 文件导入。
   Future<void> _showImportMenu() async {
-    if (_importingDocument || _importingPaste || _importingPdf || _savingNote) {
-      return;
+    if (_importFlowActive) return;
+    _importFlowActive = true;
+    try {
+      await _chooseImport();
+    } finally {
+      _importFlowActive = false;
     }
+  }
+
+  Future<void> _chooseImport() async {
     final choice = await showZhixinSheet<_MaterialImportChoice>(
       context: context,
       title: '材料与笔记',
@@ -1892,7 +1978,6 @@ class _RecordsPageState extends State<RecordsPage>
     final scope = AppScope.of(context);
     final service = scope.library.material;
     final epoch = service.dataEpoch;
-    setState(() => _importingDocument = true);
     try {
       final file = await FilePicker.pickFile(
         dialogTitle: '选择文本或 Markdown 文件',
@@ -1914,6 +1999,8 @@ class _RecordsPageState extends State<RecordsPage>
         note: '${file.name}，共 ${document.pages.length} 页。',
       );
       if (choice == null || !mounted) return;
+      // 选完文件、确认标签之后才写入，进度只覆盖写入这一段。
+      setState(() => _importingDocument = true);
       final title = file.name
           .replaceFirst(RegExp(r'\.(txt|md)$', caseSensitive: false), '')
           .trim();
@@ -2156,6 +2243,15 @@ class _RecordsPageState extends State<RecordsPage>
         itemCount: rows.length + (_paged.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index == rows.length) {
+            if (_paged.loadMoreFailed && _discussionMoreNotice != null) {
+              return Padding(
+                padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+                child: InlineNotice(
+                  message: _discussionMoreNotice!,
+                  onRetry: _loadMore,
+                ),
+              );
+            }
             return LoadMoreFooter(
               label: '读取更早的讨论',
               loading: _paged.loadingMore,
@@ -2319,9 +2415,7 @@ class _RecordsPageState extends State<RecordsPage>
   /// 删除题目：题目移入回收站，历史作答与标签关联保留在库里。
   Future<void> _deleteQuestion(Question question) async {
     final stem = question.stem.trim();
-    final title = stem.isEmpty
-        ? '这道题'
-        : (stem.length > 20 ? '${stem.substring(0, 20)}…' : stem);
+    final title = stem.isEmpty ? '这道题' : truncateCodePoints(stem, 20);
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$title」',

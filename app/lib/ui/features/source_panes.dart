@@ -21,10 +21,14 @@ class SourcePanes extends StatefulWidget {
 }
 
 class SourcePanesState extends State<SourcePanes> {
-  final _draft = TextEditingController();
+  // 切换引用时各材料保留自己的提问，关闭当前分栏时一并释放。
+  final _drafts = <String, TextEditingController>{};
+
   @override
   void dispose() {
-    _draft.dispose();
+    for (final draft in _drafts.values) {
+      draft.dispose();
+    }
     super.dispose();
   }
 
@@ -80,7 +84,7 @@ class SourcePanesState extends State<SourcePanes> {
                   quote: _quote,
                   verified: _verified,
                   jump: _jump,
-                  draft: _draft,
+                  draft: _drafts.putIfAbsent(id, TextEditingController.new),
                   onPage: (n) {
                     if (!mounted) return;
                     setState(() {

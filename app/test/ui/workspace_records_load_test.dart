@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart' hide Material;
@@ -231,6 +234,33 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('选择文本期间不能重复导入，取消后可再次打开菜单', (tester) async {
+    final previous = FilePickerPlatform.instance;
+    addTearDown(() => FilePickerPlatform.instance = previous);
+    final picker = _PendingTextPicker();
+    FilePickerPlatform.instance = picker;
+    await openApp(tester, size: const Size(390, 1400));
+    await openLibrary(tester);
+    await selectTab(tester, recordsTabMaterials);
+    final add = find.byKey(const ValueKey('records-add-entry'));
+    final text = find.byKey(const ValueKey('material-import-text'));
+    await tester.tap(add);
+    await settle(tester);
+    await tester.ensureVisible(text);
+    await tester.tap(text);
+    await settle(tester);
+    expect(picker.started, isTrue);
+    expect(find.bySemanticsLabel('正在处理'), findsNothing);
+    await tester.tap(add);
+    await settle(tester);
+    expect(find.text('新建笔记'), findsNothing);
+    picker.result.complete(null);
+    await settle(tester);
+    await tester.tap(add);
+    await settle(tester);
+    expect(find.text('新建笔记'), findsOneWidget);
+  });
+
   testWidgets('讨论翻页失败保留已读内容并说明，再点一次读到最早一条', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     await tester.runAsync(() async {
@@ -260,33 +290,32 @@ void main() {
     expect(rowsBefore, greaterThan(30));
 
     // 只让带游标的续读失败；第一页与已经读出的内容照常。滚到列表底部，
-    // 自动续读在这里失败，底部那枚读取入口留在原地等用户再点一次。
+    // 自动续读在这里失败，列表末尾持久展示错误说明与“重试”。
     final realLearning = scope!.chat.learning;
     replaceServices(learning: _FailingPagingLearningService(realLearning));
     for (var round = 0; round < 12; round++) {
-      if (find.text('读取更早的讨论').evaluate().isNotEmpty &&
-          find.textContaining('读取更多讨论没有完成').evaluate().isNotEmpty) {
+      if (find.textContaining('读取更多讨论没有完成').evaluate().isNotEmpty &&
+          find.widgetWithText(forui.FButton, '重试').evaluate().isNotEmpty) {
         break;
       }
       await tester.drag(list, const Offset(0, -400));
       await settleFrames(tester, scope, rounds: 4);
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.textContaining('读取更多讨论没有完成'), findsWidgets);
-    expect(find.textContaining('已经读出的内容保持不变'), findsWidgets);
+    expect(find.textContaining('读取更多讨论没有完成'), findsOneWidget);
+    expect(find.textContaining('已经读出的内容保持不变'), findsOneWidget);
+    expect(find.text('读取更早的讨论'), findsNothing);
     expect(rowCount(), rowsBefore, reason: '翻页失败不改已经读出的行');
     expect(find.text('分页讨论 01'), findsNothing);
 
-    // 修好之后点底部那枚入口：接着上一次的位置读到最早一条。先收掉提示条，
-    // 它挂在页面底部，会挡住这枚入口。
-    await clearToasts(tester);
-    expect(find.text('读取更早的讨论'), findsOneWidget);
+    // 修好之后点末尾“重试”：接着上一次的位置读到最早一条。
     replaceServices(learning: realLearning);
-    await tester.tap(find.text('读取更早的讨论'));
+    await tester.tap(find.widgetWithText(forui.FButton, '重试'));
     await pumpUntil(tester, find.text('分页讨论 01'));
     // 第二页接在第一页后面：多出一行与它的分隔线，底部那枚入口随之收起。
     expect(rowCount(), rowsBefore + 1, reason: '第二页接在第一页后面');
     expect(find.text('读取更早的讨论'), findsNothing);
+    expect(find.textContaining('读取更多讨论没有完成'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -493,6 +522,29 @@ SearchEntry _entry(String query) => SearchEntry(
   ],
   localRank: 1,
 );
+
+class _PendingTextPicker extends FilePickerPlatform {
+  final result = Completer<PlatformFile?>();
+  bool started = false;
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) {
+    started = true;
+    return result.future;
+  }
+}
 
 /// 学习服务替身：三个页签共用的记录读取失败，其余访问照常转发。
 class _FailingRecordsLearningService extends LearningService {

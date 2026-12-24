@@ -177,7 +177,7 @@ Future<String> _importText({
 }) async {
   final document = await TextImport.read(file.name, file.readAsByteStream());
   if (material.dataEpoch != epoch) {
-    throw const UserFailure('数据版本已变更，请重新选择文件');
+    throw const UserFailure('当前本机记录已切换或更新，请重新选择文件');
   }
   return material.importMaterial(
     title: title,

@@ -38,7 +38,7 @@ abstract final class InterfaceWarmup {
     );
     final title = TextPainter(
       text: const TextSpan(
-        text: '数据版本与用户须知',
+        text: '学习记录与用户须知',
         style: TextStyle(
           fontSize: 26,
           height: 1.3,

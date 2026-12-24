@@ -96,6 +96,18 @@ class _AccountPageState extends State<AccountPage>
   /// 失败说明旁边可用的重试动作；成功说明与不需要重试的说明为空。
   VoidCallback? _noticeRetry;
 
+  /// 当前失败说明是否来自同步操作；同步卡已经展示 `lastError` 时不再重复显示。
+  bool _noticeFromSync = false;
+
+  String? get _visibleNotice {
+    final notice = _notice;
+    if (notice == null) return null;
+    if (_noticeFromSync && !syncActive && syncStatus?.lastError != null) {
+      return null;
+    }
+    return notice;
+  }
+
   /// 本机设备标识：设备一节按它给这一行标“本机”（ADR-0048）。
   String? _localDeviceId;
 
@@ -184,6 +196,11 @@ class _AccountPageState extends State<AccountPage>
         if (!summary.sync.syncing || syncActive) syncStatus = summary.sync;
         _localDeviceId = summary.localDeviceId;
         _loading = false;
+        if (!keepNotice && _noticeRetry == _load) {
+          _notice = null;
+          _noticeRetry = null;
+          _noticeFromSync = false;
+        }
       });
     } catch (error, stack) {
       if (!mounted) return;
@@ -193,6 +210,8 @@ class _AccountPageState extends State<AccountPage>
       }
       _update(() {
         _loading = false;
+        _noticeFromSync = false;
+        _noticeRetry = _load;
         _notice = describeFailure(
           context,
           error,
@@ -200,18 +219,24 @@ class _AccountPageState extends State<AccountPage>
           action: '读取账号状态',
           kind: 'account_load',
           kept: '本机记录与登录状态没有改动',
-          next: retryLater,
+          next: retryInline,
         );
       });
     }
   }
 
-  void _report(String message, {bool failed = false, VoidCallback? retry}) {
+  void _report(
+    String message, {
+    bool failed = false,
+    VoidCallback? retry,
+    bool fromSync = false,
+  }) {
     // 一次性的结果只给短提示：它不占版面，也不会在页面上留到下一次操作。
     if (!failed) {
       _update(() {
         _notice = null;
         _noticeRetry = null;
+        _noticeFromSync = false;
       });
       showToast(context, message);
       return;
@@ -219,6 +244,7 @@ class _AccountPageState extends State<AccountPage>
     _update(() {
       _notice = message;
       _noticeRetry = retry;
+      _noticeFromSync = fromSync;
     });
   }
 
@@ -259,6 +285,7 @@ class _AccountPageState extends State<AccountPage>
         result.message,
         failed: result.failed,
         retry: result.failed ? retry : null,
+        fromSync: action == AccountAction.sync,
       );
       if (result.reload) await _load(keepNotice: true);
     } catch (error, stack) {
@@ -276,6 +303,7 @@ class _AccountPageState extends State<AccountPage>
         ),
         failed: true,
         retry: retry,
+        fromSync: action == AccountAction.sync,
       );
       // 发送验证码被限流时要按服务端给的秒数继续禁用按钮。
       _actions.cooldownFrom(error);
@@ -315,7 +343,7 @@ class _AccountPageState extends State<AccountPage>
     if (!mounted) return null;
     ZhixinHaptics.medium();
     return AccountActionResult.ok(syncResultNotice(result), reload: true);
-  });
+  }, retry: _syncNow);
 
   Future<void> _logout() async {
     if (_state.busy) return;

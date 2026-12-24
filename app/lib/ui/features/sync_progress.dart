@@ -73,16 +73,25 @@ mixin LiveSyncStatus<T extends StatefulWidget> on State<T> {
 }
 
 class SyncProgressLine extends StatelessWidget {
-  const SyncProgressLine({super.key, this.attachmentsOnly = false});
+  const SyncProgressLine({
+    super.key,
+    this.attachmentsOnly = false,
+    @visibleForTesting this.events,
+    @visibleForTesting this.initial,
+  });
   final bool attachmentsOnly;
+  final Stream<SyncProgress?>? events;
+  final SyncProgress? initial;
 
   @override
   Widget build(BuildContext context) {
-    final service = AppScope.of(context).accountServices.sync;
+    final service = events == null
+        ? AppScope.of(context).accountServices.sync
+        : null;
     final theme = context.zhixin;
     return StreamBuilder<SyncProgress?>(
-      stream: service.progressEvents,
-      initialData: service.progress,
+      stream: events ?? service!.progressEvents,
+      initialData: events == null ? service!.progress : initial,
       builder: (context, snapshot) {
         final value = snapshot.data;
         if (value == null ||

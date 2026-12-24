@@ -43,13 +43,14 @@ extension _AccountSections on _AccountPageState {
     final snapshot = _snapshot;
     final signedIn = snapshot?.signedIn ?? false;
     final focused = _focusedReset;
-    final firstSection = _notice == null;
+    final visibleNotice = _visibleNotice;
+    final firstSection = visibleNotice == null;
     return ListView(
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
-        if (_notice case final notice?)
+        if (visibleNotice case final notice?)
           InlineNotice(message: notice, onRetry: _noticeRetry),
         // 未登录时这一页先给登录入口，本机空间与说明都排在它下面：用户从“我的”
         // 点进来是要登录，不是来管理数据的。登录之后才按账号页原来的顺序，
@@ -105,7 +106,7 @@ extension _AccountSections on _AccountPageState {
     if (!NetworkAllowedScope.of(context)) return _localModeOnly(context);
     // 页头已经是“登录”或“找回密码”，这里不再放一条同名节标题，只留一句说明。
     return [
-      if (_notice != null) SizedBox(height: theme.space.md),
+      if (_visibleNotice != null) SizedBox(height: theme.space.md),
       Text(
         _showReset
             ? '向已经登记的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
@@ -327,7 +328,7 @@ extension _AccountSections on _AccountPageState {
   List<Widget> _localModeOnly(BuildContext context) {
     final theme = context.zhixin;
     return [
-      if (_notice != null) SizedBox(height: theme.space.md),
+      if (_visibleNotice != null) SizedBox(height: theme.space.md),
       Text(
         '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
         style: theme.text.bodySmall.copyWith(
@@ -366,7 +367,7 @@ extension _AccountSections on _AccountPageState {
     final canSync = !_state.busy && networkAllowed && !syncActive;
     return [
       if (!networkAllowed) ...[
-        if (_notice != null) SizedBox(height: theme.space.md),
+        if (_visibleNotice != null) SizedBox(height: theme.space.md),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
@@ -392,7 +393,7 @@ extension _AccountSections on _AccountPageState {
       ],
       SectionHeading(
         title: '账号',
-        first: _notice == null && networkAllowed,
+        first: _visibleNotice == null && networkAllowed,
         subtitle: '一个账号对应一个人的学习数据；退出登录不删除云端数据。',
         action: const StatusTag('已登录', tone: TagTone.accent),
       ),
@@ -467,11 +468,13 @@ extension _AccountSections on _AccountPageState {
                 const SyncProgressLine()
               else
                 Text(_syncSummary(sync), style: theme.text.bodyMedium),
-              if (!syncActive && (sync?.pendingAssets ?? 0) > 0)
+              if (!syncActive && (sync?.pendingAssets ?? 0) > 0) ...[
+                SizedBox(height: theme.space.xs),
                 Text(
                   '还有 ${sync!.pendingAssets} 个附件待核对，已接收的记录可以继续使用。',
                   style: theme.text.bodySmall,
                 ),
+              ],
               if (sync?.restoreNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(

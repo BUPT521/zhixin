@@ -104,12 +104,5 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
-        <!-- Android 11 起要先声明，语音识别服务才找得到（02 第 5 章）。 -->
-        <intent>
-            <action android:name="android.speech.RecognitionService"/>
-        </intent>
-        <intent>
-            <action android:name="android.speech.action.RECOGNIZE_SPEECH"/>
-        </intent>
     </queries>
 </manifest>

@@ -443,14 +443,30 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     final index = content.toLowerCase().indexOf(query.toLowerCase());
     if (index < 0) return content;
     const radius = 60;
-    final start = index > radius ? index - radius : 0;
-    final end = index + query.length + radius < content.length
+    var start = index > radius ? index - radius : 0;
+    var end = index + query.length + radius < content.length
         ? index + query.length + radius
         : content.length;
+    // 避开 UTF-16 代理对中间位置，防止截断数学符号或表情字符。
+    if (start > 0 &&
+        start < content.length &&
+        _isLowSurrogate(content.codeUnitAt(start)) &&
+        _isHighSurrogate(content.codeUnitAt(start - 1))) {
+      start--;
+    }
+    if (end > 0 &&
+        end < content.length &&
+        _isLowSurrogate(content.codeUnitAt(end)) &&
+        _isHighSurrogate(content.codeUnitAt(end - 1))) {
+      end++;
+    }
     final text = content
         .substring(start, end)
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return '${start > 0 ? '…' : ''}$text${end < content.length ? '…' : ''}';
   }
+
+  static bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
+  static bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
 }

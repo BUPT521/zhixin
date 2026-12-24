@@ -229,46 +229,60 @@ class _ContextPill extends StatelessWidget {
     final bg = active ? colors.primarySoft : colors.surfaceContainerHigh;
     final fg = active ? colors.primary : colors.onSurfaceVariant;
 
-    return PressFeedback.scale(
+    return Semantics(
+      button: true,
+      selected: active,
       enabled: onTap != null,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: Colors.transparent,
-          onTap: onTap == null
-              ? null
-              : () {
-                  ZhixinHaptics.selection();
-                  onTap!();
-                },
-          borderRadius: theme.radius.pill,
-          child: AnimatedContainer(
-            duration: context.motionOf(theme.motion.fast),
-            curve: theme.motion.move,
-            padding: EdgeInsets.symmetric(
-              horizontal: theme.space.sm + 3,
-              vertical: 6,
-            ),
-            decoration: ShapeDecoration(
-              color: bg,
-              shape: RoundedSuperellipseBorder(borderRadius: theme.radius.pill),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 14, color: fg),
-                const SizedBox(width: 5),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 160),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.labelMedium.copyWith(color: fg),
+      label: label,
+      excludeSemantics: true,
+      child: PressFeedback.scale(
+        enabled: onTap != null,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: onTap == null
+                ? null
+                : () {
+                    ZhixinHaptics.selection();
+                    onTap!();
+                  },
+            borderRadius: theme.radius.pill,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Center(
+                child: AnimatedContainer(
+                  duration: context.motionOf(theme.motion.fast),
+                  curve: theme.motion.move,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: theme.space.sm + 3,
+                    vertical: 6,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: bg,
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: theme.radius.pill,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 14, color: fg),
+                      const SizedBox(width: 5),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.labelMedium.copyWith(color: fg),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ),

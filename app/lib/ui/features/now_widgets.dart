@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -722,11 +724,35 @@ class NowStarterTile extends StatelessWidget {
 }
 
 /// 首读骨架：待办与最近讨论的几根灰条，不套卡片，避免读之前先闪一整屏空框。
-class NowSkeleton extends StatelessWidget {
+/// 首次读取超过 180 毫秒才显示骨架，结果到达或离开页面立即取消（02 第 4.1 节）。
+class NowSkeleton extends StatefulWidget {
   const NowSkeleton({super.key});
 
   @override
+  State<NowSkeleton> createState() => _NowSkeletonState();
+}
+
+class _NowSkeletonState extends State<NowSkeleton> {
+  late final Timer _delay;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _delay = Timer(const Duration(milliseconds: 180), () {
+      if (mounted) setState(() => _visible = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _delay.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
     final theme = context.zhixin;
     final color = theme.colors.skeleton;
     Widget bar(double width, double height) => Container(

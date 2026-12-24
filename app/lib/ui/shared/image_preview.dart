@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show lerpDouble;
 
@@ -9,6 +10,87 @@ import 'space_switch_guard.dart';
 import '../../app_scope.dart';
 import '../design/theme.dart';
 import '../design/zhixin_toast.dart';
+
+/// 监听图片缓存写入事件，只在这张图片写入本机后再重新解析文件（ADR-0174）。
+///
+/// 订阅随 [path] 或 [AppScope] 的同步服务变化重建，避免在每次 `build` 里
+/// 重新包一层 `where` 流。
+class CachedImageFile extends StatefulWidget {
+  const CachedImageFile({
+    super.key,
+    required this.path,
+    required this.builder,
+    this.images,
+    this.cacheWidth,
+  });
+
+  final String path;
+  final Widget Function(BuildContext context, int revision) builder;
+
+  /// 可选的缓存写入流；不传时读取 [AppScope] 里同步服务的 `cachedImages`。
+  final Stream<String>? images;
+
+  /// 若调用方通过 `cacheWidth` 解码缩略图，刷新时一并清掉对应的缩放缓存项。
+  final int? cacheWidth;
+
+  @override
+  State<CachedImageFile> createState() => _CachedImageFileState();
+}
+
+class _CachedImageFileState extends State<CachedImageFile> {
+  Stream<String>? _source;
+  StreamSubscription<String>? _subscription;
+  int _revision = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resubscribe();
+  }
+
+  @override
+  void didUpdateWidget(covariant CachedImageFile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path ||
+        !identical(oldWidget.images, widget.images)) {
+      if (oldWidget.path != widget.path) _revision = 0;
+      _resubscribe();
+    }
+  }
+
+  void _resubscribe() {
+    final next =
+        widget.images ??
+        AppScope.maybeOf(context)?.accountServices.sync.cachedImages;
+    if (identical(_source, next) && (_subscription != null || next == null)) {
+      return;
+    }
+    unawaited(_subscription?.cancel());
+    _source = next;
+    _subscription = next?.listen((ready) async {
+      if (!mounted || ready != widget.path) return;
+      final provider = FileImage(File(ready));
+      // 缩略图的缓存键由 ResizeImage 生成，与原图的 FileImage 不同。
+      await Future.wait([
+        provider.evict(),
+        if (widget.cacheWidth case final width?)
+          ResizeImage(provider, width: width).evict(),
+      ]);
+      if (mounted && ready == widget.path && identical(_source, next)) {
+        setState(() => _revision++);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _revision);
+}
 
 /// 本机图片缩略图：按显示尺寸解码，读不到文件时换成同尺寸的统一占位。
 ///
@@ -35,15 +117,14 @@ class ImageThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context)).round();
-    // 记录可能早于图片到达。仅在这张图片写入缓存后重新解析文件。
-    final images = AppScope.maybeOf(context)?.accountServices.sync.cachedImages;
     return ClipRSuperellipse(
       borderRadius: context.zhixin.radius.control,
-      child: StreamBuilder<String>(
-        stream: images?.where((ready) => ready == path),
-        builder: (context, snapshot) => Image.file(
+      child: CachedImageFile(
+        path: path,
+        cacheWidth: cacheWidth,
+        builder: (context, revision) => Image.file(
           File(path),
-          key: ValueKey(snapshot.data),
+          key: ValueKey('$path#$revision'),
           width: width,
           height: height,
           cacheWidth: cacheWidth,

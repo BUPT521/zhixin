@@ -19,6 +19,7 @@ import '../../domain/models/server_models.dart' show ServerProblem;
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
+import '../shared/image_preview.dart' show CachedImageFile;
 import '../shared/live_view.dart';
 import '../shared/refine_notice.dart';
 import 'material_find_controller.dart';
@@ -1281,7 +1282,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  /// 页面图像：材料页图按内容哈希存在 assets 目录里，读不到时只留一句说明。
+  /// 页面图像：材料页图按内容哈希存在 assets 目录里，下载完成后随缓存事件重载。
   Widget _pageImage(
     BuildContext context,
     ZhixinTheme theme,
@@ -1294,16 +1295,20 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       label: '第 $pageNo 页的图片',
       child: ClipRSuperellipse(
         borderRadius: theme.radius.control,
-        child: Image.file(
-          File(path),
-          width: double.infinity,
-          fit: BoxFit.fitWidth,
-          errorBuilder: (context, error, stack) => Padding(
-            padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-            child: Text(
-              '这一页的图片没有保存到本机。',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
+        child: CachedImageFile(
+          path: path,
+          builder: (context, revision) => Image.file(
+            File(path),
+            key: ValueKey('$path#$revision'),
+            width: double.infinity,
+            fit: BoxFit.fitWidth,
+            errorBuilder: (context, error, stack) => Padding(
+              padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+              child: Text(
+                '这一页的图片没有保存到本机。',
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
               ),
             ),
           ),

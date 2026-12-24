@@ -267,6 +267,48 @@ void main() {
     await pumpUntil(tester, find.text('2 / 3 页'));
   });
 
+  testWidgets('宽屏切换引用与改选材料时各自保留未发送的提问', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final first = await seedMaterial(tester);
+    final second = await seedMaterial(tester);
+    final selection = ValueNotifier(first);
+    addTearDown(selection.dispose);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => ValueListenableBuilder<String>(
+              valueListenable: selection,
+              builder: (_, id, _) => SourcePanes(
+                materialId: id,
+                page: 1,
+                child: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        );
+    await settle(tester);
+    await pumpUntil(tester, find.text('1 / 3 页'));
+    TextEditingController draft() => tester
+        .widget<MaterialDetailPage>(find.byType(MaterialDetailPage))
+        .draft!;
+    final panes = tester.state<SourcePanesState>(find.byType(SourcePanes));
+    draft().text = '第一份材料的问题';
+    expect(panes.locate(second, 2), isTrue);
+    await settle(tester);
+    expect(draft().text, isEmpty);
+    draft().text = '第二份材料的问题';
+    selection.value = second;
+    await settle(tester);
+    expect(draft().text, '第二份材料的问题');
+    selection.value = first;
+    await settle(tester);
+    expect(draft().text, '第一份材料的问题');
+    expect(panes.locate(second, 3), isTrue);
+    await settle(tester);
+    expect(draft().text, '第二份材料的问题');
+  });
+
   testWidgets('同一材料由右侧改选另一页后左栏也定位到新页', (tester) async {
     await openApp(tester, size: const Size(1200, 900));
     final id = await seedMaterial(tester);

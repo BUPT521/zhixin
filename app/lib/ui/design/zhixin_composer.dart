@@ -117,12 +117,13 @@ class ComposerFrame extends StatelessWidget {
   }
 }
 
-/// 输入条里的一行：图片入口、无边框输入框、语音入口与发送按钮。
+/// 输入条里的一行：添加内容入口、无边框输入框与发送按钮。
 ///
-/// 输入框默认单行 44 高并垂直居中，文字变多时向上长到五行，左右功能按钮与发送按钮
-/// 保持贴底。左侧图片入口与语音入口取次要文字色、圆形点击反馈；发送按钮采用与外框
-/// 同心的 40 见方圆形主色按钮：正在发送时换成停止生成，[onSend] 为空时不可点。
-/// 首页与讨论页的差别只在传进来的回调与上方附加行，这一行本身不再各写一份。
+/// 输入框默认单行 44 高并垂直居中，文字变多时向上长到五行，左侧功能按钮与发送按钮
+/// 保持贴底。左侧添加内容入口取次要文字色、圆形点击反馈；发送按钮视觉采用与外框
+/// 同心的 40 见方圆形主色按钮，点击区域保持 44 见方：正在发送时换成停止生成，
+/// [onSend] 为空时不可点。首页与讨论页的差别只在传进来的回调与上方附加行，这一行本身
+/// 不再各写一份。
 class ComposerBar extends StatelessWidget {
   const ComposerBar({
     super.key,
@@ -208,35 +209,41 @@ class ComposerBar extends StatelessWidget {
           ),
         ),
         SizedBox(width: theme.space.xs),
-        // 发送按钮取 40 见方正圆，在 44 的行高里上下各留 2、右侧再留 2（连同外框 4 的
-        // 内边距共 6），20 + 6 = 26 与外框胶囊圆角同心。
-        Padding(
-          padding: const EdgeInsets.only(top: 2, right: 2, bottom: 2),
-          child: forui.FButton.icon(
-            variant: forui.FButtonVariant.primary,
-            size: forui.FButtonSizeVariant.sm,
-            semanticsLabel: sending ? stopTooltip : sendTooltip,
-            semanticsTooltip: sending ? stopTooltip : sendTooltip,
-            onPress: buttonPressed,
-            style: _circleIconStyle(40),
-            child: AnimatedSwitcher(
-              duration: context.motionOf(theme.motion.fast),
-              switchInCurve: theme.motion.springSnappy,
-              switchOutCurve: theme.motion.exit,
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(
-                  scale: Tween<double>(
-                    begin: 0.72,
-                    end: 1.0,
-                  ).animate(animation),
-                  child: child,
+        // 视觉仍保持 40 见方正圆以与外框圆角同心，外层点击热区补足到 44 见方。
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: buttonPressed,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: forui.FButton.icon(
+                variant: forui.FButtonVariant.primary,
+                size: forui.FButtonSizeVariant.sm,
+                semanticsLabel: sending ? stopTooltip : sendTooltip,
+                semanticsTooltip: sending ? stopTooltip : sendTooltip,
+                onPress: buttonPressed,
+                style: _circleIconStyle(40),
+                child: AnimatedSwitcher(
+                  duration: context.motionOf(theme.motion.fast),
+                  switchInCurve: theme.motion.springSnappy,
+                  switchOutCurve: theme.motion.exit,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.72,
+                        end: 1.0,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: Icon(
+                    sending ? FLucideIcons.square : FLucideIcons.arrowUp,
+                    key: ValueKey(sending),
+                    size: sending ? 15 : 18,
+                  ),
                 ),
-              ),
-              child: Icon(
-                sending ? FLucideIcons.square : FLucideIcons.arrowUp,
-                key: ValueKey(sending),
-                size: sending ? 15 : 18,
               ),
             ),
           ),

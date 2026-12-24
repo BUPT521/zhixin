@@ -217,7 +217,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('附件导入时数据版本变了就提示重新选择文件，不写入材料', (tester) async {
+  testWidgets('附件导入时当前本机记录切换就提示重新选择文件，不写入材料', (tester) async {
     await pumpPage(tester);
     _replaceLibrary(
       material: _EpochChangingMaterialService(scope!.library.material),
@@ -233,7 +233,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(importedId, isNull);
-    expect(find.textContaining('数据版本已变更，请重新选择文件'), findsOneWidget);
+    expect(find.textContaining('当前本机记录已切换或更新，请重新选择文件'), findsOneWidget);
     final materials = await tester.runAsync(
       () => scope!.library.material.list(),
     );
@@ -352,7 +352,7 @@ void _replaceLibrary({required MaterialService material}) {
   );
 }
 
-/// 材料服务替身：数据代次逐次变化，用来走“导入期间数据版本已变更”那一支。
+/// 材料服务替身：数据代次逐次变化，用来走“导入期间本机记录已切换”那一支。
 class _EpochChangingMaterialService extends MaterialService {
   _EpochChangingMaterialService(MaterialService inner)
     : _inner = inner,

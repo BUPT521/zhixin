@@ -162,6 +162,7 @@ class _TrashPageState extends State<TrashPage> {
       child: Builder(
         builder: (context) => entries == null
             ? ListView(
+                controller: _scroll,
                 padding: theme.space.scrollInsets(context),
                 children: [
                   if (_notice != null)
@@ -263,8 +264,10 @@ class _TrashPageState extends State<TrashPage> {
               ),
             ],
             SizedBox(height: theme.space.sm),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: theme.space.tight,
+              runSpacing: theme.space.tight,
               children: [
                 forui.FButton(
                   variant: forui.FButtonVariant.secondary,
@@ -272,7 +275,6 @@ class _TrashPageState extends State<TrashPage> {
                   onPress: _busy ? null : () => _purge(entry),
                   child: const Text('提前清理'),
                 ),
-                SizedBox(width: theme.space.tight),
                 forui.FButton(
                   size: forui.FButtonSizeVariant.sm,
                   onPress: _busy || entry.missingAttachments.isNotEmpty
