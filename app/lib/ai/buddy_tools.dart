@@ -522,7 +522,7 @@ EmitTool _proposeCitations(_Proposals<CitationDraft> proposals) => EmitTool(
   execute: (args, _) => proposals.addAll([
     for (final item in (args['citations'] as List).cast<ToolArguments>())
       CitationDraft(
-        materialId: item['material_id'] as String,
+        materialId: (item['material_id'] as String).trim(),
         pageNo: item['page_no'] as int,
         quote: (item['quote'] as String).trim(),
       ),

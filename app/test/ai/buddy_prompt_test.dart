@@ -182,6 +182,26 @@ void main() {
     );
   });
 
+  test('引用提案先去除材料编号两端的空白再按材料、页码和原文去重', () async {
+    final reply = await _runTools(
+      text: '见材料原文。',
+      mode: BuddyMode.chat,
+      calls: [
+        call(proposeCitationsTool, {
+          'citations': [
+            {'material_id': ' mat-1\n', 'page_no': 2, 'quote': '原文'},
+            {'material_id': 'mat-1', 'page_no': 2, 'quote': '原文'},
+            {'material_id': ' mat-2 ', 'page_no': 2, 'quote': '原文'},
+          ],
+        }),
+      ],
+    );
+    expect(reply.citations.map((draft) => draft.materialId), [
+      'mat-1',
+      'mat-2',
+    ]);
+  });
+
   test('同一步多次调用同名工具时合并，条数按上限截断', () async {
     final reply = await _runTools(
       text: '做这几步。',
