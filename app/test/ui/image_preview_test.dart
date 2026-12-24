@@ -105,6 +105,66 @@ void main() {
     expect(find.byType(InteractiveViewer), findsNothing);
   });
 
+  testWidgets('放大横图后旋转屏幕，预览按新宽度解码并重新居中', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final dir = Directory.systemTemp.createTempSync('zhixin-preview-rotate-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File(p.join(dir.path, 'wide.png'))
+      ..writeAsBytesSync(img.encodePng(img.Image(width: 1440, height: 480)));
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showImagePreview(context, file.path),
+            child: const Text('预览'),
+          ),
+        ),
+      ),
+    );
+    final context = tester.element(find.text('预览'));
+    await tester.runAsync(() async {
+      for (final width in [720, 1440]) {
+        await precacheImage(
+          ResizeImage(FileImage(file), width: width),
+          context,
+        );
+      }
+    });
+    await tester.tap(find.text('预览'));
+    final viewer = find.byType(InteractiveViewer);
+    for (var i = 0; i < 50 && viewer.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    final image = find
+        .descendant(of: viewer, matching: find.byType(Image))
+        .first;
+    expect(tester.getSize(image).width, 336);
+    final transform = tester
+        .widget<InteractiveViewer>(viewer)
+        .transformationController!;
+    transform.value = Matrix4.diagonal3Values(2.5, 2.5, 1)
+      ..setTranslationRaw(-200, -100, 0);
+    await tester.pump();
+    expect(tester.widget<InteractiveViewer>(viewer).panEnabled, isTrue);
+
+    tester.view.physicalSize = const Size(720, 360);
+    await tester.pumpAndSettle();
+    final rotated = tester.widget<InteractiveViewer>(viewer);
+    expect(rotated.transformationController!.value, Matrix4.identity());
+    expect(rotated.panEnabled, isFalse);
+    expect((tester.widget<Image>(image).image as ResizeImage).width, 1440);
+    expect(tester.getSize(image).width, 696);
+    expect(tester.getCenter(image), const Offset(360, 180));
+    expect(tester.takeException(), isNull);
+  });
+
   test('双击放大的动画经 CurveTween 现推，反复双击不向控制器登记监听', () {
     final parent = CountingAnimation();
     final begin = Matrix4.identity();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/services.dart';
@@ -249,10 +250,6 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
     return;
   }
   if (!context.mounted) return;
-  final media = MediaQuery.of(context);
-  final size = media.size;
-  final decodeWidth = (size.width * media.devicePixelRatio * 2).round();
-  final thumbWidth = (size.width * media.devicePixelRatio).round();
   final motion = context.zhixin.motion;
   await Navigator.of(context).push<void>(
     PageRouteBuilder<void>(
@@ -262,16 +259,22 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
       barrierColor: Colors.transparent,
       transitionDuration: context.motionOf(motion.emphasized),
       reverseTransitionDuration: context.motionOf(motion.standard),
-      pageBuilder: (routeContext, _, _) => SpaceSwitchGuard(
-        child: _ImagePreviewViewer(
-          file: file,
-          filePath: filePath,
-          maxWidth: size.width - 24,
-          maxHeight: size.height - 24,
-          decodeWidth: decodeWidth,
-          thumbWidth: thumbWidth,
-        ),
-      ),
+      pageBuilder: (routeContext, _, _) {
+        final size = MediaQuery.sizeOf(routeContext);
+        final pixels = size.width * MediaQuery.devicePixelRatioOf(routeContext);
+        return SpaceSwitchGuard(
+          child: _ImagePreviewViewer(
+            // 旋转或调整窗口后，旧缩放矩阵中的像素偏移不再适用。
+            key: ValueKey(size),
+            file: file,
+            filePath: filePath,
+            maxWidth: max(0.0, size.width - 24),
+            maxHeight: max(0.0, size.height - 24),
+            decodeWidth: max(1, (pixels * 2).round()),
+            thumbWidth: max(1, pixels.round()),
+          ),
+        );
+      },
       transitionsBuilder: (routeContext, animation, _, child) {
         if (routeContext.reduceMotion) return child;
         final reversing = animation.status == AnimationStatus.reverse;
@@ -300,6 +303,7 @@ Animation<Matrix4> zoomAnimation(
 
 class _ImagePreviewViewer extends StatefulWidget {
   const _ImagePreviewViewer({
+    super.key,
     required this.file,
     required this.filePath,
     required this.maxWidth,
