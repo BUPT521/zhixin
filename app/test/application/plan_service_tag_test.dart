@@ -136,7 +136,7 @@ void main() {
         isA<UserFailure>().having(
           (error) => error.message,
           'message',
-          '这条事项已不存在',
+          '这条待办已不存在',
         ),
       ),
     );
@@ -151,22 +151,22 @@ void main() {
 
     final sameStatus = await service.setStatus(item, PlanItemStatus.todo);
     expect(sameStatus.changed, isFalse);
-    expect(sameStatus.skippedReason, '事项已经是这个状态');
+    expect(sameStatus.skippedReason, '待办已经是这个状态');
 
     final missingStatus = await service.setStatus(
       'missing-item',
       PlanItemStatus.done,
     );
-    expect(missingStatus.skippedReason, '这项事项已不存在');
+    expect(missingStatus.skippedReason, '这条待办已不存在');
 
     final missingItem = await service.updateItem(
       id: 'missing-item',
       title: '新标题',
     );
-    expect(missingItem.skippedReason, '这项事项已不存在');
+    expect(missingItem.skippedReason, '这条待办已不存在');
 
     final missingDelete = await service.deleteItem('missing-item');
-    expect(missingDelete.skippedReason, '这项事项已不存在');
+    expect(missingDelete.skippedReason, '这条待办已不存在');
 
     await expectLater(
       service.updateGoal(id: 'missing-tag', title: '新标签'),

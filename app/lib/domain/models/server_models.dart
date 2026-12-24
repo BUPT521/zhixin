@@ -2,6 +2,15 @@ import '../../domain/rules/byte_size.dart' show formatBytes;
 import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart' show waitText;
 
+/// 聊天、嵌入和 PDF 精细解析共用同一份额度。
+String quotaMessage(Object? reason) => switch (reason) {
+  'account' => '今日免费额度已经用完，可以在账号页购买积分之后继续，也可以等次日恢复',
+  'points' => '购买积分余额不足，可以在账号页购买积分之后继续',
+  'instance' => '全站今日免费预算已经用完，请稍后再试',
+  'syncing' => '积分余额正在同步，请稍后重试',
+  _ => '今日额度已经用完，请稍后再试',
+};
+
 /// 服务端的一次拒绝：`application/problem+json` 里的 `code` 是分支依据，
 /// `detail` 只给开发者看，界面按 [userMessage] 给出说明。
 class ServerProblem implements Exception {
@@ -100,15 +109,11 @@ class ServerProblem implements Exception {
   ///
   /// 原因由服务端在 `extra.reason` 里给出，缺失时按模型额度用完的一般口径说明；
   /// 余额副本正在同步时说明稍后重试即可，不引导购买（ADR-0073）。
-  String get _quotaExceededMessage {
-    return switch (extra['reason']) {
-      'instance' => '实例今天的模型预算已经用完，请稍后再试',
-      'syncing' => '积分余额正在同步，请稍后重试',
-      'points' => '积分余额不足，可以在账号页购买积分之后继续，也可以等次日恢复',
-      'account' => '今天的免费模型额度已经用完，可以在账号页购买积分之后继续，也可以等次日恢复',
-      _ => '今天的模型额度已经用完，可以在账号页购买积分之后继续，也可以等次日恢复',
-    };
-  }
+  String get _quotaExceededMessage => quotaMessage(extra['reason']);
+
+  bool get canPurchasePoints =>
+      code == 'quota_exceeded' &&
+      (extra['reason'] == 'account' || extra['reason'] == 'points');
 
   /// 附件总量超限时把服务端给出的已用与上限写成一句说明；数字缺失时只说明
   /// 空间已满，不编造额度。

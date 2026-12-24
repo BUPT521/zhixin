@@ -3,6 +3,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
+import '../../domain/models/user_format_exception.dart';
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../application/pdf_import.dart';
@@ -250,7 +251,7 @@ class MaterialListState extends State<MaterialList>
     } on PdfImportCancelled {
       if (!mounted) return;
       showToast(context, '已取消 PDF 导入');
-    } on FormatException catch (error) {
+    } on UserFormatException catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
     } catch (error, stack) {
@@ -419,7 +420,7 @@ class MaterialListState extends State<MaterialList>
     } on UserFailure catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
-    } on FormatException catch (error) {
+    } on UserFormatException catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
     } catch (error, stack) {

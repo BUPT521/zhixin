@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
 
+import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/embedding.dart';
@@ -59,18 +60,18 @@ class PptxImport {
   ) async {
     final name = fileName.trim();
     if (!isPptxFile(name)) {
-      throw const FormatException('请选择扩展名为 .pptx 的 PPTX 演示文稿');
+      throw const UserFormatException('请选择扩展名为 .pptx 的 PPTX 演示文稿');
     }
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in source) {
       if (buffer.length + chunk.length > maxPptxBytes) {
-        throw const FormatException('PPTX 文件超过 16 MB 上限');
+        throw const UserFormatException('PPTX 文件超过 16 MB 上限');
       }
       buffer.add(chunk);
     }
     final bytes = buffer.takeBytes();
     if (bytes.isEmpty) {
-      throw const FormatException('PPTX 文件是空的，无法读取幻灯片');
+      throw const UserFormatException('PPTX 文件是空的，无法读取幻灯片');
     }
     return Isolate.run(() => _parsePptx(name, bytes));
   }
@@ -78,28 +79,28 @@ class PptxImport {
 
 PptxImport _parsePptx(String fileName, Uint8List bytes) {
   if (bytes.isEmpty) {
-    throw const FormatException('PPTX 文件是空的，无法读取幻灯片');
+    throw const UserFormatException('PPTX 文件是空的，无法读取幻灯片');
   }
   if (_looksLikeOle(bytes)) {
-    throw const FormatException('无法读取已加密的 PPTX 文件或旧版 PowerPoint 文件');
+    throw const UserFormatException('无法读取已加密的 PPTX 文件或旧版 PowerPoint 文件');
   }
   final archive = OoxmlPackage(bytes, OoxmlMessages.pptx);
   final mainPart = archive.mainPartFor('$pptxMimeType.main+xml');
   if (mainPart == null) {
-    throw const FormatException('文件中没有可读取的 PPTX 演示文稿');
+    throw const UserFormatException('文件中没有可读取的 PPTX 演示文稿');
   }
   final presentation = archive.xml(mainPart);
   if (presentation == null ||
       presentation.localName != 'presentation' ||
       !_presentationNamespaces.contains(presentation.namespaceUri)) {
-    throw const FormatException('文件中没有可读取的 PPTX 演示文稿');
+    throw const UserFormatException('文件中没有可读取的 PPTX 演示文稿');
   }
   final slideList = _pChild(presentation, 'sldIdLst');
   final slideIds = slideList == null
       ? const <XmlElement>[]
       : slideList.childElements.where((node) => _isP(node, 'sldId')).toList();
   if (slideIds.isEmpty) {
-    throw const FormatException('PPTX 文件中没有幻灯片');
+    throw const UserFormatException('PPTX 文件中没有幻灯片');
   }
   final pages = <MaterialPageDraft>[];
   for (var index = 0; index < slideIds.length; index++) {
@@ -112,7 +113,7 @@ PptxImport _parsePptx(String fileName, Uint8List bytes) {
         slidePart == null ||
         slide.localName != 'sld' ||
         !_presentationNamespaces.contains(slide.namespaceUri)) {
-      throw FormatException('PPTX 文件的第 ${index + 1} 张幻灯片缺失或已损坏');
+      throw UserFormatException('PPTX 文件的第 ${index + 1} 张幻灯片缺失或已损坏');
     }
     final body = _slideContent(slide);
     final notes = _notesBlocks(archive, slidePart);
@@ -297,7 +298,7 @@ Iterable<XmlElement> _tablesIn(XmlElement root) sync* {
 }
 
 List<String> _tableRows(XmlElement table, {int depth = 0}) {
-  if (depth >= 128) throw const FormatException('PPTX 文件的表格嵌套过深');
+  if (depth >= 128) throw const UserFormatException('PPTX 文件的表格嵌套过深');
   final rows = <String>[];
   var containsText = false;
   for (final row in table.childElements) {
@@ -349,7 +350,7 @@ List<SemanticBlock> _notesBlocks(OoxmlPackage archive, String slidePart) {
   if (notes == null ||
       notes.localName != 'notes' ||
       !_presentationNamespaces.contains(notes.namespaceUri)) {
-    throw const FormatException('PPTX 文件的备注结构缺失或已损坏');
+    throw const UserFormatException('PPTX 文件的备注结构缺失或已损坏');
   }
   final tree = _pChild(_pChild(notes, 'cSld'), 'spTree');
   if (tree == null) return const [];

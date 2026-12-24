@@ -11,6 +11,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/domain/models/user_format_exception.dart';
 import 'package:zhixin/ui/features/account_dialogs.dart';
 import 'package:zhixin/ui/features/account_login_form.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -79,7 +80,7 @@ void main() {
     expect(tester.getRect(cancel), cancelBefore);
     expect(tester.widget<forui.FButton>(cancel).onPress, isNull);
     expect(tester.getRect(find.widgetWithText(forui.FButton, '正在核对')), before);
-    pending.completeError(const FormatException('请核对地址'));
+    pending.completeError(const UserFormatException('请核对地址'));
     await tester.pumpAndSettle();
     expect(find.text('请核对地址'), findsOneWidget);
     expect(tester.getRect(cancel), cancelBefore);

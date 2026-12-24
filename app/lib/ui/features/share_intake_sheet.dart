@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/models/user_format_exception.dart';
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../application/pdf_import.dart';
@@ -171,7 +172,7 @@ Future<bool> _handlePptxShare(
     if (context.mounted) {
       showToast(
         context,
-        error is FormatException
+        error is UserFormatException
             ? error.message
             : describeFailure(
                 context,
@@ -200,7 +201,7 @@ Future<bool> _handleDocxShare(
   try {
     final file = File(doc.path);
     if (!await file.exists()) {
-      throw const FormatException('无法读取分享的文件，原文件可能已被移走');
+      throw const UserFormatException('无法读取分享的文件，原文件可能已被移走');
     }
     final document = await DocxImport.read(
       doc.name,
@@ -255,7 +256,7 @@ Future<bool> _handleTextFileShare(
   try {
     final file = File(doc.path);
     if (!await file.exists()) {
-      throw const FormatException('无法读取分享的文件，原文件可能已被移走');
+      throw const UserFormatException('无法读取分享的文件，原文件可能已被移走');
     }
     textDocument = await TextImport.read(
       doc.name,
@@ -264,7 +265,7 @@ Future<bool> _handleTextFileShare(
   } catch (error, stack) {
     await _deleteTempFile(doc.path);
     if (!context.mounted) return false;
-    final message = error is FormatException
+    final message = error is UserFormatException
         ? error.message
         : describeFailure(
             context,
@@ -340,15 +341,15 @@ Future<bool> _handlePdfShare(
     try {
       final file = File(doc.path);
       if (!await file.exists()) {
-        throw const FormatException('无法读取分享的文件，原文件可能已被移走');
+        throw const UserFormatException('无法读取分享的文件，原文件可能已被移走');
       }
       sizeBytes = await file.length();
       if (sizeBytes > maxPdfBytes) {
-        throw const FormatException('PDF 文件超过 512 MB 上限');
+        throw const UserFormatException('PDF 文件超过 512 MB 上限');
       }
     } catch (error, stack) {
       if (!context.mounted) return false;
-      final message = error is FormatException
+      final message = error is UserFormatException
           ? error.message
           : describeFailure(
               context,
@@ -404,7 +405,7 @@ Future<bool> _handlePdfShare(
       if (!context.mounted) return false;
       final message = switch (error) {
         UserFailure() => error.message,
-        FormatException() => error.message,
+        UserFormatException() => error.message,
         _ => describeFailure(
           context,
           error,

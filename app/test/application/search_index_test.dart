@@ -1248,8 +1248,15 @@ void main() {
     expect(refresh.embedded, 0);
     expect(refresh.failed, 4, reason: '只有需要生成向量的 4 条来源被记为失败');
     expect(refresh.sourceProblem, '还没有登录');
+    expect(refresh.canPurchasePoints, isFalse);
     // 每个并发最多发一次请求就停下，不会对每一块再逐条重发。
     expect(down.calls, lessThanOrEqualTo(4));
+    final result = await rig.service.search(
+      '系统混乱程度怎么衡量',
+      scope: const EvidenceScope.userAll(),
+    );
+    expect(result.embeddingProblem?.message, '还没有登录');
+    expect(result.keywordOnly, isTrue);
   });
 
   test('材料范围只保留这份材料的页，不带出其他材料', () async {

@@ -7,6 +7,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
+import '../../domain/models/user_format_exception.dart';
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
 
@@ -672,7 +673,7 @@ class _RecordsPageState extends State<RecordsPage>
               ),
               ZhixinSheetOption(
                 title: '删除标签',
-                subtitle: '已有讨论、事项、材料与题目都会保留',
+                subtitle: '已有讨论、待办、材料与题目都会保留',
                 onPress: () => Navigator.of(context).pop('delete'),
               ),
             ],
@@ -1859,7 +1860,7 @@ class _RecordsPageState extends State<RecordsPage>
     } on PdfImportCancelled {
       if (!mounted) return;
       showToast(context, '已取消 PDF 导入');
-    } on FormatException catch (error) {
+    } on UserFormatException catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
     } catch (error, stack) {
@@ -1922,7 +1923,7 @@ class _RecordsPageState extends State<RecordsPage>
       if (mounted) {
         showToast(
           context,
-          error is FormatException
+          error is UserFormatException
               ? error.message
               : describeFailure(
                   context,
@@ -1988,7 +1989,7 @@ class _RecordsPageState extends State<RecordsPage>
     } on UserFailure catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
-    } on FormatException catch (error) {
+    } on UserFormatException catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
     } catch (error, stack) {

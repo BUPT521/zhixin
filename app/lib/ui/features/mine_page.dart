@@ -239,13 +239,13 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
         showToast(
           context,
           result.moved
-              ? (result.scheduled ? '已回退同步位置，正在重新同步' : '已回退同步位置，下次同步会重试')
+              ? (result.scheduled ? '正在重新下载冲突记录和之后的更新' : '下次同步会重新下载冲突记录和之后的更新')
               : '冲突记录已经清空',
         );
       } else {
         await services.sync.ignoreConflicts();
         if (!mounted) return;
-        showToast(context, '已忽略同步冲突记录');
+        showToast(context, '已清空冲突列表，本机和云端数据未变');
       }
     } catch (error, stack) {
       if (!mounted) return;

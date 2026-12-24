@@ -174,8 +174,8 @@ class AccountLoginFlow {
     try {
       await account.requestRegisterVerification(identifier);
       return AccountCodeSent('若 ${identifier.trim()} 尚未注册，请查收注册验证码。已有账号可直接登录。');
-    } on FormatException catch (error) {
-      return AccountCodeRejected(error.message);
+    } on FormatException {
+      return AccountCodeRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountCodeFailed(error, stack);
     }
@@ -188,8 +188,8 @@ class AccountLoginFlow {
     try {
       await account.requestLoginVerification(identifier);
       return AccountCodeSent('若 ${identifier.trim()} 已注册，请查收登录验证码。新用户请先注册。');
-    } on FormatException catch (error) {
-      return AccountCodeRejected(error.message);
+    } on FormatException {
+      return AccountCodeRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountCodeFailed(error, stack);
     }
@@ -208,8 +208,8 @@ class AccountLoginFlow {
         code: code.trim(),
       );
       return AccountSignedIn(snapshot);
-    } on FormatException catch (error) {
-      return AccountInputRejected(error.message);
+    } on FormatException {
+      return AccountInputRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountLoginFailed(error, stack);
     }
@@ -238,8 +238,8 @@ class AccountLoginFlow {
             )
           : await account.login(identifier: identifier, password: password);
       return AccountSignedIn(snapshot);
-    } on FormatException catch (error) {
-      return AccountInputRejected(error.message);
+    } on FormatException {
+      return AccountInputRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {
       return AccountLoginFailed(error, stack);
     }

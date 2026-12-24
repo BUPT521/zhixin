@@ -1,4 +1,5 @@
 import '../../ai/llm_client.dart';
+import '../../domain/models/server_models.dart' show quotaMessage;
 import '../../application/answer_outcome.dart';
 import '../../application/attachment_service.dart';
 import '../../application/buddy_actions.dart';
@@ -132,14 +133,11 @@ String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
       LlmFailure.contactUnverified => '请联系服务管理员。',
       LlmFailure.offline || LlmFailure.timeout => '检查网络后可以点「重试这次回答」。',
       LlmFailure.busy => '模型服务刚才很忙，等一会儿再点「重试这次回答」。',
-      LlmFailure.quotaExhausted => switch (quotaReason) {
-        QuotaExhaustedReason.account =>
-          '今日免费额度已经用完，可以在账号页购买积分之后继续，也可以等次日恢复，'
-              '再点「重试这次回答」。',
-        QuotaExhaustedReason.points => '积分不足，可以在账号页购买积分之后继续，再点「重试这次回答」。',
-        QuotaExhaustedReason.syncing => '积分余额正在同步，请稍后重试，再点「重试这次回答」。',
-        QuotaExhaustedReason.instance || null => '模型服务今天的额度已经用完，稍后再点「重试这次回答」。',
-      },
+      LlmFailure.quotaExhausted =>
+        quotaReason == QuotaExhaustedReason.account ||
+                quotaReason == QuotaExhaustedReason.points
+            ? '${quotaMessage(quotaReason?.name)}，再点「重试这次回答」。'
+            : '${quotaMessage(quotaReason?.name)}。',
       LlmFailure.contextLimit => '可以缩短问题或减少图片，再点「重试这次回答」。',
       LlmFailure.modelNotAllowed => '当前实例没有启用这个模型，可以联系管理员确认之后再点「重试这次回答」。',
       LlmFailure.badResponse ||

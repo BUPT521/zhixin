@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../domain/models/user_format_exception.dart';
 import '../domain/rules/schema_version.dart';
 
 import '../ai/llm_config.dart';
@@ -311,7 +312,7 @@ class AccountService {
     final address = ServerClient.normalizeBaseUrl(value);
     final uri = Uri.parse(address);
     if (uri.hasQuery || uri.hasFragment) {
-      throw const FormatException('服务地址不能包含查询参数或片段');
+      throw const UserFormatException('服务地址不能包含查询参数或片段');
     }
     try {
       await withServerClient(

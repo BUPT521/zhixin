@@ -321,7 +321,7 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       title: '清空全部记录',
       content: const Text(
-        '将删除标签、题目、作答、事项、记忆、讨论记录、图片和保存的版本，'
+        '将删除本机的标签、题目、作答、待办、记忆、讨论记录、材料和附件，'
         '以及本机语义索引，且无法撤销。模型配置与外观会保留，人格等设置回到'
         '默认。确定清空？',
       ),

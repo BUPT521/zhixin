@@ -5,6 +5,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
 import '../design/theme.dart';
+import 'navigation.dart';
 import '../design/zhixin_checkbox.dart';
 import '../design/zhixin_switch.dart';
 
@@ -59,6 +60,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   bool _statsFailed = false;
   bool _busy = false;
   String? _status;
+  bool _canPurchasePoints = false;
   String? _statusDetail;
   String? _notice;
 
@@ -269,6 +271,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     setState(() {
       _busy = true;
       _notice = null;
+      _canPurchasePoints = false;
       _status = null;
       _statusDetail = null;
     });
@@ -297,6 +300,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   void _report(String summary, {String? detail}) {
     if (!mounted) return;
     setState(() {
+      _canPurchasePoints = false;
       _status = summary;
       _statusDetail = detail;
     });
@@ -314,6 +318,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         _stats = stats;
         _statsFailed = false;
         _notice = null;
+        _canPurchasePoints = result.canPurchasePoints;
         _status = _describeRefresh(result);
         _statusDetail = _describeRefreshDetail(result);
       });
@@ -381,7 +386,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       setState(() {
         _busy = false;
         _notice = null;
-        if (result.failure != IndexFailure.none) {
+        final problem = result.embeddingProblem;
+        _canPurchasePoints = problem?.canPurchasePoints ?? false;
+        if (problem != null) {
+          final outcome = result.usable ? '本次测试只按关键词检索' : '测试查询没有完成';
+          _status = '$outcome，${problem.message}。';
+          _statusDetail = null;
+        } else if (result.failure != IndexFailure.none) {
           _status = '测试查询没有完成：${_failureLabel(result.failure)}。';
           _statusDetail = null;
         } else if (result.semanticOnly) {
@@ -451,6 +462,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         _stats = stats;
         _statsFailed = false;
         _notice = null;
+        _canPurchasePoints = false;
         _status = '语义索引已经清空，可以按当前数据重新更新。';
         _statusDetail = null;
       });
@@ -576,6 +588,11 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                 if (_status != null) ...[
                   SizedBox(height: theme.space.sm),
                   Text(_status!, style: theme.text.bodyMedium),
+                  if (_canPurchasePoints)
+                    forui.FButton(
+                      onPress: () => openAccount(context),
+                      child: const Text('购买积分'),
+                    ),
                   if (_statusDetail != null)
                     forui.FAccordion(
                       style: const .delta(

@@ -222,7 +222,7 @@ class TrashService {
           kind: TrashKind.planItem,
           id: row.id,
           title: row.title,
-          detail: '待办事项',
+          detail: '待办',
           deletedAt: requiredDateTime(row.deletedAt!),
           missingAttachments: const [],
         ),

@@ -144,9 +144,9 @@ class PlanService {
   Future<WriteResult> setStatus(String id, PlanItemStatus status) =>
       transactions.run((txn) async {
         final current = await tasks.byId(id, transaction: txn);
-        if (current == null) return const WriteResult.skipped('这项事项已不存在');
+        if (current == null) return const WriteResult.skipped('这条待办已不存在');
         if (current.status == status) {
-          return const WriteResult.skipped('事项已经是这个状态');
+          return const WriteResult.skipped('待办已经是这个状态');
         }
         final undo = UndoChanges(txn);
         await undo.capture('plan_item', id, only: {'status'});
@@ -168,7 +168,7 @@ class PlanService {
   }) {
     return transactions.run((txn) async {
       final current = await tasks.byId(id, transaction: txn);
-      if (current == null) return const WriteResult.skipped('这项事项已不存在');
+      if (current == null) return const WriteResult.skipped('这条待办已不存在');
       await tasks.updateItem(
         id,
         title: title,
@@ -182,7 +182,7 @@ class PlanService {
 
   Future<WriteResult> deleteItem(String id) => transactions.run((txn) async {
     final current = await tasks.byId(id, transaction: txn);
-    if (current == null) return const WriteResult.skipped('这项事项已不存在');
+    if (current == null) return const WriteResult.skipped('这条待办已不存在');
     final undo = UndoChanges(txn);
     await undo.capture('plan_item', id, only: {'deleted_at'});
     await tasks.deleteItem(id, transaction: txn);
@@ -260,7 +260,7 @@ class PlanService {
   Future<WriteResult> linkTarget(String itemId, {String? questionId}) =>
       transactions.run((txn) async {
         final current = await tasks.byId(itemId, transaction: txn);
-        if (current == null) throw const UserFailure('这条事项已不存在');
+        if (current == null) throw const UserFailure('这条待办已不存在');
         final nextQuestion = questionId ?? current.questionId;
         if (nextQuestion == current.questionId) {
           return const WriteResult.skipped('已经关联过这一条内容');
@@ -270,7 +270,7 @@ class PlanService {
         await tasks.linkQuestion(txn, itemId, nextQuestion);
         final receiptId = await receipts?.create(
           actionKind: 'link_plan_target',
-          summary: '关联学习事项：${current.title}',
+          summary: '关联待办：${current.title}',
           undoPayloadJson: await undo.encode(),
           transaction: txn,
         );

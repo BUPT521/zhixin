@@ -290,7 +290,7 @@ void main() {
 
     await tester.tap(find.text('再勾一次'));
     await settlePlan(tester);
-    expect(find.text('事项已经是这个状态'), findsOneWidget);
+    expect(find.text('待办已经是这个状态'), findsOneWidget);
     expect(find.text('撤销'), findsNothing, reason: '没有写入时不给撤销');
     final stillDone = await readItem(tester, id);
     expect(stillDone!.status, PlanItemStatus.done);

@@ -1185,10 +1185,10 @@ void main() {
         isNot(contains('购买')),
       );
       expect(message({'kind': 'chat', 'reason': 'syncing'}), '积分余额正在同步，请稍后重试');
-      for (final reason in ['account', 'points', '']) {
+      for (final reason in ['account', 'points']) {
         expect(message({'kind': 'chat', 'reason': reason}), contains('购买积分'));
       }
-      expect(message({'kind': 'chat'}), contains('购买积分'));
+      expect(message({'kind': 'chat'}), isNot(contains('购买积分')));
       for (final reason in ['account', 'points', 'instance', 'syncing', '']) {
         final text = message({'kind': 'chat', 'reason': reason});
         expect(text, isNot(contains('联系管理员')));
