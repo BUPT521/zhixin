@@ -379,7 +379,7 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
           Padding(
             padding: EdgeInsets.symmetric(vertical: theme.space.lg),
             child: Text(
-              _keyword.trim().isEmpty ? '还没有标签' : '没有找到「${_keyword.trim()}」',
+              _keyword.trim().isEmpty ? '还没有标签' : '没有找到匹配的标签',
               textAlign: TextAlign.center,
               style: theme.text.bodyMedium.copyWith(
                 color: theme.colors.onSurfaceVariant,

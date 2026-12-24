@@ -1344,7 +1344,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   Expanded(
                     child: Text(
                       matches.isEmpty
-                          ? '没有找到「${_find.query}」'
+                          ? '没有找到匹配的正文'
                           : '第 ${_find.index + 1} 处 / 共 ${matches.length} 处',
                       style: theme.text.bodySmall,
                     ),

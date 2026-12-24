@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/application/continue_service.dart';
+import 'package:zhixin/ui/shared/live_view.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
@@ -54,6 +56,24 @@ void main() {
     });
     await settle(tester);
   }
+
+  testWidgets('首页刷新失败只提示一次，保留原位置和已有操作', (tester) async {
+    await openApp(tester);
+    final home = tester.widget<LiveView<NowHome>>(
+      find.byType(LiveView<NowHome>),
+    );
+    final starter = find.text('先做一件事');
+    final before = tester.getRect(starter);
+    home.onError!(StateError('refresh'), StackTrace.current);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getRect(starter), before);
+    expect(find.byKey(const ValueKey('now-load-failure')), findsNothing);
+    expect(find.textContaining('稍后会自动重试'), findsOneWidget);
+    expect(find.textContaining('可以点重试'), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+  });
 
   testWidgets('对话首屏跟随写入更新，不需要手动重读', (tester) async {
     await openApp(tester, size: const Size(390, 2400));

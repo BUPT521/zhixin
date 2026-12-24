@@ -227,13 +227,13 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                       onRetry: _busy ? null : _refresh,
                     ),
                   ),
-                if (keys != null && keys.isEmpty)
+                if (keys != null && keys.isEmpty && _error == null)
                   const EmptyCard(
                     icon: FLucideIcons.keyRound,
                     title: '还没有 API Key',
                     description: '申请之后完整密钥只显示一次，可以复制给脚本或第三方工具；撤销之后立即失效。',
                   )
-                else if (keys != null)
+                else if (keys != null && keys.isNotEmpty)
                   GroupCard(children: [for (final key in keys) _keyRow(key)]),
                 if (_serverBaseUrl.isNotEmpty) ...[
                   const SectionHeading(

@@ -149,40 +149,63 @@ void main() {
     });
   });
 
-  testWidgets('读取失败时就地说明并给重试，不收起查找条', (tester) async {
+  testWidgets('窄屏查找从加载到无结果、失败和重试时保留输入框与关闭按钮位置', (tester) async {
+    tester.view.physicalSize = const Size(320, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final controller = TextEditingController();
     final focus = FocusNode();
     addTearDown(controller.dispose);
     addTearDown(focus.dispose);
     var retried = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: zhixinTheme,
-        builder: (context, child) =>
-            forui.FTheme(data: zhixinForuiTheme, child: child!),
-        home: Scaffold(
-          body: DiscussionSearchBar(
-            controller: controller,
-            focusNode: focus,
-            query: '苹果',
-            matchCount: 0,
-            matchIndex: -1,
-            loading: false,
-            failure: '查找没有完成；讨论与已经显示的消息没有改动。',
-            onSubmitted: (_) {},
-            onPrevious: () {},
-            onNext: () {},
-            onRetry: () => retried++,
-            onClose: () {},
+    controller.text = '苹果' * 100;
+    Future<void> render({bool loading = false, String? failure}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: zhixinTheme,
+          builder: (context, child) =>
+              forui.FTheme(data: zhixinForuiTheme, child: child!),
+          home: Scaffold(
+            body: DiscussionSearchBar(
+              controller: controller,
+              focusNode: focus,
+              query: controller.text,
+              matchCount: 0,
+              matchIndex: -1,
+              loading: loading,
+              failure: failure,
+              onSubmitted: (_) {},
+              onPrevious: () {},
+              onNext: () {},
+              onRetry: () => retried++,
+              onClose: () {},
+            ),
           ),
         ),
-      ),
-    );
+      );
 
+      await tester.pumpAndSettle();
+    }
+
+    final field = find.byKey(const ValueKey('discussion-search-field'));
+    final close = find.byKey(const ValueKey('discussion-search-close'));
+    await render(loading: true);
+    final fieldRect = tester.getRect(field);
+    final closeRect = tester.getRect(close);
+    await render();
+    expect(tester.getRect(field), fieldRect);
+    expect(tester.getRect(close), closeRect);
+    await render(failure: '查找没有完成；讨论与已经显示的消息没有改动。');
+    expect(tester.getRect(field), fieldRect);
+    expect(tester.getRect(close), closeRect);
     expect(find.text('查找没有完成；讨论与已经显示的消息没有改动。'), findsOneWidget);
+    final errorText = find.text('查找没有完成；讨论与已经显示的消息没有改动。');
+    expect(tester.getSize(errorText).height, greaterThan(24));
+    await render(failure: '查找没有完成，保留原有消息。' * 12);
+    expect(tester.getRect(close), closeRect);
+    expect(tester.getRect(field), fieldRect);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
-    // 说明出现时按高度展开并淡入，等它展开再点里面的动作。
-    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('重试'));
     expect(retried, 1);
     await tester.pump(const Duration(milliseconds: 150));
@@ -274,7 +297,7 @@ void main() {
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
 
     await typeQuery(tester, '不存在的词');
-    await waitFor(tester, find.textContaining('没有找到「不存在的词」'), rounds: 480);
+    await waitFor(tester, find.text('没有找到匹配的消息'), rounds: 480);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
     expect(highlighted(tester), isEmpty);
 

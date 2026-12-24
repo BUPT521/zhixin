@@ -90,8 +90,8 @@ class _NowPageState extends State<NowPage>
   /// 还没有读到内容时读取失败：内容区留下说明与重试，不留一个空白的骨架。
   String? _loadFailure;
 
-  /// 首读只通知一次；底栏据此放行其余栏目的预读。
-  bool _firstReadReported = false;
+  /// 定时或回到前台时换流，刷新失败仍保留上一次的首页。
+  NowHome? _lastHome;
 
   /// 账号快照是否已登录；还没读到时为空，不显示未登录说明。
   bool? _signedIn;
@@ -162,26 +162,36 @@ class _NowPageState extends State<NowPage>
   }
 
   /// 新结果回来了：清掉上一次失败留下的说明，首读通知一次。
-  void _onHome(NowHome _) {
+  void _onHome(NowHome home) {
+    final firstRead = _lastHome == null;
+    _lastHome = home;
     if (_loadFailure != null) setState(() => _loadFailure = null);
-    if (_firstReadReported) return;
-    _firstReadReported = true;
-    widget.onFirstRead?.call();
+    if (firstRead) widget.onFirstRead?.call();
   }
 
   void _onHomeError(Object error, StackTrace stack) {
-    final message = reportFailure(
+    if (_lastHome != null) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '更新待办和最近讨论',
+        kind: 'now_read',
+        kept: '仍显示上次的内容',
+        next: '稍后会自动重试',
+      );
+      return;
+    }
+    reportFailure(
       error,
       stack,
-      action: '读取对话首屏',
+      action: '读取待办和最近讨论',
       kind: 'now_read',
-      kept: '屏幕上已经显示的内容保持不变',
+      kept: '仍可发送消息',
       next: retryInline,
-      show: (message) {
-        if (mounted) setState(() => _loadFailure = message);
-      },
+      show: (message) => _loadFailure = message,
     );
-    if (message != null && mounted) showToast(context, message);
   }
 
   /// 切到这一栏时接着订阅；已经有的订阅常驻，切回来不重新读。
@@ -309,8 +319,8 @@ class _NowPageState extends State<NowPage>
       stream: _stream,
       onData: _onHome,
       onError: _onHomeError,
-      builder: (context, home, loading) =>
-          _homeBody(context, theme, home, bounded: bounded, loading: loading),
+      builder: (context, home, _) =>
+          _homeBody(context, theme, home ?? _lastHome, bounded: bounded),
     );
     final composer = _floatingComposer(context, theme, bounded: bounded);
     final header = DialogueHeader(onSearch: _openSearch);
@@ -366,11 +376,9 @@ class _NowPageState extends State<NowPage>
     ZhixinTheme theme,
     NowHome? home, {
     required bool bounded,
-    required bool loading,
   }) {
-    final failed = _loadFailure != null && loading;
     final now = AppScope.of(context).clock();
-    final greeting = nowGreeting(home, now, failed: failed);
+    final greeting = nowGreeting(home, now);
     final body = <Widget>[
       if (greeting.isNotEmpty)
         Text(
@@ -388,16 +396,16 @@ class _NowPageState extends State<NowPage>
             ? 8
             : 16,
       ),
-      if (home == null && !failed)
+      if (home == null && _loadFailure == null)
         const NowSkeleton()
-      else if (failed)
+      else if (home == null)
         InlineNotice(
           key: const ValueKey('now-load-failure'),
           message: _loadFailure!,
           onRetry: _retry,
           margin: EdgeInsets.zero,
         )
-      else if (home!.libraryEmpty)
+      else if (home.libraryEmpty)
         _starterSection(theme)
       else ...[
         NowDialogueGuide(

@@ -144,18 +144,20 @@ class _QuestionPickerState extends State<QuestionPicker> {
         SizedBox(height: theme.space.gap),
         Flexible(
           child: matches.isEmpty
-              ? EmptyState(
-                  icon: FLucideIcons.searchX,
-                  title: '没有找到「$_applied」',
-                  description: '可以换题干里的几个字再试。',
-                  action: forui.FButton(
-                    variant: forui.FButtonVariant.outline,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () {
-                      _query.clear();
-                      _apply('');
-                    },
-                    child: const Text('清除查询'),
+              ? SingleChildScrollView(
+                  child: EmptyState(
+                    icon: FLucideIcons.searchX,
+                    title: '没有找到匹配的题目',
+                    description: '可以换题干里的几个字再试。',
+                    action: forui.FButton(
+                      variant: forui.FButtonVariant.outline,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () {
+                        _query.clear();
+                        _apply('');
+                      },
+                      child: const Text('清除查询'),
+                    ),
                   ),
                 )
               : ListView(

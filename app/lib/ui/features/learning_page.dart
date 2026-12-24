@@ -93,6 +93,7 @@ class _LearningPageState extends State<LearningPage>
   /// 这道题的一屏订阅：原题、历次尝试、本次帮助与记忆建议都从它读。
   Stream<QuestionView>? _stream;
   QuestionView? _view;
+  bool _deletingQuestion = false;
 
   /// 首读失败的原因；页面据此在骨架屏位置显示说明，不再一直转圈。
   String? _readError;
@@ -256,25 +257,33 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  /// 读取失败时保留已经显示的内容并就地说明一次；首读失败不再停在骨架屏。
-  void _onQuestionError(Object error, StackTrace stack) => reportFailure(
-    error,
-    stack,
-    action: '读取这道题与作答记录',
-    kind: 'learning_read',
-    kept: '本机记录没有改动',
-    next: retryInline,
-    show: (message) {
-      if (_view == null) {
-        _readError = message;
-      } else {
-        _failure = message;
-        _failureIsHelp = false;
-        _failureRetry = null;
-        _failureRetryLabel = null;
-      }
-    },
-  );
+  /// 题目已显示时只提示刷新失败，保留作答、保存和批改各自的恢复入口。
+  void _onQuestionError(Object error, StackTrace stack) {
+    // 本页删除会触发订阅重读，删除结果和撤销入口由删除操作统一提示。
+    if (_deletingQuestion) return;
+    if (_view != null) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '更新题目与作答记录',
+        kind: 'learning_read',
+        kept: '仍显示上次的内容',
+        next: retryReopen,
+      );
+      return;
+    }
+    reportFailure(
+      error,
+      stack,
+      action: '读取这道题与作答记录',
+      kind: 'learning_read',
+      kept: '本机记录没有改动',
+      next: retryInline,
+      show: (message) => _readError = message,
+    );
+  }
 
   /// 首读失败之后重新订阅这道题；已经显示的内容留到新结果到达。
   void _retryRead() {
@@ -1504,6 +1513,7 @@ class _LearningPageState extends State<LearningPage>
     // 上下文，不能再用即将被卸载的页面上下文。
     final navigator = Navigator.of(context);
     final toastContext = navigator.context;
+    _deletingQuestion = true;
     setState(() => _busy = true);
     try {
       final result = await AppScope.of(context).chat.learning
@@ -1523,6 +1533,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(toastContext, result.skippedReason ?? '这道题已经删除');
       }
     } catch (error, stack) {
+      _deletingQuestion = false;
       if (!mounted) return;
       showToast(
         context,
@@ -1656,7 +1667,7 @@ class _LearningPageState extends State<LearningPage>
         child: const DelayedListSkeleton(rows: 3),
       );
     }
-    return Padding(
+    return SingleChildScrollView(
       padding: theme.space.scrollInsets(context),
       child: InlineNotice(message: _readError!, onRetry: _retryRead),
     );

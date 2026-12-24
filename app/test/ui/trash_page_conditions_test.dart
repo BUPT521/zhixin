@@ -1,10 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/app_services.dart';
+import 'package:zhixin/application/trash_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/ui/features/trash_page.dart';
 import 'package:zhixin/ui/shared/format.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart' show ListSkeleton;
 
 import 'workspace_support.dart';
 
@@ -27,6 +30,40 @@ void main() {
     of: find.ancestor(of: find.text(title), matching: find.byType(forui.FCard)),
     matching: find.widgetWithText(forui.FButton, label),
   );
+
+  testWidgets('首读失败只显示重试，重试读到空列表才显示回收站为空', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final current = scope!.services;
+    final data = current.data;
+    final trash = _RetryTrash();
+    scope!.testing.replaceServices(
+      AppServices(
+        chat: current.chat,
+        study: current.study,
+        library: current.library,
+        memory: current.memory,
+        settings: current.settings,
+        data: DataServices(
+          packages: data.packages,
+          receipts: data.receipts,
+          undo: data.undo,
+          restorePackage: data.restorePackage,
+          trash: trash,
+        ),
+        account: current.account,
+      ),
+    );
+    await openMineEntry(tester, '回收站');
+    expect(trash.calls, 1);
+    expect(find.textContaining('读取回收站没有完成'), findsOneWidget);
+    expect(find.byType(ListSkeleton), findsNothing);
+    expect(find.text('回收站是空的'), findsNothing);
+    await tester.tap(find.text('重试'));
+    await settle(tester);
+    expect(trash.calls, 2);
+    expect(find.text('回收站是空的'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+  });
 
   testWidgets('回收站按类型筛选，筛不到时说明换一个类型', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
@@ -157,4 +194,14 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _RetryTrash extends Fake implements TrashService {
+  int calls = 0;
+
+  @override
+  Future<List<TrashEntry>> entries() async {
+    if (++calls == 1) throw StateError('读取回收站失败');
+    return const [];
+  }
 }

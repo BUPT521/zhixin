@@ -421,8 +421,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
     );
   }
 
-  /// 查找结果的几行：读取失败时不留占位，说明已经在上方；没有查询、正在首查、
-  /// 没有命中与有命中各一种状态。
+  /// 首读失败在内容区重试，翻页失败只替换末行。
   List<Widget> _searchRows(ZhixinTheme theme) {
     // 首查失败会清空这一页；这里若仍按“正在查找”占位，失败说明下面会一直挂着
     // 一句永远不会消失的读取中。
@@ -440,10 +439,11 @@ class _MaterialPickerState extends State<MaterialPicker> {
       return [const DelayedListSkeleton()];
     }
     if (page.isEmpty) {
+      if (_matches.isLoading) return const [];
       return [
         EmptyState(
           icon: FLucideIcons.searchX,
-          title: '没有找到「$_appliedQuery」',
+          title: '没有找到匹配的材料',
           description: '可以换一个标题、来源或页标签再试。',
           action: forui.FButton(
             variant: forui.FButtonVariant.outline,

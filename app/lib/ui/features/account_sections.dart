@@ -16,7 +16,7 @@ extension _AccountSections on _AccountPageState {
       onPress: (_state.busy || cooling) ? null : _sendResetCode,
       child: CodeActionLabel(
         cooling
-            ? '${waitText(_state.resendWait)}后可重发'
+            ? '${waitText(_state.resendWait)}后重发'
             : (_state.codeSent ? '重新发送' : '发送验证码'),
       ),
     );
@@ -363,6 +363,7 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     final networkAllowed = NetworkAllowedScope.of(context);
     final sync = _sync;
+    final canSync = !_state.busy && networkAllowed && sync?.syncing != true;
     return [
       if (!networkAllowed) ...[
         if (_notice != null) SizedBox(height: theme.space.md),
@@ -484,13 +485,6 @@ extension _AccountSections on _AccountPageState {
                   ),
                 ),
               ],
-              if (sync?.lastError != null) ...[
-                SizedBox(height: theme.space.sm),
-                InlineNotice(
-                  message: sync!.lastError!,
-                  onRetry: _state.busy ? null : _syncNow,
-                ),
-              ],
               SizedBox(height: theme.space.md),
               Wrap(
                 spacing: theme.space.sm,
@@ -498,10 +492,7 @@ extension _AccountSections on _AccountPageState {
                 children: [
                   forui.FButton(
                     mainAxisSize: MainAxisSize.min,
-                    onPress:
-                        _state.busy || !networkAllowed || sync?.syncing == true
-                        ? null
-                        : _syncNow,
+                    onPress: canSync ? _syncNow : null,
                     prefix: const Icon(FLucideIcons.refreshCw),
                     child: const Text('立即同步'),
                   ),
@@ -515,6 +506,13 @@ extension _AccountSections on _AccountPageState {
                   ),
                 ],
               ),
+              if (sync?.lastError != null) ...[
+                SizedBox(height: theme.space.sm),
+                InlineNotice(
+                  message: sync!.lastError!,
+                  onRetry: canSync ? _syncNow : null,
+                ),
+              ],
             ],
           ),
         ),

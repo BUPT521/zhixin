@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'dart:io';
 
 import '../design/theme.dart';
+import '../design/zhixin_form.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/server_models.dart';
@@ -373,26 +374,17 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                   onPressed: _busy ? null : _deleteAll,
                 ),
         ),
-        if (_progress != null)
-          InlineNotice(message: _progress!, tone: NoticeTone.info),
-        if (_notice != null)
-          InlineNotice(message: _notice!, onRetry: _busy ? null : _retry),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AnimatedLabel(
-                  _busy
-                      ? '正在处理，请稍候…'
-                      : '把当前这台设备的学习数据上传到云端，'
-                            '换手机或重装之后登录即可下载恢复。',
-                  maxLines: 4,
-                  alignment: Alignment.centerLeft,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
+                FormMessage(
+                  helper:
+                      '把当前这台设备的学习数据上传到云端，'
+                      '换手机或重装之后登录即可下载恢复。',
+                  status: _progress ?? (_busy ? '正在处理，请稍候…' : null),
                 ),
                 SizedBox(height: theme.space.md),
                 Align(
@@ -410,6 +402,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             ),
           ),
         ),
+        if (_notice != null)
+          InlineNotice(message: _notice!, onRetry: _busy ? null : _retry),
         if (_backups == null)
           SectionHeading(
             title: '云端备份',

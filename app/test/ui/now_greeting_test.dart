@@ -29,14 +29,7 @@ void main() {
       expect(nowGreeting(home(), now), '早上好。');
     });
 
-    test('首读失败说明下面可以重试，输入框照常能用', () {
-      final greeting = nowGreeting(null, now, failed: true);
-      expect(greeting, startsWith('早上好。'));
-      expect(greeting, contains('首屏没读出来'));
-      expect(greeting, contains('输入框照常能用'));
-    });
-
-    test('首读还没回来时先给时段问候，下面交给骨架占位', () {
+    test('首读等待与失败时只显示时段问候', () {
       expect(nowGreeting(null, now), '早上好。');
     });
   });

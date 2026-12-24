@@ -216,7 +216,7 @@ class SearchResultsView<T> extends StatelessWidget {
       );
     }
     if (state.items.isEmpty) {
-      // 新的条件还在读时保留上一份结果，空态等这次读完再判断。
+      // 同一条件刷新时等本次读取结束再判断空态。
       if (state.isLoading || holdEmpty) return const SizedBox.shrink();
       return SingleChildScrollView(
         padding: theme.space.pageInsets(top: theme.space.xs),

@@ -275,10 +275,10 @@ void main() {
         of: find.byKey(const ValueKey('question-picker-search')),
         matching: find.byType(EditableText),
       ),
-      '不存在的关键词',
+      '不存在的关键词' * 100,
     );
     await tester.pumpAndSettle();
-    expect(find.text('没有找到「不存在的关键词」'), findsOneWidget);
+    expect(find.text('没有找到匹配的题目'), findsOneWidget);
 
     await tester.tap(find.text('清除查询'));
     await tester.pumpAndSettle();

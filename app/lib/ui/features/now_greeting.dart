@@ -1,8 +1,8 @@
 /// 对话首屏的问候、待办时间与相对时间写法：只做纯文本计算，不读主题，也不碰
 /// 界面。
 ///
-/// 首屏的待办区块已经逐行写出开始时间与到期时间，问候不再重复数量，只按首读
-/// 失败、空库与时段给一句；标题、相对时间与时间说法供待办与最近讨论两节共用。
+/// 首屏的待办区块已经逐行写出开始时间与到期时间，问候不再重复数量，只按空库
+/// 与时段给一句。标题、相对时间与时间说法供待办与最近讨论两节共用。
 library;
 
 import '../../application/continue_service.dart';
@@ -10,12 +10,9 @@ import '../../domain/models/conversation.dart';
 import '../../domain/models/time_values.dart';
 import '../shared/format.dart';
 
-/// 对话首屏的问候：一句时段问候；首读还没回来时为空串，交给骨架占位。
-///
-/// [failed] 为首读失败：说明下面可以重试、输入框仍能用。
-String nowGreeting(NowHome? home, DateTime now, {bool failed = false}) {
+/// 首读期间和失败后都保留时段问候，失败原因与重试只在内容区说明。
+String nowGreeting(NowHome? home, DateTime now) {
   final time = _timeGreeting(now.hour);
-  if (failed) return '$time首屏没读出来，下面可以重试；输入框照常能用。';
   if (home == null) return time;
   if (home.libraryEmpty) return '$time从一道题、一份讲义或一个问题开始。';
   return time;

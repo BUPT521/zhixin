@@ -1383,6 +1383,7 @@ void main() {
       return rows.single['deleted_at'];
     });
     expect(await deletedAt(), isNotNull);
+    expect(find.textContaining('未找到这道题'), findsNothing);
     expect(find.text('撤销'), findsOneWidget);
     await tester.tap(find.text('撤销'));
     await settle(tester);

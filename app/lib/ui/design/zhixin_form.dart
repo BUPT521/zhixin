@@ -53,22 +53,24 @@ class FormMessage extends StatelessWidget {
     super.key,
     this.error,
     this.helper,
+    this.status,
     this.reserveLine = false,
   });
 
   final String? error;
   final String? helper;
+  final String? status;
   final bool reserveLine;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final message = error ?? helper;
+    final message = error ?? status ?? helper;
     final style = theme.text.bodySmall.copyWith(
       color: error != null ? theme.colors.error : theme.colors.onSurfaceVariant,
     );
     return Semantics(
-      liveRegion: error != null,
+      liveRegion: error != null || status != null,
       child: AnimatedSize(
         duration: context.motionOf(theme.motion.standard),
         curve: theme.motion.move,
@@ -76,8 +78,8 @@ class FormMessage extends StatelessWidget {
         child: Stack(
           alignment: AlignmentDirectional.topStart,
           children: [
-            // 两行说明换成一行错误时仍保留原来的高度。占位不进入读屏内容。
-            if (helper != null && error != null)
+            // 两行说明换成一行提示时仍保留原来的高度。占位不进入读屏内容。
+            if (helper != null && (error != null || status != null))
               ExcludeSemantics(
                 child: Opacity(opacity: 0, child: Text(helper!, style: style)),
               ),

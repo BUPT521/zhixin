@@ -206,7 +206,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   Widget _stage(ZhixinTheme theme) {
     if (_error != null) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: EdgeInsets.symmetric(horizontal: theme.space.xl),
           child: InlineNotice(
             message: _error!,

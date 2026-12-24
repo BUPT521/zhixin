@@ -173,13 +173,13 @@ class _TrashPageState extends State<TrashPage> {
                 controller: _scroll,
                 padding: theme.space.scrollInsets(context),
                 children: [
-                  if (_notice != null)
-                    InlineNotice(message: _notice!, onRetry: _load),
                   _intro(theme),
                   SizedBox(height: theme.space.sm),
                   _filters(theme),
                   SizedBox(height: theme.space.sm),
-                  if (visible.isEmpty)
+                  if (_notice != null)
+                    InlineNotice(message: _notice!, onRetry: _load),
+                  if (visible.isEmpty && _notice == null)
                     EmptyCard(
                       icon: FLucideIcons.trash2,
                       title: _filter == null ? '回收站是空的' : '没有这一类内容',

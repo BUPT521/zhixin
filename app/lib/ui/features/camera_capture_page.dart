@@ -181,7 +181,6 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       setState(() => _opening = false);
     } catch (error) {
       if (!mounted) return;
-      showToast(context, cameraErrorText(error));
       // 换不过去就退回原来那台，不把页面停在黑屏上。
       try {
         await _attach(_cameras, current);
@@ -193,6 +192,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
         _opening = false;
         _error = _controller == null ? cameraErrorText(error) : null;
       });
+      if (_controller != null) showToast(context, cameraErrorText(error));
     }
   }
 
@@ -293,11 +293,12 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (details) => _focus(details.localPosition, size),
-            child: _stage(),
-          ),
+          if (_error == null)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (details) => _focus(details.localPosition, size),
+              child: _stage(),
+            ),
           const IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -329,7 +330,10 @@ class _CameraCapturePageState extends State<CameraCapturePage>
             child: Column(
               children: [
                 _topBar(),
-                const Spacer(),
+                if (_error case final error?)
+                  Expanded(child: Center(child: _failurePanel(error)))
+                else
+                  const Spacer(),
                 ZhixinToastClearance(child: _bottomBar()),
               ],
             ),
@@ -339,51 +343,49 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     );
   }
 
-  Widget _stage() {
-    final error = _error;
-    if (error != null) {
-      return Center(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: context.zhixin.space.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+  Widget _failurePanel(String error) {
+    return SingleChildScrollView(
+      padding: EdgeInsets.symmetric(horizontal: context.zhixin.space.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InlineNotice(message: error),
+          SizedBox(height: context.zhixin.space.sm),
+          // 相机打不开时用户仍有两条路：换相册选一张，或去系统设置放行
+          // 权限后回来。回到这一页会自动重新打开相机。
+          Wrap(
+            spacing: context.zhixin.space.sm,
+            runSpacing: context.zhixin.space.sm,
+            alignment: WrapAlignment.center,
             children: [
-              InlineNotice(message: error),
-              SizedBox(height: context.zhixin.space.sm),
-              // 相机打不开时用户仍有两条路：换相册选一张，或去系统设置放行
-              // 权限后回来。回到这一页会自动重新打开相机。
-              Wrap(
-                spacing: context.zhixin.space.sm,
-                runSpacing: context.zhixin.space.sm,
-                alignment: WrapAlignment.center,
-                children: [
-                  forui.FButton(
-                    key: const ValueKey('camera-pick-gallery'),
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _pickFromGallery,
-                    prefix: const Icon(FLucideIcons.images),
-                    child: const Text('从相册选择'),
-                  ),
-                  forui.FButton(
-                    key: const ValueKey('camera-open-settings'),
-                    variant: forui.FButtonVariant.outline,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _openSystemSettings,
-                    child: const Text('打开系统设置'),
-                  ),
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(context).pop(),
-                    child: const Text('返回'),
-                  ),
-                ],
+              forui.FButton(
+                key: const ValueKey('camera-pick-gallery'),
+                mainAxisSize: MainAxisSize.min,
+                onPress: _pickFromGallery,
+                prefix: const Icon(FLucideIcons.images),
+                child: const Text('从相册选择'),
+              ),
+              forui.FButton(
+                key: const ValueKey('camera-open-settings'),
+                variant: forui.FButtonVariant.outline,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _openSystemSettings,
+                child: const Text('打开系统设置'),
+              ),
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => Navigator.of(context).pop(),
+                child: const Text('返回'),
               ),
             ],
           ),
-        ),
-      );
-    }
+        ],
+      ),
+    );
+  }
+
+  Widget _stage() {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       return const PageLoading();

@@ -59,6 +59,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
 
   bool _loading = true;
   bool _busy = false;
+  bool _testing = false;
   bool _started = false;
 
   @override
@@ -240,8 +241,11 @@ class _DeveloperPageState extends State<DeveloperPage> {
   /// 测试连接：用当前登录账号的地址与令牌向知新服务发一次最小请求。
   Future<void> _testConfig() async {
     if (_busy) return;
-    setState(() => _busy = true);
-    _notices.report(SettingsArea.model, '正在测试连接…', tone: NoticeTone.info);
+    setState(() {
+      _busy = true;
+      _testing = true;
+    });
+    _notices.clear(SettingsArea.model);
     try {
       final duration = await AppScope.of(context).settings.edit
           .testConfig(_form.read());
@@ -280,7 +284,12 @@ class _DeveloperPageState extends State<DeveloperPage> {
         failed: true,
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _testing = false;
+        });
+      }
     }
   }
 
@@ -409,12 +418,12 @@ class _DeveloperPageState extends State<DeveloperPage> {
           ),
         ],
       ),
-      if (_notices.resultFor(context, SettingsArea.model) case final notice?)
-        (_) => notice,
       (_) => const SectionHeading(title: '模型', subtitle: '聊天模型与语义索引都只影响这台设备。'),
       (_) => _modelConfiguration(context),
       (_) => SizedBox(height: theme.space.md),
       (_) => _modelActions(context),
+      if (_notices.resultFor(context, SettingsArea.model) case final notice?)
+        (_) => notice,
       (_) => GroupCard(
         children: [
           GroupRow(
@@ -712,6 +721,15 @@ class _DeveloperPageState extends State<DeveloperPage> {
       GroupRow(
         icon: FLucideIcons.plugZap,
         title: '测试连接',
+        leading: _testing
+            ? Semantics(
+                label: '正在测试连接',
+                child: const SizedBox.square(
+                  dimension: GroupRow.iconSize,
+                  child: forui.FCircularProgress(size: .sm),
+                ),
+              )
+            : null,
         subtitle: '用当前登录账号向知新服务发一次最小请求，只测不改。',
         onPress: _busy ? null : _testConfig,
       ),

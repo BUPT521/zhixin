@@ -158,9 +158,11 @@ void main() {
     expect(find.text('第 3 处 / 共 4 处'), findsOneWidget);
 
     // 搜不到时保留查询并给清除，清除之后正文回到不带高亮的原样。
-    await tester.enterText(findField, '不存在的词');
+    final query = '不存在的词' * 80;
+    await tester.enterText(findField, query);
     await tester.testTextInput.receiveAction(TextInputAction.search);
-    await pumpUntil(tester, find.text('没有找到「不存在的词」'));
+    await pumpUntil(tester, find.text('没有找到匹配的正文'));
+    expect(tester.widget<EditableText>(findField).controller.text, query);
     expect(find.text('清除查找'), findsOneWidget);
     await tester.tap(find.text('清除查找'));
     await settle(tester);

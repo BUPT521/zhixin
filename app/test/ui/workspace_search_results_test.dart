@@ -114,6 +114,27 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('查询词变化立即撤下旧结果，防抖期间不显示空态或骨架', (tester) async {
+      final state = _state(tester);
+      await state.refresh(
+        active: true,
+        query: '原条件',
+        fetch: (_) async => const PagedResult<String>(items: ['原条目']),
+      );
+      state.onQueryChanged(
+        active: true,
+        query: '新条件',
+        fetch: (_) async => const PagedResult<String>(items: ['新条目']),
+      );
+      await tester.pumpWidget(_host(_view(state)));
+      expect(find.text('原条目'), findsNothing);
+      expect(find.text('没有找到'), findsNothing);
+      expect(find.byType(ListSkeleton), findsNothing);
+      await tester.pump(state.debounceDuration);
+      await tester.pumpWidget(_host(_view(state)));
+      expect(find.text('新条目'), findsOneWidget);
+    });
+
     testWidgets('同一条件刷新失败保留结果，切换条件后失败不显示旧结果', (tester) async {
       final state = _state(tester);
       await state.refresh(
@@ -236,7 +257,7 @@ void main() {
       await tester.pumpWidget(_host(_view(state)));
       expect(find.text('没有找到'), findsOneWidget);
 
-      // 换条件之后第一页还没回来：上一份结果仍在，空态等这次读完再判断。
+      // 同一条件重新读取时，空态等这次读完再判断。
       final gate = Completer<PagedResult<String>>();
       final loading = state.refresh(
         active: true,
@@ -463,6 +484,39 @@ void main() {
   });
 
   group('查找面板外壳', () {
+    testWidgets('刷新进度的出现和消失不移动搜索框和结果', (tester) async {
+      final input = SearchInput(text: '泰勒', select: (_) {});
+      addTearDown(input.dispose);
+      final scroll = _scroll();
+      const key = ValueKey('search-field');
+      Widget frame(bool busy) => pageHost(
+        SearchPageFrame(
+          range: SearchRange.memory,
+          searchFieldKey: key,
+          input: input,
+          hint: '输入要查找的文字',
+          scroll: scroll,
+          busy: busy,
+          onChanged: (_) {},
+          onSubmitted: (_) {},
+          onCleared: () {},
+          results: const Align(
+            alignment: Alignment.topLeft,
+            child: Text('旧结果'),
+          ),
+        ),
+      );
+      await tester.pumpWidget(frame(false));
+      final field = tester.getRect(find.byKey(key));
+      final row = tester.getRect(find.text('旧结果'));
+      for (final busy in [true, false]) {
+        await tester.pumpWidget(frame(busy));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(tester.getRect(find.byKey(key)), field);
+        expect(tester.getRect(find.text('旧结果')), row);
+      }
+    });
+
     testWidgets('没有筛选条件行与附带控件时不留这一行', (tester) async {
       final input = SearchInput(text: '泰勒', select: (_) {});
       addTearDown(input.dispose);

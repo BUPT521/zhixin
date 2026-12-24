@@ -80,7 +80,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     final cooling = tester.widget<forui.FButton>(
-      find.widgetWithText(forui.FButton, '60 秒后可重发'),
+      find.widgetWithText(forui.FButton, '60 秒后重发'),
     );
     expect(cooling.onPress, isNull, reason: '冷却期间不能重复发送找回密码的验证码');
     final codeField = tester.widget<forui.FTextField>(

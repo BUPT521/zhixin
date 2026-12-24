@@ -19,6 +19,35 @@ ShapeDecoration _noticeDecoration(WidgetTester tester) =>
         as ShapeDecoration;
 
 void main() {
+  testWidgets('窄屏长操作移到正文下方并保留重试入口', (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(
+      pageHost(
+        Center(
+          child: SizedBox(
+            width: 224,
+            child: InlineNotice(
+              message: '回答未完成，已保留收到的内容。',
+              retryLabel: '重试这次回答',
+              onRetry: () => calls++,
+            ),
+          ),
+        ),
+        scaffold: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final retry = find.text('重试这次回答');
+    expect(
+      tester.getTopLeft(retry).dy,
+      greaterThan(tester.getBottomLeft(find.textContaining('回答未完成')).dy),
+    );
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('失败说明保留错误色描边，中性说明不画边', (tester) async {
     final colors = zhixinForuiTheme.extension<ZhixinTheme>().colors;
 

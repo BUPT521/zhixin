@@ -138,12 +138,12 @@ void main() {
     // 没有命中时保留查询，并给出清除；清除之后回到全部候选。
     await tester.enterText(pickerField, '不存在的材料');
     await tester.pump(const Duration(milliseconds: 300));
-    await pumpUntil(tester, find.text('没有找到「不存在的材料」'));
+    await pumpUntil(tester, find.text('没有找到匹配的材料'));
     expect(find.text('清除查询'), findsOneWidget);
     await tester.tap(find.text('清除查询'));
     await pumpUntil(tester, pickerTitle('概率论讲义'));
     expect(pickerTitle('线性代数讲义'), findsOneWidget);
-    expect(find.text('没有找到「不存在的材料」'), findsNothing);
+    expect(find.text('没有找到匹配的材料'), findsNothing);
     expect(tester.widget<EditableText>(pickerField).controller.text, isEmpty);
 
     // 选中材料之后仍走原来的页码选择，返回值不变。
@@ -198,14 +198,19 @@ void main() {
       of: find.byKey(const ValueKey('material-picker-search')),
       matching: find.byType(EditableText),
     );
-    // 首查失败：说明上方已经写明原因，结果区不再留一句永远不结束的读取中。
-    _replaceLibrary(search: _FailingSearchService(scope!.library.search));
+    final search = scope!.library.search;
+    _replaceLibrary(search: _FailingSearchService(search));
     await tester.enterText(pickerField, '概率');
     await tester.pump(const Duration(milliseconds: 300));
     await pumpUntil(tester, find.textContaining('查找材料没有完成'));
     expect(find.textContaining('材料没有改动'), findsOneWidget);
     expect(find.textContaining('可以再试一次'), findsOneWidget);
     expect(find.text('正在查找…'), findsNothing);
+    _replaceLibrary(search: search);
+    await tester.tap(find.text('重试'));
+    await pumpUntil(tester, pickerTitle('概率论讲义'));
+    expect(tester.widget<EditableText>(pickerField).controller.text, '概率');
+    expect(find.textContaining('查找材料没有完成'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

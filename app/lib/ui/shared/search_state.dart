@@ -45,7 +45,7 @@ class SearchState<T> extends ChangeNotifier {
   bool _active = false;
   SearchPhase _phase = SearchPhase.idle;
   PagedResult<T>? _page;
-  // 只有查询词、范围和筛选都相同，失败后才允许继续展示旧结果。
+  // 只有查询词、范围和筛选都相同，刷新时才保留旧结果。
   Object? _pageQuery;
   Object? _error;
   bool _loadingMore = false;
@@ -124,6 +124,7 @@ class SearchState<T> extends ChangeNotifier {
       _notify();
       return;
     }
+    if (query != _pageQuery) _page = null;
     _phase = SearchPhase.loading;
     _debounce(() => refresh(active: active, query: query, fetch: fetch));
     _notify();
@@ -148,6 +149,7 @@ class SearchState<T> extends ChangeNotifier {
       _notify();
       return;
     }
+    if (query != _pageQuery) _page = null;
     _phase = SearchPhase.loading;
     _notify();
     try {
@@ -159,7 +161,7 @@ class SearchState<T> extends ChangeNotifier {
       _notify();
     } catch (error) {
       if (_disposed || !_requests.isCurrent(request)) return;
-      if (query == null || query != _pageQuery || items.isEmpty) _page = null;
+      if (query == null || items.isEmpty) _page = null;
       _error = error;
       _phase = SearchPhase.failed;
       _notify();

@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/application/learning_service.dart';
+import 'package:zhixin/ui/shared/live_view.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
@@ -87,6 +89,28 @@ void main() {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
+  });
+
+  testWidgets('题目刷新失败时保留草稿位置且不提示不存在的重试按钮', (tester) async {
+    await openApp(tester);
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '刷新失败时的题目'),
+    ))!;
+    await pushPage(tester, LearningPage(questionId: id));
+    final draft = find.byKey(const ValueKey('learning-answer-draft'));
+    await pumpUntil(tester, draft);
+    final before = tester.getRect(draft);
+    final page = tester.widget<LiveView<QuestionView>>(
+      find.byType(LiveView<QuestionView>),
+    );
+    page.onError!(StateError('refresh'), StackTrace.current);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.getRect(draft), before);
+    expect(find.textContaining('可以再打开一次'), findsOneWidget);
+    expect(find.textContaining('可以点重试'), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+    await settle(tester);
   });
 
   testWidgets('学习页跟随订阅显示页面之外的提交', (tester) async {

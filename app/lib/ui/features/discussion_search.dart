@@ -74,9 +74,34 @@ class DiscussionSearchBar extends StatelessWidget {
           ),
           SizedBox(height: theme.space.xs),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: _status(theme, trimmed, hasMatches)),
-              if (hasMatches) ...[
+              Expanded(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: ZhixinSpace.buttonHeight,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: DefaultTextStyle.merge(
+                      maxLines: failure == null ? 1 : null,
+                      overflow: failure == null
+                          ? TextOverflow.ellipsis
+                          : TextOverflow.clip,
+                      child: _status(context, theme, trimmed, hasMatches),
+                    ),
+                  ),
+                ),
+              ),
+              if (failure != null)
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  size: foruiSize,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: onRetry,
+                  child: const Text('重试'),
+                )
+              else if (hasMatches) ...[
                 ZhixinIconButton(
                   key: const ValueKey('discussion-search-previous'),
                   tooltip: '上一处',
@@ -110,13 +135,28 @@ class DiscussionSearchBar extends StatelessWidget {
   static const foruiSize = forui.FButtonSizeVariant.sm;
 
   /// 输入框下面那一句提示或计数；失败时就地给说明与重试。
-  Widget _status(ZhixinTheme theme, String trimmed, bool hasMatches) {
+  Widget _status(
+    BuildContext context,
+    ZhixinTheme theme,
+    String trimmed,
+    bool hasMatches,
+  ) {
     final failure = this.failure;
     if (failure != null) {
-      return InlineNotice(
-        message: failure,
-        onRetry: onRetry,
-        margin: EdgeInsets.zero,
+      return Semantics(
+        liveRegion: true,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.2,
+          ),
+          child: SingleChildScrollView(
+            primary: false,
+            child: Text(
+              failure,
+              style: theme.text.bodySmall.copyWith(color: theme.colors.error),
+            ),
+          ),
+        ),
       );
     }
     if (loading) {
@@ -127,7 +167,7 @@ class DiscussionSearchBar extends StatelessWidget {
     }
     if (!hasMatches) {
       return Text(
-        '没有找到「$trimmed」；可以换一个词再试。',
+        '没有找到匹配的消息',
         key: const ValueKey('discussion-search-empty'),
         style: theme.text.bodySmall,
       );

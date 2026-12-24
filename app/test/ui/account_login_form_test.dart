@@ -2,6 +2,8 @@
 // 主按钮始终是“登录”或“注册”，“获取验证码”在验证码输入框旁边。验证码输入框
 // 用假服务端的那一组核对自动填充与格式化。
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -9,6 +11,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/features/account_dialogs.dart';
 import 'package:zhixin/ui/features/account_login_form.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
@@ -48,6 +51,40 @@ Future<void> _backToLogin(WidgetTester tester) async {
 
 void main() {
   registerWorkspaceTests();
+
+  testWidgets('核对服务地址和显示失败说明时两个按钮都留在原位', (tester) async {
+    final pending = Completer<void>();
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (context) => forui.FButton(
+            onPress: () => editZhixinServerAddress(
+              context,
+              serverBaseUrl: 'https://example.com',
+              onSave: (_) => pending.future,
+            ),
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final cancel = find.widgetWithText(forui.FButton, '取消');
+    final save = find.widgetWithText(forui.FButton, '保存地址');
+    final before = tester.getRect(save);
+    final cancelBefore = tester.getRect(cancel);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(cancel), cancelBefore);
+    expect(tester.widget<forui.FButton>(cancel).onPress, isNull);
+    expect(tester.getRect(find.widgetWithText(forui.FButton, '正在核对')), before);
+    pending.completeError(const FormatException('请核对地址'));
+    await tester.pumpAndSettle();
+    expect(find.text('请核对地址'), findsOneWidget);
+    expect(tester.getRect(cancel), cancelBefore);
+    expect(tester.getRect(save), before);
+  });
 
   testWidgets('登录是主形态，注册走底部文字链，注册多一个确认密码', (tester) async {
     final identifier = TextEditingController(text: 'student@bupt.cn');

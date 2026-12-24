@@ -284,6 +284,28 @@ void main() {
     expect(cameraResult, isNull);
   });
 
+  testWidgets('横屏相机失败时可在顶栏与快门之间滚动到恢复操作', (tester) async {
+    final camera = _FakeCamera()..cameras.clear();
+    camera.install();
+    await _pumpCameraPage(tester);
+    tester.view.physicalSize = const Size(520, 225);
+    await tester.pumpAndSettle();
+    final settings = find.byKey(const ValueKey('camera-open-settings'));
+    await tester.ensureVisible(settings);
+    await tester.pumpAndSettle();
+    final close = find.byKey(const ValueKey('camera-close'));
+    final shutter = find.byKey(const ValueKey('camera-shutter'));
+    expect(
+      tester.getTopLeft(settings).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(close).dy),
+    );
+    expect(
+      tester.getBottomLeft(settings).dy,
+      lessThanOrEqualTo(tester.getTopLeft(shutter).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('系统设置打不开时改为就地写清允许相机的路径', (tester) async {
     final camera = _FakeCamera()..cameras.clear();
     camera.install();
