@@ -338,11 +338,20 @@ void main() {
     );
 
     expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
-    expect(find.bySemanticsLabel('查看提案题图'), findsNWidgets(2));
-    expect(find.bySemanticsLabel('移除误挂题图'), findsNWidgets(2));
-    await tester.tap(find.bySemanticsLabel('移除误挂题图').first);
+    for (final number in [1, 2]) {
+      expect(find.bySemanticsLabel('查看提案题图 $number'), findsOneWidget);
+      expect(find.bySemanticsLabel('移除误挂题图 $number'), findsOneWidget);
+    }
+    final second = find.bySemanticsLabel('移除误挂题图 2');
+    final bounds = tester.getRect(second);
+    expect(bounds.size, const Size.square(44));
+    // 右上角原本超出 Stack 的命中范围，即使点击位置在按钮内也不会触发。
+    await tester.tapAt(bounds.topRight + const Offset(-4, 4));
     await tester.pump();
-    expect(removed, [('q1', 'h1')]);
+    expect(removed, [('q1', 'h2')]);
+    await tester.tap(find.bySemanticsLabel('移除误挂题图 1'));
+    await tester.pump();
+    expect(removed, [('q1', 'h2'), ('q1', 'h1')]);
   });
 
   testWidgets('没有页码、题图与标签的提案不显示空的出处行', (tester) async {

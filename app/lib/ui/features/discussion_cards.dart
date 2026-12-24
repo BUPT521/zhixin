@@ -1216,9 +1216,12 @@ class _ProposalQuestionRow extends StatelessWidget {
                     spacing: theme.space.xs,
                     runSpacing: theme.space.xs,
                     children: [
-                      for (final hash in draft.imageHashes)
+                      for (final (index, hash) in draft.imageHashes.indexed)
                         _ProposalImageTile(
                           path: resolver(hash),
+                          number: draft.imageHashes.length > 1
+                              ? index + 1
+                              : null,
                           onRemove: onRemoveImage == null || !enabled
                               ? null
                               : () => onRemoveImage!(hash),
@@ -1272,9 +1275,14 @@ class _ProposalQuestionRow extends StatelessWidget {
 
 /// 提案行内的题图缩略图：点按预览大图，右上角可移除误挂的照片。
 class _ProposalImageTile extends StatelessWidget {
-  const _ProposalImageTile({required this.path, this.onRemove});
+  const _ProposalImageTile({
+    required this.path,
+    required this.number,
+    this.onRemove,
+  });
 
   final String path;
+  final int? number;
   final VoidCallback? onRemove;
 
   @override
@@ -1282,9 +1290,12 @@ class _ProposalImageTile extends StatelessWidget {
     final remove = onRemove;
     const width = 64.0;
     const height = 50.0;
+    final suffix = number == null ? '' : ' $number';
+    // 给移除按钮留出完整的 44 点点击区，避免超出 Stack 的部分看得到却点不到。
+    final overhang = remove == null ? 0.0 : 20.0;
     return SizedBox(
-      width: width + (remove == null ? 0 : 12),
-      height: height + (remove == null ? 0 : 12),
+      width: width + overhang,
+      height: height + overhang,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1294,7 +1305,7 @@ class _ProposalImageTile extends StatelessWidget {
             child: Semantics(
               button: true,
               image: true,
-              label: '查看提案题图',
+              label: '查看提案题图$suffix',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => showImagePreview(context, path),
@@ -1310,9 +1321,12 @@ class _ProposalImageTile extends StatelessWidget {
           ),
           if (remove != null)
             Positioned(
-              top: -8,
-              right: -8,
-              child: ThumbnailRemoveButton(label: '移除误挂题图', onPressed: remove),
+              top: 0,
+              right: 0,
+              child: ThumbnailRemoveButton(
+                label: '移除误挂题图$suffix',
+                onPressed: remove,
+              ),
             ),
         ],
       ),
