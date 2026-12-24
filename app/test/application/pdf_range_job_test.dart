@@ -22,11 +22,18 @@ import 'package:zhixin/domain/rules/time_policy.dart';
 import '../support/fake_server.dart';
 import '../support/test_db.dart';
 
-/// 只接管 `/v1/materials/pdf/parse`：可以返回一次服务端拒绝，也可以回正常结果，
+/// 模拟精细解析与可选的页图下载失败，
 /// 其余请求仍交给 FakeServer，账号、附件与上传照常工作。
 class _ParseClient extends http.BaseClient {
-  _ParseClient(this._inner, {this.status = 200, this.reason});
+  _ParseClient(
+    this._inner, {
+    this.status = 200,
+    this.reason,
+    this.onImageDownload,
+  });
   final String? reason;
+  final void Function(int parseRequests)? onImageDownload;
+  static final _imageHash = sha256.convert([7, 8, 9]).toString();
 
   final http.Client _inner;
   final int status;
@@ -34,13 +41,22 @@ class _ParseClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (onImageDownload != null &&
+        request.url.path == '/v1/blobs/$_imageHash') {
+      onImageDownload?.call(parseRequests);
+      return http.StreamedResponse(const Stream.empty(), 404);
+    }
     if (request.url.path == '/v1/materials/pdf/parse') {
       parseRequests++;
       final body = status == 200
           ? {
               'cost_points': 1,
               'pages': [
-                {'page_no': 1, 'content': '精细正文第 1 页'},
+                {
+                  'page_no': 1,
+                  'content': '精细正文第 1 页',
+                  if (onImageDownload != null) 'image_hash': _imageHash,
+                },
                 {'page_no': 2, 'content': '精细正文第 2 页'},
                 {'page_no': 3, 'content': '精细正文第 3 页'},
               ],
@@ -75,6 +91,7 @@ Future<void> _withPdfJob(
   body, {
   int Function()? dataEpoch,
   int parseStatus = 200,
+  void Function(int parseRequests)? onImageDownload,
   String? reason,
 }) async {
   final rig = await openTestRig();
@@ -82,6 +99,7 @@ Future<void> _withPdfJob(
   final parse = _ParseClient(
     server.client,
     status: parseStatus,
+    onImageDownload: onImageDownload,
     reason: reason,
   );
   final account = AccountService(
@@ -143,6 +161,32 @@ Future<void> _withPdfJob(
 }
 
 void main() {
+  test('下载页图时取消保留轻量正文，继续时复用已付费回执', () async {
+    late PdfRangeJob active;
+    final requests = <int>[];
+    await _withPdfJob(
+      (service, job, id) async {
+        active = job;
+        await job.run(1, 1);
+        expect(job.notice, '已取消，可继续未完成页');
+        expect(job.completed, 0);
+        expect(job.pending, isTrue);
+        expect((await service.materials.page(id, 1))!.content, '轻量正文第 1 页');
+
+        await job.run(1, 1);
+        expect(requests, [1, 1]);
+        expect(job.completed, 1);
+        expect(job.reused, 1);
+        expect(job.cost, 0);
+        expect((await service.materials.page(id, 1))!.content, '精细正文第 1 页');
+      },
+      onImageDownload: (count) {
+        requests.add(count);
+        if (requests.length == 1) active.cancel();
+      },
+    );
+  });
+
   test('连续三页一次结算，进度仍按原页码记录', () async {
     await _withPdfJob((service, job, id) async {
       await job.run(1, 3);

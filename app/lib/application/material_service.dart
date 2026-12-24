@@ -709,6 +709,9 @@ class MaterialService {
     final epoch = expectedEpoch ?? runtime.dataEpoch;
     final identity = accountService.identityEpoch;
     void checkCurrent() {
+      if (job?.cancelling == true) {
+        throw const ServerProblem.cancelled('已取消，可继续未完成页');
+      }
       if (runtime.dataEpoch != epoch ||
           accountService.identityEpoch != identity ||
           accountService.disposed ||
@@ -816,9 +819,6 @@ class MaterialService {
       }
       if (job?._uploaded != true) {
         checkCurrent();
-        if (job?.cancelling == true) {
-          throw const ServerProblem.cancelled('已取消，可继续未完成页');
-        }
         await accountService.ensureBlobUploaded(
           hash,
           source,
@@ -828,25 +828,15 @@ class MaterialService {
         );
         job?._setUploadProgress(0, 0);
         checkCurrent();
-        if (job?.cancelling == true) {
-          throw const ServerProblem.cancelled('已取消，可继续未完成页');
-        }
         job?._uploaded = true;
       }
       parsed = await accountService.call<ServerPdfParseResult>((
         client,
         token,
       ) async {
-        checkCurrent();
-        if (job?.cancelling == true) {
-          throw const ServerProblem.cancelled('已取消，可继续未完成页');
-        }
         // 服务端因结果超过 64 MiB 或缺页超过 32 段返回 413 时，自动二分缩小批次重试。
         while (true) {
           checkCurrent();
-          if (job?.cancelling == true) {
-            throw const ServerProblem.cancelled('已取消，可继续未完成页');
-          }
           try {
             return await client.parsePdf(
               token,
@@ -980,6 +970,7 @@ class MaterialService {
           page.id,
           only: {'content', 'label', 'image_hashes_json'},
         );
+        checkCurrent();
         await materials.replacePageContent(
           pageId: page.id,
           content: nextContent,
@@ -995,6 +986,7 @@ class MaterialService {
           transaction: txn,
         );
         final updated = await materials.pageById(page.id, transaction: txn);
+        checkCurrent();
         return (page: updated ?? current, receiptId: receiptId);
       });
     } finally {
