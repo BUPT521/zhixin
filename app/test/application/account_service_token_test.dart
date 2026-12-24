@@ -486,4 +486,146 @@ void main() {
     expect(copy.autoSync, isTrue);
     expect(const AccountConfigException('请先开启开发者模式').toString(), '请先开启开发者模式');
   });
+
+  test('DNS 失败、503 与 500 清除新建刷新标识，超过 45 秒仍保留 30 天会话', () async {
+    for (final mode in ['dns', '503', '500']) {
+      final server = FakeServer();
+      final backend = server.client;
+      addTearDown(backend.close);
+      var failRefresh = true;
+      var refreshCalls = 0;
+      final client = MockClient((request) async {
+        if (request.url.path == '/v1/auth/refresh') {
+          refreshCalls++;
+          if (failRefresh) {
+            if (mode == 'dns') {
+              throw const SocketException('Failed host lookup: server.test');
+            }
+            return http.Response(
+              jsonEncode({'code': mode == '503' ? 'unavailable' : 'internal'}),
+              mode == '503' ? 503 : 500,
+              headers: {'content-type': 'application/problem+json'},
+            );
+          }
+        }
+        final forwarded = http.Request(request.method, request.url)
+          ..headers.addAll(request.headers)
+          ..bodyBytes = request.bodyBytes;
+        return http.Response.fromStream(await backend.send(forwarded));
+      });
+      addTearDown(client.close);
+
+      var clock = DateTime.now();
+      final store = AccountStore(MemorySecretStore());
+      final service = AccountService(
+        store: store,
+        devicePreferences: devicePreferences,
+        syncPreferences: syncPreferences,
+        now: () => clock,
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: client),
+      );
+      services.add(service);
+      await service.setServerBaseUrl('http://server.test');
+      await service.register(
+        identifier: '$mode@example.com',
+        password: password,
+        code: '123456',
+      );
+      clock = clock.add(const Duration(hours: 2));
+      await expectLater(service.quota(), throwsA(isA<ServerProblem>()));
+      expect(refreshCalls, 1, reason: '$mode 不应立即重试');
+      final pending = await store.read();
+      expect(pending, isNotNull);
+      expect(pending!.refreshRequestId, isNull, reason: '$mode 未轮换令牌，应清除挂起标识');
+
+      // 超过 45 秒后恢复网络，仍能正常刷新，不应强退 30 天会话。
+      failRefresh = false;
+      clock = clock.add(const Duration(minutes: 2));
+      expect((await service.quota()).freePoints, 40);
+      expect((await service.snapshot()).signedIn, isTrue);
+    }
+  });
+
+  test('502 与先出现不确定失败后的 DNS 失败仍保留刷新标识', () async {
+    // 502 可能发生在反向代理已转发轮换之后，必须保留标识。
+    final server = FakeServer();
+    final backend = server.client;
+    addTearDown(backend.close);
+    var step = 0;
+    final client = MockClient((request) async {
+      if (request.url.path == '/v1/auth/refresh') {
+        step++;
+        if (step == 1) {
+          return http.Response('Bad Gateway', 502);
+        }
+      }
+      final forwarded = http.Request(request.method, request.url)
+        ..headers.addAll(request.headers)
+        ..bodyBytes = request.bodyBytes;
+      return http.Response.fromStream(await backend.send(forwarded));
+    });
+    addTearDown(client.close);
+
+    var clock = DateTime.now();
+    final store = AccountStore(MemorySecretStore());
+    final service = AccountService(
+      store: store,
+      devicePreferences: devicePreferences,
+      syncPreferences: syncPreferences,
+      now: () => clock,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: client),
+    );
+    services.add(service);
+    await service.setServerBaseUrl('http://server.test');
+    await service.register(
+      identifier: 'bad-gateway@example.com',
+      password: password,
+      code: '123456',
+    );
+    clock = clock.add(const Duration(hours: 2));
+    await expectLater(service.quota(), throwsA(isA<ServerProblem>()));
+    expect((await store.read())!.refreshRequestId, isNotNull);
+
+    // 已有挂起标识时，即便重试遭遇 DNS 失败也不得清除。
+    final dnsServer = FakeServer();
+    final dnsBackend = dnsServer.client;
+    addTearDown(dnsBackend.close);
+    var dnsCalls = 0;
+    final dnsClient = MockClient((request) async {
+      if (request.url.path == '/v1/auth/refresh') {
+        dnsCalls++;
+        if (dnsCalls == 1) {
+          throw http.ClientException('connection reset after send');
+        }
+        throw const SocketException('Failed host lookup: server.test');
+      }
+      final forwarded = http.Request(request.method, request.url)
+        ..headers.addAll(request.headers)
+        ..bodyBytes = request.bodyBytes;
+      return http.Response.fromStream(await dnsBackend.send(forwarded));
+    });
+    addTearDown(dnsClient.close);
+
+    final dnsStore = AccountStore(MemorySecretStore());
+    final dnsService = AccountService(
+      store: dnsStore,
+      devicePreferences: devicePreferences,
+      syncPreferences: syncPreferences,
+      now: () => clock,
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: dnsClient),
+    );
+    services.add(dnsService);
+    await dnsService.register(
+      identifier: 'mixed-refresh@example.com',
+      password: password,
+      code: '123456',
+    );
+    clock = clock.add(const Duration(hours: 2));
+    await expectLater(dnsService.quota(), throwsA(isA<ServerProblem>()));
+    expect(dnsCalls, 2);
+    expect((await dnsStore.read())!.refreshRequestId, isNotNull);
+  });
 }

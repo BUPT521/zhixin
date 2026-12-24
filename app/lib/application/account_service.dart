@@ -988,21 +988,49 @@ class AccountService {
       if (ServerClient.originOf(client.baseUrl) != current.serverOrigin) {
         throw const AccountSignedOut();
       }
-      final requestId = await _prepareRefreshRequest(current, epoch);
-      Future<ServerTokens> attempt() {
-        _ensureIdentityUnchanged(epoch);
-        _requireNetwork();
-        return client.refresh(current.refreshToken, requestId: requestId);
+      final pending = await _prepareRefreshRequest(current, epoch);
+      Duration? attemptTimeout() {
+        final remaining =
+            refreshRetryWindow - _now().difference(pending.startedAt);
+        if (remaining <= Duration.zero) return Duration.zero;
+        final capped = remaining < const Duration(seconds: 15)
+            ? remaining
+            : const Duration(seconds: 15);
+        return client.timeout < capped ? client.timeout : capped;
       }
 
+      Future<ServerTokens> attempt(Duration timeout) {
+        _ensureIdentityUnchanged(epoch);
+        _requireNetwork();
+        return client.refresh(
+          current.refreshToken,
+          requestId: pending.requestId,
+          timeout: timeout,
+        );
+      }
+
+      var sawAmbiguousAttempt = !pending.created;
       ServerTokens tokens;
       try {
-        tokens = await attempt();
+        final firstTimeout = attemptTimeout();
+        if (firstTimeout == Duration.zero) {
+          await _expireSession(epoch);
+          throw const AccountSignedOut();
+        }
+        tokens = await attempt(firstTimeout!);
       } on ServerProblem catch (error) {
+        if (error.isUnauthorized) rethrow;
+        if (!sawAmbiguousAttempt && _isNonRotatingRefreshError(error)) {
+          await _clearPendingRefresh(epoch, current, pending.requestId);
+          rethrow;
+        }
+        sawAmbiguousAttempt = true;
         if (error.code != 'offline') rethrow;
+        final retryTimeout = attemptTimeout();
+        if (retryTimeout == Duration.zero) rethrow;
         // 轮换可能已经在服务端完成、只是响应没有回来；宽限期内换一组新令牌
-        // 会被服务端当成盗用并撤销会话，所以只按同一标识重试一次。
-        tokens = await attempt();
+        // 会被服务端当成盗用并撤销会话，所以只在窗口内按同一标识重试一次。
+        tokens = await attempt(retryTimeout!);
       }
       // 刷新期间换了账号或实例：这次结果属于旧身份，不写回。
       _ensureIdentityUnchanged(epoch);
@@ -1030,15 +1058,52 @@ class AccountService {
     }
   }
 
+  /// 确认本次失败没有在服务端轮换刷新令牌：请求尚未发出，或服务端在轮换前拒绝。
+  ///
+  /// 502/504 等反向代理错误仍按不确定处理，保留刷新标识以避免误触发盗用撤销。
+  static bool _isNonRotatingRefreshError(ServerProblem error) {
+    if (error.code == 'offline') return error.extra['unsent'] == true;
+    return const {400, 403, 429, 500, 503}.contains(error.status);
+  }
+
+  Future<void> _clearPendingRefresh(
+    int epoch,
+    AccountSession current,
+    String requestId,
+  ) async {
+    if (_disposed || epoch != _epoch) return;
+    final cleared = AccountSession(
+      userId: current.userId,
+      serverOrigin: current.serverOrigin,
+      accessToken: current.accessToken,
+      refreshToken: current.refreshToken,
+      accessExpiresAt: current.accessExpiresAt,
+      refreshExpiresAt: current.refreshExpiresAt,
+    );
+    try {
+      await _serializeIdentityWrite(() async {
+        if (_disposed || epoch != _epoch) return;
+        final latest = await store.read(origin: current.serverOrigin);
+        if (latest == null ||
+            latest.userId != current.userId ||
+            latest.refreshToken != current.refreshToken ||
+            latest.refreshRequestId != requestId) {
+          return;
+        }
+        await store.save(cleared);
+      });
+    } catch (_) {
+      // 清除挂起标识失败不影响向调用方抛出原始网络或服务错误。
+    }
+  }
+
   /// 取本次刷新要用的请求标识。
   ///
   /// 会话里已经记着上一次刷新的标识与开始时间时：还在窗口内就复用，服务端据此
   /// 把重启后的重试当作同一次刷新；超出窗口或记录不完整就清掉会话要求重新登录。
   /// 没有记录时生成新标识，并在发出请求之前与旧令牌一起落盘。
-  Future<String> _prepareRefreshRequest(
-    AccountSession current,
-    int epoch,
-  ) async {
+  Future<({String requestId, DateTime startedAt, bool created})>
+  _prepareRefreshRequest(AccountSession current, int epoch) async {
     final savedRequestId = current.refreshRequestId;
     final startedAt = current.refreshStartedAt;
     if (savedRequestId != null || startedAt != null) {
@@ -1048,15 +1113,16 @@ class AccountService {
         await _expireSession(epoch);
         throw const AccountSignedOut();
       }
-      return savedRequestId;
+      return (requestId: savedRequestId, startedAt: startedAt, created: false);
     }
     final requestId = newUuidV7();
+    final now = _now();
     final pending = current.copyWith(
       refreshRequestId: requestId,
-      refreshStartedAt: _now(),
+      refreshStartedAt: now,
     );
     await _saveSessionForEpoch(epoch, pending);
-    return requestId;
+    return (requestId: requestId, startedAt: now, created: true);
   }
 
   // 各空间共用安全存储。旧服务销毁后已经发出的写入也必须先结束。
