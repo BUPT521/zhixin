@@ -115,10 +115,9 @@ Future<void> _pumpUntil(
   required String message,
 }) async {
   for (var round = 0; round < rounds; round++) {
-    // 先画一帧，再把真实时间放行一小段：数据库与假服务端的读写排在真异步区里，
-    // 只画帧不会让它们推进。两段都放在 runAsync 之外，避免与测试的假时钟混在
-    // 一起，导致同一份等待在不同机器上松紧不一。
+    // 当前帧已满足条件时立即返回，只有数据库或假服务端尚未完成时才等真实时间。
     await tester.pump(const Duration(milliseconds: 100));
+    if (done()) return;
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
     );
