@@ -148,6 +148,31 @@ void main() {
     expect(titles, contains('泰勒公式带佩亚诺余项展开条件'));
   });
 
+  testWidgets('分享长正文只排版前两万码位，保存仍使用全文', (tester) async {
+    final prefix = '${'例' * 19999}📖';
+    final fullText = '$prefix结尾';
+    initialShare = {
+      'source': 'share',
+      'deliveryId': 'long-text',
+      'text': fullText,
+    };
+    await pumpShell(tester);
+    await waitFor(tester, find.text('分享到知新'));
+    await tester.pump(const Duration(milliseconds: 400));
+    final preview = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(preview.data == '$prefix\n…', isTrue);
+    expect(find.textContaining('预览前 20000 字'), findsOneWidget);
+    await tester.ensureVisible(find.text('导入为材料'));
+    await tester.tap(find.text('导入为材料'));
+    await waitFor(tester, find.byType(MaterialDetailPage));
+    final saved = await tester.runAsync(() async {
+      final service = scope!.library.material;
+      final material = (await service.list()).single;
+      return (await service.pages(material.id)).single.content;
+    });
+    expect(saved == fullText, isTrue);
+  });
+
   testWidgets('分享图片带入新讨论时把图片放进输入区', (tester) async {
     final photo = File('${directory.path}${Platform.pathSeparator}shared.jpg');
     photo.writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));

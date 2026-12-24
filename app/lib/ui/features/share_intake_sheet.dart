@@ -445,9 +445,7 @@ String _suggestShareTitle(String text) {
   for (final line in text.split('\n')) {
     final trimmed = line.trim();
     if (trimmed.isEmpty) continue;
-    final runes = trimmed.runes;
-    if (runes.length <= 32) return trimmed;
-    return String.fromCharCodes(runes.take(32));
+    return truncateCodePoints(trimmed, 32, ellipsis: '');
   }
   return '分享的材料';
 }
@@ -584,16 +582,13 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
     final images = _usableImages;
     final droppedCount =
         payload.droppedImageCount + (payload.imagePaths.length - images.length);
-    final previewText = textDoc == null
-        ? payload.trimmedText
-        : truncateCodePoints(
-            textDoc.plainText,
-            _maxTextPreviewRunes,
-            ellipsis: '\n…',
-          );
-    final previewTruncated =
-        textDoc != null &&
-        textDoc.plainText.runes.length > _maxTextPreviewRunes;
+    final fullText = _fullText;
+    final previewText = truncateCodePoints(
+      fullText,
+      _maxTextPreviewRunes,
+      ellipsis: '\n…',
+    );
+    final previewTruncated = previewText != fullText;
     final isMarkdown =
         textDoc != null &&
         (textDoc.fileName.toLowerCase().endsWith('.md') ||
@@ -648,7 +643,9 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
           if (previewTruncated) ...[
             SizedBox(height: theme.space.xs),
             Text(
-              '预览前 $_maxTextPreviewRunes 字，保存为材料时将按 ${textDoc.pages.length} ${isMarkdown ? '个片段' : '页'}完整导入。',
+              textDoc == null
+                  ? '预览前 $_maxTextPreviewRunes 字，保存为材料时将完整导入。'
+                  : '预览前 $_maxTextPreviewRunes 字，保存为材料时将按 ${textDoc.pages.length} ${isMarkdown ? '个片段' : '页'}完整导入。',
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),

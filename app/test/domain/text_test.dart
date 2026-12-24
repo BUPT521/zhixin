@@ -2,6 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/rules/text.dart';
 
 void main() {
+  test('按码位截断只在有剩余内容时补后缀', () {
+    expect(truncateCodePoints('📖书', 2), '📖书');
+    expect(truncateCodePoints('📖书', 1, ellipsis: ''), '📖');
+    expect(truncateCodePoints('书📖', 1), '书…');
+    expect(truncateCodePoints('书', 0), '…');
+    expect(truncateCodePoints('', 0), '');
+  });
+
   test('摘要去掉代码块、行内代码、加粗与标题标记', () {
     const source = '## 题目\n\n用 **分配律** 展开 `2(x+3)`，\n\n```\n2x+6\n```';
     expect(plainSummary(source), '题目 用 分配律 展开 2(x+3)，');

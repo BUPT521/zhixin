@@ -31,9 +31,14 @@ bool looksLikeEmailAddress(String value) {
 /// 字符串下标按 UTF-16 码元计数，直接 `substring` 会把表情或代理对切成两半；
 /// 摘要与提示词统一按码位截断。
 String truncateCodePoints(String text, int max, {String ellipsis = '…'}) {
-  final runes = text.runes;
-  if (runes.length <= max) return text;
-  return '${String.fromCharCodes(runes.take(max))}$ellipsis';
+  if (text.length <= max) return text;
+  RangeError.checkNotNegative(max, 'max');
+  // 找到第一个不展示的码位即可，避免为短摘要遍历整份材料。
+  final it = text.runes.iterator;
+  for (var i = 0; i <= max; i++) {
+    if (!it.moveNext()) return text;
+  }
+  return '${text.substring(0, it.rawIndex)}$ellipsis';
 }
 
 /// 列表里的一段摘要：去掉代码块、行内代码、加粗与标题标记，把空白压成一个
