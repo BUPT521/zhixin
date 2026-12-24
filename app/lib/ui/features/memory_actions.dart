@@ -19,101 +19,58 @@ import '../design/zhixin_toast.dart';
 /// 避免查找页另写一份之后提示文字或撤销行为分叉。函数返回是否真的写入，页面
 /// 据此决定要不要重新读取自己的结果。
 
-/// 记一条新记忆；保存成功之后提示条带“撤销”。
+/// 记忆写入成功后再关闭弹窗，查找页按回执刷新。
 Future<bool> addMemory(
   BuildContext context, {
   Future<void> Function()? reload,
-}) async {
-  final result = await showZhixinDialog<MemoryDialogResult>(
-    context: context,
-    builder: (_) => const MemoryDialog(),
-  );
-  if (result == null || !context.mounted) return false;
-  // 用户在弹窗里选了“改这条”：转到那条记忆的编辑框，不再新增。
-  final edit = result.edit;
-  if (edit != null) return editMemory(context, edit, reload: reload);
-  final draft = result.draft;
-  if (draft == null) return false;
-  try {
-    final writeResult = await AppScope.of(context).memory.edit.add(
-      content: draft.content,
-      isPinned: draft.isPinned,
-      validUntil: draft.validUntil,
-    );
-    if (!context.mounted || !writeResult.changed) return false;
-    showMemoryReceipt(
-      context,
-      '已记下这条记忆',
-      writeResult.receiptId,
-      reload: reload,
-    );
-    return true;
-  } catch (error, stack) {
-    if (!context.mounted) return false;
-    showToast(
-      context,
-      describeFailure(
-        context,
-        error,
-        stack,
-        action: '保存这条记忆',
-        kind: 'memory_add',
-        kept: '记忆没有写入',
-        next: retryNext,
-      ),
-    );
-    return false;
-  }
-}
+}) => _saveMemory(context, reload: reload);
 
-/// 修改一条记忆；内容与类型没有变化时只提示没有变化，不形成提交。
 Future<bool> editMemory(
   BuildContext context,
   Memory memory, {
   Future<void> Function()? reload,
+}) => _saveMemory(context, memory: memory, reload: reload);
+
+Future<bool> _saveMemory(
+  BuildContext context, {
+  Memory? memory,
+  Future<void> Function()? reload,
 }) async {
+  final service = AppScope.of(context).memory.edit;
   final result = await showZhixinDialog<MemoryDialogResult>(
     context: context,
-    builder: (_) => MemoryDialog(memory: memory),
+    builder: (_) => MemoryDialog(
+      memory: memory,
+      onSave: (draft) => memory == null
+          ? service.add(
+              content: draft.content,
+              isPinned: draft.isPinned,
+              validUntil: draft.validUntil,
+            )
+          : service.save(
+              memory,
+              content: draft.content,
+              isPinned: draft.isPinned,
+              validUntil: draft.validUntil,
+            ),
+    ),
   );
-  final draft = result?.draft;
-  if (draft == null || !context.mounted) return false;
-  try {
-    final writeResult = await AppScope.of(context).memory.edit.save(
-      memory,
-      content: draft.content,
-      isPinned: draft.isPinned,
-      validUntil: draft.validUntil,
-    );
-    if (!context.mounted) return false;
-    if (!writeResult.changed) {
-      showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
-      await reload?.call();
-      return false;
-    }
-    showMemoryReceipt(
-      context,
-      '已修改这条记忆',
-      writeResult.receiptId,
-      reload: reload,
-    );
-    return true;
-  } catch (error, stack) {
-    if (!context.mounted) return false;
-    showToast(
-      context,
-      describeFailure(
-        context,
-        error,
-        stack,
-        action: '修改这条记忆',
-        kind: 'memory_edit',
-        kept: '记忆仍是修改前的内容',
-        next: retryNext,
-      ),
-    );
+  if (result == null || !context.mounted) return false;
+  final edit = result.edit;
+  if (edit != null) return editMemory(context, edit, reload: reload);
+  final writeResult = result.writeResult!;
+  if (!writeResult.changed) {
+    showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
+    await reload?.call();
     return false;
   }
+  showMemoryReceipt(
+    context,
+    memory == null ? '已记下这条记忆' : '已修改这条记忆',
+    writeResult.receiptId,
+    reload: reload,
+  );
+  return true;
 }
 
 /// 过期或已删除条目恢复：已删除条目直接恢复，已过期条目选新的有效期。

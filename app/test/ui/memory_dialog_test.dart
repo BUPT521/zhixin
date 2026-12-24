@@ -1,13 +1,15 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/domain/models/memory_draft.dart';
+import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/features/memory_dialog.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 
 /// 记忆编辑框的写入上限与表一致，都是 2000 字（ADR-0051）。
 void main() {
-  MemoryDialogResult? result;
+  MemoryDraft? result;
 
   setUp(() => result = null);
 
@@ -18,9 +20,14 @@ void main() {
       home: Builder(
         builder: (context) => TextButton(
           onPressed: () async {
-            result = await showZhixinDialog<MemoryDialogResult>(
+            await showZhixinDialog<MemoryDialogResult>(
               context: context,
-              builder: (_) => const MemoryDialog(),
+              builder: (_) => MemoryDialog(
+                onSave: (draft) async {
+                  result = draft;
+                  return const WriteResult.applied();
+                },
+              ),
             );
           },
           child: const Text('记一条'),
@@ -67,7 +74,7 @@ void main() {
     await enterContent(tester, content);
     await tapSave(tester);
 
-    expect(result?.draft?.content, content);
+    expect(result?.content, content);
     expect(find.byType(ZhixinDialogLayout), findsNothing);
   });
 }

@@ -8,6 +8,10 @@ import '../design/theme.dart';
 import '../../app_scope.dart';
 import '../../domain/models/memory.dart';
 import '../../domain/models/memory_draft.dart';
+import '../../domain/models/write_result.dart';
+import '../../application/user_failure.dart';
+import '../shared/failure_feedback.dart';
+import '../shared/workspace_widgets.dart' show InlineNotice;
 import '../design/date_time_dialogs.dart';
 import '../shared/format.dart';
 import '../design/zhixin_dialog.dart';
@@ -36,12 +40,11 @@ Future<DateTime?> pickMemoryExpiry(BuildContext context, {DateTime? current}) {
 
 /// 记忆弹窗的结果：保存这一条，或改为编辑一条已有的相似记忆。
 class MemoryDialogResult {
-  const MemoryDialogResult.confirm(this.draft) : edit = null;
+  const MemoryDialogResult.confirm(this.writeResult) : edit = null;
 
-  const MemoryDialogResult.edit(this.edit) : draft = null;
+  const MemoryDialogResult.edit(this.edit) : writeResult = null;
 
-  /// 保存时带回的草案与工具写入、卡片用的是同一个类，来源按用户明说记。
-  final MemoryDraft? draft;
+  final WriteResult? writeResult;
 
   /// 用户点了“改这条”：关掉弹窗之后转到那条记忆的编辑框。
   final Memory? edit;
@@ -52,7 +55,9 @@ class MemoryDialogResult {
 /// 记忆是扁平自由文本条目，只维护正文、置顶常驻标记与可选有效期。新建时边写
 /// 边查相似的已有条目，用户可以转去改那一条，保存本身不被拦截。
 class MemoryDialog extends StatefulWidget {
-  const MemoryDialog({super.key, this.memory});
+  const MemoryDialog({super.key, this.memory, required this.onSave});
+
+  final Future<WriteResult> Function(MemoryDraft draft) onSave;
 
   /// 为空时是新建；有值时按原有内容填好，保存后走修改。
   final Memory? memory;
@@ -69,6 +74,8 @@ class _MemoryDialogState extends State<MemoryDialog> {
   DateTime? _until;
   String? _contentError;
   String? _untilError;
+  String? _failure;
+  bool _saving = false;
 
   /// 新建时查到的相似条目；修改时不再提示，避免与正在改的这一条重复。
   List<Memory> _similar = const [];
@@ -120,7 +127,8 @@ class _MemoryDialogState extends State<MemoryDialog> {
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
     final content = _content.text.trim();
     if (content.isEmpty) {
       setState(() => _contentError = '先写一句要记住的内容再保存。');
@@ -142,99 +150,145 @@ class _MemoryDialogState extends State<MemoryDialog> {
         return;
       }
     }
-    Navigator.of(context).pop(
-      MemoryDialogResult.confirm(
+    setState(() {
+      _saving = true;
+      _failure = null;
+    });
+    try {
+      final result = await widget.onSave(
         MemoryDraft(
           content: content,
           isPinned: _isPinned,
           validUntil: _until,
           source: MemorySource.user,
         ),
-      ),
-    );
+      );
+      if (mounted) {
+        Navigator.of(context).pop(MemoryDialogResult.confirm(result));
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      final adding = widget.memory == null;
+      final message = error is UserFailure
+          ? error.message
+          : describeFailure(
+              context,
+              error,
+              stack,
+              action: adding ? '保存这条记忆' : '修改这条记忆',
+              kind: adding ? 'memory_add' : 'memory_edit',
+              kept: adding ? '记忆没有写入' : '记忆仍是修改前的内容',
+              next: retryNext,
+            );
+      setState(() {
+        _saving = false;
+        _failure = message;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return ZhixinDialogLayout(
-      title: Text(widget.memory == null ? '记一条' : '修改记忆'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          forui.FTextField(
-            control: .managed(
-              controller: _content,
-              onChange: (_) {
-                setState(() => _contentError = null);
-                _scheduleSimilar();
-              },
-            ),
-            minLines: 2,
-            maxLines: 4,
-            label: ZhixinFieldLabel('内容', error: _contentError),
-            error: fieldErrorMarker(_contentError),
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinSwitch(
-            label: const Text('置顶为常驻记忆'),
-            description: const Text('每轮提问与引导都优先带入；不置顶时按相关性检索。'),
-            value: _isPinned,
-            onChange: (value) => setState(() => _isPinned = value),
-          ),
-          if (_similar.isNotEmpty) ...[
-            SizedBox(height: theme.space.sm),
-            Text(
-              '已有相似的记忆，可以改这一条：',
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
+    return PopScope<MemoryDialogResult>(
+      canPop: !_saving,
+      child: ZhixinDialogLayout(
+        title: Text(widget.memory == null ? '记一条' : '修改记忆'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            forui.FTextField(
+              enabled: !_saving,
+              control: .managed(
+                controller: _content,
+                onChange: (_) {
+                  setState(() => _contentError = null);
+                  _scheduleSimilar();
+                },
               ),
+              minLines: 2,
+              maxLines: 4,
+              label: ZhixinFieldLabel('内容', error: _contentError),
+              error: fieldErrorMarker(_contentError),
             ),
-            for (final memory in _similar)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.xs),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        memory.content,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodySmall,
-                      ),
-                    ),
-                    forui.FButton(
-                      variant: forui.FButtonVariant.ghost,
-                      size: forui.FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () =>
-                          Navigator.of(context)
-                              .pop(MemoryDialogResult.edit(memory)),
-                      child: const Text('改这条'),
-                    ),
-                  ],
+            SizedBox(height: theme.space.gap),
+            ZhixinSwitch(
+              label: const Text('置顶为常驻记忆'),
+              description: const Text('每轮提问与引导都优先带入；不置顶时按相关性检索。'),
+              value: _isPinned,
+              onChange: _saving
+                  ? null
+                  : (value) => setState(() => _isPinned = value),
+            ),
+            if (_similar.isNotEmpty) ...[
+              SizedBox(height: theme.space.sm),
+              Text(
+                '已有相似的记忆，可以改这一条：',
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
                 ),
               ),
+              for (final memory in _similar)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.xs),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          memory.content,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.bodySmall,
+                        ),
+                      ),
+                      forui.FButton(
+                        variant: forui.FButtonVariant.ghost,
+                        size: forui.FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: _saving
+                            ? null
+                            : () =>
+                                  Navigator.of(context)
+                                      .pop(MemoryDialogResult.edit(memory)),
+                        child: const Text('改这条'),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            SizedBox(height: theme.space.gap),
+            // 有效期与截止日期共用同一套日期字段写法：没选时是长期有效，选过之后
+            // 回显日期，可以改回长期。
+            ZhixinDateField(
+              label: '有效期',
+              error: _untilError,
+              text: _until == null ? '长期有效' : '有效至 ${dateText(_until)}',
+              onPressed: _saving ? null : _pickUntil,
+              onCleared: _saving || _until == null
+                  ? null
+                  : () => _setUntil(null),
+              clearLabel: '改回长期',
+            ),
+            if (_failure != null) InlineNotice(message: _failure!),
           ],
-          SizedBox(height: theme.space.gap),
-          // 有效期与截止日期共用同一套日期字段写法：没选时是长期有效，选过之后
-          // 回显日期，可以改回长期。
-          ZhixinDateField(
-            label: '有效期',
-            error: _untilError,
-            text: _until == null ? '长期有效' : '有效至 ${dateText(_until)}',
-            onPressed: _pickUntil,
-            onCleared: _until == null ? null : () => _setUntil(null),
-            clearLabel: '改回长期',
+        ),
+        actions: [
+          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _save,
+            child: Text(
+              _saving
+                  ? '保存中…'
+                  : _failure == null
+                  ? '保存'
+                  : '重试保存',
+            ),
           ),
         ],
       ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _save),
-      ],
     );
   }
 }

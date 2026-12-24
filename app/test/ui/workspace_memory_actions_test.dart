@@ -388,6 +388,28 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('保存记忆遇到并发修改时保留输入，不覆盖其他设备的新内容', (tester) async {
+    await openApp(tester, size: const Size(390, 1600));
+    await seedMemory(tester, id: 'memory-1', content: '已有的记忆');
+    await pushMemoryPage(tester);
+    await tester.longPress(find.text('已有的记忆'));
+    await settle(tester);
+    await tester.tap(find.text('修改'));
+    await settle(tester);
+    await tester.enterText(find.byType(EditableText).first, '本机草稿');
+    await tester.runAsync(
+      () =>
+          scope!.testing.memories.updateContent('memory-1', content: '同步的新内容'),
+    );
+    await tester.tap(find.text('保存'));
+    await waitForReceipt(tester);
+    expect(find.textContaining('已在别处修改'), findsOneWidget);
+    expect(fieldText(tester), '本机草稿');
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(find.text('同步的新内容'), findsOneWidget);
+  });
+
   testWidgets('新增、修改与删除写入失败时说明没有写进去，列表保持原样', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await seedMemory(tester, id: 'memory-1', content: '已有的记忆');
@@ -404,6 +426,9 @@ void main() {
     await waitForReceipt(tester);
     expect(find.textContaining('保存这条记忆没有完成'), findsOneWidget);
     expect(find.textContaining('记忆没有写入'), findsOneWidget);
+    expect(fieldText(tester), '新记忆');
+    await tester.tap(find.text('取消'));
+    await settle(tester);
     await clearToasts(tester);
     expect(find.text('新记忆'), findsNothing);
 
@@ -416,6 +441,9 @@ void main() {
     await waitForReceipt(tester);
     expect(find.textContaining('修改这条记忆没有完成'), findsOneWidget);
     expect(find.textContaining('记忆仍是修改前的内容'), findsOneWidget);
+    expect(fieldText(tester), '改过的记忆');
+    await tester.tap(find.text('取消'));
+    await settle(tester);
     await clearToasts(tester);
     expect(find.text('已有的记忆'), findsOneWidget);
 

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_service.dart';
 import 'package:zhixin/application/undo_service.dart';
+import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
@@ -64,14 +65,13 @@ void main() {
       content: '新内容',
       validUntil: DateTime.utc(2030),
     );
-    expect((await service.save(old, content: '另一份修改')).changed, isFalse);
-    expect(
-      (await service.save(
-        old,
-        content: old.content,
-        validUntil: DateTime.utc(2031),
-      )).changed,
-      isFalse,
+    await expectLater(
+      service.save(old, content: '另一份修改'),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      service.save(old, content: old.content, validUntil: DateTime.utc(2031)),
+      throwsA(isA<UserFailure>()),
     );
     final current = (await memories.byId(id))!;
     expect(current.content, '新内容');

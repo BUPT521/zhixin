@@ -122,7 +122,7 @@ class MemoryService {
           (editsExpiry &&
               !_sameValidUntil(current.validUntil, memory.validUntil) &&
               !_sameValidUntil(current.validUntil, validUntil))) {
-        return const WriteResult.skipped('这条记忆已在别处修改，请核对最新内容后再编辑');
+        throw const UserFailure('这条记忆已在别处修改，请核对最新内容后再编辑');
       }
       final nextText = editsText ? text : current.content;
       final nextPinned = isPinned != null && isPinned != memory.isPinned
