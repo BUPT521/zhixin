@@ -199,24 +199,31 @@ Future<MaterialSelection?> showMaterialPicker(
     context: context,
     title:
         '《${material.title}》的${material.sourceKind == MaterialSourceKind.docx ? '哪一个片段' : '哪一页'}',
-    subtitle: '选中之后打开这一处；材料本身不改动。',
+    subtitle: '请选择一处，材料本身不会改动。',
     detents: standardSheetDetents,
-    builder: (context) => ZhixinSheetList(
-      children: [
-        GroupCard(
-          children: [
-            for (final page in pages)
-              ZhixinSheetOption(
-                title:
-                    '${material.position(page.pageNo)}'
-                    '${page.label.isEmpty ? '' : ' · ${page.label}'}',
-                subtitle: page.preview,
-                selected: page.pageNo == initialPageNo,
-                onPress: () => Navigator.of(context).pop(page),
-              ),
-          ],
-        ),
-      ],
+    primaryList: true,
+    builder: (context) => ListView.builder(
+      primary: true,
+      shrinkWrap: true,
+      padding: EdgeInsets.only(bottom: context.zhixin.space.lg),
+      itemCount: pages.length,
+      itemBuilder: (context, index) {
+        final page = pages[index];
+        return GroupCardSlice(
+          index: index,
+          count: pages.length,
+          child: ZhixinSheetOption(
+            title:
+                '${material.position(page.pageNo)}'
+                '${page.label.isEmpty ? '' : ' · ${page.label}'}',
+            subtitle: page.preview,
+            selected:
+                material.id == initialMaterialId &&
+                page.pageNo == initialPageNo,
+            onPress: () => Navigator.of(context).pop(page),
+          ),
+        );
+      },
     ),
   );
   if (page == null) return null;

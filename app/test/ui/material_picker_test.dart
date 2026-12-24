@@ -9,6 +9,7 @@ import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/application/search_service.dart';
 import 'package:zhixin/domain/models/material.dart' as domain;
+import 'package:zhixin/ui/design/zhixin_sheet_options.dart';
 import 'package:zhixin/ui/features/home_shell.dart';
 import 'package:zhixin/ui/features/material_picker.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
@@ -99,7 +100,13 @@ void main() {
     final context = tester.element(find.byType(HomeShell));
     MaterialSelection? selection;
     await tester.runAsync(() async {
-      unawaited(showMaterialPicker(context).then((value) => selection = value));
+      unawaited(
+        showMaterialPicker(
+          context,
+          initialMaterialId: 'other-material',
+          initialPageNo: 1,
+        ).then((value) => selection = value),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pumpAndSettle();
@@ -153,6 +160,15 @@ void main() {
     await tester.ensureVisible(find.text('第 1 页'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(GroupRow, '第 1 页'), findsOneWidget);
+    expect(
+      tester
+          .widget<ZhixinSheetOption>(
+            find.widgetWithText(ZhixinSheetOption, '第 1 页'),
+          )
+          .selected,
+      isFalse,
+      reason: '其他材料的同一页码不能标成已选',
+    );
     await tester.tap(find.text('第 1 页'));
     await tester.pumpAndSettle();
     await tester.runAsync(
