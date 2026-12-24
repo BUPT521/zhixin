@@ -1,13 +1,16 @@
 package feedback
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +49,77 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(b)
+}
+
+type submitStore struct {
+	Store
+	create func(context.Context, Item) error
+}
+
+func (s submitStore) CreateFeedback(ctx context.Context, item Item) error {
+	return s.create(ctx, item)
+}
+
+func TestSubmitCanceledBeforeDecodeKeepsQuotaForNextRequest(t *testing.T) {
+	var items []Item
+	svc := NewService(submitStore{create: func(_ context.Context, item Item) error {
+		items = append(items, item)
+		return nil
+	}})
+	svc.now = func() time.Time { return time.Date(2026, 11, 18, 10, 0, 0, 123456789, time.UTC) }
+	limits := httpx.New(rate.Limit(0.001), 1, time.Minute)
+	h := NewHandler(svc, slog.Default(), 1<<20, limits, httpx.RemoteHost)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	h.Submit(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost,
+		"/v1/feedback", strings.NewReader(`{"content":"取消"}`)))
+	if len(items) != 0 {
+		t.Fatal("已取消的请求仍然写入了反馈")
+	}
+	w := httptest.NewRecorder()
+	h.Submit(w, httptest.NewRequest(http.MethodPost, "/v1/feedback", strings.NewReader(`{"content":"重试"}`)))
+	if w.Code != http.StatusCreated || len(items) != 1 {
+		t.Fatalf("重试应成功保存一条反馈，得到 %d 和 %d 条", w.Code, len(items))
+	}
+	var receipt struct {
+		ID        string    `json:"id"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.ID != items[0].ID || !receipt.CreatedAt.Equal(items[0].CreatedAt) || receipt.CreatedAt.Nanosecond() != 123456000 {
+		t.Fatalf("回执与存储时间精度不一致：%+v", receipt)
+	}
+}
+
+func TestSubmitCanceledDuringWriteDoesNotReportInternalFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc := NewService(submitStore{create: func(ctx context.Context, _ Item) error {
+		cancel()
+		return fmt.Errorf("写入中断: %w", ctx.Err())
+	}})
+	var logs bytes.Buffer
+	h := NewHandler(svc, slog.New(slog.NewTextHandler(&logs, nil)), 1<<20, nil, httpx.RemoteHost)
+	w := httptest.NewRecorder()
+	h.Submit(w, httptest.NewRequestWithContext(ctx, http.MethodPost,
+		"/v1/feedback", strings.NewReader(`{"content":"写入时取消"}`)))
+	if ctx.Err() == nil || w.Body.Len() != 0 || logs.Len() != 0 {
+		t.Fatalf("客户端取消后不应返回回执或记录服务错误：%s %s", w.Body.String(), logs.String())
+	}
+}
+
+func TestSubmitCanceledAfterDecodeSkipsStorage(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	svc := NewService(submitStore{create: func(context.Context, Item) error {
+		t.Fatal("取消后仍调用了存储")
+		return nil
+	}})
+	if receipt, err := svc.Submit(ctx, Submission{Content: "取消"}); !errors.Is(err, context.Canceled) || receipt != (Receipt{}) {
+		t.Fatalf("取消后收到回执或错误类型不对：%+v %v", receipt, err)
+	}
 }
 
 func TestSubmitRejectsNULBeforeStorage(t *testing.T) {

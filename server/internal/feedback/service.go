@@ -85,12 +85,16 @@ func (s *Service) PruneLoop(ctx context.Context, log *slog.Logger) {
 // Submit 校验并保存一条反馈。任何字段不合格都返回 ErrInvalidInput，客户端
 // 据此提示用户修改；存储失败原样上抛，由处理器按内部错误处理。
 func (s *Service) Submit(ctx context.Context, sub Submission) (Receipt, error) {
+	if err := ctx.Err(); err != nil {
+		return Receipt{}, err
+	}
 	item, err := prepare(sub)
 	if err != nil {
 		return Receipt{}, err
 	}
 	item.ID = newID()
-	item.CreatedAt = s.now().UTC()
+	// 回执与管理后台读出的 PostgreSQL 时间戳使用相同的微秒精度。
+	item.CreatedAt = s.now().UTC().Truncate(time.Microsecond)
 	if err := s.store.CreateFeedback(ctx, item); err != nil {
 		return Receipt{}, err
 	}

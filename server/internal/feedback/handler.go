@@ -1,6 +1,7 @@
 package feedback
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,9 @@ func (h *Handler) SetGlobalLimiter(l *httpx.Limiter) { h.write.SetGlobalLimiter(
 // Submit 接收一条反馈。登录与否都能提交，处理器不读 Authorization，也不把
 // 反馈绑定到账号。
 func (h *Handler) Submit(w http.ResponseWriter, r *http.Request) {
+	if r.Context().Err() == context.Canceled {
+		return
+	}
 	var in api.Feedback
 	if !h.write.Decode(w, r, &in) {
 		return
@@ -53,6 +57,9 @@ func (h *Handler) Submit(w http.ResponseWriter, r *http.Request) {
 	}
 	receipt, err := h.svc.Submit(r.Context(), sub)
 	switch {
+	case r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled):
+		// 请求已断开，取消写入不属于存储故障。
+		return
 	case errors.Is(err, ErrCapacity):
 		h.log.Warn("feedback table reached capacity; rejecting submission",
 			slog.String("request_id", httpx.RequestIDFrom(r.Context())))
