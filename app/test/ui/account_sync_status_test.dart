@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,8 @@ import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/mine_page.dart';
+import 'package:zhixin/ui/features/study_surface.dart';
+import 'package:zhixin/ui/features/sync_progress.dart';
 
 import '../support/fake_server.dart';
 import '../support/ui_harness.dart';
@@ -94,7 +97,6 @@ void main() {
     );
     await settle(tester);
 
-    await openMinePage(tester);
     await waitFor(tester, find.text('已同步'), rounds: 150);
     expect(find.text('已同步'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -135,7 +137,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('同步中账号页的状态标显示同步中', (tester) async {
+  test('附件显示当前文件的实际进度，未知长度不估算百分比', () {
+    const half = SyncProgress(
+      SyncPhase.downloading,
+      completed: 1,
+      total: 2,
+      bytes: 42 << 20,
+      size: 84 << 20,
+    );
+    expect(half.label, '附件下载 · 已完成 1/2 · 42.0 MB / 84.0 MB（50%）');
+    expect(half.percent, 50);
+    const unknown = SyncProgress(
+      SyncPhase.uploading,
+      total: 1,
+      bytes: 4096,
+      size: -1,
+    );
+    expect(unknown.percent, isNull);
+    expect(unknown.label, '附件上传 · 已完成 0/1 · 4 KB');
+  });
+
+  testWidgets('长同步显示进度，失败后账号页和通知同时结束', (tester) async {
     await pumpApp(tester);
     await signInThisDevice(tester);
     await tester.runAsync(
@@ -144,6 +166,19 @@ void main() {
 
     late Completer<void> gate;
     late Future<SyncResult> running;
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(StudySurface.channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    final surface = StudySurface(navigator.currentContext!, scope!, () {})
+      ..attach();
+    addTearDown(() {
+      surface.dispose();
+      messenger.setMockMethodCallHandler(StudySurface.channel, null);
+    });
     await tester.runAsync(() async {
       gate = Completer<void>.sync();
       server.onPull = () => gate.future;
@@ -154,6 +189,12 @@ void main() {
       await openAccountPage(tester);
       await waitFor(tester, find.text('同步中'), rounds: 150);
       expect(find.text('同步中'), findsOneWidget);
+      expect(find.text('正在获取云端记录'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(calls.lastWhere((c) => c.method == 'syncProgress').arguments, {
+        'label': '正在获取云端记录',
+        'percent': null,
+      });
       expect(tester.takeException(), isNull);
     } finally {
       server.onPull = null;
@@ -166,5 +207,8 @@ void main() {
         await stopped;
       });
     }
+    await waitFor(tester, find.text('上次失败'), rounds: 150);
+    expect(find.text('同步中'), findsNothing);
+    expect(calls.where((c) => c.method == 'clearSync'), hasLength(1));
   });
 }

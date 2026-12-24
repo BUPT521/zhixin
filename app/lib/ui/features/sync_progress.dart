@@ -1,0 +1,132 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../app_scope.dart';
+import '../../application/sync_service.dart';
+import '../../domain/rules/byte_size.dart';
+import '../design/theme.dart';
+
+extension SyncProgressText on SyncProgress {
+  int? get percent => size > 0 ? (bytes * 100 ~/ size).clamp(0, 100) : null;
+
+  String get label {
+    switch (phase) {
+      case SyncPhase.preparing:
+        return '正在核对同步状态';
+      case SyncPhase.pushing:
+        return '正在上传记录 $completed/$total 条';
+      case SyncPhase.pulling:
+        return records == 0 ? '正在获取云端记录' : '已接收 $records 条记录';
+      case SyncPhase.uploading:
+      case SyncPhase.downloading:
+        final action = phase == SyncPhase.uploading ? '上传' : '下载';
+        final count = '附件$action · 已完成 $completed/$total';
+        if (size <= 0) {
+          return bytes == 0 ? count : '$count · ${formatBytes(bytes)}';
+        }
+        final detail = '${formatBytes(bytes)} / ${formatBytes(size)}';
+        return bytes >= size
+            ? '$count · 正在核对 $detail'
+            : '$count · $detail（$percent%）';
+    }
+  }
+}
+
+/// 账号卡只在一轮开始和结束时刷新，字节更新由进度条单独订阅。
+mixin LiveSyncStatus<T extends StatefulWidget> on State<T> {
+  SyncStatus? syncStatus;
+  StreamSubscription<bool>? _subscription;
+  SyncService? _service;
+  bool get syncActive => _service?.progress != null;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final service = AppScope.of(context).accountServices.sync;
+    if (_service == service) return;
+    unawaited(_subscription?.cancel());
+    _service = service;
+    _subscription = service.progressEvents
+        .map((e) => e != null)
+        .distinct()
+        .listen((active) async {
+          if (!mounted) return;
+          setState(() {});
+          if (active) return;
+          try {
+            final latest = await service.status();
+            if (mounted && service == _service) {
+              setState(() => syncStatus = latest);
+            }
+          } catch (error, stack) {
+            service.recordFailure(error, stack, kind: 'sync_status');
+          }
+        });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription?.cancel());
+    super.dispose();
+  }
+}
+
+class SyncProgressLine extends StatelessWidget {
+  const SyncProgressLine({super.key, this.attachmentsOnly = false});
+  final bool attachmentsOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final service = AppScope.of(context).accountServices.sync;
+    final theme = context.zhixin;
+    return StreamBuilder<SyncProgress?>(
+      stream: service.progressEvents,
+      initialData: service.progress,
+      builder: (context, snapshot) {
+        final value = snapshot.data;
+        if (value == null ||
+            (attachmentsOnly &&
+                value.phase != SyncPhase.downloading &&
+                value.phase != SyncPhase.uploading)) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (value.phase == SyncPhase.downloading && value.records > 0)
+                Text('已接收 ${value.records} 条记录', style: theme.text.bodySmall),
+              Text(
+                value.label,
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.primary,
+                ),
+              ),
+              if (value.size > 0) ...[
+                SizedBox(height: theme.space.xs),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: ColoredBox(
+                    color: theme.colors.surfaceContainerHigh,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: (value.bytes / value.size).clamp(0, 1),
+                        child: ColoredBox(
+                          color: theme.colors.primary,
+                          child: const SizedBox(height: 4),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

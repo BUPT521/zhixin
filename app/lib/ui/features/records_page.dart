@@ -25,6 +25,7 @@ import '../../domain/models/study.dart';
 import '../../domain/rules/text.dart';
 import '../../domain/rules/time_format.dart';
 import 'discussion_activity.dart';
+import 'sync_progress.dart';
 import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
@@ -1093,6 +1094,11 @@ class _RecordsPageState extends State<RecordsPage>
         child: Column(
           children: [
             _goalBar(),
+            if (!_compactViewport)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
+                child: const SyncProgressLine(attachmentsOnly: true),
+              ),
             Expanded(
               child: TabSlideStack(
                 index: switch (_tab) {

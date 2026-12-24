@@ -3,6 +3,7 @@ package com.zhixin.app
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,9 +38,18 @@ class StudySurface(private val activity: MainActivity) {
     fun attach(messenger: BinaryMessenger) {
         runCatching { ActionWidget.shortcuts(activity) }
         clear()
+        clearSync()
         channel = MethodChannel(messenger, "com.zhixin.app/study").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "syncProgress" -> {
+                        publishSync(call.argument<String>("label") ?: "", call.argument<Int>("percent"))
+                        result.success(null)
+                    }
+                    "clearSync" -> {
+                        clearSync()
+                        result.success(null)
+                    }
                     "take" -> result.success(pending.also { pending = null })
                     "desk" -> {
                         DeskCounts.save(
@@ -253,6 +263,49 @@ class StudySurface(private val activity: MainActivity) {
         }.getOrDefault(false)
     }
 
+    private var syncPosted = false
+
+    // 同步只使用已有的通知权限，不在登录时弹窗，也不替换回答的进度卡片。
+    private fun publishSync(label: String, percent: Int?) {
+        runCatching {
+            val manager = notifications
+            if (!manager.areNotificationsEnabled()) return
+            if (syncPosted && manager.activeNotifications.none { it.id == SYNC_ID }) return
+            if (!syncPosted) {
+                manager.createNotificationChannel(
+                    NotificationChannel(SYNC_CHANNEL, "云同步进度", NotificationManager.IMPORTANCE_LOW).apply {
+                        setSound(null, null)
+                        setShowBadge(false)
+                    },
+                )
+            }
+            if (manager.getNotificationChannel(SYNC_CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) return
+            val open = PendingIntent.getActivity(
+                activity, SYNC_ID, Intent(activity, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(activity, SYNC_CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification_mark)
+                .setContentTitle("知新正在同步")
+                .setContentText(label)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(label))
+                .setProgress(100, percent ?: 0, percent == null)
+                .setContentIntent(open)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setOngoing(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setTimeoutAfter(300_000)
+                .build()
+            manager.notify(SYNC_ID, notification)
+            syncPosted = true
+        }
+    }
+
+    private fun clearSync() {
+        syncPosted = false
+        runCatching { notifications.cancel(SYNC_ID) }
+    }
+
     private fun clear() {
         handler.removeCallbacks(refresh)
         tracking = null
@@ -262,6 +315,8 @@ class StudySurface(private val activity: MainActivity) {
     private companion object {
         const val CHANNEL = "study_generation"
         const val ID = 2071
+        const val SYNC_CHANNEL = "cloud_sync"
+        const val SYNC_ID = 2072
         const val PREFS = "study_surface"
         const val ASKED_PERMISSION = "asked_notification_permission"
     }

@@ -26,6 +26,7 @@ import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'plan_actions.dart';
+import 'sync_progress.dart';
 
 /// 对话：顶栏是页标题与查找，一句简短问候，下面是新对话引导、待办区块与最多
 /// 三条最近讨论；输入条固定在底栏上方。
@@ -380,6 +381,7 @@ class _NowPageState extends State<NowPage>
     final now = AppScope.of(context).clock();
     final greeting = nowGreeting(home, now);
     final body = <Widget>[
+      const SyncProgressLine(attachmentsOnly: true),
       if (greeting.isNotEmpty)
         Text(
           greeting,

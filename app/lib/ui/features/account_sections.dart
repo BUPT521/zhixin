@@ -362,8 +362,8 @@ extension _AccountSections on _AccountPageState {
   List<Widget> _loggedIn(BuildContext context, AccountSnapshot snapshot) {
     final theme = context.zhixin;
     final networkAllowed = NetworkAllowedScope.of(context);
-    final sync = _sync;
-    final canSync = !_state.busy && networkAllowed && sync?.syncing != true;
+    final sync = syncStatus;
+    final canSync = !_state.busy && networkAllowed && !syncActive;
     return [
       if (!networkAllowed) ...[
         if (_notice != null) SizedBox(height: theme.space.md),
@@ -453,9 +453,7 @@ extension _AccountSections on _AccountPageState {
         title: '同步',
         subtitle: '多台设备修改同一条记录时，以修改时间较晚的整条记录为准。',
         action: StatusTag(
-          sync?.syncing == true
-              ? '同步中'
-              : (sync?.lastError == null ? '空闲' : '上次失败'),
+          syncActive ? '同步中' : (sync?.lastError == null ? '空闲' : '上次失败'),
           tone: sync?.lastError != null ? TagTone.attention : TagTone.muted,
         ),
       ),
@@ -465,7 +463,15 @@ extension _AccountSections on _AccountPageState {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(_syncSummary(sync), style: theme.text.bodyMedium),
+              if (syncActive)
+                const SyncProgressLine()
+              else
+                Text(_syncSummary(sync), style: theme.text.bodyMedium),
+              if (!syncActive && (sync?.pendingAssets ?? 0) > 0)
+                Text(
+                  '还有 ${sync!.pendingAssets} 个附件待核对，已接收的记录可以继续使用。',
+                  style: theme.text.bodySmall,
+                ),
               if (sync?.restoreNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
@@ -506,7 +512,7 @@ extension _AccountSections on _AccountPageState {
                   ),
                 ],
               ),
-              if (sync?.lastError != null) ...[
+              if (!syncActive && sync?.lastError != null) ...[
                 SizedBox(height: theme.space.sm),
                 InlineNotice(
                   message: sync!.lastError!,

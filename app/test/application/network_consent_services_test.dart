@@ -579,7 +579,7 @@ void main() {
     );
   });
 
-  test('附件校验失败时保留游标和旧库，重试成功后才提交材料', () async {
+  test('附件校验失败时保留材料和下载任务，重试成功后才提供原件', () async {
     final account = AccountService(
       store: AccountStore(MemorySecretStore()),
       devicePreferences: DevicePreferencesStore(filesDir: dir.path),
@@ -635,10 +635,13 @@ void main() {
       hash: Uint8List.fromList([9]),
     };
     await expectLater(sync.syncNow(), throwsFormatException);
-    expect((await sync.repo.cursor()).lastSeq, 0);
-    expect(await sync.repo.rowPayload('material', 'doc'), isNull);
+    expect((await sync.repo.cursor()).lastSeq, 1);
+    expect(await sync.repo.rowPayload('material', 'doc'), isNotNull);
+    expect(await sync.repo.pendingAssets(), {hash});
+    expect(await assets.readBytes(db, hash), isNull);
     server.blobs[id]![hash] = bytes;
     await sync.syncNow();
+    expect(await sync.repo.pendingAssets(), isEmpty);
     expect((await sync.repo.cursor()).lastSeq, 1);
     expect(await assets.verify(db, hash), isTrue);
     expect(

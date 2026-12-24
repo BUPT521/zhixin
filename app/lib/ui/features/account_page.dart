@@ -24,6 +24,7 @@ import 'quota_purchase_panel.dart';
 import '../shared/copy.dart' show unverifiedEmailNotice;
 import '../shared/quota_text.dart';
 import 'cloud_sync_prompts.dart';
+import 'sync_progress.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../design/haptics.dart';
@@ -60,7 +61,8 @@ class AccountPage extends StatefulWidget {
   State<AccountPage> createState() => _AccountPageState();
 }
 
-class _AccountPageState extends State<AccountPage> {
+class _AccountPageState extends State<AccountPage>
+    with LiveSyncStatus<AccountPage> {
   final _identifier = TextEditingController();
   final _resetCode = TextEditingController();
   final _newPassword = TextEditingController();
@@ -69,7 +71,6 @@ class _AccountPageState extends State<AccountPage> {
   final _scroll = ScrollController();
 
   AccountSnapshot? _snapshot;
-  SyncStatus? _sync;
   ServerQuota? _quota;
   bool _quotaStale = false;
   List<LocalSpace> _spaces = const [];
@@ -180,7 +181,7 @@ class _AccountPageState extends State<AccountPage> {
         _quota = summary.quota ?? (sameAccount ? _quota : null);
         _quotaStale = _quota != null && summary.quota == null;
         _snapshot = summary.snapshot;
-        _sync = summary.sync;
+        if (!summary.sync.syncing || syncActive) syncStatus = summary.sync;
         _localDeviceId = summary.localDeviceId;
         _loading = false;
       });

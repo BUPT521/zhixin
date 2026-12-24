@@ -59,7 +59,7 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
   AccountAction.sync => const AccountActionCopy(
     action: '同步',
     kind: 'account_sync',
-    kept: '本机记录没有改动，已经同步的部分保留',
+    kept: '已接收的记录仍可使用，未完成的部分可再次同步',
     next: '可以检查网络后重试',
   ),
   AccountAction.logout => const AccountActionCopy(

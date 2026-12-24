@@ -12,6 +12,8 @@ import '../../ai/llm_client.dart';
 import '../../app_scope.dart';
 import '../../application/continue_service.dart';
 import '../../application/settings_service.dart';
+import '../../application/sync_service.dart';
+import 'sync_progress.dart';
 import '../../domain/models/conversation.dart';
 import 'capture_entry.dart';
 import 'navigation.dart';
@@ -59,6 +61,9 @@ class StudySurface {
   int _sequence = 0;
   StreamSubscription<DeskCounts>? _desk;
   StreamSubscription<SettingsView>? _settings;
+  StreamSubscription<SyncProgress?>? _sync;
+  Timer? _syncTimer;
+  bool _syncVisible = false;
   bool _progressEnabled = true;
   bool _progressKnown = false;
   _Tracking? _tracking;
@@ -71,6 +76,9 @@ class StudySurface {
       if (call.method == 'ready') unawaited(_take());
     });
     unawaited(_take());
+    final sync = scope.accountServices.sync;
+    _sync = sync.progressEvents.listen(_syncChanged);
+    _syncChanged(sync.progress);
     _settings = scope.settings.edit.watchSettings().listen((view) {
       _progressEnabled = view.progressNotification;
       _progressKnown = true;
@@ -88,6 +96,8 @@ class StudySurface {
   }
 
   void dispose() {
+    unawaited(_sync?.cancel());
+    _syncTimer?.cancel();
     unawaited(_desk?.cancel());
     unawaited(_settings?.cancel());
     scope.dataVersion.removeListener(_invalidate);
@@ -98,6 +108,7 @@ class StudySurface {
   }
 
   void _invalidate() {
+    _syncChanged(null);
     _sequence++;
     final target = _tracking;
     if (target != null) {
@@ -105,6 +116,30 @@ class StudySurface {
       target.request.progress?.onChanged = null;
       if (!target.pending) unawaited(_invoke<void>('clear'));
     }
+  }
+
+  // 短同步不发通知。长任务只更新一条静默通知，先等两秒，之后每秒至多一次。
+  void _syncChanged(SyncProgress? progress) {
+    if (progress == null) {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      if (_syncVisible) unawaited(_invoke<void>('clearSync'));
+      _syncVisible = false;
+      return;
+    }
+    _syncTimer ??= Timer(Duration(seconds: _syncVisible ? 1 : 2), () {
+      _syncTimer = null;
+      if (!_current) return;
+      final latest = scope.accountServices.sync.progress;
+      if (latest == null) return;
+      _syncVisible = true;
+      unawaited(
+        _invoke<void>('syncProgress', {
+          'label': latest.label,
+          'percent': latest.percent,
+        }),
+      );
+    });
   }
 
   /// 用户在设置里切换回答进度通知时同步内存状态；关闭时立即撤掉在途进度提示。

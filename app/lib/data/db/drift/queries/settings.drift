@@ -89,6 +89,12 @@ deleteMetadata:
 DELETE FROM app_meta
 WHERE "key" = :metaKey;
 
+pendingSyncAssets:
+SELECT "value" FROM app_meta WHERE "key" GLOB 'sync_asset_*' ORDER BY updated_at, "key";
+
+clearSyncAssets:
+DELETE FROM app_meta WHERE "key" GLOB 'sync_asset_*';
+
 clearReceipts:
 DELETE FROM action_receipt;
 

@@ -7280,6 +7280,23 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<String> pendingSyncAssets() {
+    return customSelect(
+      'SELECT value FROM app_meta WHERE "key" GLOB \'sync_asset_*\' ORDER BY updated_at, "key"',
+      variables: [],
+      readsFrom: {this.appMeta},
+    ).map((QueryRow row) => row.read<String>('value'));
+  }
+
+  Future<int> clearSyncAssets() {
+    return customUpdate(
+      'DELETE FROM app_meta WHERE "key" GLOB \'sync_asset_*\'',
+      variables: [],
+      updates: {this.appMeta},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
   Future<int> clearReceipts() {
     return customUpdate(
       'DELETE FROM action_receipt',

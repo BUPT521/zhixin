@@ -737,6 +737,7 @@ class AppComposition {
           account: sync.account,
           database: staged,
           pullOnly: true,
+          progressTarget: sync,
           assets: AssetStore(filesDir: temp.path, clock: clock),
           cache: AttachmentCache(filesDir: () => temp.path, clock: clock),
           clock: clock,

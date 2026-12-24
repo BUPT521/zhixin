@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../../domain/models/sync_conflict.dart';
 import '../../domain/models/server_models.dart';
+import '../asset_store.dart';
+import '../attachment_store.dart' show AttachmentColumns;
 import '../db/drift/tables.dart'
     show localAuxiliaryTableNames, syncedTableNames;
 import '../db/raw_executor.dart';
@@ -282,6 +284,7 @@ class SyncRepository {
   });
 
   Future<void> markRestored() => _tx.run((txn) async {
+    await txn.executor.writeGenerated((db) => db.clearSyncAssets());
     await txn.executor.writeGenerated((db) => db.clearOutbox());
     await txn.executor.writeGenerated((db) => db.clearReceipts());
     await txn.executor.writeGenerated(
@@ -302,6 +305,7 @@ class SyncRepository {
   });
 
   Future<void> resetCursor() => _tx.run((txn) async {
+    await txn.executor.writeGenerated((db) => db.clearSyncAssets());
     await txn.executor.writeGenerated(
       (db) => db.deleteMetadata(syncBaselinePushMetaKey),
     );
@@ -429,11 +433,22 @@ class SyncRepository {
     checkIdentity();
   });
 
-  /// 同一事务写入远端页和游标，遇到本机待推送行时保留原游标。
-  ///
-  /// [prepare] 在同一事务里先落本页附件等前置数据：页内结构或协议错误时，
-  /// 附件登记与整页一起回滚，游标停在原处；唯一键、CHECK 等本机约束错误只
-  /// 隔离该行并记在 `app_meta`（ADR-0158），本页其余行与游标照常推进。
+  Future<Set<String>> pendingAssets() async =>
+      (await _db.selectGenerated((db) => db.pendingSyncAssets().get()))
+          .where(AssetStore.isHash)
+          .toSet();
+
+  Future<void> finishAsset(String hash, void Function() check) =>
+      _tx.run((txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.deleteMetadata('sync_asset_$hash'),
+        );
+        txn.touchTable('app_meta');
+        check();
+      });
+
+  /// 同一事务写入远端页、待核对的附件和游标（ADR-0174）。整页回滚时不会
+  /// 留下附件任务，隔离的冲突行也不会触发下载。
   ///
   /// 远端各行的服务端序号由最近一次写入决定，父行更新得晚就可能排在子行
   /// 后面，甚至落在下一页。外键检查因此在应用这一页时暂时关闭，页内其它
@@ -443,7 +458,6 @@ class SyncRepository {
     required int after,
     required int generation,
     required void Function() checkIdentity,
-    Future<void> Function(RawExecutor txn)? prepare,
   }) => _db.withoutForeignKeys(
     () => _tx.run((txn) async {
       final current = await _cursor(txn.executor);
@@ -454,7 +468,7 @@ class SyncRepository {
         throw StateError('同步世代或游标已变化');
       }
       final schemas = <String, List<Map<String, Object?>>>{};
-      if (prepare != null) await prepare(txn.executor);
+      final references = <String>{};
       var seq = after;
       final conflicts = <SyncConflict>[];
       var conflictsTruncated = false;
@@ -525,6 +539,17 @@ class SyncRepository {
             Error.throwWithStackTrace(error, stack);
           }
           await recordConflict(row, reason);
+          seq = row.serverSeq;
+          continue;
+        }
+        if (!row.isDeleted) {
+          final payload = row.payload!;
+          references.addAll(
+            AttachmentColumns.values(
+              payload.keys.where(AttachmentColumns.isReference),
+              payload,
+            ).where(AssetStore.isHash),
+          );
         }
         seq = row.serverSeq;
       }
@@ -546,6 +571,11 @@ class SyncRepository {
         await _writeConflicts(
           txn,
           SyncConflictSummary(items: conflicts, truncated: conflictsTruncated),
+        );
+      }
+      for (final hash in references) {
+        await txn.executor.writeGenerated(
+          (db) => db.saveAppMetadata('sync_asset_$hash', hash, txn.stamp),
         );
       }
       await _save(txn, seq, generation);

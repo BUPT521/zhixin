@@ -1,10 +1,4 @@
-// 拉取页的附件下载中断时不推进游标，重启后从同一页重试。
-//
-// 审查 §2.2 附件那一行要求在第一个附件中断、坏哈希或磁盘不足时保留可重试
-// 位置，重启后不会出现游标已越过但离线打不开的材料。用例让第二页的附件
-// 第一次下载返回 503，核对游标停在第一页末尾、第一页已提交的行保留；再新建
-// SyncService 模拟重启，从同一页续拉并补上材料与附件。
-
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -23,7 +17,7 @@ import '../support/fake_server.dart';
 import '../support/test_db.dart';
 
 void main() {
-  test('附件下载中断时游标停在本页之前，重启后从同一页重试成功', () async {
+  test('慢附件不阻塞后续页和其他附件，中断重启只补缺件', () async {
     const stamp = '2026-12-15T00:00:00.000Z';
     final server = FakeServer();
     final dir = await Directory.systemTemp.createTemp('zhixin_asset_retry_');
@@ -49,18 +43,17 @@ void main() {
 
     final assetBytes = Uint8List.fromList([1, 2, 3, 4]);
     final assetHash = AssetStore.hashBytes(assetBytes);
-    server.v2Heads[id] = 2;
-    // 服务端每页只返回一行，第一页没有附件，第二页的材料引用附件。
+    server.v2Heads[id] = 3;
     server.pullPageSize = 1;
     server.v2Rows[id] = {
       'tag|g1': {
         'table_name': 'tag',
         'row_id': 'g1',
-        'server_seq': 1,
+        'server_seq': 3,
         'updated_at': stamp,
         'payload': {
           'id': 'g1',
-          'name': '第一页目标',
+          'name': '最后一页标签',
           'target_date': null,
           'is_pinned': 0,
           'created_at': stamp,
@@ -71,7 +64,7 @@ void main() {
       'material|doc': {
         'table_name': 'material',
         'row_id': 'doc',
-        'server_seq': 2,
+        'server_seq': 1,
         'updated_at': stamp,
         'payload': {
           'id': 'doc',
@@ -87,9 +80,27 @@ void main() {
         },
       },
     };
-    server.blobs[id] = {assetHash: assetBytes};
-    // 第一次附件下载模拟连接中断；服务端只失败这一次。
-    server.failBlobDownloadOnAttempt = 1;
+    final other = Uint8List.fromList([5, 6]);
+    final otherHash = AssetStore.hashBytes(other);
+    final doc = server.v2Rows[id]!['material|doc']!;
+    server.v2Rows[id]!['material|other'] = {
+      ...doc,
+      'row_id': 'other',
+      'server_seq': 2,
+      'payload': {
+        ...doc['payload'] as Map<String, Object?>,
+        'id': 'other',
+        'source_file_hash': otherHash,
+      },
+    };
+    server.blobs[id] = {assetHash: assetBytes, otherHash: other};
+    final release = Completer<void>();
+    server.onBlobDownload = (hash) async {
+      if (hash == assetHash) {
+        await release.future;
+        throw const ServerProblem(code: 'unavailable', status: 503);
+      }
+    };
 
     final rig = await openTestRig();
     addTearDown(rig.close);
@@ -103,22 +114,45 @@ void main() {
     );
 
     final first = openSync();
-    await expectLater(first.syncNow(), throwsA(isA<ServerProblem>()));
-
-    // 第一页已经提交并保留；第二页的行与游标都不能越过附件。
+    final events = <SyncProgress?>[];
+    final subscription = first.progressEvents.listen(events.add);
+    final ready = first.progressEvents.firstWhere(
+      (event) => event?.phase == SyncPhase.downloading && event?.completed == 1,
+    );
+    final running = expectLater(first.syncNow(), throwsA(isA<ServerProblem>()));
+    try {
+      await ready.timeout(const Duration(seconds: 5));
+      expect(first.syncing, isTrue);
+      expect(await first.repo.rowPayload('material', 'doc'), isNotNull);
+      expect(await first.repo.rowPayload('tag', 'g1'), isNotNull);
+      expect((await first.repo.cursor()).lastSeq, 3);
+      expect(await rig.assets.verify(rig.db, otherHash), isTrue);
+      expect(
+        events.any((e) => e?.bytes == other.length && e?.size == other.length),
+        isTrue,
+      );
+    } finally {
+      release.complete();
+      await running;
+    }
+    await subscription.cancel();
     expect(await first.repo.rowPayload('tag', 'g1'), isNotNull);
-    expect(await first.repo.rowPayload('material', 'doc'), isNull);
-    expect((await first.repo.cursor()).lastSeq, 1);
+    expect(await first.repo.pendingAssets(), {assetHash});
+    expect((await first.status()).lastSyncedAt, isNull);
+    expect(first.progress, isNull);
     expect(await rig.assets.verify(rig.db, assetHash), isFalse);
-    expect(server.blobDownloadAttempts, 1);
+    expect(server.blobDownloadAttempts, 2);
 
-    // 重启：换一个 SyncService 实例，从同一游标续拉第二页。
+    server.onBlobDownload = null;
     await first.close();
     final restarted = openSync();
     addTearDown(restarted.close);
-    await restarted.syncNow();
+    final result = await restarted.syncNow();
+    expect(result.pulledCommits, 0);
+    expect(result.downloadedAssets, 1);
+    expect(await restarted.repo.pendingAssets(), isEmpty);
 
-    expect((await restarted.repo.cursor()).lastSeq, 2);
+    expect((await restarted.repo.cursor()).lastSeq, 3);
     expect(await restarted.repo.rowPayload('tag', 'g1'), isNotNull);
     final material = await restarted.repo.rowPayload('material', 'doc');
     expect(material, isNotNull);
@@ -129,6 +163,6 @@ void main() {
       assetBytes,
       reason: '重启补拉之后附件应能离线打开',
     );
-    expect(server.blobDownloadAttempts, 2, reason: '只重试失败页的附件');
+    expect(server.blobDownloadAttempts, 3, reason: '只重试失败的附件');
   });
 }

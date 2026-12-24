@@ -84,6 +84,26 @@ class SyncDatabaseReplaced implements Exception {
   String toString() => '本机数据库已经在同步期间被替换，这次同步没有完成';
 }
 
+enum SyncPhase { preparing, uploading, pushing, pulling, downloading }
+
+/// 只记录计数与当前文件的传输量，通知不需要接触文件名或学习内容。
+class SyncProgress {
+  const SyncProgress(
+    this.phase, {
+    this.records = 0,
+    this.completed = 0,
+    this.total = 0,
+    this.bytes = 0,
+    this.size = 0,
+  });
+  final SyncPhase phase;
+  final int records;
+  final int completed;
+  final int total;
+  final int bytes;
+  final int size;
+}
+
 class SyncStatus {
   const SyncStatus({
     required this.signedIn,
@@ -91,6 +111,7 @@ class SyncStatus {
     required this.autoSync,
     required this.syncing,
     required this.pendingCommits,
+    this.pendingAssets = 0,
     required this.localHead,
     required this.serverHead,
     required this.needsBootstrap,
@@ -110,6 +131,7 @@ class SyncStatus {
   final bool autoSync;
   final bool syncing;
   final int pendingCommits;
+  final int pendingAssets;
   final int localHead;
   final int? serverHead;
   final bool needsBootstrap;
@@ -225,6 +247,7 @@ class SyncService {
     required this.recordFailure,
     this.receiveCloud,
     this.pullOnly = false,
+    this.progressTarget,
     bool Function()? networkAllowed,
     int Function()? databaseEpoch,
     SyncTimerFactory? timerFactory,
@@ -249,6 +272,22 @@ class SyncService {
   )?
   receiveCloud;
   final bool pullOnly;
+  // 整库接收在临时库运行，界面仍订阅主库的同步服务。
+  final SyncService? progressTarget;
+  final _progressEvents = StreamController<SyncProgress?>.broadcast();
+  final _cachedImages = StreamController<String>.broadcast();
+  Stream<String> get cachedImages => _cachedImages.stream;
+  Stream<SyncProgress?> get progressEvents => _progressEvents.stream;
+  SyncProgress? _progress;
+  SyncProgress? get progress => _progress;
+
+  void _report(SyncProgress? value) {
+    if (_progressEvents.isClosed) return;
+    _progress = value;
+    _progressEvents.add(value);
+    progressTarget?._report(value);
+  }
+
   final SyncRepository repo;
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
   Timer? _timer;
@@ -345,6 +384,7 @@ class SyncService {
       autoSync: user.autoSync,
       syncing: syncing,
       pendingCommits: count,
+      pendingAssets: user.signedIn ? (await repo.pendingAssets()).length : 0,
       localHead: cursor.lastSeq,
       serverHead: _head,
       needsBootstrap: cursor.generation == 0,
@@ -426,7 +466,11 @@ class SyncService {
             } catch (_) {
               // 本机再次编辑会使上一轮拉取中止，仍需复查待推记录。
             }
-            if (!valid() || await repo.pendingCount() == 0) return;
+            if (!valid() ||
+                (await repo.pendingCount() == 0 &&
+                    (await repo.pendingAssets()).isEmpty)) {
+              return;
+            }
             continue;
           }
           if (!await account.autoSync() || !valid()) return;
@@ -436,7 +480,10 @@ class SyncService {
           if (info.signedIn &&
               !info.restoreNeedsConfirmation &&
               !info.baselineNeedsConfirmation &&
-              (info.pendingCommits > 0 || _last == null || _pullRequested)) {
+              (info.pendingCommits > 0 ||
+                  info.pendingAssets > 0 ||
+                  _last == null ||
+                  _pullRequested)) {
             // 同步自己写下的游标与回执也会经过提交回调；本机没有新的待推
             // 变更时，只有首轮、冲突重试或用户回到页面请求更新才拉取远端。
             await syncNow();
@@ -524,7 +571,10 @@ class SyncService {
   Future<void> _scheduleIfPending() async {
     if (_closed || !_canUseNetwork) return;
     try {
-      if (await repo.pendingCount() == 0) return;
+      if (await repo.pendingCount() == 0 &&
+          (await repo.pendingAssets()).isEmpty) {
+        return;
+      }
       // 暂停取消的是定时器，不是退避档位：恢复后按当前档位补排。
       await schedule(
         delay: _nextRetryDelay ?? const Duration(seconds: 5),
@@ -541,6 +591,8 @@ class SyncService {
     try {
       await _running;
     } catch (_) {}
+    unawaited(_progressEvents.close());
+    unawaited(_cachedImages.close());
   }
 
   Future<RebaselineConfirmation> prepareRebaseline() async {
@@ -573,11 +625,12 @@ class SyncService {
     if (_running != null) {
       return Future.error(StateError('已有同步任务正在进行'));
     }
-    return _running = _run(
-      confirmed,
-      restore,
-      confirmation?.state,
-    ).whenComplete(() => _running = null);
+    _report(const SyncProgress(SyncPhase.preparing));
+    return _running = _run(confirmed, restore, confirmation?.state)
+        .whenComplete(() {
+          _running = null;
+          _report(null);
+        });
   }
 
   // 世代和行数相同也可能是另一台设备重建的，逐页核对提交时的快照。
@@ -677,15 +730,16 @@ class SyncService {
 
   /// 低频核对本机全部附件：只为缺失或损坏的哈希重新下载。
   ///
-  /// 常规同步只校验并下载本次拉取行引用的附件，不再每轮把所有存量文件读一遍
+  /// 常规同步只校验并下载清单内的附件，不再每轮把所有存量文件读一遍
   /// 算哈希；存量核对交给后台维护定时调用这里，网络不可用或未登录时直接跳过。
   Future<int> verifyAssets() async {
-    if (!_canUseNetwork || _closed) return 0;
+    if (!_canUseNetwork || _closed || syncing) return 0;
     final user = await account.snapshot();
     if (user.session == null) return 0;
     final epoch = account.identityEpoch;
     final databaseEpoch = _databaseEpoch();
     final hashes = await AssetStore.currentHashes(database);
+    hashes.removeAll(await repo.pendingAssets());
     final staging = await Directory.systemTemp.createTemp("zhixin-verify-");
     try {
       final fetched = <({String hash, File file})>[];
@@ -773,6 +827,116 @@ class SyncService {
     return true;
   }
 
+  /// 两个下载位共用去重后的任务，慢文件不占用另一个下载位。校验和缓存
+  /// 写入都在数据库事务之外，只有成功完成或已无引用时才清除任务。
+  Future<int> _downloadAssets(
+    AttachmentColumns columns,
+    Directory staging,
+    int pulled,
+    void Function() check,
+  ) async {
+    final pending = await repo.pendingAssets();
+    if (pending.isEmpty) return 0;
+    final current = await AssetStore.currentHashes(database, columns: columns);
+    final images = await columns.scan(database, imagesOnly: true);
+    final queue = [
+      ...pending.where(images.contains),
+      ...pending.where((hash) => !images.contains(hash)),
+    ].iterator;
+    var completed = 0, downloaded = 0;
+    final transfers = <String, (int, int)>{};
+    void report() {
+      final (bytes, size) = transfers.values.firstOrNull ?? (0, 0);
+      _report(
+        SyncProgress(
+          SyncPhase.downloading,
+          records: pulled,
+          completed: completed,
+          total: pending.length,
+          bytes: bytes,
+          size: size,
+        ),
+      );
+    }
+
+    Object? failure;
+    StackTrace? trace;
+    var stop = false;
+    Future<void> worker() async {
+      while (!stop && queue.moveNext()) {
+        final hash = queue.current;
+        check();
+        try {
+          if (current.contains(hash)) {
+            final file = File('${staging.path}/$hash');
+            if (!await assets.verify(database, hash)) {
+              check();
+              await account.call((client, token) {
+                check();
+                return client.blobDownloadFile(
+                  token,
+                  hash,
+                  file,
+                  onProgress: (bytes, size) {
+                    transfers[hash] = (bytes, size);
+                    report();
+                  },
+                );
+              });
+              check();
+              await assets.putFile(database, hash, file);
+              await file.delete();
+              downloaded++;
+            }
+            check();
+            if (images.contains(hash)) {
+              final original = await assets.fileFor(database, hash);
+              if (await original.length() <= 32 * 1024 * 1024) {
+                final image = await cache.write(
+                  hash,
+                  await original.readAsBytes(),
+                );
+                check();
+                _cachedImages.add(image.path);
+              }
+            }
+          }
+          check();
+          await repo.finishAsset(hash, check);
+          completed++;
+        } catch (error, stack) {
+          check();
+          // 单件下载失败不影响其余附件。账号失效、额度耗尽或本机写入
+          // 失败时不再取新任务，等另一项收尾后统一交给原有重试策略。
+          final fatal = switch (error) {
+            ServerProblem() =>
+              error.isDailyTransferLimit ||
+                  error.isUnauthorized ||
+                  error.status == 403 ||
+                  error.status == 429 ||
+                  error.status == 0,
+            FormatException() => false,
+            _ => true,
+          };
+          if (failure == null || fatal && !stop) {
+            failure = error;
+            trace = stack;
+          }
+          stop = stop || fatal;
+        } finally {
+          transfers.remove(hash);
+          report();
+        }
+      }
+    }
+
+    report();
+    await Future.wait([worker(), worker()]);
+    check();
+    if (failure != null) Error.throwWithStackTrace(failure!, trace!);
+    return downloaded;
+  }
+
   Future<SyncResult> _run(
     bool confirmed,
     bool restore,
@@ -849,36 +1013,24 @@ class SyncService {
       }
       if (restore) _validateRebaseline(rows, state);
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
-      Future<List<({String hash, File file})>> fetchMissing(
-        Set<String> hashes,
-      ) async {
-        final fetched = <({String hash, File file})>[];
-        for (final hash in hashes) {
-          if (await assets.verify(database, hash)) continue;
-          final file = File('${staging.path}/$hash');
-          await request((c, t) => c.blobDownloadFile(t, hash, file));
-          fetched.add((hash: hash, file: file));
-        }
-        return fetched;
-      }
-
-      Future<void> cacheFetched(
-        Iterable<({String hash, File file})> fetched,
-      ) async {
-        for (final item in fetched) {
-          if (await item.file.length() <= 32 * 1024 * 1024) {
-            await cache.write(item.hash, await item.file.readAsBytes());
-          }
-          await item.file.delete();
-          downloaded++;
-        }
-      }
-
       final columns = await AttachmentColumns.discover(database);
       final hashes = await AssetStore.currentHashes(database, columns: columns);
+      // 未下载的原件可能已在远端删除，先接收最新行，不能把它当作本机缺件。
+      if (!restore) hashes.removeAll(await repo.pendingAssets());
       if (!pullOnly && hashes.isNotEmpty) {
         final existing = await request((c, t) => c.blobsExist(t, hashes));
-        for (final hash in hashes.difference(existing)) {
+        final missing = hashes.difference(existing);
+        void uploading(int bytes, int size) => _report(
+          SyncProgress(
+            SyncPhase.uploading,
+            completed: uploaded,
+            total: missing.length,
+            bytes: bytes,
+            size: size,
+          ),
+        );
+        for (final hash in missing) {
+          uploading(0, 0);
           final file = await assets.fileFor(database, hash);
           if (!await assets.verify(database, hash)) {
             throw StateError('本机附件缺失或损坏');
@@ -888,11 +1040,15 @@ class SyncService {
             hash,
             file,
             checkExistsFirst: false,
+            onProgress: uploading,
             beforeSend: check,
           );
           check();
           uploaded++;
         }
+      }
+      if (rows.isNotEmpty) {
+        _report(SyncProgress(SyncPhase.pushing, total: rows.length));
       }
       if (restore) {
         final latest = await request(
@@ -966,8 +1122,12 @@ class SyncService {
             checkIdentity: check,
           );
           pushed += ack.rows.where((r) => r.accepted).length;
+          _report(
+            SyncProgress(SyncPhase.pushing, completed: i, total: rows.length),
+          );
         }
         var after = (await repo.cursor()).lastSeq;
+        _report(const SyncProgress(SyncPhase.pulling));
         while (true) {
           final page = await request(
             (c, t) => c.pullRows(
@@ -986,34 +1146,19 @@ class SyncService {
                   : SyncGenerationCause.generationMismatch,
             );
           }
-          // 本页附件先下载校验，再和页内行、游标写进同一事务；行失败时附件
-          // 登记一起回滚，游标不动。
-          final pageAssets = await fetchMissing({
-            for (final row in page.rows)
-              if (!row.isDeleted && row.payload != null)
-                ...columns
-                    .inPayload(row.tableName, row.payload!)
-                    .where(AssetStore.isHash),
-          });
           check();
           after = await repo.applyPage(
             page,
             after: after,
             generation: generation,
             checkIdentity: check,
-            prepare: pageAssets.isEmpty
-                ? null
-                : (txn) async {
-                    for (final item in pageAssets) {
-                      await assets.putFile(txn, item.hash, item.file);
-                    }
-                  },
           );
-          await cacheFetched(pageAssets);
           pulled += page.rows.length;
+          _report(SyncProgress(SyncPhase.pulling, records: pulled));
           _head = page.head;
           if (!page.hasMore) break;
         }
+        downloaded = await _downloadAssets(columns, staging, pulled, check);
       }
       check();
       final syncedAt = clock();

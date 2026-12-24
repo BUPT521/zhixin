@@ -189,6 +189,7 @@ class FakeServer {
   int blobHeadAttempts = 0;
   int blobExistsRequests = 0;
   int blobDownloadAttempts = 0;
+  Future<void> Function(String hash)? onBlobDownload;
 
   /// 非空时在第 N 次（从 1 起算）GET `/v1/blobs/{sha256}` 返回 503 `unavailable` 并清空自己。
   int? failBlobDownloadOnAttempt;
@@ -618,6 +619,7 @@ class FakeServer {
       }
       if (method == 'GET') {
         blobDownloadAttempts++;
+        await onBlobDownload?.call(hash);
         if (failBlobDownloadOnAttempt == blobDownloadAttempts) {
           failBlobDownloadOnAttempt = null;
           return _problem(503, 'unavailable');

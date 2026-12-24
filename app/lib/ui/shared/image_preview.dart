@@ -6,6 +6,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'space_switch_guard.dart';
+import '../../app_scope.dart';
 import '../design/theme.dart';
 import '../design/zhixin_toast.dart';
 
@@ -34,16 +35,22 @@ class ImageThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context)).round();
+    // 记录可能早于图片到达。仅在这张图片写入缓存后重新解析文件。
+    final images = AppScope.maybeOf(context)?.accountServices.sync.cachedImages;
     return ClipRSuperellipse(
       borderRadius: context.zhixin.radius.control,
-      child: Image.file(
-        File(path),
-        width: width,
-        height: height,
-        cacheWidth: cacheWidth,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) =>
-            ImagePlaceholder(width: width, height: height, label: errorLabel),
+      child: StreamBuilder<String>(
+        stream: images?.where((ready) => ready == path),
+        builder: (context, snapshot) => Image.file(
+          File(path),
+          key: ValueKey(snapshot.data),
+          width: width,
+          height: height,
+          cacheWidth: cacheWidth,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) =>
+              ImagePlaceholder(width: width, height: height, label: errorLabel),
+        ),
       ),
     );
   }

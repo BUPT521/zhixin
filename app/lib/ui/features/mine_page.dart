@@ -19,6 +19,7 @@ import 'now_widgets.dart' show dashboardMaxWidth;
 import 'persona_dialog.dart';
 import 'restore_flow.dart';
 import 'sync_conflicts_sheet.dart';
+import 'sync_progress.dart';
 import '../shared/tab_aware_state.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
@@ -51,9 +52,9 @@ class MinePage extends StatefulWidget {
   State<MinePage> createState() => _MinePageState();
 }
 
-class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
+class _MinePageState extends State<MinePage>
+    with TabAwareState<MinePage>, LiveSyncStatus<MinePage> {
   AccountSnapshot? _account;
-  SyncStatus? _sync;
   ServerQuota? _quota;
 
   /// 额度要走网络；读完本机状态先显示，额度回来再补上。
@@ -95,7 +96,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     }
   }
 
-  /// 登录状态与同步状态没有订阅：每次切回这一栏都重读一次。
+  /// 切回时一并核对登录状态、待推记录和额度。
   @override
   void onTabBecameActive() => _load();
 
@@ -142,7 +143,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
           _quotaStale = false;
         }
         _account = summary.snapshot;
-        _sync = summary.sync;
+        if (!summary.sync.syncing || syncActive) syncStatus = summary.sync;
         _loaded = true;
         _quotaLoading = _quota == null && summary.signedIn && allowNetwork;
       });
@@ -211,7 +212,7 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
           stack,
           action: '同步',
           kind: 'mine_sync',
-          kept: '本机记录没有改动，已经同步的部分保留',
+          kept: '已接收的记录仍可使用，未完成的部分可再次同步',
           next: retryNetwork,
         );
       });
@@ -395,11 +396,11 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
                       )
                     : _AccountCard(
                         account: _account,
-                        sync: _sync,
+                        sync: syncStatus,
                         quota: _quota,
                         quotaLoading: _quotaLoading,
                         quotaStale: _quotaStale,
-                        syncing: _syncing || (_sync?.syncing ?? false),
+                        syncing: _syncing || syncActive,
                         onSignIn: () => _push(openAccount),
                         onManage: () => _push(openAccount),
                         onSync: _syncNow,
@@ -592,7 +593,9 @@ class _AccountCard extends StatelessWidget {
               ),
             ] else ...[
               SizedBox(height: theme.space.md),
-              if (sync?.restoreNeedsConfirmation == true)
+              if (syncing)
+                const SyncProgressLine()
+              else if (sync?.restoreNeedsConfirmation == true)
                 Text(
                   '备份已恢复到本机，同步已暂停。点“立即同步”后，需另行确认才能替换云端记录。',
                   style: theme.text.bodyMedium.copyWith(
@@ -663,7 +666,12 @@ class _AccountCard extends StatelessWidget {
                   style: theme.text.caption.copyWith(color: theme.colors.error),
                 ),
               ],
-              if (sync?.lastError != null) ...[
+              if (!syncing && (sync?.pendingAssets ?? 0) > 0)
+                Text(
+                  '还有 ${sync!.pendingAssets} 个附件待核对，已接收的记录可以继续使用。',
+                  style: theme.text.bodySmall,
+                ),
+              if (!syncing && sync?.lastError != null) ...[
                 SizedBox(height: theme.space.md),
                 InlineNotice(message: sync!.lastError!),
               ],
@@ -710,6 +718,9 @@ class _AccountCard extends StatelessWidget {
     }
     if (sync.pendingCommits > 0) {
       return StatusTag('待同步 ${sync.pendingCommits} 条', tone: TagTone.neutral);
+    }
+    if (sync.pendingAssets > 0) {
+      return const StatusTag('附件待同步', tone: TagTone.neutral);
     }
     return const StatusTag('已同步', tone: TagTone.accent);
   }

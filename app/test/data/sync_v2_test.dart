@@ -452,7 +452,7 @@ void main() {
     expect((await repo.conflicts()).count, 1, reason: '回滚的页不保留新记录');
   });
 
-  test('附件随本页一起落盘：本页失败时不留下引用，孤儿附件按宽限期回收', () async {
+  test('附件任务随页提交和回滚，孤儿附件按宽限期回收', () async {
     final root = await Directory.systemTemp.createTemp('zhixin_sync_assets_');
     addTearDown(() async {
       if (await root.exists()) await root.delete(recursive: true);
@@ -484,20 +484,21 @@ void main() {
       after: 0,
       generation: 1,
       checkIdentity: check,
-      prepare: (txn) => assets.putBytes(txn, hash, bytes),
     );
 
-    // 本页因缺必需列整页失败：业务行与游标都不前进，附件字节虽然已经按内容
-    // 寻址落盘，但没有业务行引用它，只能由宽限期之外的孤儿回收清掉。
-    final invalid = pageRow(1, id: 'p1');
+    final invalid = pageRow(1, id: 'p1', imageHash: hash);
     invalid.payload!.remove('page_no');
     await expectLater(applyWithAsset(invalid), throwsA(isA<FormatException>()));
     expect(await AssetStore.currentHashes(raw), isEmpty, reason: '失败页不留业务引用');
-    expect(await assets.objectHashes(raw), contains(hash));
+    expect(await repo.pendingAssets(), isEmpty);
     expect((await repo.cursor()).lastSeq, 0);
 
-    // 本页成功：页行引用这张图片，附件可读且计入保留集合。
+    // 本页成功后，引用与待下载任务先可见，随后才写入图片。
     expect(await applyWithAsset(pageRow(1, id: 'p1', imageHash: hash)), 1);
+    expect(await repo.pendingAssets(), {hash});
+    await assets.putBytes(raw, hash, bytes);
+    await repo.finishAsset(hash, check);
+    expect(await repo.pendingAssets(), isEmpty);
     expect(await AssetStore.currentHashes(raw), {hash});
     expect(await assets.readBytes(raw, hash), bytes);
     expect((await repo.cursor()).lastSeq, 1);
