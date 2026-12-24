@@ -19,7 +19,7 @@ import 'package:zhixin/ui/features/camera_capture_page.dart';
 
 const _cameraChannel = MethodChannel('plugins.flutter.io/camera');
 const _imagePickerChannel = MethodChannel('plugins.flutter.io/image_picker');
-const _urlLauncherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+const _studyChannel = MethodChannel('com.zhixin.app/study');
 
 TestDefaultBinaryMessenger get _messenger =>
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -204,12 +204,18 @@ XFile? cameraResult;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() => cameraResult = null);
+  setUp(() {
+    cameraResult = null;
+    _messenger.setMockMethodCallHandler(_studyChannel, (call) async {
+      if (call.method == 'prepareCamera') return 'camera';
+      return false;
+    });
+  });
 
   tearDown(() {
     _messenger.setMockMethodCallHandler(_cameraChannel, null);
     _messenger.setMockMethodCallHandler(_imagePickerChannel, null);
-    _messenger.setMockMethodCallHandler(_urlLauncherChannel, null);
+    _messenger.setMockMethodCallHandler(_studyChannel, null);
   });
 
   test('相机打不开的说明按错误码给出下一步，其余错误只说明可以换一种取图方式', () {
@@ -306,14 +312,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('打开应用详情后返回只检查权限，仍被拒时保留相册，获准后恢复预览', (tester) async {
+    final camera = _FakeCamera()
+      ..availableError = PlatformException(code: 'CameraAccessDenied');
+    camera.install();
+    final calls = <MethodCall>[];
+    _messenger.setMockMethodCallHandler(_studyChannel, (call) async {
+      calls.add(call);
+      if (call.method == 'cameraSettings') return true;
+      return camera.availableError == null ? 'camera' : null;
+    });
+    await _pumpCameraPage(tester);
+    for (final allowed in [false, true]) {
+      await tester.tap(find.text('打开系统设置'));
+      await tester.pump();
+      expect(calls.last.method, 'cameraSettings');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      if (allowed) camera.availableError = null;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(calls.last.method, 'prepareCamera');
+      expect(calls.last.arguments, isTrue);
+      expect(camera.count('create'), allowed ? 1 : 0);
+      expect(find.text('从相册选择'), allowed ? findsNothing : findsOneWidget);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('拍照')),
+        isSemantics(
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: allowed,
+          label: '拍照',
+          hasTapAction: allowed,
+        ),
+      );
+    }
+    expect(calls, hasLength(4));
+  });
+
   testWidgets('系统设置打不开时改为就地写清允许相机的路径', (tester) async {
     final camera = _FakeCamera()..cameras.clear();
     camera.install();
-    _messenger.setMockMethodCallHandler(
-      _urlLauncherChannel,
-      (call) async => call.method == 'launch' ? false : null,
-    );
-
     await _pumpCameraPage(tester);
     await tester.tap(find.text('打开系统设置'));
     await tester.pump();

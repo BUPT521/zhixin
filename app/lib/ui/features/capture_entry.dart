@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_scope.dart';
 import '../../domain/rules/attachments.dart';
@@ -140,11 +143,25 @@ Future<bool> _usesSystemCamera(BuildContext context) async {
   }
 }
 
+const _cameraChannel = MethodChannel('com.zhixin.app/study');
+
+/// Android 从应用详情进入权限设置，其他平台尝试系统设置链接。
+Future<bool> openCameraSettings() async {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    return await _cameraChannel.invokeMethod<bool>('cameraSettings') ?? false;
+  }
+  return launchUrl(Uri.parse('app-settings:'));
+}
+
 /// 主动拍照时可改选相册，恢复预览时只检查现有授权。
 Future<ImageSource?> prepareCamera({bool checkOnly = false}) async {
-  if (!Platform.isAndroid) return ImageSource.camera;
-  final choice = await const MethodChannel('com.zhixin.app/study')
-      .invokeMethod<String>('prepareCamera', checkOnly);
+  if (defaultTargetPlatform != TargetPlatform.android) {
+    return ImageSource.camera;
+  }
+  final choice = await _cameraChannel.invokeMethod<String>(
+    'prepareCamera',
+    checkOnly,
+  );
   return switch (choice) {
     'camera' => ImageSource.camera,
     'gallery' => ImageSource.gallery,

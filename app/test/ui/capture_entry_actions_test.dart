@@ -15,6 +15,7 @@ import 'package:zhixin/ui/features/capture_entry.dart';
 
 const _imagePickerChannel = MethodChannel('plugins.flutter.io/image_picker');
 const _pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+const _studyChannel = MethodChannel('com.zhixin.app/study');
 
 TestDefaultBinaryMessenger get _messenger =>
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -61,6 +62,7 @@ void main() {
   tearDown(() {
     _messenger.setMockMethodCallHandler(_imagePickerChannel, null);
     _messenger.setMockMethodCallHandler(_pathProviderChannel, null);
+    _messenger.setMockMethodCallHandler(_studyChannel, null);
   });
 
   test('取图按 2048 的长边与 90 的质量交给系统选择器', () async {
@@ -163,6 +165,10 @@ void main() {
       request = call;
       return '/tmp/system-camera.jpg';
     });
+    _messenger.setMockMethodCallHandler(
+      _studyChannel,
+      (call) async => 'camera',
+    );
     await _pumpLauncher(
       tester,
       (context) => captureQuestionShot(
@@ -178,6 +184,44 @@ void main() {
 
     expect(picked?.path, '/tmp/system-camera.jpg');
     expect((request!.arguments as Map)['source'], ImageSource.camera.index);
+  });
+
+  testWidgets('相机授权说明取消时不取图，改选相册时只打开相册', (tester) async {
+    String? choice;
+    final requests = <MethodCall>[];
+    final sources = <int>[];
+    _messenger.setMockMethodCallHandler(_studyChannel, (call) async {
+      requests.add(call);
+      return choice;
+    });
+    _messenger.setMockMethodCallHandler(_imagePickerChannel, (call) async {
+      sources.add((call.arguments as Map)['source'] as int);
+      return '/tmp/gallery.jpg';
+    });
+    for (final system in [false, true]) {
+      await _pumpLauncher(
+        tester,
+        (context) => captureQuestionShot(
+          context,
+          ImageSource.camera,
+          useSystemCamera: system,
+        ),
+      );
+      choice = null;
+      await tester.tap(find.text('取图'));
+      await tester.pump();
+      expect(picked, isNull);
+      expect(sources, isEmpty);
+      choice = 'gallery';
+      await tester.tap(find.text('取图'));
+      await tester.pump();
+      expect(picked?.path, '/tmp/gallery.jpg');
+      expect(sources, [ImageSource.gallery.index]);
+      sources.clear();
+    }
+    expect(requests, hasLength(4));
+    expect(requests.map((r) => r.method), everyElement('prepareCamera'));
+    expect(requests.map((r) => r.arguments), everyElement(isFalse));
   });
 
   test('图片按顺序写进图片目录，单张存不进去不影响其余', () async {

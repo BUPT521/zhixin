@@ -9,6 +9,7 @@ import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
+import 'package:zhixin/ui/features/study_surface.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import 'workspace_support.dart';
@@ -21,6 +22,10 @@ void main() {
   late FilePickerPlatform previousFilePicker;
   setUp(() {
     previousFilePicker = FilePickerPlatform.instance;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(StudySurface.channel, (call) async {
+          return call.method == 'prepareCamera' ? 'camera' : null;
+        });
   });
   tearDown(() {
     FilePickerPlatform.instance = previousFilePicker;

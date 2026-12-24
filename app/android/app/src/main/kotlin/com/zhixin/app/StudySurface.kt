@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -67,6 +68,13 @@ class StudySurface(private val activity: MainActivity) {
         channel = MethodChannel(messenger, "com.zhixin.app/study").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "cameraSettings" -> {
+                        val details = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", activity.packageName, null),
+                        )
+                        result.success(runCatching { activity.startActivity(details) }.isSuccess)
+                    }
                     "prepareCamera" -> {
                         if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                             result.success("camera")

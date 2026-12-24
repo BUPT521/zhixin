@@ -6,10 +6,9 @@ import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'capture_entry.dart'
-    show captureErrorText, pickCaptureImage, prepareCamera;
+    show captureErrorText, openCameraSettings, pickCaptureImage, prepareCamera;
 import '../design/haptics.dart';
 import '../design/theme.dart';
 import '../design/zhixin_icon_button.dart';
@@ -240,16 +239,11 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     }
   }
 
-  /// 打开本应用在系统设置里的权限页。
-  ///
-  /// iOS 与 macOS 可以直接用 `app-settings:` 打开；Android 的应用详情页要原生
-  /// intent，当前没有接入，改为就地写清路径，用户在系统设置里放行后回到这一
-  /// 页会自动重新打开相机。
   Future<void> _openSystemSettings() async {
     try {
-      if (await launchUrl(Uri.parse('app-settings:'))) return;
+      if (await openCameraSettings()) return;
     } catch (_) {
-      // 没有处理这个 scheme 的平台走下面的说明。
+      // 设备无法打开应用详情时仍提供手动路径。
     }
     if (!mounted) return;
     showToast(context, '在系统设置 → 应用 → 知新 里允许相机使用，再回到这一页');
@@ -448,6 +442,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
         children: [
           Semantics(
             button: true,
+            enabled: ready && !_capturing,
             label: '拍照',
             child: PressFeedback.scale(
               enabled: ready && !_capturing,
