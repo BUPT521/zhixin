@@ -32,11 +32,9 @@ void main() {
     matching: find.widgetWithText(forui.FButton, label),
   );
 
-  testWidgets('首读失败只显示重试，重试读到空列表才显示回收站为空', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
+  void replaceTrash(TrashService trash) {
     final current = scope!.services;
     final data = current.data;
-    final trash = _RetryTrash();
     scope!.testing.replaceServices(
       AppServices(
         chat: current.chat,
@@ -54,6 +52,12 @@ void main() {
         account: current.account,
       ),
     );
+  }
+
+  testWidgets('首读失败只显示重试，重试读到空列表才显示回收站为空', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final trash = _RetryTrash();
+    replaceTrash(trash);
     await openMineEntry(tester, '回收站');
     expect(trash.calls, 1);
     expect(find.textContaining('读取回收站没有完成'), findsOneWidget);
@@ -64,6 +68,30 @@ void main() {
     expect(trash.calls, 2);
     expect(find.text('回收站是空的'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
+  });
+
+  testWidgets('还原成功后刷新失败不再列出已还原的记录，重试后才能清理其他记录', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    replaceTrash(_RefreshFailureTrash());
+    await openMineEntry(tester, '回收站');
+    await tester.tap(inCard('待还原', '还原'));
+    await settle(tester);
+    expect(find.text('待还原'), findsNothing);
+    expect(find.textContaining('读取回收站没有完成'), findsOneWidget);
+    final purge = inCard('另一条待办', '提前清理');
+    expect(tester.widget<forui.FButton>(purge).onPress, isNull);
+
+    await tester.tap(find.text('重试'));
+    await settle(tester);
+    expect(tester.widget<forui.FButton>(purge).onPress, isNotNull);
+    await tester.tap(purge);
+    await settle(tester);
+    await tester.tap(find.text('继续'));
+    await settle(tester);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(tester.widget<forui.FButton>(purge).onPress, isNotNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('回收站按类型筛选，筛不到时说明换一个类型', (tester) async {
@@ -204,5 +232,31 @@ class _RetryTrash extends Fake implements TrashService {
   Future<List<TrashEntry>> entries() async {
     if (++calls == 1) throw StateError('读取回收站失败');
     return const [];
+  }
+}
+
+class _RefreshFailureTrash extends Fake implements TrashService {
+  final items = [
+    for (final title in ['待还原', '另一条待办'])
+      TrashEntry(
+        kind: TrashKind.planItem,
+        id: title,
+        title: title,
+        detail: '待办',
+        deletedAt: DateTime(2026, 12, 22),
+        missingAttachments: const [],
+      ),
+  ];
+  int reads = 0;
+
+  @override
+  Future<List<TrashEntry>> entries() async {
+    if (++reads == 2) throw StateError('还原后刷新失败');
+    return List.unmodifiable(items);
+  }
+
+  @override
+  Future<void> restore(TrashEntry entry) async {
+    items.remove(entry);
   }
 }

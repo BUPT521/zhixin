@@ -31,6 +31,7 @@ class _TrashPageState extends State<TrashPage> {
   String? _notice;
   bool _busy = false;
   bool _loading = false;
+  bool get _blocked => _busy || _loading || _notice != null;
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -64,7 +65,7 @@ class _TrashPageState extends State<TrashPage> {
           stack,
           action: '读取回收站',
           kind: 'trash_read',
-          kept: _entries == null ? null : '屏幕上已经显示的条目保持不变',
+          kept: _entries == null ? null : '刷新成功前暂不能还原或清理条目',
           next: retryInline,
         );
       });
@@ -73,12 +74,18 @@ class _TrashPageState extends State<TrashPage> {
     }
   }
 
+  // 已还原、已清理或已变化的删除记录不能在重读失败后重新出现。
+  void _discard(TrashEntry entry) {
+    setState(() => _entries = _entries!.where((e) => e != entry).toList());
+  }
+
   Future<void> _restore(TrashEntry entry) async {
-    if (_busy) return;
+    if (_blocked) return;
     setState(() => _busy = true);
     try {
       await AppScope.of(context).data.trash.restore(entry);
       if (!mounted) return;
+      _discard(entry);
       showToast(context, '已还原「${entry.title}」');
     } catch (error, stack) {
       if (!mounted) return;
@@ -95,13 +102,22 @@ class _TrashPageState extends State<TrashPage> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
       if (mounted) await _load();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _purge(TrashEntry entry) async {
-    if (_busy) return;
+    if (_blocked) return;
+    setState(() => _busy = true);
+    try {
+      await _confirmAndPurge(entry);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmAndPurge(TrashEntry entry) async {
     final first = await confirmZhixin(
       context: context,
       title: '提前清理「${entry.title}」',
@@ -118,10 +134,10 @@ class _TrashPageState extends State<TrashPage> {
       destructive: true,
     );
     if (!second || !mounted) return;
-    setState(() => _busy = true);
     try {
       final result = await AppScope.of(context).data.trash.purge(entry);
       if (!mounted) return;
+      if (result != TrashPurgeResult.deferred) _discard(entry);
       showToast(context, switch (result) {
         TrashPurgeResult.deferred => '这次删除还在等待同步确认，稍后再清理',
         TrashPurgeResult.stale => '这条记录已变化，未清理',
@@ -142,7 +158,6 @@ class _TrashPageState extends State<TrashPage> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
       if (mounted) await _load();
     }
   }
@@ -181,7 +196,7 @@ class _TrashPageState extends State<TrashPage> {
                   SizedBox(height: theme.space.sm),
                   if (_notice != null)
                     InlineNotice(message: _notice!, onRetry: _load),
-                  if (visible.isEmpty && _notice == null)
+                  if (visible.isEmpty && _notice == null && !_loading)
                     EmptyCard(
                       icon: FLucideIcons.trash2,
                       title: _filter == null ? '回收站是空的' : '没有这一类内容',
@@ -272,12 +287,12 @@ class _TrashPageState extends State<TrashPage> {
                 forui.FButton(
                   variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
-                  onPress: _busy ? null : () => _purge(entry),
+                  onPress: _blocked ? null : () => _purge(entry),
                   child: const Text('提前清理'),
                 ),
                 forui.FButton(
                   size: forui.FButtonSizeVariant.sm,
-                  onPress: _busy || entry.missingAttachments.isNotEmpty
+                  onPress: _blocked || entry.missingAttachments.isNotEmpty
                       ? null
                       : () => _restore(entry),
                   child: const Text('还原'),
