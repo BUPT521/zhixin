@@ -240,6 +240,16 @@ class AccountService {
 
   void _advanceEpoch() => _epoch++;
 
+  /// 清除凭据期间旧空间可能已关闭。只有发起清除的身份仍有效时，才能
+  /// 通知应用切换或删除当前空间。
+  Future<bool> _clearSession() async {
+    if (_disposed) return false;
+    _advanceEpoch();
+    final epoch = _epoch;
+    await _serializeIdentityWrite(store.clear);
+    return epoch == _epoch;
+  }
+
   /// 网络往返期间身份代次变了：这次结果属于旧实例或旧账号，直接丢弃。
   void _ensureIdentityUnchanged(int epoch) {
     if (epoch != _epoch) throw const AccountSignedOut();
@@ -361,8 +371,7 @@ class AccountService {
     _client?.dispose();
     _client = null;
     if (previousOrigin == nextOrigin) return;
-    _advanceEpoch();
-    await _serializeIdentityWrite(store.clear);
+    if (!await _clearSession()) throw const AccountSignedOut();
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(false);
@@ -455,8 +464,10 @@ class AccountService {
 
   /// 退出当前设备；服务端不可达时也要清掉本机会话。
   Future<void> logout({bool deleteSpace = false}) async {
+    if (_disposed) return;
     final epoch = _epoch;
     final session = await _readSession();
+    if (epoch != _epoch) return;
     if (session != null) {
       try {
         final client = await _requireClient();
@@ -466,9 +477,7 @@ class AccountService {
       }
     }
     // 退出途中换了账号或实例：不能清掉新的登录状态。
-    if (epoch != _epoch) return;
-    _advanceEpoch();
-    await _serializeIdentityWrite(store.clear);
+    if (epoch != _epoch || !await _clearSession()) return;
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(deleteSpace);
@@ -499,8 +508,7 @@ class AccountService {
     }
     // 删除请求途中切了账号：不能清掉新会话，也不能当作旧账号已经删除。
     _ensureIdentityUnchanged(epoch);
-    _advanceEpoch();
-    await _serializeIdentityWrite(store.clear);
+    if (!await _clearSession()) throw const AccountSignedOut();
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(true);
@@ -578,8 +586,7 @@ class AccountService {
       newPassword: newPassword,
     );
     _ensureIdentityUnchanged(epoch);
-    _advanceEpoch();
-    await _serializeIdentityWrite(store.clear);
+    if (!await _clearSession()) throw const AccountSignedOut();
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(false);
@@ -860,6 +867,7 @@ class AccountService {
         profile: profile,
         autoSync: await autoSync(),
       );
+      _ensureIdentityUnchanged(sessionEpoch);
       await signedIn(session, profile);
       return result;
     }
@@ -1171,8 +1179,7 @@ class AccountService {
 
   Future<void> _expireSession(int epoch) async {
     if (_disposed || epoch != _epoch) return;
-    _advanceEpoch();
-    await _serializeIdentityWrite(store.clear);
+    if (!await _clearSession()) return;
     onSessionExpired?.call();
   }
 

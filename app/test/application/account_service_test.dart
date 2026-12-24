@@ -753,6 +753,56 @@ void main() {
     await account.requestLoginVerification('nobody@example.com');
   });
 
+  test('登录读取空间偏好期间服务关闭，迟到的登录不能再切换空间', () async {
+    final prefs = _BlockedAutoSyncStore(filesDir: dir.path);
+    var switched = false;
+    final service = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: devicePreferences,
+      syncPreferences: prefs,
+      onSignedIn: (_, _) async {
+        switched = true;
+      },
+      clientFactory: (url) =>
+          ServerClient(baseUrl: url, httpClient: server.client),
+    );
+    final login = service.register(
+      identifier: 'closing@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    await prefs.blocked.future;
+    service.dispose();
+    prefs.release.complete(false);
+    await expectLater(login, throwsA(isA<AccountSignedOut>()));
+    expect(switched, isFalse);
+  });
+
+  test('清除会话时关闭旧空间，迟到的退出不能删除当前空间', () async {
+    final store = _BlockedClearStore();
+    final signedOut = <bool>[];
+    final service = AccountService(
+      store: store,
+      devicePreferences: devicePreferences,
+      syncPreferences: preferences,
+      onSignedOut: (deleteSpace) async => signedOut.add(deleteSpace),
+      clientFactory: (url) =>
+          ServerClient(baseUrl: url, httpClient: server.client),
+    );
+    await service.register(
+      identifier: 'closing@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final logout = service.logout(deleteSpace: true);
+    await store.blocked.future;
+    service.dispose();
+    store.release.complete();
+    await logout;
+    expect(await store.read(), isNull);
+    expect(signedOut, isEmpty);
+  });
+
   test('退出登录清掉本机会话，云端数据保留', () async {
     final snapshot = await account.register(
       identifier: 'd@example.com',
@@ -1374,6 +1424,33 @@ Future<void> _waitUntilSessionRotated(
     await Future<void>.delayed(Duration.zero);
   }
   fail('刷新结果没有写入会话');
+}
+
+class _BlockedAutoSyncStore extends SyncPreferencesStore {
+  _BlockedAutoSyncStore({required super.filesDir});
+
+  final blocked = Completer<void>();
+  final release = Completer<bool>();
+
+  @override
+  Future<bool> autoSync() {
+    blocked.complete();
+    return release.future;
+  }
+}
+
+class _BlockedClearStore extends AccountStore {
+  _BlockedClearStore() : super(MemorySecretStore());
+
+  final blocked = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> clear() async {
+    blocked.complete();
+    await release.future;
+    await super.clear();
+  }
 }
 
 class _BlockedSessionStore extends MemorySecretStore {
