@@ -203,6 +203,32 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('恢复过期记忆直接确认时，默认有效期晚于当前时间', (tester) async {
+    final now = DateTime(2026, 12, 31, 9);
+    await openApp(tester, size: const Size(390, 1600), clock: () => now);
+    await seedMemory(
+      tester,
+      id: 'memory-old',
+      content: '过期的困难记忆',
+      validUntil: '2020-01-01T00:00:00.000Z',
+    );
+    await pushMemoryPage(tester);
+    await tester.longPress(find.text('过期的困难记忆'));
+    await settle(tester);
+    await tester.tap(find.text('恢复（延长有效期）'));
+    await settle(tester);
+    await tester.tap(find.text('确定'));
+    await waitForReceipt(tester);
+
+    expect(find.text('已过期'), findsNothing);
+    expect(find.text('有效期：有效至 2027-01-01'), findsOneWidget);
+    final restored = await tester.runAsync(
+      () => scope!.testing.memories.byId('memory-old'),
+    );
+    expect(restored!.isValidAt(now), isTrue);
+    await clearToasts(tester);
+  });
+
   testWidgets('过期记忆标出已过期，恢复时选定的有效期写回表里', (tester) async {
     await openApp(
       tester,
@@ -225,7 +251,7 @@ void main() {
     await settle(tester);
     expect(find.text('选择日期'), findsOneWidget);
 
-    // 初始日期是当前时钟的今天；选到 12 月 20 日再确定。
+    // 从默认的明天改选到 12 月 20 日再确定。
     await tester.tap(find.text('20'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('确定'));

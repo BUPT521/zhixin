@@ -128,7 +128,9 @@ Future<bool> restoreMemory(
           .restore(memory.id);
       if (!context.mounted) return false;
       if (!writeResult.changed) {
-        showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
+        // 其他操作已恢复或清理了该条目，当前查找结果仍保留旧行。
+        showToast(context, writeResult.skippedReason ?? '这条记忆已恢复或已被清理');
+        await reload?.call();
         return false;
       }
       showMemoryReceipt(
@@ -155,14 +157,22 @@ Future<bool> restoreMemory(
       return false;
     }
   }
-  final now = AppScope.of(context).timePolicy.now;
+  final policy = AppScope.of(context).timePolicy;
+  final now = policy.now.toLocal();
+  // 选日器返回本地零点，今天零点已经过期。
+  final tomorrow = policy.naturalDayRange(now).endExclusive;
   final picked = await showZhixinDatePicker(
     context: context,
-    initialDate: now,
-    firstDate: now,
+    initialDate: tomorrow,
+    firstDate: tomorrow,
     lastDate: DateTime(now.year + 10, now.month, now.day),
   );
   if (picked == null || !context.mounted) return false;
+  final problem = memoryValidUntilProblem(picked, policy.now);
+  if (problem != null) {
+    showToast(context, problem);
+    return false;
+  }
   try {
     final writeResult = await AppScope.of(context).memory.edit
         .save(memory, content: memory.content, validUntil: picked);

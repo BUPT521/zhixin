@@ -300,6 +300,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('查找后记忆已被清理，点恢复时移除旧结果且不提示成功', (tester) async {
+    await openApp(tester);
+    await insertMemory(
+      tester,
+      id: 'memory-purged',
+      content: '已被清理的记忆',
+      deletedAt: '2026-11-11 09:00:00',
+    );
+    await openSearch(tester);
+    await selectOption(tester, '已删除');
+    await tester.runAsync(
+      () => updateRow(
+        scope!.testing.db,
+        'memory',
+        {'content': ''},
+        where: 'id = ?',
+        whereArgs: ['memory-purged'],
+      ),
+    );
+
+    await tester.tap(find.text('已被清理的记忆'));
+    await settle(tester);
+    expect(find.text('已被清理的记忆'), findsNothing);
+    expect(find.text('已恢复这条记忆'), findsNothing);
+    expect(find.text('这条记忆已恢复或已被清理'), findsOneWidget);
+    await clearToasts(tester);
+  });
+
   testWidgets('超过 40 条命中时可以一直翻到最早一条', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
 
