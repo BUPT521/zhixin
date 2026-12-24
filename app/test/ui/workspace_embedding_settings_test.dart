@@ -52,8 +52,12 @@ class _FlakyEmbedding extends EmbeddingSettingsService {
 http.Client _modelsClient(
   FakeServer server,
   List<Map<String, Object?>> models,
+  bool Function()? failModels,
 ) => MockClient((request) async {
   if (request.url.path == '/v1/llm/models') {
+    if (failModels?.call() == true) {
+      throw http.ClientException('模拟离线');
+    }
     return http.Response.bytes(
       utf8.encode(jsonEncode({'object': 'list', 'data': models})),
       200,
@@ -81,6 +85,7 @@ void main() {
     WidgetTester tester, {
     required bool signIn,
     List<Map<String, Object?>>? models,
+    bool Function()? failModels,
     EmbeddingSettingsService Function(EmbeddingSettingsService base)? replace,
   }) async {
     final navigator = GlobalKey<NavigatorState>();
@@ -92,7 +97,7 @@ void main() {
         baseUrl: baseUrl,
         httpClient: models == null
             ? server.client
-            : _modelsClient(server, models),
+            : _modelsClient(server, models, failModels),
       ),
     );
     scope = appScope;
@@ -247,6 +252,37 @@ void main() {
     expect(stored['share_scope'], 'all');
   });
 
+  testWidgets('模型列表离线时就地重试，保留未保存的开关和发送范围', (tester) async {
+    var offline = true;
+    await openPage(
+      tester,
+      signIn: true,
+      models: const [
+        {'id': 'test-embedding', 'object': 'model', 'kind': 'embedding'},
+      ],
+      failModels: () => offline,
+    );
+    final error = find.textContaining('暂时无法读取服务端的嵌入模型');
+    await waitFor(tester, error, rounds: 300);
+    expect(find.textContaining('服务端暂时没有可用的嵌入模型'), findsNothing);
+    await enableIndex(tester);
+    await tester.tap(find.text('本机全部记录'));
+    await tester.pumpAndSettle();
+    final button = find.widgetWithText(forui.FButton, '保存并更新索引');
+    expect(tester.widget<forui.FButton>(button).onPress, isNull);
+
+    offline = false;
+    await tester.tap(find.widgetWithText(forui.FButton, '重试'));
+    await waitFor(tester, find.text('test-embedding'), rounds: 300);
+    expect(error, findsNothing);
+    await save(tester);
+    await waitFor(tester, find.textContaining('没有需要更新的来源'), rounds: 300);
+    final stored = storedConfig()!;
+    expect(stored['enabled'], isTrue);
+    expect(stored['share_scope'], 'all');
+    expect(stored['model'], 'test-embedding');
+  });
+
   testWidgets('服务端没有嵌入模型时说明，保存时要求先选模型', (tester) async {
     await openPage(
       tester,
@@ -274,6 +310,9 @@ void main() {
     );
     await waitFor(tester, find.textContaining('读取语义索引设置没有完成'), rounds: 300);
     expect(find.textContaining('已经保存的设置没有改动'), findsOneWidget);
+
+    final button = find.widgetWithText(forui.FButton, '保存并更新索引');
+    expect(tester.widget<forui.FButton>(button).onPress, isNull);
 
     // 读恢复正常之后重试：页面回到正常内容，不再停在失败说明上。
     flaky.failRead = false;

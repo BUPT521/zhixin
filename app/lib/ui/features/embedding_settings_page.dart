@@ -53,6 +53,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
 
   /// 服务端模型还在读取。
   bool _serverModelsLoading = false;
+  bool _serverModelsFailed = false;
   EmbeddingShareScope _shareScope = EmbeddingShareScope.off;
   final Set<String> _selectedMaterials = {};
   List<Material> _materials = const [];
@@ -156,7 +157,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       _signedIn = signedIn;
       if (config != null) _applyConfig(config);
     });
-    if (signedIn) unawaited(_loadServerModels(scope));
+    if (signedIn && !_loadFailed) unawaited(_loadServerModels(scope));
   }
 
   /// 把一份已经保存的嵌入配置填回表单；预读与本次读取共用这一处。
@@ -174,19 +175,26 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   /// 读服务端的嵌入模型，要走网络，不挡住本页首读；回来之后补上选项，并按
   /// 服务端给出的维度校正已保存的知新服务配置。
   Future<void> _loadServerModels(AppScopeState scope) async {
+    if (_serverModelsLoading) return;
     setState(() => _serverModelsLoading = true);
-    var models = const <ServerModel>[];
+    final List<ServerModel> models;
     try {
       models = [
         for (final model in await scope.accountServices.account.models())
           if (model.isEmbedding) model,
       ];
     } catch (_) {
-      // 只用于知新服务的选项；读不到时按没有可选模型说明，不打断本页。
+      if (!mounted) return;
+      setState(() {
+        _serverModelsLoading = false;
+        _serverModelsFailed = true;
+      });
+      return;
     }
     if (!mounted) return;
     setState(() {
       _serverModelsLoading = false;
+      _serverModelsFailed = false;
       _serverModels = models;
       if (_provider == EmbeddingProvider.server.value) {
         final current = _serverModel;
@@ -518,6 +526,9 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     final server = source == EmbeddingProvider.server;
     final sendsText = source != EmbeddingProvider.local;
     final serverDimensions = _selectedServerModel?.dimensions;
+    final canRunIndexAction = configured && !_busy && !_loadFailed;
+    final needsModels =
+        _enabled && server && (_serverModelsLoading || _serverModelsFailed);
     return ListView(
       controller: _scroll,
       padding: theme.space.scrollInsets(context),
@@ -625,13 +636,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                     forui.FButton(
                       variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _busy || !configured ? null : _refresh,
+                      onPress: canRunIndexAction ? _refresh : null,
                       child: const Text('更新索引'),
                     ),
                     forui.FButton(
                       variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _busy || !configured ? null : _probeQuery,
+                      onPress: canRunIndexAction ? _probeQuery : null,
                       child: const Text('测试查询'),
                     ),
                   ],
@@ -685,14 +696,18 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                             '先登录，登录之后回到这一页选择模型。',
                             style: theme.text.bodyMedium,
                           )
+                        else if (_loadFailed)
+                          Text('请先重试读取语义索引设置。', style: theme.text.bodyMedium)
                         else if (_serverModelsLoading)
                           Text('正在读取服务端的嵌入模型…', style: theme.text.bodyMedium)
-                        else if (_serverModels.isEmpty)
-                          Text(
-                            '服务端暂时没有可用的嵌入模型，或者模型列表没有读到；'
-                            '可以稍后重新打开这一页再试。',
-                            style: theme.text.bodyMedium,
+                        else if (_serverModelsFailed)
+                          InlineNotice(
+                            message: '暂时无法读取服务端的嵌入模型，请检查网络与登录状态后重试。',
+                            onRetry: () =>
+                                _loadServerModels(AppScope.of(context)),
                           )
+                        else if (_serverModels.isEmpty)
+                          Text('服务端暂时没有可用的嵌入模型。', style: theme.text.bodyMedium)
                         else ...[
                           ZhixinSelect<String>(
                             value: _serverModel,
@@ -778,7 +793,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                 ],
                 SizedBox(height: theme.space.md),
                 forui.FButton(
-                  onPress: _busy ? null : _save,
+                  onPress: _busy || _loadFailed || needsModels ? null : _save,
                   child: const Text('保存并更新索引'),
                 ),
               ],
@@ -799,7 +814,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
               title: '清空索引',
               subtitle: '清空之后“按意思找”暂时没有内容，可以按当前数据重新更新。',
               destructive: true,
-              onPress: _busy || !configured ? null : _clearIndex,
+              onPress: canRunIndexAction ? _clearIndex : null,
             ),
           ],
         ),
