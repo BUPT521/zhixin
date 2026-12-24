@@ -123,6 +123,34 @@ func TestHandlerLoginCodeAndRefreshRoutes(t *testing.T) {
 	}
 }
 
+func TestRefreshRequestIDCharacterLimit(t *testing.T) {
+	// OpenAPI 的 maxLength 按字符计数；重试标识必须原样交给轮换记录。
+	id := strings.Repeat("刷新", 32)
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	st := &stubStore{
+		sessionByRefreshHash: func(context.Context, string) (Session, error) {
+			return Session{ID: "s1", UserID: "u1", RefreshExpires: now.Add(time.Hour)}, nil
+		},
+		rotateSessionRecord: func(_ context.Context, _, _, _, _ string, _, _ time.Time, used RefreshUsed) error {
+			if used.RequestID != id {
+				return ErrInvalidToken
+			}
+			return nil
+		},
+	}
+	_, svc, c := setupBranchHandler(t, st)
+	svc.now = func() time.Time { return now }
+	refresh := func(requestID string) int {
+		return c.JSON(http.MethodPost, "/v1/auth/refresh", "", map[string]string{"refresh_token": "r", "request_id": requestID}, nil)
+	}
+	if status := refresh(id); status != http.StatusOK {
+		t.Fatalf("64 字符应可刷新，得到 HTTP %d", status)
+	}
+	if status := refresh(id + "次"); status != http.StatusBadRequest {
+		t.Fatalf("65 字符应拒绝，得到 HTTP %d", status)
+	}
+}
+
 func TestHandlerRateLimitBranches(t *testing.T) {
 	st := &stubStore{}
 	h, _, c := setupBranchHandler(t, st)
