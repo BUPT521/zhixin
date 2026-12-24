@@ -24,7 +24,7 @@ Future<String?> chooseDuplicateQuestion(
     context: context,
     title: '发现可能重复的题目',
     subtitle:
-        '“${_clip(stem.trim().isEmpty ? "图片题目" : stem, 30)}”与以下题目同图或题干相同。选原题继续作答，原题内容不变，本次题图和解法不另存。',
+        '“${_clip(stem.trim().isEmpty ? "图片题目" : stem, 30)}”与以下题目同图或题干相同。选原题继续作答，原题内容不变，本次题图、出处和解法不另存。',
     detents: largeSheetDetents,
     builder: (sheet) => Column(
       mainAxisSize: MainAxisSize.min,
@@ -110,8 +110,9 @@ class _QuestionPickerState extends State<QuestionPicker> {
     super.dispose();
   }
 
+  static final _whitespace = RegExp(r'\s+');
   static String _normalize(String text) =>
-      text.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+      text.toLowerCase().replaceAll(_whitespace, '');
 
   List<Question> get _matches {
     final query = _normalize(_applied);
@@ -161,17 +162,16 @@ class _QuestionPickerState extends State<QuestionPicker> {
                     ),
                   ),
                 )
-              : ListView(
+              : ListView.builder(
                   key: const ValueKey('question-picker-list'),
                   shrinkWrap: true,
                   padding: EdgeInsets.zero,
-                  children: [
-                    GroupCard(
-                      children: [
-                        for (final question in matches) _row(theme, question),
-                      ],
-                    ),
-                  ],
+                  itemCount: matches.length,
+                  itemBuilder: (context, index) => GroupCardSlice(
+                    index: index,
+                    count: matches.length,
+                    child: _row(theme, matches[index]),
+                  ),
                 ),
         ),
       ],

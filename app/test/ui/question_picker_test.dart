@@ -6,6 +6,31 @@ import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/question_picker.dart';
 
 void main() {
+  testWidgets('长题库只构建附近的候选，仍能按题干找到末尾原题', (tester) async {
+    final questions = List.generate(
+      500,
+      (i) => Question(id: 'q-$i', stem: '求函数极限 第$i题'),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, child) =>
+            forui.FTheme(data: zhixinForuiTheme, child: child!),
+        home: Scaffold(body: QuestionPicker(questions: questions)),
+      ),
+    );
+    final last = find.byKey(
+      const ValueKey('question-picker-q-499'),
+      skipOffstage: false,
+    );
+    expect(find.byKey(const ValueKey('question-picker-q-0')), findsOneWidget);
+    expect(last, findsNothing);
+    await tester.enterText(find.byType(EditableText), '第499题');
+    await tester.pumpAndSettle();
+    expect(last, findsOneWidget);
+    expect(find.byKey(const ValueKey('question-picker-q-0')), findsNothing);
+  });
+
   testWidgets('选原题面板按题干在本机过滤，点按返回题目编号', (tester) async {
     String? picked;
     await tester.pumpWidget(
