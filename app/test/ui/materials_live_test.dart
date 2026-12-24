@@ -102,10 +102,7 @@ void main() {
     await pumpUntil(tester, find.text('从详情空态补上的第一页。'));
     expect(find.text('这份材料还没有原文'), findsNothing);
     expect(tester.takeException(), isNull);
-    // 让最后一次重读收尾，再关闭测试库。
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 
   testWidgets('Word 材料按片段称呼，详情不给添加一页', (tester) async {
@@ -131,9 +128,7 @@ void main() {
     await pumpUntil(tester, find.text('1 / 2 个片段'));
     expect(find.text('添加一页'), findsNothing);
     expect(tester.takeException(), isNull);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 
   testWidgets('更正原文弹窗的保存按钮常亮，内容为空时留在弹窗内说明', (tester) async {
@@ -185,10 +180,7 @@ void main() {
     expect(find.byType(forui.FDialog), findsNothing);
     await pumpUntil(tester, find.text('更正后的一页原文。'));
     expect(tester.takeException(), isNull);
-    // 让最后一次重读收尾，再关闭测试库。
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 
   testWidgets('材料详情在补充与更正之后自动重读', (tester) async {
@@ -231,9 +223,6 @@ void main() {
     });
     await pumpUntil(tester, find.text('更正后的第一页原文。'));
     expect(tester.takeException(), isNull);
-    // 让最后一次重读收尾，再关闭测试库。
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 }

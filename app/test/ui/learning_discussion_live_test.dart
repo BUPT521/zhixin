@@ -85,10 +85,7 @@ void main() {
       find.textContaining('页面之外追加的问题', findRichText: true),
     );
     expect(tester.takeException(), isNull);
-    // 让最后一次重读收尾，再关闭测试库。
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 
   testWidgets('题目刷新失败时保留草稿位置且不提示不存在的重试按钮', (tester) async {
@@ -141,9 +138,6 @@ void main() {
     expect(field.controller.text, isEmpty);
     expect(find.text('未提交草稿'), findsNothing);
     expect(tester.takeException(), isNull);
-    // 让最后一次重读收尾，再关闭测试库。
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 }

@@ -300,9 +300,6 @@ void main() {
     await pumpUntil(tester, find.text('恢复前写下的讨论'));
     expect(find.text('恢复之后不该保留的讨论'), findsNothing);
     expect(tester.takeException(), isNull);
-    // 让最后一次重读收尾，再关闭测试库。
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
+    await finishLiveReads(tester, scope!.testing.gate);
   });
 }

@@ -29,6 +29,18 @@ Future<void> advanceAsync(
   });
 }
 
+/// 关闭测试库之前等订阅的重读和回填完成。如果回填又触发读取，再推进一帧。
+Future<void> finishLiveReads(WidgetTester tester, DatabaseGate gate) async {
+  for (var round = 0; round < 12; round++) {
+    final before = gate.accessCount;
+    await tester.pump();
+    await advanceAsync(tester, gate, Duration.zero);
+    await tester.pump();
+    if (gate.idle && before == gate.accessCount) return;
+  }
+  fail('订阅重读未结束，数据库访问次数 ${gate.accessCount}，空闲状态 ${gate.idle}');
+}
+
 /// 推进 [rounds] 帧，逐帧等访问队列清空。
 ///
 /// 帧的时间用来让界面发起读取、收起过渡动画，也让防抖与提示的定时器到期；
