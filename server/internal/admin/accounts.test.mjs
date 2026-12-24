@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+
+// 只模拟列表使用的 DOM 和接口，搜索、翻页与渲染都走后台自己的事件处理器。
+class Element extends EventTarget {
+  classList = { toggle() {}, remove() {} };
+  setAttribute() {}
+  replaceChildren() {}
+  append() {}
+}
+
+const elements = new Map();
+function select(selector) {
+  if (!elements.has(selector)) elements.set(selector, new Element());
+  return elements.get(selector);
+}
+select('#quota-form').elements = { daily_points: new Element() };
+globalThis.Node = Element;
+globalThis.ResizeObserver = class {};
+globalThis.sessionStorage = { getItem: () => null };
+globalThis.document = Object.assign(new EventTarget(), {
+  querySelector: select,
+  querySelectorAll: () => [],
+  createElement: () => new Element(),
+  createElementNS: () => new Element(),
+  createTextNode: String,
+});
+
+test('搜索结果减少后刷新末页，保留筛选词并返回最后一个有效页', async () => {
+  const { openAccountSearch } = await import('./ui/accounts.js');
+  let total = 41;
+  const requests = [];
+  globalThis.fetch = async (path) => {
+    const params = new URL(path, 'https://admin.test').searchParams;
+    const offset = Number(params.get('offset'));
+    requests.push([params.get('query'), offset]);
+    const length = Math.max(0, Math.min(total - offset, Number(params.get('limit'))));
+    const data = Array.from({ length }, (_, i) => ({ id: String(offset + i), identities: [], quota: {} }));
+    return Response.json({ data, total });
+  };
+  openAccountSearch('example');
+  await setImmediate();
+  for (let i = 0; i < 2; i++) {
+    select('#account-next').dispatchEvent(new Event('click'));
+    await setImmediate();
+  }
+  assert.equal(select('#account-page').textContent, '第 41–41 个，共 41 个');
+  total = 25;
+  select('#refresh-accounts').dispatchEvent(new Event('click'));
+  await setImmediate();
+  assert.equal(select('#account-page').textContent, '第 21–25 个，共 25 个');
+  assert.deepEqual(requests.slice(-2), [['example', 40], ['example', 20]]);
+  total = 20;
+  select('#refresh-accounts').dispatchEvent(new Event('click'));
+  await setImmediate();
+  assert.equal(select('#account-page').textContent, '第 1–20 个，共 20 个');
+  assert.deepEqual(requests.slice(-2), [['example', 20], ['example', 0]]);
+  assert.equal(select('#account-prev').disabled, true);
+  assert.equal(select('#account-next').disabled, true);
+});

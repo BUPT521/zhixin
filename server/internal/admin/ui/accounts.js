@@ -111,6 +111,11 @@ async function loadAccounts() {
     if (controller.signal.aborted) return;
     state.accounts = data.data || [];
     state.accountTotal = data.total || 0;
+    // 其他会话可能已移除末页账号，刷新时保留搜索条件并回到最后一个有效页。
+    if (!state.accounts.length && state.accountOffset > 0 && state.accountOffset >= state.accountTotal) {
+      state.accountOffset = Math.max(0, Math.ceil(state.accountTotal / state.accountLimit) - 1) * state.accountLimit;
+      if (state.accountTotal > 0) return loadAccounts();
+    }
     renderAccounts();
     clearBanner(status);
   } catch (err) {
