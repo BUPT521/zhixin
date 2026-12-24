@@ -12,6 +12,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'capture_entry.dart' show deleteTemporaryCapture;
 import '../shared/failure_feedback.dart';
 import '../design/haptics.dart';
 import '../design/theme.dart';
@@ -58,6 +59,24 @@ class QuestionCropResult {
   final bool retake;
 }
 
+/// 裁剪页接收结果后才移交文件；写入失败或页面已退出时只清理这次新建的缓存副本。
+Future<void> saveQuestionCrop(
+  String outputDir,
+  Uint8List bytes, {
+  required bool Function(String path) deliver,
+}) async {
+  final name = 'crop-${DateTime.now().microsecondsSinceEpoch}.jpg';
+  final target = File(p.join(outputDir, name));
+  await target.create(recursive: true, exclusive: true);
+  var delivered = false;
+  try {
+    await target.writeAsBytes(bytes, flush: true);
+    delivered = deliver(target.path);
+  } finally {
+    if (!delivered) await deleteTemporaryCapture(target.path);
+  }
+}
+
 class _QuestionCropPageState extends State<QuestionCropPage> {
   final CropController _controller = CropController();
 
@@ -99,21 +118,33 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
     _controller.crop();
   }
 
+  bool _canFinishCrop() {
+    if (!mounted) return false;
+    if (ModalRoute.of(context)?.isCurrent != false) return true;
+    // 页面被另一层覆盖时不退出上层，返回框选页后仍能重新保存。
+    if (_saving) setState(() => _saving = false);
+    return false;
+  }
+
   Future<void> _onCropped(CropResult result) async {
-    if (!mounted) return;
+    if (!_canFinishCrop()) return;
     switch (result) {
       case CropSuccess(:final croppedImage):
         try {
           final bytes = await _finalize(croppedImage);
           if (bytes.isEmpty) throw const FormatException('裁剪结果为空');
-          final name = 'crop-${DateTime.now().millisecondsSinceEpoch}.jpg';
-          final target = File(p.join(widget.outputDir, name));
-          await target.parent.create(recursive: true);
-          await target.writeAsBytes(bytes, flush: true);
-          if (!mounted) return;
-          Navigator.of(context).pop(QuestionCropResult.confirmed(target.path));
+          if (!_canFinishCrop()) return;
+          await saveQuestionCrop(
+            widget.outputDir,
+            bytes,
+            deliver: (path) {
+              if (!_canFinishCrop()) return false;
+              Navigator.of(context).pop(QuestionCropResult.confirmed(path));
+              return true;
+            },
+          );
         } catch (error) {
-          if (!mounted) return;
+          if (!mounted || !_canFinishCrop()) return;
           setState(() => _saving = false);
           debugPrint('题目图片裁剪失败：$error');
           showToast(context, '裁剪失败，可以再试一次或者取消');

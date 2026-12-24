@@ -195,6 +195,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('文件写完时框选页已退出，只清理未交付的裁剪副本', () async {
+    final source = File(writeSource());
+    final original = source.readAsBytesSync();
+    late File output;
+    await saveQuestionCrop(
+      directory.path,
+      original,
+      deliver: (path) {
+        output = File(path);
+        expect(output.readAsBytesSync(), original);
+        return false;
+      },
+    );
+    expect(output.existsSync(), isFalse);
+    expect(source.readAsBytesSync(), original);
+  });
+
   testWidgets('裁剪结果写不进去时给出说明并留在框选页', (tester) async {
     // 输出目录的位置上先放一个同名文件：裁剪算完也建不出目录。
     final blocker = File(p.join(workDir.path, 'not-a-directory'))
