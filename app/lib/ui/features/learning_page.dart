@@ -919,11 +919,9 @@ class _LearningPageState extends State<LearningPage>
             ? (mergeAnswerNotice(answerNoticeText(outcome), result.skipped) ??
                   '模型这次没有给出批改结论，可以自己判断对错，或重新批改。')
             : mergeAnswerNotice(answerNoticeText(outcome), result.skipped);
+        // 重试仍没有批改结论时，保留用户已经选好的对错与掌握度。
         if (grade != null) {
           _verdict = initialVerdict(grade.modelResult);
-          _manualMastery = null;
-        } else {
-          _verdict = null;
           _manualMastery = null;
         }
         _busy = false;

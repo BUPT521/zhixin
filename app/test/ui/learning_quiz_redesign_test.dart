@@ -1391,7 +1391,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('批改失败后确认提交不再提供重新批改，撤销仍可用', (tester) async {
+  testWidgets('重试批改仍无结论时保留自评，确认后收起重试入口且可撤销', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final server = FakeServer();
     final ai = _QuizAi((context, call) {
@@ -1428,6 +1428,23 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
     await tester.pump();
+    final ticks = find.descendant(
+      of: find.byType(ZhixinMasteryTicks).last,
+      matching: find.byType(GestureDetector),
+    );
+    await tapVisible(tester, ticks.at(3));
+    expect(find.text('按建议掌握度'), findsOneWidget);
+
+    final retry = find.text('重试这次批改');
+    await tester.ensureVisible(retry);
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pump();
+    await waitForFinder(tester, retry);
+    await settle(tester);
+    expect(ai.contexts.where((c) => c.mode == BuddyMode.grade), hasLength(2));
+    expect(find.text('按建议掌握度'), findsOneWidget);
+
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
     await settle(tester);
@@ -1441,6 +1458,10 @@ void main() {
     expect(confirmed.submitted, isTrue);
     expect(confirmed.isCorrect, isTrue);
     expect(confirmed.modelResult, isNull);
+    expect(
+      (await readQuestion(tester, questionId)).mastery,
+      QuestionMastery.mastered,
+    );
 
     // 回执仍可撤销：提交回到确认前，判定、掌握度与重试批改的入口一起恢复。
     await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
