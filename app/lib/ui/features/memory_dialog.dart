@@ -71,13 +71,12 @@ class _MemoryDialogState extends State<MemoryDialog> {
   void _scheduleSimilar() {
     _similarTimer?.cancel();
     if (widget.memory != null) return;
+    // 输入变化时立即撤下旧的编辑入口，清空或等待防抖时也不接收上一次的查询结果。
+    final request = ++_similarRequest;
+    if (_similar.isNotEmpty) setState(() => _similar = const []);
     final content = _content.text.trim();
-    if (content.runes.length < 2) {
-      if (_similar.isNotEmpty) setState(() => _similar = const []);
-      return;
-    }
+    if (content.runes.length < 2) return;
     _similarTimer = Timer(const Duration(milliseconds: 300), () async {
-      final request = ++_similarRequest;
       try {
         final found = await AppScope.of(context).memory.edit.similar(content);
         if (!mounted || request != _similarRequest) return;

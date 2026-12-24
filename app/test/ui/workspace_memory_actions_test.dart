@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -260,6 +262,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('清空或改写记忆时立即撤下旧的相似条目，迟到的结果也不再显示', (tester) async {
+    await openApp(tester, size: const Size(390, 1600));
+    final service = _PendingSimilarService(scope!.memory.edit);
+    replaceMemoryService(service);
+    await pushMemoryPage(tester);
+    await tester.tap(headerAdd());
+    await settle(tester);
+
+    final field = find.byType(EditableText).first;
+    await tester.enterText(field, '数列极限');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(field, '');
+    service.pending['数列极限']!.complete(const [
+      Memory(id: 'old', content: '复习数列极限'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('改这条'), findsNothing);
+
+    await tester.enterText(field, '导数');
+    await tester.pump(const Duration(milliseconds: 300));
+    service.pending['导数']!.complete(const [
+      Memory(id: 'current', content: '复习导数'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('改这条'), findsOneWidget);
+    await tester.enterText(field, '概率');
+    await tester.pump();
+    expect(find.text('改这条'), findsNothing);
+    expect(service.pending.containsKey('概率'), isFalse);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+  });
+
   testWidgets('输入相似内容时提示已有记忆，可以转去改那一条而不另外新增', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await seedMemory(tester, id: 'memory-1', content: '先给提示，再看完整解答');
@@ -374,6 +411,24 @@ void replaceMemoryService(MemoryService memory) {
       account: current.account,
     ),
   );
+}
+
+class _PendingSimilarService extends MemoryService {
+  _PendingSimilarService(MemoryService inner)
+    : super(
+        inner.repository,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+      );
+
+  final pending = <String, Completer<List<Memory>>>{};
+
+  @override
+  Future<List<Memory>> similar(String content, {int limit = 3}) {
+    final result = Completer<List<Memory>>();
+    pending[content] = result;
+    return result.future;
+  }
 }
 
 /// 记忆服务替身：订阅与查找可以按用例设置成报错，其余访问照常转发。
