@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -28,9 +31,18 @@ Future<void> captureQuestion(
     context: context,
     builder: (_) => const _CaptureSheet(),
   );
-  if (draft == null || !context.mounted) return;
+  if (draft == null) return;
+  if (!context.mounted) {
+    await deleteTemporaryCaptures(draft.photos);
+    return;
+  }
 
-  final paths = await persistCaptureImages(draft.photos, scope.paths.imagesDir);
+  var paths = const <String>[];
+  try {
+    paths = await persistCaptureImages(draft.photos, scope.paths.imagesDir);
+  } on FileSystemException {
+    // 图片目录无法创建时与单张写入失败一样，仍可保存题干。
+  }
   // 图片已经复制进应用目录，缓存里的那张不用再留。
   await deleteTemporaryCaptures(draft.photos);
   // 图片没存进去时，题目仍可以只靠题目文字保存；回执要等文字写入
@@ -38,7 +50,7 @@ Future<void> captureQuestion(
   final imagesFailed = draft.photos.isNotEmpty && paths.isEmpty;
   if (imagesFailed && draft.stem.isEmpty) {
     if (!context.mounted) return;
-    showToast(context, '图片没有存进去，先保存题目文字');
+    showToast(context, '图片保存失败，题目尚未保存。可以重新选图或填写题目文字。');
     return;
   }
 
@@ -60,9 +72,6 @@ Future<void> captureQuestion(
       },
     );
     if (reused) await discardCapturedImages(scope, paths);
-    if (planItemId != null) {
-      await scope.study.plan.linkTarget(planItemId, questionId: id);
-    }
   } on CaptureCancelled {
     await discardCapturedImages(scope, paths);
     return;
@@ -81,8 +90,33 @@ Future<void> captureQuestion(
     showToast(context, message);
     return;
   }
+  // 题目写入已经提交，待办关联失败不能再清理图片或要求用户重复录入。
+  if (planItemId != null) {
+    try {
+      await scope.study.plan.linkTarget(planItemId, questionId: id);
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      showToast(
+        context,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '关联待办',
+          kind: 'question_capture_link',
+          kept: '题目已保存在题库中',
+          next: '可以从学习库打开这道题',
+        ),
+      );
+      return;
+    }
+  }
   if (!context.mounted) return;
-  if (imagesFailed) showToast(context, '图片没有存进去，题目文字已经保存');
+  if (imagesFailed) {
+    showToast(context, '图片没有存进去，题目文字已经保存');
+  } else if (paths.length < draft.photos.length) {
+    showToast(context, '题目已保存，有 ${draft.photos.length - paths.length} 张图片未能保存');
+  }
   await onOpenLearning(id);
 }
 
@@ -112,6 +146,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
   final _source = TextEditingController();
   final _context = TextEditingController();
   final List<XFile> _photos = [];
+  bool _submitted = false;
 
   /// 取图与框选是一段异步流程，期间再点一次会同时开两个相机。
   bool _picking = false;
@@ -132,6 +167,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
 
   @override
   void dispose() {
+    if (!_submitted) unawaited(deleteTemporaryCaptures(_photos));
     _stem.removeListener(_onStemChanged);
     _stem.dispose();
     _source.dispose();
@@ -148,7 +184,9 @@ class _CaptureSheetState extends State<_CaptureSheet> {
         source,
         current: _photos.length,
       );
-      if (picked != null && mounted) {
+      if (picked != null && (!mounted || _submitted)) {
+        await deleteTemporaryCapture(picked.path);
+      } else if (picked != null) {
         setState(() {
           _photos.add(picked);
           _stemError = null;
@@ -163,10 +201,12 @@ class _CaptureSheetState extends State<_CaptureSheet> {
 
   /// 保存按钮保持可点，点按之后统一校验；问题写在字段标题旁，对话框不关闭。
   void _save() {
+    if (_submitted || _picking) return;
     if (!_hasText && _photos.isEmpty) {
       setState(() => _stemError = '填写题目文字或添加图片后保存。');
       return;
     }
+    _submitted = true;
     Navigator.of(context).pop(
       _CaptureDraft(
         stem: _stem.text.trim(),
@@ -251,7 +291,12 @@ class _CaptureSheetState extends State<_CaptureSheet> {
             SizedBox(height: theme.space.gap),
             CapturePhotoStrip(
               photos: _photos,
-              onRemove: (index) => setState(() => _photos.removeAt(index)),
+              onRemove: (index) {
+                if (_submitted) return;
+                final removed = _photos[index];
+                setState(() => _photos.removeAt(index));
+                unawaited(deleteTemporaryCapture(removed.path));
+              },
             ),
             Padding(
               padding: EdgeInsets.only(top: theme.space.xs),

@@ -56,7 +56,7 @@ void main() {
   }
 
   /// 起一个应用根，从按钮打开“贴一道题”；保存成功的题目编号在这里收到。
-  Future<void> openCapture(WidgetTester tester) async {
+  Future<void> openCapture(WidgetTester tester, {String? planItemId}) async {
     scope = await pumpAppScope(
       tester,
       size: const Size(390, 844),
@@ -66,6 +66,7 @@ void main() {
             child: TextButton(
               onPressed: () => captureQuestion(
                 context,
+                planItemId: planItemId,
                 onOpenLearning: (id) async => opened.add(id),
               ),
               child: const Text('贴一道题'),
@@ -125,6 +126,18 @@ void main() {
     expect(opened.single, questions.single.id);
     expect(find.byType(forui.FDialog), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('待办已经移除时说明题目仍在题库中，不提示重复录入', (tester) async {
+    await openCapture(tester, planItemId: 'removed');
+    await fill(tester, stem: '求三角形面积');
+    await submit(tester);
+    await waitFor(tester, find.textContaining('这条待办已不存在'));
+    expect(find.textContaining('题目已保存在题库中'), findsOneWidget);
+    expect(find.textContaining('还没有写入题目'), findsNothing);
+    expect((await storedQuestions(tester)).single.stem, '求三角形面积');
+    expect(opened, isEmpty);
+    await clearToasts(tester);
   });
 
   testWidgets('既没有文字也没有图片时对话框不关闭，输入题目内容后说明消失', (tester) async {
@@ -205,8 +218,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('相册选到两张图之后达到上限，移除一张才能再选', (tester) async {
-    final handle = tester.ensureSemantics();
+  void mockGallery() {
     const imagePickerChannel = MethodChannel('plugins.flutter.io/image_picker');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -221,6 +233,26 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(imagePickerChannel, null),
     );
+  }
+
+  testWidgets('只用图片保存时等待写入完成再移除框选副本', (tester) async {
+    mockGallery();
+    await openCapture(tester);
+    await addPhotoFromGallery(tester);
+    final strip = tester.widget<CapturePhotoStrip>(
+      find.byType(CapturePhotoStrip),
+    );
+    final copy = File(strip.photos.single.path);
+    await submit(tester);
+    await pumpUntil(tester, () => opened.isNotEmpty);
+    expect(copy.existsSync(), isFalse);
+    expect((await storedQuestions(tester)).single.imageHashes, hasLength(1));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('相册选到两张图之后达到上限，移除一张才能再选', (tester) async {
+    final handle = tester.ensureSemantics();
+    mockGallery();
 
     await openCapture(tester);
     await addPhotoFromGallery(tester);
@@ -237,12 +269,29 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
 
+    final copies = tester
+        .widget<CapturePhotoStrip>(find.byType(CapturePhotoStrip))
+        .photos
+        .map((photo) => File(photo.path))
+        .toList();
+    expect(copies.every((file) => file.existsSync()), isTrue);
     await tester.tap(find.bySemanticsLabel('移除图片').first);
     await tester.pumpAndSettle();
     expect(find.text('已添加 1/2 张图片'), findsOneWidget);
+    await pumpUntil(
+      tester,
+      () => !copies.first.existsSync(),
+      reason: '移除后应删除框选副本',
+    );
+    expect(copies.last.existsSync(), isTrue);
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await tester.pumpAndSettle();
+    await pumpUntil(
+      tester,
+      () => !copies.last.existsSync(),
+      reason: '退出时应删除剩余副本',
+    );
     expect(find.byType(forui.FDialog), findsNothing);
     expect(opened, isEmpty);
     expect(tester.takeException(), isNull);
