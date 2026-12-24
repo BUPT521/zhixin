@@ -105,6 +105,34 @@ void main() {
     expect(deck.pages.first.content, isNot(contains('不应读取的页码')));
   });
 
+  test('首个 Choice 不含可读文字时按顺序查找其余分支，保留标题和备注', () async {
+    final deck = await PptxImport.read(
+      '多个兼容分支.pptx',
+      Stream.value(
+        pptxFixture(
+          replaceParts: {
+            'ppt/slides/slide3.xml': _slide('''
+${_shape(2, '前文')}
+<mc:AlternateContent xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
+  <mc:Choice Requires="p14">${_emptyShape(3)}</mc:Choice>
+  <mc:Choice Requires="a">${_shape(4, '第二分支标题', placeholder: 'title')}</mc:Choice>
+  <mc:Fallback>${_shape(5, '备用正文')}</mc:Fallback>
+</mc:AlternateContent>
+${_shape(6, '后文')}'''),
+            'ppt/notesSlides/notesSlide1.xml': _notes('''
+<mc:AlternateContent xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
+  <mc:Choice Requires="p14">${_shape(2, '页码', placeholder: 'sldNum')}</mc:Choice>
+  <mc:Choice Requires="a">${_shape(3, '第二分支备注', placeholder: 'body')}</mc:Choice>
+</mc:AlternateContent>'''),
+          },
+        ),
+      ),
+    );
+
+    expect(deck.pages.first.label, '第二分支标题');
+    expect(deck.pages.first.content, '前文\n\n第二分支标题\n\n后文\n\n备注\n第二分支备注');
+  });
+
   test('单元格 txBody 里的嵌套表格同样保留，空单元格不改行序', () async {
     final table =
         '''

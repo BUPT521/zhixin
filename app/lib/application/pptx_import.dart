@@ -190,13 +190,10 @@ void _visitSlideShapes(
     if (child.namespaceUri == _markupCompatibilityNamespace &&
         child.localName == 'AlternateContent') {
       final before = blocks.length;
-      final choice = _mcChild(child, 'Choice');
-      if (choice != null) {
-        _visitSlideShapes(choice, blocks, useTitle);
-        if (blocks.length > before) continue;
+      for (final branch in _alternateBranches(child)) {
+        _visitSlideShapes(branch, blocks, useTitle);
+        if (blocks.length > before) break;
       }
-      final fallback = _mcChild(child, 'Fallback');
-      if (fallback != null) _visitSlideShapes(fallback, blocks, useTitle);
       continue;
     }
     if (_isP(child, 'sp')) {
@@ -224,14 +221,17 @@ void _visitSlideShapes(
   }
 }
 
-XmlElement? _mcChild(XmlElement parent, String localName) {
-  for (final child in parent.childElements) {
-    if (child.namespaceUri == _markupCompatibilityNamespace &&
-        child.localName == localName) {
-      return child;
-    }
-  }
-  return null;
+// 一个兼容性包块可以有多个 Choice，按文档顺序取首个有可读内容的分支。
+Iterable<XmlElement> _alternateBranches(XmlElement parent) sync* {
+  yield* parent.findElements(
+    'Choice',
+    namespaceUri: _markupCompatibilityNamespace,
+  );
+  final fallback = parent.getElement(
+    'Fallback',
+    namespaceUri: _markupCompatibilityNamespace,
+  );
+  if (fallback != null) yield fallback;
 }
 
 String _shapeText(XmlElement shape) {
@@ -364,13 +364,10 @@ void _visitNotesShapes(XmlElement container, List<SemanticBlock> blocks) {
     if (child.namespaceUri == _markupCompatibilityNamespace &&
         child.localName == 'AlternateContent') {
       final before = blocks.length;
-      final choice = _mcChild(child, 'Choice');
-      if (choice != null) {
-        _visitNotesShapes(choice, blocks);
-        if (blocks.length > before) continue;
+      for (final branch in _alternateBranches(child)) {
+        _visitNotesShapes(branch, blocks);
+        if (blocks.length > before) break;
       }
-      final fallback = _mcChild(child, 'Fallback');
-      if (fallback != null) _visitNotesShapes(fallback, blocks);
       continue;
     }
     if (_isP(child, 'sp')) {
