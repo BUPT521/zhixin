@@ -6,6 +6,16 @@ import 'package:zhixin/platform/theme_preference_store.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 
+class _RejectLightStore extends ThemePreferenceStore {
+  _RejectLightStore(super.filesDir) : super.mode();
+
+  @override
+  Future<void> write(String value) async {
+    if (value == 'light') throw const FileSystemException('无法保存');
+    await super.write(value);
+  }
+}
+
 void main() {
   late Directory directory;
 
@@ -143,6 +153,62 @@ void main() {
   });
 
   group('等动效走完再换主题', () {
+    test('写入完成前切回原外观，文件和界面都保留最后的选择', () async {
+      final store = ThemePreferenceStore.mode(directory.path);
+      final controller = ThemePreferenceController.mode(store: store);
+      addTearDown(controller.dispose);
+      final seen = <ThemeMode>[];
+      controller.addListener(() => seen.add(controller.value));
+      await Future.wait([
+        controller.select(ThemeMode.dark),
+        controller.select(ThemeMode.system),
+      ]);
+      expect(await store.read(), 'system');
+      expect(controller.value, ThemeMode.system);
+      expect(seen, isEmpty);
+    });
+
+    test('旧选择写入失败时不触发界面回退', () async {
+      final store = _RejectLightStore(directory.path);
+      final controller = ThemePreferenceController.mode(store: store);
+      addTearDown(controller.dispose);
+      await Future.wait([
+        controller.select(ThemeMode.light),
+        controller.select(ThemeMode.dark),
+      ]);
+      expect(controller.value, ThemeMode.dark);
+      expect(await store.read(), 'dark');
+    });
+
+    testWidgets('旧选择的延迟回调不会覆盖新外观', (tester) async {
+      final controller = ThemePreferenceController.mode();
+      addTearDown(controller.dispose);
+      await Future.wait([
+        controller.select(ThemeMode.dark, delay: const Duration(seconds: 1)),
+        controller.select(ThemeMode.light),
+      ]);
+      await tester.pump(const Duration(seconds: 2));
+      expect(controller.value, ThemeMode.light);
+    });
+
+    test('等待动效时新选择写入失败，显示上一次成功保存的外观', () async {
+      final store = _RejectLightStore(directory.path);
+      final controller = ThemePreferenceController.mode(store: store);
+      addTearDown(controller.dispose);
+      await controller.select(
+        ThemeMode.dark,
+        delay: const Duration(seconds: 5),
+      );
+      await expectLater(
+        controller.select(ThemeMode.light),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(controller.value, ThemeMode.dark);
+      expect(await store.read(), 'dark');
+      await controller.select(ThemeMode.system);
+      expect(controller.value, ThemeMode.system);
+    });
+
     test('文件先写完，值等延迟到点才换', () async {
       final store = ThemePreferenceStore.mode(directory.path);
       final controller = await ThemePreferenceController.loadMode(store);

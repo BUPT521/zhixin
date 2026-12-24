@@ -14,8 +14,10 @@ class ThemePreferenceController<T extends Enum> extends ValueNotifier<T> {
 
   final ThemePreferenceStore? store;
 
-  /// 已经选中、还在等动效走完的那一档；没有等待时为空。
+  /// 已经选中、仍在写文件或等待动效的那一档。
   T? _pending;
+  T? _saved;
+  int _selection = 0;
   Timer? _timer;
   bool _disposed = false;
 
@@ -61,14 +63,25 @@ class ThemePreferenceController<T extends Enum> extends ValueNotifier<T> {
     if (next == value && _pending == null) return;
     _timer?.cancel();
     _timer = null;
-    _pending = null;
-    await store?.write(next.name);
-    if (_disposed) return;
+    _pending = next;
+    final selection = ++_selection;
+    try {
+      await store?.write(next.name);
+    } catch (_) {
+      // 旧选择的失败不能让设置页撤回新选择。
+      if (_disposed || selection != _selection) return;
+      _pending = null;
+      _apply(_saved ?? value);
+      rethrow;
+    }
+    // AtomicFile 按路径依次写入。即使上一档尚未显示，它也可能是最后成功保存的值。
+    _saved = next;
+    if (_disposed || selection != _selection) return;
     if (delay <= Duration.zero) {
+      _pending = null;
       _apply(next);
       return;
     }
-    _pending = next;
     _timer = Timer(delay, () {
       _timer = null;
       _pending = null;
