@@ -37,7 +37,10 @@ void main() {
 
   /// 在 FakeServer 前面接一层只改 `/v1/llm/quota` 的客户端：其余注册、资料与
   /// 同步请求仍交给 FakeServer，额度响应按用例给的 JSON 返回。
-  http.Client quotaClient(Map<String, Object?> quota) {
+  http.Client quotaClient(
+    Map<String, Object?> quota, {
+    Future<http.Response> Function(http.Request request)? onBalance,
+  }) {
     final inner = server.client;
     return MockClient((request) async {
       if (request.url.path == '/v1/llm/quota') {
@@ -49,6 +52,10 @@ void main() {
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
+      }
+      if (request.url.path == '/v1/me/model-quota-purchases/quota' &&
+          onBalance != null) {
+        return onBalance(request);
       }
       final forwarded = http.Request(request.method, request.url)
         ..headers.addAll(request.headers)
@@ -62,6 +69,7 @@ void main() {
     WidgetTester tester, {
     bool signedIn = false,
     Map<String, Object?>? quota,
+    Future<http.Response> Function(http.Request request)? onBalance,
     Size size = const Size(390, 2600),
     double textScale = 1,
   }) async {
@@ -69,7 +77,9 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = textScale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     }
-    final client = quota == null ? server.client : quotaClient(quota);
+    final client = quota == null
+        ? server.client
+        : quotaClient(quota, onBalance: onBalance);
     scope = await pumpAppScope(
       tester,
       navigator: navigator,
@@ -336,6 +346,96 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.widgetWithText(GroupRow, '反馈'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未打开过账号管理且缺少余额副本时补查余额并保持两列积分', (tester) async {
+    final quota = <String, Object?>{
+      'day': '2026-12-24',
+      'used_points': 10,
+      'free_points': 50,
+      'charged_points': 0,
+    };
+    var balanceCalls = 0;
+    await openMine(
+      tester,
+      signedIn: true,
+      quota: quota,
+      onBalance: (_) async {
+        balanceCalls++;
+        quota['remaining_points'] = 0;
+        return http.Response(
+          jsonEncode({'remaining': 0, 'total': 0, 'used': 0}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      },
+    );
+    await waitFor(tester, find.text('40 积分'), rounds: 300);
+    await settle(tester);
+
+    expect(balanceCalls, 1);
+    final freeRect = tester.getRect(
+      find.byKey(const ValueKey('mine-free-quota')),
+    );
+    final balanceRect = tester.getRect(
+      find.byKey(const ValueKey('mine-purchase-balance')),
+    );
+    expect(freeRect.top, balanceRect.top);
+    expect(balanceRect.left, greaterThan(freeRect.right));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mine-purchase-balance')),
+        matching: find.text('0 积分'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('购买积分余额暂时无法读取'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已开通购买积分但余额暂不可用时保留两列布局且窄屏不溢出', (tester) async {
+    await openMine(
+      tester,
+      signedIn: true,
+      size: const Size(320, 700),
+      textScale: 1.6,
+      quota: const {
+        'day': '2026-12-24',
+        'used_points': 12,
+        'free_points': 50,
+        'charged_points': 0,
+      },
+      onBalance: (_) async => http.Response(
+        jsonEncode({
+          'type': 'about:blank',
+          'title': 'unavailable',
+          'status': 503,
+          'code': 'unavailable',
+        }),
+        503,
+        headers: {'content-type': 'application/problem+json'},
+      ),
+    );
+    await waitFor(tester, find.text('38 积分'), rounds: 300);
+    await settle(tester);
+
+    final freeRect = tester.getRect(
+      find.byKey(const ValueKey('mine-free-quota')),
+    );
+    final balanceRect = tester.getRect(
+      find.byKey(const ValueKey('mine-purchase-balance')),
+    );
+    expect(freeRect.top, balanceRect.top);
+    expect(balanceRect.left, greaterThan(freeRect.right));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mine-purchase-balance')),
+        matching: find.text('暂时无法读取'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('购买积分余额暂时无法读取'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -608,7 +608,7 @@ class _AccountCard extends StatelessWidget {
                   child: forui.FButton(
                     key: const ValueKey('mine-sync-conflicts'),
                     mainAxisSize: MainAxisSize.min,
-                    variant: forui.FButtonVariant.outline,
+                    variant: forui.FButtonVariant.secondary,
                     onPress: onConflicts,
                     prefix: const Icon(FLucideIcons.triangleAlert),
                     child: Text('${sync!.conflictCount} 条同步冲突待处理'),
@@ -629,7 +629,9 @@ class _AccountCard extends StatelessWidget {
                       large: true,
                     ),
                   ),
-                  if (quotaLoading || quota?.remainingPoints != null) ...[
+                  if (quotaLoading ||
+                      quota?.remainingPoints != null ||
+                      quota?.chargedPoints != null) ...[
                     SizedBox(width: theme.space.lg),
                     Expanded(
                       child: _Figure(
@@ -680,7 +682,7 @@ class _AccountCard extends StatelessWidget {
                   ),
                   forui.FButton(
                     mainAxisSize: MainAxisSize.min,
-                    variant: forui.FButtonVariant.outline,
+                    variant: forui.FButtonVariant.secondary,
                     onPress: onManage,
                     child: const Text('账号管理'),
                   ),
@@ -732,22 +734,23 @@ class _AccountCard extends StatelessWidget {
     return '${groupDigits(remaining)} 积分';
   }
 
-  /// 购买余额：服务端只在开通购买积分并给出余额副本时才有这个数，
-  /// 为空时不显示这一列，也不拿 0 顶替。
+  /// 购买余额：服务端只在开通购买积分时才给这一列；已开通但暂时拿不到余额副本
+  /// 时在原位说明暂时无法读取，不抽掉这一列破坏两列布局，也不拿 0 顶替。
   String _purchaseBalanceText() {
     if (quotaLoading) return '—';
     final remaining = quota?.remainingPoints;
     return remaining == null ? '暂时无法读取' : '${groupDigits(remaining)} 积分';
   }
 
-  /// 没有购买余额可显示时说明原因；正在读取与整份额度都读不到时不补说明，
-  /// 对应的数值位置已经写了读取状态。
+  /// 没有购买余额可显示时说明原因；正在读取、整份额度读不到或已开通收款但余额
+  /// 暂不可用时不补说明，对应的数值位置已经写了读取状态。
   String? _purchaseNote() {
     if (quotaLoading) return null;
     final quota = this.quota;
-    if (quota == null || quota.remainingPoints != null) return null;
-    if (quota.chargedPoints != null) {
-      return '购买积分余额暂时无法读取，目前只显示免费额度。';
+    if (quota == null ||
+        quota.remainingPoints != null ||
+        quota.chargedPoints != null) {
+      return null;
     }
     return '还没有开通购买积分，目前只显示免费额度。';
   }

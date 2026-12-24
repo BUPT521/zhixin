@@ -85,13 +85,27 @@ class AccountSummaryReader {
 
   /// 今日额度；没有登录或读不到时为空，调用方按“暂时无法读取”显示。
   ///
-  /// 额度只用于显示，读不到时不影响同步与备份，所以这里不抛异常。
+  /// 额度只用于显示，读不到时不影响同步与备份，所以这里不抛异常。服务端已开通
+  /// 收款但该账号尚未建立余额副本时（例如从未打开过账号管理），补查一次即刻收
+  /// 余额以写入副本，再重读今日额度，使可用余额与预留口径一致。
   Future<ServerQuota?> readQuota() async {
     if (!account.networkAllowed) return null;
+    final ServerQuota quota;
     try {
-      return await account.quota();
+      quota = await account.quota();
     } catch (_) {
       return null;
+    }
+    if (quota.chargedPoints == null || quota.remainingPoints != null) {
+      return quota;
+    }
+    try {
+      await account.quotaBalance();
+      return await account.quota();
+    } on AccountSignedOut {
+      return null;
+    } catch (_) {
+      return quota;
     }
   }
 
