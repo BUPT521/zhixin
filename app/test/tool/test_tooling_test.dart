@@ -198,7 +198,7 @@ void main() {
         (args: ['--shard', '0', '--total', '0'], expected: '总片数必须是正整数'),
         (args: ['--shard', '0', '--total', 'bad'], expected: '总片数必须是正整数'),
         (args: ['--shard', '-1', '--total', '2'], expected: '不在 0 到 1 之间'),
-        (args: ['--shard', '4'], expected: '不在 0 到 3 之间'),
+        (args: ['--shard', '5'], expected: '不在 0 到 4 之间'),
         (args: ['--shard', '0', '--unknown'], expected: '不认识的选项：--unknown'),
         (
           args: ['--shard', '0', '--', '--concurrency', '2'],

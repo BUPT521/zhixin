@@ -4,9 +4,9 @@
 /// 片号从 0 开始。选片只决定这一片跑哪些文件，用例总量不减少。
 ///
 /// 需要在 `app/` 目录下执行。用法：
-///   dart run tool/test_shards.dart --shard 0 --total 4
-///   dart run tool/test_shards.dart --shard 0 --total 4 --run
-///   dart run tool/test_shards.dart --shard 0 --total 4 --run -- --concurrency 2
+///   dart run tool/test_shards.dart --shard 0 --total 5
+///   dart run tool/test_shards.dart --shard 0 --total 5 --run
+///   dart run tool/test_shards.dart --shard 0 --total 5 --run -- --concurrency 2
 ///
 /// 不带 `--run` 时每行打印一个文件，供 CI 交给 `flutter test`；带 `--run` 时
 /// 对本片执行 `flutter test`，`--` 之后的参数原样传给 `flutter test`，退出码与
@@ -20,7 +20,7 @@ const String _usage = '''
 
 选项：
   --shard <片号>   这一片的片号，从 0 开始
-  --total <片数>   总片数，默认 4
+  --total <片数>   总片数，默认 5
   --run            对本片执行 flutter test；不带时只打印文件列表''';
 
 Future<void> main(List<String> args) async {
@@ -115,7 +115,7 @@ final class _Options {
 
 _Options? _parseArgs(List<String> args) {
   int? shard;
-  var total = 4;
+  var total = 5;
   var run = false;
   final flutterArgs = <String>[];
   for (var index = 0; index < args.length; index++) {

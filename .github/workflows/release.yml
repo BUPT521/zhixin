@@ -101,21 +101,28 @@ jobs:
           KEY_ALIAS: ${{ secrets.PROD_RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.PROD_RELEASE_KEY_PASSWORD }}
           SIGNING_KEY_BASE64: ${{ secrets.PROD_RELEASE_SIGNING_KEY_BASE64 }}
+          RELEASE_MLDSA_SEED: ${{ secrets.PROD_RELEASE_MLDSA_SEED }}
           RELEASE_KEY_ID: ${{ vars.RELEASE_KEY_ID }}
+          RELEASE_MLDSA_PUBLIC_KEY: ${{ vars.RELEASE_MLDSA_PUBLIC_KEY }}
           RELEASE_TRUST_JSON: ${{ vars.RELEASE_TRUST_JSON }}
         run: |
           missing=""
-          [ -n "$KEYSTORE_BASE64" ] || missing="$missing RELEASE_KEYSTORE_BASE64"
-          [ -n "$STORE_PASSWORD" ] || missing="$missing RELEASE_KEYSTORE_PASSWORD"
-          [ -n "$KEY_ALIAS" ] || missing="$missing RELEASE_KEY_ALIAS"
-          [ -n "$KEY_PASSWORD" ] || missing="$missing RELEASE_KEY_PASSWORD"
-          [ -n "$SIGNING_KEY_BASE64" ] || missing="$missing RELEASE_SIGNING_KEY_BASE64"
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing PROD_RELEASE_KEYSTORE_BASE64"
+          [ -n "$STORE_PASSWORD" ] || missing="$missing PROD_RELEASE_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing PROD_RELEASE_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing PROD_RELEASE_KEY_PASSWORD"
+          [ -n "$SIGNING_KEY_BASE64" ] || missing="$missing PROD_RELEASE_SIGNING_KEY_BASE64"
+          [ -n "$RELEASE_MLDSA_SEED" ] || missing="$missing PROD_RELEASE_MLDSA_SEED"
           if [ -n "$missing" ]; then
             echo "::error::缺少签名 secret:$missing（配置方法见 app/README 的「签名」一节）"
             exit 1
           fi
           if [ -z "$RELEASE_KEY_ID" ]; then
             echo "::error::缺少仓库变量 RELEASE_KEY_ID（配置方法见 app/README 的「发布清单签名」一节）"
+            exit 1
+          fi
+          if [ -z "$RELEASE_MLDSA_PUBLIC_KEY" ]; then
+            echo "::error::缺少仓库变量 RELEASE_MLDSA_PUBLIC_KEY（配置方法见 app/README 的「发布清单签名」一节）"
             exit 1
           fi
           if [ -z "$RELEASE_TRUST_JSON" ]; then
@@ -141,8 +148,8 @@ jobs:
           if not isinstance(keys, list) or not keys:
               sys.exit("RELEASE_TRUST_JSON 缺少非空的 keys 数组")
           chosen = [k for k in keys if isinstance(k, dict) and k.get("id") == os.environ["RELEASE_KEY_ID"]]
-          if not chosen:
-              sys.exit("RELEASE_TRUST_JSON 里没有 RELEASE_KEY_ID 对应的密钥")
+          if len(chosen) != 1:
+              sys.exit("RELEASE_TRUST_JSON 里 RELEASE_KEY_ID 对应的密钥必须唯一存在")
           key = chosen[0]
           for field, size in (("ed25519_public_key", 32), ("ml_dsa_public_key", 1952)):
               try:
@@ -249,30 +256,42 @@ jobs:
         run: go build ./cmd/signrelease
 
       # 发布清单签名：用 Ed25519 与 ML-DSA-65 私钥签发整份清单的外层 manifest
-      # 与每条记录，产出 .sha256 与 base64 的 .sig。应用内置对应公钥，更新检查先
-      # 核对版本、哈希与签名再提示；缺少任何一项签名都不提示。服务端再用可信密钥
-      # 文件验证 manifest 与记录，并核对序号、有效期与历史状态。对签名对象的口径
-      # 写在 app/README 的「发布清单签名」一节：Ed25519 签的是 64 字节的十六进制
-      # 字符串本身，不加换行，应用按同样的字节核对。
+      # 与每条记录，产出 .sha256 与 base64 的 .sig。客户端随包携带 RELEASE_TRUST_JSON
+      # 可信密钥清单，更新检查先核对版本、哈希与 Ed25519 签名再提示；缺少任何一项
+      # 签名都不提示。服务端再用可信密钥文件验证 manifest 与记录，并核对序号、有效期
+      # 与历史状态。对签名对象的口径写在 app/README 的「发布清单签名」一节：Ed25519
+      # 签的是 64 字节的十六进制字符串本身，不加换行，应用按同样的字节核对。
       - name: 签名与清单
         env:
           RELEASE_KEY_ID: ${{ vars.RELEASE_KEY_ID }}
           RELEASE_SEQUENCE: ${{ github.run_number }}
           RELEASE_MLDSA_PUBLIC_KEY: ${{ vars.RELEASE_MLDSA_PUBLIC_KEY }}
           RELEASE_MLDSA_SEED: ${{ secrets.PROD_RELEASE_MLDSA_SEED }}
+          RELEASE_TRUST_JSON: ${{ vars.RELEASE_TRUST_JSON }}
           RELEASE_URL: ${{ inputs.url }}
           RELEASE_MIN_VERSION: ${{ inputs.min_version }}
           RELEASE_NOTES: ${{ inputs.notes }}
-          SIGNING_KEY_BASE64: ${{ secrets.PROD_RELEASE_SIGNING_KEY_BASE64 }}
           RELEASE_SIGNING_KEY_BASE64: ${{ secrets.PROD_RELEASE_SIGNING_KEY_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -z "$SIGNING_KEY_BASE64" ]; then
-            echo "::error::缺少签名 secret: RELEASE_SIGNING_KEY_BASE64（生成方法见 app/README 的「签名」一节）"
+          if [ -z "$RELEASE_SIGNING_KEY_BASE64" ]; then
+            echo "::error::缺少签名 secret: PROD_RELEASE_SIGNING_KEY_BASE64（生成方法见 app/README 的「签名」一节）"
+            exit 1
+          fi
+          if [ -z "$RELEASE_MLDSA_SEED" ]; then
+            echo "::error::缺少签名 secret: PROD_RELEASE_MLDSA_SEED（生成方法见 app/README 的「发布清单签名」一节）"
             exit 1
           fi
           if [ -z "$RELEASE_KEY_ID" ]; then
             echo "::error::缺少仓库变量 RELEASE_KEY_ID（配置方法见 app/README 的「发布清单签名」一节）"
+            exit 1
+          fi
+          if [ -z "$RELEASE_MLDSA_PUBLIC_KEY" ]; then
+            echo "::error::缺少仓库变量 RELEASE_MLDSA_PUBLIC_KEY（配置方法见 app/README 的「发布清单签名」一节）"
+            exit 1
+          fi
+          if [ -z "$RELEASE_TRUST_JSON" ]; then
+            echo "::error::缺少仓库变量 RELEASE_TRUST_JSON（与服务端 release-trust.json 同内容，见 app/README 的「发布清单签名」一节）"
             exit 1
           fi
           # 清单序号取本次工作流运行编号，只增不减；有效期是当前 UTC 时间加 90 天，
@@ -282,14 +301,33 @@ jobs:
           OUT=build/app/outputs/flutter-apk
           umask 077
           KEY="$RUNNER_TEMP/release-signing-key.pem"
-          trap 'rm -f "$KEY"' EXIT
-          printf '%s' "$SIGNING_KEY_BASE64" | base64 --decode > "$KEY"
+          export RELEASE_TRUST_FILE="$RUNNER_TEMP/release-trust.json"
+          trap 'rm -f "$KEY" "$RELEASE_TRUST_FILE"' EXIT
+          printf '%s' "$RELEASE_TRUST_JSON" > "$RELEASE_TRUST_FILE"
+          printf '%s' "$RELEASE_SIGNING_KEY_BASE64" | base64 --decode > "$KEY"
           chmod 600 "$KEY"
-          APP_PUBLIC_KEY="$RUNNER_TEMP/release-app-public-key.pem"
-          sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' \
-            lib/platform/release_signing_key.dart > "$APP_PUBLIC_KEY"
-          if ! openssl pkey -in "$KEY" -pubout | cmp -s - "$APP_PUBLIC_KEY"; then
-            echo '::error::发版签名私钥与应用内置公钥不匹配'
+          EXPECTED_PUBLIC_KEY="$(python3 - <<'PY'
+          import base64, json, os, sys
+          trust = json.loads(os.environ["RELEASE_TRUST_JSON"])
+          keys = trust.get("keys") if isinstance(trust, dict) else None
+          if not isinstance(keys, list) or not keys:
+              sys.exit("RELEASE_TRUST_JSON 缺少非空的 keys 数组")
+          chosen = [k for k in keys if isinstance(k, dict) and k.get("id") == os.environ["RELEASE_KEY_ID"]]
+          if len(chosen) != 1:
+              sys.exit("RELEASE_TRUST_JSON 里 RELEASE_KEY_ID 对应的密钥必须唯一存在")
+          pub = chosen[0].get("ed25519_public_key", "")
+          try:
+              raw = base64.b64decode(pub, validate=True)
+          except Exception as exc:
+              sys.exit(f"ed25519_public_key 不是标准 base64: {exc}")
+          if len(raw) != 32:
+              sys.exit(f"ed25519_public_key 应为 32 字节，得到 {len(raw)} 字节")
+          print(pub)
+          PY
+          )"
+          ACTUAL_PUBLIC_KEY="$(openssl pkey -in "$KEY" -pubout -outform DER | tail -c 32 | base64 -w0)"
+          if [ "$ACTUAL_PUBLIC_KEY" != "$EXPECTED_PUBLIC_KEY" ]; then
+            echo '::error::发版签名私钥与 RELEASE_TRUST_JSON 中 RELEASE_KEY_ID 对应的 Ed25519 公钥不匹配'
             exit 1
           fi
 

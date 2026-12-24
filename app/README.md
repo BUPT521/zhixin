@@ -44,7 +44,7 @@ flutter analyze
 flutter test
 ```
 
-生成结果随源文件提交，改了表结构或 `lib/data/db/drift/queries/` 下的 `.drift` 文件之后要先重新生成，`app_database.g.dart` 与查询文件的生成结果一起入库。CI（[app-verify.yml](../.github/workflows/app-verify.yml)）的静态检查任务依次执行 `dart run build_runner build`、`git diff --exit-code`、`git status --porcelain` 的空检查、`dart run tool/build_schema_samples.dart --check`、上面的格式检查与 `flutter analyze`；`git status --porcelain` 一项用来覆盖还没有 `git add` 的新生成文件，`dart run tool/build_schema_samples.dart --check` 核对 `test/data/samples/` 下的样本库与脚本一致，单元测试里的 `test/data/db/schema_samples_test.dart` 用同一个函数再核对一次。单元测试任务先下载并校验 zvec 原生库、设置 `ZVEC_LIBRARY_PATH`，再用 `dart run tool/test_shards.dart --shard <片号> --total 4` 选出这一片的用例文件，分成四片并行执行；本机执行同一条命令并加 `--run` 可以只跑一片。`tool/check_test_durations.dart` 从 JSON 报告核对单个用例文件不超过 150 秒、每片不超过 360 秒，外层另有 420 秒硬超时。本地按 [CONTRIBUTING 第 7 节](../CONTRIBUTING.md#7-提交前的检查) 以全量四分钟以内、单个用例文件 100 秒为目标，改哪个目录先跑对应子集缩短反馈，提交前仍跑全量。测试用 drift 的内存库在 Dart VM 里执行同一套表结构，不必起模拟器；备份与恢复预检的只读副本用 `package:sqlite3` 打开，和执行器是同一个实现。语义索引的契约测试、桥接层冒烟用例与后台 isolate 用例在 `ZVEC_LIBRARY_PATH` 没有设置时跳过并打印原因，CI 的 Linux 任务会设置这个变量。账号与云同步的用例用 `test/support/fake_server.dart` 的进程内假服务端走登录、刷新、云端备份、行级游标同步与附件的往返，不访问网络；服务端自己的行为由 `server/` 下的 Go 用例覆盖。
+生成结果随源文件提交，改了表结构或 `lib/data/db/drift/queries/` 下的 `.drift` 文件之后要先重新生成，`app_database.g.dart` 与查询文件的生成结果一起入库。CI（[app-verify.yml](../.github/workflows/app-verify.yml)）的静态检查任务依次执行 `dart run build_runner build`、`git diff --exit-code`、`git status --porcelain` 的空检查、`dart run tool/build_schema_samples.dart --check`、上面的格式检查与 `flutter analyze`；`git status --porcelain` 一项用来覆盖还没有 `git add` 的新生成文件，`dart run tool/build_schema_samples.dart --check` 核对 `test/data/samples/` 下的样本库与脚本一致，单元测试里的 `test/data/db/schema_samples_test.dart` 用同一个函数再核对一次。单元测试任务先下载并校验 zvec 原生库、设置 `ZVEC_LIBRARY_PATH`，再用 `dart run tool/test_shards.dart --shard <片号> --total 5` 选出这一片的用例文件，分成五片并行执行；本机执行同一条命令并加 `--run` 可以只跑一片。`tool/check_test_durations.dart` 从 JSON 报告核对单个用例文件不超过 150 秒、每片不超过 360 秒，外层另有 420 秒硬超时。本地按 [CONTRIBUTING 第 7 节](../CONTRIBUTING.md#7-提交前的检查) 以全量四分钟以内、单个用例文件 100 秒为目标，改哪个目录先跑对应子集缩短反馈，提交前仍跑全量。测试用 drift 的内存库在 Dart VM 里执行同一套表结构，不必起模拟器；备份与恢复预检的只读副本用 `package:sqlite3` 打开，和执行器是同一个实现。语义索引的契约测试、桥接层冒烟用例与后台 isolate 用例在 `ZVEC_LIBRARY_PATH` 没有设置时跳过并打印原因，CI 的 Linux 任务会设置这个变量。账号与云同步的用例用 `test/support/fake_server.dart` 的进程内假服务端走登录、刷新、云端备份、行级游标同步与附件的往返，不访问网络；服务端自己的行为由 `server/` 下的 Go 用例覆盖。
 
 界面用例里的 `preview()` 用来出预览截图：把 `ZHIXIN_UI_PREVIEW_DIR` 设成一个目录再跑对应用例，页面会按 2 倍像素截成 PNG 放进去。测试引擎只带一份占位字体，所有字形都画成方块，所以设了这个变量之后，`test/support/preview_fonts.dart` 会从系统里找一份中文字体（Windows 取微软雅黑，Linux 与 macOS 取 Noto 与苹方，也可以用 `ZHIXIN_PREVIEW_FONT` 指定文件），连同 Flutter 的图标字体与 Forui 的 Inter、Lucide 一起加载，再把两套主题的字族固定到它，截图里的标题、正文与图标才读得出内容；没有设这个变量时不加载任何字体，用例仍按占位字体的宽度判断布局与换行。
 
@@ -60,7 +60,7 @@ lib/
 ├── main.dart / app.dart / app_scope.dart   ← 启动、主题、开库与依赖装配
 ├── app_composition.dart / app_maintenance.dart / app_space_coordinator.dart ← 应用根装配、首帧后的索引与同步维护、账号空间切换
 ├── app_services.dart                        ← 七组服务（对话、学习、学习库、记忆、设置、数据、账号）
-├── ai/                                     ← 模型配置、HTTP 客户端、搭子提示词、7 项扁平工具与代理循环
+├── ai/                                     ← 模型配置、HTTP 客户端、搭子提示词、过渡期 8 项扁平工具与代理循环
 ├── application/                            ← 用例：对话、学习、计划、端侧 PDF 与 PPTX 解析、按页 PDF 精细解析、检索、记忆、人格清单、设置、账号、行级同步、云端备份、撤销、更新检查与反馈
 ├── data/
 │   ├── db/                                 ← drift 表结构与索引（docs/01 的唯一结构来源）、开库、访问协调、版本核对与写入事务
@@ -82,9 +82,9 @@ native/zvec_bridge/                          ← C++ 桥接层：按路径加载
 hook/build.dart                              ← 原生资产构建钩子：编译上面的桥接层，Dart 侧用 @Native 绑定加载
 ```
 
-`ai/llm_client.dart` 是模型客户端的入口，只做导出：失败、取消与请求预算在 `ai/llm_failure.dart`，HTTP 收发与 SSE 读取在 `ai/llm_transport.dart`，Responses 的请求组装、流式事件解析与整段响应读取在 `ai/llm_protocol.dart`。`ai/ai_chat_service.dart` 按回答模式装配提示、工具和模型配置，`ai/llm_reply_reader.dart` 将增量或普通响应组装成单步结果，`ai/agent_loop.dart` 按调用顺序执行工具，并将助手消息和配对结果一起追加到续接上下文。7 项业务工具的扁平 JSON Schema、参数校验与提案解析位于 `ai/buddy_tools.dart`，工具注册表与批量调度位于 `ai/agent_tools.dart`，各模式开放的工具集合位于 `ai/buddy_capabilities.dart`，读取预算位于 `ai/agent_tools.dart` 的 `AgentReadBudget`，单步输出上限位于 `ai/llm_config.dart`，提问与作答的请求说明在 `ai/buddy_prompt.dart`。
+`ai/llm_client.dart` 是模型客户端的入口，只做导出：失败、取消与请求预算在 `ai/llm_failure.dart`，HTTP 收发与 SSE 读取在 `ai/llm_transport.dart`，Responses 的请求组装、流式事件解析与整段响应读取在 `ai/llm_protocol.dart`。`ai/ai_chat_service.dart` 按回答模式装配提示、工具和模型配置，`ai/llm_reply_reader.dart` 将增量或普通响应组装成单步结果，`ai/agent_loop.dart` 按调用顺序执行工具，并将助手消息和配对结果一起追加到续接上下文。过渡期 8 项业务工具的扁平 JSON Schema、参数校验与提案解析位于 `ai/buddy_tools.dart`，工具注册表与批量调度位于 `ai/agent_tools.dart`，各模式开放的工具集合位于 `ai/buddy_capabilities.dart`，读取预算位于 `ai/agent_tools.dart` 的 `AgentReadBudget`，单步输出上限位于 `ai/llm_config.dart`，提问与作答的请求说明在 `ai/buddy_prompt.dart`。
 
-提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，分成 `buddy_system.md`、`buddy_prompts.md` 与 `buddy_tools.md` 三份，每份按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符。工具说明与 7 项扁平工具一一对应，另有只用于设置页连接测试的 `submit_probe`，不计入业务工具。回答质量评测样例在 `test/evaluation/answer_quality_cases.dart`，模拟响应回放按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
+提示词的规则、上下文说明、请求文本与工具说明在 `assets/prompts/`，分成 `buddy_system.md`、`buddy_prompts.md` 与 `buddy_tools.md` 三份，每份按 `## 键名` 分段，`pubspec.yaml` 注册为 asset；`platform/prompt_assets.dart` 在启动时读取一次，`ai/prompt_text.dart` 负责解析与取段，`ai/buddy_prompt_builder.dart` 只按请求类型选取段落并替换占位符。工具说明与过渡期 8 项扁平工具一一对应，另有只用于设置页连接测试的 `submit_probe`，不计入业务工具。回答质量评测样例在 `test/evaluation/answer_quality_cases.dart`，模拟响应回放按 [02 第 8.4 节](../docs/02-产品与交互.md#84-回答质量对照评测) 记录。
 
 `application/service_runtime.dart` 是服务共用的运行环境：时间口径、数据代次、附件目录与模型调用失败的本机记录。应用根只装配一次，整库恢复与清空之后数据代次递增，服务读到的是新值，不必给每个服务各传一个闭包；测试从 `test/support/service_runtime.dart` 取同一份装配。
 
@@ -146,7 +146,7 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 
 设置页的“深浅色”可以选跟随系统、浅色或深色，“主题色”可以在一行六个圆形色块里选蓝色、苔绿、紫、玫红、橙或石墨，两项选择都立即生效，不必重启。点选之后分段滑块、按下的回弹与色块的对勾先走完，整棵树再换主题：换主题那一帧要重建整页，与这几下动效挤在一起就能看出卡，所以 `ThemePreferenceController.select` 接一段延迟，到点才换值，而两个文件在点选那一刻就已经写好。设置页与引导外观这一步先把本页的选中态换成新选的一档，保存失败时退回控制器当前的值并在原处说明。取值分别写在应用私有目录的 `theme_mode` 与 `theme_accent` 两个文件里，不随数据包导出或恢复：主题要在数据库打开之前的第一帧生效，外观也只是这台手机上的偏好；两个文件分开保存，换深浅色不影响选中的主题色，换主题色也不影响深浅色。主题色默认蓝色，文件缺失、内容为空或存下的名称不认识时都回到蓝色，读取与回退在 `ZhixinAccent.parse` 与 `ThemePreferenceController.loadAccent` 里做。深色沿用浅色的颜色角色，只改底色的灰度、主色取值与强调色的明度；相机的取景与框选手柄压在图片上，保留黑白叠加层。
 
-色板与主题在 [lib/ui/design/theme.dart](lib/ui/design/theme.dart) 这一个库里分成四个 part 文件：令牌在 `theme_tokens.dart`，主色家族与提醒色在 `theme_palette.dart`，Forui 与 Material 两套主题分别在 `theme_forui.dart` 与 `theme_material.dart`，页面仍只 import `theme.dart`。色板本身分成两部分：`_NeutralPalette` 是固定的中性色，深浅各一份，不随主题色改变；`ZhixinAccent` 给出六个主题色的浅色与深色主色，主色家族与提醒色由 `_palette` 按亮度与主题色派生。页面与组件读 `context.zhixin.colors`，不写死色值，也不缓存旧主题的 const 或 static 颜色；切换时 `foruiThemesFor` 与 `materialThemesFor` 给出该主题色的两套 Forui 与 Material 主题，MaterialApp 与 FTheme 随之重建，生成过的主题按“主题色加亮度”缓存，换回来时直接取。浅色页面为纯白、卡片与凹陷区为 `#F3F4F6`，深色页面为纯黑、卡片为 `#17181B`，页面、卡片、拔高的表面、描边与文字在任何主题色下都不带色相；分段控件选中项不再取固定的 `surfaceSelected`，面层颜色由轨道底色换算得出，浅色下接近白、深色下比轨道亮一档，切换时不会出现比轨道更暗的一块。卡片不画描边，浅色与深色都靠填充色与页面的明度差分出层次，相邻表面不会并成一片；对话框、失败说明与浮现菜单另带 1px 描边或玻璃轮廓，信息说明与参考依据这类卡片色底不另画边；输入框、选择框与搜索框是同一种外观，圆角取 `ZhixinSpace.fieldHeight` 的一半（[ZhixinRadius.field](lib/ui/design/theme_tokens.dart)），单行两端是半圆、多行按同一档收圆角，任何状态都不画可见描边、也不随聚焦换底色，只有校验错误与禁用两态改颜色，选择框收起时与输入框是同一块面、右侧下箭头表明可以展开；填充面跟着所在底面走，卡片里的表单取比卡片暗一档的灰、深色下比卡片亮一档，直接排在页面底色上的表单与搜索框取卡片色，登录、注册与找回密码的表单不再套卡片；按钮高度取 `ZhixinSpace.buttonHeight` 的 44，输入框取 `ZhixinSpace.fieldHeight` 的 52，分段与选择控件取 `ZhixinSpace.controlHeight` 的 48，控件里的字取 `ZhixinTextStyles.control` 的 15，按钮标签取 `labelLarge` 的 14、`sm` 取 12.5，按钮与输入框按同一比例，一块面里的一行字看上去才不空；提问输入条同样不随聚焦换描边；开关关闭时的轨道取同一档描边色，浅色下在浅灰卡片上也能看出轨道，开启时换成主色。随主题色变的只有主色家族：主色用在按钮、链接、开关、选中指示、Markdown 链接与引用条上，主色浅底与容器用在下拉框、分段、标签和 Markdown 表头的底色上。六个主题色的浅色与深色主色依次是蓝色 `#2563EB`／`#5B9BFF`、苔绿 `#245C48`／`#6FCF97`、紫 `#7C3AED`／`#A78BFA`、玫红 `#BE185D`／`#F472B6`、橙 `#C2410C`／`#FB923C`、石墨 `#18181B`／`#E4E4E7`。
+色板与主题在 [lib/ui/design/theme.dart](lib/ui/design/theme.dart) 这一个库里分成四个 part 文件：令牌在 `theme_tokens.dart`，主色家族与提醒色在 `theme_palette.dart`，Forui 与 Material 两套主题分别在 `theme_forui.dart` 与 `theme_material.dart`，页面仍只 import `theme.dart`。色板本身分成两部分：`_NeutralPalette` 是固定的中性色，深浅各一份，不随主题色改变；`ZhixinAccent` 给出六个主题色的浅色与深色主色，主色家族与提醒色由 `_palette` 按亮度与主题色派生。页面与组件读 `context.zhixin.colors`，不写死色值，也不缓存旧主题的 const 或 static 颜色；切换时 `foruiThemesFor` 与 `materialThemesFor` 给出该主题色的两套 Forui 与 Material 主题，MaterialApp 与 FTheme 随之重建，生成过的主题按“主题色加亮度”缓存，换回来时直接取。浅色画布为 `#F0F1F2`、卡片为 `#FFFFFF`、控件面为 `#E9EBEF`、表单面为 `#E0E3E9`，深色画布为 `#000000`、卡片为 `#1A1A1A`、控件面为 `#26272A`、表单面为 `#303136`、选中面为 `#343539`，页面、卡片、控件面、表单面、描边与文字在任何主题色下都不带色相（[ADR-0171](../docs/adr/0171-加深表单面并取消描边按钮.md)）；分段控件选中项不再取固定的 `surfaceSelected`，面层颜色由轨道底色换算得出，浅色下接近白、深色下比轨道亮一档，切换时不会出现比轨道更暗的一块。卡片不画描边，浅色与深色都靠填充色与页面的明度差分出层次，相邻表面不会并成一片；对话框、失败说明与浮现菜单另带 1px 描边或玻璃轮廓，信息说明与参考依据这类卡片色底不另画边；输入框、选择框与搜索框是同一种外观，圆角取 `ZhixinSpace.fieldHeight` 的一半（[ZhixinRadius.field](lib/ui/design/theme_tokens.dart)），单行两端是半圆、多行按同一档收圆角，任何状态都不画可见描边、也不随聚焦换底色，只有校验错误与禁用两态改颜色，选择框收起时与输入框是同一块面、右侧下箭头表明可以展开；填充面跟着所在底面走，卡片里的表单取比卡片暗一档的灰、深色下比卡片亮一档，直接排在页面底色上的表单与搜索框取卡片色，登录、注册与找回密码的表单不再套卡片；按钮高度取 `ZhixinSpace.buttonHeight` 的 44，输入框取 `ZhixinSpace.fieldHeight` 的 52，分段与选择控件取 `ZhixinSpace.controlHeight` 的 48，控件里的字取 `ZhixinTextStyles.control` 的 15，按钮标签取 `labelLarge` 的 14、`sm` 取 12.5，按钮与输入框按同一比例，一块面里的一行字看上去才不空；提问输入条同样不随聚焦换描边；开关关闭时的轨道取同一档描边色，浅色下在浅灰卡片上也能看出轨道，开启时换成主色。随主题色变的只有主色家族：主色用在按钮、链接、开关、选中指示、Markdown 链接与引用条上，主色浅底与容器用在下拉框、分段、标签和 Markdown 表头的底色上。六个主题色的浅色与深色主色依次是蓝色 `#2563EB`／`#5B9BFF`、苔绿 `#245C48`／`#6FCF97`、紫 `#7C3AED`／`#A78BFA`、玫红 `#BE185D`／`#F472B6`、橙 `#C2410C`／`#FB923C`、石墨 `#18181B`／`#E4E4E7`。
 
 主色家族在 OKLCH 里派生，混色与调明度都保留主色的色相，换成别的主题色不会串到邻近的色相上。浅色下主色浅底取主色在白色上的 8%，主色容器取 15%，容器上的文字把主色压暗 0.10 的明度，压在主色上的文字是白色；深色下主色浅底取主色在黑色上的 15%、主色容器取 30%，明度都不低于 0.33，浅底在纯黑页面与深灰卡片上都分得出来，容器上的文字把主色提亮 0.10，压在主色上的文字把主色压暗 0.10，压暗之后不足 4.5:1 时继续压暗到够为止。石墨是无彩色，主色家族直接取抬高的表面、卡片与正文色，不按色相生成。提醒色默认琥珀 `#A94C08`（深色 `#F0B070`），用在草稿与优先这类需要留意的状态上；主题色为橙时提醒色改用紫色 `#7C3AED`（深色 `#A78BFA`），避免草稿标签与主按钮同色，这条规则写在生成函数里，页面不判断。错误色只表示错误与危险操作，不随主题色改变。
 
@@ -162,9 +162,9 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 
 流式响应按 SSE 规范读取：一个事件可以由多行 `data:` 组成，空行才分发，注释行标记传输层仍然存活而跳过负载，`event:`、`id:`、`retry:` 字段不影响负载，首行带 BOM 也能读。评估过 `sse`、`flutter_client_sse`、`simple_sse` 等现成包，都不能同时满足“POST 流、逐行超时与取消、无空行收尾时 flush”，因此保留自研解析器。收到响应头后传输层单独维护 `livenessTimeout`（默认 15 秒），收到注释心跳或合法非输出事件时只延长存活时限，首个有效输出期限、有效输出空闲期限与整轮预算保持不变（[ADR-0119](../docs/adr/0119-流式链路取消、写期限、心跳与首字思考暂存.md)）。增量按事件名分支：正文取 `response.output_text.delta` 的 `delta`，工具参数取 `response.function_call_arguments.delta` 并按 `output_index` 累积，`response.output_item.done` 用事件顶层的 `output_index` 归位，给出的完整参数覆盖先前的分片，正文条目只在这次流一条正文增量都没收到时才补发文字，避免把同一段正文收两遍，结束由 `response.completed` 判定，`response.incomplete` 的 `incomplete_details.reason` 为 `max_output_tokens` 时按截断保留已经生成的正文并提示，其余原因按服务端错误处理并带上原因，`response.refusal.delta` 与整段响应里的 `refusal` 按拒答处理、提示用户换一种问法，`response.failed` 与流内 `error` 事件按服务端错误处理，其余事件忽略。服务端省略 `event:` 时按负载里的 `type` 判断。非 2xx 的响应体会读出服务端自己的说明，便于定位额度、模型名与登录状态的问题；上游提供方拒绝服务端 key 时服务端只回统一的 `upstream_failed`，不转发提供方的错误正文。
 
-回答正文使用 Markdown，模型在一轮里用 7 项扁平业务工具取资料与交回附带数据：`search_sources` 检索本机来源，`read_material_page` 读取本轮命中的原文页，`get_attempts` 查某道题的历次作答，`propose_question` 提交题目提案，`grade_attempt` 提交正式批改，`propose_citations` 提交带材料、页码与原文的引用，`manage_memory` 检索、新增、修改与删除长期记忆。工具直接声明业务 JSON Schema，没有 `input[].text` 的知识包壳，每项工具的参数、限制与返回值由 `ai/buddy_tools.dart` 与 `assets/prompts/buddy_tools.md` 共同定义，各模式开放哪些工具由 `BuddyCapabilities` 决定。参数有误时该次调用返回说明，本轮提案在回答成功完成之后才写入或展示；`manage_memory` 修改与删除只接受本轮看过的记忆编号，新增前先返回没看过的相似候选供模型合并，模型不能指定记忆范围，非置顶条目沿用当前目标或材料归属，`is_pinned` 为真时强制全局。上游模型偶发的正文 DSML 工具标记在服务端上游适配层解析成标准 `function_call` 事件，客户端只按标准结构化工具调用与正文增量处理（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 5）。每轮的停止条件、材料范围与保存边界见 [00 第 9 节](../docs/00-产品定义.md#9-回答与工具调用)。
+回答正文使用 Markdown，模型在一轮里用过渡期 8 项扁平业务工具取资料与交回附带数据：`search_sources` 检索本机来源，`search_memories` 检索未删除且未过期的全局长期记忆，`read_material_page` 读取本轮命中的原文页及已授权邻页，`get_attempts` 查某道题的历次作答，`propose_questions` 批量提交题目提案，`grade_attempt` 提交正式批改，`update_memory` 提交新增、修改或删除长期记忆提案，`propose_citations` 提交带材料、页码与原文的引用（待上游模型完成正文内联 `[S1]` 评测后退役，见 [ADR-0166](../docs/adr/0166-工具分型、记忆确认收口与提案批处理.md)）。工具直接声明业务 JSON Schema，没有 `input[].text` 的知识包壳，每项工具的参数、限制与返回值由 `ai/buddy_tools.dart` 与 `assets/prompts/buddy_tools.md` 共同定义，各模式开放哪些工具由 `BuddyCapabilities` 决定。参数有误时该次调用返回说明，本轮提案在回答成功完成之后才写入或展示；`update_memory` 不接受 `source` 参数，修改与删除只接受本轮看过的记忆编号，新增的相似记忆查重由应用服务与确认条承接，模型不能指定记忆范围，非置顶条目沿用当前目标或材料归属，`is_pinned` 为真时强制全局。上游模型偶发的正文 DSML 工具标记在服务端上游适配层解析成标准 `function_call` 事件，客户端只按标准结构化工具调用与正文增量处理（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 5）。每轮的停止条件、材料范围与保存边界见 [00 第 9 节](../docs/00-产品定义.md#9-回答与工具调用)。
 
-回答与记忆分开保存：模型标为 `user` 的用户明确说出的记忆在回答落库后单独写入，写入在同一事务里登记 `sync_outbox` 与一条 `action_receipt`，回答下方给一张可撤销的卡片；写入失败只提示并保留待确认卡片，不回滚正文。模型推断的记忆先出确认卡片，点“记下”才写入，点“不记”收起；修改与删除同样先出卡片，修改显示改动前后，删除显示原文。每张已写入的卡片对应它自己的回执，回执在 72 小时内可以一键撤销。接受下一步建议后创建的学习事项同样写入一条回执。回答里的 Markdown 外链图片不自动加载，只显示可点击的提示，用户点击后才交给系统浏览器打开。
+回答与记忆分开保存：模型发起的记忆新增、修改与删除均进入待确认状态，用户点“记下”或确认后才写入，点“不记”收起；新增命中相似旧记忆时在确认条提供“合并到已有记忆”入口，修改显示改动前后，删除显示原文。写入在同一事务里登记 `sync_outbox` 与一条 `action_receipt`，每张已写入的卡片对应它自己的回执，回执在 72 小时内可以一键撤销。回答里的 Markdown 外链图片不自动加载，只显示可点击的提示，用户点击后才交给系统浏览器打开。
 
 开发者页面可以填写模型名、上下文上限与图片开关，应用据此估算输入容量并预留输出空间；连接测试用一次最小工具请求检查登录、模型名与工具调用能否返回可解析的参数（`submit_probe`），地址由当前知新服务地址拼出。
 
@@ -188,7 +188,7 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 
 ## 使用统计
 
-匿名遥测在 `lib/application/active_report_service.dart`，本机状态在 `lib/data/cloud/telemetry_store.dart`：安装标识首次启动时随机生成并保存在应用私有目录的 `telemetry.json`，不进入数据库、数据包与整库备份；应用根在首帧之后的空闲任务里调用一次，回到前台与低频维护时再次检查，登录与未登录设备每个服务端自然日各最多成功上报一次活跃，每次尝试失败静默重试一次并写本机诊断。未登录设备把活跃、版本、平台与当天用过的功能位发给 `/v1/telemetry/active`，登录设备把同样的内容发给 `/v1/telemetry/device`；前者同时写匿名安装活跃与全设备日活，后者只写全设备日活与功能位，不写匿名安装活跃或账号活跃，登录只用于选择接口，不写入遥测。服务端在成功响应里回传采用的服务器自然日与剩余秒数，客户端保存该自然日与换算到本机时钟的截止时刻，不按设备本地日期跳过或重复发送；请求进行中新增的功能位在本轮成功后继续补发，当天稍后只补报尚未发送的增量。`telemetry.json` 只保存白名单功能枚举、当天用过的集合、已发送集合、上报日期与自然日截止时刻；八项功能统一在进入功能入口时记录，不记次数、顺序、时长、内容或页面路径。首次启动用一次说明讲清采集内容与用途，设置页“诊断与隐私”一张卡片里是“匿名使用统计与崩溃报告”开关，同时控制匿名统计与崩溃诊断上报，默认关闭，内测包与公开包同一口径（[ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 决定 4）；关闭、未看首次说明或未同意当前须知时不记录也不上报，已经上报的记录保留。条款版本为 8，旧同意用户重新确认；隐私文本里的功能名单、全设备日活与保存期限随这一轮同步，口径见 [ADR-0019](../docs/adr/0019-留存统计用匿名上报.md)、[ADR-0138](../docs/adr/0138-匿名遥测恢复版本平台并统计功能使用.md) 与 [ADR-0139](../docs/adr/0139-全设备日活与统一功能入口口径.md)。
+匿名遥测在 `lib/application/active_report_service.dart`，本机状态在 `lib/data/cloud/telemetry_store.dart`：安装标识首次启动时随机生成并保存在应用私有目录的 `telemetry.json`，不进入数据库、数据包与整库备份；应用根在首帧之后的空闲任务里调用一次，回到前台与低频维护时再次检查，登录与未登录设备每个服务端自然日各最多成功上报一次活跃，每次尝试失败静默重试一次并写本机诊断。未登录设备把活跃、版本、平台与当天用过的功能位发给 `/v1/telemetry/active`，登录设备把同样的内容发给 `/v1/telemetry/device`；前者同时写匿名安装活跃与全设备日活，后者只写全设备日活与功能位，不写匿名安装活跃或账号活跃，登录只用于选择接口，不写入遥测。服务端在成功响应里回传采用的服务器自然日与剩余秒数，客户端保存该自然日与换算到本机时钟的截止时刻，不按设备本地日期跳过或重复发送；请求进行中新增的功能位在本轮成功后继续补发，当天稍后只补报尚未发送的增量。`telemetry.json` 只保存白名单功能枚举、当天用过的集合、已发送集合、上报日期与自然日截止时刻；八项功能统一在进入功能入口时记录，不记次数、顺序、时长、内容或页面路径。首次启动用一次说明讲清采集内容与用途，设置页“诊断与隐私”一张卡片里是“匿名使用统计与崩溃报告”开关，同时控制匿名统计与崩溃诊断上报，默认关闭，内测包与公开包同一口径（[ADR-0154](../docs/adr/0154-1.0.0前进一步精简范围并保留zvec.md) 决定 4）；关闭、未看首次说明或未同意当前须知时不记录也不上报，已经上报的记录保留。现行条款版本为 10，旧同意用户重新确认；隐私文本里的功能名单、全设备日活与保存期限保持同步，口径见 [ADR-0019](../docs/adr/0019-留存统计用匿名上报.md)、[ADR-0138](../docs/adr/0138-匿名遥测恢复版本平台并统计功能使用.md) 与 [ADR-0139](../docs/adr/0139-全设备日活与统一功能入口口径.md)。
 
 ## 对话人格与原生能力
 
@@ -201,21 +201,21 @@ S2 二级页包括题目页（`learning_page.dart`、`learning_question_parts.da
 
 ### 签名
 
-正式包只在 Actions 里出，本机不出。CI 用仓库 Secrets 里的四项配置还原 keystore，
-再生成 `android/key.properties`；四项缺一项，发版任务会在“检查签名 secrets”一步直接失败，
+正式安装包由 GitHub Actions 构建。发版任务从受保护的 `signing` 环境读取下列四项密钥配置，还原 keystore，
+再生成 `android/key.properties`。如果缺少其中任意一项，发版任务会在“检查签名 secrets”步骤停止，
 不会产出 debug 签名的安装包。
 
 | Secret | 内容 |
 |---|---|
-| `RELEASE_KEYSTORE_BASE64` | keystore 文件的 base64，用 `base64 -w0 release.jks`（macOS 用 `base64 -i release.jks`）生成 |
-| `RELEASE_KEYSTORE_PASSWORD` | keystore 口令 |
-| `RELEASE_KEY_ALIAS` | 密钥别名 |
-| `RELEASE_KEY_PASSWORD` | 密钥口令 |
+| `PROD_RELEASE_KEYSTORE_BASE64` | keystore 文件的 base64，用 `base64 -w0 release.jks`（macOS 用 `base64 -i release.jks`）生成 |
+| `PROD_RELEASE_KEYSTORE_PASSWORD` | keystore 口令 |
+| `PROD_RELEASE_KEY_ALIAS` | 密钥别名 |
+| `PROD_RELEASE_KEY_PASSWORD` | 密钥口令 |
 | `SENTRY_DSN` | 自建 GlitchTip 项目 DSN，例如 `https://<key>@zhixin.chensiyuan.work/errors/1`；只用于错误上报，缺失时发版失败 |
 
 keystore 与口令由发版人保管，仓库与本机工程目录都不放：CI 把还原出来的 keystore 写到 runner 的临时目录，
 `key.properties` 里用绝对路径引用它，发版结束随 runner 一起销毁。发版任务在构建之后用 `apksigner` 核对证书
-与已发布的 0.5.0 安装包的证书 SHA-256 指纹一致，并核对 APK 里 arm64 目录下的 zvec C 库与桥接层动态依赖，随后对包体记录版本、提交与 SHA-256，再用 Ed25519 与 ML-DSA-65 私钥签发清单。发版任务还把仓库 Secret
+与已发布的 0.6.0 安装包的证书 SHA-256 指纹一致，并核对 APK 里 arm64 目录下的 zvec C 库与桥接层动态依赖，随后对包体记录版本、提交与 SHA-256，再用 Ed25519 与 ML-DSA-65 私钥签发清单。发版任务还把仓库 Secret
 `SENTRY_DSN` 通过 `--dart-define` 传给 `flutter build apk`（[release.yml](../.github/workflows/release.yml) 的“构建 release APK”步骤）；缺失 DSN 时这一步直接失败。自建实例是运行在 `https://zhixin.chensiyuan.work/errors/` 的 GlitchTip 7.0.1，兼容 `sentry_flutter` 的错误事件协议，项目 DSN 带 `/errors/1` 路径前缀；事件字段仍按 [ADR-0006](../docs/adr/0006-诊断报告的采集范围.md) 脱敏。GlitchTip 不接收 Sentry sessions，所以初始化时 `enableAutoSessionTracking = false`；`tracesSampleRate = 0`、`sendDefaultPii = false`、原生崩溃处理关闭与 `beforeSend = prepareCrashReport` 保持不变（[ADR-0136](../docs/adr/0136-错误上报改用自建GlitchTip.md)）。发版任务先复用 [app-verify.yml](../.github/workflows/app-verify.yml) 的静态检查与单元测试，通过之后再构建。
 
 ### 发布清单签名
@@ -225,10 +225,10 @@ keystore 与口令由发版人保管，仓库与本机工程目录都不放：CI
 ```bash
 openssl genpkey -algorithm Ed25519 -out release-signing.pem
 openssl pkey -in release-signing.pem -pubout -out release-signing.pub.pem
-base64 -w0 release-signing.pem   # 结果填入仓库 Secret RELEASE_SIGNING_KEY_BASE64
+base64 -w0 release-signing.pem   # 结果存入 signing 环境的 PROD_RELEASE_SIGNING_KEY_BASE64
 ```
 
-Ed25519 公钥保存在 `lib/platform/release_signing_key.dart`，CI 核对公私钥配对后，对安装包 SHA-256 的 64 个小写十六进制 ASCII 字节签名，末尾不加换行；`cmd/signrelease` 还会核对该私钥与传入的条目签名配对。发版人另需在安全终端用 `openssl rand -base64 32` 生成独立的随机种子，将结果存入仓库 Secret `RELEASE_MLDSA_SEED`。在本地通过同名环境变量提供种子，在仓库的 `server/` 目录执行 `go run ./cmd/signrelease public`，将输出的公钥存入仓库变量 `RELEASE_MLDSA_PUBLIC_KEY`。CI 通过同名 Dart 构建参数固定公钥，缺少配置或密钥不配对时发版失败。本地构建若没有提供该参数，客户端不会提示更新。
+`lib/platform/release_signing_key.dart` 只读取构建参数 `RELEASE_TRUST_JSON` 中的可信密钥清单，不内嵌 PEM 公钥。CI 从 `PROD_RELEASE_SIGNING_KEY_BASE64` 提取原始 32 字节 Ed25519 公钥（标准 base64）并与 `RELEASE_TRUST_JSON` 里 `RELEASE_KEY_ID` 对应的 `ed25519_public_key` 核对配对后，对安装包 SHA-256 的 64 个小写十六进制 ASCII 字节签名，末尾不加换行；`cmd/signrelease` 还会核对该私钥（通过环境变量 `RELEASE_SIGNING_KEY_BASE64` 传入）与传入的条目签名配对。发版人另需在安全终端用 `openssl rand -base64 32` 生成独立的随机种子，将结果存入受保护的 `signing` 环境密钥 `PROD_RELEASE_MLDSA_SEED`（发版任务以 `RELEASE_MLDSA_SEED` 传入 `signrelease`）。在本地通过环境变量 `RELEASE_MLDSA_SEED` 提供种子，在仓库的 `server/` 目录执行 `go run ./cmd/signrelease public`，将输出的公钥存入仓库变量 `RELEASE_MLDSA_PUBLIC_KEY`。该 ML-DSA-65 公钥仅用于服务端双签与发版前可信清单核对，不再通过 `--dart-define` 传入客户端构建。缺少配置或密钥不配对时发版失败。本地构建若没有提供 `RELEASE_TRUST_JSON`，客户端不会提示更新。
 
 清单外层还有一个 `manifest` 对象，用同一把 Ed25519 私钥与 ML-DSA-65 私钥给整份清单签名，字段是 `key_id`、`sequence`、`valid_until`、`signature` 与 `ml_dsa_signature`；每条记录的 `key_id` 与 `manifest.key_id` 相同。发版人要在仓库设置里配置变量 `RELEASE_KEY_ID`（例如 `release-2026-12`），发版任务把它传给 `signrelease`，序号取 `github.run_number`，有效期取当前 UTC 时间加 90 天，缺失 `RELEASE_KEY_ID` 时发版失败。服务端只接受同时具备记录签名与外层签名的清单：启动时用 `ZHIXIN_RELEASE_TRUST_FILE` 指向的可信密钥文件核对密钥有效期与撤销状态，再用 `ZHIXIN_RELEASE_STATE_FILE` 记录的历史状态判断序号、内容与构建号是否回退；缺少外层签名、已过有效期或疑似回放的清单记警告并停止下发，签名不可信或格式错误时拒绝启动。
 
