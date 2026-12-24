@@ -411,6 +411,9 @@ class SearchIndexService {
     return future;
   }
 
+  bool _queryCurrent(int generation, IndexCancelToken? token) =>
+      !_closed && generation == _generation && token?.cancelled != true;
+
   /// 在单一混合 collection 上执行全文与可选向量召回，融合后回库核对范围与版本。
   Future<IndexResult> search(
     String query, {
@@ -598,9 +601,7 @@ class SearchIndexService {
       final vectorAttempt = vectorAttemptFuture == null
           ? null
           : await vectorAttemptFuture;
-      if (_closed ||
-          generation != _generation ||
-          cancelToken?.cancelled == true) {
+      if (!_queryCurrent(generation, cancelToken)) {
         return cancelledAt(total.elapsed);
       }
 
@@ -677,6 +678,7 @@ class SearchIndexService {
       };
       return await _finishSearch(
         query: query,
+        cancelToken: cancelToken,
         scope: scope,
         limit: limit,
         candidates: candidates,
@@ -694,7 +696,7 @@ class SearchIndexService {
       );
     } on TimeoutException {
       return IndexResult(
-        failure: generation == _generation && !_closed
+        failure: _queryCurrent(generation, cancelToken)
             ? IndexFailure.timeout
             : IndexFailure.cancelled,
         embedFailure: embedFailure,
@@ -706,7 +708,7 @@ class SearchIndexService {
       );
     } catch (_) {
       return IndexResult(
-        failure: generation == _generation && !_closed
+        failure: _queryCurrent(generation, cancelToken)
             ? IndexFailure.error
             : IndexFailure.cancelled,
         embedFailure: embedFailure,
@@ -722,6 +724,7 @@ class SearchIndexService {
   /// 把已经融合好的候选回业务库核对，并构造带摘要的检索结果。
   Future<IndexResult> _finishSearch({
     required String query,
+    required IndexCancelToken? cancelToken,
     required EvidenceScope scope,
     required int limit,
     required List<StoredVector> candidates,
@@ -754,6 +757,10 @@ class SearchIndexService {
       stubs.add(hitForCandidate(locator, candidate, semantic: semanticOnly));
     }
     final verified = await repository.verify(stubs, scope: scope, limit: limit);
+    // 回库期间用户可能已换词或离开，不再为过期命中构造摘要。
+    if (!_queryCurrent(generation, cancelToken)) {
+      return const IndexResult(failure: IndexFailure.cancelled);
+    }
     verifiedOut += verified.rejected;
     final chunkOf = <String, int>{};
     for (final candidate in candidates) {
@@ -779,7 +786,6 @@ class SearchIndexService {
     }
 
     final hits = [for (final fresh in verified.hits) withSnippet(fresh)];
-    _requireCurrent(generation);
     return IndexResult(
       hits: hits,
       entries: entries,
@@ -891,7 +897,7 @@ class SearchIndexService {
           entries = found.entries;
           routed = true;
           _lastQueryFailure = null;
-        } else if (_closed || generation != _generation) {
+        } else if (!_queryCurrent(generation, cancelToken)) {
           return IndexResult(
             failure: IndexFailure.cancelled,
             timings: EvidenceTimings(
@@ -928,7 +934,7 @@ class SearchIndexService {
       }
     }
 
-    if (!routed) {
+    if (!routed && _queryCurrent(generation, cancelToken)) {
       try {
         final text = await _textCandidates(
           generation: generation,
@@ -941,7 +947,7 @@ class SearchIndexService {
           candidates = text.candidates;
           entries = text.entries;
           routed = true;
-        } else if (_closed || generation != _generation) {
+        } else if (!_queryCurrent(generation, cancelToken)) {
           return IndexResult(
             failure: IndexFailure.cancelled,
             timings: EvidenceTimings(
@@ -977,7 +983,7 @@ class SearchIndexService {
         _recordQueryFailure('检索的关键词一路失败', error, stack);
       }
     }
-    if (_closed || generation != _generation) {
+    if (!_queryCurrent(generation, cancelToken)) {
       return IndexResult(
         failure: IndexFailure.cancelled,
         timings: EvidenceTimings(
@@ -1007,6 +1013,7 @@ class SearchIndexService {
     try {
       return await _finishSearch(
         query: query,
+        cancelToken: cancelToken,
         scope: scope,
         limit: limit,
         candidates: candidates,
@@ -1026,7 +1033,7 @@ class SearchIndexService {
       );
     } on TimeoutException {
       return IndexResult(
-        failure: generation == _generation && !_closed
+        failure: _queryCurrent(generation, cancelToken)
             ? IndexFailure.timeout
             : IndexFailure.cancelled,
         timings: EvidenceTimings(
@@ -1036,7 +1043,7 @@ class SearchIndexService {
       );
     } catch (_) {
       return IndexResult(
-        failure: generation == _generation && !_closed
+        failure: _queryCurrent(generation, cancelToken)
             ? IndexFailure.error
             : IndexFailure.cancelled,
         timings: EvidenceTimings(

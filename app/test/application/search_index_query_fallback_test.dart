@@ -40,6 +40,7 @@ class _Repo extends EvidenceRepository {
   _Repo(super._db);
 
   Object? verifyError;
+  void Function()? onVerify;
 
   @override
   Future<({List<EvidenceHit> hits, int rejected})> verify(
@@ -47,6 +48,7 @@ class _Repo extends EvidenceRepository {
     required EvidenceScope scope,
     required int limit,
   }) {
+    onVerify?.call();
     final error = verifyError;
     if (error != null) return Future.error(error);
     return super.verify(candidates, scope: scope, limit: limit);
@@ -398,6 +400,56 @@ void main() {
     expect(failed.embedFailure, IndexFailure.error);
     expect(failed.keywordOnly, isTrue);
     expect(failed.hits, isNotEmpty);
+  });
+
+  for (final native in [false, true]) {
+    test('回库核对期间取消，不返回旧命中或误报失败（原生混合 $native）', () async {
+      final r = await _buildRig(nativeHybrid: native);
+      addTearDown(r.close);
+      await r.service.refresh();
+      const scope = EvidenceScope.userAll();
+      for (final error in [
+        null,
+        StateError('核对失败'),
+        TimeoutException('核对超时'),
+      ]) {
+        final token = IndexCancelToken();
+        r.repository.onVerify = token.cancel;
+        r.repository.verifyError = error;
+        final result = await r.service.search(
+          _pageText,
+          scope: scope,
+          cancelToken: token,
+        );
+        expect(token.cancelled, isTrue);
+        expect(result.failure, IndexFailure.cancelled);
+        expect(result.hits, isEmpty);
+      }
+      r.repository.onVerify = null;
+      r.repository.verifyError = null;
+      expect(
+        (await r.service.search(_pageText, scope: scope)).hits,
+        isNotEmpty,
+      );
+    });
+  }
+
+  test('原生混合查询期间取消，失败后不再发起关键词查询', () async {
+    final r = await _buildRig(nativeHybrid: true);
+    addTearDown(r.close);
+    await r.service.refresh();
+    final token = IndexCancelToken();
+    var textQueries = 0;
+    r.store.onHybridSearch = token.cancel;
+    r.store.hybridError = StateError('混合查询失败');
+    r.store.onTextSearch = () => textQueries++;
+    final result = await r.service.search(
+      _pageText,
+      scope: const EvidenceScope.userAll(),
+      cancelToken: token,
+    );
+    expect(result.failure, IndexFailure.cancelled);
+    expect(textQueries, 0);
   });
 
   test('回库核对超时或报错时整次检索按失败返回，交给字面匹配兜底', () async {
