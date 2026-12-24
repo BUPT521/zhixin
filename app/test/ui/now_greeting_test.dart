@@ -72,9 +72,27 @@ void main() {
       expect(todoStartLabel(DateTime(2026, 12, 17, 9), now), '今天 09:00');
       expect(todoStartLabel(DateTime(2026, 12, 18, 20, 5), now), '明天 20:05');
     });
+
+    test('跨年时区分只选日期和明确选择本地零点的待办', () {
+      final before = DateTime(2026, 12, 31, 23, 59).toUtc();
+      final start = DateTime(2027, 1, 1);
+      expect(todoStartLabel(start, before), '明天');
+      expect(todoStartLabel(start.toUtc(), before), '明天 00:00');
+      expect(todoStartLabel(start.toUtc(), start), '今天 00:00');
+    });
   });
 
   group('到期复习说法', () {
+    test('跨本地零点按自然日显示待办、复习和最近讨论', () {
+      for (final date in [8, 29]) {
+        final evening = DateTime(2026, 3, date, 23, 59).toUtc();
+        final midnight = DateTime(2026, 3, date + 1);
+        expect(todoStartLabel(midnight, evening), '明天');
+        expect(dueReviewLabel(evening, midnight.toUtc()), '昨天到期');
+        expect(nowRelativeTime(DateTime(2026, 3, date, 20), midnight), '昨天');
+      }
+    });
+
     test('今天、昨天到期与已经过了几天', () {
       expect(dueReviewLabel(DateTime(2026, 12, 17, 8), now), '今天到期');
       expect(dueReviewLabel(DateTime(2026, 12, 16, 23), now), '昨天到期');

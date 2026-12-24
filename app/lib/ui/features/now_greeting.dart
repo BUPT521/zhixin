@@ -36,14 +36,16 @@ String nowRelativeTime(DateTime time, DateTime now) {
   if (elapsed.isNegative) elapsed = Duration.zero;
   if (elapsed.inMinutes < 1) return '刚刚';
   if (elapsed.inMinutes < 60) return '${elapsed.inMinutes} 分钟前';
-  final day = DateTime(local.year, local.month, local.day);
-  final today = DateTime(current.year, current.month, current.day);
-  final days = today.difference(day).inDays;
+  final days = _calendarDay(current).difference(_calendarDay(local)).inDays;
   if (days == 0) return '${elapsed.inHours} 小时前';
   if (days == 1) return '昨天';
   if (local.year == current.year) return monthDay(local);
   return '${local.year}年${monthDay(local)}';
 }
+
+// 按本地年月日计算天数，避免夏令时切换使相邻零点只相隔 23 小时。
+DateTime _calendarDay(DateTime local) =>
+    DateTime.utc(local.year, local.month, local.day);
 
 /// 待办右侧的开始说法：今天、明天、月日；带时刻时在后面接上钟点。
 ///
@@ -53,11 +55,10 @@ String todoStartLabel(DateTime? startAt, DateTime now) {
   if (startAt == null) return '';
   final start = startAt.toLocal();
   final current = now.toLocal();
-  final today = DateTime(current.year, current.month, current.day);
-  final day = DateTime(start.year, start.month, start.day);
-  final days = day.difference(today).inDays;
+  final days = _calendarDay(start).difference(_calendarDay(current)).inDays;
   final clock = ClockTime(start.hour, start.minute).format();
-  final timed = start.hour != 0 || start.minute != 0;
+  // 只选日期时仓库返回本地零点，明确选了 00:00 时返回 UTC 时刻。
+  final timed = startAt.isUtc || start.hour != 0 || start.minute != 0;
   final String date;
   if (days == 0) {
     date = '今天';
@@ -77,9 +78,7 @@ String todoStartLabel(DateTime? startAt, DateTime now) {
 String dueReviewLabel(DateTime dueAt, DateTime now) {
   final due = dueAt.toLocal();
   final current = now.toLocal();
-  final today = DateTime(current.year, current.month, current.day);
-  final day = DateTime(due.year, due.month, due.day);
-  final days = today.difference(day).inDays;
+  final days = _calendarDay(current).difference(_calendarDay(due)).inDays;
   if (days <= 0) return '今天到期';
   if (days == 1) return '昨天到期';
   return '已过期 $days 天';
