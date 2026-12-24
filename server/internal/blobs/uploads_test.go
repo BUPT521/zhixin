@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,5 +204,114 @@ func TestResumableUploadMismatchHashAndCancel(t *testing.T) {
 	resp = client.Do(http.MethodGet, "/v1/blobs/uploads/"+*state.UploadId, tok, nil, nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("get after delete = %d", resp.StatusCode)
+	}
+}
+
+func TestUploadManagerStartRetriesClosedOrExpiredSession(t *testing.T) {
+	var mu sync.Mutex
+	var committed int64
+	store := &faultyBlobStore{
+		statFn: func(_ context.Context, _, _ string) (int64, error) {
+			mu.Lock()
+			c := committed
+			mu.Unlock()
+			if c > 0 {
+				return c, nil
+			}
+			return 0, ErrNotFound
+		},
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := NewService(store, 64<<20).SetAccountBytes(128 << 20)
+	mgr := NewUploadManager(store, svc, 128<<20, log)
+	t.Cleanup(mgr.CloseAll)
+
+	now := time.Now()
+	mgr.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	payload := []byte("retry-session-payload")
+	sha := blobSHA(payload)
+
+	// Subcase 1: session closes while Start waits on existing.mu (without committing).
+	_, first, err := mgr.Start(context.Background(), "u1", sha, int64(len(payload)))
+	if err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	mgr.mu.Lock()
+	existing := mgr.sessions[first.ID]
+	mgr.mu.Unlock()
+	existing.mu.Lock()
+	started := make(chan struct{})
+	type startRes struct {
+		exists bool
+		info   UploadInfo
+		err    error
+	}
+	resCh := make(chan startRes, 1)
+	go func() {
+		close(started)
+		ex, info, e := mgr.Start(context.Background(), "u1", sha, int64(len(payload)))
+		resCh <- startRes{exists: ex, info: info, err: e}
+	}()
+	<-started
+	time.Sleep(20 * time.Millisecond)
+	mgr.removeSessionLocked(existing)
+	existing.mu.Unlock()
+
+	res := <-resCh
+	if res.err != nil || res.exists || res.info.ID == "" || res.info.ID == first.ID {
+		t.Fatalf("expected fresh session after closed race, got %+v", res)
+	}
+
+	// Subcase 2: session expires while Start waits on existing.mu (not yet swept).
+	mgr.mu.Lock()
+	second := mgr.sessions[res.info.ID]
+	mgr.mu.Unlock()
+	second.mu.Lock()
+	started2 := make(chan struct{})
+	resCh2 := make(chan startRes, 1)
+	go func() {
+		close(started2)
+		ex, info, e := mgr.Start(context.Background(), "u1", sha, int64(len(payload)))
+		resCh2 <- startRes{exists: ex, info: info, err: e}
+	}()
+	<-started2
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	now = now.Add(uploadSessionTTL + time.Second)
+	mu.Unlock()
+	second.mu.Unlock()
+
+	res2 := <-resCh2
+	if res2.err != nil || res2.exists || res2.info.ID == "" || res2.info.ID == res.info.ID {
+		t.Fatalf("expected fresh session after expiry race, got %+v", res2)
+	}
+
+	// Subcase 3: session closes because the blob was committed while Start waited.
+	mgr.mu.Lock()
+	third := mgr.sessions[res2.info.ID]
+	mgr.mu.Unlock()
+	third.mu.Lock()
+	started3 := make(chan struct{})
+	resCh3 := make(chan startRes, 1)
+	go func() {
+		close(started3)
+		ex, info, e := mgr.Start(context.Background(), "u1", sha, int64(len(payload)))
+		resCh3 <- startRes{exists: ex, info: info, err: e}
+	}()
+	<-started3
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	committed = int64(len(payload))
+	mu.Unlock()
+	mgr.removeSessionLocked(third)
+	third.mu.Unlock()
+
+	res3 := <-resCh3
+	if res3.err != nil || !res3.exists || res3.info.Size != int64(len(payload)) {
+		t.Fatalf("expected exists=true after commit race, got %+v", res3)
 	}
 }

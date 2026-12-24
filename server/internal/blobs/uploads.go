@@ -168,52 +168,73 @@ func (m *UploadManager) Start(ctx context.Context, userID, sha string, size int6
 	}
 
 	m.sweep()
-	now := m.nowTime()
-	m.mu.Lock()
-	var userCount int
-	var existing *uploadSession
-	for _, s := range m.sessions {
-		if s.userID != userID {
-			continue
+	for attempt := 0; attempt < 3; attempt++ {
+		now := m.nowTime()
+		m.mu.Lock()
+		var userCount int
+		var existing *uploadSession
+		for _, s := range m.sessions {
+			if s.userID != userID {
+				continue
+			}
+			userCount++
+			if s.sha256 == sha && s.size == size {
+				existing = s
+			}
 		}
-		userCount++
-		if s.sha256 == sha && s.size == size {
-			existing = s
+		if existing != nil {
+			m.mu.Unlock()
+			existing.mu.Lock()
+			if existing.closed || !m.nowTime().Before(existing.expiresAt) {
+				m.removeSessionLocked(existing)
+				stuck := existing.file != nil
+				existing.mu.Unlock()
+				if stuck {
+					return false, UploadInfo{}, ErrUploadBusy
+				}
+				existingSize, statErr := m.store.Stat(ctx, userID, sha)
+				if statErr == nil {
+					return true, UploadInfo{SHA256: sha, Size: existingSize, Offset: existingSize, ChunkSize: UploadChunkBytes}, nil
+				}
+				if !errors.Is(statErr, ErrNotFound) {
+					return false, UploadInfo{}, statErr
+				}
+				continue
+			}
+			info := existing.info()
+			existing.mu.Unlock()
+			return false, info, nil
 		}
-	}
-	if existing != nil {
-		m.mu.Unlock()
-		existing.mu.Lock()
-		defer existing.mu.Unlock()
-		if existing.closed || !m.nowTime().Before(existing.expiresAt) {
+		// Hold the registry lock through creation so duplicate starts never open two files.
+		if userCount >= maxUploadsPerUser {
+			m.mu.Unlock()
+			return false, UploadInfo{}, ErrTooManyUploads
+		}
+		if len(m.sessions) >= maxUploadSessions {
+			m.mu.Unlock()
 			return false, UploadInfo{}, ErrUploadBusy
 		}
-		return false, existing.info(), nil
+		file, err := os.CreateTemp("", "zhixin-upload-*")
+		if err != nil {
+			m.mu.Unlock()
+			return false, UploadInfo{}, err
+		}
+		session := &uploadSession{
+			id:        newUploadID(),
+			userID:    userID,
+			sha256:    sha,
+			size:      size,
+			file:      file,
+			hash:      sha256.New(),
+			expiresAt: now.Add(uploadSessionTTL),
+			deadline:  now.Add(uploadMaxLifetime),
+		}
+		m.sessions[session.id] = session
+		info := session.info()
+		m.mu.Unlock()
+		return false, info, nil
 	}
-	// Hold the registry lock through creation so duplicate starts never open two files.
-	defer m.mu.Unlock()
-	if userCount >= maxUploadsPerUser {
-		return false, UploadInfo{}, ErrTooManyUploads
-	}
-	if len(m.sessions) >= maxUploadSessions {
-		return false, UploadInfo{}, ErrUploadBusy
-	}
-	file, err := os.CreateTemp("", "zhixin-upload-*")
-	if err != nil {
-		return false, UploadInfo{}, err
-	}
-	session := &uploadSession{
-		id:        newUploadID(),
-		userID:    userID,
-		sha256:    sha,
-		size:      size,
-		file:      file,
-		hash:      sha256.New(),
-		expiresAt: now.Add(uploadSessionTTL),
-		deadline:  now.Add(uploadMaxLifetime),
-	}
-	m.sessions[session.id] = session
-	return false, session.info(), nil
+	return false, UploadInfo{}, ErrUploadBusy
 }
 
 // Get returns the current state of an owned upload session.

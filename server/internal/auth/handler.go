@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -57,6 +58,7 @@ type Handler struct {
 	// 密钥）共用它，键为 reauthKey 加账号，与登录失败的桶互相不占额度。
 	loginFails *httpx.Limiter
 	codeSlots  chan struct{}
+	codeWG     sync.WaitGroup
 	launch     func(func())
 }
 
@@ -224,7 +226,9 @@ func (h *Handler) acceptCode(w http.ResponseWriter, r *http.Request, raw, purpos
 		httpx.TooMany(w, r, 1)
 		return
 	}
+	h.codeWG.Add(1)
 	h.launch(func() {
+		defer h.codeWG.Done()
 		defer func() {
 			<-h.codeSlots
 			if recover() != nil {
@@ -241,6 +245,11 @@ func (h *Handler) acceptCode(w http.ResponseWriter, r *http.Request, raw, purpos
 		}
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Wait 等待已受理、仍在后台执行账号查询与发信的验证码任务退出。
+func (h *Handler) Wait() {
+	h.codeWG.Wait()
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
