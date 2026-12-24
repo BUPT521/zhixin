@@ -191,13 +191,14 @@ void main() {
         order.add('a-nested-shared');
       });
 
+      final before = gateB.accessCount;
       final bShared = gateB.shared(() async {
         order.add('b-shared-after-writer');
       });
       final bExclusive = gateB.exclusive(() async {
         order.add('b-exclusive-after-writer');
       });
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(gateB.accessCount, before + 2);
       expect(order, [
         'b-writer-start',
         'a-nested-exclusive',
@@ -230,7 +231,7 @@ void main() {
     await gate.exclusive(() async {
       capturedExclusiveZone = Zone.current;
       await runWithRealAsync(() async {
-        Timer(const Duration(milliseconds: 10), () {
+        Timer.run(() {
           staleTimerRan.complete(gate.holdsExclusive || gate.holdsShared);
         });
       });
@@ -249,19 +250,23 @@ void main() {
       expect(gate.holdsExclusive, isFalse);
     });
 
+    var writerFinished = false;
     final writer = gate.exclusive(() async {
       secondWriterEntered.complete();
       await secondWriterRelease.future;
+      writerFinished = true;
     });
     await secondWriterEntered.future;
 
     var queuedReadRan = false;
+    final before = gate.accessCount;
     final lateRead = capturedExclusiveZone.run(
       () => gate.shared(() async {
+        expect(writerFinished, isTrue);
         queuedReadRan = true;
       }),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(gate.accessCount, before + 1);
     expect(queuedReadRan, isFalse, reason: '旧凭据离开独占区后已失效，新写者持锁时必须排队');
 
     secondWriterRelease.complete();
@@ -289,7 +294,14 @@ void main() {
     Object? newReaderUpgradeError;
     late Future<void> childRead;
     await gate.exclusive(() async {
+      final before = gate.accessCount;
+      final outer = Zone.current;
       childRead = gate.shared(() async {
+        expect(
+          outer.run(() => gate.holdsExclusive),
+          isFalse,
+          reason: '外层写锁已释放',
+        );
         newReaderSawExclusive = gate.holdsExclusive;
         try {
           await gate.exclusive(() async {});
@@ -297,7 +309,7 @@ void main() {
           newReaderUpgradeError = error;
         }
       }, newReader: true);
-      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(gate.accessCount, before + 1);
       // 必须等外层独占退出才会被放行。
       expect(newReaderUpgradeError, isNull);
     });
@@ -316,6 +328,8 @@ void main() {
     bool? liveSawShared;
     Object? liveUpgradeError;
     final liveValues = <int>[];
+    final initialRead = Completer<void>();
+    final committedRead = Completer<void>();
     final liveSub = rig.db
         .watch<int>(
           tables: const {'tag'},
@@ -331,9 +345,14 @@ void main() {
             return (rows.single['c']! as num).toInt();
           },
         )
-        .listen(liveValues.add);
+        .listen((value) {
+          liveValues.add(value);
+          if (liveValues.length == 1) initialRead.complete();
+          if (liveValues.length == 2) committedRead.complete();
+        });
     addTearDown(liveSub.cancel);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await initialRead.future;
+    expect(liveValues, [0]);
 
     // 回滚事务不发布变更，也不调用 onCommitted。
     final committed = <Set<String>>[];
@@ -382,8 +401,8 @@ void main() {
     expect(callbackHoldsShared, isFalse);
     expect(recordedErrors.single, isA<StateError>());
 
+    await committedRead.future;
     await gate.whenIdle();
-    await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(changeZones, hasLength(1));
     changeZones.single.run(() {
       expect(gate.holdsExclusive, isFalse);
@@ -392,7 +411,7 @@ void main() {
     expect(liveSawExclusive, isFalse);
     expect(liveSawShared, isTrue);
     expect(liveUpgradeError, isA<StateError>());
-    expect(liveValues.last, 1);
+    expect(liveValues, [0, 1]);
   });
 
   test('换库通知同样清除门权限，收尾回调与诊断回调抛错不影响已提交写入', () async {
@@ -400,16 +419,18 @@ void main() {
     addTearDown(rig.close);
     final gate = rig.db.gate;
     final changeZones = <Zone>[];
-    final subscription = rig.db.live.changes.listen(
-      (change) => changeZones.add(change.zone),
-    );
+    final bothNotified = Completer<void>();
+    final subscription = rig.db.live.changes.listen((change) {
+      changeZones.add(change.zone);
+      if (changeZones.length == 2) bothNotified.complete();
+    });
     addTearDown(subscription.cancel);
 
     await gate.exclusive(() async {
       rig.db.notifyTables(['tag']);
       rig.db.connectionReplaced();
     });
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await bothNotified.future;
     expect(changeZones, hasLength(2));
     for (final zone in changeZones) {
       zone.run(() {
@@ -461,13 +482,12 @@ void main() {
       return 42;
     });
     final write = gate.exclusive(() async => order.add('write'));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(await read, 42);
     expect(order, ['barrier-start', 'read'], reason: '停写不拦读取，写入要等到停写结束');
     expect(gate.idle, isFalse);
 
     release.complete();
     await barrier;
-    expect(await read, 42);
     await write;
     expect(order, ['barrier-start', 'read', 'barrier-end', 'write']);
     expect(gate.idle, isTrue);
@@ -492,17 +512,21 @@ void main() {
     final gate = DatabaseGate();
     final writerEntered = Completer<void>();
     final releaseWriter = Completer<void>();
+    var writerFinished = false;
     final writer = gate.exclusive(() async {
       writerEntered.complete();
       await releaseWriter.future;
+      writerFinished = true;
     });
     await writerEntered.future;
 
     var barrierStarted = false;
+    final beforeBarrier = gate.accessCount;
     final barrier = gate.writeBarrier(() async {
+      expect(writerFinished, isTrue);
       barrierStarted = true;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(gate.accessCount, beforeBarrier + 1);
     expect(barrierStarted, isFalse, reason: '停写区要等在途写者结束');
 
     releaseWriter.complete();
@@ -513,16 +537,20 @@ void main() {
     // 停写期间请求关库：等停写区结束才真正关闭。
     final enterAgain = Completer<void>();
     final releaseAgain = Completer<void>();
+    var barrierFinished = false;
     final second = gate.writeBarrier(() async {
       enterAgain.complete();
       await releaseAgain.future;
+      barrierFinished = true;
     });
     await enterAgain.future;
     var closed = false;
+    final beforeClose = gate.accessCount;
     final closing = gate.closeExclusive(() async {
+      expect(barrierFinished, isTrue);
       closed = true;
     }, permanent: true);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(gate.accessCount, beforeClose + 1);
     expect(closed, isFalse, reason: '关库要等停写区结束');
 
     releaseAgain.complete();
