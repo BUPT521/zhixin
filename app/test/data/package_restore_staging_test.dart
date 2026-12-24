@@ -242,6 +242,32 @@ void main() {
     expect(await stage.exists(), isFalse);
   });
 
+  test('空间关闭时中止预检清理，下轮只继续清理符合暂存命名的目录', () async {
+    final dir = await Directory.systemTemp.createTemp('zhixin_sweep_stop_');
+    addTearDown(() => dir.delete(recursive: true));
+    final temp = await dir.createTemp('temp_');
+    final stages = [
+      await temp.createTemp(restoreStagingPrefix),
+      await temp.createTemp('${restoreStagingPrefix}bytes_'),
+    ];
+    final unrelated = Directory(
+      p.join(temp.path, '${restoreStagingPrefix}user_files'),
+    );
+    await unrelated.create();
+    final service = _service(
+      dir,
+      clock: () => DateTime.now().add(const Duration(days: 2)),
+    );
+    final removed = await service.cleanStaleStagingDirectories(
+      root: temp,
+      shouldStop: () => stages.any((stage) => !stage.existsSync()),
+    );
+    expect(removed, 1);
+    expect(stages.where((stage) => stage.existsSync()), hasLength(1));
+    expect(await service.cleanStaleStagingDirectories(root: temp), 1);
+    expect(await unrelated.exists(), isTrue);
+  });
+
   test('启动清理只删除过期的暂存目录，刚创建的不删', () async {
     final dir = await Directory.systemTemp.createTemp('zhixin_stage_sweep_');
     addTearDown(() async {

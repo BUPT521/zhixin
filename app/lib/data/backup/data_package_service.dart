@@ -82,6 +82,10 @@ class DataPackageService {
     r'[a-zA-Z0-9]+$',
   );
   static final _activeExports = <String>{};
+  static final _restoreName = RegExp(
+    '^${RegExp.escape(restoreStagingPrefix)}'
+    r'(?:bytes_)?[a-zA-Z0-9]+$',
+  );
 
   /// 把当前空间导出的 `.zhixin.zip` 直接写到 [path]。
   ///
@@ -692,7 +696,7 @@ class DataPackageService {
   static const Duration staleStagingAge = Duration(hours: 24);
 
   /// 只在当前空间内回收中断的云备份导出，不扫描用户选择的本地导出位置。
-  Future<int> cleanStaleExportDirectories() async {
+  Future<int> cleanStaleExportDirectories({bool Function()? shouldStop}) async {
     final root = Directory(filesDir);
     final cutoff = clock().subtract(staleStagingAge);
     var removed = 0;
@@ -702,6 +706,7 @@ class DataPackageService {
         return 0;
       }
       await for (final entry in root.list(followLinks: false)) {
+        if (shouldStop?.call() == true) break;
         if (entry is! Directory ||
             !_exportName.hasMatch(p.basename(entry.path))) {
           continue;
@@ -754,18 +759,25 @@ class DataPackageService {
   /// 删除失败时会留下来；这里按 [restoreStagingPrefix] 前缀与最后修改时间扫描，
   /// 只删除超过 [staleStagingAge] 的目录，本次新建的不动。删除失败只跳过当前项，
   /// 返回实际删除的数量。[root] 只用于测试，生产传空即扫描系统临时目录。
-  Future<int> cleanStaleStagingDirectories({Directory? root}) async {
+  Future<int> cleanStaleStagingDirectories({
+    Directory? root,
+    bool Function()? shouldStop,
+  }) async {
     final cutoff = clock().subtract(staleStagingAge);
-    var removed = await cleanStaleExportDirectories();
+    var removed = await cleanStaleExportDirectories(shouldStop: shouldStop);
+    if (shouldStop?.call() == true) return removed;
     try {
       final temp = root ?? Directory.systemTemp;
       if (!await temp.exists()) return removed;
       await for (final entity in temp.list(followLinks: false)) {
+        // 关闭空间会等待维护完成。系统缓存可能有大量无关文件，退出时停止枚举。
+        if (shouldStop?.call() == true) break;
         if (entity is! Directory) continue;
-        if (!p.basename(entity.path).startsWith(restoreStagingPrefix)) continue;
+        if (!_restoreName.hasMatch(p.basename(entity.path))) continue;
         try {
           final modified = (await entity.stat()).modified;
           if (modified.isAfter(cutoff)) continue;
+          if (shouldStop?.call() == true) break;
           await entity.delete(recursive: true);
           removed++;
         } on FileSystemException {

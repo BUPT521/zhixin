@@ -146,7 +146,9 @@ class AppMaintenance {
     }
     if (_disposed || _composition.closing) return;
     // 预检残留不参与恢复，首帧后再扫描系统临时目录，期间不持有数据库锁。
-    await _composition.dataPackages.cleanStaleStagingDirectories();
+    await _composition.dataPackages.cleanStaleStagingDirectories(
+      shouldStop: () => _disposed || _composition.closing,
+    );
   }
 
   /// 归还维护段删除后留在 freelist 的空闲页。
