@@ -230,6 +230,16 @@ void main() {
     expect(find.text('未使用标签'), findsOneWidget);
     expect(find.text('没有被任何材料、讨论或题目使用，可以删除。'), findsOneWidget);
 
+    final option = find.byKey(ValueKey('tag-picker-option-${created.id}'));
+    await tester.tap(option);
+    await tester.pump();
+    await tester.tap(find.byKey(ValueKey('tag-picker-delete-${created.id}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await settlePlan(tester);
+    expect(option, findsOneWidget);
+    expect(find.text('保存（已选 1 个）'), findsOneWidget);
+
     await tester.tap(find.byKey(ValueKey('tag-picker-delete-${created.id}')));
     await tester.pumpAndSettle();
     expect(find.text('删除标签「旧标签」'), findsOneWidget);
@@ -241,6 +251,7 @@ void main() {
       find.byKey(ValueKey('tag-picker-option-${created.id}')),
       findsNothing,
     );
+    expect(find.text('保存（已选 0 个）'), findsOneWidget);
     final remaining = await tester.runAsync(
       () => scope!.study.plan.activeGoals(),
     );
@@ -301,11 +312,18 @@ void main() {
     await settlePlan(tester);
     expect(find.textContaining('新建标签没有完成'), findsOneWidget);
 
+    final option = find.byKey(ValueKey('tag-picker-option-${created.id}'));
+    await tester.tap(option);
+    await tester.pump();
     await tester.tap(find.byKey(ValueKey('tag-picker-delete-${created.id}')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除').last);
     await settlePlan(tester);
     expect(find.textContaining('删除标签没有完成'), findsOneWidget);
+    expect(option, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    await settlePlan(tester);
+    expect(picked?.single.id, created.id);
 
     final remaining = await tester.runAsync(() => scope!.study.plan.allTags());
     expect(remaining!.map((tag) => tag.title).toList(), ['旧标签']);

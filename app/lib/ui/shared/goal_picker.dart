@@ -120,7 +120,7 @@ Future<GoalChoice?> showGoalChoice(
 /// 多选标签面板：搜索、新建、常用与非常用分组，末尾列出未使用标签并可删除。
 ///
 /// 返回完整的选择列表；直接关掉返回空。新建的标签由 [onCreate] 负责写库并返回
-/// 带主键的标签，未使用标签的删除交给 [onDelete]；面板本身不读写数据。
+/// 带主键的标签，未使用标签只在 [onDelete] 返回 true 后从面板和选择中移除。
 Future<List<Tag>?> showTagPicker(
   BuildContext context, {
   required List<Tag> tags,
@@ -129,7 +129,7 @@ Future<List<Tag>?> showTagPicker(
   String title = '选择标签',
   String subtitle = '可多选；常用标签会出现在学习库筛选条上。',
   Future<Tag?> Function()? onCreate,
-  Future<void> Function(Tag tag)? onDelete,
+  Future<bool> Function(Tag tag)? onDelete,
 }) {
   return showZhixinSheet<List<Tag>>(
     context: context,
@@ -227,9 +227,11 @@ Future<List<Tag>?> showTagPickerFor(
         confirmLabel: '删除',
         destructive: true,
       );
-      if (!confirmed) return;
+      if (!confirmed) return false;
       try {
         await plan.deleteGoal(tag.id);
+        // 已被别处删除时也不再保留这条旧选项。
+        return true;
       } catch (error, stack) {
         if (context.mounted) {
           showToast(
@@ -245,6 +247,7 @@ Future<List<Tag>?> showTagPickerFor(
             ),
           );
         }
+        return false;
       }
     },
   );
@@ -263,7 +266,7 @@ class _TagPickerSheet extends StatefulWidget {
   final List<Tag> selected;
   final Set<String> unusedTagIds;
   final Future<Tag?> Function()? onCreate;
-  final Future<void> Function(Tag tag)? onDelete;
+  final Future<bool> Function(Tag tag)? onDelete;
 
   @override
   State<_TagPickerSheet> createState() => _TagPickerSheetState();
@@ -276,7 +279,7 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
     for (final tag in widget.selected) tag.id: tag,
   };
   String _keyword = '';
-  bool _creating = false;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -298,8 +301,8 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
 
   Future<void> _create() async {
     final onCreate = widget.onCreate;
-    if (onCreate == null || _creating) return;
-    setState(() => _creating = true);
+    if (onCreate == null || _busy) return;
+    setState(() => _busy = true);
     try {
       final tag = await onCreate();
       if (tag == null || !mounted) return;
@@ -310,19 +313,24 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
         _query.clear();
       });
     } finally {
-      if (mounted) setState(() => _creating = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _delete(Tag tag) async {
     final onDelete = widget.onDelete;
-    if (onDelete == null) return;
-    await onDelete(tag);
-    if (!mounted) return;
-    setState(() {
-      _all.removeWhere((item) => item.id == tag.id);
-      _selected.remove(tag.id);
-    });
+    if (onDelete == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final deleted = await onDelete(tag);
+      if (!mounted || !deleted) return;
+      setState(() {
+        _all.removeWhere((item) => item.id == tag.id);
+        _selected.remove(tag.id);
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -394,7 +402,7 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
                 key: const ValueKey('tag-picker-create'),
                 icon: FLucideIcons.plus,
                 title: '新建标签',
-                onPress: _creating ? null : () => unawaited(_create()),
+                onPress: _busy ? null : () => unawaited(_create()),
                 chevron: false,
               ),
             ],
@@ -404,10 +412,12 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
           padding: EdgeInsets.only(top: theme.space.lg),
           child: forui.FButton(
             key: const ValueKey('tag-picker-save'),
-            onPress: () => Navigator.of(context).pop([
-              for (final tag in _all)
-                if (_selected.containsKey(tag.id)) _selected[tag.id]!,
-            ]),
+            onPress: _busy
+                ? null
+                : () => Navigator.of(context).pop([
+                    for (final tag in _all)
+                      if (_selected.containsKey(tag.id)) _selected[tag.id]!,
+                  ]),
             child: Text('保存（已选 ${_selected.length} 个）'),
           ),
         ),
@@ -421,7 +431,7 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
         ? IconButton(
             key: ValueKey('tag-picker-delete-${tag.id}'),
             tooltip: '删除标签',
-            onPressed: () => unawaited(_delete(tag)),
+            onPressed: _busy ? null : () => unawaited(_delete(tag)),
             icon: Icon(
               FLucideIcons.trash2,
               size: 18,

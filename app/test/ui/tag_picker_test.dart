@@ -34,7 +34,10 @@ void main() {
               selected: const [Tag(id: 'l1', title: '极限')],
               unusedTagIds: const {'u1'},
               onCreate: () async => null,
-              onDelete: (tag) async => deleted = tag,
+              onDelete: (tag) async {
+                deleted = tag;
+                return true;
+              },
             );
           },
           child: const Text('打开标签'),
