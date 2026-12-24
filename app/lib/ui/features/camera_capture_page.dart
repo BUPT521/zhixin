@@ -46,14 +46,17 @@ String cameraErrorText(Object error) {
   };
 }
 
+enum _Opening { idle, pending, interrupted }
+
 class _CameraCapturePageState extends State<CameraCapturePage>
     with WidgetsBindingObserver {
   CameraController? _controller;
   List<CameraDescription> _cameras = const [];
   CameraDescription? _camera;
-  bool _opening = false;
+  _Opening _opening = _Opening.idle;
+  bool _foreground = true;
   bool _capturing = false;
-  bool _torch = false;
+  bool get _torch => _controller?.value.flashMode == FlashMode.torch;
   String? _error;
 
   /// 相册选择期间不算“回到前台”：用户可能正在相册里，回来时要带着选好的图
@@ -79,7 +82,8 @@ class _CameraCapturePageState extends State<CameraCapturePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
       // 权限被拒时控制器为空，用户多半是去系统设置放行再回来；控制器为空或
       // 还挂着错误时都重新打开一次，能打开就把错误提示换回预览。
       if (_pickingFromGallery) return;
@@ -88,26 +92,40 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       }
       return;
     }
-    if (state != AppLifecycleState.inactive || _opening) return;
+    // 设备列表或初始化结果可能在退到后台之后才返回。
+    if (_opening == _Opening.pending) _opening = _Opening.interrupted;
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) return;
-    // 退到后台先放掉相机；回到前台重新打开，预览不会停在最后一帧。
+    // 释放旧相机期间即使已经返回前台，也要等释放完成再重新打开。
     _controller = null;
-    unawaited(controller.dispose());
+    _opening = _Opening.interrupted;
+    unawaited(controller.dispose().whenComplete(_finishOpening));
     if (mounted) setState(() {});
   }
 
+  bool get _canAttach => mounted && _opening == _Opening.pending;
+
+  void _finishOpening() {
+    if (!mounted) return;
+    final interrupted = _opening == _Opening.interrupted;
+    setState(() => _opening = _Opening.idle);
+    // 若旧控制器释放前已经回到前台，补做一次授权检查和预览恢复。
+    if (interrupted && _foreground) unawaited(_open(checkOnly: true));
+  }
+
   Future<void> _open({bool checkOnly = false}) async {
-    if (_opening || _controller != null) return;
+    if (!_foreground || _opening != _Opening.idle || _controller != null) {
+      return;
+    }
     setState(() {
-      _opening = true;
+      _opening = _Opening.pending;
       _error = null;
     });
     try {
       if (checkOnly && await prepareCamera(checkOnly: true) == null) {
         throw CameraException('CameraAccessDenied', null);
       }
-      if (!mounted) return;
+      if (!_canAttach) return;
       final cameras = await availableCameras();
       if (cameras.isEmpty) {
         throw CameraException('cameraNotFound', '没有可用的相机');
@@ -124,14 +142,10 @@ class _CameraCapturePageState extends State<CameraCapturePage>
               orElse: () => cameras.first,
             );
       await _attach(cameras, camera);
-      if (!mounted) return;
-      setState(() => _opening = false);
     } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _opening = false;
-        _error = cameraErrorText(error);
-      });
+      if (_canAttach) _error = cameraErrorText(error);
+    } finally {
+      _finishOpening();
     }
   }
 
@@ -140,6 +154,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     List<CameraDescription> cameras,
     CameraDescription camera,
   ) async {
+    if (!_canAttach) return;
     final controller = CameraController(
       camera,
       ResolutionPreset.max,
@@ -153,7 +168,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       await controller.dispose();
       rethrow;
     }
-    if (!mounted) {
+    if (!_canAttach) {
       await controller.dispose();
       return;
     }
@@ -166,7 +181,12 @@ class _CameraCapturePageState extends State<CameraCapturePage>
   Future<void> _switchCamera() async {
     final current = _camera;
     final controller = _controller;
-    if (current == null || controller == null || _opening || _capturing) return;
+    if (current == null ||
+        controller == null ||
+        _opening != _Opening.idle ||
+        _capturing) {
+      return;
+    }
     final next = _cameras.firstWhere(
       (camera) => camera.lensDirection != current.lensDirection,
       orElse: () => current,
@@ -174,29 +194,25 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     if (identical(next, current)) return;
 
     setState(() {
-      _opening = true;
-      _torch = false;
+      _opening = _Opening.pending;
+      _controller = null;
     });
-    _controller = null;
-    await controller.dispose();
     try {
+      await controller.dispose();
       await _attach(_cameras, next);
-      if (!mounted) return;
-      setState(() => _opening = false);
     } catch (error) {
-      if (!mounted) return;
+      if (!_canAttach) return;
       // 换不过去就退回原来那台，不把页面停在黑屏上。
       try {
         await _attach(_cameras, current);
       } catch (_) {
         // 原相机也打不开时交给下面的错误提示。
       }
-      if (!mounted) return;
-      setState(() {
-        _opening = false;
-        _error = _controller == null ? cameraErrorText(error) : null;
-      });
+      if (!mounted || _opening != _Opening.pending) return;
+      _error = _controller == null ? cameraErrorText(error) : null;
       if (_controller != null) showToast(context, cameraErrorText(error));
+    } finally {
+      _finishOpening();
     }
   }
 
@@ -255,10 +271,10 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     final next = !_torch;
     try {
       await controller.setFlashMode(next ? FlashMode.torch : FlashMode.off);
-      if (mounted) setState(() => _torch = next);
+      if (mounted && controller == _controller) setState(() {});
     } catch (_) {
       // 有些设备没有补光灯，或者相机正在切换，这一次点了不生效。
-      if (!mounted) return;
+      if (!mounted || controller != _controller) return;
       showToast(context, '这台设备的补光灯用不了');
     }
   }

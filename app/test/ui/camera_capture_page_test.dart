@@ -37,6 +37,8 @@ class _FakeCamera {
 
   /// 给“相机还在打开时又收到一次打开请求”的用例把列表读取停在途中。
   Completer<void>? availableGate;
+  Completer<void>? initializeGate;
+  Completer<void>? disposeGate;
 
   /// 给“按下快门时又点了一次”的用例把快门停在途中。
   Completer<void>? shutterGate;
@@ -80,6 +82,7 @@ class _FakeCamera {
         }
         return {'cameraId': cameraIdSeed + count('create')};
       case 'initialize':
+        if (initializeGate case final gate?) await gate.future;
         if (failInitialize) {
           throw PlatformException(
             code: 'CameraFatalError',
@@ -91,6 +94,9 @@ class _FakeCamera {
         return null;
       case 'buildPreview':
         return 1;
+      case 'dispose':
+        if (disposeGate case final gate?) await gate.future;
+        return null;
       case 'takePicture':
         if (shutterGate case final gate?) await gate.future;
         if (failTakePicture) {
@@ -633,19 +639,76 @@ void main() {
     expect(_focusBox(), findsNothing);
   });
 
-  testWidgets('退到后台先放掉相机，回到前台重新打开', (tester) async {
-    final camera = _FakeCamera();
+  testWidgets('读取相机列表时退到后台，返回前不启动摄像头', (tester) async {
+    final camera = _FakeCamera()..availableGate = Completer<void>();
+    camera.install();
+    await _pumpCameraPage(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    camera.availableGate!.complete();
+    await tester.pump();
+    expect(camera.count('create'), 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(camera.count('create'), 1);
+  });
+
+  testWidgets('初始化在后台完成时释放相机，返回后重新打开', (tester) async {
+    final camera = _FakeCamera()..initializeGate = Completer<void>();
+    camera.install();
+    await _pumpCameraPage(tester);
+    expect(camera.count('initialize'), 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    camera.initializeGate!.complete();
+    await tester.pump();
+    expect(camera.count('dispose'), 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(camera.count('initialize'), 2);
+  });
+
+  testWidgets('切到后台又立即返回时等原预览释放，再按现有授权恢复', (tester) async {
+    final camera = _FakeCamera()..initializeGate = Completer<void>();
+    camera.install();
+    await _pumpCameraPage(tester);
+    _messenger.setMockMethodCallHandler(_studyChannel, (call) async => null);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(camera.count('initialize'), 1);
+    camera.initializeGate!.complete();
+    await tester.pump();
+    expect(camera.count('dispose'), 1);
+    expect(camera.count('create'), 1);
+    expect(find.text('从相册选择'), findsOneWidget);
+  });
+
+  testWidgets('退到后台先放掉相机，回到前台重新打开并重置补光灯', (tester) async {
+    final camera = _FakeCamera()..disposeGate = Completer<void>();
     await _pumpReadyCamera(tester, camera);
     expect(camera.count('create'), 1);
 
+    final torch = find.byKey(const ValueKey('camera-torch'));
+    await tester.tap(torch);
+    await tester.pump();
+    expect(tester.widget<ZhixinIconButton>(torch).tooltip, '关闭补光灯');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
     expect(camera.count('dispose'), 1);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
+    expect(camera.count('create'), 1);
+    camera.disposeGate!.complete();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(camera.count('create'), 2);
+    expect(tester.widget<ZhixinIconButton>(torch).tooltip, '打开补光灯');
+    await tester.tap(torch);
+    await tester.pumpAndSettle();
+    expect(
+      camera.named('setFlashMode').last.arguments,
+      containsPair('mode', 'torch'),
+    );
     expect(
       tester
           .widget<GestureDetector>(find.byKey(const ValueKey('camera-shutter')))
