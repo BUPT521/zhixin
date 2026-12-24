@@ -358,7 +358,6 @@ class HttpLlmClient implements LlmClient {
           .transform(utf8.decoder)
           .transform(const LineSplitter()),
     );
-    var finished = false;
     attempt.startLiveness();
     try {
       while (await attempt.run(iterator.moveNext)) {
@@ -382,11 +381,11 @@ class HttpLlmClient implements LlmClient {
           }
         }
       }
-      finished = true;
     } on FormatException catch (error) {
       throw LlmException(LlmFailure.badResponse, error.message);
     } finally {
-      if (!finished) attempt.abort();
+      // 结束事件可能早于 HTTP 流关闭。先通知传输层中止，避免取消订阅时互相等待。
+      attempt.abort();
       await iterator.cancel();
     }
 

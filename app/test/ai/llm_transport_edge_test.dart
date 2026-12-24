@@ -94,6 +94,42 @@ void main() {
     expect(deltas.any((delta) => delta.truncated), isFalse);
   });
 
+  test('收到完成事件后先中止仍打开的连接，再等待流清理结束', () async {
+    final aborted = Completer<void>();
+    final cancelling = Completer<void>();
+    final release = Completer<void>();
+    final client = HttpLlmClient(
+      config: const LlmConfig(endpoint: _endpoint, apiKey: 'test-key'),
+      httpClient: MockClient.streaming((request, _) async {
+        final trigger = (request as http.AbortableRequest).abortTrigger!;
+        unawaited(trigger.then((_) => aborted.complete()));
+        final body = StreamController<List<int>>(
+          onCancel: () {
+            cancelling.complete();
+            return release.future;
+          },
+        );
+        body.add(utf8.encode('${textDelta('完整正文')}${completed()}'));
+        return http.StreamedResponse(
+          body.stream,
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      }),
+    );
+
+    final result = client.stream(system: 's', messages: _hi).toList();
+    await cancelling.future;
+    // 让已发出的中止信号传过 Future.any，清理仍由 release 控制。
+    await Future<void>(() {});
+    final abortedBeforeRelease = aborted.isCompleted;
+    release.complete();
+    final deltas = await result;
+    expect(abortedBeforeRelease, isTrue);
+    expect(deltas.map((delta) => delta.text).join(), '完整正文');
+    expect(deltas.any((delta) => delta.truncated), isFalse);
+  });
+
   test('首字期限为零时一个请求也不发就按超时结束', () async {
     var requests = 0;
     final client = HttpLlmClient(
