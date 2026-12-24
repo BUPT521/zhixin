@@ -165,6 +165,51 @@ void main() {
     expect(failures, isEmpty);
   });
 
+  test('暂停等待在途拉取时断网，恢复后继续退避并补完已出队的推送', () async {
+    final before = await sync.repo.cursor();
+    final entered = Completer<void>();
+    final disconnect = Completer<void>();
+    var pulls = 0;
+    server.onPull = () async {
+      pulls++;
+      if (pulls == 2) {
+        entered.complete();
+        await disconnect.future;
+      }
+      if (pulls <= 2) throw const SocketException('断网');
+    };
+    await sync.schedule();
+    _activeTimers(timers).single.fire();
+    final first = await _waitActive(
+      timers,
+      const Duration(seconds: 5),
+      reason: '首次拉取中断',
+    );
+    first.fire();
+    await entered.future.timeout(const Duration(seconds: 5));
+    final pause = sync.withSyncPaused(() async {
+      expect(_activeTimers(timers), isEmpty);
+      expect(await sync.repo.pendingCount(), 0);
+      expect(await sync.repo.cursor(), before);
+    });
+    disconnect.complete();
+    await pause;
+
+    final resumed = await _waitActive(
+      timers,
+      const Duration(seconds: 10),
+      reason: '在途拉取中断后保留下一档重试',
+    );
+    final done = sync.progressEvents.firstWhere((event) => event == null);
+    resumed.fire();
+    await done.timeout(const Duration(seconds: 5));
+    expect(pulls, 3);
+    expect((await sync.repo.cursor()).lastSeq, before.lastSeq + 1);
+    expect((await sync.status()).lastError, isNull);
+    expect(_activeTimers(timers), isEmpty);
+    expect(failures, isEmpty);
+  });
+
   test('连续瞬时失败后暂停再恢复，不会把退避重置回五秒', () async {
     server.pushFailures = 20;
 

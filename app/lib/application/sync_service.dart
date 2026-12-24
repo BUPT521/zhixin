@@ -454,14 +454,12 @@ class SyncService {
     }
     final ticket = _scheduleEpoch;
     final identity = account.identityEpoch;
-    bool valid() =>
-        ticket == _scheduleEpoch &&
-        identity == account.identityEpoch &&
-        !_closed &&
-        _paused == 0 &&
-        _canUseNetwork;
+    bool sameSession() =>
+        identity == account.identityEpoch && !_closed && _canUseNetwork;
+    bool valid() => ticket == _scheduleEpoch && _paused == 0 && sameSession();
     if (!valid() || !await account.autoSync() || !valid()) return;
     Future<void> attempt() async {
+      var started = false;
       try {
         while (valid()) {
           final running = _running;
@@ -488,22 +486,28 @@ class SyncService {
                   _pullRequested)) {
             // 推送回执可能已经清空待推队列，后续拉取中断仍要按原计划重试。
             _nextRetryDelay = null;
+            started = true;
             await syncNow();
           }
           return;
         }
       } catch (e, st) {
-        if (e is SyncNetworkDisabled || e is SyncDatabaseReplaced || !valid()) {
+        // 暂停会撤销排期并等待在途同步。此时断网仍须记下下一档退避，
+        // 否则推送已出队、拉取未完成时，恢复后找不到待重试的工作。
+        final paused = started && _paused > 0 && sameSession();
+        if (e is SyncNetworkDisabled ||
+            e is SyncDatabaseReplaced ||
+            (!paused && !valid())) {
           return;
         }
         if (isTransientFailure(e) && _retryCount < 3) {
           final wait = Duration(seconds: 5 << _retryCount);
           _retryCount++;
           _nextRetryDelay = wait;
-          _timer = _timerFactory(wait, attempt);
+          if (!paused) _timer = _timerFactory(wait, attempt);
           return;
         }
-        recordFailure(e, st, kind: 'auto_sync');
+        if (!paused) recordFailure(e, st, kind: 'auto_sync');
       }
     }
 
