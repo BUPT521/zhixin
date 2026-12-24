@@ -89,6 +89,50 @@ void main() {
     expect(await store.lastReportDay(), isNull);
   });
 
+  for (final retry in [false, true]) {
+    test('${retry ? '重试' : '首次发送'}前核对登录状态时撤回授权，不再上报', () async {
+      await store.saveNotice(enabled: true);
+      var addressRead = false;
+      var allowed = true;
+      var requests = 0;
+      final client = MockClient((request) async {
+        requests++;
+        if (retry && requests == 1) throw http.ClientException('连接中断');
+        return telemetryOk(DateTime(2026, 11, 18, 9, 30));
+      });
+      late final ActiveReportService report;
+      report = ActiveReportService(
+        store: store,
+        signedIn: () async {
+          if (addressRead && (!retry || requests > 0)) {
+            if (retry) {
+              await report.setEnabled(false);
+            } else {
+              allowed = false;
+            }
+          }
+          return false;
+        },
+        networkAllowed: () => allowed,
+        serverBaseUrl: () async {
+          addressRead = true;
+          return 'http://server.test';
+        },
+        crashLog: crashLog,
+        appVersion: '0.5.0-dev+1',
+        platform: () => 'android',
+        clientFactory: (baseUrl) =>
+            ServerClient(baseUrl: baseUrl, httpClient: client),
+        retryDelay: Duration.zero,
+      );
+      await report.reportIfDue();
+
+      expect(retry ? await store.enabled() : allowed, isFalse);
+      expect(requests, retry ? 1 : 0);
+      expect(await store.lastReportDay(), isNull);
+    });
+  }
+
   test('不登录时每天上报一次，内容只有安装标识、版本、平台与功能位', () async {
     var requests = 0;
     var body = <String, Object?>{};
@@ -196,10 +240,9 @@ void main() {
     await Directory(store.path).create(recursive: true);
     CrashLog.reportEnabled = false;
 
-    await expectLater(
-      report.setEnabled(true),
-      throwsA(isA<FileSystemException>()),
-    );
+    final saving = report.setEnabled(true);
+    expect(CrashLog.reportEnabled, isFalse, reason: '保存完成前不提前允许上报');
+    await expectLater(saving, throwsA(isA<FileSystemException>()));
     expect(CrashLog.reportEnabled, isFalse);
   });
 

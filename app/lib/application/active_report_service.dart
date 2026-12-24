@@ -52,7 +52,8 @@ class ActiveReportService {
   final bool Function()? _allowNetwork;
   Future<void>? _inFlight;
   bool _reportAgain = false;
-  Future<void>? _pendingNotice;
+  Future<void>? _pendingPreference;
+  int _preferenceRevision = 0;
 
   bool get _canUseNetwork => _allowNetwork?.call() ?? true;
 
@@ -94,8 +95,8 @@ class ActiveReportService {
     }
   }
 
-  Future<void> _awaitPendingNotice() async {
-    final pending = _pendingNotice;
+  Future<void> _awaitPendingPreference() async {
+    final pending = _pendingPreference;
     if (pending == null) return;
     try {
       await pending;
@@ -104,13 +105,23 @@ class ActiveReportService {
     }
   }
 
+  // 设置读取和登录状态核对都可能挂起。期间撤回同意或改过开关时，不沿用旧结果。
+  Future<bool> _mayReport({bool? expectedSignedIn}) async {
+    if (!_canUseNetwork) return false;
+    final revision = _preferenceRevision;
+    await _awaitPendingPreference();
+    if (!await store.enabled() || !await store.noticeSeen()) return false;
+    if (expectedSignedIn != null && await signedIn() != expectedSignedIn) {
+      return false;
+    }
+    return _canUseNetwork &&
+        _pendingPreference == null &&
+        revision == _preferenceRevision;
+  }
+
   Future<bool> _reportIfDueNow() async {
     try {
-      if (!_canUseNetwork) return true;
-      await _awaitPendingNotice();
-      if (!await store.enabled()) return true;
-      // 首次使用的说明看过之前不采集，避免用户还没被告知就开始上报。
-      if (!await store.noticeSeen()) return true;
+      if (!await _mayReport()) return true;
       final now = _clock();
       final localDay = _dayOf(now);
       final endsAtMs = await store.lastReportDayEndsAtMs();
@@ -119,20 +130,10 @@ class ActiveReportService {
       if (!reportedToday) {
         final signedInAtStart = await signedIn();
         final features = await store.usedFeatures(localDay);
-        if (!_canUseNetwork ||
-            !await store.enabled() ||
-            !await store.noticeSeen() ||
-            await signedIn() != signedInAtStart) {
-          return true;
-        }
+        if (!await _mayReport(expectedSignedIn: signedInAtStart)) return true;
         final installId = await store.installId();
         final base = await serverBaseUrl();
-        if (!_canUseNetwork ||
-            !await store.enabled() ||
-            !await store.noticeSeen() ||
-            await signedIn() != signedInAtStart) {
-          return true;
-        }
+        if (!await _mayReport(expectedSignedIn: signedInAtStart)) return true;
         final receipt = await withServerClient(
           base,
           (client) => _sendWithRetry(
@@ -149,11 +150,7 @@ class ActiveReportService {
                     platform: platform(),
                     features: features.toList(),
                   ),
-            () async =>
-                _canUseNetwork &&
-                await store.enabled() &&
-                await store.noticeSeen() &&
-                await signedIn() == signedInAtStart,
+            () => _mayReport(expectedSignedIn: signedInAtStart),
           ),
           clientFactory: clientFactory,
           disposeProvided: true,
@@ -171,11 +168,7 @@ class ActiveReportService {
       if (pending.isEmpty) return true;
       final installId = await store.installId();
       final base = await serverBaseUrl();
-      if (!_canUseNetwork ||
-          !await store.enabled() ||
-          !await store.noticeSeen()) {
-        return true;
-      }
+      if (!await _mayReport()) return true;
       await withServerClient(
         base,
         (client) => _sendWithRetry(
@@ -183,10 +176,7 @@ class ActiveReportService {
             installId: installId,
             features: pending.toList(),
           ),
-          () async =>
-              _canUseNetwork &&
-              await store.enabled() &&
-              await store.noticeSeen(),
+          _mayReport,
         ),
         clientFactory: clientFactory,
         disposeProvided: true,
@@ -218,9 +208,7 @@ class ActiveReportService {
   /// 未同意当前须知时不记录也不发送。失败只写本机诊断，不阻塞界面。
   Future<void> recordFeature(String feature) async {
     try {
-      if (!_canUseNetwork) return;
-      await _awaitPendingNotice();
-      if (!await store.enabled() || !await store.noticeSeen()) return;
+      if (!await _mayReport()) return;
       final changed = await store.recordFeature(_dayOf(_clock()), feature);
       if (changed) unawaited(reportIfDue());
     } catch (error, stack) {
@@ -228,29 +216,40 @@ class ActiveReportService {
     }
   }
 
-  /// 设置页的统一开关：同时控制匿名统计与崩溃与诊断上报。
-  ///
-  /// 写入文件成功后同步 [CrashLog.reportEnabled]；写失败时把它恢复原值并把异常
-  /// 交给页面。打开时立刻尝试一次上报，用户不必等到下次启动。
-  Future<void> setEnabled(bool value) async {
+  // 关闭时立即停止诊断上报，开启时等写入成功。旧写入完成后不能覆盖更新的选择。
+  Future<bool> _savePreference(Future<void> save, bool enabled) async {
     final previous = CrashLog.reportEnabled;
-    CrashLog.reportEnabled = value;
+    if (!enabled) CrashLog.reportEnabled = false;
+    _preferenceRevision++;
+    _pendingPreference = save;
     try {
-      await store.setEnabled(value);
+      await save;
+      if (!identical(_pendingPreference, save)) return false;
+      CrashLog.reportEnabled = enabled;
+      return true;
     } catch (_) {
-      CrashLog.reportEnabled = previous;
+      if (identical(_pendingPreference, save)) {
+        CrashLog.reportEnabled = previous;
+      }
       rethrow;
+    } finally {
+      if (identical(_pendingPreference, save)) _pendingPreference = null;
     }
-    if (value) unawaited(reportIfDue());
+  }
+
+  /// 设置页的统一开关，打开时立刻尝试一次上报，用户不必等到下次启动。
+  Future<void> setEnabled(bool value) async {
+    final current = await _savePreference(store.setEnabled(value), value);
+    if (current && value) unawaited(reportIfDue());
   }
 
   Future<bool> enabled() async {
-    await _awaitPendingNotice();
+    await _awaitPendingPreference();
     return store.enabled();
   }
 
   Future<bool> noticeSeen() async {
-    await _awaitPendingNotice();
+    await _awaitPendingPreference();
     return store.noticeSeen();
   }
 
@@ -264,19 +263,11 @@ class ActiveReportService {
     required bool enabled,
     bool report = true,
   }) async {
-    final previous = CrashLog.reportEnabled;
-    final save = store.saveNotice(enabled: enabled);
-    _pendingNotice = save;
-    try {
-      await save;
-    } catch (_) {
-      CrashLog.reportEnabled = previous;
-      rethrow;
-    } finally {
-      if (identical(_pendingNotice, save)) _pendingNotice = null;
-    }
-    CrashLog.reportEnabled = enabled;
-    if (enabled && report) await reportIfDue();
+    final current = await _savePreference(
+      store.saveNotice(enabled: enabled),
+      enabled,
+    );
+    if (current && enabled && report) await reportIfDue();
   }
 
   static String _dayOf(DateTime now) {
