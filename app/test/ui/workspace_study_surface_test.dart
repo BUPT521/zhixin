@@ -191,6 +191,36 @@ void main() {
     expect(calls.where((call) => call.method == 'phase'), isEmpty);
   });
 
+  testWidgets('设置流关闭通知后撤回已有提示，重新开启只跟踪新回答', (tester) async {
+    await openApp(tester);
+    final context = tester.element(find.byType(HomeShell));
+    final progress = AnswerProgress();
+    final request = LlmCancelToken(progress: progress);
+    await StudySurface.track(context, 'first', request);
+    expect(calls.where((call) => call.method == 'track'), hasLength(1));
+
+    await tester.runAsync(
+      () => scope!.settings.edit.setProgressNotification(false),
+    );
+    await settle(tester);
+    progress.report(AnswerPhase.writing);
+    StudySurface.finish(request, complete: true);
+    await tester.pump();
+    expect(calls.where((call) => call.method == 'phase'), isEmpty);
+    expect(calls.where((call) => call.method == 'clear'), hasLength(1));
+
+    await tester.runAsync(
+      () => scope!.settings.edit.setProgressNotification(true),
+    );
+    await settle(tester);
+    await StudySurface.track(
+      tester.element(find.byType(HomeShell)),
+      'second',
+      LlmCancelToken(),
+    );
+    expect(calls.where((call) => call.method == 'track'), hasLength(2));
+  });
+
   testWidgets('后台回答中断时更新同一条提示，点击返回原讨论', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(

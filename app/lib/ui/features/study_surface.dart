@@ -80,8 +80,7 @@ class StudySurface {
     _sync = sync.progressEvents.listen(_syncChanged);
     _syncChanged(sync.progress);
     _settings = scope.settings.edit.watchSettings().listen((view) {
-      _progressEnabled = view.progressNotification;
-      _progressKnown = true;
+      if (_current) setEnabled(view.progressNotification);
     }, onError: (Object _) {});
     // 桌面小组件只收到数量与到期时刻；读取失败时保留上一次的数字。
     _desk = scope.study.continueLast.watchDesk().listen(
@@ -110,6 +109,11 @@ class StudySurface {
   void _invalidate() {
     _syncChanged(null);
     _sequence++;
+    _progressKnown = false;
+    _clearTracking();
+  }
+
+  void _clearTracking() {
     final target = _tracking;
     if (target != null) {
       _tracking = null;
@@ -148,12 +152,7 @@ class StudySurface {
     if (surface == null) return;
     surface._progressEnabled = enabled;
     surface._progressKnown = true;
-    if (enabled) return;
-    final target = surface._tracking;
-    if (target == null) return;
-    surface._tracking = null;
-    target.request.progress?.onChanged = null;
-    if (!target.pending) unawaited(_invoke<void>('clear'));
+    if (!enabled) surface._clearTracking();
   }
 
   static Future<NotificationStatus?> notificationStatus() async {
@@ -227,10 +226,10 @@ class StudySurface {
         if (identical(surface._tracking, tracking)) surface._tracking = null;
         return;
       }
-      surface._progressEnabled = enabled;
-      surface._progressKnown = true;
-      if (!enabled ||
-          !identical(surface._tracking, tracking) ||
+      if (!identical(surface._tracking, tracking)) return;
+      // 等待首次读取时，设置流和用户操作都可能已经给出更新的偏好。
+      if (!surface._progressKnown) setEnabled(enabled);
+      if (!surface._progressEnabled ||
           request.isCancelled ||
           !context.mounted ||
           surface._epoch != epoch) {
