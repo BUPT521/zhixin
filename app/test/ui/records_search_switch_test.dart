@@ -11,6 +11,7 @@ import 'package:zhixin/domain/models/search.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart' show InlineNotice;
 
 import 'workspace_support.dart';
 
@@ -39,9 +40,10 @@ void main() {
     );
   }
 
-  testWidgets('快速改关键词只显示最后一次请求的结果', (tester) async {
-    // 注入一份可控制完成顺序的读法：先发起的请求晚回来，页面不能因此回退。
-    final pending = <String, Completer<PagedResult<SearchEntry>>>{};
+  Future<Finder> mountPanel(
+    WidgetTester tester,
+    Map<String, Completer<PagedResult<SearchEntry>>> pending,
+  ) async {
     Future<PagedResult<SearchEntry>> fakeSearch(
       String query, {
       required EvidenceScope scope,
@@ -97,10 +99,16 @@ void main() {
     });
     await tester.pump();
 
-    final field = find.descendant(
+    return find.descendant(
       of: find.byType(RecordsSearchPanel),
       matching: find.byType(EditableText),
     );
+  }
+
+  testWidgets('快速改关键词只显示最后一次请求的结果', (tester) async {
+    // 注入一份可控制完成顺序的读法：先发起的请求晚回来，页面不能因此回退。
+    final pending = <String, Completer<PagedResult<SearchEntry>>>{};
+    final field = await mountPanel(tester, pending);
     await tester.enterText(field, '甲');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump();
@@ -123,6 +131,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('乙的结果'), findsOneWidget);
     expect(find.text('甲的结果'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('再次查找同一关键词时旧请求的失败提示不会出现在新结果中', (tester) async {
+    final pending = <String, Completer<PagedResult<SearchEntry>>>{};
+    final field = await mountPanel(tester, pending);
+    Future<void> submit(String query) async {
+      await tester.enterText(field, query);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+    }
+
+    await submit('甲');
+    final first = pending['甲']!;
+    await submit('乙');
+    await submit('甲');
+    expect(pending['甲'], isNot(same(first)));
+
+    first.completeError(StateError('第一次查找失败'));
+    pending['乙']!.complete(const PagedResult(items: [], nextOffset: 0));
+    await tester.pump();
+    pending['甲']!.complete(
+      PagedResult(items: [entry('a', '甲的新结果')], nextOffset: 1),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('甲的新结果'), findsOneWidget);
+    expect(find.byType(InlineNotice), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

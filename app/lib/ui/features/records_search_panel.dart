@@ -108,6 +108,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 最近一次失败时的说明；第一页失败显示在结果区，翻页失败留在列表末尾。
   String? _notice;
 
+  // 相同关键词也可能先后提交多次，只有当前取页任务可以更新提示和补读行信息。
+  Future<PagedResult<SearchEntry>>? _pendingPage;
+
   /// 这一份结果对应的条件；空态标题与翻页都用它，查询条件留在页面上。
   String _appliedQuery = '';
 
@@ -170,6 +173,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 共用状态每次变化（开始读、读完、翻页、失败）都重画一次，并更新“全部”的组状态。
   void _onSearchStateChanged() {
     if (!mounted) return;
+    // 条件变化时立即失效，防抖期间也不接收旧任务的回写。
+    _pendingPage = null;
     _publishPreview();
     setState(() {});
   }
@@ -339,11 +344,12 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     String? next,
   }) async {
     final loadingMore = _searchState.loadingMore;
-    final range = widget.range;
-    final scope = _scope;
+    final pending = _pendingPage = _fetchEntries(query, offset);
     try {
-      final page = await _fetchEntries(query, offset);
-      if (page.items.isNotEmpty) {
+      final page = await pending;
+      if (mounted &&
+          identical(_pendingPage, pending) &&
+          page.items.isNotEmpty) {
         if (widget.range == SearchRange.questions) {
           unawaited(_ensureQuestionMeta(page.items));
         } else if (widget.range == SearchRange.discussions) {
@@ -352,10 +358,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       }
       return page;
     } catch (error, stack) {
-      if (mounted &&
-          query == _appliedQuery &&
-          range == widget.range &&
-          _sameScope(scope, _scope)) {
+      if (mounted && identical(_pendingPage, pending)) {
         _notice = describeSearchFailure(
           context,
           error,
