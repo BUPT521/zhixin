@@ -580,38 +580,63 @@ class _TagChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: theme.colors.surface,
-        borderRadius: theme.radius.inline,
-        border: Border.all(color: theme.colors.outlineVariant),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.text.labelMedium.copyWith(
-                color: theme.colors.onSurface,
-              ),
+    if (onRemove == null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: theme.colors.surfaceContainerHigh,
+          borderRadius: theme.radius.inline,
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.text.labelMedium.copyWith(color: theme.colors.onSurface),
+        ),
+      );
+    }
+    return Stack(
+      alignment: Alignment.centerLeft,
+      children: [
+        // 视觉胶囊保持紧凑，但移除叉号的真实可点区域按 44dp 留足（02 第 5 节）。
+        Container(
+          margin: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.only(
+            left: 10,
+            right: 34,
+            top: 5,
+            bottom: 5,
+          ),
+          decoration: BoxDecoration(
+            color: theme.colors.surfaceContainerHigh,
+            borderRadius: theme.radius.inline,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.labelMedium.copyWith(
+              color: theme.colors.onSurface,
             ),
           ),
-          if (onRemove != null) ...[
-            const SizedBox(width: 2),
-            Semantics(
-              button: true,
-              label: '移除标签 $label',
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onRemove,
-                child: PressFeedback.scale(
-                  small: true,
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
+        ),
+        Positioned(
+          right: 0,
+          top: 0,
+          bottom: 0,
+          child: Semantics(
+            button: true,
+            label: '移除标签 $label',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onRemove,
+              child: PressFeedback.scale(
+                small: true,
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Align(
+                    alignment: const Alignment(0.25, 0),
                     child: Icon(
                       FLucideIcons.x,
                       size: 14,
@@ -621,9 +646,9 @@ class _TagChip extends StatelessWidget {
                 ),
               ),
             ),
-          ],
-        ],
-      ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1790,6 +1815,7 @@ class QuestionEditorDialog extends StatefulWidget {
 class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
   late final TextEditingController _stem;
   late final TextEditingController _solution;
+  String? _stemError;
 
   @override
   void initState() {
@@ -1805,6 +1831,19 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
     super.dispose();
   }
 
+  void _save() {
+    if (_stem.text.trim().isEmpty) {
+      setState(() => _stemError = '题干不能为空');
+      return;
+    }
+    Navigator.of(context).pop(
+      QuestionEditResult(
+        stem: _stem.text,
+        referenceSolution: _solution.text.trim(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ZhixinDialogLayout(
@@ -1814,10 +1853,18 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
         children: [
           forui.FTextField(
             key: const ValueKey('question-edit-stem'),
-            control: .managed(controller: _stem),
+            control: .managed(
+              controller: _stem,
+              onChange: (_) {
+                if (_stemError != null && _stem.text.trim().isNotEmpty) {
+                  setState(() => _stemError = null);
+                }
+              },
+            ),
             minLines: 2,
             maxLines: 6,
             label: const Text('题干'),
+            error: _stemError == null ? null : Text(_stemError!),
           ),
           const SizedBox(height: 12),
           forui.FTextField(
@@ -1832,16 +1879,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
       ),
       actions: [
         cancelZhixinButton(context),
-        confirmZhixinButton(
-          context,
-          label: '保存',
-          onPress: () => Navigator.of(context).pop(
-            QuestionEditResult(
-              stem: _stem.text,
-              referenceSolution: _solution.text.trim(),
-            ),
-          ),
-        ),
+        confirmZhixinButton(context, label: '保存', onPress: _save),
       ],
     );
   }

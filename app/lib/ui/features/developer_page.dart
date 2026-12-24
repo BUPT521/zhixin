@@ -747,13 +747,24 @@ class _DeveloperPageState extends State<DeveloperPage> {
   /// 服务端给出的一个聊天模型：点一下填进模型名，省得手打拼错。
   Widget _modelChoice(String model) {
     final selected = _form.model.text.trim() == model;
-    return forui.FTappable.static(
-      onPress: _busy ? null : () => setState(() => _form.model.text = model),
-      child: PressFeedback.dim(
-        enabled: !_busy,
-        child: StatusTag(
-          model,
-          tone: selected ? TagTone.accent : TagTone.neutral,
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: !_busy,
+      child: forui.FTappable.static(
+        onPress: _busy ? null : () => setState(() => _form.model.text = model),
+        child: PressFeedback.dim(
+          enabled: !_busy,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            child: Center(
+              widthFactor: 1,
+              child: StatusTag(
+                model,
+                tone: selected ? TagTone.accent : TagTone.neutral,
+              ),
+            ),
+          ),
         ),
       ),
     );

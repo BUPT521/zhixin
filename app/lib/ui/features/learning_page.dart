@@ -20,6 +20,7 @@ import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/notices.dart';
+import '../../domain/rules/text.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
@@ -1236,10 +1237,6 @@ class _LearningPageState extends State<LearningPage>
       ),
     );
     if (result == null || !mounted) return;
-    if (result.stem.trim().isEmpty) {
-      showToast(context, '题干不能为空');
-      return;
-    }
     setState(() => _busy = true);
     try {
       // 编辑题目写入前后像回执，提示条上可以撤销（清单 B14）。
@@ -1498,9 +1495,7 @@ class _LearningPageState extends State<LearningPage>
   Future<void> _deleteQuestion() async {
     if (_busy) return;
     final stem = _view?.question.stem.trim() ?? '';
-    final label = stem.isEmpty
-        ? '这道题'
-        : (stem.length > 20 ? '${stem.substring(0, 20)}…' : stem);
+    final label = stem.isEmpty ? '这道题' : truncateCodePoints(stem, 20);
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$label」',

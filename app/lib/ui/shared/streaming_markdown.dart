@@ -234,6 +234,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   final List<int> _counts = [];
   final List<bool> _atomic = [];
   final List<bool> _fadeTogether = [];
+  final Map<int, _FadeOpacityAnimation> _fadeAnimations = {};
   Duration? _burstStart;
   int? _batchCallback;
   int _total = 0;
@@ -380,6 +381,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _counts.clear();
     _atomic.clear();
     _fadeTogether.clear();
+    _clearFadeAnimations();
     _prepared = false;
   }
 
@@ -404,6 +406,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     }
     _holdRelease?.cancel();
     _ticker?.dispose();
+    _clearFadeAnimations();
     for (final frame in _segmentFrames) {
       frame.dispose();
     }
@@ -445,6 +448,11 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     for (var i = first; i < _rendered.length; i++) {
       if (_starts[i] >= fadingEnd) break;
       if (_rendered[i].isEmpty || _atomic[i]) continue;
+      if (_fadeTogether[i] && _fadeAnimations[i] != null) {
+        final next = Curves.easeOut.transform(_stamps.progressFor(_starts[i]));
+        _fadeAnimations[i]!.setValue(next);
+        if (next < 1.0) continue;
+      }
       _segmentFrames[i].value++;
       streamingMarkdownDiagnostics.frameNotifications += 1;
       streamingMarkdownDiagnostics.notificationsBySegment[i] =
@@ -604,6 +612,11 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _counts.length = reuse;
     _atomic.length = reuse;
     _fadeTogether.length = reuse;
+    _fadeAnimations.removeWhere((index, animation) {
+      if (index < reuse) return false;
+      animation.dispose();
+      return true;
+    });
     _total = reuse == 0 ? 0 : _starts[reuse - 1] + _counts[reuse - 1];
     streamingMarkdownDiagnostics.segmentsReused += reuse;
     if (_reveals &&
@@ -1175,10 +1188,15 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     }
 
     if (_fadeTogether[index] && !_atomic[index]) {
-      return Opacity(
-        opacity: Curves.easeOut.transform(_stamps.progressFor(start)),
-        child: paragraph,
-      );
+      final opacity = Curves.easeOut.transform(_stamps.progressFor(start));
+      if (opacity < 1.0) {
+        final animation = (_fadeAnimations[index] ??= _FadeOpacityAnimation(
+          opacity,
+        ))..setValue(opacity);
+        return FadeTransition(opacity: animation, child: paragraph);
+      }
+      final finished = _fadeAnimations.remove(index);
+      finished?.dispose();
     }
     if (!widget.animate || start < _mountOffset || !_atomic[index]) {
       return paragraph;
@@ -1190,6 +1208,13 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       curve: Curves.easeOutCubic,
       child: paragraph,
     );
+  }
+
+  void _clearFadeAnimations() {
+    for (final animation in _fadeAnimations.values) {
+      animation.dispose();
+    }
+    _fadeAnimations.clear();
   }
 
   Widget _paragraph(List<InlineSpan> spans) {
@@ -1330,6 +1355,40 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       buffer.write(text);
     }
     return buffer.toString();
+  }
+}
+
+/// 轻量单值透明度动画：整段淡入时复用同一个 [FadeTransition] 图层，
+/// 不逐帧重建 `Opacity` 节点。
+class _FadeOpacityAnimation extends Animation<double>
+    with
+        AnimationEagerListenerMixin,
+        AnimationLocalListenersMixin,
+        AnimationLocalStatusListenersMixin {
+  _FadeOpacityAnimation(this._value);
+
+  double _value;
+
+  @override
+  double get value => _value;
+
+  @override
+  AnimationStatus get status =>
+      _value >= 1.0 ? AnimationStatus.completed : AnimationStatus.forward;
+
+  void setValue(double next) {
+    if (_value == next) return;
+    final previousStatus = status;
+    _value = next;
+    notifyListeners();
+    if (status != previousStatus) notifyStatusListeners(status);
+  }
+
+  @override
+  void dispose() {
+    clearListeners();
+    clearStatusListeners();
+    super.dispose();
   }
 }
 

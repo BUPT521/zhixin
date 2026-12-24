@@ -270,17 +270,22 @@ class _DiscussionScrollToBottomButtonState
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onPressed,
-          child: ZhixinLiquidGlass(
-            subtleShadow: true,
-            interactive: true,
-            child: SizedBox(
-              width: 38,
-              height: 38,
-              child: Center(
-                child: Icon(
-                  FLucideIcons.arrowDown,
-                  size: 18,
-                  color: colors.onSurface,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: ZhixinLiquidGlass(
+                subtleShadow: true,
+                interactive: true,
+                child: SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Center(
+                    child: Icon(
+                      FLucideIcons.arrowDown,
+                      size: 18,
+                      color: colors.onSurface,
+                    ),
+                  ),
                 ),
               ),
             ),

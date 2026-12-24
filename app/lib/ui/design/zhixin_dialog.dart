@@ -213,10 +213,13 @@ class ZhixinDialogLayout extends StatelessWidget {
                     ),
                   ),
                   SizedBox(width: space.md),
-                  Wrap(
-                    spacing: space.sm,
-                    runSpacing: space.sm,
-                    children: actions,
+                  Flexible(
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: space.sm,
+                      runSpacing: space.sm,
+                      children: actions,
+                    ),
                   ),
                 ],
               ),

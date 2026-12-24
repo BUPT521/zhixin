@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/question.dart';
+import '../../domain/rules/text.dart';
 import '../design/theme.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_ticks.dart';
@@ -85,7 +86,7 @@ Future<String?> showQuestionPicker(
 
 String _clip(String text, int max) {
   final flat = text.replaceAll(RegExp(r'\s+'), ' ');
-  return flat.length <= max ? flat : '${flat.substring(0, max)}…';
+  return truncateCodePoints(flat, max);
 }
 
 /// 题目候选：按题干与标签在本机过滤，输入变化即时生效。
