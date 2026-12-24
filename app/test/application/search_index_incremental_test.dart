@@ -1486,100 +1486,93 @@ void main() {
     expect(batch.rows['material'], contains(r.corpus.materialB));
   });
 
-  test('快速连续切换模型时 _retiring 串联等待所有旧句柄关闭', () async {
+  test('旧句柄关闭期间从 A 切到 B 再切到 C，跳过已过期的 B', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final events = <String>[];
-    final closeA = Completer<void>();
-    final closeB = Completer<void>();
+    final closing = Completer<void>();
+    final finish = Completer<void>();
+    FixedEmbeddingClient model(String id) => FixedEmbeddingClient(
+      spec: EmbeddingModelSpec(id: id, dim: 4, provider: 'test'),
+      vectors: const {},
+    );
     final service = SearchIndexService(
       repository: EvidenceRepository(rig.db),
-      initialClient: FixedEmbeddingClient(
-        spec: const EmbeddingModelSpec(id: 'mA', dim: 4, provider: 'test'),
-        vectors: const {},
-      ),
+      initialClient: model('A'),
       indexPath: '',
       storeOpener: (spec) async {
         events.add('open:${spec.id}');
-        final gate = switch (spec.id) {
-          'mA' => closeA.future,
-          'mB' => closeB.future,
-          _ => Future<void>.value(),
-        };
         return _DelayedCloseStore(MemoryVectorIndex(spec), () async {
-          events.add('close-start:${spec.id}');
-          await gate;
-          events.add('close-end:${spec.id}');
+          if (spec.id == 'A') {
+            closing.complete();
+            await finish.future;
+          }
+          events.add('close:${spec.id}');
         });
       },
     );
-    addTearDown(service.close);
+    addTearDown(() async {
+      if (!finish.isCompleted) finish.complete();
+      await service.close();
+    });
 
-    // 先打开并释放 A，使 A 进入 _retiring。
-    await service.refresh();
-    service.configure(
-      client: FixedEmbeddingClient(
-        spec: const EmbeddingModelSpec(id: 'mB', dim: 4, provider: 'test'),
-        vectors: const {},
-      ),
+    await service.stats();
+    service.configure(client: model('B'));
+    await closing.future;
+    final stale = expectLater(
+      service.stats(),
+      throwsA(isA<EmbeddingUnavailable>()),
     );
-    // 在 A 尚未关闭完成前就切换到 C；C 打开之前必须等 A 完全关闭。
-    final refreshC = service.refresh();
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-    expect(events, isNot(contains('open:mB')));
-    closeA.complete();
-    await refreshC;
-    expect(events.indexOf('close-end:mA'), lessThan(events.indexOf('open:mB')));
-    closeB.complete();
+    service.configure(client: model('C'));
+    final latest = service.stats();
+    await pumpEventQueue();
+    expect(events, ['open:A']);
+    finish.complete();
+    await stale;
+    await latest;
+    expect(events, ['open:A', 'close:A', 'open:C']);
+  });
 
-    // 验证 A -> B -> C 两条连续关闭都串联等待。
-    final closeA2 = Completer<void>();
-    final closeB2 = Completer<void>();
-    final order = <String>[];
-    final rapid = SearchIndexService(
+  test('换库释放期间统计不能重开索引，重复释放须等同一份句柄关闭', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final closing = Completer<void>();
+    final finish = Completer<void>();
+    var opens = 0;
+    final service = SearchIndexService(
       repository: EvidenceRepository(rig.db),
-      initialClient: FixedEmbeddingClient(
-        spec: const EmbeddingModelSpec(id: 'rA', dim: 4, provider: 'test'),
-        vectors: const {},
-      ),
+      initialClient: FixedEmbeddingClient(spec: _spec, vectors: const {}),
       indexPath: '',
       storeOpener: (spec) async {
-        final gate = switch (spec.id) {
-          'rA' => closeA2.future,
-          'rB' => closeB2.future,
-          _ => Future<void>.value(),
-        };
+        opens++;
         return _DelayedCloseStore(MemoryVectorIndex(spec), () async {
-          order.add('start:${spec.id}');
-          await gate;
-          order.add('end:${spec.id}');
+          if (!closing.isCompleted) closing.complete();
+          await finish.future;
         });
       },
     );
-    addTearDown(rapid.close);
-    await rapid.refresh();
-    rapid.configure(
-      client: FixedEmbeddingClient(
-        spec: const EmbeddingModelSpec(id: 'rB', dim: 4, provider: 'test'),
-        vectors: const {},
-      ),
+    addTearDown(() async {
+      if (!finish.isCompleted) finish.complete();
+      await service.close();
+    });
+
+    await service.stats();
+    final first = service.release();
+    await closing.future;
+    var released = false;
+    final second = service.release().then((_) => released = true);
+    await expectLater(
+      service.stats(),
+      throwsA(isA<VectorStoreClosedException>()),
     );
-    await Future<void>.delayed(Duration.zero);
-    // 立即用新实例打开 rB（实际上等待 rA），再直接切到 rC；
-    // 然后通过 closeA2 完成验证。
-    final openR = rapid.refresh();
-    closeA2.complete();
-    await openR;
-    rapid.configure(
-      client: FixedEmbeddingClient(
-        spec: const EmbeddingModelSpec(id: 'rC', dim: 4, provider: 'test'),
-        vectors: const {},
-      ),
-    );
-    final openRC = rapid.refresh();
-    closeB2.complete();
-    await openRC;
-    expect(order, ['start:rA', 'end:rA', 'start:rB', 'end:rB']);
+    await pumpEventQueue();
+    expect(released, isFalse);
+    expect(opens, 1);
+    finish.complete();
+    await first;
+    await second;
+    await service.stats();
+    expect(opens, 2);
   });
 
   test('增量刷新对任意来源正文为空时都删除旧索引条目', () async {

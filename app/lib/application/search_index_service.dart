@@ -194,6 +194,7 @@ class SearchIndexService {
 
   final _StoreHandle _storeHandle = _StoreHandle();
   Future<void>? _closing;
+  Future<void>? _releasing;
   Future<void>? _retiring;
   int _generation = 0;
   bool _closed = false;
@@ -295,6 +296,8 @@ class SearchIndexService {
     EmbeddingModelSpec spec,
   ) async {
     _requireCurrent(generation);
+    // 换库期间，设置页统计等不经过数据库读锁的请求也不能重开同一路径。
+    if (_releasing != null) throw const VectorStoreClosedException();
     final current = _storeHandle.store;
     if (current != null &&
         !current.closed &&
@@ -1200,13 +1203,16 @@ class SearchIndexService {
     );
   }
 
-  Future<void> release() async {
-    if (_closed) return;
+  Future<void> release() {
+    final pending = _closing ?? _releasing;
+    if (pending != null) return pending;
     _invalidateOperations();
     _catchUpPending = false;
     final store = _storeHandle.store;
     _lastRefresh = null;
-    await _closeHandle(_storeHandle, store);
+    return _releasing = _closeHandle(_storeHandle, store).whenComplete(() {
+      _releasing = null;
+    });
   }
 
   Future<void> _closeHandle(_StoreHandle handle, VectorStore? store) async {
@@ -1257,7 +1263,7 @@ class SearchIndexService {
     _closed = true;
     _invalidateOperations();
     final store = _storeHandle.store;
-    final next = _closing = _closeHandle(_storeHandle, store);
+    final next = _closing = _releasing ?? _closeHandle(_storeHandle, store);
     _client?.dispose();
     _client = null;
     return next;
