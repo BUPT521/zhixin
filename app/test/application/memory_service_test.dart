@@ -17,6 +17,68 @@ MemoryService _service(TestRig rig, {ActionReceiptRepository? receipts}) =>
     );
 
 void main() {
+  test('从旧列表延长有效期时保留新内容与固定状态，撤销只还原有效期', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final receipts = ActionReceiptRepository(rig.db);
+    final memories = MemoryRepository(rig.db);
+    final service = _service(rig, receipts: receipts);
+    final expired = DateTime.utc(2025);
+    final id = await memories.create(content: '旧内容', validUntil: expired);
+    final old = (await memories.byId(id))!;
+    await memories.updateContent(
+      id,
+      content: '新内容',
+      isPinned: true,
+      validUntil: expired,
+    );
+    final result = await service.save(
+      old,
+      content: old.content,
+      validUntil: DateTime.utc(2030),
+    );
+    final saved = (await memories.byId(id))!;
+    expect(saved.content, '新内容');
+    expect(saved.isPinned, isTrue);
+    expect(saved.validUntil!.toUtc(), DateTime.utc(2030));
+    await UndoService(
+      receipts: receipts,
+      transactions: rig.transactions,
+    ).undoReceipt(result.receiptId!);
+    final restored = (await memories.byId(id))!;
+    expect(restored.content, '新内容');
+    expect(restored.isPinned, isTrue);
+    expect(restored.validUntil!.toUtc(), expired);
+  });
+
+  test('同一字段出现不同修改时不覆盖新内容或有效期，不产生回执', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final receipts = ActionReceiptRepository(rig.db);
+    final memories = MemoryRepository(rig.db);
+    final service = _service(rig, receipts: receipts);
+    final id = await memories.create(content: '原文');
+    final old = (await memories.byId(id))!;
+    await memories.updateContent(
+      id,
+      content: '新内容',
+      validUntil: DateTime.utc(2030),
+    );
+    expect((await service.save(old, content: '另一份修改')).changed, isFalse);
+    expect(
+      (await service.save(
+        old,
+        content: old.content,
+        validUntil: DateTime.utc(2031),
+      )).changed,
+      isFalse,
+    );
+    final current = (await memories.byId(id))!;
+    expect(current.content, '新内容');
+    expect(current.validUntil!.toUtc(), DateTime.utc(2030));
+    expect(await receipts.active(), isEmpty);
+  });
+
   test('修改记忆原地改写：固定标记跟库一致，撤销后回到旧内容', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

@@ -110,31 +110,45 @@ class MemoryService {
   }) {
     final text = content.trim();
     if (text.isEmpty) throw const UserFailure('记忆内容不能为空');
-    final nextPinned = isPinned ?? memory.isPinned;
+    final editsText = text != memory.content;
+    final editsExpiry = !_sameValidUntil(memory.validUntil, validUntil);
     return transactions.run((txn) async {
       final current = await repository.byId(memory.id, transaction: txn);
       if (current == null) throw const UserFailure('这条记忆已不存在');
-      if (current.content == text &&
-          current.isPinned == nextPinned &&
-          _sameValidUntil(current.validUntil, validUntil)) {
+      // 查找结果或编辑弹窗可能早于最近一次同步，未编辑的字段沿用库中现值。
+      if ((editsText &&
+              current.content != memory.content &&
+              current.content != text) ||
+          (editsExpiry &&
+              !_sameValidUntil(current.validUntil, memory.validUntil) &&
+              !_sameValidUntil(current.validUntil, validUntil))) {
+        return const WriteResult.skipped('这条记忆已在别处修改，请核对最新内容后再编辑');
+      }
+      final nextText = editsText ? text : current.content;
+      final nextPinned = isPinned != null && isPinned != memory.isPinned
+          ? isPinned
+          : current.isPinned;
+      final nextExpiry = editsExpiry ? validUntil : current.validUntil;
+      final changed = {
+        if (current.content != nextText) 'content',
+        if (current.isPinned != nextPinned) 'is_pinned',
+        if (!_sameValidUntil(current.validUntil, nextExpiry)) 'valid_until',
+      };
+      if (changed.isEmpty) {
         return const WriteResult.skipped('这条记忆没有变化');
       }
       final undo = UndoChanges(txn);
-      await undo.capture(
-        'memory',
-        memory.id,
-        only: {'content', 'is_pinned', 'valid_until'},
-      );
+      await undo.capture('memory', memory.id, only: changed);
       await repository.updateContent(
         memory.id,
-        content: text,
+        content: nextText,
         isPinned: nextPinned,
-        validUntil: validUntil,
+        validUntil: nextExpiry,
         transaction: txn,
       );
       await receipts?.create(
         actionKind: 'edit_memory',
-        summary: '编辑记忆：$text',
+        summary: '编辑记忆：$nextText',
         undoPayloadJson: await undo.encode(),
         transaction: txn,
       );

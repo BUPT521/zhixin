@@ -89,6 +89,7 @@ Future<bool> editMemory(
     if (!context.mounted) return false;
     if (!writeResult.changed) {
       showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
+      await reload?.call();
       return false;
     }
     showMemoryReceipt(
@@ -179,6 +180,7 @@ Future<bool> restoreMemory(
     if (!context.mounted) return false;
     if (!writeResult.changed) {
       showToast(context, writeResult.skippedReason ?? '这条记忆没有变化');
+      await reload?.call();
       return false;
     }
     showMemoryReceipt(
