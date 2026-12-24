@@ -250,7 +250,7 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     final table = _tableHintFromSql(sql);
     return _write((executor) async {
       final result = await executor.execute(sql, arguments);
-      if (table != null) _currentTouched?.add(table);
+      if (table != null && result != 0) _currentTouched?.add(table);
       return result;
     });
   }

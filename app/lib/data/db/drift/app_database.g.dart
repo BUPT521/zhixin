@@ -7314,12 +7314,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<int>('_c0'));
   }
 
-  Future<int> setSyncClock(String latestMs) {
-    return customUpdate(
-      'UPDATE app_meta SET value = ?1 WHERE "key" = \'hlc_last_ms\'',
-      variables: [Variable<String>(latestMs)],
+  Future<int> setSyncClock(String latestMs, String stamp) {
+    return customInsert(
+      'INSERT INTO app_meta ("key", value, updated_at) VALUES (\'hlc_last_ms\', ?1, ?2) ON CONFLICT ("key") DO UPDATE SET value = max(CAST(app_meta.value AS INTEGER), CAST(excluded.value AS INTEGER)), updated_at = excluded.updated_at',
+      variables: [Variable<String>(latestMs), Variable<String>(stamp)],
       updates: {this.appMeta},
-      updateKind: UpdateKind.update,
     );
   }
 

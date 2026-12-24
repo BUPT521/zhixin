@@ -196,4 +196,63 @@ void main() {
       reason: '旧表不在同步表与本地辅助表里，引用核对直接跳过',
     );
   });
+
+  test('setSyncClock 在缺少 hlc_last_ms 时插入，且不回退已领先的本机时钟', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final future = DateTime.utc(2028, 1, 1);
+    final futureMs = future.millisecondsSinceEpoch;
+    final earlierMs = DateTime.utc(2027, 6, 1).millisecondsSinceEpoch;
+
+    await db.writeGenerated(
+      (drift) => drift.setSyncClock('$futureMs', future.toIso8601String()),
+    );
+    expect(
+      await db.selectGenerated(
+        (drift) => drift.appMetaValue('hlc_last_ms').getSingleOrNull(),
+      ),
+      '$futureMs',
+    );
+
+    await db.writeGenerated(
+      (drift) => drift.setSyncClock('$earlierMs', future.toIso8601String()),
+    );
+    expect(
+      await db.selectGenerated(
+        (drift) => drift.appMetaValue('hlc_last_ms').getSingleOrNull(),
+      ),
+      '$futureMs',
+    );
+  });
+
+  test('链接指向缺少 id 列的本地辅助表时跳过核对，不回滚同步页', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    await db.execute(
+      'INSERT INTO link '
+      '(id, kind, source_table, source_id, target_table, target_id, created_at, updated_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        'aux-link',
+        'about',
+        'app_meta',
+        'hlc_last_ms',
+        'sync_outbox',
+        'row-1',
+        _time,
+        _time,
+      ],
+    );
+
+    final repository = SyncRepository(db);
+    await repository.applyPage(
+      _finalPage(1, [_remoteTag(1)]),
+      after: 0,
+      generation: 1,
+      checkIdentity: () {},
+    );
+
+    expect(await repository.cursor(), (lastSeq: 1, generation: 1));
+    expect((await repository.conflicts()).items, isEmpty);
+  });
 }

@@ -555,7 +555,9 @@ class SyncRepository {
       }
       // 未命中本机行的墓碑也要参与比较，避免慢时钟重建同一主键时输给墓碑。
       if (latestMs > txn.now.millisecondsSinceEpoch) {
-        await txn.executor.writeGenerated((db) => db.setSyncClock('$latestMs'));
+        await txn.executor.writeGenerated(
+          (db) => db.setSyncClock('$latestMs', txn.stamp),
+        );
       }
       if (page.hasMore
           ? (seq == after || seq >= page.head)
@@ -636,6 +638,14 @@ class SyncRepository {
           .putIfAbsent(table, () => {})
           .putIfAbsent(id, () => [])
           .add(linkId);
+    }
+    // 只有带 `id` 列的表才有主键可核对；清单里的本机辅助表 `app_meta` 与
+    // `sync_outbox` 没有这一列。
+    for (final table in byTable.keys.toList()) {
+      final info = await txn.executor.rawQuery(
+        'PRAGMA table_info(${quoteSqlName(table)})',
+      );
+      if (!info.any((column) => column['name'] == 'id')) byTable.remove(table);
     }
     for (final entry in byTable.entries) {
       final ids = entry.value.keys.toList(growable: false);
