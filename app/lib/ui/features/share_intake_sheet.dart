@@ -501,6 +501,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
       widget.payload.imagePaths.take(kCaptureLimit).toList(growable: false);
 
   void _openDiscussion() {
+    if (_saving) return;
     Navigator.of(context)
         .pop(_ShareToDiscussion(text: _fullText, imagePaths: _usableImages));
   }
@@ -575,7 +576,12 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope<_ShareIntakeOutcome>(
+    canPop: !_saving,
+    child: _buildContent(context),
+  );
+
+  Widget _buildContent(BuildContext context) {
     final theme = context.zhixin;
     final payload = widget.payload;
     final textDoc = widget.textDocument;

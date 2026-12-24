@@ -4,6 +4,7 @@
 // 里被用户关掉。这些出口都不写材料、不留下临时副本，并且要说明为什么没有导入。
 // 这里直接调 handleIncomingShare，把每种负载单独走一遍。
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -225,6 +226,46 @@ void main() {
     expect(find.text('分享到知新'), findsNothing);
     expect(probe.result, isFalse, reason: '直接关掉面板什么也不导入');
     expect(await materialCount(tester), 0);
+  });
+
+  testWidgets('分享正文写入期间按返回不会误报取消，保存后只新增一份材料', (tester) async {
+    await pumpShareHost(
+      tester,
+      const SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'saving-share',
+        text: '等待写入的分享正文',
+      ),
+    );
+    await receive(tester);
+    await pumpUntil(tester, find.text('分享到知新'));
+
+    late Completer<void> release;
+    late Future<void> lock;
+    await tester.runAsync(() async {
+      final entered = Completer<void>();
+      release = Completer<void>();
+      lock = scope!.testing.gate.exclusive(() {
+        entered.complete();
+        return release.future;
+      });
+      await entered.future;
+    });
+    try {
+      await tapSheetAction(tester, '导入为材料');
+      await tester.binding.handlePopRoute();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('分享到知新'), findsOneWidget);
+      expect(probe.finished, isFalse);
+    } finally {
+      release.complete();
+      await tester.runAsync(() => lock);
+    }
+    await pumpUntilFinished(tester);
+    await settleFrames(tester, scope);
+    expect(probe.result, isTrue);
+    expect(await materialCount(tester), 1);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('文本文件分享带入新讨论时只预填编辑框，不改材料库', (tester) async {
