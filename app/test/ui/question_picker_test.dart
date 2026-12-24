@@ -16,19 +16,38 @@ void main() {
         theme: zhixinTheme,
         builder: (context, child) =>
             forui.FTheme(data: zhixinForuiTheme, child: child!),
-        home: Scaffold(body: QuestionPicker(questions: questions)),
+        home: const Scaffold(body: SizedBox()),
       ),
     );
+    final result = chooseDuplicateQuestion(
+      tester.element(find.byType(Scaffold)),
+      questions,
+      '求函数极限',
+    );
+    await tester.pumpAndSettle();
     final last = find.byKey(
       const ValueKey('question-picker-q-499'),
       skipOffstage: false,
     );
     expect(find.byKey(const ValueKey('question-picker-q-0')), findsOneWidget);
     expect(last, findsNothing);
+    final list = find.byKey(const ValueKey('question-picker-list'));
+    await tester.drag(list, const Offset(0, -250));
+    await tester.pumpAndSettle();
+    await tester.drag(list, const Offset(0, -250));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('question-picker-q-0')).hitTestable(),
+      findsNothing,
+    );
+    expect(find.byType(EditableText).hitTestable(), findsOneWidget);
     await tester.enterText(find.byType(EditableText), '第499题');
     await tester.pumpAndSettle();
     expect(last, findsOneWidget);
     expect(find.byKey(const ValueKey('question-picker-q-0')), findsNothing);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(await result, 'q-499');
   });
 
   testWidgets('选原题面板按题干在本机过滤，点按返回题目编号', (tester) async {

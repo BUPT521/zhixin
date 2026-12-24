@@ -26,6 +26,7 @@ Future<String?> chooseDuplicateQuestion(
     subtitle:
         '“${_clip(stem.trim().isEmpty ? "图片题目" : stem, 30)}”与以下题目同图或题干相同。选原题继续作答，原题内容不变，本次题图、出处和解法不另存。',
     detents: largeSheetDetents,
+    primaryList: true,
     builder: (sheet) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -80,6 +81,7 @@ Future<String?> showQuestionPicker(
         ? '只为原题新增一次作答，原题的题干与历次解法不变。'
         : '对照“${_clip(stem, 24)}”选原题；只新增一次作答，原题的题干与历次解法不变。',
     detents: largeSheetDetents,
+    primaryList: true,
     builder: (_) => QuestionPicker(questions: questions),
   );
 }
@@ -147,6 +149,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
         Flexible(
           child: matches.isEmpty
               ? SingleChildScrollView(
+                  primary: true,
                   child: EmptyState(
                     icon: FLucideIcons.searchX,
                     title: '没有找到匹配的题目',
@@ -164,6 +167,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
                 )
               : ListView.builder(
                   key: const ValueKey('question-picker-list'),
+                  primary: true,
                   shrinkWrap: true,
                   padding: EdgeInsets.zero,
                   itemCount: matches.length,

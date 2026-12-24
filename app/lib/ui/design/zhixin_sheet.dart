@@ -27,6 +27,8 @@ const largeSheetDetents = [0.72, 0.92];
 /// 面板有自己的标题时传 [title]：标题与页名同档，下面可以再给一句 [subtitle]，
 /// 右侧的 [trailing] 放这一张面板自己的动作（例如“清除”）。标题、说明与动作都
 /// 留在面板顶部，不随内容滚动；内容与它们的左右边距都取 `space.page`。
+/// 长列表可设 [primaryList] 并使用 primary 的滚动视图，直接接收拖拽控制器，
+/// 避免外层滚动容器给列表无限高度，导致全部候选一次构建。
 Future<T?> showZhixinSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -35,6 +37,7 @@ Future<T?> showZhixinSheet<T>({
   Widget? trailing,
   List<double>? detents,
   double? initialDetent,
+  bool primaryList = false,
 }) {
   ZhixinHaptics.light();
   const motion = ZhixinMotion();
@@ -104,6 +107,7 @@ Future<T?> showZhixinSheet<T>({
               minSize: sorted.first,
               maxSize: sorted.last,
               initialSize: initial,
+              primaryList: primaryList,
               builder: builder,
             );
           },
@@ -171,6 +175,7 @@ class _DetentsSheetHost extends StatefulWidget {
     required this.minSize,
     required this.maxSize,
     required this.initialSize,
+    required this.primaryList,
     required this.builder,
   });
 
@@ -181,6 +186,7 @@ class _DetentsSheetHost extends StatefulWidget {
   final double minSize;
   final double maxSize;
   final double initialSize;
+  final bool primaryList;
   final WidgetBuilder builder;
 
   @override
@@ -347,14 +353,29 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
             trailing: widget.trailing,
             onHandleDragUpdate: _onHandleDragUpdate,
             onHandleDragEnd: _onHandleDragEnd,
-            child: SingleChildScrollView(
-              controller: scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              child: widget.builder(dragContext),
-            ),
+            child: _scrollBody(scrollController, widget.builder(dragContext)),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _scrollBody(ScrollController controller, Widget child) {
+    Widget scrollAll() => SingleChildScrollView(
+      controller: controller,
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: child,
+    );
+    if (!widget.primaryList) return scrollAll();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 横屏或大字号下留不出列表空间时，允许输入框和操作按钮一起滚动。
+        if (constraints.maxHeight <
+            MediaQuery.textScalerOf(context).scale(180)) {
+          return scrollAll();
+        }
+        return PrimaryScrollController(controller: controller, child: child);
+      },
     );
   }
 }
