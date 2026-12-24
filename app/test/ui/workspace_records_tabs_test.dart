@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/app_services.dart';
@@ -204,6 +206,62 @@ void main() {
     expect(find.text('替身装上之前的讨论'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
+  });
+
+  testWidgets('换标签等待首屏时不显示旧题目或提前判定讨论为空', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    final goal = (await tester.runAsync(() async {
+      final goal = await scope!.testing.tasks.createGoal(title: '力学');
+      await scope!.chat.learning.capture(stem: '其他标签下的题目');
+      await scope!.chat.learning.capture(stem: '力学题目', goalId: goal);
+      final id = await scope!.chat.discussion.createConversation(
+        title: '力学讨论',
+        goalId: goal,
+      );
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '受力分析',
+      );
+      return goal;
+    }))!;
+    await settle(tester);
+    await openLibrary(tester);
+    await pumpUntil(tester, find.text('力学讨论'));
+    await selectTab(tester, recordsTabQuestions);
+    await pumpUntil(tester, find.text('其他标签下的题目'));
+
+    late Completer<void> release;
+    late Future<void> lock;
+    await tester.runAsync(() async {
+      final entered = Completer<void>();
+      release = Completer<void>();
+      lock = scope!.testing.gate.exclusive(() {
+        entered.complete();
+        return release.future;
+      });
+      await entered.future;
+    });
+    try {
+      await tester.tap(goalChip(goal));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('其他标签下的题目'), findsNothing);
+      expect(find.byType(ListSkeleton), findsWidgets);
+      await tester.tap(find.text(recordsTabDiscussions).hitTestable());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('这个标签下还没有讨论'), findsNothing);
+      expect(find.byType(ListSkeleton), findsWidgets);
+    } finally {
+      release.complete();
+      await tester.runAsync(() => lock);
+    }
+    await pumpUntil(tester, find.text('力学讨论'));
+    await selectTab(tester, recordsTabQuestions);
+    await pumpUntil(tester, find.text('力学题目'));
+    expect(find.text('其他标签下的题目'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('标签与题目标签筛选可以叠加，行内清除只清行内条件、保留选中的标签', (tester) async {

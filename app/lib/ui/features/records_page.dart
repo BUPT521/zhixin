@@ -446,9 +446,11 @@ class _RecordsPageState extends State<RecordsPage>
       }
       if (match != null) {
         _pendingGoalTitle = null;
-        _goalId = match.id;
+        final previousGoal = _goalId;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _goalId == match!.id) _reload();
+          if (!mounted || _goalId != previousGoal) return;
+          _goalId = match!.id;
+          _reload();
         });
         return;
       }
@@ -459,9 +461,11 @@ class _RecordsPageState extends State<RecordsPage>
         !view.goals.any(
           (goal) => goal.id == _goalId && goal.active && goal.isPinned,
         )) {
-      _goalId = null;
+      final previousGoal = _goalId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _reload();
+        if (!mounted || _goalId != previousGoal) return;
+        _goalId = null;
+        _reload();
       });
     }
   }
@@ -1292,6 +1296,8 @@ class _RecordsPageState extends State<RecordsPage>
         _noticeLine(theme, _notice, _reloadQuestions),
         Expanded(
           child: LiveView<RecordsView>(
+            // 只有同一组条件下的续读可以沿用旧题目，换筛选后旧行不应再能点开。
+            key: ValueKey((_questionFilter, _due)),
             stream: _stream,
             onData: _onQuestions,
             onError: _onQuestionsError,
@@ -2122,6 +2128,8 @@ class _RecordsPageState extends State<RecordsPage>
         }),
         Expanded(
           child: LiveView<RecordsView>(
+            // 换标签时分页列表已清空，等新标签的第一页到达再判断是否为空。
+            key: ValueKey(_discussionFilter),
             stream: _discussionStream,
             onData: _onDiscussions,
             onError: _onDiscussionsError,
