@@ -135,6 +135,7 @@ class _LearningPageState extends State<LearningPage>
 
   /// 草稿的保存状态：最近一次落库的草稿、是否正在保存、是否失败。
   AnswerDraft _lastSavedDraft = const AnswerDraft();
+  Future<bool>? _savingDraft;
   DraftSaveStatus _draftSaveState = DraftSaveStatus.idle;
   bool _draftSaveFailed = false;
   bool _applyingDraft = false;
@@ -296,7 +297,9 @@ class _LearningPageState extends State<LearningPage>
 
   /// 把未提交的尝试读回草稿；同一条尝试上的修改不覆盖用户正在写的内容。
   void _applyDraft(Attempt? attempt, {bool force = false}) {
-    if (!force && attempt?.id == _draftAttemptId) return;
+    if (!force && (attempt?.id == _draftAttemptId || _savingDraft != null)) {
+      return;
+    }
     _autoSaveTimer?.cancel();
     _draftAttemptId = attempt?.id;
     final draft = AnswerDraft.from(attempt);
@@ -388,7 +391,8 @@ class _LearningPageState extends State<LearningPage>
     return [for (final hash in _draftImageHashes) paths.resolveImage(hash)];
   }
 
-  bool get _hasPendingDraft => _draft != _lastSavedDraft;
+  bool get _hasPendingDraft =>
+      _savingDraft != null || _draft != _lastSavedDraft;
 
   void _onDraftFocusChanged() {
     final focused = _draftFocus.hasFocus;
@@ -430,9 +434,15 @@ class _LearningPageState extends State<LearningPage>
   }
 
   /// 保存整份草稿；检查、提示、提交、离开与暂停前都先调用它。
-  Future<bool> _saveDraft({bool notify = false}) async {
-    final draft = _draft;
-    if (draft == _lastSavedDraft) {
+  Future<bool> _saveDraft({bool notify = false}) {
+    // 返回和提交必须等正在进行的自动保存结束，避免旧内容最后才写入。
+    return _savingDraft ??= _writeDraft(notify).whenComplete(() {
+      _savingDraft = null;
+    });
+  }
+
+  Future<bool> _writeDraft(bool notify) async {
+    if (_draft == _lastSavedDraft) {
       if (mounted) {
         final next = _lastSavedDraft.hasContent
             ? DraftSaveStatus.saved
@@ -447,17 +457,23 @@ class _LearningPageState extends State<LearningPage>
     final service = AppScope.of(context).chat.learning;
     try {
       final attempt = await service.openAttempt(widget.questionId);
-      await service.saveDraft(
-        attemptId: attempt.id,
-        draftText: _answerDraft.text,
-        approach: _solutionDraft.text,
-        imageHashes: _draftImageHashes,
-      );
+      // 写入期间用户仍可修改或清空草稿，按每次实际写入的快照核对最新内容。
+      while (mounted && _draft != _lastSavedDraft) {
+        final draft = _draft;
+        await service.saveDraft(
+          attemptId: attempt.id,
+          draftText: draft.answer,
+          approach: draft.solution,
+          imageHashes: draft.images,
+        );
+        _lastSavedDraft = draft;
+      }
       if (!mounted) return true;
       setState(() {
         _draftAttemptId = attempt.id;
-        _lastSavedDraft = draft;
-        _draftSaveState = DraftSaveStatus.saved;
+        _draftSaveState = _lastSavedDraft.hasContent
+            ? DraftSaveStatus.saved
+            : DraftSaveStatus.idle;
         if (_draftSaveFailed) {
           _draftSaveFailed = false;
           if (_failure != null && !_failureIsHelp) {

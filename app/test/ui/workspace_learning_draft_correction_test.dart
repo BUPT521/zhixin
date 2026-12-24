@@ -1,12 +1,52 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/app_services.dart';
+import 'package:zhixin/application/learning_service.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
 import 'workspace_support.dart';
+
+/// 等用户第二次编辑后再放行第一次写入。
+class _HeldDraftService extends LearningService {
+  _HeldDraftService(LearningService inner)
+    : super(
+        questions: inner.questions,
+        attempts: inner.attempts,
+        conversations: inner.conversations,
+        memories: inner.memories,
+        receipts: inner.receipts,
+        tasks: inner.tasks,
+        ai: inner.ai,
+        context: inner.context,
+        runtime: inner.runtime,
+        transactions: inner.transactions,
+      );
+
+  final release = Completer<void>();
+  final writes = <String>[];
+
+  @override
+  Future<void> saveDraft({
+    required String attemptId,
+    required String draftText,
+    String approach = '',
+    List<String> imageHashes = const [],
+  }) async {
+    writes.add(draftText);
+    if (writes.length == 1) await release.future;
+    await super.saveDraft(
+      attemptId: attemptId,
+      draftText: draftText,
+      approach: approach,
+      imageHashes: imageHashes,
+    );
+  }
+}
 
 /// 题目页在“写草稿”与“订正”两种状态之间的切换，以及草稿里的作答图片。
 void main() {
@@ -35,6 +75,50 @@ void main() {
   }
 
   Finder questionCard() => find.byKey(const ValueKey('learning-question-card'));
+
+  testWidgets('自动保存中清空草稿再返回，等清空结果落库才退出', (tester) async {
+    await openApp(tester);
+    final current = scope!.services;
+    final questionId = (await tester.runAsync(
+      () => current.chat.learning.capture(stem: '清空未完成的草稿'),
+    ))!;
+    final service = _HeldDraftService(current.chat.learning);
+    scope!.testing.replaceServices(
+      AppServices(
+        chat: ChatServices(
+          discussion: current.chat.discussion,
+          learning: service,
+          context: current.chat.context,
+        ),
+        study: current.study,
+        library: current.library,
+        memory: current.memory,
+        settings: current.settings,
+        data: current.data,
+        account: current.account,
+      ),
+    );
+    await pushLearning(tester, LearningPage(questionId: questionId));
+    await tester.enterText(draftField(), '已经撤回的答案');
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    expect(service.writes, ['已经撤回的答案']);
+
+    await tester.enterText(draftField(), '');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(find.text('保存中…'), findsOneWidget);
+    expect(service.writes, hasLength(1));
+
+    service.release.complete();
+    await settle(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    expect(service.writes, ['已经撤回的答案', '']);
+    final view = await tester.runAsync(() => service.loadQuestion(questionId));
+    expect(view!.openAttempt!.answerText, isEmpty);
+  });
 
   testWidgets('没写答案也没有图片时提交被拦下，补上答案才进入订正', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
