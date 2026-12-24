@@ -89,6 +89,9 @@ class StudySurface {
         _invoke<void>('desk', {
           'todo': counts.todo,
           'due': [for (final at in counts.dueAt) at.millisecondsSinceEpoch],
+          'linkedDue': [
+            for (final at in counts.linkedDueAt) at.millisecondsSinceEpoch,
+          ],
         }),
       ),
       onError: (Object _) {},

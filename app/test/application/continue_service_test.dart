@@ -6,6 +6,8 @@ import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
+import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -87,6 +89,35 @@ void main() {
     expect(
       head.map((entry) => entry.id).toList(),
       all.take(3).map((entry) => entry.id).toList(),
+    );
+  });
+
+  test('桌面计数只合并同一道到期题的一项待办，其他待办与首屏一致', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final now = DateTime.utc(2026, 11, 10, 9);
+    final activity = NowActivity(
+      todoItems: const [
+        PlanItem(id: 'a', title: '重做', questionId: 'q'),
+        PlanItem(id: 'b', title: '整理思路', questionId: 'q'),
+        PlanItem(id: 'c', title: '阅读讲义'),
+      ],
+      dueQuestions: [Question(id: 'q', nextReviewAt: now)],
+    );
+    final service = ContinueService(
+      conversations: ConversationRepository(db),
+      activity: _noActivity,
+      upcoming: () async => activity,
+      runtime: testRuntime(policy: () => TimePolicy(clock: () => now)),
+    );
+
+    final counts = await service.watchDesk().first;
+    expect(counts.dueAt, [now]);
+    expect(counts.todo, 3);
+    expect(counts.linkedDueAt, [now]);
+    expect(
+      counts.todo - counts.linkedDueAt.length + counts.dueAt.length,
+      activity.todoRows.length,
     );
   });
 

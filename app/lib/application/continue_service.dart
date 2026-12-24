@@ -26,10 +26,17 @@ class NowHome {
 
 /// 桌面小组件用的计数：只有数量与到期时刻，不含标题、正文与编号。
 class DeskCounts {
-  const DeskCounts({required this.todo, required this.dueAt});
+  const DeskCounts({
+    required this.todo,
+    required this.dueAt,
+    required this.linkedDueAt,
+  });
 
-  /// 没有关联到期题的未完成待办数。
+  /// 全部未完成的人工待办，桌面刷新时才扣除已到期的关联题。
   final int todo;
+
+  /// 有人工待办的复习题到期时刻，同题只记录一次。
+  final List<DateTime> linkedDueAt;
 
   /// 已经到期与 [ContinueService.deskHorizon] 之内将要到期的复习时刻，升序。
   final List<DateTime> dueAt;
@@ -95,12 +102,13 @@ class ContinueService {
 
   Future<DeskCounts> _loadDesk() async {
     final current = await (_upcoming ?? activity)();
-    final dueIds = {for (final question in current.dueQuestions) question.id};
+    final linked = {for (final item in current.todoItems) ?item.questionId};
     return DeskCounts(
-      // 关联了复习题的待办与那道题算同一件事，与首屏去重一致。
-      todo: current.todoItems
-          .where((item) => !dueIds.contains(item.questionId))
-          .length,
+      todo: current.todoItems.length,
+      linkedDueAt: [
+        for (final question in current.dueQuestions)
+          if (linked.contains(question.id)) ?question.nextReviewAt,
+      ]..sort(),
       dueAt: [
         for (final question in current.dueQuestions) ?question.nextReviewAt,
       ]..sort(),

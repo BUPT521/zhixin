@@ -105,6 +105,7 @@ class StudySurface(private val activity: MainActivity) {
                             activity,
                             call.argument<Number>("todo")?.toInt() ?: 0,
                             call.argument<List<Number>>("due").orEmpty().map { it.toLong() },
+                            call.argument<List<Number>>("linkedDue").orEmpty().map { it.toLong() },
                         )
                         result.success(null)
                     }

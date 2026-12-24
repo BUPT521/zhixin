@@ -163,7 +163,7 @@ void main() {
     await openApp(tester);
     Map<Object?, Object?> desk() =>
         calls.lastWhere((call) => call.method == 'desk').arguments as Map;
-    expect(desk(), {'todo': 0, 'due': <int>[]});
+    expect(desk(), {'todo': 0, 'due': <int>[], 'linkedDue': <int>[]});
 
     final now = DateTime.now().toUtc();
     final overdue = now.subtract(const Duration(days: 1));
@@ -177,15 +177,20 @@ void main() {
       );
       // 关联了到期题的待办与那道题只算一件事。
       await repositories.tasks.createItem(title: '重做', questionId: question);
-      await repositories.questions.create(stem: '明天', nextReviewAt: tomorrow);
+      final future = await repositories.questions.create(
+        stem: '明天',
+        nextReviewAt: tomorrow,
+      );
+      await repositories.tasks.createItem(title: '今天先复习', questionId: future);
       await repositories.questions.create(
         stem: '超出范围',
         nextReviewAt: now.add(const Duration(days: 60)),
       );
     });
     await settle(tester);
-    expect(desk().keys, unorderedEquals(['todo', 'due']));
-    expect(desk()['todo'], 1);
+    expect(desk().keys, unorderedEquals(['todo', 'due', 'linkedDue']));
+    expect(desk()['todo'], 3);
+    expect(desk()['linkedDue'], desk()['due']);
     final due = (desk()['due']! as List).cast<int>();
     expect(due, hasLength(2));
     expect(due.first, closeTo(overdue.millisecondsSinceEpoch, 1000));
