@@ -42,6 +42,7 @@ void main() {
     await writeFile('$dbPath-shm');
     await writeFile('$dbPath.incoming');
     await writeFile(p.join(root.path, 'question_images', 'a.jpg'));
+    await writeFile(p.join(root.path, 'pdf_page_images', 'interrupted.tmp'));
     await writeFile(
       p.join(root.path, 'vector_index', 'abc123', 'seg_0', 'data'),
     );
@@ -63,6 +64,10 @@ void main() {
       isFalse,
     );
     expect(Directory(p.join(root.path, 'vector_index')).existsSync(), isFalse);
+    expect(
+      Directory(p.join(root.path, 'pdf_page_images')).existsSync(),
+      isFalse,
+    );
     expect(
       Directory(p.join(root.path, '.restore-1700000000000')).existsSync(),
       isFalse,

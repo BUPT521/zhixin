@@ -361,7 +361,12 @@ class IsolateVectorStore implements VectorStore {
     _draining.add(this);
     // 关闭回执与退出通知可能乱序，只以退出通知为准。原生调用不可抢占，
     // 超时后保留关闭命令和退出监听，等查询返回后由原线程释放原生句柄。
-    _commands.send(CloseRequest(_nextId++).encode());
+    try {
+      _commands.send(CloseRequest(_nextId++).encode());
+    } catch (_) {
+      // 命令端口已不可用时不再提前抛出，仍等待退出通知完成释放。
+      _failPending(const VectorStoreClosedException());
+    }
     try {
       await _exited.future.timeout(_closeTimeout);
     } on TimeoutException {

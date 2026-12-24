@@ -725,8 +725,9 @@ bool fts_params_match(const zvec_field_schema_t* field,
     return false;
   }
   bool ok = true;
-  if (spec.tokenizer != nullptr && tokenizer != nullptr &&
-      lower_ascii(spec.tokenizer) != lower_ascii(tokenizer)) {
+  if (spec.tokenizer != nullptr &&
+      (tokenizer == nullptr ||
+       lower_ascii(spec.tokenizer) != lower_ascii(tokenizer))) {
     *error = std::string("field tokenizer does not match: ") + spec.name;
     ok = false;
   }
@@ -2064,8 +2065,8 @@ int32_t ZB_CALL zb_collection_prune_sources(zb_index* index,
                                             uint64_t* out_deleted,
                                             char** out_error_messages) {
   if (out_deleted != nullptr) *out_deleted = 0;
-  // out_error_messages 由调用方先置 NULL：全部成功时不改写它，只有存在删除失败
-  // 时才写入新的错误文本，调用方据此判断这是不是一次完整的清理。
+  if (out_error_messages != nullptr) *out_error_messages = nullptr;
+  // 全部成功时保持 out_error_messages 为 NULL，只有存在删除失败时才写入错误文本。
   if (!collection_ready(index)) {
     return fail(ZB_INVALID_ARGUMENT, "index is null or closed");
   }

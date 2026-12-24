@@ -87,6 +87,11 @@ Future<void> deleteLocalStudyData({
     p.join(filesDir, questionImagesDirName),
     directory: true,
   );
+  await remove(
+    'PDF 临时页图',
+    p.join(filesDir, pdfPageImagesDirName),
+    directory: true,
+  );
   await remove('附件目录', p.join(filesDir, assetsDirName), directory: true);
 
   try {

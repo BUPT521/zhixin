@@ -211,6 +211,22 @@ void main() {
     expect(package.relatedPartById('part/main.xml', 'rId3', 'sheet'), isNull);
     expect(package.relatedPartById('part/main.xml', 'rId9', 'sheet'), isNull);
   });
+
+  test('ZIP 头谎报较小解压尺寸的 XML 部件会被限流拒绝', () {
+    final raw = utf8.encode('<root>${'A' * 4096}</root>');
+    final zip = Uint8List.fromList(_zip({'lied.xml': raw}));
+    final localSig = _indexOf(zip, const [0x50, 0x4B, 0x03, 0x04]);
+    final centralSig = _indexOf(zip, const [0x50, 0x4B, 0x01, 0x02]);
+    expect(localSig, greaterThanOrEqualTo(0));
+    expect(centralSig, greaterThanOrEqualTo(0));
+    final view = ByteData.sublistView(zip);
+    // 将本地头与中央目录的 uncompressedSize 同时改为远小于真实解压结果的 16 字节。
+    view.setUint32(localSig + 22, 16, Endian.little);
+    view.setUint32(centralSig + 24, 16, Endian.little);
+
+    final package = OoxmlPackage(zip, _word);
+    expect(_rejectRead(package, 'lied.xml').message, _word.unreadable);
+  });
 }
 
 int _indexOf(Uint8List bytes, List<int> pattern) {

@@ -683,13 +683,16 @@ LIMIT ? OFFSET ?
     WriteTransaction? transaction,
   }) async {
     _checkImportedPages(pages);
+    // 原件拷贝与哈希校验在独占写事务之外完成，避免大文件阻塞其他读写；
+    // 若后续事务回滚，内容寻址文件由孤儿清理宽限期兜底回收。
+    final assetExecutor = transaction?.executor ?? _db;
+    if (sourceDisk != null) {
+      await _assets.putFile(assetExecutor, sourceDisk.hash, sourceDisk.file);
+    }
+    if (sourceFile != null) {
+      await _assets.putBytes(assetExecutor, sourceFile.hash, sourceFile.bytes);
+    }
     Future<String> save(WriteTransaction txn) async {
-      if (sourceDisk != null) {
-        await _assets.putFile(txn.executor, sourceDisk.hash, sourceDisk.file);
-      }
-      if (sourceFile != null) {
-        await _assets.putBytes(txn.executor, sourceFile.hash, sourceFile.bytes);
-      }
       final materialId = await _create(
         title: title,
         kind: kind,
@@ -720,6 +723,8 @@ LIMIT ? OFFSET ?
   }
 
   Future<File> fileForHash(String hash) => _assets.fileFor(_db, hash);
+
+  RawExecutor get executor => _db;
 
   Future<Uint8List?> sourceFileBytes(String materialId) async {
     final hash = await _db.selectGenerated(

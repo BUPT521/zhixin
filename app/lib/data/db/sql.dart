@@ -60,24 +60,24 @@ Future<int> insertRow(
 }
 
 /// 按条件更新若干字段；[where] 为空时更新整表，占位符由 [whereArgs] 提供。
-Future<void> updateRow(
+Future<int> updateRow(
   RawExecutor executor,
   String table,
   Map<String, Object?> values, {
   String? where,
   List<Object?>? whereArgs,
 }) async {
-  if (values.isEmpty) return;
+  if (values.isEmpty) return 0;
   final assignments = values.keys
       .map((column) => '${quoteSqlName(column)} = ?')
       .join(', ');
   final buffer = StringBuffer('UPDATE ${quoteSqlName(table)} SET $assignments');
   if (where != null && where.trim().isNotEmpty) buffer.write(' WHERE $where');
-  await executor.execute(buffer.toString(), [...values.values, ...?whereArgs]);
+  return executor.execute(buffer.toString(), [...values.values, ...?whereArgs]);
 }
 
 /// 按条件删除；[where] 为空时删除整表。
-Future<void> deleteRows(
+Future<int> deleteRows(
   RawExecutor executor,
   String table, {
   String? where,
@@ -85,5 +85,5 @@ Future<void> deleteRows(
 }) async {
   final buffer = StringBuffer('DELETE FROM ${quoteSqlName(table)}');
   if (where != null && where.trim().isNotEmpty) buffer.write(' WHERE $where');
-  await executor.execute(buffer.toString(), whereArgs);
+  return executor.execute(buffer.toString(), whereArgs);
 }

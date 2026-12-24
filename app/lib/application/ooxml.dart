@@ -73,12 +73,15 @@ class OoxmlPackage {
     try {
       entry.verify = true;
       entry.throwOnError = true;
-      final stream = entry.getStream();
-      if (stream.length <= _maxXmlBytes) bytes = stream.toUint8List();
+      final output = _BoundedOutputStream(_maxXmlBytes);
+      entry.decompress(output);
+      bytes = output.getBytes();
+    } on _XmlTooLarge {
+      throw UserFormatException(messages.xmlTooLarge);
     } catch (_) {
       throw UserFormatException(messages.unreadable);
     }
-    if (bytes == null || bytes.length > _maxXmlBytes) {
+    if (bytes.length > _maxXmlBytes) {
       throw UserFormatException(messages.xmlTooLarge);
     }
     final String text;
@@ -165,6 +168,78 @@ class OoxmlPackage {
     return xml('${directory}_rels/$baseName.rels')?.childElements ??
         const <XmlElement>[];
   }
+}
+
+class _XmlTooLarge implements Exception {
+  const _XmlTooLarge();
+}
+
+/// 边解压边计数的输出流：一旦实际写入超过 [maxBytes] 立即中止，不先把整条
+/// 伪造了头大小的压缩炸弹解压进内存。
+class _BoundedOutputStream extends OutputStream {
+  _BoundedOutputStream(this.maxBytes)
+    : _inner = OutputMemoryStream(),
+      super(byteOrder: ByteOrder.littleEndian);
+
+  final int maxBytes;
+  final OutputMemoryStream _inner;
+
+  void _checkAdd(int count) {
+    if (count < 0 || _inner.length + count > maxBytes) {
+      throw const _XmlTooLarge();
+    }
+  }
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  void clear() => _inner.clear();
+
+  @override
+  void flush() => _inner.flush();
+
+  @override
+  void reserve(int total) {
+    if (total < 0 || total > maxBytes) throw const _XmlTooLarge();
+    _inner.reserve(total);
+  }
+
+  @override
+  void writeByte(int value) {
+    _checkAdd(1);
+    _inner.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    _checkAdd(length ?? bytes.length);
+    _inner.writeBytes(bytes, length: length);
+  }
+
+  @override
+  void writeRange(Uint8List bytes, int start, int end) {
+    _checkAdd(end - start);
+    _inner.writeRange(bytes, start, end);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    _checkAdd(stream.length);
+    _inner.writeStream(stream);
+  }
+
+  @override
+  void writeBackReference(int distance, int count) {
+    _checkAdd(count);
+    _inner.writeBackReference(distance, count);
+  }
+
+  @override
+  Uint8List subset(int start, [int? end]) => _inner.subset(start, end);
+
+  @override
+  Uint8List getBytes() => _inner.getBytes();
 }
 
 String _decodeXml(Uint8List bytes, OoxmlMessages messages) {

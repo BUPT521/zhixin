@@ -197,7 +197,11 @@ class ServerClient {
   ///
   /// [requestId] 是这次逻辑刷新的标识，网络在响应回来之前断开时用同一个标识与
   /// 旧刷新令牌重试，服务端才按重试处理；换一个标识重试会被当成盗用并撤销会话。
-  Future<ServerTokens> refresh(String refreshToken, {String? requestId}) async {
+  Future<ServerTokens> refresh(
+    String refreshToken, {
+    String? requestId,
+    Duration? timeout,
+  }) async {
     final json = await _json(
       'POST',
       '/v1/auth/refresh',
@@ -206,6 +210,7 @@ class ServerClient {
         if (requestId != null && requestId.trim().isNotEmpty)
           'request_id': requestId.trim(),
       },
+      timeout: timeout,
     );
     return ServerTokens.fromJson(json);
   }
@@ -469,6 +474,66 @@ class ServerClient {
   /// [maxBytes] 给出本机接收上限时，声明长度或已收字节超过它就在写完整包之前
   /// 抛 [DataPackageTooLarge]，并删掉已经写出的部分。服务端支持 `Accept-Ranges`
   /// 时，传输中途断连会自动按 `Range` 断点续传最多两次。
+  Future<({Uri uri, http.StreamedResponse response})>
+  _getStreamFollowingSameOriginRedirects(
+    Uri initialUri,
+    String accessToken, {
+    RequestCancelToken? cancelToken,
+  }) async {
+    final origin = Uri.parse(baseUrl).origin;
+    var uri = initialUri;
+    for (var redirects = 0; ; redirects++) {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
+      final request = _buildRequest('GET', uri, cancelToken: cancelToken)
+        ..followRedirects = false;
+      if (accessToken.trim().isNotEmpty) {
+        request.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
+      }
+      final response = await _sendStreamedRequest(
+        request,
+        cancelToken: cancelToken,
+      );
+      final location = response.headers['location'];
+      final isRedirect = const {
+        301,
+        302,
+        303,
+        307,
+        308,
+      }.contains(response.statusCode);
+      if (isRedirect && location != null && location.trim().isNotEmpty) {
+        await response.stream.drain<void>();
+        if (redirects >= _maxRedirects) {
+          throw ServerProblem(
+            code: 'redirect_blocked',
+            status: response.statusCode,
+            detail: '重定向次数超过上限',
+          );
+        }
+        final next = uri.resolve(location.trim());
+        if (next.origin != origin) {
+          throw ServerProblem(
+            code: 'redirect_blocked',
+            status: response.statusCode,
+            detail: '拒绝跟随跨域重定向',
+          );
+        }
+        uri = next;
+        continue;
+      }
+      if (response.statusCode != 200) {
+        throw _problemFrom(
+          response.statusCode,
+          response.headers,
+          await response.stream.toBytes(),
+        );
+      }
+      return (uri: uri, response: response);
+    }
+  }
+
   Future<BackupDownload> backupDownloadTo(
     String accessToken,
     String id,
@@ -477,67 +542,21 @@ class ServerClient {
     void Function(int received, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
-    final origin = Uri.parse(baseUrl).origin;
-    var uri = _uri('/v1/backups/$id');
     try {
-      for (var redirects = 0; ; redirects++) {
-        if (cancelToken?.isCancelled == true) {
-          throw const ServerProblem.cancelled();
-        }
-        final request = _buildRequest('GET', uri, cancelToken: cancelToken)
-          ..followRedirects = false;
-        if (accessToken.trim().isNotEmpty) {
-          request.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
-        }
-        final response = await _sendStreamedRequest(
-          request,
-          cancelToken: cancelToken,
-        );
-        final location = response.headers['location'];
-        final isRedirect = const {
-          301,
-          302,
-          303,
-          307,
-          308,
-        }.contains(response.statusCode);
-        if (isRedirect && location != null && location.trim().isNotEmpty) {
-          await response.stream.drain<void>();
-          if (redirects >= _maxRedirects) {
-            throw ServerProblem(
-              code: 'redirect_blocked',
-              status: response.statusCode,
-              detail: '重定向次数超过上限',
-            );
-          }
-          final next = uri.resolve(location.trim());
-          if (next.origin != origin) {
-            throw ServerProblem(
-              code: 'redirect_blocked',
-              status: response.statusCode,
-              detail: '拒绝跟随跨域重定向',
-            );
-          }
-          uri = next;
-          continue;
-        }
-        if (response.statusCode != 200) {
-          throw _problemFrom(
-            response.statusCode,
-            response.headers,
-            await response.stream.toBytes(),
-          );
-        }
-        return await _writeDownloadResumable(
-          uri,
-          accessToken,
-          response,
-          target,
-          maxBytes: maxBytes,
-          onProgress: onProgress,
-          cancelToken: cancelToken,
-        );
-      }
+      final fetched = await _getStreamFollowingSameOriginRedirects(
+        _uri('/v1/backups/$id'),
+        accessToken,
+        cancelToken: cancelToken,
+      );
+      return await _writeDownloadResumable(
+        fetched.uri,
+        accessToken,
+        fetched.response,
+        target,
+        maxBytes: maxBytes,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
     } catch (_) {
       await _deleteQuietly(target);
       rethrow;
@@ -604,29 +623,16 @@ class ServerClient {
     void Function(int received, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
-    final uri = _uri('/v1/blobs/$hash');
     try {
-      if (cancelToken?.isCancelled == true) {
-        throw const ServerProblem.cancelled();
-      }
-      final request = _buildRequest('GET', uri, cancelToken: cancelToken)
-        ..followRedirects = false;
-      request.headers['Authorization'] = 'Bearer $token';
-      final response = await _sendStreamedRequest(
-        request,
+      final fetched = await _getStreamFollowingSameOriginRedirects(
+        _uri('/v1/blobs/$hash'),
+        token,
         cancelToken: cancelToken,
       );
-      if (response.statusCode != 200) {
-        throw _problemFrom(
-          response.statusCode,
-          response.headers,
-          await response.stream.toBytes(),
-        );
-      }
       final result = await _writeDownloadResumable(
-        uri,
+        fetched.uri,
         token,
-        response,
+        fetched.response,
         target,
         maxBytes: dataPackageMaxAttachmentBytes,
         onProgress: onProgress,
@@ -1325,8 +1331,10 @@ class ServerClient {
     RequestCancelToken? cancelToken,
   }) async {
     final limit = timeout ?? this.timeout;
+    var receivedHeaders = false;
     try {
       final streamed = await _http.send(request).timeout(limit);
+      receivedHeaders = true;
       return await http.Response.fromStream(streamed).timeout(limit);
     } on http.RequestAbortedException catch (_) {
       throw const ServerProblem.cancelled();
@@ -1336,13 +1344,68 @@ class ServerClient {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      throw ServerProblem.offline(error.message);
+      throw _offlineProblem(error, receivedHeaders: receivedHeaders);
     } on http.ClientException catch (error) {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      throw ServerProblem.offline(error.message);
+      throw _offlineProblem(error, receivedHeaders: receivedHeaders);
     }
+  }
+
+  static ServerProblem _offlineProblem(
+    Object error, {
+    bool receivedHeaders = false,
+  }) {
+    final detail = switch (error) {
+      SocketException(:final message) => message,
+      http.ClientException(:final message) => message,
+      _ => error.toString(),
+    };
+    // 已收到响应头时，服务端可能已轮换令牌，读响应体失败仍须复用刷新标识。
+    if (!receivedHeaders && _isPreConnectError(error)) {
+      return ServerProblem(
+        code: 'offline',
+        status: 0,
+        detail: detail,
+        extra: const {'unsent': true},
+      );
+    }
+    return ServerProblem.offline(detail);
+  }
+
+  /// 判断失败是否发生在请求发出之前（DNS 解析失败、拒绝连接或网络不可达）。
+  ///
+  /// 只有能确认服务端未收到请求时才标记 `unsent`，供刷新逻辑安全撤回挂起标识。
+  static bool _isPreConnectError(Object error) {
+    if (error is SocketException) {
+      final code = error.osError?.errorCode;
+      if (const {
+        51,
+        61,
+        65,
+        101,
+        111,
+        113,
+        10051,
+        10061,
+        10065,
+        11001,
+        11002,
+      }.contains(code)) {
+        return true;
+      }
+    }
+    final lower = (switch (error) {
+      SocketException(:final message) => message,
+      http.ClientException(:final message) => message,
+      _ => '',
+    }).toLowerCase();
+    return lower.contains('failed host lookup') ||
+        lower.contains('connection refused') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('no route to host') ||
+        lower.contains('socket is not connected');
   }
 
   /// 发送一个请求体来自文件的请求。响应头与请求体并行处理：边读文件边发，
@@ -1448,16 +1511,24 @@ class ServerClient {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      throw ServerProblem.offline(error.message);
+      throw _offlineProblem(error);
     } on http.ClientException catch (error) {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      throw ServerProblem.offline(error.message);
+      throw _offlineProblem(error);
     }
   }
 
-  /// 把响应体写到 [target]，同时算 SHA-256 与字节数；服务端声明
+  static String? _strongEtag(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty || trimmed.startsWith('W/')) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  /// 把响应体写到 [target]，同时算 SHA-256 与字节数；服务端提供强 `ETag` 且声明
   /// `Accept-Ranges: bytes` 时，传输中途断连会自动发 `Range` 请求续传最多两次。
   Future<BackupDownload> _writeDownloadResumable(
     Uri uri,
@@ -1471,9 +1542,7 @@ class ServerClient {
   }) async {
     var response = initialResponse;
     var declared = response.headers['x-content-sha256'] ?? expectedSha256;
-    var validator =
-        response.headers['etag'] ??
-        (declared != null && declared.isNotEmpty ? '"$declared"' : null);
+    var validator = _strongEtag(response.headers['etag']);
     var supportsRange =
         (response.headers['accept-ranges']?.toLowerCase().contains('bytes') ??
             false) &&
@@ -1495,9 +1564,7 @@ class ServerClient {
         if (maxBytes != null && totalLength != null && totalLength > maxBytes) {
           throw DataPackageTooLarge(totalLength);
         }
-        validator =
-            response.headers['etag'] ??
-            (declared != null && declared.isNotEmpty ? '"$declared"' : null);
+        validator = _strongEtag(response.headers['etag']);
         supportsRange =
             (response.headers['accept-ranges']?.toLowerCase().contains(
                   'bytes',

@@ -45,6 +45,10 @@ VALUES (:id, :actionKind, :summary, :undoPayloadJson, NULL, :createdAt, :expires
 actionReceiptById:
 SELECT * FROM action_receipt WHERE id = :id LIMIT 1;
 
+actionReceiptStates:
+SELECT id, reverted_at, expires_at FROM action_receipt
+WHERE id IN (SELECT value FROM json_each(:ids));
+
 activeActionReceipts:
 SELECT * FROM action_receipt
 WHERE reverted_at IS NULL AND expires_at > :nowUtcIso
@@ -104,8 +108,11 @@ FROM sync_outbox
 WHERE table_name = :targetTable AND row_id = :rowId LIMIT 1;
 
 setSyncClock:
-UPDATE app_meta SET "value" = :latestMs
-WHERE "key" = 'hlc_last_ms';
+INSERT INTO app_meta ("key", "value", updated_at)
+VALUES ('hlc_last_ms', :latestMs, :stamp)
+ON CONFLICT ("key") DO UPDATE SET
+  "value" = max(CAST(app_meta."value" AS INTEGER), CAST(excluded."value" AS INTEGER)),
+  updated_at = excluded.updated_at;
 
 anyPendingOutbox:
 SELECT 1

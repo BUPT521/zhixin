@@ -88,6 +88,9 @@ class PackageBudget {
     required int packageBytes,
     required Iterable<PackageBudgetEntry> entries,
   }) {
+    if (packageBytes < 0) {
+      return '数据包大小异常，没有读取。';
+    }
     if (packageBytes > maxPackageBytes) {
       return '这个数据包约 ${formatBytes(packageBytes)}，'
           '超过本机接收的上限 ${_formatPackageLimit(maxPackageBytes)}，没有读取。';
@@ -100,6 +103,9 @@ class PackageBudget {
     var total = 0;
     for (final item in items) {
       if (item.isDirectory) continue;
+      if (item.uncompressedBytes < 0) {
+        return '数据包里的 ${item.name} 大小异常，没有读取。';
+      }
       total += item.uncompressedBytes;
       if (item.name == dataPackageDatabaseEntry &&
           item.uncompressedBytes > maxDatabaseBytes) {

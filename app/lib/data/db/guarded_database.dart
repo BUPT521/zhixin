@@ -250,7 +250,11 @@ class GuardedDatabase implements RawDatabase, IsolateWorkerProvider {
     final table = _tableHintFromSql(sql);
     return _write((executor) async {
       final result = await executor.execute(sql, arguments);
-      if (table != null) _currentTouched?.add(table);
+      // INSERT 返回行号，0 也是有效行号。只有 UPDATE、DELETE 返回影响行数。
+      if (table != null &&
+          (result != 0 || sqlStatementKind(sql) == SqlStatementKind.insert)) {
+        _currentTouched?.add(table);
+      }
       return result;
     });
   }

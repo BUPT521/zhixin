@@ -4,8 +4,7 @@ import '../../domain/models/sync_conflict.dart';
 import '../../domain/models/server_models.dart';
 import '../asset_store.dart';
 import '../attachment_store.dart' show AttachmentColumns;
-import '../db/drift/tables.dart'
-    show localAuxiliaryTableNames, syncedTableNames;
+import '../db/drift/tables.dart' show syncedTableNames;
 import '../db/raw_executor.dart';
 import '../db/sql.dart';
 import '../db/write_transactions.dart';
@@ -555,7 +554,9 @@ class SyncRepository {
       }
       // 未命中本机行的墓碑也要参与比较，避免慢时钟重建同一主键时输给墓碑。
       if (latestMs > txn.now.millisecondsSinceEpoch) {
-        await txn.executor.writeGenerated((db) => db.setSyncClock('$latestMs'));
+        await txn.executor.writeGenerated(
+          (db) => db.setSyncClock('$latestMs', txn.stamp),
+        );
       }
       if (page.hasMore
           ? (seq == after || seq >= page.head)
@@ -622,8 +623,8 @@ class SyncRepository {
         (link.sourceTable, link.sourceId),
         (link.targetTable, link.targetId),
       ]) {
-        if (!syncedTableNames.contains(table) &&
-            !localAuxiliaryTableNames.contains(table)) {
+        // 本机辅助表中只有操作回执有可供引用核对的 id。
+        if (!syncedTableNames.contains(table) && table != 'action_receipt') {
           continue;
         }
         pending.add((link.id, table, id));

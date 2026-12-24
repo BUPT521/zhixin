@@ -28,6 +28,10 @@ class CloudBackupService {
   final String filesDir;
   final Clock clock;
 
+  static final Set<String> _activePaths = {};
+
+  static String _pathKey(String path) => p.normalize(p.absolute(path));
+
   /// 列出云端备份，新的在前；没有登录时抛出 [AccountSignedOut]。
   Future<List<ServerBackup>> list() =>
       account.call((client, token) => client.backupList(token));
@@ -36,6 +40,8 @@ class CloudBackupService {
   Future<ServerBackup> upload() async {
     await _sweepTemporaryFiles();
     final file = File(_temporaryPath('cloud_backup'));
+    final key = _pathKey(file.path);
+    _activePaths.add(key);
     try {
       await packages.exportPackageTo(file.path);
       final sha = await _sha256OfFile(file);
@@ -50,6 +56,7 @@ class CloudBackupService {
       );
     } finally {
       await _deleteQuietly(file);
+      _activePaths.remove(key);
     }
   }
 
@@ -57,6 +64,8 @@ class CloudBackupService {
   Future<File> download(String id) async {
     await _sweepTemporaryFiles();
     final file = File(_temporaryPath('cloud_download'));
+    final key = _pathKey(file.path);
+    _activePaths.add(key);
     try {
       await account.call(
         (client, token) => client.backupDownloadTo(
@@ -70,6 +79,8 @@ class CloudBackupService {
     } catch (_) {
       await _deleteQuietly(file);
       rethrow;
+    } finally {
+      _activePaths.remove(key);
     }
   }
 
@@ -109,9 +120,13 @@ class CloudBackupService {
       await for (final entity in directory.list(followLinks: false)) {
         if (entity is! File) continue;
         if (!_temporaryName.hasMatch(p.basename(entity.path))) continue;
-        if ((await entity.stat()).modified.isBefore(cutoff)) {
-          await _deleteQuietly(entity);
+        if (_activePaths.contains(_pathKey(entity.path))) continue;
+        try {
+          if ((await entity.stat()).modified.isAfter(cutoff)) continue;
+        } catch (_) {
+          continue;
         }
+        await _deleteQuietly(entity);
       }
     } catch (_) {}
   }

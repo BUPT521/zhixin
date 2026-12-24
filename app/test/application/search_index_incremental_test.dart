@@ -1485,4 +1485,134 @@ void main() {
     expect(batch.rows['material_page'], contains(pageId));
     expect(batch.rows['material'], contains(r.corpus.materialB));
   });
+
+  test('快速连续切换模型时 _retiring 串联等待所有旧句柄关闭', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final events = <String>[];
+    final closeA = Completer<void>();
+    final closeB = Completer<void>();
+    final service = SearchIndexService(
+      repository: EvidenceRepository(rig.db),
+      initialClient: FixedEmbeddingClient(
+        spec: const EmbeddingModelSpec(id: 'mA', dim: 4, provider: 'test'),
+        vectors: const {},
+      ),
+      indexPath: '',
+      storeOpener: (spec) async {
+        events.add('open:${spec.id}');
+        final gate = switch (spec.id) {
+          'mA' => closeA.future,
+          'mB' => closeB.future,
+          _ => Future<void>.value(),
+        };
+        return _DelayedCloseStore(MemoryVectorIndex(spec), () async {
+          events.add('close-start:${spec.id}');
+          await gate;
+          events.add('close-end:${spec.id}');
+        });
+      },
+    );
+    addTearDown(service.close);
+
+    // 先打开并释放 A，使 A 进入 _retiring。
+    await service.refresh();
+    service.configure(
+      client: FixedEmbeddingClient(
+        spec: const EmbeddingModelSpec(id: 'mB', dim: 4, provider: 'test'),
+        vectors: const {},
+      ),
+    );
+    // 在 A 尚未关闭完成前就切换到 C；C 打开之前必须等 A 完全关闭。
+    final refreshC = service.refresh();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(events, isNot(contains('open:mB')));
+    closeA.complete();
+    await refreshC;
+    expect(events.indexOf('close-end:mA'), lessThan(events.indexOf('open:mB')));
+    closeB.complete();
+
+    // 验证 A -> B -> C 两条连续关闭都串联等待。
+    final closeA2 = Completer<void>();
+    final closeB2 = Completer<void>();
+    final order = <String>[];
+    final rapid = SearchIndexService(
+      repository: EvidenceRepository(rig.db),
+      initialClient: FixedEmbeddingClient(
+        spec: const EmbeddingModelSpec(id: 'rA', dim: 4, provider: 'test'),
+        vectors: const {},
+      ),
+      indexPath: '',
+      storeOpener: (spec) async {
+        final gate = switch (spec.id) {
+          'rA' => closeA2.future,
+          'rB' => closeB2.future,
+          _ => Future<void>.value(),
+        };
+        return _DelayedCloseStore(MemoryVectorIndex(spec), () async {
+          order.add('start:${spec.id}');
+          await gate;
+          order.add('end:${spec.id}');
+        });
+      },
+    );
+    addTearDown(rapid.close);
+    await rapid.refresh();
+    rapid.configure(
+      client: FixedEmbeddingClient(
+        spec: const EmbeddingModelSpec(id: 'rB', dim: 4, provider: 'test'),
+        vectors: const {},
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    // 立即用新实例打开 rB（实际上等待 rA），再直接切到 rC；
+    // 然后通过 closeA2 完成验证。
+    final openR = rapid.refresh();
+    closeA2.complete();
+    await openR;
+    rapid.configure(
+      client: FixedEmbeddingClient(
+        spec: const EmbeddingModelSpec(id: 'rC', dim: 4, provider: 'test'),
+        vectors: const {},
+      ),
+    );
+    final openRC = rapid.refresh();
+    closeB2.complete();
+    await openRC;
+    expect(order, ['start:rA', 'end:rA', 'start:rB', 'end:rB']);
+  });
+
+  test('增量刷新对任意来源正文为空时都删除旧索引条目', () async {
+    final r = await _buildRig();
+    addTearDown(r.close);
+    await r.service.refresh();
+    final questionId =
+        (await r.rig.db.rawQuery('SELECT id FROM question LIMIT 1'))
+                .single['id']
+            as String;
+    final locator = (await r.repository.semanticSourceOfRow(
+      'question',
+      questionId,
+    ))!.locator;
+    expect(r.index.sourceKeys, contains(locator.sourceKey));
+
+    await r.rig.db.execute('UPDATE question SET stem = ? WHERE id = ?', [
+      '   ',
+      questionId,
+    ]);
+    await r.service.refreshChanged([locator]);
+    expect(r.index.sourceKeys, isNot(contains(locator.sourceKey)));
+  });
+}
+
+class _DelayedCloseStore extends DirectVectorStore {
+  _DelayedCloseStore(super.index, this._onClose);
+
+  final Future<void> Function() _onClose;
+
+  @override
+  Future<void> close() async {
+    await _onClose();
+    await super.close();
+  }
 }

@@ -193,12 +193,7 @@ class AssetStore {
   Future<int> collectGarbage(
     RawExecutor executor, {
     required Set<String> keep,
-  }) async {
-    final hashes = await objectHashes(executor);
-    final removed = hashes.difference(keep).length;
-    await collectOrphanFiles(executor, keep: keep);
-    return removed;
-  }
+  }) => collectOrphanFiles(executor, keep: keep);
 
   Future<int> collectOrphanFiles(
     RawExecutor executor, {
@@ -349,7 +344,13 @@ class AttachmentCache {
   Future<File> write(String hash, Uint8List bytes) async {
     final file = File(pathFor(hash));
     if (await file.exists() && await file.length() == bytes.length) {
-      return file;
+      try {
+        if (AssetStore.hashBytes(await file.readAsBytes()) == hash) {
+          return file;
+        }
+      } on FileSystemException {
+        // 读不到时重新落盘覆盖。
+      }
     }
     await Directory(directory()).create(recursive: true);
     await AtomicFile(file.path).writeBytes(bytes);

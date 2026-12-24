@@ -18,8 +18,10 @@ import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/study.dart' show Tag;
 import '../domain/models/write_result.dart';
+import '../domain/rules/attachments.dart' show pdfPageImagesDirName;
 import '../domain/rules/read_visibility.dart';
 import '../domain/rules/uuid_v5.dart';
+import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
 import 'docx_import.dart';
 import 'pdf_import.dart';
@@ -655,6 +657,13 @@ class MaterialService {
     }
   }
 
+  static Future<void> _deleteTempFile(File? file) async {
+    if (file == null) return;
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
   void _checkImportEpoch(int epoch) {
     if (runtime.dataEpoch != epoch) {
       throw const UserFailure('数据版本已变更，请重新导入材料');
@@ -749,8 +758,12 @@ class MaterialService {
           reusedPoints = parsed.costPoints;
         } else if (job != null) {
           final nonEmpty = <int>{};
+          var alreadyCharged = false;
           for (var n = receipt.pageFrom; n <= receipt.pageTo; n++) {
-            if (job._done.contains(n)) continue;
+            if (job._done.contains(n)) {
+              alreadyCharged = true;
+              continue;
+            }
             final result = ServerPdfParseResult(
               pages: receipt.result.pages.where((p) => p.pageNo == n).toList(),
               costPoints: 0,
@@ -760,7 +773,12 @@ class MaterialService {
               nonEmpty.add(n);
             }
           }
-          job._registerReceipt(receipt.pageFrom, receipt.pageTo, nonEmpty);
+          job._registerReceipt(
+            receipt.pageFrom,
+            receipt.pageTo,
+            nonEmpty,
+            costPoints: alreadyCharged ? 0 : receipt.result.costPoints,
+          );
           job._reusedFromDisk.addAll(nonEmpty);
           job._reusedFromDisk.remove(pageNo);
           parsed = job._batch.remove(pageNo);
@@ -846,8 +864,8 @@ class MaterialService {
         }
       });
       if (job != null && last > pageNo) {
-        // 服务端按整批结算，单份整批回执只在所有非空页落库后删除一次。
-        job.cost += parsed.costPoints;
+        // 服务端按整批结算，费用延迟到本批首个成功落库页计入任务；
+        // 单份整批回执只在所有非空页落库后删除一次。
         final nonEmpty = <int>{};
         final receiptPages = <ServerPdfParsePage>[];
         for (var n = pageNo; n <= last; n++) {
@@ -865,9 +883,17 @@ class MaterialService {
             hash,
             pageNo,
             last,
-            ServerPdfParseResult(pages: receiptPages, costPoints: 0),
+            ServerPdfParseResult(
+              pages: receiptPages,
+              costPoints: parsed.costPoints,
+            ),
           );
-          job._registerReceipt(pageNo, last, nonEmpty);
+          job._registerReceipt(
+            pageNo,
+            last,
+            nonEmpty,
+            costPoints: parsed.costPoints,
+          );
         }
         await job._save();
         parsed = job._batch.remove(pageNo)!;
@@ -890,78 +916,92 @@ class MaterialService {
       await _parseCache.remove(userId, hash, pageNo, pageNo);
     }
     var imageHash = refined?.imageHash?.trim() ?? '';
-    Uint8List? imageBytes;
-    if (imageHash.isNotEmpty) {
+    File? imageFile;
+    if (imageHash.isNotEmpty && assets != null) {
+      File? target;
       try {
-        final downloaded = await accountService.call((client, token) {
+        final imageDir = await Directory(
+          path.join(runtime.filesDir, pdfPageImagesDirName),
+        ).create(recursive: true);
+        target = File(
+          path.join(imageDir.path, '${imageHash}_${newUuidV7()}.tmp'),
+        );
+        await accountService.call((client, token) {
           checkCurrent();
-          return client.blobDownload(token, imageHash);
+          return client.blobDownloadFile(
+            token,
+            imageHash,
+            target!,
+            cancelToken: job?._cancelToken,
+          );
         });
-        if (sha256.convert(downloaded).toString() == imageHash) {
-          imageBytes = downloaded;
-        }
+        imageFile = target;
       } on UserFailure {
+        await _deleteTempFile(target);
         rethrow;
       } catch (_) {
+        await _deleteTempFile(target);
         // 正文是精细解析的主要交付；页图下载失败不丢弃已获得并计费的正文。
-        imageBytes = null;
+        imageFile = null;
       }
     }
-    if (imageBytes == null) imageHash = '';
-    // 没有附件仓库时不把页图哈希写进材料页，避免留下无法读取的页图引用。
-    if (assets == null) {
-      imageBytes = null;
-      imageHash = '';
-    }
-    checkCurrent();
-    final result = await transactions.run((txn) async {
+    if (imageFile == null) imageHash = '';
+    ({MaterialPage page, String? receiptId}) result;
+    try {
       checkCurrent();
-      final current = await materials.pageById(page.id, transaction: txn);
-      if (current == null) throw const UserFailure('这一页已经不在');
-      if (current.content != page.content) {
-        throw const UserFailure('这一页在精细解析期间已修改，结果没有覆盖');
+      if (imageFile != null && assets != null) {
+        await assets!.putFile(materials.executor, imageHash, imageFile);
       }
-      final nextContent = refinedText.isEmpty ? current.content : refinedText;
-      final nextLabel = current.label.trim().isEmpty
-          ? (refined?.label.trim() ?? '')
-          : current.label;
-      final nextImageHash = imageBytes == null ? current.imageHash : imageHash;
-      final changed =
-          nextContent != current.content ||
-          nextLabel != current.label ||
-          nextImageHash != current.imageHash;
-      if (!changed) {
-        return (page: current, receiptId: null as String?);
-      }
-      if (imageBytes != null && assets != null) {
-        await assets!.putBytes(txn.executor, imageHash, imageBytes);
-      }
-      final undo = UndoChanges(txn);
-      await undo.capture(
-        'material_page',
-        page.id,
-        only: {'content', 'label', 'image_hashes_json'},
-      );
-      await materials.replacePageContent(
-        pageId: page.id,
-        content: nextContent,
-        label: nextLabel,
-        imageHash: nextImageHash,
-        updateImage: nextImageHash != current.imageHash,
-        transaction: txn,
-      );
-      final receiptId = await receipts?.create(
-        actionKind: 'correct_material_page',
-        summary: '精细解析第 $pageNo 页',
-        undoPayloadJson: await undo.encode(),
-        transaction: txn,
-      );
-      final updated = await materials.pageById(page.id, transaction: txn);
-      return (page: updated ?? current, receiptId: receiptId);
-    });
+      result = await transactions.run((txn) async {
+        checkCurrent();
+        final current = await materials.pageById(page.id, transaction: txn);
+        if (current == null) throw const UserFailure('这一页已经不在');
+        if (current.content != page.content) {
+          throw const UserFailure('这一页在精细解析期间已修改，结果没有覆盖');
+        }
+        final nextContent = refinedText.isEmpty ? current.content : refinedText;
+        final nextLabel = current.label.trim().isEmpty
+            ? (refined?.label.trim() ?? '')
+            : current.label;
+        final nextImageHash = imageFile == null ? current.imageHash : imageHash;
+        final changed =
+            nextContent != current.content ||
+            nextLabel != current.label ||
+            nextImageHash != current.imageHash;
+        if (!changed) {
+          return (page: current, receiptId: null as String?);
+        }
+        final undo = UndoChanges(txn);
+        await undo.capture(
+          'material_page',
+          page.id,
+          only: {'content', 'label', 'image_hashes_json'},
+        );
+        await materials.replacePageContent(
+          pageId: page.id,
+          content: nextContent,
+          label: nextLabel,
+          imageHash: nextImageHash,
+          updateImage: nextImageHash != current.imageHash,
+          transaction: txn,
+        );
+        final receiptId = await receipts?.create(
+          actionKind: 'correct_material_page',
+          summary: '精细解析第 $pageNo 页',
+          undoPayloadJson: await undo.encode(),
+          transaction: txn,
+        );
+        final updated = await materials.pageById(page.id, transaction: txn);
+        return (page: updated ?? current, receiptId: receiptId);
+      });
+    } finally {
+      await _deleteTempFile(imageFile);
+    }
     final wasReused =
         reusedPoints != null || (job?._reusedFromDisk.remove(pageNo) ?? false);
-    final chargedPoints = wasReused ? 0.0 : parsed.costPoints;
+    final pendingBatchCost = job?._takePendingBatchCost(pageNo);
+    final chargedPoints =
+        pendingBatchCost ?? (wasReused ? 0.0 : parsed.costPoints);
     await job?._success(pageNo, chargedPoints, wasReused: wasReused);
     if (job != null) {
       await job._consumeReceipt(userId, hash, pageNo, _parseCache);

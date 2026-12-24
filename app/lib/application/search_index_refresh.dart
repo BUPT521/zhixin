@@ -812,7 +812,7 @@ extension _SearchIndexRefresh on SearchIndexService {
             if (existing != null) missing.add(locator);
             continue;
           }
-          if (locator.kind == 'material_page' && body.content.trim().isEmpty) {
+          if (body.content.trim().isEmpty) {
             if (existing != null) missing.add(locator);
             continue;
           }

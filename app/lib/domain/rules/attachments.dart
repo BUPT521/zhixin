@@ -5,6 +5,9 @@ import 'package:path/path.dart' as p;
 /// 题目与讨论图片的目录名；导出包与数据库路径都以它为准。
 const String questionImagesDirName = 'question_images';
 
+/// PDF 精细解析待校验、入库的临时页图目录。
+const String pdfPageImagesDirName = 'pdf_page_images';
+
 /// 按内容哈希分目录保存的附件对象目录名；与业务库放在同一个数据目录下。
 const String assetsDirName = 'assets';
 

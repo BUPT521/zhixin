@@ -80,13 +80,14 @@ class WriteTransaction {
     if (values.isEmpty) return;
     final payload = {...values};
     payload['updated_at'] ??= stamp;
-    await updateRow(
+    final changed = await updateRow(
       executor,
       table,
       payload,
       where: 'id = ?',
       whereArgs: [rowId],
     );
+    if (changed == 0) return;
     touchTable(table);
     await _enqueueOutbox(table, rowId);
   }
@@ -94,26 +95,28 @@ class WriteTransaction {
   /// 软删除一行：只写 `deleted_at` 与 `updated_at`，删除事实本身也要同步。
   Future<void> softDeleteValues(String table, String rowId) async {
     final nowIso = stamp;
-    await updateRow(
+    final changed = await updateRow(
       executor,
       table,
       {'deleted_at': nowIso, 'updated_at': nowIso},
       where: 'id = ?',
       whereArgs: [rowId],
     );
+    if (changed == 0) return;
     touchTable(table);
     await _enqueueOutbox(table, rowId);
   }
 
   /// 撤销软删除。
   Future<void> restoreValues(String table, String rowId) async {
-    await updateRow(
+    final changed = await updateRow(
       executor,
       table,
       {'deleted_at': null, 'updated_at': stamp},
       where: 'id = ?',
       whereArgs: [rowId],
     );
+    if (changed == 0) return;
     touchTable(table);
     await _enqueueOutbox(table, rowId);
   }

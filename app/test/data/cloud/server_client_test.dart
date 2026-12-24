@@ -1478,6 +1478,94 @@ void main() {
     expect(await target.readAsBytes(), payload);
     expect(progress.last, payload.length);
   });
+
+  test('缺少强 ETag 时不发送 Range 续传，避免按合成 SHA 校验误判 206 不匹配', () async {
+    final payload = Uint8List.fromList(List<int>.generate(200, (i) => i));
+    final hash = _sha256Of(payload);
+    final dir = await Directory.systemTemp.createTemp('zhixin_no_etag_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+    for (final headers in [
+      {'accept-ranges': 'bytes', 'x-content-sha256': hash},
+      {'accept-ranges': 'bytes', 'etag': 'W/"$hash"', 'x-content-sha256': hash},
+    ]) {
+      var attempts = 0;
+      final client = ServerClient(
+        baseUrl: 'http://server.test',
+        httpClient: MockClient.streaming((request, _) async {
+          attempts++;
+          expect(request.headers['range'], isNull);
+          return http.StreamedResponse(
+            Stream<List<int>>.multi((controller) {
+              controller.add(payload.sublist(0, 50));
+              controller.addError(const SocketException('dropped'));
+              controller.close();
+            }),
+            200,
+            contentLength: payload.length,
+            headers: headers,
+          );
+        }),
+      );
+      await expectLater(
+        client.blobDownloadFile('tok', hash, target),
+        throwsA(
+          isA<ServerProblem>().having((e) => e.detail, 'detail', 'dropped'),
+        ),
+      );
+      expect(attempts, 1);
+      expect(await target.exists(), isFalse);
+    }
+  });
+
+  test('blobDownloadFile 跟随同源重定向并阻止跨域重定向', () async {
+    final payload = Uint8List.fromList([10, 20, 30, 40]);
+    final hash = _sha256Of(payload);
+    final dir = await Directory.systemTemp.createTemp('zhixin_blob_redirect_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+
+    final sameOrigin = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        if (request.url.path == '/v1/blobs/$hash') {
+          return http.StreamedResponse(
+            const Stream.empty(),
+            302,
+            headers: {'location': '/cdn/blobs/$hash'},
+          );
+        }
+        expect(request.url.path, '/cdn/blobs/$hash');
+        expect(request.headers['authorization'], 'Bearer tok');
+        return http.StreamedResponse(
+          Stream.value(payload),
+          200,
+          contentLength: payload.length,
+          headers: {'x-content-sha256': hash, 'etag': '"$hash"'},
+        );
+      }),
+    );
+    await sameOrigin.blobDownloadFile('tok', hash, target);
+    expect(await target.readAsBytes(), payload);
+
+    final crossOrigin = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        return http.StreamedResponse(
+          const Stream.empty(),
+          302,
+          headers: {'location': 'https://evil.test/blob'},
+        );
+      }),
+    );
+    await expectLater(
+      crossOrigin.blobDownloadFile('tok', hash, target),
+      throwsA(
+        isA<ServerProblem>().having((e) => e.code, 'code', 'redirect_blocked'),
+      ),
+    );
+    expect(await target.exists(), isFalse);
+  });
 }
 
 String _sha256Of(List<int> bytes) => sha256.convert(bytes).toString();

@@ -94,18 +94,25 @@ class ActionReceiptRepository {
   Future<Map<String, ReceiptState>> statesForIds(Iterable<String> ids) async {
     final unique = ids.toSet();
     if (unique.isEmpty) return const {};
-    final now = _clock();
+    final nowUtc = _clock().toUtc();
+    final rows = await _db.selectGenerated(
+      (db) => db
+          .actionReceiptStates(jsonEncode(unique.toList(growable: false)))
+          .get(),
+    );
+    final byId = {for (final row in rows) row.id: row};
     final result = <String, ReceiptState>{};
     for (final id in unique) {
-      final receipt = await byId(id);
-      if (receipt == null) {
+      final row = byId[id];
+      if (row == null) {
         result[id] = ReceiptState.expired;
-      } else if (receipt.reverted) {
+      } else if (row.revertedAt != null) {
         result[id] = ReceiptState.reverted;
-      } else if (receipt.isExpiredAt(now)) {
-        result[id] = ReceiptState.expired;
       } else {
-        result[id] = ReceiptState.active;
+        final expiresAt = requiredDateTime(row.expiresAt);
+        result[id] = !expiresAt.isAfter(nowUtc)
+            ? ReceiptState.expired
+            : ReceiptState.active;
       }
     }
     return result;

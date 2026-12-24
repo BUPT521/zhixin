@@ -182,4 +182,24 @@ void main() {
     );
     expect(problem, isNull);
   });
+
+  test('压缩包大小或条目解压大小为负数时拒绝', () {
+    expect(
+      smallBudget().problem(packageBytes: -1, entries: const [otherEntry]),
+      contains('大小异常'),
+    );
+    expect(
+      smallBudget().problem(
+        packageBytes: 900,
+        entries: const [
+          PackageBudgetEntry(
+            name: 'assets/bad.bin',
+            uncompressedBytes: -50,
+            isDirectory: false,
+          ),
+        ],
+      ),
+      contains('大小异常'),
+    );
+  });
 }

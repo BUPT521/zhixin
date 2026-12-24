@@ -392,6 +392,41 @@ void main() {
       expect(server.backups[fixture.userId] ?? const <FakeBackup>[], isEmpty);
     });
   });
+
+  group('临时文件清理', () {
+    test('保留宽限期内文件，只清理超过 24 小时的残留临时包', () async {
+      await fixture.addMemory('m1', '喜欢先看例子');
+      final fresh = File(
+        p.join(fixture.filesDir, 'cloud_download_123_31415926.zip'),
+      )..writeAsStringSync('fresh');
+      await fresh.setLastModified(
+        clock.call().subtract(const Duration(hours: 1)),
+      );
+      final stale = File(
+        p.join(fixture.filesDir, 'cloud_backup_123_01234567.zip'),
+      )..writeAsStringSync('stale');
+      await stale.setLastModified(
+        clock.call().subtract(const Duration(hours: 25)),
+      );
+
+      await fixture.backups.upload();
+
+      expect(await fresh.exists(), isTrue, reason: '宽限期内的下载文件可能仍在检视或恢复中');
+      expect(await stale.exists(), isFalse, reason: '超过 24 小时的残留临时包应当清理');
+    });
+
+    test('并发上传与下载不会误删彼此正在使用的临时文件', () async {
+      await fixture.addMemory('m1', '喜欢先看例子');
+      final uploaded = await fixture.backups.upload();
+      final downloadFuture = fixture.backups.download(uploaded.id);
+      final uploadFuture = fixture.backups.upload();
+      final downloaded = await downloadFuture;
+      final uploaded2 = await uploadFuture;
+      expect(uploaded2.id, isNotEmpty);
+      expect(await downloaded.exists(), isTrue);
+      await downloaded.delete();
+    });
+  });
 }
 
 /// 上传一次并确认失败；失败时要检查的“没有半截状态”由调用方接着断言。

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:zhixin/application/account_service.dart';
@@ -494,6 +496,97 @@ void main() {
     expect(aborted.isCompleted, isTrue);
     expect(job.notice, '已取消，可继续未完成页');
     expect(job.pending, isTrue);
+  });
+
+  test('损坏的进度 JSON 会重置并清理，不抛出原始解析异常', () async {
+    final rig = await openTestRig();
+    final server = FakeServer();
+    final account = AccountService(
+      store: AccountStore(MemorySecretStore()),
+      devicePreferences: DevicePreferencesStore(filesDir: rig.filesDir),
+      syncPreferences: SyncPreferencesStore(filesDir: rig.filesDir),
+      clientFactory: (baseUrl) =>
+          ServerClient(baseUrl: baseUrl, httpClient: server.client),
+    );
+    final repo = MaterialRepository(rig.raw, assets: rig.assets);
+    final service = MaterialService(
+      materials: repo,
+      transactions: rig.transactions,
+      assets: rig.assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => rig.filesDir,
+        dataEpochSource: () => 0,
+      ),
+    );
+    addTearDown(() async {
+      account.dispose();
+      await rig.close();
+    });
+    await account.setServerBaseUrl('http://server.test');
+    await account.register(
+      identifier: 'corrupt-job@example.com',
+      password: 'password123',
+      code: '123456',
+    );
+    final bytes = Uint8List.fromList([2, 4, 6]);
+    final id = await repo.createWithPages(
+      title: 'CorruptJob',
+      kind: MaterialSourceKind.pdf,
+      sourceRef: 'corrupt.pdf',
+      totalPages: 2,
+      pages: const [
+        (
+          pageNo: 1,
+          content: '轻量 1',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+        (
+          pageNo: 2,
+          content: '轻量 2',
+          label: null,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+      ],
+      sourceFile: (
+        name: 'corrupt.pdf',
+        hash: AssetStore.hashBytes(bytes),
+        bytes: bytes,
+      ),
+    );
+    // 先创建一次任务拿到进度文件路径，再写入损坏 JSON 验证重新打开时干净重置。
+    final first = await service.pdfJob(id);
+    expect(first.pending, isFalse);
+    final jobsDir = Directory('${rig.filesDir}/pdf_jobs');
+    await jobsDir.create(recursive: true);
+    final userId = (await account.snapshot()).session!.userId;
+    final hash = AssetStore.hashBytes(bytes);
+    final key = sha256
+        .convert(utf8.encode(jsonEncode([userId, id, hash])))
+        .toString();
+    final progressFile = File('${jobsDir.path}/$key.json');
+    await progressFile.writeAsString('{corrupted json');
+
+    final freshService = MaterialService(
+      materials: repo,
+      transactions: rig.transactions,
+      assets: rig.assets,
+      account: account,
+      runtime: ServiceRuntime(
+        policySource: () => TimePolicy(clock: systemClock),
+        filesDirSource: () => rig.filesDir,
+        dataEpochSource: () => 0,
+      ),
+    );
+    final restored = await freshService.pdfJob(id);
+    expect(restored.pending, isFalse);
+    expect(restored.from, 0);
+    expect(restored.completed, 0);
+    expect(await progressFile.exists(), isFalse);
   });
 }
 
