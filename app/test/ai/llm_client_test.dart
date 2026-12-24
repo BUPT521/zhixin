@@ -1043,26 +1043,26 @@ void main() {
     );
   });
 
-  test('流式回答达到长度上限时保留正文并标记截断', () async {
-    final client = streamingClient([
-      textDelta('半截'),
-      event('response.incomplete', {
+  for (final blankLine in [true, false]) {
+    test('达到长度上限时保留正文并只发一次截断标记（${blankLine ? '有' : '无'}末尾空行）', () async {
+      final end = event('response.incomplete', {
         'type': 'response.incomplete',
         'response': {
           'status': 'incomplete',
           'incomplete_details': {'reason': 'max_output_tokens'},
         },
-      }),
-    ]);
-    final parts = <String>[];
-    var truncated = false;
-    await for (final delta in client.stream(system: 's', messages: _hi)) {
-      if (delta.text.isNotEmpty) parts.add(delta.text);
-      if (delta.truncated) truncated = true;
-    }
-    expect(parts, ['半截']);
-    expect(truncated, isTrue);
-  });
+      });
+      final client = streamingClient([
+        textDelta('半截'),
+        blankLine ? end : end.trimRight(),
+      ]);
+      final deltas = await client.stream(system: 's', messages: _hi).toList();
+      expect(deltas.map((delta) => (delta.text, delta.truncated)), [
+        ('半截', false),
+        ('', true),
+      ]);
+    });
+  }
 
   test('流式回答没有正文又达到长度上限时按截断失败', () async {
     final client = streamingClient([

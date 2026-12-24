@@ -390,14 +390,9 @@ class HttpLlmClient implements LlmClient {
       await iterator.cancel();
     }
 
-    if (decoder.truncated) {
-      // 没有正文时截断等于没有结果，仍按失败说明并给出重试；有正文则交给调用方
-      // 保留正文、丢掉不完整的工具调用。
-      if (!decoder.sawText) {
-        throw const LlmException(LlmFailure.truncated, '达到输出上限');
-      }
-      yield const LlmDelta(truncated: true);
-      return;
+    // 有正文时 LlmStream 已在结束事件中发出截断标记。没有正文可保留时按失败处理。
+    if (decoder.truncated && !decoder.sawText) {
+      throw const LlmException(LlmFailure.truncated, '达到输出上限');
     }
     if (!decoder.done && !attempt.hasOutput) {
       throw const LlmException(LlmFailure.offline, '连接在首个有效事件前关闭');
