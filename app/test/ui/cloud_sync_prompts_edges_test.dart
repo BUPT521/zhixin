@@ -1,6 +1,7 @@
 // 云端同步确认流程的边界分支：恢复后确认与身份切换、首次同步中断与异机冲突、
 // 世代推进时缺少接收入口、以及设备改名键盘提交。
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -238,43 +239,60 @@ void main() {
     expect(sync.syncNowCalls, 0);
   });
 
-  testWidgets('首次同步中断但云端不是本机快照时走备份接收，成功后恢复自动同步', (tester) async {
-    var receivedCalls = 0;
-    sync
-      ..nextStatus = _status(
-        autoSync: true,
-        baselineNeedsConfirmation: true,
-        firstPushInterrupted: true,
-      )
-      ..nextState = const ServerSyncState(
-        head: 5,
-        generation: 1,
-        schemaVersion: 1,
-        protocolVersion: 2,
-      )
-      ..firstPushMatches = false
-      // 直接返回接收结果，避免主机测试里调起系统保存对话框。
-      ..receiveHandler = (confirmation, saveBackup) async {
-        receivedCalls++;
-        return const SyncResult(pulledCommits: 5);
-      };
+  for (final save in [false, true]) {
+    final outcome = save ? '保存成功后恢复自动同步' : '取消保存时不接收且保持暂停';
+    testWidgets('首次同步中断但云端不是本机快照时走备份接收，$outcome', (tester) async {
+      const channel = MethodChannel('com.zhixin.app/data_package');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const path = 'verified/before-sync.zhixin.zip';
+      final saves = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        saves.add(call);
+        return save ? 'content://test/backup.zip' : null;
+      });
+      var receivedCalls = 0;
+      sync
+        ..nextStatus = _status(
+          autoSync: true,
+          baselineNeedsConfirmation: true,
+          firstPushInterrupted: true,
+        )
+        ..nextState = const ServerSyncState(
+          head: 5,
+          generation: 1,
+          schemaVersion: 1,
+          protocolVersion: 2,
+        )
+        ..firstPushMatches = false
+        ..receiveHandler = (confirmation, saveBackup) async {
+          receivedCalls++;
+          if (!await saveBackup(path)) return null;
+          return const SyncResult(pulledCommits: 5);
+        };
 
-    await pumpRunner(
-      tester,
-      (context) async => result = await runCloudSync(context, sync),
-    );
-    expect(find.text('备份本机并接收云端记录'), findsOneWidget);
-    expect(find.textContaining('云端当前的同步序号为 5'), findsOneWidget);
+      await pumpRunner(
+        tester,
+        (context) async => result = await runCloudSync(context, sync),
+      );
+      expect(find.text('备份本机并接收云端记录'), findsOneWidget);
+      expect(find.textContaining('云端当前的同步序号为 5'), findsOneWidget);
 
-    await tester.tap(dialogButton('备份并接收'));
-    await tester.pumpAndSettle();
+      await tester.tap(dialogButton('备份并接收'));
+      await tester.pumpAndSettle();
 
-    expect(caught, isNull);
-    expect(receivedCalls, 1);
-    expect(result?.pulledCommits, 5);
-    expect(account.autoSyncWrites, [false, true]);
-    expect(sync.scheduleCalls, 1);
-  });
+      expect(caught, isNull);
+      expect(receivedCalls, 1);
+      expect(saves.single.method, 'save');
+      expect(saves.single.arguments, {
+        'path': path,
+        'fileName': 'zhixin-before-sync.zhixin.zip',
+      }, reason: '直接交给系统保存已校验的包，不再复制整个备份');
+      expect(result?.pulledCommits, save ? 5 : null);
+      expect(account.autoSyncWrites, [false, if (save) true]);
+      expect(sync.scheduleCalls, save ? 1 : 0);
+    });
+  }
 
   testWidgets('云端世代高于本机且未挂接收回调时暂停同步并抛世代变化', (tester) async {
     repo.cursorValue = (lastSeq: 1, generation: 1);

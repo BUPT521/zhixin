@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -58,11 +57,9 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
       final result = await receive(
         confirmation,
         (packagePath) async =>
-            await saveDataPackage(
+            await saveExistingDataPackage(
+              path: packagePath,
               fileName: 'zhixin-before-sync.zhixin.zip',
-              writePackage: (path) async {
-                await File(packagePath).copy(path);
-              },
             ) !=
             null,
       );
