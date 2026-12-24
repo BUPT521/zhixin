@@ -115,6 +115,24 @@ void main() {
     matching: find.byType(EditableText),
   );
 
+  /// 恢复默认的确认框由点击直接打开，等进退场动画结束即可核对按钮状态。
+  Future<void> finishRestoreDialog(
+    WidgetTester tester, {
+    required bool open,
+  }) async {
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
+    expect(find.byType(forui.FCircularProgress), findsNothing);
+    expect(find.text('恢复默认模型配置'), open ? findsOneWidget : findsNothing);
+    expect(
+      find.widgetWithText(forui.FButton, '恢复默认'),
+      open ? findsOneWidget : findsNothing,
+    );
+  }
+
   /// 当前写进安全存储的模型配置；还没写过时为空。
   Map<String, Object?>? storedConfig() {
     final raw = secrets[LlmConfigStore.storageKey];
@@ -282,9 +300,9 @@ void main() {
     final restore = find.widgetWithText(GroupRow, '恢复默认配置');
     await scrollTo(tester, restore);
     await tester.tap(restore);
-    await settle(tester);
+    await finishRestoreDialog(tester, open: true);
     await tester.tap(find.widgetWithText(forui.FButton, '恢复默认'));
-    await settle(tester);
+    await finishRestoreDialog(tester, open: false);
     await scrollTo(tester, find.textContaining('恢复默认模型配置没有完成'));
     expect(find.textContaining('恢复默认模型配置没有完成'), findsOneWidget);
     expect(storedConfig(), saved.toJson());
@@ -305,17 +323,17 @@ void main() {
     expect(find.textContaining('清除本机覆盖的模型名'), findsOneWidget);
 
     await tester.tap(restore);
-    await settle(tester);
-    expect(find.text('恢复默认模型配置'), findsOneWidget);
+    await finishRestoreDialog(tester, open: true);
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
-    await settle(tester);
+    await finishRestoreDialog(tester, open: false);
     expect(storedConfig(), saved.toJson(), reason: '取消时不清除配置');
 
     await tester.tap(restore);
-    await settle(tester);
+    await finishRestoreDialog(tester, open: true);
     await tester.tap(find.widgetWithText(forui.FButton, '恢复默认'));
     await waitFor(tester, find.textContaining('已恢复默认模型'));
-    await settle(tester);
+    await finishRestoreDialog(tester, open: false);
+    await clearToasts(tester);
 
     expect(storedConfig(), isNull, reason: '清除本机覆盖的模型配置');
     // 回到默认之后这一行的说明改成没有可清除的覆盖项，也不再可点。
