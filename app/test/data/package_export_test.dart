@@ -191,6 +191,29 @@ void main() {
     expect(await File(inspection.databasePath).exists(), isTrue);
   });
 
+  test('覆盖导出只替换通过检查的包，保留同名的其他临时文件', () async {
+    final out = await dir.createTemp('out');
+    final target = File(p.join(out.path, 'package.zip'));
+    final other = File('${target.path}.partial');
+    await target.writeAsString('previous');
+    await other.writeAsString('in progress');
+
+    await expectLater(
+      service(budget: const PackageBudget(maxPackageBytes: 1))
+          .exportPackageTo(target.path),
+      throwsA(isA<BackupException>()),
+    );
+    expect(await target.readAsString(), 'previous');
+    expect(await other.readAsString(), 'in progress');
+    expect(await out.list().length, 2);
+
+    await service().exportPackageTo(target.path);
+    final inspection = await service().inspectPackageFile(target.path);
+    addTearDown(inspection.dispose);
+    expect(await other.readAsString(), 'in progress');
+    expect(await out.list().length, 2);
+  });
+
   test('附件内容与哈希不符时拒绝导出，不留下半成品', () async {
     final bytes = Uint8List.fromList([1, 2, 3, 4, 5]);
     final hash = await seedAsset(bytes);

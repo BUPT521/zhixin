@@ -79,8 +79,8 @@ class DataPackageService {
   ///
   /// 附件与库文件按文件流写入压缩包，压缩包本身也边压边落盘，内存里只留一个
   /// 压缩缓冲区；因此导出 1 GiB 上限的包不再需要先把附件、档案与整包各留
-  /// 一份。哈希核对同样按文件流计算。写入先落在同目录的 `.partial` 上，预算
-  /// 通过后才改名，失败时只删半成品。
+  /// 一份。哈希核对同样按文件流计算。每次导出在目标目录下独立暂存，
+  /// 通过预算检查后才改名替换旧包，失败时只清理本次导出的文件。
   Future<void> exportPackageTo(String path) async {
     final source = dbPath,
         root = filesDir,
@@ -92,7 +92,7 @@ class DataPackageService {
     final limits = budget;
     await Isolate.run(() async {
       final temp = await Directory.systemTemp.createTemp('zhixin_export_');
-      final partial = File('$target.partial');
+      Directory? staging;
       try {
         final copy = p.join(temp.path, dbEntryName);
         final db = sqlite.sqlite3.open(source, mode: sqlite.OpenMode.readOnly);
@@ -163,7 +163,8 @@ class DataPackageService {
           referenceReport: referenceReport,
         );
         final manifestBytes = utf8.encode(jsonEncode(manifest.toJson()));
-        if (await partial.exists()) await partial.delete();
+        staging = await File(target).parent.createTemp('.zhixin_export_');
+        final partial = File(p.join(staging.path, 'package.partial'));
         final encoder = ZipFileEncoder();
         encoder.create(partial.path);
         try {
@@ -201,17 +202,10 @@ class DataPackageService {
           ],
         );
         if (problem != null) throw BackupException(problem);
-        if (await File(target).exists()) await File(target).delete();
         await partial.rename(target);
-      } catch (_) {
-        try {
-          if (await partial.exists()) await partial.delete();
-        } catch (_) {
-          // 半成品删不掉时留给下次导出覆盖，不影响本次失败结果。
-        }
-        rethrow;
       } finally {
-        await temp.delete(recursive: true);
+        if (staging != null) await _deleteQuietly(staging);
+        await _deleteQuietly(temp);
       }
     });
   }
