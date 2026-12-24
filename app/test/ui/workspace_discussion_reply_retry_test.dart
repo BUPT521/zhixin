@@ -20,9 +20,10 @@ import 'workspace_support.dart';
 /// 生成中的回答：先交付半句正文再停住，等用户按停止；
 /// 也按调用次序交付被截断的回答与完整的回答，用来走重试。
 class _ScriptedAnswerAi implements BuddyAi {
-  _ScriptedAnswerAi({this.hangUntilCancelled = false});
+  _ScriptedAnswerAi({this.hangUntilCancelled = false, this.retryGate});
 
   final bool hangUntilCancelled;
+  final Completer<void>? retryGate;
   final entered = Completer<void>();
   int calls = 0;
 
@@ -48,6 +49,7 @@ class _ScriptedAnswerAi implements BuddyAi {
       await cancelToken!.whenCancelled;
       throw const LlmException(LlmFailure.cancelled, '用户停止生成');
     }
+    if (calls == 2) await retryGate?.future;
     return calls == 1
         ? const BuddyReply(text: '先写半句回答', truncated: true)
         : const BuddyReply(text: '补全后的回答');
@@ -136,7 +138,8 @@ void main() {
 
   testWidgets('回答被截断后登录并重试，新回答接在原来的提问之后', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
-    final ai = _ScriptedAnswerAi();
+    final retryGate = Completer<void>();
+    final ai = _ScriptedAnswerAi(retryGate: retryGate);
     final server = FakeServer();
     await openApp(
       tester,
@@ -172,8 +175,21 @@ void main() {
     expect(retry, findsOneWidget);
 
     await tester.tap(retry);
+    try {
+      await waitFor(tester, find.bySemanticsLabel('停止生成'));
+      await tester.enterText(composerField(), '下一问先留在草稿里');
+      await tester.pump();
+      expect(find.bySemanticsLabel('发送'), findsNothing);
+    } finally {
+      retryGate.complete();
+    }
     await waitFor(tester, find.textContaining('补全后的回答'));
     await settle(tester);
+    expect(find.bySemanticsLabel('发送'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(composerField()).controller.text,
+      '下一问先留在草稿里',
+    );
 
     // 重试沿用原问题，新的回答接在后面，截断说明与恢复入口一起收起。
     expect(ai.calls, 2);

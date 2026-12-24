@@ -515,7 +515,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       onPurchasePoints: saved.canPurchasePoints
           ? () => openAccount(context)
           : null,
-      enabled: !(_controller.reply.sending || _controller.reply.retrying),
+      enabled: !_controller.generating,
     );
   }
 
@@ -754,7 +754,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                       .attachments
                                                       .busy,
                                                   sending:
-                                                      _controller.reply.sending,
+                                                      _controller.generating,
                                                   onClearBroughtSources: () =>
                                                       _controller
                                                           .clearBroughtSources(

@@ -612,8 +612,10 @@ class DiscussionController extends ChangeNotifier {
     _notify();
   }
 
+  bool get generating => reply.sending || reply.retrying;
+
   Future<void> send(BuildContext context) async {
-    if (reply.sending) return;
+    if (generating) return;
     final text = input.text.trim();
     final submittedDraft = input.text;
     if (text.isEmpty && attachments.picked.isEmpty) return;
@@ -1047,7 +1049,7 @@ class DiscussionController extends ChangeNotifier {
 
   Future<void> retry(BuildContext context) async {
     final id = _conversationId;
-    if (id == null || reply.sending || reply.retrying) return;
+    if (id == null || generating) return;
     if (!_configured) {
       await openModelAccount(context);
       return;
