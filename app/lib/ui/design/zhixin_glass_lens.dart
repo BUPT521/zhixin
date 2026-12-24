@@ -164,17 +164,12 @@ class ZhixinLensPlatterPainter extends CustomPainter {
     required this.color,
     required this.borderRadius,
     required this.textDirection,
-    this.edgeColor,
   }) : super(repaint: lift);
 
   final Animation<double> lift;
   final Color color;
   final BorderRadius borderRadius;
   final TextDirection textDirection;
-
-  /// 可选的发丝边，用在与底色只差一档的轨道上（浅色分段控件），平底不靠投影也
-  /// 看得出边。
-  final Color? edgeColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -188,18 +183,6 @@ class ZhixinLensPlatterPainter extends CustomPainter {
       silhouette,
       Paint()..color = color.withValues(alpha: color.a * visible),
     );
-    final edge = edgeColor;
-    if (edge != null) {
-      canvas.drawRSuperellipse(
-        borderRadius
-            .resolve(textDirection)
-            .toRSuperellipse((Offset.zero & size).deflate(0.25)),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.5
-          ..color = edge.withValues(alpha: edge.a * visible),
-      );
-    }
   }
 
   @override
@@ -207,8 +190,7 @@ class ZhixinLensPlatterPainter extends CustomPainter {
       oldDelegate.lift != lift ||
       oldDelegate.color != color ||
       oldDelegate.borderRadius != borderRadius ||
-      oldDelegate.textDirection != textDirection ||
-      oldDelegate.edgeColor != edgeColor;
+      oldDelegate.textDirection != textDirection;
 }
 
 /// 选中胶囊的透镜：外投影、几乎透明的面、切面高光与暗色轮廓，随浮起显现。

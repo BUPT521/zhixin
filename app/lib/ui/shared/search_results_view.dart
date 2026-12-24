@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../../application/paged_result.dart';
@@ -110,7 +112,7 @@ class SearchResultsView<T> extends StatelessWidget {
             child: InlineNotice(message: notice!, onRetry: onRetry),
           ),
         Expanded(
-          // 骨架、入口提示、空态与结果之间换内容时按高度展开并淡入。
+          // 首次结果就地出现，同范围刷新期间保留已有内容。
           child: FadeIn(
             trigger: (
               state.isLoading && state.page == null,
@@ -119,6 +121,7 @@ class SearchResultsView<T> extends StatelessWidget {
               state.items.isEmpty,
             ),
             playOnInit: false,
+            rise: false,
             child: _results(context, theme),
           ),
         ),
@@ -149,7 +152,7 @@ class SearchResultsView<T> extends StatelessWidget {
     if (state.page == null) {
       return Padding(
         padding: const EdgeInsets.only(top: 12),
-        child: const ListSkeleton(rows: 1),
+        child: const _SearchSkeleton(rows: 1),
       );
     }
     final items = state.items;
@@ -194,11 +197,12 @@ class SearchResultsView<T> extends StatelessWidget {
       );
     }
     if (state.page == null) {
+      if (state.isDebouncing) return const SizedBox.shrink();
       if (state.isLoading) {
         return SingleChildScrollView(
           padding:
               loadingPadding ?? theme.space.pageInsets(top: theme.space.xs),
-          child: const ListSkeleton(rows: 3),
+          child: const _SearchSkeleton(rows: 3),
         );
       }
       // 入口提示仍是整块空态卡；列表没有命中时用一句说明，不再套卡片。
@@ -270,4 +274,37 @@ class SearchResultsView<T> extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 快速切换范围时查询往往在几帧内完成，只有慢查询才显示占位。
+class _SearchSkeleton extends StatefulWidget {
+  const _SearchSkeleton({required this.rows});
+  final int rows;
+
+  @override
+  State<_SearchSkeleton> createState() => _SearchSkeletonState();
+}
+
+class _SearchSkeletonState extends State<_SearchSkeleton> {
+  late final Timer _delay;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _delay = Timer(
+      const Duration(milliseconds: 180),
+      () => setState(() => _visible = true),
+    );
+  }
+
+  @override
+  void dispose() {
+    _delay.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _visible ? ListSkeleton(rows: widget.rows) : const SizedBox.shrink();
 }

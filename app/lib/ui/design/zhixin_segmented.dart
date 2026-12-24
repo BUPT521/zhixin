@@ -119,7 +119,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
               index: i,
               expand: fits,
               continuous: continuous,
-              light: light,
             ),
         ];
         final row = Row(
@@ -168,7 +167,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                                 grow: ZhixinGlassLens.segmentGrow,
                                 child: _SegmentedPlatter(
                                   theme: theme,
-                                  light: light,
                                   reduceTransparency: reduceTransparency,
                                   lift: _slider.lift,
                                 ),
@@ -188,9 +186,9 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                                     child: CustomPaint(
                                       key: const ValueKey('segmented-lens'),
                                       painter: ZhixinLensPainter(
-                                        lift: _slider.lift,
                                         light: light,
-                                        borderRadius: theme.radius.control,
+                                        lift: _slider.lift,
+                                        borderRadius: kCapsuleRadius,
                                         textDirection: Directionality.of(
                                           context,
                                         ),
@@ -219,9 +217,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
           padding: const EdgeInsets.all(ZhixinSegmented._trackPadding),
           decoration: ShapeDecoration(
             color: theme.colors.surfaceContainerHigh,
-            shape: RoundedSuperellipseBorder(
-              borderRadius: theme.radius.control,
-            ),
+            shape: RoundedSuperellipseBorder(borderRadius: kCapsuleRadius),
           ),
           child: trackContent,
         );
@@ -272,20 +268,15 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
   static ShapeDecoration _restingSelection(
     ZhixinTheme theme, {
     required bool selected,
-    required bool light,
     bool reduceTransparency = false,
   }) => ShapeDecoration(
     color: selected
         ? ZhixinGlassLens.platterOnTrack(theme)
         : Colors.transparent,
     shape: RoundedSuperellipseBorder(
-      borderRadius: theme.radius.control,
-      side: !selected
-          ? BorderSide.none
-          : reduceTransparency
+      borderRadius: kCapsuleRadius,
+      side: selected && reduceTransparency
           ? BorderSide(color: theme.colors.outlineVariant, width: 0.75)
-          : light
-          ? BorderSide(color: theme.colors.outlineVariant, width: 0.5)
           : BorderSide.none,
     ),
   );
@@ -297,10 +288,9 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     required int index,
     required bool expand,
     required bool continuous,
-    required bool light,
   }) {
     final isSelected = segment.value == widget.selected;
-    final activeColor = theme.colors.onPrimaryContainer;
+    final activeColor = theme.colors.primary;
     final inactiveColor = theme.colors.onSurfaceVariant;
     final targetColor = isSelected ? activeColor : inactiveColor;
 
@@ -358,7 +348,6 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
         decoration: _restingSelection(
           theme,
           selected: isSelected,
-          light: light,
           reduceTransparency: context.reduceTransparency,
         ),
         child: content,
@@ -371,7 +360,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       behavior: HitTestBehavior.opaque,
       focusedOutlineStyle: forui.FFocusedOutlineStyle(
         color: theme.colors.onSurface,
-        borderRadius: theme.radius.control,
+        borderRadius: kCapsuleRadius,
         width: 2,
         spacing: -2,
       ),
@@ -428,18 +417,15 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
 /// 分段控件选中项的平底：静息时一块不带投影与切面的纯色，按住与拖动时淡出，
 /// 由文字上面那层透镜接手（[ZhixinLensPainter]）。
 ///
-/// 浅色下平底是纯白、轨道是浅灰，两者只差一档，另描一圈很淡的发丝边；深色下
-/// 两者差得开，不描边。减少透明度时退回带描边与轻投影的实色块。
+/// 静止时与底栏共用纯色胶囊，减少透明度时保留实色描边。
 class _SegmentedPlatter extends StatelessWidget {
   const _SegmentedPlatter({
     required this.theme,
-    required this.light,
     required this.reduceTransparency,
     required this.lift,
   });
 
   final ZhixinTheme theme;
-  final bool light;
   final bool reduceTransparency;
   final Animation<double> lift;
 
@@ -451,7 +437,6 @@ class _SegmentedPlatter extends StatelessWidget {
         decoration: _ZhixinSegmentedState._restingSelection(
           theme,
           selected: true,
-          light: light,
           reduceTransparency: true,
         ),
       );
@@ -461,9 +446,8 @@ class _SegmentedPlatter extends StatelessWidget {
       painter: ZhixinLensPlatterPainter(
         lift: lift,
         color: ZhixinGlassLens.platterOnTrack(theme),
-        borderRadius: theme.radius.control,
+        borderRadius: kCapsuleRadius,
         textDirection: Directionality.of(context),
-        edgeColor: light ? theme.colors.outlineVariant : null,
       ),
     );
   }

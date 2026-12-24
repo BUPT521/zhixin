@@ -194,6 +194,7 @@ void main() {
       await tester.enterText(editableFields().first, '边界输入');
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await settle(tester);
+      expect(find.byKey(const ValueKey('now-signed-out-note')), findsNothing);
       final send = find.byKey(const ValueKey('now-composer-send'));
       expect(send.hitTestable(), findsOneWidget);
       expect(tester.getRect(composer).bottom, lessThanOrEqualTo(height - 260));
@@ -208,6 +209,7 @@ void main() {
       tester.testTextInput.hide();
       await settle(tester);
       expect(find.text('边界输入'), findsOneWidget);
+      expect(find.byKey(const ValueKey('now-signed-out-note')), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });

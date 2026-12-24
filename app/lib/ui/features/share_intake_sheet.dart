@@ -102,7 +102,7 @@ Future<bool> handleIncomingShare(
   final outcome = await showZhixinSheet<_ShareIntakeOutcome>(
     context: context,
     title: '分享到知新',
-    detents: const [0.58, 0.90],
+    detents: standardSheetDetents,
     builder: (sheetContext) =>
         _ShareIntakeSheetBody(payload: payload, expectedEpoch: expectedEpoch),
   );
@@ -285,7 +285,7 @@ Future<bool> _handleTextFileShare(
   final outcome = await showZhixinSheet<_ShareIntakeOutcome>(
     context: context,
     title: '分享到知新',
-    detents: const [0.72, 0.92],
+    detents: largeSheetDetents,
     builder: (sheetContext) => _ShareIntakeSheetBody(
       payload: payload,
       textDocument: textDocument,

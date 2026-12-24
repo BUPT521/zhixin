@@ -72,6 +72,9 @@ class SearchState<T> extends ChangeNotifier {
 
   int get nextOffset => _page?.nextOffset ?? 0;
 
+  /// 等待用户停止输入，尚未开始查询。
+  bool get isDebouncing => _debounce.isPending;
+
   /// 正在读第一页。
   bool get isLoading => _phase == SearchPhase.loading;
 
@@ -113,8 +116,8 @@ class SearchState<T> extends ChangeNotifier {
       return;
     }
     _phase = SearchPhase.loading;
-    _notify();
     _debounce(() => refresh(active: active, fetch: fetch));
+    _notify();
   }
 
   /// 立即取第一页：用于提交、筛选变化与重试。

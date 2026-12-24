@@ -634,12 +634,8 @@ class _NowPageState extends State<NowPage>
       tabIndex: widget.tabIndex,
       bounded: bounded,
       onHeightChanged: _composerClearance.report,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_signedIn == false)
-            Padding(
+      note: _signedIn == false
+          ? Padding(
               padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
               child: Text(
                 '未登录，提问会先保存，登录后发送',
@@ -649,18 +645,17 @@ class _NowPageState extends State<NowPage>
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
-            ),
-          NowComposerBar(
-            compact: bounded,
-            controller: _input,
-            focusNode: _inputFocus,
-            busy: _opening,
-            onSend: _sendFromComposer,
-            onAdd: _pickForDiscussion,
-            onCamera: () =>
-                unawaited(_newDiscussion(imageSource: ImageSource.camera)),
-          ),
-        ],
+            )
+          : null,
+      child: NowComposerBar(
+        compact: bounded,
+        controller: _input,
+        focusNode: _inputFocus,
+        busy: _opening,
+        onSend: _sendFromComposer,
+        onAdd: _pickForDiscussion,
+        onCamera: () =>
+            unawaited(_newDiscussion(imageSource: ImageSource.camera)),
       ),
     );
   }
@@ -710,6 +705,7 @@ class _KeyboardRidingComposer extends StatefulWidget {
     required this.tabIndex,
     required this.bounded,
     required this.onHeightChanged,
+    required this.note,
     required this.child,
   });
 
@@ -717,6 +713,7 @@ class _KeyboardRidingComposer extends StatefulWidget {
   final int tabIndex;
   final bool bounded;
   final ValueChanged<double> onHeightChanged;
+  final Widget? note;
   final Widget child;
 
   @override
@@ -812,7 +809,18 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
         onHeightChanged: widget.onHeightChanged,
         child: child!,
       ),
-      child: child,
+      // 提示只在停靠位显示，键盘起落期间只移动输入条。保持同一棵输入框子树以保留焦点。
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (keyboardHeight == 0 &&
+              (widget.bounded || _fall.isCompleted) &&
+              widget.note != null)
+            widget.note!,
+          child,
+        ],
+      ),
     );
     if (widget.bounded) {
       final bottomInset = math.max(0.0, targetBottom - keyboardHeight);

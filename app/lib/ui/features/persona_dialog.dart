@@ -43,7 +43,7 @@ Future<void> showPersonaStyleSheet(BuildContext context) async {
     context: context,
     title: '对话与学习风格',
     subtitle: '只影响搭子提问、引导与回应语气；不改动题目与事实判断。',
-    detents: const [0.62, 0.90],
+    detents: standardSheetDetents,
     builder: (sheetContext) => _PersonaStyleSheet(catalog: catalog),
   );
 }

@@ -20,7 +20,7 @@ Future<void> showRecordsMasterySheet(
     subtitle: editing
         ? '选择后立即更新复习安排，已掌握的题目不再自动复习。'
         : '只筛学习库里的题目，标签、到期与标签筛选可以同时使用。',
-    detents: const [0.6, 0.9],
+    detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -63,7 +63,7 @@ Future<void> showRecordsTagSheet(
     context: context,
     title: '标签',
     subtitle: '只筛学习库里的题目；标签随所选标签变化。',
-    detents: const [0.6, 0.9],
+    detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -99,7 +99,7 @@ Future<void> showRecordsDueSheet(
     context: context,
     title: '到期',
     subtitle: '按题目的下次复习日期筛选；只作用于题目。',
-    detents: const [0.6, 0.9],
+    detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(

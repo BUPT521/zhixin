@@ -24,7 +24,7 @@ Future<String?> chooseDuplicateQuestion(
     title: '发现可能重复的题目',
     subtitle:
         '“${_clip(stem.trim().isEmpty ? "图片题目" : stem, 30)}”与以下题目同图或题干相同。选原题继续作答，原题内容不变，本次题图和解法不另存。',
-    detents: const [0.7, 0.92],
+    detents: largeSheetDetents,
     builder: (sheet) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -78,7 +78,7 @@ Future<String?> showQuestionPicker(
     subtitle: stem.isEmpty
         ? '只为原题新增一次作答，原题的题干与历次解法不变。'
         : '对照“${_clip(stem, 24)}”选原题；只新增一次作答，原题的题干与历次解法不变。',
-    detents: const [0.7, 0.92],
+    detents: largeSheetDetents,
     builder: (_) => QuestionPicker(questions: questions),
   );
 }

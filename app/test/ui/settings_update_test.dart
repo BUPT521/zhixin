@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,7 @@ void main() {
 
   UpdateCheckService service({
     List<ServerRelease> releases = const [],
+    Future<void>? gate,
     bool failFetch = false,
     bool signatureValid = true,
   }) => UpdateCheckService(
@@ -30,6 +32,7 @@ void main() {
     appVersion: '0.1.1-dev+2',
     releaseTrustJson: '测试信任清单',
     fetchReleases: (_) async {
+      if (gate != null) await gate;
       if (failFetch) throw const ServerProblem.offline('测试断网');
       return releases;
     },
@@ -83,6 +86,20 @@ void main() {
     await tester.tap(tile);
     await tester.pump();
   }
+
+  testWidgets('更新检查期间行高与下方内容位置保持不变', (tester) async {
+    final gate = Completer<void>();
+    await pumpSettings(tester, service(gate: gate.future));
+    final title = find.text('检查更新');
+    final next = find.text('危险操作');
+    final gap = tester.getTopLeft(next).dy - tester.getTopLeft(title).dy;
+    await tapCheckUpdates(tester);
+    expect(find.byType(forui.FCircularProgress), findsOneWidget);
+    expect(find.bySemanticsLabel('正在检查更新'), findsOneWidget);
+    expect(tester.getTopLeft(next).dy - tester.getTopLeft(title).dy, gap);
+    gate.complete();
+    await waitFor(tester, find.textContaining('还没有发布清单'), rounds: 100);
+  });
 
   testWidgets('没有更新时说明已经是最新版本', (tester) async {
     await pumpSettings(

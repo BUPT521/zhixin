@@ -166,6 +166,9 @@ void main() {
       await tester.pumpWidget(
         _host(_view(state, loadingPadding: const EdgeInsets.only(left: 8))),
       );
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(ListSkeleton), findsNothing);
+      await tester.pump(const Duration(milliseconds: 60));
       final skeleton = find.byType(ListSkeleton);
       expect(skeleton, findsOneWidget);
       expect(tester.widget<ListSkeleton>(skeleton).rows, 3);
@@ -344,6 +347,9 @@ void main() {
           ),
         ),
       );
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(ListSkeleton), findsNothing);
+      await tester.pump(const Duration(milliseconds: 60));
       final skeleton = find.byType(ListSkeleton);
       expect(skeleton, findsOneWidget);
       expect(tester.widget<ListSkeleton>(skeleton).rows, 1);

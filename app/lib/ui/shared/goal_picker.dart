@@ -88,7 +88,7 @@ Future<GoalChoice?> showGoalChoice(
     context: context,
     title: title,
     subtitle: note,
-    detents: const [0.6, 0.9],
+    detents: standardSheetDetents,
     builder: (context) {
       return ZhixinSheetList(
         children: [
@@ -135,7 +135,9 @@ Future<List<Tag>?> showTagPicker(
     context: context,
     title: title,
     subtitle: subtitle,
-    detents: const [0.86, 0.96],
+    detents: largeSheetDetents,
+    // 多选面板同时显示搜索、分组和保存操作，打开时优先展示可选标签。
+    initialDetent: largeSheetDetents.last,
     builder: (context) => _TagPickerSheet(
       tags: tags,
       selected: selected,

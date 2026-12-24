@@ -31,7 +31,7 @@ Future<void> showRecordsSearchFilterSheet(
             onCleared: () => onSelected(const EvidenceScope.userAll()),
           )
         : null,
-    detents: const [0.78, 0.92],
+    detents: largeSheetDetents,
     builder: (sheetContext) {
       void close() => Navigator.of(sheetContext).pop();
       void choose(EvidenceScope next) {

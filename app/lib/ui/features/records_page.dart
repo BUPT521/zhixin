@@ -602,7 +602,7 @@ class _RecordsPageState extends State<RecordsPage>
         context: context,
         title: '管理标签与掌握度',
         subtitle: '一道题会计入它所属的每个标签。点标签可修改名称、截止日期和常用状态。',
-        detents: const [0.6, 0.9],
+        detents: standardSheetDetents,
         builder: (sheet) => ZhixinSheetList(
           children: [
             for (final tag in tags)
@@ -652,7 +652,6 @@ class _RecordsPageState extends State<RecordsPage>
       context: context,
       title: current.title,
       subtitle: current.targetDate == null ? null : '截止 ${current.targetDate}',
-      detents: const [0.35, 0.6],
       builder: (context) => ZhixinSheetList(
         children: [
           GroupCard(
@@ -1624,7 +1623,7 @@ class _RecordsPageState extends State<RecordsPage>
       context: context,
       title: '材料与笔记',
       subtitle: '新建一条笔记，或粘贴原文、从 Word、PDF、PPT、TXT、MD 文件导入；都能搜索、引用与建立学习。',
-      detents: const [0.5, 0.75],
+      detents: standardSheetDetents,
       builder: (sheet) => ZhixinSheetList(
         children: [
           GroupCard(

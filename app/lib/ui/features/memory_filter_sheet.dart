@@ -26,7 +26,7 @@ Future<void> showMemoryFilterSheet(
                 onSelected((onlyPinned: false, onlyDeleted: false)),
           )
         : null,
-    detents: const [0.6, 0.85],
+    detents: standardSheetDetents,
     builder: (sheetContext) {
       void close() => Navigator.of(sheetContext).pop();
       void choose(MemoryFilterChoice next) {

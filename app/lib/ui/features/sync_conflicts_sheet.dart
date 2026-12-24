@@ -19,7 +19,7 @@ Future<SyncConflictsAction?> showSyncConflictsSheet(
   context: context,
   title: '同步冲突',
   subtitle: '这些远端记录不符合本机约束，同步已经跳过它们继续。本机学习数据没有被改写。',
-  detents: const [0.6, 0.92],
+  detents: standardSheetDetents,
   builder: (sheetContext) => _SyncConflictsBody(summary: summary),
 );
 

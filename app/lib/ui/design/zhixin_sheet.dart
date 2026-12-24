@@ -7,6 +7,10 @@ import 'haptics.dart';
 import 'theme.dart';
 import 'zhixin_glass.dart';
 
+/// 普通筛选与长列表共用最高档，选择项目较多时多显示几行。
+const standardSheetDetents = [0.60, 0.92];
+const largeSheetDetents = [0.72, 0.92];
+
 /// 从底部滑出的 iOS 风格毛玻璃圆角面板，自带顶部精致拖拽条、安全区与轻触觉反馈。
 ///
 /// 遮罩与对话框同一套：遮罩色取 Forui 主题的 `barrier`，背后整屏按
@@ -62,35 +66,47 @@ Future<T?> showZhixinSheet<T>({
       useSafeArea: true,
       sheetAnimationStyle: animationStyle,
       builder: (sheetContext) {
-        if (detents != null && detents.isNotEmpty) {
-          // 手机横屏只有三百来点高，半屏档只露得出标题和半行内容：矮窗口
-          // 加一档近全屏并直接停在那里，仍可往下拖回低档或收起。
-          final short = MediaQuery.sizeOf(sheetContext).height < 480;
-          final sorted = [
-            ...detents,
-            if (short && detents.every((d) => d < 0.92)) 0.92,
-          ]..sort();
-          final minSize = sorted.first.clamp(0.2, 0.95);
-          final maxSize = sorted.last.clamp(minSize, 0.98);
-          final initial = short
-              ? maxSize
-              : (initialDetent ?? sorted.first).clamp(minSize, maxSize);
-          return _DetentsSheetHost(
-            title: title,
-            subtitle: subtitle,
-            trailing: trailing,
-            detents: sorted,
-            minSize: minSize,
-            maxSize: maxSize,
-            initialSize: initial,
-            builder: builder,
-          );
-        }
-        return ZhixinSheet(
-          title: title,
-          subtitle: subtitle,
-          trailing: trailing,
-          child: builder(sheetContext),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final height = constraints.maxHeight;
+            if (detents == null || detents.isEmpty) {
+              return ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: height * standardSheetDetents.last,
+                ),
+                child: ZhixinSheet(
+                  title: title,
+                  subtitle: subtitle,
+                  trailing: trailing,
+                  child: builder(context),
+                ),
+              );
+            }
+            // 以路由扣除顶部安全区后的可用高度为准。先限幅再去重，保证吸附点严格递增。
+            final short = height < 480;
+            final sorted = {
+              for (final stop in detents) stop.clamp(0.2, 0.98),
+              if (short &&
+                  detents.every((stop) => stop < standardSheetDetents.last))
+                standardSheetDetents.last,
+            }.toList()..sort();
+            final initial = short
+                ? sorted.last
+                : (initialDetent ?? sorted.first).clamp(
+                    sorted.first,
+                    sorted.last,
+                  );
+            return _DetentsSheetHost(
+              title: title,
+              subtitle: subtitle,
+              trailing: trailing,
+              detents: sorted,
+              minSize: sorted.first,
+              maxSize: sorted.last,
+              initialSize: initial,
+              builder: builder,
+            );
+          },
         );
       },
     ),
@@ -190,8 +206,9 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
   }
 
   void _updateBelowMinDrag(double value) {
-    final height = MediaQuery.sizeOf(context).height;
-    final maxPull = height > 0 ? height * widget.minSize : 320.0;
+    final maxPull = _controller.isAttached
+        ? _controller.sizeToPixels(widget.minSize)
+        : 320.0;
     final clamped = value.clamp(0.0, maxPull);
     if ((clamped - _belowMinDrag).abs() > 0.1) {
       setState(() => _belowMinDrag = clamped);
@@ -234,7 +251,7 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
   void _onHandleDragUpdate(DragUpdateDetails details) {
     if (!_controller.isAttached) return;
     _resetBelowController.stop();
-    final height = MediaQuery.sizeOf(context).height;
+    final height = _controller.sizeToPixels(1);
     if (height <= 0) return;
     if (_belowMinDrag > 0 && details.delta.dy < 0) {
       final remaining = _belowMinDrag + details.delta.dy;
@@ -504,7 +521,11 @@ class ZhixinSheetList extends StatelessWidget {
     final theme = context.zhixin;
     return ListView(
       shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
+      primary: false,
+      physics:
+          context.findAncestorWidgetOfExactType<_DetentsSheetHost>() == null
+          ? null
+          : const NeverScrollableScrollPhysics(),
       padding: padding ?? EdgeInsets.only(bottom: theme.space.lg),
       children: children,
     );

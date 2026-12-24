@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -21,11 +22,16 @@ void main() {
   const email = 'mine-redesign@example.com';
 
   late FakeServer server;
+  late ValueNotifier<int> active;
+  Completer<void>? quotaGate;
+  var requests = 0;
   late GlobalKey<NavigatorState> navigator;
 
   setUp(() {
     useFakeSecureStorage();
     server = FakeServer();
+    quotaGate = null;
+    requests = 0;
     navigator = GlobalKey<NavigatorState>();
   });
 
@@ -35,6 +41,8 @@ void main() {
     final inner = server.client;
     return MockClient((request) async {
       if (request.url.path == '/v1/llm/quota') {
+        requests++;
+        await quotaGate?.future;
         return http.Response(
           jsonEncode(quota),
           200,
@@ -78,7 +86,7 @@ void main() {
         await scope!.accountServices.account.setAutoSync(false);
       });
     }
-    final active = ValueNotifier<int>(3);
+    active = ValueNotifier<int>(3);
     addTearDown(active.dispose);
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => MinePage(activeTab: active)),
@@ -94,6 +102,42 @@ void main() {
 
   Finder inAccountCard(Finder finder) =>
       find.descendant(of: find.byType(forui.FCard), matching: finder);
+
+  testWidgets('同一账号切回我的时保留两列积分，刷新完成后原位更新', (tester) async {
+    final quota = {
+      'day': '2026-12-17',
+      'used_points': 23,
+      'free_points': 50,
+      'chat_used_points': 23,
+      'embedding_used_points': 0,
+      'pdf_used_points': 0,
+      'charged_points': 0,
+      'remaining_points': 1280,
+    };
+    await openMine(tester, signedIn: true, quota: quota);
+    await waitFor(tester, find.text('27 积分'), rounds: 300);
+    await settle(tester);
+    final before = requests;
+    final balance = find.byKey(const ValueKey('mine-purchase-balance'));
+    final rect = tester.getRect(balance);
+    quotaGate = Completer<void>();
+    active.value = 0;
+    active.value = 3;
+    for (var i = 0; i < 150 && requests == before; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+    await tester.pump();
+    expect(requests, greaterThan(before));
+    expect(find.text('27 积分'), findsOneWidget);
+    expect(find.text('1,280 积分'), findsOneWidget);
+    expect(tester.getRect(balance), rect);
+    quota['used_points'] = 24;
+    quotaGate!.complete();
+    await waitFor(tester, find.text('26 积分'), rounds: 300);
+  });
 
   testWidgets('账号卡显示账号、同步状态，免费额度剩余与购买余额分开两列', (tester) async {
     await openMine(

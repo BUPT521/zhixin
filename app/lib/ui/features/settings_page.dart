@@ -54,7 +54,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _reporting = false;
   String? _activeStyleLabel;
 
-  /// 手动检查更新进行中：按钮禁用，副标题改成读取状态。
+  /// 手动检查更新进行中：按钮禁用，行尾箭头换成进度指示。
   bool _checkingUpdates = false;
   bool _loading = true;
 
@@ -497,16 +497,20 @@ class _SettingsPageState extends State<SettingsPage> {
           GroupRow(
             icon: FLucideIcons.refreshCw,
             title: '检查更新',
-            subtitle: !networkAllowed
-                ? '同意用户须知之后才能检查更新'
-                : _checkingUpdates
-                ? '正在读取发布清单…'
-                : null,
-            trailingText: networkAllowed && !_checkingUpdates
-                ? appVersionLabel
-                : null,
+            subtitle: networkAllowed ? null : '同意用户须知之后才能检查更新',
+            trailingText: networkAllowed ? appVersionLabel : null,
+            mutedWhenDisabled: !networkAllowed,
             suffix: _checkingUpdates
-                ? const forui.FCircularProgress(size: .sm)
+                ? Semantics(
+                    container: true,
+                    excludeSemantics: true,
+                    label: '正在检查更新',
+                    liveRegion: true,
+                    child: const SizedBox.square(
+                      dimension: 16,
+                      child: forui.FCircularProgress(size: .sm),
+                    ),
+                  )
                 : null,
             onPress: !networkAllowed || _checkingUpdates ? null : _checkUpdates,
           ),

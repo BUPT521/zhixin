@@ -131,11 +131,18 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
       final summary = await reader.read(allowNetwork: allowNetwork);
       if (!mounted || sequence != _loadSequence) return;
       setState(() {
+        final previous = _account?.session;
+        final current = summary.snapshot.session;
+        if (current == null ||
+            previous?.serverOrigin != current.serverOrigin ||
+            previous?.userId != current.userId ||
+            !allowNetwork) {
+          _quota = null;
+        }
         _account = summary.snapshot;
         _sync = summary.sync;
         _loaded = true;
-        if (!summary.signedIn) _quota = null;
-        _quotaLoading = summary.signedIn && allowNetwork;
+        _quotaLoading = _quota == null && summary.signedIn && allowNetwork;
       });
       if (!summary.signedIn || !allowNetwork) {
         return;
@@ -149,11 +156,15 @@ class _MinePageState extends State<MinePage> with TabAwareState<MinePage> {
     } catch (error, stack) {
       if (!mounted || sequence != _loadSequence) return;
       if (keepNotice) {
-        setState(() => _loaded = true);
+        setState(() {
+          _loaded = true;
+          _quotaLoading = false;
+        });
         return;
       }
       setState(() {
         _loaded = true;
+        _quotaLoading = false;
         _notice = describeFailure(
           context,
           error,
@@ -507,6 +518,7 @@ class _AccountCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final account = this.account;
+    final purchaseNote = _purchaseNote();
     final signedIn = account?.signedIn ?? false;
     // 账号显示的一行就是第一种登录方式的值；资料还没读到时用一句说明占位。
     final label = account?.displayLabel ?? '';
@@ -605,7 +617,7 @@ class _AccountCard extends StatelessWidget {
                       large: true,
                     ),
                   ),
-                  if (!quotaLoading && quota?.remainingPoints != null) ...[
+                  if (quotaLoading || quota?.remainingPoints != null) ...[
                     SizedBox(width: theme.space.lg),
                     Expanded(
                       child: _Figure(
@@ -618,15 +630,18 @@ class _AccountCard extends StatelessWidget {
                   ],
                 ],
               ),
-              if (_purchaseNote() case final note?) ...[
-                SizedBox(height: theme.space.sm),
-                Text(
-                  note,
-                  style: theme.text.caption.copyWith(
-                    color: theme.colors.onSurfaceVariant,
+              ExpandReveal(
+                visible: purchaseNote != null,
+                child: Padding(
+                  padding: EdgeInsets.only(top: theme.space.sm),
+                  child: Text(
+                    purchaseNote ?? '',
+                    style: theme.text.caption.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ],
+              ),
               if (account!.profile?.contactVerified == false) ...[
                 SizedBox(height: theme.space.md),
                 Text(
@@ -695,7 +710,7 @@ class _AccountCard extends StatelessWidget {
   /// 今日免费额度还剩多少：每日免费积分减去已结算用量，最低为 0；
   /// 服务端以 0 表示不限，这时直接写“不限”，不把它算成已经用完。
   String _freeRemainingText() {
-    if (quotaLoading) return '正在读取';
+    if (quotaLoading) return '—';
     final quota = this.quota;
     if (quota == null) return '暂时无法读取';
     if (quota.freePoints <= 0) return '不限';
@@ -708,6 +723,7 @@ class _AccountCard extends StatelessWidget {
   /// 购买余额：服务端只在开通购买积分并给出余额副本时才有这个数，
   /// 为空时不显示这一列，也不拿 0 顶替。
   String _purchaseBalanceText() {
+    if (quotaLoading) return '—';
     final remaining = quota?.remainingPoints;
     return remaining == null ? '暂时无法读取' : '${groupDigits(remaining)} 积分';
   }
@@ -754,7 +770,7 @@ class _Figure extends StatelessWidget {
           ),
         ),
         SizedBox(height: theme.space.xs),
-        // 额度与上次同步都要读一会儿：先显示“正在读取”，读回来之后淡入，
+        // 额度与上次同步都要读一会儿：先预留读数位置，读回来之后淡入，
         // 不在一帧里换成另一段文字。大字号下数字整块缩到列宽里，不截断也不溢出。
         FittedBox(
           fit: BoxFit.scaleDown,

@@ -77,6 +77,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('吸附高度先限幅再排序去重，初始高度不能超过最高档', (tester) async {
+    await tester.pumpWidget(
+      host(detents: const [1.2, 0.6, 0.6, 0.1, 1], initialDetent: 1),
+    );
+    await open(tester);
+    final sheet = tester.widget<DraggableScrollableSheet>(
+      find.byType(DraggableScrollableSheet),
+    );
+    expect(sheet.snapSizes, [0.2, 0.6, 0.98]);
+    expect(sheet.initialChildSize, sheet.maxChildSize);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('从最低档拖到上一档，松手吸附在上一档', (tester) async {
     await tester.pumpWidget(host(detents: const [0.4, 0.8]));
     await open(tester);

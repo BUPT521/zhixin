@@ -509,6 +509,7 @@ void main() {
     final thumb = find.byKey(const ValueKey('segmented-platter'));
     expect(thumb, findsOneWidget);
     final restRect = tester.getRect(thumb);
+    expect(tester.widget<Text>(find.text('日程')).style?.color, colors.primary);
 
     final firstCenter = tester.getCenter(find.text('日程'));
     final secondCenter = tester.getCenter(find.text('目标'));
@@ -545,9 +546,9 @@ void main() {
     final firstColor = tester.widget<Text>(find.text('日程')).style?.color;
     final secondColor = tester.widget<Text>(find.text('目标')).style?.color;
     expect(firstColor, isNot(colors.onSurfaceVariant));
-    expect(firstColor, isNot(colors.onPrimaryContainer));
+    expect(firstColor, isNot(colors.primary));
     expect(secondColor, isNot(colors.onSurfaceVariant));
-    expect(secondColor, isNot(colors.onPrimaryContainer));
+    expect(secondColor, isNot(colors.primary));
 
     await midDrag.moveTo(secondCenter);
     await tester.pump(const Duration(milliseconds: 32));
