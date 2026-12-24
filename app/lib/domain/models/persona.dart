@@ -153,15 +153,10 @@ PersonaPlainTextDraft? tryDecodePersonaPlainText(String raw) {
   if (normalized.isEmpty) return null;
 
   final lines = normalized.split('\n');
-  final dividerIndex = lines.indexWhere(
-    (line) => line.trim() == _personaPlainTextDivider,
-  );
-
   String? id;
   var name = '';
   var description = '';
   var author = '';
-  final bodyLines = <String>[];
 
   void applyHeader(String key, String value) {
     final trimmed = value.trim();
@@ -181,31 +176,20 @@ PersonaPlainTextDraft? tryDecodePersonaPlainText(String raw) {
     }
   }
 
-  if (dividerIndex >= 0) {
-    for (var i = 0; i < dividerIndex; i++) {
-      final line = lines[i].trim();
-      if (line.isEmpty || line == _personaPlainTextHeader) continue;
+  // 分隔线只在表头里有特殊含义。遇到正文后，保留其中的 Markdown 分隔线和类似字段的文字。
+  var bodyStart = 0;
+  while (bodyStart < lines.length) {
+    final line = lines[bodyStart].trim();
+    if (line == _personaPlainTextDivider) {
+      bodyStart++;
+      break;
+    }
+    if (line.isNotEmpty && line != _personaPlainTextHeader) {
       final match = _headerLinePattern.firstMatch(line);
-      if (match != null) {
-        applyHeader(match.group(1)!, match.group(2)!);
-      }
+      if (match == null) break;
+      applyHeader(match.group(1)!, match.group(2)!);
     }
-    bodyLines.addAll(lines.skip(dividerIndex + 1));
-  } else {
-    var readingHeader = true;
-    for (final rawLine in lines) {
-      final trimmed = rawLine.trim();
-      if (readingHeader) {
-        if (trimmed.isEmpty || trimmed == _personaPlainTextHeader) continue;
-        final match = _headerLinePattern.firstMatch(trimmed);
-        if (match != null) {
-          applyHeader(match.group(1)!, match.group(2)!);
-          continue;
-        }
-        readingHeader = false;
-      }
-      bodyLines.add(rawLine);
-    }
+    bodyStart++;
   }
 
   return PersonaPlainTextDraft(
@@ -213,7 +197,7 @@ PersonaPlainTextDraft? tryDecodePersonaPlainText(String raw) {
     name: name,
     description: description,
     author: author,
-    text: bodyLines.join('\n').trim(),
+    text: lines.skip(bodyStart).join('\n').trim(),
   );
 }
 

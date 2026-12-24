@@ -116,6 +116,21 @@ void main() {
     expect(draft.text, '先说结论再列步骤。');
   });
 
+  test('纯正文中的分隔线不会截掉前文，正文里的字段名不写入表头', () {
+    const body = '先说明思路。\n作者：示例\n---\n再列步骤。';
+    final draft = tryDecodePersonaPlainText(body)!;
+    expect(draft.author, isEmpty);
+    expect(draft.text, body);
+  });
+
+  test('省略表头分隔线时，正文内的分隔线前后都计入字数限制', () {
+    final body = '${'一' * (personaTextLimit - 5)}\n---\n二';
+    final draft = tryDecodePersonaPlainText('名称：分步讲解\n$body')!;
+    expect(draft.name, '分步讲解');
+    expect(draft.text, body);
+    expect(validatePersonaText(draft.text), contains('超出上限 1 字'));
+  });
+
   test('自定义人格标识避让已有条目与保留标识', () {
     const existing = [
       Persona(
