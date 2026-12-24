@@ -165,6 +165,8 @@ class MaterialPageScrubber extends StatelessWidget {
           ring: colors.primary,
         ),
         trackShape: const RoundedRectSliderTrackShape(),
+        activeTickMarkColor: Colors.transparent,
+        inactiveTickMarkColor: Colors.transparent,
         showValueIndicator: ShowValueIndicator.never,
         disabledActiveTrackColor: colors.primary.withValues(alpha: 0.45),
         disabledInactiveTrackColor: colors.outline,
@@ -172,6 +174,8 @@ class MaterialPageScrubber extends StatelessWidget {
       child: Slider(
         key: const ValueKey('material-page-slider'),
         value: position,
+        // 读屏和键盘每次只翻一页，避免按百分比调整后停在原页或跳过多页。
+        divisions: total > 1 ? total - 1 : null,
         onChanged: total <= 1 ? null : (value) => onPreviewPage(pageAt(value)),
         onChangeEnd: total <= 1 ? null : (value) => onCommitPage(pageAt(value)),
         semanticFormatterCallback: (value) => '第 ${pageAt(value)} $unit',

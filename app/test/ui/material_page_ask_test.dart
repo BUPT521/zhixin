@@ -499,6 +499,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('读屏增减页码逐页翻阅，同步更新正文与阅读进度', (tester) async {
+    await openApp(tester);
+    final id = await seedMaterial(tester);
+    await pushMaterial(tester, id);
+    await pumpUntil(tester, find.text('第 1 页'));
+
+    tester.semantics.increase(find.semantics.byValue('第 1 页'));
+    await settle(tester);
+    expect(find.text('第 2 页'), findsOneWidget);
+    expect(find.textContaining('泰勒公式把函数展开'), findsOneWidget);
+    await waitForReadPage(tester, id, 2);
+
+    tester.semantics.decrease(find.semantics.byValue('第 2 页'));
+    await settle(tester);
+    expect(find.text('第 1 页'), findsOneWidget);
+    expect(find.textContaining('若函数在含'), findsOneWidget);
+    await waitForReadPage(tester, id, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('单页材料没有空滑条，展开提问后让出整个底栏，收起能续写', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(() async {
