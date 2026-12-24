@@ -58,6 +58,7 @@ class StudySurface {
   static bool get supported => defaultTargetPlatform == TargetPlatform.android;
   bool get _current => context.mounted && identical(this, _active);
   int get _epoch => scope.study.continueLast.dataEpoch;
+  int _nextSequence = 0;
   int _sequence = 0;
   StreamSubscription<DeskCounts>? _desk;
   StreamSubscription<SettingsView>? _settings;
@@ -108,7 +109,7 @@ class StudySurface {
 
   void _invalidate() {
     _syncChanged(null);
-    _sequence++;
+    _sequence = ++_nextSequence;
     _progressKnown = false;
     _clearTracking();
   }
@@ -294,10 +295,15 @@ class StudySurface {
   }
 
   Future<void> _take() async {
-    final key = await _invoke<String>('take');
-    if (!_current || key == null) return;
-    final sequence = ++_sequence;
+    if (!_current) return;
+    // 取指令期间可能换库或收到更新的操作。空响应不应使在途操作失效。
+    final sequence = ++_nextSequence;
     final epoch = _epoch;
+    final key = await _invoke<String>('take');
+    if (!_current || key == null || sequence < _sequence || _epoch != epoch) {
+      return;
+    }
+    _sequence = sequence;
     bool valid() => _current && _sequence == sequence && _epoch == epoch;
     void unavailable(String message) {
       if (!_current || sequence != _sequence) return;

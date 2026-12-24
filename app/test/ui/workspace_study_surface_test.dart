@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/llm_client.dart';
@@ -11,6 +13,7 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
   String? pending;
+  Completer<void>? delayNextTake;
   var allowed = true;
   var promoteAllowed = true;
   final calls = <MethodCall>[];
@@ -19,6 +22,7 @@ void main() {
 
   setUp(() {
     pending = null;
+    delayNextTake = null;
     calls.clear();
     allowed = true;
     promoteAllowed = true;
@@ -27,6 +31,9 @@ void main() {
       if (call.method == 'take') {
         final key = pending;
         pending = null;
+        final delay = delayNextTake;
+        delayNextTake = null;
+        if (delay != null) await delay.future;
         return key;
       }
       if (call.method == 'track' || call.method == 'finish') return allowed;
@@ -39,7 +46,7 @@ void main() {
     () => messenger.setMockMethodCallHandler(StudySurface.channel, null),
   );
 
-  Future<void> deliver(WidgetTester tester, String key) async {
+  Future<void> deliver(WidgetTester tester, String? key) async {
     pending = key;
     await messenger.handlePlatformMessage(
       StudySurface.channel.name,
@@ -60,6 +67,37 @@ void main() {
       await tester.runAsync(() => scope!.study.continueLast.load()),
       isEmpty,
     );
+  });
+
+  testWidgets('换库前请求的系统入口迟到时不会打开新空间的编辑框', (tester) async {
+    await openApp(tester);
+    final delay = delayNextTake = Completer<void>();
+    await deliver(tester, 'new');
+    expect(delayNextTake, isNull);
+    scope!.dataVersion.value++;
+    delay.complete();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+
+    await deliver(tester, 'new');
+    expect(find.byType(DiscussionPage), findsOneWidget);
+  });
+
+  testWidgets('较新系统操作优先，重复就绪的空响应不吞掉有效操作', (tester) async {
+    await openApp(tester);
+    final first = delayNextTake = Completer<void>();
+    await deliver(tester, 'new');
+    await deliver(tester, 'live-expired');
+    first.complete();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+
+    final second = delayNextTake = Completer<void>();
+    await deliver(tester, 'new');
+    await deliver(tester, null);
+    second.complete();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
   });
 
   testWidgets('已有窗口重新查询最近记录，旧进度提示无法指定讨论编号', (tester) async {
