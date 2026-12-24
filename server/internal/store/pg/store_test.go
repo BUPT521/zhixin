@@ -648,6 +648,85 @@ func TestPostgresBackupDeleteDoesNotEscapeDirStore(t *testing.T) {
 	}
 }
 
+type pausedBackupCleanup struct {
+	objectstore.Store
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (s pausedBackupCleanup) RemovePrefix(ctx context.Context, prefix string) error {
+	close(s.started)
+	select {
+	case <-s.resume:
+		return s.Store.RemovePrefix(ctx, prefix)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestBackupClearExcludesConcurrentUpload(t *testing.T) {
+	st := newTestStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	seedBackup(t, st, "u1", "a@example.com", "original")
+	paused := pausedBackupCleanup{st.objects, make(chan struct{}), make(chan struct{})}
+	st.objects = paused
+	done := make(chan error, 1)
+	go func() { done <- st.DeleteAll(ctx, "u1") }()
+	select {
+	case <-paused.started:
+	case err := <-done:
+		t.Fatalf("未执行前缀清理，得到 %v", err)
+	}
+	meta := backup.Meta{ID: "next", SHA256: "sha-next", Size: 3, SchemaVersion: 43, CreatedAt: time.Now().UTC()}
+	wait, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	err := st.Put(wait, "u1", meta, strings.NewReader("zip"), 5)
+	close(paused.resume)
+	if clearErr := <-done; clearErr != nil {
+		t.Fatal(clearErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("清理期间上传应等待或超时，得到 %v", err)
+	}
+	if err := st.Put(ctx, "u1", meta, strings.NewReader("zip"), 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.objects.Stat(ctx, objectstore.BackupKey("u1", meta.ID)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type interruptedBackupCleanup struct {
+	objectstore.Store
+	err error
+}
+
+func (s interruptedBackupCleanup) Remove(context.Context, string) error       { return s.err }
+func (s interruptedBackupCleanup) RemovePrefix(context.Context, string) error { return s.err }
+
+func TestBackupClearCanRetryAfterObjectFailure(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	seedBackup(t, st, "u1", "a@example.com", "original")
+	objects := st.objects
+	interrupted := errors.New("清理中断")
+	st.objects = interruptedBackupCleanup{objects, interrupted}
+	if err := st.DeleteAll(ctx, "u1"); !errors.Is(err, interrupted) {
+		t.Fatalf("清理中断应返回错误，得到 %v", err)
+	}
+	if rows, err := st.List(ctx, "u1"); err != nil || len(rows) != 0 {
+		t.Fatalf("对象清理中断后不应保留可能失效的下载条目，得到 %v, %v", rows, err)
+	}
+	st.objects = objects
+	if err := st.DeleteAll(ctx, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := objects.Stat(ctx, objectstore.BackupKey("u1", "original")); !errors.Is(err, objectstore.ErrNotFound) {
+		t.Fatalf("重试应清除遗留对象，得到 %v", err)
+	}
+}
+
 // TestPostgresDeleteAllClearsLeftoverObjects 守住清空备份的最后一步：元数据已经
 // 不在、对象还留着的孤儿会被账号前缀清理删掉，另一个账号不受影响。
 func TestPostgresDeleteAllClearsLeftoverObjects(t *testing.T) {

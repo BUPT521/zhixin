@@ -27,6 +27,12 @@ func (s *Store) Put(ctx context.Context, userID string, m backup.Meta, data io.R
 	if err != nil {
 		return err
 	}
+	// 单实例内与整账号清理共用前缀锁，防止清理删掉刚上传、尚未登记的对象。
+	unlock, err := objectstore.LockKey(ctx, objectstore.BackupPrefix(userID))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if err := s.objects.Put(ctx, objectstore.BackupKey(userID, m.ID), data, objectstore.Info{
 		Size:        m.Size,
 		ContentType: "application/zip",
@@ -221,25 +227,17 @@ func (s *Store) Delete(ctx context.Context, userID, id string) error {
 	return s.objects.Remove(ctx, objectstore.BackupKey(userID, id))
 }
 
-// DeleteAll 清空一个账号的全部备份：先按账号列出备份、逐个删除对象键，再删
-// 数据库行，最后按 backups/<账号>/ 前缀再清一次遗留对象。
-//
-// 前两步沿用 Delete 的键规则（键由 userID 与备份 id 拼出），第三步的前缀同样
-// 带上账号，所以只清这个账号的目录，别的账号不受影响。最后一步兜住“元数据已
-// 删、字节还在”的孤儿对象：Delete 删完元数据之后删字节失败、或 Put 写完字节
-// 还没写元数据就退出，重试 DeleteAll 时会在这里收敛。
+// DeleteAll 与单条删除一样先撤下元数据，避免对象清理中断后仍列出失效的备份。
+// 前缀清理覆盖该账号的全部对象，重试时即使已没有元数据也能删除遗留字节。
 func (s *Store) DeleteAll(ctx context.Context, userID string) error {
-	rows, err := s.q.ListBackups(ctx, userID)
+	prefix := objectstore.BackupPrefix(userID)
+	unlock, err := objectstore.LockKey(ctx, prefix)
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if err := s.objects.Remove(ctx, objectstore.BackupKey(userID, row.ID)); err != nil {
-			return err
-		}
-	}
+	defer unlock()
 	if err := s.q.DeleteBackups(ctx, userID); err != nil {
 		return err
 	}
-	return s.objects.RemovePrefix(ctx, objectstore.BackupPrefix(userID))
+	return s.objects.RemovePrefix(ctx, prefix)
 }
