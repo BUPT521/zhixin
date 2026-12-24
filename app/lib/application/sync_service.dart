@@ -364,6 +364,7 @@ class SyncService {
   /// 认证、参数与世代变化要等用户处理，不在后台反复重试。
   static bool isTransientFailure(Object error) =>
       error is ServerProblem &&
+      !error.isDailyTransferLimit &&
       (error.status == 0 ||
           error.status == 408 ||
           error.status == 429 ||

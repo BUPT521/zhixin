@@ -97,6 +97,9 @@ func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points 
 	if setter, ok := quota.(quotaLimits); ok {
 		setter.SetQuotaLimits(cfg.DailyMicroYuan, cfg.InstanceDailyMicroYuan, cfg.MicroYuanPerPoint)
 	}
+	if setter, ok := quota.(interface{ SetProviderBudget(int64) }); ok {
+		setter.SetProviderBudget(cfg.ProviderDailyMicroYuan)
+	}
 
 	// No overall client timeout: chat streams legitimately last minutes. The
 	// client's own per-event deadlines (docs/00 §9) cancel the request, which
@@ -661,13 +664,13 @@ func (p *Proxy) allowOpen(keyID string, w http.ResponseWriter, r *http.Request) 
 	return true
 }
 
-// quotaReason 返回 429 的原因：开放门只使用购买积分，一律按 points 回答，脚本
-// 据此知道要去充值或等余额同步，不会看到应用门的免费额度原因（ADR-0156 决定 4）。
+// 开放门只使用购买积分，提供方总预算不足时仍应说明充值无效。
 func (p *Proxy) quotaReason(err error, standard bool) QuotaReason {
-	if standard {
+	reason := quotaReasonOf(err)
+	if standard && reason != QuotaReasonProvider {
 		return QuotaReasonPoints
 	}
-	return quotaReasonOf(err)
+	return reason
 }
 
 // writeRoundExpired 表示这一轮回答的预算已经用完，服务端没有交付任何有效输出。
@@ -1373,6 +1376,11 @@ func (c cancelOnClose) Close() error {
 // 用完的是哪一种额度：客户端按 reason 决定是引导购买积分还是只说稍后再试。实例预算
 // 是运维口径，不写进给用户的响应（docs/积分规则.md 第 10 条）。
 func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userID, day string, kind Kind, reason QuotaReason) {
+	if reason == QuotaReasonProvider {
+		httpx.WriteProblemExtra(w, r, http.StatusTooManyRequests, httpx.CodeQuotaExceeded,
+			"daily provider budget exhausted", map[string]any{"reason": string(reason)})
+		return
+	}
 	if pr, ok := auth.PrincipalFrom(r.Context()); ok && pr.KeyID != "" {
 		httpx.WriteProblemExtra(w, r, http.StatusTooManyRequests, httpx.CodeQuotaExceeded,
 			"available points are not enough for this request", map[string]any{"reason": string(QuotaReasonPoints)})

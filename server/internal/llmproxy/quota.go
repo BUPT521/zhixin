@@ -162,6 +162,8 @@ const (
 	QuotaReasonPoints QuotaReason = "points"
 	// QuotaReasonInstance 表示实例当天的预算用完，与账号自己的额度无关。
 	QuotaReasonInstance QuotaReason = "instance"
+	// QuotaReasonProvider 表示提供方总预算不足，增加购买积分无法解除限制。
+	QuotaReasonProvider QuotaReason = "provider"
 	// QuotaReasonSyncing 表示余额副本缺失或过期、服务端刚刚排了一次查询，这一轮
 	// 还不能确定积分够不够。客户端只提示稍后重试，不引导购买，见 ADR-0073。
 	QuotaReasonSyncing QuotaReason = "syncing"

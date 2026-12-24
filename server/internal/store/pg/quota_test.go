@@ -385,6 +385,15 @@ func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 // 原子条件更新后，10 个不同账号并发各自预留 20、实例上限 100 时，恰好 5 个成功、
 // 其余 5 个返回 instance 原因且不留下账号预留。
 func TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers(t *testing.T) {
+	testAtomicBudget(t, 100, 0, llmproxy.QuotaReasonInstance)
+}
+
+func TestPostgresProviderBudgetIsAtomicAcrossUsers(t *testing.T) {
+	testAtomicBudget(t, 0, 100, llmproxy.QuotaReasonProvider)
+}
+
+func testAtomicBudget(t *testing.T, free, total int64, reason llmproxy.QuotaReason) {
+	t.Helper()
 	st := newTestStore(t)
 	ctx := context.Background()
 	const n = 10
@@ -396,7 +405,8 @@ func TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers(t *testing.T) {
 			t.Fatalf("user %s: %v", id, err)
 		}
 	}
-	st.SetQuotaLimits(100, 100, 1)
+	st.SetQuotaLimits(100, free, 1)
+	st.SetProviderBudget(total)
 	const day = "2026-12-21"
 
 	start := make(chan struct{})
@@ -415,7 +425,7 @@ func TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers(t *testing.T) {
 			switch {
 			case err == nil:
 				succeeded++
-			case errors.As(err, &qe) && qe.Reason == llmproxy.QuotaReasonInstance:
+			case errors.As(err, &qe) && qe.Reason == reason:
 				instanceExceeded++
 			default:
 				other++
@@ -438,5 +448,49 @@ func TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers(t *testing.T) {
 	}
 	if totalReserved != 100 {
 		t.Fatalf("totalReserved=%d, want 100 (rejected accounts must roll back)", totalReserved)
+	}
+}
+
+func TestPostgresProviderBudgetIncludesPaidAndPDF(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	const day = "2026-12-23"
+	const user = "u1"
+	if err := createAccount(ctx, st, auth.User{ID: user, PasswordHash: "h"}, "u1@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	enablePaidQuota(t, st)
+	st.SetNowPay(&fakeRecorder{perPoint: 1000})
+	st.SetQuotaLimits(40, 40, 1)
+	st.SetProviderBudget(100)
+	if err := st.SaveBalance(ctx, user, 5, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	reserve := func(kind llmproxy.Kind, key string, want int64, blocked bool) {
+		t.Helper()
+		got, err := st.Reserve(ctx, user, day, kind, key, want)
+		if blocked {
+			var qe *llmproxy.QuotaExceededError
+			if got != 0 || !errors.As(err, &qe) || qe.Reason != llmproxy.QuotaReasonProvider {
+				t.Fatalf("want provider rejection, got %d %v", got, err)
+			}
+		} else if got != want || err != nil {
+			t.Fatalf("reserve %d: got %d %v", want, got, err)
+		}
+	}
+	reserve(llmproxy.KindPDF, "", 40, false)
+	reserve(llmproxy.KindChat, "key", 61, true)
+	reserve(llmproxy.KindChat, "key", 60, false)
+	reserve(llmproxy.KindEmbedding, "", 1, true)
+	if err := st.Settle(ctx, user, day, llmproxy.KindChat, "key", 60, 20, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	reserve(llmproxy.KindEmbedding, "", 40, false)
+	reserve(llmproxy.KindChat, "key", 1, true)
+	if got, err := st.InstanceUsed(ctx, day); err != nil || got != 40 {
+		t.Fatalf("free usage=%d, err=%v", got, err)
+	}
+	if got, err := st.Reserve(ctx, user, "2026-12-24", llmproxy.KindPDF, "", 40); err != nil || got != 40 {
+		t.Fatalf("next day: %d %v", got, err)
 	}
 }

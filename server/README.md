@@ -26,7 +26,7 @@ go tool sqlc generate
 
 服务端的 PostgreSQL 表与索引以 [schema.sql](internal/store/pg/schema.sql) 为准，客户端的 SQLite 结构见 [01](../docs/01-ER数据模型.md)。在空库上首次运行 `ZHIXIN_APPLY_SCHEMA=1 zhixin-api configure-models` 时，服务端在同一事务内建表并写入 `server_install`，已有表时拒绝初始化。正常启动、模型配置与密钥轮换都会核对建库标记、表、列、约束、索引和同步附件引用触发器，核对失败时停止执行。
 
-现行结构为 34 张表、22 条显式索引。按用途分成七组：账号与会话是 `app_user`、`user_identity`、`auth_code`、`session`、`session_refresh_used` 与 `api_key`；同步是 `sync_account`、`sync_row`、`sync_row_asset`、`sync_device`、`sync_rebaseline_session` 与 `sync_rebaseline_staging`；备份与附件是 `backup`、`attachment` 与 `pdf_page_cache`；模型与计费是 `llm_provider`、`llm_model`、`llm_route`、`llm_health`、`llm_usage`、`llm_instance_usage`、`llm_settlement_failure`、`llm_charge_pending` 与 `llm_quota`；即刻收是 `nowpay_charge`、`nowpay_purchase` 与 `nowpay_balance`；留存与反馈是 `feedback`、`user_active`、`install_active`、`device_active` 与 `install_feature_active`；实例与配置是 `server_install` 与 `app_setting`。分组只用于阅读，表名、列与索引以 `schema.sql` 为准，测试 `TestDropListCoversSchema` 核对删表清单覆盖全部表。
+现行结构为 36 张表、22 条显式索引。按用途分成七组：账号与会话是 `app_user`、`user_identity`、`auth_code`、`session`、`session_refresh_used` 与 `api_key`；同步是 `sync_account`、`sync_row`、`sync_row_asset`、`sync_device`、`sync_rebaseline_session` 与 `sync_rebaseline_staging`；备份、附件与流量是 `backup`、`attachment`、`pdf_page_cache`、`transfer_day` 与 `account_transfer_day`；模型与计费是 `llm_provider`、`llm_model`、`llm_route`、`llm_health`、`llm_usage`、`llm_instance_usage`、`llm_settlement_failure`、`llm_charge_pending` 与 `llm_quota`；即刻收是 `nowpay_charge`、`nowpay_purchase` 与 `nowpay_balance`；留存与反馈是 `feedback`、`user_active`、`install_active`、`device_active` 与 `install_feature_active`；实例与配置是 `server_install` 与 `app_setting`。分组只用于阅读，表名、列与索引以 `schema.sql` 为准，测试 `TestDropListCoversSchema` 核对删表清单覆盖全部表。
 
 同步六张表与运行时配置表如下。`sync_row` 里的墓碑是永久保留的轻量行：`deleted_at` 非空时 `payload` 为空，拉取照常返回，供其他设备删除本地行；单账号的活跃行与墓碑合计不超过 256 MiB。`llm_usage.kind` 取 `chat`、`embedding` 或 `pdf`，云端 PDF 解析按 `pdf` 单独成行，额度与每日免费积分仍按账号合计。
 
@@ -195,6 +195,12 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 当本轮不足 20 条、缺失比例超过 5% 或对象存储返回临时错误时，服务端保留整批索引。其余情况下，只有对象存储明确报告缺失且领取时间仍与本轮一致时，服务端才删除索引并释放配额。如果用户在检查期间重新上传同一附件，新的预留时间会使先前的检查结果失效。
 
+### 每日传输额度
+
+服务端按请求开始时的 UTC 日期，对附件、备份与同步分别累计上传和下载总字节数，同一方向的业务共用额度。服务端读取上传正文与发送下载正文前在 PostgreSQL 同时预留账号和全站额度，分段下载只预留所请求的区间，未知长度上传按窗口预留，正常结束或断线时退还未使用的部分。进程异常退出或退款失败时，剩余预留占用当天额度。计量范围只包括应用层读写的正文，写操作的确认响应、错误响应、请求头、网络协议开销与独立分发的安装包不计入该额度，公网流量按[运维手册](运维手册.md#4171-公网流量与费用控制)另行监控。
+
+两个方向分别限制并发，同一账号每秒补充 32 次请求、突发 128 次，同一来源每秒补充 128 次、突发 512 次，已有上传限频仍同时生效。请求超过限制时返回 429，客户端按 `Retry-After` 等待。当天剩余额度不足以预留本次传输时，服务端返回 `extra.reason=transfer_daily_limit` 和传输方向，客户端停止本轮自动重试。数据库无法预留时返回 503。设计依据见 [ADR-0173](../docs/adr/0173-每日传输额度与提供方成本预算.md)。
+
 ## 登录方式验证与找回密码
 
 账号与登录方式分开放：`app_user` 只保存密码，邮箱这类联系方式在 `user_identity` 各占一行，取舍与代价见 [ADR-0038](../docs/adr/0038-账号与登录方式分开.md)。`user_identity.kind` 与 `auth_code.kind` 的 CHECK 约束都只允许 `email`，代码也只接受邮箱；注册与登录遇到识别出的手机号仍按 `invalid_request` 拒绝。
@@ -219,7 +225,7 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 客户端的模型调用只有“知新服务”一条路径：对话的线格式固定为 Responses（`POST <服务地址>/v1/llm/responses`），地址前缀是 `<服务地址>/v1/llm`，用访问令牌代替 key，客户端已按 Responses 组装请求与读取 SSE 事件（[ADR-0052](../docs/adr/0052-客户端改用OpenAI现行请求格式.md)）；客户端不再提供自填 key 直连提供方，自 2026-11-22 起用户不能绕开服务端调用模型（[ADR-0050](../docs/adr/0050-客户端统一为知新服务.md)）。服务端按请求里的 `model` 查路由表，核对这个账号当天已用额度与在途预留是否仍在每日免费积分和可用积分之内，然后把 `model` 换成路由选中的来源侧模型名、换上这个来源的 key 转发，流式响应按事件边界逐块刷新，可转交的提供方错误由客户端读取。正文增量另按每秒约二百四十个字摊开到稳定节奏，来源一次读回多个增量时不再让它们同时出现；来源自己的间隔让节奏追上之后摊开额度重新可用，连续追赶期间额外等待不超过二百毫秒，事件内容、顺序与数量都不改（[ADR-0116](../docs/adr/0116-流式正文增量按稳定节奏下发.md)）。路由表只来自管理后台配置的来源与模型（`llm_provider`、`llm_model`、`llm_route` 三张表），没有环境变量来源（[ADR-0035](../docs/adr/0035-模型来源只保留后台配置.md)）；没有配置任何模型时聊天与嵌入接口返回 503。后台里的来源、模型与路由只由管理员维护，用户看不到也改不了，客户端的“知新服务”指的就是这个代理入口，与管理员配了几家上游无关，换上游或换模型都在后台完成，客户端不用发版。
 
-模型调用分成两扇门，共用同一台代理引擎的选路、健康、上游适配与结算（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 3、4）。应用门 `/v1/llm/*` 只接受账号会话令牌：对话、嵌入、模型列表与额度查询，加上 `/v1/materials/pdf/parse` 云端 PDF 精细解析，保留 `X-Zhixin-Round-Budget-Ms`、`X-Zhixin-Session-Id` 两个知新扩展与正文的摊开节奏，额度先扣当天每日免费积分、再扣购买积分。开放门 `/v1/open/*` 只接受个人 API Key：`POST /v1/open/responses`、`POST /v1/open/embeddings` 与 `GET /v1/open/models` 分别是标准 OpenAI Responses、Embeddings 与模型列表形状，不读知新的流式扩展，流式正文原速转发、不经过摊开节奏；额度只使用购买积分，不享每日免费积分，也不计入实例的免费成本预算（`llm_instance_usage`），没有可用购买积分或实例没有开通收款时返回 429 `quota_exceeded`，`extra.reason` 固定为 `points`，应用门的 `account`、`instance` 与 `syncing` 三种原因不用于开放门。开放门的额度错误不附账号余额或免费额度明细。模型列表、对话与嵌入共用按密钥的独立令牌桶（`ZHIXIN_LLM_OPEN_RATE`、`ZHIXIN_LLM_OPEN_BURST`），用尽时返回 429 `rate_limited`，应用门不受这个桶影响。两扇门共用账号的并发上限、实例内存预算与“登录方式已验证”的门槛；用量都记进 `llm_usage`，按 `api_key_id` 分开，后台“按密钥计费”只看开放门。用会话令牌调用开放门返回 403 `key_required`，用模型代理密钥调用应用门或云端 PDF 精细解析返回 403 `key_scope_denied`。
+模型调用分成两扇门，共用同一台代理引擎的选路、健康、上游适配与结算（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 3、4）。应用门 `/v1/llm/*` 只接受账号会话令牌：对话、嵌入、模型列表与额度查询，加上 `/v1/materials/pdf/parse` 云端 PDF 精细解析，保留 `X-Zhixin-Round-Budget-Ms`、`X-Zhixin-Session-Id` 两个知新扩展与正文的摊开节奏，额度先扣当天每日免费积分、再扣购买积分。开放门 `/v1/open/*` 只接受个人 API Key：`POST /v1/open/responses`、`POST /v1/open/embeddings` 与 `GET /v1/open/models` 分别是标准 OpenAI Responses、Embeddings 与模型列表形状，不读知新的流式扩展，流式正文原速转发、不经过摊开节奏；额度只使用购买积分，不享每日免费积分，也不计入实例的免费成本预算（`llm_instance_usage.cost_micro_yuan`），没有可用购买积分或实例没有开通收款时返回 429 `quota_exceeded`，`extra.reason` 为 `points`，全站提供方预算不足时为 `provider`，应用门的 `account`、`instance` 与 `syncing` 三种原因不用于开放门。开放门的额度错误不附账号余额或免费额度明细。模型列表、对话与嵌入共用按密钥的独立令牌桶（`ZHIXIN_LLM_OPEN_RATE`、`ZHIXIN_LLM_OPEN_BURST`），用尽时返回 429 `rate_limited`，应用门不受这个桶影响。两扇门共用账号的并发上限、实例内存预算与“登录方式已验证”的门槛；用量都记进 `llm_usage`，按 `api_key_id` 分开，后台“按密钥计费”只看开放门。用会话令牌调用开放门返回 403 `key_required`，用模型代理密钥调用应用门或云端 PDF 精细解析返回 403 `key_scope_denied`。
 
 上游适配层在两扇门之前统一处理 DeepSeek 来源偶发的正文 DSML 工具标记（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 5），因此应用门与开放门的对话请求走同一条处理路径，代码见 `internal/llmproxy/dsml.go` 与 `dsml_stream.go`。适配器按来源主机 `api.deepseek.com` 或上游模型名的 `deepseek-`、`deepseek/` 前缀识别需要处理的来源，其余来源不启用；只有响应体出现 DSML 标记时才缓冲解析，把标记里的调用还原为标准 `function_call` 输出项事件，并随新增事件调整写回客户端的序号，原生工具调用优先，本次请求未允许的函数不还原；没有标记的响应原样直传，不增加额外等待。非流式响应同样只在出现标记时重写，重写前的响应体计入实例内存预算。客户端的 `app/lib/ai/dsml_tool_calls.dart` 已随批次 3 删除，客户端不再解析正文标记。
 
@@ -296,7 +302,7 @@ journalctl -u zhixin-api --since '1 hour ago' --no-pager -o cat | python3 ops/st
 
 聊天、嵌入与云端 PDF 解析共用按账号计算的每日免费额度，额度以积分配置与展示（`ZHIXIN_LLM_DAILY_FREE_POINTS`，默认 40 分），额度判定时乘积分面值折成成本微元，并按自然日、用途与接入密钥分开记录到 `llm_usage`，因此三类请求共同占用额度，后台仍能核对各自的成本微元与原始 token。聊天与嵌入统一按选定路由的单价计算成本微元（见 [ADR-0072](../docs/adr/0072-计费按路由单价与成本折算.md)），PDF 解析按每页单价计算，服务启动校验与后台保存模型时要求已启用模型下的可用路由必须配置单价，运行时缺少单价的路由会拒绝执行（503 `unavailable`）；结算只认上游报告的用量，没有带回用量时记 0，输入估算只进路由用量日志；额度判定计入已结算成本与在途预留，核销与用量展示只读已结算成本，见 [ADR-0084](../docs/adr/0084-聊天与嵌入共用积分.md)。结算失败时这笔预留不会一直占着额度：失败当场记一条待补偿记录并补退一次，下一次请求之前与每十分钟一次的补查再各补退一次，退不掉的由每天一次的清理去掉两天之前的在途预留，见 [ADR-0086](../docs/adr/0086-结算失败的预留退回.md)。当天免费部分另记在 `llm_instance_usage`，与账号用量在同一个事务更新。管理员可以在账号管理页调整一份每日免费积分，覆盖值以积分保存在 `llm_quota.daily_points`（取值 1 到 1,000,000），默认取 `ZHIXIN_LLM_DAILY_FREE_POINTS`；改动从下一次请求生效，当天调低额度可能使当天已结算成本超出新上限并进入核销，因此额度调整宜在自然日切换后进行。`GET /v1/llm/quota` 返回当天已用积分（合计向上取整、分用途保留一位小数，含 `pdf_used_points`）、每日免费积分，开通收款后也返回已核销与可用积分；余额副本缺失时可用积分留空，见 [ADR-0073](../docs/adr/0073-余额副本的快照、刷新与放行原因.md)。
 
-开放门的用量不走这套免费额度：每日免费积分只冲抵应用门自己的用量，判定免费额度是否用完时把 `api_key_id != ''` 的用量从当日用量里剥离；开放门的用量也不进 `llm_instance_usage` 这本实例免费成本账本，整额按购买积分结算（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 4）。核销按“应用门超出免费额度的部分 + 开放门全部用量”计算，因此账号的免费额度还有剩余时，开放门的用量照样单独收分。`GET /v1/llm/quota` 的 `used_points` 仍按账号汇总两扇门的用量，开放门的调用会体现在这个数里，但不会消耗 `free_points`。
+开放门的用量不走这套免费额度：每日免费积分只冲抵应用门自己的用量，判定免费额度是否用完时把 `api_key_id != ''` 的用量从当日用量里剥离；开放门的用量计入 `llm_instance_usage.provider_micro_yuan`，不占用免费预算 `cost_micro_yuan`，整额按购买积分结算（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 4）。核销按“应用门超出免费额度的部分 + 开放门全部用量”计算，因此账号的免费额度还有剩余时，开放门的用量照样单独收分。`GET /v1/llm/quota` 的 `used_points` 仍按账号汇总两扇门的用量，开放门的调用会体现在这个数里，但不会消耗 `free_points`。
 
 ```sql
 -- 调高或新建一个账号的每日免费积分
@@ -617,7 +623,15 @@ ORDER BY f.first_day;
 | `ZHIXIN_GLITCHTIP_TOKEN` | 空 | GlitchTip 专用 API 令牌（作用域 `event:read` 和 `event:write`）；只在服务端使用，不进仓库、日志或浏览器；轮换时更新服务器环境并重启服务 |
 | `ZHIXIN_SECRET_KEY` | 空 | 加密来源 key 的 32 字节密钥（base64）；启用后台时必填，新密文只用这一把 |
 | `ZHIXIN_SECRET_KEY_PREVIOUS` | 空 | 主密钥轮换期间上一把主密钥（32 字节 base64，格式同 `ZHIXIN_SECRET_KEY`）；只用于读取上一把密钥封装的 v2 密文，新密文仍用 `ZHIXIN_SECRET_KEY` 写入，重加密完成后删除，删掉后旧密文无法解密 |
-| `ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN` | `6400000` | 整个实例一天的成本微元总预算（约 6.4 元）；只累计应用门免费额度内的用量，超出部分由积分承担、不占这个预算，开放门的用量整额由购买积分承担、也不进这个预算，聊天、嵌入与云端 PDF 解析共用，用尽之后免费额度内的托管请求返回 429 |
+| `ZHIXIN_DAILY_UPLOAD_BYTES` | `3221225472` | 单账号每日上传 3 GiB |
+| `ZHIXIN_DAILY_DOWNLOAD_BYTES` | `5368709120` | 单账号每日下载 5 GiB |
+| `ZHIXIN_GLOBAL_DAILY_UPLOAD_BYTES` | `68719476736` | 全站每日上传 64 GiB |
+| `ZHIXIN_GLOBAL_DAILY_DOWNLOAD_BYTES` | `25769803776` | 全站每日下载 24 GiB |
+| `ZHIXIN_TRANSFER_PER_ACCOUNT` | `2` | 单账号每个方向同时传输数 |
+| `ZHIXIN_TRANSFER_PER_IP` | `16` | 单来源每个方向同时传输数 |
+| `ZHIXIN_TRANSFER_GLOBAL` | `64` | 单进程每个方向同时传输数 |
+| `ZHIXIN_LLM_PROVIDER_DAILY_MICRO_YUAN` | `64000000` | 模型、嵌入和 PDF 共用的免费与付费成本预算，默认每日 64 元，按预估费用预留 |
+| `ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN` | `6400000` | 整个实例一天的免费成本预算（约 6.4 元）；只累计应用门免费额度内的用量，超出部分由积分承担、不占这个预算，开放门的用量整额由购买积分承担、也不进这个预算，聊天、嵌入与云端 PDF 解析共用，用尽之后免费额度内的托管请求返回 429 |
 | `ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT` | `1` | 设为 `1` 时没有任何已验证登录方式的账号不能使用托管额度，聊天、嵌入与云端 PDF 解析入口均返回 403 `contact_unverified` |
 | `ZHIXIN_LLM_CONCURRENT_PER_USER` | `4` | 同一账号同时进行的托管请求上限，聊天、嵌入与云端 PDF 解析共用 |
 | `ZHIXIN_LLM_OPEN_RATE` | `1` | 开放门按模型代理密钥的令牌桶补充速率（个/秒），设 `0` 关闭开放门的独立限流；应用门不受这个桶影响（[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md) 决定 3） |

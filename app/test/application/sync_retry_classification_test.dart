@@ -3,6 +3,20 @@ import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/domain/models/server_models.dart';
 
 void main() {
+  test('每日传输额度不足时显示方向和等待时间，停止自动重试', () {
+    for (final direction in {'upload': '上传', 'download': '下载'}.entries) {
+      final error = ServerProblem(
+        code: 'rate_limited',
+        status: 429,
+        extra: {'reason': 'transfer_daily_limit', 'resource': direction.key},
+        retryAfterSeconds: 7200,
+      );
+      expect(error.userMessage, contains(direction.value));
+      expect(error.userMessage, contains('2 小时'));
+      expect(SyncService.isTransientFailure(error), isFalse);
+    }
+  });
+
   test('自动同步只重试断网、超时、限流与服务端错误', () {
     for (final status in [0, 408, 429, 500, 503]) {
       expect(

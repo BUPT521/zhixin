@@ -56,12 +56,13 @@ type RetentionStore interface {
 
 // Stores groups the PostgreSQL and object storage dependencies.
 type Stores struct {
-	Auth     auth.Store
-	Sync     syncsvc.Store
-	Backups  backup.Store
-	Blobs    blobs.Store
-	Quota    llmproxy.QuotaStore
-	payments *nowpay.Handler
+	Transfers *pg.Store
+	Auth      auth.Store
+	Sync      syncsvc.Store
+	Backups   backup.Store
+	Blobs     blobs.Store
+	Quota     llmproxy.QuotaStore
+	payments  *nowpay.Handler
 	// Catalog 保存管理后台配置的模型来源与路由（ADR-0029）。
 	Catalog         llmproxy.Catalog
 	Feedback        feedback.Repository
@@ -105,6 +106,7 @@ func ProductionStores(ctx context.Context, cfg config.Config, db *pg.Store, obje
 	// store for their bytes. Account deletion must remove those objects too.
 	blobStore := pg.NewBlobStore(db)
 	return Stores{
+		Transfers:     db,
 		Auth:          db,
 		Sync:          db,
 		Backups:       db,
@@ -189,6 +191,9 @@ func buildWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slo
 func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, log *slog.Logger, setup bool, mailer auth.Mailer) (http.Handler, func(context.Context) error, error) {
 	if cfg.NowPay != nil && cfg.DatabaseURL == "" {
 		return nil, nil, errors.New("ZHIXIN_NOWPAY_PRODUCT_ID requires PostgreSQL")
+	}
+	if st.Transfers == nil {
+		return nil, nil, errors.New("transfer accounting requires PostgreSQL")
 	}
 	startup, err := prepareStartup(ctx, cfg, st.Catalog, log, rand.Reader, setup)
 	if err != nil {
@@ -425,6 +430,11 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 			syncConcurrency(cfg.SyncMaxConcurrent),
 			temporaryUploadBudget(blobUploads.TempBudget(), cfg.MaxBackupBytes, cfg.MaxAttachmentBytes),
 			cloudOps.middleware,
+			transferLimits(st.Transfers, transferConfig{
+				UploadBytes: cfg.TransferUploadBytes, DownloadBytes: cfg.TransferDownloadBytes,
+				UploadGlobalBytes: cfg.TransferUploadGlobalBytes, DownloadGlobalBytes: cfg.TransferDownloadGlobalBytes,
+				PerAccount: cfg.TransferPerAccount, PerIP: cfg.TransferPerIP, Global: cfg.TransferGlobal, RateLimitKeys: cfg.RateLimitKeys,
+			}, clientHost),
 			uploadLimitsByOperation(uploadLimits, newLimiter(16, 64, cfg.RateLimitKeys), newLimiter(0.5, 5, cfg.RateLimitKeys)),
 			func(next http.Handler) http.Handler {
 				account := accountGuard(next)
@@ -459,6 +469,15 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		}()
 	}
 	if !setup {
+		startBG(func() {
+			periodic.Run(ctx, 6*time.Hour, func() {
+				runCtx, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				if err := st.Transfers.PruneTransfers(runCtx, time.Now().UTC().AddDate(0, 0, -1)); err != nil && ctx.Err() == nil {
+					log.Error("prune transfer counters", "error", err)
+				}
+			})
+		})
 		startBG(func() { authSvc.PruneLoop(ctx, st.Auth, log) })
 		startBG(func() { syncSvc.PruneLoop(ctx, log) })
 		startBG(func() { feedbackSvc.PruneLoop(ctx, log) })

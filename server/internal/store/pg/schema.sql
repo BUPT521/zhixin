@@ -299,7 +299,8 @@ CREATE TABLE llm_usage (
 -- 变成可用额度（ADR-0036、ADR-0072）。
 CREATE TABLE llm_instance_usage (
   day             DATE PRIMARY KEY,                     -- ZHIXIN_TIMEZONE 下的自然日
-  cost_micro_yuan BIGINT NOT NULL DEFAULT 0
+  cost_micro_yuan BIGINT NOT NULL DEFAULT 0,            -- 免费额度内的成本
+  provider_micro_yuan BIGINT NOT NULL DEFAULT 0         -- 免费与付费合计，含在途预留
 );
 
 -- 按请求编号记录在途预留及结算失败后待释放的额度，提交确认丢失时只允许原编号释放一次。
@@ -566,4 +567,19 @@ CREATE TABLE llm_health (
   last_error TEXT NOT NULL DEFAULT '',
   last_error_at TIMESTAMPTZ,
   last_success_at TIMESTAMPTZ
+);
+
+CREATE TABLE transfer_day (
+  day DATE NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('upload', 'download')),
+  used_bytes BIGINT NOT NULL CHECK (used_bytes >= 0),
+  PRIMARY KEY (day, direction)
+);
+
+CREATE TABLE account_transfer_day (
+  day DATE NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('upload', 'download')),
+  user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  used_bytes BIGINT NOT NULL CHECK (used_bytes >= 0),
+  PRIMARY KEY (day, direction, user_id)
 );
