@@ -312,11 +312,15 @@ class DataPackageService {
       input = InputFileStream(packagePath);
       final Archive archive;
       final files = <String, ArchiveFile>{};
+      var entryCount = 0;
       try {
-        // Archive.files 只保留最后一份同名文件，必须在逐项解码时检查重复。
+        // Archive.files 会合并同名条目。目录也占用条目预算，跳过前先计数。
         archive = ZipDecoder().decodeStream(
           input,
           callback: (file) {
+            if (++entryCount > budget.maxEntries) {
+              throw BackupException('数据包超过条目数上限 ${budget.maxEntries}，没有读取。');
+            }
             if (file.isDirectory) return;
             if (files.containsKey(file.name)) {
               throw BackupException('数据包包含重复条目：${file.name}');

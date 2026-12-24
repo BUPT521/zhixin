@@ -155,6 +155,40 @@ void main() {
     expect(created.single.existsSync(), isFalse);
   });
 
+  test('预检逐项计入同名目录，恰好达到条目上限时仍可读取', () async {
+    final package = await _exportPackage(dir);
+    final valid = _unpack(await package.readAsBytes());
+    final output = OutputMemoryStream();
+    final encoder = ZipEncoder()..startEncode(output);
+    encoder.add(ArchiveFile.directory('assets/'));
+    encoder.add(ArchiveFile.directory('assets/'));
+    for (final entry in valid.entries.entries) {
+      encoder.add(ArchiveFile.bytes(entry.key, entry.value));
+    }
+    encoder.endEncode();
+    final bytes = output.getBytes();
+    final count = valid.entries.length + 2;
+    await expectLater(
+      _service(
+        dir,
+        budget: PackageBudget(maxEntries: count - 1),
+      ).inspectPackage(bytes),
+      throwsA(
+        isA<BackupException>().having(
+          (error) => error.message,
+          'message',
+          contains('条目数上限 ${count - 1}'),
+        ),
+      ),
+    );
+    final inspection = await _service(
+      dir,
+      budget: PackageBudget(maxEntries: count),
+    ).inspectPackage(bytes);
+    addTearDown(inspection.dispose);
+    expect(inspection.assets, hasLength(1));
+  });
+
   test('同名清单即使最后一份有效也拒绝预检', () async {
     final package = await _exportPackage(dir);
     final valid = _unpack(await package.readAsBytes());
