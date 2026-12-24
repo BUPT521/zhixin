@@ -100,6 +100,16 @@ void main() {
     expect(views, hasLength(2), reason: '删除之后重读一次');
     expect(views.last, isEmpty);
   });
+
+  test('两字完全重复的记忆也能命中相似提醒', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final service = _service(rig);
+    await MemoryRepository(rig.db).create(content: '刷题');
+
+    final matched = await service.similar('刷题');
+    expect(matched.map((memory) => memory.content), ['刷题']);
+  });
 }
 
 Future<void> _settle(TestRig rig) async {

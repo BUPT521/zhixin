@@ -186,4 +186,39 @@ void main() {
     );
     expect(stale, isEmpty);
   });
+
+  test('全空白引文不会被误判为核对通过', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final materials = MaterialRepository(db);
+    final materialId = await materials.create(title: '概率论讲义');
+    await materials.addPage(
+      materialId: materialId,
+      pageNo: 1,
+      content: '条件概率的定义',
+    );
+    final facts = BuddyContext(
+      now: DateTime(2026, 11, 6, 20, 30),
+      materialHits: [
+        MaterialHit(
+          materialId: materialId,
+          materialTitle: '概率论讲义',
+          pageNo: 1,
+          content: '条件概率的定义',
+          snippetText: '条件概率……',
+        ),
+      ],
+    );
+    final citations = await verifiedAnswerCitations(
+      materials,
+      facts,
+      BuddyReply(
+        text: '测试空白引文。',
+        citations: [
+          CitationDraft(materialId: materialId, pageNo: 1, quote: '   '),
+        ],
+      ),
+    );
+    expect(citations.single.verified, isFalse);
+  });
 }
