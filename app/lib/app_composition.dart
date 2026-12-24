@@ -442,6 +442,7 @@ class AppComposition {
     receipts: _receipts,
     transactions: _transactions,
     clock: clock,
+    databaseEpoch: () => _operationEpoch,
   );
 
   late final TrashService _trash = TrashService(
@@ -849,9 +850,9 @@ class AppComposition {
           currentDb: _connection!,
           openDb: _open,
         );
-        await _attachmentCache.markPendingRebuild();
         _operationEpoch++;
         _searchIndexService?.invalidatePending();
+        await _attachmentCache.markPendingRebuild();
       }),
     );
     await _personas.load();

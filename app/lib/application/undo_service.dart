@@ -24,35 +24,27 @@ class UndoService {
     required this.receipts,
     required this.transactions,
     this.clock = systemClock,
+    this.databaseEpoch,
   });
 
   final ActionReceiptRepository receipts;
   final WriteTransactions transactions;
   final Clock clock;
+  final int Function()? databaseEpoch;
 
   Future<UndoResult> undoReceipt(String receiptId) async {
-    final receipt = await receipts.byId(receiptId);
-    if (receipt == null) {
-      throw const UserFailure('这条操作的撤销记录已清理');
-    }
-    if (receipt.reverted) {
-      return UndoResult(receiptId: receiptId, message: '这次操作已经撤销过了');
-    }
-    if (receipt.isExpiredAt(clock())) {
-      throw const UserFailure('超过撤销保留时间，请到对应列表或回收站恢复');
-    }
-
-    var message = '已撤销：${receipt.summary}';
-    await transactions.run((txn) async {
-      // 同一条回执可能被双击或两个入口同时撤销；事务内重新读取最新状态，
-      // 已经撤销或已过期的回执不再应用一次载荷。
+    final epoch = databaseEpoch?.call();
+    return transactions.run((txn) async {
+      // 等待写事务期间可能已换库，进入事务后再核对代次和回执状态。
+      if (databaseEpoch?.call() != epoch) {
+        throw const UserFailure('本机数据已更换，无法撤销之前的操作');
+      }
       final latest = await receipts.byId(receiptId, transaction: txn);
       if (latest == null) {
         throw const UserFailure('这条操作的撤销记录已清理');
       }
       if (latest.reverted) {
-        message = '这次操作已经撤销过了';
-        return;
+        return UndoResult(receiptId: receiptId, message: '这次操作已经撤销过了');
       }
       if (latest.isExpiredAt(clock())) {
         throw const UserFailure('超过撤销保留时间，请到对应列表或回收站恢复');
@@ -67,9 +59,8 @@ class UndoService {
       };
       await _applyPayload(txn, payload);
       await receipts.markReverted(receiptId, transaction: txn);
+      return UndoResult(receiptId: receiptId, message: '已撤销：${latest.summary}');
     });
-
-    return UndoResult(receiptId: receiptId, message: message);
   }
 
   Future<void> _applyPayload(

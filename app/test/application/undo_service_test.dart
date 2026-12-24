@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/undo_service.dart';
+import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/db/undo_changes.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
@@ -29,6 +30,29 @@ class _SnapshotDatabase extends CountingDatabase {
 }
 
 void main() {
+  test('撤销等待写事务时换库，不再读取新库的回执', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    var epoch = 1;
+    final undo = UndoService(
+      receipts: ActionReceiptRepository(rig.db),
+      transactions: rig.transactions,
+      databaseEpoch: () => epoch,
+    );
+    final pending = undo.undoReceipt('old-receipt');
+    epoch++;
+    await expectLater(
+      pending,
+      throwsA(
+        isA<UserFailure>().having(
+          (error) => error.message,
+          'message',
+          contains('本机数据已更换'),
+        ),
+      ),
+    );
+  });
+
   test('只改置顶时，撤销快照的两次查询均不读取标签正文', () async {
     final db = _SnapshotDatabase(await openTestDb());
     addTearDown(db.close);
