@@ -1,6 +1,7 @@
 package com.zhixin.app
 
 import android.Manifest
+import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -32,7 +33,31 @@ class StudySurface(private val activity: MainActivity) {
     private val permission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         val result = permissionResult
         permissionResult = null
+        if (!it) clear()
         result?.success(if (it) publish() else false)
+    }
+
+    private fun explainPermission(
+        title: String,
+        message: String,
+        alternative: String,
+        onAlternative: () -> Unit,
+        onCancel: () -> Unit = onAlternative,
+        onContinue: () -> Unit,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return onCancel()
+        val theme = if (activity.resources.configuration.isNightModeActive) {
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        } else {
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        }
+        AlertDialog.Builder(activity, theme)
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton(alternative) { _, _ -> onAlternative() }
+            .setPositiveButton("继续申请") { _, _ -> onContinue() }
+            .setOnCancelListener { onCancel() }
+            .show()
     }
 
     fun attach(messenger: BinaryMessenger) {
@@ -42,6 +67,22 @@ class StudySurface(private val activity: MainActivity) {
         channel = MethodChannel(messenger, "com.zhixin.app/study").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "prepareCamera" -> {
+                        if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            result.success("camera")
+                        } else if (call.arguments == true) {
+                            // 从后台或相册返回时只检查授权，不能再次申请。
+                            result.success(null)
+                        } else {
+                            explainPermission(
+                                "允许知新使用相机？",
+                                "知新用相机拍摄题目或作答，拍完可以框选需要的部分。即使不允许，也可以从相册选择图片。",
+                                "从相册选择",
+                                onAlternative = { result.success("gallery") },
+                                onCancel = { result.success(null) },
+                            ) { result.success("camera") }
+                        }
+                    }
                     "syncProgress" -> {
                         publishSync(call.argument<String>("label") ?: "", call.argument<Int>("percent"))
                         result.success(null)
@@ -152,13 +193,26 @@ class StudySurface(private val activity: MainActivity) {
                                 return@setMethodCallHandler
                             }
                             permissionResult = result
-                            try {
-                                permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                prefs.edit().putBoolean(ASKED_PERMISSION, true).apply()
-                            } catch (_: IllegalStateException) {
+                            fun skip() {
                                 permissionResult = null
                                 clear()
                                 result.success(false)
+                            }
+                            explainPermission(
+                                "允许知新发送通知？",
+                                "你可以在通知栏查看回答和云同步进度。不允许也能正常提问和同步，回答可在对话中查看，同步进度可在“我的”中查看。",
+                                "暂不开启",
+                                onAlternative = {
+                                    prefs.edit().putBoolean(ASKED_PERMISSION, true).apply()
+                                    skip()
+                                },
+                            ) {
+                                try {
+                                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    prefs.edit().putBoolean(ASKED_PERMISSION, true).apply()
+                                } catch (_: IllegalStateException) {
+                                    skip()
+                                }
                             }
                         } else {
                             result.success(publish())

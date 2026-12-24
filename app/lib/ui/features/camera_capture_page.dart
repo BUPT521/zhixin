@@ -8,7 +8,8 @@ import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'capture_entry.dart' show captureErrorText, pickCaptureImage;
+import 'capture_entry.dart'
+    show captureErrorText, pickCaptureImage, prepareCamera;
 import '../design/haptics.dart';
 import '../design/theme.dart';
 import '../design/zhixin_icon_button.dart';
@@ -39,7 +40,7 @@ String cameraErrorText(Object error) {
   return switch (error.code) {
     'CameraAccessDenied' ||
     'CameraAccessDeniedWithoutPrompt' ||
-    'cameraPermission' => '没有相机权限，请在系统设置里允许知新使用相机。',
+    'cameraPermission' => '没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。',
     'CameraAccessRestricted' => '系统限制了相机使用，请检查设备策略后再试。',
     'cameraNotFound' => '这台设备没有可用的相机，可以从相册选择图片。',
     _ => '相机没有打开，可以改用系统相机或从相册选择图片。',
@@ -84,7 +85,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       // 还挂着错误时都重新打开一次，能打开就把错误提示换回预览。
       if (_pickingFromGallery) return;
       if (_controller == null || _error != null) {
-        unawaited(_open());
+        unawaited(_open(checkOnly: true));
       }
       return;
     }
@@ -97,13 +98,17 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     if (mounted) setState(() {});
   }
 
-  Future<void> _open() async {
+  Future<void> _open({bool checkOnly = false}) async {
     if (_opening || _controller != null) return;
     setState(() {
       _opening = true;
       _error = null;
     });
     try {
+      if (checkOnly && await prepareCamera(checkOnly: true) == null) {
+        throw CameraException('CameraAccessDenied', null);
+      }
+      if (!mounted) return;
       final cameras = await availableCameras();
       if (cameras.isEmpty) {
         throw CameraException('cameraNotFound', '没有可用的相机');
@@ -225,7 +230,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       } else if (_error != null) {
         // 取消相册选择时留在这一页，顺手再试一次相机：用户可能刚在系统设置里
         // 放行了权限。
-        unawaited(_open());
+        unawaited(_open(checkOnly: true));
       }
     } catch (error) {
       if (!mounted) return;

@@ -435,7 +435,7 @@ class _SettingsPageState extends State<SettingsPage>
               ZhixinSwitch(
                 label: const Text('回答进度通知'),
                 description: const Text(
-                  '默认启用，首次提问时请求通知权限；支持实时更新的系统会在状态栏与流体云同步显示生成进度。',
+                  '首次提问时会询问是否允许在通知栏显示进度。不开启也能继续提问，在对话中查看回答。',
                 ),
                 value: progressNotification,
                 onChange: (value) async {
@@ -471,7 +471,7 @@ class _SettingsPageState extends State<SettingsPage>
                 GroupRow(
                   icon: FLucideIcons.bellOff,
                   title: '系统通知未开启',
-                  subtitle: '打开系统通知设置后才能显示回答进度。',
+                  subtitle: '可在系统设置中允许显示回答进度。不开启也能在对话中查看回答。',
                   onPress: () =>
                       unawaited(StudySurface.openNotificationSettings(context)),
                 ),
@@ -481,7 +481,7 @@ class _SettingsPageState extends State<SettingsPage>
                 GroupRow(
                   icon: FLucideIcons.bellRing,
                   title: '实时更新（流体云）',
-                  subtitle: '系统尚未允许实时更新，状态栏与流体云不会显示进度。',
+                  subtitle: '开启后可在状态栏与流体云查看回答进度。不开启仍可在通知栏查看。',
                   onPress: () =>
                       unawaited(StudySurface.openPromotionSettings(context)),
                 ),

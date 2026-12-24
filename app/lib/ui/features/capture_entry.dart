@@ -140,8 +140,18 @@ Future<bool> _usesSystemCamera(BuildContext context) async {
   }
 }
 
-/// 相机走应用内预览，快门之后直接进框选；相册仍用系统选择器。
-///
+/// 主动拍照时可改选相册，恢复预览时只检查现有授权。
+Future<ImageSource?> prepareCamera({bool checkOnly = false}) async {
+  if (!Platform.isAndroid) return ImageSource.camera;
+  final choice = await const MethodChannel('com.zhixin.app/study')
+      .invokeMethod<String>('prepareCamera', checkOnly);
+  return switch (choice) {
+    'camera' => ImageSource.camera,
+    'gallery' => ImageSource.gallery,
+    _ => null,
+  };
+}
+
 /// 应用内相机给的是传感器最高分辨率的原图，先压到取图上限再交给框选页，
 /// 否则一张 1200 万像素的照片光是预览就要几十 MB 内存。系统相机由设置决定，
 /// 它已经把图压到 2048 以内，不用再压一次。
@@ -151,7 +161,11 @@ Future<XFile?> captureQuestionShot(
   bool useSystemCamera = false,
 }) async {
   if (source != ImageSource.camera) return pickCaptureImage(source);
-  if (useSystemCamera) return pickCaptureImage(ImageSource.camera);
+  final choice = await prepareCamera();
+  if (!context.mounted || choice == null) return null;
+  if (choice == ImageSource.gallery || useSystemCamera) {
+    return pickCaptureImage(choice);
+  }
   final shot = await openCameraCapture(context);
   if (shot == null) return null;
   try {
@@ -195,8 +209,8 @@ String captureErrorText(Object error) {
     return '这张图片没有读取成功，可以换一张再试。';
   }
   return switch (error.code) {
-    'camera_access_denied' => '没有相机权限，请在系统设置里允许知新使用相机。',
-    'photo_access_denied' => '没有相册权限，请在系统设置里允许知新读取图片。',
+    'camera_access_denied' => '没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。',
+    'photo_access_denied' => '没有相册权限，可以改用拍照，或在系统设置中允许知新读取图片。',
     'no_available_camera' => '这台设备没有可用的相机，可以从相册选择图片。',
     'already_active' => '相机或相册还没有关闭，请先完成当前这一步。',
     'invalid_image' => '这张图片读不出来，换一张再试。',

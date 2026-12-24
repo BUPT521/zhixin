@@ -147,6 +147,7 @@ void main() {
     await openSettingsFromHome(tester);
 
     expect(find.text('系统通知未开启'), findsOneWidget);
+    expect(find.textContaining('不开启也能在对话中查看回答'), findsOneWidget);
     await tester.tap(find.text('系统通知未开启'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -166,6 +167,7 @@ void main() {
     await openSettingsFromHome(tester);
 
     expect(find.text('实时更新（流体云）'), findsOneWidget);
+    expect(find.textContaining('不开启仍可在通知栏查看'), findsOneWidget);
     await tester.tap(find.text('实时更新（流体云）'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));

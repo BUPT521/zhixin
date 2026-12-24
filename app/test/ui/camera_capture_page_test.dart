@@ -215,7 +215,7 @@ void main() {
   test('相机打不开的说明按错误码给出下一步，其余错误只说明可以换一种取图方式', () {
     expect(
       cameraErrorText(CameraException('CameraAccessDenied', 'denied')),
-      '没有相机权限，请在系统设置里允许知新使用相机。',
+      '没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。',
     );
     expect(
       cameraErrorText(CameraException('CameraAccessDeniedWithoutPrompt', '')),
@@ -253,7 +253,7 @@ void main() {
 
     await _pumpCameraPage(tester);
 
-    expect(find.text('没有相机权限，请在系统设置里允许知新使用相机。'), findsOneWidget);
+    expect(find.text('没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
     expect(find.text('打开系统设置'), findsOneWidget);
     expect(find.text('返回'), findsOneWidget);
@@ -339,7 +339,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(_toast('没有相册权限，请在系统设置里允许知新读取图片。'), findsOneWidget);
+    expect(_toast('没有相册权限，可以改用拍照，或在系统设置中允许知新读取图片。'), findsOneWidget);
     expect(find.textContaining('Photo access denied'), findsNothing);
     // 选图失败留在相机页，错误说明与两条退路都还在。
     expect(find.text('从相册选择'), findsOneWidget);
@@ -428,7 +428,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(_toast('没有相机权限，请在系统设置里允许知新使用相机。'), findsOneWidget);
+    expect(_toast('没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。'), findsOneWidget);
     expect(find.byType(CameraCapturePage), findsOneWidget);
     expect(
       tester
