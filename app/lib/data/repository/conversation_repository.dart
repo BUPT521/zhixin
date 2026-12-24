@@ -412,20 +412,8 @@ class ConversationRepository {
     String? beforeMessageId,
     int limit = 50,
   }) async {
-    final before = beforeMessageId == null
-        ? null
-        : await messageById(beforeMessageId);
     final rows = await _db.selectGenerated(
-      (db) => db
-          .messagesPage(
-            conversationId,
-            before?.createdAt == null
-                ? null
-                : formatDateTime(before!.createdAt!),
-            before?.id,
-            limit + 1,
-          )
-          .get(),
+      (db) => db.messagesPage(conversationId, beforeMessageId, limit + 1).get(),
     );
     final hasOlder = rows.length > limit;
     final page = (await _messages(rows.take(limit).toList(growable: false)))

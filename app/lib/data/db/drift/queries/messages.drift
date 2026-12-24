@@ -16,17 +16,18 @@ WHERE conversation_id = :conversationId AND deleted_at IS NULL
 ORDER BY created_at DESC, id DESC
 LIMIT COALESCE(:rowLimit, -1);
 
+-- 游标只定位同一讨论内的排序位置，软删除仍保留位置，正文只返回有效消息。
 messagesPage(
   REQUIRED :conversationId AS TEXT,
-  REQUIRED :beforeCreatedAt AS TEXT OR NULL,
   REQUIRED :beforeId AS TEXT OR NULL,
   REQUIRED :rowLimit AS INT
 ):
 SELECT * FROM message
 WHERE conversation_id = :conversationId AND deleted_at IS NULL
-  AND (:beforeCreatedAt IS NULL
-    OR created_at < :beforeCreatedAt
-    OR (created_at = :beforeCreatedAt AND id < :beforeId))
+  AND (:beforeId IS NULL OR (created_at, id) < (
+    SELECT anchor.created_at, anchor.id FROM message anchor
+    WHERE anchor.id = :beforeId AND anchor.conversation_id = :conversationId
+  ))
 ORDER BY created_at DESC, id DESC
 LIMIT :rowLimit;
 

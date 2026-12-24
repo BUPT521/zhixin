@@ -89,6 +89,54 @@ void main() {
     );
   });
 
+  test('历史消息翻页保留软删游标的位置，同一毫秒按编号继续取更早消息', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = ConversationRepository(db);
+    final id = await repo.create();
+    final other = await repo.create();
+    for (final key in ['c', 'a', 'd', 'b', 'z', 'other']) {
+      final stamp = formatDateTime(
+        DateTime.utc(2026, 1, 1, key == 'z' ? 8 : 9),
+      );
+      await insertRow(db, 'message', {
+        'id': key,
+        'conversation_id': key == 'other' ? other : id,
+        'role': 'user',
+        'content': key,
+        'created_at': stamp,
+        'updated_at': stamp,
+      });
+    }
+
+    final first = await repo.historyPage(id, limit: 2);
+    expect(first.messages.map((m) => m.id), ['c', 'd']);
+    expect(first.hasOlder, isTrue);
+    final anchor = first.messages.first.id;
+    await repo.deleteMessage(anchor);
+    expect(await repo.messageById(anchor), isNull);
+    final next = await repo.historyPage(id, beforeMessageId: anchor, limit: 2);
+    expect(next.messages.map((m) => m.id), ['a', 'b']);
+    expect(next.hasOlder, isTrue);
+    final last = await repo.historyPage(
+      id,
+      beforeMessageId: next.messages.first.id,
+      limit: 2,
+    );
+    expect(last.messages.single.id, 'z');
+    expect(last.hasOlder, isFalse);
+
+    for (final invalid in ['missing', 'other']) {
+      final page = await repo.historyPage(
+        id,
+        beforeMessageId: invalid,
+        limit: 2,
+      );
+      expect(page.messages, isEmpty, reason: '无效或其他讨论的游标不能重放消息');
+      expect(page.hasOlder, isFalse);
+    }
+  });
+
   test('记录列表按页读取，翻页不重复也不漏行', () async {
     final db = await openTestDb();
     addTearDown(db.close);

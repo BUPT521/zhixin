@@ -7709,15 +7709,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MessageRow> messagesPage(
     String conversationId,
-    String? beforeCreatedAt,
     String? beforeId,
     int rowLimit,
   ) {
     return customSelect(
-      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND (?2 IS NULL OR created_at < ?2 OR (created_at = ?2 AND id < ?3)) ORDER BY created_at DESC, id DESC LIMIT ?4',
+      'SELECT * FROM message WHERE conversation_id = ?1 AND deleted_at IS NULL AND (?2 IS NULL OR (created_at, id) < (SELECT anchor.created_at, anchor.id FROM message AS anchor WHERE anchor.id = ?2 AND anchor.conversation_id = ?1)) ORDER BY created_at DESC, id DESC LIMIT ?3',
       variables: [
         Variable<String>(conversationId),
-        Variable<String>(beforeCreatedAt),
         Variable<String>(beforeId),
         Variable<int>(rowLimit),
       ],
