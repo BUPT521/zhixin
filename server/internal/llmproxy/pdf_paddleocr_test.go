@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -187,10 +188,17 @@ func TestPaddleOCRHostedParserSubmitsPageRangeAndMapsPages(t *testing.T) {
 		t.Fatalf("submissions = %d, want 1", len(submissions))
 	}
 	sub := submissions[0]
-	if sub.model != "PP-StructureV3" || sub.pageRanges != "4-6" || !bytes.Equal(sub.file, pdf) {
+	if sub.model != "PaddleOCR-VL-1.8" || sub.pageRanges != "4-6" || !bytes.Equal(sub.file, pdf) {
 		t.Fatalf("unexpected submission: %+v", sub)
 	}
-	for _, want := range []string{`"useTableRecognition":true`, `"useFormulaRecognition":true`, `"visualize":false`, `"returnMarkdownImages":false`} {
+	for _, want := range []string{
+		`"useDocOrientationClassify":false`,
+		`"useDocUnwarping":false`,
+		`"useChartRecognition":false`,
+		`"visualize":false`,
+		`"returnMarkdownImages":false`,
+		`"prettifyMarkdown":true`,
+	} {
 		if !strings.Contains(sub.optionalPayload, want) {
 			t.Fatalf("optionalPayload missing %s: %s", want, sub.optionalPayload)
 		}
@@ -269,5 +277,53 @@ func TestProxySelectsHostedPDFParser(t *testing.T) {
 	}
 	if parser := proxy.effectivePDFParser(); parser != proxy.hostedPDFParser {
 		t.Fatalf("effective parser = %T, want the hosted parser", parser)
+	}
+}
+
+func TestPaddleOCRHostedParserLogsStageTimingsWithoutSecrets(t *testing.T) {
+	up := newPaddleTestUpstream(t)
+	up.pollBeforeDone = 1
+	var logs bytes.Buffer
+	p := up.parser()
+	p.log = slog.New(slog.NewJSONHandler(&logs, nil))
+	pdf := []byte("%PDF-1.7 synthetic")
+	if _, err := p.ParsePDF(context.Background(), "u1", strings.Repeat("a", 64), bytes.NewReader(pdf), int64(len(pdf)), 1, 1); err != nil {
+		t.Fatalf("ParsePDF: %v", err)
+	}
+	text := logs.String()
+	if strings.Contains(text, "ocr-secret") || strings.Contains(text, "/result/") {
+		t.Fatalf("logs leaked secret or result URL: %s", text)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &entry); err != nil {
+		t.Fatalf("parse log JSON: %v (%s)", err, text)
+	}
+	if entry["msg"] != "paddleocr job completed" || entry["model"] != "PaddleOCR-VL-1.8" {
+		t.Fatalf("unexpected log entry: %+v", entry)
+	}
+	for _, field := range []string{"submit_ms", "wait_ms", "fetch_ms", "polls", "result_bytes", "pdf_bytes"} {
+		if _, ok := entry[field]; !ok {
+			t.Fatalf("missing timing field %q in %+v", field, entry)
+		}
+	}
+	if entry["polls"] != float64(2) {
+		t.Fatalf("polls = %v, want 2", entry["polls"])
+	}
+
+	logs.Reset()
+	failUp := newPaddleTestUpstream(t)
+	failUp.failState = true
+	fp := failUp.parser()
+	fp.log = slog.New(slog.NewJSONHandler(&logs, nil))
+	_, err := fp.ParsePDF(context.Background(), "u1", strings.Repeat("a", 64), bytes.NewReader(pdf), int64(len(pdf)), 1, 1)
+	if err == nil || pdfErrorStage(err) != "wait" {
+		t.Fatalf("expected wait stage error, got %v (stage=%s)", err, pdfErrorStage(err))
+	}
+	var failEntry map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &failEntry); err != nil {
+		t.Fatalf("parse failure log JSON: %v (%s)", err, logs.String())
+	}
+	if failEntry["msg"] != "paddleocr job failed" || failEntry["stage"] != "wait" {
+		t.Fatalf("unexpected failure log entry: %+v", failEntry)
 	}
 }

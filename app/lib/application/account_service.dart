@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../domain/rules/schema_version.dart';
 
@@ -126,6 +127,75 @@ class AccountService {
 
   /// 建服务端客户端的方式；测试注入进程内的假服务，生产留空。
   final ServerClientFactory? clientFactory;
+
+  final _blobUploadLocks = <(int, String), Future<void>>{};
+
+  /// 同一账号与附件哈希的上传在进程内串行执行，避免并发分片碰撞 409/404。
+  /// 若等待过在途上传，进入临界区后会先复核远端是否已存在，避免重复上传。
+  Future<void> ensureBlobUploaded(
+    String hash,
+    File file, {
+    bool checkExistsFirst = true,
+    void Function(int sent, int total)? onProgress,
+    RequestCancelToken? cancelToken,
+    void Function()? beforeSend,
+  }) async {
+    final epoch = _epoch;
+    final key = (epoch, hash);
+    var waited = false;
+    while (true) {
+      final active = _blobUploadLocks[key];
+      if (active == null) break;
+      waited = true;
+      if (cancelToken == null) {
+        await active;
+      } else {
+        if (cancelToken.isCancelled) {
+          throw const ServerProblem.cancelled();
+        }
+        await Future.any<void>([
+          active,
+          cancelToken.whenCancelled.then<void>(
+            (_) => throw const ServerProblem.cancelled(),
+          ),
+        ]);
+      }
+      _ensureIdentityUnchanged(epoch);
+      beforeSend?.call();
+    }
+    final gate = Completer<void>();
+    _blobUploadLocks[key] = gate.future;
+    try {
+      await call((client, token) async {
+        _ensureIdentityUnchanged(epoch);
+        beforeSend?.call();
+        if (cancelToken?.isCancelled == true) {
+          throw const ServerProblem.cancelled();
+        }
+        if (checkExistsFirst || waited) {
+          final existing = await client.blobsExist(token, [hash]);
+          if (existing.contains(hash)) return;
+        }
+        _ensureIdentityUnchanged(epoch);
+        beforeSend?.call();
+        if (cancelToken?.isCancelled == true) {
+          throw const ServerProblem.cancelled();
+        }
+        await client.blobUploadFile(
+          token,
+          hash,
+          file,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+      });
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+      if (identical(_blobUploadLocks[key], gate.future)) {
+        _blobUploadLocks.remove(key);
+      }
+    }
+  }
 
   /// 按同一客户端工厂打开一个调用实例；不缓存到账号会话里。
   ServerClient createClient(String baseUrl) =>

@@ -59,20 +59,24 @@ func TestPaddleOCRValidationAndErrors(t *testing.T) {
 }
 
 func TestPaddleOCRSubmitWaitFetchErrors(t *testing.T) {
-	var submitResp, statusResp, resultResp string
-	var statusCode int
+	// 取消轮询后，服务端可能仍在写最后一次响应。各端点分别保存状态码和正文。
+	type response struct {
+		code int
+		body string
+	}
+	var submitResp, statusResp, resultResp response
 	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost:
-			w.WriteHeader(statusCode)
-			_, _ = w.Write([]byte(submitResp))
+			w.WriteHeader(submitResp.code)
+			_, _ = w.Write([]byte(submitResp.body))
 		case strings.HasPrefix(r.URL.Path, "/jobs/"):
-			w.WriteHeader(statusCode)
-			_, _ = w.Write([]byte(statusResp))
+			w.WriteHeader(statusResp.code)
+			_, _ = w.Write([]byte(statusResp.body))
 		case r.URL.Path == "/result":
-			w.WriteHeader(statusCode)
-			_, _ = w.Write([]byte(resultResp))
+			w.WriteHeader(resultResp.code)
+			_, _ = w.Write([]byte(resultResp.body))
 		}
 	}))
 	defer srv.Close()
@@ -93,7 +97,7 @@ func TestPaddleOCRSubmitWaitFetchErrors(t *testing.T) {
 		{"业务错误码", 200, `{"code":7,"msg":"quota bad"}`, "quota bad"},
 		{"缺少jobId", 200, `{"code":0,"data":{}}`, "missing jobId"},
 	} {
-		statusCode, submitResp = tc.code, tc.body
+		submitResp.code, submitResp.body = tc.code, tc.body
 		if _, err := p.submit(t.Context(), bytes.NewReader([]byte("x")), 1, 1); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("submit %s: 期望包含 %q，得到 %v", tc.name, tc.want, err)
 		}
@@ -112,26 +116,26 @@ func TestPaddleOCRSubmitWaitFetchErrors(t *testing.T) {
 		{"failed状态", 200, `{"code":0,"data":{"state":"failed","errorMsg":"ocr fail"}}`, "ocr fail"},
 		{"未知状态", 200, `{"code":0,"data":{"state":"weird"}}`, "unknown state"},
 	} {
-		statusCode, statusResp = tc.code, tc.body
-		if _, err := p.wait(t.Context(), "j1"); err == nil || !strings.Contains(err.Error(), tc.want) {
+		statusResp.code, statusResp.body = tc.code, tc.body
+		if _, _, err := p.wait(t.Context(), "j1"); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("wait %s: 期望包含 %q，得到 %v", tc.name, tc.want, err)
 		}
 	}
 
 	// wait 在 pending 期间上下文取消。
-	statusCode, statusResp = 200, `{"code":0,"data":{"state":"pending"}}`
+	statusResp.code, statusResp.body = 200, `{"code":0,"data":{"state":"pending"}}`
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
 	defer cancel()
-	if _, err := p.wait(ctx, "j1"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := p.wait(ctx, "j1"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("pending 超时期望 DeadlineExceeded，得到 %v", err)
 	}
 
 	// fetch 错误分支。
-	if _, err := p.fetch(t.Context(), "ftp://bad/result", 1); err == nil {
+	if _, _, err := p.fetch(t.Context(), "ftp://bad/result", 1); err == nil {
 		t.Fatal("非 http(s) 地址应报错")
 	}
-	statusCode, resultResp = 404, "missing"
-	if _, err := p.fetch(t.Context(), srvURL+"/result", 1); err == nil || !strings.Contains(err.Error(), "404") {
+	resultResp.code, resultResp.body = 404, "missing"
+	if _, _, err := p.fetch(t.Context(), srvURL+"/result", 1); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("fetch 非 200 应报错，得到 %v", err)
 	}
 	for _, tc := range []struct {
@@ -144,8 +148,8 @@ func TestPaddleOCRSubmitWaitFetchErrors(t *testing.T) {
 		{"layoutParsingResults非数组", `{"result":{"layoutParsingResults":{}}}`, "layoutParsingResults is malformed"},
 		{"页数不匹配", `{"result":{"layoutParsingResults":[{"markdown":{"text":"p1"}}]}}`, "returned 1 pages for a 2-page range"},
 	} {
-		statusCode, resultResp = 200, tc.body
-		if _, err := p.fetch(t.Context(), srvURL+"/result", 2); err == nil || !strings.Contains(err.Error(), tc.want) {
+		resultResp.code, resultResp.body = 200, tc.body
+		if _, _, err := p.fetch(t.Context(), srvURL+"/result", 2); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("fetch %s: 期望包含 %q，得到 %v", tc.name, tc.want, err)
 		}
 	}

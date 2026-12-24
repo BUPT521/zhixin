@@ -6,10 +6,14 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
 //go:embed split_pdf.py
@@ -119,7 +123,7 @@ func extractPDF(ctx context.Context, source, target string, first, last int) (in
 
 // Keep at most two OCR jobs in flight. Only this goroutine writes the page
 // cache and accounts for results, including siblings of a failed job.
-func parsePDFRanges(ctx context.Context, parser PdfParser, user, sha, source string, raw []byte, missing []pdfRange, save func(pdfRange, PdfParsedOutput) error) error {
+func parsePDFRanges(ctx context.Context, parser PdfParser, user, sha, source string, raw []byte, missing []pdfRange, save func(pdfRange, PdfParsedOutput) error, log *slog.Logger) error {
 	type result struct {
 		span   pdfRange
 		output PdfParsedOutput
@@ -163,12 +167,38 @@ outer:
 				break outer
 			}
 			target := source + ".part-" + strconv.Itoa(first)
-			end, err := extractPDF(ctx, source, target, first, min(span.last, first+paddleOCRPagesPerJob-1))
+			limitEnd := min(span.last, first+paddleOCRPagesPerJob-1)
+			splitStarted := time.Now()
+			end, err := extractPDF(ctx, source, target, first, limitEnd)
+			splitDur := time.Since(splitStarted)
 			if err != nil {
 				os.Remove(target)
-				cancel(fmt.Errorf("extract PDF subset: %w", err))
+				if log != nil {
+					log.Warn("pdf split failed",
+						"request_id", httpx.RequestIDFrom(ctx),
+						"first", first,
+						"last", limitEnd,
+						"split_ms", splitDur.Milliseconds(),
+						"client_canceled", ctx.Err() != nil,
+					)
+				}
+				cancel(&pdfStageError{stage: "split", err: fmt.Errorf("extract PDF subset: %w", err)})
 				failure = context.Cause(ctx)
 				break outer
+			}
+			if log != nil {
+				var subsetBytes int64
+				if stat, statErr := os.Stat(target); statErr == nil {
+					subsetBytes = stat.Size()
+				}
+				log.Info("pdf split completed",
+					"request_id", httpx.RequestIDFrom(ctx),
+					"first", first,
+					"last", end,
+					"pages", end-first+1,
+					"subset_bytes", subsetBytes,
+					"split_ms", splitDur.Milliseconds(),
+				)
 			}
 			part := pdfRange{first: first, last: end}
 			active++

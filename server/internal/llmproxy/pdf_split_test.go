@@ -42,7 +42,7 @@ with pdf.PdfDocument.new() as doc:
 	up.pages = map[int]string{1: "three", 2: "four"}
 	var out PdfParsedOutput
 	var end int
-	err := parsePDFRanges(t.Context(), up.parser(), "u", "hash", source, nil, []pdfRange{{3, 4}}, func(span pdfRange, result PdfParsedOutput) error { end = span.last; out = result; return nil })
+	err := parsePDFRanges(t.Context(), up.parser(), "u", "hash", source, nil, []pdfRange{{3, 4}}, func(span pdfRange, result PdfParsedOutput) error { end = span.last; out = result; return nil }, nil)
 	if err != nil || end != 4 || len(out.Pages) != 2 || out.Pages[0].PageNo != 3 || out.Pages[1].PageNo != 4 {
 		t.Fatalf("%v %+v", err, out)
 	}
@@ -114,7 +114,7 @@ func TestParsePDFRangesConcurrencyLimitTwoAndPartialCache(t *testing.T) {
 	err := parsePDFRanges(t.Context(), parser, "u", "hash", source, nil, spans, func(span pdfRange, out PdfParsedOutput) error {
 		saved = append(saved, span.first)
 		return nil
-	})
+	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "simulated split failure") {
 		t.Fatalf("expected simulated failure, got %v", err)
 	}
@@ -309,7 +309,7 @@ func TestPDFRangeFailureCancelsInFlightSibling(t *testing.T) {
 	t.Setenv("ZHIXIN_PDF_PYTHON", fakePDFWorkerExecutable(t, false))
 	p := &cancelSiblingParser{}
 	source := filepath.Join(t.TempDir(), "book.pdf")
-	err := parsePDFRanges(t.Context(), p, "u", "sha", source, nil, []pdfRange{{1, 1}, {2, 2}}, func(pdfRange, PdfParsedOutput) error { return nil })
+	err := parsePDFRanges(t.Context(), p, "u", "sha", source, nil, []pdfRange{{1, 1}, {2, 2}}, func(pdfRange, PdfParsedOutput) error { return nil }, nil)
 	if err == nil || err.Error() != "first failure" || !p.stopped.Load() {
 		t.Fatalf("err=%v canceled=%v", err, p.stopped.Load())
 	}

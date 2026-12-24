@@ -69,7 +69,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 	}
 	if !strings.Contains(privacy.Markdown, "| 云端 PDF 精细解析 |") ||
 		!strings.Contains(privacy.Markdown, "百度智能云（PaddleOCR 官方托管 API）") ||
-		!strings.Contains(privacy.Markdown, "PP-StructureV3") {
+		!strings.Contains(privacy.Markdown, "PaddleOCR-VL-1.8") {
 		t.Fatal("隐私政策没有写明云端 PDF 精细解析与百度智能云的第三方处理")
 	}
 	// ADR-0156 决定 1：取消共享嵌入池后，服务端不再保存向量。

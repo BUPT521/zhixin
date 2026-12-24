@@ -882,7 +882,14 @@ class SyncService {
           if (!await assets.verify(database, hash)) {
             throw StateError('本机附件缺失或损坏');
           }
-          await request((c, t) => c.blobUploadFile(t, hash, file));
+          check();
+          await account.ensureBlobUploaded(
+            hash,
+            file,
+            checkExistsFirst: false,
+            beforeSend: check,
+          );
+          check();
           uploaded++;
         }
       }

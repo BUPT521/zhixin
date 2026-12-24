@@ -177,6 +177,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		defer unlock()
 	}
 	// 只接受当前账号已上传、字节与摘要一致的文件。仅知道摘要不能探测缓存。
+	prepStarted := time.Now()
 	rc, size, err := p.pdfBlobs.Open(ctx, pr.UserID, sha)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment could not be opened")
@@ -267,6 +268,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	tooLarge := errors.New("PDF results too large")
 	parseStarted := time.Now()
+	prepareDur := parseStarted.Sub(prepStarted)
+	cachedPages := len(pages)
 	parseErr := parsePDFRanges(parseCtx, parser, pr.UserID, sha, source, raw, missing, func(span pdfRange, out PdfParsedOutput) error {
 		before := len(fresh)
 		for _, page := range filterPDFPages(out.Pages, span.first, span.last) {
@@ -282,17 +285,29 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 			p.savePDFCache(ctx, sha, profile, fresh[before:])
 		}
 		return nil
-	})
+	}, p.log)
+	parseDur := time.Since(parseStarted)
 	if parseErr != nil {
 		p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, 0, true)
 		if p.log != nil {
+			stage := pdfErrorStage(parseErr)
+			switch {
+			case errors.Is(parseErr, tooLarge):
+				stage = "result_too_large"
+			case errors.Is(parseErr, errPDFBlobNotFound):
+				stage = "blob_missing"
+			}
 			p.log.Warn("pdf parse failed",
 				"request_id", httpx.RequestIDFrom(ctx),
 				"page_from", in.PageFrom,
 				"page_to", in.PageTo,
 				"missing_ranges", len(missing),
 				"hosted", hosted,
-				"duration", time.Since(parseStarted),
+				"stage", stage,
+				"prepare_ms", prepareDur.Milliseconds(),
+				"parse_ms", parseDur.Milliseconds(),
+				"total_ms", time.Since(prepStarted).Milliseconds(),
+				"duration", parseDur,
 				"client_canceled", ctx.Err() != nil,
 				"error_class", fmt.Sprintf("%T", parseErr),
 			)
@@ -312,6 +327,20 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	}
 	actualCost := int64(len(fresh)) * perPage
 	p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, actualCost, false)
+	if p.log != nil {
+		p.log.Info("pdf parse completed",
+			"request_id", httpx.RequestIDFrom(ctx),
+			"page_from", in.PageFrom,
+			"page_to", in.PageTo,
+			"cached_pages", cachedPages,
+			"fresh_pages", len(fresh),
+			"missing_ranges", len(missing),
+			"hosted", hosted,
+			"prepare_ms", prepareDur.Milliseconds(),
+			"parse_ms", parseDur.Milliseconds(),
+			"total_ms", time.Since(prepStarted).Milliseconds(),
+		)
+	}
 	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
 		Pages:      p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages),
 		CostPoints: MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),

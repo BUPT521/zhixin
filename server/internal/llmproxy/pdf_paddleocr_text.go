@@ -12,7 +12,7 @@ var (
 	paddleOCRHeading     = regexp.MustCompile(`^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$`)
 )
 
-// paddleOCRReadableText 把官方 PP-StructureV3 的 Markdown 结果整理成材料页正文。
+// paddleOCRReadableText 把官方 PaddleOCR-VL-1.8 的 Markdown 结果整理成材料页正文。
 // 当前客户端材料页是带查找与引文高亮的纯文本阅读区，不解析 Markdown 或 HTML；
 // 上游会把有线表格返回成 <table> HTML，直接显示会露出标签。这里只把表格转成
 // 按行排列、单元格以 " | " 分隔的文本，并去掉标题标记和表格外层容器标签，

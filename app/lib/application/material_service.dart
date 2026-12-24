@@ -792,6 +792,25 @@ class MaterialService {
           last = next;
         }
       }
+      if (job?._uploaded != true) {
+        checkCurrent();
+        if (job?.cancelling == true) {
+          throw const ServerProblem.cancelled('已取消，可继续未完成页');
+        }
+        await accountService.ensureBlobUploaded(
+          hash,
+          source,
+          onProgress: job?._setUploadProgress,
+          cancelToken: job?._cancelToken,
+          beforeSend: checkCurrent,
+        );
+        job?._setUploadProgress(0, 0);
+        checkCurrent();
+        if (job?.cancelling == true) {
+          throw const ServerProblem.cancelled('已取消，可继续未完成页');
+        }
+        job?._uploaded = true;
+      }
       parsed = await accountService.call<ServerPdfParseResult>((
         client,
         token,
@@ -800,25 +819,6 @@ class MaterialService {
         if (job?.cancelling == true) {
           throw const ServerProblem.cancelled('已取消，可继续未完成页');
         }
-        final existing = job?._uploaded == true
-            ? {hash}
-            : await client.blobsExist(token, [hash]);
-        if (!existing.contains(hash)) {
-          checkCurrent();
-          await client.blobUploadFile(
-            token,
-            hash,
-            source,
-            onProgress: job?._setUploadProgress,
-            cancelToken: job?._cancelToken,
-          );
-          job?._setUploadProgress(0, 0);
-        }
-        checkCurrent();
-        if (job?.cancelling == true) {
-          throw const ServerProblem.cancelled('已取消，可继续未完成页');
-        }
-        job?._uploaded = true;
         // 服务端因结果超过 64 MiB 或缺页超过 32 段返回 413 时，自动二分缩小批次重试。
         while (true) {
           checkCurrent();

@@ -149,6 +149,7 @@ func (p *Proxy) UpdatePDF(cfg config.LLMConfig) {
 			apiClient = p.publicClient
 		}
 		p.hostedPDFParser = newPaddleOCRHostedParser(cfg.PaddleOCRToken, apiClient, cfg.PDFParserTimeout)
+		p.hostedPDFParser.log = p.log
 	}
 	if p.log != nil {
 		spec := p.pdfProfileSpec()

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -17,14 +18,15 @@ import (
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
 // PaddleOCR 官方托管 API 的地址与协议常量。接口会同步返回 jobId，再由调用方轮询
 // 到完成之后从 resultUrl.jsonUrl 下载逐页 JSONL；请求里的 pageRanges 用 1-based
-// 闭区间（如 4-6）表达，只处理用户请求的页范围（ADR-0151）。
+// 闭区间（如 4-6）表达，只处理用户请求的页范围（ADR-0151、ADR-0172）。
 const (
 	paddleOCRDefaultJobsURL = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
-	paddleOCRModel          = "PP-StructureV3"
+	paddleOCRModel          = "PaddleOCR-VL-1.8"
 	paddleOCRMaxPDFBytes    = 50 << 20
 	paddleOCRMaxResultBytes = 64 << 20
 	paddleOCRMaxAPIBytes    = 1 << 20
@@ -33,11 +35,28 @@ const (
 	paddleOCRUploadSlots    = 2
 )
 
-// paddleOCROptionalPayload 只打开精细解析需要的表格与公式识别；不要求返回页图
-// 或可视化结果，避免把数十 MiB 的 base64 图片读回服务端。客户端需要页图时仍
-// 可按原始 PDF 在本地渲染，精细解析的正文与计费不受可选页图影响。
-const paddleOCROptionalPayload = `{"useTableRecognition":true,"useFormulaRecognition":true,` +
-	`"visualize":false,"returnMarkdownImages":false,"prettifyMarkdown":true}`
+// paddleOCROptionalPayload 关闭文档方向分类、畸变矫正、图表识别与可视化/图片回传，
+// 只保留 Markdown 排版整理，避免把数十 MiB 的图片读回服务端或增加额外预处理耗时。
+// 客户端需要页图时仍可按原始 PDF 在本地渲染，正文与计费不受可选页图影响。
+const paddleOCROptionalPayload = `{"useDocOrientationClassify":false,"useDocUnwarping":false,` +
+	`"useChartRecognition":false,"visualize":false,"returnMarkdownImages":false,"prettifyMarkdown":true}`
+
+// pdfStageError 为解析失败附带安全的阶段标签，便于日志定位而无需展开原始响应正文。
+type pdfStageError struct {
+	stage string
+	err   error
+}
+
+func (e *pdfStageError) Error() string { return e.err.Error() }
+func (e *pdfStageError) Unwrap() error { return e.err }
+
+func pdfErrorStage(err error) string {
+	var se *pdfStageError
+	if errors.As(err, &se) && se.stage != "" {
+		return se.stage
+	}
+	return "upstream"
+}
 
 // paddleOCRHostedParser 是 PdfParser 的官方托管 API 实现。上传与轮询共用同一个
 // 受限客户端，鉴权头只发给官方 API，不发给结果文件的签名地址。
@@ -51,6 +70,7 @@ type paddleOCRHostedParser struct {
 	pollEvery      time.Duration
 	pagesPerJob    int
 	slots          chan struct{}
+	log            *slog.Logger
 }
 
 func newPaddleOCRHostedParser(token string, client *http.Client, timeout time.Duration) *paddleOCRHostedParser {
@@ -144,7 +164,7 @@ func (h *paddleOCRHostedParser) ParsePDF(
 		if _, err := src.Seek(0, io.SeekStart); err != nil {
 			return PdfParsedOutput{}, err
 		}
-		texts, err := h.parseRange(ctx, src, start, end)
+		texts, err := h.parseRange(ctx, src, size, start, end)
 		if err != nil {
 			return PdfParsedOutput{}, err
 		}
@@ -158,16 +178,61 @@ func (h *paddleOCRHostedParser) ParsePDF(
 	return out, nil
 }
 
-func (h *paddleOCRHostedParser) parseRange(ctx context.Context, pdf io.Reader, first, last int) ([]string, error) {
+func (h *paddleOCRHostedParser) parseRange(ctx context.Context, pdf io.Reader, pdfBytes int64, first, last int) ([]string, error) {
+	var submitDur, waitDur, fetchDur time.Duration
+	var polls, resultBytes int
+	logOutcome := func(stage string, err error) {
+		if h.log == nil {
+			return
+		}
+		attrs := []any{
+			"request_id", httpx.RequestIDFrom(ctx),
+			"model", h.model,
+			"first", first,
+			"last", last,
+			"pages", last - first + 1,
+			"pdf_bytes", pdfBytes,
+			"submit_ms", submitDur.Milliseconds(),
+			"wait_ms", waitDur.Milliseconds(),
+			"fetch_ms", fetchDur.Milliseconds(),
+			"polls", polls,
+			"result_bytes", resultBytes,
+		}
+		if err != nil {
+			attrs = append(attrs, "stage", stage, "client_canceled", ctx.Err() != nil)
+			h.log.Warn("paddleocr job failed", attrs...)
+			return
+		}
+		h.log.Info("paddleocr job completed", attrs...)
+	}
+
+	submitStarted := time.Now()
 	jobID, err := h.submit(ctx, pdf, first, last)
+	submitDur = time.Since(submitStarted)
 	if err != nil {
-		return nil, err
+		logOutcome("submit", err)
+		return nil, &pdfStageError{stage: "submit", err: err}
 	}
-	resultURL, err := h.wait(ctx, jobID)
+
+	waitStarted := time.Now()
+	var resultURL string
+	resultURL, polls, err = h.wait(ctx, jobID)
+	waitDur = time.Since(waitStarted)
 	if err != nil {
-		return nil, err
+		logOutcome("wait", err)
+		return nil, &pdfStageError{stage: "wait", err: err}
 	}
-	return h.fetch(ctx, resultURL, last-first+1)
+
+	fetchStarted := time.Now()
+	var texts []string
+	texts, resultBytes, err = h.fetch(ctx, resultURL, last-first+1)
+	fetchDur = time.Since(fetchStarted)
+	if err != nil {
+		logOutcome("fetch", err)
+		return nil, &pdfStageError{stage: "fetch", err: err}
+	}
+	logOutcome("", nil)
+	return texts, nil
 }
 
 func (h *paddleOCRHostedParser) submit(ctx context.Context, pdf io.Reader, first, last int) (string, error) {
@@ -260,27 +325,29 @@ func getPaddle(client *http.Client, req *http.Request) (*http.Response, error) {
 	}
 }
 
-func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string, error) {
+func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string, int, error) {
 	statusURL := strings.TrimRight(h.jobsURL, "/") + "/" + url.PathEscape(jobID)
 	wait := h.pollEvery
 	if wait <= 0 {
 		wait = time.Second
 	}
+	polls := 0
 	for {
+		polls++
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 		if err != nil {
-			return "", err
+			return "", polls, err
 		}
 		req.Header.Set("Authorization", "Bearer "+h.token)
 		req.Header.Set("Client-Platform", "zhixin-server")
 		resp, err := getPaddle(h.client, req)
 		if err != nil {
-			return "", fmt.Errorf("paddleocr status: %w", err)
+			return "", polls, fmt.Errorf("paddleocr status: %w", err)
 		}
 		data, readErr := readLimited(resp.Body, paddleOCRMaxAPIBytes)
 		resp.Body.Close()
 		if readErr != nil {
-			return "", fmt.Errorf("paddleocr status response: %w", readErr)
+			return "", polls, fmt.Errorf("paddleocr status response: %w", readErr)
 		}
 		var envelope struct {
 			Code int    `json:"code"`
@@ -292,30 +359,30 @@ func (h *paddleOCRHostedParser) wait(ctx context.Context, jobID string) (string,
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(data, &envelope); err != nil {
-			return "", fmt.Errorf("paddleocr status: HTTP %d, invalid response", resp.StatusCode)
+			return "", polls, fmt.Errorf("paddleocr status: HTTP %d, invalid response", resp.StatusCode)
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 || envelope.Code != 0 {
-			return "", fmt.Errorf("paddleocr status: HTTP %d, code %d: %s",
+			return "", polls, fmt.Errorf("paddleocr status: HTTP %d, code %d: %s",
 				resp.StatusCode, envelope.Code, safePaddleMessage(envelope.Msg))
 		}
 		switch envelope.Data.State {
 		case "done":
 			resultURL := envelope.Data.ResultURL["jsonUrl"]
 			if resultURL == "" {
-				return "", errors.New("paddleocr done response is missing resultUrl.jsonUrl")
+				return "", polls, errors.New("paddleocr done response is missing resultUrl.jsonUrl")
 			}
-			return resultURL, nil
+			return resultURL, polls, nil
 		case "failed":
-			return "", fmt.Errorf("paddleocr job failed: %s", safePaddleMessage(envelope.Data.ErrorMsg))
+			return "", polls, fmt.Errorf("paddleocr job failed: %s", safePaddleMessage(envelope.Data.ErrorMsg))
 		case "pending", "running":
 		default:
-			return "", fmt.Errorf("paddleocr status has unknown state %q", envelope.Data.State)
+			return "", polls, fmt.Errorf("paddleocr status has unknown state %q", envelope.Data.State)
 		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return "", ctx.Err()
+			return "", polls, ctx.Err()
 		case <-timer.C:
 		}
 		if wait < 5*time.Second {
@@ -343,28 +410,29 @@ func (h *paddleOCRHostedParser) allowResultURL(u *url.URL) bool {
 	return strings.HasSuffix(name, ".bcebos.com") || strings.HasSuffix(name, ".aistudio-app.com") || strings.HasSuffix(name, ".baidubce.com")
 }
 
-func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, want int) ([]string, error) {
+func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, want int) ([]string, int, error) {
 	parsed, err := url.Parse(resultURL)
 	if err != nil || !h.allowResultURL(parsed) {
-		return nil, errors.New("paddleocr result URL is not a valid http(s) URL")
+		return nil, 0, errors.New("paddleocr result URL is not a valid http(s) URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resultURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// 结果地址是对象存储的签名 URL，不能再带上官方 API 的 Bearer 令牌。
 	resp, err := getPaddle(h.downloadClient, req)
 	if err != nil {
-		return nil, errors.New("download paddleocr result failed")
+		return nil, 0, errors.New("download paddleocr result failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("download paddleocr result: HTTP %d", resp.StatusCode)
+		return nil, 0, fmt.Errorf("download paddleocr result: HTTP %d", resp.StatusCode)
 	}
 	body, err := readLimited(resp.Body, paddleOCRMaxResultBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read paddleocr result: %w", err)
+		return nil, 0, fmt.Errorf("read paddleocr result: %w", err)
 	}
+	resultBytes := len(body)
 	var texts []string
 	for _, line := range bytes.Split(bytes.TrimSpace(body), []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -376,10 +444,10 @@ func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, wan
 			} `json:"result"`
 		}
 		if err := json.Unmarshal(line, &record); err != nil {
-			return nil, errors.New("paddleocr result JSONL is malformed")
+			return nil, resultBytes, errors.New("paddleocr result JSONL is malformed")
 		}
 		if len(record.Result.LayoutParsingResults) == 0 {
-			return nil, errors.New("paddleocr result is missing layoutParsingResults")
+			return nil, resultBytes, errors.New("paddleocr result is missing layoutParsingResults")
 		}
 		var pages []struct {
 			Markdown struct {
@@ -387,16 +455,16 @@ func (h *paddleOCRHostedParser) fetch(ctx context.Context, resultURL string, wan
 			} `json:"markdown"`
 		}
 		if err := json.Unmarshal(record.Result.LayoutParsingResults, &pages); err != nil {
-			return nil, errors.New("paddleocr layoutParsingResults is malformed")
+			return nil, resultBytes, errors.New("paddleocr layoutParsingResults is malformed")
 		}
 		for _, page := range pages {
 			texts = append(texts, paddleOCRReadableText(page.Markdown.Text))
 		}
 	}
 	if len(texts) != want {
-		return nil, fmt.Errorf("paddleocr returned %d pages for a %d-page range", len(texts), want)
+		return nil, resultBytes, fmt.Errorf("paddleocr returned %d pages for a %d-page range", len(texts), want)
 	}
-	return texts, nil
+	return texts, resultBytes, nil
 }
 
 func paddleOCRPageRange(first, last int) string {
