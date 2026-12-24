@@ -137,7 +137,7 @@ class _LearningPageState extends State<LearningPage>
   AnswerDraft _lastSavedDraft = const AnswerDraft();
   Future<bool>? _savingDraft;
   DraftSaveStatus _draftSaveState = DraftSaveStatus.idle;
-  bool _draftSaveFailed = false;
+  String? _draftSaveFailure;
   bool _applyingDraft = false;
   bool _draftFocused = false;
   bool _showNotes = false;
@@ -309,10 +309,7 @@ class _LearningPageState extends State<LearningPage>
       _solutionDraft.text = draft.solution;
       _draftImageHashes = [...draft.images];
       _lastSavedDraft = draft;
-      _draftSaveState = draft.hasContent
-          ? DraftSaveStatus.saved
-          : DraftSaveStatus.idle;
-      _draftSaveFailed = false;
+      _markDraftSynced();
     } finally {
       _applyingDraft = false;
     }
@@ -400,6 +397,19 @@ class _LearningPageState extends State<LearningPage>
     setState(() => _draftFocused = focused);
   }
 
+  /// 写入成功或用户撤回未保存的修改时，只清除草稿本身的失败提示。
+  void _markDraftSynced() {
+    _draftSaveState = _lastSavedDraft.hasContent
+        ? DraftSaveStatus.saved
+        : DraftSaveStatus.idle;
+    if (_draftSaveFailure != null && _failure == _draftSaveFailure) {
+      _failure = null;
+      _failureRetry = null;
+      _failureRetryLabel = null;
+    }
+    _draftSaveFailure = null;
+  }
+
   void _onDraftChanged() {
     if (_applyingDraft || _submittedView) return;
     _autoSaveTimer?.cancel();
@@ -408,10 +418,8 @@ class _LearningPageState extends State<LearningPage>
       setState(() {
         if (dirty) {
           _draftSaveState = DraftSaveStatus.saving;
-        } else if (_draftSaveState == DraftSaveStatus.saving) {
-          _draftSaveState = _lastSavedDraft.hasContent
-              ? DraftSaveStatus.saved
-              : DraftSaveStatus.idle;
+        } else {
+          _markDraftSynced();
         }
       });
     }
@@ -443,13 +451,10 @@ class _LearningPageState extends State<LearningPage>
 
   Future<bool> _writeDraft(bool notify) async {
     if (_draft == _lastSavedDraft) {
-      if (mounted) {
-        final next = _lastSavedDraft.hasContent
-            ? DraftSaveStatus.saved
-            : DraftSaveStatus.idle;
-        if (_draftSaveState != next) {
-          setState(() => _draftSaveState = next);
-        }
+      if (mounted &&
+          (_draftSaveFailure != null ||
+              _draftSaveState == DraftSaveStatus.saving)) {
+        setState(_markDraftSynced);
       }
       if (notify && mounted) showToast(context, '草稿已保存');
       return true;
@@ -471,24 +476,13 @@ class _LearningPageState extends State<LearningPage>
       if (!mounted) return true;
       setState(() {
         _draftAttemptId = attempt.id;
-        _draftSaveState = _lastSavedDraft.hasContent
-            ? DraftSaveStatus.saved
-            : DraftSaveStatus.idle;
-        if (_draftSaveFailed) {
-          _draftSaveFailed = false;
-          if (_failure != null && !_failureIsHelp) {
-            _failure = null;
-            _failureRetry = null;
-            _failureRetryLabel = null;
-          }
-        }
+        _markDraftSynced();
       });
       if (notify) showToast(context, '草稿已保存');
       return true;
     } catch (error, stack) {
       if (!mounted) return false;
       setState(() {
-        _draftSaveFailed = true;
         _draftSaveState = DraftSaveStatus.failed;
         _failureIsHelp = false;
         _failure = describeFailure(
@@ -500,6 +494,7 @@ class _LearningPageState extends State<LearningPage>
           kept: '已经写下的内容还在页面上',
           next: '可以再点一次保存',
         );
+        _draftSaveFailure = _failure;
         _failureRetry = () => unawaited(_retrySave());
         _failureRetryLabel = '重试保存';
       });
@@ -1194,8 +1189,7 @@ class _LearningPageState extends State<LearningPage>
       setState(() {
         _draftAttemptId = null;
         _lastSavedDraft = const AnswerDraft();
-        _draftSaveState = DraftSaveStatus.idle;
-        _draftSaveFailed = false;
+        _markDraftSynced();
         _draftFocus.unfocus();
       });
       _retryRead();

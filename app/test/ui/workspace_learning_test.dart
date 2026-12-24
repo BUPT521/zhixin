@@ -524,6 +524,15 @@ void main() {
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.textContaining('保存草稿没有完成'), findsOneWidget);
     expect(find.text('重试保存'), findsOneWidget);
+    expect(find.text('未保存'), findsOneWidget);
+
+    // 数据库仍拒绝写入。撤回这次修改后，空白草稿已经与库中一致。
+    await tester.enterText(draftField(), '');
+    await tester.pump();
+    expect(popScope().canPop, isTrue);
+    expect(find.text('未保存'), findsNothing);
+    expect(find.textContaining('保存草稿没有完成'), findsNothing);
+    expect(find.text('重试保存'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
