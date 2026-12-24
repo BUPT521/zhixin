@@ -75,6 +75,37 @@ void main() {
     final expectedStart = DateTime(local.year, local.month, local.day);
     final parsed = TimeCondition.parse('今天做了什么', utc)!;
     expect(parsed.from, expectedStart);
-    expect(parsed.to, expectedStart.add(const Duration(days: 1)));
+    expect(parsed.to, DateTime(local.year, local.month, local.day + 1));
+  });
+
+  test('回查作答时，指定日期与相对日期都覆盖完整本地自然日', () {
+    // 包含欧美夏令时切换日与跨年边界，按测试设备实际时区验证。
+    for (final start in [
+      DateTime(2026, 3, 8),
+      DateTime(2026, 3, 29),
+      DateTime(2026, 10, 25),
+      DateTime(2026, 11, 1),
+      DateTime(2026, 12, 31),
+    ]) {
+      final end = DateTime(start.year, start.month, start.day + 1);
+      final monthDay = '${start.month}月${start.day}日';
+      for (final (query, offset) in [
+        ('${start.year}年$monthDay', 1),
+        (monthDay, 0),
+        ('今天', 0),
+        ('昨天', 1),
+        ('前天', 2),
+      ]) {
+        final now = DateTime(start.year, start.month, start.day + offset, 12);
+        final range = TimeCondition.parse('$query 的作答', now.toUtc())!;
+        expect(range.from, start, reason: query);
+        expect(range.to, end, reason: query);
+        expect(
+          range.contains(end.subtract(const Duration(milliseconds: 1))),
+          isTrue,
+        );
+        expect(range.contains(end), isFalse);
+      }
+    }
   });
 }

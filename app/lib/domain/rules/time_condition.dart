@@ -15,6 +15,12 @@ class TimeCondition {
   bool contains(DateTime moment) =>
       !moment.isBefore(from) && moment.isBefore(to);
 
+  // 夏令时切换时相邻零点可能相差 23 或 25 小时，按本地日历确定次日。
+  static TimeCondition _onDay(DateTime start) => TimeCondition(
+    from: start,
+    to: DateTime(start.year, start.month, start.day + 1),
+  );
+
   static TimeCondition? parse(String query, DateTime now) {
     final text = query.trim();
     final day = naturalDay(now.toLocal());
@@ -28,7 +34,7 @@ class TimeCondition {
         int.parse(full.group(3)!),
       );
       if (start == null) return null;
-      return TimeCondition(from: start, to: start.add(const Duration(days: 1)));
+      return _onDay(start);
     }
     final monthDay = RegExp(r'(\d{1,2})\s*月\s*(\d{1,2})\s*日?').firstMatch(text);
     if (monthDay != null) {
@@ -38,12 +44,11 @@ class TimeCondition {
         int.parse(monthDay.group(2)!),
       );
       if (start == null) return null;
-      return TimeCondition(from: start, to: start.add(const Duration(days: 1)));
+      return _onDay(start);
     }
     for (final entry in const [('今天', 0), ('昨天', 1), ('前天', 2)]) {
       if (!text.contains(entry.$1)) continue;
-      final start = day.subtract(Duration(days: entry.$2));
-      return TimeCondition(from: start, to: start.add(const Duration(days: 1)));
+      return _onDay(DateTime(day.year, day.month, day.day - entry.$2));
     }
     return null;
   }
