@@ -1392,10 +1392,11 @@ class _FoldedReferenceSolutionState extends State<_FoldedReferenceSolution> {
         ),
         if (_open) ...[
           const SizedBox(height: 2),
-          Text(
-            widget.text,
+          QuestionBody(
             key: const ValueKey('question-proposal-solution'),
-            style: muted,
+            title: '',
+            stem: widget.text,
+            compact: true,
           ),
         ],
       ],

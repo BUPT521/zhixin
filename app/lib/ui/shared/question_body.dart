@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
 import 'markdown_text.dart';
+import 'question_blocks.dart';
 
-/// 只识别行首标记。保留原编号，不按序号重新编号，也不切开代码和公式。
+/// 提案、原题与解法共用同一套内容块。分组只影响布局，始终按原文顺序朗读。
 class QuestionBody extends StatelessWidget {
   const QuestionBody({
     super.key,
@@ -16,130 +17,285 @@ class QuestionBody extends StatelessWidget {
   final String stem;
   final bool compact;
 
-  static final _marker = RegExp(
-    r'^([（(]\d{1,3}[）)]|[①-⑳]|[A-H][.．、)）](?!\d)|\d{1,3}[.．、](?!\d))\s*(\S.*)$',
-  );
-  static final _rich = RegExp(
-    r'\$|\\[([]|^\s*(?:~~~|```|\|)|\n[^\n]*\|[ :|-]+\|',
-    multiLine: true,
-  );
-  static final _blank = RegExp(r'_{2,}');
-  static final _material = RegExp(r'^(?:材料[一二三四五六七八九十\d]*|原文|阅读材料)[：:\s]');
-
-  static List<({String marker, String text})> blocks(String stem) {
-    final result = <({String marker, String text})>[];
-    final lines = <String>[];
-    var marker = '';
-    String? fence;
-    void flush() {
-      final text = lines.join('\n').trimRight();
-      if (text.isNotEmpty) result.add((marker: marker, text: text));
-      lines.clear();
-      marker = '';
-    }
-
-    for (final line in stem.split('\n')) {
-      final trimmed = line.trim();
-      if (fence != null) {
-        lines.add(line);
-        if (trimmed.endsWith(fence)) fence = null;
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final style = compact ? theme.text.bodyMedium : theme.text.questionStem;
+    final blocks = QuestionBlocks.parse(stem);
+    final children = <Widget>[
+      if (title.isNotEmpty)
+        Text(
+          title,
+          style: theme.text.questionStem.copyWith(fontWeight: FontWeight.w600),
+        ),
+    ];
+    for (var i = 0; i < blocks.length; i++) {
+      final block = blocks[i];
+      final kind = block.kind;
+      final tight =
+          kind == QuestionBlockKind.choice ||
+          kind == QuestionBlockKind.speaker &&
+              i > 0 &&
+              blocks[i - 1].kind == kind;
+      if (children.isNotEmpty) {
+        children.add(
+          SizedBox(height: tight ? theme.space.tight : theme.space.md),
+        );
+      }
+      if (kind == QuestionBlockKind.choice) {
+        final start = i;
+        while (i + 1 < blocks.length && blocks[i + 1].kind == kind) {
+          i++;
+        }
+        children.add(
+          QuestionChoices(choices: blocks.sublist(start, i + 1), style: style),
+        );
         continue;
       }
-      final start = const [
-        '```',
-        '~~~',
-        r'$$',
-        r'\[',
-      ].where(trimmed.startsWith).firstOrNull;
-      if (start != null) {
-        final end = start == r'\[' ? r'\]' : start;
-        if (!trimmed.substring(start.length).endsWith(end)) fence = end;
-        lines.add(line);
-        continue;
-      }
-      final match = _marker.firstMatch(line);
-      if (match != null) {
-        flush();
-        marker = match[1]!;
-        lines.add(match[2]!);
-      } else {
-        if (_material.hasMatch(line)) flush();
-        lines.add(line);
-      }
+      final body = QuestionContent(
+        block.text,
+        style: style,
+        rich: kind == QuestionBlockKind.rich,
+      );
+      children.add(switch (kind) {
+        QuestionBlockKind.literal => Text(block.text, style: style),
+        QuestionBlockKind.passage => QuestionPassage(
+          label: block.marker,
+          child: body,
+        ),
+        QuestionBlockKind.bank => QuestionWordBank(block: block, style: style),
+        QuestionBlockKind.part ||
+        QuestionBlockKind.speaker ||
+        QuestionBlockKind.field => QuestionLabeledLine(
+          label: block.marker,
+          style: style,
+          child: body,
+        ),
+        _ => body,
+      });
     }
-    flush();
-    return result;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
   }
+}
+
+/// 普通文本保留换行。混有公式时只替换公式和行内代码之外的填空线。
+class QuestionContent extends StatelessWidget {
+  const QuestionContent(
+    this.text, {
+    super.key,
+    required this.style,
+    this.rich = false,
+  });
+  final String text;
+  final TextStyle style;
+  final bool rich;
+  static final _blank = RegExp(r'_{2,}|＿{2,}');
+  static final _mathOrBlank = RegExp(
+    r'`[^`]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|(_{2,}|＿{2,})',
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (text.isEmpty) return const SizedBox.shrink();
+    if (rich || QuestionBlocks.hasMarkup(text)) {
+      final source = rich
+          ? text
+          : text.replaceAllMapped(
+              _mathOrBlank,
+              (m) => m[1] == null ? m[0]! : r'$\underline{\qquad}$',
+            );
+      return MarkdownText(source, textStyle: style);
+    }
+    if (!_blank.hasMatch(text)) return Text(text, style: style);
+    final pieces = <InlineSpan>[];
+    var cursor = 0;
+    for (final blank in _blank.allMatches(text)) {
+      pieces.add(TextSpan(text: text.substring(cursor, blank.start)));
+      pieces.add(
+        TextSpan(
+          text: blank[0],
+          style: style.copyWith(color: context.zhixin.colors.primary),
+        ),
+      );
+      cursor = blank.end;
+    }
+    pieces.add(TextSpan(text: text.substring(cursor)));
+    return Text.rich(TextSpan(children: pieces), style: style);
+  }
+}
+
+/// 小问、说话人和题设标签采用悬挂缩进，标签较长时另起一行。
+class QuestionLabeledLine extends StatelessWidget {
+  const QuestionLabeledLine({
+    super.key,
+    required this.label,
+    required this.child,
+    required this.style,
+  });
+  final String label;
+  final Widget child;
+  final TextStyle style;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final blocks = QuestionBody.blocks(stem);
-    final style = compact ? theme.text.bodyMedium : theme.text.questionStem;
-    Widget content(String text) {
-      if (_rich.hasMatch(text)) return MarkdownText(text, large: !compact);
-      if (_blank.hasMatch(text)) {
-        final pieces = <InlineSpan>[];
-        var cursor = 0;
-        for (final blank in _blank.allMatches(text)) {
-          pieces.add(TextSpan(text: text.substring(cursor, blank.start)));
-          pieces.add(
-            TextSpan(
-              text: blank[0],
-              style: style.copyWith(color: theme.colors.primary),
-            ),
+    final heading = Text(
+      label,
+      style: style.copyWith(
+        color: theme.colors.primary,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final em = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 16);
+        if (em * label.length > box.maxWidth * .45) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [heading, child],
           );
-          cursor = blank.end;
         }
-        pieces.add(TextSpan(text: text.substring(cursor)));
-        return Text.rich(TextSpan(children: pieces), style: style);
-      }
-      return Text(text, style: style);
-    }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            heading,
+            SizedBox(width: theme.space.tight),
+            Expanded(child: child),
+          ],
+        );
+      },
+    );
+  }
+}
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (title.isNotEmpty) ...[
+/// 只有足够宽且选项简短时才用双栏。公式、长句及大字体继续逐项纵排。
+class QuestionChoices extends StatelessWidget {
+  const QuestionChoices({
+    super.key,
+    required this.choices,
+    required this.style,
+  });
+  final List<QuestionBlock> choices;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final em = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 16);
+        final gap = theme.space.md;
+        final half = (box.maxWidth - gap) / 2;
+        final two =
+            choices.length >= 2 &&
+            box.hasBoundedWidth &&
+            half >= em * 8 &&
+            choices.every(
+              (e) =>
+                  !e.text.contains('\n') &&
+                  !QuestionBlocks.hasMarkup(e.text) &&
+                  (e.marker.length + e.text.length + 1) * em <= half,
+            );
+        return Wrap(
+          spacing: gap,
+          runSpacing: theme.space.tight,
+          children: [
+            for (final item in choices)
+              SizedBox(
+                width: two ? half : box.maxWidth,
+                child: QuestionLabeledLine(
+                  label: item.marker,
+                  style: style,
+                  child: QuestionContent(item.text, style: style),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class QuestionPassage extends StatelessWidget {
+  const QuestionPassage({super.key, required this.label, required this.child});
+  final String label;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Container(
+      padding: EdgeInsets.all(theme.space.md),
+      decoration: BoxDecoration(
+        color: theme.colors.surfaceContainerHigh,
+        borderRadius: theme.radius.control,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Text(
-            title,
-            style: theme.text.questionStem.copyWith(
-              fontWeight: FontWeight.w600,
+            label,
+            style: theme.text.labelMedium.copyWith(
+              color: theme.colors.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: theme.space.xs),
+          child,
         ],
-        for (final (index, block) in blocks.indexed) ...[
-          if (index > 0)
-            SizedBox(height: RegExp(r'^[A-H]').hasMatch(block.marker) ? 6 : 12),
-          if (block.marker.isNotEmpty)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  block.marker,
-                  style: style.copyWith(
-                    color: theme.colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+      ),
+    );
+  }
+}
+
+/// 只按明确的分隔符拆词，保留短语中的空格，原顺序不变。
+class QuestionWordBank extends StatelessWidget {
+  const QuestionWordBank({super.key, required this.block, required this.style});
+  final QuestionBlock block;
+  final TextStyle style;
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final items = block.text.split(RegExp(r'\s*[|｜、]\s*'));
+    if (items.length < 2 ||
+        items.any((e) => e.isEmpty) ||
+        QuestionBlocks.hasMarkup(block.text)) {
+      return QuestionLabeledLine(
+        label: block.marker,
+        style: style,
+        child: QuestionContent(block.text, style: style),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          block.marker,
+          style: theme.text.labelMedium.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
+        ),
+        SizedBox(height: theme.space.tight),
+        Wrap(
+          spacing: theme.space.tight,
+          runSpacing: theme.space.tight,
+          children: [
+            for (final item in items)
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: theme.space.sm,
+                  vertical: theme.space.xs,
                 ),
-                const SizedBox(width: 6),
-                Expanded(child: content(block.text)),
-              ],
-            )
-          else if (_material.hasMatch(block.text))
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: theme.colors.surfaceContainerHigh,
-                borderRadius: theme.radius.control,
+                decoration: BoxDecoration(
+                  color: theme.colors.primarySoft,
+                  borderRadius: theme.radius.tag,
+                ),
+                child: Text(item, style: style),
               ),
-              child: content(block.text),
-            )
-          else
-            content(block.text),
-        ],
+          ],
+        ),
       ],
     );
   }

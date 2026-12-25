@@ -15,6 +15,7 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/shared/question_body.dart';
+import 'package:zhixin/ui/shared/question_blocks.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
 
 MemoryItemView memory({
@@ -75,10 +76,18 @@ void main() {
   test('保留题号和公共条件，不将小数、代码行或公式内容识别为新问题', () {
     const source =
         '材料一：斜面实验\n3.14 米\n（1）求速度\n（2）解释误差\nA. 摩擦\nB. 计时\n```text\n(3) 示例\n```\n\$\$\n(4) x\n\$\$';
-    final rows = QuestionBody.blocks(source);
-    expect(rows.map((r) => r.marker), ['', '（1）', '（2）', 'A.', 'B.']);
+    final rows = QuestionBlocks.parse(source);
+    expect(rows.map((r) => r.marker), [
+      '材料一：',
+      '（1）',
+      '（2）',
+      'A.',
+      'B.',
+      '',
+      '',
+    ]);
     expect(rows.first.text, contains('3.14'));
-    expect(rows.last.text, contains('(3) 示例'));
+    expect(rows[5].text, contains('(3) 示例'));
     expect(rows.last.text, contains('(4) x'));
     expect(QuestionText.decode('# 普通标题\n\n正文').stem, '# 普通标题\n\n正文');
     expect(QuestionText.decode(QuestionText.encode('函数', source)), (
