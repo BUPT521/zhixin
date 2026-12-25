@@ -33,6 +33,7 @@ type Handler struct {
 	uploads         *UploadManager
 	presigner       Presigner
 	reserveDownload DownloadBudget
+	observer        func(string, int64)
 	tickets         downloadTickets
 	log             *slog.Logger
 }
@@ -43,7 +44,20 @@ func NewHandler(store Store, svc *Service, log *slog.Logger) *Handler {
 }
 
 // SetUploads injects the resumable upload manager for /v1/blobs/uploads endpoints.
-func (h *Handler) SetUploads(uploads *UploadManager) { h.uploads = uploads }
+func (h *Handler) SetUploads(uploads *UploadManager) {
+	h.uploads = uploads
+	if uploads != nil {
+		uploads.observer = h.observer
+	}
+}
+
+// SetTransferObserver records counts and bytes only. The observer is installed before serving.
+func (h *Handler) SetTransferObserver(observe func(string, int64)) {
+	h.observer = observe
+	if h.uploads != nil {
+		h.uploads.observer = observe
+	}
+}
 
 // SetDirectDownload configures optional presigned direct object-store downloads (ADR-0176).
 func (h *Handler) SetDirectDownload(presigner Presigner, reserve DownloadBudget) {
@@ -191,6 +205,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string, direct
 						return
 					}
 					defer rc.Close()
+					settle, allowed := h.proxyCredit(w, r, p.UserID, sha, total, rng.Length())
+					if !allowed {
+						return
+					}
 					w.Header().Set("Content-Type", "application/octet-stream")
 					w.Header().Set("Accept-Ranges", "bytes")
 					w.Header().Set("ETag", etag)
@@ -198,7 +216,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string, direct
 					w.Header().Set("Content-Length", strconv.FormatInt(rng.Length(), 10))
 					w.Header().Set("X-Content-SHA256", sha)
 					w.WriteHeader(http.StatusPartialContent)
-					_, _ = io.Copy(w, rc)
+					sent, _ := io.Copy(w, io.LimitReader(rc, rng.Length()))
+					settle(sent)
 					return
 				}
 			}
@@ -214,13 +233,18 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string, direct
 		return
 	}
 	defer rc.Close()
+	settle, allowed := h.proxyCredit(w, r, p.UserID, sha, size, size)
+	if !allowed {
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("X-Content-SHA256", sha)
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	sent, _ := io.Copy(w, io.LimitReader(rc, size))
+	settle(sent)
 }
 
 func (h *Handler) Put(w http.ResponseWriter, r *http.Request, sha string) {
@@ -296,13 +320,33 @@ func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "attachment is too large")
 		return
 	}
-	exists, info, err := h.uploads.start(r.Context(), p.UserID, sha, req.Size, schema, device, req.Direct != nil && *req.Direct)
+	opts := uploadOptions{direct: req.Direct != nil && *req.Direct}
+	if req.Multipart != nil && *req.Multipart && opts.direct && schema == 0 {
+		opts.partSize = UploadChunkBytes
+		if req.PartSize != nil {
+			opts.partSize = *req.PartSize
+		}
+		if opts.partSize < minPartSize || opts.partSize > maxPartSize || (req.Size-1)/opts.partSize >= 10000 {
+			httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "invalid upload part size")
+			return
+		}
+	}
+	if req.FallbackUploadId != nil {
+		opts.fallbackID = *req.FallbackUploadId
+		if opts.direct || schema != 0 || !validUploadID(opts.fallbackID) {
+			httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "invalid fallback session")
+			return
+		}
+	}
+	exists, info, err := h.uploads.start(r.Context(), p.UserID, sha, req.Size, schema, device, opts)
 	if err != nil {
 		if writeTransferError(w, r, "upload", err) {
 			return
 		}
 		var full *StorageFullError
 		switch {
+		case errors.Is(err, ErrUploadNotFound):
+			httpx.WriteProblem(w, r, 404, httpx.CodeNotFound, "")
 		case errors.As(err, &full):
 			httpx.WriteProblemExtra(w, r, http.StatusRequestEntityTooLarge, httpx.CodeStorageFull,
 				"account attachment storage is full",
@@ -330,6 +374,8 @@ func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
 	exp := info.ExpiresAt
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, http.StatusCreated, api.BlobUploadState{
+		Parts:         info.parts,
+		MoreParts:     info.moreParts,
 		DirectUrl:     info.directURL,
 		DirectReferer: info.directReferer,
 		Exists:        false,

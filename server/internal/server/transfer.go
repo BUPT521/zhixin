@@ -22,6 +22,7 @@ type transferStore interface {
 }
 
 type transferConfig struct {
+	stats                                    *transferStats
 	UploadBytes, DownloadBytes               int64
 	UploadGlobalBytes, DownloadGlobalBytes   int64
 	PerAccount, PerIP, Global, RateLimitKeys int
@@ -89,9 +90,14 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 			}
 			day := time.Now().UTC().Truncate(24 * time.Hour)
 			out := &transferResponse{ResponseWriter: w, req: r}
+			if cfg.stats != nil {
+				started := time.Now()
+				defer func() { cfg.stats.recordRequest(r, out, time.Since(started)) }()
+			}
 			if upload {
 				release := uploads.acquire(cfg, user, ip)
 				if release == nil {
+					out.rejected = true
 					httpx.TooMany(w, r, 1)
 					return
 				}
@@ -107,6 +113,7 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 			if download {
 				release := downloads.acquire(cfg, user, ip)
 				if release == nil {
+					out.rejected = true
 					httpx.TooMany(w, r, 1)
 					return
 				}
@@ -128,11 +135,11 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 var errTransferLimit = errors.New("daily transfer limit reached")
 
 type transferBudget struct {
-	store                 transferStore
-	user, direction       string
-	day                   time.Time
-	limit, global, unused int64
-	err                   error
+	store                                       transferStore
+	user, direction                             string
+	day                                         time.Time
+	limit, global, unused, prepaid, transferred int64
+	err                                         error
 }
 
 func (b *transferBudget) reserve(ctx context.Context, n int64) error {
@@ -156,7 +163,7 @@ func (b *transferBudget) reserve(ctx context.Context, n int64) error {
 // A disconnect cancels the request context. Settle the unused part even then.
 // A failed refund keeps the conservative reservation until the UTC day ends.
 func (b *transferBudget) finish() {
-	if b.unused <= 0 {
+	if b.unused <= 0 || b.prepaid > 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -172,6 +179,22 @@ type transferBody struct {
 	budget  *transferBudget
 	size    int64
 	started bool
+}
+
+// UsePrepaid 仅由通过会话或票据校验的处理器调用。中转断开时不能退还原先预留的直连额度。
+func (body *transferBody) UsePrepaid(n int64) {
+	if n > 0 && n == body.size && !body.started && body.budget.unused == 0 {
+		body.budget.unused = n
+		body.budget.prepaid = n
+		body.size = 0
+	}
+}
+
+func (w *transferResponse) UsePrepaid(n int64) {
+	if n > 0 && w.down != nil && !w.committed && w.down.prepaid == 0 {
+		w.down.unused = n
+		w.down.prepaid = n
+	}
 }
 
 func (body *transferBody) Read(p []byte) (int, error) {
@@ -222,6 +245,7 @@ func (body *transferBody) Read(p []byte) (int, error) {
 		}
 		if n > 0 || err != nil {
 			b.unused -= int64(n)
+			b.transferred += int64(n)
 			return n, err
 		}
 		if body.size > 0 {
@@ -230,6 +254,7 @@ func (body *transferBody) Read(p []byte) (int, error) {
 	}
 	n, err := body.ReadCloser.Read(p[:min(int64(len(p)), b.unused)])
 	b.unused -= int64(n)
+	b.transferred += int64(n)
 	return n, err
 }
 
@@ -315,6 +340,7 @@ func (w *transferResponse) Write(p []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(p)
 	if w.down != nil && w.status >= 200 && w.status < 300 {
 		w.down.unused -= int64(n)
+		w.down.transferred += int64(n)
 	}
 	return n, err
 }

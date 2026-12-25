@@ -4,10 +4,23 @@ part of 'sync_service.dart';
 class _TransferWindow {
   int limit = 4;
   int _successes = 0;
+  int? _recentRate;
+  void sample(int bytes, Duration elapsed) {
+    if (bytes < 1024 * 1024 || elapsed.inMilliseconds < 1000) return;
+    final rate = bytes * 1000 ~/ elapsed.inMilliseconds;
+    final previous = _recentRate;
+    _recentRate = previous == null ? rate : (previous * 3 + rate) ~/ 4;
+    // 大文件速度骤降时只缩减一个并发位，连续成功仍由 success 逐步放开。
+    if (previous != null && rate * 3 < previous && limit > 1) {
+      limit--;
+      _successes = 0;
+    }
+  }
+
   DateTime? _resumeAt;
 
   void slowDown(ServerProblem problem) {
-    if (!SyncService.isTransientFailure(problem)) return;
+    if (!SyncService._transientResponse(problem)) return;
     limit = (limit + 1) ~/ 2;
     _successes = 0;
     final delay = problem.retryAfterSeconds ?? 0;
@@ -150,10 +163,11 @@ class _TransferProgress {
   void emit() {
     final now = _elapsed.elapsedMilliseconds;
     if (now - _lastMs >= 1000) {
-      _rate = ((_received - _lastBytes) * 1000 ~/ (now - _lastMs)).clamp(
+      final sample = ((_received - _lastBytes) * 1000 ~/ (now - _lastMs)).clamp(
         0,
         _received,
       );
+      _rate = _rate == 0 ? sample : (_rate * 3 + sample) ~/ 4;
       _lastMs = now;
       _lastBytes = _received;
     }
@@ -242,56 +256,82 @@ extension _AssetTransfers on SyncService {
     final cancel = _transferCancel!;
     final batch = _DownloadBatch(account, resume, cancel, check);
     final queue = _TransferQueue(_downloadWindow, cancel, check, _preferred);
+    final remaining = {...pending.where(scanned.images.contains), ...pending};
+    await transfers._prepare(remaining, upload: false, images: scanned.images);
+    if (!pullOnly) {
+      remaining.removeWhere(
+        (hash) =>
+            scanned.all.contains(hash) &&
+            !transfers._allowed(transfers._items[hash]!),
+      );
+    }
+    if (remaining.isEmpty) return 0;
     final progress = _TransferProgress(
       SyncPhase.downloading,
-      pending.length,
+      remaining.length,
       _report,
       records: pulled,
     )..emit();
     var downloaded = 0;
-    final remaining = {...pending.where(scanned.images.contains), ...pending};
     await queue.run(remaining, (hash, attempt) async {
       if (scanned.all.contains(hash)) {
-        final file = File(p.join(staging.path, hash));
-        if (!await assets.verify(database, hash)) {
-          check();
-          final ticket = await batch.get(hash);
-          if (ticket != null) progress.update(hash, 0, ticket.size);
-          await account.call((client, token) {
+        final timer = Stopwatch()..start();
+        var bytes = 0;
+        final done = await transfers._run(hash, cancel, (token, track) async {
+          final file = File(p.join(staging.path, hash));
+          if (!await assets.verify(database, hash)) {
             check();
-            return client.blobDownloadFile(
-              token,
+            final ticket = await batch.get(hash);
+            if (token.isCancelled) throw const ServerProblem.cancelled();
+            if (ticket != null && !ticket.denied) {
+              track(0, ticket.size);
+              progress.update(hash, 0, ticket.size);
+            }
+            await account.call((client, auth) {
+              check();
+              return client.blobDownloadFile(
+                auth,
+                hash,
+                file,
+                onProgress: (n, size) {
+                  bytes = n;
+                  track(n, size);
+                  progress.update(hash, n, size);
+                },
+                ticket: ticket,
+                resumeDirectory: resume,
+                cancelToken: token,
+              );
+            });
+            check();
+            await assets.putFile(
+              database,
               hash,
               file,
-              onProgress: (bytes, size) => progress.update(hash, bytes, size),
-              ticket: ticket,
-              resumeDirectory: resume,
-              cancelToken: cancel,
-            );
-          });
-          check();
-          await assets.putFile(
-            database,
-            hash,
-            file,
-            verified: true,
-            move: true,
-          );
-          downloaded++;
-        }
-        check();
-        if (scanned.images.contains(hash)) {
-          final original = await assets.fileFor(database, hash);
-          if (await original.length() <= 32 * 1024 * 1024) {
-            final image = await cache.writeFromFile(
-              hash,
-              original,
               verified: true,
+              move: true,
             );
-            check();
-            _cachedImages.add(image.path);
+            downloaded++;
           }
+          check();
+          if (scanned.images.contains(hash)) {
+            final original = await assets.fileFor(database, hash);
+            if (await original.length() <= 32 * 1024 * 1024) {
+              final image = await cache.writeFromFile(
+                hash,
+                original,
+                verified: true,
+              );
+              check();
+              _cachedImages.add(image.path);
+            }
+          }
+        });
+        if (!done) {
+          if (pullOnly) throw StateError('接收云端数据需要所有原件，请检查传输设置与网络');
+          return;
         }
+        _downloadWindow.sample(bytes, timer.elapsed);
       }
       check();
       await repo.finishAsset(hash, check);
@@ -309,14 +349,11 @@ extension _AssetTransfers on SyncService {
     final cancel = _transferCancel!;
     final queue = _TransferQueue(_uploadWindow, cancel, check, _preferred);
     var uploaded = 0;
-    final progress = _TransferProgress(
-      SyncPhase.uploading,
-      missing.length,
-      _report,
-    );
+    await transfers._prepare(missing, upload: true);
     final lengths = <String, int>{};
     for (final hash in missing) {
       check();
+      if (!transfers._allowed(transfers._items[hash]!)) continue;
       final file = await assets.fileFor(database, hash);
       try {
         lengths[hash] = await file.length();
@@ -326,21 +363,38 @@ extension _AssetTransfers on SyncService {
     }
     final remaining = lengths.keys.toList()
       ..sort((a, b) => lengths[a]!.compareTo(lengths[b]!));
+    if (remaining.isEmpty) return (uploaded: 0, queue: queue);
+    final progress = _TransferProgress(
+      SyncPhase.uploading,
+      remaining.length,
+      _report,
+    );
+    for (final hash in remaining) {
+      transfers._items[hash]!.size = lengths[hash]!;
+    }
     progress.prepare(lengths);
     await queue.run(remaining.toSet(), (hash, attempt) async {
-      final file = await assets.fileFor(database, hash);
-      if (attempt == 0 && !await assets.verify(database, hash)) {
-        throw StateError('本机附件缺失或损坏');
-      }
-      check();
-      await account.ensureBlobUploaded(
-        hash,
-        file,
-        checkExistsFirst: attempt > 0,
-        onProgress: (bytes, size) => progress.update(hash, bytes, size),
-        beforeSend: check,
-        cancelToken: cancel,
-      );
+      final timer = Stopwatch()..start();
+      final done = await transfers._run(hash, cancel, (token, track) async {
+        final file = await assets.fileFor(database, hash);
+        if (attempt == 0 && !await assets.verify(database, hash)) {
+          throw StateError('本机附件缺失或损坏');
+        }
+        check();
+        await account.ensureBlobUploaded(
+          hash,
+          file,
+          checkExistsFirst: attempt > 0,
+          onProgress: (bytes, size) {
+            track(bytes, size);
+            progress.update(hash, bytes, size);
+          },
+          beforeSend: check,
+          cancelToken: token,
+        );
+      });
+      if (!done) return;
+      _uploadWindow.sample(lengths[hash]!, timer.elapsed);
       check();
       ready.add(hash);
       uploaded++;

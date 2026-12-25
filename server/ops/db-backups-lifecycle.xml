@@ -5,4 +5,11 @@
     <Status>Enabled</Status>
     <Expiration><Days>14</Days></Expiration>
   </Rule>
+  <Rule>
+    <ID>zhixin-staging-cleanup</ID>
+    <Prefix>attachments/.upload-staging/</Prefix>
+    <Status>Enabled</Status>
+    <Expiration><Days>1</Days></Expiration>
+    <AbortMultipartUpload><Days>1</Days></AbortMultipartUpload>
+  </Rule>
 </LifecycleConfiguration>

@@ -572,6 +572,12 @@ extension _AccountSections on _AccountPageState {
                   forui.FButton(
                     variant: forui.FButtonVariant.secondary,
                     mainAxisSize: MainAxisSize.min,
+                    onPress: () => openTransfers(context),
+                    child: const Text('传输管理'),
+                  ),
+                  forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
                     onPress: canSync && !syncActive ? _audit : null,
                     child: const Text('检查两端数据'),
                   ),

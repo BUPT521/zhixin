@@ -53,10 +53,14 @@ python3 -I - "$ops/db-backups-lifecycle.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as et
 rules = et.parse(sys.argv[1]).findall("Rule")
-assert len(rules) == 1
+assert len(rules) == 2
 assert rules[0].findtext("Status") == "Enabled"
 assert rules[0].findtext("Prefix") == "db-backups/"
 assert rules[0].findtext("Expiration/Days") == "14"
+assert rules[1].findtext("Status") == "Enabled"
+assert rules[1].findtext("Prefix") == "attachments/.upload-staging/"
+assert rules[1].findtext("Expiration/Days") == "1"
+assert rules[1].findtext("AbortMultipartUpload/Days") == "1"
 PY
 
 # 1. 临时源库：不建真实业务表，只放核对会用到的那几张与一批数据行。

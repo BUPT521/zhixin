@@ -22,12 +22,14 @@ class CloudBackupService {
     required this.packages,
     required this.filesDir,
     required this.clock,
+    this.transferActivity,
   });
 
   final AccountService account;
   final DataPackageService packages;
   final String filesDir;
   final Clock clock;
+  final void Function(Object owner, bool active)? transferActivity;
 
   static final Set<String> _activePaths = {};
 
@@ -90,6 +92,7 @@ class CloudBackupService {
       }
       final bytes = await file.length();
       if (epoch != account.identityEpoch) throw StateError('账号已变化，请重新备份');
+      transferActivity?.call(key, true);
       final result = await account.call(
         (client, token) => client.backupUpload(
           token,
@@ -108,6 +111,7 @@ class CloudBackupService {
       if (file.path == _pending.path) await _clearPending();
       return result;
     } finally {
+      transferActivity?.call(key, false);
       _activePaths.remove(lock);
       if (file.path != _pending.path) await _deleteQuietly(file);
       _activePaths.remove(key);
@@ -124,6 +128,7 @@ class CloudBackupService {
     final key = _pathKey(file.path);
     _activePaths.add(key);
     try {
+      transferActivity?.call(key, true);
       await account.call(
         (client, token) => client.backupDownloadTo(
           token,
@@ -139,6 +144,7 @@ class CloudBackupService {
       await _deleteQuietly(file);
       rethrow;
     } finally {
+      transferActivity?.call(key, false);
       _activePaths.remove(key);
     }
   }

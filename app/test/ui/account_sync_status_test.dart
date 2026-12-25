@@ -68,6 +68,21 @@ void main() {
     await waitFor(tester, find.byType(MinePage), rounds: 150);
   }
 
+  testWidgets('账号页可以打开传输管理，查看本机下载策略和计费网络用量', (tester) async {
+    await pumpApp(tester);
+    await signInThisDevice(tester);
+    await openAccountPage(tester);
+    final entry = find.text('传输管理');
+    await waitFor(tester, entry, rounds: 150);
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await waitFor(tester, find.text('按需下载原件'), rounds: 150);
+    expect(find.text('仅在非计费网络传输'), findsOneWidget);
+    expect(find.text('计费网络每日限额'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('恢复后的云端替换需要确认时优先显示恢复状态', (tester) async {
     await pumpApp(tester);
     await signInThisDevice(tester);
@@ -163,6 +178,15 @@ void main() {
     );
     expect(half.label, '附件下载 · 已完成 1/2 · 42.0 MB / 84.0 MB（50%）');
     expect(half.percent, 50);
+    expect(half.remainingText, isNull);
+    const timed = SyncProgress(
+      SyncPhase.downloading,
+      total: 1,
+      bytes: 10 << 20,
+      size: 30 << 20,
+      bytesPerSecond: 2 << 20,
+    );
+    expect(timed.label, contains('约剩 10 秒'));
     const unknown = SyncProgress(
       SyncPhase.uploading,
       total: 1,

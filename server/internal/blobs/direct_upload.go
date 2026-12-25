@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
@@ -18,6 +19,7 @@ type verifiedCopyStore interface {
 // SetDirectUpload 仅在用户配置了公网签名端点并显式允许直传后由服务端调用。
 func (m *UploadManager) SetDirectUpload(signer objectstore.UploadSigner, reserve DownloadBudget) {
 	m.signer, m.reserveUpload = signer, reserve
+	m.multipart, _ = signer.(objectstore.MultipartStore)
 }
 
 func (s *uploadSession) stagingKey() string {
@@ -26,6 +28,26 @@ func (s *uploadSession) stagingKey() string {
 
 // 每个会话最多计费一次，到期时间固定。客户端若丢失 PUT 回执，再次创建时先核对暂存键。
 func (m *UploadManager) prepareDirect(ctx context.Context, s *uploadSession, info *UploadInfo) error {
+	if s.partSize > 0 {
+		if err := m.prepareParts(ctx, s, info); err != nil {
+			return err
+		}
+	} else if err := m.prepareWhole(ctx, s, info); err != nil {
+		return err
+	}
+	if !s.charged {
+		if err := reserveDirect(ctx, m.reserveUpload, s.userID, s.size); err != nil {
+			return err
+		}
+		s.charged = true
+		if m.observer != nil {
+			m.observer("direct_start", s.size)
+		}
+	}
+	return m.saveDirect(s)
+}
+
+func (m *UploadManager) prepareWhole(ctx context.Context, s *uploadSession, info *UploadInfo) error {
 	part := s.stagingKey() + ".part"
 	if s.charged {
 		meta, err := m.svc.objects.Stat(ctx, part)
@@ -41,12 +63,6 @@ func (m *UploadManager) prepareDirect(ctx context.Context, s *uploadSession, inf
 	url, ref, err := m.signer.PresignUpload(ctx, part, s.size)
 	if err != nil {
 		return err
-	}
-	if !s.charged {
-		if err := reserveDirect(ctx, m.reserveUpload, s.userID, s.size); err != nil {
-			return err
-		}
-		s.charged = true
 	}
 	info.directURL = &url
 	if ref != "" {
@@ -65,7 +81,13 @@ func (m *UploadManager) commitDirect(ctx context.Context, s *uploadSession) (Upl
 	objects := m.svc.objects
 	base := s.stagingKey()
 	snapshot := base + ".check"
-	if err := objects.Copy(ctx, base+".part", snapshot); err != nil {
+	if s.partSize > 0 {
+		if err := m.completeMultipart(ctx, s); err != nil {
+			return s.info(), false, err
+		}
+		// 只有服务端能完成合并，合并后旧的 UploadPart 地址对该对象失效。
+		snapshot = base + ".part"
+	} else if err := objects.Copy(ctx, base+".part", snapshot); err != nil {
 		if errors.Is(err, objectstore.ErrNotFound) {
 			s.offset = 0
 			// 客户端重新申请原会话即可重试直传。返回分片偏移会误导客户端改发分片。
@@ -87,6 +109,12 @@ func (m *UploadManager) commitDirect(ctx context.Context, s *uploadSession) (Upl
 	err := m.svc.commit(ctx, s.userID, s.sha256, s.size, func() error {
 		return store.SaveVerifiedCopy(ctx, s.userID, s.sha256, s.size, snapshot)
 	})
+	if err == nil && m.observer != nil {
+		m.observer("direct_upload", s.size)
+		if s.partSize > 0 {
+			m.observer("multipart_upload", s.size)
+		}
+	}
 	if err == nil || errors.Is(err, ErrStorageFull) {
 		m.removeSessionLocked(s)
 	}
@@ -116,7 +144,17 @@ func verifySnapshot(ctx context.Context, objects objectstore.Store, key string, 
 func (m *UploadManager) removeDirect(s *uploadSession) {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
-	for _, suffix := range []string{".part", ".check"} {
+	m.forgetDirect(s)
+	if s.multipartID != "" && m.multipart != nil && !s.merged {
+		if err := m.multipart.AbortParts(ctx, s.stagingKey()+".part", s.multipartID); err != nil {
+			m.log.Warn("could not abort staged multipart upload")
+		}
+	}
+	suffixes := []string{".part"}
+	if s.partSize == 0 {
+		suffixes = append(suffixes, ".check")
+	}
+	for _, suffix := range suffixes {
 		if err := m.svc.objects.Remove(ctx, s.stagingKey()+suffix); err != nil {
 			m.log.Warn("could not remove direct upload; scheduled for cleanup")
 		}
@@ -127,6 +165,13 @@ func (m *UploadManager) removeDirect(s *uploadSession) {
 func (m *UploadManager) sweepDirect(ctx context.Context) {
 	cutoff := m.nowTime().Add(-uploadMaxLifetime)
 	objects := m.svc.objects
+	if store, ok := m.multipart.(interface {
+		SweepParts(context.Context, time.Time) error
+	}); ok {
+		if err := store.SweepParts(ctx, cutoff); err != nil {
+			m.log.Warn("could not list or remove stale multipart uploads")
+		}
+	}
 	var after string
 	for ctx.Err() == nil {
 		page, err := objects.ListPage(ctx, objectstore.UploadStagingPrefix, after, 128)

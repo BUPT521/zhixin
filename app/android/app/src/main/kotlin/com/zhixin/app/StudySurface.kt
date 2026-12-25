@@ -378,8 +378,8 @@ class StudySurface(private val activity: MainActivity) {
     private companion object {
         const val CHANNEL = "study_generation"
         const val ID = 2071
-        const val SYNC_CHANNEL = "cloud_sync"
-        const val SYNC_ID = 2072
+        const val SYNC_CHANNEL = TransferService.CHANNEL
+        const val SYNC_ID = TransferService.NOTICE_ID
         const val PREFS = "study_surface"
         const val ASKED_PERMISSION = "asked_notification_permission"
     }

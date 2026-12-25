@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
 import '../data/asset_store.dart';
+import '../data/atomic_file.dart';
 import '../data/attachment_store.dart' show AttachmentColumns;
 import '../data/cloud/server_client.dart';
 import '../data/db/raw_executor.dart';
@@ -21,6 +22,7 @@ export '../domain/rules/account_scope.dart' show syncScopeFor;
 
 part 'sync_audit.dart';
 part 'sync_transfers.dart';
+part 'sync_transfer_manager.dart';
 part 'sync_push.dart';
 
 /// 重建或接收的确认只对当时的账号、本机库和云端状态有效。
@@ -261,6 +263,7 @@ class SyncService {
     this.receiveCloud,
     this.pullOnly = false,
     this.progressTarget,
+    this.isUnmetered,
     bool Function()? networkAllowed,
     int Function()? databaseEpoch,
     SyncTimerFactory? timerFactory,
@@ -287,6 +290,22 @@ class SyncService {
   final bool pullOnly;
   // 整库接收在临时库运行，界面仍订阅主库的同步服务。
   final SyncService? progressTarget;
+  final Future<bool> Function()? isUnmetered;
+  late final SyncTransfers transfers = SyncTransfers._(this);
+
+  Future<void> networkChanged() async {
+    if (_closed || !_canUseNetwork) return;
+    try {
+      await transfers._init();
+      await transfers._updateNetwork();
+      if (transfers._networkBlock == null && await _hasPendingWork()) {
+        await schedule(delay: Duration.zero, keepBackoff: true);
+      }
+    } catch (error, stack) {
+      if (!_closed) recordFailure(error, stack, kind: 'transfer_network');
+    }
+  }
+
   final _progressEvents = StreamController<SyncProgress?>.broadcast();
   final _cachedImages = StreamController<String>.broadcast();
   Stream<String> get cachedImages => _cachedImages.stream;
@@ -318,9 +337,35 @@ class SyncService {
   Future<void> Function()? _drainReady;
 
   void prioritizeAssets(Iterable<String> hashes) {
+    final next = hashes.where(AssetStore.isHash).toSet();
+    if (_preferred.length == next.length && _preferred.containsAll(next)) {
+      return;
+    }
     _preferred
       ..clear()
-      ..addAll(hashes.where(AssetStore.isHash));
+      ..addAll(next);
+    if (next.isNotEmpty && !_closed && _canUseNetwork) {
+      unawaited(_requestReadingAssets());
+    }
+  }
+
+  Future<void> _requestReadingAssets() async {
+    try {
+      await transfers._init();
+      if (!transfers.onDemand || _closed || _paused > 0) return;
+      final pending = await repo.pendingAssets();
+      if (!_preferred.any(
+        (hash) =>
+            pending.contains(hash) &&
+            !transfers._paused.contains(hash) &&
+            !transfers._cancelled.contains(hash),
+      )) {
+        return;
+      }
+      await schedule(delay: Duration.zero, keepBackoff: true);
+    } catch (error, stack) {
+      if (!_closed) recordFailure(error, stack, kind: 'reading_transfer');
+    }
   }
 
   Future<void> onCloudChange({
@@ -481,6 +526,11 @@ class SyncService {
   /// 认证、参数与世代变化要等用户处理，不在后台反复重试。
   static bool isTransientFailure(Object error) =>
       error is ServerProblem &&
+      error.extra['transfer_retry_exhausted'] != true &&
+      _transientResponse(error);
+
+  // 单文件的重试次数即使用完，后续文件仍要遵守 Retry-After 和并发退避。
+  static bool _transientResponse(ServerProblem error) =>
       !error.isDailyTransferLimit &&
       !error.isCancelled &&
       (error.status == 0 ||
@@ -715,6 +765,7 @@ class SyncService {
     } catch (_) {}
     unawaited(_progressEvents.close());
     unawaited(_cachedImages.close());
+    unawaited(transfers._changes.close());
   }
 
   Future<RebaselineConfirmation> prepareRebaseline() async {
@@ -763,6 +814,7 @@ class SyncService {
           unawaited(identity.cancel());
           _transferCancel = null;
           _running = null;
+          transfers._trim();
           _report(null);
           if (_pullRequested &&
               !_closed &&
@@ -881,11 +933,12 @@ class SyncService {
   // 或本机写入出错时停止领取新任务。
   static bool _stopAssetDownloads(Object error) => switch (error) {
     ServerProblem() =>
-      error.isDailyTransferLimit ||
-          error.isUnauthorized ||
-          error.status == 403 ||
-          error.status == 429 ||
-          error.status == 0,
+      error.extra['partial'] != true &&
+          (error.isDailyTransferLimit ||
+              error.isUnauthorized ||
+              error.status == 403 ||
+              error.status == 429 ||
+              error.status == 0),
     FormatException() => false,
     _ => true,
   };
@@ -943,10 +996,22 @@ class SyncService {
         check();
         final file = File('${staging.path}/$hash');
         try {
-          await account.call((c, t) {
-            check();
-            return c.blobDownloadFile(t, hash, file, cancelToken: cancel);
-          });
+          await transfers._prepare([hash], upload: false, images: refs.images);
+          if (!await transfers._run(hash, cancel, (token, progress) async {
+            await account.call((c, t) {
+              check();
+              return c.blobDownloadFile(
+                t,
+                hash,
+                file,
+                cancelToken: token,
+                onProgress: progress,
+                resumeDirectory: resume,
+              );
+            });
+          })) {
+            continue;
+          }
         } catch (error, stack) {
           check();
           if (_stopAssetDownloads(error)) rethrow;
@@ -1160,6 +1225,9 @@ class SyncService {
           transferQueue = result.queue;
           if (restore) {
             transferQueue.throwIfFailed();
+            if (!round.ready.containsAll(missing)) {
+              throw StateError('还有附件暂停或等待网络，请在传输管理中继续后再确认恢复');
+            }
           } else {
             check();
             await round.pushReady(await repo.pushPlan());
@@ -1229,6 +1297,9 @@ class SyncService {
         // 首推尚无任何回执时不能提前写入世代号。
         if (cursor.generation == 0 && !round.sent) {
           transferQueue?.throwIfFailed();
+          if (rows.isNotEmpty && await repo.pendingCount() > 0) {
+            throw StateError('首次同步还有原件等待传输，请在传输管理中继续');
+          }
         }
         var after = (await repo.cursor()).lastSeq;
         final alreadyCaughtUp =

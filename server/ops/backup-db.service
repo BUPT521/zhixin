@@ -14,6 +14,8 @@ User=root
 UMask=0077
 Nice=10
 IOSchedulingClass=idle
+Environment=ZHIXIN_OBJECT_BACKUP=1
+Environment=HOME=/opt/zhixin/backup
 ExecStart=/opt/zhixin/ops/backup-db.sh
 TimeoutStartSec=1h
 # 备份目录、/run 下的锁文件与 /var/lib/systemd 之外全部只读；临时文件写在备份目录里，
