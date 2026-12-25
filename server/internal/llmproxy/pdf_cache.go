@@ -44,12 +44,17 @@ func (p *Proxy) lockPDF(ctx context.Context, sha string) (func(), error) {
 	}
 }
 
+// paddleOCRFormatVersion 标识托管 PaddleOCR 结果的正文整理格式。
+// 改变保留的 Markdown / HTML 表格结构时必须递增，避免旧扁平文本与新结果混用（ADR-0180）。
+const paddleOCRFormatVersion = "markdown-v2"
+
 type pdfProfileSpec struct {
 	hash     string
 	provider string
 	url      string
 	profile  string
 	model    string
+	format   string
 }
 
 func (p *Proxy) pdfProfileSpec() pdfProfileSpec {
@@ -74,7 +79,8 @@ func (p *Proxy) pdfProfileSpec() pdfProfileSpec {
 			model = p.hostedPDFParser.model
 		}
 		spec.model = model
-		key += "\x00" + model
+		spec.format = paddleOCRFormatVersion
+		key += "\x00" + model + "\x00" + paddleOCRFormatVersion
 	}
 	spec.hash = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 	return spec

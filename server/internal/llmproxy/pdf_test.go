@@ -612,11 +612,14 @@ func TestPDFProfileDistinguishesProviderAndModel(t *testing.T) {
 	if paddleA.pdfProfile() == paddleB.pdfProfile() {
 		t.Fatal("different PaddleOCR models must not share cache profile")
 	}
+	if paddleA.pdfProfile() == "26910f8c1594e94ec3e6b734dac0efdc6b7730bbb6a7a56f3567e319a8009ca9" {
+		t.Fatal("markdown-v2 format must not reuse flattened PaddleOCR cache profile")
+	}
 	logged := logBuf.String()
 	if strings.Contains(logged, "pdf-a.example") {
 		t.Fatal("parser URL must not be logged")
 	}
-	for _, want := range []string{baseHTTP.pdfProfile(), paddleA.pdfProfile(), paddleOCRModel, "pdf parser profile configured"} {
+	for _, want := range []string{baseHTTP.pdfProfile(), paddleA.pdfProfile(), paddleOCRModel, paddleOCRFormatVersion, "pdf parser profile configured"} {
 		if !strings.Contains(logged, want) {
 			t.Fatalf("expected structured log to contain %q, got %s", want, logged)
 		}
