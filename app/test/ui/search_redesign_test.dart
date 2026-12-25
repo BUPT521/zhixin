@@ -513,6 +513,24 @@ void main() {
     await openSearch(tester);
 
     final cancelFinder = find.byKey(const ValueKey('search-cancel'));
+    final fieldFinder = find.byKey(const ValueKey('all-search-field'));
+    final fieldRect = tester.getRect(fieldFinder);
+    final iconRect = tester.getRect(
+      find.descendant(
+        of: fieldFinder,
+        matching: find.byIcon(FLucideIcons.search),
+      ),
+    );
+    final hintRect = tester.getRect(find.text('搜索题目、材料、讨论和记忆'));
+    final cancelRect = tester.getRect(cancelFinder);
+    final cancelTextRect = tester.getRect(
+      find.descendant(of: cancelFinder, matching: find.text('取消')),
+    );
+    expect(iconRect.center.dy, closeTo(fieldRect.center.dy, 0.1));
+    expect(hintRect.center.dy, closeTo(fieldRect.center.dy, 0.1));
+    expect(cancelRect.center.dy, closeTo(fieldRect.center.dy, 0.1));
+    expect(cancelTextRect.center.dy, closeTo(hintRect.center.dy, 0.1));
+
     final cancelContext = tester.element(cancelFinder);
     final theme = cancelContext.zhixin;
     final fTheme = forui.FTheme.of(cancelContext);

@@ -837,7 +837,7 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 标题栏右侧的新增动作随页签变化：新建讨论、导入材料或新建笔记、贴一道题。
+  /// 标题栏右侧的新增动作随页签变化：去对话提问（无回调时新建讨论）、导入材料或新建笔记、贴一道题。
   Future<void> _createNew() {
     return switch (_tab) {
       RecordsTab.questions => captureQuestion(
@@ -845,7 +845,10 @@ class _RecordsPageState extends State<RecordsPage>
         onOpenLearning: _openLearning,
       ),
       RecordsTab.materials => _showImportMenu(),
-      RecordsTab.discussions => openNewDiscussion(context),
+      RecordsTab.discussions =>
+        widget.onStartQuestion != null
+            ? Future<void>.sync(widget.onStartQuestion!)
+            : openNewDiscussion(context),
     };
   }
 
@@ -1128,7 +1131,8 @@ class _RecordsPageState extends State<RecordsPage>
             tooltip: switch (_tab) {
               RecordsTab.questions => '贴一道题',
               RecordsTab.materials => '导入材料或新建笔记',
-              RecordsTab.discussions => '新建讨论',
+              RecordsTab.discussions =>
+                widget.onStartQuestion != null ? '去对话提问' : '新建讨论',
             },
             onPressed: _createNew,
           ),
@@ -2109,7 +2113,9 @@ class _RecordsPageState extends State<RecordsPage>
                                 compact: _compactViewport,
                                 icon: FLucideIcons.messageCircle,
                                 title: emptyDiscussions,
-                                description: '在对话页提问或直接新建讨论。',
+                                description: widget.onStartQuestion != null
+                                    ? '在对话页开始提问。'
+                                    : '在对话页提问或直接新建讨论。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -2543,7 +2549,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
           Row(
             children: [
               SizedBox(
-                width: 80,
+                width: 104,
                 child: forui.FTextField(
                   control: .managed(controller: _pageNo),
                   keyboardType: TextInputType.number,

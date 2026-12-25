@@ -14,7 +14,7 @@ import 'package:zhixin/ui/design/zhixin_header.dart';
 const _lightPaper = Color(0xFFF0F1F2);
 const _lightCard = Color(0xFFFFFFFF);
 const _lightRaised = Color(0xFFE9EBEF);
-const _lightField = Color(0xFFE0E3E9);
+const _lightField = Color(0xFFE5E8ED);
 const _lightBorder = Color(0xFFD5D8DE);
 const _lightInputBorder = Color(0xFFC2C6CD);
 const _lightInk = Color(0xFF111111);

@@ -937,6 +937,30 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('底栏输入框占位字在 44 高度内垂直居中', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(
+          ComposerBar(
+            controller: controller,
+            hint: '输入你的问题',
+            fieldKey: const ValueKey('composer-field'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final hintRect = tester.getRect(find.text('输入你的问题'));
+      final fieldRect = tester.getRect(
+        find.descendant(
+          of: find.byKey(const ValueKey('composer-field')),
+          matching: find.byType(InputDecorator),
+        ),
+      );
+      expect(hintRect.center.dy, closeTo(fieldRect.center.dy, 0.2));
+    });
   });
 }
 

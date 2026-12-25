@@ -579,5 +579,23 @@ void main() {
       expect(mergedTarget?.id, 'old-1');
       await tester.pump(const Duration(milliseconds: 150));
     });
+
+    testWidgets('提案卡标题不会被短提示平分宽度', (tester) async {
+      const title = '从本次讨论里整理出一项复习安排';
+      await tester.pumpWidget(
+        wrap(
+          const SizedBox(
+            width: 340,
+            child: ProposalCard(title: title, hint: '建议'),
+          ),
+        ),
+      );
+
+      final titleRect = tester.getRect(find.text(title));
+      final hintRect = tester.getRect(find.text('建议'));
+      expect(titleRect.height, lessThan(24), reason: '长标题应利用剩余宽度保持单行');
+      expect(hintRect.left - titleRect.right, greaterThanOrEqualTo(8));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -113,6 +113,15 @@ void main() {
     await pumpUntil(tester, find.text('页内查找'));
     await tester.tap(find.text('页内查找'));
     await pumpUntil(tester, find.byKey(const ValueKey('material-find-entry')));
+    final entryRect = tester.getRect(
+      find.byKey(const ValueKey('material-find-entry')),
+    );
+    final closeRect = tester.getRect(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '关闭查找',
+      ),
+    );
+    expect(closeRect.left - entryRect.right, greaterThanOrEqualTo(4));
 
     final findField = find.descendant(
       of: find.byKey(const ValueKey('material-find-entry')),

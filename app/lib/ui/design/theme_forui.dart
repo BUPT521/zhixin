@@ -356,8 +356,10 @@ forui.FTextFieldSizeStyles _textFieldStyles(
       },
     ),
     // 两端是半圆，文字与图标退到曲线之外，不从圆角上切过去。
+    // 单行高度 15 * 1.4 = 21，配合 minHeight 52 取上下各 15.5，避免多余高度
+    // 全落在底部导致图标与文字整体偏上。
     contentPadding: const .value(
-      EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      EdgeInsets.symmetric(horizontal: 16, vertical: 15.5),
     ),
     iconStyle: forui.FVariants.all(
       IconThemeData(color: colors.mutedForeground, size: 16),

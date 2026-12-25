@@ -529,6 +529,25 @@ class GroupRow extends StatelessWidget {
                 subtitle!,
                 style: theme.text.bodySmall.copyWith(color: muted),
               ));
+    final textColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (titleWidget case final titleWidget?)
+          DefaultTextStyle.merge(
+            style: theme.text.bodyLarge.copyWith(color: titleColor),
+            child: titleWidget,
+          )
+        else
+          Text(title, style: theme.text.bodyLarge.copyWith(color: titleColor)),
+        if (subtitleContent != null) ...[
+          SizedBox(height: theme.space.xs),
+          DefaultTextStyle.merge(
+            style: theme.text.bodySmall.copyWith(color: muted),
+            child: subtitleContent,
+          ),
+        ],
+      ],
+    );
     return PressFeedback.tint(
       enabled: onPress != null,
       suppressible: true,
@@ -547,45 +566,33 @@ class GroupRow extends StatelessWidget {
                   leadingWidget,
                   SizedBox(width: theme.space.md),
                 ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (titleWidget case final titleWidget?)
-                        DefaultTextStyle.merge(
-                          style: theme.text.bodyLarge.copyWith(
-                            color: titleColor,
+                if (trailingText case final value? when value.isNotEmpty)
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => Row(
+                        children: [
+                          Expanded(child: textColumn),
+                          SizedBox(width: theme.space.sm),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: constraints.maxWidth * 0.45,
+                            ),
+                            child: Text(
+                              value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.end,
+                              style: theme.text.bodySmall.copyWith(
+                                color: muted,
+                              ),
+                            ),
                           ),
-                          child: titleWidget,
-                        )
-                      else
-                        Text(
-                          title,
-                          style: theme.text.bodyLarge.copyWith(
-                            color: titleColor,
-                          ),
-                        ),
-                      if (subtitleContent != null) ...[
-                        SizedBox(height: theme.space.xs),
-                        DefaultTextStyle.merge(
-                          style: theme.text.bodySmall.copyWith(color: muted),
-                          child: subtitleContent,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (trailingText case final value?) ...[
-                  SizedBox(width: theme.space.sm),
-                  Flexible(
-                    child: Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.bodySmall.copyWith(color: muted),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  )
+                else
+                  Expanded(child: textColumn),
                 if (suffix case final suffix?) ...[
                   SizedBox(width: theme.space.sm),
                   suffix is forui.FButton

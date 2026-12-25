@@ -418,8 +418,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _open(1);
   }
 
-  /// 底栏右侧加号：先选要新建的内容。材料走学习库的导入流程，讨论直接开新页，
-  /// 题目打开录入表单，保存之后进入学习页。
+  /// 底栏右侧加号：先选要新建的内容。材料走学习库的导入流程，讨论切回“对话”页
+  /// 提问，题目打开录入表单，保存之后进入学习页。
   Future<void> _showCreateMenu() async {
     final kind = await showQuickCreateSheet(context);
     if (!mounted || kind == null) return;
@@ -432,7 +432,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         );
         _open(1);
       case QuickCreateKind.discussion:
-        await openNewDiscussion(context);
+        _open(0);
       case QuickCreateKind.question:
         await captureQuestion(context, onOpenLearning: _openLearning);
     }

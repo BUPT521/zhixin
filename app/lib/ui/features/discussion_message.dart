@@ -617,31 +617,36 @@ class _CitationStripState extends State<CitationStrip> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.text.caption.copyWith(
-                                    fontWeight: FontWeight.w500,
-                                    color: colors.onSurface,
+                          child: LayoutBuilder(
+                            builder: (context, constraints) => Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.text.caption.copyWith(
+                                      fontWeight: FontWeight.w500,
+                                      color: colors.onSurface,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              SizedBox(width: theme.space.sm),
-                              Flexible(
-                                child: Text(
-                                  '第 ${citation.pageNo} 页',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.text.caption.copyWith(
-                                    color: colors.onSurfaceVariant,
+                                SizedBox(width: theme.space.sm),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: constraints.maxWidth * 0.4,
+                                  ),
+                                  child: Text(
+                                    '第 ${citation.pageNo} 页',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.text.caption.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                         SizedBox(width: theme.space.xs),

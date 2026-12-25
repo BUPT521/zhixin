@@ -3,10 +3,12 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/mine_page.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
@@ -229,6 +231,25 @@ void main() {
       ),
       findsOneWidget,
     );
+    final settingsChevron = tester.getRect(
+      find.descendant(
+        of: find.widgetWithText(GroupRow, '设置'),
+        matching: find.byIcon(FLucideIcons.chevronRight),
+      ),
+    );
+    final styleRow = find.widgetWithText(GroupRow, '对话与学习风格');
+    final styleChevron = tester.getRect(
+      find.descendant(
+        of: styleRow,
+        matching: find.byIcon(FLucideIcons.chevronRight),
+      ),
+    );
+    final styleValue = tester.getRect(
+      find.descendant(of: styleRow, matching: find.text('温和讲题')),
+    );
+    expect(styleChevron.right, closeTo(settingsChevron.right, 0.1));
+    expect(styleValue.right, lessThanOrEqualTo(styleChevron.left));
+    expect(styleChevron.left - styleValue.right, closeTo(8, 0.5));
     for (final title in const [
       '学习记忆',
       '对话与学习风格',
@@ -440,6 +461,60 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('购买积分余额暂时无法读取'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('带右侧摘要文字的分组行把摘要与箭头贴齐右边缘', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: forui.FTheme(
+          data: zhixinForuiTheme,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: GroupCard(
+              children: [
+                GroupRow(
+                  icon: FLucideIcons.sparkles,
+                  title: '对话与学习风格',
+                  trailingText: '温和讲题',
+                  onPress: () {},
+                ),
+                GroupRow(
+                  icon: FLucideIcons.info,
+                  title: '关于',
+                  trailingText: '1.0.0',
+                  onPress: () {},
+                ),
+                GroupRow(
+                  icon: FLucideIcons.settings,
+                  title: '设置',
+                  onPress: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Rect chevronOf(String title) => tester.getRect(
+      find.descendant(
+        of: find.widgetWithText(GroupRow, title),
+        matching: find.byIcon(FLucideIcons.chevronRight),
+      ),
+    );
+    final baseRight = chevronOf('设置').right;
+    for (final (title, value) in const [('对话与学习风格', '温和讲题'), ('关于', '1.0.0')]) {
+      final chevron = chevronOf(title);
+      final trailing = tester.getRect(find.text(value));
+      expect(chevron.right, closeTo(baseRight, 0.1), reason: '$title 箭头右对齐');
+      expect(
+        chevron.left - trailing.right,
+        closeTo(8, 0.5),
+        reason: '$title 摘要紧邻箭头',
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 }

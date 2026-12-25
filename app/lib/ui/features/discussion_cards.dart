@@ -88,27 +88,36 @@ class ProposalCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: headerStyle.copyWith(fontWeight: FontWeight.w500),
-                ),
-              ),
-              if (hint != null) ...[
-                SizedBox(width: theme.space.sm),
-                Flexible(
-                  child: Text(
-                    hint!,
-                    textAlign: TextAlign.end,
-                    style: headerStyle,
+          if (hint != null)
+            LayoutBuilder(
+              builder: (context, constraints) => Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: headerStyle.copyWith(fontWeight: FontWeight.w500),
+                    ),
                   ),
-                ),
-              ],
-            ],
-          ),
+                  SizedBox(width: theme.space.sm),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth * 0.45,
+                    ),
+                    child: Text(
+                      hint!,
+                      textAlign: TextAlign.end,
+                      style: headerStyle,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Text(
+              title,
+              style: headerStyle.copyWith(fontWeight: FontWeight.w500),
+            ),
           if (children.isNotEmpty) ...[
             SizedBox(height: theme.space.xs),
             ...children,

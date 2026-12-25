@@ -2,11 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/llm_client.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/home_shell.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/study_surface.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 
 import 'workspace_support.dart';
 
@@ -56,12 +59,15 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('冷启动的新建入口只打开编辑框，不发送也不写入记录', (tester) async {
+  testWidgets('冷启动的新建入口切到对话页编辑框，不发送也不写入记录', (tester) async {
     pending = 'new';
     await openApp(tester);
-    final page = tester.widget<DiscussionPage>(find.byType(DiscussionPage));
-    expect(page.startNew, isTrue);
-    expect(page.autoSend, isFalse);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(find.byKey(const ValueKey('now-composer-input')), findsOneWidget);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      0,
+    );
     expect(pending, isNull);
     expect(
       await tester.runAsync(() => scope!.study.continueLast.load()),
@@ -69,8 +75,14 @@ void main() {
     );
   });
 
-  testWidgets('换库前请求的系统入口迟到时不会打开新空间的编辑框', (tester) async {
+  testWidgets('换库前请求的系统入口迟到时不会切换新空间的页面', (tester) async {
     await openApp(tester);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      1,
+    );
     final delay = delayNextTake = Completer<void>();
     await deliver(tester, 'new');
     expect(delayNextTake, isNull);
@@ -78,26 +90,59 @@ void main() {
     delay.complete();
     await settle(tester);
     expect(find.byType(DiscussionPage), findsNothing);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      1,
+    );
 
     await deliver(tester, 'new');
-    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      0,
+    );
   });
 
   testWidgets('较新系统操作优先，重复就绪的空响应不吞掉有效操作', (tester) async {
     await openApp(tester);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
     final first = delayNextTake = Completer<void>();
     await deliver(tester, 'new');
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      1,
+    );
     await deliver(tester, 'live-expired');
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      0,
+    );
+    // 在旧请求返回前切回学习库，旧的 'new' 迟到后不能再把页面切回对话页。
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      1,
+    );
     first.complete();
     await settle(tester);
     expect(find.byType(DiscussionPage), findsNothing);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      1,
+    );
 
     final second = delayNextTake = Completer<void>();
     await deliver(tester, 'new');
     await deliver(tester, null);
     second.complete();
     await settle(tester);
-    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      0,
+    );
   });
 
   testWidgets('已有窗口重新查询最近记录，旧进度提示无法指定讨论编号', (tester) async {
@@ -286,6 +331,14 @@ void main() {
       calls.singleWhere((call) => call.method == 'finish').arguments,
       isFalse,
     );
+    // 真实场景里跟踪绑定的是发起请求的讨论页路由；这里再推入一页，
+    // 模拟用户离开原页面后再点通知回到原讨论。
+    unawaited(
+      Navigator.of(
+        tester.element(find.byType(HomeShell)),
+      ).push(MaterialPageRoute<void>(builder: (_) => const SizedBox.shrink())),
+    );
+    await settle(tester);
     await deliver(tester, key);
     expect(
       tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
@@ -311,9 +364,10 @@ void main() {
     await settle(tester);
     expect(calls.where((call) => call.method == 'clear'), hasLength(1));
     expect(calls.where((call) => call.method == 'finish'), isEmpty);
+    expect(find.byType(DiscussionPage), findsNothing);
     expect(
-      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).startNew,
-      isTrue,
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      0,
     );
   });
 

@@ -84,6 +84,7 @@ class ZhixinSearchField extends StatelessWidget {
       ),
       readOnly: readOnly,
       onTap: onTap,
+      textAlignVertical: TextAlignVertical.center,
       textInputAction: TextInputAction.search,
       onSubmit: readOnly ? null : onSubmitted,
       hint: hint,

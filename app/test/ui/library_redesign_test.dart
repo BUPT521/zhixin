@@ -7,6 +7,8 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
@@ -624,5 +626,19 @@ void main() {
     expect(find.text('材料名称'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
+  });
+
+  testWidgets('讨论页签右上角新增切回对话页提问，不进入独立空讨论页', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    await openLibrary(tester);
+    final add = find.byKey(const ValueKey('records-add-entry'));
+    expect(add, findsOneWidget);
+    await tester.tap(add);
+    await settle(tester);
+
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(find.byType(NowPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('now-composer-input')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

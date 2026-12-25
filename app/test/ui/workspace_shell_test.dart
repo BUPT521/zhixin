@@ -104,7 +104,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester);
 
-    // 讨论页签有自己的空态，新增打开新建讨论。
+    // 讨论页签有自己的空态，新增切回对话页提问。
     await openTab(tester, RecordsTab.discussions);
     expect(find.text(emptyDiscussions), findsOneWidget);
     expect(tester.widget<ZhixinBottomBar>(bar).index, 1);
@@ -161,15 +161,18 @@ void main() {
     await settle(tester);
     expect(find.text('贴一道题'), findsNothing);
 
-    // 新建讨论：直接进入一条尚未写入记录的新讨论，输入条等待第一条消息。
+    // 新建讨论：切回“对话”页提问，不再进入独立空讨论页。
     await openCreateMenu();
     await tester.tap(find.byKey(const ValueKey('quick-create-discussion')));
     await settle(tester);
-    expect(find.byType(DiscussionPage), findsOneWidget);
-    expect(find.text('新讨论'), findsWidgets);
-    await tester.binding.handlePopRoute();
-    await settle(tester);
     expect(find.byType(DiscussionPage), findsNothing);
+    expect(
+      tester.widget<ZhixinBottomBar>(find.byType(ZhixinBottomBar)).index,
+      0,
+      reason: '新建讨论切回对话页',
+    );
+    expect(find.byType(NowPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('now-composer-input')), findsOneWidget);
 
     // 新建材料：切到学习库的材料页签并沿用原来的导入菜单与表单。
     await openCreateMenu();

@@ -22,7 +22,6 @@ import '../../domain/models/question.dart' show Question;
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
 import 'buddy_timeline.dart';
-import '../design/companion_badge.dart';
 import 'discussion_cards.dart' show AcceptedProposalAsset, tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
@@ -55,7 +54,6 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.emptyHint = '提出问题、拍一道题或导入一份材料即可开始。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -76,8 +74,6 @@ class DiscussionChat extends StatefulWidget {
 
   /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
-
-  final String emptyHint;
 
   @override
   State<DiscussionChat> createState() => _DiscussionChatState();
@@ -1137,44 +1133,6 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       message.role == MessageRole.assistant &&
       message.content.trim().isEmpty &&
       (message.payload?.modelFailed ?? false);
-
-  @override
-  Widget? get emptyState => Center(
-    child: SingleChildScrollView(
-      child: EmptyState(
-        illustration: Builder(
-          builder: (context) {
-            final theme = context.zhixin;
-            final colors = theme.colors;
-            return Padding(
-              padding: const EdgeInsets.all(8),
-              child: CompanionBadge(
-                child: Container(
-                  width: 56,
-                  height: 56,
-                  padding: const EdgeInsets.all(3),
-                  decoration: ShapeDecoration(
-                    color: colors.card,
-                    shape: const CircleBorder(),
-                  ),
-                  child: Container(
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const ZhixinMark(size: 28),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-        title: '从一个问题开始',
-        description: _state.widget.emptyHint,
-      ),
-    ),
-  );
 
   @override
   bool get scrollable => true;

@@ -1434,6 +1434,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   clearTooltip: '清除查找',
                 ),
               ),
+              SizedBox(width: theme.space.xs),
               ZhixinIconButton(
                 tooltip: '关闭查找',
                 onPressed: _closeFind,

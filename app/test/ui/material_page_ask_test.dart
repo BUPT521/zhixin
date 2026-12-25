@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
@@ -904,5 +905,41 @@ void main() {
     expect(find.text('关于《高等数学讲义：泰勒公式与拉格朗日余项》第 1 页'), findsOneWidget);
     expect(find.byKey(const ValueKey('material-ask-panel')), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('材料页提问输入框占位字在 44 高度内垂直居中', (tester) async {
+    final controller = TextEditingController();
+    final focus = FocusNode();
+    addTearDown(controller.dispose);
+    addTearDown(focus.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, child) =>
+            forui.FTheme(data: zhixinForuiTheme, child: child!),
+        home: Scaffold(
+          body: Center(
+            child: MaterialAskComposer(
+              controller: controller,
+              focusNode: focus,
+              source: (title: '高等数学讲义', pageNo: 1),
+              onSend: () {},
+              onCollapse: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final hintRect = tester.getRect(find.text('输入你的问题'));
+    final fieldRect = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('material-ask-panel')),
+        matching: find.byType(InputDecorator),
+      ),
+    );
+    expect(hintRect.center.dy, closeTo(fieldRect.center.dy, 0.2));
   });
 }

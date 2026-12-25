@@ -375,8 +375,10 @@ class MaterialAskComposer extends StatelessWidget {
                       constraints: const BoxConstraints(minHeight: 44),
                       border: .delta([.all(InputBorder.none)]),
                       color: .delta([.all(Colors.transparent)]),
+                      // 单行高度 15 * 1.4 = 21，配合 minHeight 44 取上下各 11.5，
+                      // 避免多余高度全落在底部导致占位字与正文整体偏上。
                       contentPadding: const .value(
-                        EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                        EdgeInsets.symmetric(horizontal: 4, vertical: 11.5),
                       ),
                     ),
                   ),

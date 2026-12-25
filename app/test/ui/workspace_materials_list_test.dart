@@ -293,7 +293,9 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('第 1 页已有原文。要改这一页，请取消后到材料详情点「更正这一页」。'), findsOneWidget);
+    final dupError = find.text('第 1 页已有原文。要改这一页，请取消后到材料详情点「更正这一页」。');
+    expect(dupError, findsOneWidget);
+    expect(tester.getSize(dupError).width, greaterThan(120));
 
     await tester.enterText(fields.at(0), '2');
     await tester.tap(find.text('保存'));

@@ -758,7 +758,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
           Row(
             children: [
               SizedBox(
-                width: 80,
+                width: 104,
                 child: forui.FTextField(
                   control: .managed(controller: _pageNo),
                   keyboardType: TextInputType.number,
@@ -867,7 +867,7 @@ class _PageDialogState extends State<_PageDialog> {
           Row(
             children: [
               SizedBox(
-                width: 80,
+                width: 104,
                 child: forui.FTextField(
                   control: .managed(
                     controller: _pageNo,
@@ -878,8 +878,8 @@ class _PageDialogState extends State<_PageDialog> {
                     },
                   ),
                   keyboardType: TextInputType.number,
-                  label: ZhixinFieldLabel('页码', error: _pageNoError),
-                  // 页码错误属于这一项，就写在字段标题旁，不挪到 InlineNotice。
+                  label: const Text('页码'),
+                  // 错误描边留在页码框上，说明放在整行下面，避免窄列里挤成竖排。
                   error: fieldErrorMarker(_pageNoError),
                 ),
               ),
@@ -892,6 +892,13 @@ class _PageDialogState extends State<_PageDialog> {
               ),
             ],
           ),
+          if (_pageNoError != null) ...[
+            SizedBox(height: theme.space.xs),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FormMessage(error: _pageNoError),
+            ),
+          ],
           SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(

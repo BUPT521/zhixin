@@ -339,7 +339,8 @@ class StudySurface {
       if (!context.mounted || !valid()) return unavailable(expired);
       switch (key) {
         case 'new':
-          unawaited(openNewDiscussion(context, autoSend: false));
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          home();
         case 'camera':
           final photo = await pickQuestionImage(context, ImageSource.camera);
           if (photo == null) return;

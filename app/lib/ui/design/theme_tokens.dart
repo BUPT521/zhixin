@@ -77,7 +77,7 @@ const _NeutralPalette _lightNeutral = _NeutralPalette(
   border: Color(0xFFD5D8DE),
   inputBorder: Color(0xFFC2C6CD),
   raised: Color(0xFFE9EBEF),
-  field: Color(0xFFE0E3E9),
+  field: Color(0xFFE5E8ED),
   selectedSurface: Color(0xFFFFFFFF),
   error: Color(0xFFBA1A1A),
   onError: Color(0xFFFFFFFF),

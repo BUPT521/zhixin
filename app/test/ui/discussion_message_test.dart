@@ -641,4 +641,32 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(find.text('转存为笔记'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('引用条长标题不会被短页码平分宽度', (tester) async {
+    tester.view.physicalSize = const Size(390, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const longTitle = '高等数学讲义第一章极限与连续';
+    await tester.pumpWidget(
+      app(
+        const CitationStrip(
+          citation: Citation(
+            materialId: 'mat-1',
+            materialTitle: longTitle,
+            pageNo: 7,
+            quote: '定义原文。',
+            verified: true,
+          ),
+        ),
+      ),
+    );
+
+    final titleRect = tester.getRect(find.text(longTitle));
+    final pageRect = tester.getRect(find.text('第 7 页'));
+    expect(titleRect.width, greaterThan(pageRect.width * 2));
+    expect(pageRect.left - titleRect.right, closeTo(8, 1));
+    expect(tester.takeException(), isNull);
+  });
 }

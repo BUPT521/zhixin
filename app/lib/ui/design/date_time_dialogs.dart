@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/foundation.dart'
@@ -171,8 +173,9 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
           Flexible(
             child: SingleChildScrollView(
               child: Padding(
-                // 月历按七列排，左右各留一档很窄的边，给对话框本身的圆角让位。
-                padding: EdgeInsets.symmetric(horizontal: theme.space.xs),
+                // 取消 FCalendar 自带的内边距与边框后，这里与标题和底部按钮共用同一档
+                // 水平边距，避免七列网格按外框宽度计算后向右偏出并被裁切。
+                padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final width = constraints.maxWidth;
@@ -181,21 +184,20 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
                     final daySize = (width / DateTime.daysPerWeek)
                         .floorToDouble()
                         .clamp(24.0, 56.0);
-                    // Forui 的标题行在 100% 字号下约 270 点宽，字号每放大一档多出
-                    // 约 128 点；标题行比日格总宽还宽时把月历里的字号收在放得下
-                    // 的比例，标题行与日期格因此不会横向溢出。
-                    final headerWidth = daySize * DateTime.daysPerWeek;
+                    final gridWidth = daySize * DateTime.daysPerWeek;
                     final scale = MediaQuery.textScalerOf(context).scale(1);
-                    final maxScale = (1 + (headerWidth - 274) / 128).clamp(
+                    final maxScale = (1 + (gridWidth - 274) / 128).clamp(
                       1.0,
                       3.0,
                     );
+                    final effectiveScale = scale > maxScale ? maxScale : scale;
+                    // 年份范围标题（如“2020年 – 2029年”）比年月标题宽出一截；
+                    // 窄屏上若实际宽度小于标题所需最小宽度，按比例整行缩放避免溢出。
+                    final headerMinWidth = 336.0 * effectiveScale;
                     return Center(
                       child: MediaQuery(
                         data: MediaQuery.of(context).copyWith(
-                          textScaler: TextScaler.linear(
-                            scale > maxScale ? maxScale : scale,
-                          ),
+                          textScaler: TextScaler.linear(effectiveScale),
                         ),
                         child: forui.FCalendar.grid(
                           control: forui.FGridCalendarControl(
@@ -221,6 +223,29 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
                                 },
                               ),
                           style: forui.FCalendarStyleDelta.delta(
+                            decoration: const forui.DecorationDelta.value(
+                              BoxDecoration(),
+                            ),
+                            padding: const forui.EdgeInsetsGeometryDelta.value(
+                              EdgeInsets.zero,
+                            ),
+                            headerStyle: forui.FCalendarHeaderStyleDelta.delta(
+                              tappablePadding: const .value(
+                                EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 4,
+                                ),
+                              ),
+                              buttonStyle: const forui.FButtonStyleDelta.delta(
+                                iconContentStyle: .delta(
+                                  padding: .value(EdgeInsets.all(8)),
+                                  constraints: BoxConstraints(
+                                    minWidth: 40,
+                                    minHeight: 40,
+                                  ),
+                                ),
+                              ),
+                            ),
                             dayPickerStyle:
                                 forui.FCalendarDayPickerStyleDelta.delta(
                                   daySize: Size.square(daySize),
@@ -240,6 +265,17 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
                                   ),
                                 ),
                           ),
+                          headerBuilder: (context, _, _, child) =>
+                              gridWidth >= headerMinWidth
+                              ? child
+                              : FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: SizedBox(
+                                    width: math.max(gridWidth, headerMinWidth),
+                                    child: child,
+                                  ),
+                                ),
                           dayBuilder:
                               (context, styles, localizations, date, variants) {
                                 final style = styles.resolve(variants);

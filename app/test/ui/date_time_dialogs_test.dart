@@ -132,6 +132,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏日历网格左右对称且切到年份视图不溢出', (tester) async {
+    for (final size in const [Size(320, 640), Size(360, 640)]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(
+        _host((context) async {
+          await showZhixinDatePicker(
+            context: context,
+            initialDate: DateTime(2026, 12, 25),
+            firstDate: DateTime(2025, 1, 1),
+            lastDate: DateTime(2030, 12, 31),
+          );
+        }),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      final calRect = tester.getRect(find.byType(forui.FCalendar));
+      final mon = tester.getRect(find.text('一'));
+      final sun = tester.getRect(find.text('日'));
+      expect(
+        mon.left - calRect.left,
+        closeTo(calRect.right - sun.right, 1.0),
+        reason: '$size 下星期一与星期日距日历边缘应对称',
+      );
+
+      await tester.tap(find.text('2026年12月'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2026年'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2020年'), findsWidgets);
+      expect(tester.takeException(), isNull, reason: '$size 年份视图不应溢出');
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+    }
+    await tester.binding.setSurfaceSize(null);
+  });
+
   testWidgets('时间选择确认返回当前时刻，取消返回空值', (tester) async {
     const initialTime = TimeOfDay(hour: 18, minute: 47);
     TimeOfDay? result;
