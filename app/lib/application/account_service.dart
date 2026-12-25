@@ -16,6 +16,8 @@ import '../domain/models/quota_purchase.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'embedding_client.dart';
 
+typedef SavedAccount = ({String spaceId, String label, bool expired});
+
 /// 还没有登录，或登录已经失效；需要用户重新登录之后才能继续。
 class AccountSignedOut implements Exception {
   const AccountSignedOut();
@@ -211,7 +213,7 @@ class AccountService {
   ///
   /// 服务端对同一次刷新的重试宽限 60 秒，客户端留出余量后只在这段时间内复用
   /// 保存的刷新标识与旧刷新令牌；超过之后不再发送旧令牌，清掉会话要求重新登录。
-  static const Duration refreshRetryWindow = Duration(seconds: 45);
+  static const Duration refreshRetryWindow = AccountSession.refreshRetryWindow;
 
   /// 进行中的刷新任务，按身份代次、服务实例与账号区分。
   ///
@@ -220,6 +222,7 @@ class AccountService {
   final Map<String, _RefreshFlight> _refreshes = {};
   ServerClient? _client;
   bool _disposed = false;
+  bool _activating = false;
   bool get disposed => _disposed;
 
   /// 身份代次：切换服务实例、登录、退出、删除账号与重设密码时加一。
@@ -232,7 +235,12 @@ class AccountService {
   String? _origin;
 
   final bool Function(AccountSession)? acceptsSession;
-  final Future<void> Function(AccountSession, AccountProfile?)? onSignedIn;
+  final Future<void> Function(
+    AccountSession,
+    AccountProfile?, {
+    required bool restoring,
+  })?
+  onSignedIn;
   final Future<void> Function(bool deleteSpace)? onSignedOut;
   final void Function()? onSessionExpired;
 
@@ -242,11 +250,11 @@ class AccountService {
 
   /// 清除凭据期间旧空间可能已关闭。只有发起清除的身份仍有效时，才能
   /// 通知应用切换或删除当前空间。
-  Future<bool> _clearSession() async {
+  Future<bool> _clearSession({bool all = false}) async {
     if (_disposed) return false;
     _advanceEpoch();
     final epoch = _epoch;
-    await _serializeIdentityWrite(store.clear);
+    await _serializeIdentityWrite(all ? store.clearAll : store.clear);
     return epoch == _epoch;
   }
 
@@ -269,8 +277,10 @@ class AccountService {
 
   /// 只读当前实例的会话：换了实例之后旧会话读不出来，按未登录处理。
   Future<AccountSession?> _readSession() async {
-    if (_disposed) return null;
+    if (_disposed || _activating) return null;
+    final epoch = _epoch;
     final session = await store.read(origin: await serverOrigin());
+    if (epoch != _epoch) return null;
     return session != null && (acceptsSession?.call(session) ?? true)
         ? session
         : null;
@@ -371,7 +381,7 @@ class AccountService {
     _client?.dispose();
     _client = null;
     if (previousOrigin == nextOrigin) return;
-    if (!await _clearSession()) throw const AccountSignedOut();
+    if (!await _clearSession(all: true)) throw const AccountSignedOut();
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(false);
@@ -420,7 +430,7 @@ class AccountService {
       deviceName: _deviceName,
     );
     _ensureIdentityUnchanged(epoch);
-    return _adopt(tokens);
+    return _adopt(tokens, identifier);
   }
 
   Future<AccountSnapshot> login({
@@ -435,7 +445,7 @@ class AccountService {
       deviceName: _deviceName,
     );
     _ensureIdentityUnchanged(epoch);
-    return _adopt(tokens);
+    return _adopt(tokens, identifier);
   }
 
   /// 申请登录验证码。受理结果不区分邮箱是否已注册。
@@ -459,7 +469,7 @@ class AccountService {
       deviceName: _deviceName,
     );
     _ensureIdentityUnchanged(epoch);
-    return _adopt(tokens);
+    return _adopt(tokens, identifier);
   }
 
   /// 退出当前设备；服务端不可达时也要清掉本机会话。
@@ -546,12 +556,17 @@ class AccountService {
         (client, token) => client.me(token),
       );
       // 核对途中换了账号或实例：旧账号的资料不能写到新会话上。
-      if (epoch != _epoch) return await snapshot();
+      if (epoch != _epoch || remote.userId != session.userId) {
+        return await snapshot();
+      }
       final profile = AccountProfile.fromServer(
         remote,
         serverOrigin: session.serverOrigin,
       );
-      await _serializeIdentityWrite(() => store.saveProfile(profile));
+      await _serializeIdentityWrite(() async {
+        _ensureIdentityUnchanged(epoch);
+        await store.saveProfile(profile);
+      });
       _ensureIdentityUnchanged(epoch);
       return AccountSnapshot(
         serverBaseUrl: await serverBaseUrl(),
@@ -572,7 +587,7 @@ class AccountService {
     await client.requestPasswordReset(identifier);
   }
 
-  /// 用验证码重设密码；成功后服务端作废全部会话，这里清掉本机登录状态。
+  /// 重设密码只作废对应邮箱的登录，不影响正在使用的其他账号。
   Future<void> resetPassword({
     required String identifier,
     required String code,
@@ -586,7 +601,24 @@ class AccountService {
       newPassword: newPassword,
     );
     _ensureIdentityUnchanged(epoch);
-    if (!await _clearSession()) throw const AccountSignedOut();
+    final email = identifier.trim().toLowerCase();
+    final origin = ServerClient.originOf(client.baseUrl);
+    final resetCurrent = await _serializeIdentityWrite(() async {
+      final all = await store.accounts();
+      _ensureIdentityUnchanged(epoch);
+      bool matches(StoredAccount account) =>
+          account.session.serverOrigin == origin && account.matches(email);
+      all.others.removeWhere((_, account) => matches(account));
+      final current = all.current;
+      final reset = current != null && matches(current);
+      if (reset) {
+        _advanceEpoch();
+        all.current = null;
+      }
+      await store.writeAccounts(all);
+      return reset;
+    });
+    if (!resetCurrent || _disposed || _epoch != epoch + 1) return;
     final signedOut = onSignedOut;
     if (signedOut != null) {
       await signedOut(false);
@@ -832,7 +864,96 @@ class AccountService {
     _client = null;
   }
 
-  Future<AccountSnapshot> _adopt(ServerTokens tokens) async {
+  /// 只列出同一服务实例的其他会话，页面无需接触它们的凭据。
+  Future<List<SavedAccount>> savedAccounts() async {
+    final epoch = _epoch;
+    final origin = await serverOrigin();
+    final all = await store.accounts();
+    _ensureIdentityUnchanged(epoch);
+    return [
+      for (final account in all.others.values)
+        if (account.session.serverOrigin == origin)
+          (
+            spaceId: account.spaceId,
+            label: account.profile?.displayLabel ?? account.identifier,
+            expired: _sessionUnusable(account.session),
+          ),
+    ];
+  }
+
+  Future<void> switchAccount(String spaceId) async {
+    if (onSignedIn == null) throw const AccountConfigException('当前无法切换账号空间');
+    await _activate(spaceId: spaceId);
+  }
+
+  /// 移除非当前账号的本机凭据。删除该账号的本机空间前也必须移除凭据。
+  Future<void> forgetAccount(String spaceId) async {
+    final epoch = _epoch;
+    await _serializeIdentityWrite(() async {
+      final all = await store.accounts();
+      _ensureIdentityUnchanged(epoch);
+      if (all.current?.spaceId == spaceId) {
+        throw const AccountConfigException('请先退出当前账号');
+      }
+      if (all.others.remove(spaceId) != null) await store.writeAccounts(all);
+    });
+  }
+
+  /// 登录或切换只提交一次安全存储写入。重新读取目标，避免使用列表加载时的旧令牌。
+  Future<void> _activate({StoredAccount? account, String? spaceId}) async {
+    if (_disposed || _activating) throw const AccountSignedOut();
+    _activating = true;
+    try {
+      await _selectAccount(account, spaceId);
+    } finally {
+      _activating = false;
+    }
+  }
+
+  Future<void> _selectAccount(StoredAccount? account, String? spaceId) async {
+    _advanceEpoch();
+    final epoch = _epoch;
+    final origin = await serverOrigin();
+    final (next, previous) = await _serializeIdentityWrite(() async {
+      final all = await store.accounts();
+      _ensureIdentityUnchanged(epoch);
+      final next = account ?? all.others[spaceId];
+      if (next == null ||
+          next.session.serverOrigin != origin ||
+          _sessionUnusable(next.session)) {
+        throw const AccountConfigException('登录已失效，请重新登录');
+      }
+      final previous = all.current;
+      all.activate(next);
+      if (onSignedIn == null) all.others.clear();
+      await store.writeAccounts(all);
+      return (next, previous);
+    });
+    _ensureIdentityUnchanged(epoch);
+    try {
+      await onSignedIn?.call(
+        next.session,
+        next.profile,
+        restoring: account == null,
+      );
+    } catch (_) {
+      // 空间重建会关闭本服务。若打开失败，只撤回本次选择，不覆盖后来登录的账号。
+      if (previous != null && previous.spaceId != next.spaceId) {
+        await _serializeIdentityWrite(() async {
+          final all = await store.accounts();
+          final original = all.others[previous.spaceId];
+          if (original != null &&
+              all.current?.session.refreshToken == next.session.refreshToken) {
+            all.activate(original);
+            await store.writeAccounts(all);
+          }
+        });
+      }
+      rethrow;
+    }
+  }
+
+  Future<AccountSnapshot> _adopt(ServerTokens tokens, String identifier) async {
     final epoch = _epoch;
     // 会话绑定到签发它的实例：来源在请求之前读好，网络往返期间切换实例时
     // 下面的代次检查会丢弃这次登录结果。
@@ -853,26 +974,20 @@ class AccountService {
       accessExpiresAt: tokens.accessExpiresAt,
       refreshExpiresAt: tokens.refreshExpiresAt,
     );
-    _advanceEpoch();
-    final sessionEpoch = _epoch;
-    await _saveSessionForEpoch(sessionEpoch, session);
-    if (sessionEpoch != _epoch) throw const AccountSignedOut();
-    if (profile != null) {
-      await _serializeIdentityWrite(() => store.saveProfile(profile));
-    }
-    _ensureIdentityUnchanged(sessionEpoch);
-    final signedIn = onSignedIn;
-    if (signedIn != null) {
-      final result = AccountSnapshot(
-        serverBaseUrl: await serverBaseUrl(),
-        session: session,
-        profile: profile,
-        autoSync: await autoSync(),
-      );
-      _ensureIdentityUnchanged(sessionEpoch);
-      await signedIn(session, profile);
-      return result;
-    }
+    final account = StoredAccount(
+      session,
+      profile,
+      identifier.trim().toLowerCase(),
+    );
+    final result = AccountSnapshot(
+      serverBaseUrl: await serverBaseUrl(),
+      session: session,
+      profile: profile,
+      autoSync: await autoSync(),
+    );
+    _ensureIdentityUnchanged(epoch);
+    await _activate(account: account);
+    if (onSignedIn != null) return result;
     final state = await syncPreferences.syncState();
     final identity = '${session.serverOrigin}|${session.userId}';
     final lastIdentity = await syncPreferences.lastIdentity();
@@ -906,6 +1021,7 @@ class AccountService {
     try {
       final client = await _requireClient();
       final remote = await client.me(accessToken);
+      if (remote.userId != userId) return null;
       return AccountProfile.fromServer(remote, serverOrigin: origin);
     } catch (_) {
       return null;
@@ -941,20 +1057,7 @@ class AccountService {
   ///
   /// 刷新令牌过期，或上一次刷新留下了请求标识但已经超出可重试窗口时，都按失效
   /// 处理：旧刷新令牌再发出去可能被服务端当成盗用，需要重新登录。
-  bool _sessionUnusable(AccountSession session) {
-    if (session.isExpiredAt(_now())) return true;
-    if (session.refreshRequestId == null && session.refreshStartedAt == null) {
-      return false;
-    }
-    final startedAt = session.refreshStartedAt;
-    return startedAt == null || !_withinRefreshRetryWindow(startedAt);
-  }
-
-  /// 开始时间是否落在客户端安全窗口内，允许极小的正向时钟偏差。
-  bool _withinRefreshRetryWindow(DateTime startedAt) {
-    final elapsed = _now().difference(startedAt);
-    return !elapsed.isNegative && elapsed <= refreshRetryWindow;
-  }
+  bool _sessionUnusable(AccountSession session) => !session.usableAt(_now());
 
   /// 共享同一身份的刷新任务。
   ///
@@ -1120,7 +1223,7 @@ class AccountService {
     if (savedRequestId != null || startedAt != null) {
       if (savedRequestId == null ||
           startedAt == null ||
-          !_withinRefreshRetryWindow(startedAt)) {
+          _sessionUnusable(current)) {
         await _expireSession(epoch);
         throw const AccountSignedOut();
       }
@@ -1139,44 +1242,27 @@ class AccountService {
   // 各空间共用安全存储。旧服务销毁后已经发出的写入也必须先结束。
   static Completer<void>? _identityWrites;
 
-  static Future<void> _serializeIdentityWrite(
-    Future<void> Function() action,
+  static Future<T> _serializeIdentityWrite<T>(
+    Future<T> Function() action,
   ) async {
     final previous = _identityWrites;
     final done = _identityWrites = Completer<void>();
     try {
       if (previous != null) await previous.future;
-      await action();
+      return await action();
     } finally {
       if (identical(_identityWrites, done)) _identityWrites = null;
       done.complete();
     }
   }
 
-  /// 保存会话并在保存前后核对身份代次。
-  ///
-  /// 保存期间换了账号或实例时，这次写入属于旧身份：如果落盘的仍是这份会话就清
-  /// 掉，避免退出登录或换账号之后旧令牌又被写回来，然后按未登录处理。
+  /// 写入期间发起的切换或退出会在同一队列里读取最新凭据。这里不能删除
+  /// 刚轮换的令牌，否则切回原账号时会丢失有效会话。
   Future<void> _saveSessionForEpoch(int epoch, AccountSession session) =>
       _serializeIdentityWrite(() async {
         _ensureIdentityUnchanged(epoch);
         await store.save(session);
-        if (epoch == _epoch) return;
-        if (!_disposed) {
-          try {
-            final stored = await store.read();
-            if (stored != null &&
-                stored.userId == session.userId &&
-                stored.serverOrigin == session.serverOrigin &&
-                stored.accessToken == session.accessToken &&
-                stored.refreshToken == session.refreshToken) {
-              await store.clear();
-            }
-          } catch (_) {
-            // 清理旧会话失败不改变这次结果已经作废。
-          }
-        }
-        throw const AccountSignedOut();
+        _ensureIdentityUnchanged(epoch);
       });
 
   Future<void> _expireSession(int epoch) async {

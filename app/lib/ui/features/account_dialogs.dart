@@ -88,7 +88,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
             enabled: !_saving,
             description: FormMessage(
               error: _addressError,
-              helper: '请填写知新实例的 HTTPS 地址。切换实例后需要重新登录。',
+              helper: '请填写知新实例的 HTTPS 地址。切换实例会移除此设备上保存的所有账号登录，保留本机记录。',
             ),
             error: fieldErrorMarker(_addressError),
             onSubmit: (_) => _save(),

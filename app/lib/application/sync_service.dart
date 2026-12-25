@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-
 import '../data/asset_store.dart';
 import '../data/attachment_store.dart' show AttachmentColumns;
 import '../data/cloud/server_client.dart';
@@ -15,9 +13,7 @@ import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
 
-/// 账号与服务实例共同决定本机隔离空间标识。
-String syncScopeFor(String userId, String origin) =>
-    sha256.convert(utf8.encode('$userId|$origin')).toString().substring(0, 32);
+export '../domain/rules/account_scope.dart' show syncScopeFor;
 
 /// 重建或接收的确认只对当时的账号、本机库和云端状态有效。
 typedef RebaselineConfirmation = ({

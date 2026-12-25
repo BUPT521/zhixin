@@ -9,7 +9,6 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'app.dart';
-import 'application/sync_service.dart' show syncScopeFor;
 import 'data/cloud/account_store.dart';
 import 'data/cloud/device_preferences_store.dart';
 import 'data/cloud/server_client.dart' show ServerClient;
@@ -148,12 +147,14 @@ Future<({String id, bool signedIn})> _openStartupSpace(AppSpaces spaces) async {
   final preferences = DevicePreferencesStore(filesDir: spaces.device.filesDir);
   final origin = ServerClient.originOf(await preferences.serverBaseUrl());
   final accounts = AccountStore(SecureSecretStore());
-  final session = await accounts.read(origin: origin);
-  final profile = session == null
-      ? null
-      : await accounts.readProfile(origin: origin);
-  final signedIn = session != null && !session.isExpired;
-  final id = !signedIn ? AppSpaces.local : syncScopeFor(session.userId, origin);
+  final current = (await accounts.accounts()).current;
+  final profile = current?.profile;
+  final signedIn =
+      current != null &&
+      current.session.serverOrigin == origin &&
+      current.session.usableAt(DateTime.now());
+  final id = signedIn ? current.spaceId : AppSpaces.local;
+  if (!signedIn && current != null) await accounts.clear();
   await spaces.open(
     id,
     adoptLocal: previous == AppSpaces.local,

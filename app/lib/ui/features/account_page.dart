@@ -29,6 +29,7 @@ import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_header.dart';
+import '../design/zhixin_icon_button.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_form.dart';
 import '../design/zhixin_toast.dart';
@@ -43,6 +44,7 @@ class AccountPage extends StatefulWidget {
   const AccountPage({
     super.key,
     this.initialReset = false,
+    this.addAccount = false,
     this.initialIdentifier = '',
   });
 
@@ -52,6 +54,7 @@ class AccountPage extends StatefulWidget {
   /// 账号页再找一次入口，也看不到设备名册、云端数据与退出登录这些与引导无关
   /// 的内容。
   final bool initialReset;
+  final bool addAccount;
 
   /// 找回密码表单预填的邮箱；为空时留空。引导的登录页已经填过邮箱，带过来省一次
   /// 输入。
@@ -74,7 +77,10 @@ class _AccountPageState extends State<AccountPage>
   ServerQuota? _quota;
   bool _quotaStale = false;
   List<LocalSpace> _spaces = const [];
+  List<SavedAccount> _savedAccounts = const [];
   int _spacesRevision = 0;
+  int _loadRevision = 0;
+  int _autoSyncRevision = 0;
   bool _loading = true;
 
   /// 登录卡与找回密码卡之间的切换；验证码发出之后在同一个位置继续输入。
@@ -180,17 +186,35 @@ class _AccountPageState extends State<AccountPage>
   /// [keepNotice] 为真时读取失败只记诊断、不改页面提示：这类读取跟在一次操作
   /// 之后，刚给出的结论比后台读取失败更该留在页面上。
   Future<void> _load({bool keepNotice = false}) async {
+    if (widget.addAccount) {
+      _update(() => _loading = false);
+      return;
+    }
     final scope = AppScope.of(context);
     final allowNetwork = scope.networkAllowed;
+    final load = ++_loadRevision;
+    final autoSyncRevision = _autoSyncRevision;
     try {
+      // 先显示本机登录列表。离线时切换无需等待额度、名册和目录容量统计。
+      final revision = _spacesRevision;
+      if (scope.managesSpaces) {
+        final account = scope.accountServices.account;
+        final local = await account.snapshot();
+        final saved = await account.savedAccounts();
+        if (!mounted || account.disposed || load != _loadRevision) return;
+        _update(() {
+          if (revision == _spacesRevision) _savedAccounts = saved;
+          if (autoSyncRevision == _autoSyncRevision) _snapshot = local;
+          _loading = false;
+        });
+      }
       final summary = await _reader.read(
         refresh: allowNetwork,
         withQuota: allowNetwork,
         allowNetwork: allowNetwork,
       );
-      final revision = _spacesRevision;
       final spaces = await scope.spaces?.list() ?? const <LocalSpace>[];
-      if (!mounted) return;
+      if (!mounted || load != _loadRevision) return;
       _update(() {
         if (revision == _spacesRevision) _spaces = spaces;
         final previous = _snapshot?.session;
@@ -202,7 +226,9 @@ class _AccountPageState extends State<AccountPage>
             current.userId == previous?.userId;
         _quota = summary.quota ?? (sameAccount ? _quota : null);
         _quotaStale = _quota != null && summary.quota == null;
-        _snapshot = summary.snapshot;
+        _snapshot = autoSyncRevision == _autoSyncRevision
+            ? summary.snapshot
+            : summary.snapshot.copyWith(autoSync: _snapshot?.autoSync);
         if (!summary.sync.syncing || syncActive) syncStatus = summary.sync;
         _localDeviceId = summary.localDeviceId;
         _loading = false;
@@ -213,7 +239,7 @@ class _AccountPageState extends State<AccountPage>
         }
       });
     } catch (error, stack) {
-      if (!mounted) return;
+      if (!mounted || load != _loadRevision) return;
       if (keepNotice) {
         _update(() => _loading = false);
         return;
@@ -265,6 +291,13 @@ class _AccountPageState extends State<AccountPage>
     required bool register,
   }) async {
     if (!mounted) return;
+    if (widget.addAccount) {
+      // 登录的是当前账号时无需换库，直接返回并刷新原页面。
+      if (result.session?.spaceId == AppScope.of(context).spaceId) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
     if (AppScope.of(context).managesSpaces) return;
     _actions.clearCode();
     _showReset = false;
@@ -365,7 +398,10 @@ class _AccountPageState extends State<AccountPage>
             context: context,
             builder: (context) => ZhixinDialogLayout(
               title: const Text('退出登录'),
-              content: const Text('退出后打开本机空间。可以保留这个账号在此设备上的数据，或在退出时一起删除。'),
+              content: Text(
+                '退出后打开本机空间。可以保留这个账号在此设备上的数据，或在退出时一起删除。'
+                '${_savedAccounts.isEmpty ? '' : '其他账号仍可免密切换，如需交还设备，请一并移除其他登录。'}',
+              ),
               actions: [
                 cancelZhixinButton(context),
                 forui.FButton(
@@ -446,7 +482,10 @@ class _AccountPageState extends State<AccountPage>
       // 快照由服务保存之后给出：页面不再自己拼一份，登录方式与额度入口都还在。
       final snapshot = await account.withAutoSync(value);
       if (!mounted) return;
-      _update(() => _snapshot = snapshot);
+      _update(() {
+        _autoSyncRevision++;
+        _snapshot = snapshot;
+      });
       if (value) {
         await AppScope.of(context).accountServices.sync
             .schedule(delay: const Duration(seconds: 1));
@@ -468,12 +507,58 @@ class _AccountPageState extends State<AccountPage>
     }
   }
 
+  Future<void> _addAccount([String identifier = '']) async {
+    await openAccount(context, addAccount: true, identifier: identifier);
+    if (mounted) await _load();
+  }
+
+  Future<void> _switchAccount(SavedAccount saved) async {
+    if (saved.expired) return _addAccount(saved.label);
+    final account = AppScope.of(context).accountServices.account;
+    await _run(AccountAction.switchAccount, () async {
+      try {
+        await account.switchAccount(saved.spaceId);
+      } on AccountConfigException catch (error) {
+        if (mounted) await _load(keepNotice: true);
+        return AccountActionResult.rejected(error.message);
+      }
+      return null;
+    });
+  }
+
+  void _removeSaved(String spaceId) {
+    _spacesRevision++;
+    _savedAccounts = _savedAccounts.where((a) => a.spaceId != spaceId).toList();
+  }
+
+  Future<void> _forgetAccount(SavedAccount saved) async {
+    final account = AppScope.of(context).accountServices.account;
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '移除登录',
+      content: Text(
+        '移除“${_savedLabel(saved)}”在此设备上保存的登录凭据。学习记录仍保留在原空间，下次需要重新登录。',
+      ),
+      confirmLabel: '移除登录',
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
+    await _run(AccountAction.forgetAccount, () async {
+      await account.forgetAccount(saved.spaceId);
+      _update(() => _removeSaved(saved.spaceId));
+      return const AccountActionResult.ok('已移除登录，本机记录已保留');
+    });
+  }
+
   Future<void> _deleteLocalSpace(LocalSpace space) async {
     final scope = AppScope.of(context);
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除本机空间',
-      content: Text('删除“${space.label}”在这台设备上的记录、历史、附件与设置。请先导出需要保留的数据包。'),
+      content: Text(
+        '删除“${space.label}”在这台设备上的记录、历史、附件与设置。'
+        '${_savedAccounts.any((a) => a.spaceId == space.id) ? '同时移除此账号保存的登录凭据。' : ''}请先导出需要保留的数据包。',
+      ),
       confirmLabel: '删除本机空间',
       destructive: true,
     );
@@ -486,7 +571,7 @@ class _AccountPageState extends State<AccountPage>
       // 删除其他空间不影响当前账号。直接移除该行，避免联网或重算容量失败后仍可点击。
       if (mounted && !result.failed && space.id != scope.spaceId) {
         _update(() {
-          _spacesRevision++;
+          _removeSaved(space.id);
           _spaces = _spaces.where((item) => item.id != space.id).toList();
         });
       }
@@ -519,6 +604,7 @@ class _AccountPageState extends State<AccountPage>
   /// 从引导直接打开时标题跟着卡片走；正常从“我的”进来，未登录时标题就是“登录”，
   /// 登录之后才是账号与云同步；未登录时切到找回密码，标题也跟着换。
   String get _title {
+    if (widget.addAccount && !_showReset && !_registerMode) return '添加账号';
     if (!_isSignedIn) {
       return _showReset ? '找回密码' : (_registerMode ? '注册' : '登录');
     }
