@@ -848,12 +848,20 @@ String? parseMaterialAssetHash(String url) {
 /// 材料正文的 Markdown 渲染：复用回答区同一套公式、表格、容器、引用与代码渲染，
 /// 并按阅读字号（17sp / 1.75）等比抬高各级标题，同时安全处理图片语法。
 class MaterialMarkdownBody extends StatelessWidget {
-  const MaterialMarkdownBody(this.content, {super.key, this.onOpenOriginal});
+  const MaterialMarkdownBody(
+    this.content, {
+    super.key,
+    this.onOpenOriginal,
+    this.inlinePatterns,
+  });
 
   final String content;
 
   /// 正文里的相对路径图片（如 OCR 语法中的 `imgs/...`）无法直接取图时，点击可切到 PDF 原件。
   final VoidCallback? onOpenOriginal;
+
+  /// 材料页高亮模式传入的扩展行内规则；为空时沿用正文默认规则。
+  final List<InlinePattern>? inlinePatterns;
 
   @override
   Widget build(BuildContext context) {
@@ -875,6 +883,7 @@ class MaterialMarkdownBody extends StatelessWidget {
           color: theme.colors.onSurface,
         ),
         htmlTags: zhixinMaterialHtmlTags,
+        inlinePatterns: inlinePatterns,
         imageBuilder: _buildMaterialImage,
       ),
     );

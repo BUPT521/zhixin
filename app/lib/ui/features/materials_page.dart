@@ -26,6 +26,7 @@ import '../shared/image_preview.dart' show CachedImageFile;
 import '../shared/live_view.dart';
 import '../shared/refine_notice.dart';
 import 'material_find_controller.dart';
+import 'material_markdown_highlight.dart';
 import 'material_page_widgets.dart';
 import 'material_pdf_view.dart';
 import 'materials_list.dart';
@@ -1065,7 +1066,26 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final needsCitationNotice =
         widget.citationVerified == false && citationRange == null;
     final needsSpans = citationRange != null || _find.hasQuery;
-    final contentSpans = needsSpans
+    final hasPageFindMatch =
+        _find.hasQuery && _find.matches.any((m) => m.pageNo == pageNo);
+    final mdHighlight = (isMarkdownSource && needsSpans && hasContent)
+        ? annotateMaterialMarkdown(
+            content,
+            findQuery: _find.hasQuery ? _find.query : null,
+            currentMatchOffset: _find.current?.pageNo == pageNo
+                ? _find.current?.start
+                : null,
+            citationQuote: widget.citationQuote,
+          )
+        : null;
+    final useHighlightedMarkdown =
+        mdHighlight != null &&
+        ((hasPageFindMatch && mdHighlight.findMatchCount > 0) ||
+            (!hasPageFindMatch &&
+                citationRange != null &&
+                mdHighlight.citationHighlighted));
+    final contentSpans =
+        (needsSpans && (!isMarkdownSource || !useHighlightedMarkdown))
         ? _spansFor(theme, pageNo, content, citationRange)
         : null;
     final effectivePdfMode = !hasLocalPdf
@@ -1203,10 +1223,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             ),
           if (hasContent) ...[
             SizedBox(height: theme.space.md),
-            if (isMarkdownSource && !needsSpans)
+            if (isMarkdownSource && (!needsSpans || useHighlightedMarkdown))
               MaterialMarkdownBody(
-                content,
+                useHighlightedMarkdown ? mdHighlight.markdown : content,
                 key: ValueKey('material-page-markdown-$pageNo'),
+                inlinePatterns: useHighlightedMarkdown
+                    ? zhixinMaterialHighlightPatterns
+                    : null,
                 onOpenOriginal: hasLocalPdf
                     ? () => _setPdfMode(PdfReadMode.original)
                     : null,

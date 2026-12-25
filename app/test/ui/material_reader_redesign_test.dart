@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/features/material_page_widgets.dart';
 import 'package:zhixin/ui/features/material_pdf_view.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -52,6 +53,8 @@ void main() {
     String materialId, {
     int? pageFrom,
     bool dark = false,
+    String? citationQuote,
+    bool? citationVerified,
   }) async {
     unawaited(
       navigator.currentState!.push(
@@ -60,6 +63,8 @@ void main() {
             final page = MaterialDetailPage(
               materialId: materialId,
               pageFrom: pageFrom,
+              citationQuote: citationQuote,
+              citationVerified: citationVerified,
             );
             if (!dark) return page;
             return Theme(
@@ -303,6 +308,128 @@ void main() {
     );
     expect(find.textContaining('导数定义', findRichText: true), findsOneWidget);
     expect(find.textContaining('**', findRichText: true), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Markdown 材料查找与引用高亮保留排版，仅命中不可展开区域时退回纯文本', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String pdfId;
+    const content =
+        '## 第一节 导数定义\n\n'
+        '若函数在点 x₀ 的某邻域内有定义，且差商极限存在，则称函数在该点可导。\n\n'
+        '<table><thead><tr><th>函数</th><th>导数</th></tr></thead>'
+        '<tbody><tr><td>x²</td><td>2x</td></tr></tbody></table>\n\n'
+        '```dart\nfinal onlyInCode = 42;\n```\n\n'
+        r'$$f^{\prime}(x) = 2x$$';
+    await tester.runAsync(() async {
+      pdfId = await scope!.library.material.importMaterial(
+        title: '高亮排版讲义',
+        kind: MaterialSourceKind.pdf,
+        pages: const [
+          (
+            pageNo: 1,
+            content: content,
+            label: null,
+            imageHash: null,
+            semanticBlocks: null,
+          ),
+        ],
+      );
+    });
+
+    // 引用命中正文时保留 Markdown 渲染，不泄露原始标记与私用区控制符。
+    await pushDetail(
+      tester,
+      navigator,
+      pdfId,
+      pageFrom: 1,
+      citationQuote: '差商极限存在',
+      citationVerified: true,
+    );
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('material-page-markdown-1')),
+    );
+    expect(find.textContaining('## ', findRichText: true), findsNothing);
+    expect(find.textContaining('<table', findRichText: true), findsNothing);
+    expect(find.byKey(const ValueKey('material-page-content-1')), findsNothing);
+    final colors = tester
+        .element(find.byType(MaterialDetailPage))
+        .zhixin
+        .colors;
+    bool hasSpanColor(Color color, {bool underlined = false}) {
+      for (final rich in tester.widgetList<RichText>(
+        find.descendant(
+          of: find.byKey(const ValueKey('material-page-markdown-1')),
+          matching: find.byType(RichText),
+        ),
+      )) {
+        var matched = false;
+        rich.text.visitChildren((span) {
+          final text = span is TextSpan ? (span.text ?? '') : '';
+          expect(text.runes.any((r) => r >= 0xE030 && r <= 0xE035), isFalse);
+          if (span.style?.backgroundColor == color &&
+              (!underlined ||
+                  span.style?.decoration == TextDecoration.underline)) {
+            matched = true;
+          }
+          return true;
+        });
+        if (matched) return true;
+      }
+      return false;
+    }
+
+    expect(hasSpanColor(colors.primarySoft, underlined: true), isTrue);
+
+    // 页内查找命中正文时同样保留 Markdown，并用提醒色标出当前命中。
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinHeaderAction && widget.tooltip == '页内查找',
+      ),
+    );
+    await pumpUntil(tester, find.byKey(const ValueKey('material-find-entry')));
+    final findField = find.descendant(
+      of: find.byKey(const ValueKey('material-find-entry')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(findField, '邻域内');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
+    expect(
+      find.byKey(const ValueKey('material-page-markdown-1')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('material-page-content-1')), findsNothing);
+    expect(hasSpanColor(colors.attentionContainer), isTrue);
+
+    // 查找词只出现在围栏代码块内时，退回纯文本高亮，确保命中仍可见。
+    await tester.enterText(findField, 'onlyInCode');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('material-page-content-1')),
+    );
+    expect(
+      find.byKey(const ValueKey('material-page-markdown-1')),
+      findsNothing,
+    );
+    final plain = tester.widget<Text>(
+      find.byKey(const ValueKey('material-page-content-1')),
+    );
+    expect(
+      (plain.textSpan as TextSpan).children!.any(
+        (span) =>
+            span is TextSpan &&
+            span.text == 'onlyInCode' &&
+            span.style?.backgroundColor == colors.attentionContainer,
+      ),
+      isTrue,
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }
