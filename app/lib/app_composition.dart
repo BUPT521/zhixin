@@ -69,6 +69,7 @@ import 'platform/app_info.dart';
 import 'platform/app_paths.dart';
 import 'platform/release_signing_key.dart';
 import 'platform/secure_secret_store.dart';
+import 'platform/transfer_runtime.dart';
 
 /// 应用根装配：打开一次库，把仓库、服务与运行环境按依赖顺序建好。
 class AppComposition {
@@ -618,12 +619,14 @@ class AppComposition {
       await _personas.load();
       if (closing) return;
       _cloudBackups = CloudBackupService(
+        transferActivity: TransferRuntime.setActive,
         account: account,
         packages: _dataPackages,
         filesDir: paths.filesDir,
         clock: clock,
       );
       _cloudSync = SyncService(
+        isUnmetered: TransferRuntime.isUnmetered,
         receiveCloud: _receiveCloud,
         account: account,
         database: _db,
@@ -634,6 +637,15 @@ class AppComposition {
             crashLog.record(error, stack, kind: kind),
         networkAllowed: networkAllowedSource,
         databaseEpoch: () => _operationEpoch,
+      );
+      final transferOwner = Object();
+      _cloudSync!.progressEvents.listen(
+        (progress) => TransferRuntime.setActive(
+          transferOwner,
+          progress?.phase == SyncPhase.uploading ||
+              progress?.phase == SyncPhase.downloading,
+        ),
+        onDone: () => TransferRuntime.setActive(transferOwner, false),
       );
       final embeddingConfig = await _embeddingSettings.read();
       if (closing) return;
@@ -732,6 +744,7 @@ class AppComposition {
         final path = '${temp.path}/$zhixinDbFileName';
         final staged = await openZhixinDatabase(path: path, clock: clock);
         final receiver = SyncService(
+          isUnmetered: TransferRuntime.isUnmetered,
           account: sync.account,
           database: staged,
           pullOnly: true,

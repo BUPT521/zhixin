@@ -328,11 +328,8 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	blobUploads := blobs.NewUploadManager(st.Blobs, blobSvc, cfg.UploadTempBudgetBytes, log)
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
 	blobUploads.SetBackups(backupSvc)
-	if !setup {
-		if err := blobUploads.Restore(cfg.UploadSessionDir); err != nil {
-			return nil, nil, err
-		}
-	}
+	stats := newTransferStats()
+	blobHandler.SetTransferObserver(stats.recordEvent)
 	blobHandler.SetUploads(blobUploads)
 	directBudget := func(direction string, limit, global int64) blobs.DownloadBudget {
 		return func(ctx context.Context, userID string, size int64) (int64, bool, error) {
@@ -361,8 +358,17 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		}
 		blobUploads.SetDirectUpload(signer, directBudget("upload", cfg.TransferUploadBytes, cfg.TransferUploadGlobalBytes))
 	}
+	if !setup {
+		if err := blobUploads.Restore(cfg.UploadSessionDir); err != nil {
+			return nil, nil, err
+		}
+		if err := blobHandler.RestoreTickets(cfg.UploadSessionDir); err != nil {
+			return nil, nil, err
+		}
+	}
 	authSvc.SetAccountDataDeleter(func(ctx context.Context, userID string) error {
 		blobUploads.PurgeUser(userID)
+		blobHandler.PurgeTickets(userID)
 		if st.DeleteAccount == nil {
 			return nil
 		}
@@ -411,13 +417,14 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	}
 
 	handlers := routes{
-		auth:     authHandler,
-		sync:     syncHandler,
-		backups:  backupHandler,
-		blobs:    blobHandler,
-		llm:      llmProxy,
-		payments: st.payments,
-		llmAdmin: llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
+		transferStats: stats,
+		auth:          authHandler,
+		sync:          syncHandler,
+		backups:       backupHandler,
+		blobs:         blobHandler,
+		llm:           llmProxy,
+		payments:      st.payments,
+		llmAdmin:      llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
 		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota,
 			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
@@ -431,6 +438,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		settingsAdmin:   admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
 		cloud: func(w http.ResponseWriter, r *http.Request) {
 			blobUploads.PurgeUser(auth.MustPrincipal(r.Context()).UserID)
+			blobHandler.PurgeTickets(auth.MustPrincipal(r.Context()).UserID)
 			purgeHandler.Purge(w, r)
 		},
 		schemaVersion: ClientSchemaVersion,
@@ -465,6 +473,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 			temporaryUploadBudget(blobUploads.TempBudget(), cfg.MaxBackupBytes, cfg.MaxAttachmentBytes),
 			cloudOps.middleware,
 			transferLimits(st.Transfers, transferConfig{
+				stats:       stats,
 				UploadBytes: cfg.TransferUploadBytes, DownloadBytes: cfg.TransferDownloadBytes,
 				UploadGlobalBytes: cfg.TransferUploadGlobalBytes, DownloadGlobalBytes: cfg.TransferDownloadGlobalBytes,
 				PerAccount: cfg.TransferPerAccount, PerIP: cfg.TransferPerIP, Global: cfg.TransferGlobal, RateLimitKeys: cfg.RateLimitKeys,

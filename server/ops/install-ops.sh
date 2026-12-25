@@ -34,11 +34,11 @@ backup=/opt/zhixin/backup
 units=/etc/systemd/system
 
 scripts="backup-db.sh restore-filter.sh verify-backup.sh install-ops.sh"
-data="backup_crypt.py"
+data="backup_crypt.py object_backup.py"
 service='backup-db.service'
 timer='backup-db.timer'
 
-# 1. 校验源文件：七个文件齐全、shell 语法通过、Python 能解析、单元内容对得上名字。
+# 1. 校验源文件：文件齐全、shell 语法通过、Python 能解析、单元内容对得上名字。
 for f in $scripts $data $service $timer; do
   trusted_path "$src/$f" || die "untrusted $f"
   [ -f "$src/$f" ] || die "missing $src/$f"
@@ -46,8 +46,10 @@ done
 for f in $scripts; do
   sh -n "$src/$f" || die "$src/$f failed sh -n"
 done
-python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$src/$data" \
-  || die "$src/$data is not valid Python"
+for name in $data; do
+  python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$src/$name" \
+  || die "$src/$name is not valid Python"
+done
 grep -q '^ExecStart=/opt/zhixin/ops/backup-db.sh$' "$src/$service" \
   || die "$src/$service does not run /opt/zhixin/ops/backup-db.sh"
 grep -q '^OnCalendar=' "$src/$timer" || die "$src/$timer has no OnCalendar"

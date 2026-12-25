@@ -19,6 +19,7 @@ import 'about_page.dart';
 import 'account_page.dart';
 import 'camera_capture_page.dart';
 import 'cloud_backup_page.dart';
+import 'transfer_page.dart';
 import 'developer_page.dart';
 import 'discussion_page.dart';
 import 'embedding_settings_page.dart';
@@ -249,6 +250,12 @@ Future<void> openAccount(
     addAccount: addAccount,
   ),
 );
+
+Future<void> openTransfers(
+  BuildContext context, {
+  String? hash,
+  String? name,
+}) => _push<void>(context, (_) => TransferPage(hash: hash, name: name));
 
 /// 打开云端备份页：上传、列出、下载恢复与删除服务端保存的整库备份。
 Future<void> openCloudBackup(BuildContext context) =>

@@ -127,6 +127,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.pointerRouter.addGlobalRoute(_activity);
     _network.setMethodCallHandler((call) async {
+      if (mounted && call.method == 'meteringChanged') {
+        await AppScope.of(context).accountServices.sync.networkChanged();
+      }
       if (mounted &&
           call.method == 'online' &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {

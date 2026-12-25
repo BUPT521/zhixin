@@ -700,6 +700,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           if (page != null) _editContent(material, page);
         },
       ),
+      if (material.sourceFileHash case final hash?)
+        ZhixinMenuItem(
+          label: '原件传输',
+          onSelected: () =>
+              openTransfers(context, hash: hash, name: material.title),
+        ),
       ZhixinMenuItem(
         label: '更正记录',
         enabled: page != null,

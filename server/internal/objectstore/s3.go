@@ -121,11 +121,15 @@ func (s *S3) PresignGet(ctx context.Context, key, contentType string) (string, s
 
 // PresignUpload 只准向随机暂存键上传给定长度，正式对象和校验副本不对客户端开放写入。
 func (s *S3) PresignUpload(ctx context.Context, key string, size int64) (string, string, error) {
+	return s.signUpload(ctx, key, size, nil)
+}
+
+func (s *S3) signUpload(ctx context.Context, key string, size int64, query url.Values) (string, string, error) {
 	if s.presignClient == nil || !strings.HasPrefix(key, UploadStagingPrefix) || !strings.HasSuffix(key, ".part") || size <= 0 {
 		return "", "", errors.New("objectstore: 无效的直传请求")
 	}
 	headers := http.Header{"Content-Length": {strconv.FormatInt(size, 10)}}
-	u, err := s.presignClient.PresignHeader(ctx, http.MethodPut, s.bucket, key, s.presignTTL, nil, headers)
+	u, err := s.presignClient.PresignHeader(ctx, http.MethodPut, s.bucket, key, s.presignTTL, query, headers)
 	if err != nil {
 		return "", "", fmt.Errorf("objectstore: 签发上传地址失败: %w", err)
 	}

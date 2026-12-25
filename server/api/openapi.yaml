@@ -795,9 +795,10 @@ paths:
       tags: [sync]
       summary: 为当前账号的至多四份附件批量签发短时直连下载地址
       description: |
-        对同批文件去重，缺失的对象不返回，未启用直连时返回空数组。签发前一次性预留
-        需要计费的下载总字节数，额度不足时整批拒绝。带回同一附件的有效票据可在首次
-        签发后 30 分钟内重签，服务重启或票据失效后重新计费。直连时禁止携带账号令牌。
+        对同批文件去重，缺失的对象不返回，未启用直连时返回空数组。默认整批预留额度。
+        partial=true 时额度不够会按从小到大的顺序逐份尝试，denied 返回未获额度的哈希。
+        带回同一附件的有效票据可在首次签发后 30 分钟内重签，配置上传会话目录时票据
+        可跨重启使用，失效后重新计费。直连时禁止携带账号令牌。
       requestBody:
         required: true
         content:
@@ -823,7 +824,12 @@ paths:
         大附件（如超过 16 MiB 的 PDF）按 8 MiB 分片续传。若当前账号已存在该 `sha256`
         附件，直接返回 200 且 `exists=true`；否则创建或复用同一 `(sha256, size)` 的活跃
         会话并返回 201 与当前 `offset`、`chunk_size`。会话空闲 30 分钟后自动过期清理。
-        若客户端请求 direct 且服务端允许直传，签发前按完整大小预留上传额度，返回 direct_url。
+        若客户端请求 direct 且服务端允许直传，签发前按完整大小预留上传额度。
+        同时请求 multipart 时返回 parts 和 more_parts，仅列出尚缺的至多 8 个分片，
+        offset 表示已完成的总字节数。按每段的 offset、size 读取并 PUT 到对应 url，
+        more_parts 为真时重复创建会话获取后续分片，否则空 PATCH 提交整份文件。
+        只启用整份直传时返回 direct_url。降级时设置 direct=false，携带原会话号
+        fallback_upload_id，按新的 offset 和 chunk_size 走中转，同一会话不重复预扣。
         客户端只向该地址 PUT 声明长度的字节，按需携带 direct_referer，不发送账号令牌。
         上传成功或恢复时 offset 已等于 size 时，以空 PATCH 确认。没有直传地址且未传完时沿用分片。
       requestBody:
@@ -845,6 +851,8 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "413":
           description: "`payload_too_large` 或 `storage_full`"
@@ -937,6 +945,10 @@ paths:
     get:
       tags: [sync]
       summary: 下载附件
+      description: |
+        当直连失败时，客户端可省略 direct 并携带原 X-Zhixin-Download-Ticket 请求中转。
+        同一账号和文件在票据有效期内可以中转一份原件，断点续传按已发送的字节结算。
+        票据不匹配、过期或剩余额度不足时返回 409，reason 为 download_ticket_invalid。
       parameters:
         - { name: X-Zhixin-Download-Ticket, in: header, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
         - { name: Range, in: header, schema: { type: string } }
@@ -973,6 +985,7 @@ paths:
             X-Zhixin-Download-Ticket: { schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "416":
           description: 请求区间越界
           headers:
@@ -2217,6 +2230,32 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /admin/v1/transfer-stats:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 读取本实例传输耗时、流量与恢复次数，不含账号和文件信息
+      responses:
+        "200":
+          description: 进程启动以来总量及最近样本，直连流量为签发值
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [since, requests, events]
+                properties:
+                  since: { type: string, format: date-time }
+                  requests:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      additionalProperties: { type: integer, format: int64 }
+                  events:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      additionalProperties: { type: integer, format: int64 }
+        "401": { $ref: "#/components/responses/Problem" }
   /admin/v1/settings/service:
     get:
       tags: [admin]
@@ -2396,6 +2435,7 @@ components:
           minItems: 1
           maxItems: 4
           items: { type: string, pattern: "^[0-9a-f]{64}$" }
+        partial: { type: boolean }
         tickets:
           type: object
           additionalProperties: { type: string, pattern: "^[0-9a-f]{32}$" }
@@ -2403,6 +2443,9 @@ components:
       type: object
       required: [items]
       properties:
+        denied:
+          type: array
+          items: { type: string, pattern: "^[0-9a-f]{64}$" }
         items:
           type: array
           items: { $ref: "#/components/schemas/BlobDownload" }
@@ -2423,13 +2466,29 @@ components:
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         size: { type: integer, format: int64, minimum: 1 }
         direct: { type: boolean }
+        multipart: { type: boolean }
+        part_size: { type: integer, format: int64, minimum: 2097152, maximum: 16777216 }
+        fallback_upload_id: { type: string, pattern: "^[0-9a-f]{32}$" }
         backup_schema: { type: integer, description: 提供当前结构版本时将文件保存为整库备份 }
         device_name: { type: string, maxLength: 256 }
+    BlobUploadPart:
+      type: object
+      required: [number, offset, size, url]
+      properties:
+        number: { type: integer, minimum: 1, maximum: 10000 }
+        offset: { type: integer, format: int64, minimum: 0 }
+        size: { type: integer, format: int64, minimum: 1 }
+        url: { type: string, format: uri }
     BlobUploadState:
       type: object
       required: [exists, sha256, size, offset, chunk_size]
       properties:
         exists: { type: boolean }
+        parts:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/BlobUploadPart" }
+        more_parts: { type: boolean }
         direct_url: { type: string, format: uri }
         direct_referer: { type: string, format: uri }
         upload_id: { type: string, pattern: "^[0-9a-f]{32}$" }

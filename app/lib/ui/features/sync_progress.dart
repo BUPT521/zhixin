@@ -10,6 +10,14 @@ import '../design/theme.dart';
 extension SyncProgressText on SyncProgress {
   int? get percent => size > 0 ? (bytes * 100 ~/ size).clamp(0, 100) : null;
 
+  String? get remainingText {
+    if (bytesPerSecond <= 0 || size <= bytes || size <= 0) return null;
+    final seconds = ((size - bytes) / bytesPerSecond).ceil();
+    if (seconds < 60) return '约剩 $seconds 秒';
+    if (seconds < 3600) return '约剩 ${(seconds / 60).ceil()} 分钟';
+    return '约剩 ${(seconds / 3600).toStringAsFixed(1)} 小时';
+  }
+
   String get label {
     switch (phase) {
       case SyncPhase.preparing:
@@ -28,10 +36,11 @@ extension SyncProgressText on SyncProgress {
         if (size <= 0) {
           return bytes == 0 ? count : '$count · ${formatBytes(bytes)}';
         }
+        final eta = remainingText == null ? '' : ' · $remainingText';
         final detail = '${formatBytes(bytes)} / ${formatBytes(size)}';
         return bytes >= size
             ? '$count · 正在核对 $detail'
-            : '$count · $detail（$percent%）';
+            : '$count · $detail（$percent%）$eta';
     }
   }
 }

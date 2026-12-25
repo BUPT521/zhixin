@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/backup"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -58,26 +59,32 @@ type UploadInfo struct {
 	Offset        int64     `json:"offset"`
 	ChunkSize     int64     `json:"chunk_size"`
 	ExpiresAt     time.Time `json:"expires_at"`
+	parts         *[]api.BlobUploadPart
+	moreParts     *bool
 	directURL     *string
 	directReferer *string
 }
 
 type uploadSession struct {
-	mu        sync.Mutex
-	id        string
-	userID    string
-	sha256    string
-	size      int64
-	offset    int64
-	file      *os.File
-	hash      hash.Hash
-	expiresAt time.Time
-	deadline  time.Time
-	closed    bool
-	direct    bool
-	charged   bool
-	schema    int
-	device    string
+	mu          sync.Mutex
+	id          string
+	userID      string
+	sha256      string
+	size        int64
+	offset      int64
+	file        *os.File
+	hash        hash.Hash
+	expiresAt   time.Time
+	deadline    time.Time
+	closed      bool
+	direct      bool
+	charged     bool
+	multipartID string
+	merged      bool
+	partSize    int64
+	prepaid     int64
+	schema      int
+	device      string
 }
 
 // UploadManager coordinates disk-backed resumable attachment uploads in a single instance.
@@ -89,6 +96,8 @@ type UploadManager struct {
 	removeFile    func(string) error
 	log           *slog.Logger
 	now           func() time.Time
+	observer      func(string, int64)
+	multipart     objectstore.MultipartStore
 	signer        objectstore.UploadSigner
 	reserveUpload DownloadBudget
 	backups       *backup.Service
@@ -143,12 +152,16 @@ func (m *UploadManager) nowTime() time.Time {
 }
 
 func (s *uploadSession) info() UploadInfo {
+	size := int64(UploadChunkBytes)
+	if s.direct && s.partSize > 0 {
+		size = s.partSize
+	}
 	return UploadInfo{
 		ID:        s.id,
 		SHA256:    s.sha256,
 		Size:      s.size,
 		Offset:    s.offset,
-		ChunkSize: UploadChunkBytes,
+		ChunkSize: size,
 		ExpiresAt: s.expiresAt.UTC(),
 	}
 }
@@ -159,22 +172,29 @@ func (m *UploadManager) TempBudget() *semaphore.Weighted { return m.tempBudget }
 // Start either confirms the attachment already exists, resumes an active session
 // for the same (userID, sha, size), or creates a new session.
 func (m *UploadManager) Start(ctx context.Context, userID, sha string, size int64) (exists bool, info UploadInfo, err error) {
-	return m.start(ctx, userID, sha, size, 0, "", false)
+	return m.start(ctx, userID, sha, size, 0, "", uploadOptions{})
 }
 
 func (m *UploadManager) SetBackups(b *backup.Service) { m.backups = b }
 
-func (m *UploadManager) start(ctx context.Context, userID, sha string, size int64, schema int, device string, direct bool) (bool, UploadInfo, error) {
+func (m *UploadManager) start(ctx context.Context, userID, sha string, size int64, schema int, device string, opts uploadOptions) (bool, UploadInfo, error) {
 	if !httpx.ValidSHA256(sha) || size <= 0 || size > m.limit(schema) {
 		return false, UploadInfo{}, errors.New("invalid sha256 or size")
 	}
+	opts.direct = schema == 0 && opts.direct && m.signer != nil && m.reserveUpload != nil
+	if !opts.direct || m.multipart == nil {
+		opts.partSize = 0
+	}
 	m.sweep()
 	for attempt := 0; attempt < 3; attempt++ {
-		session, storedSize, err := m.findOrCreate(ctx, userID, sha, size, schema, device, schema == 0 && direct && m.signer != nil && m.reserveUpload != nil)
+		session, storedSize, err := m.findOrCreate(ctx, userID, sha, size, schema, device, opts)
 		if err != nil {
 			return false, UploadInfo{}, err
 		}
 		if session == nil {
+			if m.observer != nil && schema == 0 {
+				m.observer("dedup", storedSize)
+			}
 			return true, UploadInfo{SHA256: sha, Size: storedSize, Offset: storedSize, ChunkSize: UploadChunkBytes}, nil
 		}
 
@@ -182,6 +202,12 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 		// Release the key in findOrCreate before waiting for the session here.
 		session.mu.Lock()
 		if !session.closed && m.nowTime().Before(session.expiresAt) {
+			if session.direct && (!opts.direct || (session.partSize > 0 && opts.partSize == 0)) {
+				if err := m.fallback(session); err != nil {
+					session.mu.Unlock()
+					return false, UploadInfo{}, err
+				}
+			}
 			info := session.info()
 			if session.direct {
 				if err := m.prepareDirect(ctx, session, &info); err != nil {
@@ -193,6 +219,9 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 				}
 			}
 			session.mu.Unlock()
+			if m.observer != nil && info.Offset > 0 {
+				m.observer("resume_upload", info.Offset)
+			}
 			return false, info, nil
 		}
 		m.removeSessionLocked(session)
@@ -207,7 +236,7 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 
 // findOrCreate shares Service.Put's key lock so a completed upload cannot disappear
 // from the registry between a negative Stat and the creation of a new session.
-func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, size int64, schema int, device string, direct bool) (*uploadSession, int64, error) {
+func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, size int64, schema int, device string, opts uploadOptions) (*uploadSession, int64, error) {
 	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
 	if err != nil {
 		return nil, 0, err
@@ -251,9 +280,12 @@ func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, si
 			continue
 		}
 		userCount++
-		if s.sha256 == sha && s.size == size && s.schema == schema && (s.direct == direct || !s.direct) {
+		if s.sha256 == sha && s.size == size && s.schema == schema && (opts.fallbackID == "" || s.id == opts.fallbackID) {
 			return s, 0, nil
 		}
+	}
+	if opts.fallbackID != "" {
+		return nil, 0, ErrUploadNotFound
 	}
 	if userCount >= maxUploadsPerUser {
 		return nil, 0, ErrTooManyUploads
@@ -262,16 +294,18 @@ func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, si
 		return nil, 0, ErrUploadBusy
 	}
 	var file *os.File
-	if !direct {
+	if !opts.direct {
 		file, err = os.CreateTemp(m.dir, "zhixin-upload-*")
 		if err != nil {
 			return nil, 0, err
 		}
 	}
 	session := &uploadSession{
-		id:     newUploadID(),
-		direct: direct,
-		schema: schema, device: device,
+		id:        newUploadID(),
+		direct:    opts.direct,
+		partSize:  opts.partSize,
+		schema:    schema,
+		device:    device,
 		userID:    userID,
 		sha256:    sha,
 		size:      size,
@@ -323,6 +357,9 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		return UploadInfo{}, false, ErrUploadNotFound
 	}
 	if s.direct {
+		if m.signer == nil || (s.partSize > 0 && m.multipart == nil) {
+			return s.info(), false, ErrUploadBusy
+		}
 		if offset != s.size {
 			return s.info(), false, &OffsetMismatchError{Actual: s.offset}
 		}
@@ -352,6 +389,12 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		}
 		if !m.tempBudget.TryAcquire(reserve) {
 			return s.info(), false, ErrUploadBusy
+		}
+		if declaredLen > 0 && s.prepaid >= declaredLen {
+			if paid, ok := body.(interface{ UsePrepaid(int64) }); ok {
+				paid.UsePrepaid(declaredLen)
+				s.prepaid -= declaredLen
+			}
 		}
 		prevOffset := s.offset
 		hashState, err := s.hash.(encoding.BinaryMarshaler).MarshalBinary()
@@ -395,6 +438,7 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 			return s.info(), false, ErrEmptyChunk
 		}
 		s.offset += n
+		s.prepaid = min(s.prepaid, s.size-s.offset)
 		now := m.nowTime()
 		if !now.Before(s.expiresAt) {
 			m.removeSessionLocked(s)
@@ -406,11 +450,11 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		}
 	}
 
+	if err := m.save(s); err != nil {
+		m.removeSessionLocked(s)
+		return UploadInfo{}, false, err
+	}
 	if s.offset < s.size {
-		if err := m.save(s); err != nil {
-			m.removeSessionLocked(s)
-			return UploadInfo{}, false, err
-		}
 		return s.info(), false, nil
 	}
 
@@ -530,7 +574,7 @@ func (m *UploadManager) removeSessionLocked(s *uploadSession) {
 		m.mu.Lock()
 		delete(m.sessions, s.id)
 		m.mu.Unlock()
-		if s.charged {
+		if s.charged || s.multipartID != "" {
 			m.removeDirect(s)
 		}
 		return

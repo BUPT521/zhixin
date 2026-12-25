@@ -116,9 +116,22 @@ exec 9>"$lock" || die "cannot open lock file $lock"
 flock -n 9 || die "another backup run holds $lock"
 
 status=0
-backup_one zhixin "$db" || status=1
+if backup_one zhixin "$db"; then
+  if [ "${ZHIXIN_OBJECT_BACKUP:-0}" = 1 ]; then
+    if ! python3 -I "$ops/object_backup.py" snapshot "$ts"; then
+      status=1
+    elif [ "$(date +%u)" = 7 ]; then
+      python3 -I "$ops/object_backup.py" verify "$ts" || status=1
+    fi
+  fi
+else
+  status=1
+fi
 # 错误上报库与业务库分开加密上传；设为空字符串时跳过，供不运行 GlitchTip 的演练使用。
 if [ -n "$glitch_db" ]; then
   backup_one glitchtip "$glitch_db" || status=1
+fi
+if [ "$status" != 0 ]; then
+  logger -p daemon.err -t zhixin-backup "backup or restore verification failed" || true
 fi
 exit "$status"

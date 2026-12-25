@@ -3,10 +3,14 @@ package blobs
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -17,9 +21,10 @@ const ticketHeader = "X-Zhixin-Download-Ticket"
 
 // 票据只证明这次下载已计费，不能替代账号鉴权或延长有效期。缓存满时淘汰最早的票据。
 type downloadTicket struct {
-	user, sha string
-	size      int64
-	expires   time.Time
+	user, sha       string
+	size, remaining int64
+	slot            int
+	expires         time.Time
 }
 
 type downloadTickets struct {
@@ -27,6 +32,7 @@ type downloadTickets struct {
 	index map[string]downloadTicket
 	order [4096]string
 	next  int
+	dir   string
 }
 
 func (t *downloadTickets) valid(ticket, user, sha string, size int64) bool {
@@ -48,8 +54,12 @@ func (t *downloadTickets) issue(user, sha string, size int64) string {
 	}
 	delete(t.index, t.order[t.next])
 	t.order[t.next] = id
+	entry := downloadTicket{user: user, sha: sha, size: size, remaining: size, slot: t.next, expires: time.Now().Add(30 * time.Minute)}
 	t.next = (t.next + 1) % len(t.order)
-	t.index[id] = downloadTicket{user, sha, size, time.Now().Add(30 * time.Minute)}
+	t.index[id] = entry
+	if t.save(id, entry) != nil {
+		slog.Warn("download ticket persistence unavailable")
+	}
 	return id
 }
 
@@ -106,6 +116,11 @@ func (h *Handler) authorizeDownloads(w http.ResponseWriter, r *http.Request, use
 		it := &items[i]
 		if it.Ticket == "" {
 			it.Ticket = h.tickets.issue(user, it.Sha256, it.Size)
+			if h.observer != nil {
+				h.observer("direct_download", it.Size)
+			}
+		} else if h.observer != nil {
+			h.observer("ticket_reuse", it.Size)
 		}
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -128,33 +143,102 @@ func (h *Handler) Downloads(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, result)
 		return
 	}
-	for _, sha := range hashes {
-		size, err := h.store.Stat(r.Context(), user, sha)
-		if errors.Is(err, ErrNotFound) {
-			continue
+	items := make([]api.BlobDownload, len(hashes))
+	group, ctx := errgroup.WithContext(r.Context())
+	// 入参最多四个，结果仍按客户端顺序返回。签名全部准备好后才开始计费。
+	for i, sha := range hashes {
+		group.Go(func() error {
+			size, err := h.store.Stat(ctx, user, sha)
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			url, ref, ok, err := h.presigner.PresignGet(ctx, user, sha)
+			if err != nil || !ok {
+				return err
+			}
+			it := api.BlobDownload{Sha256: sha, Size: size, Url: url}
+			if ref != "" {
+				it.Referer = &ref
+			}
+			if req.Tickets != nil {
+				it.Ticket = (*req.Tickets)[sha]
+			}
+			items[i] = it
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		httpx.WriteInternal(w, r, h.log, err)
+		return
+	}
+	for _, it := range items {
+		if it.Sha256 != "" {
+			result.Items = append(result.Items, it)
 		}
-		if err != nil {
-			httpx.WriteInternal(w, r, h.log, err)
+	}
+	if req.Partial != nil && *req.Partial {
+		if err := h.authorizePartial(r.Context(), user, &result); err != nil {
+			writeTransferError(w, r, "download", err)
 			return
 		}
-		url, ref, ok, err := h.presigner.PresignGet(r.Context(), user, sha)
-		if err != nil {
-			httpx.WriteInternal(w, r, h.log, err)
-			return
-		}
-		if !ok {
-			break
-		}
-		it := api.BlobDownload{Sha256: sha, Size: size, Url: url}
-		if ref != "" {
-			it.Referer = &ref
-		}
-		if req.Tickets != nil {
-			it.Ticket = (*req.Tickets)[sha]
-		}
-		result.Items = append(result.Items, it)
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else if !h.authorizeDownloads(w, r, user, result.Items) {
+		return
 	}
-	if h.authorizeDownloads(w, r, user, result.Items) {
-		httpx.WriteJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, result)
+}
+
+// 保持旧客户端整批原子预扣。新客户端在总额度不足时优先满足小文件，
+// 不让同批大原件阻塞图片。账本临时出错时只交付已授权项目，缺项由单件接口重试。
+func (h *Handler) authorizePartial(ctx context.Context, user string, result *api.BlobDownloadsResult) error {
+	var total int64
+	for i := range result.Items {
+		it := &result.Items[i]
+		if !h.tickets.valid(it.Ticket, user, it.Sha256, it.Size) {
+			it.Ticket = ""
+			total += it.Size
+		}
 	}
+	err := reserveDirect(ctx, h.reserveDownload, user, total)
+	var denied *transferDenied
+	if err != nil && !errors.As(err, &denied) {
+		return err
+	}
+	if denied != nil {
+		sort.SliceStable(result.Items, func(i, j int) bool { return result.Items[i].Size < result.Items[j].Size })
+	}
+	granted := result.Items[:0]
+	var rejected []string
+	for _, it := range result.Items {
+		if it.Ticket != "" {
+			if h.observer != nil {
+				h.observer("ticket_reuse", it.Size)
+			}
+		} else {
+			if denied != nil {
+				if err := reserveDirect(ctx, h.reserveDownload, user, it.Size); err != nil {
+					var exhausted *transferDenied
+					if errors.As(err, &exhausted) {
+						rejected = append(rejected, it.Sha256)
+					} else if len(granted) == 0 {
+						return err
+					}
+					continue
+				}
+			}
+			it.Ticket = h.tickets.issue(user, it.Sha256, it.Size)
+			if h.observer != nil {
+				h.observer("direct_download", it.Size)
+			}
+		}
+		granted = append(granted, it)
+	}
+	result.Items = granted
+	if len(rejected) > 0 {
+		result.Denied = &rejected
+	}
+	return nil
 }
