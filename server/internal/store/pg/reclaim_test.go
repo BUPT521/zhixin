@@ -313,6 +313,17 @@ func TestSyncRowAssetsFollowReplacement(t *testing.T) {
 		}
 	}
 	check(a + "," + b)
+	exec(`INSERT INTO sync_row(user_id,table_name,row_id,server_seq,updated_at,payload)
+        SELECT 'u1',t,'extra',5,now(),jsonb_build_object('image_hashes_json',jsonb_build_array($1::text))
+        FROM unnest(ARRAY['material','material_page','question','attempt','message',
+        'tag','setting','conversation','plan_item','memory','link']) AS x(t)`, c)
+	var tables string
+	if err := st.pool.QueryRow(ctx, `SELECT string_agg(table_name,',' ORDER BY table_name)
+        FROM sync_row_asset WHERE row_id='extra'`).Scan(&tables); err != nil || tables != "attempt,material,material_page,message,question" {
+		t.Fatalf("attachment tables %q: %v", tables, err)
+	}
+	exec("UPDATE sync_row SET deleted_at=now(),payload=NULL WHERE row_id='extra'")
+	check(a + "," + b)
 	update := func(seq int64, payload string) {
 		w, err := syncWrite("u1", seq, syncsvc.RowInput{TableName: "material_page", RowID: "p", UpdatedAt: time.Now(), Payload: []byte(payload)})
 		if err != nil {

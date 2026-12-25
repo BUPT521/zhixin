@@ -323,7 +323,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
  SELECT EXISTS (
    SELECT FROM pg_trigger WHERE tgrelid = 'sync_row'::regclass
      AND tgname = 'sync_row_assets_after_write' AND tgenabled IN ('O','A')
-     AND tgfoid = 'refresh_sync_row_assets()'::regprocedure
+     AND tgfoid = 'refresh_sync_row_assets()'::regprocedure AND tgqual IS NOT NULL
  ) AND EXISTS (
    SELECT FROM pg_constraint WHERE conrelid = 'sync_row_asset'::regclass
      AND confrelid = 'sync_row'::regclass AND contype = 'f' AND confdeltype = 'c'

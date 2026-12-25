@@ -200,7 +200,8 @@ $$;
 
 CREATE TRIGGER sync_row_assets_after_write
 AFTER INSERT OR UPDATE OF payload, deleted_at ON sync_row
-FOR EACH ROW EXECUTE FUNCTION refresh_sync_row_assets();
+FOR EACH ROW WHEN (NEW.table_name IN ('material', 'material_page', 'question', 'attempt', 'message'))
+EXECUTE FUNCTION refresh_sync_row_assets();
 
 -- 账号级设备名册（ADR-0048）：设备标识、用户设置的别名、已经应用到的服务端游标、
 -- 设备上报的客户端库结构版本与首次、最近出现时间。
