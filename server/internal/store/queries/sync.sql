@@ -207,6 +207,15 @@ FOR UPDATE OF a;
 -- name: PruneInactiveSyncDevices :exec
 DELETE FROM sync_device WHERE last_seen < now() - interval '180 days';
 
+-- name: SyncDeviceCurrent :one
+SELECT EXISTS (
+  SELECT FROM sync_device d JOIN sync_account a USING (user_id)
+  WHERE d.user_id = sqlc.arg(user_id) AND d.device_id = sqlc.arg(device_id)
+    AND d.schema_version = sqlc.arg(schema_version)
+    AND d.last_seen >= now() - interval '5 minutes'
+    AND d.synced_seq = least(greatest(d.synced_seq, sqlc.arg(synced_seq)::bigint), a.head)
+)::boolean AS current_device;
+
 -- 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台；
 -- 仅当游标变化、结构版本变化或超过五分钟未更新活跃时间时改写已有行，减少无意义写放大。
 -- name: TouchSyncDevice :exec

@@ -526,6 +526,35 @@ func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccountRo
 	return i, err
 }
 
+const syncDeviceCurrent = `-- name: SyncDeviceCurrent :one
+SELECT EXISTS (
+  SELECT FROM sync_device d JOIN sync_account a USING (user_id)
+  WHERE d.user_id = $1 AND d.device_id = $2
+    AND d.schema_version = $3
+    AND d.last_seen >= now() - interval '5 minutes'
+    AND d.synced_seq = least(greatest(d.synced_seq, $4::bigint), a.head)
+)::boolean AS current_device
+`
+
+type SyncDeviceCurrentParams struct {
+	UserID        string
+	DeviceID      string
+	SchemaVersion int32
+	SyncedSeq     int64
+}
+
+func (q *Queries) SyncDeviceCurrent(ctx context.Context, arg SyncDeviceCurrentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, syncDeviceCurrent,
+		arg.UserID,
+		arg.DeviceID,
+		arg.SchemaVersion,
+		arg.SyncedSeq,
+	)
+	var current_device bool
+	err := row.Scan(&current_device)
+	return current_device, err
+}
+
 const syncRowBytes = `-- name: SyncRowBytes :one
 SELECT COALESCE(
   sum(payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128),

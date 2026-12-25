@@ -799,6 +799,13 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 }
 
 func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
+	// 一次快照确认无需写入。其余情况仍在账号锁内按最新游标和设备数重新判断。
+	current, err := s.q.SyncDeviceCurrent(ctx, db.SyncDeviceCurrentParams{
+		UserID: userID, DeviceID: deviceID, SyncedSeq: position, SchemaVersion: int32(schemaVersion),
+	})
+	if err != nil || current {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
