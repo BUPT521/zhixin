@@ -517,6 +517,13 @@ class ZhixinTheme extends ThemeExtension<ZhixinTheme> {
   final ZhixinRadius radius;
   final ZhixinMotion motion;
 
+  /// PDF 原件在阅读器中与背景分开的纸张投影。
+  BoxShadow get pdfPageShadow => BoxShadow(
+    color: Colors.black.withValues(alpha: 0.14),
+    blurRadius: 8,
+    offset: const Offset(0, 2),
+  );
+
   /// 直接铺在页面底色上的卡片外壳：卡片色填充加 [ZhixinRadius.card] 圆角。
   ///
   /// 不画描边也不画投影，与 [forui.FCard] 一致：浅色靠白卡压在灰白画布上分层，

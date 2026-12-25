@@ -4,7 +4,6 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../design/theme.dart';
 import '../design/zhixin_header.dart';
-import '../shared/space_switch_guard.dart';
 import '../shared/workspace_widgets.dart';
 
 /// A4 纸张默认宽高比，在 PDF 尚未完成首帧读取前保持稳定占位高度。
@@ -199,26 +198,9 @@ class _MaterialPdfPageViewState extends State<MaterialPdfPageView> {
   );
 }
 
-/// 打开全屏可缩放的 PDF 原件阅读视图，返回退出时停留的页码。
-Future<int?> showMaterialPdfViewer(
-  BuildContext context, {
-  required String filePath,
-  required String title,
-  required int initialPage,
-}) => Navigator.of(context).push<int>(
-  MaterialPageRoute<int>(
-    builder: (_) => SpaceSwitchGuard(
-      child: _MaterialPdfFullscreenPage(
-        filePath: filePath,
-        title: title,
-        initialPage: initialPage,
-      ),
-    ),
-  ),
-);
-
-class _MaterialPdfFullscreenPage extends StatefulWidget {
-  const _MaterialPdfFullscreenPage({
+class MaterialPdfFullscreenPage extends StatefulWidget {
+  const MaterialPdfFullscreenPage({
+    super.key,
     required this.filePath,
     required this.title,
     required this.initialPage,
@@ -229,12 +211,11 @@ class _MaterialPdfFullscreenPage extends StatefulWidget {
   final int initialPage;
 
   @override
-  State<_MaterialPdfFullscreenPage> createState() =>
+  State<MaterialPdfFullscreenPage> createState() =>
       _MaterialPdfFullscreenPageState();
 }
 
-class _MaterialPdfFullscreenPageState
-    extends State<_MaterialPdfFullscreenPage> {
+class _MaterialPdfFullscreenPageState extends State<MaterialPdfFullscreenPage> {
   final PdfViewerController _controller = PdfViewerController();
   late int _currentPage = widget.initialPage;
   int? _totalPages;
@@ -277,11 +258,7 @@ class _MaterialPdfFullscreenPageState
           initialPageNumber: widget.initialPage,
           params: PdfViewerParams(
             backgroundColor: colors.surface,
-            pageDropShadow: BoxShadow(
-              color: Colors.black.withValues(alpha: 0.14),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
+            pageDropShadow: theme.pdfPageShadow,
             onDocumentChanged: (document) {
               if (!mounted) return;
               final count = document?.pages.length;

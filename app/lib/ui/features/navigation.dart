@@ -26,6 +26,7 @@ import 'embedding_settings_page.dart';
 import 'feedback_page.dart';
 import 'learning_page.dart';
 import 'legal_document.dart';
+import 'material_pdf_view.dart';
 import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
@@ -48,6 +49,21 @@ Future<T?> _push<T>(
   MaterialPageRoute<T>(
     builder: (routeContext) => SpaceSwitchGuard(child: builder(routeContext)),
     fullscreenDialog: fullscreenDialog,
+  ),
+);
+
+/// 打开全屏可缩放的 PDF 原件阅读视图，返回退出时停留的页码。
+Future<int?> showMaterialPdfViewer(
+  BuildContext context, {
+  required String filePath,
+  required String title,
+  required int initialPage,
+}) => _push<int>(
+  context,
+  (_) => MaterialPdfFullscreenPage(
+    filePath: filePath,
+    title: title,
+    initialPage: initialPage,
   ),
 );
 
