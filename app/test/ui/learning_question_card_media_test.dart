@@ -30,6 +30,35 @@ Widget _host(Widget child) => MaterialApp(
 );
 
 void main() {
+  testWidgets('窄题卡和大字号下首图移到题干下方，恢复宽屏后可以侧排', (tester) async {
+    const stem = '根据图中曲线说明函数在区间上的变化。';
+    for (final (width, scale, below) in [
+      (250.0, 1.0, true),
+      (360.0, 2.0, true),
+      (600.0, 1.0, false),
+    ]) {
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: width,
+            child: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: const QuizQuestionCard(
+                question: Question(id: 'illustration', stem: stem),
+                imagePaths: ['/tmp/题图.png'],
+              ),
+            ),
+          ),
+        ),
+      );
+      final image = tester.getRect(find.byType(ImageThumbnail));
+      final text = tester.getRect(find.text(stem));
+      expect(image.top >= text.bottom, below);
+      if (!below) expect(image.left, greaterThan(text.right));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('题图多于一张时首图在题干右侧，其余排成一行缩略图', (tester) async {
     await tester.pumpWidget(
       _host(

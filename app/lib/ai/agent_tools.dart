@@ -16,6 +16,7 @@ sealed class AgentTool {
     required this.schema,
     required this.execute,
     this.partialList,
+    this.validateItem,
   });
 
   final LlmTool schema;
@@ -30,6 +31,9 @@ sealed class AgentTool {
 
   /// 可选提案允许保留同一批中合格的条目。完整方案使用默认的整批校验。
   final String? partialList;
+
+  /// 在筛除无效项之前校验本轮上下文，确保报错指向原数组下标。
+  final String? Function(ToolArguments item)? validateItem;
 
   Future<AgentToolResult> _invoke(
     ToolArguments arguments,
@@ -48,26 +52,35 @@ sealed class AgentTool {
       final properties = schema.parameters['properties'] as Map;
       final itemSchema = (properties[field] as Map)['items'] as Map;
       final valid = <Object?>[];
-      String? firstProblem;
+      final problems = <String>[];
       for (var index = 0; index < items.length; index++) {
         final item = items[index];
-        final itemProblem = _validateArguments(
-          itemSchema,
-          item,
-          '$field[$index]',
-        );
-        if (itemProblem == null) valid.add(item);
-        firstProblem ??= itemProblem;
+        final path = '$field[$index]';
+        final itemProblem = _validateArguments(itemSchema, item, path);
+        if (itemProblem != null) {
+          problems.add(itemProblem);
+          continue;
+        }
+        final issue = item is ToolArguments ? validateItem?.call(item) : null;
+        if (issue != null) {
+          problems.add('$path.$issue');
+          continue;
+        }
+        valid.add(item);
       }
+      final detail = validateItem == null ? problems.take(1) : problems;
       if (valid.isEmpty) {
-        return AgentToolResult.invalid(firstProblem ?? '$field 不能为空');
+        return AgentToolResult.invalid(
+          problems.isEmpty ? '$field 不能为空' : detail.join('，'),
+        );
       }
-      final droppedCount = items.length - valid.length;
       arguments = {...arguments, field: valid};
       if (continuesAfterText) progress?.report(AnswerPhase.reading);
       final result = await execute(arguments, resultTokens);
-      if (droppedCount > 0 && result.errorCode == null) {
-        return result.withNote('已忽略 $droppedCount 条无效项：$firstProblem');
+      if (problems.isNotEmpty && result.errorCode == null) {
+        return result.withNote(
+          '已忽略 ${problems.length} 条无效项：${detail.join('，')}',
+        );
       }
       return result;
     }
@@ -99,6 +112,7 @@ final class EmitTool extends AgentTool {
     required super.schema,
     required super.execute,
     super.partialList,
+    super.validateItem,
   });
 
   @override

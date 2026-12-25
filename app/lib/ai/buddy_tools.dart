@@ -88,10 +88,8 @@ class BuddyTurnTools {
   final BuddyContext _context;
   final _memories = _Proposals<MemoryDraft>(5, (draft) => draft.contentId);
   final _citations = _Proposals<CitationDraft>(5, (draft) => draft.contentId);
-  final _questionProposals = _Proposals<QuestionProposalDraft>(
-    5,
-    (draft) => draft.contentId,
-  );
+  static const _questionLimit = 5;
+  final _questionProposals = <String, QuestionProposalDraft>{};
   final _providedSources = <CitationSource>[];
   GradeAttemptDraft? _gradeResult;
 
@@ -155,70 +153,74 @@ class BuddyTurnTools {
   EmitTool _proposeQuestions() => EmitTool(
     schema: _proposeQuestionsSchema,
     partialList: 'items',
-    execute: (args, _) {
-      final items = (args['items'] as List).cast<ToolArguments>();
-      final turnImages = _context.currentTurnImageHashes;
-      final drafts = <QuestionProposalDraft>[];
-      var dropped = 0;
-      String? firstProblem;
-      for (final item in items) {
-        final stem = (item['stem'] as String).trim();
-        if (stem.isEmpty) {
-          dropped++;
-          firstProblem ??= 'stem 不能为空';
-          continue;
+    validateItem: (item) {
+      if (item['stem'] case final List lines) {
+        if (lines.cast<String>().every((line) => line.trim().isEmpty)) {
+          return 'stem 不能为空';
         }
-        final tags = <String>[
-          if (item['suggested_tags'] case final List raw)
-            for (final tag in raw)
-              if (tag is String && tag.trim().isNotEmpty) tag.trim(),
-        ];
-        final imageHashes = <String>[];
-        String? imageProblem;
-        if (item['image_indices'] case final List rawIndices) {
-          final seen = <int>{};
-          for (final raw in rawIndices) {
-            if (raw is! int || raw < 0 || raw >= turnImages.length) {
-              imageProblem = turnImages.isEmpty
-                  ? '本轮用户消息没有附带图片，image_indices 应省略或为空数组'
-                  : 'image_indices 超出本轮图片范围（0 至 ${turnImages.length - 1}）';
-              break;
-            }
-            if (seen.add(raw)) imageHashes.add(turnImages[raw]);
+      }
+      if (item['image_indices'] case final List indices) {
+        final count = _context.currentTurnImageHashes.length;
+        for (final index in indices.cast<int>()) {
+          if (index >= count) {
+            return count == 0
+                ? 'image_indices 本轮无图，请省略'
+                : 'image_indices 请使用 0 至 ${count - 1}';
           }
         }
-        if (imageProblem != null) {
-          dropped++;
-          firstProblem ??= imageProblem;
-          continue;
-        }
-        // 材料与页码必须成对：只给其中一个时退回本轮材料页，避免拼出“另一份
-        // 材料的第 N 页”。
+      }
+      return null;
+    },
+    execute: (args, _) {
+      final items = (args['items'] as List).cast<ToolArguments>();
+      final before = _questionProposals.length;
+      var duplicates = 0;
+      var overflow = 0;
+      for (final item in items) {
+        final stem = item['stem'];
+        final tags = <String>[
+          if (item['suggested_tags'] case final List raw)
+            for (final tag in raw.cast<String>()) tag.trim(),
+        ];
+        final imageHashes = <String>[
+          if (item['image_indices'] case final List indices)
+            for (final index in indices.cast<int>().toSet())
+              _context.currentTurnImageHashes[index],
+        ];
+        // 材料与页码必须成对，避免拼出另一份材料的页码。
         final materialId = _optionalText(item, 'material_id');
         final pageNo = item['page_no'] as int?;
         final paired = materialId != null && pageNo != null;
-        drafts.add(
-          QuestionProposalDraft(
-            title:
-                _optionalText(item, 'title')?.replaceAll(RegExp(r'\s+'), ' ') ??
-                '',
-            stem: stem,
-            referenceSolution: _optionalText(item, 'reference_solution') ?? '',
-            suggestedTags: tags,
-            materialId: paired ? materialId : _context.material?.id,
-            pageNo: paired ? pageNo : _context.materialPage?.pageNo,
-            imageHashes: imageHashes,
-          ),
+        final draft = QuestionProposalDraft(
+          title:
+              _optionalText(item, 'title')?.replaceAll(RegExp(r'\s+'), ' ') ??
+              '',
+          stem: (stem is List ? stem.join('\n') : stem as String).trim(),
+          referenceSolution: _optionalText(item, 'reference_solution') ?? '',
+          suggestedTags: tags,
+          materialId: paired ? materialId : _context.material?.id,
+          pageNo: paired ? pageNo : _context.materialPage?.pageNo,
+          imageHashes: imageHashes,
         );
+        final id = draft.contentId;
+        if (_questionProposals.containsKey(id)) {
+          duplicates++;
+        } else if (_questionProposals.length >= _questionLimit) {
+          overflow++;
+        } else {
+          _questionProposals[id] = draft;
+        }
       }
-      if (drafts.isEmpty) {
-        return AgentToolResult.invalid(firstProblem ?? 'items 不能为空');
-      }
-      final result = _questionProposals.addAll(drafts);
-      if (dropped > 0 && firstProblem != null) {
-        return result.withNote('已忽略 $dropped 条无效项：$firstProblem');
-      }
-      return result;
+      final count = _questionProposals.length;
+      final summary = [
+        '新增 ${count - before} 题待确认',
+        if (duplicates > 0) '重复 $duplicates 题',
+        if (overflow > 0) '超限 $overflow 题未提案',
+        '本轮剩余 ${_questionLimit - count} 题',
+      ].join('，');
+      return count > before
+          ? AgentToolResult(summary)
+          : AgentToolResult.unchanged(summary);
     },
   );
 
@@ -490,7 +492,7 @@ class BuddyTurnTools {
       text: body,
       memories: _memories.values,
       citations: _citations.values,
-      questionProposals: _questionProposals.values,
+      questionProposals: List.unmodifiable(_questionProposals.values),
       gradeResult: _gradeResult,
       providedSources: List.unmodifiable(_providedSources),
     );
@@ -570,14 +572,16 @@ LlmTool get _proposeQuestionsSchema {
         'items': {
           'type': 'array',
           'minItems': 1,
-          'maxItems': 5,
+          'maxItems': BuddyTurnTools._questionLimit,
           'description': text['tool.propose_questions.items'],
           'items': {
             'type': 'object',
             'properties': {
               'stem': {
-                'type': 'string',
+                'type': ['string', 'array'],
                 'minLength': 1,
+                'minItems': 1,
+                'items': {'type': 'string'},
                 'description': text['tool.propose_questions.stem'],
               },
               'title': {

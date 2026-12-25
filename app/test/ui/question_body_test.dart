@@ -31,6 +31,85 @@ Widget host(
 );
 
 void main() {
+  test('拍照识别的选项可紧邻空位和中文，兼容全半角、数字及旧式回车', () {
+    final rows = QuestionBlocks.parse(
+      '（1）结果是（　）Ａ．甲B.乙Ｃ、丙D.丁\r问题：____[A]1[B]2[C]3',
+    );
+    expect(rows.map((r) => r.marker), [
+      '（1）',
+      'Ａ．',
+      'B.',
+      'Ｃ、',
+      'D.',
+      '问题：',
+      '[A]',
+      '[B]',
+      '[C]',
+    ]);
+    expect(rows.map((r) => r.text), [
+      '结果是（　）',
+      '甲',
+      '乙',
+      '丙',
+      '丁',
+      '____',
+      '1',
+      '2',
+      '3',
+    ]);
+    expect(rows[5].kind, QuestionBlockKind.field);
+    for (final raw in [
+      '选哪个？A.甲C.丙',
+      '参见[A](https://a.cn)和[B](https://b.cn)',
+      '选项为（A）甲（B）乙',
+    ]) {
+      expect(QuestionBlocks.parse(raw).single.text, raw);
+    }
+    final linked = QuestionBlocks.parse(
+      r'A. [甲 B. 图](https://a.cn) B. $x + C. y$',
+    );
+    expect(linked.first.text, '[甲 B. 图](https://a.cn)');
+    expect(linked.last.text, r'$x + C. y$');
+  });
+
+  testWidgets('缩进续行跟随最后一个选项，整组纵排，下一问和普通段落各自独立', (tester) async {
+    const source = '选哪个？ A. 甲 B. 乙\n　续文\n  再续一行\n说明文字\n（2）下一问';
+    final rows = QuestionBlocks.parse(source);
+    expect(rows.map((r) => r.marker), ['', 'A.', 'B.', '', '（2）']);
+    expect(rows[2].text, '乙\n续文\n再续一行');
+    await tester.pumpWidget(host(source, width: 550));
+    expect(
+      tester.getTopLeft(find.text('B.')).dy,
+      greaterThan(tester.getTopLeft(find.text('A.')).dy),
+    );
+    expect(find.text('乙\n续文\n再续一行'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏大字和深色模式下题号、紧排选项与公式都保持原顺序', (tester) async {
+    await tester.pumpWidget(
+      host(
+        '1. 正确的是（）A.甲B.乙C.丙D.丁\n（2）求 \$x_1\$。',
+        width: 230,
+        scale: 2,
+        dark: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tops = [
+      '1.',
+      'A.',
+      'B.',
+      'C.',
+      'D.',
+      '（2）',
+    ].map((s) => tester.getTopLeft(find.text(s)).dy).toList();
+    expect(tops, orderedEquals(tops.toList()..sort()));
+    expect(tops.toSet(), hasLength(tops.length));
+    expect(find.byType(MarkdownText), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('罗马数字小问与选词题的第九个选项按上下文区分', () {
     final rows = QuestionBlocks.parse('H. 西\nI. 北\nJ. 南\nI. 第一部分\nII. 第二部分');
     expect(rows.map((r) => r.kind), [
@@ -40,6 +119,33 @@ void main() {
       QuestionBlockKind.part,
       QuestionBlockKind.part,
     ]);
+  });
+
+  test('表格之后的绝对值题、相邻公式和英语选项各自排版', () {
+    const source =
+        '|x|y|\n|---|---|\n|1|2|\n'
+        r'（1）求 $|x-y|$。A.$|x|$B.$|y|$'
+        '\n'
+        '（2）Choose one. A.look up B.take off C.put on';
+    final rows = QuestionBlocks.parse(source);
+    expect(rows.map((r) => r.marker), [
+      '',
+      '（1）',
+      'A.',
+      'B.',
+      '（2）',
+      'A.',
+      'B.',
+      'C.',
+    ]);
+    expect(rows.first.text, endsWith('|1|2|'));
+    expect(rows[2].text, r'$|x|$');
+    expect(rows.last.text, 'put on');
+    expect(QuestionBlocks.parse('A.name').single.marker, isEmpty);
+    expect(
+      QuestionBlocks.parse('问题|答案\n---|---\n1. 颜色|红色').single.kind,
+      QuestionBlockKind.rich,
+    );
   });
 
   test('嵌套容器内的伪结束符和多行 HTML 表格中的编号保持原样', () {

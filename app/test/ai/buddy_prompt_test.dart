@@ -618,7 +618,111 @@ void main() {
     expect(cleared.memories.single.previous!.validUntil, DateTime.utc(2030));
   });
 
-  test('propose_questions 忽略无效图片索引时返回数量与首个原因', () async {
+  test('分行题干保留空行和代码缩进，跨图顺序与整段题干的去重规则一致', () async {
+    final tools = BuddyTurnTools(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        mode: BuddyMode.chat,
+        currentTurnImageHashes: const ['first', 'second'],
+      ),
+    );
+    const lines = [
+      '阅读程序。',
+      '```py',
+      'if ok:',
+      '    print(1)',
+      '```',
+      '',
+      '（1）写出输出。',
+    ];
+    final result = await _exec(
+      tools,
+      call(proposeQuestionsTool, {
+        'items': [
+          {
+            'stem': lines,
+            'image_indices': [1, 0, 1],
+          },
+          {
+            'stem': lines.join('\n'),
+            'image_indices': [1, 0],
+          },
+        ],
+      }),
+    );
+    expect(result.content, contains('新增 1 题待确认，重复 1 题，本轮剩余 4 题'));
+    final draft = tools.finish('请核对。').questionProposals.single;
+    expect(draft.stem, lines.join('\n'));
+    expect(draft.imageHashes, ['second', 'first']);
+  });
+
+  test('批次混合结构和图片错误时指出原始下标，只补交错项并提示本轮上限', () async {
+    final tools = _tools(BuddyMode.chat);
+    Future<AgentToolResult> propose(List<Object> items) =>
+        _exec(tools, call(proposeQuestionsTool, {'items': items}));
+    final mixed = await propose([
+      {
+        'stem': [' ', ''],
+      },
+      {'stem': '有效题'},
+      {
+        'stem': ['第一行', 2],
+      },
+      {
+        'stem': '图题',
+        'image_indices': [0],
+      },
+      {'stem': '独立题'},
+    ]);
+    expect(mixed.errorCode, isNull);
+    for (final path in [
+      'items[0].stem',
+      'items[2].stem[1]',
+      'items[3].image_indices',
+    ]) {
+      expect(mixed.content, contains(path));
+    }
+    expect(mixed.content, contains('本轮剩余 3 题'));
+    final fixed = await propose([
+      for (final stem in ['甲', '乙', '丙', '丁']) {'stem': stem},
+    ]);
+    expect(fixed.content, contains('新增 3 题待确认，超限 1 题未提案，本轮剩余 0 题'));
+    final again = await propose([
+      {'stem': '甲'},
+    ]);
+    expect(again.madeProgress, isFalse);
+    expect(again.content, contains('重复 1 题'));
+    expect(tools.finish('请核对。').questionProposals.map((e) => e.stem), [
+      '有效题',
+      '独立题',
+      '甲',
+      '乙',
+      '丙',
+    ]);
+  });
+
+  test('无有效题干时整批返回可纠正的原始参数路径', () async {
+    final tools = _tools(BuddyMode.chat);
+    final result = await _exec(
+      tools,
+      call(proposeQuestionsTool, {
+        'items': [
+          {'stem': []},
+          {
+            'stem': [' ', ''],
+          },
+          {'stem': '  '},
+        ],
+      }),
+    );
+    expect(result.errorCode, 'invalid_args');
+    for (var i = 0; i < 3; i++) {
+      expect(result.content, contains('items[$i].stem'));
+    }
+    expect(tools.finish('请补充。').questionProposals, isEmpty);
+  });
+
+  test('propose_questions 忽略无效图片索引时返回数量与原因', () async {
     final tools = _tools(BuddyMode.chat);
     final result = await _exec(
       tools,

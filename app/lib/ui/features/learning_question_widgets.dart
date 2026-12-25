@@ -192,8 +192,7 @@ class QuizQuestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final stem = question.displayStem;
-    final inlineImage =
-        imagePaths.isNotEmpty && !stem.contains('\n') && stem.length <= 60;
+    final body = QuestionBody(title: question.title, stem: stem);
     final reference = question.referenceSolution.trim();
     final origin = originConversationId;
     final attempt = lastAttempt;
@@ -204,30 +203,54 @@ class QuizQuestionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (inlineImage)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: QuestionBody(title: question.title, stem: stem),
-                ),
-                const SizedBox(width: 12),
-                _QuestionImage(path: imagePaths.first, width: 76, height: 76),
-              ],
-            )
+          if (imagePaths.isEmpty)
+            body
           else
-            QuestionBody(title: question.title, stem: stem),
-          if (imagePaths.length > (inlineImage ? 1 : 0)) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final path in imagePaths.skip(inlineImage ? 1 : 0))
-                  _QuestionImage(path: path, width: 104, height: 88),
-              ],
+            LayoutBuilder(
+              builder: (context, box) {
+                const thumbnail = 76.0;
+                const gap = 12.0;
+                final em = MediaQuery.textScalerOf(context)
+                    .scale(theme.text.questionStem.fontSize ?? 16);
+                // 侧排时给题干留出至少十个汉字的行宽。
+                final inline =
+                    box.maxWidth - thumbnail - gap >= 10 * em &&
+                    !stem.contains(RegExp(r'[\r\n]')) &&
+                    stem.length <= 60;
+                final below = imagePaths.skip(inline ? 1 : 0);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (inline)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: body),
+                          const SizedBox(width: gap),
+                          _QuestionImage(
+                            path: imagePaths.first,
+                            width: thumbnail,
+                            height: thumbnail,
+                          ),
+                        ],
+                      )
+                    else
+                      body,
+                    if (below.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final path in below)
+                            _QuestionImage(path: path, width: 104, height: 88),
+                        ],
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
-          ],
           if (question.pageNo != null) ...[
             const SizedBox(height: 8),
             quizButton(

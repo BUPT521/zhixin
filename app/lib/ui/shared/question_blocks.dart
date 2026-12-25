@@ -34,15 +34,23 @@ abstract final class QuestionBlocks {
     r'|[一二三四五六七八九十百]{1,3}[、.．]|\d{1,3}[.．、)）](?!\d))\s*(.*)$',
   );
   static final _romanPair = RegExp(r'^(?:II[.．、)）]|[（(]II[）)])');
+  static const _firstChoice = r'[（(][AＡ][)）]|\[[AＡ]\]|【[AＡ]】|[AＡ][.．、)）]';
   static final _inline = RegExp(
-    r'[？?：:。][ \t　]*(?=(?:[（(][AＡ][)）]|\[A\]|【A】|[AＡ][.．、)）]))',
+    r'(?:[？?：:。]|\.(?=[ \t　])|（[ \t　]*）|\([ \t　]+\)|[_＿]{2,})[ \t　]*'
+    '(?=$_firstChoice)',
   );
   static final _choices = RegExp(
-    r'(?:^|[ \t　]+)([（(][A-OＡ-Ｏ][)）]|\[[A-OＡ-Ｏ]\](?![(\[])|【[A-OＡ-Ｏ]】|[A-OＡ-Ｏ][.．、)）](?![A-Za-z_]))\s*(?=\S)',
+    r'(?:^|[ \t　]+|(?<=[\u3400-\u9fff0-9）】\uFFFC]))'
+    r'([（(][A-OＡ-Ｏ][)）]|\[[A-OＡ-Ｏ]\](?![(\[])|【[A-OＡ-Ｏ]】|[A-OＡ-Ｏ][.．、)）](?!_))\s*(?=\S)',
   );
   static final _protected = RegExp(
-    r'`[^`]*`|\$\$.*?\$\$|\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]',
+    r'`[^`]*`|\$\$.*?\$\$|\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]'
+    r'|!?\[[^\]]*\]\([^)]+\)',
   );
+  static final _attachedEnglish = RegExp(r'^[A-OＡ-Ｏ][.．、)）][A-Za-z]');
+
+  static String _mask(String line) =>
+      line.replaceAllMapped(_protected, (m) => '\uFFFC' * (m.end - m.start));
   static final _caseLabel = RegExp(
     r'^(?:'
     r'(?:材料|给定资料|资料|事件|业务|病例|案例)(?:\s*(?:[一二三四五六七八九十\d]+|[（(][一二三四五六七八九十\d]+[）)]))?'
@@ -113,7 +121,15 @@ abstract final class QuestionBlocks {
   static List<QuestionBlock> _optionLine(String line, String masked) {
     final matches = _choices.allMatches(masked).toList();
     if (matches.isEmpty || matches.first.start != 0) return const [];
-    int value(String marker) => marker.codeUnitAt(marker.length == 3 ? 1 : 0);
+    // A.name 也可能是变量名，紧跟英文时要求同行有连续的其他选项。
+    if (matches.length == 1 && _attachedEnglish.hasMatch(line)) {
+      return const [];
+    }
+    int value(String marker) {
+      final code = marker.codeUnitAt(marker.length == 3 ? 1 : 0);
+      return code >= 0xff21 ? code - 0xfee0 : code;
+    }
+
     final result = <QuestionBlock>[];
     var previous = 0;
     for (final (index, match) in matches.indexed) {
@@ -123,6 +139,7 @@ abstract final class QuestionBlocks {
           ? matches[index + 1].start
           : line.length;
       final content = line.substring(match.end, end).trimRight();
+      if (content.isEmpty) return const [];
       result.add(
         QuestionBlock(QuestionBlockKind.choice, content, marker: marker),
       );
@@ -186,7 +203,7 @@ abstract final class QuestionBlocks {
   }
 
   static List<QuestionBlock> parse(String stem) {
-    final source = stem.replaceAll('\r\n', '\n').split('\n');
+    final source = stem.split(RegExp(r'\r\n?|\n'));
     final result = <QuestionBlock>[];
     final lines = <String>[];
     var kind = QuestionBlockKind.paragraph;
@@ -199,6 +216,46 @@ abstract final class QuestionBlocks {
       lines.clear();
       kind = QuestionBlockKind.paragraph;
       marker = '';
+    }
+
+    void addOptions(List<QuestionBlock> options) {
+      flush();
+      result.addAll(options.take(options.length - 1));
+      // 最后一项可能还有缩进的续行，等读到下一行再结束。
+      kind = QuestionBlockKind.choice;
+      marker = options.last.marker;
+      lines.add(options.last.text);
+    }
+
+    void addLine(String raw) {
+      final line = raw.trim();
+      final part = _part.firstMatch(line);
+      if (part != null) {
+        flush();
+        kind = QuestionBlockKind.part;
+        marker = part[1]!;
+        if (part[2]!.isNotEmpty) lines.add(part[2]!);
+        return;
+      }
+      final label = _label(line);
+      if (label != null) {
+        flush();
+        kind = label.kind;
+        marker = label.match[0]!.trim();
+        if (label.match.end < line.length) {
+          lines.add(line.substring(label.match.end));
+        }
+        if (kind == QuestionBlockKind.bank && lines.isNotEmpty) flush();
+        return;
+      }
+      if (kind == QuestionBlockKind.choice) {
+        if (raw != raw.trimLeft()) {
+          lines.add(raw.trimLeft());
+          return;
+        }
+        flush();
+      }
+      lines.add(raw);
     }
 
     for (var i = 0; i < source.length; i++) {
@@ -242,6 +299,15 @@ abstract final class QuestionBlocks {
         final begin = i;
         i++;
         while (i + 1 < source.length && source[i + 1].contains('|')) {
+          final next = source[i + 1].trimLeft();
+          // 表格后的题目可能也含有绝对值、逻辑或等竖线。
+          if (!next.startsWith('|') &&
+              (line.startsWith('|') || !_mask(next).contains('|')) &&
+              (_part.hasMatch(next) ||
+                  _label(next) != null ||
+                  _choices.matchAsPrefix(next) != null)) {
+            break;
+          }
           i++;
         }
         result.add(
@@ -254,10 +320,7 @@ abstract final class QuestionBlocks {
       }
 
       // 用等长占位串查找选项位置，显示时仍截取原文。
-      final masked = line.replaceAllMapped(
-        _protected,
-        (m) => 'x' * (m.end - m.start),
-      );
+      final masked = _mask(line);
       final inline = _inline.firstMatch(masked);
       if (inline != null) {
         final nested = _optionLine(
@@ -266,18 +329,8 @@ abstract final class QuestionBlocks {
         );
         if (nested.length > 1) {
           flush();
-          final intro = line.substring(0, inline.start + 1).trimRight();
-          final prefix = _part.firstMatch(intro);
-          result.add(
-            prefix == null
-                ? QuestionBlock(QuestionBlockKind.paragraph, intro)
-                : QuestionBlock(
-                    QuestionBlockKind.part,
-                    prefix[2]!,
-                    marker: prefix[1]!,
-                  ),
-          );
-          result.addAll(nested);
+          addLine(line.substring(0, inline.end).trimRight());
+          addOptions(nested);
           continue;
         }
       }
@@ -292,30 +345,10 @@ abstract final class QuestionBlocks {
           ? const <QuestionBlock>[]
           : _optionLine(line, masked);
       if (options.isNotEmpty) {
-        flush();
-        result.addAll(options);
+        addOptions(options);
         continue;
       }
-      final part = _part.firstMatch(line);
-      if (part != null) {
-        flush();
-        kind = QuestionBlockKind.part;
-        marker = part[1]!;
-        if (part[2]!.isNotEmpty) lines.add(part[2]!);
-        continue;
-      }
-      final label = _label(line);
-      if (label != null) {
-        flush();
-        kind = label.kind;
-        marker = label.match[0]!.trim();
-        if (label.match.end < line.length) {
-          lines.add(line.substring(label.match.end));
-        }
-        if (kind == QuestionBlockKind.bank && lines.isNotEmpty) flush();
-        continue;
-      }
-      lines.add(raw);
+      addLine(raw);
     }
     flush();
     return result;

@@ -154,6 +154,15 @@ class QuestionContent extends StatelessWidget {
   }
 }
 
+const _optionPadding = EdgeInsets.symmetric(horizontal: 6, vertical: 2);
+
+TextStyle _labelStyle(TextStyle style, {required bool option}) =>
+    style.copyWith(
+      fontWeight: FontWeight.w600,
+      fontFeatures: const [FontFeature.tabularFigures()],
+      fontSize: option ? (style.fontSize ?? 14) * .88 : style.fontSize,
+    );
+
 /// 小问、说话人和题设标签采用悬挂缩进，标签较长时另起一行。
 class QuestionLabeledLine extends StatelessWidget {
   const QuestionLabeledLine({
@@ -175,20 +184,17 @@ class QuestionLabeledLine extends StatelessWidget {
     final theme = context.zhixin;
     final text = Text(
       label,
-      style: style.copyWith(
+      style: _labelStyle(style, option: option).copyWith(
         color: option
             ? theme.colors.onPrimaryContainer
             : field
             ? theme.colors.onSurface
             : theme.colors.primary,
-        fontWeight: FontWeight.w600,
-        fontFeatures: const [FontFeature.tabularFigures()],
-        fontSize: option ? (style.fontSize ?? 14) * .88 : style.fontSize,
       ),
     );
     final heading = option
         ? Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            padding: _optionPadding,
             decoration: BoxDecoration(
               color: theme.colors.primaryContainer,
               borderRadius: theme.radius.tag,
@@ -237,16 +243,28 @@ class QuestionChoices extends StatelessWidget {
         final em = MediaQuery.textScalerOf(context).scale(style.fontSize ?? 16);
         final gap = theme.space.md;
         final half = (box.maxWidth - gap) / 2;
+        final labelStyle = _labelStyle(style, option: true);
+        double width(String value, TextStyle font) => TextPainter.computeWidth(
+          text: TextSpan(text: value, style: font),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+        );
+
+        bool fits(QuestionBlock item) {
+          if (item.text.contains('\n') || QuestionBlocks.hasMarkup(item.text)) {
+            return false;
+          }
+          final label =
+              width(item.marker, labelStyle) + _optionPadding.horizontal;
+          return label + theme.space.tight + width(item.text, style) <= half;
+        }
+
         final two =
             choices.length >= 2 &&
             box.hasBoundedWidth &&
             half >= em * 8 &&
-            choices.every(
-              (e) =>
-                  !e.text.contains('\n') &&
-                  !QuestionBlocks.hasMarkup(e.text) &&
-                  (e.marker.length + e.text.length + 1) * em <= half,
-            );
+            choices.every(fits);
         return Wrap(
           spacing: gap,
           runSpacing: theme.space.tight,
