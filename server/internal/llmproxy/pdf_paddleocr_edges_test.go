@@ -225,7 +225,7 @@ func TestPaddleOCRTextEdges(t *testing.T) {
 	// 嵌套表格、混合大小写、tbody/div 包装、br/script/style/p/li。
 	input := fmt.Sprintf("# 标题\n\n<TABLE><tbody><div><tr><th>列A</th><th>列B</th></tr><tr><td>第一<br>行<script>bad()</script><style>x{}</style></td><td><p>一</p><li>二</li></td></tr></div></tbody></TABLE>\n\n\n结束")
 	got := paddleOCRReadableText(input)
-	want := "标题\n\n列A | 列B\n第一 行 | 一 二\n\n结束"
+	want := "# 标题\n\n<table><tbody><tr><th>列A</th><th>列B</th></tr><tr><td>第一<br>行</td><td>一 二</td></tr></tbody></table>\n\n结束"
 	if got != want {
 		t.Fatalf("期望:\n%s\n得到:\n%s", want, got)
 	}

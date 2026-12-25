@@ -128,11 +128,15 @@ void main() {
     navigator.currentState!.pop();
     await finishTransition(tester);
 
-    // PDF 材料：多出精细解析这一页与按范围解析；点范围入口先要登录。
+    // PDF 材料：文字较少时正文区状态条与更多菜单都提供精细解析入口，点范围入口先要登录。
     await pushDetail(tester, navigator, pdfId);
     await pumpUntil(tester, find.text('PDF 的第一页轻量正文。'));
+    expect(
+      find.byKey(const ValueKey('material-pdf-page-state-sparse')),
+      findsOneWidget,
+    );
     await openMoreMenu(tester);
-    expect(find.text('精细解析这一页'), findsOneWidget);
+    expect(find.text('精细解析这一页'), findsNWidgets(2));
     expect(find.text('按范围精细解析与进度'), findsOneWidget);
     expect(find.text('更正这一页'), findsOneWidget);
     await tester.tap(find.text('按范围精细解析与进度'));

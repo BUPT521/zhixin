@@ -1,12 +1,23 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
+import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../app_scope.dart';
+import '../../domain/rules/pdf_page_state.dart';
 import '../design/theme.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_glass.dart';
+import '../design/zhixin_segmented.dart';
+import '../design/zhixin_toast.dart';
+import '../shared/image_preview.dart' show CachedImageFile, showImagePreview;
+import '../shared/markdown_extensions.dart';
+import '../shared/markdown_text.dart';
 import '../shared/workspace_widgets.dart';
 
 /// 阅读页页首：细体等宽的大号页码“41 / 120 页”，右侧是引用的核对状态。
@@ -19,6 +30,7 @@ class MaterialPageHeading extends StatelessWidget {
     required this.pageNo,
     required this.totalPages,
     this.citationVerified,
+    this.trailing,
     this.caption,
     this.unit = '页',
   });
@@ -26,6 +38,9 @@ class MaterialPageHeading extends StatelessWidget {
   final int pageNo;
   final int totalPages;
   final bool? citationVerified;
+
+  /// 未带引用核对状态时放在页码右侧的辅助标签（例如 PDF 的文字状态）。
+  final Widget? trailing;
 
   /// 如“引用原文”“搜索命中的原文”或本次学习步骤的标题；为空时不写。
   final String? caption;
@@ -88,6 +103,9 @@ class MaterialPageHeading extends StatelessWidget {
                 icon: verified ? FLucideIcons.check : FLucideIcons.circleAlert,
                 animated: false,
               ),
+            ] else if (trailing != null) ...[
+              SizedBox(width: theme.space.sm),
+              trailing!,
             ],
           ],
         ),
@@ -430,5 +448,531 @@ class _ScrubThumbShape extends SliderComponentShape {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
+  }
+}
+
+/// PDF 阅读视图模式：在原件页面与已提取/解析的正文之间切换。
+enum PdfReadMode { original, text }
+
+/// PDF 原件与正文的切换栏。
+class PdfModeBar extends StatelessWidget {
+  const PdfModeBar({super.key, required this.mode, required this.onChanged});
+
+  final PdfReadMode mode;
+  final ValueChanged<PdfReadMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ZhixinSegmented<PdfReadMode>(
+      key: const ValueKey('material-pdf-mode-switcher'),
+      segments: const [
+        ZhixinSegment(
+          value: PdfReadMode.original,
+          label: '原件',
+          icon: FLucideIcons.fileText,
+        ),
+        ZhixinSegment(
+          value: PdfReadMode.text,
+          label: '正文',
+          icon: FLucideIcons.alignLeft,
+        ),
+      ],
+      selected: mode,
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// 根据 PDF 文本状态返回页首右侧的精简状态标签；正常文字不额外占位。
+Widget? pdfPageStatusTag(PdfPageTextAssessment assessment) =>
+    switch (assessment.state) {
+      PdfPageTextState.empty => const StatusTag(
+        '无文字',
+        key: ValueKey('material-pdf-status-tag'),
+        tone: TagTone.muted,
+        icon: FLucideIcons.scanText,
+        animated: false,
+      ),
+      PdfPageTextState.sparse => switch (assessment.sparseReason) {
+        PdfSparseReason.garbled => const StatusTag(
+          '异常字符',
+          key: ValueKey('material-pdf-status-tag'),
+          tone: TagTone.attention,
+          icon: FLucideIcons.triangleAlert,
+          animated: false,
+        ),
+        PdfSparseReason.formulaDense => const StatusTag(
+          '公式较密',
+          key: ValueKey('material-pdf-status-tag'),
+          tone: TagTone.attention,
+          icon: FLucideIcons.sigma,
+          animated: false,
+        ),
+        PdfSparseReason.shortText || null => const StatusTag(
+          '文字较少',
+          key: ValueKey('material-pdf-status-tag'),
+          tone: TagTone.attention,
+          icon: FLucideIcons.alignLeft,
+          animated: false,
+        ),
+      },
+      PdfPageTextState.normal => null,
+    };
+
+/// PDF 空文字与文字较少/存疑两种状态的状态条，集中承载精细解析与切回原件入口。
+class PdfPageStateBanner extends StatelessWidget {
+  const PdfPageStateBanner({
+    super.key,
+    required this.assessment,
+    required this.hasLocalPdf,
+    required this.missingLocalPdf,
+    required this.showingOriginal,
+    required this.refining,
+    required this.onRefine,
+    this.onRefineRange,
+    this.onViewOriginal,
+  });
+
+  final PdfPageTextAssessment assessment;
+  final bool hasLocalPdf;
+  final bool missingLocalPdf;
+  final bool showingOriginal;
+  final bool refining;
+  final VoidCallback? onRefine;
+  final VoidCallback? onRefineRange;
+  final VoidCallback? onViewOriginal;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final isEmpty = assessment.isEmpty;
+    final background = isEmpty
+        ? colors.surfaceContainerHigh
+        : colors.attentionContainer;
+    final foreground = isEmpty ? colors.onSurface : colors.onAttentionContainer;
+    final secondaryText = isEmpty
+        ? colors.onSurfaceVariant
+        : colors.onAttentionContainer.withValues(alpha: 0.86);
+    final icon = isEmpty
+        ? FLucideIcons.scanText
+        : switch (assessment.sparseReason) {
+            PdfSparseReason.garbled => FLucideIcons.triangleAlert,
+            PdfSparseReason.formulaDense => FLucideIcons.sigma,
+            PdfSparseReason.shortText || null => FLucideIcons.alignLeft,
+          };
+    final title = isEmpty
+        ? '这一页还没有原文。'
+        : switch (assessment.sparseReason) {
+            PdfSparseReason.garbled => '本页含异常字符，可能存在乱码',
+            PdfSparseReason.formulaDense => '本页公式符号较多',
+            PdfSparseReason.shortText || null =>
+              assessment.charCount == 0
+                  ? '本页正文文字极少'
+                  : '本页文字较少（${assessment.charCount} 字）',
+          };
+    final description = isEmpty
+        ? hasLocalPdf
+              ? '当前可直接浏览原件；需要查找、复制或引用时可精细解析。'
+              : missingLocalPdf
+              ? '本机暂未找到原件文件，联网后可精细解析以补全文字。'
+              : '本页尚未提取到文字，可发起精细解析识别内容。'
+        : switch (assessment.sparseReason) {
+            PdfSparseReason.garbled => '轻量提取结果可能失真，建议对照原件或精细解析。',
+            PdfSparseReason.formulaDense => '轻量提取可能丢失公式与版面结构，建议对照原件或精细解析。',
+            PdfSparseReason.shortText ||
+            null => '可能仅提取了页眉、页码或图注；对照原件确认后可精细解析补全。',
+          };
+    return DecoratedBox(
+      key: ValueKey(
+        isEmpty
+            ? 'material-pdf-page-state-empty'
+            : 'material-pdf-page-state-sparse',
+      ),
+      decoration: ShapeDecoration(
+        color: background,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(theme.space.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(icon, size: 18, color: foreground),
+                ),
+                SizedBox(width: theme.space.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.text.bodyMedium.copyWith(
+                          color: foreground,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        description,
+                        style: theme.text.bodySmall.copyWith(
+                          color: secondaryText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(height: theme.space.sm),
+            Wrap(
+              spacing: theme.space.sm,
+              runSpacing: theme.space.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                forui.FButton(
+                  key: const ValueKey('material-refine-page-button'),
+                  variant: forui.FButtonVariant.secondary,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: refining ? null : onRefine,
+                  prefix: const Icon(FLucideIcons.scanText, size: 16),
+                  child: const Text('精细解析这一页'),
+                ),
+                if (hasLocalPdf && !showingOriginal && onViewOriginal != null)
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: onViewOriginal,
+                    child: const Text('查看原件'),
+                  ),
+                if (isEmpty && onRefineRange != null)
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: refining ? null : onRefineRange,
+                    child: const Text('按范围解析'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// PDF 正常文字状态下的页尾轻提示：不打断正文阅读，仍保留便捷解析入口。
+class PdfNormalFooter extends StatelessWidget {
+  const PdfNormalFooter({
+    super.key,
+    required this.assessment,
+    required this.refining,
+    required this.onRefine,
+    this.onRefineRange,
+  });
+
+  final PdfPageTextAssessment assessment;
+  final bool refining;
+  final VoidCallback? onRefine;
+  final VoidCallback? onRefineRange;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return Column(
+      key: const ValueKey('material-pdf-page-state-normal'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        HairlineDivider(color: colors.outlineVariant),
+        SizedBox(height: theme.space.sm),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: theme.space.sm,
+          runSpacing: theme.space.xs,
+          children: [
+            Text(
+              '共 ${assessment.charCount} 字 · 排版、表格或公式有误时可重新识别',
+              style: theme.text.bodySmall.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+            Wrap(
+              spacing: theme.space.xs,
+              runSpacing: theme.space.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                forui.FButton(
+                  key: const ValueKey('material-refine-page-button'),
+                  variant: forui.FButtonVariant.ghost,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: refining ? null : onRefine,
+                  prefix: const Icon(FLucideIcons.scanText, size: 15),
+                  child: const Text('精细解析这一页'),
+                ),
+                if (onRefineRange != null)
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: refining ? null : onRefineRange,
+                    child: const Text('按范围'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+final RegExp _assetUriPattern = RegExp(r'^(?:zhixin-)?asset:([0-9a-f]{64})$');
+
+/// 从材料正文的 Markdown 或 HTML 图片地址中提取本机内容寻址哈希。
+@visibleForTesting
+String? parseMaterialAssetHash(String url) {
+  final match = _assetUriPattern.firstMatch(url.trim());
+  return match?.group(1);
+}
+
+/// 材料正文的 Markdown 渲染：复用回答区同一套公式、表格、容器、引用与代码渲染，
+/// 并按阅读字号（17sp / 1.75）等比抬高各级标题，同时安全处理图片语法。
+class MaterialMarkdownBody extends StatelessWidget {
+  const MaterialMarkdownBody(this.content, {super.key, this.onOpenOriginal});
+
+  final String content;
+
+  /// 正文里的相对路径图片（如 OCR 语法中的 `imgs/...`）无法直接取图时，点击可切到 PDF 原件。
+  final VoidCallback? onOpenOriginal;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final baseMdTheme = GptMarkdownTheme.of(context);
+    final readingMdTheme = baseMdTheme.copyWith(
+      h1: baseMdTheme.h1?.copyWith(fontSize: 23),
+      h2: baseMdTheme.h2?.copyWith(fontSize: 20),
+      h3: baseMdTheme.h3?.copyWith(fontSize: 18),
+      h4: baseMdTheme.h4?.copyWith(fontSize: 17),
+      h5: baseMdTheme.h5?.copyWith(fontSize: 16),
+      h6: baseMdTheme.h6?.copyWith(fontSize: 15),
+    );
+    return GptMarkdownTheme(
+      gptThemeData: readingMdTheme,
+      child: MarkdownText(
+        content,
+        textStyle: theme.text.materialBody.copyWith(
+          color: theme.colors.onSurface,
+        ),
+        htmlTags: zhixinMaterialHtmlTags,
+        imageBuilder: _buildMaterialImage,
+      ),
+    );
+  }
+
+  Widget _buildMaterialImage(
+    BuildContext context,
+    String url,
+    double? width,
+    double? height,
+  ) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final trimmed = url.trim();
+    final assetHash = parseMaterialAssetHash(trimmed);
+    if (assetHash != null) {
+      final path = AppScope.maybeOf(context)?.paths.resolveAsset(assetHash);
+      if (path != null) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Semantics(
+            image: true,
+            button: true,
+            label: '材料插图，点按查看原图',
+            child: GestureDetector(
+              onTap: () => showImagePreview(context, path),
+              child: ClipRSuperellipse(
+                borderRadius: theme.radius.control,
+                child: CachedImageFile(
+                  path: path,
+                  builder: (context, revision) => Image.file(
+                    File(path),
+                    key: ValueKey('$path#$revision'),
+                    width: width,
+                    height: height,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stack) => _figurePlaceholder(
+                      context,
+                      title: '插图未保存到本机',
+                      subtitle: null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Semantics(
+          button: true,
+          label: '外链图片未自动加载，点击打开',
+          child: GestureDetector(
+            onTap: () => _openExternalImage(context, uri),
+            child: PressFeedback.dim(
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: colors.surfaceContainerHigh,
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: theme.radius.control,
+                  ),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: theme.space.md,
+                    vertical: theme.space.sm,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        FLucideIcons.externalLink,
+                        size: 16,
+                        color: colors.primary,
+                      ),
+                      SizedBox(width: theme.space.xs),
+                      Flexible(
+                        child: Text(
+                          '外链图片：点击打开',
+                          style: theme.text.bodySmall.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final name = _displayImageName(trimmed);
+    return _figurePlaceholder(context, title: '文档插图', subtitle: name);
+  }
+
+  Widget _figurePlaceholder(
+    BuildContext context, {
+    required String title,
+    required String? subtitle,
+  }) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final openOriginal = onOpenOriginal;
+    final card = DecoratedBox(
+      decoration: ShapeDecoration(
+        color: colors.surfaceContainerHigh,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: theme.radius.control,
+          side: BorderSide(color: colors.outlineVariant, width: 0.75),
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.md,
+          vertical: theme.space.sm,
+        ),
+        child: Row(
+          children: [
+            Icon(FLucideIcons.image, size: 18, color: colors.onSurfaceVariant),
+            SizedBox(width: theme.space.sm),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.text.bodySmall.copyWith(
+                      color: colors.onSurface,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle != null && subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.caption.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (openOriginal != null) ...[
+              SizedBox(width: theme.space.sm),
+              Text(
+                '查看原件',
+                style: theme.text.labelCompact.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: openOriginal == null
+          ? card
+          : Semantics(
+              button: true,
+              label: '$title，点按查看原件',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: openOriginal,
+                child: PressFeedback.dim(child: card),
+              ),
+            ),
+    );
+  }
+
+  static String? _displayImageName(String raw) {
+    if (raw.isEmpty || raw.startsWith('data:')) return null;
+    final clean = raw.split('?').first.split('#').first;
+    final base = p.posix.basename(clean.replaceAll('\\', '/')).trim();
+    if (base.isEmpty || base == '.' || base == '/') return null;
+    return base;
+  }
+
+  static Future<void> _openExternalImage(BuildContext context, Uri uri) async {
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && context.mounted) {
+        showToast(context, '没有可以打开这个链接的应用');
+      }
+    } catch (_) {
+      if (context.mounted) showToast(context, '没有可以打开这个链接的应用');
+    }
   }
 }

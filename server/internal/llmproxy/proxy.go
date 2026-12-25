@@ -164,6 +164,9 @@ func (p *Proxy) UpdatePDF(cfg config.LLMConfig) {
 		if spec.model != "" {
 			attrs = append(attrs, "model", spec.model)
 		}
+		if spec.format != "" {
+			attrs = append(attrs, "format", spec.format)
+		}
 		p.log.Info("pdf parser profile configured", attrs...)
 	}
 }

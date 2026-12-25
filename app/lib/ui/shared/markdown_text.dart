@@ -231,6 +231,9 @@ class MarkdownText extends StatelessWidget {
     super.key,
     this.streaming = false,
     this.large = false,
+    this.textStyle,
+    this.htmlTags,
+    this.imageBuilder,
     this.phase,
     this.settling = false,
     this.fadeBudget,
@@ -246,6 +249,15 @@ class MarkdownText extends StatelessWidget {
   /// 完整回答用大一号的正文，长讲解在手机上不会太密；短摘要仍用正文尺寸。
   final bool large;
 
+  /// 自定义正文字号与样式；为空时按 [large] 取主题里的正文档位。
+  final TextStyle? textStyle;
+
+  /// 自定义 HTML 标签表；为空时使用禁止 `img` 与 `svg` 的 [zhixinHtmlTags]。
+  final Map<String, HtmlTag?>? htmlTags;
+
+  /// 自定义图片构建器；为空时继续使用不发起静默网络请求的占位。
+  final ImageBuilder? imageBuilder;
+
   /// 生成中的回答阶段；当正文已出现但模型临时转入查阅资料时给出温和提示。
   final AnswerPhase? phase;
 
@@ -256,7 +268,10 @@ class MarkdownText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final textStyle = large ? theme.text.bodyLarge : theme.text.bodyMedium;
+    final resolvedTextStyle =
+        textStyle ?? (large ? theme.text.bodyLarge : theme.text.bodyMedium);
+    final resolvedHtmlTags = htmlTags ?? zhixinHtmlTags;
+    final resolvedImageBuilder = imageBuilder ?? _blockedImage;
     // 选择区在生成中也套上：Flutter 的 Text 在有没有选择区时会搭出不同的
     // 结构，收尾时才套会让每一段都换掉渲染对象、重新排版。正文按段缓存，
     // 每个分片只有尾段的选区片段重新注册，前面的段不受影响。
@@ -271,9 +286,9 @@ class MarkdownText extends StatelessWidget {
         onFootnoteTap: (number, body) =>
             _showFootnoteSheet(context, number, body),
         config: GptMarkdownConfig(
-          style: textStyle,
+          style: resolvedTextStyle,
           html: true,
-          htmlTags: zhixinHtmlTags,
+          htmlTags: resolvedHtmlTags,
           inlinePatterns: zhixinInlinePatterns,
           blockComponents: zhixinBlockComponents,
           inlineLatexBuilder: _inlineFormula,
@@ -283,7 +298,7 @@ class MarkdownText extends StatelessWidget {
           blockQuoteBuilder: _blockQuote,
           alertBuilder: _alert,
           checkboxBuilder: _taskCheckbox,
-          imageBuilder: _blockedImage,
+          imageBuilder: resolvedImageBuilder,
           onLinkTap: (url, _) => _openLink(context, url),
         ),
       ),
@@ -611,7 +626,7 @@ class MarkdownText extends StatelessWidget {
                   style: theme.text.bodyMedium,
                   useDollarSignsForLatex: true,
                   html: true,
-                  htmlTags: zhixinHtmlTags,
+                  htmlTags: htmlTags ?? zhixinHtmlTags,
                   inlinePatterns: zhixinInlinePatterns,
                   blockComponents: zhixinBlockComponents,
                   inlineLatexBuilder: _inlineFormula,
@@ -622,7 +637,7 @@ class MarkdownText extends StatelessWidget {
                   blockQuoteBuilder: _blockQuote,
                   alertBuilder: _alert,
                   checkboxBuilder: _taskCheckbox,
-                  imageBuilder: _blockedImage,
+                  imageBuilder: imageBuilder ?? _blockedImage,
                   onLinkTap: (url, _) => _openLink(context, url),
                 ),
               ),

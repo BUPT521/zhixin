@@ -25,6 +25,20 @@ final Map<String, HtmlTag?> zhixinHtmlTags = Map<String, HtmlTag?>.unmodifiable(
   },
 );
 
+/// 材料阅读页共用的安全 HTML 标签表。
+///
+/// 在 [zhixinHtmlTags] 的基础上保留 `MarkdownHtml.defaults` 的 `img` 规则，
+/// 交由材料阅读页自己的 `imageBuilder` 处理：本机内容寻址附件直接加载，外链
+/// 图片仍不发起静默请求，OCR 语法中的相对路径图片则显示为引导查看原件的占位。
+/// `svg` 继续禁用，保持顶层唯一引用以免破坏分段缓存。
+final Map<String, HtmlTag?> zhixinMaterialHtmlTags =
+    Map<String, HtmlTag?>.unmodifiable(<String, HtmlTag?>{
+      'svg': null,
+      'kbd': const HtmlTag.inline(_buildKbdSpan, true),
+      'summary': const HtmlTag.block(),
+      'details': const HtmlTag.block(_buildHtmlDetailsBlock),
+    });
+
 final InlinePattern _superscriptPattern = InlinePattern(
   pattern: RegExp(r'(?<!\[|\^)\^(?!\s)[^\^\s\[\]\n]{1,24}\^(?!\^)'),
   builder: _buildSuperscriptSpan,

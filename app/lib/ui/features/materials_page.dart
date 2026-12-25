@@ -17,6 +17,7 @@ import '../../application/material_service.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/server_models.dart' show ServerProblem;
 import '../../domain/models/write_result.dart';
+import '../../domain/rules/pdf_page_state.dart';
 import '../../domain/rules/search_terms.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
@@ -25,6 +26,7 @@ import '../shared/live_view.dart';
 import '../shared/refine_notice.dart';
 import 'material_find_controller.dart';
 import 'material_page_widgets.dart';
+import 'material_pdf_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
 import '../shared/undo_feedback.dart';
@@ -128,6 +130,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   bool _askOpen = false;
   bool _refiningPage = false;
 
+  /// 本机 PDF 原件可用状态；按内容哈希异步检查，不阻塞首帧构建。
+  String? _checkedPdfHash;
+  String? _localPdfPath;
+  int? _pdfOriginalPageCount;
+
+  /// 用户手动切换过的 PDF 阅读模式；为空时按当前页文字状态自动选择。
+  PdfReadMode? _pdfModeOverride;
+
   /// 已经写进 `material.last_read_page` 的页码，避免同一页反复写。
   String? _markedMaterialId;
   int? _markedPageNo;
@@ -205,6 +215,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (!mounted) return;
     final match = _find.current;
     if (match == null) return;
+    if (_pdfModeOverride == PdfReadMode.original) {
+      setState(() => _pdfModeOverride = PdfReadMode.text);
+    }
     if (match.pageNo == _pageNo) return;
     _commitPage(match.pageNo);
   }
@@ -215,9 +228,66 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       _materialNotice = null;
       _pagesNotice = null;
       _originsNotice = null;
+      _checkedPdfHash = null;
       _subscribe();
     });
     _loadOrigins();
+  }
+
+  void _checkLocalPdf(Material? material) {
+    final hash = material?.sourceKind == MaterialSourceKind.pdf
+        ? material?.sourceFileHash?.trim()
+        : null;
+    if (hash == null || hash.isEmpty) {
+      if (_checkedPdfHash != null || _localPdfPath != null) {
+        _checkedPdfHash = null;
+        _localPdfPath = null;
+        _pdfOriginalPageCount = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      }
+      return;
+    }
+    if (_checkedPdfHash == hash) return;
+    _checkedPdfHash = hash;
+    final resolved = AppScope.of(context).paths.resolveAsset(hash);
+    unawaited(() async {
+      final exists = await File(resolved).exists();
+      if (!mounted || _checkedPdfHash != hash) return;
+      final nextPath = exists ? resolved : null;
+      if (nextPath != _localPdfPath) {
+        setState(() => _localPdfPath = nextPath);
+      }
+    }());
+  }
+
+  void _setPdfMode(PdfReadMode mode) {
+    if (_pdfModeOverride == mode) return;
+    setState(() => _pdfModeOverride = mode);
+    _scrollToTop();
+  }
+
+  void _onPdfPageCount(int count) {
+    if (count < 1 || _pdfOriginalPageCount == count) return;
+    setState(() => _pdfOriginalPageCount = count);
+  }
+
+  Future<void> _openPdfFullscreen(
+    Material material,
+    String filePath,
+    int pageNo,
+    int total,
+  ) async {
+    final returned = await showMaterialPdfViewer(
+      context,
+      filePath: filePath,
+      title: material.title,
+      initialPage: pageNo,
+    );
+    if (!mounted || returned == null) return;
+    final next = returned.clamp(1, total);
+    if (next != _pageNo) _commitPage(next);
   }
 
   void _clearMaterialNotice() =>
@@ -720,7 +790,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     return LiveView<Material?>(
       stream: _materialStream,
       onError: _reportMaterialFailure,
-      onData: (_) => _clearMaterialNotice(),
+      onData: (material) {
+        _clearMaterialNotice();
+        _checkLocalPdf(material);
+      },
       builder: (context, material, loading) => DetailScaffold(
         safeBottom: false,
         primaryScrollController: _scroll,
@@ -817,7 +890,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         ],
       );
     }
-    if (all.isEmpty) {
+    final isPdf = material.sourceKind == MaterialSourceKind.pdf;
+    final hasLocalPdf = isPdf && _localPdfPath != null;
+    if (all.isEmpty && !hasLocalPdf) {
       final isDocx = material.sourceKind == MaterialSourceKind.docx;
       return ListView(
         padding: _topInsets(context, theme),
@@ -844,7 +919,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         ],
       );
     }
-    final total = _totalPages(all, material);
+    final total = _totalPages(
+      all,
+      material,
+      pdfPageCount: _pdfOriginalPageCount,
+    );
     final pageNo = (_pageNo ?? 1).clamp(1, total);
     final page = all.where((item) => item.pageNo == pageNo).firstOrNull;
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
@@ -956,7 +1035,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  /// 一页正文：页首大号页码与核对状态，下面是 17 号正文，不套卡片。
+  /// 一页正文：页首大号页码与状态标签，PDF 支持原件/正文切换与三类文字状态区分。
   Widget _pageView(
     BuildContext context,
     ZhixinTheme theme,
@@ -968,6 +1047,18 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final content = page?.content ?? '';
     final hasContent = content.trim().isNotEmpty;
     final imageHash = page?.imageHash?.trim() ?? '';
+    final isPdf = material.sourceKind == MaterialSourceKind.pdf;
+    final isMarkdownSource =
+        isPdf ||
+        material.sourceKind == MaterialSourceKind.markdown ||
+        material.sourceKind == MaterialSourceKind.manual;
+    final localPdfPath = isPdf ? _localPdfPath : null;
+    final hasLocalPdf = localPdfPath != null;
+    final missingLocalPdf =
+        isPdf &&
+        !hasLocalPdf &&
+        (material.sourceFileHash?.trim().isNotEmpty ?? false);
+    final assessment = isPdf ? assessPdfPageText(content) : null;
     final citationRange = _citationRange(content, widget.citationQuote);
     final needsCitationNotice =
         widget.citationVerified == false && citationRange == null;
@@ -975,7 +1066,21 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final contentSpans = needsSpans
         ? _spansFor(theme, pageNo, content, citationRange)
         : null;
+    final effectivePdfMode = !hasLocalPdf
+        ? PdfReadMode.text
+        : _pdfModeOverride ??
+              ((citationRange != null ||
+                      widget.citationVerified != null ||
+                      _find.hasQuery)
+                  ? PdfReadMode.text
+                  : ((assessment?.isEmpty ?? true)
+                        ? PdfReadMode.original
+                        : PdfReadMode.text));
+    final showingOriginal =
+        hasLocalPdf && effectivePdfMode == PdfReadMode.original;
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
+    final onRefine = page == null ? null : () => _refinePage(material, page);
+    final onRefineRange = total > 1 ? () => _showRange(material) : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -994,6 +1099,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           pageNo: pageNo,
           totalPages: total,
           citationVerified: widget.citationVerified,
+          trailing: assessment == null ? null : pdfPageStatusTag(assessment),
           // 笔记也是材料的一种来源：页首写明类型，正文仍按页码定位与引用。
           caption:
               widget.stepTitle ??
@@ -1011,17 +1117,26 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
             ),
           ),
-        if (material.sourceKind == MaterialSourceKind.manual &&
-            page != null &&
-            page.imageHashes.isNotEmpty)
+        if (hasLocalPdf)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: PdfModeBar(mode: effectivePdfMode, onChanged: _setPdfMode),
+          ),
+        if (isPdf && assessment != null && !assessment.isNormal)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: QuizAttemptImages(hashes: page.imageHashes, label: '查看笔记图片'),
-          )
-        else if (imageHash.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: _pageImage(context, theme, pageNo, imageHash),
+            child: PdfPageStateBanner(
+              assessment: assessment,
+              hasLocalPdf: hasLocalPdf,
+              missingLocalPdf: missingLocalPdf,
+              showingOriginal: showingOriginal,
+              refining: _refiningPage,
+              onRefine: onRefine,
+              onRefineRange: onRefineRange,
+              onViewOriginal: hasLocalPdf
+                  ? () => _setPdfMode(PdfReadMode.original)
+                  : null,
+            ),
           ),
         if (needsCitationNotice)
           Padding(
@@ -1033,49 +1148,95 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
             ),
           ),
-        if (hasContent) ...[
+        if (showingOriginal) ...[
           const SizedBox(height: 12),
-          SelectionArea(
-            child: _pageText(theme, pageNo, content, spans: contentSpans),
+          MaterialPdfPageView(
+            filePath: localPdfPath,
+            pageNo: pageNo,
+            onPageCount: _onPdfPageCount,
+            onTap: () =>
+                _openPdfFullscreen(material, localPdfPath, pageNo, total),
           ),
-        ] else if (imageHash.isEmpty) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Text(
-            '这一页还没有原文。',
-            style: theme.text.bodyMedium.copyWith(
+            '点按原件可全屏缩放阅读',
+            textAlign: TextAlign.center,
+            style: theme.text.caption.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),
           ),
-          if (material.sourceKind == MaterialSourceKind.pdf &&
-              page != null) ...[
-            if (_suggestPdfRefinement(page.content))
-              const Text('本页可能识别不完整，可尝试精细解析。'),
-            const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: forui.FButton(
-                variant: forui.FButtonVariant.secondary,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _refiningPage
-                    ? null
-                    : () => _refinePage(material, page),
-                prefix: const Icon(FLucideIcons.scanText),
-                child: const Text('精细解析这一页'),
+        ] else ...[
+          if (material.sourceKind == MaterialSourceKind.manual &&
+              page != null &&
+              page.imageHashes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: QuizAttemptImages(
+                hashes: page.imageHashes,
+                label: '查看笔记图片',
+              ),
+            )
+          else if (imageHash.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: _pageImage(context, theme, pageNo, imageHash),
+            ),
+          if (hasContent) ...[
+            const SizedBox(height: 12),
+            if (isMarkdownSource && !needsSpans)
+              MaterialMarkdownBody(
+                content,
+                key: ValueKey('material-page-markdown-$pageNo'),
+                onOpenOriginal: hasLocalPdf
+                    ? () => _setPdfMode(PdfReadMode.original)
+                    : null,
+              )
+            else
+              SelectionArea(
+                child: _pageText(theme, pageNo, content, spans: contentSpans),
+              ),
+          ] else if (isPdf) ...[
+            if (hasLocalPdf)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  '切换回“原件”可直接浏览这一页的 PDF 内容。',
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+          ] else if (imageHash.isEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              '这一页还没有原文。',
+              style: theme.text.bodyMedium.copyWith(
+                color: theme.colors.onSurfaceVariant,
               ),
             ),
-          ] else if (material.sourceKind != MaterialSourceKind.docx) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: forui.FButton(
-                variant: forui.FButtonVariant.secondary,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => addMaterialPage(context, material),
-                prefix: const Icon(FLucideIcons.filePlus),
-                child: const Text('添加一页'),
+            if (material.sourceKind != MaterialSourceKind.docx) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: forui.FButton(
+                  variant: forui.FButtonVariant.secondary,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => addMaterialPage(context, material),
+                  prefix: const Icon(FLucideIcons.filePlus),
+                  child: const Text('添加一页'),
+                ),
               ),
-            ),
+            ],
           ],
+        ],
+        if (isPdf && assessment != null && assessment.isNormal) ...[
+          const SizedBox(height: 24),
+          PdfNormalFooter(
+            assessment: assessment,
+            refining: _refiningPage,
+            onRefine: onRefine,
+            onRefineRange: onRefineRange,
+          ),
         ],
         if (material.sourceKind == MaterialSourceKind.manual && pageNo == 1)
           _noteOrigins(theme),
@@ -1399,8 +1560,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 ///
 /// 导入的 PDF 可以先有总页数、后补正文；笔记与手动补页的材料则每加一页推进
 /// `total_pages`，两处都要算进来，滑条与页首才能显示同一份总数。
-int _totalPages(List<MaterialPage> pages, Material? material) {
+int _totalPages(
+  List<MaterialPage> pages,
+  Material? material, {
+  int? pdfPageCount,
+}) {
   var total = material?.effectiveTotalPages ?? 0;
+  if (pdfPageCount != null && pdfPageCount > total) {
+    total = pdfPageCount;
+  }
   for (final page in pages) {
     if (page.pageNo > total) total = page.pageNo;
   }
@@ -1686,12 +1854,4 @@ class _RangeDialogState extends State<_RangeDialog> {
       ],
     ),
   );
-}
-
-bool _suggestPdfRefinement(String content) {
-  final text = content.trim();
-  if (text.length < 12) return true;
-  final broken = RegExp(r'[�\x00]').allMatches(text).length;
-  if (broken > 0 && broken * 50 >= text.length) return true;
-  return RegExp(r'[∫∑∏√≈≠≤≥∞∂∇±×÷=]').allMatches(text).take(5).length >= 5;
 }

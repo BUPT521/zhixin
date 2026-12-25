@@ -2,6 +2,7 @@ package llmproxy
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -9,30 +10,48 @@ import (
 
 var (
 	paddleOCRHTMLWrapper = regexp.MustCompile(`(?i)</?(?:div|html|body|p|span|center)(?:\s[^<>]*)?>`)
-	paddleOCRHeading     = regexp.MustCompile(`^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$`)
+	paddleOCRTextAlign   = regexp.MustCompile(`(?i)(?:^|;)\s*text-align\s*:\s*(left|center|right)\s*(?:;|$)`)
+	paddleOCREscaper     = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 )
 
+const paddleOCRMaxTableSpan = 100
+
+var paddleOCRDroppedElements = map[string]bool{
+	"script":   true,
+	"style":    true,
+	"iframe":   true,
+	"object":   true,
+	"embed":    true,
+	"noscript": true,
+	"template": true,
+}
+
+var paddleOCRSafeInlineElements = map[string]bool{
+	"b":      true,
+	"strong": true,
+	"i":      true,
+	"em":     true,
+	"u":      true,
+	"s":      true,
+	"del":    true,
+	"code":   true,
+	"sup":    true,
+	"sub":    true,
+	"mark":   true,
+}
+
 // paddleOCRReadableText 把官方 PaddleOCR-VL-1.8 的 Markdown 结果整理成材料页正文。
-// 当前客户端材料页是带查找与引文高亮的纯文本阅读区，不解析 Markdown 或 HTML；
-// 上游会把有线表格返回成 <table> HTML，直接显示会露出标签。这里只把表格转成
-// 按行排列、单元格以 " | " 分隔的文本，并去掉标题标记和表格外层容器标签，
-// 公式 LaTeX 与其余正文保持原样，避免改写识别结果。
+// 客户端材料页已复用 Markdown 渲染器并支持标题、公式与 HTML <table>（含合并单元格），
+// 因此这里保留 Markdown 标题标记、公式 LaTeX 与清洗后的 HTML <table> 结构，只剥离
+// 表格外的排版容器标签并规范化空行；残缺或空表格保持原文，避免丢内容（ADR-0180）。
 func paddleOCRReadableText(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
-	text = replacePaddleOCRTables(text)
-	text = paddleOCRHTMLWrapper.ReplaceAllString(text, "")
+	text = processPaddleOCRTables(text, true)
 	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		line = strings.TrimRight(line, " \t")
-		if match := paddleOCRHeading.FindStringSubmatch(line); match != nil {
-			line = match[1]
-		}
-		lines[i] = line
-	}
-	// 上游段落之间常带多行空白；阅读页只需要保留段落之间的一行空白。
 	var out []string
 	for _, line := range lines {
+		line = strings.TrimRight(line, " \t")
 		if line == "" && len(out) > 0 && out[len(out)-1] == "" {
 			continue
 		}
@@ -42,32 +61,46 @@ func paddleOCRReadableText(text string) string {
 }
 
 func replacePaddleOCRTables(text string) string {
+	return processPaddleOCRTables(text, false)
+}
+
+func processPaddleOCRTables(text string, stripOutsideWrappers bool) string {
 	ends := paddleOCRTableEnds(text)
 	if len(ends) == 0 {
+		if stripOutsideWrappers {
+			return paddleOCRHTMLWrapper.ReplaceAllString(text, "")
+		}
 		return text
+	}
+	cleanOutside := func(slice string) string {
+		if stripOutsideWrappers {
+			return paddleOCRHTMLWrapper.ReplaceAllString(slice, "")
+		}
+		return slice
 	}
 	var out strings.Builder
 	cursor := 0
 	for {
 		start := findHTMLTagInsensitive(text, cursor, "<table", true)
 		if start < 0 {
-			out.WriteString(text[cursor:])
+			out.WriteString(cleanOutside(text[cursor:]))
 			return out.String()
 		}
 		end, closed := ends[start]
 		if !closed {
 			next := start + len("<table")
-			out.WriteString(text[cursor:next])
+			out.WriteString(cleanOutside(text[cursor:next]))
 			cursor = next
 			continue
 		}
-		if rendered, ok := renderPaddleOCRHTMLTable(text[start:end]); ok {
-			out.WriteString(text[cursor:start])
-			out.WriteByte('\n')
-			out.WriteString(rendered)
-			out.WriteByte('\n')
+		if sanitized, ok := sanitizePaddleOCRHTMLTable(text[start:end]); ok {
+			out.WriteString(cleanOutside(text[cursor:start]))
+			out.WriteString("\n\n")
+			out.WriteString(sanitized)
+			out.WriteString("\n\n")
 		} else {
-			out.WriteString(text[cursor:end])
+			out.WriteString(cleanOutside(text[cursor:start]))
+			out.WriteString(text[start:end])
 		}
 		cursor = end
 	}
@@ -139,16 +172,21 @@ func asciiEqualFold(a, b string) bool {
 	return true
 }
 
-func renderPaddleOCRHTMLTable(fragment string) (string, bool) {
+// sanitizePaddleOCRHTMLTable 只保留客户端 HTML 表格渲染器支持的标签与安全属性，
+// 解包包裹 tr 的无关容器（如 div）并丢弃 script/style 等危险节点；空表返回 false。
+func sanitizePaddleOCRHTMLTable(fragment string) (string, bool) {
 	roots, err := html.ParseFragment(strings.NewReader(fragment), nil)
 	if err != nil {
 		return "", false
 	}
-	var rows [][]string
+	var table *html.Node
 	var findTable func(*html.Node)
 	findTable = func(node *html.Node) {
+		if table != nil {
+			return
+		}
 		if node.Type == html.ElementNode && node.Data == "table" {
-			collectPaddleOCRRows(node, &rows)
+			table = node
 			return
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -158,53 +196,274 @@ func renderPaddleOCRHTMLTable(fragment string) (string, bool) {
 	for _, root := range roots {
 		findTable(root)
 	}
-	var lines []string
-	for _, row := range rows {
-		if len(row) == 0 {
-			continue
-		}
-		allEmpty := true
-		for _, cell := range row {
-			if cell != "" {
-				allEmpty = false
-				break
-			}
-		}
-		if allEmpty {
-			continue
-		}
-		lines = append(lines, strings.Join(row, " | "))
-	}
-	if len(lines) == 0 {
+	if table == nil {
 		return "", false
 	}
-	return strings.Join(lines, "\n"), true
-}
+	var out strings.Builder
+	var caption string
+	var headRows, bodyRows, footRows []string
+	var looseRows []string
+	hasContent := false
 
-func collectPaddleOCRRows(node *html.Node, rows *[][]string) {
-	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		if child.Type != html.ElementNode {
-			continue
+	flushLoose := func() {
+		if len(looseRows) == 0 {
+			return
 		}
-		switch child.Data {
-		case "tr":
-			var row []string
-			for cell := child.FirstChild; cell != nil; cell = cell.NextSibling {
-				if cell.Type != html.ElementNode || (cell.Data != "td" && cell.Data != "th") {
+		bodyRows = append(bodyRows, looseRows...)
+		looseRows = nil
+	}
+
+	collectRows := func(parent *html.Node, dst *[]string) {
+		var walk func(*html.Node)
+		walk = func(n *html.Node) {
+			for child := n.FirstChild; child != nil; child = child.NextSibling {
+				if child.Type != html.ElementNode {
 					continue
 				}
-				row = append(row, paddleOCRNodeText(cell))
+				if paddleOCRDroppedElements[child.Data] {
+					continue
+				}
+				if child.Data == "tr" {
+					if rendered, nonEmpty := renderSanitizedRow(child); rendered != "" {
+						*dst = append(*dst, rendered)
+						if nonEmpty {
+							hasContent = true
+						}
+					}
+					continue
+				}
+				// 部分输出会把 tr 包在无关容器里，继续向下解包以免客户端丢行。
+				walk(child)
 			}
-			if len(row) > 0 {
-				*rows = append(*rows, row)
+		}
+		walk(parent)
+	}
+
+	var collectTableChildren func(*html.Node)
+	collectTableChildren = func(parent *html.Node) {
+		for child := parent.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type != html.ElementNode || paddleOCRDroppedElements[child.Data] {
+				continue
 			}
-		case "thead", "tbody", "tfoot":
-			collectPaddleOCRRows(child, rows)
-		default:
-			// 部分结果把行包在无关容器里，继续向下找到真正的 tr。
-			collectPaddleOCRRows(child, rows)
+			switch child.Data {
+			case "caption":
+				if caption == "" {
+					if text := renderSanitizedCellContent(child); text != "" {
+						caption = text
+						hasContent = true
+					}
+				}
+			case "thead":
+				flushLoose()
+				collectRows(child, &headRows)
+			case "tbody":
+				flushLoose()
+				collectRows(child, &bodyRows)
+			case "tfoot":
+				flushLoose()
+				collectRows(child, &footRows)
+			case "tr":
+				if rendered, nonEmpty := renderSanitizedRow(child); rendered != "" {
+					looseRows = append(looseRows, rendered)
+					if nonEmpty {
+						hasContent = true
+					}
+				}
+			default:
+				collectTableChildren(child)
+			}
 		}
 	}
+	collectTableChildren(table)
+	flushLoose()
+
+	if !hasContent {
+		return "", false
+	}
+	out.WriteString("<table>")
+	if caption != "" {
+		out.WriteString("<caption>")
+		out.WriteString(caption)
+		out.WriteString("</caption>")
+	}
+	if len(headRows) > 0 {
+		out.WriteString("<thead>")
+		for _, row := range headRows {
+			out.WriteString(row)
+		}
+		out.WriteString("</thead>")
+	}
+	if len(bodyRows) > 0 {
+		out.WriteString("<tbody>")
+		for _, row := range bodyRows {
+			out.WriteString(row)
+		}
+		out.WriteString("</tbody>")
+	}
+	if len(footRows) > 0 {
+		out.WriteString("<tfoot>")
+		for _, row := range footRows {
+			out.WriteString(row)
+		}
+		out.WriteString("</tfoot>")
+	}
+	out.WriteString("</table>")
+	return out.String(), true
+}
+
+func renderSanitizedRow(tr *html.Node) (string, bool) {
+	var cells strings.Builder
+	count := 0
+	nonEmpty := false
+	for child := tr.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type != html.ElementNode || (child.Data != "td" && child.Data != "th") {
+			continue
+		}
+		count++
+		content := renderSanitizedCellContent(child)
+		if strings.TrimSpace(stripTagsForEmptiness(content)) != "" {
+			nonEmpty = true
+		}
+		cells.WriteByte('<')
+		cells.WriteString(child.Data)
+		writeSanitizedCellAttrs(&cells, child.Attr, true)
+		cells.WriteByte('>')
+		cells.WriteString(content)
+		cells.WriteString("</")
+		cells.WriteString(child.Data)
+		cells.WriteByte('>')
+	}
+	if count == 0 {
+		return "", false
+	}
+	var row strings.Builder
+	row.WriteString("<tr")
+	writeSanitizedCellAttrs(&row, tr.Attr, false)
+	row.WriteByte('>')
+	row.WriteString(cells.String())
+	row.WriteString("</tr>")
+	return row.String(), nonEmpty
+}
+
+func renderSanitizedCellContent(node *html.Node) string {
+	var out strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		switch n.Type {
+		case html.TextNode:
+			text := strings.ReplaceAll(n.Data, "\u00a0", " ")
+			out.WriteString(paddleOCREscaper.Replace(text))
+		case html.ElementNode:
+			if paddleOCRDroppedElements[n.Data] {
+				return
+			}
+			if n.Data == "br" {
+				out.WriteString("<br>")
+				return
+			}
+			if n.Data == "table" {
+				// 客户端表格网格不支持嵌套 table，展开成空格分隔文字以保留内容。
+				if nested := paddleOCRNodeText(n); nested != "" {
+					out.WriteString(paddleOCREscaper.Replace(nested))
+				}
+				return
+			}
+			if paddleOCRSafeInlineElements[n.Data] {
+				out.WriteByte('<')
+				out.WriteString(n.Data)
+				out.WriteByte('>')
+				for child := n.FirstChild; child != nil; child = child.NextSibling {
+					walk(child)
+				}
+				out.WriteString("</")
+				out.WriteString(n.Data)
+				out.WriteByte('>')
+				return
+			}
+			for child := n.FirstChild; child != nil; child = child.NextSibling {
+				walk(child)
+			}
+			if (n.Data == "p" || n.Data == "div" || n.Data == "li") && n.NextSibling != nil {
+				out.WriteByte(' ')
+			}
+		}
+	}
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		walk(child)
+	}
+	return strings.TrimSpace(out.String())
+}
+
+func writeSanitizedCellAttrs(out *strings.Builder, attrs []html.Attribute, allowSpan bool) {
+	var align, textAlign string
+	var colspan, rowspan string
+	for _, attr := range attrs {
+		if attr.Namespace != "" {
+			continue
+		}
+		key := strings.ToLower(attr.Key)
+		val := strings.TrimSpace(attr.Val)
+		switch key {
+		case "colspan":
+			if allowSpan {
+				if n, err := strconv.Atoi(val); err == nil && n > 1 && n <= paddleOCRMaxTableSpan {
+					colspan = strconv.Itoa(n)
+				}
+			}
+		case "rowspan":
+			if allowSpan {
+				if n, err := strconv.Atoi(val); err == nil && n > 1 && n <= paddleOCRMaxTableSpan {
+					rowspan = strconv.Itoa(n)
+				}
+			}
+		case "align":
+			lower := strings.ToLower(val)
+			if lower == "left" || lower == "center" || lower == "right" {
+				align = lower
+			}
+		case "style":
+			if match := paddleOCRTextAlign.FindStringSubmatch(val); match != nil {
+				textAlign = strings.ToLower(match[1])
+			}
+		}
+	}
+	if colspan != "" {
+		out.WriteString(` colspan="`)
+		out.WriteString(colspan)
+		out.WriteByte('"')
+	}
+	if rowspan != "" {
+		out.WriteString(` rowspan="`)
+		out.WriteString(rowspan)
+		out.WriteByte('"')
+	}
+	if align != "" {
+		out.WriteString(` align="`)
+		out.WriteString(align)
+		out.WriteByte('"')
+	} else if textAlign != "" {
+		out.WriteString(` style="text-align:`)
+		out.WriteString(textAlign)
+		out.WriteByte('"')
+	}
+}
+
+func stripTagsForEmptiness(s string) string {
+	var out strings.Builder
+	inTag := false
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<':
+			inTag = true
+		case '>':
+			inTag = false
+		default:
+			if !inTag {
+				out.WriteByte(s[i])
+			}
+		}
+	}
+	return out.String()
 }
 
 func paddleOCRNodeText(node *html.Node) string {
@@ -215,7 +474,7 @@ func paddleOCRNodeText(node *html.Node) string {
 		case html.TextNode:
 			out.WriteString(n.Data)
 		case html.ElementNode:
-			if n.Data == "script" || n.Data == "style" {
+			if paddleOCRDroppedElements[n.Data] {
 				return
 			}
 			if n.Data == "br" {
@@ -226,7 +485,7 @@ func paddleOCRNodeText(node *html.Node) string {
 		for child := n.FirstChild; child != nil; child = child.NextSibling {
 			walk(child)
 		}
-		if n.Type == html.ElementNode && (n.Data == "p" || n.Data == "div" || n.Data == "li") {
+		if n.Type == html.ElementNode && (n.Data == "p" || n.Data == "div" || n.Data == "li" || n.Data == "td" || n.Data == "th" || n.Data == "tr") {
 			out.WriteByte(' ')
 		}
 	}
