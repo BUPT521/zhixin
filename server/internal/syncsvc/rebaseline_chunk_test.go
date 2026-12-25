@@ -1,6 +1,8 @@
 package syncsvc
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -167,4 +169,33 @@ func TestHandlerRebaselineStartMismatchAndChunkLimits(t *testing.T) {
 	if problem.Status != http.StatusNotFound || problem.Code != string(httpx.CodeNotFound) {
 		t.Fatalf("过期提交应 404 not_found：%+v", problem)
 	}
+}
+
+func TestGzipSyncWrites(t *testing.T) {
+	c, svc, _ := newTestSyncServer(t)
+	tok := authtest.SignUp(t, svc, "sync-gzip@b.cn").AccessToken
+	post := func(path, body string) {
+		t.Helper()
+		var b bytes.Buffer
+		z := gzip.NewWriter(&b)
+		if _, err := z.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		res := c.Do(http.MethodPost, path, tok, &b, map[string]string{"Content-Type": "application/json", "Content-Encoding": "gzip"})
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %d", path, res.StatusCode)
+		}
+	}
+	rows := `"rows":[{"table_name":"tag","row_id":"t","updated_at":"2026-12-20T00:00:00Z","payload":{"id":"t"}}]}`
+	post("/v2/sync/push", `{"generation":1,`+rows)
+	post("/v2/sync/rebaseline", `{"expected_head":1,"expected_generation":1,`+rows)
+	var start api.SyncRebaselineStartResult
+	if code := c.JSON(http.MethodPost, "/v2/sync/rebaseline/start", tok, map[string]any{"expected_generation": 2, "expected_head": 1}, &start); code != 200 {
+		t.Fatal(code)
+	}
+	post(rebaselineChunkPath(start.SessionId.String()), "{"+rows)
 }

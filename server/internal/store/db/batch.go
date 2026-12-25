@@ -18,7 +18,8 @@ var (
 )
 
 const getSyncRowForUpdate = `-- name: GetSyncRowForUpdate :batchone
-SELECT table_name, row_id, server_seq, updated_at, deleted_at
+SELECT table_name, row_id, server_seq, updated_at, deleted_at,
+  (payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128)::bigint AS row_bytes
 FROM sync_row
 WHERE user_id = $1
   AND table_name = $2
@@ -44,6 +45,7 @@ type GetSyncRowForUpdateRow struct {
 	ServerSeq int64
 	UpdatedAt pgtype.Timestamptz
 	DeletedAt pgtype.Timestamptz
+	RowBytes  int64
 }
 
 func (q *Queries) GetSyncRowForUpdate(ctx context.Context, arg []GetSyncRowForUpdateParams) *GetSyncRowForUpdateBatchResults {
@@ -77,6 +79,7 @@ func (b *GetSyncRowForUpdateBatchResults) QueryRow(f func(int, GetSyncRowForUpda
 			&i.ServerSeq,
 			&i.UpdatedAt,
 			&i.DeletedAt,
+			&i.RowBytes,
 		)
 		if f != nil {
 			f(t, i, err)
@@ -157,7 +160,7 @@ func (b *InsertRebaselineStagingRowsBatchResults) Close() error {
 	return b.br.Close()
 }
 
-const upsertSyncRow = `-- name: UpsertSyncRow :batchexec
+const upsertSyncRow = `-- name: UpsertSyncRow :batchone
 INSERT INTO sync_row (
   user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload
 )
@@ -170,6 +173,7 @@ ON CONFLICT (user_id, table_name, row_id) DO UPDATE SET
   updated_at = EXCLUDED.updated_at,
   deleted_at = EXCLUDED.deleted_at,
   payload = EXCLUDED.payload
+RETURNING (payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128)::bigint AS row_bytes
 `
 
 type UpsertSyncRowBatchResults struct {
@@ -207,18 +211,20 @@ func (q *Queries) UpsertSyncRow(ctx context.Context, arg []UpsertSyncRowParams) 
 	return &UpsertSyncRowBatchResults{br, len(arg), false}
 }
 
-func (b *UpsertSyncRowBatchResults) Exec(f func(int, error)) {
+func (b *UpsertSyncRowBatchResults) QueryRow(f func(int, int64, error)) {
 	defer b.br.Close()
 	for t := 0; t < b.tot; t++ {
+		var row_bytes int64
 		if b.closed {
 			if f != nil {
-				f(t, ErrBatchAlreadyClosed)
+				f(t, row_bytes, ErrBatchAlreadyClosed)
 			}
 			continue
 		}
-		_, err := b.br.Exec()
+		row := b.br.QueryRow()
+		err := row.Scan(&row_bytes)
 		if f != nil {
-			f(t, err)
+			f(t, row_bytes, err)
 		}
 	}
 }

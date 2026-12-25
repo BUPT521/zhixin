@@ -83,23 +83,24 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 		}
 		writes = append(writes, write)
 		// 同一批可以多次修改同一行，后续比较和回执都以最近一次胜出的版本为准。
-		versions[key] = syncVersion{ts, head}
+		current.at, current.seq = ts, head
+		versions[key] = current
 		results[i].Applied = true
 		results[i].ServerSeq = head
 	}
 	if len(writes) > 0 {
-		if err := writeSyncBatch(ctx, q, writes); err != nil {
+		delta, err := writeSyncBatch(ctx, q, writes, versions)
+		if err != nil {
 			return syncsvc.PushResult{}, err
 		}
-		if err := checkSyncUsage(ctx, q, userID, limit); err != nil {
-			if errors.Is(err, syncsvc.ErrStorageFull) {
-				return syncsvc.PushResult{Head: locked.Head, Generation: int64(locked.Generation)}, err
-			}
-			return syncsvc.PushResult{}, err
+		used := locked.UsedBytes + delta
+		if used > limit {
+			return syncsvc.PushResult{Head: locked.Head, Generation: int64(locked.Generation)}, syncsvc.ErrStorageFull
 		}
 		if err := q.SetSyncAccountHead(ctx, db.SetSyncAccountHeadParams{
-			UserID: userID,
-			Head:   head,
+			UsedBytes: used,
+			UserID:    userID,
+			Head:      head,
 		}); err != nil {
 			return syncsvc.PushResult{}, err
 		}
@@ -130,8 +131,9 @@ type syncKey struct {
 	id    string
 }
 type syncVersion struct {
-	at  time.Time
-	seq int64
+	at    time.Time
+	seq   int64
+	bytes int64
 }
 
 func loadSyncVersions(ctx context.Context, q *db.Queries, userID string, rows []syncsvc.RowInput) (map[syncKey]syncVersion, error) {
@@ -156,7 +158,7 @@ func loadSyncVersions(ctx context.Context, q *db.Queries, userID string, rows []
 		if row.DeletedAt.Valid {
 			deleted = &row.DeletedAt.Time
 		}
-		versions[syncKey{rows[i].TableName, rows[i].RowID}] = syncVersion{syncsvc.EffectiveTimestamp(row.UpdatedAt.Time, deleted), row.ServerSeq}
+		versions[syncKey{rows[i].TableName, rows[i].RowID}] = syncVersion{syncsvc.EffectiveTimestamp(row.UpdatedAt.Time, deleted), row.ServerSeq, row.RowBytes}
 	})
 	return versions, errors.Join(firstErr, batch.Close())
 }
@@ -175,26 +177,58 @@ func syncWrite(userID string, seq int64, in syncsvc.RowInput) (db.UpsertSyncRowP
 	return write, err
 }
 
-func writeSyncBatch(ctx context.Context, q *db.Queries, writes []db.UpsertSyncRowParams) error {
-	// pgx 的 Close 会执行剩余语句，消费响应并返回首个错误。
-	err := q.UpsertSyncRow(ctx, writes).Close()
+// 按数据库生成的字节数逐次替换旧值。同批多次胜出的行只计最终版本，重基线已去重且从零累计。
+func writeSyncBatch(ctx context.Context, q *db.Queries, writes []db.UpsertSyncRowParams, versions map[syncKey]syncVersion) (int64, error) {
+	batch := q.UpsertSyncRow(ctx, writes)
+	var delta int64
+	var firstErr error
+	batch.QueryRow(func(i int, size int64, err error) {
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return
+		}
+		delta += size
+		if versions != nil {
+			key := syncKey{api.SyncTable(writes[i].TableName), writes[i].RowID}
+			v := versions[key]
+			delta -= v.bytes
+			v.bytes = size
+			versions[key] = v
+		}
+	})
+	err := errors.Join(firstErr, batch.Close())
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "sync_row_payload_bytes_check" {
-		return syncsvc.ErrPushTooLarge
+		return 0, syncsvc.ErrPushTooLarge
 	}
-	return err
+	return delta, err
 }
 
-// 在持有账号锁的事务内按最终行计量。超限时调用方回滚整个事务，覆盖和删除只计新版本。
-func checkSyncUsage(ctx context.Context, q *db.Queries, userID string, limit int64) error {
-	used, err := q.SyncRowBytes(ctx, userID)
-	if err != nil {
-		return err
+func writeBaseline(ctx context.Context, q *db.Queries, userID string, rows []syncsvc.RowInput, limit int64) (int64, error) {
+	var used int64
+	const batchSize = 500
+	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(rows)))
+	for i, in := range rows {
+		write, err := syncWrite(userID, int64(i+1), in)
+		if err != nil {
+			return 0, err
+		}
+		writes = append(writes, write)
+		if len(writes) == batchSize || i == len(rows)-1 {
+			n, err := writeSyncBatch(ctx, q, writes, nil)
+			if err != nil {
+				return 0, err
+			}
+			used += n
+			if used > limit {
+				return 0, syncsvc.ErrStorageFull
+			}
+			writes = writes[:0]
+		}
 	}
-	if used > limit {
-		return syncsvc.ErrStorageFull
-	}
-	return nil
+	return used, nil
 }
 
 func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (syncsvc.PullPage, error) {
@@ -343,31 +377,15 @@ func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected
 		return syncsvc.RebaselineResult{}, err
 	}
 	deduped := dedupeRebaselineRows(rows)
-	var head int64
-	// 整库恢复最多五万行，限制每次发送给驱动的参数数量。
-	const batchSize = 500
-	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(deduped)))
-	for i, in := range deduped {
-		head++
-		write, err := syncWrite(userID, head, in)
-		if err != nil {
-			return syncsvc.RebaselineResult{}, err
-		}
-		writes = append(writes, write)
-		if len(writes) == batchSize || i == len(deduped)-1 {
-			if err := writeSyncBatch(ctx, q, writes); err != nil {
-				return syncsvc.RebaselineResult{}, err
-			}
-			writes = writes[:0]
-		}
-	}
-	if err := checkSyncUsage(ctx, q, userID, limit); err != nil {
+	head := int64(len(deduped))
+	used, err := writeBaseline(ctx, q, userID, deduped, limit)
+	if err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
-
 	updatedAcc, err := q.RebaselineSyncAccount(ctx, db.RebaselineSyncAccountParams{
-		UserID: userID,
-		Head:   head,
+		UsedBytes: used,
+		UserID:    userID,
+		Head:      head,
 	})
 	if err != nil {
 		return syncsvc.RebaselineResult{}, err
@@ -609,30 +627,15 @@ func (s *Store) RebaselineCommit(ctx context.Context, userID, sessionID, deviceI
 	if err := q.DeleteSyncRowsByUser(ctx, userID); err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
-	var head int64
-	const batchSize = 500
-	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(deduped)))
-	for i, in := range deduped {
-		head++
-		write, err := syncWrite(userID, head, in)
-		if err != nil {
-			return syncsvc.RebaselineResult{}, err
-		}
-		writes = append(writes, write)
-		if len(writes) == batchSize || i == len(deduped)-1 {
-			if err := writeSyncBatch(ctx, q, writes); err != nil {
-				return syncsvc.RebaselineResult{}, err
-			}
-			writes = writes[:0]
-		}
-	}
-	if err := checkSyncUsage(ctx, q, userID, syncsvc.MaxAccountBytes); err != nil {
+	head := int64(len(deduped))
+	used, err := writeBaseline(ctx, q, userID, deduped, syncsvc.MaxAccountBytes)
+	if err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
-
 	updatedAcc, err := q.RebaselineSyncAccount(ctx, db.RebaselineSyncAccountParams{
-		UserID: userID,
-		Head:   head,
+		UsedBytes: used,
+		UserID:    userID,
+		Head:      head,
 	})
 	if err != nil {
 		return syncsvc.RebaselineResult{}, err
@@ -796,6 +799,13 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 }
 
 func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
+	// 一次快照确认无需写入。其余情况仍在账号锁内按最新游标和设备数重新判断。
+	current, err := s.q.SyncDeviceCurrent(ctx, db.SyncDeviceCurrentParams{
+		UserID: userID, DeviceID: deviceID, SyncedSeq: position, SchemaVersion: int32(schemaVersion),
+	})
+	if err != nil || current {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err

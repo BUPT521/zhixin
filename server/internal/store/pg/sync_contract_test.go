@@ -136,3 +136,45 @@ func TestTouchDeviceRecordsSchemaVersion(t *testing.T) {
 		t.Fatalf("推送后应记录当前结构版本：%+v %v", devices, err)
 	}
 }
+
+func TestTouchDeviceFastPath(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	const user = "touch-fast"
+	if err := createAccount(ctx, st, auth.User{ID: user, PasswordHash: "h"}, "fast@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	row := syncsvc.RowInput{TableName: api.Tag, RowID: "a", UpdatedAt: time.Now(), Payload: []byte(`{}`)}
+	if _, err := st.Push(ctx, user, 1, []syncsvc.RowInput{row}, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.TouchDevice(ctx, user, "phone", 1, 43); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := st.q.WithTx(tx).LockSyncAccount(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	// 同一游标、旧游标与超出 head 的游标都不会改变已同步位置。
+	quick, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, seq := range []int64{1, 0, 2} {
+		if err := st.TouchDevice(quick, user, "phone", seq, 43); err != nil {
+			t.Fatalf("seq=%d: %v", seq, err)
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.TouchDevice(ctx, user, "phone", 1, 44); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := st.Devices(ctx, user, 10)
+	if err != nil || len(devices) != 1 || devices[0].SyncedSeq != 1 || devices[0].SchemaVersion != 44 {
+		t.Fatalf("devices: %+v %v", devices, err)
+	}
+}

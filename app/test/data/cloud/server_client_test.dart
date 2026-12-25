@@ -88,6 +88,51 @@ void main() {
     ]);
   });
 
+  test('推送与两种重基线入口压缩大正文，小请求保持原样', () async {
+    final row = SyncPushRowInput(
+      tableName: 'tag',
+      rowId: 't',
+      updatedAt: '2026-12-24T00:00:00Z',
+      payload: {'title': '同步内容' * 1024},
+    );
+    const state = ServerSyncState(
+      head: 0,
+      generation: 1,
+      schemaVersion: zhixinSchemaVersion,
+      protocolVersion: zhixinSyncProtocolVersion,
+    );
+    var calls = 0;
+    final client = ServerClient(
+      baseUrl: 'https://server.test',
+      httpClient: MockClient((r) async {
+        calls++;
+        expect(r.headers['content-type'], contains('application/json'));
+        if (calls == 1) {
+          expect(r.headers['content-encoding'], isNull);
+          expect(jsonDecode(r.body)['rows'], isEmpty);
+        } else {
+          expect(r.headers['content-encoding'], 'gzip');
+          final raw = gzip.decode(r.bodyBytes);
+          expect(raw.length, greaterThan(r.bodyBytes.length));
+          final decoded = jsonDecode(utf8.decode(raw));
+          expect(decoded['rows'], [row.toJson()]);
+          expect(decoded[calls == 2 ? 'generation' : 'expected_generation'], 1);
+        }
+        return http.Response('{"head":1,"generation":1,"results":[]}', 200);
+      }),
+    );
+    addTearDown(client.dispose);
+    await client.pushRows('token', generation: 1, rows: []);
+    await client.pushRows('token', generation: 1, rows: [row]);
+    await client.rebaseline('token', expected: state, rows: [row]);
+    await client.rebaselineEncoded(
+      'token',
+      expected: state,
+      encodedRows: [utf8.encode(jsonEncode(row.toJson()))],
+    );
+    expect(calls, 4);
+  });
+
   group('地址规范化', () {
     test('只填域名时补 https 并去掉末尾斜杠', () {
       expect(

@@ -1,12 +1,44 @@
 package httpx
 
 import (
+	"bufio"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
+
+// DecodeGzipJSON 仅供同步写接口调用。外层传输计量读取压缩正文，内层 DecodeJSON
+// 限制解压后的字节数并读至 EOF，确保校验和与尾部数据在业务写入前已核对。
+func DecodeGzipJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
+	encoding := strings.TrimSpace(strings.Join(r.Header.Values("Content-Encoding"), ","))
+	if encoding == "" || strings.EqualFold(encoding, "identity") {
+		return DecodeJSON(w, r, maxBytes, dst)
+	}
+	if !strings.EqualFold(encoding, "gzip") {
+		WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "unsupported content encoding")
+		return false
+	}
+	raw := bufio.NewReader(http.MaxBytesReader(w, r.Body, maxBytes))
+	gz, err := gzip.NewReader(raw)
+	if err != nil {
+		return invalidJSON(w, r, maxBytes, err)
+	}
+	defer gz.Close()
+	gz.Multistream(false)
+	decoded := r.WithContext(r.Context())
+	decoded.Body = gz
+	if !DecodeJSON(w, decoded, maxBytes, dst) {
+		return false
+	}
+	if _, err = raw.Peek(1); err != io.EOF {
+		return invalidJSON(w, r, maxBytes, err)
+	}
+	return true
+}
 
 // DecodeJSON reads one JSON object from the request body into dst. It rejects
 // bodies over maxBytes, unknown fields and trailing data, and writes the
@@ -27,6 +59,10 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any)
 			return false
 		}
 	}
+	return invalidJSON(w, r, maxBytes, err)
+}
+
+func invalidJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, err error) bool {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, fmt.Sprintf("body exceeds %d bytes", maxBytes))

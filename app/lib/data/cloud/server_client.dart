@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -18,6 +19,10 @@ import '../atomic_file.dart';
 part 'blob_download.dart';
 part 'blob_upload.dart';
 part 'sync_events.dart';
+
+// 大批同步时将压缩移出界面线程。独立函数避免将客户端和连接传入 isolate。
+Future<Uint8List> _compressSyncBody(Uint8List bytes) =>
+    Isolate.run(() => Uint8List.fromList(GZipCodec(level: 1).encode(bytes)));
 
 /// 可传给上传、下载与精细解析请求的取消信号；调用 [cancel] 后会立即中止
 /// 仍在进行的 HTTP 请求，而不是等当前请求超时。
@@ -432,8 +437,8 @@ class ServerClient {
       'POST',
       '/v2/sync/rebaseline',
       accessToken: token,
-      headers: _syncHeaders(deviceId),
-      body: expected.rebaselineBody(rows),
+      headers: {..._syncHeaders(deviceId), 'Content-Type': 'application/json'},
+      bodyBytes: utf8.encode(jsonEncode(expected.rebaselineBody(rows))),
     ),
   );
 
@@ -1646,6 +1651,20 @@ class ServerClient {
     var currentUri = _uri(path, query);
     var currentBody = body;
     var currentBytes = bodyBytes;
+    var compressed = false;
+    if (bodyBytes != null &&
+        bodyBytes.length >= 1024 &&
+        method == 'POST' &&
+        (path == '/v2/sync/push' || path == '/v2/sync/rebaseline')) {
+      if (cancelToken?.isCancelled == true) {
+        throw const ServerProblem.cancelled();
+      }
+      final encoded = await _compressSyncBody(bodyBytes);
+      if (encoded.length < bodyBytes.length) {
+        currentBytes = encoded;
+        compressed = true;
+      }
+    }
     for (var redirects = 0; ; redirects++) {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
@@ -1663,6 +1682,7 @@ class ServerClient {
         request.headers['Content-Type'] = 'application/json';
         request.bodyBytes = utf8.encode(jsonEncode(currentBody));
       } else if (currentBytes != null) {
+        if (compressed) request.headers['Content-Encoding'] = 'gzip';
         request.bodyBytes = currentBytes;
       }
       // 不交给 http 自动跟随：带令牌的请求只在同源跳转上继续，跨域一律当作失败。

@@ -288,20 +288,29 @@ func (q *Queries) ListSyncDevices(ctx context.Context, arg ListSyncDevicesParams
 }
 
 const lockSyncAccount = `-- name: LockSyncAccount :one
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, used_bytes
 FROM sync_account
 WHERE user_id = $1
 FOR UPDATE
 `
 
-func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (SyncAccount, error) {
+type LockSyncAccountRow struct {
+	UserID     string
+	Head       int64
+	Generation int32
+	UpdatedAt  pgtype.Timestamptz
+	UsedBytes  int64
+}
+
+func (q *Queries) LockSyncAccount(ctx context.Context, userID string) (LockSyncAccountRow, error) {
 	row := q.db.QueryRow(ctx, lockSyncAccount, userID)
-	var i SyncAccount
+	var i LockSyncAccountRow
 	err := row.Scan(
 		&i.UserID,
 		&i.Head,
 		&i.Generation,
 		&i.UpdatedAt,
+		&i.UsedBytes,
 	)
 	return i, err
 }
@@ -356,14 +365,15 @@ func (q *Queries) RebaselineStagingStats(ctx context.Context, arg RebaselineStag
 
 const rebaselineSyncAccount = `-- name: RebaselineSyncAccount :one
 UPDATE sync_account
-SET head = $1, generation = sync_account.generation + 1, updated_at = now()
-WHERE user_id = $2
+SET head = $1, used_bytes = $2, generation = sync_account.generation + 1, updated_at = now()
+WHERE user_id = $3
 RETURNING head, generation, updated_at
 `
 
 type RebaselineSyncAccountParams struct {
-	Head   int64
-	UserID string
+	Head      int64
+	UsedBytes int64
+	UserID    string
 }
 
 type RebaselineSyncAccountRow struct {
@@ -373,7 +383,7 @@ type RebaselineSyncAccountRow struct {
 }
 
 func (q *Queries) RebaselineSyncAccount(ctx context.Context, arg RebaselineSyncAccountParams) (RebaselineSyncAccountRow, error) {
-	row := q.db.QueryRow(ctx, rebaselineSyncAccount, arg.Head, arg.UserID)
+	row := q.db.QueryRow(ctx, rebaselineSyncAccount, arg.Head, arg.UsedBytes, arg.UserID)
 	var i RebaselineSyncAccountRow
 	err := row.Scan(&i.Head, &i.Generation, &i.UpdatedAt)
 	return i, err
@@ -467,43 +477,82 @@ func (q *Queries) ResetSyncDevicesOnRebaseline(ctx context.Context, arg ResetSyn
 
 const setSyncAccountHead = `-- name: SetSyncAccountHead :exec
 UPDATE sync_account
-SET head = $1, updated_at = now()
-WHERE user_id = $2
+SET head = $1, used_bytes = $2, updated_at = now()
+WHERE user_id = $3
 `
 
 type SetSyncAccountHeadParams struct {
-	Head   int64
-	UserID string
+	Head      int64
+	UsedBytes int64
+	UserID    string
 }
 
 func (q *Queries) SetSyncAccountHead(ctx context.Context, arg SetSyncAccountHeadParams) error {
-	_, err := q.db.Exec(ctx, setSyncAccountHead, arg.Head, arg.UserID)
+	_, err := q.db.Exec(ctx, setSyncAccountHead, arg.Head, arg.UsedBytes, arg.UserID)
 	return err
 }
 
 const syncAccount = `-- name: SyncAccount :one
 
 
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, used_bytes
 FROM sync_account
 WHERE user_id = $1
 `
+
+type SyncAccountRow struct {
+	UserID     string
+	Head       int64
+	Generation int32
+	UpdatedAt  pgtype.Timestamptz
+	UsedBytes  int64
+}
 
 // 行级游标同步 v2 与设备名册查询（internal/store/schema.sql 的 sync_account、sync_row、
 // sync_device 与 attachment）。
 //
 // 参数一律用 sqlc.arg(名字) 或 sqlc.narg(名字)：同一名字在语句中多次出现也只绑定一次。
 // ---- 账号同步状态与行级 LWW 读写 ----
-func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccount, error) {
+func (q *Queries) SyncAccount(ctx context.Context, userID string) (SyncAccountRow, error) {
 	row := q.db.QueryRow(ctx, syncAccount, userID)
-	var i SyncAccount
+	var i SyncAccountRow
 	err := row.Scan(
 		&i.UserID,
 		&i.Head,
 		&i.Generation,
 		&i.UpdatedAt,
+		&i.UsedBytes,
 	)
 	return i, err
+}
+
+const syncDeviceCurrent = `-- name: SyncDeviceCurrent :one
+SELECT EXISTS (
+  SELECT FROM sync_device d JOIN sync_account a USING (user_id)
+  WHERE d.user_id = $1 AND d.device_id = $2
+    AND d.schema_version = $3
+    AND d.last_seen >= now() - interval '5 minutes'
+    AND d.synced_seq = least(greatest(d.synced_seq, $4::bigint), a.head)
+)::boolean AS current_device
+`
+
+type SyncDeviceCurrentParams struct {
+	UserID        string
+	DeviceID      string
+	SchemaVersion int32
+	SyncedSeq     int64
+}
+
+func (q *Queries) SyncDeviceCurrent(ctx context.Context, arg SyncDeviceCurrentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, syncDeviceCurrent,
+		arg.UserID,
+		arg.DeviceID,
+		arg.SchemaVersion,
+		arg.SyncedSeq,
+	)
+	var current_device bool
+	err := row.Scan(&current_device)
+	return current_device, err
 }
 
 const syncRowBytes = `-- name: SyncRowBytes :one
@@ -515,6 +564,7 @@ FROM sync_row
 WHERE user_id = $1
 `
 
+// 仅供核对计数，写入路径按差额累计。
 func (q *Queries) SyncRowBytes(ctx context.Context, userID string) (int64, error) {
 	row := q.db.QueryRow(ctx, syncRowBytes, userID)
 	var column_1 int64

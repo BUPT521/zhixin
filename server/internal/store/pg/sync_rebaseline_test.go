@@ -47,8 +47,8 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 
 	deleted := base.Add(time.Minute)
 	chunk1, err := st.RebaselineChunk(ctx, "u-staged", session.SessionID, []syncsvc.RowInput{
-		{TableName: api.Memory, RowID: "m1", UpdatedAt: base, Payload: rawJSON(`{"id":"m1","title":"旧"}`)},
-		{TableName: api.Memory, RowID: "m2", UpdatedAt: base, DeletedAt: &deleted},
+		{TableName: api.Message, RowID: "m1", UpdatedAt: base, Payload: rawJSON(`{"id":"m1","content":"旧"}`)},
+		{TableName: api.Message, RowID: "m2", UpdatedAt: base, DeletedAt: &deleted},
 	}, base.Add(time.Minute))
 	if err != nil || chunk1.ReceivedRows != 2 || chunk1.ReceivedBytes <= 0 {
 		t.Fatalf("chunk 1: %+v %v", chunk1, err)
@@ -56,8 +56,8 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 
 	chunk2, err := st.RebaselineChunk(ctx, "u-staged", session.SessionID, []syncsvc.RowInput{
 		{TableName: api.Tag, RowID: "g1", UpdatedAt: base, Payload: rawJSON(`{"id":"g1","title":"新"}`)},
-		{TableName: api.Memory, RowID: "m1", UpdatedAt: base.Add(time.Second),
-			Payload: rawJSON(`{"id":"m1","title":"新","image_hashes_json":"[\"` + sha + `\"]"}`)},
+		{TableName: api.Message, RowID: "m1", UpdatedAt: base.Add(time.Second),
+			Payload: rawJSON(`{"id":"m1","content":"新","image_hashes_json":"[\"` + sha + `\"]"}`)},
 	}, base.Add(2*time.Minute))
 	if err != nil || chunk2.ReceivedRows != 4 || chunk2.ReceivedBytes <= chunk1.ReceivedBytes {
 		t.Fatalf("chunk 2: %+v %v", chunk2, err)
@@ -67,6 +67,7 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 	if err != nil || committed.Head != 3 || committed.Generation != 2 {
 		t.Fatalf("commit: %+v %v", committed, err)
 	}
+	checkUsageCounter(t, st, "u-staged")
 	if again, err := st.RebaselineCommit(ctx, "u-staged", session.SessionID, "dev-new", base.Add(4*time.Minute)); !errors.Is(err, syncsvc.ErrRebaselineSessionNotFound) {
 		t.Fatalf("重复提交应返回会话不存在，得到 %+v %v", again, err)
 	}
@@ -109,11 +110,11 @@ FROM sync_row WHERE user_id = $1 ORDER BY server_seq`, "u-staged")
 	if len(got) != 3 {
 		t.Fatalf("sync_row 应有 3 行，得到 %+v", got)
 	}
-	if got[0].seq != 1 || got[0].table != "memory" || got[0].id != "m1" || got[0].deleted || !strings.Contains(got[0].payload, `"title": "新"`) {
-		t.Fatalf("第一行应为去重后胜出的 memory m1：%+v", got[0])
+	if got[0].seq != 1 || got[0].table != "message" || got[0].id != "m1" || got[0].deleted || !strings.Contains(got[0].payload, `"content": "新"`) {
+		t.Fatalf("第一行应为去重后胜出的 message m1：%+v", got[0])
 	}
 	if got[1].seq != 2 || got[1].id != "m2" || !got[1].deleted || got[1].payload != "" {
-		t.Fatalf("第二行应为墓碑 memory m2：%+v", got[1])
+		t.Fatalf("第二行应为墓碑 message m2：%+v", got[1])
 	}
 	if got[2].seq != 3 || got[2].table != "tag" || got[2].id != "g1" {
 		t.Fatalf("第三行应为 tag g1：%+v", got[2])

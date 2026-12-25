@@ -34,6 +34,8 @@ import (
 // Store 同时实现四个存储接口；账号删除靠外键级联清理其余表，所以
 // DeleteUser 只有一份，语义是“删除这个账号”。
 type Store struct {
+	transferUpload, transferDownload chan struct{}
+
 	pool    *pgxpool.Pool
 	q       *db.Queries
 	objects objectstore.Store
@@ -108,8 +110,11 @@ func Open(ctx context.Context, dsn string, opts Options) (*Store, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	// 两个方向合计最多使用默认连接池的一半，小池至少放行一笔。
+	perDirection := max(1, min(4, int(cfg.MaxConns)/4))
 	return &Store{
 		pool: pool, q: db.New(pool), objects: opts.Objects, log: logger,
+		transferUpload: make(chan struct{}, perDirection), transferDownload: make(chan struct{}, perDirection),
 	}, nil
 }
 

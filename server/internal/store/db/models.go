@@ -262,6 +262,7 @@ type SessionRefreshUsed struct {
 type SyncAccount struct {
 	UserID     string
 	Head       int64
+	UsedBytes  int64
 	Generation int32
 	UpdatedAt  pgtype.Timestamptz
 }

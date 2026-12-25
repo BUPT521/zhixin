@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
@@ -303,6 +305,56 @@ func TestTransferConcurrencyAndRelease(t *testing.T) {
 	for range 2 {
 		if rr := send("first", "ip", "GET /v1/backups/{id}"); rr.Code != 204 {
 			t.Fatal(rr.Code)
+		}
+	}
+}
+
+func TestGzipSyncUploadBudget(t *testing.T) {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	raw := `{"text":"` + strings.Repeat("a", 8192) + `"}`
+	if _, err := z.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"POST /v2/sync/push", "POST /v2/sync/rebaseline", "POST /v2/sync/rebaseline/{session_id}/chunk"} {
+		for _, unknown := range []bool{false, true} {
+			cfg := testTransferConfig()
+			cfg.stats = newTransferStats()
+			cfg.UploadBytes = int64(b.Len())
+			cfg.UploadGlobalBytes = cfg.UploadBytes
+			store := &recordedTransfers{}
+			committed := 0
+			h := transferLimits(store, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var data map[string]string
+				if httpx.DecodeGzipJSON(w, r, 1<<20, &data) && len(data["text"]) == 8192 {
+					committed++
+					w.WriteHeader(204)
+				}
+			}))
+			for i := 0; i < 2; i++ {
+				req := transferRequest(pattern, b.String())
+				if unknown {
+					req.ContentLength = -1
+				}
+				req.Header.Set("Content-Encoding", "gzip")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				if i == 0 && w.Code != 204 {
+					t.Fatalf("first: %d %s", w.Code, w.Body.String())
+				}
+				if i == 1 {
+					checkTransferDenied(t, w, "upload")
+				}
+				if store.up != int64(b.Len()) || committed != 1 {
+					t.Fatalf("charged=%d, writes=%d", store.up, committed)
+				}
+			}
+			if g := cfg.stats.requests["sync"]; g == nil || g.Bytes != int64(b.Len()) || g.Count != 2 || g.Failed != 1 {
+				t.Fatalf("%s: sync stats %+v", pattern, g)
+			}
 		}
 	}
 }

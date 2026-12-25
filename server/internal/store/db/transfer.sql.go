@@ -67,55 +67,41 @@ func (q *Queries) RefundGlobalTransfer(ctx context.Context, arg RefundGlobalTran
 	return err
 }
 
-const reserveAccountTransfer = `-- name: ReserveAccountTransfer :execrows
-INSERT INTO account_transfer_day (day,direction,user_id,used_bytes) VALUES ($1,$2,$3,$4)
+const reserveTransfer = `-- name: ReserveTransfer :execrows
+WITH reserved AS (
+  INSERT INTO transfer_day (day,direction,used_bytes)
+  VALUES ($4,$5,$2)
+  ON CONFLICT (day,direction) DO UPDATE
+  SET used_bytes = transfer_day.used_bytes + EXCLUDED.used_bytes
+  WHERE transfer_day.used_bytes <= $6::bigint - EXCLUDED.used_bytes
+  RETURNING day,direction
+)
+INSERT INTO account_transfer_day (day,direction,user_id,used_bytes)
+SELECT reserved.day,reserved.direction,$1::text,$2::bigint
+FROM reserved
 ON CONFLICT (day,direction,user_id) DO UPDATE
 SET used_bytes = account_transfer_day.used_bytes + EXCLUDED.used_bytes
-WHERE account_transfer_day.used_bytes <= $5::bigint - EXCLUDED.used_bytes
+WHERE account_transfer_day.used_bytes <= $3::bigint - EXCLUDED.used_bytes
 `
 
-type ReserveAccountTransferParams struct {
-	Day       pgtype.Date
-	Direction string
-	UserID    string
-	UsedBytes int64
-	ByteLimit int64
+type ReserveTransferParams struct {
+	UserID      string
+	UsedBytes   int64
+	ByteLimit   int64
+	Day         pgtype.Date
+	Direction   string
+	GlobalLimit int64
 }
 
-func (q *Queries) ReserveAccountTransfer(ctx context.Context, arg ReserveAccountTransferParams) (int64, error) {
-	result, err := q.db.Exec(ctx, reserveAccountTransfer,
-		arg.Day,
-		arg.Direction,
+// 只在全站预留成功时写入账号。账号未写入时调用方必须回滚整笔事务。
+func (q *Queries) ReserveTransfer(ctx context.Context, arg ReserveTransferParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reserveTransfer,
 		arg.UserID,
 		arg.UsedBytes,
 		arg.ByteLimit,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const reserveGlobalTransfer = `-- name: ReserveGlobalTransfer :execrows
-INSERT INTO transfer_day (day,direction,used_bytes) VALUES ($1,$2,$3)
-ON CONFLICT (day,direction) DO UPDATE
-SET used_bytes = transfer_day.used_bytes + EXCLUDED.used_bytes
-WHERE transfer_day.used_bytes <= $4::bigint - EXCLUDED.used_bytes
-`
-
-type ReserveGlobalTransferParams struct {
-	Day       pgtype.Date
-	Direction string
-	UsedBytes int64
-	ByteLimit int64
-}
-
-func (q *Queries) ReserveGlobalTransfer(ctx context.Context, arg ReserveGlobalTransferParams) (int64, error) {
-	result, err := q.db.Exec(ctx, reserveGlobalTransfer,
 		arg.Day,
 		arg.Direction,
-		arg.UsedBytes,
-		arg.ByteLimit,
+		arg.GlobalLimit,
 	)
 	if err != nil {
 		return 0, err

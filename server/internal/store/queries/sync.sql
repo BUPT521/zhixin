@@ -6,7 +6,7 @@
 -- ---- 账号同步状态与行级 LWW 读写 ----
 
 -- name: SyncAccount :one
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, used_bytes
 FROM sync_account
 WHERE user_id = sqlc.arg(user_id);
 
@@ -16,13 +16,14 @@ VALUES (sqlc.arg(user_id))
 ON CONFLICT (user_id) DO NOTHING;
 
 -- name: LockSyncAccount :one
-SELECT user_id, head, generation, updated_at
+SELECT user_id, head, generation, updated_at, used_bytes
 FROM sync_account
 WHERE user_id = sqlc.arg(user_id)
 FOR UPDATE;
 
 -- name: GetSyncRowForUpdate :batchone
-SELECT table_name, row_id, server_seq, updated_at, deleted_at
+SELECT table_name, row_id, server_seq, updated_at, deleted_at,
+  (payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128)::bigint AS row_bytes
 FROM sync_row
 WHERE user_id = sqlc.arg(user_id)
   AND table_name = sqlc.arg(table_name)
@@ -30,7 +31,7 @@ WHERE user_id = sqlc.arg(user_id)
 FOR UPDATE;
 
 -- 胜出的行替换完整载荷，墓碑由调用方传入 NULL。
--- name: UpsertSyncRow :batchexec
+-- name: UpsertSyncRow :batchone
 INSERT INTO sync_row (
   user_id, table_name, row_id, server_seq, updated_at, deleted_at, payload
 )
@@ -42,16 +43,17 @@ ON CONFLICT (user_id, table_name, row_id) DO UPDATE SET
   server_seq = EXCLUDED.server_seq,
   updated_at = EXCLUDED.updated_at,
   deleted_at = EXCLUDED.deleted_at,
-  payload = EXCLUDED.payload;
+  payload = EXCLUDED.payload
+RETURNING (payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128)::bigint AS row_bytes;
 
 -- name: SetSyncAccountHead :exec
 UPDATE sync_account
-SET head = sqlc.arg(head), updated_at = now()
+SET head = sqlc.arg(head), used_bytes = sqlc.arg(used_bytes), updated_at = now()
 WHERE user_id = sqlc.arg(user_id);
 
 -- name: RebaselineSyncAccount :one
 UPDATE sync_account
-SET head = sqlc.arg(head), generation = sync_account.generation + 1, updated_at = now()
+SET head = sqlc.arg(head), used_bytes = sqlc.arg(used_bytes), generation = sync_account.generation + 1, updated_at = now()
 WHERE user_id = sqlc.arg(user_id)
 RETURNING head, generation, updated_at;
 
@@ -134,6 +136,7 @@ WHERE expires_at <= sqlc.arg(now);
 DELETE FROM sync_rebaseline_session
 WHERE user_id = sqlc.arg(user_id);
 
+-- 仅供核对计数，写入路径按差额累计。
 -- name: SyncRowBytes :one
 SELECT COALESCE(
   sum(payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128),
@@ -203,6 +206,15 @@ FOR UPDATE OF a;
 
 -- name: PruneInactiveSyncDevices :exec
 DELETE FROM sync_device WHERE last_seen < now() - interval '180 days';
+
+-- name: SyncDeviceCurrent :one
+SELECT EXISTS (
+  SELECT FROM sync_device d JOIN sync_account a USING (user_id)
+  WHERE d.user_id = sqlc.arg(user_id) AND d.device_id = sqlc.arg(device_id)
+    AND d.schema_version = sqlc.arg(schema_version)
+    AND d.last_seen >= now() - interval '5 minutes'
+    AND d.synced_seq = least(greatest(d.synced_seq, sqlc.arg(synced_seq)::bigint), a.head)
+)::boolean AS current_device;
 
 -- 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台；
 -- 仅当游标变化、结构版本变化或超过五分钟未更新活跃时间时改写已有行，减少无意义写放大。
