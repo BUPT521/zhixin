@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -147,15 +148,23 @@ class _ZhixinSheetRoute<T> extends ModalBottomSheetRoute<T> {
   Widget buildModalBarrier() {
     final barrier = super.buildModalBarrier();
     if (reduceTransparency || offstage) return barrier;
+    final routeAnimation = animation!;
+    ImageFilter? lastFilter;
+    Widget? lastBackdrop;
     return Stack(
       fit: StackFit.expand,
       children: [
         AnimatedBuilder(
-          animation: animation!,
-          builder: (context, _) => BackdropFilter(
-            filter: ZhixinGlass.modalBarrierBlur(animation!.value),
-            child: const SizedBox.expand(),
-          ),
+          animation: routeAnimation,
+          child: const SizedBox.expand(),
+          builder: (context, child) {
+            final filter = ZhixinGlass.modalBarrierBlur(routeAnimation.value);
+            if (!identical(filter, lastFilter) || lastBackdrop == null) {
+              lastFilter = filter;
+              lastBackdrop = BackdropFilter(filter: filter, child: child);
+            }
+            return lastBackdrop!;
+          },
         ),
         barrier,
       ],
@@ -201,12 +210,13 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
     vsync: this,
   )..addListener(_onResetBelowTick);
   late int _activeDetent = _nearestDetentIndex(widget.initialSize);
-  double _belowMinDrag = 0.0;
+  final ValueNotifier<double> _belowMinDrag = ValueNotifier<double>(0.0);
   double _resetBelowFrom = 0.0;
 
   @override
   void dispose() {
     _resetBelowController.dispose();
+    _belowMinDrag.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -216,10 +226,9 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
         ? _controller.sizeToPixels(widget.minSize)
         : 320.0;
     final clamped = value.clamp(0.0, maxPull);
-    if ((clamped - _belowMinDrag).abs() > 0.1) {
-      setState(() => _belowMinDrag = clamped);
-    } else {
-      _belowMinDrag = clamped;
+    if ((clamped - _belowMinDrag.value).abs() > 0.1 ||
+        (clamped == 0.0 && _belowMinDrag.value != 0.0)) {
+      _belowMinDrag.value = clamped;
     }
   }
 
@@ -259,8 +268,8 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
     _resetBelowController.stop();
     final height = _controller.sizeToPixels(1);
     if (height <= 0) return;
-    if (_belowMinDrag > 0 && details.delta.dy < 0) {
-      final remaining = _belowMinDrag + details.delta.dy;
+    if (_belowMinDrag.value > 0 && details.delta.dy < 0) {
+      final remaining = _belowMinDrag.value + details.delta.dy;
       if (remaining > 0) {
         _updateBelowMinDrag(remaining);
         return;
@@ -279,10 +288,10 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
     final raw = _controller.size + deltaFraction;
     if (raw < widget.minSize) {
       _controller.jumpTo(widget.minSize);
-      _updateBelowMinDrag(_belowMinDrag + details.delta.dy);
+      _updateBelowMinDrag(_belowMinDrag.value + details.delta.dy);
       return;
     }
-    if (_belowMinDrag > 0) _updateBelowMinDrag(0.0);
+    if (_belowMinDrag.value > 0) _updateBelowMinDrag(0.0);
     _controller.jumpTo(raw.clamp(widget.minSize, widget.maxSize));
   }
 
@@ -291,19 +300,19 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
     final current = _controller.isAttached
         ? _controller.size
         : widget.initialSize;
+    final belowMin = _belowMinDrag.value;
     final dismissByPull =
-        (_belowMinDrag > 72) ||
-        (velocity > 700 && current <= widget.minSize + 0.04);
+        (belowMin > 72) || (velocity > 700 && current <= widget.minSize + 0.04);
     if (dismissByPull) {
       Navigator.of(context).maybePop();
       return;
     }
-    if (_belowMinDrag > 0) {
+    if (belowMin > 0) {
       final duration = context.motionOf(const ZhixinMotion().spring);
       if (duration == Duration.zero) {
         _updateBelowMinDrag(0.0);
       } else {
-        _resetBelowFrom = _belowMinDrag;
+        _resetBelowFrom = belowMin;
         _resetBelowController
           ..duration = duration
           ..forward(from: 0);
@@ -345,17 +354,25 @@ class _DetentsSheetHostState extends State<_DetentsSheetHost>
         initialChildSize: widget.initialSize,
         minChildSize: widget.minSize,
         maxChildSize: widget.maxSize,
-        builder: (dragContext, scrollController) => Transform.translate(
-          offset: Offset(0, _belowMinDrag),
-          child: ZhixinSheet(
-            title: widget.title,
-            subtitle: widget.subtitle,
-            trailing: widget.trailing,
-            onHandleDragUpdate: _onHandleDragUpdate,
-            onHandleDragEnd: _onHandleDragEnd,
-            child: _scrollBody(scrollController, widget.builder(dragContext)),
-          ),
-        ),
+        builder: (dragContext, scrollController) =>
+            ValueListenableBuilder<double>(
+              valueListenable: _belowMinDrag,
+              child: RepaintBoundary(
+                child: ZhixinSheet(
+                  title: widget.title,
+                  subtitle: widget.subtitle,
+                  trailing: widget.trailing,
+                  onHandleDragUpdate: _onHandleDragUpdate,
+                  onHandleDragEnd: _onHandleDragEnd,
+                  child: _scrollBody(
+                    scrollController,
+                    widget.builder(dragContext),
+                  ),
+                ),
+              ),
+              builder: (_, offset, child) =>
+                  Transform.translate(offset: Offset(0, offset), child: child),
+            ),
       ),
     );
   }

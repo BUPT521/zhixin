@@ -94,6 +94,8 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(page(null));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text(text), findsOneWidget, reason: '收起途中保留上一条说明，只由外层收缩');
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(InlineNotice)).height, 0);
     expect(find.text('重试'), findsNothing);

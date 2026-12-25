@@ -8,6 +8,8 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/buddy_timeline.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/markdown_text.dart'
+    show StreamingWaitingIndicator;
 import 'package:zhixin/ui/shared/streaming_markdown.dart';
 
 MemoryItemView memory({
@@ -541,5 +543,61 @@ void main() {
     }
     expect(tester.getBottomLeft(last).dy, closeTo(bottom.dy, 0.01));
     expect(controller.position.pixels, 0);
+  });
+
+  testWidgets('帮助卡流式追加时不重建 DiscussionCard 且生成期间跳过 AnimatedSize', (
+    tester,
+  ) async {
+    final streaming = ValueNotifier<String>('');
+    addTearDown(streaming.dispose);
+    final adapter = FakeTimeline([]);
+    Widget help({required bool generating, String? text}) => wrap(
+      BuddyTimelineEntryView(
+        adapter: adapter,
+        entry: BuddyHelpEntry(
+          generating: generating,
+          text: text,
+          streaming: streaming,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(help(generating: true));
+    await tester.pump();
+    final cardFinder = find.byType(DiscussionCard);
+    expect(cardFinder, findsOneWidget);
+    expect(tester.widget<DiscussionCard>(cardFinder).status, isNull);
+    // StreamingWaitingIndicator 内部的 AnimatedLabel 自带 AnimatedSize，
+    // 这里核对的是 DiscussionCard 自身没有把等待指示包进 AnimatedSize。
+    expect(
+      find.ancestor(
+        of: find.byType(StreamingWaitingIndicator),
+        matching: find.descendant(
+          of: cardFinder,
+          matching: find.byType(AnimatedSize),
+        ),
+      ),
+      findsNothing,
+    );
+
+    streaming.value = '第一句';
+    await tester.pump();
+    final firstNonEmptyCard = tester.widget<DiscussionCard>(cardFinder);
+    expect(firstNonEmptyCard.status, '正在生成');
+
+    streaming.value = '第一句，第二句';
+    await tester.pump();
+    expect(tester.widget<DiscussionCard>(cardFinder), same(firstNonEmptyCard));
+    streaming.value = '第一句，第二句，第三句';
+    await tester.pump();
+    expect(tester.widget<DiscussionCard>(cardFinder), same(firstNonEmptyCard));
+
+    await tester.pumpWidget(help(generating: false, text: '第一句，第二句，第三句'));
+    await tester.pump();
+    expect(
+      find.descendant(of: cardFinder, matching: find.byType(AnimatedSize)),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
   });
 }

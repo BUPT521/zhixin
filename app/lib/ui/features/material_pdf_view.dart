@@ -101,26 +101,28 @@ class _MaterialPdfPageViewState extends State<MaterialPdfPageView> {
             ? width / height
             : _defaultPdfAspectRatio;
         // 滚动视图纵轴无界；先按原页宽高比锁定尺寸，确保 PdfPageView 拿到有限约束。
-        final sheet = ClipRSuperellipse(
-          borderRadius: theme.radius.control,
-          child: DecoratedBox(
-            position: DecorationPosition.foreground,
-            decoration: ShapeDecoration(
-              shape: RoundedSuperellipseBorder(
-                borderRadius: theme.radius.control,
-                side: BorderSide(color: colors.outlineVariant, width: 0.75),
+        final sheet = RepaintBoundary(
+          child: ClipRSuperellipse(
+            borderRadius: theme.radius.control,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: ShapeDecoration(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: theme.radius.control,
+                  side: BorderSide(color: colors.outlineVariant, width: 0.75),
+                ),
               ),
-            ),
-            child: ColoredBox(
-              color: Colors.white,
-              child: AspectRatio(
-                aspectRatio: aspectRatio,
-                child: PdfPageView(
-                  document: document,
-                  pageNumber: widget.pageNo,
-                  maximumDpi: 240,
-                  backgroundColor: Colors.white,
-                  decoration: const BoxDecoration(color: Colors.white),
+              child: ColoredBox(
+                color: Colors.white,
+                child: AspectRatio(
+                  aspectRatio: aspectRatio,
+                  child: PdfPageView(
+                    document: document,
+                    pageNumber: widget.pageNo,
+                    maximumDpi: 240,
+                    backgroundColor: Colors.white,
+                    decoration: const BoxDecoration(color: Colors.white),
+                  ),
                 ),
               ),
             ),
@@ -217,36 +219,52 @@ class MaterialPdfFullscreenPage extends StatefulWidget {
 
 class _MaterialPdfFullscreenPageState extends State<MaterialPdfFullscreenPage> {
   final PdfViewerController _controller = PdfViewerController();
-  late int _currentPage = widget.initialPage;
-  int? _totalPages;
+  late final ValueNotifier<int> _currentPage = ValueNotifier<int>(
+    widget.initialPage,
+  );
+  final ValueNotifier<int?> _totalPages = ValueNotifier<int?>(null);
+
+  @override
+  void dispose() {
+    _currentPage.dispose();
+    _totalPages.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final pageText = _totalPages == null
-        ? '第 $_currentPage 页'
-        : '$_currentPage / $_totalPages 页';
+    final pageTextStyle = theme.text.figureSmall.copyWith(
+      color: colors.onSurfaceVariant,
+    );
     return PopScope<int>(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) Navigator.of(context).pop(_currentPage);
+        if (!didPop) Navigator.of(context).pop(_currentPage.value);
       },
       child: DetailScaffold(
         safeBottom: false,
         header: ZhixinHeader(
           title: Text(widget.title),
           showBack: true,
-          onBack: () => Navigator.of(context).pop(_currentPage),
+          onBack: () => Navigator.of(context).pop(_currentPage.value),
           actions: [
             Center(
               child: Padding(
                 padding: EdgeInsets.only(right: theme.space.sm),
-                child: Text(
-                  pageText,
-                  style: theme.text.figureSmall.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _currentPage,
+                  builder: (context, currentPage, _) =>
+                      ValueListenableBuilder<int?>(
+                        valueListenable: _totalPages,
+                        builder: (context, totalPages, _) => Text(
+                          totalPages == null
+                              ? '第 $currentPage 页'
+                              : '$currentPage / $totalPages 页',
+                          style: pageTextStyle,
+                        ),
+                      ),
                 ),
               ),
             ),
@@ -262,17 +280,17 @@ class _MaterialPdfFullscreenPageState extends State<MaterialPdfFullscreenPage> {
             onDocumentChanged: (document) {
               if (!mounted) return;
               final count = document?.pages.length;
-              if (count != null && count != _totalPages) {
-                setState(() => _totalPages = count);
+              if (count != null && count != _totalPages.value) {
+                _totalPages.value = count;
               }
             },
             onPageChanged: (pageNumber) {
               if (!mounted ||
                   pageNumber == null ||
-                  pageNumber == _currentPage) {
+                  pageNumber == _currentPage.value) {
                 return;
               }
-              setState(() => _currentPage = pageNumber);
+              _currentPage.value = pageNumber;
             },
             errorBannerBuilder: (context, error, stackTrace, documentRef) =>
                 Center(

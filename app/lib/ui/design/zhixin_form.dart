@@ -19,26 +19,29 @@ class ZhixinFieldLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final duration = context.motionOf(theme.motion.standard);
+    final content = Wrap(
+      spacing: theme.space.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(label, style: theme.text.labelLarge),
+        if (error case final message?)
+          FormMessage(error: message)
+        else if (hint case final hint?)
+          Text(
+            hint,
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
+      ],
+    );
+    if (duration == Duration.zero) return content;
     return AnimatedSize(
-      duration: context.motionOf(theme.motion.standard),
+      duration: duration,
       curve: theme.motion.move,
       alignment: AlignmentDirectional.topStart,
-      child: Wrap(
-        spacing: theme.space.sm,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(label, style: theme.text.labelLarge),
-          if (error case final message?)
-            FormMessage(error: message)
-          else if (hint case final hint?)
-            Text(
-              hint,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-        ],
-      ),
+      child: content,
     );
   }
 }
@@ -69,29 +72,33 @@ class FormMessage extends StatelessWidget {
     final style = theme.text.bodySmall.copyWith(
       color: error != null ? theme.colors.error : theme.colors.onSurfaceVariant,
     );
+    final duration = context.motionOf(theme.motion.standard);
+    final content = Stack(
+      alignment: AlignmentDirectional.topStart,
+      children: [
+        // 两行说明换成一行提示时仍保留原来的高度。占位不进入读屏内容。
+        if (helper != null && (error != null || status != null))
+          ExcludeSemantics(
+            child: Opacity(opacity: 0, child: Text(helper!, style: style)),
+          ),
+        if (message != null)
+          Text(message, style: style)
+        else if (reserveLine)
+          ExcludeSemantics(child: Text(' ', style: style))
+        else
+          const SizedBox.shrink(),
+      ],
+    );
     return Semantics(
       liveRegion: error != null || status != null,
-      child: AnimatedSize(
-        duration: context.motionOf(theme.motion.standard),
-        curve: theme.motion.move,
-        alignment: AlignmentDirectional.topStart,
-        child: Stack(
-          alignment: AlignmentDirectional.topStart,
-          children: [
-            // 两行说明换成一行提示时仍保留原来的高度。占位不进入读屏内容。
-            if (helper != null && (error != null || status != null))
-              ExcludeSemantics(
-                child: Opacity(opacity: 0, child: Text(helper!, style: style)),
-              ),
-            if (message != null)
-              Text(message, style: style)
-            else if (reserveLine)
-              ExcludeSemantics(child: Text(' ', style: style))
-            else
-              const SizedBox.shrink(),
-          ],
-        ),
-      ),
+      child: duration == Duration.zero
+          ? content
+          : AnimatedSize(
+              duration: duration,
+              curve: theme.motion.move,
+              alignment: AlignmentDirectional.topStart,
+              child: content,
+            ),
     );
   }
 }

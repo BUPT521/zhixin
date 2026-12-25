@@ -962,4 +962,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(index.value, 0);
   });
+
+  testWidgets('透镜裁剪器在数量与方向不变时复用实例，静息态跳过位置 tick 通知', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+
+    await tester.pumpWidget(buildHarness(index: index));
+    final clipperBefore = tester
+        .widgetList<ClipPath>(
+          find.descendant(
+            of: find.byKey(const ValueKey('bottom-bar-glass')),
+            matching: find.byType(ClipPath),
+          ),
+        )
+        .first
+        .clipper!;
+
+    expect(
+      identical(
+        clipperBefore.getClip(const Size(300, 56)),
+        clipperBefore.getClip(const Size(300, 56)),
+      ),
+      isTrue,
+      reason: '静息态直接复用同一张满矩形路径',
+    );
+
+    var notifications = 0;
+    void onReclip() => notifications++;
+    clipperBefore.addListener(onReclip);
+    addTearDown(() => clipperBefore.removeListener(onReclip));
+
+    // 点选远端栏目后前 32ms 仅位移、尚未浮起，裁剪器不应触发重裁。
+    await tester.tap(find.text('我的'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(notifications, 0);
+
+    final clipperAfter = tester
+        .widgetList<ClipPath>(
+          find.descendant(
+            of: find.byKey(const ValueKey('bottom-bar-glass')),
+            matching: find.byType(ClipPath),
+          ),
+        )
+        .first
+        .clipper!;
+    expect(identical(clipperBefore, clipperAfter), isTrue);
+    await tester.pumpAndSettle();
+  });
 }

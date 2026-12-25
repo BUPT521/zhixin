@@ -702,4 +702,52 @@ void main() {
     expect(tester.getRect(lens), rectMoreOrLessEquals(restLens, epsilon: 0.01));
     expect(tester.getRect(text), rectMoreOrLessEquals(restText, epsilon: 0.01));
   });
+
+  testWidgets('分段控件减少动态效果时跳过容器与颜色动画构建器', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(150, 400),
+            disableAnimations: true,
+          ),
+          child: forui.FTheme(
+            data: zhixinForuiTheme,
+            child: Scaffold(
+              body: SizedBox(
+                width: 150,
+                child: ZhixinSegmented<int>(
+                  segments: const [
+                    ZhixinSegment(value: 0, label: '最近讨论'),
+                    ZhixinSegment(value: 1, label: '学习材料'),
+                    ZhixinSegment(value: 2, label: '待复习题目'),
+                  ],
+                  selected: 0,
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinSegmented<int>),
+        matching: find.byType(AnimatedContainer),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinSegmented<int>),
+        matching: find.byWidgetPredicate(
+          (w) => w is TweenAnimationBuilder<Color?>,
+        ),
+      ),
+      findsNothing,
+    );
+  });
 }

@@ -91,4 +91,41 @@ void main() {
     expect(find.byType(ZhixinTicks), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('刻度使用单个 CustomPaint 绘制，减少动态效果时不创建 ticker', (tester) async {
+    bool hasTicker() => tester
+        .state(find.byType(ZhixinTicks))
+        .toDiagnosticsNode()
+        .getProperties()
+        .any((property) => property.name == 'ticker' && property.value != null);
+
+    await tester.pumpWidget(
+      pageHost(
+        const MediaQuery(
+          data: MediaQueryData(disableAnimations: true),
+          child: Scaffold(body: ZhixinTicks(count: 4, filled: 1)),
+        ),
+      ),
+    );
+    expect(find.byType(AnimatedContainer), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinTicks),
+        matching: find.byType(CustomPaint),
+      ),
+      findsOneWidget,
+    );
+    expect(hasTicker(), isFalse);
+
+    await tester.pumpWidget(
+      pageHost(
+        const MediaQuery(
+          data: MediaQueryData(disableAnimations: true),
+          child: Scaffold(body: ZhixinTicks(count: 4, filled: 4)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(hasTicker(), isFalse);
+  });
 }

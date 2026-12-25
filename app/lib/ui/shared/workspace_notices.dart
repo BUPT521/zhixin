@@ -14,7 +14,7 @@ enum NoticeTone { failure, info }
 ///
 /// 一次说明多半是首读或操作之后才读到，插进版面时按高度展开并淡入，下面的内容
 /// 跟着让位，不再整块跳一下；已经说明着的内容换一句话时不重播这段。
-class InlineNotice extends StatelessWidget {
+class InlineNotice extends StatefulWidget {
   const InlineNotice({
     super.key,
     required this.message,
@@ -38,14 +38,39 @@ class InlineNotice extends StatelessWidget {
   final NoticeTone tone;
 
   @override
+  State<InlineNotice> createState() => _InlineNoticeState();
+}
+
+class _InlineNoticeState extends State<InlineNotice> {
+  /// 收起期间保留上一条非空说明的内容，只让外层 ExpandReveal 收起高度与透明度，
+  /// 避免内层 AnimatedSize 同时向零收缩。
+  InlineNotice? _lastNonNull;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.message != null) _lastNonNull = widget;
+  }
+
+  @override
+  void didUpdateWidget(covariant InlineNotice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.message != null) _lastNonNull = widget;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final failed = tone == NoticeTone.failure;
-    final text = message;
+    final visible = widget.message != null;
+    final display = visible ? widget : (_lastNonNull ?? widget);
+    final failed = display.tone == NoticeTone.failure;
+    final text = display.message;
+    final actions = display.actions;
+    final onRetry = display.onRetry;
     final notice = text == null
         ? const SizedBox.shrink()
         : Padding(
-            padding: margin ?? EdgeInsets.only(bottom: theme.space.sm),
+            padding: display.margin ?? EdgeInsets.only(bottom: theme.space.sm),
             child: DecoratedBox(
               // 说明块底是卡片色，压在页面上已经分得出来；只有失败态保留一圈错误色
               // 描边，中性说明不画边。
@@ -91,7 +116,7 @@ class InlineNotice extends StatelessWidget {
                             spacing: theme.space.xs,
                             children: [
                               Semantics(
-                                liveRegion: failed,
+                                liveRegion: failed && visible,
                                 child: Text(text, style: theme.text.bodyMedium),
                               ),
                               if (onRetry != null)
@@ -100,7 +125,7 @@ class InlineNotice extends StatelessWidget {
                                   size: forui.FButtonSizeVariant.sm,
                                   mainAxisSize: MainAxisSize.min,
                                   onPress: onRetry,
-                                  child: Text(retryLabel),
+                                  child: Text(display.retryLabel),
                                 ),
                             ],
                           ),
@@ -121,9 +146,9 @@ class InlineNotice extends StatelessWidget {
               ),
             ),
           );
-    // 首次出现由 ExpandReveal 控制，内层只处理已显示的说明换行。
+    // 首次出现与收起由 ExpandReveal 控制，内层只处理已显示的说明换行。
     return ExpandReveal(
-      visible: text != null,
+      visible: visible,
       animateOnInit: true,
       child: AnimatedSize(
         alignment: AlignmentDirectional.topStart,

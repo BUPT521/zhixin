@@ -54,6 +54,41 @@ class ZhixinChip extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     final foreground = selected ? colors.primary : colors.onSurfaceVariant;
+    final duration = context.motionOf(theme.motion.fast);
+    final padding = EdgeInsets.only(
+      left: icon == null ? 14 : 12,
+      right: menu ? 10 : 14,
+    );
+    final decoration = ShapeDecoration(
+      color: selected ? colors.primarySoft : colors.surfaceContainerHigh,
+      shape: RoundedSuperellipseBorder(borderRadius: theme.radius.pill),
+    );
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 16, color: foreground),
+          const SizedBox(width: 4),
+        ],
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _maxLabelWidth),
+          // 选中与否同一个字重，切换时胶囊宽度不变，后面的不会挪动。
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.labelLarge.copyWith(
+              color: foreground,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        if (menu) ...[
+          const SizedBox(width: 4),
+          Icon(FLucideIcons.chevronDown, size: 14, color: foreground),
+        ],
+      ],
+    );
     return forui.FTappable.static(
       selected: selected,
       semanticsInMutuallyExclusiveGroup: exclusive ? true : null,
@@ -72,54 +107,20 @@ class ZhixinChip extends StatelessWidget {
             widthFactor: 1,
             heightFactor: 1,
             child: PressFeedback.scale(
-              child: AnimatedContainer(
-                duration: context.motionOf(theme.motion.fast),
-                constraints: const BoxConstraints(minHeight: _height),
-                padding: EdgeInsets.only(
-                  left: icon == null ? 14 : 12,
-                  right: menu ? 10 : 14,
-                ),
-                decoration: ShapeDecoration(
-                  color: selected
-                      ? colors.primarySoft
-                      : colors.surfaceContainerHigh,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: theme.radius.pill,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (icon != null) ...[
-                      Icon(icon, size: 16, color: foreground),
-                      const SizedBox(width: 4),
-                    ],
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: _maxLabelWidth,
-                      ),
-                      // 选中与否同一个字重，切换时胶囊宽度不变，后面的不会挪动。
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.labelLarge.copyWith(
-                          color: foreground,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+              child: duration == Duration.zero
+                  ? Container(
+                      constraints: const BoxConstraints(minHeight: _height),
+                      padding: padding,
+                      decoration: decoration,
+                      child: content,
+                    )
+                  : AnimatedContainer(
+                      duration: duration,
+                      constraints: const BoxConstraints(minHeight: _height),
+                      padding: padding,
+                      decoration: decoration,
+                      child: content,
                     ),
-                    if (menu) ...[
-                      const SizedBox(width: 4),
-                      Icon(
-                        FLucideIcons.chevronDown,
-                        size: 14,
-                        color: foreground,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
             ),
           ),
         ),

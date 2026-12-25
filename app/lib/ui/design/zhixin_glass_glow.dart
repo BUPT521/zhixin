@@ -21,12 +21,21 @@ class ZhixinGlassGlowController {
       _spreadController = AnimationController(
         vsync: vsync,
         duration: ZhixinGlassTokens.glowSpread,
-      );
+      ) {
+    _intensity.addStatusListener(_onIntensityStatus);
+  }
 
   final AnimationController _intensity;
   final AnimationController _spreadController;
   final ValueNotifier<Offset?> _origin = ValueNotifier<Offset?>(null);
   bool _reduced = false;
+
+  void _onIntensityStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) {
+      _spreadController.stop();
+      _origin.value = null;
+    }
+  }
 
   /// 任一项变化都要重画辉光。
   late final Listenable listenable = Listenable.merge([
@@ -82,6 +91,7 @@ class ZhixinGlassGlowController {
   }
 
   void dispose() {
+    _intensity.removeStatusListener(_onIntensityStatus);
     _intensity.dispose();
     _spreadController.dispose();
     _origin.dispose();
@@ -99,6 +109,20 @@ class ZhixinGlassGlowPainter extends CustomPainter {
 
   final ZhixinGlassGlowController glow;
   final bool light;
+
+  static Shader? _unitShader;
+  final Paint _paint = Paint()..blendMode = BlendMode.plus;
+  double _lastAlpha = -1;
+
+  static Shader get _glowShader => _unitShader ??= RadialGradient(
+    colors: [
+      const Color(0xFFFFFFFF),
+      const Color(0xFFFFFFFF)
+          .withValues(alpha: ZhixinGlassTokens.glowSecondary),
+      const Color(0x00FFFFFF),
+    ],
+    stops: const [0.0, 0.45, 1.0],
+  ).createShader(Rect.fromCircle(center: Offset.zero, radius: 1.0));
 
   /// 光心的峰值强度。
   static double peakFor({required bool light}) =>
@@ -119,23 +143,30 @@ class ZhixinGlassGlowPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final origin = glow.origin;
     if (origin == null || size.isEmpty || !glow.visible) return;
-    final alpha = peakFor(light: light) * glow.intensity;
+    final alpha = (peakFor(light: light) * glow.intensity).clamp(0.0, 1.0);
     if (alpha <= 0.002) return;
     final radius = radiusFor(size, glow.spread);
-    final white = const Color(0xFFFFFFFF);
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..blendMode = BlendMode.plus
-        ..shader = RadialGradient(
-          colors: [
-            white.withValues(alpha: alpha),
-            white.withValues(alpha: alpha * ZhixinGlassTokens.glowSecondary),
-            white.withValues(alpha: 0),
-          ],
-          stops: const [0.0, 0.45, 1.0],
-        ).createShader(Rect.fromCircle(center: origin, radius: radius)),
-    );
+    if (radius <= 0) return;
+
+    _paint.shader = _glowShader;
+    if (alpha != _lastAlpha) {
+      _lastAlpha = alpha;
+      _paint.colorFilter = ColorFilter.mode(
+        Color.from(alpha: alpha, red: 1, green: 1, blue: 1),
+        BlendMode.dstIn,
+      );
+    }
+    final clipsBounds =
+        origin.dx - radius < 0 ||
+        origin.dy - radius < 0 ||
+        origin.dx + radius > size.width ||
+        origin.dy + radius > size.height;
+    canvas.save();
+    if (clipsBounds) canvas.clipRect(Offset.zero & size);
+    canvas.translate(origin.dx, origin.dy);
+    canvas.scale(radius);
+    canvas.drawCircle(Offset.zero, 1.0, _paint);
+    canvas.restore();
   }
 
   @override
@@ -181,9 +212,23 @@ class _ZhixinGlassGlowState extends State<ZhixinGlassGlow>
   @override
   Widget build(BuildContext context) {
     final glow = _glow;
-    final painted = CustomPaint(
-      painter: ZhixinGlassGlowPainter(glow: glow, light: context.isLight),
-      child: widget.child,
+    final painted = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: ZhixinGlassGlowPainter(
+                  glow: glow,
+                  light: context.isLight,
+                ),
+              ),
+            ),
+          ),
+        ),
+        widget.child,
+      ],
     );
     // 外部给了状态的，指针由外部喂；这里只画。
     if (widget.controller != null || !widget.enabled) return painted;

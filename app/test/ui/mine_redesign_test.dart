@@ -186,6 +186,13 @@ void main() {
     // 今日积分：免费剩余 = 免费额度 50 - 已用 23 = 27；购买余额取 remaining_points。
     expect(inAccountCard(find.text('今日免费额度剩余')), findsOneWidget);
     expect(
+      find.ancestor(
+        of: find.byKey(const ValueKey('mine-free-quota')),
+        matching: find.byType(IntrinsicHeight),
+      ),
+      findsNothing,
+    );
+    expect(
       find.descendant(
         of: find.byKey(const ValueKey('mine-free-quota')),
         matching: find.text('27 积分'),

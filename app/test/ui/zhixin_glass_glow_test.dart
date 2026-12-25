@@ -70,6 +70,40 @@ void main() {
       reason: '手势被取消与松手一样处理，亮度褪到零',
     );
     expect(painter.glow.visible, isFalse);
+    expect(painter.glow.origin, isNull, reason: '熄灭后清空起点');
+  });
+
+  testWidgets('辉光绘制在独立重绘边界与忽略指针的底层兄弟节点中', (tester) async {
+    await tester.pumpWidget(host());
+    final glowPaint = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint && widget.painter is ZhixinGlassGlowPainter,
+    );
+    expect(
+      find.ancestor(of: glowPaint, matching: find.byType(RepaintBoundary)),
+      findsWidgets,
+    );
+    expect(
+      find.ancestor(of: glowPaint, matching: find.byType(IgnorePointer)),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('短按抬手后亮度归零即停止扩散动画', (tester) async {
+    await tester.pumpWidget(host());
+    await tester.pump();
+
+    final gesture = await tester.startGesture(centerOfGlow(tester));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+
+    final painter = glowPainterOf(tester);
+    expect(painter.glow.visible, isFalse);
+    expect(painter.glow.origin, isNull);
+    expect(tester.binding.transientCallbackCount, 0);
   });
 
   testWidgets('减少动态效果时按下直接亮到七成，松手当帧熄灭', (tester) async {
@@ -89,5 +123,6 @@ void main() {
     await gesture.up();
     await tester.pump();
     expect(painter.glow.intensity, 0, reason: '不做渐变，松手当帧熄灭');
+    expect(painter.glow.origin, isNull);
   });
 }

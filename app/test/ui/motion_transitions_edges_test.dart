@@ -181,4 +181,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('全屏页'), findsOneWidget);
   });
+
+  testWidgets('tint 与 dim 按下反馈不创建 ticker，减少动态效果时跳过隐式动画组件', (tester) async {
+    bool hasTicker(WidgetTester tester) => tester
+        .state(find.byType(PressFeedback))
+        .toDiagnosticsNode()
+        .getProperties()
+        .any((property) => property.name == 'ticker' && property.value != null);
+
+    await tester.pumpWidget(
+      _host(
+        const PressFeedback.tint(
+          key: ValueKey('tint'),
+          color: Color(0x14000000),
+          foreground: Color(0xFF0B6B3A),
+          child: Text('整行'),
+        ),
+        reduce: true,
+      ),
+    );
+    expect(hasTicker(tester), isFalse);
+    final tint = find.byKey(const ValueKey('tint'));
+    expect(
+      find.descendant(of: tint, matching: find.byType(AnimatedContainer)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: tint,
+        matching: find.byType(AnimatedDefaultTextStyle),
+      ),
+      findsNothing,
+    );
+
+    final pressTint = await tester.startGesture(
+      tester.getCenter(find.text('整行')),
+    );
+    await tester.pump();
+    expect(hasTicker(tester), isFalse);
+    await pressTint.up();
+    await tester.pump();
+
+    await tester.pumpWidget(
+      _host(
+        const PressFeedback.dim(key: ValueKey('dim'), child: Text('文字')),
+        reduce: true,
+      ),
+    );
+    expect(hasTicker(tester), isFalse);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('dim')),
+        matching: find.byType(AnimatedOpacity),
+      ),
+      findsNothing,
+    );
+
+    final pressDim = await tester.startGesture(
+      tester.getCenter(find.text('文字')),
+    );
+    await tester.pump();
+    expect(hasTicker(tester), isFalse);
+    await pressDim.up();
+    await tester.pump();
+  });
 }

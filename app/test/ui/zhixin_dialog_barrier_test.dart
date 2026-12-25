@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/rendering.dart' show RenderBackdropFilter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -68,6 +70,24 @@ void main() {
       isFalse,
       reason: '进场途中停在四档里的前一档，不是整档',
     );
+  });
+
+  testWidgets('动画进度落在第 0 档时对话框遮罩直接返回染色滤镜', (tester) async {
+    late ImageFilter filter;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, home) =>
+            forui.FTheme(data: zhixinForuiTheme, child: home!),
+        home: Builder(
+          builder: (context) {
+            filter = ZhixinGlass.dialogBarrierFilter(context, 0);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(filter.toString().contains('blur'), isFalse);
   });
 
   testWidgets('对话框遮罩整屏模糊，卡片内不再有第二层模糊', (tester) async {

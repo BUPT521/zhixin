@@ -262,11 +262,12 @@ class DiscussionMessage extends StatelessWidget {
             borderRadius: theme.radius.card,
             side: BorderSide(
               color: highlighted ? theme.colors.primary : Colors.transparent,
-              width: highlighted ? 1.5 : 0,
+              width: 1.5,
             ),
           ),
         ),
-        padding: highlighted ? EdgeInsets.all(theme.space.xs) : EdgeInsets.zero,
+        // 查找开启期间保持内边距与描边宽度恒定，切换命中时只过渡颜色而不重排正文。
+        padding: EdgeInsets.all(theme.space.xs),
         child: body,
       ),
     );
@@ -884,6 +885,7 @@ class DiscussionCard extends StatelessWidget {
     this.status,
     this.iconTone = TagTone.accent,
     this.statusTone = TagTone.neutral,
+    this.animateSize = true,
   });
 
   final EdgeInsetsGeometry margin;
@@ -893,6 +895,9 @@ class DiscussionCard extends StatelessWidget {
   final String? status;
   final TagTone iconTone;
   final TagTone statusTone;
+
+  /// 是否随内容高度变化做平滑过渡；流式生成期间关闭，避免逐字换行反复启动尺寸动画。
+  final bool animateSize;
 
   @override
   Widget build(BuildContext context) {
@@ -927,17 +932,20 @@ class DiscussionCard extends StatelessWidget {
         ...children,
       ],
     );
+    final duration = animateSize
+        ? context.motionOf(theme.motion.standard)
+        : Duration.zero;
     return Padding(
       padding: margin,
       child: DecoratedBox(
         decoration: theme.cardDecoration,
         child: Padding(
           padding: EdgeInsets.fromLTRB(theme.space.md, 14, theme.space.md, 14),
-          child: context.reduceMotion
+          child: duration == Duration.zero
               ? body
               : AnimatedSize(
                   alignment: Alignment.topCenter,
-                  duration: theme.motion.standard,
+                  duration: duration,
                   curve: theme.motion.move,
                   child: body,
                 ),

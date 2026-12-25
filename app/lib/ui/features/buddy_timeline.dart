@@ -887,36 +887,106 @@ class _HelpRevealState extends State<_HelpReveal>
 /// 与回答、记忆、建议共用 [DiscussionCard]，帮助不再单独用提醒色底——这个
 /// 颜色只表示草稿与优先这类需要留意的状态。
 Widget _helpCard(BuildContext context, BuddyHelpEntry entry) {
-  final theme = context.zhixin;
   if (!entry.generating && (entry.text?.trim().isEmpty ?? true)) {
     return const SizedBox.shrink();
   }
-  return _HelpReveal(
-    active: entry.generating,
-    child: ValueListenableBuilder<String>(
-      valueListenable: entry.streaming,
-      child: _HelpReplyBody(
-        generating: entry.generating,
-        text: entry.text,
-        streaming: entry.streaming,
-        phase: entry.phase,
-        settling: entry.settling,
-      ),
-      builder: (context, text, body) => DiscussionCard(
+  return _HelpCard(entry: entry);
+}
+
+class _HelpCard extends StatefulWidget {
+  const _HelpCard({required this.entry});
+
+  final BuddyHelpEntry entry;
+
+  @override
+  State<_HelpCard> createState() => _HelpCardState();
+}
+
+class _HelpCardState extends State<_HelpCard> {
+  final GlobalKey _bodyKey = GlobalKey();
+  late bool _hasText = _checkHasText();
+
+  bool _checkHasText() =>
+      widget.entry.generating && widget.entry.streaming.value.trim().isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.entry.generating) {
+      widget.entry.streaming.addListener(_onStreamingChanged);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _HelpCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldEntry = oldWidget.entry;
+    final newEntry = widget.entry;
+    if (oldEntry.streaming != newEntry.streaming ||
+        oldEntry.generating != newEntry.generating) {
+      if (oldEntry.generating) {
+        oldEntry.streaming.removeListener(_onStreamingChanged);
+      }
+      _hasText = _checkHasText();
+      if (newEntry.generating) {
+        newEntry.streaming.addListener(_onStreamingChanged);
+      }
+    }
+  }
+
+  void _onStreamingChanged() {
+    if (!widget.entry.generating) return;
+    final value = widget.entry.streaming.value;
+    if (_hasText) {
+      // 流式期间文本只增不减；仅在清空复位时解除锁存，避免每块重扫整段正文。
+      if (value.isEmpty) setState(() => _hasText = false);
+      return;
+    }
+    if (value.trim().isNotEmpty) {
+      setState(() => _hasText = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.entry.generating) {
+      widget.entry.streaming.removeListener(_onStreamingChanged);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final theme = context.zhixin;
+    return _HelpReveal(
+      active: entry.generating,
+      child: DiscussionCard(
         margin: EdgeInsets.only(top: theme.space.md),
         icon: FLucideIcons.lightbulb,
         title: '搭子的帮助',
-        status: entry.generating && text.trim().isNotEmpty ? '正在生成' : null,
-        children: [body!],
+        status: entry.generating && _hasText ? '正在生成' : null,
+        animateSize: !entry.generating,
+        children: [
+          _HelpReplyBody(
+            key: _bodyKey,
+            generating: entry.generating,
+            text: entry.text,
+            streaming: entry.streaming,
+            phase: entry.phase,
+            settling: entry.settling,
+          ),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// 帮助卡正文：生成中与完成后使用同一层 [MarkdownText]，收尾时已排好的段落
 /// 留在原地，不随状态切换卸载重建。
 class _HelpReplyBody extends StatefulWidget {
   const _HelpReplyBody({
+    super.key,
     required this.generating,
     required this.streaming,
     this.text,

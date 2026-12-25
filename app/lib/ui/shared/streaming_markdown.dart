@@ -236,6 +236,8 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
   final List<bool> _atomic = [];
   final List<bool> _fadeTogether = [];
   final Map<int, _FadeOpacityAnimation> _fadeAnimations = {};
+  final Set<int> _wrappedInFade = {};
+  final _RevealStyleCache _revealStyles = _RevealStyleCache();
   Duration? _burstStart;
   int? _batchCallback;
   int _total = 0;
@@ -383,6 +385,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     _atomic.clear();
     _fadeTogether.clear();
     _clearFadeAnimations();
+    _revealStyles.clear();
     _prepared = false;
   }
 
@@ -618,6 +621,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       animation.dispose();
       return true;
     });
+    _wrappedInFade.removeWhere((index) => index >= reuse);
     _total = reuse == 0 ? 0 : _starts[reuse - 1] + _counts[reuse - 1];
     streamingMarkdownDiagnostics.segmentsReused += reuse;
     if (_reveals &&
@@ -1176,13 +1180,15 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     } else {
       final textColor =
           widget.config.style?.color ??
-          DefaultTextStyle.of(context).style.color;
+          _styleDependencies?.defaultTextStyle.color;
       final fallbackColor = textColor ?? const Color(0xFF111111);
       final revealedSpans = _applyCjkReveal(
         spans: spans,
         settledBelow: settledBelow - start,
-        progressFor: (offset) => _stamps.progressFor(start + offset),
+        baseOffset: start,
+        stamps: _stamps,
         defaultColor: fallbackColor,
+        styles: _revealStyles,
       );
       // 渐显结束时保持相同的组件层级，避免公式、代码块和表格被卸载再挂载。
       paragraph = RepaintBoundary(child: _paragraph(revealedSpans));
@@ -1191,6 +1197,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
     if (_fadeTogether[index] && !_atomic[index]) {
       final opacity = Curves.easeOut.transform(_stamps.progressFor(start));
       if (opacity < 1.0) {
+        _wrappedInFade.add(index);
         final animation = (_fadeAnimations[index] ??= _FadeOpacityAnimation(
           opacity,
         ))..setValue(opacity);
@@ -1198,6 +1205,13 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       }
       final finished = _fadeAnimations.remove(index);
       finished?.dispose();
+      if (_wrappedInFade.contains(index)) {
+        // 保持 FadeTransition 层级不变，避免淡入完成时整段子树卸载重建。
+        return FadeTransition(
+          opacity: kAlwaysCompleteAnimation,
+          child: paragraph,
+        );
+      }
     }
     if (!widget.animate || start < _mountOffset || !_atomic[index]) {
       return paragraph;
@@ -1216,6 +1230,7 @@ class _StreamingMarkdownBodyState extends State<StreamingMarkdownBody>
       animation.dispose();
     }
     _fadeAnimations.clear();
+    _wrappedInFade.clear();
   }
 
   Widget _paragraph(List<InlineSpan> spans) {
@@ -1554,11 +1569,62 @@ class _SpanCursor {
   int value = 0;
 }
 
+class _RevealStyleCache {
+  final Map<Color, List<TextStyle?>> _textStyles = {};
+  final Map<(InlineCodeStyle, int), InlineCodeStyle> _codeStyles = {};
+
+  TextStyle textStyleFor(Color color, int level) {
+    final table = _textStyles.putIfAbsent(
+      color,
+      () => List<TextStyle?>.filled(_progressLevels, null),
+    );
+    return table[level] ??= TextStyle(
+      color: color.withValues(alpha: color.a * _easedLevels[level]),
+    );
+  }
+
+  InlineCodeStyle codeStyleFor(InlineCodeStyle style, double progress) {
+    if (progress >= 1.0) return style;
+    final level = (progress.clamp(0.0, 1.0) * _progressLevels).floor();
+    if (level >= _progressLevels) return style;
+    return _codeStyles[(style, level)] ??= _buildFadedCodeStyle(style, level);
+  }
+
+  InlineCodeStyle _buildFadedCodeStyle(InlineCodeStyle style, int level) {
+    final eased = _easedLevels[level];
+    return InlineCodeStyle(
+      fontFamily: style.fontFamily,
+      fontFamilyPackage: style.fontFamilyPackage,
+      fontFamilyFallback: style.fontFamilyFallback,
+      fontSizeFactor: style.fontSizeFactor,
+      fontWeight: style.fontWeight,
+      color: style.color,
+      backgroundColor: style.backgroundColor?.withValues(
+        alpha: style.backgroundColor!.a * eased,
+      ),
+      borderColor: style.borderColor?.withValues(
+        alpha: style.borderColor!.a * eased,
+      ),
+      borderWidth: style.borderWidth,
+      borderRadius: style.borderRadius,
+      padding: style.padding,
+      boxHeightStyle: style.boxHeightStyle,
+    );
+  }
+
+  void clear() {
+    _textStyles.clear();
+    _codeStyles.clear();
+  }
+}
+
 List<InlineSpan> _applyCjkReveal({
   required List<InlineSpan> spans,
   required int settledBelow,
-  required double Function(int offset) progressFor,
+  required int baseOffset,
+  required _RevealStamps stamps,
   required Color defaultColor,
+  required _RevealStyleCache styles,
 }) {
   final out = <InlineSpan>[];
   _walkSpans(
@@ -1566,8 +1632,10 @@ List<InlineSpan> _applyCjkReveal({
     out: out,
     cursor: _SpanCursor(),
     settledBelow: settledBelow < 0 ? 0 : settledBelow,
-    progressFor: progressFor,
+    baseOffset: baseOffset,
+    stamps: stamps,
     inheritedColor: defaultColor,
+    styles: styles,
   );
   return out;
 }
@@ -1577,8 +1645,10 @@ void _walkSpans({
   required List<InlineSpan> out,
   required _SpanCursor cursor,
   required int settledBelow,
-  required double Function(int offset) progressFor,
+  required int baseOffset,
+  required _RevealStamps stamps,
   required Color inheritedColor,
+  required _RevealStyleCache styles,
 }) {
   for (final span in spans) {
     final size = _count(span);
@@ -1597,8 +1667,10 @@ void _walkSpans({
             out: revealedInner,
             cursor: _SpanCursor()..value = base,
             settledBelow: settledBelow,
-            progressFor: progressFor,
+            baseOffset: baseOffset,
+            stamps: stamps,
             inheritedColor: inheritedColor,
+            styles: styles,
           );
           return revealedInner;
         }),
@@ -1622,8 +1694,10 @@ void _walkSpans({
         out: pieces,
         cursor: cursor,
         settledBelow: settledBelow,
-        progressFor: progressFor,
+        baseOffset: baseOffset,
+        stamps: stamps,
         color: color,
+        styles: styles,
         recognizer: span.recognizer,
       );
     }
@@ -1634,8 +1708,10 @@ void _walkSpans({
         out: pieces,
         cursor: cursor,
         settledBelow: settledBelow,
-        progressFor: progressFor,
+        baseOffset: baseOffset,
+        stamps: stamps,
         inheritedColor: color,
+        styles: styles,
       );
     }
     if (pieces.isEmpty) continue;
@@ -1643,7 +1719,10 @@ void _walkSpans({
     out.add(switch (span) {
       CodeTextSpan() => CodeTextSpan.revealing(
         children: pieces,
-        codeStyle: _fadeInlineCodeStyle(span.codeStyle, progressFor(spanStart)),
+        codeStyle: styles.codeStyleFor(
+          span.codeStyle,
+          stamps.progressFor(baseOffset + spanStart),
+        ),
         style: span.style,
         recognizer: span.recognizer,
         mouseCursor: span.mouseCursor,
@@ -1680,36 +1759,15 @@ void _walkSpans({
   }
 }
 
-InlineCodeStyle _fadeInlineCodeStyle(InlineCodeStyle style, double progress) {
-  if (progress >= 1.0) return style;
-  final eased = Curves.easeOut.transform(progress.clamp(0.0, 1.0));
-  return InlineCodeStyle(
-    fontFamily: style.fontFamily,
-    fontFamilyPackage: style.fontFamilyPackage,
-    fontFamilyFallback: style.fontFamilyFallback,
-    fontSizeFactor: style.fontSizeFactor,
-    fontWeight: style.fontWeight,
-    color: style.color,
-    backgroundColor: style.backgroundColor?.withValues(
-      alpha: style.backgroundColor!.a * eased,
-    ),
-    borderColor: style.borderColor?.withValues(
-      alpha: style.borderColor!.a * eased,
-    ),
-    borderWidth: style.borderWidth,
-    borderRadius: style.borderRadius,
-    padding: style.padding,
-    boxHeightStyle: style.boxHeightStyle,
-  );
-}
-
 void _emitTextPieces({
   required String text,
   required List<InlineSpan> out,
   required _SpanCursor cursor,
   required int settledBelow,
-  required double Function(int offset) progressFor,
+  required int baseOffset,
+  required _RevealStamps stamps,
   required Color color,
+  required _RevealStyleCache styles,
   GestureRecognizer? recognizer,
 }) {
   final start = cursor.value;
@@ -1759,15 +1817,15 @@ void _emitTextPieces({
   while (i < end) {
     final next = _cjkGroupEnd(text, start, i, end);
     final anchor = i == settledEnd ? _cjkGroupStart(text, start, i) : i;
-    final level = (progressFor(anchor) * _progressLevels).floor();
+    final level = (stamps.progressFor(baseOffset + anchor) * _progressLevels)
+        .floor();
     if (level >= _progressLevels) {
       flushPiece(i);
       if (plainFrom < 0) plainFrom = i;
     } else if (pieceFrom >= 0 && level == pieceLevel) {
       // 与前一段落入同一个透明度档位，合并成同一个 TextSpan 降低布局开销。
     } else {
-      final eased = _easedLevels[level];
-      final delta = TextStyle(color: color.withValues(alpha: color.a * eased));
+      final delta = styles.textStyleFor(color, level);
       flushPiece(i);
       flushPlain(i);
       pieceFrom = i;

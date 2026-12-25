@@ -910,6 +910,7 @@ class _AccountCard extends StatelessWidget {
         quotaLoading || (quota != null && quota!.freePoints > 0);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
+    final dividerHeight = MediaQuery.textScalerOf(context).scale(48.0);
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: theme.colors.surfaceContainerHigh,
@@ -920,39 +921,38 @@ class _AccountCard extends StatelessWidget {
           horizontal: theme.space.md + 2,
           vertical: theme.space.md,
         ),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _Figure(
-                  key: const ValueKey('mine-free-quota'),
-                  label: quotaStale ? '上次免费额度剩余' : '今日免费额度剩余',
-                  value: _freeRemainingText(),
-                  large: true,
-                  showProgress: showFreeBar,
-                  progress: _freeRemainingRatio(),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _Figure(
+                key: const ValueKey('mine-free-quota'),
+                label: quotaStale ? '上次免费额度剩余' : '今日免费额度剩余',
+                value: _freeRemainingText(),
+                large: true,
+                showProgress: showFreeBar,
+                progress: _freeRemainingRatio(),
+              ),
+            ),
+            if (showPurchase) ...[
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: theme.space.md),
+                child: SizedBox(
+                  width: hairline,
+                  height: dividerHeight,
+                  child: ColoredBox(color: theme.colors.outlineVariant),
                 ),
               ),
-              if (showPurchase) ...[
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: theme.space.md),
-                  child: SizedBox(
-                    width: hairline,
-                    child: ColoredBox(color: theme.colors.outlineVariant),
-                  ),
+              Expanded(
+                child: _Figure(
+                  key: const ValueKey('mine-purchase-balance'),
+                  label: quotaStale ? '上次购买余额' : '购买余额',
+                  value: _purchaseBalanceText(),
+                  large: true,
                 ),
-                Expanded(
-                  child: _Figure(
-                    key: const ValueKey('mine-purchase-balance'),
-                    label: quotaStale ? '上次购买余额' : '购买余额',
-                    value: _purchaseBalanceText(),
-                    large: true,
-                  ),
-                ),
-              ],
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -1094,17 +1094,12 @@ class _Figure extends StatelessWidget {
           ),
         ),
         SizedBox(height: theme.space.xs),
-        // 额度与上次同步都要读一会儿：先预留读数位置，读回来之后淡入，
-        // 不在一帧里换成另一段文字。大字号下数字整块缩到列宽里，不截断也不溢出。
+        // 额度与上次同步都要读一会儿：先预留读数位置，读回来之后只做淡入淡出，
+        // 避免嵌套在固定高度分割线旁的尺寸动画逐帧重算布局。
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: AnimatedLabel(
-            value,
-            style: (large ? theme.text.figureLarge : theme.text.figureMedium)
-                .copyWith(color: theme.colors.onSurface),
-            alignment: Alignment.centerLeft,
-          ),
+          child: _buildValue(context, theme),
         ),
         if (showProgress) ...[
           SizedBox(height: theme.space.sm),
@@ -1131,6 +1126,29 @@ class _Figure extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildValue(BuildContext context, ZhixinTheme theme) {
+    final style = (large ? theme.text.figureLarge : theme.text.figureMedium)
+        .copyWith(color: theme.colors.onSurface);
+    final label = Text(
+      value,
+      key: ValueKey(value),
+      style: style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final duration = context.motionOf(theme.motion.standard);
+    if (duration == Duration.zero) return label;
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: theme.motion.enter,
+      switchOutCurve: theme.motion.exit,
+      layoutBuilder: (current, previous) => current ?? const SizedBox.shrink(),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: label,
     );
   }
 }

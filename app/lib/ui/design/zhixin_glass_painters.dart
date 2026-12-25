@@ -144,16 +144,27 @@ class ZhixinGlassChromePainter extends CustomPainter {
   /// 一个逻辑点对应的物理像素数，用来把线宽换算到像素。
   final double pixelRatio;
 
+  static const int _maxCacheEntries = 64;
+  static final LinkedHashMap<
+    (Size, BorderRadius, TextDirection, double),
+    _CachedContour
+  >
+  _contourCache = LinkedHashMap();
+  static final LinkedHashMap<
+    (Size, BorderRadius, TextDirection, double),
+    _CachedFallbackGlint
+  >
+  _glintCache = LinkedHashMap();
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
     final resolved = borderRadius.resolve(textDirection);
-    final silhouette = resolved.toRSuperellipse(rect);
 
     if (reduceTransparency) {
       canvas.drawRSuperellipse(
-        silhouette,
+        resolved.toRSuperellipse(rect),
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = strokeWidth
@@ -172,13 +183,8 @@ class ZhixinGlassChromePainter extends CustomPainter {
     // Skia 描边：线宽固定，不需要逐像素距离，省一遍铺满玻璃的着色器绘制，圆角处
     // 也不会断开。
     if (showContour) {
-      canvas.drawRSuperellipse(
-        resolved.toRSuperellipse(rect.inflate(ZhixinGlass.contourWidth / 2)),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = ZhixinGlass.contourWidth
-          ..shader = _contourGradient().createShader(rect),
-      );
+      final contour = _cachedContour(size, rect, resolved);
+      canvas.drawRSuperellipse(contour.rse, contour.paint);
     }
     if (painted) {
       _paintOverride(canvas, rect, resolved);
@@ -187,45 +193,102 @@ class ZhixinGlassChromePainter extends CustomPainter {
 
     // 高光：先铺四倍宽的柔光，再压 1.2 宽的主线。两条线都是加色的，白面与浅面上
     // 看不出来，压在深色内容上才亮。
-    final bleedWidth = ZhixinGlass.glintWidth * ZhixinGlass.glintBleedReach;
-    final amount = ZhixinGlass.glintAmount * strength * ZhixinGlass.glintBleed;
-    canvas.drawRSuperellipse(
-      resolved.toRSuperellipse(rect.deflate(bleedWidth / 2)),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = bleedWidth
-        ..blendMode = BlendMode.plus
-        ..shader = _glintGradient(amount).createShader(rect),
-    );
-    canvas.drawRSuperellipse(
-      silhouette,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = ZhixinGlass.glintWidth
-        ..blendMode = BlendMode.plus
-        ..shader = _glintGradient(ZhixinGlass.glintAmount * strength)
-            .createShader(rect),
-    );
+    final fallback = _cachedFallbackGlint(size, rect, resolved);
+    canvas.drawRSuperellipse(fallback.bleedRse, fallback.bleedPaint);
+    canvas.drawRSuperellipse(fallback.mainRse, fallback.mainPaint);
 
     _paintOverride(canvas, rect, resolved);
   }
 
+  _CachedContour _cachedContour(Size size, Rect rect, BorderRadius resolved) {
+    final key = (size, borderRadius, textDirection, strength);
+    var entry = _contourCache.remove(key);
+    if (entry == null) {
+      entry = _CachedContour(
+        rse: resolved.toRSuperellipse(
+          rect.inflate(ZhixinGlass.contourWidth / 2),
+        ),
+        paint: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = ZhixinGlass.contourWidth
+          ..shader = _contourGradient().createShader(rect),
+      );
+      if (_contourCache.length >= _maxCacheEntries) {
+        _contourCache.remove(_contourCache.keys.first);
+      }
+    }
+    _contourCache[key] = entry;
+    return entry;
+  }
+
+  _CachedFallbackGlint _cachedFallbackGlint(
+    Size size,
+    Rect rect,
+    BorderRadius resolved,
+  ) {
+    final key = (size, borderRadius, textDirection, strength);
+    var entry = _glintCache.remove(key);
+    if (entry == null) {
+      final bleedWidth = ZhixinGlass.glintWidth * ZhixinGlass.glintBleedReach;
+      final amount =
+          ZhixinGlass.glintAmount * strength * ZhixinGlass.glintBleed;
+      entry = _CachedFallbackGlint(
+        bleedRse: resolved.toRSuperellipse(rect.deflate(bleedWidth / 2)),
+        bleedPaint: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = bleedWidth
+          ..blendMode = BlendMode.plus
+          ..shader = _glintGradient(amount).createShader(rect),
+        mainRse: resolved.toRSuperellipse(rect),
+        mainPaint: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = ZhixinGlass.glintWidth
+          ..blendMode = BlendMode.plus
+          ..shader = _glintGradient(ZhixinGlass.glintAmount * strength)
+              .createShader(rect),
+      );
+      if (_glintCache.length >= _maxCacheEntries) {
+        _glintCache.remove(_glintCache.keys.first);
+      }
+    }
+    _glintCache[key] = entry;
+    return entry;
+  }
+
   /// 着色器路径：只画加色高光，外缘轮廓交给 Skia 描边。
+  ///
+  /// 在 `uGlint <= glintReference` 时复用同一份参考强度着色器，并用 [BlendMode.dstIn]
+  /// 线性缩放强度，避免深浅外观与浮起动画每档各占一个着色器实例。
   bool _paintShader(Canvas canvas, Rect rect, BorderRadius resolved) {
+    final targetGlint = ZhixinGlass.glintShaderWeight(light: light) * strength;
+    if (targetGlint <= 0) return true;
+    final useReference = targetGlint <= ZhixinGlassSurface.glintReference;
     final glint = ZhixinGlassSurface.shader(
       size: rect.size,
       radius: resolved.topLeft.x,
       pixelRatio: pixelRatio,
       pass: 1,
-      glint: ZhixinGlass.glintShaderWeight(light: light) * strength,
+      glint: useReference ? ZhixinGlassSurface.glintReference : targetGlint,
     );
     if (glint == null) return false;
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = glint
-        ..blendMode = BlendMode.plus,
-    );
+    final paint = Paint()
+      ..shader = glint
+      ..blendMode = BlendMode.plus;
+    if (useReference && targetGlint < ZhixinGlassSurface.glintReference) {
+      paint.colorFilter = ColorFilter.mode(
+        Color.from(
+          alpha: (targetGlint / ZhixinGlassSurface.glintReference).clamp(
+            0.0,
+            1.0,
+          ),
+          red: 1,
+          green: 1,
+          blue: 1,
+        ),
+        BlendMode.dstIn,
+      );
+    }
+    canvas.drawRect(rect, paint);
     return true;
   }
 
@@ -372,6 +435,27 @@ class ZhixinGlassShadowPainter extends CustomPainter {
       oldDelegate.light != light ||
       oldDelegate.reduceTransparency != reduceTransparency ||
       oldDelegate.subtle != subtle;
+}
+
+class _CachedContour {
+  const _CachedContour({required this.rse, required this.paint});
+
+  final RSuperellipse rse;
+  final Paint paint;
+}
+
+class _CachedFallbackGlint {
+  const _CachedFallbackGlint({
+    required this.bleedRse,
+    required this.bleedPaint,
+    required this.mainRse,
+    required this.mainPaint,
+  });
+
+  final RSuperellipse bleedRse;
+  final Paint bleedPaint;
+  final RSuperellipse mainRse;
+  final Paint mainPaint;
 }
 
 class _CachedShadowGeometry {

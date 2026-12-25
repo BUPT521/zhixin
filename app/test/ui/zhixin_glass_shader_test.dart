@@ -230,4 +230,39 @@ void main() {
     final afterEviction = await paint(radius: 18, strength: 1.0);
     expect(afterEviction, equals(first), reason: '被淘汰之后按同一组参数重建，画出来应与第一次完全一致');
   });
+
+  testWidgets('切面高光共用参考强度着色器，清空与淘汰延后到帧末释放', (tester) async {
+    await ZhixinGlassSurface.load();
+    ZhixinGlassSurface.clearShaderCache();
+    await tester.pump();
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    for (final light in const [true, false]) {
+      for (final strength in const [0.4, 1.0, 1.3]) {
+        ZhixinGlassChromePainter(
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          textDirection: TextDirection.ltr,
+          light: light,
+          reduceTransparency: false,
+          solidBorderColor: const Color(0xFFE5E5EA),
+          strength: strength,
+          pixelRatio: 3,
+        ).paint(canvas, const Size(44, 44));
+      }
+    }
+    recorder.endRecording().dispose();
+
+    expect(
+      ZhixinGlassSurface.cachedShaderCount,
+      1,
+      reason: '浅色、深色与各档强度应共用同一份参考强度着色器',
+    );
+
+    ZhixinGlassSurface.clearShaderCache();
+    expect(ZhixinGlassSurface.cachedShaderCount, 0);
+    expect(ZhixinGlassSurface.pendingDisposeShaderCount, 1);
+    await tester.pump();
+    expect(ZhixinGlassSurface.pendingDisposeShaderCount, 0);
+  });
 }

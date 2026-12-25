@@ -38,7 +38,7 @@ class ZhixinGlassDecoration extends Decoration {
 
   @override
   BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
-      _ZhixinGlassBoxPainter(this);
+      _ZhixinGlassBoxPainter(this, onChanged);
 
   @override
   Decoration? lerpFrom(Decoration? a, double t) {
@@ -93,94 +93,130 @@ class ZhixinGlassDecoration extends Decoration {
 }
 
 class _ZhixinGlassBoxPainter extends BoxPainter {
-  const _ZhixinGlassBoxPainter(this.decoration);
+  _ZhixinGlassBoxPainter(this.decoration, [super.onChanged]);
 
   final ZhixinGlassDecoration decoration;
 
-  @override
-  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
-    final size = configuration.size;
-    if (size == null || size.isEmpty) return;
-    final rect = offset & size;
-    final direction = configuration.textDirection ?? TextDirection.ltr;
-    final rse = decoration.borderRadius
-        .resolve(direction)
-        .toRSuperellipse(rect);
+  Size? _lastSize;
+  Offset? _lastOffset;
+  TextDirection? _lastDirection;
+  double? _lastDpr;
 
-    canvas.save();
-    canvas.translate(offset.dx, offset.dy);
-    ZhixinGlassShadowPainter(
+  Rect? _rect;
+  RSuperellipse? _rse;
+  Paint? _fillPaint;
+  ZhixinGlassShadowPainter? _shadowPainter;
+  ZhixinGlassBevelPainter? _bevelPainter;
+  ZhixinGlassChromePainter? _chromePainter;
+
+  void _ensureCache(
+    Size size,
+    Offset offset,
+    TextDirection direction,
+    double dpr,
+  ) {
+    if (_rect != null &&
+        _lastSize == size &&
+        _lastOffset == offset &&
+        _lastDirection == direction &&
+        _lastDpr == dpr) {
+      return;
+    }
+    _lastSize = size;
+    _lastOffset = offset;
+    _lastDirection = direction;
+    _lastDpr = dpr;
+
+    final rect = offset & size;
+    _rect = rect;
+    _rse = decoration.borderRadius.resolve(direction).toRSuperellipse(rect);
+    _shadowPainter = ZhixinGlassShadowPainter(
       borderRadius: decoration.borderRadius,
       textDirection: direction,
       light: decoration.light,
       reduceTransparency: decoration.reduceTransparency,
       subtle: decoration.subtleShadow,
-    ).paint(canvas, size);
+    );
+    if (decoration.reduceTransparency) {
+      _fillPaint = Paint()..color = decoration.cardColor;
+      _bevelPainter = null;
+      _chromePainter = null;
+      return;
+    }
+    final solidity = decoration.solidity;
+    _bevelPainter = solidity < 0.7
+        ? ZhixinGlassBevelPainter(
+            borderRadius: decoration.borderRadius,
+            textDirection: direction,
+            pixelRatio: dpr,
+          )
+        : null;
+    final gradient = decoration.frosted
+        ? ZhixinGlass.frostedGradient(
+            cardColor: decoration.cardColor,
+            light: decoration.light,
+          )
+        : LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              decoration.cardColor.withValues(
+                alpha: (solidity + 0.04).clamp(0.0, 1.0),
+              ),
+              decoration.cardColor.withValues(alpha: solidity.clamp(0.0, 1.0)),
+            ],
+          );
+    _fillPaint = Paint()..shader = gradient.createShader(rect);
+    _chromePainter = ZhixinGlassChromePainter(
+      borderRadius: decoration.borderRadius,
+      textDirection: direction,
+      light: decoration.light,
+      reduceTransparency: false,
+      solidBorderColor: decoration.solidBorderColor,
+      pixelRatio: dpr,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size;
+    if (size == null || size.isEmpty) return;
+    final direction = configuration.textDirection ?? TextDirection.ltr;
+    final dpr =
+        configuration.devicePixelRatio ??
+        WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
+    _ensureCache(size, offset, direction, dpr);
+
+    final rect = _rect!;
+    final rse = _rse!;
+
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    _shadowPainter!.paint(canvas, size);
     canvas.restore();
 
     // 面层：没磨砂的浮层也压一层卡片色。菜单与下拉要比控制层更实，背后滚动的正文
     // 只能当底色透上来：面层换算保住边角的透光与明暗，卡片色保证行与行的对比度；
     // 磨砂的（压在模态遮罩上的长按卡片）直接用同一份磨砂渐变底面。
-    if (decoration.reduceTransparency) {
-      canvas.save();
-      canvas.clipRSuperellipse(rse);
-      canvas.drawRect(rect, Paint()..color = decoration.cardColor);
-      canvas.restore();
-    } else {
+    final bevelPainter = _bevelPainter;
+    if (bevelPainter != null) {
       // 纱薄到能看见底色时，顶壁内阴影要补回来：它压的是底色而不是卡片。
-      if (decoration.solidity < 0.7) {
-        ZhixinGlassBevelPainter(
-          borderRadius: decoration.borderRadius,
-          textDirection: direction,
-          pixelRatio: configuration.devicePixelRatio ?? 1,
-        ).paint(canvas, size);
-      }
-      final solidity = decoration.solidity;
       canvas.save();
-      canvas.clipRSuperellipse(rse);
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..shader = decoration.frosted
-              ? ZhixinGlass.frostedGradient(
-                  cardColor: decoration.cardColor,
-                  light: decoration.light,
-                ).createShader(rect)
-              : LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    decoration.cardColor.withValues(
-                      alpha: (solidity + 0.04).clamp(0.0, 1.0),
-                    ),
-                    decoration.cardColor.withValues(
-                      alpha: solidity.clamp(0.0, 1.0),
-                    ),
-                  ],
-                ).createShader(rect),
-      );
+      canvas.translate(offset.dx, offset.dy);
+      bevelPainter.paint(canvas, size);
       canvas.restore();
     }
-
     canvas.save();
-    canvas.translate(offset.dx, offset.dy);
-    if (!decoration.reduceTransparency) {
-      ZhixinGlassChromePainter(
-        borderRadius: decoration.borderRadius,
-        textDirection: direction,
-        light: decoration.light,
-        reduceTransparency: false,
-        solidBorderColor: decoration.solidBorderColor,
-        pixelRatio:
-            configuration.devicePixelRatio ??
-            WidgetsBinding
-                .instance
-                .platformDispatcher
-                .views
-                .first
-                .devicePixelRatio,
-      ).paint(canvas, size);
-    }
+    canvas.clipRSuperellipse(rse);
+    canvas.drawRect(rect, _fillPaint!);
     canvas.restore();
+
+    final chromePainter = _chromePainter;
+    if (chromePainter != null) {
+      canvas.save();
+      canvas.translate(offset.dx, offset.dy);
+      chromePainter.paint(canvas, size);
+      canvas.restore();
+    }
   }
 }

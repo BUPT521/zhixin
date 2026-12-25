@@ -20,7 +20,9 @@ class ZhixinSlotSliderController {
        ),
        _lift = AnimationController(vsync: vsync),
        _lastHapticSlot = initialIndex,
-       _targetSlot = initialIndex {
+       _targetSlot = initialIndex,
+       _lastFocusPos = initialIndex.toDouble(),
+       _lastFocusTarget = initialIndex {
     _position.addListener(_onPositionChanged);
   }
 
@@ -48,6 +50,10 @@ class ZhixinSlotSliderController {
   double? _animatingTarget;
   bool _disposed = false;
 
+  double _lastFocusPos;
+  bool _lastFocusDragging = false;
+  int _lastFocusTarget;
+
   /// 手指正按在当前项上。
   bool _pressed = false;
 
@@ -55,6 +61,9 @@ class ZhixinSlotSliderController {
 
   Animation<double> get position => _position;
   Animation<double> get lift => _lift;
+
+  /// 任一项变化都要重画胶囊或槽位，复用同一合并列表避免每帧新建。
+  late final Listenable listenable = Listenable.merge([_position, _lift]);
   double get liftProgress => _lift.value;
   double get stretch => _stretch;
   bool get dragging => _dragging;
@@ -69,6 +78,9 @@ class ZhixinSlotSliderController {
     final pos = _position.value;
     _lastFocus = [for (var i = 0; i < count; i++) _proximityFocus(i, pos)];
     _focusCaps = List<double>.of(_lastFocus);
+    _lastFocusPos = pos;
+    _lastFocusDragging = _dragging;
+    _lastFocusTarget = _targetSlot;
   }
 
   void _onPositionChanged() {
@@ -85,6 +97,9 @@ class ZhixinSlotSliderController {
         _lastFocus[i] = focus;
         _focusCaps[i] = focus;
       }
+      _lastFocusPos = pos;
+      _lastFocusDragging = true;
+      _lastFocusTarget = _targetSlot;
       return;
     }
     for (var i = 0; i < count; i++) {
@@ -95,6 +110,9 @@ class ZhixinSlotSliderController {
         _focusCaps[i] = focus;
       }
     }
+    _lastFocusPos = pos;
+    _lastFocusDragging = false;
+    _lastFocusTarget = _targetSlot;
   }
 
   void _setTransitionTarget(int target) {
@@ -114,7 +132,13 @@ class ZhixinSlotSliderController {
     final count = countProvider();
     _ensureSlotState(count);
     if (index < 0 || index >= count) return 0.0;
-    final raw = _proximityFocus(index, _position.value);
+    final pos = _position.value;
+    if (pos == _lastFocusPos &&
+        _dragging == _lastFocusDragging &&
+        _targetSlot == _lastFocusTarget) {
+      return _lastFocus[index];
+    }
+    final raw = _proximityFocus(index, pos);
     if (_dragging || index == _targetSlot) return raw;
     return math.min(raw, _focusCaps[index]);
   }

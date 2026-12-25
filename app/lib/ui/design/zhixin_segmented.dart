@@ -50,6 +50,9 @@ class ZhixinSegmented<T> extends StatefulWidget {
 class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     with TickerProviderStateMixin {
   (int, double, TextScaler)? _scrollLayout;
+  (double, TextScaler, bool, TextDirection, Locale?, TextStyle)? _labelsFitKey;
+  List<(String, IconData?)>? _labelsFitSegments;
+  bool? _labelsFitCache;
 
   int get _selectedIndex =>
       widget.segments.indexWhere((s) => s.value == widget.selected);
@@ -161,58 +164,60 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                       onHorizontalDragCancel: count > 1
                           ? _slider.handleDragCancel
                           : null,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          // 平底画在文字下面，透镜画在文字上面：按住与拖动时
-                          // 透过透镜看得见下面的页签。
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: ZhixinSlotCapsule(
-                                slider: _slider,
-                                trackWidth: trackWidth,
-                                count: count,
-                                grow: ZhixinGlassLens.segmentGrow,
-                                child: _SegmentedPlatter(
-                                  theme: theme,
-                                  reduceTransparency: reduceTransparency,
-                                  lift: _slider.lift,
+                      child: RepaintBoundary(
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            // 平底画在文字下面，透镜画在文字上面：按住与拖动时
+                            // 透过透镜看得见下面的页签。
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: ZhixinSlotCapsule(
+                                  slider: _slider,
+                                  trackWidth: trackWidth,
+                                  count: count,
+                                  grow: ZhixinGlassLens.segmentGrow,
+                                  child: _SegmentedPlatter(
+                                    theme: theme,
+                                    reduceTransparency: reduceTransparency,
+                                    lift: _slider.lift,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          row,
-                          if (!reduceTransparency)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                child: RepaintBoundary(
-                                  child: ZhixinSlotCapsule(
-                                    slider: _slider,
-                                    trackWidth: trackWidth,
-                                    count: count,
-                                    grow: ZhixinGlassLens.segmentGrow,
-                                    child: CustomPaint(
-                                      key: const ValueKey('segmented-lens'),
-                                      painter: ZhixinLensPainter(
-                                        light: light,
-                                        lift: _slider.lift,
-                                        borderRadius: kCapsuleRadius,
-                                        textDirection: Directionality.of(
-                                          context,
+                            row,
+                            if (!reduceTransparency)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: RepaintBoundary(
+                                    child: ZhixinSlotCapsule(
+                                      slider: _slider,
+                                      trackWidth: trackWidth,
+                                      count: count,
+                                      grow: ZhixinGlassLens.segmentGrow,
+                                      child: CustomPaint(
+                                        key: const ValueKey('segmented-lens'),
+                                        painter: ZhixinLensPainter(
+                                          light: light,
+                                          lift: _slider.lift,
+                                          borderRadius: kCapsuleRadius,
+                                          textDirection: Directionality.of(
+                                            context,
+                                          ),
+                                          pixelRatio:
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ),
+                                          solidBorderColor:
+                                              theme.colors.outlineVariant,
                                         ),
-                                        pixelRatio:
-                                            MediaQuery.devicePixelRatioOf(
-                                              context,
-                                            ),
-                                        solidBorderColor:
-                                            theme.colors.outlineVariant,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -248,15 +253,38 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     );
   }
 
+  bool _sameSegmentShapes(
+    List<(String, IconData?)>? cached,
+    List<ZhixinSegment<T>> current,
+  ) {
+    if (cached == null || cached.length != current.length) return false;
+    for (var i = 0; i < current.length; i++) {
+      if (cached[i].$1 != current[i].label || cached[i].$2 != current[i].icon) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   bool _labelsFit(BuildContext context, TextStyle style, double width) {
+    final textDirection = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final boldText = MediaQuery.boldTextOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final resolved = DefaultTextStyle.of(context).style.merge(style);
+    final key = (width, textScaler, boldText, textDirection, locale, resolved);
+    if (_labelsFitCache != null &&
+        _labelsFitKey == key &&
+        _sameSegmentShapes(_labelsFitSegments, widget.segments)) {
+      return _labelsFitCache!;
+    }
     final painter = TextPainter(
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      locale: locale,
       maxLines: 1,
     );
-    final resolved = DefaultTextStyle.of(context).style.merge(style);
-    final labelStyle = MediaQuery.boldTextOf(context)
+    final labelStyle = boldText
         ? resolved.copyWith(fontWeight: FontWeight.bold)
         : resolved;
     final fits = widget.segments.every((segment) {
@@ -268,6 +296,11 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       return painter.width + iconWidth <= width;
     });
     painter.dispose();
+    _labelsFitKey = key;
+    _labelsFitSegments = [
+      for (final segment in widget.segments) (segment.label, segment.icon),
+    ];
+    _labelsFitCache = fits;
     return fits;
   }
 
@@ -302,6 +335,11 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
     final activeColor = theme.colors.primary;
     final inactiveColor = theme.colors.onSurfaceVariant;
     final targetColor = isSelected ? activeColor : inactiveColor;
+    final containerDuration = context.motionOf(theme.motion.standard);
+    final colorDuration = context.motionOf(
+      expand ? theme.motion.emphasized : theme.motion.standard,
+    );
+    final reduceTransparency = context.reduceTransparency;
 
     Widget buildContent(Color fg) {
       final content = Row(
@@ -349,16 +387,25 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
           child: content,
         );
       }
+      final decoration = _restingSelection(
+        theme,
+        selected: isSelected,
+        reduceTransparency: reduceTransparency,
+      );
+      if (containerDuration == Duration.zero) {
+        return Container(
+          constraints: constraints,
+          padding: padding,
+          decoration: decoration,
+          child: content,
+        );
+      }
       return AnimatedContainer(
-        duration: context.motionOf(theme.motion.standard),
+        duration: containerDuration,
         curve: theme.motion.move,
         constraints: constraints,
         padding: padding,
-        decoration: _restingSelection(
-          theme,
-          selected: isSelected,
-          reduceTransparency: context.reduceTransparency,
-        ),
+        decoration: decoration,
         child: content,
       );
     }
@@ -388,31 +435,20 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       child: PressFeedback.scale(
         enabled: !isSelected && !_slider.dragging,
         child: continuous
-            ? AnimatedBuilder(
-                animation: Listenable.merge([_slider.position, _slider.lift]),
-                builder: (context, _) {
-                  final distance = (_slider.position.value - index).abs().clamp(
-                    0.0,
-                    1.0,
-                  );
-                  final focus = 1.0 - Curves.easeOut.transform(distance);
-                  // 放大围绕这一项的自身中心，文字位置不随透镜移动。
-                  final scale =
-                      1 +
-                      (ZhixinGlassLens.segmentMagnification - 1) *
-                          _slider.lift.value *
-                          focus;
-                  final fg =
-                      Color.lerp(inactiveColor, activeColor, focus) ??
-                      inactiveColor;
-                  return Transform.scale(scale: scale, child: buildContent(fg));
-                },
+            ? _ContinuousSegmentSlot(
+                listenable: _slider.listenable,
+                position: _slider.position,
+                lift: _slider.lift,
+                index: index,
+                activeColor: activeColor,
+                inactiveColor: inactiveColor,
+                contentBuilder: buildContent,
               )
+            : colorDuration == Duration.zero
+            ? buildContent(targetColor)
             : TweenAnimationBuilder<Color?>(
                 tween: ColorTween(end: targetColor),
-                duration: context.motionOf(
-                  expand ? theme.motion.emphasized : theme.motion.standard,
-                ),
+                duration: colorDuration,
                 curve: expand ? theme.motion.springSnappy : theme.motion.move,
                 builder: (context, color, _) =>
                     buildContent(color ?? targetColor),
@@ -435,6 +471,97 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
         return child;
       },
     );
+  }
+}
+
+/// 连续滑动模式下的单个分段项：仅在自身的缩放或前景色变化时重建，并缓存
+/// 相同前景色下的内容子树。
+class _ContinuousSegmentSlot extends StatefulWidget {
+  const _ContinuousSegmentSlot({
+    required this.listenable,
+    required this.position,
+    required this.lift,
+    required this.index,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.contentBuilder,
+  });
+
+  final Listenable listenable;
+  final Animation<double> position;
+  final Animation<double> lift;
+  final int index;
+  final Color activeColor;
+  final Color inactiveColor;
+  final Widget Function(Color fg) contentBuilder;
+
+  @override
+  State<_ContinuousSegmentSlot> createState() => _ContinuousSegmentSlotState();
+}
+
+class _ContinuousSegmentSlotState extends State<_ContinuousSegmentSlot> {
+  late double _scale;
+  late Color _fg;
+  Widget? _cachedContent;
+
+  ({double scale, Color fg}) _computeVisuals() {
+    final distance = (widget.position.value - widget.index).abs().clamp(
+      0.0,
+      1.0,
+    );
+    final focus = 1.0 - Curves.easeOut.transform(distance);
+    // 放大围绕这一项的自身中心，文字位置不随透镜移动。
+    final scale =
+        1 +
+        (ZhixinGlassLens.segmentMagnification - 1) * widget.lift.value * focus;
+    final fg =
+        Color.lerp(widget.inactiveColor, widget.activeColor, focus) ??
+        widget.inactiveColor;
+    return (scale: scale, fg: fg);
+  }
+
+  void _onSliderChanged() {
+    final next = _computeVisuals();
+    if (next.scale == _scale && next.fg == _fg) return;
+    if (next.fg != _fg) _cachedContent = null;
+    setState(() {
+      _scale = next.scale;
+      _fg = next.fg;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = _computeVisuals();
+    _scale = initial.scale;
+    _fg = initial.fg;
+    widget.listenable.addListener(_onSliderChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ContinuousSegmentSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_onSliderChanged);
+      widget.listenable.addListener(_onSliderChanged);
+    }
+    final next = _computeVisuals();
+    _scale = next.scale;
+    _fg = next.fg;
+    _cachedContent = null;
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_onSliderChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final content = _cachedContent ??= widget.contentBuilder(_fg);
+    return Transform.scale(scale: _scale, child: content);
   }
 }
 

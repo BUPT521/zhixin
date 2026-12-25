@@ -150,13 +150,17 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
       transitionBuilder: (dialogContext, animation, _, child) {
         final media = MediaQuery.of(dialogContext);
         final margin = dialogContext.zhixin.space.xl;
+        // 遮罩模糊按 ZhixinGlass.modalBarrierBlur 四档切换，避免全屏 BackdropFilter 外再套
+        // FadeTransition 离屏合成层，也不逐帧重建模糊核。
         final backdrop = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => Navigator.of(dialogContext).pop(),
           child: reduceTransparency
               ? const SizedBox.expand()
               : BackdropFilter(
-                  filter: ZhixinGlass.modalBackdropFilter,
+                  filter: reduceMotion
+                      ? ZhixinGlass.modalBackdropFilter
+                      : ZhixinGlass.modalBarrierBlur(animation.value),
                   child: const SizedBox.expand(),
                 ),
         );
@@ -171,21 +175,7 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
               ? child
               : _buildAnimatedMenu(animation, motion, scaleAlignment, child),
         );
-        if (reduceMotion) {
-          return Stack(fit: StackFit.expand, children: [backdrop, positioned]);
-        }
-        final reversing = animation.status == AnimationStatus.reverse;
-        final fadeAnimation = animation.drive(
-          CurveTween(curve: reversing ? motion.exit : motion.enter),
-        );
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            // 模糊层固定占满全屏只做透明度渐变，避免跟着菜单卡片一起缩放露边，也避免全屏模糊半径逐帧重建管线。
-            FadeTransition(opacity: fadeAnimation, child: backdrop),
-            positioned,
-          ],
-        );
+        return Stack(fit: StackFit.expand, children: [backdrop, positioned]);
       },
     );
     if (selected != null) {
@@ -431,6 +421,32 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
 
   @override
   Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final horizontalPadding = EdgeInsets.symmetric(horizontal: theme.space.lg);
+    final iconGap = theme.space.xs;
+    final labelStyle = theme.text.labelLarge;
+    final leading = widget.leading;
+    final trailing = widget.trailing;
+    final leadingBg = leading == null
+        ? null
+        : leading.backgroundColor ??
+              (leading.destructive ? theme.colors.error : theme.colors.primary);
+    final leadingFg = leading == null
+        ? null
+        : leading.destructive
+        ? theme.colors.onError
+        : theme.colors.onPrimary;
+    final trailingBg = trailing == null
+        ? null
+        : trailing.backgroundColor ??
+              (trailing.destructive
+                  ? theme.colors.error
+                  : theme.colors.primary);
+    final trailingFg = trailing == null
+        ? null
+        : trailing.destructive
+        ? theme.colors.onError
+        : theme.colors.onPrimary;
     final rowContent = RepaintBoundary(
       child: KeyedSubtree(
         key: const ValueKey('swipe-row-content'),
@@ -444,42 +460,50 @@ class _SwipeActionRowState extends State<_SwipeActionRow>
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
       onHorizontalDragCancel: _onDragCancel,
-      child: AnimatedBuilder(
-        animation: _offsetNotifier,
-        child: rowContent,
-        builder: (context, content) {
-          final displayOffset = _offsetNotifier.value;
-          final active = displayOffset != 0.0;
-          final isLeading = displayOffset > 0.0;
-          final action = isLeading ? widget.leading : widget.trailing;
-          final threshold = _dragWidth > 0
-              ? _dragWidth * _thresholdFraction
-              : 80.0;
-          final progress = (displayOffset.abs() / threshold).clamp(0.0, 1.0);
-          return ClipRSuperellipse(
-            borderRadius: widget.clipRadius,
-            clipBehavior: active ? Clip.antiAlias : Clip.none,
-            child: Stack(
-              children: [
-                if (active && action != null)
-                  Positioned.fill(
-                    child: _SwipeBackground(
-                      action: action,
-                      alignment: isLeading
-                          ? Alignment.centerLeft
-                          : Alignment.centerRight,
-                      progress: progress,
-                      reached: _reached,
+      // 外层重绘边界隔离正在滑动的行，避免拖动与弹簧回弹脏化整条 ListView。
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _offsetNotifier,
+          child: rowContent,
+          builder: (context, content) {
+            final displayOffset = _offsetNotifier.value;
+            final active = displayOffset != 0.0;
+            final isLeading = displayOffset > 0.0;
+            final action = isLeading ? leading : trailing;
+            final threshold = _dragWidth > 0
+                ? _dragWidth * _thresholdFraction
+                : 80.0;
+            final progress = (displayOffset.abs() / threshold).clamp(0.0, 1.0);
+            return ClipRSuperellipse(
+              borderRadius: widget.clipRadius,
+              clipBehavior: active ? Clip.antiAlias : Clip.none,
+              child: Stack(
+                children: [
+                  if (active && action != null)
+                    Positioned.fill(
+                      child: _SwipeBackground(
+                        action: action,
+                        alignment: isLeading
+                            ? Alignment.centerLeft
+                            : Alignment.centerRight,
+                        backgroundColor: (isLeading ? leadingBg : trailingBg)!,
+                        foregroundColor: (isLeading ? leadingFg : trailingFg)!,
+                        labelStyle: labelStyle,
+                        padding: horizontalPadding,
+                        iconGap: iconGap,
+                        progress: progress,
+                        reached: _reached,
+                      ),
                     ),
+                  Transform.translate(
+                    offset: Offset(displayOffset, 0),
+                    child: content,
                   ),
-                Transform.translate(
-                  offset: Offset(displayOffset, 0),
-                  child: content,
-                ),
-              ],
-            ),
-          );
-        },
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -489,53 +513,52 @@ class _SwipeBackground extends StatelessWidget {
   const _SwipeBackground({
     required this.action,
     required this.alignment,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.labelStyle,
+    required this.padding,
+    required this.iconGap,
     required this.progress,
     required this.reached,
   });
 
   final ZhixinSwipeAction action;
   final Alignment alignment;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final TextStyle labelStyle;
+  final EdgeInsetsGeometry padding;
+  final double iconGap;
   final double progress;
   final bool reached;
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final bg =
-        action.backgroundColor ??
-        (action.destructive ? theme.colors.error : theme.colors.primary);
-    final baseFg = action.destructive
-        ? theme.colors.onError
-        : theme.colors.onPrimary;
     final isLeft = alignment == Alignment.centerLeft;
     final contentOpacity = ((progress - 0.15) / 0.6).clamp(0.0, 1.0);
-    final fg = baseFg.withValues(alpha: baseFg.a * contentOpacity);
+    final fg = foregroundColor.withValues(
+      alpha: foregroundColor.a * contentOpacity,
+    );
     final iconScale = reached ? 1.18 : lerpDouble(0.85, 1.0, progress)!;
 
     return Container(
       alignment: alignment,
-      padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
-      color: bg,
+      padding: padding,
+      color: backgroundColor,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (!isLeft) ...[
-            Text(
-              action.label,
-              style: theme.text.labelLarge.copyWith(color: fg),
-            ),
-            SizedBox(width: theme.space.xs),
+            Text(action.label, style: labelStyle.copyWith(color: fg)),
+            SizedBox(width: iconGap),
           ],
           Transform.scale(
             scale: iconScale,
             child: Icon(action.icon, color: fg, size: 18),
           ),
           if (isLeft) ...[
-            SizedBox(width: theme.space.xs),
-            Text(
-              action.label,
-              style: theme.text.labelLarge.copyWith(color: fg),
-            ),
+            SizedBox(width: iconGap),
+            Text(action.label, style: labelStyle.copyWith(color: fg)),
           ],
         ],
       ),

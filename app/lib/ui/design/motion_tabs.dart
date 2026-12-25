@@ -419,10 +419,26 @@ class _TabSlideStackState extends State<TabSlideStack>
 
   /// 拖动时页位置的来源。
   ///
-  /// 拖动不走 [_controller]：页位置每帧由 `setState` 改 [_dragPosition]，落位走弹簧时
-  /// 才把进度放进控制器。滑动层内部的 `AnimatedBuilder` 只听控制器，光靠它刷新在
-  /// 拖动期间会停在首帧，所以这一路要单独作为通知源。
+  /// 拖动不走 [_controller]：页位置每帧只改 [_dragPosition] 并通过 [_dragTicks]
+  /// 通知滑动层，落位走弹簧时才把进度放进控制器。
   final _DragTicks _dragTicks = _DragTicks();
+
+  /// 控制器与拖动帧合成的单一监听源，避免在 build 里重复创建 merge 对象。
+  late final Listenable _slideListenable = Listenable.merge([
+    _controller,
+    _dragTicks,
+  ]);
+
+  /// 最近一次 build 读到的祖先 [BackdropGroup] key，避免每帧动画都向上查找。
+  BackdropKey? _parentBackdropKey;
+
+  /// 缓存的外层 [Stack] 与上一次构造它时的离散状态；状态未变时直接复用。
+  Widget? _cachedStack;
+  bool? _cachedPair;
+  bool? _cachedSliding;
+  int? _cachedIndex;
+  BackdropKey? _cachedParentBackdropKey;
+  List<Widget>? _cachedChildren;
 
   /// 每一栏上一帧用的层：只有选中、参与本次切换、背景采样与子节点变了才换新的，
   /// 位移交给层内部的 `AnimatedBuilder`。这样切栏动画每帧只重建四个只含一个
@@ -462,7 +478,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       _draggingPair = true;
       _pairDragFrom = _controller.value.clamp(0.0, 1.0);
       _dragDx = 0;
-      setState(() {});
+      _dragTicks.tick();
       return;
     }
     final from = _currentPosition(widget.index);
@@ -490,7 +506,6 @@ class _TabSlideStackState extends State<TabSlideStack>
     _reachMax = math.min(widget.children.length - 1.0, highest);
     // 手指按着也算一趟没走完的过渡：页面等落定之后再回填内容。
     _controller.value = 0.5;
-    setState(() {});
   }
 
   /// 拖到头或者拖到调用方挡住的一侧时按比例折算，越往外越拖不动，松手弹回。
@@ -530,7 +545,7 @@ class _TabSlideStackState extends State<TabSlideStack>
     final pending = _dragFrom - _dragAnchor;
     final next = _resist(_dragFrom - _dragDx / width - pending) + pending;
     if (next == _dragPosition) return;
-    setState(() => _dragPosition = next);
+    _dragPosition = next;
     // 页位置只存在状态里，控制器不动，位移要另外通知一次。
     _dragTicks.tick();
   }
@@ -645,26 +660,46 @@ class _TabSlideStackState extends State<TabSlideStack>
   Widget? _slidingLayers;
   double? _slidingLayersWidth;
   List<Widget>? _slidingLayersChildren;
+  int? _slidingLayersIndex;
+  BackdropKey? _slidingLayersParentBackdropKey;
+
+  bool _visibleUnchanged({required bool pair, required double position}) {
+    if (_layerCache.length != widget.children.length) return false;
+    for (var i = 0; i < widget.children.length; i++) {
+      final cached = _layerCache[i];
+      if (cached == null) return false;
+      final visible = pair
+          ? i == _entering || i == _leaving
+          : (i - position).abs() < 1;
+      if (cached.visible != visible) return false;
+    }
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     _dpr = dpr;
+    final parentBackdropKey = BackdropGroup.of(context)?.backdropKey;
+    _parentBackdropKey = parentBackdropKey;
     final stack = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         _pageWidth = width;
         if (_slidingLayers case final cached?
             when _slidingLayersWidth == width &&
-                identical(_slidingLayersChildren, widget.children)) {
+                identical(_slidingLayersChildren, widget.children) &&
+                _slidingLayersIndex == widget.index &&
+                identical(_slidingLayersParentBackdropKey, parentBackdropKey)) {
           return cached;
         }
         _slidingLayersWidth = width;
         _slidingLayersChildren = widget.children;
+        _slidingLayersIndex = widget.index;
+        _slidingLayersParentBackdropKey = parentBackdropKey;
         return _slidingLayers = AnimatedBuilder(
-          animation: Listenable.merge([_controller, _dragTicks]),
+          animation: _slideListenable,
           builder: (context, _) {
-            final parentBackdropKey = BackdropGroup.of(context)?.backdropKey;
             final leaving = _leaving;
             final entering = _entering;
             final pair =
@@ -677,6 +712,16 @@ class _TabSlideStackState extends State<TabSlideStack>
                 : _settleStart + (_settleEnd - _settleStart) * progress;
             // 两页同时画在屏上时各栏独立采样背景，静止时复用祖先那一份。
             final sliding = pair || _dragging || _controller.isAnimating;
+            final resolvedParentKey = _parentBackdropKey;
+            if (_cachedStack != null &&
+                _cachedPair == pair &&
+                _cachedSliding == sliding &&
+                _cachedIndex == widget.index &&
+                identical(_cachedParentBackdropKey, resolvedParentKey) &&
+                identical(_cachedChildren, widget.children) &&
+                _visibleUnchanged(pair: pair, position: position)) {
+              return _cachedStack!;
+            }
             final layers = <Widget>[];
             for (var i = 0; i < widget.children.length; i++) {
               layers.add(
@@ -685,7 +730,7 @@ class _TabSlideStackState extends State<TabSlideStack>
                   pair: pair,
                   position: position,
                   sliding: sliding,
-                  parentBackdropKey: parentBackdropKey,
+                  parentBackdropKey: resolvedParentKey,
                 ),
               );
             }
@@ -695,7 +740,12 @@ class _TabSlideStackState extends State<TabSlideStack>
                 _layerCache.length,
               );
             }
-            return Stack(fit: StackFit.expand, children: layers);
+            _cachedPair = pair;
+            _cachedSliding = sliding;
+            _cachedIndex = widget.index;
+            _cachedParentBackdropKey = resolvedParentKey;
+            _cachedChildren = widget.children;
+            return _cachedStack = Stack(fit: StackFit.expand, children: layers);
           },
         );
       },
@@ -739,7 +789,7 @@ class _TabSlideStackState extends State<TabSlideStack>
         identical(cached.backdropKey, backdropKey) &&
         identical(cached.child, child) &&
         identical(cached.animation, _controller) &&
-        identical(cached.dragTicks, _dragTicks) &&
+        identical(cached.slideListenable, _slideListenable) &&
         identical(cached.dxAt, _dxAt)) {
       return cached;
     }
@@ -749,7 +799,7 @@ class _TabSlideStackState extends State<TabSlideStack>
       index: i,
       backdropKey: backdropKey,
       animation: _controller,
-      dragTicks: _dragTicks,
+      slideListenable: _slideListenable,
       dxAt: _dxAt,
       child: child,
     );
@@ -768,7 +818,7 @@ class _TabLayer extends StatefulWidget {
     required this.index,
     required this.backdropKey,
     required this.animation,
-    required this.dragTicks,
+    required this.slideListenable,
     required this.dxAt,
     required this.child,
   });
@@ -786,8 +836,8 @@ class _TabLayer extends StatefulWidget {
   /// 落位与点选时逐帧推动位移的动画。
   final Animation<double> animation;
 
-  /// 拖动时页位置变化的通知源：拖动只改状态、不动 [animation]，要靠它再刷新一次。
-  final Listenable dragTicks;
+  /// 动画与拖动帧合成后的共享监听源；不可见时层不订阅它。
+  final Listenable slideListenable;
 
   /// 本栏逐帧的水平位移，正数向右；由宿主按当下状态现算。
   final double Function(int index) dxAt;
@@ -849,10 +899,11 @@ class _TabLayerState extends State<_TabLayer> {
             child: PrimaryScrollScope(
               active: widget.active,
               child: AnimatedBuilder(
-                animation: Listenable.merge([
-                  widget.animation,
-                  widget.dragTicks,
-                ]),
+                // 不可见栏保持同一树位以免丢失状态，但切到永不变动的监听源，
+                // 动画与拖动期间跳过位移计算和 Transform 重建。
+                animation: widget.visible
+                    ? widget.slideListenable
+                    : kAlwaysCompleteAnimation,
                 // 子树放进重绘边界：动画期间每帧只移动这一层，不重画页面内容。
                 // 上面那一串包裹层都不随动画变化，放在 builder 的 child 里只建
                 // 一次；每帧新建的只有一个 Transform。
@@ -866,7 +917,10 @@ class _TabLayerState extends State<_TabLayer> {
                   ),
                 ),
                 builder: (context, child) => Transform.translate(
-                  offset: Offset(widget.dxAt(widget.index), 0),
+                  offset: Offset(
+                    widget.visible ? widget.dxAt(widget.index) : 0.0,
+                    0,
+                  ),
                   child: child,
                 ),
               ),

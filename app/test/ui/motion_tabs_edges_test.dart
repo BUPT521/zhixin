@@ -394,4 +394,51 @@ void main() {
     await tester.pump();
     expect(external.offset, 0);
   });
+
+  testWidgets('拖动期间离散状态不变时不重建外层 Stack 与各栏内容', (tester) async {
+    var firstBuilds = 0;
+    var secondBuilds = 0;
+    final children = [
+      Builder(
+        builder: (_) {
+          firstBuilds++;
+          return const Text('第一栏');
+        },
+      ),
+      Builder(
+        builder: (_) {
+          secondBuilds++;
+          return const Text('第二栏');
+        },
+      ),
+    ];
+    await tester.pumpWidget(
+      _hostStack(index: 0, onSwipe: (_) {}, children: children),
+    );
+    await tester.pumpAndSettle();
+    expect(firstBuilds, 1);
+
+    final gesture = await tester.startGesture(const Offset(600, 300));
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    final stackFinder = find.descendant(
+      of: find.byType(TabSlideStack),
+      matching: find.byType(Stack),
+    );
+    final stackAfterStart = tester.widget<Stack>(stackFinder);
+    final buildsAfterStart = (firstBuilds, secondBuilds);
+
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump();
+    expect(
+      identical(tester.widget<Stack>(stackFinder), stackAfterStart),
+      isTrue,
+      reason: '滑动中离散状态未变化时复用外层 Stack',
+    );
+    expect(_dx(tester, '第一栏'), closeTo(-120, 0.5));
+    expect((firstBuilds, secondBuilds), buildsAfterStart);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
 }

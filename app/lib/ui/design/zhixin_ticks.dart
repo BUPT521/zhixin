@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -47,117 +46,228 @@ class ZhixinTicks extends StatefulWidget {
   State<ZhixinTicks> createState() => _ZhixinTicksState();
 }
 
-class _ZhixinTicksState extends State<ZhixinTicks> {
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final active = widget.activeColor ?? theme.colors.primary;
-    final track = widget.trackColor ?? active.withValues(alpha: 0.14);
-    final filled = widget.filled.clamp(0, widget.count);
-    final reduceMotion = context.reduceMotion;
-    final bars = <Widget>[];
-    for (var i = 0; i < widget.count; i++) {
-      bars.add(
-        _TickBar(
-          key: ValueKey(i),
-          width: widget.width,
-          height: widget.height,
-          radius: widget.radius,
-          activeColor: active,
-          trackColor: track,
-          filled: i < filled,
-          delay: reduceMotion ? Duration.zero : widget.stagger * i,
-          duration: reduceMotion ? Duration.zero : widget.duration,
-        ),
-      );
-      if (i != widget.count - 1) {
-        bars.add(SizedBox(width: widget.gap));
-      }
-    }
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: bars,
-    );
-    final label = widget.semanticLabel;
-    if (label == null) return ExcludeSemantics(child: row);
-    return Semantics(
-      label: label,
-      container: true,
-      child: ExcludeSemantics(child: row),
-    );
-  }
-}
-
-class _TickBar extends StatefulWidget {
-  const _TickBar({
-    super.key,
-    required this.width,
-    required this.height,
-    required this.radius,
-    required this.activeColor,
-    required this.trackColor,
-    required this.filled,
-    required this.delay,
-    required this.duration,
-  });
-
-  final double width;
-  final double height;
-  final double radius;
-  final Color activeColor;
-  final Color trackColor;
-  final bool filled;
-  final Duration delay;
-  final Duration duration;
-
-  @override
-  State<_TickBar> createState() => _TickBarState();
-}
-
-class _TickBarState extends State<_TickBar> {
-  late bool _shown;
-  Timer? _timer;
+class _ZhixinTicksState extends State<ZhixinTicks>
+    with SingleTickerProviderStateMixin {
+  late List<double> _from;
+  late List<double> _to;
+  AnimationController? _controller;
+  int _totalUs = 0;
+  int _animStaggerUs = 0;
+  int _animDurationUs = 0;
+  int _paintVersion = 0;
 
   @override
   void initState() {
     super.initState();
-    _shown = widget.filled;
+    final count = math.max(0, widget.count);
+    final filled = widget.filled.clamp(0, count);
+    _from = List<double>.generate(count, (i) => i < filled ? 1.0 : 0.0);
+    _to = List<double>.of(_from);
+  }
+
+  double _levelAt(int index, double progress) {
+    final from = _from[index];
+    final to = _to[index];
+    if (from == to || _totalUs <= 0 || progress >= 1.0) return to;
+    final elapsedUs = progress * _totalUs;
+    final startUs = index * _animStaggerUs;
+    final localT = _animDurationUs <= 0
+        ? (elapsedUs >= startUs ? 1.0 : 0.0)
+        : ((elapsedUs - startUs) / _animDurationUs).clamp(0.0, 1.0);
+    final eased = Curves.easeOut.transform(localT);
+    return from + (to - from) * eased;
   }
 
   @override
-  void didUpdateWidget(covariant _TickBar oldWidget) {
+  void didUpdateWidget(covariant ZhixinTicks oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.filled == widget.filled) return;
-    _timer?.cancel();
-    if (widget.duration == Duration.zero) {
-      _shown = widget.filled;
+    final count = math.max(0, widget.count);
+    final filled = widget.filled.clamp(0, count);
+    final oldFilled = oldWidget.filled.clamp(0, math.max(0, oldWidget.count));
+    if (oldWidget.count == widget.count && oldFilled == filled) return;
+
+    final progress = _controller?.value ?? 1.0;
+    final running = _controller?.isAnimating ?? false;
+    final nextFrom = List<double>.generate(count, (i) {
+      if (i >= _to.length) return i < filled ? 1.0 : 0.0;
+      return running ? _levelAt(i, progress) : _to[i];
+    });
+    final nextTo = List<double>.generate(count, (i) => i < filled ? 1.0 : 0.0);
+
+    _from = nextFrom;
+    _to = nextTo;
+    _paintVersion++;
+
+    final reduceMotion = context.reduceMotion;
+    final duration = reduceMotion ? Duration.zero : widget.duration;
+    if (duration == Duration.zero) {
+      _controller?.stop();
+      _from = List<double>.of(_to);
+      _totalUs = 0;
       return;
     }
-    _timer = Timer(widget.delay, () {
-      if (mounted) setState(() => _shown = widget.filled);
-    });
+
+    final staggerUs = reduceMotion ? 0 : widget.stagger.inMicroseconds;
+    final durationUs = duration.inMicroseconds;
+    var maxEndUs = 0;
+    var changed = false;
+    for (var i = 0; i < count; i++) {
+      if (_from[i] == _to[i]) continue;
+      changed = true;
+      final endUs = i * staggerUs + durationUs;
+      if (endUs > maxEndUs) maxEndUs = endUs;
+    }
+    if (!changed || maxEndUs <= 0) {
+      _controller?.stop();
+      _from = List<double>.of(_to);
+      _totalUs = 0;
+      return;
+    }
+
+    final controller = _controller ??= AnimationController(vsync: this);
+    _animStaggerUs = staggerUs;
+    _animDurationUs = durationUs;
+    _totalUs = maxEndUs;
+    controller
+      ..duration = Duration(microseconds: maxEndUs)
+      ..forward(from: 0);
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: widget.duration,
-      curve: Curves.easeOut,
-      width: widget.width,
-      height: widget.height,
-      decoration: BoxDecoration(
-        color: _shown ? widget.activeColor : widget.trackColor,
-        borderRadius: BorderRadius.circular(widget.radius),
-      ),
+    final theme = context.zhixin;
+    final active = widget.activeColor ?? theme.colors.primary;
+    final track = widget.trackColor ?? active.withValues(alpha: 0.14);
+    final count = math.max(0, widget.count);
+    final totalWidth = count == 0
+        ? 0.0
+        : count * widget.width + (count - 1) * widget.gap;
+    final painted = count == 0
+        ? const SizedBox.shrink()
+        : SizedBox(
+            width: totalWidth,
+            height: widget.height,
+            child: CustomPaint(
+              painter: _TicksPainter(
+                repaint: _controller,
+                version: _paintVersion,
+                count: count,
+                from: _from,
+                to: _to,
+                width: widget.width,
+                height: widget.height,
+                gap: widget.gap,
+                radius: widget.radius,
+                activeColor: active,
+                trackColor: track,
+                totalUs: _totalUs,
+                staggerUs: _animStaggerUs,
+                durationUs: _animDurationUs,
+                rtl: Directionality.of(context) == TextDirection.rtl,
+              ),
+            ),
+          );
+    final label = widget.semanticLabel;
+    if (label == null) return ExcludeSemantics(child: painted);
+    return Semantics(
+      label: label,
+      container: true,
+      child: ExcludeSemantics(child: painted),
     );
   }
+}
+
+class _TicksPainter extends CustomPainter {
+  _TicksPainter({
+    required this.repaint,
+    required this.version,
+    required this.count,
+    required this.from,
+    required this.to,
+    required this.width,
+    required this.height,
+    required this.gap,
+    required this.radius,
+    required this.activeColor,
+    required this.trackColor,
+    required this.totalUs,
+    required this.staggerUs,
+    required this.durationUs,
+    required this.rtl,
+  }) : super(repaint: repaint);
+
+  final Animation<double>? repaint;
+  final int version;
+  final int count;
+  final List<double> from;
+  final List<double> to;
+  final double width;
+  final double height;
+  final double gap;
+  final double radius;
+  final Color activeColor;
+  final Color trackColor;
+  final int totalUs;
+  final int staggerUs;
+  final int durationUs;
+  final bool rtl;
+  final Paint _paint = Paint()..style = PaintingStyle.fill;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final progress = repaint?.value ?? 1.0;
+    final step = width + gap;
+    final corner = radius > 0 ? Radius.circular(radius) : Radius.zero;
+    for (var i = 0; i < count; i++) {
+      final start = from[i];
+      final end = to[i];
+      final double level;
+      if (start == end || totalUs <= 0 || progress >= 1.0) {
+        level = end;
+      } else {
+        final elapsedUs = progress * totalUs;
+        final startUs = i * staggerUs;
+        final localT = durationUs <= 0
+            ? (elapsedUs >= startUs ? 1.0 : 0.0)
+            : ((elapsedUs - startUs) / durationUs).clamp(0.0, 1.0);
+        level = start + (end - start) * Curves.easeOut.transform(localT);
+      }
+      _paint.color = level <= 0.0
+          ? trackColor
+          : level >= 1.0
+          ? activeColor
+          : Color.lerp(trackColor, activeColor, level)!;
+      final left = rtl ? (count - 1 - i) * step : i * step;
+      final rect = Rect.fromLTWH(left, 0, width, height);
+      if (radius > 0) {
+        canvas.drawRRect(RRect.fromRectAndRadius(rect, corner), _paint);
+      } else {
+        canvas.drawRect(rect, _paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TicksPainter oldDelegate) =>
+      oldDelegate.version != version ||
+      oldDelegate.repaint != repaint ||
+      oldDelegate.count != count ||
+      oldDelegate.width != width ||
+      oldDelegate.height != height ||
+      oldDelegate.gap != gap ||
+      oldDelegate.radius != radius ||
+      oldDelegate.activeColor != activeColor ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.totalUs != totalUs ||
+      oldDelegate.staggerUs != staggerUs ||
+      oldDelegate.durationUs != durationUs ||
+      oldDelegate.rtl != rtl;
 }
 
 /// 掌握度四格：未掌握一格、模糊两格、基本掌握三格、已掌握四格。

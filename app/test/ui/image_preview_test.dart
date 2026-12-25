@@ -302,4 +302,97 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     PaintingBinding.instance.imageCache.clear();
   });
+
+  testWidgets('拖拽关闭与回弹期间只更新背景与位移，不重建 InteractiveViewer 与原图', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final dir = Directory.systemTemp.createTempSync('zhixin-preview-drag-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File(p.join(dir.path, 'wide.png'))
+      ..writeAsBytesSync(img.encodePng(img.Image(width: 720, height: 240)));
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showImagePreview(context, file.path),
+            child: const Text('预览'),
+          ),
+        ),
+      ),
+    );
+    final context = tester.element(find.text('预览'));
+    await tester.runAsync(() async {
+      await precacheImage(ResizeImage(FileImage(file), width: 720), context);
+    });
+    await tester.tap(find.text('预览'));
+    final viewer = find.byType(InteractiveViewer);
+    for (var i = 0; i < 50 && viewer.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    final image = find
+        .descendant(of: viewer, matching: find.byType(Image))
+        .first;
+    final backdrop = find
+        .ancestor(of: viewer, matching: find.byType(ColoredBox))
+        .first;
+    final viewerWidget = tester.widget<InteractiveViewer>(viewer);
+    final imageWidget = tester.widget<Image>(image);
+    expect(
+      find.ancestor(
+        of: find.descendant(of: viewer, matching: find.byType(Material)).first,
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsWidgets,
+    );
+    expect(tester.widget<ColoredBox>(backdrop).color.a, closeTo(0.72, 1e-6));
+
+    final gesture = await tester.startGesture(tester.getCenter(viewer));
+    await gesture.moveBy(const Offset(0, 24));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 36));
+    await tester.pump();
+
+    expect(tester.widget<ColoredBox>(backdrop).color.a, lessThan(0.72));
+    expect(
+      find
+          .ancestor(of: image, matching: find.byType(Transform))
+          .evaluate()
+          .any((e) => (e.widget as Transform).transform.getTranslation().y > 0),
+      isTrue,
+    );
+    expect(
+      identical(tester.widget<InteractiveViewer>(viewer), viewerWidget),
+      isTrue,
+    );
+    expect(identical(tester.widget<Image>(image), imageWidget), isTrue);
+
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(
+      identical(tester.widget<InteractiveViewer>(viewer), viewerWidget),
+      isTrue,
+    );
+    expect(identical(tester.widget<Image>(image), imageWidget), isTrue);
+
+    await tester.pumpAndSettle();
+    expect(tester.widget<ColoredBox>(backdrop).color.a, closeTo(0.72, 1e-6));
+    expect(
+      find
+          .ancestor(of: image, matching: find.byType(Transform))
+          .evaluate()
+          .every(
+            (e) => (e.widget as Transform).transform.getTranslation().y == 0,
+          ),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

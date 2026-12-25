@@ -305,6 +305,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('未登录提示显隐不卸载首页输入条，焦点与输入状态保持原实例', (tester) async {
+    await openApp(tester, size: const Size(424, 924));
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('now-signed-out-note')), findsOneWidget);
+    final editableFinder = find.descendant(
+      of: find.byKey(const ValueKey('now-composer-input')),
+      matching: find.byType(EditableText),
+    );
+    await tester.tap(editableFinder);
+    await tester.pump();
+    final beforeState = tester.state<EditableTextState>(editableFinder);
+    expect(beforeState.widget.focusNode.hasFocus, isTrue);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('now-signed-out-note')), findsNothing);
+    expect(
+      identical(tester.state<EditableTextState>(editableFinder), beforeState),
+      isTrue,
+    );
+    expect(beforeState.widget.focusNode.hasFocus, isTrue);
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const ValueKey('now-signed-out-note')), findsOneWidget);
+    expect(
+      identical(tester.state<EditableTextState>(editableFinder), beforeState),
+      isTrue,
+    );
+    expect(beforeState.widget.focusNode.hasFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   test('smoothComposerBottom 在减少动态效果或无过渡空间时退回分段取大值', () {
     expect(
       smoothComposerBottom(

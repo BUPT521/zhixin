@@ -474,16 +474,15 @@ class _ExpandRevealState extends State<ExpandReveal>
         ),
       );
     }
-    // 高度用框架自带的 SizeTransition，透明度用 FadeTransition：两者都
-    // 只改合成与布局，不逐帧重建或重画内容；内容再包一层重绘边界。
+    // 透明度放在高度裁切之内，直接包住尺寸固定的重绘边界，避免每帧随高度改动 OpacityLayer 边界。
     return IgnorePointer(
       ignoring: !widget.visible,
-      child: FadeTransition(
-        opacity: _fade,
-        child: SizeTransition(
-          sizeFactor: _height,
-          // 与原来的 Align(topCenter) 一致：收起时内容贴着上边被裁掉。
-          alignment: Alignment.topCenter,
+      child: SizeTransition(
+        sizeFactor: _height,
+        // 与原来的 Align(topCenter) 一致：收起时内容贴着上边被裁掉。
+        alignment: Alignment.topCenter,
+        child: FadeTransition(
+          opacity: _fade,
           child: RepaintBoundary(child: widget.child),
         ),
       ),
@@ -651,24 +650,37 @@ class _PressFeedbackState extends State<PressFeedback>
   /// 系统要求减少动态效果时为真：按下与松开直接到终态。
   bool _reduceMotion = false;
 
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const ZhixinMotion().pressDown,
-    reverseDuration: const ZhixinMotion().pressUp,
-  );
-  late final CurvedAnimation _curve = CurvedAnimation(
-    parent: _controller,
-    curve: const ZhixinMotion().pressCurve,
-    reverseCurve: const ZhixinMotion().flex,
-  );
-  late Animation<double> _scaleValue = Tween<double>(
-    begin: 1,
-    end: widget.scale ?? 1,
-  ).animate(widget.glass ? _controller : _curve);
+  // 仅缩放变体需要 ticker 与动画控制器；tint/dim 保持为空，避免无谓创建与销毁。
+  AnimationController? _controller;
+  CurvedAnimation? _curve;
+  Animation<double>? _scaleValue;
 
   bool get _scales => widget.scale != null;
   bool get _tints => widget.tint != null;
   bool get _dims => widget.dim != null;
+
+  AnimationController _ensureScaleController() {
+    final existing = _controller;
+    if (existing != null) return existing;
+    const motion = ZhixinMotion();
+    final controller = AnimationController(
+      vsync: this,
+      duration: motion.pressDown,
+      reverseDuration: motion.pressUp,
+    );
+    final curve = CurvedAnimation(
+      parent: controller,
+      curve: motion.pressCurve,
+      reverseCurve: motion.flex,
+    );
+    _controller = controller;
+    _curve = curve;
+    _scaleValue = Tween<double>(
+      begin: 1,
+      end: widget.scale ?? 1,
+    ).animate(widget.glass ? controller : curve);
+    return controller;
+  }
 
   @override
   void didChangeDependencies() {
@@ -717,30 +729,33 @@ class _PressFeedbackState extends State<PressFeedback>
     _pressed = pressed;
     if (_tints || _dims) setState(() {});
     if (!_scales) return;
+    final controller = _ensureScaleController();
     if (_reduceMotion) {
-      _controller.value = pressed ? 1 : 0;
+      controller.value = pressed ? 1 : 0;
     } else if (widget.glass) {
       const motion = ZhixinMotion();
-      _controller.animateTo(
+      controller.animateTo(
         pressed ? 1 : 0,
         duration: pressed ? motion.glassRise : motion.glassSettle,
         curve: pressed ? Curves.easeOut : motion.glassSettleCurve,
       );
     } else if (pressed) {
-      _controller.forward();
+      controller.forward();
     } else {
-      _controller.reverse();
+      controller.reverse();
     }
   }
 
   @override
   void didUpdateWidget(covariant PressFeedback oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.scale != widget.scale || oldWidget.glass != widget.glass) {
+    if (_scales &&
+        _controller != null &&
+        (oldWidget.scale != widget.scale || oldWidget.glass != widget.glass)) {
       _scaleValue = Tween<double>(
         begin: 1,
         end: widget.scale ?? 1,
-      ).animate(widget.glass ? _controller : _curve);
+      ).animate(widget.glass ? _controller! : _curve!);
     }
     // 按下期间这一项不再能点：不再有动作，立刻回位。
     if (oldWidget.enabled && !widget.enabled && _pointer != null) _clear();
@@ -748,21 +763,27 @@ class _PressFeedbackState extends State<PressFeedback>
 
   @override
   void dispose() {
-    _curve.dispose();
-    _controller.dispose();
+    _curve?.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     const motion = ZhixinMotion();
+    final reduceMotion = context.reduceMotion;
     Widget content = widget.child;
     if (_dims) {
-      content = AnimatedOpacity(
-        opacity: _pressed ? widget.dim! : 1,
-        duration: _pressed ? Duration.zero : context.motionOf(motion.fast),
-        child: content,
-      );
+      final opacity = _pressed ? widget.dim! : 1.0;
+      content = reduceMotion
+          ? Opacity(opacity: opacity, child: content)
+          : AnimatedOpacity(
+              opacity: opacity,
+              duration: _pressed
+                  ? Duration.zero
+                  : context.motionOf(motion.fast),
+              child: content,
+            );
     }
     if (_tints) {
       final release = _pressed
@@ -772,27 +793,36 @@ class _PressFeedbackState extends State<PressFeedback>
       final foreground = widget.foreground;
       if (foreground != null) {
         final base = DefaultTextStyle.of(context).style;
-        body = AnimatedDefaultTextStyle(
-          duration: release,
-          style: base.copyWith(
-            color: _pressed || widget.selected ? foreground : base.color,
-          ),
-          child: content,
+        final textStyle = base.copyWith(
+          color: _pressed || widget.selected ? foreground : base.color,
         );
+        body = reduceMotion
+            ? DefaultTextStyle(style: textStyle, child: content)
+            : AnimatedDefaultTextStyle(
+                duration: release,
+                style: textStyle,
+                child: content,
+              );
       }
-      content = AnimatedContainer(
-        duration: release,
-        decoration: BoxDecoration(
-          color: _pressed || widget.selected ? widget.tint : Colors.transparent,
-          shape: widget.shape,
-          borderRadius: widget.shape == BoxShape.rectangle
-              ? widget.borderRadius
-              : null,
-        ),
-        child: body,
+      final decoration = BoxDecoration(
+        color: _pressed || widget.selected ? widget.tint : Colors.transparent,
+        shape: widget.shape,
+        borderRadius: widget.shape == BoxShape.rectangle
+            ? widget.borderRadius
+            : null,
       );
+      content = reduceMotion
+          ? DecoratedBox(decoration: decoration, child: body)
+          : AnimatedContainer(
+              duration: release,
+              decoration: decoration,
+              child: body,
+            );
     }
-    if (_scales) content = ScaleTransition(scale: _scaleValue, child: content);
+    if (_scales) {
+      _ensureScaleController();
+      content = ScaleTransition(scale: _scaleValue!, child: content);
+    }
     if (widget.suppressible) {
       content = RowHighlightScope(onSuppress: _suppress, child: content);
     }

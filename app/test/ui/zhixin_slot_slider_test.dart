@@ -221,4 +221,25 @@ void main() {
     expect(rtlCapsule.left, closeTo(200, 0.001));
     expect(rtlCapsule.right, closeTo(300, 0.001));
   });
+
+  testWidgets('合并监听复用同一实例，目标变化未触发位移时高亮仍精确', (tester) async {
+    final state = await pumpHarness(tester, count: 3, initialIndex: 0);
+    final slider = state.slider;
+    expect(identical(slider.listenable, slider.listenable), isTrue);
+
+    slider.handleTap(2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 24));
+    expect(slider.focusOf(1), 0.0, reason: '跨过中间槽位时不额外点亮');
+
+    slider.handleTap(1);
+    expect(
+      slider.focusOf(1),
+      greaterThan(0.0),
+      reason: '目标切换后未触发位移回调时立即返回新目标高亮',
+    );
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(slider.focusOf(1), closeTo(1.0, 0.001));
+  });
 }

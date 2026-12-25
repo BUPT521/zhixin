@@ -370,4 +370,46 @@ void main() {
     expect(streamingMarkdownDiagnostics.sharedDocumentHits, 512);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('整段淡入在透明度达到 1 及收尾时保留 FadeTransition 与段子树身份', (tester) async {
+    await tester.pumpWidget(_body('开头'));
+    await tester.pump();
+    final burst = List.generate(
+      8,
+      (i) => '第 $i 段${'用于触发整段淡入的正文。' * 24}',
+    ).join('\n\n');
+    final fullText = '开头\n\n$burst';
+    await tester.pumpWidget(_body(fullText));
+    await tester.pump(const Duration(milliseconds: 16));
+
+    final seg1Text = find.textContaining('第 0 段', findRichText: true);
+    expect(seg1Text, findsOneWidget);
+    final fadeFinder = find
+        .ancestor(of: seg1Text, matching: find.byType(FadeTransition))
+        .first;
+    expect(fadeFinder, findsOneWidget);
+    expect(
+      tester.widget<FadeTransition>(fadeFinder).opacity.value,
+      lessThan(1.0),
+    );
+    final renderObject = tester.renderObject(seg1Text);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(fadeFinder, findsOneWidget);
+    expect(
+      tester.widget<FadeTransition>(fadeFinder).opacity,
+      same(kAlwaysCompleteAnimation),
+    );
+    expect(tester.renderObject(seg1Text), same(renderObject));
+
+    await tester.pumpWidget(_body(fullText, streaming: false));
+    await tester.pump();
+    expect(fadeFinder, findsOneWidget);
+    expect(
+      tester.widget<FadeTransition>(fadeFinder).opacity,
+      same(kAlwaysCompleteAnimation),
+    );
+    expect(tester.renderObject(seg1Text), same(renderObject));
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -125,6 +125,9 @@ class _ZhixinSwitchControlState extends State<ZhixinSwitchControl>
   /// 轨道：比 Material 的 52×32 收一档，与 44 高的按钮摆在一起时高度相当。
   static const double _trackWidth = 46;
   static const double _trackHeight = 28;
+  static const BorderRadius _trackRadius = BorderRadius.all(
+    Radius.circular(_trackHeight / 2),
+  );
 
   /// 圆钮：从轨道上留出 [_inset] 的边。
   static const double _thumbSize = 22;
@@ -220,43 +223,52 @@ class _ZhixinSwitchControlState extends State<ZhixinSwitchControl>
         ? colors.onPrimary
         : colors.onPrimary.withValues(alpha: 0.38);
 
-    final thumb = AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = _controller.value.clamp(0.0, 1.0);
-        final stretch = 1.0 + _midStretch * math.sin(math.pi * t);
-        final width = _thumbSize * stretch;
-        final travel = _trackWidth - _inset * 2 - width;
-        final offset = rtl
-            ? _trackWidth - _inset - width - travel * t
-            : _inset + travel * t;
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color.lerp(offTrack, onTrack, t),
-                  borderRadius: BorderRadius.circular(_trackHeight / 2),
+    final thumb = RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = _controller.value.clamp(0.0, 1.0);
+          final stretch = 1.0 + _midStretch * math.sin(math.pi * t);
+          final width = _thumbSize * stretch;
+          final travel = _trackWidth - _inset * 2 - width;
+          final offset = rtl
+              ? _trackWidth - _inset - width - travel * t
+              : _inset + travel * t;
+          // 固定圆钮布局盒，只用位移与横向缩放推动，避免动画期间逐帧触发 Stack 重排。
+          final dx = offset + (width - _thumbSize) / 2;
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color.lerp(offTrack, onTrack, t),
+                    borderRadius: _trackRadius,
+                  ),
                 ),
               ),
-            ),
-            Positioned(
-              left: offset,
-              top: (_trackHeight - _thumbSize) / 2,
-              width: width,
-              height: _thumbSize,
-              child: DecoratedBox(
-                // 用例据此量圆钮在轨道上的位置。
-                key: const ValueKey('zhixin-switch-thumb'),
-                decoration: BoxDecoration(
-                  color: Color.lerp(offThumb, onThumb, t),
-                  shape: BoxShape.circle,
+              Positioned(
+                left: 0,
+                top: (_trackHeight - _thumbSize) / 2,
+                width: _thumbSize,
+                height: _thumbSize,
+                child: Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.translationValues(dx, 0, 0)
+                    ..scaleByDouble(stretch, 1.0, 1.0, 1.0),
+                  child: DecoratedBox(
+                    // 用例据此量圆钮在轨道上的位置。
+                    key: const ValueKey('zhixin-switch-thumb'),
+                    decoration: BoxDecoration(
+                      color: Color.lerp(offThumb, onThumb, t),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
 
     return Semantics(
@@ -304,9 +316,7 @@ class _ZhixinSwitchControlState extends State<ZhixinSwitchControl>
                           child: IgnorePointer(
                             child: DecoratedBox(
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  _trackHeight / 2,
-                                ),
+                                borderRadius: _trackRadius,
                                 border: Border.all(
                                   color: colors.onSurface,
                                   width: 2,

@@ -121,6 +121,61 @@ void main() {
     );
     expect(third.top - first.top, 128, reason: '第 0 栏到第 2 栏隔两个 64 高的槽位');
     expect(third.height, first.height);
+    expect(find.byType(AnimatedPositioned), findsNothing);
+    expect(
+      find.ancestor(
+        of: find.byKey(const ValueKey('side-rail-selection')),
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('减少动态效果时竖排导航跳过动画构建器并直接落位', (tester) async {
+    tester.view.physicalSize = const Size(900, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Widget buildRail(int index) => MaterialApp(
+      theme: zhixinTheme,
+      builder: (context, home) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: forui.FTheme(data: zhixinForuiTheme, child: home!),
+      ),
+      home: Scaffold(
+        body: ZhixinSideRail(index: index, items: _items, onChange: (_) {}),
+      ),
+    );
+
+    await tester.pumpWidget(buildRail(0));
+    final first = tester.getRect(
+      find.byKey(const ValueKey('side-rail-selection')),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinSideRail),
+        matching: find.byWidgetPredicate(
+          (w) => w is TweenAnimationBuilder<double>,
+        ),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinSideRail),
+        matching: find.byWidgetPredicate(
+          (w) => w is TweenAnimationBuilder<Color?>,
+        ),
+      ),
+      findsNothing,
+    );
+
+    await tester.pumpWidget(buildRail(2));
+    final third = tester.getRect(
+      find.byKey(const ValueKey('side-rail-selection')),
+    );
+    expect(third.top - first.top, 128);
   });
 
   testWidgets('竖排导航支持方向键换一栏、回车与空格激活当前栏', (tester) async {

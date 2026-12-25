@@ -694,91 +694,85 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                     left: 0,
                                     right: 0,
                                     bottom: 0,
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
-                                      children: [
-                                        Padding(
-                                          padding: EdgeInsets.only(
-                                            right: theme.space.page,
-                                            bottom: theme.space.sm,
-                                          ),
-                                          child: ListenableBuilder(
-                                            listenable:
-                                                _controller.timelineListenable,
-                                            builder: (context, _) {
-                                              final hasMessages = _controller
-                                                  .messages
-                                                  .isNotEmpty;
-                                              return ValueListenableBuilder<
-                                                bool
-                                              >(
-                                                valueListenable:
-                                                    _showScrollToBottom,
-                                                builder: (context, visible, _) =>
-                                                    DiscussionScrollToBottomButton(
-                                                      visible:
-                                                          visible &&
-                                                          hasMessages,
-                                                      onPressed: _jumpToEnd,
-                                                    ),
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                        ZhixinToastClearance(
-                                          ridesAboveKeyboard: true,
-                                          onHeightChanged:
-                                              _composerClearance.report,
-                                          child: ListenableBuilder(
-                                            listenable:
-                                                _controller.composerListenable,
-                                            builder: (context, _) =>
-                                                DiscussionComposer(
-                                                  controller: _controller.input,
-                                                  page:
-                                                      _controller.composerPage,
-                                                  broughtSourcesCount:
-                                                      _controller
-                                                          .sources(
-                                                            AppScope.of(
-                                                              context,
-                                                            ),
-                                                          )
-                                                          .length,
-                                                  pickedPhotos: _controller
-                                                      .attachments
-                                                      .picked,
-                                                  pickingPhotos: _controller
-                                                      .attachments
-                                                      .busy,
-                                                  sending:
-                                                      _controller.generating,
-                                                  onClearBroughtSources: () =>
-                                                      _controller
-                                                          .clearBroughtSources(
-                                                            context,
-                                                          ),
-                                                  onPickPhotos: () =>
-                                                      _controller.attachments
-                                                          .choose(context),
-                                                  onRemovePhoto: _controller
-                                                      .attachments
-                                                      .removeAt,
-                                                  onSend: () =>
-                                                      _controller.send(context),
-                                                  onStop: _controller.stop,
-                                                ),
-                                          ),
-                                        ),
-                                      ],
+                                    child: ZhixinToastClearance(
+                                      ridesAboveKeyboard: true,
+                                      onHeightChanged:
+                                          _composerClearance.report,
+                                      child: ListenableBuilder(
+                                        listenable:
+                                            _controller.composerListenable,
+                                        builder: (context, _) =>
+                                            DiscussionComposer(
+                                              controller: _controller.input,
+                                              page: _controller.composerPage,
+                                              broughtSourcesCount: _controller
+                                                  .sources(AppScope.of(context))
+                                                  .length,
+                                              pickedPhotos: _controller
+                                                  .attachments
+                                                  .picked,
+                                              pickingPhotos:
+                                                  _controller.attachments.busy,
+                                              sending: _controller.generating,
+                                              onClearBroughtSources: () =>
+                                                  _controller
+                                                      .clearBroughtSources(
+                                                        context,
+                                                      ),
+                                              onPickPhotos: () => _controller
+                                                  .attachments
+                                                  .choose(context),
+                                              onRemovePhoto: _controller
+                                                  .attachments
+                                                  .removeAt,
+                                              onSend: () =>
+                                                  _controller.send(context),
+                                              onStop: _controller.stop,
+                                            ),
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // 液态玻璃按钮独立于淡入转场层之外，进退场只做位移而不外包离屏 Opacity。
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: SafeArea(
+                      top: false,
+                      bottom: false,
+                      child: _ScrollButtonRouteSlide(
+                        offset: const Offset(0, 8),
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _composerClearance,
+                          builder: (context, clearance, child) => Padding(
+                            padding: EdgeInsets.only(
+                              right: theme.space.page,
+                              bottom: clearance + theme.space.sm,
+                            ),
+                            child: child,
+                          ),
+                          child: ListenableBuilder(
+                            listenable: _controller.timelineListenable,
+                            builder: (context, _) {
+                              final hasMessages =
+                                  _controller.messages.isNotEmpty;
+                              return ValueListenableBuilder<bool>(
+                                valueListenable: _showScrollToBottom,
+                                builder: (context, visible, _) =>
+                                    DiscussionScrollToBottomButton(
+                                      visible: visible && hasMessages,
+                                      onPressed: _jumpToEnd,
+                                    ),
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ),
@@ -888,6 +882,63 @@ class _DiscussionEnterTransitionState extends State<DiscussionEnterTransition> {
     return AnimatedBuilder(
       animation: move,
       child: content,
+      builder: (context, child) => Transform.translate(
+        offset: widget.offset * (1 - move.value),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// “回到底部”玻璃按钮的路由进退场位移动画；与 [DiscussionEnterTransition] 区分类型，
+/// 既保证玻璃层不经过淡入离屏合成，也保持页面对进场容器数量的约定。
+class _ScrollButtonRouteSlide extends StatefulWidget {
+  const _ScrollButtonRouteSlide({required this.offset, required this.child});
+
+  final Offset offset;
+  final Widget child;
+
+  @override
+  State<_ScrollButtonRouteSlide> createState() =>
+      _ScrollButtonRouteSlideState();
+}
+
+class _ScrollButtonRouteSlideState extends State<_ScrollButtonRouteSlide> {
+  Animation<double>? _routeAnimation;
+  CurvedAnimation? _move;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = ModalRoute.of(context)?.animation;
+    if (next == _routeAnimation) return;
+    _move?.dispose();
+    _routeAnimation = next;
+    if (next == null) {
+      _move = null;
+      return;
+    }
+    const motion = ZhixinMotion();
+    _move = CurvedAnimation(
+      parent: next,
+      curve: motion.move,
+      reverseCurve: motion.exit,
+    );
+  }
+
+  @override
+  void dispose() {
+    _move?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final move = _move;
+    if (move == null || context.reduceMotion) return widget.child;
+    return AnimatedBuilder(
+      animation: move,
+      child: RepaintBoundary(child: widget.child),
       builder: (context, child) => Transform.translate(
         offset: widget.offset * (1 - move.value),
         child: child,

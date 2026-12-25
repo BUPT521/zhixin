@@ -58,6 +58,21 @@ class ComposerFrame extends StatelessWidget {
   /// 两侧因此收成完整半圆，与左右圆形按钮同心。
   static final BorderRadius _frameRadius = kFieldRadius;
 
+  /// 浅色实色胶囊的柔和外投影：固定实例，避免每次重建分配列表与颜色，
+  /// 也让 [AnimatedContainer] 在装饰未变时按引用短路比较。
+  static final List<BoxShadow> _lightShadows = List.unmodifiable([
+    BoxShadow(
+      color: Colors.black.withValues(alpha: 0.07),
+      blurRadius: 16,
+      offset: const Offset(0, 4),
+    ),
+    BoxShadow(
+      color: Colors.black.withValues(alpha: 0.03),
+      blurRadius: 4,
+      offset: const Offset(0, 1),
+    ),
+  ]);
+
   final Widget child;
 
   /// 为真时以悬浮液态玻璃胶囊承载输入条；为假时维持纯色卡片。
@@ -72,12 +87,14 @@ class ComposerFrame extends StatelessWidget {
     // 浅色用纯白卡片配合柔和投影浮起；深色用比内容卡片亮一档的输入表面，滚动卡片经过
     // 背后时仍能自然分层，不依赖描边。
     final surfaceColor = light ? colors.card : colors.field;
+    // 隔离内部按钮按压缩放与图标切换动画，避免重绘外框超椭圆与柔和投影。
+    final content = RepaintBoundary(child: child);
 
     final Widget panel;
     if (glass) {
       panel = ZhixinLiquidGlass(
         borderRadius: _frameRadius,
-        child: Padding(padding: innerPadding, child: child),
+        child: Padding(padding: innerPadding, child: content),
       );
     } else {
       // 描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦不换描边。
@@ -94,22 +111,9 @@ class ComposerFrame extends StatelessWidget {
             borderRadius: _frameRadius,
             side: BorderSide(color: surfaceColor, width: 1.0),
           ),
-          shadows: light
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.07),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  ),
-                ]
-              : const [],
+          shadows: light ? _lightShadows : const [],
         ),
-        child: child,
+        child: content,
       );
     }
     return panel;
@@ -188,48 +192,33 @@ class ComposerBar extends StatelessWidget {
   final String sendTooltip;
   final String stopTooltip;
 
-  Widget _buildTrailingButton(BuildContext context, {required bool showEmpty}) {
-    final theme = context.zhixin;
-    final isStop = sending;
-    final isEmpty = !isStop && showEmpty && onEmptyAction != null;
-    final key = isStop ? null : (isEmpty ? emptyActionKey : sendKey);
-    final tooltip = isStop
-        ? stopTooltip
-        : (isEmpty ? (emptyTooltip ?? '拍题') : sendTooltip);
-    final icon = isStop
-        ? FLucideIcons.square
-        : (isEmpty ? (emptyIcon ?? FLucideIcons.camera) : FLucideIcons.arrowUp);
-    final iconSize = isStop ? 16.0 : 20.0;
-    final onPressed = !enabled
-        ? null
-        : (isStop ? onStop : (isEmpty ? onEmptyAction : onSend));
-    return _ComposerCircleButton(
-      key: key,
-      tooltip: tooltip,
-      icon: icon,
-      iconSize: iconSize,
-      onPressed: onPressed,
-      filled: true,
-      animateIcon: true,
-      animationDuration: context.motionOf(theme.motion.fast),
-      switchInCurve: theme.motion.springSnappy,
-      switchOutCurve: theme.motion.exit,
-    );
-  }
+  static final forui.FTextFieldStyleDelta _fieldStyle = .delta(
+    constraints: const BoxConstraints(minHeight: 44),
+    border: .delta([.all(InputBorder.none)]),
+    color: .delta([.all(Colors.transparent)]),
+    contentPadding: const .value(
+      EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final onPickImage = this.onPickImage;
-    final trailing = !sending && onEmptyAction != null
-        ? ValueListenableBuilder<TextEditingValue>(
-            valueListenable: controller,
-            builder: (context, value, _) => _buildTrailingButton(
-              context,
-              showEmpty: value.text.trim().isEmpty,
-            ),
-          )
-        : _buildTrailingButton(context, showEmpty: false);
+    final trailing = _ComposerTrailingButton(
+      controller: controller,
+      enabled: enabled,
+      sending: sending,
+      onSend: onSend,
+      onStop: onStop,
+      onEmptyAction: onEmptyAction,
+      sendKey: sendKey,
+      emptyActionKey: emptyActionKey,
+      emptyIcon: emptyIcon,
+      emptyTooltip: emptyTooltip,
+      sendTooltip: sendTooltip,
+      stopTooltip: stopTooltip,
+    );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -256,19 +245,150 @@ class ComposerBar extends StatelessWidget {
             textInputAction: textInputAction,
             onSubmit: enabled ? onSubmit : null,
             hint: hint,
-            style: .delta(
-              constraints: const BoxConstraints(minHeight: 44),
-              border: .delta([.all(InputBorder.none)]),
-              color: .delta([.all(Colors.transparent)]),
-              contentPadding: const .value(
-                EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-              ),
-            ),
+            style: _fieldStyle,
           ),
         ),
         SizedBox(width: theme.space.xs),
         trailing,
       ],
+    );
+  }
+}
+
+/// 右侧主动作按钮：仅在输入“空/非空”状态实际翻转时重建，光标移动、选区变化、
+/// 拼音组合或非空文本继续输入时不扫描整段草稿也不触发按钮子树重建。
+class _ComposerTrailingButton extends StatefulWidget {
+  const _ComposerTrailingButton({
+    required this.controller,
+    required this.enabled,
+    required this.sending,
+    required this.onSend,
+    required this.onStop,
+    required this.onEmptyAction,
+    required this.sendKey,
+    required this.emptyActionKey,
+    required this.emptyIcon,
+    required this.emptyTooltip,
+    required this.sendTooltip,
+    required this.stopTooltip,
+  });
+
+  final TextEditingController controller;
+  final bool enabled;
+  final bool sending;
+  final VoidCallback? onSend;
+  final VoidCallback? onStop;
+  final VoidCallback? onEmptyAction;
+  final Key? sendKey;
+  final Key? emptyActionKey;
+  final IconData? emptyIcon;
+  final String? emptyTooltip;
+  final String sendTooltip;
+  final String stopTooltip;
+
+  @override
+  State<_ComposerTrailingButton> createState() =>
+      _ComposerTrailingButtonState();
+}
+
+class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
+  String _lastText = '';
+  bool _isEmpty = true;
+
+  bool get _tracksEmpty => !widget.sending && widget.onEmptyAction != null;
+
+  static bool _isBlank(String text) {
+    if (text.isEmpty) return true;
+    final first = text.codeUnitAt(0);
+    // 可见 ASCII 与常用汉字必然非空白，避免在长草稿输入时扫描整串。
+    if ((first > 0x20 && first < 0x7F) ||
+        (first >= 0x4E00 && first <= 0x9FFF)) {
+      return false;
+    }
+    return text.trim().isEmpty;
+  }
+
+  void _syncFromController() {
+    _lastText = widget.controller.text;
+    _isEmpty = _isBlank(_lastText);
+  }
+
+  void _onTextChanged() {
+    final text = widget.controller.text;
+    if (text == _lastText) return;
+    _lastText = text;
+    final nextEmpty = _isBlank(text);
+    if (nextEmpty == _isEmpty) return;
+    setState(() => _isEmpty = nextEmpty);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_tracksEmpty) {
+      _syncFromController();
+      widget.controller.addListener(_onTextChanged);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ComposerTrailingButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final wasTracking = !oldWidget.sending && oldWidget.onEmptyAction != null;
+    final nowTracking = _tracksEmpty;
+    if (oldWidget.controller != widget.controller ||
+        wasTracking != nowTracking) {
+      if (wasTracking) {
+        oldWidget.controller.removeListener(_onTextChanged);
+      }
+      if (nowTracking) {
+        _syncFromController();
+        widget.controller.addListener(_onTextChanged);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_tracksEmpty) {
+      widget.controller.removeListener(_onTextChanged);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final isStop = widget.sending;
+    final isEmpty = !isStop && _isEmpty && widget.onEmptyAction != null;
+    final key = isStop
+        ? null
+        : (isEmpty ? widget.emptyActionKey : widget.sendKey);
+    final tooltip = isStop
+        ? widget.stopTooltip
+        : (isEmpty ? (widget.emptyTooltip ?? '拍题') : widget.sendTooltip);
+    final icon = isStop
+        ? FLucideIcons.square
+        : (isEmpty
+              ? (widget.emptyIcon ?? FLucideIcons.camera)
+              : FLucideIcons.arrowUp);
+    final iconSize = isStop ? 16.0 : 20.0;
+    final onPressed = !widget.enabled
+        ? null
+        : (isStop
+              ? widget.onStop
+              : (isEmpty ? widget.onEmptyAction : widget.onSend));
+    return _ComposerCircleButton(
+      key: key,
+      tooltip: tooltip,
+      icon: icon,
+      iconSize: iconSize,
+      onPressed: onPressed,
+      filled: true,
+      animateIcon: true,
+      animationDuration: context.motionOf(theme.motion.fast),
+      switchInCurve: theme.motion.springSnappy,
+      switchOutCurve: theme.motion.exit,
     );
   }
 }
@@ -287,6 +407,22 @@ class _ComposerCircleButton extends StatelessWidget {
     this.switchInCurve = Curves.linear,
     this.switchOutCurve = Curves.linear,
   });
+
+  static final Tween<double> _iconScaleTween = Tween<double>(
+    begin: 0.72,
+    end: 1.0,
+  );
+
+  static Widget _buildIconTransition(
+    Widget child,
+    Animation<double> animation,
+  ) => FadeTransition(
+    opacity: animation,
+    child: ScaleTransition(
+      scale: _iconScaleTween.animate(animation),
+      child: child,
+    ),
+  );
 
   final String tooltip;
   final IconData icon;
@@ -311,24 +447,19 @@ class _ComposerCircleButton extends StatelessWidget {
         : (enabled
               ? colors.onSurfaceVariant
               : colors.onSurfaceVariant.withValues(alpha: 0.38));
+    final animate = animateIcon && animationDuration > Duration.zero;
     final glyph = Icon(
       icon,
-      key: animateIcon ? ValueKey(icon) : null,
+      key: animate ? ValueKey(icon) : null,
       size: iconSize,
       color: iconColor,
     );
-    final child = animateIcon
+    final child = animate
         ? AnimatedSwitcher(
             duration: animationDuration,
             switchInCurve: switchInCurve,
             switchOutCurve: switchOutCurve,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
-                child: child,
-              ),
-            ),
+            transitionBuilder: _buildIconTransition,
             child: glyph,
           )
         : glyph;

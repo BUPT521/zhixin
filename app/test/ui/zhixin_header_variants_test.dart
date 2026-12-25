@@ -195,4 +195,55 @@ void main() {
       reason: '二级页标题比主栏小一档，留白按各自字号算',
     );
   });
+
+  testWidgets('主栏羽化与顶栏动作各自隔离在绘制边界内，切换激活态不重建动作节点', (tester) async {
+    final progress = ValueNotifier<double>(0.5);
+    addTearDown(progress.dispose);
+
+    Widget buildAction({required bool active}) => _host(
+      ZhixinHeaderScrollScope(
+        progress: progress,
+        child: ZhixinHeader(
+          nested: false,
+          title: const Text('记录'),
+          actions: [
+            ZhixinHeaderAction(
+              icon: FLucideIcons.search,
+              tooltip: '查找',
+              active: active,
+              onPressed: () {},
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildAction(active: false));
+    expect(
+      find.ancestor(
+        of: find.byType(HeaderScrollFeather),
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ZhixinHeaderAction),
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsOneWidget,
+    );
+
+    final actionElement = tester.element(find.byType(forui.FHeaderAction));
+    await tester.pumpWidget(buildAction(active: true));
+    expect(
+      identical(
+        actionElement,
+        tester.element(find.byType(forui.FHeaderAction)),
+      ),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -133,7 +133,7 @@ class ZhixinSlotCapsule extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: AnimatedBuilder(
-        animation: Listenable.merge([slider.position, slider.lift]),
+        animation: slider.listenable,
         child: SizedBox(
           width: slotWidth,
           height: double.infinity,
@@ -147,9 +147,11 @@ class ZhixinSlotCapsule extends StatelessWidget {
             stretch: slider.stretch,
             grow: grow,
           );
-          return Transform.translate(
-            offset: Offset(dx, 0),
-            child: Transform.scale(scaleX: s.x, scaleY: s.y, child: child),
+          return Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.diagonal3Values(s.x, s.y, 1.0)
+              ..setTranslationRaw(dx, 0.0, 0.0),
+            child: child,
           );
         },
       ),
@@ -171,18 +173,32 @@ class ZhixinLensPlatterPainter extends CustomPainter {
   final BorderRadius borderRadius;
   final TextDirection textDirection;
 
+  Size? _lastSize;
+  BorderRadius? _lastBorderRadius;
+  TextDirection? _lastTextDirection;
+  RSuperellipse? _silhouette;
+  final Paint _paint = Paint();
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final visible = 1.0 - lift.value.clamp(0.0, 1.0);
     if (visible <= 0.002) return;
-    final silhouette = borderRadius
-        .resolve(textDirection)
-        .toRSuperellipse(Offset.zero & size);
-    canvas.drawRSuperellipse(
-      silhouette,
-      Paint()..color = color.withValues(alpha: color.a * visible),
-    );
+    var silhouette = _silhouette;
+    if (silhouette == null ||
+        _lastSize != size ||
+        _lastBorderRadius != borderRadius ||
+        _lastTextDirection != textDirection) {
+      _lastSize = size;
+      _lastBorderRadius = borderRadius;
+      _lastTextDirection = textDirection;
+      silhouette = borderRadius
+          .resolve(textDirection)
+          .toRSuperellipse(Offset.zero & size);
+      _silhouette = silhouette;
+    }
+    _paint.color = color.withValues(alpha: color.a * visible);
+    canvas.drawRSuperellipse(silhouette, _paint);
   }
 
   @override
@@ -218,76 +234,120 @@ class ZhixinLensPainter extends CustomPainter {
   ZhixinGlassChromePainter? _chrome;
   int _step = -1;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final progress = lift.value.clamp(0.0, 1.0);
-    if (progress <= 0.01) return;
+  (Size, BorderRadius, TextDirection, bool)? _geometryKey;
+  _LensGeometry? _geometry;
+  final Paint _tintPaint = Paint();
+  final Paint _glowPaint = Paint()..blendMode = BlendMode.plus;
+  double _lastGlow = -1;
+
+  _LensGeometry _geometryFor(Size size) {
+    final key = (size, borderRadius, textDirection, light);
+    final cached = _geometry;
+    if (cached != null && _geometryKey == key) return cached;
+
     final rect = Offset.zero & size;
     final silhouette = borderRadius
         .resolve(textDirection)
         .toRSuperellipse(rect);
-
-    // 外投影：挖空内部，只在透镜外面落一圈，深浅随浮起渐显。
-    // 取轻量那一组：透镜只比底座高一点，投影重了像一块浮在底栏外的实体卡片。
     final shadows = ZhixinGlass.outerShadows(
       light: light,
       reduceTransparency: false,
       subtle: true,
     );
-    canvas.save();
-    canvas.clipPath(
-      Path()
-        ..fillType = PathFillType.evenOdd
-        ..addRect(rect.inflate(80))
-        ..addRSuperellipse(silhouette),
-    );
+    var maxExtent = 0.0;
     for (final shadow in shadows) {
-      canvas.drawRSuperellipse(
-        silhouette.shift(shadow.offset),
-        shadow
-            .copyWith(
-              color: shadow.color.withValues(alpha: shadow.color.a * progress),
-            )
-            .toPaint(),
+      final extent =
+          shadow.blurRadius * 2 +
+          shadow.spreadRadius.abs() +
+          math.max(shadow.offset.dx.abs(), shadow.offset.dy.abs());
+      if (extent > maxExtent) maxExtent = extent;
+    }
+    final clipPath = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(maxExtent + 8))
+      ..addRSuperellipse(silhouette);
+    final shadowLayers = [
+      for (final shadow in shadows)
+        (
+          rse: silhouette.shift(shadow.offset),
+          paint: shadow.toPaint(),
+          baseColor: shadow.color,
+        ),
+    ];
+    final glowShader =
+        RadialGradient(
+          colors: [
+            const Color(0xFFFFFFFF),
+            const Color(0xFFFFFFFF)
+                .withValues(alpha: ZhixinGlassTokens.lensGlowSecondary),
+            const Color(0x00FFFFFF),
+          ],
+          stops: const [0.0, 0.5, 1.0],
+        ).createShader(
+          Rect.fromCircle(
+            center: rect.center,
+            radius: size.longestSide * ZhixinGlassTokens.lensGlowRadius,
+          ),
+        );
+    final geometry = _LensGeometry(
+      rect: rect,
+      silhouette: silhouette,
+      clipPath: clipPath,
+      shadowLayers: shadowLayers,
+      baseTint: ZhixinGlassLens.lensTint(light: light),
+      glowShader: glowShader,
+    );
+    _geometryKey = key;
+    _geometry = geometry;
+    _glowPaint.shader = glowShader;
+    _lastGlow = -1;
+    _chrome = null;
+    _step = -1;
+    return geometry;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final progress = lift.value.clamp(0.0, 1.0);
+    if (progress <= 0.01) return;
+    final geometry = _geometryFor(size);
+    final rect = geometry.rect;
+    final silhouette = geometry.silhouette;
+
+    // 外投影：挖空内部，只在透镜外面落一圈，深浅随浮起渐显。
+    // 取轻量那一组：透镜只比底座高一点，投影重了像一块浮在底栏外的实体卡片。
+    canvas.save();
+    canvas.clipPath(geometry.clipPath);
+    for (final layer in geometry.shadowLayers) {
+      layer.paint.color = layer.baseColor.withValues(
+        alpha: layer.baseColor.a * progress,
       );
+      canvas.drawRSuperellipse(layer.rse, layer.paint);
     }
     canvas.restore();
 
     // 面：一层很淡的色纱，图标与文字从下面透上来。
-    final tint = ZhixinGlassLens.lensTint(light: light);
-    canvas.drawRSuperellipse(
-      silhouette,
-      Paint()..color = tint.withValues(alpha: tint.a * progress),
-    );
+    final tint = geometry.baseTint;
+    _tintPaint.color = tint.withValues(alpha: tint.a * progress);
+    canvas.drawRSuperellipse(silhouette, _tintPaint);
 
     // 光：透镜从内部亮起，光心在透镜中间，随浮起显现。
-    final glow = ZhixinGlassLens.lensGlowFor(light: light) * progress;
+    final glow = (ZhixinGlassLens.lensGlowFor(light: light) * progress).clamp(
+      0.0,
+      1.0,
+    );
     if (glow > 0.002) {
-      final white = const Color(0xFFFFFFFF);
+      if (glow != _lastGlow) {
+        _lastGlow = glow;
+        _glowPaint.colorFilter = ColorFilter.mode(
+          Color.from(alpha: glow, red: 1, green: 1, blue: 1),
+          BlendMode.dstIn,
+        );
+      }
       canvas.save();
       canvas.clipRSuperellipse(silhouette);
-      canvas.drawRect(
-        rect,
-        Paint()
-          ..blendMode = BlendMode.plus
-          ..shader =
-              RadialGradient(
-                colors: [
-                  white.withValues(alpha: glow),
-                  white.withValues(
-                    alpha: glow * ZhixinGlassTokens.lensGlowSecondary,
-                  ),
-                  white.withValues(alpha: 0),
-                ],
-                stops: const [0.0, 0.5, 1.0],
-              ).createShader(
-                Rect.fromCircle(
-                  center: rect.center,
-                  radius: size.longestSide * ZhixinGlassTokens.lensGlowRadius,
-                ),
-              ),
-      );
+      canvas.drawRect(rect, _glowPaint);
       canvas.restore();
     }
 
@@ -297,6 +357,7 @@ class ZhixinLensPainter extends CustomPainter {
                 ZhixinGlassLens.lensChromeStrength *
                 ZhixinGlassTokens.lensChromeSteps)
             .round();
+    if (step <= 0) return;
     if (step != _step || _chrome == null) {
       _step = step;
       _chrome = ZhixinGlassChromePainter(
@@ -320,4 +381,22 @@ class ZhixinLensPainter extends CustomPainter {
       oldDelegate.textDirection != textDirection ||
       oldDelegate.pixelRatio != pixelRatio ||
       oldDelegate.solidBorderColor != solidBorderColor;
+}
+
+class _LensGeometry {
+  const _LensGeometry({
+    required this.rect,
+    required this.silhouette,
+    required this.clipPath,
+    required this.shadowLayers,
+    required this.baseTint,
+    required this.glowShader,
+  });
+
+  final Rect rect;
+  final RSuperellipse silhouette;
+  final Path clipPath;
+  final List<({RSuperellipse rse, Paint paint, Color baseColor})> shadowLayers;
+  final Color baseTint;
+  final Shader glowShader;
 }

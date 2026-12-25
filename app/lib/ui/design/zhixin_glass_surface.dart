@@ -203,6 +203,13 @@ class ZhixinGlass {
   static final Map<(bool, int), ImageFilter> _faceFilters = {};
   static final Map<int, ImageFilter> _blurFilters = {};
 
+  static int? _modalBarrierBlurKey(double animation) {
+    final p = animation.clamp(0.0, 1.0);
+    if (p >= 0.999) return null;
+    final bucket = (p * 4).round().clamp(0, 3);
+    return (modalBackdropSigma * bucket / 2).round();
+  }
+
   /// 对话框遮罩用的滤镜：整屏模糊与长按快捷菜单同一档，再按动画进度叠遮罩色。
   ///
   /// 模糊只按进度在四档现成滤镜之间切换（[modalBarrierBlur]），不采用 forui 默认
@@ -217,6 +224,7 @@ class ZhixinGlass {
     final color = Color.lerp(Colors.transparent, barrier, animation) ?? barrier;
     final tint = ColorFilter.mode(color, BlendMode.srcOver);
     if (context.reduceTransparency) return tint;
+    if (_modalBarrierBlurKey(animation) == 0) return tint;
     return ImageFilter.compose(outer: modalBarrierBlur(animation), inner: tint);
   }
 
@@ -228,10 +236,8 @@ class ZhixinGlass {
   /// 模糊可交换，所以四档只负责模糊，染色由调用方逐帧叠上去。动画从 0 起算，第一
   /// 档就是 0，遮罩不会在刚出现的那一帧先糊一下再淡入。
   static ImageFilter modalBarrierBlur(double animation) {
-    final p = animation.clamp(0.0, 1.0);
-    if (p >= 0.999) return modalBackdropFilter;
-    final bucket = (p * 4).round().clamp(0, 3);
-    final key = (modalBackdropSigma * bucket / 2).round();
+    final key = _modalBarrierBlurKey(animation);
+    if (key == null) return modalBackdropFilter;
     return _blurFilters[key] ??= ImageFilter.blur(
       sigmaX: key / 2,
       sigmaY: key / 2,
@@ -883,6 +889,12 @@ class ZhixinGlassSurface {
   /// 跳着变。分档粗细决定了缓存能不能兜住连续变化的调用方——分段控件的滑块拖动时
   /// 每帧换一个强度，分得太细时每帧都是一个新键，缓存只多一次查表，还会把别的表面
   /// 挤出去；按现在的档位，一次拖动落进几十个键，再次拖动全部命中。
+  ///
+  /// 高光通道（`pass == 1`）在 `uGlint <= 3.0` 时严格线性且未触及 clamp 上限
+  /// （`3.0 * 0.252 * 1.21 = 0.91476 < 1.0`），因此 [ZhixinGlassChromePainter] 可
+  /// 复用单个参考强度 `glintReference` 的着色器并按 [BlendMode.dstIn] 缩放强度。
+  static const double glintReference = 3.0;
+
   static FragmentShader? shader({
     required Size size,
     required double radius,
@@ -926,15 +938,54 @@ class ZhixinGlassSurface {
       ..setFloat(9, 1)
       ..setFloat(22, key.centerXValue)
       ..setFloat(23, key.centerYValue);
-    final rse = rseParameters(size, resolvedRadius);
-    for (var i = 0; i < rse.length; i++) {
-      shader.setFloat(10 + i, rse[i]);
+    // 与着色器的 usesRoundedSuperellipse() 保持同一边界：直角与胶囊不读超椭圆参数。
+    final halfShortSide = size.shortestSide * 0.5;
+    final clampedRadius = resolvedRadius.clamp(0.0, halfShortSide).toDouble();
+    if (clampedRadius > 1e-4 && clampedRadius < halfShortSide - 1e-3) {
+      final rse = _cachedRseParameters(size, clampedRadius);
+      for (var i = 0; i < rse.length; i++) {
+        shader.setFloat(10 + i, rse[i]);
+      }
     }
     if (_shaders.length >= _maxShaderEntries) {
-      _shaders.remove(_shaders.keys.first);
+      final evicted = _shaders.remove(_shaders.keys.first);
+      if (evicted != null) _scheduleDispose(evicted);
     }
     _shaders[key] = shader;
     return shader;
+  }
+
+  static List<double> _cachedRseParameters(Size size, double cornerRadius) {
+    final key = (size, cornerRadius);
+    final cached = _rseCache.remove(key);
+    if (cached != null) {
+      _rseCache[key] = cached;
+      return cached;
+    }
+    final params = rseParameters(size, cornerRadius);
+    if (_rseCache.length >= _maxRseEntries) {
+      _rseCache.remove(_rseCache.keys.first);
+    }
+    _rseCache[key] = params;
+    return params;
+  }
+
+  static void _scheduleDispose(FragmentShader shader) {
+    _pendingDispose.add(shader);
+    if (_disposeScheduled) return;
+    _disposeScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _disposeScheduled = false;
+      final pending = _pendingDispose;
+      if (pending.isEmpty) return;
+      final snapshot = List<FragmentShader>.of(pending);
+      pending.clear();
+      for (final item in snapshot) {
+        item.dispose();
+      }
+    });
+    binding.ensureVisualUpdate();
   }
 
   /// 缓存键里几何量（圆角、像素比、中心点）的取整单位：1/64 逻辑点远小于一个像素。
@@ -952,18 +1003,36 @@ class ZhixinGlassSurface {
   /// 同时留存的实例上限。底栏胶囊与分段滑块各按深浅两套外观、每套几十个强度档位
   /// 占满之后还有余量留给顶栏、短提示、菜单与面板，256 项的量级是几十 KB。
   static const int _maxShaderEntries = 256;
+  static const int _maxRseEntries = 64;
+
+  /// 超椭圆几何参数缓存，按最近使用淘汰。
+  static final LinkedHashMap<(Size, double), List<double>> _rseCache =
+      LinkedHashMap();
 
   /// 着色器实例缓存，按最近使用淘汰。
   static final LinkedHashMap<_SurfaceShaderKey, FragmentShader> _shaders =
       LinkedHashMap();
+  static final List<FragmentShader> _pendingDispose = <FragmentShader>[];
+  static bool _disposeScheduled = false;
 
   /// 当前留存的实例数，供用例核对缓存没有按帧增长。
   @visibleForTesting
   static int get cachedShaderCount => _shaders.length;
 
-  /// 清空缓存，供用例从空状态开始核算档位。
+  /// 当前等待帧末释放的着色器数量，供用例核对淘汰与清空没有在绘制期间同步释放。
   @visibleForTesting
-  static void clearShaderCache() => _shaders.clear();
+  static int get pendingDisposeShaderCount => _pendingDispose.length;
+
+  /// 清空缓存，供用例从空状态开始核算档位；旧实例延后到帧末释放，避免打断当前帧。
+  @visibleForTesting
+  static void clearShaderCache() {
+    if (_shaders.isEmpty) return;
+    final evicted = _shaders.values.toList(growable: false);
+    _shaders.clear();
+    for (final item in evicted) {
+      _scheduleDispose(item);
+    }
+  }
 }
 
 /// 切面着色器的缓存键：影响画面结果的每一项都在这里，其余地方不再判重。
@@ -1082,6 +1151,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
     final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
     final direction = Directionality.of(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final content = interactive || glow != null
         ? ZhixinGlassGlow(controller: glow, child: child)
         : child;
@@ -1107,7 +1177,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
                       painter: ZhixinGlassBevelPainter(
                         borderRadius: borderRadius,
                         textDirection: direction,
-                        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+                        pixelRatio: dpr,
                       ),
                     ),
                   ),
@@ -1140,7 +1210,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
         solidBorderColor: borderColorOverride ?? theme.colors.outlineVariant,
         borderColorOverride: borderColorOverride,
         strokeWidth: borderWidth,
-        pixelRatio: MediaQuery.devicePixelRatioOf(context),
+        pixelRatio: dpr,
       ),
     );
     final clip = foregroundCutout;

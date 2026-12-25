@@ -291,4 +291,45 @@ void main() {
     await releaseSlowly(tester, gesture);
     expect(sheetOpen(), isTrue);
   });
+
+  testWidgets('拖过最低档下沉与回弹不重建面板正文', (tester) async {
+    var bodyBuilds = 0;
+    await tester.pumpWidget(
+      forui.FTheme(
+        data: zhixinForuiTheme,
+        child: MaterialApp(
+          theme: zhixinTheme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showZhixinSheet<void>(
+                  context: context,
+                  title: '多段面板',
+                  detents: const [0.4, 0.8],
+                  builder: (_) {
+                    bodyBuilds++;
+                    return const SizedBox(height: 900);
+                  },
+                ),
+                child: const Text('打开面板'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await open(tester);
+    final buildsAfterOpen = bodyBuilds;
+
+    final gesture = await pressHandle(tester);
+    await gesture.moveBy(const Offset(0, 60));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(sheetTop(tester), closeTo(420, 2));
+
+    await tester.pump(const Duration(milliseconds: 160));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(sheetTop(tester), closeTo(360, 1));
+    expect(bodyBuilds, buildsAfterOpen);
+  });
 }

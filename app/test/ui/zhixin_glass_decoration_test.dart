@@ -185,9 +185,9 @@ void main() {
     );
   });
 
-  testWidgets('实底纱低于 0.7 时补回顶壁内阴影', (tester) async {
+  testWidgets('实底纱低于 0.7 时在非零偏移处补回顶壁内阴影', (tester) async {
     const size = 400;
-    // 内阴影按装饰盒自身坐标画，盒子从画布左上角起排；底色取白，看得出那层暗。
+    const offset = Offset(20, 20);
     Future<List<int>> paint(double solidity) => render(
       tester,
       decoration(solidity: solidity),
@@ -195,22 +195,27 @@ void main() {
       height: size,
       boxSize: 240,
       background: const Color(0xFFFFFFFF),
-      offset: Offset.zero,
+      offset: offset,
     );
 
     final translucent = await paint(0.60);
     final solid = await paint(0.80);
 
-    // 内阴影带高 28、峰值在带内三分之一处，即约第 9 行；带到 28 行为止。
+    // 内阴影跟随装饰盒偏移到 offset.dy = 20，带高 28、峰值约在第 29 行。
     expect(
-      brightest(translucent, size, 200, 5, 12),
-      lessThan(luma(translucent, size, 200, 60) - 3),
+      brightest(translucent, size, 200, 25, 32),
+      lessThan(luma(translucent, size, 200, 80) - 3),
       reason: '纱薄到能看见底色时，顶缘要压一层内阴影，否则面板上缘是一条平白边',
     );
     expect(
-      brightest(solid, size, 200, 5, 12),
-      closeTo(luma(solid, size, 200, 60), 0.5),
+      brightest(solid, size, 200, 25, 32),
+      closeTo(luma(solid, size, 200, 80), 0.5),
       reason: '默认实底 0.8 不补内阴影，整块面是平的',
+    );
+    expect(
+      luma(translucent, size, 200, 9),
+      closeTo(255, 0.5),
+      reason: '内阴影应跟随 offset 绘制，不能留在画布左上角',
     );
   });
 

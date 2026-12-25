@@ -339,7 +339,7 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
   )..addListener(_onResetDragTick);
 
   Animation<Matrix4>? _zoomAnimation;
-  Offset _dragOffset = Offset.zero;
+  final ValueNotifier<Offset> _dragOffset = ValueNotifier<Offset>(Offset.zero);
   Offset _resetFrom = Offset.zero;
   Offset? _doubleTapPosition;
   bool _zoomed = false;
@@ -354,6 +354,7 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
   void dispose() {
     _transform.removeListener(_onTransformChanged);
     _transform.dispose();
+    _dragOffset.dispose();
     _zoomController.dispose();
     _resetDragController.dispose();
     super.dispose();
@@ -377,9 +378,7 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
     final t = const ZhixinMotion().springSnappy.transform(
       _resetDragController.value,
     );
-    setState(() {
-      _dragOffset = Offset.lerp(_resetFrom, Offset.zero, t) ?? Offset.zero;
-    });
+    _dragOffset.value = Offset.lerp(_resetFrom, Offset.zero, t) ?? Offset.zero;
   }
 
   void _handleDoubleTap() {
@@ -424,24 +423,22 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
   }
 
   void _onVerticalDragUpdate(DragUpdateDetails details) {
-    setState(() {
-      _dragOffset += Offset(details.delta.dx * 0.45, details.delta.dy);
-    });
+    _dragOffset.value += Offset(details.delta.dx * 0.45, details.delta.dy);
   }
 
   void _onVerticalDragEnd(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0.0;
-    if (_dragOffset.dy.abs() >= _dismissDistance ||
+    if (_dragOffset.value.dy.abs() >= _dismissDistance ||
         velocity.abs() >= _dismissVelocity) {
       Navigator.of(context).maybePop();
       return;
     }
     final duration = context.motionOf(const ZhixinMotion().spring);
     if (duration == Duration.zero) {
-      setState(() => _dragOffset = Offset.zero);
+      _dragOffset.value = Offset.zero;
       return;
     }
-    _resetFrom = _dragOffset;
+    _resetFrom = _dragOffset.value;
     _resetDragController
       ..duration = duration
       ..forward(from: 0);
@@ -449,12 +446,12 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
 
   void _onVerticalDragCancel() => _onVerticalDragEnd(DragEndDetails());
 
+  double _dragProgressOf(Offset offset) =>
+      (offset.dy.abs() / 240.0).clamp(0.0, 1.0);
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final dragProgress = (_dragOffset.dy.abs() / 240.0).clamp(0.0, 1.0);
-    final dragScale = lerpDouble(1.0, 0.78, dragProgress)!;
-    final backdropAlpha = lerpDouble(0.72, 0.18, dragProgress)!;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: zhixinSystemOverlayStyle(Brightness.dark),
@@ -465,8 +462,19 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
         onVerticalDragUpdate: _zoomed ? null : _onVerticalDragUpdate,
         onVerticalDragEnd: _zoomed ? null : _onVerticalDragEnd,
         onVerticalDragCancel: _zoomed ? null : _onVerticalDragCancel,
-        child: ColoredBox(
-          color: Colors.black.withValues(alpha: backdropAlpha),
+        child: ValueListenableBuilder<Offset>(
+          valueListenable: _dragOffset,
+          builder: (context, offset, child) {
+            final backdropAlpha = lerpDouble(
+              0.72,
+              0.18,
+              _dragProgressOf(offset),
+            )!;
+            return ColoredBox(
+              color: Colors.black.withValues(alpha: backdropAlpha),
+              child: child,
+            );
+          },
           child: SafeArea(
             child: InteractiveViewer(
               key: _viewerKey,
@@ -475,21 +483,31 @@ class _ImagePreviewViewerState extends State<_ImagePreviewViewer>
               minScale: 1,
               maxScale: 4,
               child: Center(
-                child: Transform.translate(
-                  offset: _dragOffset,
-                  child: Transform.scale(
-                    scale: dragScale,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {},
-                      onDoubleTapDown: (details) =>
-                          _doubleTapPosition = details.globalPosition,
-                      onDoubleTap: _handleDoubleTap,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: widget.maxWidth,
-                          maxHeight: widget.maxHeight,
-                        ),
+                child: ValueListenableBuilder<Offset>(
+                  valueListenable: _dragOffset,
+                  builder: (context, offset, child) {
+                    final dragScale = lerpDouble(
+                      1.0,
+                      0.78,
+                      _dragProgressOf(offset),
+                    )!;
+                    return Transform.translate(
+                      offset: offset,
+                      child: Transform.scale(scale: dragScale, child: child),
+                    );
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    onDoubleTapDown: (details) =>
+                        _doubleTapPosition = details.globalPosition,
+                    onDoubleTap: _handleDoubleTap,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: widget.maxWidth,
+                        maxHeight: widget.maxHeight,
+                      ),
+                      child: RepaintBoundary(
                         child: Material(
                           color: Colors.transparent,
                           borderRadius: theme.radius.card,

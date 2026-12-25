@@ -79,6 +79,28 @@ class ZhixinSideRail extends StatelessWidget {
     final duration = context.motionOf(const ZhixinMotion().emphasized);
     final count = items.length;
     final trackHeight = _slotHeight * count;
+    final targetY = _slotHeight * index.clamp(0, count - 1);
+    final selectionPill = IgnorePointer(
+      child: DecoratedBox(
+        key: const ValueKey('side-rail-selection'),
+        decoration: ShapeDecoration(
+          color: reduceTransparency
+              ? (light
+                    ? theme.colors.surfaceContainerHigh
+                    : theme.colors.surfaceSelected)
+              // 与底栏静息态同一块平底：不带投影与切面。
+              : ZhixinGlassLens.platterOnGlass(theme),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(
+              (railWidth - _innerPadding * 2) / 2,
+            ),
+            side: reduceTransparency
+                ? BorderSide(color: theme.colors.outlineVariant, width: 0.75)
+                : BorderSide.none,
+          ),
+        ),
+      ),
+    );
     // 高窗口（平板）里竖排胶囊从标题栏下方排起，和页面内容同一个起点，
     // 不悬在半屏高的位置；手机横屏这种矮窗口仍竖直居中。
     final tall = MediaQuery.sizeOf(context).height >= tallHeight;
@@ -112,44 +134,32 @@ class ZhixinSideRail extends StatelessWidget {
                             padding: const EdgeInsets.all(_innerPadding),
                             child: Stack(
                               children: [
-                                AnimatedPositioned(
-                                  duration: duration,
-                                  curve: const ZhixinMotion().springSnappy,
-                                  top: _slotHeight * index.clamp(0, count - 1),
-                                  left: 0,
-                                  right: 0,
-                                  height: _slotHeight,
-                                  child: IgnorePointer(
-                                    child: DecoratedBox(
-                                      key: const ValueKey(
-                                        'side-rail-selection',
-                                      ),
-                                      decoration: ShapeDecoration(
-                                        color: reduceTransparency
-                                            ? (light
-                                                  ? theme
-                                                        .colors
-                                                        .surfaceContainerHigh
-                                                  : theme
-                                                        .colors
-                                                        .surfaceSelected)
-                                            // 与底栏静息态同一块平底：不带投影与切面。
-                                            : ZhixinGlassLens.platterOnGlass(
-                                                theme,
+                                Positioned.fill(
+                                  child: RepaintBoundary(
+                                    child: Align(
+                                      alignment: Alignment.topCenter,
+                                      child: SizedBox(
+                                        width: double.infinity,
+                                        height: _slotHeight,
+                                        child: duration == Duration.zero
+                                            ? Transform.translate(
+                                                offset: Offset(0, targetY),
+                                                child: selectionPill,
+                                              )
+                                            : TweenAnimationBuilder<double>(
+                                                tween: Tween<double>(
+                                                  end: targetY,
+                                                ),
+                                                duration: duration,
+                                                curve: const ZhixinMotion()
+                                                    .springSnappy,
+                                                child: selectionPill,
+                                                builder: (context, y, child) =>
+                                                    Transform.translate(
+                                                      offset: Offset(0, y),
+                                                      child: child,
+                                                    ),
                                               ),
-                                        shape: RoundedSuperellipseBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            (railWidth - _innerPadding * 2) / 2,
-                                          ),
-                                          side: reduceTransparency
-                                              ? BorderSide(
-                                                  color: theme
-                                                      .colors
-                                                      .outlineVariant,
-                                                  width: 0.75,
-                                                )
-                                              : BorderSide.none,
-                                        ),
                                       ),
                                     ),
                                   ),
@@ -277,12 +287,14 @@ class _RailSlotState extends State<_RailSlot> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                TweenAnimationBuilder<Color?>(
-                  tween: ColorTween(end: color),
-                  duration: duration,
-                  builder: (context, value, _) =>
-                      Icon(widget.item.icon, size: 22, color: value),
-                ),
+                duration == Duration.zero
+                    ? Icon(widget.item.icon, size: 22, color: color)
+                    : TweenAnimationBuilder<Color?>(
+                        tween: ColorTween(end: color),
+                        duration: duration,
+                        builder: (context, value, _) =>
+                            Icon(widget.item.icon, size: 22, color: value),
+                      ),
                 const SizedBox(height: 3),
                 FittedBox(
                   fit: BoxFit.scaleDown,

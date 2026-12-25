@@ -442,6 +442,87 @@ void main() {
               as ShapeDecoration;
       expect(decoration.color, darkTheme.colors.field);
     });
+
+    testWidgets('空态与发送态切换仅在空/非空翻转时重建右侧按钮并隔离外框重绘', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _host(
+          ComposerFrame(
+            child: ComposerBar(
+              controller: controller,
+              hint: '输入问题…',
+              onSend: () {},
+              onEmptyAction: () {},
+              emptyActionKey: const ValueKey('test-empty'),
+              sendKey: const ValueKey('test-send'),
+            ),
+          ),
+        ),
+      );
+      // ComposerFrame 与 ComposerBar 之间存在独立的 RepaintBoundary，隔离外框阴影。
+      final boundaryFinder = find.descendant(
+        of: find.byType(ComposerFrame),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is RepaintBoundary && widget.child is ComposerBar,
+        ),
+      );
+      expect(boundaryFinder, findsOneWidget);
+
+      // 纯空白与仅移动光标不切换按钮状态。
+      controller.text = '   ';
+      await tester.pump();
+      expect(find.byKey(const ValueKey('test-empty')), findsOneWidget);
+      expect(find.byKey(const ValueKey('test-send')), findsNothing);
+
+      controller.selection = const TextSelection.collapsed(offset: 1);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('test-empty')), findsOneWidget);
+
+      // 首字非空（英文/汉字/前导空白后正文）切换到发送态。
+      controller.text = '你好';
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('test-send')), findsOneWidget);
+      expect(find.byKey(const ValueKey('test-empty')), findsNothing);
+
+      // 连续输入与光标移动不得标记右侧按钮或外框重建。
+      final sendElement = tester.element(
+        find.byKey(const ValueKey('test-send')),
+      );
+      final frameElement = tester.element(find.byType(ComposerFrame));
+      final trailingElement = sendElement;
+      final rebuilt = <Element>[];
+      final previousCallback = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (identical(element, trailingElement) ||
+            identical(element, frameElement)) {
+          rebuilt.add(element);
+        }
+        previousCallback?.call(element, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previousCallback);
+
+      controller.text = '你好世界';
+      expect(sendElement.dirty, isFalse);
+      controller.selection = const TextSelection.collapsed(offset: 2);
+      expect(sendElement.dirty, isFalse);
+      controller.text = 'hello world';
+      expect(sendElement.dirty, isFalse);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('test-send')), findsOneWidget);
+      expect(rebuilt, isEmpty);
+
+      // 回到全角空白后切回空态动作。
+      controller.text = '\u3000';
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('test-empty')), findsOneWidget);
+      expect(find.byKey(const ValueKey('test-send')), findsNothing);
+
+      // 前导空白加非空白字符仍视为可发送。
+      controller.text = '  x';
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('test-send')), findsOneWidget);
+    });
   });
 
   group('密码字段', () {

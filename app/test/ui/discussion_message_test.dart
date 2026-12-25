@@ -397,13 +397,39 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
           ),
         ),
       );
-      expect(
+      final highlightedBox = tester.widget<AnimatedContainer>(
         find.descendant(
           of: find.byType(DiscussionMessage),
           matching: find.byType(AnimatedContainer),
         ),
-        findsOneWidget,
       );
+      final highlightedShape =
+          (highlightedBox.decoration! as ShapeDecoration).shape
+              as RoundedSuperellipseBorder;
+      expect(highlightedShape.side.width, 1.5);
+
+      await tester.pumpWidget(
+        app(
+          DiscussionMessage(
+            message: message,
+            imagePath: (path) => path,
+            highlighted: false,
+            searchActive: true,
+          ),
+        ),
+      );
+      final inactiveBox = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byType(DiscussionMessage),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      final inactiveShape =
+          (inactiveBox.decoration! as ShapeDecoration).shape
+              as RoundedSuperellipseBorder;
+      expect(inactiveBox.padding, highlightedBox.padding);
+      expect(inactiveShape.side.width, 1.5);
+      expect(inactiveShape.side.color, Colors.transparent);
     },
   );
 

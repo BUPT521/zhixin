@@ -233,15 +233,20 @@ class ZhixinHeader extends StatelessWidget {
             ),
           );
 
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final leadingOffsetX = theme.space.page - (_headerHorizontalMargin + 10);
+
     return Stack(
       children: [
         Positioned.fill(
           child: IgnorePointer(
-            child: HeaderScrollFeather(
-              progress: scrollProgress,
-              surface: theme.colors.surface,
-              light: light,
-              reduceTransparency: reduceTransparency,
+            child: RepaintBoundary(
+              child: HeaderScrollFeather(
+                progress: scrollProgress,
+                surface: theme.colors.surface,
+                light: light,
+                reduceTransparency: reduceTransparency,
+              ),
             ),
           ),
         ),
@@ -250,10 +255,11 @@ class ZhixinHeader extends StatelessWidget {
             valueListenable: scrollProgress,
             child: actionCapsule,
             builder: (context, rawProgress, cachedActions) => _buildRootContent(
-              context,
               theme: theme,
               rawProgress: rawProgress,
               cachedActions: cachedActions,
+              devicePixelRatio: devicePixelRatio,
+              leadingOffsetX: leadingOffsetX,
             ),
           ),
         ),
@@ -327,11 +333,12 @@ class ZhixinHeader extends StatelessWidget {
     );
   }
 
-  Widget _buildRootContent(
-    BuildContext context, {
+  Widget _buildRootContent({
     required ZhixinTheme theme,
     required double rawProgress,
     required Widget? cachedActions,
+    required double devicePixelRatio,
+    required double leadingOffsetX,
   }) {
     final progress = rawProgress.clamp(0.0, 1.0);
 
@@ -373,10 +380,7 @@ class ZhixinHeader extends StatelessWidget {
       )!,
       title: Transform.translate(
         offset: Offset(
-          _snapToPixel(
-            (theme.space.page - (_headerHorizontalMargin + 10)) * (1 - travel),
-            MediaQuery.devicePixelRatioOf(context),
-          ),
+          _snapToPixel(leadingOffsetX * (1 - travel), devicePixelRatio),
           0,
         ),
         child: title,
@@ -612,6 +616,11 @@ class _HeaderFeatherPainter extends CustomPainter {
   final bool light;
   final bool reduceTransparency;
 
+  final Paint _paint = Paint();
+  Size? _lastSize;
+  double? _lastValue;
+  Shader? _lastShader;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
@@ -619,28 +628,39 @@ class _HeaderFeatherPainter extends CustomPainter {
     if (value <= 0.01) return;
     final rect = Offset.zero & size;
     if (reduceTransparency) {
-      canvas.drawRect(rect, Paint()..color = surface.withValues(alpha: value));
+      _paint
+        ..shader = null
+        ..color = surface.withValues(alpha: value);
+      canvas.drawRect(rect, _paint);
       return;
     }
 
-    final fadeSpan = math.min(18.0, size.height * 0.4);
-    final midStop = size.height > fadeSpan
-        ? (size.height - fadeSpan) / size.height
-        : 0.5;
-    final topAlpha = (light ? 0.90 : 0.88) * value;
-    final midAlpha = (light ? 0.76 : 0.72) * value;
+    if (_lastSize != size || _lastValue != value || _lastShader == null) {
+      final fadeSpan = math.min(18.0, size.height * 0.4);
+      final midStop = size.height > fadeSpan
+          ? (size.height - fadeSpan) / size.height
+          : 0.5;
+      final topAlpha = (light ? 0.90 : 0.88) * value;
+      final midAlpha = (light ? 0.76 : 0.72) * value;
 
-    final gradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        surface.withValues(alpha: topAlpha),
-        surface.withValues(alpha: midAlpha),
-        surface.withValues(alpha: 0.0),
-      ],
-      stops: [0.0, midStop, 1.0],
-    );
-    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+      final gradient = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          surface.withValues(alpha: topAlpha),
+          surface.withValues(alpha: midAlpha),
+          surface.withValues(alpha: 0.0),
+        ],
+        stops: [0.0, midStop, 1.0],
+      );
+      _lastShader = gradient.createShader(rect);
+      _lastSize = size;
+      _lastValue = value;
+    }
+    _paint
+      ..color = const Color(0xFFFFFFFF)
+      ..shader = _lastShader;
+    canvas.drawRect(rect, _paint);
   }
 
   @override
@@ -652,7 +672,7 @@ class _HeaderFeatherPainter extends CustomPainter {
 }
 
 /// 标题栏右侧的图标动作，读屏标签用同一句。
-class ZhixinHeaderAction extends StatelessWidget {
+class ZhixinHeaderAction extends StatefulWidget {
   const ZhixinHeaderAction({
     required this.icon,
     required this.tooltip,
@@ -675,29 +695,69 @@ class ZhixinHeaderAction extends StatelessWidget {
   final bool active;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final duration = context.motionOf(theme.motion.fast);
-    final target = active ? 1.0 : 0.0;
-    if (duration == Duration.zero) {
-      return _buildContent(context, target);
+  State<ZhixinHeaderAction> createState() => _ZhixinHeaderActionState();
+}
+
+class _ZhixinHeaderActionState extends State<ZhixinHeaderAction>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+  late double _lastTarget = widget.active ? 1.0 : 0.0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = _controller;
+    if (controller != null &&
+        controller.isAnimating &&
+        context.motionOf(context.zhixin.motion.fast) == Duration.zero) {
+      controller.value = _lastTarget;
     }
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: target),
-      duration: duration,
-      curve: theme.motion.move,
-      builder: (context, progress, _) => _buildContent(context, progress),
-    );
   }
 
-  Widget _buildContent(BuildContext context, double progress) {
+  @override
+  void didUpdateWidget(covariant ZhixinHeaderAction oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active == widget.active) return;
+    final target = widget.active ? 1.0 : 0.0;
+    final theme = context.zhixin;
+    final duration = context.motionOf(theme.motion.fast);
+    if (duration == Duration.zero) {
+      _controller?.value = target;
+    } else {
+      final controller = _controller ??= AnimationController(
+        vsync: this,
+        value: _lastTarget,
+      );
+      controller.animateTo(
+        target,
+        duration: duration,
+        curve: theme.motion.move,
+      );
+    }
+    _lastTarget = target;
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = context.zhixin;
     final fColors = forui.FTheme.of(context).colors;
+    final duration = context.motionOf(theme.motion.fast);
     final inCapsule = _HeaderCapsuleScope.hasOuterHorizontalPad(context);
     final pillInset = inCapsule
-        ? const EdgeInsets.symmetric(vertical: _activePillInset)
-        : const EdgeInsets.all(_activePillInset);
-    final disabled = onPressed == null;
+        ? const EdgeInsets.symmetric(
+            vertical: ZhixinHeaderAction._activePillInset,
+          )
+        : const EdgeInsets.all(ZhixinHeaderAction._activePillInset);
+    final pillShape = RoundedSuperellipseBorder(
+      borderRadius: theme.radius.pill,
+    );
+    final disabled = widget.onPressed == null;
     final pillBase = disabled
         ? fColors.disable(theme.colors.primary)
         : theme.colors.primary;
@@ -707,37 +767,79 @@ class ZhixinHeaderAction extends StatelessWidget {
     final activeIconColor = disabled
         ? fColors.disable(theme.colors.onPrimary)
         : theme.colors.onPrimary;
-    final iconColor = progress <= 0.0
-        ? null
-        : Color.lerp(idleIconColor, activeIconColor, progress);
+    final target = widget.active ? 1.0 : 0.0;
+    final controller = _controller;
+    final staticPath = duration == Duration.zero || controller == null;
 
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        if (progress > 0.0)
+    return RepaintBoundary(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
           Positioned.fill(
             child: IgnorePointer(
-              child: Padding(
-                padding: pillInset,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: pillBase.withValues(alpha: pillBase.a * progress),
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: theme.radius.pill,
+              child: staticPath
+                  ? (target <= 0.0
+                        ? const SizedBox.shrink()
+                        : Padding(
+                            padding: pillInset,
+                            child: DecoratedBox(
+                              decoration: ShapeDecoration(
+                                color: pillBase.withValues(
+                                  alpha: pillBase.a * target,
+                                ),
+                                shape: pillShape,
+                              ),
+                            ),
+                          ))
+                  : AnimatedBuilder(
+                      animation: controller,
+                      builder: (context, _) {
+                        final progress = controller.value;
+                        if (progress <= 0.0) return const SizedBox.shrink();
+                        return Padding(
+                          padding: pillInset,
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(
+                              color: pillBase.withValues(
+                                alpha: pillBase.a * progress,
+                              ),
+                              shape: pillShape,
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  ),
-                ),
-              ),
             ),
           ),
-        forui.FHeaderAction(
-          selected: active,
-          icon: Icon(icon, color: iconColor),
-          onPress: onPressed,
-          semanticsLabel: tooltip,
-          semanticsTooltip: tooltip,
-        ),
-      ],
+          forui.FHeaderAction(
+            selected: widget.active,
+            icon: staticPath
+                ? Icon(
+                    widget.icon,
+                    color: target <= 0.0 ? null : activeIconColor,
+                  )
+                : AnimatedBuilder(
+                    animation: controller,
+                    builder: (context, _) {
+                      final progress = controller.value;
+                      return Icon(
+                        widget.icon,
+                        color: progress <= 0.0
+                            ? null
+                            : Color.lerp(
+                                idleIconColor,
+                                activeIconColor,
+                                progress,
+                              ),
+                      );
+                    },
+                  ),
+            onPress: widget.onPressed,
+            semanticsLabel: widget.tooltip,
+            semanticsTooltip: widget.tooltip,
+          ),
+        ],
+      ),
     );
   }
 }
