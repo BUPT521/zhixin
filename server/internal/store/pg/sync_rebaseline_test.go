@@ -67,6 +67,7 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 	if err != nil || committed.Head != 3 || committed.Generation != 2 {
 		t.Fatalf("commit: %+v %v", committed, err)
 	}
+	checkUsageCounter(t, st, "u-staged")
 	if again, err := st.RebaselineCommit(ctx, "u-staged", session.SessionID, "dev-new", base.Add(4*time.Minute)); !errors.Is(err, syncsvc.ErrRebaselineSessionNotFound) {
 		t.Fatalf("重复提交应返回会话不存在，得到 %+v %v", again, err)
 	}

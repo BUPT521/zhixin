@@ -11,6 +11,18 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
 
+func checkUsageCounter(t *testing.T, st *Store, user string) {
+	t.Helper()
+	acc, err := st.q.SyncAccount(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := st.q.SyncRowBytes(t.Context(), user)
+	if err != nil || acc.UsedBytes != want {
+		t.Fatalf("counter=%d full sum=%d: %v", acc.UsedBytes, want, err)
+	}
+}
+
 func TestSyncFinalUsage(t *testing.T) {
 	ctx := t.Context()
 	st := newTestStore(t)
@@ -33,6 +45,7 @@ func TestSyncFinalUsage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		checkUsageCounter(t, st, user)
 		return result
 	}
 	if r := push(row); r.Head != 1 || r.Results[0].Applied {
@@ -66,6 +79,7 @@ func TestSyncFinalUsage(t *testing.T) {
 	if !errors.Is(err, syncsvc.ErrStorageFull) || failed.Head != 4 || failed.Generation != 1 || len(failed.Results) != 0 {
 		t.Fatalf("overflow: %+v %v", failed, err)
 	}
+	checkUsageCounter(t, st, user)
 	page, err := st.PullPage(ctx, user, 0, 1, 10, 1<<20)
 	if err != nil || page.Head != 4 || len(page.Rows) != 1 || page.Rows[0].DeletedAt == nil || len(page.Rows[0].Payload) != 0 {
 		t.Fatalf("rollback: %+v %v", page, err)
@@ -97,6 +111,7 @@ func TestSyncRebaselineBatchRollback(t *testing.T) {
 	}
 	checkRollback := func() {
 		t.Helper()
+		checkUsageCounter(t, st, user)
 		page, err := st.PullPage(ctx, user, 0, 1, 10, 1<<20)
 		if err != nil || page.Generation != 1 || page.Head != 1 || len(page.Rows) != 1 || page.Rows[0].RowID != "old" {
 			t.Fatalf("old baseline: %+v %v", page, err)
@@ -121,8 +136,13 @@ func TestSyncRebaselineBatchRollback(t *testing.T) {
 	if err != nil || result.Generation != 2 || result.Head != 501 {
 		t.Fatalf("retry: %+v %v", result, err)
 	}
+	checkUsageCounter(t, st, user)
 	page, err := st.PullPage(ctx, user, 499, 2, 10, 1<<20)
 	if err != nil || len(page.Rows) != 2 || page.Rows[0].RowID != "g499" || page.Rows[1].RowID != "g500" {
 		t.Fatalf("batch boundary: %+v %v", page, err)
 	}
+	if err := st.Reset(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	checkUsageCounter(t, st, user)
 }

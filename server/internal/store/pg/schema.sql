@@ -117,6 +117,7 @@ CREATE INDEX api_key_by_user ON api_key(user_id, created_at DESC);
 CREATE TABLE sync_account (
   user_id     TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
   head        BIGINT NOT NULL DEFAULT 0,
+  used_bytes  BIGINT NOT NULL DEFAULT 0 CHECK (used_bytes >= 0),
   generation  INTEGER NOT NULL DEFAULT 1,
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
